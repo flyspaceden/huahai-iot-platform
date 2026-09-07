@@ -1,0 +1,128 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ApprovalWorkspace from './ApprovalWorkspace'
+import type { AdminSnapshot } from './types'
+const { adminApi } = vi.hoisted(() => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
+vi.mock('./api', () => ({ adminApi }))
+const data = { approvals: [{ id: 'request-1', action: 'gateway.activate', type: 'gateway.activate', target: 'gateway-1', applicant: 'maker', rawStatus: 'PENDING_REVIEW', status: '待审批' }], stations: [], organizations: [], gateways: [{ id: 'gateway-1', name: '阳江采集网关' }], sensors: [], batches: [], identityUsers: [{ id: 'maker', name: '申请人员' }], moduleAvailability: { approvals: true } } as unknown as AdminSnapshot
+const detail = { request_id: 'request-1', action: 'gateway.activate', object_id: 'gateway-1', object_type: 'gateway', status: 'PENDING_REVIEW', payload: { target_status: 'ACTIVE', credential_binding_hash: 'b'.repeat(64) }, payload_hash: 'a'.repeat(64), created_by: 'maker', expires_at: '2099-01-01T00:00:00Z', version: 2, reviews: [] }
+const renderPage = (roles = ['REVIEWER'], snapshot = data, onRefresh = vi.fn()) => render(<ApprovalWorkspace data={snapshot} roles={roles} onRefresh={onRefresh} />)
+const open = async () => { fireEvent.click(screen.getAllByRole('button', { name: '查看申请' })[0]); return screen.findByText('冻结申请内容') }
+describe('审批工作区', () => {
+  beforeEach(() => { adminApi.read.mockReset(); adminApi.read.mockResolvedValue(detail); adminApi.mutate.mockReset(); adminApi.mutate.mockResolvedValue({}); adminApi.mode = 'api' })
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
+  it('读取详情后自动绑定冻结hash，只有一个抽屉且不暴露技术校验码输入', async () => {
+    const refresh = vi.fn(); renderPage(['REVIEWER'], data, refresh); await open()
+    expect(adminApi.read).toHaveBeenCalledWith('/change-requests/request-1')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryByDisplayValue(detail.payload_hash)).not.toBeInTheDocument()
+    expect(screen.queryByText('b'.repeat(64))).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '提交审核决定' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    expect(adminApi.mutate).toHaveBeenCalledWith('/change-requests/request-1/reviews', 'POST', { decision: 'APPROVE', payload_hash: detail.payload_hash }, { idempotencyKey: expect.any(String) })
+  })
+  it.each([{ status: 'APPROVED', payload_hash: '' }, { status: 'UNRECOGNIZED' }, { expires_at: '2020-01-01T00:00:00Z' }])('状态异常、缺hash或过期时失败关闭 %j', async overrides => {
+    adminApi.read.mockResolvedValue({ ...detail, ...overrides }); renderPage(); await open()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+  it('查看角色不能审核；服务端双人复核拒绝用中文反馈', async () => {
+    const view = renderPage(['VIEWER']); await open()
+    expect(screen.queryByRole('button', { name: '提交审核决定' })).not.toBeInTheDocument()
+    view.rerender(<ApprovalWorkspace data={data} roles={['REVIEWER']} onRefresh={vi.fn()} />)
+    adminApi.mutate.mockRejectedValueOnce({ reasonCode: 'CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN' })
+    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('申请人与审核人不能是同一人')
+  })
+  it('重复点击被锁定，网络结果不确定时必须重新读取，核验后重试复用幂等键', async () => {
+    let reject!: (reason: unknown) => void
+    adminApi.mutate.mockImplementationOnce(() => new Promise((_resolve, failed) => { reject = failed }))
+    renderPage(); await open(); fireEvent.click(screen.getByRole('checkbox'))
+    const button = screen.getByRole('button', { name: '提交审核决定' }); fireEvent.click(button); fireEvent.click(button)
+    expect(adminApi.mutate).toHaveBeenCalledOnce()
+    await act(async () => reject({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' }))
+    expect(adminApi.mutate).toHaveBeenCalledOnce()
+    expect(screen.queryByLabelText('审核决定')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '提交审核决定' })).not.toBeInTheDocument()
+    expect(screen.getByText(/审核决定已锁定/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新读取详情' }))
+    await screen.findByRole('button', { name: '提交审核决定' })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledTimes(2))
+    expect(adminApi.mutate.mock.calls[0][3].idempotencyKey).toBe(adminApi.mutate.mock.calls[1][3].idempotencyKey)
+  })
+  it('详情请求关闭后返回不会重新打开；搜索分页不生成成倍表单', async () => {
+    let resolve!: (value: typeof detail) => void
+    adminApi.read.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const many = { ...data, approvals: Array.from({ length: 45 }, (_, index) => ({ ...data.approvals[0], id: `request-${index}` })) }
+    renderPage(['REVIEWER'], many)
+    expect(screen.getAllByRole('button', { name: '查看申请' })).toHaveLength(20)
+    fireEvent.click(screen.getAllByRole('button', { name: '查看申请' })[0])
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
+    await act(async () => resolve({ ...detail, request_id: 'request-0' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(screen.getByText('第2/3页，共45条')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('搜索申请'), { target: { value: '不存在' } })
+    expect(screen.getByText('当前筛选范围没有申请。')).toBeInTheDocument()
+  })
+  it('会话失效触发统一退出而不显示裸原因码', async () => {
+    adminApi.read.mockRejectedValueOnce({ reasonCode: 'AUTH_SESSION_REVOKED' })
+    const listener = vi.fn(); window.addEventListener('huahai-admin-session-ended', listener)
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '查看申请' }))
+    await waitFor(() => expect(listener).toHaveBeenCalledOnce())
+    window.removeEventListener('huahai-admin-session-ended', listener)
+  })
+  it.each([
+    { status: 'DRAFT', role: 'STATION_OPERATOR', button: '提交审批', route: 'submit', body: {} },
+    { status: 'APPROVED', role: 'REVIEWER', button: '应用已批准申请', route: 'apply', body: { payload_hash: detail.payload_hash } },
+  ])('按照最新详情状态执行 $route，不使用列表中的旧状态', async item => {
+    adminApi.read.mockResolvedValue({ ...detail, status: item.status })
+    renderPage([item.role])
+    fireEvent.click(screen.getByRole('button', { name: '查看申请' }))
+    const button = await screen.findByRole('button', { name: item.button })
+    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(button)
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith(`/change-requests/request-1/${item.route}`, 'POST', item.body, { idempotencyKey: expect.any(String) }))
+  })
+  it('全局基地或授权范围移除申请后关闭旧详情，不能继续提交', async () => {
+    const view = renderPage(); await open()
+    fireEvent.click(screen.getByRole('checkbox'))
+    view.rerender(<ApprovalWorkspace data={{ ...data, approvals: [] }} roles={['REVIEWER']} onRefresh={vi.fn()} />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '提交审核决定' })).not.toBeInTheDocument()
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+  it('移除范围后忽略旧详情请求及旧写入成功回调', async () => {
+    let resolveRead!: (value: typeof detail) => void
+    adminApi.read.mockImplementationOnce(() => new Promise(done => { resolveRead = done }))
+    const refresh = vi.fn(), view = renderPage(['REVIEWER'], data, refresh)
+    fireEvent.click(screen.getByRole('button', { name: '查看申请' }))
+    view.rerender(<ApprovalWorkspace data={{ ...data, approvals: [] }} roles={['REVIEWER']} onRefresh={refresh} />)
+    await act(async () => resolveRead(detail))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    view.rerender(<ApprovalWorkspace data={data} roles={['REVIEWER']} onRefresh={refresh} />)
+    await open()
+    let resolveWrite!: (value: object) => void
+    adminApi.mutate.mockImplementationOnce(() => new Promise(done => { resolveWrite = done }))
+    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
+    view.rerender(<ApprovalWorkspace data={{ ...data, approvals: [] }} roles={['REVIEWER']} onRefresh={refresh} />)
+    await act(async () => resolveWrite({}))
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(/审核决定已记录/)).not.toBeInTheDocument()
+  })
+  it('不确定写入重读失败仍保持锁定，不允许新决定', async () => {
+    renderPage(); await open()
+    adminApi.mutate.mockRejectedValueOnce({ reasonCode: 'ADMIN_HTTP_502' })
+    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
+    await screen.findByText(/审核决定已锁定/)
+    adminApi.read.mockRejectedValueOnce({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' })
+    fireEvent.click(screen.getByRole('button', { name: '重新读取详情' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '重新读取详情' })).toBeEnabled())
+    expect(screen.queryByLabelText('审核决定')).not.toBeInTheDocument()
+    expect(adminApi.mutate).toHaveBeenCalledOnce()
+  })
+})

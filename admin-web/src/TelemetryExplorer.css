@@ -1,0 +1,9 @@
+.telemetry-explorer .telemetry-modes { display:flex; gap:10px; margin:16px 0; }
+.telemetry-explorer .telemetry-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:end; }
+.telemetry-explorer .telemetry-filters label { display:grid; gap:6px; min-width:0; }
+.telemetry-explorer .telemetry-filters input,.telemetry-explorer .telemetry-filters select { width:100%; min-width:0; }
+.telemetry-explorer .table-frame { overflow-x:auto; }
+.telemetry-explorer th,.telemetry-explorer td { white-space:normal; overflow-wrap:anywhere; }
+.telemetry-explorer [role=alert] { color:#B33D35; }
+.telemetry-explorer :focus-visible { outline:3px solid #347E87; outline-offset:3px; }
+@media(max-width:640px) { .telemetry-explorer .telemetry-filters { grid-template-columns:1fr; } .telemetry-explorer table { min-width:600px; } }

@@ -1,0 +1,103 @@
+import { useEffect, useRef, useState } from 'react'
+import { adminApi } from './api'
+import { AssetDialog } from './AssetWorkspace'
+import type { SecurityAlert } from './types'
+
+type Detail = { alert_id: string; message: string; status: string; version: number; disposition_conclusion?: string; disposition_evidence_ref?: string }
+type Action = 'ack' | 'resolve' | 'suppress'
+const labels = { ack: '确认已查看', resolve: '登记处置完成', suppress: '抑制告警' }
+const states: Record<string, string> = { OPEN: '待确认', ACKNOWLEDGED: '已确认待处置', RESOLVED: '已处置', SUPPRESSED: '已抑制' }
+const reasonCode = (e: unknown) => e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
+function errorText(e: unknown) {
+  const code = reasonCode(e)
+  if (/AUTH_SESSION|AUTH_REQUIRED/.test(code)) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录；不会自动重放本次操作。' }
+  if (/VERSION|CONFLICT|STATE_TRANSITION|IF_MATCH/.test(code)) return '告警已变化，请重新加载详情并核对后再操作。'
+  if (/FORBIDDEN|SCOPE/.test(code)) return '你已无权操作此告警，请核对授权范围。'
+  if (/NOT_FOUND/.test(code)) return '告警已不可用，请关闭并刷新列表。'
+  if (/VALIDATION|EVIDENCE_REQUIRED|INVALID/.test(code)) return '填写内容未通过校验，请检查实际处置结论和证据引用。'
+  return '请求未完成，请核对网络后重试。写入结果不确定时请保持原内容。'
+}
+function allowedActions(status: string, roles: string[]): Action[] {
+  if (adminApi.mode !== 'api' || !['OPEN', 'ACKNOWLEDGED'].includes(status)) return []
+  const actions: Action[] = []
+  if (status === 'OPEN' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'CONTROL_OPERATOR'].includes(r))) actions.push('ack')
+  if (roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(r))) actions.push('resolve', 'suppress')
+  return actions
+}
+export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityAlert[]; roles: string[]; onRefresh: () => void }) {
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+  const filtered = alerts.filter(a => `${a.title} ${a.id} ${a.stationCode ?? ''} ${a.status} ${a.severity}`.toLowerCase().includes(query.toLowerCase()))
+  const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
+  const currentPage = Math.min(page, maxPage)
+  useEffect(() => { if (selected && !alerts.some(a => a.id === selected)) setSelected(null) }, [alerts, selected])
+  return <section className="page-section asset-workspace">
+    <header className="page-title"><div><h1>安全告警</h1><p>查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。</p></div></header>
+    <div className="asset-toolbar"><label>搜索告警<input value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="内容、基地编号或严重程度" /></label><span>当前已加载范围内 {filtered.length} 条</span></div>
+    {notice && <p role="status">{notice}</p>}
+    <div className="table-frame"><table><thead><tr><th>告警</th><th>基地编号</th><th>严重程度</th><th>概览状态</th><th>发现时间</th><th>操作</th></tr></thead><tbody>{filtered.slice(currentPage * 15, currentPage * 15 + 15).map(a => <tr key={a.id}><td>{a.title}</td><td>{a.stationCode ?? '未关联'}</td><td>{a.severity}</td><td>{a.status}</td><td>{a.detectedAt}</td><td><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(a.id)}>查看告警</button></td></tr>)}</tbody></table></div>
+    {!filtered.length && <p className="boundary-note">当前范围没有匹配告警。</p>}
+    <div className="asset-pagination"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</button><span>第 {currentPage + 1} / {maxPage + 1} 页</span><button className="secondary" disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>下一页</button></div>
+    {selected && alerts.some(a => a.id === selected) && <AlertDetail key={selected} id={selected} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
+  </section>
+}
+function AlertDetail({ id, roles, onClose, onSaved }: { id: string; roles: string[]; onClose: () => void; onSaved: (message: string) => void }) {
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [load, setLoad] = useState(0)
+  const [error, setError] = useState('')
+  const [action, setAction] = useState<Action>('ack')
+  const [conclusion, setConclusion] = useState('')
+  const [evidence, setEvidence] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [blocked, setBlocked] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
+  const alive = useRef(false)
+  const lock = useRef(false)
+  const retry = useRef<{ identity: string; key: string } | null>(null)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  useEffect(() => {
+    let active = true
+    setDetail(null); setError(''); setBlocked(false)
+    adminApi.read<Detail>(`/alerts/${encodeURIComponent(id)}`).then(result => {
+      if (!active) return
+      if (result.alert_id !== id || !Number.isInteger(result.version) || result.version < 1 || !states[result.status]) throw new Error('invalid detail')
+      setDetail(result)
+    }).catch(e => { if (active) { setBlocked(true); setError(errorText(e)) } })
+    return () => { active = false }
+  }, [id, load])
+  const actions = detail ? allowedActions(detail.status, roles) : []
+  const selectedAction = actions.includes(action) ? action : actions[0]
+  const dismiss = () => { if (lock.current) return; if ((!conclusion && !evidence && !uncertain) || window.confirm('确定关闭？未保存内容将丢弃；结果不确定的写入请先核验。')) onClose() }
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (lock.current || blocked || !detail || !selectedAction) return
+    const requiresEvidence = selectedAction !== 'ack'
+    if (requiresEvidence && (!conclusion.trim() || !evidence.trim())) { setError('请填写实际处置结论及可核验的证据引用。'); return }
+    const payload = { version: detail.version, ...(requiresEvidence ? { conclusion: conclusion.trim(), evidence_ref: evidence.trim() } : {}) }
+    const identity = JSON.stringify([id, selectedAction, payload])
+    if (uncertain && retry.current?.identity !== identity) { setError('上一笔写入结果尚未确认，请保持原操作和内容重试，或关闭后重新核验。'); return }
+    if (retry.current?.identity !== identity) retry.current = { identity, key: crypto.randomUUID() }
+    lock.current = true; setBusy(true); setError('')
+    try {
+      await adminApi.mutate(`/alerts/${encodeURIComponent(id)}/${selectedAction}`, 'POST', payload, { version: detail.version, idempotencyKey: retry.current.key })
+      if (alive.current) onSaved(`${labels[selectedAction]}已保存。${selectedAction === 'suppress' ? '这不代表设备恢复正常。' : ''}`)
+    } catch (e) {
+      if (alive.current) {
+        setError(errorText(e))
+        const permanent = /VERSION|CONFLICT|STATE_TRANSITION|IF_MATCH|FORBIDDEN|SCOPE|NOT_FOUND|AUTH_/.test(reasonCode(e))
+        setBlocked(permanent); setUncertain(!permanent && !/VALIDATION|EVIDENCE_REQUIRED|INVALID/.test(reasonCode(e)))
+      }
+    } finally { lock.current = false; if (alive.current) setBusy(false) }
+  }
+  return <AssetDialog title="告警详情与处置" onClose={dismiss}>
+    {error && <p role="alert">{error}</p>}
+    {!detail && !error && <p role="status">正在加载最新告警…</p>}
+    {blocked && !busy && <button className="secondary" onClick={() => { retry.current = null; setUncertain(false); setLoad(n => n + 1) }}>重新加载详情</button>}
+    {detail && <><h2>{detail.message}</h2><p>最新状态：{states[detail.status]}</p>{detail.disposition_conclusion && <p>处置结论：{detail.disposition_conclusion}</p>}{detail.disposition_evidence_ref && <p>证据引用：{detail.disposition_evidence_ref}</p>}
+      {!actions.length && <p className="boundary-note">当前状态或权限不允许进一步处置。</p>}
+      {!!actions.length && <form onSubmit={submit}><fieldset disabled={busy || blocked || uncertain} className="asset-fields mutation-grid"><label>处理方式<select value={selectedAction} onChange={e => setAction(e.target.value as Action)}>{actions.map(a => <option key={a} value={a}>{labels[a]}</option>)}</select></label>{selectedAction !== 'ack' && <><label>实际处置结论<textarea required maxLength={2048} value={conclusion} onChange={e => setConclusion(e.target.value)} /></label><label>证据引用<input required maxLength={512} value={evidence} onChange={e => setEvidence(e.target.value)} /></label><p className="boundary-note">填写真实检测报告、工单或已有记录的可核验引用。此处不上传文件，也不会自动生成证据；不要填写虚构编号。</p></>}</fieldset><button className="primary" disabled={busy || blocked} type="submit">{busy ? '正在保存…' : uncertain ? '按原内容重试' : labels[selectedAction]}</button></form>}
+    </>}
+  </AssetDialog>
+}

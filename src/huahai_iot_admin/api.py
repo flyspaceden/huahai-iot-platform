@@ -1,0 +1,1813 @@
+"""Independent FastAPI application for administration, IAM, and metadata."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import hmac
+import secrets
+import uuid
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+from urllib.parse import quote, urlsplit
+
+from fastapi import Depends, FastAPI, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .metadata_repository import MetadataRepositoryError, WriteCommand
+from .models import (
+    AdminSession,
+    AdminUser,
+    ManagedUserRecord,
+    MfaChallenge,
+    OrganizationRecord,
+    OrganizationStatus,
+    SecurityAuditEvent,
+    SessionState,
+    StationRecord,
+    StationStatus,
+    SystemRole,
+    UserStatus,
+)
+from .operations import install_operations_routes
+from .phase2 import install_phase2_routes
+from .phase3 import install_phase3_routes
+from .phase4 import install_phase4_routes
+from .phase5 import install_phase5_routes
+from .repository import AdminRepository, InMemoryAdminRepository
+from .security import (
+    canonical_json_hash,
+    hash_admin_password,
+    login_hint,
+    matching_totp_counter,
+    new_opaque_token,
+    token_hash,
+    user_agent_hash,
+    validate_new_admin_password,
+    verify_admin_password,
+)
+
+API_PREFIX = "/api/iot/admin/v1"
+SESSION_COOKIE = "__Host-huai_admin_session"
+MFA_COOKIE = "__Host-huai_admin_mfa"
+
+
+@dataclass(frozen=True, slots=True)
+class AdminSettings:
+    allowed_origins: frozenset[str] = frozenset({"https://iot-admin.huahainongke.com"})
+    session_idle_seconds: int = 15 * 60
+    session_absolute_seconds: int = 8 * 60 * 60
+    mfa_challenge_seconds: int = 5 * 60
+    mfa_failure_threshold: int = 5
+    mfa_failure_window_seconds: int = 10 * 60
+    mfa_lock_seconds: int = 15 * 60
+    login_failure_threshold: int = 5
+    login_failure_window_seconds: int = 10 * 60
+    login_lock_seconds: int = 15 * 60
+    cookie_secure: bool = True
+    allow_insecure_loopback: bool = False
+    session_cookie_name: str = SESSION_COOKIE
+    mfa_cookie_name: str = MFA_COOKIE
+    require_login_mfa: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.allowed_origins:
+            raise ValueError("at least one admin origin is required")
+        for origin in self.allowed_origins:
+            parsed = urlsplit(origin)
+            loopback_http = (
+                self.allow_insecure_loopback
+                and parsed.scheme == "http"
+                and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+            )
+            if (
+                (parsed.scheme != "https" and not loopback_http)
+                or not parsed.netloc
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("admin origins must be exact HTTPS origins")
+        for field_name in (
+            "session_idle_seconds",
+            "session_absolute_seconds",
+            "mfa_challenge_seconds",
+            "mfa_failure_threshold",
+            "mfa_failure_window_seconds",
+            "mfa_lock_seconds",
+            "login_failure_threshold",
+            "login_failure_window_seconds",
+            "login_lock_seconds",
+        ):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{field_name} must be a positive integer")
+        if self.session_idle_seconds > self.session_absolute_seconds:
+            raise ValueError("session idle timeout cannot exceed absolute timeout")
+        if not self.cookie_secure and not self.allow_insecure_loopback:
+            raise ValueError("insecure admin cookies are limited to an explicit loopback demo")
+        if not self.cookie_secure and (
+            self.session_cookie_name.startswith("__Host-") or self.mfa_cookie_name.startswith("__Host-")
+        ):
+            raise ValueError("insecure loopback cookies cannot use the __Host- prefix")
+
+
+class StrictRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LoginRequest(StrictRequest):
+    login_name: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class MfaVerifyRequest(StrictRequest):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class MfaEnrollStartRequest(StrictRequest):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class MfaEnrollConfirmRequest(StrictRequest):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class MfaRecoveryVerifyRequest(StrictRequest):
+    recovery_code: str = Field(min_length=8, max_length=256)
+
+
+class PasswordChangeRequest(StrictRequest):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=1, max_length=1024)
+
+
+class UserCreateRequest(StrictRequest):
+    login_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@-]{2,127}$")
+    display_name: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=12, max_length=1024)
+    organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+    station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+
+
+class UserPatchRequest(StrictRequest):
+    display_name: str | None = Field(default=None, min_length=1, max_length=128)
+    target_status: UserStatus | None = None
+    version: int | None = Field(default=None, ge=1)
+
+
+class UserRoleRequest(StrictRequest):
+    role_code: SystemRole
+    organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+    station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+    valid_until: datetime | None = None
+    reason: str = Field(min_length=1, max_length=1024)
+    base_version: int = Field(ge=1)
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    user: AdminUser
+    session: AdminSession
+    raw_token: str
+
+
+class AdminApiError(Exception):
+    def __init__(self, status_code: int, reason_code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.reason_code = reason_code
+        self.message = message
+
+
+def _cursor_page(
+    items: list[Any],
+    *,
+    key: Callable[[Any], str],
+    cursor: str | None,
+    limit: int,
+) -> tuple[list[Any], str | None]:
+    after = ""
+    if cursor:
+        try:
+            padding = "=" * ((4 - len(cursor) % 4) % 4)
+            after = base64.urlsafe_b64decode(cursor + padding).decode("utf-8")
+        except (ValueError, UnicodeDecodeError, binascii.Error) as exc:
+            raise AdminApiError(422, "CURSOR_INVALID", "The pagination cursor is invalid.") from exc
+    eligible = [item for item in items if key(item) > after]
+    page = eligible[:limit]
+    if len(eligible) <= limit or not page:
+        return page, None
+    encoded = base64.urlsafe_b64encode(key(page[-1]).encode("utf-8")).decode("ascii").rstrip("=")
+    return page, encoded
+
+
+def _page_success(request: Request, data: list[Any], next_cursor: str | None) -> JSONResponse:
+    response = _success(request, data)
+    if next_cursor:
+        response.headers["X-Next-Cursor"] = next_cursor
+    return response
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _trace_id(request: Request) -> str:
+    return getattr(request.state, "trace_id", uuid.uuid4().hex)
+
+
+def _success(request: Request, data: Any, *, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={"data": data, "trace_id": _trace_id(request)},
+    )
+
+
+def _error_response(request: Request, status_code: int, reason_code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": {"reason_code": reason_code, "message": message},
+            "trace_id": _trace_id(request),
+        },
+    )
+
+
+def _request_origin(request: Request) -> str | None:
+    origin = request.headers.get("origin")
+    if origin:
+        return origin.rstrip("/")
+    referer = request.headers.get("referer")
+    if not referer:
+        return None
+    parsed = urlsplit(referer)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _organization_json(item: OrganizationRecord) -> dict[str, Any]:
+    return {
+        "organization_id": item.organization_id,
+        "name": item.name,
+        "status": item.status,
+        "source_type": item.source_type,
+        "data_truth": item.data_truth,
+        "truth_label": item.truth_label,
+        "field_telemetry_verified": item.field_telemetry_verified,
+        "credit_subject_ref": item.credit_subject_ref,
+        "version": item.version,
+    }
+
+
+def _station_json(item: StationRecord) -> dict[str, Any]:
+    return {
+        "station_id": item.station_id,
+        "organization_id": item.organization_id,
+        "station_code": item.station_code,
+        "name": item.name,
+        "status": item.status,
+        "source_type": item.source_type,
+        "data_truth": item.data_truth,
+        "truth_label": item.truth_label,
+        "field_telemetry_verified": item.field_telemetry_verified,
+        "gateway_count": item.gateway_count,
+        "sensor_count": item.sensor_count,
+        "batch_count": item.batch_count,
+        "station_type": item.station_type,
+        "subtype": item.subtype,
+        "province": item.province,
+        "city": item.city,
+        "district": item.district,
+        "latitude": item.latitude,
+        "longitude": item.longitude,
+        "demo_capabilities": item.demo_capabilities,
+        "version": item.version,
+    }
+
+
+def _user_json(user: AdminUser) -> dict[str, Any]:
+    return {
+        "user_id": user.user_id,
+        "display_name": user.display_name,
+        "roles": sorted(role.value for role in user.roles),
+        "organization_scopes": sorted(user.organization_scopes),
+        "station_scopes": sorted(user.station_scopes),
+        "mfa_assurance_required": user.requires_mfa,
+        "version": user.version,
+    }
+
+
+def _managed_user_json(user: ManagedUserRecord) -> dict[str, Any]:
+    return {
+        "user_id": user.user_id,
+        "login_name": user.login_name,
+        "display_name": user.display_name,
+        "status": user.status.value,
+        "mfa_status": user.mfa_status,
+        "roles": sorted(role.value for role in user.roles),
+        "organization_scopes": sorted(user.organization_scopes),
+        "station_scopes": sorted(user.station_scopes),
+        "version": user.version,
+    }
+
+
+def create_admin_app(
+    *,
+    repository: AdminRepository | None = None,
+    settings: AdminSettings | None = None,
+    now: Callable[[], datetime] | None = None,
+) -> FastAPI:
+    """Build the isolated administration API.
+
+    The default adapter is visibly demo-only and contains no credentials.
+    Production must inject a PostgreSQL implementation after the separate IAM
+    migrations and database authorization gates have been completed.
+    """
+
+    repo = repository or InMemoryAdminRepository.demo()
+    current_settings = settings or AdminSettings()
+
+    def configured_user_json(user: AdminUser) -> dict[str, Any]:
+        value = _user_json(user)
+        value["mfa_assurance_required"] = (
+            current_settings.require_login_mfa and user.requires_mfa
+        )
+        return value
+    clock = now or _utc_now
+    dummy_password_hash = hash_admin_password(new_opaque_token())
+    app = FastAPI(title="Huahai IoT Admin API", version="0.4.0-phase4-memory")
+    app.state.admin_repository = repo
+    app.state.admin_settings = current_settings
+
+    def record_event(
+        request: Request,
+        *,
+        action: str,
+        result: str,
+        reason_code: str,
+        actor_hint: str | None = None,
+        target_hint: str | None = None,
+        organization_id: str | None = None,
+        station_id: str | None = None,
+    ) -> None:
+        if result in {"DENIED", "FAILED", "CONFLICT", "RATE_LIMITED"}:
+            request.state.failure_audited = True
+        repo.record_security_event(
+            SecurityAuditEvent(
+                event_id=uuid.uuid4().hex,
+                trace_id=_trace_id(request),
+                actor_hint=actor_hint,
+                action=action,
+                target_hint=target_hint,
+                result=result,
+                reason_code=reason_code,
+                occurred_at=clock(),
+                organization_id=organization_id,
+                station_id=station_id,
+                remote_address=request.client.host if request.client else None,
+                user_agent_hash=user_agent_hash(request.headers.get("user-agent")),
+            )
+        )
+
+    def mfa_throttle_key(request: Request, user_id: str) -> str:
+        remote_hint = request.client.host if request.client else "unknown"
+        return f"mfa:{user_id}:{remote_hint}"
+
+    @app.middleware("http")
+    async def trace_and_origin_boundary(request: Request, call_next):
+        request.state.trace_id = uuid.uuid4().hex
+
+        def secure_admin_response(response: Response) -> Response:
+            response.headers["X-Trace-Id"] = request.state.trace_id
+            if request.url.path.startswith(API_PREFIX):
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Pragma"] = "no-cache"
+                response.headers["X-Content-Type-Options"] = "nosniff"
+                response.headers["Referrer-Policy"] = "no-referrer"
+            return response
+
+        if request.url.path.startswith(API_PREFIX) and request.method.upper() in {
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+        }:
+            origin = _request_origin(request)
+            if origin is None:
+                record_event(
+                    request,
+                    action="request.origin",
+                    result="DENIED",
+                    reason_code="ORIGIN_REQUIRED",
+                    target_hint=request.url.path,
+                )
+                response = _error_response(
+                    request, 403, "ORIGIN_REQUIRED", "A trusted admin origin is required."
+                )
+                return secure_admin_response(response)
+            if origin not in current_settings.allowed_origins:
+                record_event(
+                    request,
+                    action="request.origin",
+                    result="DENIED",
+                    reason_code="ORIGIN_DENIED",
+                    target_hint=request.url.path,
+                )
+                response = _error_response(
+                    request, 403, "ORIGIN_DENIED", "The request origin is not allowed."
+                )
+                return secure_admin_response(response)
+        response = await call_next(request)
+        return secure_admin_response(response)
+
+    @app.exception_handler(AdminApiError)
+    async def admin_error_handler(request: Request, exc: AdminApiError):
+        if (
+            request.url.path.startswith(API_PREFIX)
+            and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+            and not getattr(request.state, "failure_audited", False)
+        ):
+            record_event(
+                request,
+                action="request.write",
+                result="CONFLICT" if exc.status_code == 409 else "DENIED",
+                reason_code=exc.reason_code,
+                target_hint=request.url.path,
+            )
+        return _error_response(request, exc.status_code, exc.reason_code, exc.message)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(request: Request, _exc: RequestValidationError):
+        record_event(
+            request,
+            action="request.validation",
+            result="DENIED",
+            reason_code="REQUEST_INVALID",
+            target_hint=request.url.path,
+        )
+        return _error_response(request, 422, "REQUEST_INVALID", "The request body or query is invalid.")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(request: Request, exc: StarletteHTTPException):
+        reason = {
+            404: "ROUTE_NOT_FOUND",
+            405: "METHOD_NOT_ALLOWED",
+        }.get(exc.status_code, "HTTP_REQUEST_REJECTED")
+        record_event(
+            request,
+            action="request.route",
+            result="DENIED",
+            reason_code=reason,
+            target_hint=request.url.path,
+        )
+        return _error_response(request, exc.status_code, reason, "The request was rejected.")
+
+    @app.exception_handler(Exception)
+    async def internal_error_handler(request: Request, _exc: Exception):
+        record_event(
+            request,
+            action="request.internal",
+            result="FAILED",
+            reason_code="INTERNAL_ERROR",
+            target_hint=request.url.path,
+        )
+        return _error_response(request, 500, "INTERNAL_ERROR", "The request could not be completed.")
+
+    def set_session_cookie(response: Response, raw_token: str) -> None:
+        response.set_cookie(
+            key=current_settings.session_cookie_name,
+            value=raw_token,
+            max_age=current_settings.session_absolute_seconds,
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+
+    def set_mfa_cookie(response: Response, raw_token: str) -> None:
+        response.set_cookie(
+            key=current_settings.mfa_cookie_name,
+            value=raw_token,
+            max_age=current_settings.mfa_challenge_seconds,
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+
+    def build_session(
+        request: Request, user: AdminUser, *, mfa_assurance: bool
+    ) -> tuple[AdminSession, str, str]:
+        issued_at = clock()
+        raw_token = new_opaque_token()
+        csrf_token = new_opaque_token()
+        session = AdminSession(
+            session_id=uuid.uuid4().hex,
+            family_id=uuid.uuid4().hex,
+            user_id=user.user_id,
+            user_version=user.version,
+            token_hash=token_hash(raw_token),
+            csrf_hash=token_hash(csrf_token),
+            issued_at=issued_at,
+            last_seen_at=issued_at,
+            idle_expires_at=issued_at + timedelta(seconds=current_settings.session_idle_seconds),
+            absolute_expires_at=issued_at + timedelta(seconds=current_settings.session_absolute_seconds),
+            auth_time=issued_at,
+            mfa_assurance=mfa_assurance,
+        )
+        return session, raw_token, csrf_token
+
+    def issue_session(
+        request: Request, user: AdminUser, *, mfa_assurance: bool
+    ) -> tuple[AdminSession, str, str]:
+        session, raw_token, csrf_token = build_session(request, user, mfa_assurance=mfa_assurance)
+        repo.create_session(session)
+        record_event(
+            request,
+            action="auth.session.create",
+            result="SUCCESS",
+            reason_code="AUTH_SESSION_CREATED",
+            actor_hint=user.user_id,
+        )
+        return session, raw_token, csrf_token
+
+    def require_session(request: Request, *, csrf: bool = False) -> Principal:
+        raw_token = request.cookies.get(current_settings.session_cookie_name)
+        if not raw_token:
+            record_event(
+                request,
+                action="auth.session.resolve",
+                result="DENIED",
+                reason_code="AUTH_SESSION_REQUIRED",
+                target_hint=request.url.path,
+            )
+            raise AdminApiError(401, "AUTH_SESSION_REQUIRED", "Authentication is required.")
+        hashed = token_hash(raw_token)
+        resolution = repo.resolve_session(hashed, clock())
+        if resolution.state is SessionState.REUSED:
+            record_event(
+                request,
+                action="auth.session.reuse",
+                result="DENIED",
+                reason_code="AUTH_SESSION_TOKEN_REUSED",
+                target_hint=request.url.path,
+            )
+            raise AdminApiError(
+                401,
+                "AUTH_SESSION_TOKEN_REUSED",
+                "The session family has been revoked.",
+            )
+        if resolution.state is SessionState.EXPIRED:
+            record_event(
+                request,
+                action="auth.session.resolve",
+                result="DENIED",
+                reason_code="AUTH_SESSION_EXPIRED",
+                target_hint=request.url.path,
+            )
+            raise AdminApiError(401, "AUTH_SESSION_EXPIRED", "The session has expired.")
+        if resolution.state is SessionState.REVOKED:
+            record_event(
+                request,
+                action="auth.session.resolve",
+                result="DENIED",
+                reason_code="AUTH_SESSION_REVOKED",
+                target_hint=request.url.path,
+            )
+            raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
+        if (
+            resolution.state is not SessionState.ACTIVE
+            or resolution.session is None
+            or resolution.user is None
+        ):
+            record_event(
+                request,
+                action="auth.session.resolve",
+                result="DENIED",
+                reason_code="AUTH_SESSION_INVALID",
+                target_hint=request.url.path,
+            )
+            raise AdminApiError(401, "AUTH_SESSION_INVALID", "The session is invalid.")
+        if (
+            current_settings.require_login_mfa
+            and resolution.user.requires_mfa
+            and not resolution.session.mfa_assurance
+        ):
+            repo.revoke_session(hashed, clock())
+            raise AdminApiError(401, "AUTH_MFA_ASSURANCE_REQUIRED", "MFA assurance is required.")
+        if csrf:
+            supplied_csrf = request.headers.get("X-CSRF-Token")
+            if not supplied_csrf:
+                record_event(
+                    request,
+                    action="request.csrf",
+                    result="DENIED",
+                    reason_code="CSRF_REQUIRED",
+                    actor_hint=resolution.user.user_id,
+                    target_hint=request.url.path,
+                )
+                raise AdminApiError(403, "CSRF_REQUIRED", "A CSRF token is required.")
+            if not hmac.compare_digest(token_hash(supplied_csrf), resolution.session.csrf_hash):
+                record_event(
+                    request,
+                    action="request.csrf",
+                    result="DENIED",
+                    reason_code="CSRF_INVALID",
+                    actor_hint=resolution.user.user_id,
+                    target_hint=request.url.path,
+                )
+                raise AdminApiError(403, "CSRF_INVALID", "The CSRF token is invalid.")
+        checked_at = clock()
+        touched = repo.touch_session(
+            resolution.session.session_id,
+            checked_at,
+            checked_at + timedelta(seconds=current_settings.session_idle_seconds),
+        )
+        if touched is None:
+            raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
+        return Principal(user=resolution.user, session=touched, raw_token=raw_token)
+
+    async def authenticated(request: Request) -> Principal:
+        return require_session(request)
+
+    authenticated_dependency = Depends(authenticated)
+
+    async def authenticated_write(request: Request) -> Principal:
+        return require_session(request, csrf=True)
+
+    write_dependency = Depends(authenticated_write)
+
+    def require_global_auditor(request: Request, principal: Principal) -> None:
+        if not principal.user.roles & {
+            SystemRole.PLATFORM_SUPER_ADMIN,
+            SystemRole.AUDITOR,
+        }:
+            record_event(
+                request,
+                action="audit.read",
+                result="DENIED",
+                reason_code="ROLE_FORBIDDEN",
+                actor_hint=principal.user.user_id,
+                target_hint=request.url.path,
+            )
+            raise AdminApiError(403, "ROLE_FORBIDDEN", "The role cannot perform this action.")
+
+    def can_access_organization(user: AdminUser, organization_id: str) -> bool:
+        return user.has_global_read_scope or organization_id in user.organization_scopes
+
+    def can_access_station(user: AdminUser, station: StationRecord) -> bool:
+        if not can_access_organization(user, station.organization_id):
+            return False
+        return not user.station_scopes or station.station_id in user.station_scopes
+
+    def deny_scope(
+        request: Request,
+        principal: Principal,
+        *,
+        organization_id: str | None = None,
+        station_id: str | None = None,
+    ) -> None:
+        record_event(
+            request,
+            action="scope.read",
+            result="DENIED",
+            reason_code="SCOPE_FORBIDDEN",
+            actor_hint=principal.user.user_id,
+            target_hint=request.url.path,
+            organization_id=organization_id,
+            station_id=station_id,
+        )
+        raise AdminApiError(403, "SCOPE_FORBIDDEN", "The resource is outside the assigned scope.")
+
+    def require_iam_admin(request: Request, principal: Principal, *, action: str) -> None:
+        if principal.user.roles & {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}:
+            return
+        record_event(
+            request,
+            action=action,
+            result="DENIED",
+            reason_code="ROLE_FORBIDDEN",
+            actor_hint=principal.user.user_id,
+            target_hint=request.url.path,
+        )
+        raise AdminApiError(403, "ROLE_FORBIDDEN", "The role cannot manage users.")
+
+    def idempotency_hash(request: Request) -> str:
+        value = request.headers.get("Idempotency-Key", "").strip()
+        if not value:
+            raise AdminApiError(428, "IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key is required.")
+        if len(value) > 256:
+            raise AdminApiError(422, "IDEMPOTENCY_KEY_INVALID", "The Idempotency-Key is invalid.")
+        return token_hash(value)
+
+    def expected_user_version(request: Request, body_version: int | None) -> int:
+        raw = request.headers.get("If-Match")
+        header_version: int | None = None
+        if raw is not None:
+            normalized = raw.strip().removeprefix("W/").strip('"')
+            if not normalized.isascii() or not normalized.isdigit() or int(normalized) < 1:
+                raise AdminApiError(400, "IF_MATCH_INVALID", "If-Match must contain one version.")
+            header_version = int(normalized)
+        if header_version is None and body_version is None:
+            raise AdminApiError(428, "VERSION_PRECONDITION_REQUIRED", "If-Match or version is required.")
+        if header_version is not None and body_version is not None and header_version != body_version:
+            raise AdminApiError(400, "VERSION_PRECONDITION_MISMATCH", "Version preconditions differ.")
+        return header_version if header_version is not None else int(body_version)
+
+    def iam_command(
+        request: Request,
+        principal: Principal,
+        *,
+        route_key: str,
+        safe_body: object,
+        reason_code: str,
+        target_hint: str,
+        organization_id: str | None = None,
+        idempotent: bool = False,
+    ) -> WriteCommand:
+        return WriteCommand(
+            actor_id=principal.user.user_id,
+            route_key=f"{route_key}|{request.url.path}",
+            request_hash=canonical_json_hash(safe_body),
+            idempotency_key_hash=idempotency_hash(request) if idempotent else None,
+            audit_event=SecurityAuditEvent(
+                event_id=uuid.uuid4().hex,
+                trace_id=_trace_id(request),
+                actor_hint=principal.user.user_id,
+                action=route_key,
+                target_hint=target_hint,
+                result="SUCCESS",
+                reason_code=reason_code,
+                occurred_at=clock(),
+                organization_id=organization_id,
+                remote_address=request.client.host if request.client else None,
+                user_agent_hash=user_agent_hash(request.headers.get("user-agent")),
+            ),
+        )
+
+    def run_iam(operation: Callable[[], Any]) -> Any:
+        try:
+            return operation()
+        except MetadataRepositoryError as exc:
+            raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
+
+    @app.get("/healthz")
+    async def healthz(request: Request):
+        return _success(
+            request,
+            {
+                "status": "ok",
+                "service": "huahai-iot-admin-api",
+            },
+        )
+
+    @app.get("/readyz")
+    async def readyz(request: Request):
+        ready = True
+        if hasattr(repo, "readiness"):
+            ready = await asyncio.to_thread(repo.readiness)
+        if not ready:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "reason_code": "ADMIN_DEPENDENCY_UNAVAILABLE",
+                        "message": "The administration service dependency is unavailable.",
+                    },
+                    "trace_id": _trace_id(request),
+                },
+            )
+        return _success(request, {"status": "ready", "service": "huahai-iot-admin-api"})
+
+    @app.post(f"{API_PREFIX}/auth/login")
+    async def login(request: Request, payload: LoginRequest):
+        actor_hint = login_hint(payload.login_name)
+        remote_hint = request.client.host if request.client else "unknown"
+        throttle_key = f"{actor_hint}:{remote_hint}"
+        user = repo.find_user_by_login(payload.login_name)
+        candidate_hash = user.password_hash if user is not None else dummy_password_hash
+        password_valid = verify_admin_password(candidate_hash, payload.password)
+        if repo.is_login_throttled(throttle_key, clock()):
+            record_event(
+                request,
+                action="auth.login",
+                result="DENIED",
+                reason_code="AUTH_LOGIN_TEMPORARILY_LOCKED",
+                actor_hint=actor_hint,
+            )
+            raise AdminApiError(
+                429,
+                "AUTH_LOGIN_TEMPORARILY_LOCKED",
+                "Login is temporarily unavailable for this client.",
+            )
+        if user is None or not password_valid or user.status.value != "ACTIVE":
+            locked = repo.record_login_failure(
+                throttle_key,
+                clock(),
+                window_seconds=current_settings.login_failure_window_seconds,
+                threshold=current_settings.login_failure_threshold,
+                lock_seconds=current_settings.login_lock_seconds,
+            )
+            reason_code = "AUTH_LOGIN_TEMPORARILY_LOCKED" if locked else "AUTH_INVALID_CREDENTIALS"
+            record_event(
+                request,
+                action="auth.login",
+                result="DENIED",
+                reason_code=reason_code,
+                actor_hint=actor_hint,
+            )
+            if locked:
+                raise AdminApiError(
+                    429,
+                    "AUTH_LOGIN_TEMPORARILY_LOCKED",
+                    "Login is temporarily unavailable for this client.",
+                )
+            raise AdminApiError(401, "AUTH_INVALID_CREDENTIALS", "The credentials are invalid.")
+
+        repo.clear_login_failures(throttle_key)
+
+        if current_settings.require_login_mfa and user.requires_mfa:
+            if repo.is_login_throttled(mfa_throttle_key(request, user.user_id), clock()):
+                record_event(
+                    request,
+                    action="auth.mfa.challenge",
+                    result="DENIED",
+                    reason_code="AUTH_MFA_TEMPORARILY_LOCKED",
+                    actor_hint=user.user_id,
+                )
+                raise AdminApiError(
+                    429,
+                    "AUTH_MFA_TEMPORARILY_LOCKED",
+                    "MFA verification is temporarily unavailable for this account and client.",
+                )
+            if not user.totp_secret:
+                record_event(
+                    request,
+                    action="auth.login",
+                    result="DENIED",
+                    reason_code="AUTH_MFA_NOT_ENROLLED",
+                    actor_hint=user.user_id,
+                )
+                raise AdminApiError(
+                    403,
+                    "AUTH_MFA_NOT_ENROLLED",
+                    "MFA enrollment is required before login.",
+                )
+            challenge_token = new_opaque_token()
+            issued_at = clock()
+            repo.save_mfa_challenge(
+                MfaChallenge(
+                    challenge_hash=token_hash(challenge_token),
+                    user_id=user.user_id,
+                    created_at=issued_at,
+                    expires_at=issued_at + timedelta(seconds=current_settings.mfa_challenge_seconds),
+                )
+            )
+            response = _success(
+                request,
+                {
+                    "status": "MFA_REQUIRED",
+                    "expires_in_seconds": current_settings.mfa_challenge_seconds,
+                },
+            )
+            set_mfa_cookie(response, challenge_token)
+            record_event(
+                request,
+                action="auth.login",
+                result="CHALLENGE",
+                reason_code="AUTH_MFA_REQUIRED",
+                actor_hint=user.user_id,
+            )
+            return response
+
+        # In password-only policy mode the password-authenticated session is the
+        # configured high-assurance session; downstream database capabilities
+        # must receive that assurance bit even though no TOTP challenge is shown.
+        _session, raw_token, csrf_token = issue_session(
+            request,
+            user,
+            mfa_assurance=not current_settings.require_login_mfa,
+        )
+        response = _success(
+            request,
+            {
+                "status": "AUTHENTICATED",
+                "csrf_token": csrf_token,
+                "user": configured_user_json(user),
+            },
+        )
+        set_session_cookie(response, raw_token)
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/mfa/verify")
+    async def verify_mfa(request: Request, payload: MfaVerifyRequest):
+        challenge_token = request.cookies.get(current_settings.mfa_cookie_name)
+        challenge_hash = token_hash(challenge_token) if challenge_token else ""
+        challenge = repo.get_mfa_challenge(challenge_hash)
+        checked_at = clock()
+        if challenge is None or challenge.consumed_at is not None or challenge.expires_at <= checked_at:
+            record_event(
+                request,
+                action="auth.mfa.verify",
+                result="DENIED",
+                reason_code="AUTH_MFA_CHALLENGE_INVALID",
+            )
+            raise AdminApiError(401, "AUTH_MFA_CHALLENGE_INVALID", "The MFA challenge is invalid.")
+        user = repo.get_user(challenge.user_id)
+        if user is None or not user.totp_secret:
+            record_event(
+                request,
+                action="auth.mfa.verify",
+                result="DENIED",
+                reason_code="AUTH_MFA_CHALLENGE_INVALID",
+            )
+            raise AdminApiError(401, "AUTH_MFA_CHALLENGE_INVALID", "The MFA challenge is invalid.")
+        counter = matching_totp_counter(user.totp_secret, payload.code, at=checked_at)
+        throttle_key = mfa_throttle_key(request, user.user_id)
+        if repo.is_login_throttled(throttle_key, checked_at):
+            raise AdminApiError(
+                429,
+                "AUTH_MFA_TEMPORARILY_LOCKED",
+                "MFA verification is temporarily unavailable for this account and client.",
+            )
+        if counter is None:
+            failure_result = repo.record_mfa_failure(
+                challenge_hash,
+                checked_at,
+                max_attempts=current_settings.mfa_failure_threshold,
+            )
+            account_locked = repo.record_login_failure(
+                throttle_key,
+                checked_at,
+                window_seconds=current_settings.mfa_failure_window_seconds,
+                threshold=current_settings.mfa_failure_threshold,
+                lock_seconds=current_settings.mfa_lock_seconds,
+            )
+            if failure_result == "LOCKED" or account_locked:
+                record_event(
+                    request,
+                    action="auth.mfa.verify",
+                    result="DENIED",
+                    reason_code="AUTH_MFA_TEMPORARILY_LOCKED",
+                    actor_hint=user.user_id,
+                )
+                raise AdminApiError(
+                    429,
+                    "AUTH_MFA_TEMPORARILY_LOCKED",
+                    "MFA verification is temporarily unavailable for this account and client.",
+                )
+            record_event(
+                request,
+                action="auth.mfa.verify",
+                result="DENIED",
+                reason_code="AUTH_MFA_CODE_INVALID",
+                actor_hint=user.user_id,
+            )
+            raise AdminApiError(401, "AUTH_MFA_CODE_INVALID", "The MFA code is invalid.")
+        result, completed_user = repo.complete_mfa_challenge(challenge_hash, counter, checked_at)
+        if result == "REPLAYED":
+            record_event(
+                request,
+                action="auth.mfa.verify",
+                result="DENIED",
+                reason_code="AUTH_MFA_CODE_REPLAYED",
+                actor_hint=user.user_id,
+            )
+            raise AdminApiError(409, "AUTH_MFA_CODE_REPLAYED", "The MFA code was already used.")
+        if result != "ACCEPTED" or completed_user is None:
+            record_event(
+                request,
+                action="auth.mfa.verify",
+                result="DENIED",
+                reason_code="AUTH_MFA_CHALLENGE_INVALID",
+                actor_hint=user.user_id,
+            )
+            raise AdminApiError(401, "AUTH_MFA_CHALLENGE_INVALID", "The MFA challenge is invalid.")
+        repo.clear_login_failures(throttle_key)
+        _session, raw_token, csrf_token = issue_session(request, completed_user, mfa_assurance=True)
+        response = _success(
+            request,
+            {
+                "status": "AUTHENTICATED",
+                "csrf_token": csrf_token,
+                "user": configured_user_json(completed_user),
+            },
+        )
+        response.delete_cookie(
+            current_settings.mfa_cookie_name,
+            path="/",
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        set_session_cookie(response, raw_token)
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/mfa/enroll/start")
+    async def start_mfa_enrollment(
+        request: Request,
+        payload: MfaEnrollStartRequest,
+        principal=write_dependency,
+    ):
+        if not verify_admin_password(principal.user.password_hash, payload.password):
+            record_event(
+                request,
+                action="auth.mfa.enroll.start",
+                result="DENIED",
+                reason_code="AUTH_INVALID_CREDENTIALS",
+                actor_hint=principal.user.user_id,
+            )
+            raise AdminApiError(401, "AUTH_INVALID_CREDENTIALS", "The credentials are invalid.")
+        secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+        run_iam(
+            lambda: repo.start_mfa_enrollment(
+                actor_id=principal.user.user_id,
+                secret=secret,
+                at=clock(),
+                command=iam_command(
+                    request,
+                    principal,
+                    route_key="iam.mfa.enroll.start",
+                    safe_body={"password_reauthenticated": True},
+                    reason_code="MFA_ENROLLMENT_STARTED",
+                    target_hint=principal.user.user_id,
+                ),
+            )
+        )
+        issuer = "华海AI农业物联网管理后台"
+        encoded_issuer = quote(issuer, safe="")
+        encoded_account = quote(principal.user.login_name, safe="")
+        otpauth_uri = (
+            f"otpauth://totp/{encoded_issuer}:{encoded_account}"
+            f"?secret={secret}&issuer={encoded_issuer}&algorithm=SHA1&digits=6&period=30"
+        )
+        return _success(
+            request,
+            {
+                "status": "PENDING_CONFIRMATION",
+                "secret": secret,
+                "algorithm": "SHA1",
+                "digits": 6,
+                "period_seconds": 30,
+                "otpauth_uri": otpauth_uri,
+            },
+        )
+
+    @app.post(f"{API_PREFIX}/auth/mfa/enroll/confirm")
+    async def confirm_mfa_enrollment(
+        request: Request,
+        payload: MfaEnrollConfirmRequest,
+        principal=write_dependency,
+    ):
+        pending_secret = repo.get_pending_mfa_secret(actor_id=principal.user.user_id)
+        if not pending_secret:
+            raise AdminApiError(409, "MFA_ENROLLMENT_NOT_PENDING", "No enrollment is pending.")
+        checked_at = clock()
+        counter = matching_totp_counter(pending_secret, payload.code, at=checked_at)
+        if counter is None:
+            record_event(
+                request,
+                action="auth.mfa.enroll.confirm",
+                result="DENIED",
+                reason_code="AUTH_MFA_CODE_INVALID",
+                actor_hint=principal.user.user_id,
+            )
+            raise AdminApiError(401, "AUTH_MFA_CODE_INVALID", "The MFA code is invalid.")
+        recovery_codes = tuple(secrets.token_urlsafe(10) for _ in range(8))
+        run_iam(
+            lambda: repo.confirm_mfa_enrollment(
+                actor_id=principal.user.user_id,
+                accepted_counter=counter,
+                recovery_code_hashes=tuple(token_hash(value) for value in recovery_codes),
+                at=checked_at,
+                command=iam_command(
+                    request,
+                    principal,
+                    route_key="iam.mfa.enroll.confirm",
+                    safe_body={"counter": counter, "recovery_code_count": len(recovery_codes)},
+                    reason_code="MFA_ENROLLMENT_CONFIRMED",
+                    target_hint=principal.user.user_id,
+                ),
+            )
+        )
+        response = _success(
+            request,
+            {
+                "status": "ENROLLED_SIGN_IN_REQUIRED",
+                "recovery_codes": list(recovery_codes),
+            },
+        )
+        response.delete_cookie(
+            current_settings.session_cookie_name,
+            path="/",
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/mfa/recovery/verify")
+    async def verify_mfa_recovery(request: Request, payload: MfaRecoveryVerifyRequest):
+        challenge_token = request.cookies.get(current_settings.mfa_cookie_name)
+        challenge_hash = token_hash(challenge_token) if challenge_token else ""
+        challenge = repo.get_mfa_challenge(challenge_hash)
+        checked_at = clock()
+        if challenge is None or challenge.consumed_at is not None or challenge.expires_at <= checked_at:
+            record_event(
+                request,
+                action="auth.mfa.recovery.verify",
+                result="DENIED",
+                reason_code="AUTH_MFA_RECOVERY_INVALID",
+            )
+            raise AdminApiError(401, "AUTH_MFA_RECOVERY_INVALID", "The recovery code is invalid.")
+        throttle_key = mfa_throttle_key(request, challenge.user_id)
+        if repo.is_login_throttled(throttle_key, checked_at):
+            raise AdminApiError(
+                429,
+                "AUTH_MFA_TEMPORARILY_LOCKED",
+                "MFA verification is temporarily unavailable for this account and client.",
+            )
+        candidate_user = repo.get_user(challenge.user_id)
+        if candidate_user is None:
+            result, completed_user = "INVALID", None
+            raw_token = ""
+            csrf_token = ""
+        else:
+            recovery_session, raw_token, csrf_token = build_session(
+                request, candidate_user, mfa_assurance=True
+            )
+            result, completed_user = repo.consume_recovery_code(
+                challenge_hash,
+                token_hash(payload.recovery_code),
+                recovery_session,
+                checked_at,
+            )
+        if result != "ACCEPTED" or completed_user is None:
+            failure_result = repo.record_mfa_failure(
+                challenge_hash,
+                checked_at,
+                max_attempts=current_settings.mfa_failure_threshold,
+            )
+            account_locked = repo.record_login_failure(
+                throttle_key,
+                checked_at,
+                window_seconds=current_settings.mfa_failure_window_seconds,
+                threshold=current_settings.mfa_failure_threshold,
+                lock_seconds=current_settings.mfa_lock_seconds,
+            )
+            reason = (
+                "AUTH_MFA_TEMPORARILY_LOCKED"
+                if failure_result == "LOCKED" or account_locked
+                else "AUTH_MFA_RECOVERY_INVALID"
+            )
+            record_event(
+                request,
+                action="auth.mfa.recovery.verify",
+                result="DENIED",
+                reason_code=reason,
+                actor_hint=challenge.user_id,
+            )
+            if reason == "AUTH_MFA_TEMPORARILY_LOCKED":
+                raise AdminApiError(
+                    429,
+                    reason,
+                    "MFA verification is temporarily unavailable for this account and client.",
+                )
+            raise AdminApiError(401, reason, "The recovery code is invalid.")
+        repo.clear_login_failures(throttle_key)
+        record_event(
+            request,
+            action="auth.mfa.recovery.verify",
+            result="SUCCESS",
+            reason_code="AUTH_MFA_RECOVERY_ACCEPTED",
+            actor_hint=completed_user.user_id,
+        )
+        record_event(
+            request,
+            action="auth.session.create",
+            result="SUCCESS",
+            reason_code="AUTH_SESSION_CREATED",
+            actor_hint=completed_user.user_id,
+        )
+        response = _success(
+            request,
+            {
+                "status": "AUTHENTICATED",
+                "csrf_token": csrf_token,
+                "user": configured_user_json(completed_user),
+            },
+        )
+        response.delete_cookie(
+            current_settings.mfa_cookie_name,
+            path="/",
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        set_session_cookie(response, raw_token)
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/refresh")
+    async def refresh(request: Request):
+        principal = require_session(request, csrf=True)
+        refreshed_at = clock()
+        new_raw_token = new_opaque_token()
+        new_csrf = new_opaque_token()
+        replacement = replace(
+            principal.session,
+            token_hash=token_hash(new_raw_token),
+            csrf_hash=token_hash(new_csrf),
+            last_seen_at=refreshed_at,
+            idle_expires_at=min(
+                refreshed_at + timedelta(seconds=current_settings.session_idle_seconds),
+                principal.session.absolute_expires_at,
+            ),
+            rotated_from_hash=token_hash(principal.raw_token),
+        )
+        rotation = repo.rotate_session(token_hash(principal.raw_token), replacement, refreshed_at)
+        if rotation == "REUSED":
+            raise AdminApiError(
+                401,
+                "AUTH_SESSION_TOKEN_REUSED",
+                "The session family has been revoked.",
+            )
+        if rotation != "ROTATED":
+            raise AdminApiError(409, "AUTH_SESSION_ROTATION_CONFLICT", "Session rotation failed.")
+        record_event(
+            request,
+            action="auth.session.rotate",
+            result="SUCCESS",
+            reason_code="AUTH_SESSION_ROTATED",
+            actor_hint=principal.user.user_id,
+        )
+        response = _success(request, {"status": "AUTHENTICATED", "csrf_token": new_csrf})
+        set_session_cookie(response, new_raw_token)
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/session/bootstrap")
+    async def bootstrap_session(request: Request):
+        principal = require_session(request)
+        new_csrf = new_opaque_token()
+        updated = repo.replace_session_csrf(
+            principal.session.session_id,
+            token_hash(new_csrf),
+            clock(),
+        )
+        if updated is None:
+            raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
+        record_event(
+            request,
+            action="auth.session.bootstrap",
+            result="SUCCESS",
+            reason_code="AUTH_SESSION_BOOTSTRAPPED",
+            actor_hint=principal.user.user_id,
+        )
+        return _success(
+            request,
+            {
+                "status": "AUTHENTICATED",
+                "csrf_token": new_csrf,
+                "user": configured_user_json(principal.user),
+            },
+        )
+
+    @app.post(f"{API_PREFIX}/auth/logout")
+    async def logout(request: Request):
+        principal = require_session(request, csrf=True)
+        repo.revoke_session(token_hash(principal.raw_token), clock())
+        record_event(
+            request,
+            action="auth.logout",
+            result="SUCCESS",
+            reason_code="AUTH_SESSION_REVOKED",
+            actor_hint=principal.user.user_id,
+        )
+        response = _success(request, {"status": "SIGNED_OUT"})
+        response.delete_cookie(
+            current_settings.session_cookie_name,
+            path="/",
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/password/change")
+    async def change_password(request: Request, payload: PasswordChangeRequest):
+        principal = require_session(request, csrf=True)
+        if not verify_admin_password(principal.user.password_hash, payload.current_password):
+            record_event(
+                request,
+                action="auth.password.change",
+                result="DENIED",
+                reason_code="AUTH_INVALID_CREDENTIALS",
+                actor_hint=principal.user.user_id,
+            )
+            raise AdminApiError(401, "AUTH_INVALID_CREDENTIALS", "The credentials are invalid.")
+        if verify_admin_password(principal.user.password_hash, payload.new_password):
+            raise AdminApiError(422, "AUTH_PASSWORD_REUSE", "The new password must be different.")
+        try:
+            validate_new_admin_password(payload.new_password)
+            new_hash = hash_admin_password(payload.new_password)
+        except ValueError as exc:
+            raise AdminApiError(
+                422, "AUTH_PASSWORD_POLICY", "The new password does not meet policy."
+            ) from exc
+        changed_at = clock()
+        event = SecurityAuditEvent(
+            event_id=uuid.uuid4().hex,
+            trace_id=_trace_id(request),
+            actor_hint=principal.user.user_id,
+            action="auth.password.change",
+            target_hint=principal.user.user_id,
+            result="SUCCESS",
+            reason_code="AUTH_PASSWORD_CHANGED",
+            occurred_at=changed_at,
+            remote_address=request.client.host if request.client else None,
+            user_agent_hash=user_agent_hash(request.headers.get("user-agent")),
+        )
+        try:
+            _updated, revoked = repo.change_password(
+                user_id=principal.user.user_id,
+                expected_password_hash=principal.user.password_hash,
+                new_password_hash=new_hash,
+                at=changed_at,
+                audit_event=event,
+            )
+        except MetadataRepositoryError as exc:
+            raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
+        response = _success(
+            request,
+            {"status": "PASSWORD_CHANGED_SIGN_IN_REQUIRED", "revoked_sessions": revoked},
+        )
+        response.delete_cookie(
+            current_settings.session_cookie_name,
+            path="/",
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    @app.post(f"{API_PREFIX}/auth/sessions/revoke-all")
+    async def revoke_all_sessions(request: Request):
+        principal = require_session(request, csrf=True)
+        count = repo.revoke_user_sessions(principal.user.user_id, clock())
+        record_event(
+            request,
+            action="auth.session.revoke_all",
+            result="SUCCESS",
+            reason_code="AUTH_SESSIONS_REVOKED",
+            actor_hint=principal.user.user_id,
+        )
+        response = _success(request, {"revoked_sessions": count})
+        response.delete_cookie(
+            current_settings.session_cookie_name,
+            path="/",
+            secure=current_settings.cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    @app.get(f"{API_PREFIX}/me")
+    async def me(request: Request, principal=authenticated_dependency):
+        return _success(
+            request,
+            {
+                **configured_user_json(principal.user),
+                "mfa_assurance": principal.session.mfa_assurance,
+                "session_absolute_expires_at": principal.session.absolute_expires_at.isoformat(),
+            },
+        )
+
+    @app.get(f"{API_PREFIX}/users")
+    def users(
+        request: Request,
+        principal=authenticated_dependency,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None, max_length=256),
+        organization_id: str | None = Query(default=None, max_length=128),
+        status: Annotated[UserStatus | None, Query()] = None,
+    ):
+        require_iam_admin(request, principal, action="iam.user.read")
+        if organization_id and not can_access_organization(principal.user, organization_id):
+            deny_scope(request, principal, organization_id=organization_id)
+        after_user_id: str | None = None
+        if cursor:
+            try:
+                padding = "=" * ((4 - len(cursor) % 4) % 4)
+                after_user_id = base64.urlsafe_b64decode(cursor + padding).decode("utf-8")
+            except (ValueError, UnicodeDecodeError, binascii.Error) as exc:
+                raise AdminApiError(422, "CURSOR_INVALID", "The pagination cursor is invalid.") from exc
+        page, next_user_id = run_iam(
+            lambda: repo.page_managed_users(
+                actor_id=principal.user.user_id,
+                after_user_id=after_user_id,
+                limit=limit,
+                organization_id=organization_id,
+                status=status,
+            )
+        )
+        next_cursor = (
+            base64.urlsafe_b64encode(next_user_id.encode("utf-8")).decode("ascii").rstrip("=")
+            if next_user_id
+            else None
+        )
+        return _page_success(request, [_managed_user_json(item) for item in page], next_cursor)
+
+    @app.post(f"{API_PREFIX}/users")
+    async def create_user(request: Request, payload: UserCreateRequest, principal=write_dependency):
+        require_iam_admin(request, principal, action="iam.user.create")
+        safe_body = {
+            "login_name": payload.login_name,
+            "display_name": payload.display_name,
+            "organization_ids": sorted(payload.organization_ids),
+            "station_ids": sorted(payload.station_ids),
+            "password_supplied": True,
+        }
+        result = run_iam(
+            lambda: repo.create_managed_user(
+                actor_id=principal.user.user_id,
+                login_name=payload.login_name,
+                display_name=payload.display_name,
+                password_hash=hash_admin_password(payload.password),
+                organization_ids=payload.organization_ids,
+                station_ids=payload.station_ids,
+                command=iam_command(
+                    request,
+                    principal,
+                    route_key="iam.user.create",
+                    safe_body=safe_body,
+                    reason_code="IAM_USER_CREATED",
+                    target_hint=payload.login_name,
+                    idempotent=True,
+                ),
+            )
+        )
+        response = _success(request, _managed_user_json(result.value), status_code=201)
+        response.headers["ETag"] = f'"{result.value.version}"'
+        if result.replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+        return response
+
+    @app.get(f"{API_PREFIX}/users/{{user_id}}")
+    async def user_detail(user_id: str, request: Request, principal=authenticated_dependency):
+        require_iam_admin(request, principal, action="iam.user.read")
+        item = run_iam(lambda: repo.get_managed_user(user_id, actor_id=principal.user.user_id))
+        if item is None:
+            raise AdminApiError(404, "RESOURCE_NOT_FOUND", "The user was not found.")
+        response = _success(request, _managed_user_json(item))
+        response.headers["ETag"] = f'"{item.version}"'
+        return response
+
+    @app.patch(f"{API_PREFIX}/users/{{user_id}}")
+    async def patch_user(
+        user_id: str, request: Request, payload: UserPatchRequest, principal=write_dependency
+    ):
+        require_iam_admin(request, principal, action="iam.user.update")
+        if payload.display_name is None and payload.target_status is None:
+            raise AdminApiError(422, "PATCH_EMPTY", "At least one safe field is required.")
+        version = expected_user_version(request, payload.version)
+        result = run_iam(
+            lambda: repo.update_managed_user(
+                user_id,
+                actor_id=principal.user.user_id,
+                expected_version=version,
+                display_name=payload.display_name,
+                target_status=payload.target_status,
+                command=iam_command(
+                    request,
+                    principal,
+                    route_key="iam.user.update",
+                    safe_body={
+                        "display_name": payload.display_name,
+                        "target_status": payload.target_status,
+                        "version": version,
+                    },
+                    reason_code="IAM_USER_UPDATED",
+                    target_hint=user_id,
+                ),
+            )
+        )
+        response = _success(request, _managed_user_json(result.value))
+        response.headers["ETag"] = f'"{result.value.version}"'
+        return response
+
+    @app.post(f"{API_PREFIX}/users/{{user_id}}/roles")
+    async def request_user_role(
+        user_id: str, request: Request, payload: UserRoleRequest, principal=write_dependency
+    ):
+        require_iam_admin(request, principal, action="iam.role.assign")
+        expires_at = payload.expires_at or (clock() + timedelta(hours=1))
+        safe_body = payload.model_dump(mode="json")
+        result = run_iam(
+            lambda: repo.create_user_role_change_request(
+                user_id,
+                actor_id=principal.user.user_id,
+                role=payload.role_code,
+                organization_ids=payload.organization_ids,
+                station_ids=payload.station_ids,
+                valid_until=payload.valid_until,
+                reason=payload.reason,
+                base_version=payload.base_version,
+                expires_at=expires_at,
+                command=iam_command(
+                    request,
+                    principal,
+                    route_key="iam.role.assign",
+                    safe_body=safe_body,
+                    reason_code="IAM_ROLE_CHANGE_REQUEST_CREATED",
+                    target_hint=user_id,
+                    organization_id=next(iter(sorted(payload.organization_ids)), None),
+                    idempotent=True,
+                ),
+            )
+        )
+        from .phase2 import _change_request_json
+
+        response = _success(request, _change_request_json(result.value), status_code=201)
+        response.headers["ETag"] = f'"{result.value.version}"'
+        if result.replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+        return response
+
+    @app.post(f"{API_PREFIX}/users/{{user_id}}/revoke-sessions")
+    async def revoke_user_sessions(user_id: str, request: Request, principal=write_dependency):
+        require_iam_admin(request, principal, action="iam.session.revoke")
+        target = run_iam(lambda: repo.get_managed_user(user_id, actor_id=principal.user.user_id))
+        if target is None:
+            raise AdminApiError(404, "RESOURCE_NOT_FOUND", "The user was not found.")
+        result = run_iam(
+            lambda: repo.revoke_managed_user_sessions(
+                user_id,
+                actor_id=principal.user.user_id,
+                at=clock(),
+                command=iam_command(
+                    request,
+                    principal,
+                    route_key="iam.session.revoke",
+                    safe_body={"user_id": user_id},
+                    reason_code="AUTH_SESSIONS_REVOKED",
+                    target_hint=user_id,
+                ),
+            )
+        )
+        count = result.value
+        record_event(
+            request,
+            action="iam.session.revoke",
+            result="SUCCESS",
+            reason_code="AUTH_SESSIONS_REVOKED",
+            actor_hint=principal.user.user_id,
+            target_hint=user_id,
+        )
+        response = _success(request, {"user_id": user_id, "revoked_sessions": count})
+        if user_id == principal.user.user_id:
+            response.delete_cookie(
+                current_settings.session_cookie_name,
+                path="/",
+                secure=current_settings.cookie_secure,
+                httponly=True,
+                samesite="strict",
+            )
+        return response
+
+    @app.get(f"{API_PREFIX}/roles")
+    def roles(request: Request, principal=authenticated_dependency):
+        return _success(request, run_iam(lambda: repo.list_role_catalog(actor_id=principal.user.user_id)))
+
+    @app.get(f"{API_PREFIX}/permissions")
+    def permissions(request: Request, principal=authenticated_dependency):
+        return _success(
+            request, run_iam(lambda: repo.list_permission_catalog(actor_id=principal.user.user_id))
+        )
+
+    @app.get(f"{API_PREFIX}/organizations")
+    def organizations(
+        request: Request,
+        principal=authenticated_dependency,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None, max_length=256),
+        status: Annotated[OrganizationStatus | None, Query()] = None,
+    ):
+        visible = [
+            item
+            for item in repo.list_organizations()
+            if can_access_organization(principal.user, item.organization_id)
+            and (status is None or item.status == status)
+        ]
+        page, next_cursor = _cursor_page(
+            visible,
+            key=lambda item: item.organization_id,
+            cursor=cursor,
+            limit=limit,
+        )
+        return _page_success(request, [_organization_json(item) for item in page], next_cursor)
+
+    @app.get(f"{API_PREFIX}/organizations/{{organization_id}}")
+    async def organization_detail(
+        organization_id: str,
+        request: Request,
+        principal=authenticated_dependency,
+    ):
+        item = repo.get_organization(organization_id)
+        if item is None:
+            raise AdminApiError(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
+        if not can_access_organization(principal.user, item.organization_id):
+            deny_scope(request, principal, organization_id=item.organization_id)
+        return _success(request, _organization_json(item))
+
+    @app.get(f"{API_PREFIX}/stations")
+    def stations(
+        request: Request,
+        principal=authenticated_dependency,
+        organization_id: str | None = Query(default=None, max_length=128),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None, max_length=256),
+        status: Annotated[StationStatus | None, Query()] = None,
+    ):
+        if organization_id and not can_access_organization(principal.user, organization_id):
+            deny_scope(request, principal, organization_id=organization_id)
+        visible = [
+            item
+            for item in repo.list_stations()
+            if (organization_id is None or item.organization_id == organization_id)
+            and (status is None or item.status == status)
+            and can_access_station(principal.user, item)
+        ]
+        page, next_cursor = _cursor_page(
+            visible,
+            key=lambda item: item.station_id,
+            cursor=cursor,
+            limit=limit,
+        )
+        return _page_success(request, [_station_json(item) for item in page], next_cursor)
+
+    @app.get(f"{API_PREFIX}/stations/{{station_id}}")
+    async def station_detail(
+        station_id: str,
+        request: Request,
+        principal=authenticated_dependency,
+    ):
+        item = repo.get_station(station_id)
+        if item is None:
+            raise AdminApiError(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
+        if not can_access_station(principal.user, item):
+            deny_scope(
+                request,
+                principal,
+                organization_id=item.organization_id,
+                station_id=item.station_id,
+            )
+        return _success(request, _station_json(item))
+
+    @app.get(f"{API_PREFIX}/overview")
+    async def overview(
+        request: Request,
+        principal=authenticated_dependency,
+        organization_id: str | None = Query(default=None, max_length=128),
+    ):
+        if organization_id and not can_access_organization(principal.user, organization_id):
+            deny_scope(request, principal, organization_id=organization_id)
+        organizations_all = [
+            item
+            for item in repo.list_organizations()
+            if can_access_organization(principal.user, item.organization_id)
+            and (organization_id is None or item.organization_id == organization_id)
+        ]
+        visible_org_ids = {item.organization_id for item in organizations_all}
+        stations_all = [
+            item
+            for item in repo.list_stations()
+            if item.organization_id in visible_org_ids and can_access_station(principal.user, item)
+        ]
+        test_station_count = sum(1 for item in stations_all if item.source_type == "TEST_GENERATOR")
+        verified_field_count = sum(1 for item in stations_all if item.field_telemetry_verified)
+        return _success(
+            request,
+            {
+                "repository_mode": repo.mode,
+                "organization_count": len(organizations_all),
+                "station_count": len(stations_all),
+                "gateway_count": sum(item.gateway_count for item in stations_all),
+                "sensor_count": sum(item.sensor_count for item in stations_all),
+                "batch_count": sum(item.batch_count for item in stations_all),
+                "data_truth": {
+                    "test_generator_station_count": test_station_count,
+                    "field_telemetry_verified_station_count": verified_field_count,
+                    "test_data_label": "测试数据（非现场传感器事实）",
+                    "may_claim_live_field_telemetry": bool(stations_all)
+                    and verified_field_count == len(stations_all),
+                },
+                "control_boundary": {
+                    "feeding_dispatch_registered": False,
+                    "device_receipt_registered": False,
+                    "remote_emergency_stop_registered": False,
+                },
+            },
+        )
+
+    @app.get(f"{API_PREFIX}/audit-logs")
+    async def audit_logs(
+        request: Request,
+        principal=authenticated_dependency,
+        organization_id: str | None = Query(default=None, max_length=128),
+        station_id: str | None = Query(default=None, max_length=128),
+        limit: int = Query(default=50, ge=1, le=200),
+    ):
+        require_global_auditor(request, principal)
+        events = [
+            event
+            for event in repo.list_audit_events()
+            if (organization_id is None or event.organization_id == organization_id)
+            and (station_id is None or event.station_id == station_id)
+        ][:limit]
+        return _success(
+            request,
+            [
+                {
+                    **asdict(event),
+                    "occurred_at": event.occurred_at.isoformat(),
+                }
+                for event in events
+            ],
+        )
+
+    install_phase2_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
+        can_access_organization=can_access_organization,
+        can_access_station=can_access_station,
+    )
+    install_phase3_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
+        can_access_station=can_access_station,
+    )
+    install_phase4_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
+        can_access_station=can_access_station,
+    )
+    install_phase5_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
+        can_access_organization=can_access_organization,
+        can_access_station=can_access_station,
+    )
+    install_operations_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
+        can_access_organization=can_access_organization,
+        can_access_station=can_access_station,
+    )
+
+    return app
+
+
+__all__ = [
+    "API_PREFIX",
+    "AdminSettings",
+    "MFA_COOKIE",
+    "SESSION_COOKIE",
+    "create_admin_app",
+]

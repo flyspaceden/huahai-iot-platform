@@ -1,0 +1,18 @@
+[Unit]
+Description=Reconcile expired Huahai MQTT device credentials
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=huahai-mqtt-provisioner
+Group=huahai-mqtt-provisioner
+EnvironmentFile=/etc/huahai-mqtt/provisioner.env
+WorkingDirectory=/opt/huahai-iot-platform
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot.mqtt_identity_expiry --host ${HUAI_MQTT_HOST} --port ${HUAI_MQTT_PORT} --ca-file ${HUAI_MQTT_CA_FILE} --username ${HUAI_MQTT_CONTROL_USERNAME} --client-id ${HUAI_MQTT_CONTROL_CLIENT_ID} --password-file ${HUAI_MQTT_CONTROL_PASSWORD_FILE}
+TimeoutStartSec=180
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+

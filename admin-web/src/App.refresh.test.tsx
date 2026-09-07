@@ -1,0 +1,231 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { AdminSnapshot } from './types'
+import App from './App'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { adminApi } = vi.hoisted(() => ({
+  adminApi: {
+    mode: 'api' as const,
+    login: vi.fn(),
+    verifyMfa: vi.fn(),
+    verifyMfaRecovery: vi.fn(),
+    restoreSession: vi.fn(),
+    refreshSession: vi.fn(),
+    logout: vi.fn(),
+    changePassword: vi.fn(),
+    getSnapshot: vi.fn(),
+    read: vi.fn(),
+    mutate: vi.fn(),
+    prepareFeedingCommand: vi.fn(),
+    clearLocalSession: vi.fn(),
+  },
+}))
+vi.mock('./api', () => ({ adminApi }))
+
+const snapshot = (name: string): AdminSnapshot => ({
+  organizations: [],
+  stations: [{ code: 'S-1', name, organization: '组织', status: 'ACTIVE', source: 'DEVICE', freshness: '刚刚', gatewayCount: 1, sensorCount: 1 }],
+  gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [],
+  moduleAvailability: { gateways: true, sensors: true, approvals: false, advice: true, feeding: true, audit: true, identity: false, batches: true, inspections: true, telemetry: true, ingress: false, security: true, corrections: true, protocol: true, health: true, recovery: false },
+})
+
+async function signIn() {
+  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
+  fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'viewer' } })
+  fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+  await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
+  fireEvent.change(screen.getByLabelText('6 位验证代码'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: '验证并进入' }))
+  await screen.findByRole('heading', { name: '运营总览' })
+}
+
+describe('API 快照刷新', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    adminApi.login.mockResolvedValue({ mfaRequired: true })
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '只读用户', roles: ['VIEWER'] })
+    adminApi.verifyMfaRecovery.mockResolvedValue({ displayName: '只读用户', roles: ['VIEWER'] })
+    adminApi.restoreSession.mockResolvedValue(null)
+    adminApi.refreshSession.mockResolvedValue(undefined)
+    adminApi.logout.mockResolvedValue(undefined)
+    adminApi.changePassword.mockResolvedValue(undefined)
+    adminApi.prepareFeedingCommand.mockRejectedValue(new Error('CONTROL_ROUTE_NOT_REGISTERED'))
+    adminApi.mutate.mockResolvedValue({})
+    adminApi.read.mockResolvedValue({})
+    adminApi.getSnapshot.mockReset()
+    adminApi.getSnapshot.mockResolvedValue(snapshot('基地一'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.clearAllMocks()
+  })
+
+  it('每30秒刷新一次，后台刷新失败时保留已有数据并提示', async () => {
+    render(<App />)
+    await signIn()
+    await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1))
+
+    adminApi.getSnapshot.mockRejectedValueOnce(new Error('ADMIN_NETWORK_UNAVAILABLE'))
+    await act(async () => {
+      vi.advanceTimersByTime(30_000)
+      await Promise.resolve()
+    })
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('heading', { name: '基地一' })).toBeInTheDocument()
+    expect(screen.getByText(/数据刷新失败，当前仍保留上一次数据/)).toBeInTheDocument()
+  })
+
+  it('同一刷新请求未完成时不并发发起下一次请求', async () => {
+    let resolveRefresh!: (value: AdminSnapshot) => void
+    adminApi.getSnapshot.mockReset()
+    adminApi.getSnapshot.mockResolvedValueOnce(snapshot('基地一')).mockImplementationOnce(() => new Promise<AdminSnapshot>((resolve) => { resolveRefresh = resolve }))
+    render(<App />)
+    await signIn()
+    await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1))
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveRefresh(snapshot('基地二')); await Promise.resolve() })
+    expect(screen.getByRole('heading', { name: '基地二' })).toBeInTheDocument()
+  })
+
+  it('基地来源缺失时显示来源不可用，不回退为测试数据', async () => {
+    const missingSource = snapshot('基地一')
+    missingSource.stations[0] = { ...missingSource.stations[0], source: undefined as never }
+    adminApi.getSnapshot.mockReset()
+    adminApi.getSnapshot.mockResolvedValue(missingSource)
+    render(<App />)
+    await signIn()
+    expect(screen.getAllByText('来源待补充').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/测试生成数据/)).not.toBeInTheDocument()
+  })
+
+  it('经营主体表单按真实 API 契约提交并触发刷新', async () => {
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    fireEvent.click(await screen.findByText('新建经营主体'))
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '新组织' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations', 'POST', { name: '新组织' }, expect.objectContaining({ version: undefined })))
+  })
+
+  it('MFA 登录可以切换到恢复码且错误文案不泄露服务端原因码', async () => {
+    render(<App />)
+    await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+    await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '改用恢复码' }))
+    fireEvent.change(screen.getByLabelText('一次性恢复码'), { target: { value: 'recovery-code' } })
+    adminApi.verifyMfaRecovery.mockRejectedValueOnce(new Error('AUTH_MFA_RECOVERY_INVALID'))
+    fireEvent.click(screen.getByRole('button', { name: '验证并进入' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('验证失败，请检查凭据或验证码后重试')
+    expect(adminApi.verifyMfaRecovery).toHaveBeenCalledWith('recovery-code')
+    expect(screen.queryByText(/AUTH_/)).not.toBeInTheDocument()
+  })
+
+  it('生产API返回直接认证时不显示六位验证码页面', async () => {
+    adminApi.login.mockResolvedValueOnce({
+      mfaRequired: false,
+      user: { displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] },
+    })
+    render(<App />)
+    await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'admin' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+    await screen.findByRole('heading', { name: '运营总览' })
+    expect(screen.queryByLabelText('6 位验证代码')).not.toBeInTheDocument()
+  })
+
+  it('会话被撤销时自动返回登录页，不显示管理数据不可用', async () => {
+    render(<App />)
+    await signIn()
+    await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1))
+    adminApi.getSnapshot.mockRejectedValueOnce(Object.assign(new Error('会话已失效'), { reasonCode: 'AUTH_SESSION_REVOKED' }))
+    await act(async () => {
+      vi.advanceTimersByTime(30_000)
+      await Promise.resolve()
+    })
+    expect(await screen.findByRole('heading', { name: '进入受控运营工作区' })).toBeInTheDocument()
+    expect(screen.queryByText('管理数据暂不可用')).not.toBeInTheDocument()
+    expect(adminApi.clearLocalSession).toHaveBeenCalled()
+  })
+
+  it('检测档案使用中文结构化字段，不要求填写JSON', async () => {
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    const data = snapshot('基地一')
+    data.batches = [{ id: 'batch-1', internalId: 'batch-1', stationId: 'station-1', stationCode: 'S-1', name: '鲈鱼首批', species: '鲈鱼', status: '进行中', startedAt: '2026-09-01T00:00:00Z', source: 'ADMIN_MANAGED' }]
+    adminApi.getSnapshot.mockResolvedValue(data)
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '检测档案' }))
+    fireEvent.click(await screen.findByText('新建检测档案'))
+    expect(screen.queryByText('检测结果 JSON')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: /生产批次/ }), { target: { value: 'batch-1' } })
+    fireEvent.change(screen.getByLabelText('检测项目'), { target: { value: '水质检测' } })
+    fireEvent.change(screen.getByLabelText('检测结论'), { target: { value: 'PASS' } })
+    fireEvent.change(screen.getByLabelText('结论说明'), { target: { value: '指标符合要求' } })
+    fireEvent.change(screen.getByLabelText('结果来源'), { target: { value: 'LAB' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/inspections', 'POST', {
+      batch_id: 'batch-1',
+      source_type: 'LAB',
+      result_payload: expect.objectContaining({ item: '水质检测', result: 'PASS', conclusion: '指标符合要求' }),
+    }, expect.objectContaining({ version: undefined })))
+  })
+
+  it('多个传感器只显示一组维护面板', async () => {
+    const sensors = snapshot('基地一')
+    sensors.sensors = [
+      { code: 'sensor-1', name: '溶解氧传感器', stationCode: 'S-1', metric: '41206 · 溶解氧 mg/L', value: '6.8', status: '正常', calibration: '已标定', freshness: '刚刚', source: 'DEVICE', version: 1 },
+      { code: 'sensor-2', name: '水温传感器', stationCode: 'S-1', metric: '41201 · 水温 ℃', value: '24.1', status: '正常', calibration: '已标定', freshness: '刚刚', source: 'DEVICE', version: 1 },
+    ]
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockReset()
+    adminApi.getSnapshot.mockResolvedValue(sensors)
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '传感器' }))
+    expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: '状态与高级维护' })[0])
+    expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
+    expect(await screen.findAllByText('变更传感器状态')).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '正式提交（证据服务待接入）' })).toHaveLength(1)
+  })
+
+  it('提交操作时会话失效也立即返回登录页', async () => {
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.mutate.mockRejectedValueOnce(Object.assign(new Error('会话已失效'), { reasonCode: 'AUTH_SESSION_REVOKED' }))
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    fireEvent.click(await screen.findByText('新建经营主体'))
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '新组织' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+    expect(await screen.findByRole('heading', { name: '进入受控运营工作区' })).toBeInTheDocument()
+    expect(screen.queryByText(/AUTH_SESSION_REVOKED/)).not.toBeInTheDocument()
+  })
+
+  it('修改密码是用户主动操作，成功后清理会话并返回登录页', async () => {
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    const passwordDialog = await screen.findByRole('dialog', { name: '修改密码' })
+    expect(passwordDialog).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('当前密码'), { target: { value: '123456Huahai!' } })
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'short' } })
+    fireEvent.change(screen.getByLabelText('再次输入新密码'), { target: { value: 'short' } })
+    fireEvent.click(within(passwordDialog).getByRole('button', { name: '修改密码' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('至少12位')
+    expect(adminApi.changePassword).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'Huahai-Admin-2026!' } })
+    fireEvent.change(screen.getByLabelText('再次输入新密码'), { target: { value: 'Huahai-Admin-2026!' } })
+    fireEvent.click(within(passwordDialog).getByRole('button', { name: '修改密码' }))
+    await waitFor(() => expect(adminApi.changePassword).toHaveBeenCalledWith({ currentPassword: '123456Huahai!', newPassword: 'Huahai-Admin-2026!' }))
+    expect(await screen.findByRole('heading', { name: '进入受控运营工作区' })).toBeInTheDocument()
+  })
+})

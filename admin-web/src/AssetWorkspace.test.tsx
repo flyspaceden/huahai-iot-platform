@@ -1,0 +1,91 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { AssetWorkspace } from './AssetWorkspace'
+import type { AdminSnapshot } from './types'
+import { StrictMode } from 'react'
+const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
+vi.mock('./api', () => ({ adminApi: { mode: 'api', mutate } }))
+function fixture(): AdminSnapshot {
+  return {
+    organizations: [{ id: 'org-id', name: '华海', status: 'ACTIVE', source: 'ADMIN_MANAGED' }],
+    stations: ['甲', '乙'].map((name, i) => ({ id: `station-${i}`, code: `S${i}`, name: `${name}基地`, organization: '华海', organizationId: 'org-id', stationType: 'AQUACULTURE', status: 'ACTIVE', source: 'ADMIN_MANAGED', freshness: '待核验', gatewayCount: 1, sensorCount: 0, version: 2 })),
+    gateways: [0, 1].map(i => ({ id: `gw-id-${i}`, code: `GW${i}`, nodeId: `node${i}`, name: `网关${i}`, stationId: `station-${i}`, stationCode: `S${i}`, serialNo: `SN${i}`, status: '正常', rawStatus: 'ACTIVE', firmware: '未知', lastSeen: '未知', source: 'ADMIN_MANAGED', version: 2 })),
+    sensors: [], batches: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [],
+    protocolMetrics: [{ code: '41201', name: '水温', unit: '℃', version: '2.1', status: '生效', source: 'ADMIN_MANAGED' }],
+    moduleAvailability: { gateways: true, sensors: true, approvals: true, advice: true, feeding: true, audit: true, identity: true, batches: true, inspections: true, telemetry: true, ingress: true, security: true, corrections: true, protocol: true, health: true, recovery: true },
+  }
+}
+const roles = ['PLATFORM_SUPER_ADMIN']
+beforeEach(() => { mutate.mockReset(); mutate.mockResolvedValue({ gateway_code: 'generated-gateway' }) })
+it('网关使用基地真实ID，省略系统生成编码，防止重复点击', async () => {
+  let resolve!: (v: unknown) => void
+  mutate.mockImplementation(() => new Promise(r => { resolve = r }))
+  render(<AssetWorkspace kind="gateways" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '新建网关' }))
+  expect(screen.getByLabelText('所属基地')).toHaveValue('station-0')
+  expect(screen.queryByLabelText('基地 ID')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('设备序列号'), { target: { value: 'REAL-SN' } })
+  fireEvent.click(screen.getByRole('button', { name: '创建档案' }))
+  fireEvent.click(screen.getByRole('button', { name: '正在保存…' }))
+  expect(mutate).toHaveBeenCalledTimes(1)
+  expect(mutate.mock.calls[0][2]).toEqual({ station_id: 'station-0', serial_no: 'REAL-SN' })
+  await act(async () => resolve({ gateway_code: 'G-new' }))
+  expect(await screen.findByText(/G-new/)).toBeInTheDocument()
+})
+it('切换基地清除网关选择，指标名称转换成协议编码', async () => {
+  render(<AssetWorkspace kind="sensors" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '新建传感器' }))
+  fireEvent.change(screen.getByLabelText('采集网关'), { target: { value: 'gw-id-0' } })
+  fireEvent.change(screen.getByLabelText('所属基地'), { target: { value: 'station-1' } })
+  expect(screen.getByLabelText('采集网关')).toHaveValue('')
+  expect(screen.queryByRole('option', { name: 'GW0（SN0）' })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('采集网关'), { target: { value: 'gw-id-1' } })
+  fireEvent.change(screen.getByLabelText('监测指标'), { target: { value: '41201' } })
+  fireEvent.click(screen.getByRole('button', { name: '创建档案' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledWith('/sensors', 'POST', { gateway_id: 'gw-id-1', metric_code: 41201 }, expect.anything()))
+})
+it('编辑回填且仅发送修改字段与版本', async () => {
+  render(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+  expect(screen.getByLabelText('基地名称')).toHaveValue('甲基地')
+  fireEvent.change(screen.getByLabelText('基地名称'), { target: { value: '甲基地新名' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledWith('/stations/S0', 'PATCH', { name: '甲基地新名', version: 2 }, expect.objectContaining({ version: 2 })))
+})
+it('相同内容失败重试使用同一幂等键', async () => {
+  mutate.mockRejectedValueOnce({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' })
+  render(<AssetWorkspace kind="batches" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '新建生产批次' }))
+  fireEvent.change(screen.getByLabelText('养殖或种植品种'), { target: { value: '鲈鱼' } })
+  fireEvent.click(screen.getByRole('button', { name: '创建档案' }))
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: '创建档案' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
+  expect(mutate.mock.calls[0][3].idempotencyKey).toEqual(mutate.mock.calls[1][3].idempotencyKey)
+})
+it('只读账号不能建档，缺失内部ID不回退业务编号', () => {
+  const data = fixture(); data.stations.forEach(s => { delete s.id })
+  const { rerender } = render(<AssetWorkspace kind="gateways" data={data} currentStationCode="S0" roles={['VIEWER']} onRefresh={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: '新建网关' })).not.toBeInTheDocument()
+  rerender(<AssetWorkspace kind="gateways" data={data} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '新建网关' }))
+  expect(screen.getByLabelText('所属基地')).toHaveValue('')
+  expect(screen.queryByRole('option', { name: '甲基地' })).not.toBeInTheDocument()
+})
+it('全局基地切换关闭旧编辑、全部授权范围可查看其他基地', () => {
+  const data = fixture()
+  const { rerender } = render(<AssetWorkspace kind="stations" data={data} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('查看范围'), { target: { value: 'all' } })
+  expect(screen.getByText('乙基地')).toBeInTheDocument()
+  fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[0])
+  rerender(<AssetWorkspace kind="stations" data={data} currentStationCode="S1" roles={roles} onRefresh={vi.fn()} />)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+it('StrictMode下保存仍结束，基地操作员无新建基地权限', async () => {
+  const { rerender } = render(<StrictMode><AssetWorkspace kind="gateways" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} /></StrictMode>)
+  fireEvent.click(screen.getByRole('button', { name: '新建网关' }))
+  fireEvent.click(screen.getByRole('button', { name: '创建档案' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  rerender(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={['STATION_OPERATOR']} onRefresh={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: '新建基地' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled()
+})

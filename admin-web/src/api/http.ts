@@ -1,0 +1,251 @@
+import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, MfaEnrollmentConfirm, MfaEnrollmentStart, ReviewStatus, SourceType } from '../types'
+import { parseDemoCapabilities } from '../DemoCapabilities'
+import { sessionCoordinator, type SessionTaskContext } from './sessionCoordinator'
+import { readQueue } from './readQueue'
+
+const prefix = '/api/iot/admin/v1'
+let csrfToken = ''
+type Row = Record<string, unknown>
+type ModuleKey = keyof AdminSnapshot['moduleAvailability']
+interface Envelope<T> { data?: T; error?: { reason_code?: string }; trace_id?: string }
+interface PageResult<T> { data: T; nextCursor: string | null }
+
+const MAX_COLLECTION_ITEMS = 10_000
+const MAX_COLLECTION_PAGES = 100
+
+export class AdminRequestError extends Error {
+  constructor(readonly reasonCode: string, readonly traceId?: string) { super(traceId ? `${reasonCode} · trace_id=${traceId}` : reasonCode) }
+}
+
+async function requestPage<T>(path: string, init: RequestInit = {}): Promise<PageResult<T>> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const readOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method)
+  const anonymous = ['/auth/login', '/auth/mfa/verify', '/auth/mfa/recovery/verify'].includes(path)
+  const run = async (context: SessionTaskContext) => {
+    if (!readOnly && !anonymous && path !== '/auth/session/bootstrap') {
+      // Another tab may have replaced CSRF. Bootstrap and write share one lock.
+      const bootstrap = await rawRequestPage<{ csrf_token: string }>('/auth/session/bootstrap', { method: 'POST' }, context)
+      context.assertCurrent()
+      if (typeof bootstrap.data.csrf_token !== 'string' || !bootstrap.data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    }
+    return readOnly ? readQueue.run(() => rawRequestPage<T>(path, init, context)) : rawRequestPage<T>(path, init, context)
+  }
+  return readOnly ? sessionCoordinator.runShared(run) : sessionCoordinator.runExclusive(run)
+}
+
+async function rawRequestPage<T>(path: string, init: RequestInit, context: SessionTaskContext): Promise<PageResult<T>> {
+  context.assertCurrent()
+  const method = (init.method ?? 'GET').toUpperCase()
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  if (init.body) headers.set('Content-Type', 'application/json')
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  let response: Response
+  try { response = await fetch(`${prefix}${path}`, { ...init, headers, credentials: 'include' }) }
+  catch { throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE') }
+  let payload: Envelope<T>
+  try { payload = await response.json() as Envelope<T> }
+  catch { throw new AdminRequestError(response.ok ? 'ADMIN_RESPONSE_INVALID' : `ADMIN_HTTP_${response.status}`) }
+  context.assertCurrent()
+  if (!response.ok || payload.data === undefined) {
+    const reason = payload.error?.reason_code ?? ''
+    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload.trace_id)
+  }
+  if (path.startsWith('/auth/') && payload.data && typeof payload.data === 'object' && 'csrf_token' in payload.data && typeof payload.data.csrf_token === 'string') csrfToken = payload.data.csrf_token
+  return { data: payload.data, nextCursor: response.headers.get('X-Next-Cursor') }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await requestPage<T>(path, init)).data
+}
+
+function pagePath(path: string, cursor: string | null): string {
+  const [base, query = ''] = path.split('?', 2)
+  const params = new URLSearchParams(query)
+  params.set('limit', '200')
+  if (cursor) params.set('cursor', cursor)
+  else params.delete('cursor')
+  return `${base}?${params.toString()}`
+}
+
+async function getCollection<T>(path: string): Promise<T[]> {
+  const values: T[] = []
+  const seenCursors = new Set<string>()
+  let cursor: string | null = null
+  for (let page = 0; page < MAX_COLLECTION_PAGES; page += 1) {
+    const result: PageResult<T[]> = await requestPage<T[]>(pagePath(path, cursor))
+    if (!Array.isArray(result.data)) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+    if (values.length + result.data.length > MAX_COLLECTION_ITEMS) {
+      throw new AdminRequestError('ADMIN_COLLECTION_TOO_LARGE')
+    }
+    values.push(...result.data)
+    if (!result.nextCursor) return values
+    if (seenCursors.has(result.nextCursor)) throw new AdminRequestError('ADMIN_PAGINATION_LOOP')
+    seenCursors.add(result.nextCursor)
+    cursor = result.nextCursor
+  }
+  throw new AdminRequestError('ADMIN_PAGINATION_LIMIT')
+}
+
+const text = (value: unknown, fallback = '—') => typeof value === 'string' || typeof value === 'number' ? String(value) : fallback
+// Identity fields must never inherit presentation placeholders or business codes.
+const optionalText = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined
+const identifier = (value: unknown): string | undefined => {
+  const result = optionalText(value)
+  return result && !['-', '—'].includes(result.trim()) ? result : undefined
+}
+const optionalNumber = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined
+const SOURCE_TYPES = new Set<SourceType>(['TEST_GENERATOR', 'DEVICE', 'MANUAL', 'LAB', 'AI_DERIVED', 'ADMIN_MANAGED', 'LEGACY_IMPORT'])
+const source = (...values: unknown[]): SourceType => {
+  for (const value of values) {
+    const normalized = typeof value === 'string' ? value.trim().toUpperCase() : ''
+    if (SOURCE_TYPES.has(normalized as SourceType)) return normalized as SourceType
+    if (normalized.startsWith('TEST_GENERATOR')) return 'TEST_GENERATOR'
+  }
+  return 'UNKNOWN'
+}
+const health = (value: unknown): '正常' | '需关注' | '离线' | '已隔离' => ({ ACTIVE: '正常', PENDING: '需关注', CALIBRATION_DUE: '需关注', FAULT: '离线', QUARANTINED: '已隔离', REVOKED: '已隔离' }[String(value)] ?? '需关注') as '正常' | '需关注' | '离线' | '已隔离'
+const review = (value: unknown) => ({ DRAFT: '草稿', PENDING_REVIEW: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', EXPIRED: '已过期', APPLIED: '已应用', CANCELLED: '已取消', REVOKED: '已撤销' }[String(value)] ?? '待审批') as ReviewStatus
+const roleLabel = (value: unknown) => ({ PLATFORM_SUPER_ADMIN: '平台超级管理员', ORG_ADMIN: '机构管理员', STATION_OPERATOR: '基地操作员', INSPECTOR: '检测人员', AI_ANALYST: 'AI分析人员', REVIEWER: '审核人员', CONTROL_OPERATOR: '设备控制员', AUDITOR: '审计人员', VIEWER: '只读用户' }[String(value)] ?? text(value))
+const stateLabel = (value: unknown) => ({ ACTIVE: '已启用', INACTIVE: '未启用', LOCKED: '已锁定', ENROLLED: '已设置', NOT_ENROLLED: '未设置', DISABLED: '已停用', RUNNING: '执行中', SUCCEEDED: '已成功', FAILED: '已失败', PENDING: '待执行', CANCELLED: '已取消', EXPIRED: '已过期' }[String(value)] ?? text(value))
+const jobTypeLabel = (value: unknown) => ({ AUDIT_EXPORT: '审计导出', TEST_DATA_CLEANUP: '测试数据清理' }[String(value)] ?? text(value))
+type ModuleRead<T> = { available: true; data: T; nextCursor?: string | null } | { available: false; data: T; reason: '无权限' | '模块暂不可用' }
+const WINDOWED_PATHS = new Set(['/ingest/messages', '/ingest/rejections', '/audit-logs', '/system/jobs'])
+async function optionalCollection<T>(path: string, fallback: T[]): Promise<ModuleRead<T[]>> {
+  try {
+    if (WINDOWED_PATHS.has(path)) {
+      const page = await requestPage<T[]>(pagePath(path, null))
+      if (!Array.isArray(page.data) || page.data.length > 200) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+      return { available: true, data: page.data, nextCursor: page.nextCursor }
+    }
+    return { available: true, data: await getCollection<T>(path) }
+  }
+  catch (error) {
+    if (error instanceof AdminRequestError && error.reasonCode === 'ROLE_FORBIDDEN') return { available: false, data: fallback, reason: '无权限' }
+    if (error instanceof AdminRequestError && error.reasonCode === 'ADMIN_CAPABILITY_DISABLED') return { available: false, data: fallback, reason: '模块暂不可用' }
+    throw error
+  }
+}
+type ApiUser = { display_name: string; roles: string[] }
+type LoginResult = { status: string; csrf_token?: string; user?: ApiUser }
+const userView = (user: ApiUser) => ({ displayName: user.display_name, roles: user.roles })
+
+export const httpAdapter: AdminAdapter = {
+  mode: 'api',
+  async login({ loginName, password }) {
+    sessionCoordinator.bumpEpoch()
+    csrfToken = ''
+    const data = await request<LoginResult>('/auth/login', { method: 'POST', body: JSON.stringify({ login_name: loginName, password }) })
+    if (data.status === 'MFA_REQUIRED') return { mfaRequired: true }
+    if (!data.user || !data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    return { mfaRequired: false, user: userView(data.user) }
+  },
+  async verifyMfa(code) {
+    const data = await request<LoginResult>('/auth/mfa/verify', { method: 'POST', body: JSON.stringify({ code }) })
+    if (!data.user || !data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    return userView(data.user)
+  },
+  async verifyMfaRecovery(code) {
+    const data = await request<LoginResult>('/auth/mfa/recovery/verify', { method: 'POST', body: JSON.stringify({ recovery_code: code }) })
+    if (!data.user || !data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    return userView(data.user)
+  },
+  async startMfaEnrollment(password: string): Promise<MfaEnrollmentStart> {
+    const data = await request<{ secret: string; otpauth_uri: string; algorithm: string; digits: number; period_seconds: number }>('/auth/mfa/enroll/start', { method: 'POST', body: JSON.stringify({ password }) })
+    if (!data.secret || !data.otpauth_uri) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    return { secret: data.secret, otpauthUri: data.otpauth_uri, algorithm: data.algorithm, digits: data.digits, periodSeconds: data.period_seconds }
+  },
+  async confirmMfaEnrollment(code: string): Promise<MfaEnrollmentConfirm> {
+    const data = await request<{ recovery_codes: string[] }>('/auth/mfa/enroll/confirm', { method: 'POST', body: JSON.stringify({ code }) })
+    if (!Array.isArray(data.recovery_codes) || data.recovery_codes.length !== 8 || data.recovery_codes.some((value) => typeof value !== 'string' || !value)) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    return { recoveryCodes: [...data.recovery_codes] }
+  },
+  async changePassword({ currentPassword, newPassword }) {
+    await request<{ status: string }>('/auth/password/change', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) })
+    sessionCoordinator.bumpEpoch(); csrfToken = ''
+  },
+  clearLocalSession() { sessionCoordinator.bumpEpoch(); csrfToken = '' },
+  async restoreSession() {
+    try {
+      const data = await request<LoginResult>('/auth/session/bootstrap', { method: 'POST' })
+      if (!data.user || !data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+      return userView(data.user)
+    } catch (error) {
+      if (error instanceof AdminRequestError && ['AUTH_SESSION_REQUIRED', 'AUTH_SESSION_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_INVALID', 'AUTH_SESSION_TOKEN_REUSED'].includes(error.reasonCode)) return null
+      throw error
+    }
+  },
+  async refreshSession() { const data = await request<{ csrf_token: string }>('/auth/refresh', { method: 'POST' }); if (!data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID') },
+  async logout() { if (!csrfToken) return; try { await request<{ status: string }>('/auth/logout', { method: 'POST' }) } finally { sessionCoordinator.bumpEpoch(); csrfToken = '' } },
+  async mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options: { version?: number; idempotencyKey?: string } = {}) {
+    const idempotencyKey = options.idempotencyKey ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `huai-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    const headers = new Headers({ 'Idempotency-Key': idempotencyKey })
+    if (options.version !== undefined) headers.set('If-Match', `"${options.version}"`)
+    return request<T>(path, { method, headers, body: JSON.stringify(payload) })
+  },
+  async read<T = unknown>(path: string): Promise<T> { return request<T>(path) },
+  async getSnapshot() {
+    const [organizations, stations, managedUsers, roleCatalog, permissionCatalog, gateways, sensors, batches, inspections, changeRequests, alerts, advice, plans, telemetry, corrections, metrics, metricChanges, ingestMessages, ingestRejections, systemHealth, jobs, audit] = await Promise.all([
+      getCollection<Row>('/organizations'), getCollection<Row>('/stations'),
+      optionalCollection<Row>('/users', []), optionalCollection<Row>('/roles', []), optionalCollection<Row>('/permissions', []), optionalCollection<Row>('/gateways', []), optionalCollection<Row>('/sensors', []), optionalCollection<Row>('/batches', []), optionalCollection<Row>('/inspections', []), optionalCollection<Row>('/change-requests', []), optionalCollection<Row>('/alerts', []), optionalCollection<Row>('/decision-advice', []), optionalCollection<Row>('/feeding-plans', []), optionalCollection<Row>('/telemetry/latest', []), optionalCollection<Row>('/telemetry-corrections', []), optionalCollection<Row>('/metrics', []), optionalCollection<Row>('/metric-change-requests', []), optionalCollection<Row>('/ingest/messages', []), optionalCollection<Row>('/ingest/rejections', []), optionalCollection<Row>('/system/health', []), optionalCollection<Row>('/system/jobs', []), optionalCollection<Row>('/audit-logs', []),
+    ])
+    const orgNames = new Map(organizations.filter(row => identifier(row.organization_id)).map(row => [text(row.organization_id), text(row.name)]))
+    const stationCodes = new Map(stations.filter(row => identifier(row.station_id)).map(row => [text(row.station_id), text(row.station_code)]))
+    const stationSources = new Map(stations.filter(row => identifier(row.station_id)).map(row => [text(row.station_id), source(row.source_type, row.data_truth, row.truth_label)]))
+    const gatewayRows = gateways.data
+    const sensorRows = sensors.data
+    const batchRows = batches.data
+    const metricRows = metrics.data
+    const gatewayById = new Map(gatewayRows.filter(row => identifier(row.gateway_id)).map(row => [text(row.gateway_id), row]))
+    const sensorCodes = new Map(sensorRows.filter(row => identifier(row.sensor_id)).map(row => [text(row.sensor_id), text(row.sensor_code)]))
+    const metricNames = new Map(metricRows.map(row => [text(row.code), `${text(row.code)} · ${text(row.name)} ${text(row.unit, '')}`.trim()]))
+    const batchCodes = new Map(batchRows.filter(row => identifier(row.batch_id)).map(row => [text(row.batch_id), text(row.batch_code)]))
+    const stationForSensor = (sensor: Row) => stationCodes.get(text(gatewayById.get(text(sensor.gateway_id))?.station_id)) ?? '未知范围'
+    const telemetryRows = telemetry.data
+    const latestStationTime = (stationId: unknown) => telemetryRows.filter(item => identifier(stationId) !== undefined && item.station_id === stationId).map(item => text(item.observed_at, '')).sort().at(-1)
+    const telemetryValue = (row: Row) => text((row.effective_overlay as Row | undefined)?.display_value, text((row.original as Row | undefined)?.value_text, '未读取'))
+    const telemetrySource = (row: Row) => source((row.original as Row | undefined)?.source_type, (row.original as Row | undefined)?.data_truth, (row.original as Row | undefined)?.truth_label)
+    const reason: AdminSnapshot['moduleReasons'] = {}
+    const moduleResults: Array<[ModuleKey, ModuleRead<unknown[]>]> = [
+      ['identity', managedUsers], ['identity', roleCatalog], ['identity', permissionCatalog], ['gateways', gateways], ['sensors', sensors], ['batches', batches], ['inspections', inspections], ['approvals', changeRequests], ['security', alerts], ['advice', advice], ['feeding', plans], ['telemetry', telemetry], ['corrections', corrections], ['protocol', metrics], ['protocol', metricChanges], ['ingress', ingestMessages], ['health', systemHealth], ['recovery', jobs], ['audit', audit],
+    ]
+    for (const [key, result] of moduleResults) if (!result.available) reason[key] ??= result.reason
+    const enabled = (result: ModuleRead<unknown[]>) => result.available
+    const inspectionQuarantine = (row: Row): '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载' => ({ SCANNED: '扫描通过', READY: '扫描通过', PASSED: '扫描通过', QUARANTINED: '隔离中', REJECTED: '已拒绝' }[String(row.attachment_status ?? row.storage_status ?? '').toUpperCase()] ?? '附件状态未加载') as '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载'
+    return {
+      organizations: organizations.map(row => ({ id: identifier(row.organization_id) ?? '', name: text(row.name), status: text(row.status, 'UNKNOWN'), source: source(row.source_type, row.data_truth, row.truth_label), creditSubjectRef: text(row.credit_subject_ref, ''), version: typeof row.version === 'number' ? row.version : undefined })),
+      stations: stations.map(row => ({ demoCapabilities: parseDemoCapabilities(row.demo_capabilities), id: identifier(row.station_id), organizationId: identifier(row.organization_id), stationType: optionalText(row.station_type), subtype: optionalText(row.subtype), province: optionalText(row.province), city: optionalText(row.city), district: optionalText(row.district), latitude: optionalNumber(row.latitude), longitude: optionalNumber(row.longitude), rawStatus: optionalText(row.status), code: text(row.station_code), name: text(row.name), organization: orgNames.get(text(row.organization_id)) ?? text(row.organization_id), status: text(row.status) as 'ACTIVE' | 'MAINTENANCE' | 'INACTIVE', source: source(row.source_type, row.data_truth, row.truth_label), freshness: text(latestStationTime(row.station_id) ?? row.freshness ?? row.last_seen_at, '尚无观测记录'), gatewayCount: Number(row.gateway_count ?? 0), sensorCount: Number(row.sensor_count ?? 0), version: typeof row.version === 'number' ? row.version : undefined })),
+      gateways: gatewayRows.map(row => ({ id: identifier(row.gateway_id), stationId: identifier(row.station_id), nodeId: identifier(row.node_id), code: text(row.gateway_code), name: text(row.node_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), serialNo: text(row.serial_no), status: health(row.auth_status), rawStatus: text(row.auth_status), firmware: text(row.firmware_version), lastSeen: text(row.last_seen_at ?? row.last_seen, '最后数据待核验'), source: source(row.source_type, row.data_truth, row.truth_label, stationSources.get(text(row.station_id))), version: typeof row.version === 'number' ? row.version : undefined })),
+      sensors: sensorRows.map(row => { const gateway = gatewayById.get(text(row.gateway_id)); const observation = telemetryRows.find(item => identifier(row.sensor_id) !== undefined && item.sensor_id === row.sensor_id); return { id: identifier(row.sensor_id), gatewayId: identifier(row.gateway_id), metricCode: optionalNumber(row.metric_code), modbusAddress: optionalNumber(row.modbus_address), installPosition: optionalText(row.install_position), rawStatus: optionalText(row.status), code: text(row.sensor_code), name: text(row.install_position, text(row.sensor_code)), stationCode: stationForSensor(row), metric: metricNames.get(text(row.metric_code)) ?? text(row.metric_code), value: telemetryValue(observation ?? {}), status: health(row.status), calibration: text(row.calibration_summary, '标定记录需在详情核验'), freshness: text(observation?.observed_at ?? row.freshness ?? row.last_seen_at, '尚无观测记录'), source: observation ? telemetrySource(observation) : source(row.source_type, row.data_truth, row.truth_label, stationSources.get(text(gateway?.station_id))), version: typeof row.version === 'number' ? row.version : undefined } }),
+      approvals: changeRequests.data.map(row => ({ id: text(row.request_id), stationCode: row.station_id ? (stationCodes.get(text(row.station_id)) ?? text(row.station_id)) : undefined, type: text(row.action), target: `${text(row.object_type)} · ${text(row.object_id)}`, applicant: text(row.created_by), submittedAt: text(row.submitted_at, '尚未提交'), policy: `需要 ${text((row.approval_policy as Row | undefined)?.required_approvals, '1')} 人审批`, status: review(row.status), rawStatus: text(row.status), source: source(row.source_type, row.data_truth, row.truth_label), action: text(row.action), objectType: text(row.object_type), objectId: text(row.object_id), payloadHash: text(row.payload_hash, ''), objectHash: text(row.object_hash, ''), scopeHash: text(row.scope_hash, ''), evidenceHash: text(row.evidence_hash, ''), planHash: text(row.plan_hash, ''), intendedApplierId: text(row.intended_applier_id, ''), version: typeof row.version === 'number' ? row.version : undefined })),
+      advice: advice.data.map(row => ({ id: text(row.advice_id), title: text(row.title), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), generatedBy: text(row.generated_by), validUntil: text(row.valid_until), reviewStatus: review(row.review_status), rawStatus: text(row.review_status), source: source((row.evidence as Row[] | undefined)?.[0]?.source_type, row.data_truth, row.truth_label, row.source_type), evidence: ((row.evidence as Row[] | undefined) ?? []).map(item => `${text(item.metric_code)} · ${text(item.value)} · ${source(item.source_type, item.data_truth, item.truth_label)}`), evidenceSetHash: text(row.evidence_set_hash, ''), version: typeof row.version === 'number' ? row.version : undefined })),
+      feedingPlans: plans.data.map(row => ({ id: text(row.plan_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), batch: batchCodes.get(text(row.batch_id)) ?? text(row.batch_id), status: ({ APPROVED: '已批准', PENDING_REVIEW: '待审批', PREPARED: '已准备命令' }[text(row.status)] ?? '待审批') as FeedingPlan['status'], rawStatus: text(row.status), dailyLimit: `目标 ${text(row.target_daily_feed_kg)} kg`, evidence: `证据快照 ${text(row.evidence_set_hash)}`, evidenceSetHash: text(row.evidence_set_hash, ''), reviewRequestId: text(row.review_request_id, ''), source: source((row.evidence as Row[] | undefined)?.[0]?.source_type, row.data_truth, row.truth_label, row.source_type), version: typeof row.version === 'number' ? row.version : undefined })),
+      audit: audit.data.map(row => ({ id: text(row.event_id), stationCode: row.station_id ? stationCodes.get(text(row.station_id)) : undefined, source: source(row.source_type, row.data_truth, row.truth_label), at: text(row.occurred_at), action: text(row.action), actor: text(row.actor_hint, '系统'), target: text(row.target_hint), result: text(row.result), reasonCode: text(row.reason_code) })),
+      identityUsers: managedUsers.data.map(row => ({ id: text(row.user_id), name: text(row.display_name), login: text(row.login_name), stationCode: Array.isArray(row.station_scopes) && row.station_scopes.length === 1 ? stationCodes.get(text(row.station_scopes[0])) : undefined, role: Array.isArray(row.roles) ? row.roles.map(roleLabel).join(' / ') : '尚未分配角色', session: `账号${stateLabel(row.status)} · 二次验证${stateLabel(row.mfa_status)}`, status: text(row.status), mfaStatus: text(row.mfa_status), roles: Array.isArray(row.roles) ? row.roles.map((value) => text(value)) : [], organizationIds: Array.isArray(row.organization_scopes) ? row.organization_scopes.map((value) => text(value)) : [], stationIds: Array.isArray(row.station_scopes) ? row.station_scopes.map((value) => text(value)) : [], version: typeof row.version === 'number' ? row.version : undefined, source: 'UNAVAILABLE' })),
+      batches: batchRows.map(row => ({ internalId: identifier(row.batch_id), stationId: identifier(row.station_id), plannedStartedAt: optionalText(row.planned_started_at), id: identifier(row.batch_id) ?? '', stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), name: text(row.batch_code), species: text(row.commodity), status: ({ PLANNED: '计划中', ACTIVE: '进行中', COMPLETED: '已归档', CANCELLED: '已取消' }[text(row.status)] ?? '计划中') as '进行中' | '计划中' | '已归档' | '已取消', rawStatus: text(row.status), startedAt: text(row.planned_started_at), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined })),
+      inspections: inspections.data.map(row => ({ id: text(row.inspection_id), stationCode: stationCodes.get(text(batchRows.find(batch => text(batch.batch_id) === text(row.batch_id))?.station_id)) ?? '未知范围', batchId: batchCodes.get(text(row.batch_id)) ?? text(row.batch_id), item: text((row.result_payload as Row | undefined)?.item, '检测记录'), status: ({ PASS: '已定稿', PENDING: '待复核', FAIL: '未通过', INCONCLUSIVE: '结论不确定', CANCELLED: '已取消' }[text(row.status)] ?? '已隔离') as InspectionRecord['status'], rawStatus: text(row.status), attachment: text(row.attachment_filename, '附件元数据未加载'), quarantine: inspectionQuarantine(row), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, payloadHash: text(row.payload_hash, '') })),
+      telemetry: telemetryRows.map(row => ({ observationEventId: identifier(row.observation_event_id), correctionEligible: row.correction_eligible === true && identifier(row.observation_event_id) !== undefined, id: identifier(row.observation_event_id) ?? identifier(row.telemetry_id) ?? '', stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), sensorCode: sensorCodes.get(text(row.sensor_id)) ?? text(row.sensor_id), metric: metricNames.get(text(row.metric_code)) ?? text(row.metric_code), metricCode: optionalNumber(row.metric_code), rawValue: text((row.original as Row | undefined)?.value_text, '未读取'), value: telemetryValue(row), observedAt: text(row.observed_at), kind: '实时', source: telemetrySource(row) })),
+      ingressMessages: [...ingestMessages.data.map(row => ({ id: text(row.message_id), stationCode: text(row.station_code, row.scope_binding === 'UNBOUND' ? '未绑定' : '未知范围'), gateway: text(row.gateway_code, text(row.node_id)), receivedAt: text(row.received_at), outcome: ({ PROCESSED: '已接收', RECEIVED: '处理中', PROCESSING: '处理中', RETRY: '需重试', REJECTED: '已拒绝', DEAD: '已拒绝' }[text(row.status)] ?? '处理中') as IngressMessage['outcome'], reasonCode: text(row.error_code, text(row.status)), source: source(row.source_type) })), ...ingestRejections.data.map(row => ({ id: `rejection:${text(row.reason_code)}`, stationCode: '系统范围', gateway: '接入拒绝汇总', receivedAt: text(row.last_seen_at), outcome: '已拒绝' as const, reasonCode: `${text(row.reason_code)} · ${text(row.rejection_count, '0')}次`, source: 'UNAVAILABLE' as const }))],
+      securityAlerts: alerts.data.map(row => ({ id: text(row.alert_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), severity: ({ HIGH: '高', MEDIUM: '中' }[text(row.severity)] ?? '低') as '高' | '中' | '低', title: text(row.message), status: text(row.status) === 'RESOLVED' ? '已缓解' : '待核验', detectedAt: text(row.detected_at ?? row.created_at ?? row.acknowledged_at, '发现时间待核验'), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined })),
+      telemetryCorrections: corrections.data.map(row => ({ id: text(row.correction_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), telemetryId: text(row.observation_event_id), originalValue: text(row.original_value), proposedValue: text(row.corrected_value, '未替换'), reason: text(row.reason), applicant: text(row.submitted_by), status: review(row.status), rawStatus: text(row.status), operation: text(row.operation), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, payloadHash: text(row.payload_hash, ''), objectHash: text(row.target_object_hash ?? row.object_hash, ''), scopeHash: text(row.scope_hash, ''), leafHash: text(row.submitted_leaf_hash ?? row.leaf_hash, '') })),
+      protocolMetrics: metricRows.map(row => ({ code: text(row.code), name: text(row.name), unit: text(row.unit), version: text(row.protocol_version ?? row.version, '受控 registry'), status: text(row.registry_status) === 'ACTIVE' ? '生效' : '待变更', source: source(row.source_type, row.data_truth, row.truth_label) })),
+      protocolChanges: metricChanges.data.map(row => ({ id: text(row.request_id), title: `指标 ${text(row.code)} 变更`, fromVersion: text(row.base_version), toVersion: text((row.proposed_version as Row | undefined)?.protocol_version, '目标版本待提供'), status: review(row.status), rawStatus: text(row.status), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, baseVersion: typeof row.base_version === 'number' ? row.base_version : Number(row.base_version ?? 0), payloadHash: text(row.payload_hash, ''), objectHash: text(row.object_hash, ''), scopeHash: text(row.scope_hash, '') })),
+      systemHealth: systemHealth.data.map(row => ({ component: text(row.component), status: ({ HEALTHY: '正常', ATTENTION: '需关注', UNVERIFIED: '需关注' }[text(row.status)] ?? '离线') as '正常' | '需关注' | '离线', checkedAt: text(row.checked_at), evidence: text(row.reason_code), source: 'UNAVAILABLE' })),
+      adminJobs: jobs.data.map(row => ({ id: text(row.job_id), type: jobTypeLabel(row.job_type), status: stateLabel(row.status), createdAt: text(row.created_at, '创建时间待提供'), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined })),
+      recoveryIntegrations: [],
+      moduleAvailability: { gateways: enabled(gateways), sensors: enabled(sensors), approvals: enabled(changeRequests), advice: enabled(advice), feeding: enabled(plans), audit: enabled(audit), identity: enabled(managedUsers) && enabled(roleCatalog) && enabled(permissionCatalog), batches: enabled(batches), inspections: enabled(inspections), telemetry: enabled(telemetry), ingress: enabled(ingestMessages), security: enabled(alerts), corrections: enabled(corrections), protocol: enabled(metrics) && enabled(metricChanges), health: enabled(systemHealth), recovery: enabled(jobs) },
+      moduleReasons: reason,
+      collectionWindows: {
+        ingress: { loaded: ingestMessages.data.length, limit: 200, hasMore: ingestMessages.available && Boolean(ingestMessages.nextCursor) },
+        audit: { loaded: audit.data.length, limit: 200, hasMore: audit.available && Boolean(audit.nextCursor) },
+        jobs: { loaded: jobs.data.length, limit: 200, hasMore: jobs.available && Boolean(jobs.nextCursor) },
+      },
+    } satisfies AdminSnapshot
+  },
+  async prepareFeedingCommand(plan: FeedingPlan): Promise<FeedingPlan> {
+    if (!plan.version || !plan.evidenceSetHash) throw new AdminRequestError('FEEDING_PLAN_BINDING_UNAVAILABLE')
+    const data = await this.mutate<Row>(`/feeding-plans/${encodeURIComponent(plan.id)}/prepare-command`, 'POST', { evidence_set_hash: plan.evidenceSetHash }, { version: plan.version })
+    const command = (data.command as Row | undefined) ?? data
+    return { ...plan, status: '已准备命令', evidence: `命令草案 ${text(command.command_id, '已生成')} 已准备；未下发`, version: typeof command.version === 'number' ? command.version : plan.version }
+  },
+}

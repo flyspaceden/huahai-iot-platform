@@ -1,0 +1,192 @@
+"""Fail-closed production factory for the administration service."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+
+from .api import AdminSettings, create_admin_app
+from .postgres_repository import PostgresAdminRepository, PostgresPgpTotpDecryptor
+from .tdengine_read_proxy import AdminTDengineProxyQuery
+from .tdengine_repository import PostgresTdengineAdminRepository
+
+API_PREFIX = "/api/iot/admin/v1"
+
+
+def _protected_file(environment_name: str, *, maximum_bytes: int = 65_536) -> bytes:
+    raw_path = os.getenv(environment_name, "").strip()
+    if not raw_path:
+        # Keep the old deployment-candidate test fail closed while making the
+        # actual missing contract explicit.
+        raise RuntimeError(
+            f"POSTGRES_ADMIN_ADAPTER_NOT_IMPLEMENTED_FOR_CONFIGURATION: {environment_name} is required"
+        )
+    path = Path(raw_path)
+    if not path.is_absolute():
+        raise RuntimeError(f"{environment_name} must be an absolute path")
+    before = path.lstat()
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+        raise RuntimeError(f"{environment_name} must reference a regular non-symlink file")
+    if before.st_uid != os.geteuid() or before.st_nlink != 1:
+        raise RuntimeError(f"{environment_name} must be owned by the service user and have one link")
+    if before.st_mode & 0o077:
+        raise RuntimeError(f"{environment_name} permissions must be 0600 or stricter")
+    if before.st_size <= 0 or before.st_size > maximum_bytes:
+        raise RuntimeError(f"{environment_name} has an invalid size")
+    opened = path.open("rb")
+    try:
+        after = os.fstat(opened.fileno())
+        if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
+            raise RuntimeError(f"{environment_name} changed during validation")
+        value = opened.read(maximum_bytes + 1)
+    finally:
+        opened.close()
+    if not value or len(value) > maximum_bytes or b"\x00" in value:
+        raise RuntimeError(f"{environment_name} content is invalid")
+    return value
+
+
+def _load_connection_material() -> tuple[str, str, dict[str, str]]:
+    dsn = _protected_file("HUAI_ADMIN_POSTGRES_DSN_FILE", maximum_bytes=4096).decode("utf-8").strip()
+    password_bytes = _protected_file("HUAI_ADMIN_POSTGRES_PASSWORD_FILE", maximum_bytes=4096)
+    stripped_password = password_bytes.rstrip(b"\r\n")
+    if b"\n" in stripped_password or b"\r" in stripped_password:
+        raise RuntimeError("HUAI_ADMIN_POSTGRES_PASSWORD_FILE must contain one value")
+    password = password_bytes.decode("utf-8").rstrip("\r\n")
+    try:
+        parsed = psycopg.conninfo.conninfo_to_dict(dsn)
+    except psycopg.ProgrammingError as exc:
+        raise RuntimeError("HUAI_ADMIN_POSTGRES_DSN_FILE is not valid conninfo") from exc
+    if parsed.get("password"):
+        raise RuntimeError("PostgreSQL password must not be embedded in the DSN file")
+    if parsed.get("user") != "huahai_admin_login":
+        raise RuntimeError("PostgreSQL DSN must use huahai_admin_login")
+    if not password:
+        raise RuntimeError("PostgreSQL password file is empty")
+
+    raw_keys = _protected_file("HUAI_ADMIN_TOTP_KEYS_FILE")
+    try:
+        keys_value: Any = json.loads(raw_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("HUAI_ADMIN_TOTP_KEYS_FILE must be a JSON object") from exc
+    if (
+        not isinstance(keys_value, dict)
+        or not keys_value
+        or any(
+            not isinstance(key, str) or not isinstance(value, str) or not key or not value
+            for key, value in keys_value.items()
+        )
+    ):
+        raise RuntimeError("HUAI_ADMIN_TOTP_KEYS_FILE must contain versioned string keys")
+    return dsn, password, keys_value
+
+
+def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -> None:
+    disabled_paths = {
+        f"{API_PREFIX}/telemetry/latest": "phase5.tdengine_read",
+        f"{API_PREFIX}/telemetry/series": "phase5.tdengine_read",
+        f"{API_PREFIX}/system/td-cleanup-dry-runs": ("phase5.tdengine_cleanup_dry_run"),
+    }
+    disabled: list[tuple[str, set[str], str]] = []
+    retained = []
+    for route in app.router.routes:
+        if not isinstance(route, APIRoute):
+            retained.append(route)
+            continue
+        disabled_capability = disabled_paths.get(route.path)
+        phase_disabled = disabled_capability is not None and not capabilities.get(
+            str(disabled_capability), False
+        )
+        if not phase_disabled:
+            retained.append(route)
+            continue
+        capability = str(disabled_capability)
+        disabled.append((route.path, set(route.methods), capability))
+    app.router.routes = retained
+
+    def unavailable_endpoint(capability: str):
+        async def unavailable(request: Request):
+            trace_id = getattr(request.state, "trace_id", "")
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "reason_code": "ADMIN_CAPABILITY_DISABLED",
+                        "message": f"Production capability {capability} is not enabled.",
+                    },
+                    "trace_id": trace_id,
+                },
+            )
+
+        return unavailable
+
+    for path, methods, capability in disabled:
+        app.add_api_route(
+            path,
+            unavailable_endpoint(capability),
+            methods=sorted(methods),
+            name=f"disabled_{capability}_{len(app.router.routes)}",
+            tags=["disabled-capability"],
+        )
+
+    # Phase 3 intentionally exposes quarantined metadata registration only.
+    # Explicit stubs keep object upload/scan fail-closed until an isolated OSS
+    # pipeline and malware scanner are configured and reviewed.
+    for path in (
+        f"{API_PREFIX}/inspections/{{inspection_id}}/attachments/{{attachment_id}}/upload",
+        f"{API_PREFIX}/inspections/{{inspection_id}}/attachments/{{attachment_id}}/scan",
+    ):
+        app.add_api_route(
+            path,
+            unavailable_endpoint("phase3.object_upload_scan"),
+            methods=["POST"],
+            name=f"disabled_phase3_object_pipeline_{len(app.router.routes)}",
+            tags=["disabled-capability"],
+        )
+    app.openapi_schema = None
+
+
+def create_production_admin_app() -> FastAPI:
+    if os.getenv("HUAI_ADMIN_REPOSITORY") != "postgresql":
+        raise RuntimeError("HUAI_ADMIN_REPOSITORY=postgresql is required")
+    dsn, postgres_password, totp_keys = _load_connection_material()
+
+    def connect():
+        return psycopg.connect(dsn, password=postgres_password, autocommit=False, connect_timeout=3)
+
+    decryptor = PostgresPgpTotpDecryptor(connect, totp_keys)
+    repository_kwargs = {"connect_factory": connect, "totp_decryptor": decryptor}
+    proxy_url = os.getenv("HUAI_ADMIN_READ_PROXY_URL", "").strip()
+    token_path = os.getenv("HUAI_ADMIN_READ_PROXY_TOKEN_FILE", "").strip()
+    if bool(proxy_url) != bool(token_path):
+        raise RuntimeError("admin read proxy URL and token file must be configured together")
+    if proxy_url:
+        token = _protected_file("HUAI_ADMIN_READ_PROXY_TOKEN_FILE", maximum_bytes=4096).decode().strip()
+        query = AdminTDengineProxyQuery(proxy_url, token=token, timeout_seconds=5)
+        if not query.is_ready():
+            raise RuntimeError("ADMIN_TDENGINE_READINESS_FAILED")
+        repository = PostgresTdengineAdminRepository(tdengine_query=query, **repository_kwargs)
+    else:
+        repository = PostgresAdminRepository(**repository_kwargs)
+    contract = repository.validate_contract()
+    # The project owner selected password-only login for the production admin UI.
+    # TOTP enrollment data remains available if the policy is re-enabled later.
+    app = create_admin_app(
+        repository=repository,
+        settings=AdminSettings(require_login_mfa=False),
+    )
+    app.state.admin_capabilities = dict(repository.capabilities)
+    app.state.admin_database_contract = contract
+    _disable_unimplemented_routes(app, repository.capabilities)
+    return app
+
+
+__all__ = ["create_production_admin_app"]

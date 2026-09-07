@@ -1,0 +1,142 @@
+import type { AdminAdapter, AdminSnapshot, FeedingPlan } from '../types'
+
+const snapshot: AdminSnapshot = {
+  organizations: [
+    { id: 'ORG-HUHAI', name: '华海农业', status: 'ACTIVE', source: 'TEST_GENERATOR', creditSubjectRef: 'CREDIT-TEST-001', version: 1 },
+  ],
+  stations: [
+    { code: 'WH-AQ-01', name: '武汉水产养殖基地', organization: '华海农业', status: 'ACTIVE', source: 'TEST_GENERATOR', freshness: '2 分钟前', gatewayCount: 1, sensorCount: 6 },
+    { code: 'JZ-AQ-01', name: '荆州水产试验站', organization: '华海农业', status: 'INACTIVE', source: 'TEST_GENERATOR', freshness: '无接入记录', gatewayCount: 0, sensorCount: 0 },
+  ],
+  gateways: [
+    { code: 'GW-WH-001', name: '水塘北侧网关', stationCode: 'WH-AQ-01', serialNo: 'HaaS506-ED1-TEST-01', status: '正常', firmware: 'v2.1-test', lastSeen: '2 分钟前', source: 'TEST_GENERATOR' },
+    { code: 'GW-WH-002', name: '备用网关', stationCode: 'WH-AQ-01', serialNo: '未登记', status: '已隔离', firmware: '—', lastSeen: '从未接入', source: 'TEST_GENERATOR' },
+  ],
+  sensors: [
+    { code: 'S-DO-001', name: '溶解氧传感器', stationCode: 'WH-AQ-01', metric: '41206 · mg/L', value: '6.8', status: '正常', calibration: '有效至 2026-10-01', freshness: '2 分钟前', source: 'TEST_GENERATOR' },
+    { code: 'S-TEMP-001', name: '水温传感器', stationCode: 'WH-AQ-01', metric: '41201 · °C', value: '27.4', status: '正常', calibration: '有效至 2026-10-01', freshness: '2 分钟前', source: 'TEST_GENERATOR' },
+    { code: 'S-PH-001', name: 'pH 传感器', stationCode: 'WH-AQ-01', metric: '41202 · —', value: '7.2', status: '需关注', calibration: '标定将于 9 天后到期', freshness: '2 分钟前', source: 'TEST_GENERATOR' },
+  ],
+  approvals: [
+    { id: 'CR-20260902-03', stationCode: 'WH-AQ-01', type: '网关激活申请', target: 'GW-WH-002 · 备用网关', applicant: '李明（站点操作员）', submittedAt: '今日 09:24', policy: '两人审批；发起人不能自审', status: '待审批', source: 'TEST_GENERATOR' },
+    { id: 'CR-20260902-02', stationCode: 'WH-AQ-01', type: '传感器标定记录', target: 'S-PH-001 · pH 传感器', applicant: '王蕾（检测人员）', submittedAt: '昨日 16:40', policy: '审核人复核', status: '待审批', source: 'TEST_GENERATOR' },
+  ],
+  advice: [
+    { id: 'ADV-TEST-012', title: '建议复核 pH 波动与投喂窗口', stationCode: 'WH-AQ-01', generatedBy: '规则引擎（测试环境）', validUntil: '2026-09-03 12:00', reviewStatus: '待审批', source: 'TEST_GENERATOR', evidence: ['pH 传感器 S-PH-001 · 测试数据 · 2 分钟前', '水温传感器 S-TEMP-001 · 测试数据 · 2 分钟前', '标定版本 CAL-20260801-03 · 有效'] },
+  ],
+  feedingPlans: [
+    { id: 'FP-TEST-005', stationCode: 'WH-AQ-01', batch: '2026-WH-FISH-01', status: '已批准', dailyLimit: '日限额 80 kg；已预留 0 kg', evidence: '证据快照 EVID-TEST-005 已冻结', source: 'TEST_GENERATOR' },
+    { id: 'FP-TEST-006', stationCode: 'WH-AQ-01', batch: '2026-WH-FISH-01', status: '待审批', dailyLimit: '日限额待核验', evidence: '等待审批与标定复核', source: 'TEST_GENERATOR' },
+  ],
+  audit: [
+    { id: 'AUD-3341', stationCode: 'WH-AQ-01', source: 'TEST_GENERATOR', at: '今日 10:06:12', action: '查看 AI 建议证据', actor: '陈审核', target: 'ADV-TEST-012', result: '允许', reasonCode: 'READ_SCOPE_GRANTED' },
+    { id: 'AUD-3340', stationCode: 'WH-AQ-01', source: 'TEST_GENERATOR', at: '今日 09:42:18', action: '提交网关激活申请', actor: '李明', target: 'GW-WH-002', result: '已记录', reasonCode: 'CHANGE_REQUEST_SUBMITTED' },
+    { id: 'AUD-3339', stationCode: 'JZ-AQ-01', source: 'TEST_GENERATOR', at: '今日 09:17:03', action: '拒绝跨组织查询', actor: '未知会话', target: 'JZ-AQ-01', result: '拒绝', reasonCode: 'SCOPE_DENIED' },
+  ],
+  identityUsers: [
+    { id: 'USR-001', name: '陈审核', login: 'reviewer', stationCode: 'WH-AQ-01', role: 'REVIEWER', session: '当前会话 · MFA 已验证', source: 'TEST_GENERATOR' },
+    { id: 'USR-002', name: '周控制', login: 'controller', stationCode: 'WH-AQ-01', role: 'CONTROL_OPERATOR', session: '当前会话 · MFA 已验证', source: 'TEST_GENERATOR' },
+  ],
+  batches: [
+    { id: 'BAT-WH-2026-01', stationCode: 'WH-AQ-01', name: '2026-WH-FISH-01', species: '淡水鱼试养批次', status: '进行中', startedAt: '2026-08-12', source: 'TEST_GENERATOR' },
+    { id: 'BAT-JZ-2026-01', stationCode: 'JZ-AQ-01', name: '2026-JZ-FISH-01', species: '试验准备批次', status: '待结案', startedAt: '2026-08-28', source: 'TEST_GENERATOR' },
+  ],
+  inspections: [
+    { id: 'INS-TEST-018', stationCode: 'WH-AQ-01', batchId: 'BAT-WH-2026-01', item: '水质抽检 · pH 复核', status: '待复核', attachment: 'lab-ph-20260902.pdf', quarantine: '扫描通过', source: 'TEST_GENERATOR' },
+    { id: 'INS-TEST-019', stationCode: 'WH-AQ-01', batchId: 'BAT-WH-2026-01', item: '留样照片', status: '已隔离', attachment: 'sample-image.zip', quarantine: '隔离中', source: 'TEST_GENERATOR' },
+  ],
+  telemetry: [
+    { id: 'TEL-TEST-001', stationCode: 'WH-AQ-01', sensorCode: 'S-DO-001', metric: '41206 · 溶解氧 mg/L', value: '6.8', observedAt: '2026-09-02 10:04:00', kind: '实时', source: 'TEST_GENERATOR' },
+    { id: 'TEL-TEST-002', stationCode: 'WH-AQ-01', sensorCode: 'S-PH-001', metric: '41202 · pH', value: '7.2', observedAt: '2026-09-02 09:34:00', kind: '历史', source: 'TEST_GENERATOR' },
+  ],
+  ingressMessages: [
+    { id: 'MSG-TEST-551', stationCode: 'WH-AQ-01', gateway: 'GW-WH-001', receivedAt: '2026-09-02 10:04:02', outcome: '已接收', reasonCode: 'MESSAGE_ACCEPTED', source: 'TEST_GENERATOR' },
+    { id: 'MSG-TEST-552', stationCode: 'WH-AQ-01', gateway: 'GW-WH-002', receivedAt: '2026-09-02 10:05:18', outcome: '已拒绝', reasonCode: 'GATEWAY_QUARANTINED', source: 'TEST_GENERATOR' },
+  ],
+  securityAlerts: [
+    { id: 'SEC-TEST-006', stationCode: 'WH-AQ-01', severity: '中', title: '隔离网关出现接入报文', status: '待核验', detectedAt: '2026-09-02 10:05:18', source: 'TEST_GENERATOR' },
+  ],
+  telemetryCorrections: [
+    { id: 'COR-TEST-004', stationCode: 'WH-AQ-01', telemetryId: 'TEL-TEST-002', originalValue: '7.2', proposedValue: '7.1', reason: '实验室复核记录与仪表时间窗匹配', applicant: '王蕾（检测人员）', status: '待审批', source: 'TEST_GENERATOR' },
+  ],
+  protocolMetrics: [
+    { code: '41201', name: '水温', unit: '°C', version: 'v2.1', status: '生效', source: 'TEST_GENERATOR' },
+    { code: '41202', name: 'pH', unit: '—', version: 'v2.1', status: '生效', source: 'TEST_GENERATOR' },
+    { code: '41206', name: '溶解氧', unit: 'mg/L', version: 'v2.1', status: '待变更', source: 'TEST_GENERATOR' },
+  ],
+  protocolChanges: [
+    { id: 'PRC-TEST-002', stationCode: 'WH-AQ-01', title: '41206 单位显示规则澄清', fromVersion: 'v2.1', toVersion: 'v2.2（草案）', status: '待审批', source: 'TEST_GENERATOR' },
+  ],
+  systemHealth: [
+    { component: '管理 API', status: '正常', checkedAt: '2026-09-02 10:06:00', evidence: '演示快照；不代表生产探针', source: 'TEST_GENERATOR' },
+    { component: 'TDengine 只读查询', status: '需关注', checkedAt: '2026-09-02 10:05:30', evidence: '演示状态，尚未连接真实运行时', source: 'TEST_GENERATOR' },
+  ],
+  adminJobs: [
+    { id: 'OPS-TEST-001', type: 'AUDIT_EXPORT', status: 'SUCCEEDED', createdAt: '2026-09-02 09:00:00', source: 'TEST_GENERATOR', version: 1 },
+  ],
+  recoveryIntegrations: [
+    { id: 'OPS-TEST-001', type: '备份', target: 'PostgreSQL 逻辑备份', status: '待核验', checkedAt: '2026-09-02 09:00:00', source: 'TEST_GENERATOR' },
+    { id: 'OPS-TEST-002', type: '恢复演练', target: '隔离临时库', status: '已验证', checkedAt: '2026-09-01 16:00:00', source: 'TEST_GENERATOR' },
+    { id: 'OPS-TEST-003', type: '外部对接', target: 'HaaS506-ED1 接入', status: '未启用', checkedAt: '未提供生产验收', source: 'TEST_GENERATOR' },
+  ],
+  moduleAvailability: {
+    gateways: true, sensors: true, approvals: true, advice: true, feeding: true, audit: true,
+    identity: true, batches: true, inspections: true, telemetry: true, ingress: true, security: true,
+    corrections: true, protocol: true, health: true, recovery: true,
+  },
+}
+
+const clone = <T,>(data: T): T => structuredClone(data)
+
+const demoUsers = {
+  reviewer: { displayName: '陈审核', roles: ['REVIEWER', 'AUDITOR'] },
+  controller: { displayName: '周控制', roles: ['CONTROL_OPERATOR'] },
+} as const
+
+let pendingDemoUser: keyof typeof demoUsers | null = null
+
+export const demoAdapter: AdminAdapter = {
+  mode: 'demo',
+  async login({ loginName, password }) {
+    if (!(loginName in demoUsers) || password !== 'demo-only') throw new Error('AUTH_INVALID_CREDENTIALS')
+    pendingDemoUser = loginName as keyof typeof demoUsers
+    return { mfaRequired: true }
+  },
+  async verifyMfa(code) {
+    if (!pendingDemoUser || code !== '123456') throw new Error('MFA_CODE_INVALID')
+    const user = demoUsers[pendingDemoUser]
+    pendingDemoUser = null
+    return { displayName: user.displayName, roles: [...user.roles] }
+  },
+  async verifyMfaRecovery(_code) { throw new Error('DEMO_MFA_RECOVERY_UNAVAILABLE') },
+  async startMfaEnrollment(_password) { throw new Error('DEMO_MFA_ENROLLMENT_UNAVAILABLE') },
+  async confirmMfaEnrollment(_code) { throw new Error('DEMO_MFA_ENROLLMENT_UNAVAILABLE') },
+  async changePassword(_input) { throw new Error('DEMO_PASSWORD_CHANGE_UNAVAILABLE') },
+  clearLocalSession() { pendingDemoUser = null },
+  async restoreSession() {
+    return null
+  },
+  async refreshSession() {},
+  async logout() {
+    pendingDemoUser = null
+  },
+  async getSnapshot() {
+    return clone(snapshot)
+  },
+  async read<T = unknown>(_path: string): Promise<T> {
+    throw new Error('DEMO_READ_UNAVAILABLE')
+  },
+  async mutate<T = unknown>(_path: string, _method: 'POST' | 'PATCH', _payload: Record<string, unknown>): Promise<T> {
+    throw new Error('DEMO_WRITE_DISABLED')
+  },
+  async prepareFeedingCommand(requestedPlan) {
+    const plan = snapshot.feedingPlans.find((item) => item.id === requestedPlan.id)
+    if (!plan) throw new Error('FEEDING_PLAN_NOT_FOUND')
+    if (plan.status !== '已批准') throw new Error('FEEDING_PLAN_NOT_APPROVED')
+    return {
+      ...clone(plan),
+      status: '已准备命令',
+      evidence: '命令草案 CMD-TEST-005 已准备；未下发',
+    } as FeedingPlan
+  },
+}

@@ -1,0 +1,300 @@
+"""PostgreSQL adapter for read-only Phase 6 operations evidence."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import datetime
+
+import psycopg
+
+from .metadata_repository import MetadataRepositoryError
+
+_OPERATIONS_CONTRACT_SOURCE = "010_admin_operations_readonly:v1:2026-09-03"
+_EXPECTED_OPERATIONS_CHECKSUM = hashlib.sha256(
+    _OPERATIONS_CONTRACT_SOURCE.encode("utf-8")
+).hexdigest()
+_BOUNDED_CONTRACT_SOURCE = "013_admin_operations_bounded:v1:2026-09-03"
+_EXPECTED_BOUNDED_CHECKSUM = hashlib.sha256(
+    _BOUNDED_CONTRACT_SOURCE.encode("utf-8")
+).hexdigest()
+_PROJECTION_CONTRACT_SOURCE = "014_admin_ingest_scope_projection:v1:2026-09-03"
+_EXPECTED_PROJECTION_CHECKSUM = hashlib.sha256(
+    _PROJECTION_CONTRACT_SOURCE.encode("utf-8")
+).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class PostgresOperationsPage:
+    """One database-bounded descending-time keyset page."""
+
+    items: tuple[dict[str, object], ...]
+    next_key: tuple[str, str] | None
+
+
+def _page(
+    value: object,
+    *,
+    limit: int,
+    timestamp_field: str,
+    identity_field: str,
+) -> PostgresOperationsPage:
+    if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
+        raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_PAGE_INVALID")
+    rows = tuple(value)
+    has_more = len(rows) > limit
+    selected = rows[:limit]
+    next_key = None
+    if has_more and selected:
+        last = selected[-1]
+        timestamp = last.get(timestamp_field)
+        identity = last.get(identity_field)
+        if not isinstance(timestamp, str) or not isinstance(identity, str):
+            raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_CURSOR_INVALID")
+        next_key = (timestamp, identity)
+    return PostgresOperationsPage(items=selected, next_key=next_key)
+
+
+def _valid_operations_contract(contract: object) -> bool:
+    return bool(
+        isinstance(contract, dict)
+        and contract.get("operations_status") == "APPLIED"
+        and contract.get("operations_checksum") == _EXPECTED_OPERATIONS_CHECKSUM
+        and contract.get("force_rls_table_count") == 2
+        and contract.get("maximum_page_size") == 200
+        and contract.get("login_direct_table_access") is False
+        and contract.get("public_operations_execute") is False
+        and contract.get("operations_action_mapping_complete") is True
+        and contract.get("retry_rpc_present") is False
+        and contract.get("outbox_rpc_present") is False
+        and contract.get("tdengine_rpc_present") is False
+    )
+
+
+def _valid_bounded_contract(contract: object) -> bool:
+    return bool(
+        isinstance(contract, dict)
+        and contract.get("bounded_status") == "APPLIED"
+        and contract.get("bounded_checksum") == _EXPECTED_BOUNDED_CHECKSUM
+        and contract.get("force_rls_table_count") == 3
+        and contract.get("required_index_count") == 8
+        and contract.get("untargeted_operations_policy_present") is False
+        and contract.get("admin_policies_target_data_owner") is True
+        and contract.get("ai_policy_isolated") is True
+        and contract.get("service_helper_execute") is False
+        and contract.get("runtime_policies_present") is True
+        and contract.get("summary_trigger_present") is True
+        and contract.get("rejection_page_uses_summary") is True
+        and contract.get("health_uses_exists") is True
+        and contract.get("health_uses_full_count") is False
+        and contract.get("login_direct_table_access") is False
+        and contract.get("retry_rpc_present") is False
+        and contract.get("outbox_rpc_present") is False
+        and contract.get("tdengine_rpc_present") is False
+    )
+
+
+def _valid_projection_contract(contract: object) -> bool:
+    return bool(
+        isinstance(contract, dict)
+        and contract.get("projection_status") == "APPLIED"
+        and contract.get("projection_checksum") == _EXPECTED_PROJECTION_CHECKSUM
+        and contract.get("projection_force_rls") is True
+        and contract.get("projection_index_count") == 16
+        and contract.get("projection_sync_trigger") is True
+        and contract.get("gateway_rebuild_trigger") is True
+        and contract.get("page_uses_projection") is True
+        and contract.get("page_uses_base_messages") is False
+        and contract.get("health_uses_projection") is True
+        and contract.get("login_direct_projection_access") is False
+        and contract.get("public_projection_helpers") is False
+        and contract.get("retry_rpc_present") is False
+        and contract.get("outbox_rpc_present") is False
+    )
+
+
+class PostgresOperationsMixin:
+    """Read-only operations methods; no retry or external mutation is exposed."""
+
+    supports_operations_keyset_pagination = True
+
+    def validate_contract(self) -> dict[str, object]:
+        base = super().validate_contract()
+        try:
+            with self._connect() as connection:
+                contract = connection.execute(
+                    "SELECT admin_rpc.operations_readonly_contract_status()"
+                ).fetchone()[0]
+        except psycopg.Error as exc:
+            raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_CONTRACT_UNAVAILABLE") from exc
+        if not _valid_operations_contract(contract):
+            raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_CONTRACT_INVALID")
+        try:
+            with self._connect() as connection:
+                bounded = connection.execute(
+                    "SELECT admin_rpc.operations_bounded_contract_status()"
+                ).fetchone()[0]
+        except psycopg.Error as exc:
+            raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_BOUNDED_CONTRACT_UNAVAILABLE") from exc
+        if not _valid_bounded_contract(bounded):
+            raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_BOUNDED_CONTRACT_INVALID")
+        try:
+            with self._connect() as connection:
+                projection = connection.execute(
+                    "SELECT admin_rpc.ingest_scope_projection_contract_status()"
+                ).fetchone()[0]
+        except psycopg.Error as exc:
+            raise RuntimeError("POSTGRES_ADMIN_INGEST_PROJECTION_CONTRACT_UNAVAILABLE") from exc
+        if not _valid_projection_contract(projection):
+            raise RuntimeError("POSTGRES_ADMIN_INGEST_PROJECTION_CONTRACT_INVALID")
+        return {**base, **contract, **bounded, **projection}
+
+    def readiness(self) -> bool:
+        """Probe only the administration PostgreSQL dependency."""
+
+        try:
+            with self._connect() as connection:
+                connection.execute("SET LOCAL statement_timeout = '3000ms'")
+                row = connection.execute(
+                    "SELECT admin_rpc.operations_readonly_contract_status(),"
+                    "admin_rpc.operations_bounded_contract_status(),"
+                    "admin_rpc.ingest_scope_projection_contract_status()"
+                ).fetchone()
+            return bool(
+                row is not None
+                and _valid_operations_contract(row[0])
+                and _valid_bounded_contract(row[1])
+                and _valid_projection_contract(row[2])
+            )
+        except psycopg.Error:
+            return False
+
+    def page_ingest_messages(
+        self,
+        *,
+        organization_id: str | None,
+        station_id: str | None,
+        status: str | None,
+        after_received_at: datetime | None,
+        after_message_id: str | None,
+        limit: int,
+    ) -> PostgresOperationsPage:
+        value = self._protected_rpc(
+            "telemetry.read",
+            "SELECT admin_rpc.page_ingest_messages(%s,%s,%s,%s,%s,%s)",
+            (
+                organization_id,
+                station_id,
+                status,
+                after_received_at,
+                after_message_id,
+                limit,
+            ),
+            organization_id=organization_id,
+            station_id=station_id,
+        )
+        return _page(
+            value,
+            limit=limit,
+            timestamp_field="received_at",
+            identity_field="message_id",
+        )
+
+    def page_ingest_rejections(
+        self,
+        *,
+        reason_code: str | None,
+        after_last_seen_at: datetime | None,
+        after_reason_code: str | None,
+        limit: int,
+    ) -> PostgresOperationsPage:
+        value = self._protected_rpc(
+            "audit.read",
+            "SELECT admin_rpc.page_ingest_rejections(%s,%s,%s,%s)",
+            (reason_code, after_last_seen_at, after_reason_code, limit),
+        )
+        return _page(
+            value,
+            limit=limit,
+            timestamp_field="last_seen_at",
+            identity_field="reason_code",
+        )
+
+    def system_health_snapshot(self, *, checked_at: datetime) -> list[dict[str, object]]:
+        token = self._current_token_hash.get()
+        if token is None:
+            raise MetadataRepositoryError(
+                401, "AUTH_SESSION_REQUIRED", "Authentication is required."
+            )
+        try:
+            with self._connect() as connection:
+                connection.execute("SET LOCAL statement_timeout = '3000ms'")
+                connection.execute("SET LOCAL lock_timeout = '1000ms'")
+                connection.execute(
+                    "SELECT iam.authorize_request(%s,'system.read',NULL,NULL)", (token,)
+                ).fetchone()
+                row = connection.execute(
+                    "SELECT admin_rpc.postgres_operations_health(%s)", (checked_at,)
+                ).fetchone()
+                value = None if row is None else row[0]
+        except psycopg.Error as exc:
+            self._raise_database_error(exc)
+        if not isinstance(value, dict):
+            raise RuntimeError("POSTGRES_ADMIN_HEALTH_INVALID")
+        queue = value.get("worker_queue")
+        if not isinstance(queue, dict):
+            raise RuntimeError("POSTGRES_ADMIN_HEALTH_INVALID")
+        worker_status = "ATTENTION" if queue.get("blocked") is True else "UNVERIFIED"
+        worker_reason = (
+            "WORKER_QUEUE_BLOCKED"
+            if worker_status == "ATTENTION"
+            else "WORKER_PROBE_NOT_CONFIGURED"
+        )
+        timestamp = checked_at.isoformat()
+        return [
+            {
+                "component": "api",
+                "status": "HEALTHY",
+                "reason_code": "PROCESS_RESPONDING",
+                "checked_at": timestamp,
+                "evidence": {},
+            },
+            {
+                "component": "postgresql",
+                "status": "HEALTHY",
+                "reason_code": "POSTGRESQL_QUERY_OK",
+                "checked_at": timestamp,
+                "evidence": {"operations_contract": "APPLIED"},
+            },
+            {
+                "component": "tdengine",
+                "status": "UNVERIFIED",
+                "reason_code": "TDENGINE_PROBE_NOT_CONFIGURED",
+                "checked_at": timestamp,
+                "evidence": {},
+            },
+            {
+                "component": "worker",
+                "status": worker_status,
+                "reason_code": worker_reason,
+                "checked_at": timestamp,
+                "evidence": queue,
+            },
+            {
+                "component": "disk",
+                "status": "UNVERIFIED",
+                "reason_code": "DISK_PROBE_NOT_CONFIGURED",
+                "checked_at": timestamp,
+                "evidence": {},
+            },
+            {
+                "component": "backup",
+                "status": "UNVERIFIED",
+                "reason_code": "BACKUP_PROBE_NOT_CONFIGURED",
+                "checked_at": timestamp,
+                "evidence": {},
+            },
+        ]
+
+
+__all__ = ["PostgresOperationsMixin", "PostgresOperationsPage"]

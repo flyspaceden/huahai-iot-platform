@@ -1,0 +1,30 @@
+{
+  "name": "huahai-iot-admin-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "VITE_ADMIN_MODE=demo vite",
+    "dev:api": "VITE_ADMIN_MODE=api vite",
+    "build": "node scripts/validate-mode.mjs && tsc -b && vite build",
+    "build:demo": "VITE_ADMIN_MODE=demo node scripts/validate-mode.mjs && VITE_ADMIN_MODE=demo tsc -b && VITE_ADMIN_MODE=demo vite build --outDir dist/demo",
+    "build:api": "VITE_ADMIN_MODE=api node scripts/validate-mode.mjs && VITE_ADMIN_MODE=api tsc -b && VITE_ADMIN_MODE=api vite build --outDir dist/api",
+    "typecheck": "tsc -b --pretty false",
+    "test": "VITE_ADMIN_MODE=demo vitest run"
+  },
+  "dependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "6.9.1",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.5",
+    "@vitejs/plugin-react": "5.2.0",
+    "jsdom": "26.1.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.6",
+    "vitest": "3.2.7"
+  }
+}
