@@ -1,0 +1,222 @@
+"""Apply persisted, independently reviewed MQTT requests; never mints approvals."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import stat
+import tempfile
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .mqtt_identity import ApprovedIdentity, Credential, DynamicSecurityBroker, MqttIdentityLifecycle
+from .runtime import postgres_connection_factory, read_secret_file
+
+
+class FileCredentialVault:
+    """Local operator-delivery secret, created once BEFORE any Broker mutation."""
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = self.directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("Credential directory must be private and owned by this service")
+
+    def get_or_create(self, desired):
+        raw = json.dumps(asdict(desired), sort_keys=True, default=str)
+        binding = hashlib.sha256(raw.encode()).hexdigest()
+        path = self.directory / (str(desired.approval_id) + ".json")
+        if path.exists() or path.is_symlink():
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "r") as stream:
+                info = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077
+                    or info.st_size > 4096
+                    or info.st_nlink != 1
+                ):
+                    raise ValueError("Unsafe credential file")
+                data = json.load(stream)
+            if data.get("binding") != binding:
+                raise ValueError("Credential file does not match frozen approval")
+            credential = Credential(data["credential"])
+        else:
+            credential = Credential.generate()
+            fd, temporary = tempfile.mkstemp(prefix=".pending-", dir=self.directory)
+            try:
+                with os.fdopen(fd, "w") as stream:
+                    json.dump({"binding": binding, "credential": credential.value}, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                # Atomic no-overwrite publication; a crash never exposes a
+                # partially written final credential. Gateway lock serializes
+                # ordinary writers; link also protects against accidental races.
+                os.link(temporary, path, follow_symlinks=False)
+            finally:
+                os.unlink(temporary)
+            directory_fd = os.open(self.directory, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        return credential
+
+
+class MQTTProvisionWorker:
+    def __init__(self, connect, broker, vault):
+        self.connect, self.broker, self.vault = connect, broker, vault
+
+    def process_once(self):
+        with self.connect() as connection:
+            candidates = connection.execute("""SELECT id,gateway_id FROM iot.mqtt_admin_requests
+                WHERE status IN ('APPROVED','APPLYING') AND coalesce(next_attempt_at,created_at)<=now()
+                ORDER BY created_at LIMIT 20""").fetchall()
+            connection.commit()
+            for request_id, gateway_id in candidates:
+                locked = connection.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s,73211))", (str(gateway_id),)
+                ).fetchone()[0]
+                connection.commit()
+                if not locked:
+                    continue
+                try:
+                    return self._apply(connection, request_id, gateway_id)
+                finally:
+                    connection.rollback()
+                    connection.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended(%s,73211))", (str(gateway_id),)
+                    )
+                    connection.commit()
+        return None
+
+    def _apply(self, connection, request_id, gateway_id):
+        row = connection.execute(
+            """SELECT status,version,actor_id,reviewer_id,action,
+            expected_version,approved_expires_at,station_id FROM iot.mqtt_admin_requests
+            WHERE id=%s FOR UPDATE""",
+            (request_id,),
+        ).fetchone()
+        if not row or row[0] not in ("APPROVED", "APPLYING"):
+            connection.rollback()
+            return None
+        remote_attempted = False
+        try:
+            if row[3] is None or row[2] == row[3] or row[6] is None:
+                raise ValueError("Request lacks independent approval")
+            if row[6] <= datetime.now(UTC) and not (row[0] == "APPLYING" and row[4] == "REVOKE"):
+                raise ValueError("Approved operation expired")
+            gateway = connection.execute(
+                "SELECT node_id,station_id FROM iot.gateways WHERE gateway_id=%s", (gateway_id,)
+            ).fetchone()
+            if not gateway or gateway[1] != row[7]:
+                raise ValueError("Gateway binding changed")
+            current = connection.execute(
+                """SELECT username,client_id,credential_version,approval_id
+                FROM iot.mqtt_identities WHERE gateway_id=%s""",
+                (gateway_id,),
+            ).fetchone()
+            target_version = row[5] + 1
+            if current:
+                if current[2] != row[5] and not (
+                    row[0] == "APPLYING" and current[2] == target_version and current[3] == request_id
+                ):
+                    raise ValueError("Identity version changed")
+                username, client_id = current[0], current[1]
+            else:
+                if row[4] != "ENROLL" or row[5] != 0:
+                    raise ValueError("Existing identity is required")
+                username = client_id = "hh-" + gateway_id.hex
+            desired = ApprovedIdentity(
+                gateway_id,
+                request_id,
+                gateway[0],
+                username,
+                client_id,
+                target_version,
+                row[6],
+                active=row[4] != "REVOKE",
+            )
+            desired.validate()
+            credential = self.vault.get_or_create(desired) if desired.active else None
+            connection.execute(
+                """UPDATE iot.mqtt_admin_requests SET status='APPLYING',
+                version=version+1,apply_started_at=now(),last_error=NULL WHERE id=%s""",
+                (request_id,),
+            )
+            connection.commit()
+
+            @contextmanager
+            def same_connection():
+                # Lifecycle uses the same advisory key. Reenter on this session,
+                # not a second connection that would deadlock on our held lock.
+                yield connection
+
+            remote_attempted = True
+            MqttIdentityLifecycle(same_connection, self.broker).apply(desired, credential)
+            connection.execute(
+                """UPDATE iot.mqtt_admin_requests SET status='APPLIED',version=version+1,
+                applied_at=now(),last_error=NULL,next_attempt_at=NULL WHERE id=%s AND status='APPLYING'""",
+                (request_id,),
+            )
+            connection.commit()
+            return {"request_id": str(request_id), "status": "APPLIED"}
+        except Exception:
+            connection.rollback()
+            if remote_attempted:
+                connection.execute(
+                    """UPDATE iot.mqtt_admin_requests SET status='APPLYING',version=version+1,
+                    last_error='PROVISIONING_RETRY',next_attempt_at=now()+interval '30 seconds'
+                    WHERE id=%s AND status IN ('APPROVED','APPLYING')""",
+                    (request_id,),
+                )
+            else:
+                connection.execute(
+                    """UPDATE iot.mqtt_admin_requests SET status='FAILED',version=version+1,
+                    last_error='PROVISIONING_FAILED' WHERE id=%s AND status IN ('APPROVED','APPLYING')""",
+                    (request_id,),
+                )
+            connection.commit()
+            return {"request_id": str(request_id), "status": "RETRY" if remote_attempted else "FAILED"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--port", type=int, default=8883)
+    parser.add_argument("--ca-file", required=True)
+    parser.add_argument("--username", required=True)
+    parser.add_argument("--client-id", required=True)
+    parser.add_argument("--password-file", required=True)
+    parser.add_argument("--credential-directory", required=True)
+    args = parser.parse_args()
+    broker = None
+    try:
+        connect = postgres_connection_factory(
+            os.getenv("HUAI_MQTT_PROVISIONER_DSN", ""), os.getenv("HUAI_MQTT_PROVISIONER_PASSWORD_FILE")
+        )
+        password = read_secret_file(args.password_file, label="MQTT provisioning")
+        broker = DynamicSecurityBroker(
+            args.host, args.port, args.ca_file, args.username, password, args.client_id
+        )
+        result = MQTTProvisionWorker(
+            connect, broker, FileCredentialVault(args.credential_directory)
+        ).process_once()
+        print(json.dumps(result or {"status": "IDLE"}))
+        return 1 if result and result["status"] == "FAILED" else 0
+    except Exception:
+        print(json.dumps({"status": "UNAVAILABLE"}))
+        return 1
+    finally:
+        if broker:
+            broker.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

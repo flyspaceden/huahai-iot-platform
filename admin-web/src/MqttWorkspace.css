@@ -5,6 +5,8 @@
 .mqtt-workspace table { width: 100%; min-width: 650px; }
 .mqtt-workspace td { overflow-wrap: anywhere; }
 .mqtt-workspace small { display: block; color: #536c65; margin-top: 5px; }
+.mqtt-workspace .mqtt-row-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.mqtt-workspace .mqtt-review { border-left: 4px solid #327f8b; }
 .mqtt-workspace .mqtt-form { border: 1px solid #cbd7d0; padding: 22px; margin-block: 24px; background: #fbfcf8; }
 .mqtt-workspace fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; border: 0; padding: 0; margin: 0 0 18px; }
 .mqtt-workspace label { display: flex; flex-direction: column; gap: 8px; }

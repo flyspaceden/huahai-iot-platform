@@ -1,9 +1,10 @@
-"""MQTT read and request-only endpoints. Approval/provisioning is deliberately absent."""
+"""MQTT requests and independent review; Broker access stays in a separate worker."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import uuid
 from typing import Any, Literal
 
@@ -23,6 +24,18 @@ class MqttRequest(BaseModel):
     action: Literal["ENROLL", "ROTATE", "REVOKE"]
     expected_version: int = Field(ge=0, strict=True)
     reason: str = Field(min_length=1, max_length=1024)
+
+
+class ReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    decision: Literal["APPROVE", "REJECT"]
+    version: int = Field(ge=1, strict=True)
+    note: str = Field(min_length=1, max_length=1024)
+
+
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1, strict=True)
 
 
 def install_mqtt_admin_routes(
@@ -45,6 +58,45 @@ def install_mqtt_admin_routes(
             return await asyncio.to_thread(method, *args)
         except MetadataRepositoryError as exc:
             raise api_error(exc.status_code, exc.reason_code, exc.message) from exc
+
+    def decision_context(request, version):
+        header = request.headers.get("If-Match", "")
+        matched = re.fullmatch(r'(?:([1-9][0-9]*)|"([1-9][0-9]*)")', header)
+        if not header:
+            raise api_error(428, "VERSION_PRECONDITION_REQUIRED", "请刷新申请后重试。")
+        if not matched or (matched[1] or matched[2]) != str(version):
+            raise api_error(409, "VERSION_CONFLICT", "申请版本不一致，请刷新核对。")
+        key = request.headers.get("Idempotency-Key", "").strip()
+        if not key:
+            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "请提供幂等请求编号。")
+        if len(key) > 256 or any(ord(c) < 33 or ord(c) > 126 for c in key):
+            raise api_error(422, "IDEMPOTENCY_KEY_INVALID", "请求编号格式无效。")
+        trace = getattr(request.state, "trace_id", None)
+        try:
+            trace = str(uuid.UUID(str(trace)))
+        except ValueError:
+            trace = str(uuid.uuid4())
+        return hashlib.sha256(key.encode()).hexdigest(), trace
+
+    @app.post("/api/iot/admin/v1/mqtt/requests/{request_id}/review")
+    async def review_request(
+        request_id: uuid.UUID, payload: ReviewRequest, request: Request, principal=write_dependency
+    ):
+        if not principal.user.roles & {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}:
+            raise api_error(403, "ROLE_FORBIDDEN", "当前角色不能审批 MQTT 申请。")
+        key, trace = decision_context(request, payload.version)
+        data = await invoke(
+            repository.review, str(request_id), payload.decision, payload.version, payload.note, key, trace
+        )
+        return result(request, data)
+
+    @app.post("/api/iot/admin/v1/mqtt/requests/{request_id}/cancel")
+    async def cancel_request(
+        request_id: uuid.UUID, payload: CancelRequest, request: Request, principal=write_dependency
+    ):
+        key, trace = decision_context(request, payload.version)
+        data = await invoke(repository.cancel, str(request_id), payload.version, key, trace)
+        return result(request, data)
 
     @app.get("/api/iot/admin/v1/mqtt/stations/{station_id}")
     async def station(station_id: uuid.UUID, request: Request, principal=authenticated_dependency):

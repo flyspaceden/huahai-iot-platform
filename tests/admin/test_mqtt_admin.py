@@ -33,6 +33,14 @@ def client(role=SystemRole.STATION_OPERATOR):
             calls.append((payload, key_hash, trace))
             return {"status": "PENDING_REVIEW", "id": str(uuid4())}
 
+        def review(self, *args):
+            calls.append(args)
+            return {"status": "APPROVED"}
+
+        def cancel(self, *args):
+            calls.append(args)
+            return {"status": "CANCELLED"}
+
     install_mqtt_admin_routes(
         app,
         repository=Repo(),
@@ -103,6 +111,29 @@ def test_memory_repository_cannot_silently_provision():
         MqttAdminRepository(object()).station(str(uuid4()))
     assert error.value.status_code == 503
     assert error.value.reason_code == "MQTT_ADMIN_DISABLED"
+
+
+def test_review_requires_role_csrf_version_and_idempotency():
+    c, calls = client(SystemRole.ORG_ADMIN)
+    path = f"/api/iot/admin/v1/mqtt/requests/{uuid4()}/review"
+    payload = {"decision": "APPROVE", "version": 1, "note": "独立核验"}
+    headers = {"X-CSRF-Token": "valid", "If-Match": "1", "Idempotency-Key": "review-once"}
+    assert c.post(path, json=payload).status_code == 403
+    assert c.post(path, json=payload, headers={"X-CSRF-Token": "valid"}).status_code == 428
+    assert c.post(path, json=payload, headers=headers | {"If-Match": "2"}).status_code == 409
+    assert c.post(path, json=payload, headers=headers).status_code == 200
+    assert len(calls) == 1
+    operator, _ = client()
+    assert operator.post(path, json=payload, headers=headers).status_code == 403
+    assert c.post(path, json=payload | {"password": "not-allowed"}, headers=headers).status_code == 422
+
+
+def test_cancel_uses_same_write_guards():
+    c, calls = client()
+    path = f"/api/iot/admin/v1/mqtt/requests/{uuid4()}/cancel"
+    headers = {"X-CSRF-Token": "valid", "If-Match": "1", "Idempotency-Key": "cancel-once"}
+    assert c.post(path, json={"version": 1}, headers=headers).status_code == 200
+    assert len(calls) == 1
 
 
 def test_integrated_admin_routes_require_existing_session():
