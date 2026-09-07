@@ -166,3 +166,7 @@ grep -F '<meta name="huahai-admin-mode" content="api"' /var/www/huahai-iot-admin
 配套phase3自动编号与020证据RLS修复任务`t-gz06w4cg5i2i5fk`。后续元数据N+1与阻塞读取热补任务`t-gz06w4hrk8a99ts`于06:24:02 UTC完成；备份`/data/backups/huahai-iot-admin/metadata-read-20260905T062358Z`。保持认证依赖async及原安全规则，只对10个无await读取路由使用worker线程，缓存限单次请求关联对象。
 
 主审公网指纹核验及Chrome双标签观察：两轮5分钟续期后仍登录，审计出现rotate SUCCESS；读取热补后06:26和06:29两个标签无错误、数据到06:25。早期实际504保留记录；本结论为有限正常使用观察，不是压力测试。前端123测试通过；后端全新PG16全部418测试通过。完整过程、证据与未完成外部门禁见`UX_IMPLEMENTATION_20260905.md`。
+
+## 2026-09-07 水产预警独立发布
+
+正式代码54f729e，021已应用，IoT发布任务t-gz06we314bl8um8退出0；后台与大屏读取同一PostgreSQL演示领域。两机备份 `/data/backups/huahai-aquaculture/20260907T053717Z`。正式Chrome规则、场景、确认、409及刷新持久化验收通过，四单位恢复原演示值，其他鱼种与原遥测未修改；未触发回退，未混入MQTT候选。实体设备/AI预测/自动控制仍未启用。详见 `../AQUACULTURE_RELEASE_ACCEPTANCE_20260907.md`。
