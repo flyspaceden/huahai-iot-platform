@@ -1,0 +1,67 @@
+# Install this server block only on the approved website/edge ECS.
+# The route map and http-context limits are separate includes in nginx.conf.
+# The static root contains only admin-web/dist/api; the public /screen/ vhost
+# remains separate and is not changed by this file.
+server {
+    listen 443 ssl;
+    server_name iot-admin.huahainongke.com;
+    if ($host != "iot-admin.huahainongke.com") { return 444; }
+
+    ssl_certificate /etc/letsencrypt/live/iot-admin.huahainongke.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/iot-admin.huahainongke.com/privkey.pem;
+
+    root /var/www/huahai-iot-admin/dist/api;
+    disable_symlinks on from=/var/www/huahai-iot-admin;
+    index index.html;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), geolocation=(), microphone=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'" always;
+
+    location = / {
+        limit_except GET HEAD { deny all; }
+        try_files /index.html =404;
+    }
+
+    location = /index.html {
+        limit_except GET HEAD { deny all; }
+        try_files $uri =404;
+    }
+
+    location ^~ /assets/ {
+        limit_except GET HEAD { deny all; }
+        try_files $uri =404;
+    }
+
+    location ^~ /api/iot/admin/v1/ {
+        if ($huahai_admin_route_allowed = 0) { return 404; }
+        limit_except GET POST PATCH { deny all; }
+        client_max_body_size 256k;
+        limit_req zone=huahai_admin_requests burst=40 nodelay;
+        limit_conn huahai_admin_connections 30;
+        limit_req_status 429;
+        limit_conn_status 429;
+        proxy_pass http://172.17.228.115:18081;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 15s;
+        proxy_send_timeout 15s;
+    }
+
+    location ^~ /api/iot/admin/ {
+        return 404;
+    }
+
+    location / {
+        limit_except GET HEAD { deny all; }
+        try_files $uri $uri/ /index.html;
+    }
+}

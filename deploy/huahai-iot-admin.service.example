@@ -1,0 +1,45 @@
+[Unit]
+Description=Huahai IoT administration API (candidate; not enabled by this file)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=huahai-iot-admin
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+# This file contains non-secret switches only.  Future database password files
+# are a separate adapter gate and must never be embedded in this unit.
+EnvironmentFile=/etc/huahai-iot-admin/admin.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=HUAI_ADMIN_REPOSITORY=postgresql
+ExecStart=/opt/huahai-iot-platform/.venv/bin/uvicorn huahai_iot_admin.production:create_production_admin_app --factory --host 127.0.0.1 --port 8081
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+StateDirectory=huahai-iot-admin
+StateDirectoryMode=0700
+LogsDirectory=huahai-iot-admin
+LogsDirectoryMode=0700
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

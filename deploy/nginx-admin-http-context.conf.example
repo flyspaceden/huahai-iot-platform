@@ -1,0 +1,6 @@
+# Install this file (or its two directives) once inside the Nginx http{} context
+# on each host participating in the admin route.  It contains no server block.
+# Install nginx-admin-route-map.conf.example once in the same http{} context.
+# Do not include either file more than once on one Nginx instance.
+limit_req_zone $binary_remote_addr zone=huahai_admin_requests:10m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=huahai_admin_connections:10m;
