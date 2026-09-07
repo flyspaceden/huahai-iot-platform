@@ -8,6 +8,7 @@ import ApprovalWorkspace from './ApprovalWorkspace'
 import { AlertWorkspace } from './AlertWorkspace'
 import DemoCapabilities from './DemoCapabilities'
 import { AquacultureWorkspace } from './AquacultureWorkspace'
+import { RealAquacultureWorkspace } from './RealAquacultureWorkspace'
 import { UserWorkspace } from './UserWorkspace'
 import ProtocolWorkspace from './ProtocolWorkspace'
 import { CalibrationWorkspace } from './CalibrationWorkspace'
@@ -15,7 +16,7 @@ import { ReviewWorkspace } from './ReviewWorkspace'
 import { sessionCoordinator } from './api/sessionCoordinator'
 import type { Advice, AdminJob, AdminSnapshot, AuthenticatedUser, FeedingPlan, Gateway, Sensor, Station } from './types'
 
-type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'feeding' | 'audit'
+type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
 type Detail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string } | null
 const AdminRoleContext = createContext<string[]>([])
 const ServerBindingContext = createContext<Record<string, Record<string, unknown>>>({})
@@ -33,7 +34,7 @@ const nav: Array<{ group: string; entries: Array<[Page, string]> }> = [
   { group: '组织与权限', entries: [['identity', '用户、角色与会话'], ['organizations', '经营主体']] },
   { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['sensors', '传感器']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
-  { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
+  { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
   { group: '系统', entries: [['security', '安全告警'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
 ]
@@ -706,6 +707,8 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
     <RecoveryPage items={scopedData.recoveryIntegrations} jobs={scopedData.adminJobs} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'approvals' ? (
     <ApprovalWorkspace data={scopedData} roles={user.roles} onRefresh={onRefresh} />
+  ) : page === 'aquacultureReal' ? (
+    <RealAquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
   ) : page === 'aquaculture' ? (
     <AquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
   ) : page === 'advice' ? (
