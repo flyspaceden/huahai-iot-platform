@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Station } from './types'
+import './aquaculture.css'
 
 type Rule = { metric_key: string; metric_name: string; unit: string; basis_note: string } & Record<string, string | number | null>
 type Unit = { id: string; station_id: string; species_id: string; species_name: string; unit_name: string; growth_stage: string; version: number; rule_version: number; run_id: string; scenario_id: string; rule: Rule; metrics: { key: string; name: string; unit: string; value: number | null; min?: number; max?: number }[]; evaluation: { status: string; risk_status: string; event_id: string | null; last_value: number | null; recovered_at_seconds: number | null; elapsed_seconds: number; transitions: { type: string; at_seconds: number }[] }; ack: null | { at: string; note: string } }
 type Snapshot = { station_id: string; source_type: string; data_truth: string; updated_at: string; units: Unit[]; scenarios: { id: string; label: string }[] }
 const statuses: Record<string, string> = { normal: '正常', attention: '关注', candidate: '超限待确认', active: '持续预警', critical: '严重预警', recovering: '恢复观察', recovered: '已恢复', stale: '采样中断', quality: '数据质量异常' }
+const transitionLabels: Record<string, string> = { candidate: '首次越界', triggered: '生成预警', escalated: '升级严重预警', recovering: '开始恢复观察', recovered: '稳定恢复', stale: '采样中断', recovery_interrupted: '恢复观察中断', recovery_cancelled: '恢复观察结束', direction_changed: '异常方向改变', quality: '数据质量异常' }
 const fields = [['min', '允许下限'], ['max', '允许上限'], ['critical_min', '严重下限'], ['critical_max', '严重上限'], ['ideal_min', '最佳下限'], ['ideal_max', '最佳上限'], ['duration_seconds', '触发持续秒数'], ['recovery_seconds', '恢复持续秒数'], ['margin', '恢复余量']] as const
 const codeOf = (error: unknown) => error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
-function errorMessage(error: unknown) {
+function errorMessage(error: unknown, writing = false) {
   const code = codeOf(error)
   if (/AUTH_/.test(code)) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录。操作不会自动重放。' }
   if (/VERSION|CONFLICT|IF_MATCH|409/.test(code)) return '数据版本已变化，请刷新后核对并重新操作。'
   if (/FORBIDDEN|SCOPE/.test(code)) return '当前账户无权操作此基地的数据。'
   if (/VALIDATION|INVALID/.test(code)) return '输入未通过校验，请检查数值、单位与规则范围。'
-  return '请求未完成；写入结果可能尚未确认，请按原内容重试或刷新核验。'
+  return writing ? '请求未完成；写入结果可能尚未确认，请按原内容重试或刷新核验。' : '水产数据暂时无法读取，请刷新重试。'
 }
 export function AquacultureWorkspace(props: { station?: Station; roles: string[] }) {
   return <ScopedWorkspace key={props.station?.id ?? 'unavailable'} {...props} />
@@ -29,12 +31,12 @@ function ScopedWorkspace({ station, roles }: { station?: Station; roles: string[
     if (!station?.id || adminApi.mode !== 'api') return
     adminApi.read<Snapshot>(`/aquaculture?station_id=${encodeURIComponent(station.id)}`).then(data => {
       if (!active) return
-      if (data.station_id !== station.id || data.source_type !== 'TEST_GENERATOR' || data.data_truth !== 'TEST_ONLY' || !Array.isArray(data.units) || !Array.isArray(data.scenarios) || data.units.some(unit => unit.station_id !== station.id || !unit.id || !Number.isInteger(unit.version) || unit.version < 1 || !unit.rule || !unit.evaluation || !Array.isArray(unit.metrics))) throw new Error('invalid snapshot')
+      if (data.station_id !== station.id || data.source_type !== 'TEST_GENERATOR' || data.data_truth !== 'TEST_ONLY' || !Array.isArray(data.units) || !Array.isArray(data.scenarios) || data.units.some(unit => unit.station_id !== station.id || !unit.id || !Number.isInteger(unit.version) || unit.version < 1 || !unit.rule || !unit.evaluation || !Array.isArray(unit.metrics) || !Array.isArray(unit.evaluation.transitions))) throw new Error('invalid snapshot')
       setSnapshot(data)
     }).catch(reason => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
   }, [station?.id, load])
-  return <section className="page-section asset-workspace"><header className="page-title"><div><h1>水产预警</h1><p>数据库演示数据，不代表现场采样。后台与指挥大屏读取同一份记录。</p></div></header>
+  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>数据库演示数据，不代表现场采样。后台与指挥大屏读取同一份记录。</p></div></header>
     <p>{station?.name ?? '未选择基地'} · <a href={`https://huahainongke.com/screen/?alerts=shared&station=${encodeURIComponent(station?.code ?? '')}`} target="_blank" rel="noopener noreferrer">查看指挥大屏</a></p>
     {!station?.id || adminApi.mode !== 'api' ? <p>当前基地标识或接口不可用，不能读取共享预警。</p> : <>
       <button className="secondary" onClick={() => setLoad(value => value + 1)}>刷新共享数据</button>
@@ -70,7 +72,7 @@ function UnitEditor({ unit, scenarios, roles, refresh }: { unit: Unit; scenarios
     } catch (reason) {
       if (alive.current) {
         const code = codeOf(reason), permanent = /VERSION|CONFLICT|IF_MATCH|409|FORBIDDEN|SCOPE|NOT_FOUND|AUTH_/.test(code)
-        setError(errorMessage(reason)); setBlocked(permanent); setUncertain(!permanent && !/VALIDATION|INVALID/.test(code))
+        setError(errorMessage(reason, true)); setBlocked(permanent); setUncertain(!permanent && !/VALIDATION|INVALID/.test(code))
       }
     } finally { lock.current = false; if (alive.current) setBusy(false) }
   }
@@ -89,10 +91,12 @@ function UnitEditor({ unit, scenarios, roles, refresh }: { unit: Unit; scenarios
   }
   const disabled = busy || blocked || uncertain
   const evaluation = unit.evaluation
-  return <section className="page-section"><h2>{unit.unit_name} · {unit.species_name}</h2><p>{unit.growth_stage} · 版本 {unit.version} · 规则版本 {unit.rule_version} · 回放 {unit.run_id}</p>
-    <p>风险状态：{statuses[evaluation.status] ?? evaluation.status} · {unit.ack ? '已确认，确认不改变水质状态' : '尚未确认'}</p>
+  return <section className="page-section aqua-unit"><h2>{unit.unit_name} · {unit.species_name}</h2><p>{unit.growth_stage} · 版本 {unit.version} · 规则版本 {unit.rule_version} · 回放 {unit.run_id}</p>
+    <p>风险状态：{statuses[evaluation.status] ?? evaluation.status} · {unit.ack ? '已确认，确认不改变水质状态' : evaluation.recovered_at_seconds != null ? '事件已恢复，未登记确认' : evaluation.event_id ? '尚未确认' : '当前无已触发事件'}</p>
     <div className="table-frame"><table><thead><tr><th>指标</th><th>演示读数</th><th>单位</th></tr></thead><tbody>{unit.metrics.map(metric => <tr key={metric.key}><td>{metric.name}</td><td>{metric.value ?? '暂无有效数据'}</td><td>{metric.unit}</td></tr>)}</tbody></table></div>
     <p>当前规则：{unit.rule.metric_name}（{unit.rule.unit || '无量纲'}） · {unit.rule.basis_note}</p>
+    <p>允许范围：{unit.rule.min ?? '未设下限'} 至 {unit.rule.max ?? '未设上限'} {unit.rule.unit}</p>
+    <details><summary>预警时间轴</summary><ol>{evaluation.transitions.map((transition, index) => <li key={index}>演示第 {transition.at_seconds} 秒 · {transitionLabels[transition.type] ?? transition.type}</li>)}</ol></details>
     {unit.ack && <p>确认记录：{unit.ack.at} · {unit.ack.note}</p>}
     {error && <p role="alert">{error}</p>}
     {uncertain && <button disabled={busy} onClick={() => { if (retry.current) void save(retry.current.path.split('/').at(-1)!, retry.current.method, retry.current.body) }}>按原内容重试</button>}

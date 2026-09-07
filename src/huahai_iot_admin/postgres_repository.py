@@ -24,6 +24,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.errors import SerializationFailure
 from psycopg.types.json import Jsonb
 
+from .aquaculture import PostgresAquacultureMixin
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     AdminSession,
@@ -1426,6 +1427,7 @@ class PostgresPhase4Repository(PostgresPhase4Mixin, PostgresPhase3Repository):
 
 
 class PostgresAdminRepository(
+    PostgresAquacultureMixin,
     PostgresOperationsMixin,
     PostgresIamManagementMixin,
     PostgresCalibrationMixin,

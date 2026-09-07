@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>华海AI农业指挥大屏</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css?v=20260905-eight1" />
+  <link rel="stylesheet" href="./aquaculture-alert-demo.css?v=20260907-aqua3" />
+</head>
+<body>
+  <a class="skip-link" href="#baseMap">跳到基地地图</a>
+
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand-lockup">
+        <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="21" fill="none" />
+          <path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21" />
+          <path d="M18 31c5-7 10-11 17-14" />
+        </svg>
+        <div>
+          <p class="brand-name">华海农科 <span>HUAHAI AGRI-TECH</span></p>
+          <h1>华海AI农业指挥大屏</h1>
+        </div>
+      </div>
+
+      <div class="current-context">
+        <span>当前查看</span>
+        <strong id="headerSiteName">武汉水产养殖基地</strong>
+        <em id="headerSiteState" class="state-pill state-planned">等待数据</em>
+      </div>
+
+      <div class="header-actions">
+        <div class="connection-state" role="status">
+          <span class="connection-dot"></span>
+          <span id="connectionLabel">等待数据接入</span>
+        </div>
+        <button class="icon-button" id="themeToggle" type="button" aria-label="切换明暗主题" title="切换明暗主题">
+          <span aria-hidden="true">◐</span>
+        </button>
+        <time class="clock" id="clock" datetime="">--:--:--</time>
+      </div>
+    </header>
+
+    <section class="operations-strip" aria-label="全国基地运营概览">
+      <article class="operation-stat">
+        <span>已建档基地</span>
+        <strong id="registeredCount">9</strong>
+        <small>覆盖多类农业场景</small>
+      </article>
+      <article class="operation-stat operation-stat--accent">
+        <span>已接入基地</span>
+        <strong id="connectedCount">0</strong>
+        <small>其余基地处于规划阶段</small>
+      </article>
+      <article class="operation-stat">
+        <span>已配置采集终端</span>
+        <strong id="gatewayCount">0</strong>
+        <small>当前登记数量</small>
+      </article>
+      <article class="operation-stat">
+        <span>首期指标目录</span>
+        <strong id="metricCount">48</strong>
+        <small>环境、养殖、检测</small>
+      </article>
+      <article class="operation-stat operation-stat--attention">
+        <span>待处置提醒</span>
+        <strong id="attentionCount">0</strong>
+        <small>按严重程度排序</small>
+      </article>
+    </section>
+
+    <main class="dashboard-grid">
+      <section class="surface map-panel" id="baseMap" tabindex="-1" aria-labelledby="mapTitle">
+        <header class="surface-header">
+          <div>
+            <p class="eyebrow">基地网络</p>
+            <h2 id="mapTitle">中国AI农业基地运营地图</h2>
+          </div>
+          <div class="map-tools">
+            <label class="site-picker">
+              <span>选择基地</span>
+              <select id="siteSelect" aria-label="选择农业基地">
+                <option value="aquaculture">武汉水产养殖基地</option>
+                <option value="yangjiang">阳江海水养殖基地</option>
+                <option value="maoming">茂名特色种植基地</option>
+                <option value="guizhou">贵阳山地农业基地</option>
+                <option value="guilin">桂林稻渔综合基地</option>
+                <option value="huizhou">惠州综合农业联调基地</option>
+                <option value="crop">长沙农作物种植基地</option>
+                <option value="livestock">长沙畜类养殖基地</option>
+                <option value="poultry">喀什禽类养殖基地</option>
+                <option value="mixed">番禺综合种养基地</option>
+              </select>
+            </label>
+            <div class="map-legend" aria-label="基地状态图例">
+              <span><i class="legend-symbol legend-symbol--online">●</i>已接入</span>
+              <span><i class="legend-symbol legend-symbol--planned">○</i>规划中</span>
+              <span><i class="legend-symbol legend-symbol--attention">◆</i>需关注</span>
+            </div>
+          </div>
+        </header>
+
+        <div class="map-stage">
+          <figure class="standard-map-shell">
+            <div class="standard-map-canvas">
+              <div class="map-panzoom" id="mapPanZoom">
+                <svg
+                class="china-map vector-china-map"
+                id="chinaVectorMap"
+                viewBox="0 0 800 604"
+                preserveAspectRatio="xMidYMid meet"
+                role="img"
+                aria-labelledby="vectorMapTitle vectorMapDesc"
+              >
+                <title id="vectorMapTitle">中国省级行政区划矢量地图</title>
+                <desc id="vectorMapDesc">展示省级行政区划边界以及十个农业基地的城市级示意位置。</desc>
+                <g id="chinaProvinceLayer"></g>
+                <text class="vector-map-loading" id="vectorMapLoading" x="400" y="302" text-anchor="middle">地图加载中</text>
+                </svg>
+                <div class="map-markers" aria-label="农业基地选择">
+            <button class="map-marker map-marker--planned marker-kashgar" type="button" data-site="poultry" aria-label="查看喀什禽类养殖基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">喀什 · 禽类</span>
+            </button>
+            <button class="map-marker map-marker--planned marker-changsha-crop" type="button" data-site="crop" aria-label="查看长沙农作物种植基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">长沙 · 种植</span>
+            </button>
+            <button class="map-marker map-marker--planned marker-changsha-live" type="button" data-site="livestock" aria-label="查看长沙畜类养殖基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">长沙 · 畜牧</span>
+            </button>
+            <button class="map-marker map-marker--planned marker-wuhan is-selected" type="button" data-site="aquaculture" aria-label="查看武汉水产养殖基地" aria-pressed="true">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">武汉 · 水产</span>
+            </button>
+            <button class="map-marker map-marker--planned marker-panyu" type="button" data-site="mixed" aria-label="查看番禺综合种养基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">番禺 · 综合</span>
+            </button>
+            <button class="map-marker map-marker--online marker-yangjiang" type="button" data-site="yangjiang" aria-label="查看阳江海水养殖基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">阳江 · 海养</span>
+            </button>
+            <button class="map-marker map-marker--online marker-maoming" type="button" data-site="maoming" aria-label="查看茂名特色种植基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">茂名 · 种植</span>
+            </button>
+            <button class="map-marker map-marker--online marker-guizhou" type="button" data-site="guizhou" aria-label="查看贵阳山地农业基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">贵州 · 山地</span>
+            </button>
+            <button class="map-marker map-marker--planned marker-huizhou" type="button" data-site="huizhou" aria-label="查看惠州综合农业联调基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">惠州 · 综合</span>
+            </button>
+            <button class="map-marker map-marker--online marker-guilin" type="button" data-site="guilin" aria-label="查看桂林稻渔综合基地" aria-pressed="false">
+              <span class="marker-core" aria-hidden="true"></span><span class="marker-label">桂林 · 稻渔</span>
+            </button>
+                </div>
+              </div>
+              <div class="map-zoom-controls" aria-label="地图缩放控制">
+                <button id="mapZoomOut" type="button" aria-label="缩小地图" title="缩小地图">−</button>
+                <output id="mapZoomLevel" aria-live="off">1.0×</output>
+                <button id="mapZoomIn" type="button" aria-label="放大地图" title="放大地图">＋</button>
+                <button id="mapZoomReset" type="button" aria-label="复位地图" title="复位地图">复位</button>
+              </div>
+            </div>
+            <figcaption>中国省级行政区划 · 基地位置按经纬度标注</figcaption>
+          </figure>
+
+          <article class="selected-base-card">
+            <div class="selected-base-heading">
+              <span id="selectedBaseType">水产养殖</span>
+              <em id="selectedBaseState" class="state-pill state-planned">等待数据</em>
+            </div>
+            <h3 id="selectedBaseName">武汉水产养殖基地</h3>
+            <p id="selectedBaseSummary">基地档案已建立，实时数据尚未接入。</p>
+            <div class="selected-base-meta">
+              <span id="selectedBaseLocation">湖北 · 武汉</span>
+              <span id="selectedBaseUpdated">暂无实时观测</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="surface capability-panel" aria-labelledby="capabilityTitle">
+        <header class="surface-header">
+          <div>
+            <p class="eyebrow">感知覆盖</p>
+            <h2 id="capabilityTitle">当前基地感知能力</h2>
+          </div>
+          <span class="surface-meta" id="capabilitySummary">0 类有观测</span>
+        </header>
+        <div class="capability-body">
+          <div class="capability-section">
+            <h3>连续与周期感知 <span>8 类</span></h3>
+            <div class="capability-list" id="continuousCapabilities"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="surface metrics-panel" aria-labelledby="metricsTitle">
+        <header class="surface-header">
+          <div>
+            <p class="eyebrow">原始观测</p>
+            <h2 id="metricsTitle">当前基地关键指标与趋势</h2>
+          </div>
+          <span class="surface-meta" id="metricsFreshness">等待数据</span>
+        </header>
+        <div class="metrics-body">
+          <nav class="metric-pager" id="metricPager" aria-label="指标翻页" hidden>
+            <span id="metricPageLabel"></span>
+            <div class="metric-pager-actions">
+              <button type="button" id="metricShowAll" hidden>全部指标</button>
+              <button type="button" id="metricPrevious" aria-label="上一页指标">‹</button>
+              <button type="button" id="metricNext" aria-label="下一页指标">›</button>
+              <button type="button" id="metricRotation" aria-pressed="false">暂停轮换</button>
+            </div>
+          </nav>
+          <div class="metric-cards" id="metricCards"></div>
+          <div class="trend-wrap" id="trendWrap" hidden>
+            <div class="trend-heading">
+              <div>
+                <strong id="trendHeadingLabel">近 6 小时趋势</strong>
+                <span id="trendHeadingHint">各指标独立量程 · 原始观测</span>
+              </div>
+              <div class="trend-legend" id="trendLegend"></div>
+            </div>
+            <svg class="trend-chart" id="trendChart" viewBox="0 0 760 168" role="img" aria-labelledby="trendTitle trendDesc">
+              <title id="trendTitle">当前基地近六小时关键指标趋势</title>
+              <desc id="trendDesc">以折线呈现当前基地三个关键指标的确定性历史观测。</desc>
+              <g class="trend-grid" aria-hidden="true">
+                <line x1="38" y1="22" x2="738" y2="22" />
+                <line x1="38" y1="69" x2="738" y2="69" />
+                <line x1="38" y1="116" x2="738" y2="116" />
+                <line x1="38" y1="163" x2="738" y2="163" />
+              </g>
+              <g id="trendLines"></g>
+            </svg>
+            <div class="trend-axis-labels" aria-hidden="true"><span>6小时前</span><span>3小时前</span><span>现在</span></div>
+          </div>
+          <div class="metrics-empty" id="metricsEmpty">
+            <span aria-hidden="true">○</span>
+            <strong>尚未接入实时观测</strong>
+            <p>基地档案已建立，接入传感器后将在这里显示指标与趋势。</p>
+          </div>
+        </div>
+      </section>
+
+      <aside class="action-column" aria-label="决策与处置中心">
+        <section class="surface decision-card" aria-labelledby="decisionTitle">
+          <header class="surface-header">
+            <div>
+              <p class="eyebrow">决策与处置</p>
+              <h2 id="decisionTitle">已审核决策建议</h2>
+            </div>
+            <span class="surface-meta">仅展示有效建议</span>
+          </header>
+          <div class="decision-body" id="decisionBody">
+            <div class="empty-decision">
+              <span class="empty-symbol" aria-hidden="true">○</span>
+              <strong>等待数据接入</strong>
+              <p>数据接入后，仅展示已审核且在有效期内的建议。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="surface feeding-card" aria-labelledby="feedingTitle">
+          <header class="surface-header">
+            <div>
+              <p class="eyebrow">智能投喂</p>
+              <h2 id="feedingTitle">投喂建议与执行边界</h2>
+            </div>
+            <span class="state-pill state-disabled" id="feedingState">等待基地接入</span>
+          </header>
+          <div class="feeding-body" id="feedingBody">
+            <div class="feeding-primary">
+              <span>建议投喂量</span>
+              <strong>—</strong>
+              <small>基地数据接入后展示有效且已审核的投喂建议</small>
+            </div>
+            <dl class="feeding-status-list">
+              <div><dt>安全校验</dt><dd>不可用</dd></div>
+              <div><dt>审核状态</dt><dd>暂无记录</dd></div>
+              <div><dt>命令状态</dt><dd>未下发</dd></div>
+              <div><dt>设备回执</dt><dd>未接入</dd></div>
+            </dl>
+          </div>
+        </section>
+
+        <section class="surface alerts-panel" aria-labelledby="alertsTitle">
+          <header class="surface-header">
+            <div>
+              <p class="eyebrow">当班工作</p>
+              <h2 id="alertsTitle">告警与处置</h2>
+            </div>
+            <span class="surface-meta" id="alertSummary">等待数据接入</span>
+          </header>
+          <div class="alert-list" id="alertList">
+            <div class="empty-decision"><strong>等待数据接入</strong></div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="surface quality-panel" aria-labelledby="qualityTitle">
+        <header class="surface-header">
+          <div>
+            <p class="eyebrow">批次可信档案</p>
+            <h2 id="qualityTitle">品质与安全检测</h2>
+          </div>
+          <span class="surface-meta" id="qualityBatch">等待档案接入</span>
+        </header>
+        <div class="quality-body" id="qualityBody">
+          <div class="quality-empty">
+            <span aria-hidden="true">◇</span>
+            <div>
+              <strong>等待检测档案</strong>
+              <p>档案接入后展示批次、机构、采样时间、报告状态与结论。</p>
+            </div>
+          </div>
+          <div class="quality-types" aria-label="支持的检测档案类型">
+            <span>病毒病菌</span><span>动物 DNA</span><span>植物 DNA</span><span>无抗</span><span>药残</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="sr-only" id="siteAnnouncer" aria-live="polite"></div>
+  <script type="module" src="./app.js?v=20260907-aqua2"></script>
+  <script type="module" src="./aquaculture-alert-entry.js?v=20260907-aqua3"></script>
+</body>
+</html>

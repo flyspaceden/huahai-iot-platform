@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .aquaculture import install_aquaculture_routes
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import (
     AdminSession,
@@ -1787,6 +1788,17 @@ def create_admin_app(
         api_error=AdminApiError,
         record_event=record_event,
         can_access_organization=can_access_organization,
+        can_access_station=can_access_station,
+    )
+    install_aquaculture_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
         can_access_station=can_access_station,
     )
     install_operations_routes(
