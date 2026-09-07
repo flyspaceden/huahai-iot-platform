@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import queue
 import signal
 import ssl
@@ -229,8 +230,23 @@ class MQTTIngestRunner:
             self.failed.set()
 
 
+def ingest_connection_from_env():
+    """The subscriber only needs PostgreSQL; never hand it TDengine secrets."""
+    from .config import _env_bool
+
+    if (
+        os.getenv("HUAI_STORAGE_BACKEND", "memory").strip().lower() != "database"
+        or os.getenv("HUAI_ENV", "demo").strip().lower() not in {"demo", "test"}
+        or not _env_bool("HUAI_ALLOW_TEST_SOURCE", False)
+        or not _env_bool("HUAI_MQTT_ENABLED", False)
+    ):
+        raise ValueError("MQTT subscriber requires explicit database/test-source/MQTT configuration")
+    return postgres_connection_factory(
+        os.getenv("HUAI_POSTGRES_DSN", ""), os.getenv("HUAI_POSTGRES_PASSWORD_FILE")
+    )
+
+
 def main():
-    from .config import Settings
     from .mqtt_rate_limit import PostgresMQTTRateLimiter
     from .mqtt_storage import PostgresMQTTStore
 
@@ -242,11 +258,11 @@ def main():
     parser.add_argument("--password-file", required=True)
     parser.add_argument("--ca-file", type=Path)
     args = parser.parse_args()
-    settings = Settings.from_env()
-    if settings.storage_backend != "database" or not settings.allow_test_source or not settings.mqtt_enabled:
-        parser.error("database, test source and HUAI_MQTT_ENABLED are required")
+    try:
+        connect = ingest_connection_from_env()
+    except (ValueError, RuntimeError):
+        parser.error("MQTT subscriber configuration is invalid; check isolated source and PG credentials")
     client = create_client(**vars(args))
-    connect = postgres_connection_factory(settings.postgres_dsn, settings.postgres_password_file)
     store = PostgresMQTTStore(connect)
     runner = MQTTIngestRunner(client, store, PostgresMQTTRateLimiter(connect))
     for sig in (signal.SIGTERM, signal.SIGINT):

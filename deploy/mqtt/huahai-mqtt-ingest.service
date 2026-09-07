@@ -1,0 +1,26 @@
+[Unit]
+Description=Receive authenticated Huahai MQTT test telemetry
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=huahai-mqtt-ingest
+Group=huahai-mqtt-ingest
+EnvironmentFile=/etc/huahai-mqtt/ingest.env
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot.mqtt_ingest --host ${HUAI_MQTT_HOST} --port ${HUAI_MQTT_PORT} --ca-file ${HUAI_MQTT_CA_FILE} --username ${HUAI_MQTT_INGEST_USERNAME} --client-id ${HUAI_MQTT_INGEST_CLIENT_ID} --password-file ${HUAI_MQTT_INGEST_PASSWORD_FILE}
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

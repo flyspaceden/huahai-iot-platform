@@ -1,0 +1,17 @@
+# Candidate for the website ECS stream context only; NOT installed.
+# IoT Broker terminates TLS. Do not add this to the HTTP route map or replace 10011.
+# First verify IoT 172.17.228.115:8883 TLS, certificate renewal and exact SG source.
+limit_conn_zone $binary_remote_addr zone=huahai_mqtt_per_ip:1m;
+limit_conn_zone $server_port zone=huahai_mqtt_total:1m;
+
+server {
+    listen 8883;
+    proxy_pass 172.17.228.115:8883;
+    proxy_connect_timeout 5s;
+    proxy_timeout 140s;
+    proxy_socket_keepalive on;
+    limit_conn huahai_mqtt_per_ip 8;
+    limit_conn huahai_mqtt_total 24;
+    proxy_upload_rate 8k;
+    proxy_download_rate 8k;
+}

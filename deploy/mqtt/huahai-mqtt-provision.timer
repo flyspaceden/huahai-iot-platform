@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll approved Huahai MQTT requests
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=huahai-mqtt-provision.service
+
+[Install]
+WantedBy=timers.target
