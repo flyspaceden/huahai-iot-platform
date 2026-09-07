@@ -173,3 +173,7 @@ scripts/smoke_database_e2e.sh
 ```
 
 数据库容器、首次建表、运行账号、真实 inbox→worker→TDengine→查询链路及 PostgreSQL 事件/拒绝审计均应按部署手册重新在目标 ECS 验证；本机通过不等于阿里云已部署。
+
+## 水产预警持久化候选（2026-09-07）
+
+设计见 `docs/AI水产预警系统设计-v1.md` v1.2第17节；实现、审查与测试见 `docs/AQUACULTURE_IMPLEMENTATION_20260907.md`。新增021为独立演示领域，后台可改规则/场景和确认，大屏共享只读投影；物理设备与正式生产规则未验收。发布须以记录中的精确候选和现场SHA为准。

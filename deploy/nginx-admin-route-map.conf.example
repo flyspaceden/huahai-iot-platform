@@ -8,6 +8,10 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/mqtt/requests/[A-Za-z0-9_.:-]{1,128}/review$" 1;
     "~^POST:/api/iot/admin/v1/mqtt/requests/[A-Za-z0-9_.:-]{1,128}/cancel$" 1;
     default 0;
+    "~^GET:/api/iot/admin/v1/aquaculture$" 1;
+    "~^PATCH:/api/iot/admin/v1/aquaculture/[A-Za-z0-9_.:-]{1,128}/rule$" 1;
+    "~^POST:/api/iot/admin/v1/aquaculture/[A-Za-z0-9_.:-]{1,128}/scenario$" 1;
+    "~^POST:/api/iot/admin/v1/aquaculture/[A-Za-z0-9_.:-]{1,128}/ack$" 1;
     "~^GET:/api/iot/admin/v1/alerts$" 1;
     "~^GET:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}/ack$" 1;

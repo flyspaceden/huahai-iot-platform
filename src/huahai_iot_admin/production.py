@@ -177,13 +177,16 @@ def create_production_admin_app() -> FastAPI:
     else:
         repository = PostgresAdminRepository(**repository_kwargs)
     contract = repository.validate_contract()
+    aquaculture_enabled = repository.aquaculture_available()
+    if aquaculture_enabled:
+        repository.validate_aquaculture_contract()
     # The project owner selected password-only login for the production admin UI.
     # TOTP enrollment data remains available if the policy is re-enabled later.
     app = create_admin_app(
         repository=repository,
         settings=AdminSettings(require_login_mfa=False),
     )
-    app.state.admin_capabilities = dict(repository.capabilities)
+    app.state.admin_capabilities = {**repository.capabilities, "aquaculture": aquaculture_enabled}
     app.state.admin_database_contract = contract
     _disable_unimplemented_routes(app, repository.capabilities)
     return app

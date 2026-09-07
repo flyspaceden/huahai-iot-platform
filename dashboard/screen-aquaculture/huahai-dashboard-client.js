@@ -1,0 +1,235 @@
+/**
+ * Read-only data adapter for 华海AI农业指挥大屏.
+ *
+ * The browser talks only to REST/WebSocket. Sampling cadence comes from the
+ * v2.1 metric registry; this module never generates replacement values.
+ */
+export class HuahaiDashboardClient {
+  constructor({ baseUrl = "", stationId, onSnapshot, onDelta, onError, onConnection }) {
+    if (!stationId) throw new Error("stationId is required");
+    this.baseUrl = baseUrl.replace(/\/$/, "");
+    this.stationId = stationId;
+    this.onSnapshot = onSnapshot ?? (() => {});
+    this.onDelta = onDelta ?? (() => {});
+    this.onError = onError ?? (() => {});
+    this.onConnection = onConnection ?? (() => {});
+    this.timers = new Map();
+    this.socket = null;
+    this.stopped = true;
+    this.runId = 0;
+  }
+
+  async start() {
+    const runId = ++this.runId;
+    this.stopped = false;
+    const [metrics, stations, latest] = await Promise.all([
+      this.#json("/api/iot/v1/metrics"),
+      this.#json("/api/iot/v1/stations"),
+      this.#json(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/latest`),
+    ]);
+    const [inspectionsState, adviceState] = await Promise.all([
+      this.#safeCollection(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/inspections`),
+      this.#safeCollection(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/decision-advice`),
+    ]);
+    const trendCodes = [...new Set(latest.map((item) => item.code))];
+    const trends = [];
+    const endAt = new Date();
+    // REST permits at most 12 codes per query. Fetch every group so later
+    // metric pages (including Wuhan's existing readings) retain real trends.
+    for (let offset = 0; offset < trendCodes.length; offset += 12) {
+      if (this.stopped || runId !== this.runId) return;
+      const group = await this.series({
+        codes: trendCodes.slice(offset, offset + 12),
+        startAt: new Date(endAt.getTime() - 6 * 60 * 60 * 1000),
+        endAt,
+        maxPointsPerCode: 120,
+      }).catch(() => []);
+      trends.push(...group);
+    }
+    if (this.stopped || runId !== this.runId) return;
+    this.onSnapshot({
+      metrics,
+      stations,
+      latest,
+      trends,
+      inspections: inspectionsState.items,
+      inspectionsAvailable: inspectionsState.available,
+      advice: adviceState.items,
+      adviceAvailable: adviceState.available,
+    });
+    this.#scheduleMetricGroups(metrics, runId);
+    this.#scheduleCatalog(runId);
+    this.#connectStream(runId);
+  }
+
+  stop() {
+    this.stopped = true;
+    this.runId += 1;
+    for (const timer of this.timers.values()) window.clearTimeout(timer);
+    this.timers.clear();
+    if (this.socket) this.socket.close();
+    this.socket = null;
+  }
+
+  async refresh(codes = null) {
+    const runId = this.runId;
+    const suffix = codes?.length ? `?codes=${codes.join(",")}` : "";
+    const latest = await this.#json(
+      `/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/latest${suffix}`,
+    );
+    if (this.stopped || runId !== this.runId) return latest;
+    this.onDelta({ event: "telemetry.snapshot", stationId: this.stationId, latest });
+    return latest;
+  }
+
+  async refreshStations() {
+    const runId = this.runId;
+    const stations = await this.#json("/api/iot/v1/stations");
+    if (this.stopped || runId !== this.runId) return stations;
+    this.onDelta({ event: "stations.snapshot", stationId: this.stationId, stations });
+    return stations;
+  }
+
+  async series({ codes = null, startAt = null, endAt = null, maxPointsPerCode = 120 } = {}) {
+    const params = new URLSearchParams();
+    if (codes?.length) params.set("codes", codes.join(","));
+    if (startAt) params.set("start_at", startAt.toISOString());
+    if (endAt) params.set("end_at", endAt.toISOString());
+    if (maxPointsPerCode) params.set("max_points_per_code", String(maxPointsPerCode));
+    const suffix = params.size ? `?${params}` : "";
+    return this.#json(
+      `/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/series${suffix}`,
+    );
+  }
+
+  #scheduleMetricGroups(metrics, runId) {
+    const groups = new Map();
+    for (const metric of metrics) {
+      if (!metric.storage?.includes("tdengine")) continue;
+      const seconds = metric.display_interval_seconds;
+      if (!seconds || !Number.isFinite(seconds) || seconds <= 0) continue;
+      const group = groups.get(seconds) ?? [];
+      group.push(metric.code);
+      groups.set(seconds, group);
+    }
+    for (const [seconds, codes] of groups) {
+      for (let index = 0; index < codes.length; index += 12) {
+        this.#schedule(seconds, codes.slice(index, index + 12), runId);
+      }
+    }
+  }
+
+  #schedule(seconds, codes, runId) {
+    if (this.stopped || runId !== this.runId) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        await this.refresh(codes);
+      } catch (error) {
+        if (!this.stopped && runId === this.runId) this.onError(error, { channel: "rest" });
+      } finally {
+        this.#schedule(seconds, codes, runId);
+      }
+    }, seconds * 1000);
+    this.timers.set(`${seconds}:${codes.join(",")}`, timer);
+  }
+
+  #scheduleCatalog(runId) {
+    if (this.stopped || runId !== this.runId) return;
+    const timer = window.setTimeout(async () => {
+      try { await this.refreshStations(); }
+      catch (error) {
+        if (!this.stopped && runId === this.runId) this.onError(error, { channel: 'catalog' });
+      } finally { this.#scheduleCatalog(runId); }
+    }, 60_000);
+    this.timers.set('station-catalog', timer);
+  }
+
+  #connectStream(runId) {
+    if (this.stopped || runId !== this.runId) return;
+    const url = new URL(`${this.baseUrl || window.location.origin}/api/iot/v1/dashboard/stream`);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    this.socket = new WebSocket(url);
+    this.socket.onopen = () => {
+      if (this.stopped || runId !== this.runId) return;
+      this.onConnection({ state: "open" });
+      Promise.all([this.refresh(), this.refreshStations()]).catch((error) => {
+        if (!this.stopped && runId === this.runId) this.onError(error, { channel: "rest" });
+      });
+    };
+    this.socket.onmessage = async ({ data }) => {
+      try {
+        const event = JSON.parse(data);
+        if (event.event === "stream.heartbeat") return;
+        if (event.event === "stream.gap") {
+          await this.refresh();
+          return;
+        }
+        if (event.node_id && event.node_id !== this.stationId) return;
+        if (event.station_id && event.station_id !== this.stationId) return;
+        if (event.event === "telemetry.persisted") {
+          this.onDelta(event);
+          return;
+        }
+        if (event.event === "observation.persisted") {
+          this.onDelta(event);
+          if (event.code === 40105) await this.refreshStations();
+          return;
+        }
+        if (event.event === "advice.approved") {
+          const adviceState = await this.#safeCollection(
+            `/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/decision-advice`,
+          );
+          this.onDelta({ event: "advice.snapshot", stationId: this.stationId, advice: adviceState.items, adviceAvailable: adviceState.available });
+          return;
+        }
+        // A database enqueue is durable but may not yet be visible in TDengine;
+        // scheduled REST snapshots remain authoritative for that path.
+        if (event.event !== "telemetry.enqueued") this.onDelta(event);
+      } catch (error) {
+        if (!this.stopped && runId === this.runId) this.onError(error, { channel: "websocket" });
+      }
+    };
+    this.socket.onerror = (error) => {
+      if (!this.stopped && runId === this.runId) this.onError(error, { channel: "websocket" });
+    };
+    this.socket.onclose = () => {
+      if (!this.stopped && runId === this.runId) {
+        this.onConnection({ state: "reconnecting" });
+        window.setTimeout(() => this.#connectStream(runId), 3000);
+      }
+    };
+  }
+
+  async #safeCollection(path) {
+    try {
+      return { items: await this.#json(path), available: true };
+    } catch (error) {
+      if (error?.status === 503 || error?.status === 404) {
+        return { items: [], available: false };
+      }
+      throw error;
+    }
+  }
+
+  async #json(path) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}${path}`, {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timeout);
+    }
+    if (!response.ok) {
+      const error = new Error(`request failed with HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return response.json();
+  }
+}

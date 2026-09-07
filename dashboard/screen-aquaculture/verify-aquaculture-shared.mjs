@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {AquacultureSharedClient, validateSnapshot} from './aquaculture-shared-client.js';
+const snapshot={source_type:'TEST_GENERATOR',data_truth:'TEST_ONLY',station_id:'station',units:[]};
+assert.equal(validateSnapshot(snapshot),snapshot);
+for(const invalid of [null,{}, {...snapshot,source_type:'DEVICE'}, {...snapshot,units:[{}]}]) assert.throws(()=>validateSnapshot(invalid));
+const pending=[],data=[],errors=[];
+const client=new AquacultureSharedClient({onData:x=>data.push(x),onError:x=>errors.push(x),fetcher:(url,options)=>new Promise(resolve=>pending.push({url,options,resolve}))});
+const first=client.start('aquaculture_station_01');const second=client.start('yangjiang_station_01');
+assert.match(pending[0].url,/aquaculture_station_01\/aquaculture$/);assert.equal(pending[0].options.signal.aborted,true);
+pending[1].resolve({ok:true,json:async()=>({...snapshot,station_id:'yangjiang',station_code:'yangjiang_station_01'})});await second;
+pending[0].resolve({ok:true,json:async()=>({...snapshot,station_id:'old',station_code:'aquaculture_station_01'})});await first;
+assert.deepEqual(data.map(x=>x.station_id),['yangjiang'],'late previous-site response discarded');
+const failed=client.start('yangjiang_station_01');pending[2].resolve({ok:false});await failed;
+assert.equal(errors.length,1);assert.equal(data.length,1,'failure must not synthesize fallback values');
+const stopped=client.start('guilin_station_01');client.stop();pending[3].resolve({ok:true,json:async()=>snapshot});await stopped;
+assert.equal(data.length,1,'closed view does not accept stale request');
+assert.ok(pending.every(p=>p.options.cache==='no-store'&&!p.options.method),'read-only uncached projection');
+console.log('PASS shared client: source schema, station-code request, switch races, abort, no fallback and read-only requests');
