@@ -1,0 +1,7 @@
+# Deprecated non-installation index.  It intentionally contains no Nginx
+# server/listen directives, so it cannot be copied as a two-host configuration.
+# Install the exact role-specific files instead:
+#   - nginx-admin-http-context.conf.example (http{} limits, once per host)
+#   - nginx-admin-route-map.conf.example (http{} route map, once per host)
+#   - nginx-admin-edge-vhost.conf.example (website/edge ECS only)
+#   - nginx-admin-relay-vhost.conf.example (IoT ECS only)

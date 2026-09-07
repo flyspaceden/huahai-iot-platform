@@ -1,4 +1,4 @@
-.venv/
+.venv
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -13,7 +13,7 @@ build/
 *.key
 backups/
 runtime/
-node_modules/
+node_modules
 qa/
 release/
 outputs/

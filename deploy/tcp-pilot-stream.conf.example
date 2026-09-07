@@ -1,0 +1,15 @@
+# Candidate only: must be included inside nginx's existing stream {} context.
+# Inspect existing stream modules/config before applying; never replace nginx.conf.
+# TLS terminates at pilot service; original bytes are forwarded unchanged.
+limit_conn_zone $binary_remote_addr zone=huahai_pilot_ip:1m;
+limit_conn_zone $server_addr zone=huahai_pilot_total:1m;
+server {
+    listen 10011;
+    proxy_pass 172.17.228.115:10011;
+    proxy_connect_timeout 5s;
+    proxy_timeout 140s;
+    limit_conn huahai_pilot_ip 4;
+    limit_conn huahai_pilot_total 32;
+    proxy_upload_rate 8k;
+    proxy_download_rate 8k;
+}

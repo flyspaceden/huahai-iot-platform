@@ -1,0 +1,58 @@
+# Same-host example only: include these locations when Nginx and the API both
+# run on one ECS. Do not install this unchanged on the separate website ECS;
+# that topology requires an approved private-VPC relay to the IoT ECS.
+# Do not replace the site's current / or /screen/ locations.
+
+location = /api/iot/v1/dashboard/stream {
+    limit_except GET {
+        deny all;
+    }
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 65s;
+    proxy_send_timeout 15s;
+}
+
+# The public dashboard is read-only. Test ingestion stays loopback-only even
+# while HUAI_ALLOW_TEST_SOURCE is enabled on the demo ECS.
+location = /api/iot/v1/ingest/test {
+    return 404;
+}
+
+location = /api/iot/v1/metrics {
+    limit_except GET {
+        deny all;
+    }
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 15s;
+    proxy_send_timeout 15s;
+}
+
+location = /api/iot/v1/dashboard/overview {
+    limit_except GET { deny all; }
+    proxy_pass http://127.0.0.1:8080;
+}
+
+location = /api/iot/v1/stations {
+    limit_except GET { deny all; }
+    proxy_pass http://127.0.0.1:8080;
+}
+
+location ~ "^/api/iot/v1/stations/[A-Za-z0-9_-]{1,128}/(latest|series|inspections|decision-advice)$" {
+    limit_except GET { deny all; }
+    proxy_pass http://127.0.0.1:8080;
+}
+
+location /api/iot/ {
+    return 404;
+}
