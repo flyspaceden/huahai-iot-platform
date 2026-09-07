@@ -3,6 +3,8 @@
 # pairs remain 0 and are rejected before proxying. Query strings are excluded
 # because the key uses $uri rather than $request_uri.
 map "$request_method:$uri" $huahai_admin_route_allowed {
+    "~^GET:/api/iot/admin/v1/mqtt/stations/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/mqtt/requests$" 1;
     default 0;
     "~^GET:/api/iot/admin/v1/alerts$" 1;
     "~^GET:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}$" 1;

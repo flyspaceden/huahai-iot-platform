@@ -35,6 +35,8 @@ from .models import (
     SystemRole,
     UserStatus,
 )
+from .mqtt_admin import install_mqtt_admin_routes
+from .mqtt_admin_repository import MqttAdminRepository
 from .operations import install_operations_routes
 from .phase2 import install_phase2_routes
 from .phase3 import install_phase3_routes
@@ -1801,6 +1803,14 @@ def create_admin_app(
         can_access_station=can_access_station,
     )
 
+    install_mqtt_admin_routes(
+        app,
+        repository=MqttAdminRepository(repo),
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        api_error=AdminApiError,
+        success=_success,
+    )
     return app
 
 

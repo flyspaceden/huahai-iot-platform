@@ -1,0 +1,78 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import MqttWorkspace from './MqttWorkspace'
+import type { Gateway, Station } from './types'
+const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
+vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
+const station: Station = { id: 'station-a', code: 'A', name: '阳江基地', organization: '华海', status: 'ACTIVE', source: 'ADMIN_MANAGED', freshness: '', gatewayCount: 1, sensorCount: 1 }
+const gateway: Gateway = { id: 'gw-a', stationId: 'station-a', code: 'GW01', name: '鱼塘网关', stationCode: 'A', serialNo: '', status: '正常', firmware: '', lastSeen: '', source: 'ADMIN_MANAGED' }
+const roles = ['PLATFORM_SUPER_ADMIN']
+const snapshot = { identities: [], requests: [], actions: { request: true }, deployment_ready: false, endpoint: null }
+beforeEach(() => { read.mockReset().mockResolvedValue(snapshot); mutate.mockReset().mockResolvedValue({}) })
+function page(role = roles) { return render(<MqttWorkspace station={station} gateways={[gateway, { ...gateway, id: 'other', stationId: 'station-b', name: '其他基地网关' }]} roles={role} />) }
+async function fill() { await screen.findByLabelText('选择网关'); fireEvent.change(screen.getByLabelText('选择网关'), { target: { value: 'gw-a' } }); fireEvent.change(screen.getByLabelText('申请原因'), { target: { value: '首台网关联调' } }) }
+it('选择现有网关而非手填内部ID，明确未部署边界', async () => {
+  page(); await fill()
+  expect(screen.getByText(/消息接收服务尚未发布/)).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: /其他基地/ })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText(/密码|基地 ID|节点 ID/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+  await screen.findByText(/申请已提交/)
+  expect(mutate).toHaveBeenCalledWith('/mqtt/requests', 'POST', { station_id: 'station-a', gateway_id: 'gw-a', action: 'ENROLL', expected_version: 0, reason: '首台网关联调' }, { idempotencyKey: expect.any(String) })
+})
+it('未知提交结果重试复用幂等键，忙时阻止重复提交', async () => {
+  let reject!: (e: Error) => void
+  mutate.mockImplementationOnce(() => new Promise((_, no) => { reject = no }))
+  page(); await fill(); fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+  expect(screen.getByRole('button', { name: '正在提交…' })).toBeDisabled()
+  await act(async () => reject(new Error('network')))
+  await screen.findByRole('alert'); fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
+  expect(mutate.mock.calls[0][3]).toEqual(mutate.mock.calls[1][3])
+})
+it('切换基地不显示旧响应或旧表单', async () => {
+  let resolve!: (v: unknown) => void
+  read.mockImplementationOnce(() => new Promise(r => { resolve = r }))
+  const { rerender } = page()
+  rerender(<MqttWorkspace station={{ ...station, id: 'station-b', code: 'B', name: '桂林基地' }} gateways={[]} roles={roles} />)
+  await screen.findByLabelText('选择网关')
+  await act(async () => resolve({ ...snapshot, identities: [{ gateway_id: 'old', gateway_code: '旧基地不可见', node_id: 'n', credential_version: 1, status: 'ACTIVE', sync_status: 'SYNCED' }] }))
+  expect(screen.queryByText('旧基地不可见')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('申请原因')).toHaveValue('')
+  expect(read).toHaveBeenLastCalledWith('/mqtt/stations/station-b')
+})
+it('角色和服务器授权都必须允许才可申请', async () => {
+  const { unmount } = page(['VIEWER']); await screen.findByText(/当前账号只能查看/); expect(screen.queryByLabelText('申请原因')).not.toBeInTheDocument(); unmount()
+  read.mockResolvedValue({ ...snapshot, actions: { request: false } }); page(); await screen.findByText(/当前账号只能查看/); expect(screen.queryByLabelText('申请原因')).not.toBeInTheDocument()
+})
+it('加载失败可刷新，不显示假空记录', async () => {
+  read.mockRejectedValueOnce(new Error('network')); page(); await screen.findByRole('alert')
+  expect(screen.queryByText('暂无接入申请。')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '刷新接入状态' })); await screen.findByText('暂无接入申请。')
+})
+it('凭证有效不等于在线，轮换带实际版本且不暴露同步错误细节', async () => {
+  read.mockResolvedValue({ ...snapshot, identities: [{ gateway_id: 'gw-a', gateway_code: 'GW01', node_id: 'node-1', status: 'ACTIVE', sync_status: 'FAILED', credential_version: 7, expires_at: null, last_sync_error: 'internal-secret-detail', latest_received_at: null, latest_stored_at: null }] })
+  page(); await fill()
+  expect(screen.getByText('凭证有效')).toBeInTheDocument()
+  expect(screen.queryByText('在线')).not.toBeInTheDocument()
+  expect(screen.queryByText('internal-secret-detail')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('申请操作'), { target: { value: 'ROTATE' } })
+  fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalled())
+  expect(mutate.mock.calls[0][2]).toMatchObject({ action: 'ROTATE', expected_version: 7 })
+})
+it('变更申请内容会生成新的幂等键', async () => {
+  mutate.mockRejectedValueOnce(new Error('network')); page(); await fill()
+  fireEvent.click(screen.getByRole('button', { name: '提交申请' })); await screen.findByRole('alert')
+  fireEvent.change(screen.getByLabelText('申请原因'), { target: { value: '不同的申请内容' } })
+  fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
+  expect(mutate.mock.calls[0][3]).not.toEqual(mutate.mock.calls[1][3])
+})
+it('模块未配置显示明确说明而不是网络失败', async () => {
+  read.mockRejectedValue({ reasonCode: 'ADMIN_CAPABILITY_DISABLED' }); page()
+  expect(await screen.findByRole('alert')).toHaveTextContent('MQTT 管理模块尚未配置，请联系管理员。')
+})
+it('实际待审状态翻译为中文', async () => {
+  read.mockResolvedValue({ ...snapshot, requests: [{ id: 'r1', gateway_id: 'gw-a', action: 'ENROLL', status: 'PENDING_REVIEW', created_at: '2026-09-07T00:00:00Z' }] }); page()
+  expect(await screen.findByText('待审批')).toBeInTheDocument()
+})

@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { adminApi } from './api'
+import type { Gateway, Station } from './types'
+import './MqttWorkspace.css'
+
+type Action = 'ENROLL' | 'ROTATE' | 'REVOKE'
+interface Identity { gateway_id: string; gateway_code: string; node_id: string; status: string; sync_status: string; credential_version: number; expires_at: string | null; last_sync_error: string | null; latest_received_at: string | null; latest_stored_at: string | null }
+interface Snapshot { identities: Identity[]; requests: Array<{ id: string; gateway_id: string; action: string; status: string; created_at: string }>; actions: { request: boolean }; deployment_ready: boolean; endpoint: null | { host: string; port: number; tls: true } }
+const labels: Record<string, string> = { ENROLL: '申请接入', ROTATE: '申请轮换凭证', REVOKE: '申请撤销接入', ACTIVE: '凭证有效', PENDING: '待处理', PENDING_REVIEW: '待审批', PENDING_APPROVAL: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', APPLIED: '已应用', REVOKED: '已撤销', EXPIRED: '已过期', SYNCED: '已同步', FAILED: '同步失败', DISABLED: '已停用' }
+const label = (value: string) => ({ NOT_ENROLLED: '未登记 MQTT', NOT_CONFIGURED: '尚未配置' }[value] ?? labels[value] ?? '待核验')
+const time = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }) : '尚未获取'
+function errorMessage(reason: unknown) {
+  const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
+  if (code.startsWith('AUTH_SESSION_')) window.dispatchEvent(new Event('huahai-admin-session-ended'))
+  return ({ MQTT_ADMIN_DISABLED: 'MQTT 管理模块尚未配置，请联系管理员。', MQTT_REQUEST_PENDING: '此网关已有待审批申请，请先等待处理。', MQTT_SOURCE_POLICY_FORBIDDEN: '当前只允许隔离联调基地申请 MQTT。', MQTT_ACTION_UNAVAILABLE: '当前身份状态不支持该操作，请刷新核对。', IDEMPOTENCY_CONFLICT: '请求内容已变化，请核对后重新申请。', ADMIN_CAPABILITY_DISABLED: 'MQTT 管理模块尚未配置，请联系管理员。', ROLE_FORBIDDEN: '当前账号没有申请权限。', SCOPE_FORBIDDEN: '当前基地不在授权范围内。', VERSION_CONFLICT: '设备版本已变化，请刷新后重新核对。' }[code] ?? '请求未确认成功，请检查网络后重试。相同内容重试不会重复创建申请。')
+}
+
+export default function MqttWorkspace({ station, gateways, roles }: { station?: Station; gateways: Gateway[]; roles: string[] }) {
+  // Keyed scope immediately discards the old station UI and request state.
+  return <MqttStation key={station?.id ?? station?.code ?? 'none'} station={station} gateways={gateways} roles={roles} />
+}
+function MqttStation({ station, gateways, roles }: { station?: Station; gateways: Gateway[]; roles: string[] }) {
+  const [data, setData] = useState<Snapshot | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [gatewayId, setGatewayId] = useState('')
+  const [action, setAction] = useState<Action>('ENROLL')
+  const [reason, setReason] = useState('')
+  const alive = useRef(true), serial = useRef(0), submitting = useRef(false)
+  const retry = useRef<{ content: string; key: string } | null>(null)
+  const available = gateways.filter(g => g.id && g.stationId === station?.id)
+  const identity = data?.identities.find(i => i.gateway_id === gatewayId)
+  const enrolled = Boolean(identity && identity.credential_version > 0)
+  const allowed = adminApi.mode === 'api' && data?.actions.request === true && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  async function load() {
+    const request = ++serial.current
+    if (!station?.id || adminApi.mode !== 'api') { setLoading(false); return }
+    setLoading(true); setError(''); setData(null)
+    try {
+      const result = await adminApi.read<Snapshot>(`/mqtt/stations/${encodeURIComponent(station.id)}`)
+      if (!result || !Array.isArray(result.identities) || !Array.isArray(result.requests) || typeof result.actions?.request !== 'boolean') throw new Error('INVALID_RESPONSE')
+      if (alive.current && request === serial.current) setData(result)
+    } catch (e) { if (alive.current && request === serial.current) setError(errorMessage(e)) }
+    finally { if (alive.current && request === serial.current) setLoading(false) }
+  }
+  useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; serial.current++ } }, [])
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (submitting.current || !allowed || !station?.id || !available.some(g => g.id === gatewayId) || !reason.trim()) return
+    if (action !== 'ENROLL' && (!enrolled || identity?.status === 'REVOKED')) { setError('请先选择可维护的已有接入身份。'); return }
+    if (action === 'ENROLL' && enrolled) { setError('该网关已有 MQTT 身份，请选择轮换或撤销操作。'); return }
+    const body = { station_id: station.id, gateway_id: gatewayId, action, expected_version: identity?.credential_version ?? 0, reason: reason.trim() }
+    const content = JSON.stringify(body)
+    if (retry.current?.content !== content) retry.current = { content, key: crypto.randomUUID() }
+    submitting.current = true; setBusy(true); setError(''); setMessage('')
+    try {
+      await adminApi.mutate('/mqtt/requests', 'POST', body, { idempotencyKey: retry.current.key })
+      if (!alive.current) return
+      retry.current = null; setReason(''); setMessage('申请已提交，等待处理；设备接入状态尚未因此改变。'); await load()
+    } catch (e) { if (alive.current) setError(errorMessage(e)) }
+    finally { submitting.current = false; if (alive.current) setBusy(false) }
+  }
+  return <section className="workspace-block mqtt-workspace" aria-labelledby="mqtt-title">
+    <div className="section-heading"><div><h1 id="mqtt-title">设备 MQTT 接入</h1><p>{station?.name ?? '请先选择基地'}：管理设备接入申请，不在此填写数据库密码或内部编号。</p></div><button className="secondary" disabled={busy || loading || !station?.id} onClick={() => void load()}>刷新接入状态</button></div>
+    {!station?.id && <p role="status">请先选择已建档的基地。</p>}
+    {adminApi.mode !== 'api' && <p role="status">演示环境不提交设备接入申请。</p>}
+    {loading && <p role="status">正在读取接入记录…</p>}
+    {error && <p className="mqtt-notice" role="alert">{error}</p>}
+    {message && <p role="status">{message}</p>}
+    {data && <>
+      <p className="mqtt-notice">{data.deployment_ready && data.endpoint ? `接收地址：${data.endpoint.host}，端口：${data.endpoint.port}，必须使用加密连接。` : '消息接收服务尚未发布。现在只能准备接入申请，提交不代表设备已启用或已联网。'}</p>
+      <p>凭证有效、配置已同步、收到采样、成功入库是不同状态。下表不将凭证有效标记为设备在线。时间均为北京时间（UTC+8）。</p>
+      <div className="mqtt-table"><table><thead><tr><th>网关 / 节点</th><th>凭证状态</th><th>配置同步</th><th>版本 / 到期时间</th><th>最后收到采样</th><th>最后成功入库</th></tr></thead><tbody>{data.identities.map(i => <tr key={i.gateway_id}><td>{i.gateway_code}<small>{i.node_id}</small></td><td>{label(i.status)}</td><td>{label(i.sync_status)}{i.last_sync_error && <small>同步异常，请联系管理员核验。</small>}</td><td>{i.credential_version}<small>{time(i.expires_at)}</small></td><td>{time(i.latest_received_at)}</td><td>{time(i.latest_stored_at)}</td></tr>)}</tbody></table></div>
+      {!data.identities.length && <p>该基地尚无 MQTT 接入身份。</p>}
+      {allowed ? <form className="mqtt-form" onSubmit={submit}><h2>提交接入申请</h2><fieldset disabled={busy}><label>选择网关<select required value={gatewayId} onChange={e => { setGatewayId(e.target.value); setAction('ENROLL') }}><option value="">请选择当前基地的网关</option>{available.map(g => <option key={g.id} value={g.id}>{g.name}（{g.code}）</option>)}</select></label><label>申请操作<select value={action} onChange={e => setAction(e.target.value as Action)}><option value="ENROLL" disabled={enrolled}>申请接入</option><option value="ROTATE" disabled={!enrolled || identity?.status === 'REVOKED'}>申请轮换凭证</option><option value="REVOKE" disabled={!enrolled || identity?.status === 'REVOKED'}>申请撤销接入</option></select></label><label className="mqtt-reason">申请原因<textarea required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} placeholder="说明设备用途或变更原因" /></label></fieldset>{!available.length && <p>当前基地没有可关联的网关，请先在网关页面建档。</p>}{action === 'REVOKE' && <p className="mqtt-notice">撤销生效后，该接入身份将无法继续上传。提交前请核对设备。</p>}<button className="primary" disabled={busy || loading || !available.some(g => g.id === gatewayId) || !reason.trim()}>{busy ? '正在提交…' : '提交申请'}</button></form> : <p>当前账号只能查看接入记录，不能提交申请。</p>}
+      <h2>申请记录</h2><div className="mqtt-table"><table><thead><tr><th>网关</th><th>操作</th><th>处理状态</th><th>申请时间</th></tr></thead><tbody>{data.requests.map(r => <tr key={r.id}><td>{available.find(g => g.id === r.gateway_id)?.name ?? '网关信息待核验'}</td><td>{label(r.action)}</td><td>{label(r.status)}</td><td>{time(r.created_at)}</td></tr>)}</tbody></table></div>{!data.requests.length && <p>暂无接入申请。</p>}
+    </>}
+  </section>
+}
