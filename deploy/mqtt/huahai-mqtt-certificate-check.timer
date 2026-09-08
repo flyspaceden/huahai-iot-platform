@@ -1,0 +1,11 @@
+[Unit]
+Description=Monitor IoT MQTT TLS independently of certificate sender
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=1h
+AccuracySec=30s
+Unit=huahai-mqtt-certificate-check.service
+
+[Install]
+WantedBy=timers.target

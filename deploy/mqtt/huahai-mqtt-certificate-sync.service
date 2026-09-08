@@ -1,0 +1,18 @@
+[Unit]
+Description=Synchronize approved MQTT server certificate to IoT ECS
+After=network-online.target systemd-tmpfiles-setup.service
+AssertPathExists=/run/huahai-mqtt-certificate-sync.lock
+OnFailure=huahai-mqtt-certificate-alert@%n.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=PATH=/usr/bin:/bin
+ExecStart=/usr/bin/python3.11 -I -S /opt/huahai-mqtt-certificate/send_mqtt_certificate.py
+TimeoutStartSec=170
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/run/huahai-mqtt-certificate-sync.lock
+UMask=0077

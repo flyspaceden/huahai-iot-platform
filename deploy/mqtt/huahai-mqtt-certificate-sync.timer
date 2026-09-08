@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry MQTT certificate synchronization even without a new renewal
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1h
+AccuracySec=30s
+Unit=huahai-mqtt-certificate-sync.service
+
+[Install]
+WantedBy=timers.target

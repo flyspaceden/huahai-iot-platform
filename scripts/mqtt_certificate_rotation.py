@@ -17,7 +17,7 @@ import ssl
 import stat
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from validate_mqtt_certificate import _read, validate_certificate
@@ -25,6 +25,10 @@ from validate_mqtt_certificate import _read, validate_certificate
 
 class RotationError(RuntimeError):
     pass
+
+
+class FailClosedRotationError(RotationError):
+    """Listener cannot be proved restored; caller must stop the fixed Broker."""
 
 
 class CertificateRotation:
@@ -79,7 +83,25 @@ class CertificateRotation:
         path = self.root / "state.json"
         if not path.exists() and not path.is_symlink():
             return None
-        return json.loads(_read(path, private=True))
+        value = json.loads(_read(path, private=True))
+        phases = {"PENDING", "VERIFIED", "ROLLED_BACK", "BLOCKED_FIRST_INSTALL", "BLOCKED_ROLLBACK_FAILED"}
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"phase", "target", "previous"}
+            or not isinstance(value["phase"], str)
+            or value["phase"] not in phases
+            or not isinstance(value["target"], str)
+            or not re.fullmatch(r"[a-f0-9]{64}", value["target"])
+            or (
+                value["previous"] is not None
+                and (
+                    not isinstance(value["previous"], str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", value["previous"])
+                )
+            )
+        ):
+            raise RotationError("INVALID_CERTIFICATE_STATE")
+        return value
 
     @contextmanager
     def _locked(self):
@@ -180,18 +202,22 @@ class CertificateRotation:
                     # ingress closed. A successful HUP is not proof of shutdown.
                     self._state(dict(state, phase="BLOCKED_FIRST_INSTALL"))
             except Exception:
-                self._state(dict(state, phase="BLOCKED_ROLLBACK_FAILED"))
-                raise RotationError("CERTIFICATE_ROLLBACK_FAILED") from None
+                # Safety signal must survive a full/broken state disk.
+                with suppress(Exception):
+                    self._state(dict(state, phase="BLOCKED_ROLLBACK_FAILED"))
+                raise FailClosedRotationError("CERTIFICATE_ROLLBACK_FAILED") from None
+            if previous is None:
+                raise FailClosedRotationError("CERTIFICATE_FIRST_INSTALL_FAILED") from None
             raise RotationError("CERTIFICATE_UPDATE_FAILED") from None
 
-    def recover(self):
+    def recover(self, *, pending_only=False):
         with self._locked():
             state = self._load_state()
             if state and state["phase"] == "PENDING":
                 return self._apply(state)
             if state and state["phase"].startswith("BLOCKED"):
                 raise RotationError("OPERATOR_RECOVERY_REQUIRED")
-            if state:
+            if state and not pending_only:
                 expected = state["target"] if state["phase"] == "VERIFIED" else state["previous"]
                 if self._current() != expected:
                     raise RotationError("CERTIFICATE_STATE_DRIFT")
@@ -248,6 +274,14 @@ class CertificateRotation:
                 else:
                     if self._check_generation(target) != metadata:
                         raise RotationError("GENERATION_METADATA_MISMATCH")
+                if previous == target and state and state.get("phase") == "VERIFIED":
+                    try:
+                        actual = self.probe().replace(":", "").lower()
+                        expected = metadata["fingerprint_sha256"].replace(":", "").lower()
+                        if actual == expected:
+                            return {"status": "VERIFIED", "generation": target}
+                    except Exception:
+                        pass
                 state = {"phase": "PENDING", "target": target, "previous": previous}
                 self._state(state)
                 return self._apply(state)

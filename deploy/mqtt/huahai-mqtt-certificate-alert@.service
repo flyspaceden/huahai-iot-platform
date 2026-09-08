@@ -1,0 +1,9 @@
+[Unit]
+Description=Record MQTT certificate synchronization or expiry failure
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p authpriv.alert -t huahai-mqtt-certificate "Certificate task %i failed; investigate receiver, renewal and actual TLS before opening MQTT ingress."
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true

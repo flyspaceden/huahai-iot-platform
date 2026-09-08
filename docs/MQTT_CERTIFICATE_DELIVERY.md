@@ -43,3 +43,24 @@
 尚未提供受限远程传输receiver、网站renew hook/定时补偿安装、真实信任根配置、监控告警及失败关闭公网操作。更新引擎是本地库，不是已启用的自动续期服务；发布前必须落实固定root-owned路径/父目录不可替换及Broker真实UID/GID，并检查既有容器未运行时启动操作的网络边界。
 
 独立终审未发现新增P1，同意冻结本地候选而非公网验收。非阻塞增强项：后续可将容器名称解析为不可变ID用于exec/start/HUP，进一步减少同名容器并发重建窗口。首次start仍会激活预创建容器的端口映射，调用方须实际保持外部入口关闭。
+
+## 受限分发候选与用户授权更新
+
+用户已明确允许将现有iot-admin域名证书/私钥受限同步到IoT并配置后续更新。这个授权不表示部署已完成，也不把服务器私钥交给设备。
+
+本地新增send/receive/check脚本及systemd/hook模板：
+
+- sender自包含兼容Python3.6，网站实际固定/usr/bin/python3.11运行，使用-I -S；仅读取固定Certbot live→archive谱系，检查root所有权/权限/大小、证书key匹配及叶指纹。完整CA/SAN/有效期在IoT验证。
+- 私钥只进入SSH stdin的严格JSON，不进命令参数、SSH原始日志或普通发布包；固定SSH alias和root管理配置、严格hostkey，返回VERIFIED且指纹一致才成功。正常每小时相同证书只验证实际服务指纹，不无谓HUP。
+- receiver固定域名、信任根、容器、私网探测地址、证书目录，不接受任意路径/命令。JSON四字段、重复字段/类型/大小/Base64检查后在root-only staging验证，正常退出清理临时文件。硬杀可能留下root-only staging，不能宣称磁盘安全擦除。
+- SSH入口为root-owned固定entry，拒绝原始远程命令，仅可sudo执行无参数wrapper。wrapper全程flock、180秒timeout及额外10秒强杀，清洁环境与-I -S，不能获得通用shell、转发或Docker组权限。
+- 接收与健康检查使用同一/run/huahai-mqtt-certificate-receiver.lock，检查忙时DEFERRED而非错误stop。内部rotation锁保护代次切换；回退不可证明时显式FailClosedRotationError不依赖BLOCKED写盘成功，receiver停固定身份Broker，停机失败仍非零。
+- 已验证的新证书可替换临期但稳定的旧证书；不能让旧证书七天余量检查阻止正常续期。PENDING仍先恢复，BLOCKED需人工核验，不自行清空。
+- 网站每小时补偿+Certbot固定lineage deploy hook，IoT每小时独立检查actualTLS/七天余量。临期但TLS仍有效会告警不无谓停机；BLOCKED、状态不可读取或实际TLS不可信会停止固定Broker。
+- OnFailure模板记录authpriv.alert本机日志，不等于短信/邮件/人工通知通道已经配置。sender/check都只是候选单元，尚未enable。
+
+阶段A仅准备专用SSH账号/公钥/已核验hostkey/六个接收文件/固定sudo，不安装Broker、不发送证书、不启用timers、不开放8883。阶段B必须先创建并核验Broker非root用户、只读证书稳定挂载、证书配置UID/GID及私网端口，才可发送第一次真实证书。最后另验首次启动、真实SSH传输、轮换/故障补偿、数据入库和公网入口，不能把本地组件测试等同于这些云端结果。
+
+本轮主审对最终发送/接收/状态机/故障关闭/定时锁/健康检查及真实Broker证书用例重跑：86 passed（22.46秒）。完整受限SSH网络链路尚未在本轮本地测试中模拟，wrapper为静态合同和shell语法验证；首次云端无EOF超时/非授权命令/转发拒绝需阶段A实测。未重复运行无代码变更的前端测试，不借用上一轮数字伪称本轮重跑。
+
+systemd严格只读保护仅为对应锁文件开放精确写权限，不开放整个/run。部署时必须将tmpfiles模板装入/etc/tmpfiles.d并先执行--create，生成root0600固定锁文件；每次开机由systemd-tmpfiles重建。unit断言锁文件已存在，并保留实际systemd启动/锁争用作为云端门禁。

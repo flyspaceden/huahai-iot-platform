@@ -11,7 +11,11 @@ from test_mqtt_certificate_validation import HOST
 from test_mqtt_certificate_validation import issuer as issuer  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from mqtt_certificate_rotation import CertificateRotation, RotationError  # noqa: E402
+from mqtt_certificate_rotation import (  # noqa: E402
+    CertificateRotation,
+    FailClosedRotationError,
+    RotationError,
+)
 
 
 class Listener:
@@ -99,6 +103,15 @@ def test_process_crash_keeps_pending_and_requires_recovery(issuer, tmp_path):
     assert rotation.recover()["status"] == "IDLE"
 
 
+def test_hourly_identical_delivery_probes_without_unnecessary_reload(issuer, tmp_path):
+    cert, key, ca = issuer()
+    rotation, listener = engine(tmp_path, ca)
+    first = rotation.install(cert, key)
+    listener.failures = 1
+    assert rotation.install(cert, key) == first
+    assert listener.failures == 1
+
+
 @pytest.mark.parametrize("first_install", [True, False])
 def test_no_baseline_or_failed_rollback_blocks_further_changes(issuer, tmp_path, first_install):
     cert, key, ca = issuer()
@@ -134,6 +147,19 @@ def test_untrusted_current_link_rejected(issuer, tmp_path):
     os.symlink("../outside", rotation.root / "current")
     with pytest.raises(RotationError, match="UNSAFE_CURRENT_TARGET"):
         rotation._current()
+
+
+@pytest.mark.parametrize(
+    "bad", [[], {"phase": "VERIFIED"}, {"phase": "UNKNOWN", "target": "a" * 64, "previous": None}]
+)
+def test_state_schema_rejected_before_recovery(issuer, tmp_path, bad):
+    _, _, ca = issuer()
+    rotation, _ = engine(tmp_path, ca)
+    path = rotation.root / "state.json"
+    path.write_text(json.dumps(bad))
+    path.chmod(0o600)
+    with pytest.raises(RotationError, match="INVALID_CERTIFICATE_STATE"):
+        rotation.recover()
 
 
 def test_stable_recovery_checks_actual_listener_and_reloads_drift(issuer, tmp_path):
@@ -180,3 +206,22 @@ def test_reload_waits_for_new_handshake_fingerprint(issuer, tmp_path):
     cert, key, _ = issuer(days=60)
     assert rotation.install(cert, key)["status"] == "VERIFIED"
     assert len(calls) == 3
+
+
+def test_failed_rollback_signals_stop_even_when_state_disk_fails(issuer, tmp_path):
+    cert, key, ca = issuer()
+    rotation, listener = engine(tmp_path, ca)
+    rotation.install(cert, key)
+    cert, key, _ = issuer(days=60)
+    original = rotation._state
+
+    def broken_state(value):
+        if value["phase"].startswith("BLOCKED"):
+            raise OSError("state disk full")
+        original(value)
+
+    rotation._state = broken_state
+    listener.failures = 2
+    with pytest.raises(FailClosedRotationError, match="ROLLBACK_FAILED"):
+        rotation.install(cert, key)
+    assert state(rotation)["phase"] == "PENDING"

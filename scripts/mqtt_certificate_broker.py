@@ -92,3 +92,8 @@ class BrokerTLSOperations:
             context.wrap_socket(raw, server_hostname=self.hostname) as tls,
         ):
             return hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+
+    def stop(self):
+        """Fail closed only for this identity-checked Broker, never other services."""
+        self._inspect()
+        self._docker("stop", "--time", "10", self.container)

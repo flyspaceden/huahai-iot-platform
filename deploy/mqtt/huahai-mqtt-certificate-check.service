@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify actual IoT MQTT TLS certificate and renewal margin
+After=network-online.target systemd-tmpfiles-setup.service
+AssertPathExists=/run/huahai-mqtt-certificate-receiver.lock
+OnFailure=huahai-mqtt-certificate-alert@%n.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=PATH=/usr/bin:/bin
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -I -S /opt/huahai-mqtt-certificate/check_mqtt_certificate_delivery.py
+TimeoutStartSec=170
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/data/huahai-mqtt/certificates /run/huahai-mqtt-certificate-receiver.lock
+UMask=0077
