@@ -13,6 +13,8 @@ from pathlib import Path
 from mqtt_certificate_rotation import RotationError
 
 IMAGE = "eclipse-mosquitto:2.0.22@sha256:212f89e1eaeb2c322d6441b64396e3346026674db8fa9c27beac293405c32b3c"
+ARM64_IMAGE_ID = "sha256:5fef2509a20f85341b1e5c4dd7864e1a4a15fba155b88afa025cbcd5b5611ce9"
+AMD64_IMAGE_ID = "sha256:93a0bdfcbd9b7a86b36127cb81f54e1afd2019f12f39033458df405a027c03e3"
 MOUNT = "/mosquitto/certs"
 
 
@@ -38,14 +40,16 @@ class BrokerTLSOperations:
     def _inspect(self):
         # Do not retrieve container environment variables, which may contain secrets.
         template = (
-            '{"image":{{json .Config.Image}},"labels":{{json .Config.Labels}},'
+            '{"image":{{json .Config.Image}},"image_id":{{json .Image}},"labels":{{json .Config.Labels}},'
             '"user":{{json .Config.User}},"mounts":{{json .Mounts}},'
             '"running":{{json .State.Running}}}'
         )
         data = json.loads(self._docker("inspect", "--format", template, self.container))
         mounts = [item for item in data["mounts"] if item["Destination"] == MOUNT]
         if (
-            data["image"] != IMAGE
+            data["image"] not in {IMAGE, AMD64_IMAGE_ID}
+            or data.get("image_id") not in {ARM64_IMAGE_ID, AMD64_IMAGE_ID}
+            or (data["image"] == AMD64_IMAGE_ID and data.get("image_id") != AMD64_IMAGE_ID)
             or (data["labels"] or {}).get("com.huahai.service") != "mqtt-broker"
             or data["user"] != self.user
             or len(mounts) != 1

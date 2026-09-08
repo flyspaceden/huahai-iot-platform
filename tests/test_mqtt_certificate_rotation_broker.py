@@ -113,6 +113,8 @@ def test_production_rotation_with_real_broker(tmp_path, monkeypatch, reject_new_
     rotation = importlib.import_module("mqtt_certificate_rotation")
     broker = importlib.import_module("mqtt_certificate_broker")
     assert broker.IMAGE == IMAGE
+    runtime_image = os.environ.get("HUAI_MQTT_TEST_IMAGE", IMAGE)
+    assert runtime_image in {IMAGE, broker.AMD64_IMAGE_ID}
     inputs, root = tmp_path / "inputs", tmp_path / "broker-certificates"
     ca, fingerprints = make_certificates(inputs)
     uid, gid = os.getuid() or 1883, os.getgid() or 1883
@@ -135,6 +137,7 @@ def test_production_rotation_with_real_broker(tmp_path, monkeypatch, reject_new_
             "docker",
             "run",
             "--detach",
+            *(["--platform", "linux/amd64"] if runtime_image == broker.AMD64_IMAGE_ID else []),
             "--name",
             name,
             "--user",
@@ -145,7 +148,7 @@ def test_production_rotation_with_real_broker(tmp_path, monkeypatch, reject_new_
             "127.0.0.1::8883",
             "--mount",
             f"type=bind,src={root},dst=/mosquitto/certs,readonly",
-            IMAGE,
+            runtime_image,
             "mosquitto",
             "-c",
             "/mosquitto/certs/mosquitto.conf",

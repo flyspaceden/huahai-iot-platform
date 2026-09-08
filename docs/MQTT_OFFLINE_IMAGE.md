@@ -1,0 +1,16 @@
+# MQTT AMD64 离线镜像身份
+
+仅后续阶段B候选；不改变正在执行的阶段A六源62df9a0/clean包。
+
+- 官方Mosquitto2.0.22 index：sha256:212f89e1eaeb2c322d6441b64396e3346026674db8fa9c27beac293405c32b3c。
+- 从该index解析的linux/amd64 manifest：sha256:54c90ecc78645241b6aa272b2a5ac8fc20b0eaf02cc4dd431c0cc8d2fd4447dd。
+- 实际下载并核验的AMD64 config/image ID：sha256:93a0bdfcbd9b7a86b36127cb81f54e1afd2019f12f39033458df405a027c03e3。
+- 同index本地ARM64测试image ID：sha256:5fef2509a20f85341b1e5c4dd7864e1a4a15fba155b88afa025cbcd5b5611ce9。
+
+本地Docker对同index已有ARM缓存再pullAMD报cannot overwrite digest；改拉已校验的AMD子manifest，不删旧镜像。docker save/load实测离线包仅恢复image ID、没有RepoTags。因此未来云端可用明确不可变AMD image ID创建容器，不能随意打可变tag绕过原安全检查。
+
+BrokerTLSOperations现同时验证请求image引用与容器实际image ID，只允许原官方index引用对应已核验ARM/AMD ID，或明确AMD ID且实际ID完全相同。其他image/tag/错配一律拒绝；service label、非root UID、稳定只读挂载校验仍保留。
+
+主任务使用本地实际linux/amd64镜像和不可变ID运行真实TLS轮换/失败回退及身份拒绝测试：11 passed（11.94秒）。镜像内实际id mosquitto为1883:1883、版本2.0.22。paho2.1.0 wheel按既有lock --require-hashes下载校验通过。均未安装到云端。
+
+离线tar位于release/mqtt-dependencies/mosquitto-amd64.tar，SHA4e9e25b56477eacd5538c312233d923577b7035b6b3513c0d04ed84615579a43；paho wheel SHA6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee。正式部署还需在IoT load后再次核验架构/ID、安装受审helper增量并备份原值。当前阶段A已安装旧62df helper，不应声称它已经支持此离线ID。
