@@ -1,0 +1,45 @@
+# MQTT Stage B：正式 TLS 与公网入口准备清单
+
+状态：本地代码只读审查后的实施准备，不是已部署配置。Stage A 接收端实际安装基线仍为 `62df9a0` 六文件；本地更新不能替代云端版本核验。必须先完成 Step 1 及验收，再执行本阶段。
+
+## 已确认的阻断项
+
+| 阻断项 | 源码证据 | 实施要求 |
+| --- | --- | --- |
+| 证书 Broker 身份检查拒绝 containerd manifest ID | `scripts/mqtt_certificate_broker.py` 的 `_inspect` 只接受旧父引用/config ID | 支持当前 manifest 运行时身份，但继续验证固定归档的 manifest→config→有序 layers、架构与容器属性；不能仅扩充字符串白名单。操作绑定核验后的完整容器 ID。 |
+| 正式证书路径与轮换产物不一致 | `deploy/mqtt/mosquitto.conf` 使用 `server.crt/server.key`；`mosquitto-step1.conf` 使用 `local/...`；轮换发布 `current/...` | 新增独立、冻结且可回退的 Stage B 配置，不把本地模板当生产配置。 |
+| 证书探测与 Step 1 监听不同 | `scripts/receive_mqtt_certificate.py`、`scripts/check_mqtt_certificate_delivery.py` 使用 `172.17.228.115:8883`；Step 1 仅 `127.0.0.1:18883` | 明确私网发布及容器重建合同，在公网关闭时验证私网 TLS。 |
+| 服务客户端仍用测试 TLS 参数 | `scripts/mqtt_step1_install.py` 的 `write_test_only_service_environments` 生成 localhost/18883/TEST_ONLY CA；`src/huahai_iot/mqtt_ingest.py`、`mqtt_identity.py` 以连接 host 进行 TLS 校验 | 同步迁移 ingest、provision、expiry 的连接主机、端口、CA；禁止关闭主机名或证书校验。 |
+| 发布包不含完整更新链路 | `scripts/build_mqtt_certificate_payload.py` 固定六成员；checker、sender、units 不在其中 | 新依赖若被引入须同步冻结成员/哈希及导入前可信路径检查。分别核验 IoT 接收/检查端与网站发送端包。 |
+
+## 待实现、测试和冻结的配置合同
+
+以下是候选合同，不是可以直接执行的已批准配置：
+
+- 固定证书域名：`iot-admin.huahainongke.com`；设备只能获得 CA 信任材料，不能获得服务器私钥。
+- 保留 `/data/huahai-mqtt/certificates` 稳定父目录只读挂载至 `/mosquitto/certs`。Broker 候选配置使用 `certfile /mosquitto/certs/current/fullchain.pem` 与 `keyfile /mosquitto/certs/current/privkey.pem`。CA 配置须结合单向 TLS 的实际 Mosquitto 行为验证，不能继续引用 TEST_ONLY CA。
+- 保留已建立的 dynamic-security 数据、数据库账号、服务密码及数据卷，**不重新初始化 dynsec、不重新生成已有密码、不重复迁移 SQL**。明确处理官方匿名日志卷，并保留完整容器身份与资源限制校验。
+- 私网候选监听为 `172.17.228.115:8883`，网站 `172.17.228.114` 经 stream 代理接入；不发布 IoT 的 `0.0.0.0:8883` 作为便捷替代。是否保留额外 loopback 映射须在实现前冻结，不能由本文件擅自决定。
+- 本地三个 MQTT 客户端必须使用正式域名进行 SNI/主机名验证与合适的可信根。候选方案是仅在 IoT 主机将正式域名解析到私网监听地址；另一方案是显式分离连接地址与 TLS server name。两者需择一实现并测试，不能假定当前 Paho 包装已支持分离。
+- 检查器使用固定私网地址连接、正式域名验证证书。实际 Broker、磁盘 current、网站谱系的叶指纹必须一致，不能以 HUP 成功代替验收。
+- 接收配置固定实际非 root Broker UID/GID；校验 root-owned staging、可信根、精确锁文件与父路径。安装 tmpfiles 后才运行/启用依赖锁文件的 units。
+
+## 部署顺序与停止条件
+
+1. 完成 Step 1 验收，记录当前源、账号、dynsec、容器/卷身份及备份；冻结 Stage B 源码、配置、依赖和回退计划。
+2. 在公网关闭状态更新已审核的接收端及检查端，验证身份模块依赖、固定 sudo/SSH 限制不退化；准备接收配置与可信根。
+3. 按首次无正式证书的启动状态机准备 Broker 配置/私网映射。保持网站公网 stream 与公网安全组未开放，传输仅固定域名证书谱系。私钥扩展信任边界须符合具体授权。
+4. 通过受限 SSH 首次投递，验证完整链、SAN、期限、私钥读取权限、实际 TLS 指纹；再迁移三个服务客户端并逐项验证认证、权限和数据处理，不重复连接已运行服务的固定 Client ID。
+5. 验证续期/HUP、失败回退、定时补偿、锁争用与失败关闭。启用 sender/check 定时任务前核验 systemd 实际行为。当前告警模板只有本机 authpriv 日志；真实通知接收渠道仍需选择与验证。
+6. 私网 TLS、服务与故障验证通过后，按重要网络变更边界审核网站 stream 配置与双方安全组；先 `nginx -t`，保留旧配置与回退。再测试公网 TLS/MQTT，不能等同于 ED1 实机验收。
+7. 最后进行一台真实设备、一项真实传感器、一个基地的数据入库与后台/大屏一致性验收；设备 TLS/时钟/报文兼容仍需真实证据。
+
+任一阶段不满足身份、证书或回退条件即停止扩大网络暴露。绝不以关闭 TLS 校验或放宽镜像/挂载校验来继续。
+
+## 回退与授权边界
+
+- 公网开放前失败保持公网关闭；开放后失败先阻断新公网入口，再停止受影响的受控服务。证书代次回退必须核验上一代仍有效且实际呈现旧指纹。
+- Broker 重建/客户端配置回退须使用本阶段真实备份，保留 dynsec、数据、账号及审计。存在未处理消息时不得盲目降级运行时；不得把部分安装状态称为完整恢复。
+- 原 TCP `10011`、网站 HTTP/HTTPS、既有后台和鱼类功能必须保持，不借此替换整套 Nginx 或清空数据。
+- 真实 TLS 私钥传输、新公网 `8883`/私网安全组变更及永久删除历史临时密钥属于需特别核对授权的动作；若工具要求当前具体确认，必须按准确对象和目的地取得确认。普通准备工作不需要反复打断用户。
+- 本清单不授权新云资源采购、不开放数据库端口、不声明真实设备已接入。
