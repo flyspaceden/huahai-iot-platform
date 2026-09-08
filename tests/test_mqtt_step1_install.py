@@ -297,6 +297,7 @@ class SecurityTest(unittest.TestCase):
             self.assertTrue(callable(getattr(m.LinuxHost, step, None)), step)
 
     def test_broker_cannot_start_before_durable_container_id(self):
+        from test_mqtt_broker_mounts import mounts
         host = object.__new__(m.LinuxHost)
         host.runtime_image_id = lambda: m.gate.IMAGE_ID
         host.verify_broker_files_before_create = Mock()
@@ -312,7 +313,7 @@ class SecurityTest(unittest.TestCase):
             if argv[:2] == ['docker', 'ps']:
                 return b''
             if argv[:2] == ['docker', 'inspect']:
-                return json.dumps([{'Id': 'exact-container-id'}]).encode()
+                return json.dumps([{'Id': 'exact-container-id', 'Mounts': mounts()}]).encode()
             return b''
 
         with patch.object(m, 'run', side_effect=runner):

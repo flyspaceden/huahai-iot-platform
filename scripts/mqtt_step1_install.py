@@ -119,6 +119,28 @@ def need(ok, code):
         raise InstallError(code)
 
 
+def verify_broker_mount_layout(mounts, expected_log_volume=None):
+    """Only the three fixed binds and the image-declared local log volume."""
+    need(isinstance(mounts, list) and len(mounts) == 4, 'BROKER_MOUNT_MISMATCH')
+    by_destination = {item.get('Destination'): item for item in mounts}
+    expected = {'/mosquitto/config/mosquitto.conf': ('/etc/huahai-mqtt/mosquitto-step1.conf', False),
+                '/mosquitto/certs': ('/data/huahai-mqtt/certificates', False),
+                '/mosquitto/data': ('/data/huahai-mqtt/broker-data', True)}
+    need(set(by_destination) == set(expected) | {'/mosquitto/log'}, 'BROKER_MOUNT_MISMATCH')
+    for destination, (source, writable) in expected.items():
+        mount = by_destination[destination]
+        need(mount.get('Type') == 'bind' and mount.get('Source') == source
+             and mount.get('RW') is writable, 'BROKER_BIND_MISMATCH')
+    log = by_destination['/mosquitto/log']
+    name = log.get('Name')
+    need(isinstance(name, str) and re.fullmatch('[a-f0-9]{64}', name)
+         and log.get('Type') == 'volume' and log.get('Driver') == 'local'
+         and log.get('RW') is True
+         and log.get('Source') == '/var/lib/docker/volumes/' + name + '/_data'
+         and (expected_log_volume is None or name == expected_log_volume), 'BROKER_LOG_VOLUME_MISMATCH')
+    return name
+
+
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -1051,12 +1073,15 @@ class LinuxHost:
         info = json.loads(run(['docker', 'inspect', BROKER]))[0]
         self.verify_broker(running=False)
         self.ownership()['container_id'] = info['Id']
+        self.ownership()['log_volume'] = verify_broker_mount_layout(info['Mounts'])
         self.save_ownership()
         run(['docker', 'start', BROKER])
         self.verify_broker()
 
     def verify_broker(self, *, running=True):
         info = json.loads(run(['docker', 'inspect', BROKER]))[0]
+        recorded_container = self.ownership().get('container_id')
+        need(recorded_container is None or info.get('Id') == recorded_container, 'BROKER_CONTAINER_ID_DRIFT')
         config, host = info['Config'], info['HostConfig']
         need(info['Image'] == self.runtime_image_id() and config['User'] == '1883:1883'
              and config['Labels'].get('com.huahai.service') == 'mqtt-broker'
@@ -1064,10 +1089,13 @@ class LinuxHost:
              and host['Memory'] == 128 * 1024**2 and host['NanoCpus'] == 500000000
              and host['PidsLimit'] == 64 and 'no-new-privileges:true' in host['SecurityOpt']
              and not host['Privileged'] and info['State']['Running'] is running, 'BROKER_CONFIG_MISMATCH')
-        mounts = {m['Destination']: (m['Source'], m['RW']) for m in info['Mounts']}
-        need(mounts == {'/mosquitto/config/mosquitto.conf': ('/etc/huahai-mqtt/mosquitto-step1.conf', False),
-                        '/mosquitto/certs': ('/data/huahai-mqtt/certificates', False),
-                        '/mosquitto/data': ('/data/huahai-mqtt/broker-data', True)}, 'BROKER_MOUNT_MISMATCH')
+        log_name = verify_broker_mount_layout(info['Mounts'], self.ownership().get('log_volume'))
+        volumes = json.loads(run(['docker', 'volume', 'inspect', log_name]))
+        need(len(volumes) == 1 and volumes[0].get('Name') == log_name
+             and volumes[0].get('Driver') == 'local' and volumes[0].get('Scope') == 'local'
+             and volumes[0].get('Options') in (None, {})
+             and volumes[0].get('Mountpoint') == '/var/lib/docker/volumes/' + log_name + '/_data',
+             'BROKER_LOG_VOLUME_DRIVER_MISMATCH')
         if not running:
             return
         context = ssl.create_default_context(cafile=str(ETC / 'TEST_ONLY-ca.crt'))
@@ -1252,6 +1280,8 @@ for name,checksum in expected.items():
                 need(info['State']['Running'] is False, 'UNOWNED_RUNNING_BROKER_REQUIRES_REVIEW')
                 raise InstallError('BLOCKED_UNRECORDED_CONTAINER_OWNERSHIP_MANUAL_REVIEW')
             host = info['HostConfig']
+            need(self.ownership().get('log_volume') is not None, 'BROKER_LOG_OWNERSHIP_MISSING')
+            verify_broker_mount_layout(info['Mounts'], self.ownership()['log_volume'])
             need(info['Id'] == self.ownership().get('container_id')
                  and info['Image'] == self.recorded_image_id() and info['Config']['User'] == '1883:1883'
                  and info['Config']['Labels'].get('com.huahai.service') == 'mqtt-broker'
