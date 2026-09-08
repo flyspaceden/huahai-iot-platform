@@ -39,3 +39,9 @@
 用户在主任务明确允许网站172.17.228.114到IoT172.17.228.115的内网SSH连接后，部署任务已保存并逐项核验新规则sgr-7xv203r2dglom75baojv：目标组sg-7xvihusl0n3l1e3fyfj7、TCP22/22、来源172.17.228.114/32、优先级1、批次描述20260908T011006Z。原7条ruleID/显示内容保留，共8条，仅此1条增量。回退只能撤销这个新规则ID，不删除原规则/安全组。
 
 当前正在进行网站严格hostkey/专用公钥/固定命令及转发拒绝的实际验证，尚不将网络规则保存等同于受限通道验收。10011/8883/Broker/timer/真实TLS私钥仍未变更。密码本已补专用身份路径、公开指纹和本规则ID，不取回网站机器私钥。
+
+## 阶段 A 最终验收
+
+STAGE_A_VERIFIED，最终IoT只读任务t-gz06wejrqwsub5s Exit0。主任务已读取本地cert-stage-a-acceptance.json，核对批次、脚本SHA、六源commit及准确SG规则ID与授权一致。网站专用公钥认证和固定hostkey均通过；无原始命令空stdin到固定receiver返回预期配置缺失失败（Exit1），原始id命令Exit64且stdout为空；实际direct-tcpip请求Exit255且服务端明确administratively prohibited，不是超时或客户端未请求转发。
+
+原7条SG规则、六源SHA及15项SSH限制、原SSH/sudo配置均通过最终检查；ssh/TCP试点/API/admin正常，10011仍原PID2395770，网站10011配置SHA不变，后台/大屏/武汉水产API HTTP200。尚未传TLS私钥、安装Broker、启用sender/timer或开放8883。后续阶段B必须独立核验镜像guard、证书分发和实际服务，不能把阶段A成功当成MQTT上线。
