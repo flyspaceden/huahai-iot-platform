@@ -58,8 +58,10 @@ def root_trusted_path(path):
 if sys.platform == 'linux' and os.geteuid() == 0:
     root_trusted_path(__file__)
     root_trusted_path(Path(__file__).parent / 'mqtt_step1_gate.py')
+    root_trusted_path(Path(__file__).parent / 'mqtt_image_identity.py')
 
 import mqtt_step1_gate as gate
+import mqtt_image_identity as image_identity
 
 CODE = tuple('src/huahai_iot/' + name + '.py' for name in (
     'mqtt_identity', 'mqtt_identity_expiry', 'mqtt_ingest', 'mqtt_payload_adapter',
@@ -159,7 +161,7 @@ def validate_freeze(freeze_path, approved_sha, plan, image, wheel):
     freeze = gate.parse_json(raw)
     gate.exact_keys(freeze, ('payload', 'dependencies', 'protected'), 'installer freeze')
     dependency = freeze['dependencies']
-    need(set(dependency) == {'mqtt_step1_install.py', 'mqtt_step1_gate.py'},
+    need(set(dependency) == {'mqtt_step1_install.py', 'mqtt_step1_gate.py', 'mqtt_image_identity.py'},
          'EXACT_DRIVER_DEPENDENCIES_REQUIRED')
     for name, checksum in dependency.items():
         need(digest_string(checksum) and sha(regular_bytes(Path(__file__).parent / name)) == checksum,
@@ -183,7 +185,8 @@ def validate_freeze(freeze_path, approved_sha, plan, image, wheel):
 
 def linux_artifact_trust(args):
     """Run before trusted-data reads; repeat immediately before pip/Docker load."""
-    for path in (__file__, Path(__file__).parent / 'mqtt_step1_gate.py', args.plan,
+    for path in (__file__, Path(__file__).parent / 'mqtt_step1_gate.py',
+                 Path(__file__).parent / 'mqtt_image_identity.py', args.plan,
                  args.freeze, args.image, args.wheel):
         root_trusted_path(path)
     # The plan is trusted before reading the indirect payload pathname.
@@ -335,8 +338,10 @@ class Driver:
         need(self.host.snapshot() == record['baseline'], 'LIVE_STATE_DRIFT_AFTER_REVIEW')
         self.host.validate_initial_baseline(record['baseline'])
         self.journal.write_new('apply-started.json', {'batch': self.batch})
+        current_step = 'NOT_STARTED'
         try:
             for index, step in enumerate(STEPS):
+                current_step = step
                 self.journal.write_new(f'{index:02d}-started.json', {'step': step})
                 self.host.perform(step, self.batch)
                 self.journal.write_new(f'{index:02d}-verified.json', {'step': step})
@@ -346,8 +351,17 @@ class Driver:
                     'business_regression_verified': False,
                     'credentials_export': str(self.journal.directory / 'private-credentials-export.json')
                     if hasattr(self.journal, 'directory') else 'PRIVATE_BATCH_DIRECTORY'}
-        except BaseException:
+        except BaseException as error:
             # A failed installation never becomes success because rollback succeeded.
+            code = str(error) if isinstance(error, InstallError) else 'UNEXPECTED_EXCEPTION'
+            if not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}', code):
+                code = 'UNEXPECTED_EXCEPTION'
+            # No raw exception text, SQL, subprocess output or credentials.
+            # A diagnostic write failure must not prevent safety rollback.
+            try:
+                self.journal.write_new('failure-stage.json', {'step': current_step, 'code': code})
+            except Exception:
+                pass
             try:
                 result = self._rollback(record)
                 self.journal.write_new('apply-failed.json', result)
@@ -739,10 +753,41 @@ class LinuxHost:
 
     def load_and_verify_image(self):
         self.validate_artifacts()
-        run(['docker', 'load', '--input', self.args.image], timeout=300)
-        info = json.loads(run(['docker', 'image', 'inspect', gate.IMAGE_ID]))
-        need(len(info) == 1 and info[0]['Id'] == gate.IMAGE_ID and info[0]['Architecture'] == 'amd64'
-             and info[0]['Os'] == 'linux', 'LOADED_IMAGE_MISMATCH')
+        image_identity.validate_archive(self.args.image)
+        try:
+            run(['docker', 'load', '--input', self.args.image], timeout=300)
+        except InstallError:
+            raise InstallError('DOCKER_IMAGE_LOAD_COMMAND_FAILED') from None
+        verified = []
+        for identity in (image_identity.CONFIG_ID, image_identity.MANIFEST_ID):
+            raw = run(['docker', 'image', 'inspect', identity], allowed=(0, 1))
+            info = json.loads(raw)
+            if info:
+                verified.append(image_identity.validate_identity(info, identity))
+        need(bool(verified), 'LOADED_IMAGE_MISMATCH')
+        self.ownership()['runtime_image_id'] = verified[0]
+        self.save_ownership()
+
+    def runtime_image_id(self):
+        image_identity.validate_archive(self.args.image)
+        identity = self.recorded_image_id()
+        info = json.loads(run(['docker', 'image', 'inspect', identity]))
+        return image_identity.validate_identity(info, identity)
+
+    def recorded_image_id(self):
+        # Safety stop must not depend on archive availability or image lookup.
+        identity = self.ownership().get('runtime_image_id')
+        need(identity in (image_identity.CONFIG_ID, image_identity.MANIFEST_ID), 'RUNTIME_IMAGE_NOT_VERIFIED')
+        return identity
+
+    def broker_file_bytes(self, name):
+        raw = regular_bytes(self.stage / 'deploy/mqtt' / name)
+        need(sha(raw) == self.freeze['payload']['members']['deploy/mqtt/' + name], 'BROKER_TEMPLATE_DRIFT')
+        if name == 'compose.step1.yaml':
+            original = ('    image: ' + gate.IMAGE_ID + '\n').encode()
+            need(raw.count(original) == 1, 'BROKER_TEMPLATE_IMAGE_MISMATCH')
+            raw = raw.replace(original, ('    image: ' + self.runtime_image_id() + '\n').encode())
+        return raw
 
     def create_batch_owned_os_users(self):
         marker = 'huahai-mqtt-step1-' + self.args.batch
@@ -901,7 +946,7 @@ class LinuxHost:
 
     def install_fixed_broker_files(self):
         for name in ('mosquitto-step1.conf', 'compose.step1.yaml'):
-            write_file(ETC / name, regular_bytes(self.stage / 'deploy/mqtt' / name), 0o644)
+            write_file(ETC / name, self.broker_file_bytes(name), 0o644)
 
     def pg_root_secret(self, user):
         need(user in OS_USERS, 'UNKNOWN_PG_SECRET_OWNER')
@@ -915,17 +960,23 @@ class LinuxHost:
         run(['docker', 'run', '--rm', '-i', '--network', 'none', '--user', '1883:1883',
              '--security-opt', 'no-new-privileges:true', '--memory', '128m', '--cpus', '0.5', '--pids-limit', '64',
              '--mount', 'type=bind,src=/data/huahai-mqtt/broker-data,dst=/mosquitto/data',
-             '--entrypoint', 'mosquitto_ctrl', gate.IMAGE_ID, 'dynsec', 'init',
+             '--entrypoint', 'mosquitto_ctrl', self.runtime_image_id(), 'dynsec', 'init',
              '/mosquitto/data/dynamic-security.json', 'huahai-mqtt-bootstrap'], data=password + password)
         path = DATA / 'broker-data/dynamic-security.json'
         info = path.stat()
         need(info.st_uid == 1883 and info.st_gid == 1883, 'DYNSEC_OWNER_MISMATCH')
         os.chmod(path, 0o600)
 
+    def verify_broker_files_before_create(self):
+        for name in ('compose.step1.yaml', 'mosquitto-step1.conf'):
+            root_trusted_path(ETC / name)
+            need(regular_bytes(ETC / name) == self.broker_file_bytes(name), 'BROKER_FILE_DRIFT_BEFORE_CREATE')
+
     def start_and_verify_loopback_broker(self):
         need(not run(['docker', 'ps', '-aq', '--filter', 'name=^/' + BROKER + '$']).strip(), 'BROKER_NAME_COLLISION')
+        self.verify_broker_files_before_create()
         self.journal.write_new('intent-container.json', {'name': BROKER, 'batch': self.args.batch,
-            'image_id': gate.IMAGE_ID, 'stage': 'step1-loopback'})
+            'image_id': self.runtime_image_id(), 'stage': 'step1-loopback'})
         run(['docker', 'compose', '--project-name', 'huahai-mqtt-step1', '-f', ETC / 'compose.step1.yaml',
              'create', '--pull', 'never', '--no-build', 'broker'])
         info = json.loads(run(['docker', 'inspect', BROKER]))[0]
@@ -938,7 +989,7 @@ class LinuxHost:
     def verify_broker(self, *, running=True):
         info = json.loads(run(['docker', 'inspect', BROKER]))[0]
         config, host = info['Config'], info['HostConfig']
-        need(info['Image'] == gate.IMAGE_ID and config['User'] == '1883:1883'
+        need(info['Image'] == self.runtime_image_id() and config['User'] == '1883:1883'
              and config['Labels'].get('com.huahai.service') == 'mqtt-broker'
              and host['PortBindings'] == {'8883/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18883'}]}
              and host['Memory'] == 128 * 1024**2 and host['NanoCpus'] == 500000000
@@ -1049,7 +1100,7 @@ class LinuxHost:
             if name != 'src/huahai_iot_admin/api.py':
                 need(fs_record(APP / name)['sha256'] == checksum, 'PROTECTED_CODE_DRIFT')
         for name in ('compose.step1.yaml', 'mosquitto-step1.conf'):
-            need(fs_record(ETC / name)['sha256'] == self.freeze['payload']['members']['deploy/mqtt/' + name],
+            need(fs_record(ETC / name)['sha256'] == sha(self.broker_file_bytes(name)),
                  'BROKER_FILE_DRIFT')
         for name in UNITS:
             need(fs_record(Path('/etc/systemd/system') / Path(name).name)['sha256'] == self.freeze['payload']['members'][name],
@@ -1133,7 +1184,7 @@ for name,checksum in expected.items():
                 raise InstallError('BLOCKED_UNRECORDED_CONTAINER_OWNERSHIP_MANUAL_REVIEW')
             host = info['HostConfig']
             need(info['Id'] == self.ownership().get('container_id')
-                 and info['Image'] == gate.IMAGE_ID and info['Config']['User'] == '1883:1883'
+                 and info['Image'] == self.recorded_image_id() and info['Config']['User'] == '1883:1883'
                  and info['Config']['Labels'].get('com.huahai.service') == 'mqtt-broker'
                  and host['PortBindings'] == {'8883/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18883'}]}
                  and host['Memory'] == 128 * 1024**2 and host['NanoCpus'] == 500000000

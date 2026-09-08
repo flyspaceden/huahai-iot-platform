@@ -280,6 +280,8 @@ class SecurityTest(unittest.TestCase):
 
     def test_broker_cannot_start_before_durable_container_id(self):
         host = object.__new__(m.LinuxHost)
+        host.runtime_image_id = lambda: m.gate.IMAGE_ID
+        host.verify_broker_files_before_create = Mock()
         events, owned = [], {}
         host.args = Mock(batch=BATCH)
         host.journal = Mock()
