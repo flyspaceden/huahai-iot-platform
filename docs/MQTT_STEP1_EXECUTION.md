@@ -1,0 +1,24 @@
+# MQTT 步骤1执行记录：等待控制连接恢复
+
+## 明确边界
+
+用户只要求完成第1步：Broker、接收程序和数据库配置。公开8883、网站TLS私钥同步、证书同步定时器、前端/大屏发布和实体设备配置均排除。
+
+## 已冻结并主审
+
+- 业务源098b2fe471a02071af932d0c32381e290c887be3；28个精确成员包SHA185164edbb8d3762ee8fd078196b3eaf4e269d3c3b85820f33201c8594f86bb3。
+- mqtt_step1_install.py SHA9a35271c3038eb37dc9ff0e2436cf9f38198031b8f30f4117695acac30c95aa4；mqtt_step1_gate.py SHAe2131f0524be3834dc6204094efd11939c4288c71c0921be6ecbc6ebaad9c7cb。
+- installer-freeze SHA6b4706f0228796597d749e325a0aa4cb87e12659bfc5e56293e783e9fd2d2f59；远端plan SHAc5e9cad19128bb426aa745d110eb58c4c843e2492b03730de4c5ecab02d0544b。
+- 7件软件传输bundle SHA1d0cda07b76fb9e43dda0ca0dbb2971f0a19ef9dbb02453de9144dab14b4529e，含软件/配置/镜像/wheel，没有真实凭据或网站证书。
+- mqtt_encrypted_transfer.py SHA85d91a7853b5de791a05feb921fc0335aa0ca966a48ded74d2742551d5dfacb4；OpenSSL3.6显式8字节salt、AES256-CBC/PBKDF2/200000/SHA256，与1.1.1真实解密互通测试通过。密文SHA来自独立可信manifest且先验证再解密。
+- 主任务已亲读脚本并独立执行42项installer/gate测试与12项传输测试，全部通过。SQL迁移实库5项、bootstrap真实Broker和边界9项另通过。脚本现已原样纳入仓库，不能据本地测试声称服务器安装完成。
+
+## 当前真实状态
+
+本地已生成密文，SHA7a3140ca1a567ba0b9123e2e1f28b1fde1e486c86f2c85fa47bde7980b4ef1d8。密文、独立manifest和一次性key仅保留于原release目录的私有encrypted-transfer目录；没有公布URL、没有向IoT上传key或开始preflight/backup/apply。
+
+部署任务遇到浏览器Debugger unattached，原生控制超时。主任务独立尝试：可列Chrome窗口，但新云助手tab控制超时、原生Chrome访问120秒超时。无已确认的IoT管理SSH/阿里云API备用凭据，不能把证书专用受限账号扩为通用部署通道。
+
+因此步骤1仍未完成。等待用户恢复Chrome/浏览器控制连接后继续已授权的软件传输、IoT解密/成员校验、实机preflight和备份；主任务读取真实backup-state摘要后才授权apply。若服务器原值漂移，停止并重新审查，不能直接跳过门禁。
+
+之前已完成的受限证书SSH阶段A和单一内网22规则保持，不在本轮失败中回退。当前没有运行步骤1迁移、没有安装Broker或Paho到服务器、没有生成正式服务账号密码、没有改公网入口。
