@@ -1,0 +1,29 @@
+# 证书传输阶段 A：账号备注修复与重试
+
+## 已确认的失败及回退
+
+原部署脚本SHA87a5f4ea5b141c3f58101f704aad132924149aea0d029af832e5fa65f367b4f6使用 `huahai-cert-stage-a:<batch>` 作为账号GECOS备注。冒号不允许出现在passwd该字段，导致useradd失败。
+
+- IoT原apply：t-gz06weeg8qu46ww，Exit1。生产脚本抑制stderr，不能把本地复现错误当成生产原始输出。
+- 主任务在无网络、只读临时Linux容器以同参数复现Exit3与invalid comment；修成连字符后，在另一无网络临时容器成功创建系统账号及独立组。
+- 回退核验：t-gz06weeo1wqo4cg，journal ROLLED_BACK_PRESERVED、errors为空；专用账号/组、六代码目标、SSH dropin、公钥授权和sudo授权均不存在。
+- 原状态复核：t-gz06weevmsdcg74，原只读preflight与失败前一致；SSH、TCP试点、主服务、管理服务active，10011仍原监听，8883未监听。安全组未修改。
+- 网站原批次20260908T004631Z已成功的独立SSH机器身份和固定hostkey配置保留，不重新生成机器私钥；旧IoT隔离备份保留。
+
+## 最小修复与验证
+
+`scripts/cert_sync_stage_a.py` 原样纳入版本管理，修复后SHA141254963221b165354756ba28d29506072d9adbd12487f3ba2a59ecfd58e003。只接受规范UTC批次，GECOS用 `huahai-cert-stage-a-<batch>`；标记进入preflight，apply/useradd/journal采用同一冻结值。rollback继续读旧journal标记及UID，不重算，从而保留旧批次回退语义。
+
+主任务独立19项脚本测试和实际隔离账号创建通过；独立只读审查未发现新增P1。新IoT重试必须新批次、新preflight/SHA和同名账号/组ABSENT检查，不复用失败journal、不放宽权限。
+
+## 包成员门禁
+
+此前macOS tar加入了隐藏AppleDouble成员，整体hash和源码hash虽正确，实际成员不止六个，已在上传前拒绝。当前执行继续使用经tarfile实际枚举确认的clean包SHA77e07b8efd46c99f549df75f51684f9a377cde92745b8619fb2daf4ee0abbd97、原manifest SHAd15de84e2b034359fc15d5eb20f95359dc94db3b58a2613ffd932c5f40fabc7f，六源冻结62df9a0。
+
+新增 `build_mqtt_certificate_payload.py` 仅从明确Git提交导出固定六个源文件，显式TarInfo、不继承文件扩展属性，固定时间生成可重复包，再核验实际成员/类型/每文件SHA。6项测试通过。此工具的新产物仅用于后续批次，未替换当前已授权clean包。
+
+## 当前授权边界
+
+主任务已授权仅IoT新批次按修正脚本重新preflight/apply，成功后只允许原已审私网22来源172.17.228.114/32规则及固定命令/转发拒绝验收。没有授权本阶段发送TLS私钥、安装Broker/timer或开放8883；原10011与鱼类业务保留。
+
+本文件记录代码修复和重试授权，不是新批次已成功的声明。最终状态须以实际回执、账号权限、SSH配置及网络验证为准。
