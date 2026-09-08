@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from mqtt_image_identity import CONFIG_ID, MANIFEST_ID, LAYER_IDS, validate_identity
 from mqtt_image_identity import validate_archive
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 import json
 import mqtt_step1_install as installer
 
@@ -83,7 +84,7 @@ def test_reject_rootfs_substitution(root):
 @pytest.mark.parametrize('identity', [CONFIG_ID, MANIFEST_ID])
 def test_loader_persists_verified_runtime_identity(identity):
     host = object.__new__(installer.LinuxHost)
-    host.args = Mock(image='fixed.tar')
+    host.args = SimpleNamespace(image='fixed.tar', recovery_manifest=None)
     host.validate_artifacts = Mock()
     owned = {}
     host.ownership = lambda: owned

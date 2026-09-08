@@ -1,0 +1,13 @@
+{
+  "old_batch": "20260908T182446Z-b3ae823a",
+  "old_freeze_sha256": "6b4706f0228796597d749e325a0aa4cb87e12659bfc5e56293e783e9fd2d2f59",
+  "old_backup_sha256": "c9bb17bc3009820afd9b21c67a6308fc1a963d15abe7e7576d41ba748179d49d",
+  "journal_sha256": {
+    "backup-state.json": "c9bb17bc3009820afd9b21c67a6308fc1a963d15abe7e7576d41ba748179d49d",
+    "apply-started.json": "07fac34897340a369f21f06de411ba7978fd2fe3e8f2f22468c8fbb222b0f3ac",
+    "00-started.json": "4a01db1225c2486a98fc26f8400ba2a6467cb2e64e889947426796349729d71e",
+    "00-verified.json": "4a01db1225c2486a98fc26f8400ba2a6467cb2e64e889947426796349729d71e",
+    "01-started.json": "54a4eeb8c666d868c394353358cdfbb49084e75daa893a47c25a3800d474586b",
+    "apply-failed.json": "9e9fa1216eb4691679b1a45dc2f2d05235f969943cbe7ac2b3abda66c8adec6e"
+  }
+}

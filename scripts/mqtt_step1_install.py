@@ -59,9 +59,11 @@ if sys.platform == 'linux' and os.geteuid() == 0:
     root_trusted_path(__file__)
     root_trusted_path(Path(__file__).parent / 'mqtt_step1_gate.py')
     root_trusted_path(Path(__file__).parent / 'mqtt_image_identity.py')
+    root_trusted_path(Path(__file__).parent / 'mqtt_step1_recovery.py')
 
 import mqtt_step1_gate as gate
 import mqtt_image_identity as image_identity
+import mqtt_step1_recovery as recovery
 
 CODE = tuple('src/huahai_iot/' + name + '.py' for name in (
     'mqtt_identity', 'mqtt_identity_expiry', 'mqtt_ingest', 'mqtt_payload_adapter',
@@ -161,7 +163,7 @@ def validate_freeze(freeze_path, approved_sha, plan, image, wheel):
     freeze = gate.parse_json(raw)
     gate.exact_keys(freeze, ('payload', 'dependencies', 'protected'), 'installer freeze')
     dependency = freeze['dependencies']
-    need(set(dependency) == {'mqtt_step1_install.py', 'mqtt_step1_gate.py', 'mqtt_image_identity.py'},
+    need(set(dependency) == {'mqtt_step1_install.py', 'mqtt_step1_gate.py', 'mqtt_image_identity.py', 'mqtt_step1_recovery.py'},
          'EXACT_DRIVER_DEPENDENCIES_REQUIRED')
     for name, checksum in dependency.items():
         need(digest_string(checksum) and sha(regular_bytes(Path(__file__).parent / name)) == checksum,
@@ -187,8 +189,11 @@ def linux_artifact_trust(args):
     """Run before trusted-data reads; repeat immediately before pip/Docker load."""
     for path in (__file__, Path(__file__).parent / 'mqtt_step1_gate.py',
                  Path(__file__).parent / 'mqtt_image_identity.py', args.plan,
+                 Path(__file__).parent / 'mqtt_step1_recovery.py',
                  args.freeze, args.image, args.wheel):
         root_trusted_path(path)
+    if getattr(args, 'recovery_manifest', None):
+        root_trusted_path(args.recovery_manifest)
     # The plan is trusted before reading the indirect payload pathname.
     plan = gate.read_json(args.plan)
     root_trusted_path(plan['payload']['path'])
@@ -321,7 +326,8 @@ class Driver:
         self.host.verify_backup(backup)
         need(self.host.snapshot() == baseline, 'LIVE_STATE_DRIFT_DURING_BACKUP')
         record = {'batch': self.batch, 'freeze_sha': self.freeze_sha,
-                  'baseline': baseline, 'backup': backup, 'status': 'BACKUP_VERIFIED'}
+                  'baseline': baseline, 'backup': backup, 'status': 'BACKUP_VERIFIED',
+                  'recovery_binding': self.host.recovery_binding() if hasattr(self.host, 'recovery_binding') else None}
         checksum = self.journal.write_new('backup-state.json', record)
         return {'status': 'BACKUP_REVIEW_REQUIRED', 'backup_state_sha256': checksum}
 
@@ -329,6 +335,8 @@ class Driver:
         record = self.journal.read('backup-state.json', checksum)
         need(record.get('batch') == self.batch and record.get('freeze_sha') == self.freeze_sha
              and record.get('status') == 'BACKUP_VERIFIED', 'BACKUP_APPROVAL_CONTEXT_MISMATCH')
+        binding = self.host.recovery_binding() if hasattr(self.host, 'recovery_binding') else None
+        need(record.get('recovery_binding') == binding, 'RECOVERY_APPROVAL_CONTEXT_MISMATCH')
         self.host.verify_backup(record['backup'])
         return record
 
@@ -597,6 +605,9 @@ class LinuxHost:
                        for line in raw.splitlines() if len(line.split()) >= 4)
 
     def validate_initial_baseline(self, snapshot):
+        recovering = bool(getattr(self.args, 'recovery_manifest', None))
+        if recovering:
+            self.validate_recovery_state(snapshot)
         need(snapshot['worker_active'] == 'active', 'EXISTING_WORKER_NOT_ACTIVE')
         need(snapshot['admin_active'] == 'active', 'EXISTING_ADMIN_NOT_ACTIVE')
         for path, minimum in ((APP, 1024**3), (Path('/data'), 4 * 1024**3)):
@@ -622,7 +633,7 @@ class LinuxHost:
             except KeyError:
                 continue
             raise InstallError('STEP1_GROUP_ALREADY_EXISTS')
-        need(not snapshot['broker_exists'] and not snapshot['paho'] and snapshot['ports_free'],
+        need(not snapshot['broker_exists'] and (recovering or not snapshot['paho']) and snapshot['ports_free'],
              'BROKER_DEPENDENCY_OR_PORT_ALREADY_PRESENT')
         need(all(v == {'exists': False} for v in snapshot['units'].values()), 'STEP1_UNIT_ALREADY_PRESENT')
         db = snapshot['database']
@@ -747,6 +758,9 @@ class LinuxHost:
 
     def install_offline_wheel(self):
         self.validate_artifacts()
+        if getattr(self.args, 'recovery_manifest', None):
+            self.verify_existing_paho()
+            return
         run([PYTHON, '-m', 'pip', 'install', '--no-index', '--no-deps', '--require-hashes',
              '--find-links', Path(self.args.wheel).parent, '-r', self.stage / 'deploy/mqtt-requirements.lock'])
         need(run([PYTHON, '-c', "import importlib.metadata as m; print(m.version('paho-mqtt'))"]).strip() == b'2.1.0', 'PAHO_VERSION_MISMATCH')
@@ -754,10 +768,17 @@ class LinuxHost:
     def load_and_verify_image(self):
         self.validate_artifacts()
         image_identity.validate_archive(self.args.image)
-        try:
-            run(['docker', 'load', '--input', self.args.image], timeout=300)
-        except InstallError:
-            raise InstallError('DOCKER_IMAGE_LOAD_COMMAND_FAILED') from None
+        if not getattr(self.args, 'recovery_manifest', None):
+            try:
+                run(['docker', 'load', '--input', self.args.image], timeout=300)
+            except InstallError:
+                raise InstallError('DOCKER_IMAGE_LOAD_COMMAND_FAILED') from None
+        identity = self.resolve_loaded_image()
+        self.ownership()['runtime_image_id'] = identity
+        self.save_ownership()
+
+    def resolve_loaded_image(self):
+        image_identity.validate_archive(self.args.image)
         verified = []
         for identity in (image_identity.CONFIG_ID, image_identity.MANIFEST_ID):
             raw = run(['docker', 'image', 'inspect', identity], allowed=(0, 1))
@@ -765,8 +786,56 @@ class LinuxHost:
             if info:
                 verified.append(image_identity.validate_identity(info, identity))
         need(bool(verified), 'LOADED_IMAGE_MISMATCH')
-        self.ownership()['runtime_image_id'] = verified[0]
-        self.save_ownership()
+        return verified[0]
+
+    def recovery_binding(self):
+        path = getattr(self.args, 'recovery_manifest', None)
+        if not path:
+            return None
+        root_trusted_path(path)
+        raw = regular_bytes(path)
+        expected = self.args.reviewed_recovery_sha256
+        need(digest_string(expected) and sha(raw) == expected, 'RECOVERY_MANIFEST_SHA_MISMATCH')
+        return expected
+
+    def verify_existing_paho(self):
+        gate.validate_wheel(self.args.wheel)
+        site = run([PYTHON, '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))']).decode().strip()
+        path = Path(site)
+        need(path.is_absolute() and str(path).startswith(str(APP / '.venv') + '/'), 'RECOVERY_SITE_PACKAGES_OUTSIDE_VENV')
+
+        def read(target):
+            root_trusted_path(target)
+            return regular_bytes(target)
+
+        def directory(target):
+            for component in (target, *target.parents):
+                info = component.lstat()
+                need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+                     'RECOVERY_UNTRUSTED_PACKAGE_DIRECTORY')
+
+        return recovery.verify_paho_files(self.args.wheel, path, read, directory)
+
+    def validate_recovery_state(self, snapshot):
+        self.recovery_binding()
+        manifest = gate.read_json(self.args.recovery_manifest)
+        old_batch = batch_id(manifest.get('old_batch'))
+        need(old_batch != self.args.batch, 'RECOVERY_MUST_USE_NEW_BATCH')
+        old_directory = BACKUP_ROOT / old_batch
+
+        def read(name):
+            target = old_directory / name
+            root_trusted_path(target)
+            return regular_bytes(target, private=True)
+
+        old = recovery.validate_source(manifest, self.args.batch, read,
+                                       [path.name for path in old_directory.iterdir()])
+        recovery.validate_snapshot(snapshot, old['baseline'])
+        old_host = object.__new__(LinuxHost)
+        old_host.journal = Journal(old_directory)
+        old_host.verify_backup(old['backup'])
+        self.verify_existing_paho()
+        self.resolve_loaded_image()
 
     def runtime_image_id(self):
         image_identity.validate_archive(self.args.image)
@@ -1313,6 +1382,8 @@ def main(argv=None):
     parser.add_argument('--image', type=Path, required=True)
     parser.add_argument('--wheel', type=Path, required=True)
     parser.add_argument('--reviewed-backup-state-sha256')
+    parser.add_argument('--recovery-manifest', type=Path)
+    parser.add_argument('--reviewed-recovery-sha256')
     parser.add_argument('--owner-dsn', default=OWNER_DSN)
     parser.add_argument('--owner-password-file', type=Path, default=OWNER_PASSWORD)
     parser.add_argument('--expected-database', default='huahai_iot')
@@ -1320,6 +1391,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         batch_id(args.batch)
+        need(bool(args.recovery_manifest) == bool(args.reviewed_recovery_sha256), 'RECOVERY_ARGUMENTS_INCOMPLETE')
         if sys.platform == 'linux':
             linux_artifact_trust(args)
         freeze = validate_freeze(args.freeze, args.approved_freeze_sha256,

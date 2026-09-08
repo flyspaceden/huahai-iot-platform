@@ -115,6 +115,24 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.host.events, ['artifacts', 'snapshot', 'baseline'])
         self.assertFalse(self.journal.created)
 
+    def test_recovery_binding_pinned_through_backup_and_apply(self):
+        self.host.recovery_binding = lambda: 'a' * 64
+        approved = self.backup()
+        self.driver.reviewed_backup(approved)
+        self.host.recovery_binding = lambda: 'b' * 64
+        with self.assertRaisesRegex(m.InstallError, 'RECOVERY_APPROVAL_CONTEXT_MISMATCH'):
+            self.driver.apply(approved)
+        self.host.recovery_binding = lambda: None
+        with self.assertRaisesRegex(m.InstallError, 'RECOVERY_APPROVAL_CONTEXT_MISMATCH'):
+            self.driver.apply(approved)
+        self.assertFalse(any(e in m.STEPS for e in self.host.events))
+
+    def test_recovery_binding_accepts_unchanged_context(self):
+        self.host.recovery_binding = lambda: 'a' * 64
+        approved = self.backup()
+        self.driver.apply(approved)
+        self.assertEqual([e for e in self.host.events if e in m.STEPS], list(m.STEPS))
+
     def test_unique_batch_and_sha_required(self):
         for invalid in ('', '../evil', '20260230T000000Z-deadbeef', '20260908T034000Z', BATCH + '/x'):
             with self.assertRaises(m.InstallError):
