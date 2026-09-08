@@ -1,0 +1,23 @@
+# Step 1 only: local TLS listener, no public/private-VPC 8883 publication.
+services:
+  broker:
+    image: sha256:93a0bdfcbd9b7a86b36127cb81f54e1afd2019f12f39033458df405a027c03e3
+    platform: linux/amd64
+    pull_policy: never
+    container_name: huahai-mqtt-broker
+    user: "1883:1883"
+    labels:
+      com.huahai.service: mqtt-broker
+      com.huahai.deployment-stage: step1-loopback
+    ports:
+      - "127.0.0.1:18883:8883"
+    volumes:
+      - /etc/huahai-mqtt/mosquitto-step1.conf:/mosquitto/config/mosquitto.conf:ro
+      - /data/huahai-mqtt/certificates:/mosquitto/certs:ro
+      - /data/huahai-mqtt/broker-data:/mosquitto/data
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
