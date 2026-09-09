@@ -437,7 +437,7 @@ PG_LOGINS = (('huahai_mqtt_ingest_login', 'huahai_mqtt', OS_USERS[0]),
              ('huahai_mqtt_provisioner_login', 'huahai_mqtt_provisioner', OS_USERS[1]))
 
 
-def run(argv, *, data=None, stdin_file=None, output=None, timeout=180, env=None, allowed=(0,)):
+def run(argv, *, data=None, stdin_file=None, output=None, timeout=180, env=None, allowed=(0,), child_umask=None):
     """Never shell=True and never propagate stderr/argv in exceptions."""
     clean_env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8',
                  'PYTHONPATH': str(APP / 'src'), 'PYTHONDONTWRITEBYTECODE': '1'}
@@ -447,6 +447,9 @@ def run(argv, *, data=None, stdin_file=None, output=None, timeout=180, env=None,
     try:
         with ExitStack() as stack:
             kwargs = {}
+            if child_umask is not None:
+                need(child_umask == 0o022, 'UNAPPROVED_CHILD_UMASK')
+                kwargs['umask'] = child_umask
             if stdin_file is not None:
                 stream = stack.enter_context(os.fdopen(os.open(stdin_file, os.O_RDONLY | os.O_NOFOLLOW), 'rb'))
                 info = os.fstat(stream.fileno())
@@ -784,8 +787,10 @@ class LinuxHost:
             self.verify_existing_paho()
             return
         run([PYTHON, '-m', 'pip', 'install', '--no-index', '--no-deps', '--require-hashes',
-             '--find-links', Path(self.args.wheel).parent, '-r', self.stage / 'deploy/mqtt-requirements.lock'])
+             '--find-links', Path(self.args.wheel).parent, '-r', self.stage / 'deploy/mqtt-requirements.lock'],
+            child_umask=0o022)
         need(run([PYTHON, '-c', "import importlib.metadata as m; print(m.version('paho-mqtt'))"]).strip() == b'2.1.0', 'PAHO_VERSION_MISMATCH')
+        self.verify_existing_paho()
 
     def load_and_verify_image(self):
         self.validate_artifacts()
@@ -828,6 +833,7 @@ class LinuxHost:
 
         def read(target):
             root_trusted_path(target)
+            need(target.stat().st_mode & 0o044 == 0o044, 'PAHO_NOT_READABLE_BY_SERVICE_USERS')
             return regular_bytes(target)
 
         def directory(target):
@@ -835,6 +841,7 @@ class LinuxHost:
                 info = component.lstat()
                 need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
                      'RECOVERY_UNTRUSTED_PACKAGE_DIRECTORY')
+                need(info.st_mode & 0o055 == 0o055, 'PAHO_PATH_NOT_TRAVERSABLE_BY_SERVICE_USERS')
 
         return recovery.verify_paho_files(self.args.wheel, path, read, directory)
 

@@ -107,6 +107,17 @@ class CoordinatorTest(unittest.TestCase):
         self.journal = MemoryJournal()
         self.driver = m.Driver(self.host, self.journal, BATCH, FREEZE)
 
+    def test_pip_child_umask_does_not_weaken_parent_secret_umask(self):
+        original = os.umask(0o077)
+        try:
+            value = m.run([sys.executable, '-I', '-B', '-c', 'import os; print(os.umask(0))'], child_umask=0o022)
+            self.assertEqual(int(value), 0o022)
+            self.assertEqual(os.umask(0o077), 0o077)
+            with self.assertRaisesRegex(m.InstallError, 'UNAPPROVED_CHILD_UMASK'):
+                m.run([sys.executable, '-c', 'pass'], child_umask=0)
+        finally:
+            os.umask(original)
+
     def backup(self):
         return self.driver.backup()['backup_state_sha256']
 
