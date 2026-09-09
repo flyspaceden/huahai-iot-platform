@@ -4,12 +4,36 @@ from pathlib import Path
 from unittest.mock import Mock
 import pytest
 from types import SimpleNamespace
+import signal
+import time
 
 path = Path(__file__).resolve().parents[1] / 'scripts/repair_mqtt_postrollback_runtime.py'
 spec = importlib.util.spec_from_file_location('postrollback_repair', path)
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
 NEW = '20260909T020000Z-abcd1234'
+
+
+def test_soft_deadline_is_cancelled_and_handler_restored():
+    previous = signal.getsignal(signal.SIGALRM)
+    with pytest.raises(r.IncidentError, match='TEST_SOFT_DEADLINE'):
+        with r.soft_deadline(0.02, 'TEST_SOFT_DEADLINE'):
+            time.sleep(1)
+    assert signal.getsignal(signal.SIGALRM) == previous
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_failure_rollback_precedes_diagnostic_write():
+    a = adapter()
+    a.perform.side_effect = r.IncidentError('TEST_STEP_FAILURE')
+    expected = r.sha(r.canonical(a.inspect_state.return_value))
+    with pytest.raises(r.IncidentError, match='RESTORE_FAILED_ROLLED_BACK_CODE_ONLY'):
+        r.execute(a, 'restore', NEW, expected)
+    calls = a.mock_calls
+    rollback = next(i for i, c in enumerate(calls) if c[0] == 'rollback')
+    diagnostic = next(i for i, c in enumerate(calls) if c[0] == 'write' and c.args[0] == 'failure-stage.json')
+    assert rollback < diagnostic
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
 
 
 def adapter():

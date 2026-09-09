@@ -17,6 +17,8 @@ import re
 import stat
 import sys
 from types import SimpleNamespace
+from contextlib import contextmanager
+import signal
 
 SOURCE = '20260908T200713Z-84607fa9'
 FAILED = '20260908T232916Z-90cc196a'
@@ -63,6 +65,21 @@ def canonical(value):
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+@contextmanager
+def soft_deadline(seconds, code):
+    """Best-effort Python deadline; dispatcher retains the independent hard cap."""
+    previous = signal.getsignal(signal.SIGALRM)
+    def expired(signum, frame):
+        raise IncidentError(code)
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def stopped_unit_state(raw, name):
@@ -456,10 +473,13 @@ def execute(adapter, phase, attempt, reviewed_sha=None):
         adapter.write('complete.json', {'status': 'MQTT_POSTROLLBACK_RUNTIME_VERIFIED'})
         return {'status': 'MQTT_POSTROLLBACK_RUNTIME_VERIFIED', 'real_device_verified': False}
     except BaseException:
-        try: adapter.write('failure-stage.json', {'step': step, 'code': 'RESTORE_STEP_FAILED'})
-        except Exception: pass
-        result = adapter.rollback()
-        adapter.write('rollback.json', result)
+        # Cancel the restore deadline before allocating a separate rollback budget.
+        # Stop-first rollback must not wait for diagnostic file writes.
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        with soft_deadline(240, 'ROLLBACK_SOFT_DEADLINE'):
+            result = adapter.rollback()
+            adapter.write('failure-stage.json', {'step': step, 'code': 'RESTORE_STEP_FAILED'})
+            adapter.write('rollback.json', result)
         raise IncidentError('RESTORE_FAILED_' + result['status']) from None
 
 
@@ -474,7 +494,13 @@ def main():
         os.umask(0o077)
         m = load_installer()
         with m.exclusive_lock('/run/lock/huahai-mqtt-step1.lock'):
-            result = execute(RuntimeRepair(m), args.phase, args.attempt, args.reviewed_state_sha256)
+            if args.phase == 'restore':
+                # 600s restore + up to 240s rollback leaves margin under the
+                # dispatcher's 900s hard limit; blocked kernel I/O is not guaranteed.
+                with soft_deadline(600, 'RESTORE_SOFT_DEADLINE'):
+                    result = execute(RuntimeRepair(m), args.phase, args.attempt, args.reviewed_state_sha256)
+            else:
+                result = execute(RuntimeRepair(m), args.phase, args.attempt, args.reviewed_state_sha256)
         print(json.dumps(result))
         return 0
     except BaseException as error:
