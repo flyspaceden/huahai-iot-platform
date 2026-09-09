@@ -205,9 +205,39 @@ def test_not_found_exit_one_with_complete_properties_is_stopped():
     b'LoadState=not-found\nActiveState=inactive\nMainPID=0\nMainPID=0\n',
     b'Failed to connect to bus\n', b'LoadState=loaded\nActiveState=inactive\nMainPID=\n'])
 def test_bad_unit_query_is_never_treated_as_stopped(raw):
-    with pytest.raises(r.IncidentError): r.stopped_unit_state(raw)
+    with pytest.raises(r.IncidentError): r.stopped_unit_state(raw, 'huahai-mqtt-ingest.service')
 
 
 @pytest.mark.parametrize('active', ['inactive', 'failed'])
 def test_loaded_but_stopped_service_is_allowed(active):
-    assert r.stopped_unit_state(f'LoadState=loaded\nActiveState={active}\nMainPID=0\n'.encode())['MainPID'] == '0'
+    assert r.stopped_unit_state(f'LoadState=loaded\nActiveState={active}\nMainPID=0\n'.encode(), 'huahai-mqtt-ingest.service')['MainPID'] == '0'
+
+
+@pytest.mark.parametrize('name', sorted(r.TIMER_UNITS))
+def test_actual_timer_two_property_shape(name):
+    def run(argv, *, allowed):
+        assert 'MainPID' not in argv
+        assert allowed == (0, 1)
+        return b'LoadState=not-found\nActiveState=inactive\n'
+    assert r.verify_stopped_unit(run, name) == {'LoadState': 'not-found', 'ActiveState': 'inactive'}
+
+
+@pytest.mark.parametrize('name', sorted(r.TIMER_UNITS))
+def test_active_timer_rejected(name):
+    with pytest.raises(r.IncidentError, match='MQTT_UNIT_NOT_STOPPED'):
+        r.stopped_unit_state(b'LoadState=loaded\nActiveState=active\n', name)
+
+
+@pytest.mark.parametrize('name', sorted(r.SERVICE_UNITS))
+def test_every_service_requires_pid(name):
+    with pytest.raises(r.IncidentError, match='MQTT_UNIT_QUERY_INCOMPLETE'):
+        r.stopped_unit_state(b'LoadState=not-found\nActiveState=inactive\n', name)
+    assert r.stopped_unit_state(b'MainPID=0\nLoadState=not-found\nActiveState=inactive\n', name)['MainPID'] == '0'
+
+
+@pytest.mark.parametrize('name', ['other.timer', 'other.service', '../huahai-mqtt-ingest.service'])
+def test_unknown_unit_type_or_name_never_queried(name):
+    run = Mock()
+    with pytest.raises(r.IncidentError, match='UNAPPROVED_MQTT_UNIT'):
+        r.verify_stopped_unit(run, name)
+    run.assert_not_called()

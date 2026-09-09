@@ -44,6 +44,8 @@ SECRETS = (('pg-ingest', 'huahai-mqtt-ingest', 'postgres.password'),
 STEPS = ('restore_secret_access', 'enable_pg', 'install_code', 'install_units',
          'add_flag', 'verify_user_access', 'start_broker', 'restart_original',
          'start_workers', 'final_verify')
+SERVICE_UNITS = frozenset({'huahai-mqtt-ingest.service', 'huahai-mqtt-provision.service', 'huahai-mqtt-expiry.service'})
+TIMER_UNITS = frozenset({'huahai-mqtt-provision.timer', 'huahai-mqtt-expiry.timer'})
 
 
 class IncidentError(RuntimeError):
@@ -63,7 +65,8 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def stopped_unit_state(raw):
+def stopped_unit_state(raw, name):
+    need(name in SERVICE_UNITS | TIMER_UNITS, 'UNAPPROVED_MQTT_UNIT')
     try:
         lines = raw.decode('utf-8').splitlines()
     except (AttributeError, UnicodeError):
@@ -75,17 +78,21 @@ def stopped_unit_state(raw):
         key, separator, value = line.partition('=')
         need(separator and key not in values, 'MQTT_UNIT_QUERY_INVALID')
         values[key] = value
-    need(set(values) == {'LoadState', 'ActiveState', 'MainPID'}, 'MQTT_UNIT_QUERY_INCOMPLETE')
+    required = {'LoadState', 'ActiveState'} | ({'MainPID'} if name in SERVICE_UNITS else set())
+    need(set(values) == required, 'MQTT_UNIT_QUERY_INCOMPLETE')
     need(values['LoadState'] in ('not-found', 'loaded')
-         and values['ActiveState'] in ('inactive', 'failed') and values['MainPID'] == '0',
+         and values['ActiveState'] in ('inactive', 'failed')
+         and (name in TIMER_UNITS or values['MainPID'] == '0'),
          'MQTT_UNIT_NOT_STOPPED')
     return values
 
 
 def verify_stopped_unit(run, name):
-    raw = run(['systemctl', 'show', name, '-p', 'LoadState', '-p', 'ActiveState', '-p', 'MainPID'],
-              allowed=(0, 1))
-    return stopped_unit_state(raw)
+    need(name in SERVICE_UNITS | TIMER_UNITS, 'UNAPPROVED_MQTT_UNIT')
+    argv = ['systemctl', 'show', name, '-p', 'LoadState', '-p', 'ActiveState']
+    if name in SERVICE_UNITS:
+        argv += ['-p', 'MainPID']
+    return stopped_unit_state(run(argv, allowed=(0, 1)), name)
 
 
 def trusted(path):
