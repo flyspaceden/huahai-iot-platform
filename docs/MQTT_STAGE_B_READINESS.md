@@ -10,9 +10,21 @@
 - 主审复现并修复 env 多行引号导致误改无关值的问题，拒绝超出 Step 1 单行赋值合同的语法。子任务建议未直接全盘接受。
 - 主审组合测试 **174 passed（22.53 秒）**，包含显式启用的真实本地 Mosquitto 证书更新与失败回退两项；使用 OpenSSL 3。Ruff 与 `git diff --check` 通过。这不是线上正式证书、公网或实机验收。
 - 网站只读预检确认 Nginx 1.26.1 有 stream/SSL/preread，已有顶层 TCP include；正式域名证书至 2026-12-03 有效，未读取/传输私钥。两机完整安全组及 IoT 接收端当轮重验尚未完成，不拿旧健康记录替代。
+- 后续主任务已补齐上述只读检查：IoT `t-gz06wliogyhn8xs` Exit0（20:54:47 GMT-4），六文件 SHA 与 Stage A 完全一致，receiver.json 不存在，MQTT/原后台/定时器均 active；两组入/出方向和实例关联已从控制台实读，分别 8/11 条入规则，均无 TCP8883 放行。出方向无显式规则且控制台显示默认允许。完整证据另存部署记录，不等于主机防火墙/网络ACL全栈验证。
 - **新增明确门禁**：`mqtt_ingest` 解析固定 `TEST_GENERATOR` 且仅 demo/test；`mqtt_storage` 强制身份/基地 TEST_ONLY。正式 TLS 只解决传输，真实 DEVICE 准入需独立实现与数据库、后台、大屏来源一致性测试。禁止简单改来源标签或关闭 guard。
 
-本轮未做 Stage B 云端变更。完整候选合同见 [Stage B 配置合同](MQTT_STAGE_B_CONFIG_CONTRACT.md)。
+尚未修改线上服务或已安装的接收端代码。完整候选合同见 [Stage B 配置合同](MQTT_STAGE_B_CONFIG_CONTRACT.md)。
+
+## 首次切换验证续做
+
+新增显式启用的 `test_mqtt_stage_b_first_install_broker.py`。主任务重跑首次切换两项、原轮换两项及配置/transport 测试，共 **40 passed（26.62 秒）**。使用本地固定 Mosquitto 镜像与测试 CA，无正式私钥、线上服务或真实传感器。
+
+- 首次安装没有伪造 probe：先验证旧 local 证书 Broker，停止并保留；新容器在缺少 current 时只创建不启动，`CertificateRotation.install` 发布首代后，真实 `BrokerTLSOperations.reload` 启动它并通过真实 CA/SNI 指纹验证。
+- 故意使用错误主机名时，新容器实际启动但 TLS 验证失败，进入 `BLOCKED_FIRST_INSTALL`；停止新容器、重启原容器，验证旧证书指纹恢复。
+- 本地旧/新容器使用同一个明确固定的随机 loopback 端口，且不同时运行。测试清理只针对测试创建的完整 ID 和其匿名卷，并检查不存在。
+- 这些验证证明现有轮换接口能完成首代启动回调，不需要虚假“已验证”阶段；**仍不替代线上容器/日志卷保留、dynsec、服务账户、客户端环境与主机解析的协调切换验收**。
+- 代码包 `receiver.tar.gz` 已通过云助手 `f-gz06wlkoaxawbgg` 发送至 IoT `/root/huahai-mqtt-stage-b-256798b`（root/root0600，禁止覆盖，21:17:08 GMT-4），只是暂存，未安装到接收端，未创建正式receiver配置，未发送任何证书或私钥。
+- 接收端更新脚本正在独立审查和故障注入测试；中断恢复证据/配置类型检查未收口前不得执行 apply。
 
 ### 长期镜像归档与停止边界
 
