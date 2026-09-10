@@ -332,7 +332,7 @@ def test_oneshots_once_before_timers_and_stability_window(scene):
         ["systemctl", "start", m.SERVICES[2]],
         ["systemctl", "start", *m.TIMERS],
     ]
-    probes = [c for c in calls if c[:3] == ["systemctl", "show", m.SERVICES[0]]]
+    probes = [c for c in calls if c[:3] == ["systemctl", "show", m.SERVICES[0]] and "NRestarts" in c]
     assert len(probes) == 18
 
 
