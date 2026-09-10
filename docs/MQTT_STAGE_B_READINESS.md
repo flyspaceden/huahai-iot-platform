@@ -26,6 +26,10 @@
 - 代码包 `receiver.tar.gz` 已通过云助手 `f-gz06wlkoaxawbgg` 发送至 IoT `/root/huahai-mqtt-stage-b-256798b`（root/root0600，禁止覆盖，21:17:08 GMT-4），只是暂存，未安装到接收端，未创建正式receiver配置，未发送任何证书或私钥。
 - 接收端更新脚本正在独立审查和故障注入测试；中断恢复证据/配置类型检查未收口前不得执行 apply。
 
+### 接收端更新已实际部署
+
+后续更新器已收口为 `759404e`：主最终36项测试通过，具备持久intent、只读中断检查和显式一次恢复。2026-09-09 22:13:56 GMT-4 云端check `t-gz06wlpqn7putj4` Exit0；22:15:37 云端apply与独立验收 `t-gz06wlpvzxztiio` Exit0。七文件现为256798b接收端包，新增root600 receiver配置与长期归档副本；现有Broker未重建且仅loopback18883，原服务和readyz正常。此更新不包含正式私钥、私网/公网端口、续期任务和真实设备准入。
+
 ### 长期镜像归档与停止边界
 
 新增归档固定位置 `/opt/huahai-mqtt-certificate/artifacts/mosquitto-amd64.tar`，摘要仍为已有已审核镜像归档摘要。轮换的 manifest 分支校验其 manifest → config → 有序 layers 及运行时架构，不能只有字符串白名单。身份模块按独立固定摘要验证后导入。
