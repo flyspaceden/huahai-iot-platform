@@ -25,7 +25,8 @@ def test_exact_members_and_reproducible_archive(tmp_path, monkeypatch):
     assert (first / "receiver.tar.gz").read_bytes() == (second / "receiver.tar.gz").read_bytes()
     with tarfile.open(first / "receiver.tar.gz") as archive:
         members = archive.getmembers()
-        assert len(members) == 6
+        assert len(members) == 7
+        assert "mqtt_image_identity.py" in {m.name for m in members}
         assert all(m.isfile() and not m.name.startswith("._") and not m.pax_headers for m in members)
     assert set(json.loads((first / "manifest.json").read_text())) == set(builder.FILES)
 

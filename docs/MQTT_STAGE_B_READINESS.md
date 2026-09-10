@@ -2,6 +2,24 @@
 
 状态：本地代码只读审查后的实施准备，不是已部署配置。Stage A 接收端实际安装基线仍为 `62df9a0` 六文件；本地更新不能替代云端版本核验。必须先完成 Step 1 及验收，再执行本阶段。
 
+## 2026-09-09 续做进展（分层记录）
+
+- Step 1 运行时已恢复并独立验收：唯一恢复返回 `MQTT_POSTROLLBACK_RUNTIME_VERIFIED`；独立云助手 `t-gz06wlg57uvhu68` Exit0，Broker/ingest/定时任务正常，原 8080/8081 readyz 为 200。仍仅 loopback `18883`，未验收设备。
+- 本地修复证书 Broker 的 containerd 内容身份验证、全 ID 操作绑定，接收包增加身份模块成为七成员；长期固定镜像归档必须在 Stage B 部署时单独验证复制。旧六文件线上基线未由本地修改自动更新。
+- 新增 `mosquitto-stage-b.conf` 和纯函数 `mqtt_stage_b_transport.py`。后者只计算 hosts/env 候选字节，不写文件、不改账号/来源、不开放网络；原文件的 CAS、备份、原子更新和实际服务切换仍属于待实现的部署动作。
+- 主审复现并修复 env 多行引号导致误改无关值的问题，拒绝超出 Step 1 单行赋值合同的语法。子任务建议未直接全盘接受。
+- 主审组合测试 **174 passed（22.53 秒）**，包含显式启用的真实本地 Mosquitto 证书更新与失败回退两项；使用 OpenSSL 3。Ruff 与 `git diff --check` 通过。这不是线上正式证书、公网或实机验收。
+- 网站只读预检确认 Nginx 1.26.1 有 stream/SSL/preread，已有顶层 TCP include；正式域名证书至 2026-12-03 有效，未读取/传输私钥。两机完整安全组及 IoT 接收端当轮重验尚未完成，不拿旧健康记录替代。
+- **新增明确门禁**：`mqtt_ingest` 解析固定 `TEST_GENERATOR` 且仅 demo/test；`mqtt_storage` 强制身份/基地 TEST_ONLY。正式 TLS 只解决传输，真实 DEVICE 准入需独立实现与数据库、后台、大屏来源一致性测试。禁止简单改来源标签或关闭 guard。
+
+本轮未做 Stage B 云端变更。完整候选合同见 [Stage B 配置合同](MQTT_STAGE_B_CONFIG_CONTRACT.md)。
+
+### 长期镜像归档与停止边界
+
+新增归档固定位置 `/opt/huahai-mqtt-certificate/artifacts/mosquitto-amd64.tar`，摘要仍为已有已审核镜像归档摘要。轮换的 manifest 分支校验其 manifest → config → 有序 layers 及运行时架构，不能只有字符串白名单。身份模块按独立固定摘要验证后导入。
+
+已经校验并绑定完整容器 ID 的同一对象可以在归档缺失时复核容器身份后停止它；新进程尚未完成身份校验而归档已损坏时必须拒绝操作，不能保证自动停止。这是明确运行条件：部署须验证长期归档可读、内容正确并纳入故障监控，不能把这个行为描述为无条件失败关闭。
+
 ## 已确认的阻断项
 
 | 阻断项 | 源码证据 | 实施要求 |

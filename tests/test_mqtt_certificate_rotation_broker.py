@@ -114,7 +114,13 @@ def test_production_rotation_with_real_broker(tmp_path, monkeypatch, reject_new_
     broker = importlib.import_module("mqtt_certificate_broker")
     assert broker.IMAGE == IMAGE
     runtime_image = os.environ.get("HUAI_MQTT_TEST_IMAGE", IMAGE)
-    assert runtime_image in {IMAGE, broker.AMD64_IMAGE_ID}
+    assert runtime_image in {IMAGE, broker.AMD64_IMAGE_ID, broker.MANIFEST_IMAGE_ID}
+    if runtime_image == broker.MANIFEST_IMAGE_ID:
+        # Local opt-in only. Production archive location is not caller-controlled.
+        archive = Path(__file__).resolve().parents[1] / "release/mqtt-dependencies/mosquitto-amd64.tar"
+        if not archive.is_file():
+            pytest.skip("requires frozen offline AMD64 archive")
+        monkeypatch.setattr(broker, "ARCHIVE", archive)
     inputs, root = tmp_path / "inputs", tmp_path / "broker-certificates"
     ca, fingerprints = make_certificates(inputs)
     uid, gid = os.getuid() or 1883, os.getgid() or 1883
@@ -137,7 +143,11 @@ def test_production_rotation_with_real_broker(tmp_path, monkeypatch, reject_new_
             "docker",
             "run",
             "--detach",
-            *(["--platform", "linux/amd64"] if runtime_image == broker.AMD64_IMAGE_ID else []),
+            *(
+                ["--platform", "linux/amd64"]
+                if runtime_image in {broker.AMD64_IMAGE_ID, broker.MANIFEST_IMAGE_ID}
+                else []
+            ),
             "--name",
             name,
             "--user",

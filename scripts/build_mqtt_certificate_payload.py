@@ -1,4 +1,4 @@
-"""Export exactly six committed receiver sources without filesystem metadata."""
+"""Export the complete seven-member receiver source dependency closure."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ FILES = (
     "receive_mqtt_certificate.py",
     "mqtt_certificate_rotation.py",
     "mqtt_certificate_broker.py",
+    "mqtt_image_identity.py",
     "validate_mqtt_certificate.py",
 )
 
@@ -49,7 +50,7 @@ def build(revision: str, destination: Path):
     payload = buffer.getvalue()
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
         members = archive.getmembers()
-        if len(members) != 6 or {m.name for m in members} != set(FILES):
+        if len(members) != len(FILES) or {m.name for m in members} != set(FILES):
             raise ValueError("Unexpected archive members")
         for member in members:
             if (
@@ -60,7 +61,7 @@ def build(revision: str, destination: Path):
     manifest_bytes = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
     result = {
         "revision": sha,
-        "members": 6,
+        "members": len(FILES),
         "archive_sha256": hashlib.sha256(payload).hexdigest(),
         "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
     }
