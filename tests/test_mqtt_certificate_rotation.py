@@ -58,6 +58,30 @@ def state(rotation):
     return json.loads((rotation.root / "state.json").read_text())
 
 
+def test_receiver_umask_preserves_authorized_group_traverse(issuer, tmp_path):
+    cert, key, ca = issuer(days=30)
+    previous = os.umask(0o077)
+    try:
+        rotation, _ = engine(tmp_path, ca)
+        rotation.install(cert, key)
+    finally:
+        os.umask(previous)
+    for directory in (rotation.root, rotation.generations, (rotation.root / 'current').resolve()):
+        assert directory.stat().st_mode & 0o777 == 0o750
+        assert directory.stat().st_gid == os.getegid()
+    assert (rotation.root / 'current/privkey.pem').stat().st_mode & 0o777 == 0o400
+
+
+@pytest.mark.parametrize('mode', [0o770, 0o777, 0o755])
+def test_unsafe_directory_not_repaired(tmp_path, mode):
+    root = tmp_path / 'unsafe'
+    root.mkdir()
+    root.chmod(mode)
+    with pytest.raises(RotationError, match='UNSAFE_CERTIFICATE_DIRECTORY'):
+        CertificateRotation(root, tmp_path / 'ca', HOST, lambda: None, lambda: None)
+    assert root.stat().st_mode & 0o777 == mode
+
+
 def test_verified_rotation_idempotency_and_downgrade(issuer, tmp_path):
     cert, key, ca = issuer(days=30)
     rotation, listener = engine(tmp_path, ca)

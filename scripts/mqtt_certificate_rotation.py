@@ -50,7 +50,19 @@ class CertificateRotation:
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o027:
             raise RotationError("UNSAFE_CERTIFICATE_DIRECTORY")
-        os.chown(path, -1, self.gid)
+        # mkdir(mode=0750) is filtered by the receiver's umask 0077. Give only
+        # the explicitly authorized Broker group read/traverse after rejecting
+        # unsafe ownership/modes; never normalize an unsafe directory first.
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            opened = os.fstat(fd)
+            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                raise RotationError("UNSAFE_CERTIFICATE_DIRECTORY")
+            os.fchown(fd, -1, self.gid)
+            os.fchmod(fd, 0o750)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     def _sync(self, path):
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)

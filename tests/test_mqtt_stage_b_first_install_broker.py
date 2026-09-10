@@ -142,9 +142,26 @@ def test_first_install_starts_created_broker_and_preserves_old(tmp_path, monkeyp
             uid,
             gid,
         )
-        engine = rotation.CertificateRotation(
-            new_root, ca, "localhost", new_ops.reload, new_ops.probe, broker_uid=uid, broker_gid=gid
-        )
+        previous_umask = os.umask(0o077)
+        try:
+            engine = rotation.CertificateRotation(
+                new_root, ca, "localhost", new_ops.reload, new_ops.probe, broker_uid=uid, broker_gid=gid
+            )
+        finally:
+            os.umask(previous_umask)
+        assert new_root.stat().st_mode & 0o777 == 0o750
+        assert engine.generations.stat().st_mode & 0o777 == 0o750
+        if uid != 1883:
+            # macOS cannot chown fixture keys to UID1883 without root. Prove
+            # group-only traversal with a distinct actual Linux UID instead;
+            # the complete TLS Broker below retains the fixture key owner UID.
+            command(
+                "docker", "run", "--rm", "--pull", "never", "--network", "none",
+                "--user", f"1883:{gid}", "--entrypoint", "/bin/sh",
+                "--mount", f"type=bind,src={new_root},dst=/mosquitto/certs,readonly",
+                image, "-c", 'test "$(id -u)" = 1883 && test -x /mosquitto/certs '
+                '&& test -x /mosquitto/certs/generations',
+            )
         (new_root / "mosquitto.conf").write_text(config("current/fullchain.pem", "current/privkey.pem"))
         new_id = create(new_name, new_root, str(port))
         before = json.loads(command("docker", "inspect", new_id))[0]
