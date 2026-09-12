@@ -1,5 +1,11 @@
 # MQTT Stage B：正式 TLS 与公网入口准备清单
 
+## 2026-09-12 实际私网恢复完成
+
+云助手检查 `t-gz06wuxyaou9c74` Exit0；唯一恢复与独立验收 `t-gz06wuy2fx1dse8` Exit0（12:19:41 GMT-4，20秒）。修复umask077导致generations缺少Broker组遍历权限；使用已落地代次，不重传私钥。正式证书实际叶指纹 `231c9f4fb746698492880154fe1707cd8adcf6df0643b80c49bc73de006fec0e` 验证通过，状态 `PRIVATE_MQTT_VERIFIED` 与 `PRIVATE_TLS_INDEPENDENTLY_VERIFIED`。
+
+Broker仅私网172.17.228.115:8883，原Broker停止保留；MQTT服务、控制one-shot、timer及原后台readyz通过。未开放公网，未完成DEVICE准入或实机验收。以下内容保留为实施历史，不能用早期loopback状态覆盖此最新结果。
+
 状态：本地代码只读审查后的实施准备，不是已部署配置。Stage A 接收端实际安装基线仍为 `62df9a0` 六文件；本地更新不能替代云端版本核验。必须先完成 Step 1 及验收，再执行本阶段。
 
 ## 2026-09-09 续做进展（分层记录）
