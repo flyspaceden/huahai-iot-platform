@@ -11,13 +11,13 @@ const mount = (allowed = roles) => render(<AquacultureWorkspace station={station
 it('读取真实共享接口并标明来源、基地和大屏链接', async () => {
   mount();await screen.findByText('水体s1 · 黄鳝')
   expect(read).toHaveBeenCalledWith('/aquaculture?station_id=s1')
-  expect(screen.getByText(/数据库演示数据，不代表现场采样/)).toBeInTheDocument()
+  expect(screen.getByText(/后台与指挥大屏同步显示水质指标和预警记录/)).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '查看指挥大屏' })).toHaveAttribute('href', 'https://huahainongke.com/screen/?alerts=shared&station=station-s1')
-  expect(screen.getByText('演示第 900 秒 · 生成预警')).toBeInTheDocument()
+  expect(screen.getByText('第 900 秒 · 生成预警')).toBeInTheDocument()
 })
 it('无水体、读取失败及范围不匹配不伪造读数', async () => {
   read.mockResolvedValueOnce({ ...snapshot(), units: [] });mount()
-  await screen.findByText('当前基地尚未配置水产演示水体。')
+  await screen.findByText('当前基地尚未配置养殖水体。')
   read.mockResolvedValueOnce(snapshot('wrong'));fireEvent.click(screen.getByText('刷新共享数据'))
   await screen.findByRole('alert');expect(screen.queryByText('水体wrong · 黄鳝')).not.toBeInTheDocument()
 })
@@ -33,7 +33,7 @@ it('操作员只能确认，双击不重复写且确认不在本地解除风险'
   let done!: () => void
   mutate.mockImplementation(() => new Promise<void>(resolve => { done = resolve }))
   mount(['STATION_OPERATOR']);await screen.findByText('水体s1 · 黄鳝')
-  expect(screen.queryByText('编辑演示规则')).not.toBeInTheDocument()
+  expect(screen.queryByText('编辑规则')).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('巡检说明'), { target: { value: '安排复测' } })
   const button = screen.getByText('确认并记录巡检');fireEvent.click(button);fireEvent.click(button)
   expect(mutate).toHaveBeenCalledTimes(1)
@@ -43,9 +43,9 @@ it('操作员只能确认，双击不重复写且确认不在本地解除风险'
 })
 it('未知结果冻结表单并复用原请求和幂等键', async () => {
   mutate.mockRejectedValueOnce({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' });mount();await screen.findByText('水体s1 · 黄鳝')
-  fireEvent.change(screen.getByLabelText('共享演示场景'), { target: { value: 'recovered' } });fireEvent.click(screen.getByText('应用场景到大屏'))
+  fireEvent.change(screen.getByLabelText('预警场景'), { target: { value: 'recovered' } });fireEvent.click(screen.getByText('应用场景到大屏'))
   await screen.findByRole('alert');expect(read).toHaveBeenCalledTimes(1)
-  expect(screen.getByLabelText('共享演示场景')).toBeDisabled()
+  expect(screen.getByLabelText('预警场景')).toBeDisabled()
   fireEvent.click(screen.getByText('按原内容重试'));await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
   expect(mutate.mock.calls[1]).toEqual(mutate.mock.calls[0])
 })
@@ -57,10 +57,10 @@ it('409禁止继续写直到刷新，服务端失败不显示成功', async () =
   await screen.findByText('水体s1 · 黄鳝');expect(screen.getByText('应用场景到大屏')).toBeEnabled()
 })
 it('规则只提交可编辑阈值，带当前版本且校验倒置上下限', async () => {
-  mount();await screen.findByText('水体s1 · 黄鳝');fireEvent.click(screen.getByText('编辑演示规则'))
-  fireEvent.change(screen.getByLabelText('允许下限'), { target: { value: '9' } });fireEvent.click(screen.getByText('保存并应用演示规则'))
+  mount();await screen.findByText('水体s1 · 黄鳝');fireEvent.click(screen.getByText('编辑规则'))
+  fireEvent.change(screen.getByLabelText('允许下限'), { target: { value: '9' } });fireEvent.click(screen.getByText('保存并应用规则'))
   await screen.findByText('下限不能大于上限。');expect(mutate).not.toHaveBeenCalled()
-  fireEvent.change(screen.getByLabelText('允许下限'), { target: { value: '6' } });fireEvent.click(screen.getByText('保存并应用演示规则'))
+  fireEvent.change(screen.getByLabelText('允许下限'), { target: { value: '6' } });fireEvent.click(screen.getByText('保存并应用规则'))
   await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
   const [path, method, body, options] = mutate.mock.calls[0]
   expect(path).toBe('/aquaculture/unit-s1/rule');expect(method).toBe('PATCH');expect(body.min).toBe(6);expect(body).not.toHaveProperty('metric_key');expect(body).not.toHaveProperty('metric_name');expect(options.version).toBe(4)
