@@ -5,13 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
 
 from .database import PostgresInbox, TelemetryTags, message_fingerprint, observation_key
 from .metadata import MetadataResolutionError
+from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
+from .mqtt_payload_adapter import parse_mqtt_payload
 from .protocol import SourceType
 
 
@@ -66,7 +68,44 @@ class PostgresMQTTStore:
         finally:
             connection.close()
 
-    def accept(self, envelope, topic):
+    def accept_raw(self, topic, raw):
+        """Resolve source from locked metadata, parse and commit in one transaction.
+
+        DEVICE remains closed until the governed approval migration and source
+        policies are implemented. Never infer authorization from wire JSON.
+        """
+        match = re.fullmatch(r"huahai/v1/devices/([A-Za-z0-9_-]{1,128})/telemetry", topic)
+        if not match:
+            raise MQTTStoreRejected("INVALID_TOPIC")
+        node = match.group(1)
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + node,)
+            )
+            cursor.execute("""SELECT i.source_policy,i.node_id,g.node_id,i.status,i.sync_status,
+                i.expires_at,g.auth_status,s.status,o.status,s.data_truth,s.source_type,
+                s.field_telemetry_verified,o.data_truth,i.credential_version
+                FROM iot.mqtt_identities i JOIN iot.gateways g USING(gateway_id)
+                JOIN iot.stations s USING(station_id)
+                JOIN iot.organizations o USING(organization_id)
+                WHERE i.node_id=%s AND i.format_version='HH-MQTT-v1'
+                FOR SHARE OF i,g,s,o""", (node,))
+            row = cursor.fetchone()
+            if row is None:
+                raise MQTTStoreRejected("IDENTITY_OR_BINDING_INVALID")
+            snapshot = AdmissionSnapshot(*row[:13], credential_version=row[13])
+            try:
+                source = resolve_source(snapshot, node_id=node, now=datetime.now(UTC))
+            except AdmissionRejected as exc:
+                raise MQTTStoreRejected("SOURCE_ADMISSION_DENIED") from exc
+            envelope = parse_mqtt_payload(topic, raw, source_type=source)
+            try:
+                return self.accept(envelope, topic, _cursor=cursor)
+            except MQTTStoreRejected as exc:
+                exc.envelope = envelope
+                raise
+
+    def accept(self, envelope, topic, *, _cursor=None):
         message = envelope.message
         if topic != f"huahai/v1/devices/{envelope.node_id}/telemetry":
             raise MQTTStoreRejected("TOPIC_NODE_MISMATCH")
@@ -76,7 +115,7 @@ class PostgresMQTTStore:
         fingerprint = message_fingerprint(message)
         inbox_id = str(uuid5(NAMESPACE_URL, f"huahai-message:{identity}"))
         trace_id = str(uuid5(NAMESPACE_URL, f"huahai-ingest:{identity}"))
-        with self._transaction() as cursor:
+        with (self._transaction() if _cursor is None else nullcontext(_cursor)) as cursor:
             # Serializes message-ID and observation alias races across this adapter.
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + envelope.node_id,)

@@ -66,6 +66,10 @@ class DurableMQTTHandler:
                 return response
             if message.qos != 1 or message.retain:
                 raise ProtocolValidationError("mqtt_delivery_policy", "QoS1 non-retained telemetry required")
+            # Real database store resolves provenance while holding metadata locks
+            # through parse + persistence. Legacy test doubles keep the old seam.
+            if callable(getattr(type(self.store), "accept_raw", None)):
+                return self.store.accept_raw(message.topic, message.payload)
             envelope = parse_mqtt_payload(
                 message.topic,
                 message.payload,
@@ -73,6 +77,7 @@ class DurableMQTTHandler:
             )
             return self.store.accept(envelope, message.topic)
         except (ProtocolValidationError, MQTTStoreRejected) as exc:
+            envelope = getattr(exc, "envelope", envelope)
             self.store.reject(message.topic, message.payload, exc.reason_code, envelope=envelope)
             if exc.reason_code in {"IDENTITY_INVALID", "INVALID_TOPIC", "IDENTITY_OR_BINDING_INVALID"}:
                 self.remember_cooldown(message.topic, 30, status="REJECTED")
