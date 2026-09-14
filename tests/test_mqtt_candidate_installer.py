@@ -29,3 +29,21 @@ def test_non_linux_target_cannot_run(monkeypatch):
     monkeypatch.setattr(installer.sys, "platform", "darwin")
     with pytest.raises(RuntimeError, match="APPROVED_LINUX_ROOT_REQUIRED"):
         installer.main()
+
+
+def test_type_simple_waits_for_exec_without_relaxing_gate(monkeypatch):
+    values = iter([False, True])
+    waits = []
+    monkeypatch.setattr(installer, "device_gate_effective", lambda: next(values))
+    monkeypatch.setattr(installer.time, "sleep", waits.append)
+    installer.wait_for_device_gate()
+    assert waits == [0.25]
+
+
+def test_missing_gate_fails_after_bounded_wait(monkeypatch):
+    waits = []
+    monkeypatch.setattr(installer, "device_gate_effective", lambda: False)
+    monkeypatch.setattr(installer.time, "sleep", waits.append)
+    with pytest.raises(RuntimeError, match="DEVICE_GATE_NOT_EFFECTIVE_AFTER_EXEC"):
+        installer.wait_for_device_gate()
+    assert len(waits) == 40

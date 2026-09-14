@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -84,6 +85,28 @@ def unpack(raw):
 
 def active(unit):
     return subprocess.run(["systemctl", "is-active", "--quiet", unit], timeout=10).returncode == 0
+
+
+def device_gate_effective():
+    pid = int(run(["systemctl", "show", "huahai-mqtt-ingest.service", "-p", "MainPID", "--value"]))
+    try:
+        process = Path("/proc") / str(pid)
+        return (
+            pid > 0
+            and b"huahai_iot.mqtt_ingest" in (process / "cmdline").read_bytes()
+            and b"HUAI_MQTT_ALLOW_DEVICE_SOURCE=false" in (process / "environ").read_bytes().split(b"\0")
+        )
+    except OSError:
+        return False
+
+
+def wait_for_device_gate():
+    # Type=simple returns before execve; wait for the actual Python process.
+    for _ in range(40):
+        if device_gate_effective():
+            return
+        time.sleep(0.25)
+    raise RuntimeError("DEVICE_GATE_NOT_EFFECTIVE_AFTER_EXEC")
 
 
 def main():
@@ -217,11 +240,7 @@ def main():
         if not envfiles.strip().endswith(str(STAGE / "device-disabled.env") + " (ignore_errors=no)"):
             raise RuntimeError("DEVICE_GATE_PRECEDENCE_NOT_VERIFIED")
         run(["systemctl", "start", "huahai-mqtt-ingest.service"])
-        pid = int(run(["systemctl", "show", "huahai-mqtt-ingest.service", "-p", "MainPID", "--value"]))
-        if b"HUAI_MQTT_ALLOW_DEVICE_SOURCE=false" not in Path(
-            "/proc/" + str(pid) + "/environ"
-        ).read_bytes().split(b"\0"):
-            raise RuntimeError("DEVICE_GATE_NOT_EFFECTIVE")
+        wait_for_device_gate()
         run(["systemctl", "start", *TIMERS])
         for unit in TIMERS + ["huahai-mqtt-ingest.service", "huahai-iot.service", "huahai-iot-admin.service"]:
             if not active(unit):
