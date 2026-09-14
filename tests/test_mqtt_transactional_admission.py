@@ -25,6 +25,12 @@ def test_raw_database_admission_preserves_test_source(database):  # noqa: F811
         assert rows == [('TEST_GENERATOR',)]
 
 
+def test_device_mode_does_not_override_disabled_test_ingress(database):  # noqa: F811
+    store = PostgresMQTTStore(database, allow_device=True, allow_test=False)
+    with pytest.raises(MQTTStoreRejected, match='TEST_INGRESS_DISABLED'):
+        store.accept_raw('huahai/v1/devices/mqtt-node/telemetry', wire())
+
+
 def test_field_promotion_is_rejected_without_approved_migration(database):  # noqa: F811
     with database() as connection:
         connection.execute("""UPDATE iot.stations SET source_type='DEVICE',data_truth='FIELD_UNVERIFIED'

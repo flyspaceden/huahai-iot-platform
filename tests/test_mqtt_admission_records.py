@@ -16,7 +16,7 @@ def test_application_roles_cannot_mint_or_delete_admissions(database):  # noqa: 
 def test_existing_identity_remains_test_only(database):  # noqa: F811
     import psycopg
     with database() as connection:
-        with pytest.raises(psycopg.errors.CheckViolation):
+        with pytest.raises(psycopg.errors.RaiseException, match='source policy is immutable'):
             connection.execute("UPDATE iot.mqtt_identities SET source_policy='DEVICE'")
         connection.rollback()
         assert connection.execute('SELECT count(*) FROM iot.mqtt_device_admissions').fetchone()[0] == 0

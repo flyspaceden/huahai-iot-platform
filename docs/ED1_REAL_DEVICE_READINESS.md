@@ -106,3 +106,9 @@ PostgresMQTTStore.accept_raw 已接入 DurableMQTTHandler 的数据库实现路�
 补齐identity与inbox的来源约束、入库和限流策略，再验证真实来源正向入库。
 不得单独在线启用008，否则旧worker不能执行正式请求。
 本轮正式请求、既有管理审批、接收事务、准入证据、存储及来源策略回归75项通过（22.12秒）。
+
+## 第1、2项后续进展
+
+009正式身份执行、审批落库与来源RLS已经实现，并完成真实本地Broker和真实PG/TDengine分段测试。
+详见 MQTT_DEVICE_EXECUTION_ACCEPTANCE.md；此前“worker尚未支持”的记录是历史状态。
+仍未部署，旧六文件runner不能直接用于这三个新迁移；公网和物理盒子不在本轮验收结论内。

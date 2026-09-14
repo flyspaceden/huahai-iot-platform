@@ -1,4 +1,4 @@
-"""Transactional MQTT pilot ingress; no implicit migrations or memory fallback."""
+"""Transactional governed MQTT ingress; no implicit migrations or memory fallback."""
 
 from __future__ import annotations
 
@@ -40,20 +40,21 @@ class PostgresMQTTStore:
           AND c.calibration_purpose='SENSOR_MEASUREMENT'
           AND (c.quality_status='VERIFIED' OR (
             c.source_type='LEGACY_IMPORT' AND c.quality_status='UNVERIFIED'
-            AND c.parameters @> '{"test_generator":true}'::jsonb))
+            AND i.source_policy='TEST_ONLY' AND c.parameters @> '{"test_generator":true}'::jsonb))
         WHERE i.node_id=%s AND g.node_id=i.node_id AND s.metric_code=%s
           AND i.status='ACTIVE' AND i.sync_status='SYNCED' AND i.expires_at>now()
-          AND i.source_policy='TEST_ONLY' AND i.format_version='HH-MQTT-v1'
+          AND iot.mqtt_node_source(i.node_id)=%s AND i.format_version='HH-MQTT-v1'
           AND g.auth_status='ACTIVE' AND st.status='ACTIVE' AND o.status='ACTIVE'
-          AND st.data_truth='TEST_ONLY' AND st.source_type='TEST_GENERATOR'
-          AND NOT st.field_telemetry_verified
           AND s.status='ACTIVE' AND st.station_type=ANY(d.allowed_station_types)
           AND d.registry_status IN ('ACTIVE','TEST_ONLY')
+          AND (i.source_policy='TEST_ONLY' OR d.registry_status='ACTIVE')
         ORDER BY s.sensor_code LIMIT 2 FOR SHARE OF i,g,st,o,s,d,c
     """
 
-    def __init__(self, connection_factory):
+    def __init__(self, connection_factory, *, allow_device=False, allow_test=True):
         self._factory = connection_factory
+        self.allow_device = allow_device
+        self.allow_test = allow_test
 
     @contextmanager
     def _transaction(self):
@@ -71,32 +72,38 @@ class PostgresMQTTStore:
     def accept_raw(self, topic, raw):
         """Resolve source from locked metadata, parse and commit in one transaction.
 
-        DEVICE remains closed until the governed approval migration and source
-        policies are implemented. Never infer authorization from wire JSON.
+        DEVICE needs opt-in and matching governed approval records. Never infer
+        authorization from wire JSON.
         """
         match = re.fullmatch(r"huahai/v1/devices/([A-Za-z0-9_-]{1,128})/telemetry", topic)
         if not match:
             raise MQTTStoreRejected("INVALID_TOPIC")
         node = match.group(1)
         with self._transaction() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + node,))
             cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + node,)
-            )
-            cursor.execute("""SELECT i.source_policy,i.node_id,g.node_id,i.status,i.sync_status,
+                """SELECT i.source_policy,i.node_id,g.node_id,i.status,i.sync_status,
                 i.expires_at,g.auth_status,s.status,o.status,s.data_truth,s.source_type,
                 s.field_telemetry_verified,o.data_truth,i.credential_version
                 FROM iot.mqtt_identities i JOIN iot.gateways g USING(gateway_id)
                 JOIN iot.stations s USING(station_id)
                 JOIN iot.organizations o USING(organization_id)
                 WHERE i.node_id=%s AND i.format_version='HH-MQTT-v1'
-                FOR SHARE OF i,g,s,o""", (node,))
+                FOR SHARE OF i,g,s,o""",
+                (node,),
+            )
             row = cursor.fetchone()
             if row is None:
                 raise MQTTStoreRejected("IDENTITY_OR_BINDING_INVALID")
             snapshot = AdmissionSnapshot(*row[:13], credential_version=row[13])
-            if snapshot.policy == 'DEVICE':
+            if snapshot.policy == "TEST_ONLY" and not self.allow_test:
+                raise MQTTStoreRejected("TEST_INGRESS_DISABLED")
+            if snapshot.policy == "DEVICE":
+                if not self.allow_device:
+                    raise MQTTStoreRejected("DEVICE_INGRESS_DISABLED")
                 # No UUID supplied by a caller can stand in for durable approval.
-                cursor.execute("""SELECT a.request_id,a.approved_at,a.revoked_at,
+                cursor.execute(
+                    """SELECT a.request_id,a.approved_at,a.revoked_at,
                     a.credential_version,a.expires_at
                     FROM iot.mqtt_device_admissions a
                     JOIN iot.mqtt_identities i ON i.gateway_id=a.gateway_id
@@ -107,12 +114,19 @@ class PostgresMQTTStore:
                       AND a.credential_version=i.credential_version
                       AND a.station_id=g.station_id AND a.organization_id=s.organization_id
                       AND a.expires_at=i.expires_at
-                    FOR SHARE OF a""", (node,))
+                    FOR SHARE OF a""",
+                    (node,),
+                )
                 approval = cursor.fetchone()
                 if approval is None:
                     raise MQTTStoreRejected("DEVICE_APPROVAL_REQUIRED")
-                snapshot = replace(snapshot, approval_id=approval[0], approved_at=approval[1],
-                                   revoked_at=approval[2], approved_credential_version=approval[3])
+                snapshot = replace(
+                    snapshot,
+                    approval_id=approval[0],
+                    approved_at=approval[1],
+                    revoked_at=approval[2],
+                    approved_credential_version=approval[3],
+                )
             try:
                 source = resolve_source(snapshot, node_id=node, now=datetime.now(UTC))
             except AdmissionRejected as exc:
@@ -128,18 +142,22 @@ class PostgresMQTTStore:
         message = envelope.message
         if topic != f"huahai/v1/devices/{envelope.node_id}/telemetry":
             raise MQTTStoreRejected("TOPIC_NODE_MISMATCH")
-        if message.source_type != SourceType.TEST_GENERATOR:
+        if message.source_type not in (SourceType.TEST_GENERATOR, SourceType.DEVICE):
             raise MQTTStoreRejected("PILOT_SOURCE_REQUIRED")
+        if message.source_type == SourceType.DEVICE and not self.allow_device:
+            raise MQTTStoreRejected("DEVICE_INGRESS_DISABLED")
+        if message.source_type == SourceType.TEST_GENERATOR and not self.allow_test:
+            raise MQTTStoreRejected("TEST_INGRESS_DISABLED")
         identity = observation_key(message)
         fingerprint = message_fingerprint(message)
         inbox_id = str(uuid5(NAMESPACE_URL, f"huahai-message:{identity}"))
         trace_id = str(uuid5(NAMESPACE_URL, f"huahai-ingest:{identity}"))
-        with (self._transaction() if _cursor is None else nullcontext(_cursor)) as cursor:
+        with self._transaction() if _cursor is None else nullcontext(_cursor) as cursor:
             # Serializes message-ID and observation alias races across this adapter.
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + envelope.node_id,)
             )
-            cursor.execute(self._BINDING_SQL, (envelope.node_id, message.code))
+            cursor.execute(self._BINDING_SQL, (envelope.node_id, message.code, message.source_type.value))
             rows = list(cursor.fetchall())
             if len(rows) != 1:
                 raise MQTTStoreRejected("IDENTITY_OR_BINDING_INVALID")
@@ -308,7 +326,7 @@ class PostgresMQTTStore:
                 JOIN iot.gateways g ON g.gateway_id=i.gateway_id
                 WHERE i.node_id=%s AND g.node_id=i.node_id AND i.status='ACTIVE'
                 AND i.sync_status='SYNCED' AND i.expires_at>now()
-                AND i.source_policy='TEST_ONLY' AND g.auth_status='ACTIVE'
+                AND iot.mqtt_node_source(i.node_id) IS NOT NULL AND g.auth_status='ACTIVE'
                 FOR SHARE OF i,g""",
                 (node_id,),
             )
@@ -361,7 +379,8 @@ class PostgresMQTTStore:
                 JOIN iot.gateways g USING(gateway_id) JOIN iot.stations st USING(station_id)
                 WHERE i.node_id=%s AND g.node_id=i.node_id AND i.status='ACTIVE'
                 AND i.sync_status='SYNCED' AND i.expires_at>clock_timestamp()
-                AND g.auth_status='ACTIVE' AND st.status='ACTIVE' AND st.data_truth='TEST_ONLY'
+                AND g.auth_status='ACTIVE' AND st.status='ACTIVE'
+                AND iot.mqtt_node_source(i.node_id) IS NOT NULL
                 FOR SHARE OF i,g,st""",
                 (node,),
             )

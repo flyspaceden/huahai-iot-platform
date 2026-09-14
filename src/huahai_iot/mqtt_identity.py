@@ -1,7 +1,7 @@
 """Operator-approved MQTT identity reconciliation. Never logs broker/password payloads.
 
 The caller must obtain an approval before constructing desired state. This module
-does not expose an API, mint approvals, or grant DEVICE provenance. Crashes leave
+does not expose an API or mint approvals. DEVICE needs persisted review. Crashes leave
 PG non-SYNCED; rerunning the same approved generation repairs the broker.
 """
 
@@ -33,8 +33,11 @@ class ApprovedIdentity:
     credential_version: int
     expires_at: datetime
     active: bool = True
+    source_policy: str = "TEST_ONLY"
 
     def validate(self):
+        if self.source_policy not in ("TEST_ONLY", "DEVICE"):
+            raise ValueError("Invalid source policy")
         if not isinstance(self.gateway_id, UUID) or not isinstance(self.approval_id, UUID):
             raise ValueError("UUID identities required")
         for value in (self.node_id, self.username, self.client_id):
@@ -77,6 +80,33 @@ class MqttIdentityLifecycle:
 
     def __init__(self, connect, broker):
         self.connect, self.broker = connect, broker
+
+    def _eligible(self, connection, desired):
+        if desired.source_policy == "TEST_ONLY":
+            return connection.execute(self._ELIGIBLE, (desired.gateway_id, desired.node_id)).fetchone()
+        return connection.execute(
+            """SELECT 1 FROM iot.mqtt_admin_requests q
+            JOIN iot.gateways g ON g.gateway_id=q.gateway_id
+            JOIN iot.stations s ON s.station_id=g.station_id
+            JOIN iot.organizations o ON o.organization_id=s.organization_id
+            WHERE q.id=%s AND q.gateway_id=%s AND g.node_id=%s
+              AND q.station_id=g.station_id AND q.source_policy='DEVICE'
+              AND q.status='APPLYING' AND q.action IN ('ENROLL','ROTATE')
+              AND q.expected_version+1=%s AND q.approved_expires_at=%s
+              AND q.reviewer_id IS NOT NULL AND q.reviewer_id<>q.actor_id
+              AND q.reviewed_at<=clock_timestamp() AND q.approved_expires_at>clock_timestamp()
+              AND g.auth_status='ACTIVE' AND s.status='ACTIVE' AND o.status='ACTIVE'
+              AND s.source_type='DEVICE' AND o.data_truth IN ('FIELD_UNVERIFIED','FIELD_VERIFIED')
+              AND ((s.data_truth='FIELD_UNVERIFIED' AND NOT s.field_telemetry_verified)
+                OR (s.data_truth='FIELD_VERIFIED' AND s.field_telemetry_verified))""",
+            (
+                desired.approval_id,
+                desired.gateway_id,
+                desired.node_id,
+                desired.credential_version,
+                desired.expires_at,
+            ),
+        ).fetchone()
 
     def apply(self, desired: ApprovedIdentity, credential: Credential | None = None):
         desired.validate()
@@ -129,21 +159,18 @@ class MqttIdentityLifecycle:
                 ).fetchone()
                 if not gateway or gateway[0] != desired.node_id:
                     raise ValueError("Approved gateway/node binding does not match")
-                if (
-                    active
-                    and not connection.execute(
-                        self._ELIGIBLE, (desired.gateway_id, desired.node_id)
-                    ).fetchone()
-                ):
-                    raise ValueError("Gateway/base is not eligible for TEST_ONLY MQTT")
+                if active and not self._eligible(connection, desired):
+                    raise ValueError("Gateway/base is not eligible for approved MQTT source policy")
                 connection.execute(
                     """INSERT INTO iot.mqtt_identities
                     (gateway_id,node_id,username,client_id,credential_version,status,sync_status,
-                     expires_at,approval_id,desired_hash) VALUES(%s,%s,%s,%s,%s,%s,'PENDING',%s,%s,%s)
+                     expires_at,approval_id,desired_hash,source_policy)
+                     VALUES(%s,%s,%s,%s,%s,%s,'PENDING',%s,%s,%s,%s)
                     ON CONFLICT(gateway_id) DO UPDATE SET status=EXCLUDED.status,
                      sync_status='PENDING',credential_version=EXCLUDED.credential_version,
                      expires_at=EXCLUDED.expires_at,approval_id=EXCLUDED.approval_id,
-                     last_sync_error=NULL,synced_at=NULL,desired_hash=EXCLUDED.desired_hash""",
+                     last_sync_error=NULL,synced_at=NULL,desired_hash=EXCLUDED.desired_hash,
+                     source_policy=EXCLUDED.source_policy""",
                     (
                         desired.gateway_id,
                         desired.node_id,
@@ -154,16 +181,14 @@ class MqttIdentityLifecycle:
                         desired.expires_at,
                         desired.approval_id,
                         desired_hash,
+                        desired.source_policy,
                     ),
                 )
                 connection.commit()  # New ingress denied BEFORE touching the broker.
                 try:
                     self._broker_apply(desired, credential, active)
                     if active and (
-                        desired.expires_at <= datetime.now(UTC)
-                        or not connection.execute(
-                            self._ELIGIBLE, (desired.gateway_id, desired.node_id)
-                        ).fetchone()
+                        desired.expires_at <= datetime.now(UTC) or not self._eligible(connection, desired)
                     ):
                         raise IdentitySyncError("Identity expired or binding disabled during reconciliation")
                     connection.execute(

@@ -1,4 +1,4 @@
-"""Source-admission contract, not wired into production until SQL gates exist.
+"""Source-admission contract used by the transactional MQTT receiver.
 
 Input must be an authoritative, transactionally locked database snapshot, never
 an MQTT payload. Resolving DEVICE does not mark field acceptance complete.

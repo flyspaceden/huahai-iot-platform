@@ -28,7 +28,10 @@ class FileCredentialVault:
             raise ValueError("Credential directory must be private and owned by this service")
 
     def get_or_create(self, desired):
-        raw = json.dumps(asdict(desired), sort_keys=True, default=str)
+        binding_data = asdict(desired)
+        if desired.source_policy == "TEST_ONLY":
+            binding_data.pop("source_policy")  # preserve existing vault bindings
+        raw = json.dumps(binding_data, sort_keys=True, default=str)
         binding = hashlib.sha256(raw.encode()).hexdigest()
         path = self.directory / (str(desired.approval_id) + ".json")
         if path.exists() or path.is_symlink():
@@ -99,7 +102,7 @@ class MQTTProvisionWorker:
     def _apply(self, connection, request_id, gateway_id):
         row = connection.execute(
             """SELECT status,version,actor_id,reviewer_id,action,
-            expected_version,approved_expires_at,station_id FROM iot.mqtt_admin_requests
+            expected_version,approved_expires_at,station_id,source_policy FROM iot.mqtt_admin_requests
             WHERE id=%s FOR UPDATE""",
             (request_id,),
         ).fetchone()
@@ -142,6 +145,7 @@ class MQTTProvisionWorker:
                 target_version,
                 row[6],
                 active=row[4] != "REVOKE",
+                source_policy=row[8],
             )
             desired.validate()
             credential = self.vault.get_or_create(desired) if desired.active else None
@@ -165,6 +169,8 @@ class MQTTProvisionWorker:
                 applied_at=now(),last_error=NULL,next_attempt_at=NULL WHERE id=%s AND status='APPLYING'""",
                 (request_id,),
             )
+            if desired.source_policy == "DEVICE":
+                connection.execute("SELECT iot.mqtt_finalize_device_admission(%s)", (request_id,))
             connection.commit()
             return {"request_id": str(request_id), "status": "APPLIED"}
         except Exception:

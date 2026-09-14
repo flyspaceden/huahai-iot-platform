@@ -1,7 +1,7 @@
 """MQTT subscriber: durable handling before PUBACK, fail closed on outage.
 
-Run separately from the existing API. Only isolated TEST_GENERATOR identities
-are supported in this release; all inbox workers must enable frozen bindings.
+Run separately from the existing API. DEVICE requires explicit opt-in and the
+governed admission migrations; all inbox workers must enable frozen bindings.
 """
 
 from __future__ import annotations
@@ -239,10 +239,16 @@ def ingest_connection_from_env():
     """The subscriber only needs PostgreSQL; never hand it TDengine secrets."""
     from .config import _env_bool
 
+    device_mode = _env_bool("HUAI_MQTT_ALLOW_DEVICE_SOURCE", False)
     if (
         os.getenv("HUAI_STORAGE_BACKEND", "memory").strip().lower() != "database"
-        or os.getenv("HUAI_ENV", "demo").strip().lower() not in {"demo", "test"}
-        or not _env_bool("HUAI_ALLOW_TEST_SOURCE", False)
+        or (
+            not device_mode
+            and (
+                os.getenv("HUAI_ENV", "demo").strip().lower() not in {"demo", "test"}
+                or not _env_bool("HUAI_ALLOW_TEST_SOURCE", False)
+            )
+        )
         or not _env_bool("HUAI_MQTT_ENABLED", False)
     ):
         raise ValueError("MQTT subscriber requires explicit database/test-source/MQTT configuration")
@@ -268,7 +274,13 @@ def main():
     except (ValueError, RuntimeError):
         parser.error("MQTT subscriber configuration is invalid; check isolated source and PG credentials")
     client = create_client(**vars(args))
-    store = PostgresMQTTStore(connect)
+    from .config import _env_bool
+
+    store = PostgresMQTTStore(
+        connect,
+        allow_device=_env_bool("HUAI_MQTT_ALLOW_DEVICE_SOURCE", False),
+        allow_test=_env_bool("HUAI_ALLOW_TEST_SOURCE", False),
+    )
     runner = MQTTIngestRunner(client, store, PostgresMQTTRateLimiter(connect))
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())
