@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
 
@@ -94,6 +94,25 @@ class PostgresMQTTStore:
             if row is None:
                 raise MQTTStoreRejected("IDENTITY_OR_BINDING_INVALID")
             snapshot = AdmissionSnapshot(*row[:13], credential_version=row[13])
+            if snapshot.policy == 'DEVICE':
+                # No UUID supplied by a caller can stand in for durable approval.
+                cursor.execute("""SELECT a.request_id,a.approved_at,a.revoked_at,
+                    a.credential_version,a.expires_at
+                    FROM iot.mqtt_device_admissions a
+                    JOIN iot.mqtt_identities i ON i.gateway_id=a.gateway_id
+                    JOIN iot.gateways g ON g.gateway_id=a.gateway_id
+                    JOIN iot.stations s ON s.station_id=g.station_id
+                    WHERE i.node_id=%s AND a.node_id=i.node_id
+                      AND a.request_id=i.approval_id
+                      AND a.credential_version=i.credential_version
+                      AND a.station_id=g.station_id AND a.organization_id=s.organization_id
+                      AND a.expires_at=i.expires_at
+                    FOR SHARE OF a""", (node,))
+                approval = cursor.fetchone()
+                if approval is None:
+                    raise MQTTStoreRejected("DEVICE_APPROVAL_REQUIRED")
+                snapshot = replace(snapshot, approval_id=approval[0], approved_at=approval[1],
+                                   revoked_at=approval[2], approved_credential_version=approval[3])
             try:
                 source = resolve_source(snapshot, node_id=node, now=datetime.now(UTC))
             except AdmissionRejected as exc:
