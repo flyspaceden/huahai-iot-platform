@@ -4,6 +4,10 @@ from soil_sensor import read_once, SensorError
 
 ADDRESS = 1
 INTERVAL_MS = 10000
+# This Yangjiang specimen: desk/hand raw-frame comparison on 2026-09-15.
+# Not a universal change to the supplied manufacturer's register table.
+REGISTER_ORDER = 'temperature_moisture'
+DEINIT_ON_EXIT = False  # Temporary ED1 V1 debug workaround, root cause unconfirmed.
 
 
 def run(runtime=None):
@@ -20,7 +24,8 @@ def run(runtime=None):
             from telemetry_clock import MonotonicSeconds
             box = Outbox('telemetry-queue.json', 'ed1-yangjiang-01')
             session = Session(box, runtime.mqtt_factory, tls_verified=True)
-            app = Application(lambda: read_once(uart, time, ADDRESS), time,
+            app = Application(lambda: read_once(uart, time, ADDRESS,
+                                               register_order=REGISTER_ORDER), time,
                               runtime, box, session)
             monotonic = MonotonicSeconds(time)
             print('ED1 V1: Yangjiang upload controller; moisture upload disabled')
@@ -31,12 +36,13 @@ def run(runtime=None):
         print("ED1 V1: local soil sensor test; MQTT disabled")
         while True:
             try:
-                print(read_once(uart, time, ADDRESS))
+                print(read_once(uart, time, ADDRESS, register_order=REGISTER_ORDER))
             except (SensorError, OSError) as error:
                 print("SENSOR_READ_FAILED:", str(error))
             time.sleep_ms(INTERVAL_MS)
     finally:
-        uart.deinit()
+        if DEINIT_ON_EXIT:
+            uart.deinit()
 
 
 if __name__ == "__main__":

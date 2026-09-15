@@ -25,8 +25,10 @@ def read_request(address=1):
     return body + crc16(body)
 
 
-def decode_response(frame, address=1):
+def decode_response(frame, address=1, register_order='moisture_temperature'):
     read_request(address)
+    if register_order not in ('moisture_temperature', 'temperature_moisture'):
+        raise ValueError('unknown register order')
     if len(frame) < 5 or crc16(frame[:-2]) != frame[-2:]:
         raise SensorError("invalid length or CRC")
     if frame[0] != address:
@@ -37,6 +39,8 @@ def decode_response(frame, address=1):
         raise SensorError("unexpected response format")
     humidity = (frame[3] << 8) | frame[4]
     temperature = (frame[5] << 8) | frame[6]
+    if register_order == 'temperature_moisture':
+        temperature, humidity = humidity, temperature
     if temperature & 0x8000:
         raise SensorError("negative temperature encoding not yet verified")
     if humidity > 1000 or temperature > 800:
@@ -45,10 +49,13 @@ def decode_response(frame, address=1):
             "soil_temperature_c": temperature / 10}
 
 
-def read_once(uart, clock, address=1, timeout_ms=1000):
+def read_once(uart, clock, address=1, timeout_ms=1000,
+              register_order='moisture_temperature'):
     """One bounded transaction; caller must serialize all bus access."""
     if not 1 <= timeout_ms <= 10000:
         raise ValueError("timeout_ms must be 1..10000")
+    if register_order not in ('moisture_temperature', 'temperature_moisture'):
+        raise ValueError('unknown register order')
     # A noisy bus must not create an infinite flush loop.
     for _ in range(4):
         if not uart.any():
@@ -68,6 +75,6 @@ def read_once(uart, clock, address=1, timeout_ms=1000):
             buffer.extend(chunk)
             expected = 5 if len(buffer) >= 2 and buffer[1] == 0x83 else 9
             if len(buffer) >= expected:
-                return decode_response(bytes(buffer), address)
+                return decode_response(bytes(buffer), address, register_order)
         clock.sleep_ms(5)
     raise SensorError("sensor response timeout")
