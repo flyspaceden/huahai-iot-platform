@@ -1,5 +1,20 @@
 # ED1 V1 阳江设备程序
 
+## Wi-Fi后TLS测试（2026-09-15）
+
+用户盒子已返回WIFI_CONNECTED、DNS_OK、CLOUD_TCP_8883_CONNECTED。
+下一步上传tls_test.py与isrgrootx1.pem到设备根目录，不覆盖main.py。
+在原wifi_test.py末尾追加`import tls_test`及`tls_test.run()`两行，运行wifi_test.py。
+脚本联网校时后要求CERT_REQUIRED及正确server_hostname，不发送MQTT报文或凭据。
+ntptime/SSLContext厂商实现仍需实机验证；缺失或失败直接报错，不降级验证。
+NTP为普通非认证校时，不是安全时间来源；此脚本仅诊断，不是生产时间信任方案。
+DNS耗时由厂商解析器控制；若长时间无输出应停止并提供最后阶段。
+
+CA来自https://letsencrypt.org/certs/isrgrootx1.pem（公开根证书，不含私钥）。
+DER SHA256：96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6。
+已从开发电脑用这一个CA验证真实8883端口握手成功；这不代替盒子TLS测试。
+API依据https://docs.micropython.org/en/v1.22.0/library/ssl.html。
+
 ## 2026-09-15 实物寄存器修正
 
 用户提供桌面与手握两组原始回复：桌面寄存器0约280、寄存器1为0；
