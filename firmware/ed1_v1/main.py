@@ -22,16 +22,29 @@ def run(runtime=None):
             from mqtt_outbox import Outbox
             from mqtt_session import Session
             from telemetry_clock import MonotonicSeconds
-            box = Outbox('telemetry-queue.json', 'ed1-yangjiang-01')
+            class LoggedOutbox(Outbox):
+                def receipt(self, topic, raw):
+                    stored = super().receipt(topic, raw)
+                    if stored:
+                        print('STORED_CONFIRMED; pending=', len(self.items))
+                    return stored
+            box = LoggedOutbox('telemetry-queue.json', 'ed1-yangjiang-01')
             session = Session(box, runtime.mqtt_factory, tls_verified=True)
-            app = Application(lambda: read_once(uart, time, ADDRESS,
-                                               register_order=REGISTER_ORDER), time,
-                              runtime, box, session)
+            def sample():
+                values = read_once(uart, time, ADDRESS, register_order=REGISTER_ORDER)
+                print('TEMPERATURE_C', values['soil_temperature_c'])
+                return values
+            app = Application(sample, time, runtime, box, session)
             monotonic = MonotonicSeconds(time)
             print('ED1 V1: Yangjiang upload controller; moisture upload disabled')
+            previous = None
             while True:
                 for event in app.step(monotonic.now()):
-                    print(event)
+                    if event not in ('CONNECTED', 'BACKOFF', 'RETRY'):
+                        print(event)
+                    elif previous != event:
+                        print(event)
+                        previous = event
                 time.sleep_ms(100)
         print("ED1 V1: local soil sensor test; MQTT disabled")
         while True:
@@ -46,4 +59,12 @@ def run(runtime=None):
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        import device_config
+    except ImportError:
+        device_config = None
+    if device_config is not None and device_config.UPLOAD_ENABLED is True:
+        from wifi_runtime import Runtime
+        run(Runtime(device_config))
+    else:
+        run()

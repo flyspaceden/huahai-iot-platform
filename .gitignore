@@ -27,3 +27,4 @@ outputs/
 *密码本*
 *.token
 *.password
+/firmware/ed1_v1/device_config.py

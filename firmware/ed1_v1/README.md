@@ -1,5 +1,14 @@
 # ED1 V1 阳江设备程序
 
+## 2026-09-15 Wi-Fi整合包
+
+已新增wifi_runtime.py及固定umqtt副本hh_mqtt_base.py（许可证UMQTT_LICENSE）。
+main.py支持读取设备专属device_config.py，UPLOAD_ENABLED=True时启动上传；无配置仍本地采集。
+专属配置只在outputs/ed1-yangjiang-20260915，不进Git，不能公开分享。
+该包已验证电脑端实际公网MQTT登录/回执订阅并断开，尚待盒子整合程序实测。
+仅温度41301已在后台启用，湿度不上传。收到STORED_CONFIRMED才代表服务器回执确认入库。
+完整记录见docs/ED1_WIFI_UPLOAD_PACKAGE_20260915.md；下方旧阶段记录不代表最新交付状态。
+
 ## Wi-Fi后TLS测试（2026-09-15）
 
 用户盒子已返回WIFI_CONNECTED、DNS_OK、CLOUD_TCP_8883_CONNECTED。

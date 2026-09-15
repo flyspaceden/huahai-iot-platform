@@ -25,13 +25,15 @@ class Outbox:
         self.next_sequence = 0
         self.failed = False
         try:
-            os.stat(path)
+            file_info = os.stat(path)
         except OSError as error:
             if error.args[0] != 2:
                 raise
         else:
+            if file_info[6] > 1048576:
+                raise ValueError('queue file too large')
             with open(path) as stream:
-                raw = stream.read(1048577)
+                raw = stream.read(file_info[6] + 1)
             if len(raw) > 1048576:
                 raise ValueError('queue file too large')
             state = json.loads(raw)
