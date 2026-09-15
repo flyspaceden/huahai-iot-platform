@@ -29,6 +29,10 @@
 
 ## 当前状态
 
+发布更新：后端及前端已于2026-09-15部署，见SIMPLE_MANAGEMENT_DEPLOYED_20260915.md。
+下方“发布还需”为候选阶段清单；迁移、开关、源码与静态资源已完成，
+登录后验收、设备身份签发和实机上传仍未完成。
+
 本地候选已实现：
 - measurement_admission.py和MQTT入库可选未标定分支：DEVICE来源保留，GOOD降SUSPECT，
   冻结空标定与UNVERIFIED快照，禁止伪造有效报告；其他身份/主题/指标校验保留。
