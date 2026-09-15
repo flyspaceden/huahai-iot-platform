@@ -5,6 +5,7 @@ Power-loss durability depends on the target filesystem's rename/sync semantics.
 """
 import json
 import os
+import binascii
 
 
 def identifier(value):
@@ -20,6 +21,9 @@ class Outbox:
         self.path, self.node_id, self.limit = path, node_id, limit
         self.items = []
         self.publish_cursor = 0
+        self.stream_id = binascii.hexlify(os.urandom(16)).decode()
+        self.next_sequence = 0
+        self.failed = False
         try:
             os.stat(path)
         except OSError as error:
@@ -31,8 +35,15 @@ class Outbox:
             if len(raw) > 1048576:
                 raise ValueError('queue file too large')
             state = json.loads(raw)
-            if state.get('node_id') != node_id or state.get('version') != 1:
+            if state.get('node_id') != node_id or state.get('version') not in (1, 2):
                 raise ValueError('queue identity/version mismatch')
+            if state['version'] == 2:
+                stream, sequence = state.get('stream_id'), state.get('next_sequence')
+                if (not isinstance(stream, str) or len(stream) != 32
+                        or any(c not in '0123456789abcdef' for c in stream)
+                        or type(sequence) is not int or not 0 <= sequence < 2**63):
+                    raise ValueError('invalid queue sequence state')
+                self.stream_id, self.next_sequence = stream, sequence
             self.items = state['items']
             if not isinstance(self.items, list) or len(self.items) > limit:
                 raise ValueError('invalid queue')
@@ -63,17 +74,44 @@ class Outbox:
         if type(value) not in (int, float) or not low <= value <= high:
             raise ValueError('invalid measurement')
 
-    def _commit(self, items):
+    def _commit(self, items, next_sequence=None):
+        if self.failed:
+            raise OSError('queue write outcome uncertain; reload before continuing')
+        sequence = self.next_sequence if next_sequence is None else next_sequence
         temporary = self.path + '.tmp'
-        with open(temporary, 'w') as stream:
-            stream.write(json.dumps({'version': 1, 'node_id': self.node_id, 'items': items}))
-            stream.flush()
-        if hasattr(os, 'sync'):
-            os.sync()
-        os.rename(temporary, self.path)
-        self.items = items
-        if hasattr(os, 'sync'):
-            os.sync()
+        try:
+            with open(temporary, 'w') as stream:
+                stream.write(json.dumps({'version': 2, 'node_id': self.node_id, 'items': items,
+                                         'stream_id': self.stream_id, 'next_sequence': sequence}))
+                stream.flush()
+            if hasattr(os, 'sync'):
+                os.sync()
+            os.rename(temporary, self.path)
+            if hasattr(os, 'sync'):
+                os.sync()
+            self.items, self.next_sequence = items, sequence
+        except OSError:
+            self.failed = True
+            raise
+
+    def enqueue_sample(self, code, value, unix_seconds, moisture_unit_verified=False):
+        if self.failed:
+            raise OSError('queue write outcome uncertain; reload before continuing')
+        if self.next_sequence >= 2**63 - 1:
+            raise ValueError('message sequence exhausted')
+        if code == 41302 and not moisture_unit_verified:
+            raise ValueError('soil moisture VWC unit not verified')
+        message_id = 'ed1-' + self.stream_id + '-' + str(self.next_sequence)
+        item = {'schema': 'HH-MQTT-v1', 'message_id': message_id,
+                'payload': {'code': code, 'type': 'json', 'data': {
+                    'node_id': self.node_id, 'timestamp': unix_seconds, 'value': value}}}
+        self._validate(item)
+        if len(self.items) >= self.limit:
+            raise ValueError('outbox full; do not discard unacknowledged observations')
+        if any(old['message_id'] == message_id for old in self.items):
+            raise ValueError('generated message id conflict')
+        self._commit(self.items + [item], self.next_sequence + 1)
+        return message_id
 
     def enqueue(self, message_id, code, value, unix_seconds, moisture_unit_verified=False):
         if code == 41302 and not moisture_unit_verified:
@@ -92,6 +130,8 @@ class Outbox:
         self._commit(self.items + [item])
 
     def publish_pending(self, client, limit=4):
+        if self.failed:
+            raise OSError('queue write outcome uncertain; reload before continuing')
         if type(limit) is not int or limit < 1:
             raise ValueError('positive publish limit required')
         topic = ('huahai/v1/devices/' + self.node_id + '/telemetry').encode()

@@ -78,3 +78,35 @@ class OutboxTests(unittest.TestCase):
         self.box.publish_pending(Client(), limit=1)
         self.box.publish_pending(Client(), limit=1)
         self.assertEqual(sent, ['sample-1', 'sample-2'])
+
+    def test_generated_ids_survive_ack_and_restart(self):
+        first = self.box.enqueue_sample(41301, 25, 1789400000)
+        topic = b'huahai/v1/devices/pilot-ed1-001/receipts'
+        self.box.receipt(topic, json.dumps({'message_id': first, 'status': 'STORED'}).encode())
+        reloaded = mod.Outbox(self.path, 'pilot-ed1-001')
+        second = reloaded.enqueue_sample(41301, 26, 1789400001)
+        self.assertNotEqual(first, second)
+        self.assertEqual(reloaded.next_sequence, 2)
+        self.assertEqual(first.rsplit('-', 1)[0], second.rsplit('-', 1)[0])
+
+    def test_v1_queue_can_upgrade_without_changing_pending_messages(self):
+        self.add()
+        old_items = self.box.items.copy()
+        Path(self.path).write_text(json.dumps({'version': 1, 'node_id': self.box.node_id, 'items': old_items}))
+        reloaded = mod.Outbox(self.path, self.box.node_id)
+        reloaded.enqueue_sample(41301, 25, 1789400001)
+        self.assertEqual(reloaded.items[0], old_items[0])
+        self.assertEqual(json.loads(Path(self.path).read_text())['version'], 2)
+
+    def test_uncertain_write_blocks_further_publication(self):
+        from unittest.mock import patch
+        self.add()
+        with patch.object(mod.os, 'rename', side_effect=OSError('storage failure')):
+            with self.assertRaises(OSError):
+                self.box.enqueue_sample(41301, 25, 1789400001)
+        with self.assertRaises(OSError):
+            self.box.publish_pending(None)
+        with self.assertRaises(OSError):
+            self.box.enqueue_sample(41301, 25, 1789400002)
+        reloaded = mod.Outbox(self.path, self.box.node_id)
+        self.assertEqual(len(reloaded.items), 1)
