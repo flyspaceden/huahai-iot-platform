@@ -102,7 +102,8 @@ class MQTTProvisionWorker:
     def _apply(self, connection, request_id, gateway_id):
         row = connection.execute(
             """SELECT status,version,actor_id,reviewer_id,action,
-            expected_version,approved_expires_at,station_id,source_policy FROM iot.mqtt_admin_requests
+            expected_version,approved_expires_at,station_id,source_policy,
+            iot.mqtt_request_review_valid(id) FROM iot.mqtt_admin_requests
             WHERE id=%s FOR UPDATE""",
             (request_id,),
         ).fetchone()
@@ -111,8 +112,8 @@ class MQTTProvisionWorker:
             return None
         remote_attempted = False
         try:
-            if row[3] is None or row[2] == row[3] or row[6] is None:
-                raise ValueError("Request lacks independent approval")
+            if row[3] is None or row[9] is not True or row[6] is None:
+                raise ValueError("Request lacks valid approval")
             if row[6] <= datetime.now(UTC) and not (row[0] == "APPLYING" and row[4] == "REVOKE"):
                 raise ValueError("Approved operation expired")
             gateway = connection.execute(

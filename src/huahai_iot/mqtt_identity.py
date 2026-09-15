@@ -93,7 +93,7 @@ class MqttIdentityLifecycle:
               AND q.station_id=g.station_id AND q.source_policy='DEVICE'
               AND q.status='APPLYING' AND q.action IN ('ENROLL','ROTATE')
               AND q.expected_version+1=%s AND q.approved_expires_at=%s
-              AND q.reviewer_id IS NOT NULL AND q.reviewer_id<>q.actor_id
+              AND iot.mqtt_request_review_valid(q.id)
               AND q.reviewed_at<=clock_timestamp() AND q.approved_expires_at>clock_timestamp()
               AND g.auth_status='ACTIVE' AND s.status='ACTIVE' AND o.status='ACTIVE'
               AND s.source_type='DEVICE' AND o.data_truth IN ('FIELD_UNVERIFIED','FIELD_VERIFIED')
