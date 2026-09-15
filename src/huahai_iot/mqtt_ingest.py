@@ -280,6 +280,7 @@ def main():
         connect,
         allow_device=_env_bool("HUAI_MQTT_ALLOW_DEVICE_SOURCE", False),
         allow_test=_env_bool("HUAI_ALLOW_TEST_SOURCE", False),
+        allow_uncalibrated_device=_env_bool("HUAI_MQTT_ALLOW_UNCALIBRATED_DEVICE", False),
     )
     runner = MQTTIngestRunner(client, store, PostgresMQTTRateLimiter(connect))
     for sig in (signal.SIGTERM, signal.SIGINT):

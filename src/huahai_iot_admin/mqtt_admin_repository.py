@@ -97,7 +97,7 @@ class MqttAdminRepository:
     def request(self, payload: dict, key_hash: str, trace_id: str) -> dict:
         return self._call(
             "gateway.update",
-            "SELECT admin_rpc.mqtt_request(%s::jsonb,%s,%s::uuid)",
+            "SELECT admin_rpc.mqtt_submit(%s::jsonb,%s,%s::uuid)",
             (Jsonb(payload), key_hash, trace_id),
             payload["station_id"],
             write=True,

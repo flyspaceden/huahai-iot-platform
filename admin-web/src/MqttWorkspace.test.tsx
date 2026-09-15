@@ -10,6 +10,14 @@ const snapshot = { identities: [], requests: [], actions: { request: true }, dep
 beforeEach(() => { read.mockReset().mockResolvedValue(snapshot); mutate.mockReset().mockResolvedValue({}) })
 function page(role = roles) { return render(<MqttWorkspace station={station} gateways={[gateway, { ...gateway, id: 'other', stationId: 'station-b', name: '其他基地网关' }]} roles={role} />) }
 async function fill() { await screen.findByLabelText('选择网关'); fireEvent.change(screen.getByLabelText('选择网关'), { target: { value: 'gw-a' } }); fireEvent.change(screen.getByLabelText('申请原因'), { target: { value: '首台网关联调' } }) }
+it('直接管理模式不声称设备已经在线或等待第二人审批', async () => {
+  read.mockResolvedValue({ ...snapshot, direct_management: true })
+  mutate.mockResolvedValue({ status: 'APPROVED', review_policy: 'DIRECT_LOGIN' })
+  page(); await fill()
+  expect(screen.getByText(/直接管理已启用/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+  await screen.findByText(/操作已直接授权，无需额外审批/)
+})
 it('选择现有网关而非手填内部ID，明确未部署边界', async () => {
   page(); await fill()
   expect(screen.getByText(/消息接收服务尚未发布/)).toBeInTheDocument()

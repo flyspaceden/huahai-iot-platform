@@ -6,7 +6,7 @@ import './MqttWorkspace.css'
 type Action = 'ENROLL' | 'ROTATE' | 'REVOKE'
 interface Identity { gateway_id: string; gateway_code: string; node_id: string; status: string; sync_status: string; credential_version: number; expires_at: string | null; last_sync_error: string | null; latest_received_at: string | null; latest_stored_at: string | null }
 interface RequestRecord { id: string; gateway_id: string; action: string; status: string; created_at: string; version?: number; can_review?: boolean; can_cancel?: boolean }
-interface Snapshot { identities: Identity[]; requests: RequestRecord[]; actions: { request: boolean; review?: boolean }; deployment_ready: boolean; endpoint: null | { host: string; port: number; tls: true } }
+interface Snapshot { identities: Identity[]; requests: RequestRecord[]; actions: { request: boolean; review?: boolean }; direct_management?: boolean; deployment_ready: boolean; endpoint: null | { host: string; port: number; tls: true } }
 const labels: Record<string, string> = { ENROLL: '申请接入', ROTATE: '申请轮换凭证', REVOKE: '申请撤销接入', ACTIVE: '凭证有效', PENDING: '待处理', PENDING_REVIEW: '待审批', PENDING_APPROVAL: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', APPLIED: '已应用', REVOKED: '已撤销', EXPIRED: '已过期', SYNCED: '已同步', FAILED: '同步失败', DISABLED: '已停用' }
 const label = (value: string) => ({ APPROVED: '等待配置', APPLYING: '配置中', FAILED: '配置失败', CANCELLED: '已取消', NOT_ENROLLED: '未登记 MQTT', NOT_CONFIGURED: '尚未配置' }[value] ?? labels[value] ?? '待核验')
 const time = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }) : '尚未获取'
@@ -84,9 +84,9 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
     if (retry.current?.content !== content) retry.current = { content, key: crypto.randomUUID() }
     submitting.current = true; setBusy(true); setError(''); setMessage('')
     try {
-      await adminApi.mutate('/mqtt/requests', 'POST', body, { idempotencyKey: retry.current.key })
+      const response = await adminApi.mutate<{ status?: string; review_policy?: string }>('/mqtt/requests', 'POST', body, { idempotencyKey: retry.current.key })
       if (!alive.current) return
-      retry.current = null; setReason(''); setMessage('申请已提交，等待处理；设备接入状态尚未因此改变。'); await load()
+      retry.current = null; setReason(''); setMessage(response?.review_policy === 'DIRECT_LOGIN' ? '操作已直接授权，无需额外审批；等待设备账号配置完成。配置完成不代表设备已经上传数据。' : '申请已提交，等待处理；设备接入状态尚未因此改变。'); await load()
     } catch (e) { if (alive.current) setError(errorMessage(e)) }
     finally { submitting.current = false; if (alive.current) setBusy(false) }
   }
@@ -98,6 +98,7 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
     {error && <p className="mqtt-notice" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {data && <>
+      {data.direct_management && <p className="mqtt-notice">直接管理已启用：提交接入或凭证操作后由系统执行，无需第二人审批。未标定数据可以采集，质量标为待核验，不自动启用设备控制。</p>}
       <p className="mqtt-notice">{data.deployment_ready && data.endpoint ? `接收地址：${data.endpoint.host}，端口：${data.endpoint.port}，必须使用加密连接。` : '消息接收服务尚未发布。现在只能准备接入申请，提交不代表设备已启用或已联网。'}</p>
       <p>凭证有效、配置已同步、收到采样、成功入库是不同状态。下表不将凭证有效标记为设备在线。时间均为北京时间（UTC+8）。</p>
       <div className="mqtt-table"><table><thead><tr><th>网关 / 节点</th><th>凭证状态</th><th>配置同步</th><th>版本 / 到期时间</th><th>最后收到采样</th><th>最后成功入库</th></tr></thead><tbody>{data.identities.map(i => <tr key={i.gateway_id}><td>{i.gateway_code}<small>{i.node_id}</small></td><td>{label(i.status)}</td><td>{label(i.sync_status)}{i.last_sync_error && <small>同步异常，请联系管理员核验。</small>}</td><td>{i.credential_version}<small>{time(i.expires_at)}</small></td><td>{time(i.latest_received_at)}</td><td>{time(i.latest_stored_at)}</td></tr>)}</tbody></table></div>
