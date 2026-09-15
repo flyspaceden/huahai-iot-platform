@@ -1,4 +1,32 @@
-# ED1 V1 第一阶段：真实土壤温湿度采集
+# ED1 V1 阳江设备程序
+
+## 最新状态（优先于下方历史记录）
+
+application.py已把采集、持久队列、MQTT会话连接到main.run(runtime)。
+直接执行main.py仍默认本地采集，尚无完整工厂固件适配器，不能直接开机上云。
+不要将tls_verified设为True冒充实机TLS验证。
+
+主流程每10秒采集：校时后才入队，默认只上传温度41301；湿度单位未核验不上传41302。
+断网保留队列，队列满暂停新采集但继续处理回执，STORED才清缓存。
+存储写入结果不确定时停止，错误读数不替换为0。未校时读数不回填虚构采集时间。
+
+固件适配器runtime须提供：
+- prepare()：有超时的网络恢复/UTC维护，每30秒调用，仅时钟可信时返回True。
+- mqtt_factory()：提供MQTT客户端，验证CA和服务器主机名，连接、读写和QoS1等待有超时。
+- tls_verified：上述适配器通过验证后才允许True，不得使用CERT_NONE。
+
+本次35项设备侧电脑测试通过，包含真实队列/会话与控制器的组合测试；未做实机验证。
+首次仍先手动运行device_probe.py，再测试soil_sensor.py/main.py本地采集。
+最终上云文件为main.py、soil_sensor.py、application.py、mqtt_outbox.py、mqtt_session.py、
+telemetry_clock.py，加上待完成的固件适配器、专属配置、CA证书。
+不要覆盖已有telemetry-queue.json，不上传服务器私钥或后台admin密码。
+
+已有部署记录：公网iot-admin.huahainongke.com:8883支持TLS、拒绝匿名连接；
+阳江现场档案已建立，但设备MQTT账号尚未签发，网关PENDING、传感器INACTIVE、真实来源开关仍关闭。
+激活需核实设备编号和有效凭据，传感器启用需真实标定证据，不能伪造。
+证书同步/检查已配置，ACME续期演练连接超时尚未解决。
+
+下方保留此前分阶段记录，不代表当前全部状态。
 
 适用 USR-SS010-TH，依据用户提供说明书。不是空气温湿度传感器通用驱动。
 

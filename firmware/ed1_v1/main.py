@@ -1,17 +1,34 @@
-"""Local acquisition only. No MQTT, relay control or firmware flashing."""
+"""Safe local default; cloud mode requires a verified board runtime adapter."""
 import time
-from machine import UART
 from soil_sensor import read_once, SensorError
 
 ADDRESS = 1
 INTERVAL_MS = 10000
 
 
-def run():
+def run(runtime=None):
+    from machine import UART
+    if runtime is not None and getattr(runtime, 'tls_verified', False) is not True:
+        raise ValueError('board TLS adapter has not been verified')
     # Board-specific factory firmware supplies UART2 RS485 routing.
     uart = UART(2, baudrate=9600, bits=8, parity=None, stop=1, timeout=20)
-    print("ED1 V1: local soil sensor test; MQTT disabled")
     try:
+        if runtime is not None:
+            from application import Application
+            from mqtt_outbox import Outbox
+            from mqtt_session import Session
+            from telemetry_clock import MonotonicSeconds
+            box = Outbox('telemetry-queue.json', 'ed1-yangjiang-01')
+            session = Session(box, runtime.mqtt_factory, tls_verified=True)
+            app = Application(lambda: read_once(uart, time, ADDRESS), time,
+                              runtime, box, session)
+            monotonic = MonotonicSeconds(time)
+            print('ED1 V1: Yangjiang upload controller; moisture upload disabled')
+            while True:
+                for event in app.step(monotonic.now()):
+                    print(event)
+                time.sleep_ms(100)
+        print("ED1 V1: local soil sensor test; MQTT disabled")
         while True:
             try:
                 print(read_once(uart, time, ADDRESS))
