@@ -1,5 +1,30 @@
 # 简化设备管理发布记录
 
+## 2026-09-15 14:40–14:54 GMT-4 登录后补验收
+
+用户登录后复现MQTT页面404：外网和内网Nginx路由白名单均遗漏MQTT管理路径。
+管理API直连返回401，证明认证仍在。已只追加四条GET/POST MQTT路径，未替换鱼类AI等其他路由。
+- 外网文件：/www/server/panel/vhost/nginx/01-huahai-iot-admin-globals.conf。
+  成功备份：/data/backups/huahai-mqtt-routes-edge-20260915-v2。
+  新SHA256：1ce907f3e5e9663b3966298f7001b072fb0b4b2adf11b1268b0613113f575ba3。
+  首次用了系统Python3.6，因capture_output不兼容失败；配置已在异常处理内恢复，未重载。
+  改用已安装/usr/bin/python3.11后nginx -t及reload成功。
+- 内网文件：/etc/nginx/conf.d/01-huahai-admin-route-map.conf。
+  备份：/data/backups/huahai-mqtt-routes-relay-20260915。
+  新SHA256：04e63a21a5da203970dd020f4434ea431be5c0b41f67de5c6f25e5757038056f。
+  云助手14:49:15完成，Exit0，nginx -t及reload成功。
+- 公网匿名GET现返回401 JSON AUTH_SESSION_REQUIRED，而非Nginx404。
+- 已登录admin页面正常读取“直接管理已启用”。
+
+随后只读检查t-gz06x60zi3pn9q8确认阳江现场基地实际为INACTIVE（此前文档以为已启用不准确），
+导致source policy为空、页面显示只能查看。已通过正常后台状态表单启用yangjiang_field_01，
+页面显示已启用，MQTT提交表单变为可用。没有改变模拟基地。
+已选择ed1-yangjiang-01并填写用途；最终创建设备凭据提交留给用户，尚无接入申请或设备账号。
+页面“消息接收服务尚未发布”仍来自mqtt_admin.py硬编码deployment_ready=False，属于待修显示问题，
+不能用此提示推翻已经实机验证的公网TCP/TLS，也不能把TCP/TLS通过当成MQTT账号验收。
+
+新增scripts/patch_mqtt_admin_route_map.py及2项测试，验证仅追加指定路径、保留其他路由及幂等。
+
 用户已确认备份、部署及启用直接管理与未标定真实设备接入。
 
 ## 代码与制品
