@@ -112,3 +112,18 @@ def test_clock_failure_stops_upload(system):
     app.clock.time = lambda: 0
     with pytest.raises(ValueError): app.step(0)
     assert not box.items
+
+
+def test_two_metrics_can_drain_a_thirty_second_window(tmp_path):
+    box = Outbox(str(tmp_path / 'paired.json'), 'ed1-yangjiang-01')
+    for i in range(3):
+        box.enqueue_sample(41301, 28.7, 1800000000 + i * 10)
+        box.enqueue_sample(41302, 17.6, 1800000000 + i * 10, moisture_unit_verified=True)
+    sent = []
+    class Publisher:
+        def publish(self, topic, payload, retain, qos):
+            assert qos == 1 and not retain
+            sent.append(payload)
+    box.publish_pending(Publisher(), limit=8)
+    assert len(sent) == 6
+    assert len(box.items) == 6  # Transmission alone is never a storage receipt.

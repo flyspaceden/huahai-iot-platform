@@ -12,7 +12,7 @@ const apiDataModeRequested = productionDashboardHost
   || sourceMode === "api"
   || window.location.pathname.startsWith("/screen-api/");
 
-const apiStationSiteKeys = Object.freeze({
+const apiStationSiteKeys = {
   aquaculture_station_01: "aquaculture",
   crop_station_01: "crop",
   livestock_station_01: "livestock",
@@ -23,10 +23,10 @@ const apiStationSiteKeys = Object.freeze({
   guizhou_station_01: "guizhou",
   guilin_station_01: "guilin",
   huizhou_station_01: "huizhou",
-});
-const siteApiStationIds = Object.freeze(Object.fromEntries(
+};
+const siteApiStationIds = Object.fromEntries(
   Object.entries(apiStationSiteKeys).map(([stationId, siteKey]) => [siteKey, stationId]),
-));
+);
 const liveMetricPriorities = Object.freeze({
   aquaculture: [41206, 41201, 41202],
   crop: [41302, 41301, 41105],
@@ -106,7 +106,7 @@ const inspectionStatusLabels = Object.freeze({
   CANCELLED: "已取消",
 });
 
-const sites = Object.freeze({
+const sites = {
   aquaculture: {
     name: "武汉水产养殖基地",
     shortName: "武汉 · 水产",
@@ -347,7 +347,7 @@ const sites = Object.freeze({
     quality: [],
     alerts: [],
   },
-});
+};
 
 const dom = Object.freeze({
   headerSiteName: document.querySelector("#headerSiteName"),
@@ -794,7 +794,7 @@ function renderMetrics(site, updatedMetricKey = null) {
     );
     const footer = document.createElement("footer");
     footer.append(
-      element("span", "freshness", metric.freshness),
+      element("span", "freshness", metric.freshness + (metric.qualityLabel ? ` · ${metric.qualityLabel}` : '')),
       element("span", "", `${metric.observed} · 展示周期${metric.displayInterval}`),
     );
     card.append(element("span", "", metric.label), value, footer);
@@ -936,7 +936,33 @@ function validatedCapabilities(value) {
   });
 }
 
+function registerLiveStation(station) {
+  const id = station?.station_id;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_.:-]{1,64}$/.test(id)) return null;
+  let key = Object.prototype.hasOwnProperty.call(apiStationSiteKeys, id) ? apiStationSiteKeys[id] : null;
+  if (!key) {
+    key = `api-${id}`;
+    Object.defineProperty(apiStationSiteKeys, id, { value: key, enumerable: true, writable: true, configurable: true });
+    siteApiStationIds[key] = id;
+    sites[key] = {
+      name: station.name || id, type: '现场基地', location: '', state: 'planned',
+      stateLabel: '等待数据', summary: '', updated: '暂无实时观测', gateways: 0,
+      connectedCapabilities: [], metrics: [], series: {}, alerts: [], quality: [], advice: [],
+      qualityAvailable: false, adviceAvailable: false, demoCapabilities: [],
+    };
+    const option = document.createElement('option');
+    option.value = key;
+    option.dataset.stationCode = id;
+    option.textContent = sites[key].name;
+    dom.siteSelect.append(option);
+  }
+  const option = [...dom.siteSelect.options].find(item => item.value === key);
+  if (option) option.textContent = station.name || sites[key].name;
+  return key;
+}
+
 function applyLiveStationCatalog(stations) {
+  stations.forEach(registerLiveStation);
   Object.keys(siteApiStationIds).forEach((siteKey) => {
     const site = sites[siteKey];
     site.demoCapabilities = [];
@@ -966,8 +992,13 @@ function applyLiveStationCatalog(stations) {
     site.name = station.name || site.name;
     site.type = site.type || station.station_type;
     site.location = [station.province, station.city, station.district].filter(Boolean).join(" · ");
-    if (Number.isFinite(Number(station.longitude)) && Number.isFinite(Number(station.latitude))) {
+    if (station.longitude != null && station.latitude != null
+      && Number.isFinite(Number(station.longitude)) && Number.isFinite(Number(station.latitude))
+      && Math.abs(Number(station.longitude)) <= 180 && Math.abs(Number(station.latitude)) <= 90) {
       siteCoordinates[siteKey] = [Number(station.longitude), Number(station.latitude)];
+    }
+    if (siteKey.startsWith('api-') && !siteCoordinates[siteKey]) {
+      site.location += ' · 地图坐标未设置';
     }
     const latestRecords = [...(liveLatestBySite.get(siteKey)?.values() ?? [])];
     const generatedOnly = station.data_truth === "TEST_ONLY"
@@ -1020,6 +1051,7 @@ function applyLiveMetrics(siteKey) {
       displayInterval: formatLiveInterval(Number(expectedSeconds)),
       displayIntervalMinutes: Number(expectedSeconds) / 60,
       freshness: liveFreshnessLabels[record.freshness] || "状态待核验",
+      qualityLabel: record.quality === 'SUSPECT' ? '数据待核验' : '',
       color: liveMetricColors[index % liveMetricColors.length],
     };
   });

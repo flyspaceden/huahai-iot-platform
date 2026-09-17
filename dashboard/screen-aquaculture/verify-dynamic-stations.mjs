@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+const require=createRequire(new URL('../../admin-web/package.json',import.meta.url));
+const {JSDOM}=require('jsdom');
+const html=readFileSync(new URL('index.html',import.meta.url),'utf8');
+const script=readFileSync(new URL('app.js',import.meta.url),'utf8').replace(/^import .*;\n/,'');
+const dom=new JSDOM(html,{url:'http://127.0.0.1/',runScripts:'outside-only',pretendToBeVisual:true});
+const w=dom.window;
+w.matchMedia=()=>({matches:false});w.setInterval=()=>1;
+w.fetch=async()=>({ok:false,status:503});w.ResizeObserver=class{observe(){}};
+w.requestAnimationFrame=cb=>cb();
+vm.runInContext(script,dom.getInternalVMContext());
+const run=s=>vm.runInContext(s,dom.getInternalVMContext());
+w.catalog=[{station_id:'yangjiang_field_01',name:'阳江设备联调点',station_type:'MIXED',
+ province:'广东',city:'阳江',longitude:null,latitude:null,status:'ACTIVE',active_gateways:1,
+ last_seen_at:new Date().toISOString(),source_type:'DEVICE',data_truth:'FIELD_UNVERIFIED',field_telemetry_verified:false}];
+run('applyLiveStationCatalog(window.catalog); applyLiveStationCatalog(window.catalog);');
+const options=[...w.document.querySelector('#siteSelect').options];
+assert.equal(options.filter(o=>o.textContent==='阳江设备联调点').length,1);
+assert.equal(run("siteApiStationIds['api-yangjiang_field_01']"),'yangjiang_field_01');
+assert.equal(run("siteApiStationIds.yangjiang"),'yangjiang_station_01');
+assert.equal(run("siteCoordinates['api-yangjiang_field_01']"),undefined);
+run(`liveLatestBySite.set('api-yangjiang_field_01',new Map([[41301,{code:41301,value:28.7,unit:'℃',
+ timestamp:Date.now()/1000,age_seconds:0,freshness:'FRESH',expected_interval_seconds:10,quality:'SUSPECT',source_type:'DEVICE'}]]));
+applyLiveMetrics('api-yangjiang_field_01'); renderSite('api-yangjiang_field_01');`);
+assert.match(w.document.querySelector('#metricCards').textContent,/28.7/);
+assert.match(w.document.querySelector('#metricCards').textContent,/数据待核验/);
+assert.equal(w.document.querySelector('#metricsFreshness').textContent,'数据新鲜');
+assert.equal(w.document.querySelector('#headerSiteName').textContent,'阳江设备联调点');
+assert.match(w.document.querySelector('#selectedBaseLocation').textContent,/地图坐标未设置/);
+assert.equal(run("registerLiveStation({station_id:'<script>'})"),null);
+assert.equal(run("sites.yangjiang.metrics.length"),0,'does not copy real data into demo site');
+w.connections=[];
+w.HuahaiDashboardClient=class {constructor(config){this.config=config;} async start(){w.connections.push(this.config.stationId);} stop(){}};
+await run("connectLiveSite('api-yangjiang_field_01')");
+assert.deepEqual(w.connections,['yangjiang_field_01']);
+run("registerLiveStation({station_id:'__proto__',name:'安全测试'});registerLiveStation({station_id:'__proto__',name:'安全测试'});");
+assert.equal([...w.document.querySelector('#siteSelect').options].filter(o=>o.value==='api-__proto__').length,1);
+console.log('DYNAMIC_STATIONS_OK: registration, deduplication, real temperature, source isolation, no invented GPS');
+w.close();

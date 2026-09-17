@@ -7,6 +7,9 @@ INTERVAL_MS = 10000
 # This Yangjiang specimen: desk/hand raw-frame comparison on 2026-09-15.
 # Not a universal change to the supplied manufacturer's register table.
 REGISTER_ORDER = 'temperature_moisture'
+# User selected the manufacturer's volume-fraction definition. The conflicting
+# %RH table label is documented; this is not a calibration/accuracy claim.
+MOISTURE_BASIS = 'manufacturer_volume_fraction'
 DEINIT_ON_EXIT = False  # Temporary ED1 V1 debug workaround, root cause unconfirmed.
 
 
@@ -23,6 +26,10 @@ def run(runtime=None):
             from mqtt_session import Session
             from telemetry_clock import MonotonicSeconds
             class LoggedOutbox(Outbox):
+                def publish_pending(self, client, limit=8):
+                    # Two samples every 10s need >=6 slots each 30s window.
+                    return super().publish_pending(client, limit=limit)
+
                 def receipt(self, topic, raw):
                     stored = super().receipt(topic, raw)
                     if stored:
@@ -33,10 +40,12 @@ def run(runtime=None):
             def sample():
                 values = read_once(uart, time, ADDRESS, register_order=REGISTER_ORDER)
                 print('TEMPERATURE_C', values['soil_temperature_c'])
+                print('SOIL_MOISTURE_PERCENT_MANUAL', values['soil_moisture_percent'])
                 return values
-            app = Application(sample, time, runtime, box, session)
+            app = Application(sample, time, runtime, box, session,
+                              moisture_unit_verified=MOISTURE_BASIS == 'manufacturer_volume_fraction')
             monotonic = MonotonicSeconds(time)
-            print('ED1 V1: Yangjiang upload controller; moisture upload disabled')
+            print('ED1 V1: temperature + moisture enabled; manual volume definition; calibration unverified')
             previous = None
             while True:
                 for event in app.step(monotonic.now()):
