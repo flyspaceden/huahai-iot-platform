@@ -1,4 +1,6 @@
-import { HuahaiDashboardClient } from "./huahai-dashboard-client.js?v=20260905-eight1";
+import { HuahaiDashboardClient } from "./huahai-dashboard-client.js?v=20260917-refresh30";
+
+const LIVE_REFRESH_SECONDS = 30;
 
 let metricRegistryCount = 48;
 const PREVIEW_ACCELERATION = 60;
@@ -795,7 +797,7 @@ function renderMetrics(site, updatedMetricKey = null) {
     const footer = document.createElement("footer");
     footer.append(
       element("span", "freshness", metric.freshness + (metric.qualityLabel ? ` · ${metric.qualityLabel}` : '')),
-      element("span", "", `${metric.observed} · 展示周期${metric.displayInterval}`),
+      element("span", "", `${metric.observed} · ${apiDataModeRequested ? '刷新周期' : '展示周期'}${metric.displayInterval}`),
     );
     card.append(element("span", "", metric.label), value, footer);
     dom.metricCards.append(card);
@@ -893,6 +895,7 @@ function formatLiveAge(ageSeconds) {
 
 function formatLiveInterval(seconds) {
   if (!Number.isFinite(seconds) || seconds <= 0) return "事件";
+  if (seconds < 60) return `${Math.round(seconds)}秒`;
   if (seconds < 3600) return `${Math.round(seconds / 60)}分钟`;
   if (seconds < 86400) return `${Math.round(seconds / 3600)}小时`;
   return `${Math.round(seconds / 86400)}天`;
@@ -1038,8 +1041,6 @@ function applyLiveMetrics(siteKey) {
   site.connectedCapabilities = liveCapabilities(selected);
   site.metrics = selected.map((record, index) => {
     const definition = liveMetricsByCode.get(record.code) ?? {};
-    const expectedSeconds = record.expected_interval_seconds
-      ?? definition.display_interval_seconds;
     return {
       key: `live-${record.code}`,
       code: record.code,
@@ -1048,9 +1049,12 @@ function applyLiveMetrics(siteKey) {
       digits: liveMetricDigits(record.code, Number(record.value)),
       unit: record.unit === "—" ? "" : (record.unit || definition.unit || ""),
       observed: formatLiveAge(Number(record.age_seconds)),
-      displayInterval: formatLiveInterval(Number(expectedSeconds)),
-      displayIntervalMinutes: Number(expectedSeconds) / 60,
-      freshness: liveFreshnessLabels[record.freshness] || "状态待核验",
+      displayInterval: formatLiveInterval(LIVE_REFRESH_SECONDS),
+      displayIntervalMinutes: LIVE_REFRESH_SECONDS / 60,
+      freshness: record.source_type === 'DEVICE' && siteApiStationIds[siteKey] === 'yangjiang_field_01'
+        && [41301, 41302].includes(Number(record.code))
+        && Number(record.age_seconds) > LIVE_REFRESH_SECONDS * 3
+        ? '数据过期' : liveFreshnessLabels[record.freshness] || "状态待核验",
       qualityLabel: record.quality === 'SUSPECT' ? '数据待核验' : '',
       color: liveMetricColors[index % liveMetricColors.length],
     };
@@ -1067,7 +1071,7 @@ function applyLiveMetrics(siteKey) {
       hasRecord = true;
       site.metrics.push({key:field.key,label:field.label,unit:field.unit ?? '',value:field.value,
         digits:Number.isInteger(field.value) ? 0 : 2,observed:formatLiveAge(age),
-        displayInterval:formatLiveInterval(interval),displayIntervalMinutes:interval / 60,
+        displayInterval:formatLiveInterval(LIVE_REFRESH_SECONDS),displayIntervalMinutes:LIVE_REFRESH_SECONDS / 60,
         freshness:age < -300 ? '时间异常' : age > interval * 3 ? '联调记录过期' : '联调快照',
         color:liveMetricColors[site.metrics.length % liveMetricColors.length]});
     }
@@ -1236,6 +1240,7 @@ async function connectLiveSite(siteKey) {
   dom.connectionLabel.textContent = "正在连接数据服务";
   const candidate = new HuahaiDashboardClient({
     stationId,
+    refreshSeconds: LIVE_REFRESH_SECONDS,
     onSnapshot: (snapshot) => applyLiveSnapshot(siteKey, snapshot),
     onDelta: (event) => handleLiveDelta(siteKey, event),
     onError: handleLiveError,

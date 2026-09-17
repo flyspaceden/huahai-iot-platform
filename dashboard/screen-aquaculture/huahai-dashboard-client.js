@@ -5,8 +5,10 @@
  * v2.1 metric registry; this module never generates replacement values.
  */
 export class HuahaiDashboardClient {
-  constructor({ baseUrl = "", stationId, onSnapshot, onDelta, onError, onConnection }) {
+  constructor({ baseUrl = "", stationId, onSnapshot, onDelta, onError, onConnection, refreshSeconds = 30 }) {
     if (!stationId) throw new Error("stationId is required");
+    if (!Number.isInteger(refreshSeconds) || refreshSeconds < 5 || refreshSeconds > 3600) throw new Error('invalid refreshSeconds');
+    this.refreshSeconds = refreshSeconds;
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.stationId = stationId;
     this.onSnapshot = onSnapshot ?? (() => {});
@@ -106,8 +108,8 @@ export class HuahaiDashboardClient {
     const groups = new Map();
     for (const metric of metrics) {
       if (!metric.storage?.includes("tdengine")) continue;
-      const seconds = metric.display_interval_seconds;
-      if (!seconds || !Number.isFinite(seconds) || seconds <= 0) continue;
+      // Page polling is independent of the metric's sampling/display metadata.
+      const seconds = this.refreshSeconds;
       const group = groups.get(seconds) ?? [];
       group.push(metric.code);
       groups.set(seconds, group);

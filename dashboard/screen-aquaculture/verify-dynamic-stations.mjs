@@ -28,6 +28,10 @@ applyLiveMetrics('api-yangjiang_field_01'); renderSite('api-yangjiang_field_01')
 assert.match(w.document.querySelector('#metricCards').textContent,/28.7/);
 assert.match(w.document.querySelector('#metricCards').textContent,/数据待核验/);
 assert.equal(w.document.querySelector('#metricsFreshness').textContent,'数据新鲜');
+assert.match(w.document.querySelector('#metricCards').textContent,/周期30秒/);
+run(`liveLatestBySite.get('api-yangjiang_field_01').get(41301).age_seconds=540;
+applyLiveMetrics('api-yangjiang_field_01');renderSite('api-yangjiang_field_01');`);
+assert.match(w.document.querySelector('#metricCards').textContent,/数据过期/);
 assert.equal(w.document.querySelector('#headerSiteName').textContent,'阳江设备联调点');
 assert.match(w.document.querySelector('#selectedBaseLocation').textContent,/地图坐标未设置/);
 assert.equal(run("registerLiveStation({station_id:'<script>'})"),null);

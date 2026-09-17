@@ -87,6 +87,7 @@ export default function TelemetryExplorer({ stations, telemetry, metrics, curren
   const visiblePage = Math.min(page, pageCount - 1)
   return <section className="workspace-block telemetry-explorer" aria-labelledby="telemetry-heading">
     <div className="section-heading"><div><h1 id="telemetry-heading">实时与历史遥测</h1><p>查看基地读数和采样时间。历史视图展示原始读数，不在此修改测量事实。</p></div></div>
+    {mode === 'latest' && adminApi.mode === 'api' && <p>页面每30秒自动刷新；采样时间来自设备，刷新不会生成新读数。</p>}
     <div className="telemetry-modes" role="group" aria-label="数据视图">
       <button className={mode === 'latest' ? 'primary' : 'secondary'} aria-pressed={mode === 'latest'} onClick={() => { setMode('latest'); clearQuery() }}>最新数据</button>
       <button className={mode === 'history' ? 'primary' : 'secondary'} aria-pressed={mode === 'history'} onClick={() => { setMode('history'); clearQuery() }}>历史查询</button>
