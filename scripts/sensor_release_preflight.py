@@ -17,9 +17,8 @@ import json
 import os
 import stat
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
-from typing import Iterable
-
 
 SCHEMA = "HUAI-SENSOR-RELEASE-PREFLIGHT-v1"
 DEFAULT_BASELINE = "aa418d9"
@@ -98,7 +97,9 @@ def _resolve_ref(root: Path, reference: str) -> str:
         or any(character.isspace() for character in reference)
     ):
         raise PreflightError("GIT_REF_INVALID")
-    resolved = _run_git(root, "rev-parse", "--verify", f"{reference}^{{commit}}").decode("ascii", "strict").strip()
+    resolved = (
+        _run_git(root, "rev-parse", "--verify", f"{reference}^{{commit}}").decode("ascii", "strict").strip()
+    )
     if len(resolved) != 40 or any(character not in "0123456789abcdef" for character in resolved):
         raise PreflightError("GIT_REF_INVALID")
     return resolved
@@ -148,9 +149,7 @@ def _git_sha256_many(root: Path, reference: str, paths: Iterable[str]) -> dict[s
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-        output, _ = process.communicate(
-            b"".join(f"{reference}:{path}\n".encode("utf-8") for path in requested)
-        )
+        output, _ = process.communicate(b"".join(f"{reference}:{path}\n".encode() for path in requested))
     except OSError as error:
         raise PreflightError("GIT_UNAVAILABLE") from error
     if process.returncode != 0:
@@ -217,9 +216,7 @@ def load_online_manifest(path: str | os.PathLike[str]) -> dict[str, str | None]:
     try:
         if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
             raise PreflightError("ONLINE_MANIFEST_TOO_LARGE")
-        value = json.loads(
-            manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs
-        )
+        value = json.loads(manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
     except PreflightError:
         raise
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -312,10 +309,7 @@ def preflight(
     aqua_changed = {reference: _ref_changed_paths(root, reference) for reference in aqua}
     aqua_changed_union = frozenset().union(*aqua_changed.values())
     refs = (baseline, candidate, *aqua.values())
-    ref_hashes = {
-        reference: _git_sha256_many(root, reference, changed)
-        for reference in dict.fromkeys(refs)
-    }
+    ref_hashes = {reference: _git_sha256_many(root, reference, changed) for reference in dict.fromkeys(refs)}
     files: list[dict[str, object]] = []
     blockers: list[str] = []
     counts: dict[str, int] = {}
@@ -393,25 +387,18 @@ def emit_online_probe(
     aqua_changed = {reference: _ref_changed_paths(root, reference) for reference in aqua}
     aqua_changed_union = frozenset().union(*aqua_changed.values())
     refs = (baseline, candidate, *aqua.values())
-    ref_hashes = {
-        reference: _git_sha256_many(root, reference, changed)
-        for reference in dict.fromkeys(refs)
-    }
+    ref_hashes = {reference: _git_sha256_many(root, reference, changed) for reference in dict.fromkeys(refs)}
     records = tuple(
         {
             "path": path,
             "baseline_sha256": ref_hashes[baseline][path],
             "candidate_sha256": ref_hashes[candidate][path],
-            "aquaculture_sha256": {
-                reference: ref_hashes[aqua[reference]][path] for reference in aqua
-            },
+            "aquaculture_sha256": {reference: ref_hashes[aqua[reference]][path] for reference in aqua},
             "aquaculture_changed": path in aqua_changed_union,
         }
         for path in changed
     )
-    source = _ONLINE_PROBE_TEMPLATE.replace(
-        "__RECORDS__", repr(records)
-    )
+    source = _ONLINE_PROBE_TEMPLATE.replace("__RECORDS__", repr(records))
     if len(source.encode("utf-8")) >= MAX_EMITTED_PROBE_BYTES:
         raise PreflightError("ONLINE_PROBE_TOO_LARGE")
     return source
@@ -449,7 +436,7 @@ def write_probe_output(path: str | os.PathLike[str], source: str) -> Path:
     return target
 
 
-_ONLINE_PROBE_TEMPLATE = r'''#!/usr/bin/env python3
+_ONLINE_PROBE_TEMPLATE = r"""#!/usr/bin/env python3
 import hashlib
 import json
 import os
@@ -547,12 +534,13 @@ def main():
         classification, allowed = _classify(record, status, online)
         safe = safe and allowed
         files.append({"path": record["path"], "classification": classification, "online_sha256": online})
-    print(json.dumps({"schema": "HUAI-SENSOR-ONLINE-PROBE-v1", "safe_to_apply": safe, "files": files}, separators=(",", ":"), sort_keys=True))
+    result = {"schema": "HUAI-SENSOR-ONLINE-PROBE-v1", "safe_to_apply": safe, "files": files}
+    print(json.dumps(result, separators=(",", ":"), sort_keys=True))
 
 
 if __name__ == "__main__":
     main()
-'''
+"""
 
 
 def main(argv: list[str] | None = None) -> int:

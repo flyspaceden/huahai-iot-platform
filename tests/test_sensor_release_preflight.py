@@ -7,9 +7,9 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
-import subprocess
 import stat
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -24,7 +24,6 @@ from scripts.sensor_release_preflight import (
     preflight,
 )
 
-
 ROOT = Path(__file__).resolve().parents[1]
 ONLINE_BASELINE = {
     "src/huahai_iot/api.py": "414cb24c281d9bf1204e124409cae812d8bf471a68f1b6551ad9831624822c1c",
@@ -32,7 +31,9 @@ ONLINE_BASELINE = {
 }
 ONLINE_AQUACULTURE = {
     "src/huahai_iot_admin/api.py": "23dea46df19cb5ea924b1945261f11e796a8a389d85a1958e2bd02af097faf1a",
-    "src/huahai_iot_admin/postgres_repository.py": "a6c139a5de42d456da7c694a6a16a3e4998a97619ce31035debd308249191c19",
+    "src/huahai_iot_admin/postgres_repository.py": (
+        "a6c139a5de42d456da7c694a6a16a3e4998a97619ce31035debd308249191c19"
+    ),
 }
 
 
@@ -53,7 +54,9 @@ def test_known_online_hashes_are_classified_without_overwrite_plan():
     assert rows["src/huahai_iot_admin/api.py"]["classification"] == "AQUACULTURE_EXISTING_MATCH"
     assert rows["src/huahai_iot_admin/api.py"]["action"] == "PRESERVE_FOR_MANUAL_MERGE"
     assert rows["src/huahai_iot_admin/api.py"]["known_aquaculture_refs"] == list(DEFAULT_AQUACULTURE)
-    assert rows["src/huahai_iot_admin/postgres_repository.py"]["classification"] == "AQUACULTURE_EXISTING_MATCH"
+    assert (
+        rows["src/huahai_iot_admin/postgres_repository.py"]["classification"] == "AQUACULTURE_EXISTING_MATCH"
+    )
     assert report["safe_to_apply"] is False
     assert any(item.endswith(":PRESERVE_FOR_MANUAL_MERGE") for item in report["blocking_paths"])
     assert any(item.endswith(":BLOCK_UNKNOWN_ONLINE_HASH") for item in report["blocking_paths"])
@@ -174,9 +177,7 @@ def test_emitted_online_probe_is_small_stdlib_only_and_classifies_local_mirror(t
     unknown.parent.mkdir(parents=True, exist_ok=True)
     unknown.write_bytes(b"known path with unknown online content")
 
-    patched = source.replace(
-        'ROOT = "/opt/huahai-iot-platform"', f"ROOT = {str(mirror)!r}"
-    )
+    patched = source.replace('ROOT = "/opt/huahai-iot-platform"', f"ROOT = {str(mirror)!r}")
     namespace: dict[str, object] = {"__name__": "not-main"}
     exec(compile(patched, "<online-probe>", "exec"), namespace)
     output = io.StringIO()
@@ -204,9 +205,7 @@ def test_emitted_online_probe_rejects_symlink_and_over_limit_file(tmp_path):
     target = mirror / relative
     target.parent.mkdir(parents=True)
     target.symlink_to(ROOT / relative)
-    patched = source.replace(
-        'ROOT = "/opt/huahai-iot-platform"', f"ROOT = {str(mirror)!r}"
-    )
+    patched = source.replace('ROOT = "/opt/huahai-iot-platform"', f"ROOT = {str(mirror)!r}")
     namespace: dict[str, object] = {"__name__": "not-main"}
     exec(compile(patched, "<online-probe>", "exec"), namespace)
     output = io.StringIO()
