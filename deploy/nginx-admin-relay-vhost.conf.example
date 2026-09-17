@@ -10,6 +10,25 @@ server {
     access_log /var/log/nginx/huahai-iot-admin-relay.access.log;
     error_log /var/log/nginx/huahai-iot-admin-relay.error.log warn;
 
+    # Only the authenticated document-upload endpoint gets the larger body.
+    location = /api/iot/admin/v1/sensor-documents {
+        if ($huahai_admin_route_allowed = 0) { return 404; }
+        limit_except GET POST { deny all; }
+        client_max_body_size 12m;
+        limit_req zone=huahai_admin_requests burst=40 nodelay;
+        limit_conn huahai_admin_connections 30;
+        limit_req_status 429;
+        limit_conn_status 429;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Host iot-admin.huahainongke.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+
     location ^~ /api/iot/admin/v1/ {
         if ($huahai_admin_route_allowed = 0) { return 404; }
         limit_except GET POST PATCH { deny all; }
@@ -27,6 +46,32 @@ server {
         proxy_read_timeout 15s;
         proxy_send_timeout 15s;
     }
+
+    # The app checks short-lived bearer grants, node identity and immutable hashes.
+    # No arbitrary URLs, uploads or authenticated headers in access logs.
+    location ~ "^/api/iot/control/v1/devices/[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}/(configuration/[1-9][0-9]{0,18}/payload|app-releases/[A-Za-z0-9][A-Za-z0-9_.:-]{0,31}/(manifest|files/[A-Za-z0-9][A-Za-z0-9_./-]{0,159}\\.py))$" {
+        limit_except GET { deny all; }
+        access_log off;
+        gzip off;
+        chunked_transfer_encoding off;
+        client_max_body_size 1k;
+        limit_req zone=huahai_admin_requests burst=40 nodelay;
+        limit_conn huahai_admin_connections 30;
+        limit_req_status 429;
+        limit_conn_status 429;
+        proxy_pass http://127.0.0.1:8094;
+        proxy_http_version 1.1;
+        proxy_set_header Host iot-admin.huahainongke.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 15s;
+        proxy_send_timeout 15s;
+        proxy_cache off;
+        proxy_set_header Accept-Encoding "";
+    }
+
+    location /api/iot/control/ { return 404; }
 
     location ^~ /api/iot/admin/ {
         return 404;

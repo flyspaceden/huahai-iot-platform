@@ -1,0 +1,28 @@
+[Unit]
+Description=Huahai optional sensor manual extraction worker
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/huahai-sensor-config/document-worker.env
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=huahai-document-worker
+Group=huahai-document-worker
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+EnvironmentFile=/etc/huahai-sensor-config/document-worker.env
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_admin.sensor_document_worker
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=512M
+TasksMax=64
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

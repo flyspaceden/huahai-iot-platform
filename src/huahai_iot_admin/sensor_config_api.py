@@ -70,6 +70,10 @@ def _safe_message(reason_code: str) -> str:
         "CONFIG_VERSION_CONFLICT": "配置版本已变化，请刷新后重试。",
         "CONFIGURATION_INVALID": "配置内容不符合当前网关能力。",
         "CONFIG_SIZE_EXCEEDED": "配置大小超过网关限制。",
+        "BUS_CAPACITY_EXCEEDED": "采样计划超过总线通信预算，请延长周期或拆分到另一盒子。",
+        "MESSAGE_CAPACITY_EXCEEDED": "采样计划超过上传速率预算，请延长周期或减少启用通道。",
+        "BUS_COUNT_UNSUPPORTED": "当前ED1配置仅支持一条RS485总线。",
+        "DEVICE_PROFILE_NOT_VERIFIED": "请先完成这台盒子的首次通用程序安装与能力登记；现有采集保持不变。",
         "MODBUS_ADDRESS_CONFLICT": "总线地址存在冲突。",
         "TEMPLATE_VERSION_MUTATED": "已发布模板版本不可修改。",
         "PUBLISHED_TEMPLATE_UNTRUSTED": "配置必须引用已发布的不可变模板版本。",
@@ -125,7 +129,7 @@ def install_sensor_config_routes(
     authenticated_dependency: Any,
     write_dependency: Any,
     api_error: Callable[[int, str, str], Exception],
-    published_template_validator: Callable[[GatewayConfiguration], object] | None = None,
+    published_template_validator: Callable[[GatewayConfiguration, str], object] | None = None,
     success: Callable[..., Any] | None = None,
 ) -> None:
     """Install the configuration journal routes into ``app``.
@@ -174,7 +178,7 @@ def install_sensor_config_routes(
             raise api_error(422, "IDEMPOTENCY_KEY_INVALID", _safe_message("IDEMPOTENCY_KEY_INVALID"))
         return value
 
-    async def require_published_templates(configuration: GatewayConfiguration) -> None:
+    async def require_published_templates(configuration: GatewayConfiguration, gateway_id: str) -> None:
         if not callable(published_template_validator):
             raise api_error(
                 503,
@@ -182,7 +186,7 @@ def install_sensor_config_routes(
                 "已发布模板校验服务不可用，暂不能保存配置。",
             )
         try:
-            decision = await asyncio.to_thread(published_template_validator, configuration)
+            decision = await asyncio.to_thread(published_template_validator, configuration, gateway_id)
             if inspect.isawaitable(decision):
                 decision = await decision
         except MetadataRepositoryError as error:
@@ -273,7 +277,7 @@ def install_sensor_config_routes(
         principal=write_dependency,
     ):
         del principal  # Dependency execution is the authentication/CSRF boundary.
-        await require_published_templates(payload.desired)
+        await require_published_templates(payload.desired, str(gateway_id))
         key = idempotency_key(request)
         value = await invoke(
             repository.save,

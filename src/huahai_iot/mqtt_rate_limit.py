@@ -12,8 +12,13 @@ class RateLimitDecision:
 
 
 class PostgresMQTTRateLimiter:
-    def __init__(self, connection_factory):
+    def __init__(self, connection_factory, *, channel_configuration=False):
         self._factory = connection_factory
+        if type(channel_configuration) is not bool:
+            raise ValueError("channel_configuration must be boolean")
+        self._function = (
+            "iot.mqtt_check_channel_rate_limit" if channel_configuration else "iot.mqtt_check_rate_limit"
+        )
 
     def check(self, topic: str) -> RateLimitDecision:
         if not isinstance(topic, str) or not re.fullmatch(
@@ -23,7 +28,7 @@ class PostgresMQTTRateLimiter:
         connection = self._factory()
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM iot.mqtt_check_rate_limit(%s)", (topic,))
+                cursor.execute(f"SELECT * FROM {self._function}(%s)", (topic,))
                 allowed, retry_after, reason = cursor.fetchone()
             connection.commit()
             return RateLimitDecision(allowed, float(retry_after), reason)

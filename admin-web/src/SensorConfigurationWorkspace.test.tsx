@@ -1,0 +1,101 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import SensorConfigurationWorkspace, { type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
+import type { Gateway, Station } from './types'
+const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
+vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
+const station: Station = { id: 'station-1', organizationId: 'org-1', code: 'S1', name: '阳江设备联调点', organization: '华海', status: 'ACTIVE', source: 'DEVICE', freshness: '', gatewayCount: 1, sensorCount: 0 }
+const gateway: Gateway = { id: 'gateway-1', stationId: station.id, nodeId: 'node-1', code: 'G1', name: '阳江盒子', stationCode: 'S1', serialNo: '', status: '正常', firmware: '', lastSeen: '', source: 'DEVICE' }
+const template: SensorTemplate = { template_id: 'soil', version: 1, source_ref: 'manual', blocks: [{ block_id: 'both', function: 3, start: 0, count: 2 }], outputs: ['temperature', 'moisture'].map((name, i) => ({ channel_key: name, metric_code: 41301 + i, unit: i ? '%VWC' : '℃', block_id: 'both', register_offset: i, data_type: 'u16', byte_order: 'AB', scale: 0.1, offset: 0, reject_negative: false })) }
+const state = { desired_revision: 0, reported_revision: null, sync_status: 'NOT_CONFIGURED', payload: null, node_id: 'node-1', binding_current: true }
+const points = [{ point_id: 'point-1', name: '一号棚' }]
+beforeEach(() => {
+  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('configuration') ? state : path.includes('sensor-model') ? { published: [{ organization_id: 'org-1', model_name: '土壤温湿度探头', template }] } : path.includes('measurement-points') ? points : []))
+  mutate.mockReset().mockResolvedValue({ added: ['asset-1'], changed: [], removed: [] })
+})
+async function openEditor(roles = ['PLATFORM_SUPER_ADMIN']) {
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={roles} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  const button = await screen.findByRole('button', { name: '新增传感器' })
+  if (roles[0] !== 'VIEWER') fireEvent.click(button)
+}
+async function fill() {
+  fireEvent.change(screen.getByLabelText('已发布型号'), { target: { value: 'soil:1' } })
+  fireEvent.change(screen.getByLabelText('安装测点'), { target: { value: 'point-1' } })
+  fireEvent.click(screen.getByRole('button', { name: '检查变更' }))
+  await screen.findByText('变更核对')
+}
+it('按实体创建多个通道，不要求用户写JSON，保存不假称设备已生效', async () => {
+  await openEditor(); await fill()
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
+  await screen.findByText(/目标配置已保存，等待盒子同步/)
+  const save = mutate.mock.calls.find(call => call[0] === '/gateways/gateway-1/configuration')!
+  expect(save[2].desired.devices).toHaveLength(1)
+  expect(save[2].desired.devices[0].channels).toHaveLength(2)
+  expect(save[2].expected_revision).toBe(0)
+  expect(screen.getByText('尚未回报')).toBeInTheDocument()
+})
+it('查看者不能新增或编辑配置', async () => {
+  await openEditor(['VIEWER'])
+  expect(screen.getByRole('button', { name: '新增传感器' })).toBeDisabled()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+it('保存结果未知时重试同一个幂等键，字段改动使预览失效', async () => {
+  await openEditor(); await fill()
+  mutate.mockRejectedValueOnce(new Error('network'))
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
+  await screen.findByRole('alert')
+  const first = mutate.mock.calls.at(-1)![3]
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
+  await waitFor(() => expect(mutate.mock.calls.at(-1)![3]).toEqual(first))
+})
+it('改变采样周期后必须重新检查变更', async () => {
+  await openEditor(); await fill()
+  fireEvent.change(screen.getByLabelText('采样周期（秒）'), { target: { value: '60' } })
+  expect(screen.getByRole('button', { name: '保存并同步' })).toBeDisabled()
+})
+it('预览不偷偷创建测点，必须明确点击独立建档动作', async () => {
+  await openEditor()
+  fireEvent.change(screen.getByLabelText('已发布型号'), { target: { value: 'soil:1' } })
+  fireEvent.change(screen.getByLabelText('安装测点'), { target: { value: 'new' } })
+  fireEvent.change(screen.getByLabelText('新测点名称'), { target: { value: '新棚' } })
+  expect(screen.getByRole('button', { name: '检查变更' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+  mutate.mockResolvedValueOnce({ point_id: 'point-new', name: '新棚' })
+  fireEvent.click(screen.getByRole('button', { name: '创建测点档案' }))
+  await screen.findByRole('option', { name: '新棚' })
+  expect(mutate.mock.calls[0][0]).toBe('/measurement-points')
+  expect(screen.getByRole('button', { name: '检查变更' })).toBeEnabled()
+})
+it('异常配置形状不能成为可编辑的空配置', () => {
+  expect(usableConfiguration({})).toBe(false)
+  expect(usableConfiguration({ node_id: 'n', buses: [], devices: [] })).toBe(false)
+  expect(usableConfiguration({ node_id: 'n', buses: [{ bus_id: 'bus', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [{}] })).toBe(false)
+})
+it('服务不可用不会显示已保存或假空配置', async () => {
+  read.mockRejectedValue({ reasonCode: 'ADMIN_CAPABILITY_DISABLED' })
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('button', { name: '新增传感器' })).not.toBeInTheDocument()
+})
+it('切换基地后丢弃旧请求返回', async () => {
+  let resolve!: (value: unknown) => void
+  read.mockImplementationOnce(() => new Promise(r => { resolve = r }))
+  const { rerender } = render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={[]} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  rerender(<SensorConfigurationWorkspace station={{ ...station, id: 'station-2', code: 'S2' }} gateways={[]} roles={[]} />)
+  await act(async () => resolve(state))
+  expect(screen.queryByText('后台目标版本')).not.toBeInTheDocument()
+})
+it('测点修改后把旧读数标成旧绑定采样，不冒充新测点数据', async () => {
+  const config = { node_id: 'node-1', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [{ asset_id: 'p1', point_id: 'point-2', bus_id: 'rs485-1', modbus_address: 1, interval_seconds: 30, enabled: true, template, channels: [{ channel_id: 'c1', channel_key: 'temperature', binding_revision: 2, enabled: true }] }] }
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('/configuration') ? { ...state, desired_revision: 2, reported_revision: 1, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(config) }
+    : path.includes('sensor-model') ? { published: [{ organization_id: 'org-1', model_name: '探头', template }] }
+    : path.includes('measurement-points') ? [...points, { point_id: 'point-2', name: '二号棚' }]
+    : path.includes('channel-telemetry') ? [{ channel_id: 'c1', point_id: 'point-1', asset_id: 'p1', value: 28.2, unit: '℃', observed_at_ms: Date.now(), binding_revision: 1, config_revision: 1 }]
+    : { channels: [] }))
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={[]} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  expect(await screen.findByText(/旧绑定采样（一号棚）/)).toHaveTextContent('不是当前目标绑定的新读数')
+  expect(screen.getByText('二号棚')).toBeInTheDocument()
+})

@@ -48,7 +48,7 @@ location = /api/iot/v1/stations {
     proxy_pass http://127.0.0.1:8080;
 }
 
-location ~ "^/api/iot/v1/stations/[A-Za-z0-9_-]{1,128}/(latest|series|inspections|decision-advice|aquaculture)$" {
+location ~ "^/api/iot/v1/stations/[A-Za-z0-9_-]{1,128}/(latest|series|inspections|decision-advice|aquaculture|channels)$" {
     limit_except GET { deny all; }
     proxy_pass http://127.0.0.1:8080;
 }

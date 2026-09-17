@@ -1,4 +1,4 @@
-import { HuahaiDashboardClient } from "./huahai-dashboard-client.js?v=20260917-refresh30";
+import { HuahaiDashboardClient } from "./huahai-dashboard-client.js?v=20260917-channel-read";
 
 const LIVE_REFRESH_SECONDS = 30;
 
@@ -413,6 +413,9 @@ let liveRetryAttempt = 0;
 let liveRetrySiteKey = null;
 const liveLatestBySite = new Map();
 const liveSeriesBySite = new Map();
+const liveChannelLatestBySite = new Map();
+const liveChannelSeriesBySite = new Map();
+const liveActiveV2NodesBySite = new Map();
 let liveMetricsByCode = new Map();
 let activeMapProjection = null;
 const mapViewState = {
@@ -730,6 +733,7 @@ let metricRotationPaused = window.matchMedia("(prefers-reduced-motion: reduce)")
 let metricRotationAfter = Date.now() + METRIC_ROTATION_MS;
 
 function selectedMetrics(site) {
+  if (site.channelMode) return site.metrics;
   if (!selectedCapability) return site.metrics;
   const snapshot = (site.demoCapabilities ?? []).find(item => item.category === selectedCapability);
   if (!snapshot) return [];
@@ -951,7 +955,7 @@ function registerLiveStation(station) {
       name: station.name || id, type: '现场基地', location: '', state: 'planned',
       stateLabel: '等待数据', summary: '', updated: '暂无实时观测', gateways: 0,
       connectedCapabilities: [], metrics: [], series: {}, alerts: [], quality: [], advice: [],
-      qualityAvailable: false, adviceAvailable: false, demoCapabilities: [],
+      qualityAvailable: false, adviceAvailable: false, demoCapabilities: [], channelMode: false,
     };
     const option = document.createElement('option');
     option.value = key;
@@ -968,6 +972,7 @@ function applyLiveStationCatalog(stations) {
   stations.forEach(registerLiveStation);
   Object.keys(siteApiStationIds).forEach((siteKey) => {
     const site = sites[siteKey];
+    const channelMode = site.channelMode === true;
     site.demoCapabilities = [];
     site.state = "planned";
     site.stateLabel = "规划中";
@@ -977,6 +982,8 @@ function applyLiveStationCatalog(stations) {
     site.connectedCapabilities = [];
     site.metrics = [];
     site.series = {};
+    site.channelMode = channelMode;
+    site.activeV2Nodes = channelMode ? (site.activeV2Nodes ?? []) : [];
   });
 
   stations.forEach((station) => {
@@ -1032,7 +1039,126 @@ function applyLiveStationCatalog(stations) {
   renderOverview();
 }
 
+function normalizeChannelRecord(record) {
+  if (!record || typeof record !== "object"
+    || typeof record.gateway_id !== "string" || !record.gateway_id
+    || typeof record.channel_id !== "string" || !record.channel_id
+    || typeof record.channel_key !== "string" || !record.channel_key
+    || typeof record.metric_name !== "string" || !record.metric_name
+    || typeof record.unit !== "string"
+    || !Number.isInteger(record.metric_code) || !Number.isFinite(Number(record.value))
+    || !Number.isInteger(record.observed_at_ms) || record.observed_at_ms <= 0
+    || !Number.isInteger(record.interval_seconds) || record.interval_seconds <= 0
+    || typeof record.quality !== "string" || typeof record.source_type !== "string") return null;
+  return { ...record, streamKey: `${record.gateway_id}:${record.channel_id}`, code: record.metric_code, value: Number(record.value) };
+}
+
+function applyLiveChannelMetrics(siteKey) {
+  const site = sites[siteKey];
+  const latestByChannel = liveChannelLatestBySite.get(siteKey) ?? new Map();
+  const selected = [...latestByChannel.values()].sort((left, right) => (
+    String(left.channel_id).localeCompare(String(right.channel_id))
+  ));
+  site.connectedCapabilities = liveCapabilities(selected);
+  site.metrics = selected.map((record, index) => {
+    const ageSeconds = (Date.now() - record.observed_at_ms) / 1000;
+    const interval = Number(record.interval_seconds) || LIVE_REFRESH_SECONDS;
+    const freshness = ageSeconds < -300
+      ? "时间异常"
+      : ageSeconds > interval * 3
+        ? "数据过期"
+        : "数据新鲜";
+    const point = record.point_label || record.point_id || record.asset_id || record.channel_id;
+    return {
+      key: `channel-${record.streamKey}`,
+      streamKey: record.streamKey,
+      channelId: record.channel_id,
+      channelKey: record.channel_key,
+      code: record.code,
+      label: `${point} · ${record.metric_name}`,
+      value: record.value,
+      digits: liveMetricDigits(record.code, record.value),
+      unit: record.unit === "—" ? "" : record.unit,
+      observedAtMs: record.observed_at_ms,
+      observed: formatLiveAge(ageSeconds),
+      displayInterval: formatLiveInterval(interval),
+      displayIntervalMinutes: interval / 60,
+      freshness,
+      qualityLabel: record.quality === "GOOD" ? "" : (qualityLabels[record.quality] || "数据待核验"),
+      color: liveMetricColors[index % liveMetricColors.length],
+    };
+  });
+  const seriesByChannel = liveChannelSeriesBySite.get(siteKey) ?? new Map();
+  site.series = Object.fromEntries(site.metrics.map((metric) => [
+    metric.key,
+    (seriesByChannel.get(metric.streamKey) ?? []).map((record) => Number(record.value)),
+  ]));
+  if (selected.length > 0) {
+    const newest = Math.max(...selected.map((record) => record.observed_at_ms));
+    site.updated = `最近观测 ${formatLiveAge((Date.now() - newest) / 1000)}`;
+    site.state = "online";
+    const generatedOnly = selected.every((record) => record.source_type === "TEST_GENERATOR");
+    if (generatedOnly) site.stateLabel = "联调数据";
+    else if (site.stateLabel !== "已接入") site.stateLabel = "数据待验收";
+  }
+}
+
+function applyLiveChannelSnapshot(siteKey, channelRead) {
+  if (!channelRead || typeof channelRead !== "object"
+    || !Array.isArray(channelRead.latest) || !Array.isArray(channelRead.trends)
+    || !Array.isArray(channelRead.active_v2_nodes)
+    || channelRead.station_id !== siteApiStationIds[siteKey]) {
+    throw new Error("channel read snapshot is invalid");
+  }
+  const latestByChannel = new Map();
+  channelRead.latest.forEach((raw) => {
+    const record = normalizeChannelRecord(raw);
+    if (!record || latestByChannel.has(record.streamKey)) throw new Error("channel read latest is invalid");
+    latestByChannel.set(record.streamKey, record);
+  });
+  const seriesByChannel = new Map();
+  channelRead.trends.forEach((raw) => {
+    const record = normalizeChannelRecord(raw);
+    if (!record) throw new Error("channel read trend is invalid");
+    const values = seriesByChannel.get(record.streamKey) ?? [];
+    values.push(record);
+    if (values.length <= 120) seriesByChannel.set(record.streamKey, values);
+  });
+  if (!channelRead.active_v2_nodes.every((node) => typeof node === "string" && node.length > 0)) {
+    throw new Error("channel read active nodes are invalid");
+  }
+  liveChannelLatestBySite.set(siteKey, latestByChannel);
+  liveChannelSeriesBySite.set(siteKey, seriesByChannel);
+  liveActiveV2NodesBySite.set(siteKey, [...new Set(channelRead.active_v2_nodes)]);
+  sites[siteKey].channelMode = true;
+  sites[siteKey].activeV2Nodes = [...new Set(channelRead.active_v2_nodes)];
+  applyLiveMetrics(siteKey);
+}
+
+function clearLegacyCurrentForActiveNodes(siteKey, activeNodes) {
+  const legacy = liveLatestBySite.get(siteKey);
+  if (!legacy || !Array.isArray(activeNodes)) return;
+  const active = new Set(activeNodes);
+  for (const [key, record] of legacy.entries()) {
+    if (record && active.has(record.node_id)) legacy.delete(key);
+  }
+}
+
 function applyLiveMetrics(siteKey) {
+  const site = sites[siteKey];
+  if (!site.channelMode) return applyLegacyMetrics(siteKey);
+  clearLegacyCurrentForActiveNodes(siteKey, site.activeV2Nodes);
+  applyLegacyMetrics(siteKey);
+  const legacyMetrics = site.metrics;
+  const legacySeries = site.series;
+  const legacyCapabilities = site.connectedCapabilities;
+  applyLiveChannelMetrics(siteKey);
+  site.metrics.push(...legacyMetrics);
+  site.series = { ...legacySeries, ...site.series };
+  site.connectedCapabilities = [...new Set([...legacyCapabilities, ...site.connectedCapabilities])];
+}
+
+function applyLegacyMetrics(siteKey) {
   const site = sites[siteKey];
   const latestByCode = liveLatestBySite.get(siteKey) ?? new Map();
   const priority = liveMetricPriorities[siteKey] ?? [];
@@ -1102,15 +1228,21 @@ function applyLiveMetrics(siteKey) {
 function applyLiveSnapshot(siteKey, snapshot) {
   metricRegistryCount = snapshot.metrics.length;
   liveMetricsByCode = new Map(snapshot.metrics.map((metric) => [metric.code, metric]));
-  liveLatestBySite.set(siteKey, new Map(snapshot.latest.map((record) => [record.code, record])));
   applyLiveStationCatalog(snapshot.stations);
+  liveLatestBySite.set(siteKey, new Map(snapshot.latest.map((record) => [record.code, record])));
+  if (snapshot.channelRead) {
+    clearLegacyCurrentForActiveNodes(siteKey, snapshot.channelRead.active_v2_nodes);
+    applyLiveChannelSnapshot(siteKey, snapshot.channelRead);
+  }
   const groupedSeries = new Map();
-  snapshot.trends.forEach((record) => {
-    const values = groupedSeries.get(record.code) ?? [];
-    values.push(record);
-    groupedSeries.set(record.code, values);
-  });
-  liveSeriesBySite.set(siteKey, groupedSeries);
+  {
+    snapshot.trends.forEach((record) => {
+      const values = groupedSeries.get(record.code) ?? [];
+      values.push(record);
+      groupedSeries.set(record.code, values);
+    });
+    liveSeriesBySite.set(siteKey, groupedSeries);
+  }
   sites[siteKey].quality = snapshot.inspections;
   sites[siteKey].advice = snapshot.advice;
   sites[siteKey].qualityAvailable = snapshot.inspectionsAvailable !== false;
@@ -1126,12 +1258,24 @@ function applyLiveSnapshot(siteKey, snapshot) {
 }
 
 function handleLiveDelta(siteKey, event) {
+  if (event.event === "channels.snapshot") {
+    if (Array.isArray(event.legacyLatest)) {
+      liveLatestBySite.set(siteKey, new Map(event.legacyLatest.map(record => [record.code, record])));
+    }
+    clearLegacyCurrentForActiveNodes(siteKey, event.channels?.active_v2_nodes);
+    applyLiveChannelSnapshot(siteKey, event.channels);
+    window.__dashboardV2Audit.dataSource = "ecs-api";
+    window.__dashboardV2Audit.lastError = null;
+    if (selectedSiteKey === siteKey) renderSite(siteKey, false);
+    return;
+  }
   if (event.event === "stations.snapshot") {
     applyLiveStationCatalog(event.stations);
     renderSite(selectedSiteKey, false);
     return;
   }
   if (event.event === "telemetry.snapshot") {
+    if (sites[siteKey].channelMode) return;
     const latestByCode = liveLatestBySite.get(siteKey) ?? new Map();
     event.latest.forEach((record) => latestByCode.set(record.code, record));
     liveLatestBySite.set(siteKey, latestByCode);
@@ -1150,6 +1294,7 @@ function handleLiveDelta(siteKey, event) {
     return;
   }
   if (event.event === "telemetry.persisted") {
+    if (sites[siteKey].channelMode) return;
     const seriesByCode = liveSeriesBySite.get(siteKey) ?? new Map();
     const values = seriesByCode.get(event.code) ?? [];
     values.push(event);
@@ -1191,10 +1336,14 @@ function handleLiveError(error, context = { channel: "rest" }) {
   if (affectedSite) {
     affectedSite.state = "unavailable";
     affectedSite.stateLabel = "等待数据";
-    affectedSite.updated = "数据连接中断";
+    const observedTimes = affectedSite.metrics
+      .map((metric) => Number(metric.observedAtMs))
+      .filter(Number.isFinite);
+    affectedSite.updated = observedTimes.length > 0
+      ? `最近观测 ${formatLiveAge((Date.now() - Math.max(...observedTimes)) / 1000)}`
+      : "数据连接中断";
     affectedSite.metrics.forEach((metric) => {
       metric.freshness = "数据暂不可用";
-      metric.observed = "更新时间未知";
     });
     if (selectedSiteKey === liveClientSiteKey) renderSite(selectedSiteKey, false);
   }

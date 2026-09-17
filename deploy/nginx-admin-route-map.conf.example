@@ -3,6 +3,36 @@
 # pairs remain 0 and are rejected before proxying. Query strings are excluded
 # because the key uses $uri rather than $request_uri.
 map "$request_method:$uri" $huahai_admin_route_allowed {
+    # Optional sensor-management routes; API feature flag still gates these.
+    "~^GET:/api/iot/admin/v1/sensor-document-batches$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-document-batches$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-document-batches/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-document-batches/[A-Za-z0-9_.:-]{1,128}/extract$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-model-templates$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^PATCH:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-model-templates/[A-Za-z0-9_.:-]{1,128}/versions/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-model-templates/drafts$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}/publish$" 1;
+    "~^GET:/api/iot/admin/v1/gateway-app-releases$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/application-state$" 1;
+    "~^GET:/api/iot/admin/v1/gateway-app-releases/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/gateway-app-deployments/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/gateway-app-deployments$" 1;
+    "~^POST:/api/iot/admin/v1/gateway-app-deployments/[A-Za-z0-9_.:-]{1,128}/rollback$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/configuration$" 1;
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/configuration$" 1;
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/configuration/preview$" 1;
+    "~^GET:/api/iot/admin/v1/measurement-points$" 1;
+    "~^POST:/api/iot/admin/v1/measurement-points$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-telemetry$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/runtime-status$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-documents$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-documents$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/content$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/extract$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-document-extractions/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^GET:/api/iot/admin/v1/mqtt/stations/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/mqtt/requests$" 1;
     "~^POST:/api/iot/admin/v1/mqtt/requests/[A-Za-z0-9_.:-]{1,128}/review$" 1;

@@ -9,6 +9,9 @@ import { AlertWorkspace } from './AlertWorkspace'
 import DemoCapabilities from './DemoCapabilities'
 import { AquacultureWorkspace } from './AquacultureWorkspace'
 import MqttWorkspace from './MqttWorkspace'
+import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
+import SensorTemplateWorkspace from './SensorTemplateWorkspace'
+import GatewayApplicationWorkspace from './GatewayApplicationWorkspace'
 import { UserWorkspace } from './UserWorkspace'
 import ProtocolWorkspace from './ProtocolWorkspace'
 import { CalibrationWorkspace } from './CalibrationWorkspace'
@@ -16,7 +19,7 @@ import { ReviewWorkspace } from './ReviewWorkspace'
 import { sessionCoordinator } from './api/sessionCoordinator'
 import type { Advice, AdminJob, AdminSnapshot, AuthenticatedUser, FeedingPlan, Gateway, Sensor, Station } from './types'
 
-type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'feeding' | 'audit'
+type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'feeding' | 'audit'
 type Detail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string } | null
 const AdminRoleContext = createContext<string[]>([])
 const ServerBindingContext = createContext<Record<string, Record<string, unknown>>>({})
@@ -32,7 +35,7 @@ const sessionEnded = (reason: unknown) => {
 const nav: Array<{ group: string; entries: Array<[Page, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
   { group: '组织与权限', entries: [['identity', '用户、角色与会话'], ['organizations', '经营主体']] },
-  { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器']] },
+  { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '传感器型号模板'], ['gateway-apps', '采集程序升级']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
   { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
@@ -685,6 +688,12 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
     <AssetWorkspace key={`gateways-${selectedStation?.code}`} kind="gateways" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} maintenance={key => <><p>真实设备认证接入仍需单独配置。已有批准申请由系统关联，不手填申请编号或校验码。</p><MutationPanel title="隔离网关" path={`/gateways/${encodeURIComponent(key)}/quarantine`} version={data.gateways.find(g => g.code === key)?.version} fields={[{ name: 'reason', label: '隔离原因', required: true }]} highRisk impact="暂停所选网关接入解释" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} />{['activate', 'revoke'].map(action => <MutationPanel key={action} title={action === 'activate' ? '应用网关激活申请' : '应用网关撤销申请'} path={`/gateways/${key}/${action}`} fields={[{ name: 'change_request_id', label: '批准申请', required: true }, { name: 'payload_hash', label: '系统内容绑定', required: true }]} highRisk impact="执行已有批准申请" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'])} onSuccess={onRefresh} />)}</>} />
   ) : page === 'mqtt' ? (
     <MqttWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
+  ) : page === 'sensor-config' ? (
+    <SensorConfigurationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} metrics={data.protocolMetrics} />
+  ) : page === 'sensor-templates' ? (
+    <SensorTemplateWorkspace station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} />
+  ) : page === 'gateway-apps' ? (
+    <GatewayApplicationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensors' ? (
     <><DemoCapabilities key={selectedStation?.code} station={selectedStation} telemetry={scopedData.telemetry} />
     <AssetWorkspace key={`sensors-${selectedStation?.code}`} kind="sensors" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} maintenance={key => { const sensor = data.sensors.find(s => s.code === key); return sensor && <><MutationPanel title="变更传感器状态" path={`/sensors/${encodeURIComponent(key)}/transition`} version={sensor.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="改变所选传感器档案状态" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} /><CalibrationWorkspace sensor={sensor} roles={user.roles} onRefresh={onRefresh} /></> }} />

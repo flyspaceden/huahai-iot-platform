@@ -60,14 +60,21 @@ class Credential:
         return cls(secrets.token_urlsafe(32))
 
 
-def device_acls(node):
+def device_acls(node, *, control_enabled=False):
+    if type(control_enabled) is not bool:
+        raise ValueError("control_enabled must be boolean")
     root = f"huahai/v1/devices/{node}"
-    return [
+    result = [
         {"acltype": "publishClientSend", "topic": root + "/telemetry", "allow": True},
         {"acltype": "publishClientSend", "topic": root + "/status", "allow": True},
         {"acltype": "subscribeLiteral", "topic": root + "/receipts", "allow": True},
         {"acltype": "publishClientReceive", "topic": root + "/receipts", "allow": True},
     ]
+    if control_enabled:
+        from .config_dispatch import control_acls
+
+        result.extend(control_acls(node))
+    return result
 
 
 class MqttIdentityLifecycle:
@@ -78,8 +85,11 @@ class MqttIdentityLifecycle:
         AND s.status='ACTIVE' AND o.status='ACTIVE' AND s.data_truth='TEST_ONLY'
         AND s.source_type='TEST_GENERATOR' AND NOT s.field_telemetry_verified"""
 
-    def __init__(self, connect, broker):
+    def __init__(self, connect, broker, *, control_enabled=False):
+        if type(control_enabled) is not bool:
+            raise ValueError("control_enabled must be boolean")
         self.connect, self.broker = connect, broker
+        self.control_enabled = control_enabled
 
     def _eligible(self, connection, desired):
         if desired.source_policy == "TEST_ONLY":
@@ -111,6 +121,8 @@ class MqttIdentityLifecycle:
     def apply(self, desired: ApprovedIdentity, credential: Credential | None = None):
         desired.validate()
         active = desired.active and desired.expires_at > datetime.now(UTC)
+        if active:
+            device_acls(desired.node_id, control_enabled=self.control_enabled)
         if active and (
             not isinstance(credential, Credential) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", credential.value)
         ):
@@ -125,6 +137,7 @@ class MqttIdentityLifecycle:
                     "version": desired.credential_version,
                     "expires": desired.expires_at.isoformat(),
                     "active": desired.active,
+                    **({"control_enabled": True} if self.control_enabled else {}),
                     "credential_hash": hashlib.sha256(credential.value.encode()).hexdigest()
                     if credential
                     else None,
@@ -304,13 +317,15 @@ class MqttIdentityLifecycle:
         role = "hh-device-" + d.gateway_id.hex + "-v" + str(d.credential_version)
         roles = b.request("listRoles", count=-1).get("data", {}).get("roles", [])
         if role not in [r if isinstance(r, str) else r.get("rolename") for r in roles]:
-            b.request("createRole", rolename=role, acls=device_acls(d.node_id))
+            b.request(
+                "createRole", rolename=role, acls=device_acls(d.node_id, control_enabled=self.control_enabled)
+            )
         role_info = b.request("getRole", rolename=role)["data"]["role"]
 
         def norm(acls):
             return {(x["acltype"], x["topic"], x["allow"], x.get("priority", 0)) for x in acls}
 
-        if norm(role_info["acls"]) != norm(device_acls(d.node_id)):
+        if norm(role_info["acls"]) != norm(device_acls(d.node_id, control_enabled=self.control_enabled)):
             raise IdentitySyncError("Role ACL mismatch")
         b.request("addClientRole", username=d.username, rolename=role)
         b.request("setClientPassword", username=d.username, password=credential.value)

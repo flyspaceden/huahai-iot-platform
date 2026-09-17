@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .advice import AdviceError, AdviceStatus, is_dashboard_visible
 from .auth import DemoAdminGuard, Principal, TestIngestGuard
+from .channel_read import ChannelReadError, ChannelReadRepository
 from .config import Settings
 from .database import TDengineQueryError
 from .demo_generator import ProtocolCadenceGenerator
@@ -246,6 +248,26 @@ def create_app(
         else:
             current_repository = repository or InMemoryPlatformRepository()
             platform = PlatformService(current_settings, current_repository)
+    channel_read_enabled = os.getenv("HUAI_SENSOR_CONFIG_ENABLED", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    channel_reader = None
+    if channel_read_enabled:
+        channel_reader = (
+            getattr(current_repository, "channel_read_repository", None)
+            or getattr(current_repository, "channel_public_read_repository", None)
+            or getattr(current_repository, "channel_reader", None)
+        )
+        if channel_reader is None and database_runtime is not None:
+            # The database runtime already owns the password-free connection
+            # factory.  Reuse it; the deployment DSN must resolve to
+            # huahai_runtime, which has only the fixed read RPC privilege.
+            channel_reader = ChannelReadRepository(
+                database_runtime.inbox._connection_factory  # noqa: SLF001
+            )
     guard = DemoAdminGuard(current_settings)
     test_ingest_guard = TestIngestGuard(current_settings)
     worker_state: dict[str, Any] = {
@@ -538,6 +560,27 @@ def create_app(
             telemetry_view(item)
             for item in values
         ]
+
+    @app.get("/api/iot/v1/stations/{station_id}/channels")
+    async def channel_read(
+        station_id: str,
+        max_points_per_channel: Annotated[int, Query(ge=1, le=120)] = 120,
+    ):
+        if not channel_read_enabled:
+            raise HTTPException(status_code=404, detail="CHANNEL_READ_DISABLED")
+        if channel_reader is None or not callable(getattr(channel_reader, "read", None)):
+            raise HTTPException(status_code=503, detail="CHANNEL_READ_UNAVAILABLE")
+        try:
+            value = await asyncio.to_thread(
+                channel_reader.read,
+                station_id,
+                max_points_per_channel=max_points_per_channel,
+            )
+        except ChannelReadError as error:
+            raise HTTPException(status_code=error.status_code, detail=error.reason_code) from error
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="CHANNEL_READ_UNAVAILABLE") from error
+        return JSONResponse(content=value, headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/iot/v1/stations/{station_id}/series")
     async def series(

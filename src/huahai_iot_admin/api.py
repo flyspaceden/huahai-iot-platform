@@ -78,6 +78,7 @@ class AdminSettings:
     session_cookie_name: str = SESSION_COOKIE
     mfa_cookie_name: str = MFA_COOKIE
     require_login_mfa: bool = True
+    sensor_config_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.allowed_origins:
@@ -328,6 +329,7 @@ def create_admin_app(
     repository: AdminRepository | None = None,
     settings: AdminSettings | None = None,
     now: Callable[[], datetime] | None = None,
+    sensor_extraction_provider: Any = None,
 ) -> FastAPI:
     """Build the isolated administration API.
 
@@ -341,10 +343,9 @@ def create_admin_app(
 
     def configured_user_json(user: AdminUser) -> dict[str, Any]:
         value = _user_json(user)
-        value["mfa_assurance_required"] = (
-            current_settings.require_login_mfa and user.requires_mfa
-        )
+        value["mfa_assurance_required"] = current_settings.require_login_mfa and user.requires_mfa
         return value
+
     clock = now or _utc_now
     dummy_password_hash = hash_admin_password(new_opaque_token())
     app = FastAPI(title="Huahai IoT Admin API", version="0.4.0-phase4-memory")
@@ -1823,6 +1824,61 @@ def create_admin_app(
         api_error=AdminApiError,
         success=_success,
     )
+    if current_settings.sensor_config_enabled:
+        from huahai_iot.sensor_configuration import CapabilityProfile
+
+        from .app_release_api import install_app_release_routes
+        from .app_release_repository import AppReleaseRepository
+        from .sensor_catalog_api import install_sensor_catalog_routes
+        from .sensor_catalog_repository import SensorTemplateCatalogRepository
+        from .sensor_config_api import install_sensor_config_routes
+        from .sensor_config_repository import SensorConfigurationRepository
+        from .sensor_document_api import install_sensor_document_routes
+        from .sensor_document_repository import SensorDocumentRepository
+        from .sensor_workspace_api import SensorWorkspaceRepository, install_sensor_workspace_routes
+
+        if not callable(getattr(repo, "_protected_rpc", None)):
+            raise RuntimeError("sensor configuration requires the protected PostgreSQL repository")
+        catalog = SensorTemplateCatalogRepository(repo)
+        workspace = SensorWorkspaceRepository(repo)
+
+        def validate_templates(configuration, gateway_id):
+            gateway = repo.get_gateway(gateway_id)
+            if gateway is None or gateway.node_id != configuration.node_id:
+                return False
+            station = repo.get_station(gateway.station_id)
+            if station is None:
+                return False
+            points = {point["point_id"] for point in workspace.points(str(station.station_id))}
+            if any(device.point_id not in points for device in configuration.devices):
+                return False
+            return catalog.validate_published_templates(
+                configuration, organization_id=station.organization_id
+            )
+
+        common = dict(
+            authenticated_dependency=authenticated_dependency,
+            write_dependency=write_dependency,
+            api_error=AdminApiError,
+            success=_success,
+        )
+        install_sensor_catalog_routes(app, repository=catalog, **common)
+        install_app_release_routes(app, repository=AppReleaseRepository(repo), **common)
+        install_sensor_config_routes(
+            app,
+            repository=SensorConfigurationRepository(
+                repo, CapabilityProfile(max_buses=1), require_device_profile=True
+            ),
+            published_template_validator=validate_templates,
+            **common,
+        )
+        install_sensor_workspace_routes(app, repository=workspace, **common)
+        install_sensor_document_routes(
+            app,
+            repository=SensorDocumentRepository(repo),
+            extraction_provider=sensor_extraction_provider,
+            **common,
+        )
     return app
 
 

@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState } from 'react'
+import { adminApi } from './api'
+import { AssetDialog } from './AssetWorkspace'
+import type { ProtocolMetric, Station } from './types'
+import type { SensorOutput, SensorTemplate } from './SensorConfigurationWorkspace'
+import SensorDocumentUploader from './SensorDocumentUploader'
+import './sensor-configuration.css'
+
+type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Array<{ kind: string; sha256: string; source_ref: string; excerpt: string; evidence_id?: string }>; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
+type Published = { organization_id: string; model_name: string; manufacturer: string; template: SensorTemplate }
+type Catalog = { published: Published[]; drafts: Draft[] }
+type Block = SensorTemplate['blocks'][number]
+const id = () => crypto.randomUUID()
+const hashText = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map(n => n.toString(16).padStart(2, '0')).join('')
+const describeError = (error: unknown) => {
+  const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
+  return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : `操作未完成，请核对来源、指标定义及样例报文。${code ? `（${code}）` : ''}`
+}
+export function usableTemplate(value: unknown): SensorTemplate | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const item = value as SensorTemplate
+  if (typeof item.template_id !== 'string' || typeof item.source_ref !== 'string' || !Number.isInteger(item.version) || !Array.isArray(item.blocks) || !item.blocks.length || !Array.isArray(item.outputs)) return undefined
+  if (!item.blocks.every(b => b && typeof b.block_id === 'string' && [b.function, b.start, b.count].every(Number.isInteger))) return undefined
+  if (!item.outputs.every(o => o && ['channel_key','unit','block_id','data_type','byte_order'].every(k => typeof o[k as keyof SensorOutput] === 'string') && [o.metric_code,o.register_offset,o.scale,o.offset].every(v => typeof v === 'number' && Number.isFinite(v)) && typeof o.reject_negative === 'boolean')) return undefined
+  return item
+}
+
+export default function SensorTemplateWorkspace({ station, metrics, roles }: { station?: Station; metrics: ProtocolMetric[]; roles: string[] }) {
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [error, setError] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const [editor, setEditor] = useState<{ published?: Published; draft?: Draft } | null>(null)
+  const scopeGeneration = useRef(0)
+  const editorRequest = useRef(0)
+  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  useEffect(() => {
+    let active = true; scopeGeneration.current++; setCatalog(null); setError(''); setEditor(null)
+    if (!station?.organizationId || adminApi.mode !== 'api') return
+    adminApi.read<Catalog>(`/sensor-model-templates?organization_id=${encodeURIComponent(station.organizationId)}`).then(value => { if (active) setCatalog(value) }).catch(reason => { if (active) setError(describeError(reason)) })
+    return () => { active = false }
+  }, [station?.organizationId, refresh])
+  const published = catalog?.published.filter(p => p.organization_id === station?.organizationId) ?? []
+  const drafts = catalog?.drafts.filter(d => d.organization_id === station?.organizationId && d.status === 'DRAFT') ?? []
+  const openDraft = async (draftId: string) => {
+    const generation = scopeGeneration.current; const request = ++editorRequest.current
+    try { const value = await adminApi.read<Draft>(`/sensor-model-templates/drafts/${draftId}`); if (generation === scopeGeneration.current && request === editorRequest.current && value.organization_id === station?.organizationId) setEditor({ draft: value }) }
+    catch (reason) { if (generation === scopeGeneration.current && request === editorRequest.current) setError(describeError(reason)) }
+  }
+  const editGeneration = scopeGeneration.current
+  return <section className="page-section collection-workspace">
+    <header className="page-title"><div><h1>传感器型号模板</h1><p>把说明书变成可核对的读取规则。发布模板不等于现场传感器已通过标定。</p></div><button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新模板</button></header>
+    {error && <p role="alert" className="form-error">{error}</p>}
+    {station?.organizationId && <SensorDocumentUploader key={station.organizationId} organizationId={station.organizationId} canEdit={canEdit} onDraft={draftId => { void openDraft(draftId) }} />}
+    <div className="collection-heading"><h2>已发布型号</h2><button className="primary" disabled={!canEdit || !catalog || !station?.organizationId} onClick={() => { editorRequest.current++; setEditor({}) }}>手工建立模板</button></div>
+    <div className="table-frame"><table><thead><tr><th>厂家 / 型号</th><th>版本</th><th>采集指标</th><th>操作</th></tr></thead><tbody>{published.map(item => <tr key={`${item.template.template_id}:${item.template.version}`}><td>{item.manufacturer} / {item.model_name}</td><td>{item.template.version}</td><td>{item.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key} (${o.unit})`).join('、')}</td><td><button className="secondary" disabled={!canEdit} onClick={() => { editorRequest.current++; setEditor({ published: item }) }}>建立新版本</button></td></tr>)}</tbody></table></div>
+    <h2 className="collection-heading">待核对草稿</h2>{drafts.map(draft => <div className="mutation-panel" key={draft.draft_id}><strong>{draft.manufacturer} / {draft.model_name}</strong><p>{draft.unresolved_issues.length ? `有 ${draft.unresolved_issues.length} 项待解决问题` : '等待来源与样例确认'}</p><button className="secondary" disabled={!canEdit} onClick={() => { void openDraft(draft.draft_id) }}>核对草稿</button></div>)}
+    {catalog && !published.length && !drafts.length && <p>暂无模板。可先根据说明书填写寄存器表，再用一条实际回复验证。</p>}
+    {editor && station?.organizationId && <TemplateEditor key={editor.draft?.draft_id ?? `${editor.published?.template.template_id ?? 'new'}:${editor.published?.template.version ?? 0}`} organizationId={station.organizationId} metrics={metrics} draft={editor.draft} published={editor.published} onClose={() => { editorRequest.current++; setEditor(null) }} onDone={() => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1) }} />}
+  </section>
+}
+
+function TemplateEditor({ organizationId, metrics, published, draft, onClose, onDone }: { organizationId: string; metrics: ProtocolMetric[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void }) {
+  const base = usableTemplate(draft?.candidate) ?? published?.template
+  const templateId = useRef(base?.template_id ?? draft?.template_id ?? id())
+  const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
+  const [modelName, setModelName] = useState(draft?.model_name ?? published?.model_name ?? '')
+  const [source, setSource] = useState(draft?.source_ref ?? base?.source_ref ?? '')
+  const [evidence, setEvidence] = useState(draft?.evidence.map(e => e.excerpt).join('\n') ?? '')
+  const [issues, setIssues] = useState(draft?.unresolved_issues.join('\n') ?? '')
+  const [blocks, setBlocks] = useState<Block[]>(base?.blocks ?? [{ block_id: 'read-1', function: 3, start: 0, count: 2 }])
+  const [outputs, setOutputs] = useState<SensorOutput[]>(base?.outputs ?? [])
+  const [samples, setSamples] = useState<Record<string, string>>(Object.fromEntries((draft?.sample_frames ?? []).map(s => [s.block_id, s.raw_hex])))
+  const [saved, setSaved] = useState<Draft | null>(draft ?? null)
+  const [dirty, setDirty] = useState(!draft)
+  const [confirmed, setConfirmed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const nonce = useRef(id())
+  const evidenceId = useRef(id())
+  const locked = useRef(false)
+  const edit = () => { setDirty(true); setConfirmed(false); nonce.current = id(); evidenceId.current = id() }
+  const version = draft?.candidate?.version ?? (published ? published.template.version + 1 : 1)
+  const saveDraft = async () => {
+    if (locked.current) return
+    locked.current = true; setBusy(true); setError('')
+    try {
+      const retained = saved?.evidence ?? draft?.evidence ?? []
+      const payload = { organization_id: organizationId, template_id: templateId.current, manufacturer, model_name: modelName, source_ref: source,
+        candidate: { template_id: templateId.current, version, source_ref: source, blocks, outputs },
+        evidence: [...retained, { evidence_id: evidenceId.current, kind: 'MANUAL', source_ref: source, sha256: await hashText(evidence), locator: '操作人核对记录', excerpt: evidence }],
+        unresolved_issues: issues.split('\n').map(v => v.trim()).filter(Boolean),
+        sample_frames: blocks.filter(b => samples[b.block_id]?.trim()).map(b => ({ sample_id: `sample-${b.block_id}`, block_id: b.block_id, raw_hex: samples[b.block_id] })) }
+      const result = saved
+        ? await adminApi.mutate<Draft>(`/sensor-model-templates/drafts/${saved.draft_id}`, 'PATCH', { ...payload, expected_revision: saved.revision }, { idempotencyKey: nonce.current })
+        : await adminApi.mutate<Draft>('/sensor-model-templates/drafts', 'POST', payload, { idempotencyKey: nonce.current })
+      setSaved(result); setDirty(false); setConfirmed(false)
+    } catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
+  }
+  const publish = async () => {
+    if (!saved || dirty || !confirmed || locked.current) return
+    locked.current = true; setBusy(true); setError('')
+    try { await adminApi.mutate(`/sensor-model-templates/drafts/${saved.draft_id}/publish`, 'POST', { expected_revision: saved.revision, confirmed: true }, { idempotencyKey: nonce.current + '-publish' }); onDone() }
+    catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
+  }
+  const blockChange = (index: number, field: keyof Block, value: number) => setBlocks(current => current.map((b, n) => n === index ? { ...b, [field]: value } : b))
+  const outputChange = (index: number, patch: Partial<SensorOutput>) => setOutputs(current => current.map((o, n) => n === index ? { ...o, ...patch } : o))
+  const sourceDocuments = [...new Set([draft?.source_ref, ...(draft?.evidence ?? []).map(item => item.source_ref)]
+    .filter((value): value is string => typeof value === 'string' && /^sensor-document:[0-9a-f-]{36}$/.test(value)))]
+  return <AssetDialog title="核对传感器读取模板" onClose={() => { if (!busy) onClose() }}>
+    <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>
+    {sourceDocuments.map((reference, index) => <details key={reference}><summary>查看原始说明书资料 {index + 1}</summary><a href={`/api/iot/admin/v1/sensor-documents/${reference.slice('sensor-document:'.length)}/content`} target="_blank" rel="noreferrer">打开这一页原文核对</a><img className="sensor-source-image" src={`/api/iot/admin/v1/sensor-documents/${reference.slice('sensor-document:'.length)}/content`} alt={`说明书资料${index + 1}，模型摘录尚待人工核对`} /></details>)}
+    {draft?.candidate && !usableTemplate(draft.candidate) && <p role="alert" className="boundary-note">识别字段尚不完整，未直接套用为读取规则。请根据原文补齐下面的字段；原候选内容仍保留在草稿记录中。</p>}
+    <fieldset className="collection-fields" disabled={busy} onChange={edit}>
+      <label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label>
+      <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label>
+      <label>说明书来源与页码<input value={source} maxLength={512} onChange={e => setSource(e.target.value)} placeholder="例如：USR-SS010-TH 说明书第2页" /></label>
+      <label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} /></label>
+      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => setSamples(current => ({ ...current, [block.block_id]: e.target.value }))} placeholder="01 03 04 …" /></label></fieldset>)}
+      <button className="secondary" type="button" disabled={blocks.length >= 32} onClick={() => { edit(); setBlocks(current => [...current, { block_id: `read-${current.length + 1}`, function: 3, start: 0, count: 1 }]) }}>增加读取块</button>
+      {outputs.map((output, index) => <fieldset key={output.channel_key}><legend>测量指标 {index + 1}</legend><label>平台指标<select value={output.metric_code} onChange={e => { const metric = metrics.find(m => m.code === e.target.value); outputChange(index, { metric_code: Number(e.target.value), unit: metric?.unit ?? '' }) }}><option value={0}>请选择指标</option>{metrics.map(metric => <option key={metric.code} value={metric.code}>{metric.name}（{metric.unit}）</option>)}</select></label>
+        <label>读取块<select value={output.block_id} onChange={e => outputChange(index, { block_id: e.target.value })}>{blocks.map((b, n) => <option key={b.block_id} value={b.block_id}>读取块 {n + 1}</option>)}</select></label><label>块内寄存器偏移<input type="number" min={0} max={124} value={output.register_offset} onChange={e => outputChange(index, { register_offset: Number(e.target.value) })} /></label>
+        <label>数值类型<select value={output.data_type} onChange={e => outputChange(index, { data_type: e.target.value, byte_order: e.target.value.endsWith('16') ? 'AB' : 'ABCD' })}>{[['u16','16位无符号整数'],['s16','16位有符号整数'],['u32','32位无符号整数'],['s32','32位有符号整数'],['f32','32位浮点数']].map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>
+        <label>字节顺序<select value={output.byte_order} onChange={e => outputChange(index, { byte_order: e.target.value })}>{(output.data_type.endsWith('16') ? ['AB','BA'] : ['ABCD','BADC','CDAB','DCBA']).map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+        <label>倍率<input type="number" step="any" value={output.scale} onChange={e => outputChange(index, { scale: Number(e.target.value) })} /></label><label>偏移量<input type="number" step="any" value={output.offset} onChange={e => outputChange(index, { offset: Number(e.target.value) })} /></label><button className="text-button" type="button" onClick={() => { edit(); setOutputs(current => current.filter((_, n) => n !== index)) }}>移除此指标</button>
+      </fieldset>)}
+      <button className="secondary" type="button" disabled={outputs.length >= 64} onClick={() => { edit(); setOutputs(current => [...current, { channel_key: `channel-${id()}`, metric_code: 0, unit: '', block_id: blocks[0].block_id, register_offset: 0, data_type: 'u16', byte_order: 'AB', scale: 1, offset: 0, reject_negative: false }]) }}>增加测量指标</button>
+      <label>尚未解决的问题（一行一项）<textarea value={issues} maxLength={4000} onChange={e => setIssues(e.target.value)} placeholder="例如：说明书的湿度单位有两种写法，待确认" /></label>
+    </fieldset>
+    {saved && !dirty && <><p role="status">草稿已保存，尚未发布。版本 {saved.revision}。</p>{saved.sample_preview && <section className="boundary-note"><strong>样例报文解码预览（不是实时采样）</strong>{saved.sample_preview.map((sample, index) => <p key={sample.sample_id ?? index}>{sample.status === 'DECODED' ? Object.entries(sample.values ?? {}).map(([channel, value]) => { const output = outputs.find(item => item.channel_key === channel); return `${metrics.find(metric => Number(metric.code) === output?.metric_code)?.name ?? channel}：${value} ${output?.unit ?? ''}` }).join('；') : `样例未通过校验：${sample.reason_code ?? '待补齐'}`}</p>)}</section>}</>}{error && <p role="alert" className="form-error">{error}</p>}
+    <label className="confirm-line"><input type="checkbox" disabled={busy || dirty || !saved || !!issues.trim()} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对原文、地址、单位、倍率和样例；知道发布不代表完成现场标定。</label>
+    <div className="mutation-footer"><button className="secondary" disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>保存草稿</button><button className="primary" disabled={busy || dirty || !saved || !confirmed || !!issues.trim()} onClick={() => { void publish() }}>确认并发布模板</button></div>
+  </AssetDialog>
+}

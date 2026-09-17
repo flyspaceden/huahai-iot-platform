@@ -1,0 +1,2 @@
+-- Run against the explicitly selected telemetry database; ms precision required.
+CREATE STABLE IF NOT EXISTS telemetry_channels (storage_ts TIMESTAMP, observed_at_ms BIGINT, `value` DOUBLE, message_id VARCHAR(128), node_id VARCHAR(128), metric_code INT, source_type VARCHAR(24), quality VARCHAR(16), config_epoch BIGINT, config_revision BIGINT, raw_frame_hex VARCHAR(510), unit NCHAR(24)) TAGS (channel_id VARCHAR(64), binding_revision BIGINT, station_id VARCHAR(36), gateway_id VARCHAR(36), asset_id VARCHAR(64), point_id VARCHAR(64));

@@ -1,0 +1,23 @@
+[Unit]
+Description=Huahai v2 channel telemetry persistence worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=huahai-channel-worker
+Group=huahai-channel-worker
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+EnvironmentFile=/etc/huahai-sensor-config/channel-worker.env
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot.channel_worker
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

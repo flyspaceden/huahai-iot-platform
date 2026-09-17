@@ -1,0 +1,312 @@
+"""Explicitly enabled MQTT control dispatcher and token-scoped HTTPS download app."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import signal
+import stat
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+
+from huahai_iot_admin.app_release_repository import AppReleaseRepository
+from huahai_iot_admin.config_dispatch_repository import ConfigDispatchRepository
+from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.sensor_report_repository import SensorReportRepository
+
+from .app_release import AppReleaseService, fixed_release_manifest_path, validate_package_path
+from .config import _env_bool
+from .config_dispatch import (
+    ConfigDispatchError,
+    ConfigDispatchService,
+    DownloadGrant,
+    GatewayHello,
+    control_topic,
+    parse_control_topic,
+)
+from .mqtt_ingest import MQTTIngestRunner, create_client
+from .mqtt_payload_adapter import _reject_constant, _unique_object
+from .runtime import postgres_connection_factory
+
+
+class FileControlKeyVault:
+    """Separate node keys, read-only; never shares MQTT/admin credentials."""
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        info = self.directory.lstat()
+        if (
+            not self.directory.is_absolute()
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077
+        ):
+            raise RuntimeError("private owned control-key directory required")
+
+    def get_control_key(self, node):
+        control_topic(node, "desired")  # validates a single safe node token
+        descriptor = os.open(self.directory / (node + ".key"), os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077
+                or info.st_nlink != 1
+                or not 64 <= info.st_size <= 66
+            ):
+                raise RuntimeError("control key material unavailable")
+            raw = os.read(descriptor, 67).strip()
+            if not re.fullmatch(rb"[0-9a-f]{64}", raw):
+                raise RuntimeError("control key material unavailable")
+            return bytes.fromhex(raw.decode("ascii"))
+        finally:
+            os.close(descriptor)
+
+
+class EphemeralGrantIssuer:
+    def issue(self, *, node, revision, payload_sha256):
+        return DownloadGrant(
+            token=secrets.token_urlsafe(32), expires_at=datetime.now(UTC) + timedelta(minutes=5)
+        )
+
+
+def service_connection_factory():
+    if not _env_bool("HUAI_SENSOR_CONFIG_ENABLED", False):
+        raise RuntimeError("remote configuration is not enabled")
+    factory = postgres_connection_factory(
+        os.getenv("HUAI_CONFIG_POSTGRES_DSN", ""), os.getenv("HUAI_CONFIG_POSTGRES_PASSWORD_FILE")
+    )
+    return factory
+
+
+def service_repository():
+    return ConfigDispatchRepository(service_connection_factory())
+
+
+def create_download_app(repository=None, release_repository=None):
+    if repository is None:
+        factory = service_connection_factory()
+        repository = ConfigDispatchRepository(factory)
+        release_repository = release_repository or AppReleaseRepository(connect_factory=factory)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.get("/api/iot/control/v1/devices/{node}/configuration/{revision}/payload")
+    async def download(request: Request, node: str, revision: int):
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer "):
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=401)
+        token = authorization[7:]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=401)
+        try:
+            control_topic(node, "desired")
+            if not 1 <= revision <= 2**63 - 1:
+                raise ValueError("invalid revision")
+            target = await asyncio.to_thread(
+                repository.get_download, node, revision, hashlib.sha256(token.encode()).hexdigest()
+            )
+        except (ConfigDispatchError, ValueError):
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=403)
+        except MetadataRepositoryError as error:
+            status = 503 if error.status_code >= 500 else 403
+            return JSONResponse({"error": "DOWNLOAD_UNAVAILABLE"}, status_code=status)
+        if target is None or target.node != node or target.revision != revision:
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=403)
+        return Response(
+            target.payload,
+            media_type="application/json",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "ETag": '"' + target.payload_sha256 + '"',
+            },
+        )
+
+    async def release_download(request, node, version, path=None):
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer ") or not re.fullmatch(
+            r"[A-Za-z0-9_-]{32,256}", authorization[7:]
+        ):
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=401)
+        if release_repository is None:
+            return JSONResponse({"error": "RELEASE_DOWNLOAD_UNAVAILABLE"}, status_code=503)
+        digest = hashlib.sha256(authorization[7:].encode()).hexdigest()
+        try:
+            fixed_release_manifest_path(node, version)
+            if path is None:
+                release = await asyncio.to_thread(release_repository.get_manifest, node, version, digest)
+                content = release.manifest_raw if release else None
+                media_type = "application/json"
+            else:
+                validate_package_path(path)
+                content = await asyncio.to_thread(release_repository.get_file, node, version, path, digest)
+                media_type = "application/octet-stream"
+        except ValueError:
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=403)
+        except MetadataRepositoryError as error:
+            return JSONResponse(
+                {"error": "RELEASE_DOWNLOAD_UNAVAILABLE"},
+                status_code=503 if error.status_code >= 500 else 403,
+            )
+        if content is None:
+            return JSONResponse({"error": "DOWNLOAD_NOT_AUTHORIZED"}, status_code=403)
+        return Response(
+            content,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.get("/api/iot/control/v1/devices/{node}/app-releases/{version}/manifest")
+    async def manifest(request: Request, node: str, version: str):
+        return await release_download(request, node, version)
+
+    @app.get("/api/iot/control/v1/devices/{node}/app-releases/{version}/files/{path:path}")
+    async def file(request: Request, node: str, version: str, path: str):
+        return await release_download(request, node, version, path)
+
+    return app
+
+
+class ControlHandler:
+    def __init__(self, service, release_service=None, report_repository=None):
+        self.service = service
+        self.release_service, self.report_repository = release_service, report_repository
+        self._budgets = {}
+
+    def cooling(self, topic):
+        # Network-thread admission only: bounded per-node control traffic.
+        # Dropping a repeated hello is not an APPLIED/STORED business ACK;
+        # desired state stays durable and the device periodically asks again.
+        try:
+            node = parse_control_topic(topic).node
+        except (ValueError, ConfigDispatchError):
+            return True
+        now = time.monotonic()
+        previous = self._budgets.get(node)
+        if previous is None:
+            if len(self._budgets) >= 1024:
+                self._budgets = {key: value for key, value in self._budgets.items() if now - value[1] < 60}
+                if len(self._budgets) >= 1024:
+                    return True
+            tokens = 16.0
+        else:
+            tokens = min(16.0, previous[0] + max(0.0, now - previous[1]) * 2.0)
+        permitted = tokens >= 1.0
+        self._budgets[node] = (tokens - 1.0 if permitted else tokens, now)
+        return not permitted
+
+    def process(self, message):
+        try:
+            if (
+                message.qos != 1
+                or message.retain
+                or type(message.payload) is not bytes
+                or len(message.payload) > 4096
+            ):
+                raise ConfigDispatchError("INVALID_CONTROL_FRAME")
+            body = json.loads(
+                message.payload, object_pairs_hook=_unique_object, parse_constant=_reject_constant
+            )
+            if not isinstance(body, dict):
+                raise ConfigDispatchError("INVALID_CONTROL_FRAME")
+            if message.topic.endswith("/hello"):
+                if self.release_service is not None:
+                    state = self.service.repository.register_hello(
+                        GatewayHello.from_mapping(body, expected_node=parse_control_topic(message.topic).node)
+                    )
+                    released = self.release_service.handle_hello(message.topic, body, state=state)
+                    if released.reason_code == "NO_PENDING_RELEASE":
+                        self.service.handle_hello(message.topic, body, state=state)
+                else:
+                    self.service.handle_hello(message.topic, body)
+            elif message.topic.endswith("/ack"):
+                if "package_sha256" in body and self.release_service is not None:
+                    self.release_service.handle_ack(message.topic, body)
+                else:
+                    self.service.handle_ack(message.topic, body)
+            elif message.topic.endswith("/reported") and self.report_repository is not None:
+                self.report_repository.handle_reported(message.topic, message.payload)
+            else:
+                raise ConfigDispatchError("UNSUPPORTED_CONTROL_FRAME")
+        except (ConfigDispatchError, ValueError, UnicodeError, RecursionError):
+            # Never echo the manifest/grant or raw document/device data.
+            logging.getLogger(__name__).warning("Invalid control frame rejected")
+        except MetadataRepositoryError as error:
+            if error.status_code >= 500:
+                raise
+            logging.getLogger(__name__).warning("Unauthorized control frame rejected")
+
+
+class ControlRunner(MQTTIngestRunner):
+    def __init__(self, client, service, release_service=None, report_repository=None):
+        super().__init__(client, None)
+        self.handler = ControlHandler(service, release_service, report_repository)
+
+    def on_connect(self, client, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            self.failed.set()
+            return
+        code, _ = client.subscribe(
+            [
+                (f"huahai/control/v1/devices/+/{suffix}", 1)
+                for suffix in (
+                    ("hello", "ack", "reported")
+                    if self.handler.report_repository is not None
+                    else ("hello", "ack")
+                )
+            ]
+        )
+        if code != 0:
+            self.failed.set()
+
+    def flush_receipts(self):
+        # Configuration acknowledgments are retained in the control journal;
+        # this runner never publishes business telemetry STORED receipts.
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--port", type=int, default=8883)
+    parser.add_argument("--client-id", required=True)
+    parser.add_argument("--username", required=True)
+    parser.add_argument("--password-file", required=True)
+    parser.add_argument("--ca-file", type=Path)
+    args = parser.parse_args()
+    factory = service_connection_factory()
+    repository = ConfigDispatchRepository(factory)
+    vault = FileControlKeyVault(os.environ["HUAI_CONTROL_KEY_DIRECTORY"])
+    client = create_client(**vars(args))
+    service = ConfigDispatchService(
+        repository, key_vault=vault, publisher=client, download_grant_issuer=EphemeralGrantIssuer()
+    )
+    release_service = AppReleaseService(
+        AppReleaseRepository(connect_factory=factory),
+        key_vault=vault,
+        publisher=client,
+        download_grant_issuer=EphemeralGrantIssuer(),
+    )
+    runner = ControlRunner(client, service, release_service, SensorReportRepository(factory))
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: runner.stopping.set())
+    try:
+        runner.run(args.host, args.port)
+    except Exception:
+        logging.getLogger(__name__).error("Control service stopped; pending targets remain durable")
+        raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    main()

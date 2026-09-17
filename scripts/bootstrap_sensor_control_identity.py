@@ -1,0 +1,174 @@
+"""Dry-run-first addition of the isolated MQTT configuration service identity.
+
+Does not rotate or reconnect an existing service client, change default ACLs,
+or grant Broker administration. Operate on verified private TLS under the shared lock.
+All passwords must already exist in private operator-managed files.
+The operator identity must be idle: pause its timer and let any existing run
+finish before borrowing its fixed client ID. The target service is not connected.
+"""
+
+import argparse
+import fcntl
+import ipaddress
+import json
+import os
+import socket
+import stat
+
+from huahai_iot.mqtt_identity import DynamicSecurityBroker
+
+SERVICE = "huahai-config-control"
+
+
+def acls():
+    entries = [
+        {
+            "acltype": "publishClientSend",
+            "topic": "huahai/control/v1/devices/+/desired",
+            "allow": True,
+            "priority": 0,
+        }
+    ]
+    for channel in ("hello", "ack", "reported"):
+        for kind in ("subscribePattern", "publishClientReceive"):
+            entries.append(
+                {
+                    "acltype": kind,
+                    "topic": f"huahai/control/v1/devices/+/{channel}",
+                    "allow": True,
+                    "priority": 0,
+                }
+            )
+    return entries
+
+
+def normalized(entries):
+    return sorted(
+        (item["acltype"], item["topic"], item["allow"], item.get("priority", 0)) for item in entries
+    )
+
+
+def reconcile(broker, password, *, apply=False):
+    defaults = broker.request("getDefaultACLAccess")["data"]["acls"]
+    if (
+        len(defaults) != 4
+        or any(item.get("allow") is not False for item in defaults)
+        or {item.get("acltype") for item in defaults}
+        != {"publishClientSend", "publishClientReceive", "subscribe", "unsubscribe"}
+    ):
+        raise ValueError("BROKER_DEFAULT_DENY_REQUIRED")
+
+    def names(command, field, key):
+        return {
+            item if isinstance(item, str) else item[key]
+            for item in broker.request(command, count=-1)["data"][field]
+        }
+
+    role_exists = SERVICE in names("listRoles", "roles", "rolename")
+    client_exists = SERVICE in names("listClients", "clients", "username")
+    if role_exists and normalized(
+        broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]
+    ) != normalized(acls()):
+        raise ValueError("CONTROL_ROLE_CONFLICT")
+    if client_exists:
+        client = broker.request("getClient", username=SERVICE)["data"]["client"]
+        if (
+            not role_exists
+            or client.get("clientid") != SERVICE
+            or client.get("groups", [])
+            or client.get("disabled", False)
+            or client.get("roles") not in ([{"rolename": SERVICE}], [{"rolename": SERVICE, "priority": 0}])
+        ):
+            raise ValueError("CONTROL_CLIENT_CONFLICT")
+        return {"status": "ALREADY_CONFIGURED", "credential_tested": False, "credential_unchanged": True}
+    if not apply:
+        return {"status": "READY_NOT_APPLIED", "credential_tested": False}
+    if not role_exists:
+        broker.request("createRole", rolename=SERVICE, acls=acls())
+    broker.request(
+        "createClient", username=SERVICE, clientid=SERVICE, password=password, roles=[{"rolename": SERVICE}]
+    )
+    result = reconcile(broker, password)
+    return {**result, "status": "CONFIGURED_NOT_STARTED", "credential_created": True}
+
+
+def secret(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or (os.geteuid() != 0 and info.st_uid != os.geteuid())
+            or info.st_nlink != 1
+            or info.st_mode & 0o077
+        ):
+            raise ValueError("PRIVATE_PASSWORD_REQUIRED")
+        value = os.read(descriptor, 513).decode("ascii").strip()
+        if not 43 <= len(value) <= 256 or any(ord(char) < 33 or ord(char) > 126 for char in value):
+            raise ValueError("PRIVATE_PASSWORD_REQUIRED")
+        return value
+    finally:
+        os.close(descriptor)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--expected-private-address", required=True)
+    parser.add_argument("--port", type=int, default=8883)
+    for name in (
+        "ca-file",
+        "operator-username",
+        "operator-client-id",
+        "operator-password-file",
+        "service-password-file",
+    ):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    lock = broker = None
+    try:
+        expected = ipaddress.ip_address(args.expected_private_address)
+        if (
+            not expected.is_private
+            or expected.is_unspecified
+            or expected.is_multicast
+            or expected.is_link_local
+        ):
+            raise ValueError("PRIVATE_BROKER_REQUIRED")
+        addresses = {
+            str(ipaddress.ip_address(item[4][0])) for item in socket.getaddrinfo(args.host, args.port)
+        }
+        if addresses != {str(expected)}:
+            raise ValueError("BROKER_PRIVATE_ADDRESS_MISMATCH")
+        password = secret(args.service_password_file)
+        operator_password = secret(args.operator_password_file)
+        if password == operator_password:
+            raise ValueError("SERVICE_PASSWORD_MUST_BE_DISTINCT")
+        lock = os.open("/run/huahai-aquaculture-release.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        info = os.fstat(lock)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError("UNSAFE_RELEASE_LOCK")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        broker = DynamicSecurityBroker(
+            args.host,
+            args.port,
+            args.ca_file,
+            args.operator_username,
+            operator_password,
+            args.operator_client_id,
+        )
+        print(json.dumps(reconcile(broker, password, apply=args.apply)))
+        return 0
+    except Exception:
+        print(json.dumps({"status": "FAILED", "reason": "CONTROL_IDENTITY_PREFLIGHT_OR_APPLY_FAILED"}))
+        return 1
+    finally:
+        if broker is not None:
+            broker.close()
+        if lock is not None:
+            os.close(lock)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

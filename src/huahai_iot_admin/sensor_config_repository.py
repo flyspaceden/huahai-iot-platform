@@ -24,9 +24,39 @@ from .metadata_repository import MetadataRepositoryError
 
 
 class SensorConfigurationRepository:
-    def __init__(self, repository, profile: CapabilityProfile):
+    def __init__(self, repository, profile: CapabilityProfile, *, require_device_profile=False):
         self.repository = repository
         self.profile = profile
+        self.require_device_profile = require_device_profile
+
+    def _effective_profile(self, identifier):
+        gateway, station = self._context(identifier)
+        if not self.require_device_profile or station.source_type != "DEVICE":
+            return self.profile
+        baseline = self._call(
+            gateway,
+            station,
+            "gateway.read",
+            "SELECT admin_rpc.sensor_app_gateway_baseline_get(%s::uuid)",
+            (gateway.gateway_id,),
+        )
+        if (
+            not baseline
+            or baseline.get("node_id") != gateway.node_id
+            or baseline.get("station_id") != station.station_id
+            or baseline.get("organization_id") != station.organization_id
+        ):
+            raise ConfigurationError("DEVICE_PROFILE_NOT_VERIFIED")
+        if any(
+            type(baseline.get(key)) is not int or baseline[key] < 1 for key in ("max_devices", "max_channels")
+        ):
+            raise ConfigurationError("DEVICE_PROFILE_NOT_VERIFIED")
+        return self.profile.model_copy(
+            update={
+                "max_devices": min(self.profile.max_devices, baseline["max_devices"]),
+                "max_channels": min(self.profile.max_channels, baseline["max_channels"]),
+            }
+        )
 
     def _context(self, identifier):
         gateway = self.repository.get_gateway(identifier)
@@ -85,7 +115,9 @@ class SensorConfigurationRepository:
         snapshot = self.get(identifier)
         if snapshot["node_id"] != desired.node_id:
             raise ConfigurationError("GATEWAY_NODE_MISMATCH")
-        return plan_configuration(self._previous(snapshot), desired, expected_revision, self.profile)
+        return plan_configuration(
+            self._previous(snapshot), desired, expected_revision, self._effective_profile(identifier)
+        )
 
     def save(
         self,

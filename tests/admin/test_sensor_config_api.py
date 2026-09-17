@@ -230,7 +230,8 @@ def test_save_is_unavailable_without_published_template_validator_and_does_not_c
 def test_save_requires_csrf_before_template_validation():
     validator_calls = []
 
-    def validator(desired):
+    def validator(desired, gateway_id):
+        assert gateway_id == str(GATEWAY_ID)
         validator_calls.append(desired)
         return True
 
@@ -245,7 +246,8 @@ def test_save_requires_csrf_before_template_validation():
 def test_save_requires_validator_confirmation_and_then_returns_pending_without_secrets():
     validator_calls = []
 
-    def validator(desired):
+    def validator(desired, gateway_id):
+        assert gateway_id == str(GATEWAY_ID)
         validator_calls.append(desired)
         return True
 
@@ -270,7 +272,7 @@ def test_save_requires_validator_confirmation_and_then_returns_pending_without_s
 
 
 def test_false_validator_blocks_save():
-    client, calls, _ = make_client(published_template_validator=lambda desired: False)
+    client, calls, _ = make_client(published_template_validator=lambda desired, gateway_id: False)
     path = f"/api/iot/admin/v1/gateways/{GATEWAY_ID}/configuration"
 
     response = client.post(
@@ -284,7 +286,7 @@ def test_false_validator_blocks_save():
 
 
 def test_missing_idempotency_key_is_rejected_before_repository_save():
-    client, calls, _ = make_client(published_template_validator=lambda desired: True)
+    client, calls, _ = make_client(published_template_validator=lambda desired, gateway_id: True)
     path = f"/api/iot/admin/v1/gateways/{GATEWAY_ID}/configuration"
 
     response = client.post(path, json=body(), headers=auth_headers(csrf=True))

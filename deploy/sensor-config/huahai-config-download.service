@@ -1,0 +1,23 @@
+[Unit]
+Description=Huahai scoped device downloads (loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=huahai-config-control
+Group=huahai-config-control
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+EnvironmentFile=/etc/huahai-sensor-config/control.env
+ExecStart=/opt/huahai-iot-platform/.venv/bin/uvicorn huahai_iot.config_control_service:create_download_app --factory --host 127.0.0.1 --port 8094 --no-access-log
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

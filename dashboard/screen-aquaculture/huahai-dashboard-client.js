@@ -19,34 +19,42 @@ export class HuahaiDashboardClient {
     this.socket = null;
     this.stopped = true;
     this.runId = 0;
+    this.channelMode = false;
   }
 
   async start() {
     const runId = ++this.runId;
     this.stopped = false;
-    const [metrics, stations, latest] = await Promise.all([
+    const channelRead = await this.#probeChannels();
+    const [metrics, stations] = await Promise.all([
       this.#json("/api/iot/v1/metrics"),
       this.#json("/api/iot/v1/stations"),
-      this.#json(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/latest`),
     ]);
+    let latest = [];
+    let trends = [];
+    if (channelRead) {
+      this.channelMode = true;
+    }
+    latest = await this.#json(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/latest`);
     const [inspectionsState, adviceState] = await Promise.all([
       this.#safeCollection(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/inspections`),
       this.#safeCollection(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/decision-advice`),
     ]);
-    const trendCodes = [...new Set(latest.map((item) => item.code))];
-    const trends = [];
-    const endAt = new Date();
-    // REST permits at most 12 codes per query. Fetch every group so later
-    // metric pages (including Wuhan's existing readings) retain real trends.
-    for (let offset = 0; offset < trendCodes.length; offset += 12) {
-      if (this.stopped || runId !== this.runId) return;
-      const group = await this.series({
-        codes: trendCodes.slice(offset, offset + 12),
-        startAt: new Date(endAt.getTime() - 6 * 60 * 60 * 1000),
-        endAt,
-        maxPointsPerCode: 120,
-      }).catch(() => []);
-      trends.push(...group);
+    {
+      const trendCodes = [...new Set(latest.map((item) => item.code))];
+      const endAt = new Date();
+      // REST permits at most 12 codes per query. Fetch every group so later
+      // metric pages (including Wuhan's existing readings) retain real trends.
+      for (let offset = 0; offset < trendCodes.length; offset += 12) {
+        if (this.stopped || runId !== this.runId) return;
+        const group = await this.series({
+          codes: trendCodes.slice(offset, offset + 12),
+          startAt: new Date(endAt.getTime() - 6 * 60 * 60 * 1000),
+          endAt,
+          maxPointsPerCode: 120,
+        }).catch(() => []);
+        trends.push(...group);
+      }
     }
     if (this.stopped || runId !== this.runId) return;
     this.onSnapshot({
@@ -54,12 +62,14 @@ export class HuahaiDashboardClient {
       stations,
       latest,
       trends,
+      channelRead,
       inspections: inspectionsState.items,
       inspectionsAvailable: inspectionsState.available,
       advice: adviceState.items,
       adviceAvailable: adviceState.available,
     });
-    this.#scheduleMetricGroups(metrics, runId);
+    if (channelRead) this.#scheduleChannels(runId);
+    else this.#scheduleMetricGroups(metrics, runId);
     this.#scheduleCatalog(runId);
     this.#connectStream(runId);
   }
@@ -75,6 +85,20 @@ export class HuahaiDashboardClient {
 
   async refresh(codes = null) {
     const runId = this.runId;
+    if (this.channelMode) {
+      const [channelRead, legacyLatest] = await Promise.all([
+        this.#json(this.#channelPath()),
+        this.#json(`/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/latest`),
+      ]);
+      if (!this.#isChannelSnapshot(channelRead)) {
+        const error = new Error("channel read returned an invalid snapshot");
+        error.status = 503;
+        throw error;
+      }
+      if (this.stopped || runId !== this.runId) return channelRead;
+      this.onDelta({ event: "channels.snapshot", stationId: this.stationId, channels: channelRead, legacyLatest });
+      return channelRead;
+    }
     const suffix = codes?.length ? `?codes=${codes.join(",")}` : "";
     const latest = await this.#json(
       `/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/latest${suffix}`,
@@ -121,6 +145,20 @@ export class HuahaiDashboardClient {
     }
   }
 
+  #scheduleChannels(runId) {
+    if (this.stopped || runId !== this.runId) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        await this.refresh();
+      } catch (error) {
+        if (!this.stopped && runId === this.runId) this.onError(error, { channel: "rest" });
+      } finally {
+        this.#scheduleChannels(runId);
+      }
+    }, this.refreshSeconds * 1000);
+    this.timers.set("channels", timer);
+  }
+
   #schedule(seconds, codes, runId) {
     if (this.stopped || runId !== this.runId) return;
     const timer = window.setTimeout(async () => {
@@ -163,7 +201,22 @@ export class HuahaiDashboardClient {
         const event = JSON.parse(data);
         if (event.event === "stream.heartbeat") return;
         if (event.event === "stream.gap") {
-          await this.refresh();
+          try {
+            await this.refresh();
+          } catch (error) {
+            this.onError(error, { channel: "rest" });
+          }
+          return;
+        }
+        if (
+          this.channelMode
+          && ["telemetry.persisted", "observation.persisted", "telemetry.snapshot"].includes(event.event)
+        ) {
+          try {
+            await this.refresh();
+          } catch (error) {
+            this.onError(error, { channel: "rest" });
+          }
           return;
         }
         if (event.node_id && event.node_id !== this.stationId) return;
@@ -213,6 +266,43 @@ export class HuahaiDashboardClient {
     }
   }
 
+  #channelPath() {
+    return `/api/iot/v1/stations/${encodeURIComponent(this.stationId)}/channels`;
+  }
+
+  #isChannelSnapshot(value) {
+    return value && typeof value === "object"
+      && value.station_id === this.stationId
+      && Array.isArray(value.latest)
+      && Array.isArray(value.trends)
+      && Array.isArray(value.active_v2_nodes);
+  }
+
+  async #probeChannels() {
+    try {
+      const value = await this.#json(this.#channelPath());
+      if (this.#isChannelSnapshot(value)) {
+        // An installed v2 API does not imply that every station migrated.
+        return value.latest.length || value.active_v2_nodes.length ? value : null;
+      }
+      // A legacy API may route the unknown path to a JSON empty collection.
+      // Preserve the established screen in that explicit no-v2 shape.
+      if (Array.isArray(value)) return null;
+      const error = new Error("channel read returned an invalid snapshot");
+      error.status = 503;
+      throw error;
+    } catch (error) {
+      // A 404 is the compatibility signal for a feature-disabled/older API.
+      // Other failures must surface as unavailable rather than silently
+      // replacing stored v2 rows with legacy or demo values.
+      if (
+        error?.status === 404
+        && (!error.reason || error.reason === "Not Found" || error.reason === "CHANNEL_READ_DISABLED")
+      ) return null;
+      throw error;
+    }
+  }
+
   async #json(path) {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8000);
@@ -230,6 +320,12 @@ export class HuahaiDashboardClient {
     if (!response.ok) {
       const error = new Error(`request failed with HTTP ${response.status}`);
       error.status = response.status;
+      try {
+        const body = await response.json();
+        error.reason = body?.reason_code || body?.detail || null;
+      } catch (_) {
+        error.reason = null;
+      }
       throw error;
     }
     return response.json();

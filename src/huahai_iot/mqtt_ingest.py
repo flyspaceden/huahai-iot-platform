@@ -282,7 +282,19 @@ def main():
         allow_test=_env_bool("HUAI_ALLOW_TEST_SOURCE", False),
         allow_uncalibrated_device=_env_bool("HUAI_MQTT_ALLOW_UNCALIBRATED_DEVICE", False),
     )
-    runner = MQTTIngestRunner(client, store, PostgresMQTTRateLimiter(connect))
+    if _env_bool('HUAI_SENSOR_CONFIG_ENABLED', False):
+        from huahai_iot_admin.config_dispatch_repository import ConfigDispatchRepository
+
+        from .mqtt_v2_storage import ChannelMQTTStore
+        from .mqtt_versioned_store import VersionedMQTTStore
+
+        dispatch = ConfigDispatchRepository(connect)
+        channels = ChannelMQTTStore(connect, authorize_offer=dispatch.authorize_offer,
+                                    allow_device=_env_bool('HUAI_MQTT_ALLOW_DEVICE_SOURCE', False),
+                                    allow_test=_env_bool('HUAI_ALLOW_TEST_SOURCE', False))
+        store = VersionedMQTTStore(store, channels)
+    runner = MQTTIngestRunner(client, store, PostgresMQTTRateLimiter(
+        connect, channel_configuration=_env_bool('HUAI_SENSOR_CONFIG_ENABLED', False)))
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())
     try:

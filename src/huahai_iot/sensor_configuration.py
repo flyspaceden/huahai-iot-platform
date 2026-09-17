@@ -3,6 +3,7 @@
 No database, network, hardware writes, approvals or automatic deployment here.
 API callers must authorize scope and resolve published templates server-side.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -166,11 +167,15 @@ class GatewayConfiguration(FrozenModel):
 
 class CapabilityProfile(FrozenModel):
     """Must come from the server's approved capability profile, not user input."""
+
+    max_buses: Annotated[StrictInt, Field(ge=1, le=4)] = 4
     max_devices: Annotated[StrictInt, Field(ge=1, le=256)] = 16
     max_channels: Annotated[StrictInt, Field(ge=1, le=1024)] = 64
     # Current config/control and SQL journal paths are bounded to 32 KiB.
     max_bytes: Annotated[StrictInt, Field(ge=1024, le=32768)] = 32768
     min_interval_seconds: Annotated[StrictInt, Field(ge=1, le=86400)] = 10
+    max_bus_utilization: Annotated[float, Field(strict=True, gt=0, le=0.8, allow_inf_nan=False)] = 0.6
+    max_messages_per_second: Annotated[float, Field(strict=True, gt=0, le=100, allow_inf_nan=False)] = 8.0
 
 
 def _canonical_template(template: Template) -> dict:
@@ -240,18 +245,23 @@ class CompiledConfiguration:
     sha256: str
 
 
-def compile_configuration(spec: GatewayConfiguration, revision: int,
-                          profile: CapabilityProfile) -> CompiledConfiguration:
+def compile_configuration(
+    spec: GatewayConfiguration, revision: int, profile: CapabilityProfile
+) -> CompiledConfiguration:
     if type(revision) is not int or not 1 <= revision <= MAX_BIGINT:
         raise ConfigurationError("INVALID_CONFIG_REVISION")
     buses = {b.bus_id: b for b in spec.buses}
     if len(buses) != len(spec.buses):
         raise ConfigurationError("DUPLICATE_BUS")
+    if len(buses) > profile.max_buses:
+        raise ConfigurationError("BUS_COUNT_UNSUPPORTED")
     if len(spec.devices) > profile.max_devices:
         raise ConfigurationError("DEVICE_CAPACITY_EXCEEDED")
     if sum(len(d.channels) for d in spec.devices) > profile.max_channels:
         raise ConfigurationError("CHANNEL_CAPACITY_EXCEEDED")
     assets: set[str] = set()
+    bus_load = {bus_id: 0.0 for bus_id in buses}
+    message_rate = 0.0
     addresses: set[tuple[str, int]] = set()
     channels: set[str] = set()
     # Keep a canonical fingerprint instead of comparing tuple order.  A
@@ -280,6 +290,21 @@ def compile_configuration(spec: GatewayConfiguration, revision: int,
             if channel.channel_id in channels:
                 raise ConfigurationError("DUPLICATE_CHANNEL_ID")
             channels.add(channel.channel_id)
+        if device.enabled:
+            bus = buses[device.bus_id]
+            char_bits = 1 + bus.data_bits + (0 if bus.parity == "N" else 1) + bus.stop_bits
+            # Request, response, silent intervals and a conservative 50ms
+            # turnaround reserve. Real firmware capacity remains a separate gate.
+            transaction_seconds = sum(
+                (8 + 5 + 2 * block.count + 7) * char_bits / bus.baudrate + 0.05
+                for block in device.template.blocks
+            )
+            bus_load[device.bus_id] += transaction_seconds / device.interval_seconds
+            message_rate += sum(channel.enabled for channel in device.channels) / device.interval_seconds
+    if any(load > profile.max_bus_utilization for load in bus_load.values()):
+        raise ConfigurationError("BUS_CAPACITY_EXCEEDED")
+    if message_rate > profile.max_messages_per_second:
+        raise ConfigurationError("MESSAGE_CAPACITY_EXCEEDED")
     body = {"schema": "HH-CONFIG-v1", "revision": revision, **canonical_spec(spec)}
     raw = encoded(body)
     if len(raw) > profile.max_bytes:
@@ -295,15 +320,19 @@ def _bindings(spec):
         for channel in device.channels:
             # Sampling cadence/enable are config changes, not reinterpretations
             # of already measured values. Address/decode/point changes are.
-            semantic = {"asset_id": device.asset_id, "point_id": device.point_id,
-                        "bus": buses[device.bus_id], "address": device.modbus_address,
-                        "template_id": device.template.template_id,
-                        "template_version": device.template.version,
-                        "output": outputs[channel.channel_key],
-                        "blocks": sorted(
-                            [b.model_dump(mode="json") for b in device.template.blocks],
-                            key=lambda b: b["block_id"],
-                        )}
+            semantic = {
+                "asset_id": device.asset_id,
+                "point_id": device.point_id,
+                "bus": buses[device.bus_id],
+                "address": device.modbus_address,
+                "template_id": device.template.template_id,
+                "template_version": device.template.version,
+                "output": outputs[channel.channel_key],
+                "blocks": sorted(
+                    [b.model_dump(mode="json") for b in device.template.blocks],
+                    key=lambda b: b["block_id"],
+                ),
+            }
             result[channel.channel_id] = (channel.binding_revision, semantic)
     return result
 
@@ -327,8 +356,12 @@ class ConfigurationPlan:
     state: str  # A local plan is NEVER proof of device application.
 
 
-def plan_configuration(previous: CompiledConfiguration | None, desired: GatewayConfiguration,
-                       expected_revision: int, profile: CapabilityProfile) -> ConfigurationPlan:
+def plan_configuration(
+    previous: CompiledConfiguration | None,
+    desired: GatewayConfiguration,
+    expected_revision: int,
+    profile: CapabilityProfile,
+) -> ConfigurationPlan:
     current = previous.revision if previous else 0
     if type(expected_revision) is not int or expected_revision != current:
         raise ConfigurationError("CONFIG_VERSION_CONFLICT")
@@ -368,7 +401,7 @@ def plan_configuration(previous: CompiledConfiguration | None, desired: GatewayC
         # revision/hash/payload remain unchanged and no journal row can be
         # mistaken for a new desired version.
         if encoded(canonical_spec(previous.spec)) == encoded(canonical_spec(desired)):
-            return ConfigurationPlan(previous, True, (), (), (), 'UNCHANGED')
+            return ConfigurationPlan(previous, True, (), (), (), "UNCHANGED")
     old_devices = {d.asset_id: d for d in previous.spec.devices} if previous else {}
     new_devices = {d.asset_id: d for d in desired.devices}
     changed = {
@@ -382,21 +415,20 @@ def plan_configuration(previous: CompiledConfiguration | None, desired: GatewayC
     old_buses = {bus.bus_id: bus for bus in previous.spec.buses} if previous else {}
     new_buses = {bus.bus_id: bus for bus in desired.buses}
     changed_bus_ids = {
-        bus_id
-        for bus_id in old_buses.keys() & new_buses.keys()
-        if old_buses[bus_id] != new_buses[bus_id]
+        bus_id for bus_id in old_buses.keys() & new_buses.keys() if old_buses[bus_id] != new_buses[bus_id]
     }
     prior_devices = previous.spec.devices if previous else ()
     changed.update(
-        device.asset_id
-        for device in (*prior_devices, *desired.devices)
-        if device.bus_id in changed_bus_ids
+        device.asset_id for device in (*prior_devices, *desired.devices) if device.bus_id in changed_bus_ids
     )
-    return ConfigurationPlan(compiled, False,
+    return ConfigurationPlan(
+        compiled,
+        False,
         tuple(sorted(new_devices.keys() - old_devices.keys())),
         tuple(sorted(old_devices.keys() - new_devices.keys())),
         tuple(sorted(changed)),
-        'PENDING_PERSISTENCE')
+        "PENDING_PERSISTENCE",
+    )
 
 
 def decode_block(template: Template, block_id: str, register_bytes: bytes) -> dict[str, float]:
@@ -405,14 +437,14 @@ def decode_block(template: Template, block_id: str, register_bytes: bytes) -> di
     if block is None or not isinstance(register_bytes, bytes) or len(register_bytes) != block.count * 2:
         raise ConfigurationError("REGISTER_BYTES_INVALID")
     result = {}
-    formats = {'u16': '>H', 's16': '>h', 'u32': '>I', 's32': '>i', 'f32': '>f'}
+    formats = {"u16": ">H", "s16": ">h", "u32": ">I", "s32": ">i", "f32": ">f"}
     for output in template.outputs:
         if output.block_id != block_id:
             continue
         width = len(output.byte_order)
         start = output.register_offset * 2
-        wire = register_bytes[start:start + width]
-        canonical = bytes(wire[output.byte_order.index(letter)] for letter in 'ABCD'[:width])
+        wire = register_bytes[start : start + width]
+        canonical = bytes(wire[output.byte_order.index(letter)] for letter in "ABCD"[:width])
         raw = struct.unpack(formats[output.data_type], canonical)[0]
         # The protocol values in the existing ED1 fixture are decimal tenths.
         # Rounding the engineering result removes binary-float artefacts such

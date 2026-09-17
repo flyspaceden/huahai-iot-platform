@@ -1,0 +1,26 @@
+[Unit]
+Description=Huahai signed device configuration dispatcher
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=huahai-config-control
+Group=huahai-config-control
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+EnvironmentFile=/etc/huahai-sensor-config/control.env
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot.config_control_service --host ${HUAI_MQTT_HOST} --port 8883 --client-id huahai-config-control --username huahai-config-control --password-file ${HUAI_SENSOR_CONTROL_MQTT_PASSWORD_FILE} --ca-file ${HUAI_MQTT_CA_FILE}
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

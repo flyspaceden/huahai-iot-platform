@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
 
 from .database import PostgresInbox, TelemetryTags, message_fingerprint, observation_key
-from .metadata import MetadataResolutionError
 from .measurement_admission import admit_measurement
+from .metadata import MetadataResolutionError
 from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
 from .mqtt_payload_adapter import parse_mqtt_payload
 from .protocol import SourceType
@@ -56,19 +56,20 @@ class PostgresMQTTStore:
     # substituted with a synthetic VERIFIED row. Identity/scope/metric gates
     # are identical to the strict query. No nullable-side row locks are used.
     _UNCALIBRATED_BINDING_SQL = _BINDING_SQL.replace(
-        's.calibration_version,s.calibration_due_at', 'NULL::text,NULL::timestamptz'
+        "s.calibration_version,s.calibration_due_at", "NULL::text,NULL::timestamptz"
     ).replace(
         "jsonb_build_object('definition',row_to_json(d),'calibration',row_to_json(c))",
         "jsonb_build_object('definition',row_to_json(d),'calibration',NULL,"
-        "'calibration_state','UNVERIFIED','control_eligible',false)"
+        "'calibration_state','UNVERIFIED','control_eligible',false)",
     )
     _UNCALIBRATED_BINDING_SQL = (
-        _UNCALIBRATED_BINDING_SQL[:_UNCALIBRATED_BINDING_SQL.index('        JOIN iot.sensor_calibrations')]
-        + _UNCALIBRATED_BINDING_SQL[_UNCALIBRATED_BINDING_SQL.index('        WHERE i.node_id'):]
-    ).replace('FOR SHARE OF i,g,st,o,s,d,c', 'FOR SHARE OF i,g,st,o,s,d')
+        _UNCALIBRATED_BINDING_SQL[: _UNCALIBRATED_BINDING_SQL.index("        JOIN iot.sensor_calibrations")]
+        + _UNCALIBRATED_BINDING_SQL[_UNCALIBRATED_BINDING_SQL.index("        WHERE i.node_id") :]
+    ).replace("FOR SHARE OF i,g,st,o,s,d,c", "FOR SHARE OF i,g,st,o,s,d")
 
-    def __init__(self, connection_factory, *, allow_device=False, allow_test=True,
-                 allow_uncalibrated_device=False):
+    def __init__(
+        self, connection_factory, *, allow_device=False, allow_test=True, allow_uncalibrated_device=False
+    ):
         self._factory = connection_factory
         self.allow_device = allow_device
         self.allow_test = allow_test
@@ -87,7 +88,7 @@ class PostgresMQTTStore:
         finally:
             connection.close()
 
-    def accept_raw(self, topic, raw):
+    def accept_raw(self, topic, raw, *, _cursor=None):
         """Resolve source from locked metadata, parse and commit in one transaction.
 
         DEVICE needs opt-in and matching governed approval records. Never infer
@@ -97,7 +98,7 @@ class PostgresMQTTStore:
         if not match:
             raise MQTTStoreRejected("INVALID_TOPIC")
         node = match.group(1)
-        with self._transaction() as cursor:
+        with self._transaction() if _cursor is None else nullcontext(_cursor) as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + node,))
             cursor.execute(
                 """SELECT i.source_policy,i.node_id,g.node_id,i.status,i.sync_status,
@@ -178,22 +179,29 @@ class PostgresMQTTStore:
             cursor.execute(self._BINDING_SQL, (envelope.node_id, message.code, message.source_type.value))
             rows = list(cursor.fetchall())
             uncalibrated = False
-            if (not rows and self.allow_uncalibrated_device
-                    and message.source_type == SourceType.DEVICE):
-                cursor.execute(self._UNCALIBRATED_BINDING_SQL,
-                               (envelope.node_id, message.code, message.source_type.value))
+            if not rows and self.allow_uncalibrated_device and message.source_type == SourceType.DEVICE:
+                cursor.execute(
+                    self._UNCALIBRATED_BINDING_SQL,
+                    (envelope.node_id, message.code, message.source_type.value),
+                )
                 rows = list(cursor.fetchall())
                 uncalibrated = True
             if len(rows) != 1:
                 raise MQTTStoreRejected("IDENTITY_OR_BINDING_INVALID")
             row = rows[0]
             due = row[10]
-            if not uncalibrated and (not row[9] or not isinstance(due, datetime) or due.tzinfo is None or due <= datetime.now(UTC)):
+            if not uncalibrated and (
+                not row[9] or not isinstance(due, datetime) or due.tzinfo is None or due <= datetime.now(UTC)
+            ):
                 raise MQTTStoreRejected("CALIBRATION_INVALID")
             if uncalibrated:
                 message = admit_measurement(
-                    message, version=None, due_at=None, verified=False,
-                    now=datetime.now(UTC), allow_uncalibrated=True,
+                    message,
+                    version=None,
+                    due_at=None,
+                    verified=False,
+                    now=datetime.now(UTC),
+                    allow_uncalibrated=True,
                 ).message
                 fingerprint = message_fingerprint(message)
             gateway_id = row[0]

@@ -1,0 +1,48 @@
+# 传感器配置发布候选
+
+本目录不是已执行的部署记录。所有服务默认不安装、不启动。现有V1 MQTT采集保持运行。
+本文件涉及的Python脚本统一使用项目虚拟环境解释器调用：`PYTHONPATH=/opt/huahai-iot-platform/src /opt/huahai-iot-platform/.venv/bin/python scripts/<脚本名>.py ...`，不依赖可执行位或系统Python。使用固定命令发布通道时，由独立审批的安装/运行记录核对实际import来源；不能因为虚拟环境可用就误运行旧版本包。
+
+## 发布顺序
+
+1. 核验服务器当前代码、数据库迁移记录、在途MQTT管理任务；取得`/run/huahai-aquaculture-release.lock`共享锁。
+2. 备份PostgreSQL及现有程序/环境/双层Nginx配置；记录恢复点。不得覆盖鱼类AI任务的未合入改动。
+3. 对审核后的`sensor_config/001..012`生成固定SHA256清单。使用`apply_sensor_config_migrations.py`先dry-run，核对目标数据库后才`--apply`。不改已记录的迁移hash。
+4. 对指定TDengine数据库执行`sql/tdengine/002_channel_telemetry.sql`；既有表不改。新写入在TD成功后才回执STORED。
+5. 为控制、通道worker、资料worker建立独立非root系统账号。使用`provision_sensor_database_login.py --service control|channel|document|release`，传入受控数据库管理DSN、密码文件、准确数据库名和该服务独立密码文件，先dry-run再显式`--apply`。它创建固定的四个LOGIN，分别只继承`huahai_config_dispatch`、`huahai_worker`、`huahai_sensor_document_worker`、`huahai_release_operator`；不改已有密码，不授超级、建库、建角色、复制或BYPASSRLS。服务账号和发布登记账号都不能直接使用迁移超级用户。
+6. 部署代码、构建后的管理后台和大屏，更新边缘及内层路由白名单。先启动内部服务并验证，再把`HUAI_SENSOR_CONFIG_ENABLED=true`加入需要启用新功能的服务环境。
+7. 先用`bootstrap_sensor_control_identity.py`预检并显式建立固定`huahai-config-control`身份，它仅订阅hello/ack/reported、发布desired，不能管理Broker账号。正式域名必须在IoT主机解析到已核对的私网地址，CLI用`--host iot-admin.huahainongke.com --expected-private-address <私网IP>`保留TLS主机名验证，不能将正式证书当作localhost证书。维护登录使用已有受控Broker管理身份；借用其固定client-id前暂停对应timer并等待正在执行的服务结束，完成后恢复timer，不抢占正在运行的连接。新控制服务不能复用provision/expiry的Broker管理身份。首台设备只扩展自己的精确控制主题，旧telemetry/receipts权限保留，不悄悄轮换MQTT密码。
+8. 一次手工安装通用启动器/应用/控制密钥之前，备份原设备文件及队列。必须核验当前固件、空间、独立上电、坏探头/断网/断电恢复；未通过前不扩大设备范围或开启应用升级。
+
+## 环境与密钥
+
+- 控制服务：`HUAI_CONFIG_POSTGRES_DSN`使用`huahai_sensor_control_login`（不含密码）、`HUAI_CONFIG_POSTGRES_PASSWORD_FILE`、`HUAI_CONTROL_KEY_DIRECTORY`；`HUAI_MQTT_HOST`使用证书域名，`HUAI_MQTT_CA_FILE`为公开信任根，`HUAI_SENSOR_CONTROL_MQTT_PASSWORD_FILE`只指向新`huahai-config-control`身份的私有文件。unit固定此用户名/client-id，不使用旧`HUAI_MQTT_CONTROL_*`管理身份。
+- 发布登记/首次commission：DSN使用`huahai_sensor_release_login`；它继承NOLOGIN的`huahai_release_operator`并可执行固定operator RPC。NOLOGIN组角色自身不能用于密码登录。
+- 每盒子control key与MQTT密码分离。服务端文件`<node>.key`为64位hex、私有目录0700、文件0600或0400，归控制服务账号所有；原始密钥不进入Git、浏览器表单或普通日志。
+- 通道worker沿用`HUAI_STORAGE_BACKEND=database`、PostgreSQL/TDengine路径型密码配置。独立进程只使用worker角色，不复用管理后台数据库身份。
+- 资料worker：`HUAI_DOCUMENT_POSTGRES_DSN`、`HUAI_DOCUMENT_POSTGRES_PASSWORD_FILE`、`HUAI_DOCUMENT_WORKER_ID`。
+- 可选视觉API：明确设置`HUAI_SENSOR_VISION_API=responses`、`HUAI_SENSOR_VISION_ENABLED=true`、`HUAI_SENSOR_DOCUMENT_EXTERNAL_PROCESSING_APPROVED=true`及endpoint、allowed-origin、model、key-file。没有配置时不启动识别worker，手工模板仍可使用。代码不内置默认模型、价格或真实密钥。
+
+## HTTP路由边界
+
+- 管理新增路由必须加到**两层**admin route map；未知路径/方法继续拒绝。
+- `/api/iot/admin/v1/sensor-documents`仅该精确上传路径允许最大12MiB请求体（Base64后）；其他管理接口保留256KiB上限。必须保留已有会话、CSRF和限速限制。
+- `/api/iot/control/v1/devices/...`下载走现有HTTPS443，经固定内网relay转到`127.0.0.1:8094`；不是新增公网管理端口。只放行审核后的GET配置/应用下载路径，Bearer grant不可写入访问日志。
+- 原始资料content路由仍受管理会话和组织权限保护；图片不得作为脚本或HTML提供，PDF/DOCX为附件下载。
+
+## 程序包登记与首次安装基线
+
+1. `build_ed1_v2_bundle.py`只构建本地候选安装包，不含设备凭据，不声称完成实机验收。默认兼容范围仅为已观察到的ED1 V1厂商固件1.0.9，不能扩展到未经验证版本。
+2. 审查测试报告后，用`prepare_sensor_app_artifact.py --bundle <候选目录> --review-evidence <审核记录> --output <新的私有目录>`生成固定manifest、程序文件和证据摘要。审核记录必须真实，不能把仿真写成实体板验收。
+3. `register_sensor_app_release.py register`默认只预检；核对数据库、版本、程序和测试证据hash后才显式应用。发布身份只使用`huahai_release_operator`固定RPC，不给浏览器上传代码的能力。
+4. 首次手工安装通用程序并通过本地试运行后，`commission`预检当前设备hello、运行回报、已登记包及明确的硬件/厂商固件/启动器和经验证容量。明确确认后登记已运行健康的A槽，首次远程升级B才有可回退基线。
+5. 新控制主题ACL使用单节点工具，要求调用当前身份/准入预检RPC的受控运维数据库身份；不能拿普通后台会话直接调用。旧密码不轮换，失败时仅补齐或回退本次精确ACL。
+
+## 回退
+
+先关闭新功能开关和新控制/资料worker，恢复旧API/前端/大屏发布快照。保留新日志、配置和遥测表，不删除新收集的数据。
+若已有V2盒子上线，不可直接停其接入/持久化worker；先切回已验证设备应用并确认队列处理，再下线V2服务。旧程序与底层固件不靠数据库回退自动恢复。
+
+## 未完成的外部验收
+
+模型服务账号/数据处理授权、真实ED1首次安装与故障注入、多设备容量实测，以及长期凭据轮换/证书续期必须分别验证，不能用本地软件测试代替。

@@ -1,0 +1,305 @@
+"""Durable channel inbox and version-frozen TD writes. No automatic migration."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
+
+from .database import TDengineRestWriter, TDengineWriteError, _sql_literal
+from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
+from .mqtt_storage import MQTTStoreRejected, PostgresMQTTStore
+from .mqtt_v2 import parse_v2, resolve_sample
+from .sensor_configuration import ConfigurationError, GatewayConfiguration
+
+
+class ChannelMQTTStore(PostgresMQTTStore):
+    def __init__(self, factory, *, authorize_offer, allow_device=False, allow_test=True):
+        super().__init__(factory, allow_device=allow_device, allow_test=allow_test)
+        if not callable(authorize_offer):
+            raise ValueError("trusted offered-configuration validator required")
+        self.authorize_offer = authorize_offer
+
+    def _source(self, cursor, node):
+        cursor.execute(
+            """SELECT i.source_policy,i.node_id,g.node_id,i.status,i.sync_status,
+          i.expires_at,g.auth_status,s.status,o.status,s.data_truth,s.source_type,
+          s.field_telemetry_verified,o.data_truth,i.credential_version,i.gateway_id::text,s.station_id::text
+          FROM iot.mqtt_identities i JOIN iot.gateways g USING(gateway_id)
+          JOIN iot.stations s USING(station_id) JOIN iot.organizations o USING(organization_id)
+          WHERE i.node_id=%s FOR SHARE OF i,g,s,o""",
+            (node,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise MQTTStoreRejected("IDENTITY_OR_BINDING_INVALID")
+        snapshot = AdmissionSnapshot(*row[:13], credential_version=row[13])
+        if snapshot.policy == "TEST_ONLY" and not self.allow_test:
+            raise MQTTStoreRejected("TEST_INGRESS_DISABLED")
+        if snapshot.policy == "DEVICE":
+            if not self.allow_device:
+                raise MQTTStoreRejected("DEVICE_INGRESS_DISABLED")
+            cursor.execute(
+                """SELECT a.request_id,a.approved_at,a.revoked_at,a.credential_version
+              FROM iot.mqtt_device_admissions a JOIN iot.mqtt_identities i USING(gateway_id)
+              JOIN iot.gateways g ON g.gateway_id=i.gateway_id
+              JOIN iot.stations s ON s.station_id=g.station_id
+              WHERE i.node_id=%s AND a.node_id=i.node_id AND a.request_id=i.approval_id
+                AND a.credential_version=i.credential_version AND a.station_id=g.station_id
+                AND a.organization_id=s.organization_id AND a.expires_at=i.expires_at FOR SHARE OF a""",
+                (node,),
+            )
+            approval = cursor.fetchone()
+            if approval is None:
+                raise MQTTStoreRejected("DEVICE_APPROVAL_REQUIRED")
+            snapshot = replace(
+                snapshot,
+                approval_id=approval[0],
+                approved_at=approval[1],
+                revoked_at=approval[2],
+                approved_credential_version=approval[3],
+            )
+        try:
+            return row[14], row[15], resolve_source(snapshot, node_id=node, now=datetime.now(UTC)).value
+        except AdmissionRejected as error:
+            raise MQTTStoreRejected("SOURCE_ADMISSION_DENIED") from error
+
+    def accept_raw(self, topic, raw):
+        packet = parse_v2(topic, raw)
+        sample = packet.envelope.payload
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("mqtt-node:" + sample.node_id,)
+            )
+            gateway, station, source = self._source(cursor, sample.node_id)
+            # A revoked credential never succeeds by replaying an old message.
+            cursor.execute(
+                "SELECT event_id::text,payload_hash,state FROM iot.channel_ingest "
+                "WHERE gateway_id=%s AND message_id=%s",
+                (gateway, packet.envelope.message_id),
+            )
+            existing = cursor.fetchone()
+            if existing:
+                if existing[1] != packet.payload_hash:
+                    raise MQTTStoreRejected("MESSAGE_ID_CONFLICT")
+                return self._channel_receipt(
+                    cursor,
+                    existing[0],
+                    sample.node_id,
+                    packet.envelope.message_id,
+                    "STORED" if existing[2] == "STORED" else "QUEUED",
+                )
+            cursor.execute(
+                "SELECT 1 FROM iot.mqtt_received WHERE gateway_id=%s AND message_id=%s",
+                (gateway, packet.envelope.message_id),
+            )
+            if cursor.fetchone():
+                raise MQTTStoreRejected("MESSAGE_ID_CONFLICT")
+            cursor.execute(
+                "SELECT canonical_payload,payload_hash,station_id::text,node_id "
+                "FROM iot.sensor_configuration_versions WHERE gateway_id=%s AND revision=%s",
+                (gateway, sample.config_revision),
+            )
+            version = cursor.fetchone()
+            if version is None or version[2] != station or version[3] != sample.node_id:
+                raise MQTTStoreRejected("V2_CONFIGURATION_UNKNOWN")
+            if (
+                self.authorize_offer(cursor, gateway, sample.config_epoch, sample.config_revision, version[1])
+                is not True
+            ):
+                raise MQTTStoreRejected("V2_CONFIGURATION_NOT_OFFERED")
+            body = json.loads(version[0])
+            body.pop("schema")
+            body.pop("revision")
+            try:
+                frozen = resolve_sample(
+                    packet,
+                    GatewayConfiguration.model_validate(body),
+                    now_ms=int(datetime.now(UTC).timestamp() * 1000),
+                )
+            except ConfigurationError as error:
+                raise MQTTStoreRejected(error.reason_code) from error
+            # Metric availability and station suitability remain server decisions.
+            cursor.execute(
+                """SELECT d.unit FROM iot.metric_definitions d JOIN iot.stations s ON s.station_id=%s
+              WHERE d.code=%s AND s.station_type=ANY(d.allowed_station_types)
+                AND (d.registry_status='ACTIVE' OR (%s='TEST_GENERATOR' AND d.registry_status='TEST_ONLY'))
+              FOR SHARE OF d""",
+                (station, sample.metric_code, source),
+            )
+            metric = cursor.fetchone()
+            if metric is None or metric[0] != frozen["unit"]:
+                raise MQTTStoreRejected("V2_METRIC_UNAVAILABLE")
+            frozen.update(
+                gateway_id=gateway,
+                station_id=station,
+                node_id=sample.node_id,
+                source_type=source,
+                raw_frame_hex=sample.raw_frame_hex,
+                message_id=packet.envelope.message_id,
+            )
+            stream = hashlib.sha256(
+                f"{gateway}:{sample.channel_id}:{sample.binding_revision}".encode()
+            ).hexdigest()
+            cursor.execute(
+                """INSERT INTO iot.channel_stream_clock(stream_key,last_storage_ts_ms) VALUES(%s,%s)
+              ON CONFLICT(stream_key) DO UPDATE SET last_storage_ts_ms=
+              greatest(iot.channel_stream_clock.last_storage_ts_ms+1,EXCLUDED.last_storage_ts_ms)
+              RETURNING last_storage_ts_ms""",
+                (stream, sample.observed_at_ms),
+            )
+            storage_ts = cursor.fetchone()[0]
+            cursor.execute(
+                """INSERT INTO iot.channel_ingest(gateway_id,station_id,message_id,payload_hash,
+              canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms)
+              VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s) RETURNING event_id::text""",
+                (
+                    gateway,
+                    station,
+                    packet.envelope.message_id,
+                    packet.payload_hash,
+                    packet.canonical,
+                    json.dumps(frozen),
+                    stream,
+                    storage_ts,
+                    sample.observed_at_ms,
+                ),
+            )
+            return self._channel_receipt(
+                cursor, cursor.fetchone()[0], sample.node_id, packet.envelope.message_id, "QUEUED"
+            )
+
+    @staticmethod
+    def _channel_receipt(cursor, event_id, node, message_id, status):
+        payload = {"message_id": message_id, "status": status, "trace_id": event_id}
+        cursor.execute(
+            """INSERT INTO iot.channel_receipts(event_id,topic,payload) VALUES(%s,%s,%s::jsonb)
+          ON CONFLICT(event_id) DO UPDATE SET payload=EXCLUDED.payload,sent_at=NULL,
+          generation=iot.channel_receipts.generation+1""",
+            (event_id, f"huahai/v1/devices/{node}/receipts", json.dumps(payload)),
+        )
+        return payload
+
+    def pending_receipts(self, limit=20):
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT outbox_id::text,topic,payload,generation FROM iot.channel_receipts "
+                "WHERE sent_at IS NULL ORDER BY outbox_id LIMIT %s",
+                (min(100, limit),),
+            )
+            return [
+                dict(zip(("outbox_id", "topic", "payload", "generation"), row, strict=True))
+                for row in cursor.fetchall()
+            ]
+
+    def mark_receipt_sent(self, outbox_id, generation):
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE iot.channel_receipts SET sent_at=now() WHERE outbox_id=%s AND generation=%s",
+                (outbox_id, generation),
+            )
+
+    def claim(self):
+        with self._transaction() as cursor:
+            cursor.execute("""WITH candidate AS (SELECT event_id FROM iot.channel_ingest
+              WHERE state IN ('QUEUED','RETRY','PROCESSING') AND (lease_until IS NULL OR lease_until<now())
+              ORDER BY received_at FOR UPDATE SKIP LOCKED LIMIT 1)
+              UPDATE iot.channel_ingest SET state='PROCESSING',attempts=attempts+1,
+              lease_until=now()+interval '60 seconds' WHERE event_id IN (SELECT event_id FROM candidate)
+              RETURNING event_id::text,frozen,stream_key,storage_ts_ms,attempts""")
+            row = cursor.fetchone()
+            return (
+                dict(zip(("event_id", "frozen", "stream_key", "storage_ts_ms", "attempt"), row, strict=True))
+                if row
+                else None
+            )
+
+    def complete(self, job, *, stored):
+        with self._transaction() as cursor:
+            cursor.execute(
+                """UPDATE iot.channel_ingest SET state=%s,
+              stored_at=CASE WHEN %s THEN now() ELSE NULL END,
+              lease_until=CASE WHEN %s THEN NULL ELSE now()+interval '30 seconds' END
+              WHERE event_id=%s AND state='PROCESSING' AND attempts=%s AND lease_until>now()
+              RETURNING event_id::text""",
+                ("STORED" if stored else "RETRY", stored, stored, job["event_id"], job["attempt"]),
+            )
+            if not cursor.fetchone():
+                raise RuntimeError("V2_WORKER_LEASE_LOST")
+            if stored:
+                sample = job["frozen"]
+                self._channel_receipt(
+                    cursor, job["event_id"], sample["node_id"], sample["message_id"], "STORED"
+                )
+
+
+class ChannelTDWriter(TDengineRestWriter):
+    def write_channel(self, job):
+        data = job["frozen"]
+        child = "c_" + job["stream_key"][:48]
+        if not re_full_hash(job["stream_key"]) or type(job["storage_ts_ms"]) is not int:
+            raise ValueError("invalid persisted stream identity")
+        tags = [
+            data["channel_id"],
+            data["binding_revision"],
+            data["station_id"],
+            data["gateway_id"],
+            data["asset_id"],
+            data["point_id"],
+        ]
+        values = [
+            job["storage_ts_ms"],
+            data["observed_at_ms"],
+            data["value"],
+            data["message_id"],
+            data["node_id"],
+            data["metric_code"],
+            data["source_type"],
+            data["quality"],
+            data["config_epoch"],
+            data["config_revision"],
+            data["raw_frame_hex"],
+            data["unit"],
+        ]
+
+        def literal(value):
+            return _sql_literal(value) if isinstance(value, str) else str(value)
+
+        statement = (
+            f"INSERT INTO `{child}` USING `telemetry_channels` TAGS ("
+            + ",".join(map(literal, tags))
+            + ") VALUES ("
+            + ",".join(map(literal, values))
+            + ")"
+        )
+        response = self._transport.post(
+            self._url,
+            statement.encode(),
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+            auth=self._auth,
+            timeout=self._timeout,
+        )
+        try:
+            accepted = 200 <= response.status_code < 300 and json.loads(response.body).get("code") == 0
+        except (ValueError, AttributeError):
+            accepted = False
+        if not accepted:
+            raise TDengineWriteError("v2 channel insert unconfirmed", retryable=True)
+
+
+def re_full_hash(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def process_channel_once(store, writer):
+    job = store.claim()
+    if job is None:
+        return False
+    try:
+        writer.write_channel(job)
+    except Exception:
+        store.complete(job, stored=False)
+        raise
+    store.complete(job, stored=True)
+    return True

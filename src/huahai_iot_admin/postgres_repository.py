@@ -450,6 +450,37 @@ class _PostgresAdminCore:
         except psycopg.Error as exc:
             self._raise_database_error(exc)
 
+    def validate_sensor_configuration_contract(self) -> None:
+        """Fail startup when a feature-enabled admin lacks its fixed RPCs."""
+        signatures = (
+            "admin_rpc.sensor_template_list(uuid)",
+            "admin_rpc.sensor_template_draft_get(uuid)",
+            "admin_rpc.sensor_configuration_get(uuid)",
+            "admin_rpc.sensor_configuration_save(uuid,bigint,text,text,text,text,uuid)",
+            "admin_rpc.measurement_points(uuid)",
+            "admin_rpc.measurement_point_create(uuid,text,uuid)",
+            "admin_rpc.sensor_document_batch_list(uuid)",
+            "admin_rpc.sensor_app_gateway_get(uuid)",
+            "admin_rpc.sensor_app_gateway_baseline_get(uuid)",
+            "admin_rpc.sensor_report_get(uuid)",
+            "admin_rpc.channel_telemetry(uuid,text,bigint,integer,bigint)",
+        )
+        try:
+            with self._connect() as connection:
+                for signature in signatures:
+                    row = connection.execute("SELECT to_regprocedure(%s)", (signature,)).fetchone()
+                    if not row or row[0] is None:
+                        raise RuntimeError("SENSOR_CONFIGURATION_SCHEMA_NOT_READY")
+                    if (
+                        connection.execute(
+                            "SELECT has_function_privilege(current_user,%s,'EXECUTE')", (signature,)
+                        ).fetchone()[0]
+                        is not True
+                    ):
+                        raise RuntimeError("SENSOR_CONFIGURATION_ROLE_NOT_READY")
+        except psycopg.Error:
+            raise RuntimeError("SENSOR_CONFIGURATION_SCHEMA_NOT_READY") from None
+
     def validate_contract(self) -> dict[str, object]:
         """Fail closed unless 004/005 and the privilege boundary are active."""
 

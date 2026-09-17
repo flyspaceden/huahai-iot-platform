@@ -73,8 +73,11 @@ class FileCredentialVault:
 
 
 class MQTTProvisionWorker:
-    def __init__(self, connect, broker, vault):
+    def __init__(self, connect, broker, vault, *, control_enabled=False):
+        if type(control_enabled) is not bool:
+            raise ValueError("control_enabled must be boolean")
         self.connect, self.broker, self.vault = connect, broker, vault
+        self.control_enabled = control_enabled
 
     def process_once(self):
         with self.connect() as connection:
@@ -164,7 +167,9 @@ class MQTTProvisionWorker:
                 yield connection
 
             remote_attempted = True
-            MqttIdentityLifecycle(same_connection, self.broker).apply(desired, credential)
+            MqttIdentityLifecycle(same_connection, self.broker, control_enabled=self.control_enabled).apply(
+                desired, credential
+            )
             connection.execute(
                 """UPDATE iot.mqtt_admin_requests SET status='APPLIED',version=version+1,
                 applied_at=now(),last_error=NULL,next_attempt_at=NULL WHERE id=%s AND status='APPLYING'""",
@@ -213,7 +218,10 @@ def main():
             args.host, args.port, args.ca_file, args.username, password, args.client_id
         )
         result = MQTTProvisionWorker(
-            connect, broker, FileCredentialVault(args.credential_directory)
+            connect,
+            broker,
+            FileCredentialVault(args.credential_directory),
+            control_enabled=os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true",
         ).process_once()
         print(json.dumps(result or {"status": "IDLE"}))
         return 1 if result and result["status"] == "FAILED" else 0

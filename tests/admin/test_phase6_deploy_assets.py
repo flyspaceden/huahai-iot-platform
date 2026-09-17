@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from huahai_iot_admin import create_admin_app
+from huahai_iot_admin import AdminSettings, PostgresAdminRepository, create_admin_app
 from huahai_iot_admin.production import create_production_admin_app
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -139,7 +139,9 @@ def test_nginx_route_map_exactly_matches_current_admin_openapi() -> None:
         if line.strip().startswith('"~^')
     }
     expected: set[str] = set()
-    for path, operations in create_admin_app().openapi()["paths"].items():
+    app = create_admin_app(repository=PostgresAdminRepository(connect_factory=lambda: None),
+                           settings=AdminSettings(sensor_config_enabled=True))
+    for path, operations in app.openapi()["paths"].items():
         if not path.startswith("/api/iot/admin/v1"):
             continue
         pattern = re.sub(r"\{[^}]+\}", "[A-Za-z0-9_.:-]{1,128}", path)
