@@ -38,6 +38,62 @@ def test_partial_io_is_completed():
     assert sock.sent == b'123456'
 
 
+class MicroTLS:
+    """Reproduce the device API: intentionally no settimeout attribute."""
+    def __init__(self, raw): self.raw = raw
+    def read(self, n): return self.raw.read(n)
+    def write(self, data): return self.raw.write(data)
+    def close(self): self.raw.close()
+
+
+def test_micro_tls_uses_underlying_socket_for_timeout():
+    raw = Socket(b'abcdef')
+    stream = BoundedStream(MicroTLS(raw), Clock(), timeout_socket=raw)
+    assert stream.write(b'1234') == 4
+    assert raw.timeout == 10
+    assert stream.read(6) == b'abcdef'
+    stream.setblocking(False)
+    assert raw.timeout == 0
+    assert stream.read(1) is None
+    stream.setblocking(True)
+    assert raw.timeout == 10
+    stream.close()
+    assert raw.closed
+
+
+def test_micro_tls_partial_read_still_has_deadline():
+    raw, clock = Socket(b'a'), Clock()
+    stream = BoundedStream(MicroTLS(raw), clock, timeout_socket=raw)
+    with pytest.raises(OSError, match='timeout'): stream.read(2)
+    assert clock.tick <= 10000
+
+
+def test_cpython_style_tls_does_not_use_detached_raw_socket():
+    class Detached:
+        def settimeout(self, value): pytest.fail('detached socket used')
+    sock = Socket()
+    stream = BoundedStream(sock, Clock(), timeout_socket=Detached())
+    stream.write(b'x')
+    assert sock.timeout == 10
+
+
+def test_missing_both_timeout_controls_fails_closed():
+    with pytest.raises(ValueError, match='timeout control'):
+        BoundedStream(MicroTLS(Socket()), Clock())
+
+
+def test_micro_tls_qos1_publish_and_receipt():
+    raw = Socket(b'\x40\x02\x00\x01\x32\x06\x00\x01t\x00\x09v', fragment=1)
+    client = Client(b'client', 'unused')
+    client.sock = BoundedStream(MicroTLS(raw), Clock(), timeout_socket=raw)
+    received = []
+    client.set_callback(lambda t, value: received.append((t, value)))
+    client.publish(b't', b'v', qos=1)
+    client.check_msg()
+    assert received == [(b't', b'v')]
+    assert raw.sent.endswith(b'\x40\x02\x00\x09')
+
+
 def test_nonblocking_empty_returns_without_waiting():
     clock = Clock()
     stream = BoundedStream(Socket(), clock)

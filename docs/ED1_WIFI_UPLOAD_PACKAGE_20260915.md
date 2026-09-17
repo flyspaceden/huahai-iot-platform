@@ -1,5 +1,18 @@
 # 阳江Wi-Fi上传程序交付记录
 
+## 2026-09-16 实机兼容修正
+
+实机在wifi_runtime.BoundedStream.write报SSLSocket没有settimeout，尚未完成MQTT CONNECT发送。
+原因：此前测试替身与CPython TLS对象有该方法，未覆盖MicroPython TLS流接口差异。
+核对MicroPython v1.22.0官方extmod/modssl_mbedtls.c，SSLSocket仅提供setblocking，
+实际I/O转交其持有的底层socket。修正为保留底层socket，在TLS对象缺少settimeout时
+对底层设置超时/非阻塞；CPython仍优先TLS对象，避免操作已被detach的原socket。
+不省略超时，不关闭CA或主机名校验。
+增加无settimeout的MicroTLS替身、分段收发、超时、QoS1及回执测试，设备相关53项通过。
+已同步到outputs/ed1-yangjiang-20260915/wifi_runtime.py，仅需替换该文件，不覆盖专属配置和队列。
+尚待用户在盒子上重试；没有重新连接公网占用盒子Client ID，也没有新增云端数据。
+参考：https://github.com/micropython/micropython/blob/v1.22.0/extmod/modssl_mbedtls.c
+
 账号由用户在管理后台提交，申请5ff45037-85d1-47b7-8b4a-d6714b4108d6。
 已核验DEVICE/ACTIVE/SYNCED，凭据版本1，到期2026-10-16 04:57:17 +08。
 现有密码使用RSA-OAEP加密导出，在本机解密，仅写入用户指定密码本和忽略目录内device_config.py。

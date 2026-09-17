@@ -8,8 +8,14 @@ from hh_mqtt_base import MQTTClient, MQTTException
 
 
 class BoundedStream:
-    def __init__(self, sock, clock=time):
+    def __init__(self, sock, clock=time, timeout_socket=None):
         self.sock, self.clock = sock, clock
+        # MicroPython 1.22 SSLSocket exposes read/write/setblocking, but not
+        # settimeout. Its I/O delegates to the retained underlying socket.
+        # CPython detaches that raw socket, so prefer the TLS setter if present.
+        self.timeout_socket = sock if callable(getattr(sock, 'settimeout', None)) else timeout_socket
+        if not callable(getattr(self.timeout_socket, 'settimeout', None)):
+            raise ValueError('bounded TLS timeout control unavailable')
         self.nonblocking = False
         self.begin()
 
@@ -27,7 +33,7 @@ class BoundedStream:
             raise OSError('invalid MQTT read length')
         data = bytearray()
         while len(data) < size:
-            self.sock.settimeout(0 if self.nonblocking and not data else self.remaining())
+            self.timeout_socket.settimeout(0 if self.nonblocking and not data else self.remaining())
             try:
                 part = self.sock.read(size - len(data))
             except OSError as error:
@@ -49,7 +55,7 @@ class BoundedStream:
         data = memoryview(data)[:size] if size is not None else memoryview(data)
         offset = 0
         while offset < len(data):
-            self.sock.settimeout(self.remaining())
+            self.timeout_socket.settimeout(self.remaining())
             count = self.sock.write(data[offset:])
             if not count:
                 raise OSError('MQTT write incomplete')
@@ -58,7 +64,7 @@ class BoundedStream:
 
     def setblocking(self, enabled):
         self.nonblocking = not enabled
-        self.sock.settimeout(self.remaining() if enabled else 0)
+        self.timeout_socket.settimeout(self.remaining() if enabled else 0)
 
     def close(self):
         self.sock.close()
@@ -72,7 +78,12 @@ class VerifiedContext:
         self.context.load_verify_locations(cafile='isrgrootx1.pem')
 
     def wrap_socket(self, sock, server_hostname):
-        return BoundedStream(self.context.wrap_socket(sock, server_hostname=server_hostname))
+        wrapped = self.context.wrap_socket(sock, server_hostname=server_hostname)
+        try:
+            return BoundedStream(wrapped, timeout_socket=sock)
+        except Exception:
+            wrapped.close()
+            raise
 
 
 class Client(MQTTClient):
