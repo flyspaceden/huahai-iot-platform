@@ -1,0 +1,14 @@
+{
+  "001_configuration_journal.sql": "19546202db51c9b72341aa525e60dd622e92564b64a0742125daebf0350d2842",
+  "002_template_catalog.sql": "19cbce7989d255b7a542f93bc7e38a43a84794278883c9710a3b52cccc9a4d0e",
+  "003_control_dispatch.sql": "9647904755586570d371121844a73886717b4748bb393737472842be302554d9",
+  "004_channel_telemetry.sql": "c4ea6e25255a7f773105451abcfeb6172b80cb90761889cc8e9dd5ea3fa4694e",
+  "005_measurement_points.sql": "650f6f99ce6e7af44dc2df022c2dc3cceb3dc2242b7858e06a4bb70a12107dee",
+  "006_sensor_documents.sql": "cae7882787df7028443170ef1e9ecde428143bbcc7dd43eb5e8fa75a595e596b",
+  "007_app_releases.sql": "bb7fddbca64ff86799bcc1821c90a4e2efe80dbd2d4cdbaad74936109aeae209",
+  "008_runtime_reports.sql": "8286f0bbc6d7aa948a16e965243aa87695c2b06dbcf20e75ee60fd173977386d",
+  "009_channel_public_read.sql": "dcca520f10fa2481197cb8deab4ec97fd44f8dfa6bf365b994e332846680f2d9",
+  "010_channel_rate_limits.sql": "879e6646297cf7a8a07c8aebb90739262e39eac6a47f90d4ee64abb503f7733a",
+  "011_app_commissioning.sql": "dbdeac78dfd25c54471f33a598b7c5602c2ea009b6af6637ce36f0991569b563",
+  "012_sensor_document_batches.sql": "45e74286651926fb311cd1fcb0fde48e5a060ba71fcf92418320c2c220cbc4c9"
+}

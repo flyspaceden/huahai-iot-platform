@@ -16,6 +16,12 @@
 
 ## 环境与密钥
 
+本目录三个`*.env.example`是服务专用候选模板，不得复制顶层demo环境作为生产环境。
+其中数据库端口、TDengine数据库和域名私网解析必须对照服务器核验；channel模板的writer占位符必须替换为已核验的非root写入账号。文档识别默认关闭。
+`reviewed-migrations-5a2951c.json`固定本地已测12个SQL的摘要，部署时核对，不在服务器临时重新生成并自认可信。
+`/var/lib/huahai-sensor-config`父目录需允许服务遍历（root所有0755）；control/channel/document各子目录分别由对应服务所有0700，密码0400或0600。不要让root所有0700父目录挡住服务读密码。环境文件仍由systemd读取，root所有0600。
+既有`huahai_runtime`可能是继承ingest/worker/api的LOGIN；本次不得擅自撤销其旧权限或声称其成为纯只读角色。新public-read RPC权限与旧角色权限分开核验，角色拆分另行安排且不得中断旧采集。
+
 - 控制服务：`HUAI_CONFIG_POSTGRES_DSN`使用`huahai_sensor_control_login`（不含密码）、`HUAI_CONFIG_POSTGRES_PASSWORD_FILE`、`HUAI_CONTROL_KEY_DIRECTORY`；`HUAI_MQTT_HOST`使用证书域名，`HUAI_MQTT_CA_FILE`为公开信任根，`HUAI_SENSOR_CONTROL_MQTT_PASSWORD_FILE`只指向新`huahai-config-control`身份的私有文件。unit固定此用户名/client-id，不使用旧`HUAI_MQTT_CONTROL_*`管理身份。
 - 发布登记/首次commission：DSN使用`huahai_sensor_release_login`；它继承NOLOGIN的`huahai_release_operator`并可执行固定operator RPC。NOLOGIN组角色自身不能用于密码登录。
 - 每盒子control key与MQTT密码分离。服务端文件`<node>.key`为64位hex、私有目录0700、文件0600或0400，归控制服务账号所有；原始密钥不进入Git、浏览器表单或普通日志。
