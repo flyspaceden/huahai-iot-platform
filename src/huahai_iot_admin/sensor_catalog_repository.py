@@ -226,7 +226,7 @@ class SensorTemplateCatalogRepository:
             item for key, item in incoming.items() if key not in existing
         )
         desired = TemplateDraftInput.model_validate(
-            {**desired.model_dump(), "evidence": merged_evidence}
+            {**draft_payload(desired), "evidence": merged_evidence}
         )
         payload = draft_payload(desired)
         key_hash = hashlib.sha256(key.encode("ascii")).hexdigest()
