@@ -197,11 +197,16 @@ def _scan_dropin_dir(path, config):
     info = _lstat(path)
     if info is None:
         return False
+    # Existing production ingest drop-ins are deliberately private (0700).
+    # Accept that stricter mode without changing it to the new-dir default.
+    existing_mode = stat.S_IMODE(info.st_mode)
+    if existing_mode not in (0o700, 0o755):
+        _fail("DROPIN_DIRECTORY_UNSAFE")
     _verify_dir(
         path,
         uid=config.root_uid,
         gid=config.root_gid,
-        mode=0o755,
+        mode=existing_mode,
         missing_code="DROPIN_DIRECTORY_UNSAFE",
     )
     try:

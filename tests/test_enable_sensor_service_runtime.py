@@ -115,6 +115,20 @@ def test_dry_run_is_read_only(fixture):
     assert not any(config.systemd_dir.glob("*.service.d"))
 
 
+def test_existing_private_ingest_dropin_directory_is_preserved(fixture):
+    config, host = fixture
+    directory = config.systemd_dir / "huahai-mqtt-ingest.service.d"
+    directory.mkdir(mode=0o700)
+    prior = directory / "zzzzz-simple-management.conf"
+    prior.write_bytes(b"[Service]\nEnvironment=UNCHANGED=true\n")
+    prior.chmod(0o600)
+    result = RUNTIME.configure(config, apply=True)
+    assert result["status"] == "APPLIED"
+    assert directory.stat().st_mode & 0o777 == 0o700
+    assert prior.stat().st_mode & 0o777 == 0o600
+    assert prior.read_bytes() == b"[Service]\nEnvironment=UNCHANGED=true\n"
+
+
 def test_apply_uses_late_dropins_restarts_only_old_services_and_enables_new_boot_units(fixture):
     config, host = fixture
     host.oneshot_polls = 2
