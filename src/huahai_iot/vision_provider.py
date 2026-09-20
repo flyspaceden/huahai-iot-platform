@@ -86,6 +86,7 @@ def bounded_https(endpoint: str, token: str, body: bytes, timeout: float) -> byt
 
 class ResponsesVisionProvider:
     provider_code = "RESPONSES_VISION_V1"
+    endpoint_path = "/v1/responses"
 
     def __init__(
         self,
@@ -107,7 +108,7 @@ class ResponsesVisionProvider:
             or parsed.netloc != origin.netloc
             or not parsed.hostname
             or origin.path not in ("", "/")
-            or parsed.path != "/v1/responses"
+            or parsed.path != self.endpoint_path
             or parsed.query
             or parsed.fragment
             or parsed.username
@@ -180,6 +181,9 @@ class ResponsesVisionProvider:
                 }
             ],
         }
+        return self._perform_request(request)
+
+    def _perform_request(self, request):
         try:
             token = protected_model_key(self.key_file)
             raw = self.transport(self.endpoint, token, json.dumps(request, ensure_ascii=False).encode(), 30.0)
@@ -285,49 +289,39 @@ class ResponsesVisionProvider:
                 }
             ],
         }
-        try:
-            token = protected_model_key(self.key_file)
-            raw = self.transport(self.endpoint, token, json.dumps(request, ensure_ascii=False).encode(), 30.0)
-            if type(raw) is not bytes or len(raw) > MAX_PROVIDER_RESPONSE_BYTES:
-                raise SensorDocumentError("AI_PROVIDER_RESPONSE_TOO_LARGE")
-            response = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-            if not isinstance(response, dict) or response.get("status") != "completed":
-                raise SensorDocumentError("AI_PROVIDER_RESPONSE_INCOMPLETE")
-            parts = []
-            for item in response.get("output", []):
-                if item.get("type") == "message":
-                    for part in item.get("content", []):
-                        if part.get("type") == "refusal":
-                            raise SensorDocumentError("AI_PROVIDER_REFUSED")
-                        if part.get("type") == "output_text":
-                            parts.append(part["text"])
-            if not parts:
-                raise SensorDocumentError("AI_PROVIDER_RESPONSE_INVALID")
-            result = json.loads(
-                "".join(parts), object_pairs_hook=_unique_object, parse_constant=_reject_constant
-            )
-            return ProviderExtractionResult.model_validate(result)
-        except SensorDocumentError:
-            raise
-        except Exception as error:
-            raise SensorDocumentError("AI_PROVIDER_RESPONSE_INVALID") from error
+        return self._perform_request(request)
 
 
-def build_responses_provider_from_env():
+def build_vision_provider_from_env(*, environ=None, transport=bounded_https):
+    env = os.environ if environ is None else environ
     if (
-        os.getenv("HUAI_SENSOR_VISION_ENABLED") != "true"
-        or os.getenv("HUAI_SENSOR_DOCUMENT_EXTERNAL_PROCESSING_APPROVED") != "true"
+        env.get("HUAI_SENSOR_VISION_ENABLED", "").strip().casefold() != "true"
+        or env.get("HUAI_SENSOR_DOCUMENT_EXTERNAL_PROCESSING_APPROVED", "").strip().casefold() != "true"
     ):
         return None
+    api = env.get("HUAI_SENSOR_VISION_API", "responses").strip().casefold()
+    provider_type = ResponsesVisionProvider
+    if api == "bailian":
+        from .bailian_vision_provider import BailianVisionProvider
+
+        provider_type = BailianVisionProvider
+    elif api != "responses":
+        return None
     try:
-        return ResponsesVisionProvider(
-            endpoint=os.getenv("HUAI_SENSOR_VISION_ENDPOINT", ""),
-            allowed_origin=os.getenv("HUAI_SENSOR_VISION_ALLOWED_ORIGIN", ""),
-            model=os.getenv("HUAI_SENSOR_VISION_MODEL", ""),
-            key_file=os.getenv("HUAI_SENSOR_VISION_KEY_FILE", ""),
+        return provider_type(
+            endpoint=env.get("HUAI_SENSOR_VISION_ENDPOINT", "").strip(),
+            allowed_origin=env.get("HUAI_SENSOR_VISION_ALLOWED_ORIGIN", "").strip(),
+            model=env.get("HUAI_SENSOR_VISION_MODEL", "").strip(),
+            key_file=env.get("HUAI_SENSOR_VISION_KEY_FILE", "").strip(),
             approved=True,
+            transport=transport,
         )
     except ValueError:
         # An unavailable optional image provider must not disable manual
         # template management. It remains impossible to enqueue AI work.
         return None
+
+
+def build_responses_provider_from_env():
+    """Backward-compatible entry point; new callers use the provider-neutral name."""
+    return build_vision_provider_from_env()
