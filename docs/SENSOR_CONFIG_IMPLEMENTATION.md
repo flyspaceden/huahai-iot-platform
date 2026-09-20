@@ -93,3 +93,19 @@
 [请求预算与不完整响应处理](https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api)。
 适配器没有默认模型或默认授权；需显式配置目标、模型、受保护密钥文件及外部资料处理授权。
 PDF/DOCX当前仅隔离保留，未配置安全解析器时不声称已经识别。
+
+## 百炼适配（2026-09-19，本地验证，未开启线上调用）
+
+用户已同意使用百炼北京地域`qwen3-vl-plus`，并要求提供开通步骤、同时完成适配。
+新增`bailian_vision_provider.py`，复用已存在的图片完整性、多页顺序、提示词和草稿结果校验，
+将请求转换为百炼Chat Completions格式；固定北京官方端点，关闭思考与流式，限制输出，
+拒绝截断/工具调用/错误JSON，超时不自动重复调用。
+
+admin能力检查与document worker改用共享provider工厂，保留Responses兼容入口；
+未知API不回退到其他服务商，构造阶段不读取Key、不产生网络请求。配置示例默认仍关闭。
+子代理测试经主代理审核修正两项不合理断言，并独立补密钥/超大响应/非有限值测试；
+专用及相关回归99项通过，Ruff通过。真实API Key尚未提供，未发生付费模型调用，未部署本批改动。
+
+开通与部署步骤、资料发送边界、密钥存放位置见`BAILIAN_VISION_SETUP.md`。
+全量回归初次唯一失败为本地缺少admin API模式构建产物；执行`npm run build:api`后重新运行，
+1814 passed、167 skipped。跳过项需要隔离PostgreSQL/TDengine/Broker等环境，不代表真实百炼或真机验收。

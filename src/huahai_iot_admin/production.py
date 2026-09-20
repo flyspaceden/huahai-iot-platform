@@ -182,7 +182,7 @@ def create_production_admin_app() -> FastAPI:
         repository.validate_aquaculture_contract()
     # The project owner selected password-only login for the production admin UI.
     # TOTP enrollment data remains available if the policy is re-enabled later.
-    from huahai_iot.vision_provider import build_responses_provider_from_env
+    from huahai_iot.vision_provider import build_vision_provider_from_env
 
     sensor_enabled = os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true"
     if sensor_enabled:
@@ -190,7 +190,7 @@ def create_production_admin_app() -> FastAPI:
     app = create_admin_app(
         repository=repository,
         settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled),
-        sensor_extraction_provider=build_responses_provider_from_env(),
+        sensor_extraction_provider=build_vision_provider_from_env(),
     )
     app.state.admin_capabilities = {**repository.capabilities, "aquaculture": aquaculture_enabled}
     app.state.admin_database_contract = contract

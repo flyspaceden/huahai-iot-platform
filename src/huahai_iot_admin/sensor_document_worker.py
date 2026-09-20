@@ -407,8 +407,9 @@ def build_provider_from_environment(
     """Build a provider only with explicit origin/model/token/opt-in settings."""
 
     env = dict(os.environ if environ is None else environ)
-    if env.get("HUAI_SENSOR_VISION_API", "").strip().casefold() == "responses":
-        # The approved Responses adapter lives in the runtime package so the
+    api = env.get("HUAI_SENSOR_VISION_API", "").strip().casefold()
+    if api in {"responses", "bailian"}:
+        # Approved vision adapters live in the runtime package so the
         # admin process can share its capability gate without reading a key.
         # Import lazily: an unconfigured worker must not initialize provider
         # networking or credentials.
@@ -424,20 +425,21 @@ def build_provider_from_environment(
         if not endpoint or not allowed_origin or not model or not key_file:
             raise SensorDocumentError("AI_NOT_CONFIGURED")
         try:
-            from huahai_iot.vision_provider import ResponsesVisionProvider, bounded_https
+            from huahai_iot.vision_provider import bounded_https, build_vision_provider_from_env
 
-            return ResponsesVisionProvider(
-                endpoint=endpoint,
-                allowed_origin=allowed_origin,
-                model=model,
-                key_file=Path(key_file),
-                approved=True,
+            provider = build_vision_provider_from_env(
+                environ=env,
                 transport=transport if transport is not None else bounded_https,
             )
+            if provider is None:
+                raise SensorDocumentError("AI_NOT_CONFIGURED")
+            return provider
         except SensorDocumentError:
             raise
         except ValueError as exc:
             raise SensorDocumentError("AI_NOT_CONFIGURED") from exc
+    if api:
+        raise SensorDocumentError("AI_NOT_CONFIGURED")
     if env.get("HUAI_DOCUMENT_EXTERNAL_PROCESSING", "").strip() != "1":
         raise SensorDocumentError("AI_NOT_CONFIGURED")
     origin = env.get("HUAI_DOCUMENT_PROVIDER_ORIGIN", "").strip()
