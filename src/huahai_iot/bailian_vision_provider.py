@@ -30,8 +30,8 @@ class BailianVisionProvider(ResponsesVisionProvider):
         workspace_host = re.fullmatch(r"[a-z0-9][a-z0-9-]{0,127}\.cn-beijing\.maas\.aliyuncs\.com", hostname)
         if parsed.port is not None or (hostname != "dashscope.aliyuncs.com" and not workspace_host):
             raise ValueError("approved Beijing Bailian endpoint required")
-        if self.model != "qwen3-vl-plus":
-            raise ValueError("reviewed qwen3-vl-plus model required")
+        if self.model not in {"qwen3-vl-plus", "qwen3.8-flash"}:
+            raise ValueError("reviewed Bailian vision model required")
 
     def _perform_request(self, request):
         # Keep trusted instructions in a text part, not an uploaded page. The
@@ -49,9 +49,10 @@ class BailianVisionProvider(ResponsesVisionProvider):
             "messages": [{"role": "user", "content": content}],
             "stream": False,
             "enable_thinking": False,
-            "max_tokens": self.max_output_tokens,
             "response_format": {"type": "json_object"},
         }
+        token_limit_field = "max_completion_tokens" if self.model == "qwen3.8-flash" else "max_tokens"
+        body[token_limit_field] = self.max_output_tokens
         try:
             token = protected_model_key(self.key_file)
         except SensorDocumentError:

@@ -414,6 +414,23 @@ def test_timeout_is_terminal_and_never_retried(tmp_path):
     assert len(calls) == 1
 
 
+def test_qwen38_flash_uses_bounded_completion_tokens_and_no_thinking(tmp_path):
+    provider, calls, _ = _provider(tmp_path, model="qwen3.8-flash")
+    provider.extract(document=_document(PAGE_ONE), content=PAGE_ONE)
+    body = calls[0][2]
+    assert body["model"] == "qwen3.8-flash"
+    assert body["max_completion_tokens"] == 4096
+    assert "max_tokens" not in body
+    assert body["enable_thinking"] is False
+    assert body["response_format"] == {"type": "json_object"}
+
+
+def test_qwen38_flash_factory_is_explicit_and_lazy(tmp_path):
+    env = _factory_environment(tmp_path, model="qwen3.8-flash")
+    provider = build_provider_from_environment(environ=env, transport=lambda *_: pytest.fail("no call"))
+    assert provider.model == "qwen3.8-flash"
+
+
 @pytest.mark.parametrize("key_state", ["missing", "public", "symlink"])
 def test_key_failure_never_sends_request(tmp_path, key_state):
     provider, calls, key = _provider(tmp_path)

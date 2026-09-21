@@ -1,0 +1,125 @@
+import { webcrypto } from 'node:crypto'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import SensorDocumentUploader from './SensorDocumentUploader'
+
+const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
+vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
+
+const pdf = {
+  document_id: 'pdf-1',
+  original_filename: 'sensor-manual.pdf',
+  media_type: 'application/pdf',
+  revision: 4,
+  state: 'READY',
+}
+const docx = {
+  document_id: 'docx-1',
+  original_filename: 'sensor-manual.docx',
+  media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  revision: 7,
+  state: 'QUARANTINED',
+  quarantine_reason: 'PARSER_UNSUPPORTED',
+  validation_label: 'QUARANTINED_PARSER_UNSUPPORTED',
+}
+const localResult = {
+  draft_id: 'local-draft-1',
+  revision: 2,
+  processing_mode: 'LOCAL_TEXT',
+  parse_summary: { source_kind: 'PDF', page_count: 3, table_count: 2, unreadable_pages: [], truncated: false },
+}
+
+beforeEach(() => {
+  vi.stubGlobal('crypto', webcrypto)
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [pdf]))
+  mutate.mockReset().mockResolvedValue(localResult)
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+it.each([
+  ['PDF', pdf, '共3页'],
+  ['DOCX', docx, '文档内容（不对应Word分页）'],
+])('以本地文字和表格解析处理%s，不依赖 AI 配置并打开返回草稿', async (_label, document, summaryText) => {
+  const result = { ...localResult, parse_summary: { ...localResult.parse_summary, source_kind: _label } }
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [document]))
+  mutate.mockResolvedValue(result)
+  const onDraft = vi.fn()
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={onDraft} />)
+
+  fireEvent.click(await screen.findByRole('button', { name: '本地解析（不调用模型）' }))
+  await screen.findByRole('button', { name: '打开本地解析草稿' })
+  expect(screen.getByRole('status')).toHaveTextContent(summaryText)
+
+  expect(mutate).toHaveBeenCalledWith(
+    `/sensor-documents/${document.document_id}/parse`,
+    'POST',
+    { expected_document_revision: document.revision },
+    { idempotencyKey: expect.any(String) },
+  )
+  expect(mutate.mock.calls.some((call: unknown[]) => String(call[0]).endsWith('/extract'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '打开本地解析草稿' }))
+  expect(onDraft).toHaveBeenCalledWith('local-draft-1')
+})
+
+it('同一份本地文档重试沿用稳定幂等键，不启动识别轮询', async () => {
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  const parseButton = await screen.findByRole('button', { name: '本地解析（不调用模型）' })
+  fireEvent.click(parseButton)
+  await screen.findByRole('button', { name: '打开本地解析草稿' })
+  const firstKey = mutate.mock.calls[0][3]
+  fireEvent.click(parseButton)
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
+  expect(mutate.mock.calls[1][0]).toBe('/sensor-documents/pdf-1/parse')
+  expect(mutate.mock.calls[1][3]).toEqual(firstKey)
+  expect(read.mock.calls.some((call: unknown[]) => String(call[0]).includes('/sensor-document-extractions/'))).toBe(false)
+})
+
+it('恶意软件隔离文档不显示本地解析入口，并提示管理员核对', async () => {
+  const malware = { ...pdf, document_id: 'malware-1', state: 'QUARANTINED', quarantine_reason: 'MALWARE', validation_label: 'QUARANTINED_MALWARE' }
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [malware]))
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  await screen.findByText('sensor-manual.pdf')
+  expect(screen.queryByRole('button', { name: '本地解析（不调用模型）' })).not.toBeInTheDocument()
+  expect(screen.getByText('已隔离，需管理员核对')).toBeInTheDocument()
+})
+
+it('切换组织时清理旧本地结果，且待完成请求不会回写旧草稿', async () => {
+  let resolveParse: (value: typeof localResult) => void = () => {}
+  mutate.mockReturnValueOnce(new Promise<typeof localResult>(resolve => { resolveParse = resolve }))
+  const view = render(<SensorDocumentUploader organizationId="org-a" canEdit onDraft={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '本地解析（不调用模型）' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '本地解析（不调用模型）' })).toBeDisabled())
+
+  view.rerender(<SensorDocumentUploader organizationId="org-b" canEdit onDraft={() => {}} />)
+  expect(screen.queryByRole('button', { name: '打开本地解析草稿' })).not.toBeInTheDocument()
+  resolveParse(localResult)
+  await waitFor(() => expect(screen.getByRole('button', { name: '本地解析（不调用模型）' })).toBeEnabled())
+  expect(screen.queryByRole('button', { name: '打开本地解析草稿' })).not.toBeInTheDocument()
+})
+
+it.each([
+  ['LOCAL_DOCUMENT_NO_TEXT', '扫描件或没有可提取文字', '未调用模型', '可手工录入或由用户单独上传图片'],
+  ['LOCAL_PARSER_UNAVAILABLE', '未配置本地解析组件', '无需 API Key', '可手工录入或由用户单独上传图片'],
+])('本地解析错误 %s 给出不调用模型的安全指引', async (reasonCode, ...phrases) => {
+  mutate.mockRejectedValue({ reasonCode })
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '本地解析（不调用模型）' }))
+  const alert = await screen.findByRole('alert')
+  for (const phrase of phrases) expect(alert).toHaveTextContent(phrase)
+  expect(screen.queryByRole('button', { name: '打开本地解析草稿' })).not.toBeInTheDocument()
+})
+
+it('只读用户看不到本地解析或图片识别按钮', async () => {
+  render(<SensorDocumentUploader organizationId="org" canEdit={false} onDraft={() => {}} />)
+  await waitFor(() => expect(screen.getByText('sensor-manual.pdf')).toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: '本地解析（不调用模型）' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '识别为候选草稿' })).not.toBeInTheDocument()
+})
+
+it('图片仍保留模型辅助识别入口，不被本地解析分支替换', async () => {
+  const image = { document_id: 'image-1', original_filename: 'sensor-manual.png', media_type: 'image/png', revision: 1, state: 'READY' }
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [image]))
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  expect(await screen.findByRole('button', { name: '识别为候选草稿' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '本地解析（不调用模型）' })).not.toBeInTheDocument()
+})
