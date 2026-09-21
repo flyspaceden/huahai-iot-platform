@@ -6,7 +6,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
 
@@ -174,6 +174,125 @@ class SensorDocumentRepository:
             raise SensorDocumentError("DOCUMENT_RESPONSE_INVALID")
         return {"content": content, "media_type": media_type, "document_id": identifier}
 
+    def parse_document(
+        self, document_id, *, expected_document_revision, idempotency_key, trace_id=None, actor_id=None
+    ):
+        """Local text/table extraction only; deliberately independent of any AI provider."""
+        from .local_manual_isolation import parse_isolated
+        from .sensor_catalog import TemplateDraftInput, TemplateEvidence
+        from .sensor_catalog_repository import SensorTemplateCatalogRepository
+
+        identifier = self._uuid(document_id, reason_code="DOCUMENT_ID_INVALID")
+        revision = self._revision(expected_document_revision)
+        key = self._idempotency_key(idempotency_key)
+        metadata = self.get_document(identifier)
+        if not isinstance(metadata, Mapping):
+            raise SensorDocumentError("DOCUMENT_RESPONSE_INVALID")
+        media = metadata.get("media_type")
+        if media not in {
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }:
+            raise SensorDocumentError("LOCAL_DOCUMENT_UNSUPPORTED")
+        if metadata.get("revision") != revision:
+            raise SensorDocumentError("VERSION_CONFLICT")
+        if metadata.get("state") != "READY" and not (
+            metadata.get("state") == "QUARANTINED"
+            and metadata.get("quarantine_reason") == "PARSER_UNSUPPORTED"
+        ):
+            raise SensorDocumentError("DOCUMENT_STATE_INVALID")
+        source = self.get_document_content(identifier)
+        parsed = parse_isolated(source["content"], media)
+        pages = parsed["pages"]
+        if not 1 <= len(pages) <= 64:
+            raise SensorDocumentError("LOCAL_DOCUMENT_PARSE_FAILED")
+        ref = f"sensor-document:{identifier}"
+        evidence = []
+        budget = 18000
+        table_count = 0
+        truncated = bool(parsed.get("truncated"))
+        for page in pages:
+            text = page["text"]
+            tables = page["tables"]
+            table_count += len(tables)
+            for table in tables:
+                text += "\n[表格]\n" + "\n".join(" | ".join(row) for row in table)
+            text = text.strip()
+            if not text:
+                continue
+            if len(text) > budget:
+                text = text[:budget]
+                truncated = True
+            budget -= len(text)
+            locator = f"PDF page {page['number']}" if media == "application/pdf" else "Word document order"
+            for offset in range(0, len(text), 1800):
+                if len(evidence) >= 64:
+                    truncated = True
+                    break
+                evidence.append(
+                    TemplateEvidence(
+                        evidence_id=uuid5(NAMESPACE_URL, f"{ref}:local:{page['number']}:{offset}"),
+                        kind="PDF" if media == "application/pdf" else "DOCX",
+                        source_ref=ref,
+                        sha256=metadata["sha256"],
+                        locator=locator,
+                        excerpt="[LOCAL_TEXT_UNVERIFIED] " + text[offset : offset + 1800],
+                    )
+                )
+        if not evidence:
+            raise SensorDocumentError("LOCAL_DOCUMENT_NO_TEXT")
+        issues = ["本地提取文字和表格，不调用模型；寄存器、单位及倍率需人工核对。"]
+        unreadable = parsed.get("unreadable_pages", [])
+        if unreadable:
+            issues.append("部分页面没有可提取文字，未自动OCR或调用模型；请核对原文。")
+        if truncated:
+            issues.append("提取结果达到长度限制，草稿仅含部分内容；完整原文仍保留。")
+        if parsed.get("needs_review") and not unreadable and not truncated:
+            issues.append("本地解析器无法确认全部版面或表格结构，请对照原文人工核对。")
+        latest = self.get_document(identifier)
+        if not isinstance(latest, Mapping) or any(
+            latest.get(field) != metadata.get(field)
+            for field in (
+                "revision",
+                "sha256",
+                "state",
+                "quarantine_reason",
+                "organization_id",
+                "template_id",
+            )
+        ):
+            raise SensorDocumentError("VERSION_CONFLICT")
+        draft = TemplateDraftInput(
+            organization_id=metadata["organization_id"],
+            template_id=metadata["template_id"],
+            manufacturer="待人工确认",
+            model_name=metadata["template_id"],
+            source_ref=ref,
+            candidate=None,
+            evidence=tuple(evidence),
+            unresolved_issues=tuple(issues),
+            description="本地解析说明书草稿：未调用模型，未自动编译设备配置。",
+        )
+        saved = SensorTemplateCatalogRepository(self.repository).create_draft(
+            draft,
+            idempotency_key="local-parse:"
+            + hashlib.sha256(f"{identifier}:{revision}:{key}".encode()).hexdigest(),
+            trace_id=trace_id,
+            actor_id=actor_id,
+        )
+        return {
+            "draft_id": saved["draft_id"],
+            "revision": saved["revision"],
+            "processing_mode": "LOCAL_TEXT",
+            "parse_summary": {
+                "page_count": len(pages),
+                "table_count": table_count,
+                "unreadable_pages": unreadable,
+                "truncated": truncated,
+                "source_kind": "PDF" if media == "application/pdf" else "DOCX",
+            },
+        }
+
     def upload_batch(
         self,
         request: DocumentBatchUploadRequest,
@@ -201,10 +320,7 @@ class SensorDocumentRepository:
         request_hash = hashlib.sha256(encoded(payload)).hexdigest()
         value = self._call(
             "sensor.update",
-            (
-                "SELECT admin_rpc.sensor_document_batch_create("
-                "%s::jsonb,%s::char(64),%s::char(64),%s::uuid)"
-            ),
+            ("SELECT admin_rpc.sensor_document_batch_create(%s::jsonb,%s::char(64),%s::char(64),%s::uuid)"),
             (Jsonb(payload), key_hash, request_hash, trace),
             organization_id=request.organization_id,
             write=True,
@@ -339,5 +455,6 @@ class SensorDocumentRepository:
             "SELECT admin_rpc.sensor_extraction_get(%s::uuid)",
             (identifier,),
         )
+
 
 __all__ = ["SensorDocumentRepository"]

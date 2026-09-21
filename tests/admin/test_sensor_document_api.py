@@ -58,6 +58,7 @@ class FakeDocumentRepository:
         return {
             "document_id": identifier,
             "organization_id": str(ORG),
+            "media_type": "image/png",
             "state": "READY",
             "sha256": "a" * 64,
             "content": base64.b64encode(PNG).decode(),

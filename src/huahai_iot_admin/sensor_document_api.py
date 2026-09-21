@@ -57,6 +57,12 @@ def _safe_message(reason_code: str) -> str:
         "DOCUMENT_MEDIA_TYPE_SIGNATURE_MISMATCH": "文档类型与内容签名不一致。",
         "DOCUMENT_STATE_INVALID": "文档状态不符合当前安全边界。",
         "DOCUMENT_PARSER_UNSUPPORTED": "当前文档格式暂未配置安全解析器。",
+        "LOCAL_PARSER_UNAVAILABLE": "服务器尚未安装本地PDF解析组件；不需要API Key。",
+        "LOCAL_DOCUMENT_NO_TEXT": "未提取到文字，可能是扫描版文档；未调用OCR或模型。",
+        "LOCAL_PARSER_TIMEOUT": "本地解析超时，未调用模型；请缩小文件或分段上传。",
+        "LOCAL_PARSER_BUSY": "本地解析任务繁忙，请稍后重试。",
+        "LOCAL_DOCUMENT_UNSUPPORTED": "本地解析仅支持PDF和DOCX；图片请使用模型识别。",
+        "LOCAL_DOCUMENT_PARSE_FAILED": "本地解析未完成，请核对文件是否损坏或过于复杂。",
         "EXTRACTION_REQUEST_INVALID": "抽取请求无效。",
         "AI_NOT_CONFIGURED": "尚未配置受控文档抽取服务；可继续手工建立模板草稿。",
         "DOCUMENT_ID_INVALID": "文档编号无效。",
@@ -157,7 +163,7 @@ def install_sensor_document_routes(
     def fail_document(error: SensorDocumentError) -> None:
         conflict = {"VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT", "EXTRACTION_JOB_STATE_CONFLICT"}
         status_code = 409 if error.reason_code in conflict else 422
-        if error.reason_code == "AI_NOT_CONFIGURED":
+        if error.reason_code in {"AI_NOT_CONFIGURED", "LOCAL_PARSER_UNAVAILABLE", "LOCAL_PARSER_BUSY"}:
             status_code = 503
         raise api_error(status_code, error.reason_code, _safe_message(error.reason_code)) from error
 
@@ -326,6 +332,23 @@ def install_sensor_document_routes(
             },
         )
 
+    @app.post(DOCUMENTS_PATH + "/{document_id}/parse")
+    async def parse_local_document(
+        document_id: UUID,
+        payload: ExtractionRequestBody,
+        request: Request,
+        principal=write_dependency,
+    ):
+        value = await invoke(
+            repository.parse_document,
+            str(document_id),
+            expected_document_revision=payload.expected_document_revision,
+            idempotency_key=idempotency_key(request),
+            trace_id=_trace_id(request),
+            actor_id=actor_id(principal),
+        )
+        return result(request, value)
+
     @app.post(DOCUMENTS_PATH + "/{document_id}/extract", status_code=202)
     async def enqueue_extraction(
         document_id: UUID,
@@ -335,6 +358,9 @@ def install_sensor_document_routes(
     ):
         if extraction_provider is None:
             raise api_error(503, "AI_NOT_CONFIGURED", _safe_message("AI_NOT_CONFIGURED"))
+        source = await invoke(repository.get_document, str(document_id))
+        if not isinstance(source, Mapping) or source.get("media_type") not in {"image/png", "image/jpeg"}:
+            raise api_error(422, "DOCUMENT_IMAGE_REQUIRED", "只有图片可调用模型；PDF和Word请使用本地解析。")
         value = await invoke(
             repository.enqueue_extraction,
             ExtractionRequest(
