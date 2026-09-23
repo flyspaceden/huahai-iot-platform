@@ -1,0 +1,21 @@
+# Include only inside the website's huahainongke.com server block.
+# The IoT ECS has no public egress; this is a fixed Alibaba SMS upstream,
+# not a general CONNECT/HTTP proxy. Do not trust X-Forwarded-For here.
+location = /internal/huahai-sms/send {
+    allow 172.17.228.115;
+    deny all;
+    limit_except POST { deny all; }
+    client_max_body_size 4k;
+
+    proxy_pass https://dysmsapi.aliyuncs.com/;
+    proxy_set_header Host dysmsapi.aliyuncs.com;
+    proxy_ssl_server_name on;
+    proxy_ssl_name dysmsapi.aliyuncs.com;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/pki/tls/certs/ca-bundle.crt;
+    proxy_ssl_verify_depth 4;
+    proxy_connect_timeout 3s;
+    proxy_send_timeout 5s;
+    proxy_read_timeout 8s;
+    add_header Cache-Control "no-store" always;
+}

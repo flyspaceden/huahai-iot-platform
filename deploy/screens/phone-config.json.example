@@ -5,6 +5,7 @@
     "access_key_id": "<SMS专用最小权限AccessKeyId>",
     "access_key_secret": "<SMS专用AccessKeySecret>",
     "sign_name": "深圳华海农业科技集团",
-    "template_code": "SMS_512630113"
+    "template_code": "SMS_512630113",
+    "relay_private_ip": "172.17.228.114"
   }
 }

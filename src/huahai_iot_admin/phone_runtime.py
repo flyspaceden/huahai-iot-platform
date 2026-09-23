@@ -5,8 +5,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import http.client
+import ipaddress
 import json
 import os
+import socket
+import ssl
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,20 +20,78 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .phone_auth import PhoneAuthError, PhoneAuthService, PostgresPhoneStore, normalize_phone
 from .phone_iam import PhoneIamService, PostgresPhoneIdentityStore
 
+_SMS_RELAY_HOST = "huahainongke.com"
+_SMS_RELAY_PATH = "/internal/huahai-sms/send"
+_SMS_RELAY_NETWORK = ipaddress.ip_network("172.17.228.0/24")
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise PhoneAuthError("SMS_UNAVAILABLE")
 
 
+class _PrivateSmsRelayConnection(http.client.HTTPSConnection):
+    """Pin the private ECS address while verifying the website TLS hostname."""
+
+    def __init__(self, private_ip: str):
+        super().__init__(_SMS_RELAY_HOST, timeout=5, context=ssl.create_default_context())
+        self.private_ip = private_ip
+
+    def connect(self):
+        raw = socket.create_connection((self.private_ip, 443), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
+
+
 class AliyunSmsSender:
     """Fixed vendor endpoint and bounded single attempt (no ambiguous-timeout resend)."""
 
-    def __init__(self, *, access_key_id, access_key_secret, sign_name, template_code):
+    def __init__(
+        self, *, access_key_id, access_key_secret, sign_name, template_code, relay_private_ip=None
+    ):
         if not all((access_key_id, access_key_secret, sign_name, template_code)):
             raise ValueError("SMS provider configuration is incomplete")
+        if relay_private_ip is not None:
+            if not isinstance(relay_private_ip, str):
+                raise ValueError("SMS relay address is invalid")
+            try:
+                address = ipaddress.ip_address(relay_private_ip)
+            except ValueError as exc:
+                raise ValueError("SMS relay address is invalid") from exc
+            if address not in _SMS_RELAY_NETWORK:
+                raise ValueError("SMS relay address is outside the private ECS network")
         self.key_id, self.key_secret = access_key_id, access_key_secret
         self.sign_name, self.template_code = sign_name, template_code
+        self.relay_private_ip = relay_private_ip
+
+    def _post(self, body: bytes) -> dict:
+        if self.relay_private_ip is not None:
+            connection = _PrivateSmsRelayConnection(self.relay_private_ip)
+            try:
+                connection.request(
+                    "POST",
+                    _SMS_RELAY_PATH,
+                    body=body,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+                response = connection.getresponse()
+                payload = response.read(16385)
+                if response.status != 200 or len(payload) > 16384:
+                    raise PhoneAuthError("SMS_UNAVAILABLE")
+                return json.loads(payload)
+            finally:
+                connection.close()
+        request = Request(
+            "https://dysmsapi.aliyuncs.com/",
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with build_opener(_NoRedirect()).open(request, timeout=5) as response:
+            return json.loads(response.read(16384))
 
     def send(self, *, phone, code, idempotency_key):
         phone = normalize_phone(phone)[3:]
@@ -57,15 +119,8 @@ class AliyunSmsSender:
         params["Signature"] = base64.b64encode(
             hmac.new((self.key_secret + "&").encode(), value.encode(), hashlib.sha1).digest()
         ).decode()
-        request = Request(
-            "https://dysmsapi.aliyuncs.com/",
-            data=urlencode(params).encode(),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            method="POST",
-        )
         try:
-            with build_opener(_NoRedirect()).open(request, timeout=5) as response:
-                result = json.loads(response.read(16384))
+            result = self._post(urlencode(params).encode())
             if result.get("Code") != "OK":
                 raise PhoneAuthError("SMS_UNAVAILABLE")
         except Exception as exc:
