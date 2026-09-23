@@ -6,5 +6,7 @@ location = /screen/ {
 }
 location ^~ /screen/ { return 404; }
 location ^~ /screen-api/ { return 404; }
+# 旧静态副本和 webroot 中的 screen.old、.screen.* 等历史备份目录也必须拒绝。
+location ~ ^/(?:screen-api|screen[.]old[^/]*|screen[.]before[^/]*|[.]screen[^/]*|[.]eight-previous-screen[^/]*)(?:/|$) { return 404; }
 # 旧API的现场数据入口不能继续公开。管理API在独立管理域。
 location ^~ /api/iot/v1/ { return 404; }

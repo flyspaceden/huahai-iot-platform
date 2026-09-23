@@ -47,3 +47,7 @@
 管理环境文件另做 root 0600 原文备份 `/data/backups/huahai-screens-pilot-20260923T024445Z/admin-env-before-dark-activation`，然后原子加入 `HUAI_SCREENS_ENABLED=true` 与私有 `HUAHAI_PHONE_CONFIG_FILE` 路径，仅重启管理 API。启动契约通过、readyz 200；内网无 Cookie 的屏幕目录与手机号状态接口均返回 401，而公网相同新路径仍由旧路由白名单返回 404。此阶段没有向真实号码发短信、创建或发布任何基地大屏配置，也没有修改网站路由、前端或旧公开 API。新 AccessKey 已在进程中加载但只供该未公开的管理 API 使用。
 
 网站前端四个新哈希资源已从相同审核包按 SHA 校验后添加到静态 `assets/` 目录，原有资源未删；活动入口 `index.html` 仍是旧 SHA `d30f17d31ee184bf9fd722e326cbe77120efc6f36c60b224466e69de0c4c16ba`，因此该资源暂存不会改变用户正在加载的管理页面。
+
+## 旧静态别名补查
+
+公网无 Cookie 请求 `/screen-api/` 实际返回 200 和“华海AI农业指挥大屏”HTML；网站 webroot 还保留 `screen.old`、`screen.before-*`、`.screen.*` 及 `.eight-previous-screen-*` 等历史目录。原审核包只处理 `/screen/`、`/screen-v2/`、`/screen-login`，因此不能用于公网切换。已修改候选生成器并重新从目标机原文构建审核包，当前 SHA256 `edc77c93d7e4b3907db633431ba1b63386bcc36aad8bfc1e203b5252238b1286`，在两台服务器非运行目录暂存。新候选使旧静态别名返回 404，五个预期旧入口跳转至新登录目录；无网络 Nginx 容器验证 7 个别名 404、5 个跳转 302、普通页面 200，`nginx -t` 通过。生产网站 Nginx 仍未切换，旧 `/screen-api/` 目前仍可访问，必须与旧站点数据 API 同窗口封闭。

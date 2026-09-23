@@ -132,6 +132,11 @@ def redirect_legacy_screen(live: str) -> str:
             "location = /screen-v2 { return 302 https://iot-admin.huahainongke.com/screens; }",
             "location ^~ /screen/ { return 302 https://iot-admin.huahainongke.com/screens; }",
             "location ^~ /screen-v2/ { return 302 https://iot-admin.huahainongke.com/screens; }",
+            # 旧静态副本及 webroot 内的历史备份目录不经过共享口令门禁。
+            (
+                "location ~ ^/(?:screen-api|screen[.]old[^/]*|screen[.]before[^/]*|"
+                "[.]screen[^/]*|[.]eight-previous-screen[^/]*)(?:/|$) { return 404; }"
+            ),
             "",
         ]
     )
