@@ -42,7 +42,7 @@
 
 以上为新增候选 SQL。实施时使用迁移专用主体、备份和隔离恢复演练，不允许应用账号自行执行 DDL，也不在请求失败时自动建表。
 
-管理服务配置参考 [admin.env.example](../deploy/screens/admin.env.example)。短信配置参考 [phone-config.json.example](../deploy/screens/phone-config.json.example)：签名和新模板 CODE 已按[阿里云实际申请记录](ALIYUN_SMS_TEMPLATE_20260922.md)填写，模板已审核通过，AccessKey/HMAC secret 仍仅为占位符。实际配置文件须由服务运行用户持有、权限 0600、不能为软链接；启用后缺迁移应阻止启动。供应商固定为阿里云短信适配器，专用密钥、发送额度及真实送达仍待配置与验收，尚未发真实短信。
+管理服务配置参考 [admin.env.example](../deploy/screens/admin.env.example)。短信配置参考 [phone-config.json.example](../deploy/screens/phone-config.json.example)：签名和新模板 CODE 已按[阿里云实际申请记录](ALIYUN_SMS_TEMPLATE_20260922.md)填写，模板已审核通过，AccessKey/HMAC secret 仍仅为占位符。实际配置文件须由服务运行用户持有、权限 0600、不能为软链接；启用后缺迁移应阻止启动。供应商固定为阿里云短信适配器。控制台一次真实发送成功且用户确认收到；应用专用密钥、额度和 API 链路仍待配置与验收。
 
 旧公开进程另配置 [public-api.env.example](../deploy/screens/public-api.env.example)。官网旧路径替换参考 [legacy-boundary.conf.example](../deploy/screens/legacy-boundary.conf.example)，须先核实真实 Nginx 拓扑和所有别名。管理域使用已有 SPA fallback 支持 `/screens` 和配置页直达，API 新路径登记在原精确方法/路径白名单中。
 
@@ -70,10 +70,10 @@
 | Nginx | 新精确方法/路径白名单通过隔离、不联网容器的 `nginx -t`；这不是服务器实际配置验收 |
 | 实际浏览器渲染 | 6 张截图保存在 `outputs/screens/`。1920×1080 大屏无页面纵横溢出、手机无横向溢出，页面错误为零；使用明确标注的 mock 数据，不代表真实遥测 |
 
-测试使用隔离内存数据、本机临时 PostgreSQL 和 mock 浏览器数据；未发送短信，不代表线上隔离、短信送达或真实硬件验收。此前沙箱禁止 TCP 回环监听导致的测试错误，已在允许本地监听的隔离执行中复跑通过。
+测试使用隔离内存数据、本机临时 PostgreSQL 和 mock 浏览器数据；自动化测试没有调用阿里云。另有一次控制台真实发送及收件人确认，不代表应用 API 链路、线上隔离或真实硬件验收。此前沙箱禁止 TCP 回环监听导致的测试错误，已在允许本地监听的隔离执行中复跑通过。
 
 独立只读审查与主 Agent 复核已覆盖后端/SQL、前端会话隔离及工厂接线。发现的 High 已修复并增加回归：OTP SQL NULL 输入、跨标签身份残留、换绑独立 MFA、组合角色写范围、历史 scope 计数及真实遥测投影。MFA 密钥绑定竞态、迁移原子性、公司模板专属权限、模块局部失败等 Medium 已处理；没有将“固定角色可禁用”的不成立假设当成已证实漏洞。
 
 ## 下一步
 
-原大屏/短信候选已与线上水产和说明书识别能力逐文件合并，本地验证见[集成候选记录](SCREENS_INTEGRATION_20260922.md)，26 文件的[本地审查包](SCREENS_RELEASE_PACKAGE_20260922.md)已按模板审核通过的状态更新。线上基线和旧公开接口见[只读核对报告](SCREENS_RELEASE_PREFLIGHT_20260922.md)。代码仍在独立工作区，未推送或发布；专用短信凭据、真实送达、账号审批角色、旧入口关闭及获授权试点仍待完成。
+原大屏/短信候选已与线上水产和说明书识别能力逐文件合并，本地验证见[集成候选记录](SCREENS_INTEGRATION_20260922.md)，26 文件的[本地审查包](SCREENS_RELEASE_PACKAGE_20260922.md)已按模板审核通过的状态更新。线上基线和旧公开接口见[只读核对报告](SCREENS_RELEASE_PREFLIGHT_20260922.md)。代码已固定在独立工作区提交 `4957de8`，短信到达记录随后补充为 `8f86477`；未推送或发布。专用短信凭据、应用真实发送、账号审批角色和旧入口关闭仍待完成。
