@@ -23,7 +23,8 @@ export default function ScreenWorkspace({ user, onLogout }: { user: Authenticate
   const path = window.location.pathname
   const base = path.match(/^\/screens\/base\/([^/]+)\/?$/)
   const settings = path.match(/^\/screen-settings\/(stations|organizations)\/([^/]+)\/?$/)
-  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏</a><span>{user.displayName}</span><PhoneChange /><a href="/">管理后台</a><button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
+  const hasManagementAccess=user.roles.some(role=>role!=='VIEWER'&&role!=='STATION_OPERATOR')
+  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏</a><span>{user.displayName}</span><PhoneChange />{hasManagementAccess&&<a href="/">管理后台</a>}<button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
 }
 function Directory(_props: { user: AuthenticatedUser }) {
   type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}
@@ -62,7 +63,7 @@ function Directory(_props: { user: AuthenticatedUser }) {
     </div>
     {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error}</p>}
     {overview&&<section aria-label="当前页授权基地统计"><p>以下统计仅覆盖当前页，基地总数见分页。</p><div className="screen-grid"><article>基地数 <strong>{overview.station_count??'未提供'}</strong></article><article>测试基地 <strong>{overview.test_station_count??'未提供'}</strong></article><article>已核验现场 <strong>{overview.field_station_count??'未提供'}</strong></article><article>待核验基地 <strong>{overview.unknown_station_count??'未提供'}</strong></article><article>网关 / 传感器 <strong>{overview.gateway_count??'未提供'} / {overview.sensor_count??'未提供'}</strong></article></div></section>}
-    <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type||'来源待核验'} · {s.data_truth||'质量待核验'}</small><h2>{s.station_name}</h2><a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
+    <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type||'来源待核验'} · {s.data_truth||'质量待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
     {!loading&&!error&&!items.length&&<p>当前筛选没有获授权基地，请调整条件或联系管理员。</p>}
     <footer className="screen-actions"><button disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}>上一页</button><span>共 {total} 个授权基地</span><button disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>下一页</button></footer>
   </main>
@@ -77,35 +78,39 @@ function BaseScreen({ slug }: {slug:string}) {
 const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
 const qualityText=(v:unknown)=>({GOOD:'质量标记良好',SUSPECT:'质量存疑',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
 const onlineText=(v:unknown)=>({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'状态未知'} as Record<string,string>)[String(v)]||'状态未知'
+const localTime=(v:unknown)=>{
+  if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return '时间待核验'
+  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
+}
 function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[]}) {
   const modules=config.modules
-  let rowCount=1,rowWidth=0
-  const spans:Record<string,number>={overview:4,metrics:8,trends:6,devices:3,alerts:3,inspections:6,advice:6}
-  for(const m of modules){if(rowWidth+(spans[m]||6)>12){rowCount++;rowWidth=0}rowWidth+=spans[m]||6}
-  const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id} style={{order:modules.indexOf(id)+1,gridColumn:`span ${spans[id]||6}`}}><h2>{labels[id]}</h2><div className="screen-module-content">{children}</div></section>
+  const latestSample=snapshot?.observations.reduce<string|null>((latest,o)=>{
+    const sampled=typeof o.observed_at==='string'&&Number.isFinite(Date.parse(o.observed_at))?o.observed_at:null
+    return sampled&&(!latest||Date.parse(sampled)>Date.parse(latest))?sampled:latest
+  },null)
+  const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id}><div className="screen-module-heading"><h2>{labels[id]}</h2><span>{({overview:'基地档案',metrics:'本站观测',trends:'物理通道',devices:'接入设备',alerts:'事件记录',inspections:'检测结果',advice:'审核内容'} as Record<string,string>)[id]}</span></div><div className="screen-module-content">{children}</div></section>
   const content:Record<string,React.ReactNode>={
-    overview:<><p className="base-name">{station}</p><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>传感器</span></p></div><p>{stationDetails?.latitude!=null&&stationDetails?.longitude!=null?`位置：${display(stationDetails.latitude)}, ${display(stationDetails.longitude)}`:'位置未配置'}</p></>,
+    overview:<><p className="base-name">{station}</p><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>接入网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>登记传感器</span></p></div><p className="base-location">{stationDetails?.latitude!=null&&stationDetails?.longitude!=null?`位置：${display(stationDetails.latitude)}, ${display(stationDetails.longitude)}`:'位置未配置'}</p></>,
     metrics:<><div className="screen-grid">{snapshot?.observations.map((o,i)=>{
       const unit=o.unit??metrics?.find(m=>m.code===o.metric_code)?.unit??''
       const age=typeof o.observed_at==='string'?Math.max(0,Math.floor((Date.now()-Date.parse(o.observed_at))/60000)):NaN
-      return <article key={String(o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}:${i}`)}>
+      return <article className="reading" key={String(o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}:${i}`)}>
         <h3>{display(metrics?.find(m=>m.code===o.metric_code)?.name??o.metric_name??o.metric_code)}</h3>
         <strong className="observation-value">{display(o.value??o.value_text)} <small>{display(unit)}</small></strong>
-        <p className="data-source">{sourceText(o.source_type??o.data_truth)} · {qualityText(o.quality??o.quality_status)}</p>
-        <p>{o.channel_id?'通道':'传感器'} {display(o.channel_id??o.sensor_id)}</p><p>采样 {display(o.observed_at)}</p>
-        <p>{Number.isFinite(age)?`${age} 分钟前采样`:'采样时间待核验'} · {o.field_verified===true?'现场来源已核验':'现场来源未核验'}</p>
+        <p className="reading-quality">{qualityText(o.quality??o.quality_status)}</p>
+        <div className="reading-meta"><p>{sourceText(o.source_type??o.data_truth)}</p><p>{o.field_verified===true?'现场来源已核验':'现场来源未核验'}</p><p>{o.channel_id?'通道':'传感器'} {display(o.channel_id??o.sensor_id)}</p><p>采样（北京时间）{localTime(o.observed_at)}{Number.isFinite(age)?` · ${age} 分钟前`:''}</p></div>
         {o.invalidated===true&&<p role="alert">观测已作废，请勿用作判断依据</p>}
       </article>
     })}</div>{!snapshot?.observations.length&&<p>当前没有可展示观测，不使用演示值补齐。</p>}</>,
     trends:slug&&snapshot?<Trend slug={slug} hours={config.trend_hours} revision={snapshot.revision_id} observations={snapshot.observations} metrics={metrics}/>:<p>保存发布后可查询本站通道趋势。预览保持草稿数据隔离。</p>,
-    devices:<>{snapshot?.devices?.map((d,i)=><article className="device-row" key={i}><strong>{display(d.gateway_code)}</strong><p>{onlineText(d.online_status)}</p><small>最近通信 {display(d.last_seen_at)}</small></article>)}{!snapshot?.devices?.length&&<p>当前没有可展示设备。</p>}</>,
-    alerts:<>{snapshot?.alerts.map((a,i)=><p key={i}>{display(a.message??a.title)} · {({OPEN:'待处理',ACKNOWLEDGED:'已确认',RESOLVED:'已解除'} as Record<string,string>)[String(a.status)]||display(a.status)}</p>)}{!snapshot?.alerts.length&&<p>当前无可展示告警记录。</p>}</>,
+    devices:<>{snapshot?.devices?.map((d,i)=><article className="device-row" key={i}><div><strong>{display(d.gateway_code)}</strong><small>最近通信 {localTime(d.last_seen_at)}</small></div><span data-status={String(d.online_status??'UNKNOWN')}>{onlineText(d.online_status)}</span></article>)}{!snapshot?.devices?.length&&<p className="module-empty">当前没有可展示设备。</p>}</>,
+    alerts:<>{snapshot?.alerts.map((a,i)=><article className="alert-row" key={i}><strong>{display(a.message??a.title)}</strong><span>{({OPEN:'待处理',ACKNOWLEDGED:'已确认',RESOLVED:'已解除'} as Record<string,string>)[String(a.status)]||display(a.status)}</span></article>)}{!snapshot?.alerts.length&&<p className="module-empty">当前无可展示告警记录。</p>}</>,
     inspections:<>{snapshot?.inspections?.map((r,i)=><p key={i}>{({PASS:'检测通过',FAIL:'检测未通过',INCONCLUSIVE:'结论不确定'} as Record<string,string>)[String(r.status)]||display(r.status)} · {display(r.finalized_at)}</p>)}{!snapshot?.inspections?.length&&<p>当前无可展示检测记录。</p>}</>,
     advice:<>{snapshot?.advice?.map((r,i)=><article key={i}><h3>{display(r.title)}</h3><p>{display(r.content)}</p><p>有效期至 {display(r.valid_until)}</p></article>)}{!snapshot?.advice?.length&&<p>当前无有效且已批准的建议。</p>}</>,
   }
-  return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout}`} style={{gridTemplateRows:`auto repeat(${rowCount},minmax(0,1fr)) auto`}}>
-    <header><div><p className="eyebrow">{preview?'草稿预览 · 尚未发布':config.company_name||'授权基地'}</p><h1>{config.title||station}</h1><p>{snapshot?.truth_label||'数据来源待核验'} · {sourceText(snapshot?.data_truth)}</p></div>{!preview&&<button onClick={()=>{void document.documentElement.requestFullscreen?.()}}>进入全屏</button>}</header>
-    {modules.map(m=>section(m,content[m]))}<footer>{config.footer}</footer>
+  return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout}`} data-truth={snapshot?.data_truth??'UNKNOWN'}>
+    <header className="screen-head"><div className="screen-head-top"><span className="screen-brand">{config.company_name||'华海农业物联网'}</span><span>{preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span><span>每 {config.refresh_seconds} 秒核验数据</span></div><div className="screen-head-main"><div><p className="screen-kicker">{preview?'正在预览配置':'当前基地'}</p><h1>{config.title||station}</h1></div>{!preview&&<button className="screen-fullscreen" onClick={()=>{void document.documentElement.requestFullscreen?.()}}>进入全屏</button>}</div><div className="screen-status"><span className="screen-truth">{snapshot?.truth_label||sourceText(snapshot?.data_truth)}</span><span>{snapshot?.observations.length??0} 项最新观测</span><span>最近采样（北京时间）：{latestSample?localTime(latestSample):'暂无可用采样'}</span></div></header>
+    <div className="screen-stage">{modules.map(m=>section(m,content[m]))}</div><footer><span>{config.footer}</span><span>仅展示当前基地获授权数据</span></footer>
   </main>
 }
 function Trend({slug,hours,observations,revision,metrics=[]}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[]}) {
