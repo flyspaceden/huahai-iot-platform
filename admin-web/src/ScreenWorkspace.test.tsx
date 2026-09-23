@@ -22,10 +22,11 @@ it('sends directory filters to both protected endpoints and resets paging',async
 })
 it('keeps V2 channels with the same metric separate in history requests',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
- api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['trends'],refresh_seconds:30,trend_hours:6}}}:path.endsWith('/snapshot')?{revision_id:'r',observations:[{metric_code:41206,gateway_id:'g1',channel_id:'c1'},{metric_code:41206,gateway_id:'g2',channel_id:'c2'}],alerts:[]}: {revision_id:'r',items:[]}))
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['trends'],refresh_seconds:30,trend_hours:6}},metrics:[{code:41206,name:'溶解氧',unit:'mg/L'}]}:path.endsWith('/snapshot')?{revision_id:'r',observations:[{metric_code:41206,gateway_id:'g1',channel_id:'c1'},{metric_code:41206,gateway_id:'g2',channel_id:'c2'}],alerts:[]}: {revision_id:'r',items:[]}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
  const select=await screen.findByLabelText('本站通道')
  expect(select.querySelectorAll('option')).toHaveLength(3)
+ expect(select.querySelectorAll('option')[1]).toHaveTextContent('溶解氧')
  fireEvent.change(select,{target:{value:'g2:c2'}})
  fireEvent.click(screen.getByText('查询历史'))
  await waitFor(()=>expect(api.read.mock.calls.some(([path])=>path.includes('/series?')&&path.includes('gateway_id=g2')&&path.includes('channel_id=c2')&&!path.includes('metric_code='))).toBe(true))

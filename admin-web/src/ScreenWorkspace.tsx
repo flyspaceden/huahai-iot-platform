@@ -97,7 +97,7 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
         {o.invalidated===true&&<p role="alert">观测已作废，请勿用作判断依据</p>}
       </article>
     })}</div>{!snapshot?.observations.length&&<p>当前没有可展示观测，不使用演示值补齐。</p>}</>,
-    trends:slug&&snapshot?<Trend slug={slug} hours={config.trend_hours} revision={snapshot.revision_id} observations={snapshot.observations}/>:<p>保存发布后可查询本站通道趋势。预览保持草稿数据隔离。</p>,
+    trends:slug&&snapshot?<Trend slug={slug} hours={config.trend_hours} revision={snapshot.revision_id} observations={snapshot.observations} metrics={metrics}/>:<p>保存发布后可查询本站通道趋势。预览保持草稿数据隔离。</p>,
     devices:<>{snapshot?.devices?.map((d,i)=><article className="device-row" key={i}><strong>{display(d.gateway_code)}</strong><p>{onlineText(d.online_status)}</p><small>最近通信 {display(d.last_seen_at)}</small></article>)}{!snapshot?.devices?.length&&<p>当前没有可展示设备。</p>}</>,
     alerts:<>{snapshot?.alerts.map((a,i)=><p key={i}>{display(a.message??a.title)} · {({OPEN:'待处理',ACKNOWLEDGED:'已确认',RESOLVED:'已解除'} as Record<string,string>)[String(a.status)]||display(a.status)}</p>)}{!snapshot?.alerts.length&&<p>当前无可展示告警记录。</p>}</>,
     inspections:<>{snapshot?.inspections?.map((r,i)=><p key={i}>{({PASS:'检测通过',FAIL:'检测未通过',INCONCLUSIVE:'结论不确定'} as Record<string,string>)[String(r.status)]||display(r.status)} · {display(r.finalized_at)}</p>)}{!snapshot?.inspections?.length&&<p>当前无可展示检测记录。</p>}</>,
@@ -108,7 +108,7 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
     {modules.map(m=>section(m,content[m]))}<footer>{config.footer}</footer>
   </main>
 }
-function Trend({slug,hours,observations,revision}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string}) {
+function Trend({slug,hours,observations,revision,metrics=[]}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[]}) {
   const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const generation=useRef(0)
   const key=(o:Record<string,unknown>)=>o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}`
@@ -128,7 +128,7 @@ function Trend({slug,hours,observations,revision}:{slug:string;hours:number;obse
   const numeric=rows.map(r=>({t:Date.parse(String(r.observed_at)),v:r.value==null||r.value===''?NaN:Number(r.value)})).filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.v)).sort((a,b)=>a.t-b.t)
   const minV=Math.min(...numeric.map(p=>p.v)),maxV=Math.max(...numeric.map(p=>p.v)),first=numeric[0]?.t||0,last=numeric[numeric.length-1]?.t||1
   const points=numeric.map(p=>`${42+(p.t-first)/Math.max(1,last-first)*510},${160-(p.v-minV)/Math.max(.001,maxV-minV)*130}`).join(' ')
-  return <div className="trend-content"><div className="trend-toolbar"><label>本站通道<select disabled={busy} value={selection} onChange={e=>{setRows([]);setSelection(e.target.value)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{display(o.metric_name??o.metric_code)} · {display(o.channel_id??o.sensor_id)}</option>)}</select></label><button disabled={busy||!selection} onClick={()=>{void load()}}>查询历史</button><span>最近 {hours} 小时</span></div>{error&&<p role="alert">{error}</p>}
+  return <div className="trend-content"><div className="trend-toolbar"><label>本站通道<select disabled={busy} value={selection} onChange={e=>{setRows([]);setSelection(e.target.value)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.metric_name??o.metric_code)} · {display(o.channel_id??o.sensor_id)}</option>)}</select></label><button disabled={busy||!selection} onClick={()=>{void load()}}>查询历史</button><span>最近 {hours} 小时</span></div>{error&&<p role="alert">{error}</p>}
     {numeric.length>0?<svg className="trend-chart" viewBox="0 0 580 190" role="img" aria-label="所选物理通道历史趋势"><path d="M42 20 V160 H552" stroke="currentColor" fill="none" opacity=".35"/><text x="2" y="32" fill="currentColor" fontSize="11">{maxV.toFixed(2)}</text><text x="2" y="160" fill="currentColor" fontSize="11">{minV.toFixed(2)}</text><polyline points={points} fill="none" stroke="#79d0a3" strokeWidth="2"/><text x="42" y="182" fill="currentColor" fontSize="10">{new Date(first).toLocaleTimeString()}</text><text x="485" y="182" fill="currentColor" fontSize="10">{new Date(last).toLocaleTimeString()}</text></svg>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>缺失观测不会填入虚构数值</small></div>}
     {rows.length>0&&<details><summary>查看观测明细（{rows.length} 条）</summary><table><thead><tr><th>采样时间</th><th>数值</th><th>质量</th><th>来源</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{display(r.observed_at)}</td><td>{display(r.value)}</td><td>{qualityText(r.quality)}</td><td>{sourceText(r.source_type)}</td></tr>)}</tbody></table></details>}
   </div>
