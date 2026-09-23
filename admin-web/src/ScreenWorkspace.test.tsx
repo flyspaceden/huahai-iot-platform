@@ -40,3 +40,15 @@ it('combined global-reader/company-admin identity sees configuration only for se
  expect(screen.getAllByText('公司模板')).toHaveLength(1)
  expect(screen.getByText('公司模板')).toHaveAttribute('href','/screen-settings/organizations/own-org')
 })
+
+it('labels V2 observations in the saved draft preview using metric metadata',async()=>{
+ window.history.replaceState({},'','/screen-settings/stations/base-a')
+ const config={schema_version:1,title:'阳江设备联调点',company_name:'华海AI农业物联网',footer:'现场数据待核验',theme:'ocean',font_size:'normal',layout:'standard',modules:['metrics'],metric_codes:[],refresh_seconds:30,trend_hours:24}
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/screen-draft')?{screen:{station_name:'阳江设备联调点',organization_id:'org-a',version:1},draft:{version:1,config},metrics:[{code:41301,name:'土壤温度',unit:'℃'}],available_channels:[]}: {items:[]}))
+ api.mutate.mockReset()
+ api.mutate.mockResolvedValue({draft:{config},snapshot:{observations:[{metric_code:41301,value:28.5,quality:'SUSPECT'}],alerts:[]},station:{gateway_count:1,sensor_count:2}})
+ render(<ScreenWorkspace user={{displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+ fireEvent.click(await screen.findByText('预览已保存草稿'))
+ expect(await screen.findByRole('heading',{name:'土壤温度'})).toBeInTheDocument()
+ expect(screen.queryByRole('heading',{name:'41301'})).not.toBeInTheDocument()
+})
