@@ -42,7 +42,7 @@
 
 以上为新增候选 SQL。实施时使用迁移专用主体、备份和隔离恢复演练，不允许应用账号自行执行 DDL，也不在请求失败时自动建表。
 
-管理服务配置参考 [admin.env.example](../deploy/screens/admin.env.example)。短信配置参考 [phone-config.json.example](../deploy/screens/phone-config.json.example)：签名和新模板 CODE 已按[阿里云实际申请记录](ALIYUN_SMS_TEMPLATE_20260922.md)填写，模板已审核通过，AccessKey/HMAC secret 仍仅为占位符。实际配置文件须由服务运行用户持有、权限 0600、不能为软链接；启用后缺迁移应阻止启动。供应商固定为阿里云短信适配器。控制台一次真实发送成功且用户确认收到；应用专用密钥、额度和 API 链路仍待配置与验收。
+管理服务配置参考 [admin.env.example](../deploy/screens/admin.env.example)。短信配置参考 [phone-config.json.example](../deploy/screens/phone-config.json.example)：签名和新模板 CODE 已按[阿里云实际申请记录](ALIYUN_SMS_TEMPLATE_20260922.md)填写，示例中的 AccessKey/HMAC secret 仍仅为占位符。实际配置文件由服务运行用户持有、权限 0600、不能为软链接；启用后缺迁移阻止启动。供应商固定为阿里云短信适配器，IoT ECS 无公网出口时经受限网站私网转发。控制台发送已获用户收件确认，应用 API 一次发送在阿里云记录中成功；该次收件人与完整登录链路仍待验收。
 
 旧公开进程另配置 [public-api.env.example](../deploy/screens/public-api.env.example)。官网旧路径替换参考 [legacy-boundary.conf.example](../deploy/screens/legacy-boundary.conf.example)，须先核实真实 Nginx 拓扑和所有别名。管理域使用已有 SPA fallback 支持 `/screens` 和配置页直达，API 新路径登记在原精确方法/路径白名单中。
 
@@ -76,4 +76,4 @@
 
 ## 下一步
 
-原大屏/短信候选已与线上水产和说明书识别能力逐文件合并，本地验证见[集成候选记录](SCREENS_INTEGRATION_20260922.md)，26 文件的[本地审查包](SCREENS_RELEASE_PACKAGE_20260922.md)已按模板审核通过的状态更新。线上基线和旧公开接口见[只读核对报告](SCREENS_RELEASE_PREFLIGHT_20260922.md)。代码已固定在独立工作区提交 `4957de8`；专用 RAM 凭据、生产快照恢复/迁移演练、生产迁移和内网暗启用见[发布准备记录](SCREENS_RELEASE_PREPARATION_20260923.md)。网站前端与路由未切换；应用真实发送、账号审批角色及旧入口关闭仍待完成。
+原大屏/短信候选已与线上水产和说明书识别能力逐文件合并，本地验证见[集成候选记录](SCREENS_INTEGRATION_20260922.md)，26 文件的[本地审查包](SCREENS_RELEASE_PACKAGE_20260922.md)已按模板审核通过的状态更新。线上基线和旧公开接口见[只读核对报告](SCREENS_RELEASE_PREFLIGHT_20260922.md)。专用 RAM 凭据、生产快照恢复/迁移演练、生产迁移、内网暗启用及应用短信出口修复见[发布准备记录](SCREENS_RELEASE_PREPARATION_20260923.md)。网站前端与两层路由未切换；应用短信收件确认、账号审批角色及旧入口关闭仍待完成。

@@ -1,6 +1,6 @@
 # 阳江独立大屏试点：凭据、备份与生产数据恢复演练
 
-日期：2026-09-23 UTC。范围为 `yangjiang_field_01` 试点的发布准备、生产增量迁移及内网暗启用；**尚未安装网站前端或切换 Nginx，旧匿名目录仍可读取**。旧匿名 `/api/iot/v1/stations` 须与新入口上线同窗口关闭。
+日期：2026-09-23 UTC。范围为 `yangjiang_field_01` 试点的发布准备、生产增量迁移及内网暗启用；**尚未切换网站前端或大屏公网路由，旧匿名目录仍可读取**。网站 Nginx 只增加了受限的短信私网转发入口。旧匿名 `/api/iot/v1/stations` 须与新大屏入口上线同窗口关闭。
 
 ## 阿里云短信身份
 
@@ -52,4 +52,12 @@
 
 ## 旧静态别名补查
 
-公网无 Cookie 请求 `/screen-api/` 实际返回 200 和“华海AI农业指挥大屏”HTML；网站 webroot 还保留 `screen.old`、`screen.before-*`、`.screen.*` 及 `.eight-previous-screen-*` 等历史目录。原审核包只处理 `/screen/`、`/screen-v2/`、`/screen-login`，因此不能用于公网切换。已修改候选生成器并重新从目标机原文构建审核包，当前 SHA256 `edc77c93d7e4b3907db633431ba1b63386bcc36aad8bfc1e203b5252238b1286`，在两台服务器非运行目录暂存。新候选使旧静态别名返回 404，五个预期旧入口跳转至新登录目录；无网络 Nginx 容器验证 7 个别名 404、5 个跳转 302、普通页面 200，`nginx -t` 通过。生产网站 Nginx 仍未切换，旧 `/screen-api/` 目前仍可访问，必须与旧站点数据 API 同窗口封闭。
+公网无 Cookie 请求 `/screen-api/` 实际返回 200 和“华海AI农业指挥大屏”HTML；网站 webroot 还保留 `screen.old`、`screen.before-*`、`.screen.*` 及 `.eight-previous-screen-*` 等历史目录。原审核包只处理 `/screen/`、`/screen-v2/`、`/screen-login`，因此不能用于公网切换。已修改候选生成器并重新从目标机原文构建审核包，当前 SHA256 `edc77c93d7e4b3907db633431ba1b63386bcc36aad8bfc1e203b5252238b1286`，在两台服务器非运行目录暂存。新候选使旧静态别名返回 404，五个预期旧入口跳转至新登录目录；无网络 Nginx 容器验证 7 个别名 404、5 个跳转 302、普通页面 200，`nginx -t` 通过。生产网站的**大屏路由配置**仍未切换，旧 `/screen-api/` 目前仍可访问，必须与旧站点数据 API 同窗口封闭。
+
+## 短信出口修复与应用发送
+
+用户授权应用再发一条验证码。首次内网请求返回 `SMS_UNAVAILABLE` 503；IoT ECS 对 `dysmsapi.aliyuncs.com:443` 与其他公网 HTTPS 均连接超时，阿里云发送记录仍只有先前控制台测试的一条，未重试。网站 ECS 可直接连阿里云；IoT ECS 可通过私网 HTTPS 到网站域名对应的私网 IP。
+
+本地提交 `dd338aa` 把阿里云发送器增加固定网站域名 TLS 校验、私网 IP 固定连接及无重试路径；新 [Nginx 转发配置](../deploy/screens/aliyun-sms-private-relay.conf.example)只接受 IoT ECS 私网源 `172.17.228.115`，只代理到 `dysmsapi.aliyuncs.com:443`，验证上游证书，不是通用代理。AccessKey Secret 仍留在 IoT ECS。网站 Nginx `-t` 与 reload 成功；公网空 POST 和伪造 `X-Forwarded-For` 均 403，IoT 私网空 POST 得到阿里云上游错误响应 400，Python 客户端也经 TLS 得到同一上游响应。相关 12 项后端测试通过。
+
+IoT ECS 旧 `phone_runtime.py` 与旧私有配置原文备份在 `/data/backups/huahai-sms-relay-20260923`（root-only）；按精确 SHA 换入新源码和增加 `relay_private_ip` 的 0600 配置，管理 API 重启后 readyz 200。随后沿已授权的同一应用验收目标发起一次验证码，内网 API 返回 200 并创建挑战；阿里云发送记录新增 `SMS_512630113` 的一条“发送成功”，总计 2 条，显示收件时间。用户手机侧是否收到该次应用短信仍待确认。没有把完整测试号码、验证码或 AccessKey 写入发布记录。
