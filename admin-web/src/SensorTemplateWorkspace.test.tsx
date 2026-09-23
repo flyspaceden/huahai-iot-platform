@@ -1,17 +1,49 @@
 import { webcrypto } from 'node:crypto'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import SensorTemplateWorkspace, { usableTemplate } from './SensorTemplateWorkspace'
+import SensorTemplateWorkspace, { usableTemplate, reviewFields } from './SensorTemplateWorkspace'
 import SensorDocumentUploader from './SensorDocumentUploader'
 import type { Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
 const station: Station = { id: 's', organizationId: 'org', code: 'S', name: '阳江', organization: '华海', status: 'ACTIVE', source: 'DEVICE', freshness: '', gatewayCount: 1, sensorCount: 0 }
+it('本地整理信息有长度边界且不能当作可发布模板', () => {
+  const value = { review_fields: [{ label: '温度寄存器', value: '0x0000', page: 5, source: '温度 0x0000' }, null, { label: 'bad' }] }
+  expect(reviewFields(value)).toEqual([value.review_fields[0]])
+  expect(usableTemplate(value)).toBeUndefined()
+  expect(reviewFields({ review_fields: Array(100).fill(value.review_fields[0]) })).toHaveLength(64)
+})
+it('本地信息保留原文，管理员核对记录不预填整份PDF', async () => {
+  const draft = { draft_id: 'local-draft', revision: 1, status: 'DRAFT', template_id: 'local', organization_id: 'org', manufacturer: '待确认', model_name: 'pH', source_ref: 'manual', description: '', candidate: { review_fields: [{ label: 'pH寄存器', value: '0x0001', page: 5, source: 'pH 0x0001' }] }, evidence: [{ kind: 'PDF', sha256: 'a'.repeat(64), source_ref: 'manual', excerpt: '保留完整原文' }], unresolved_issues: ['倍率待确认'], sample_frames: [] }
+  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/local-draft') ? draft : path.includes('sensor-document') ? [] : { published: [], drafts: [draft] }))
+  render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} />)
+  fireEvent.click(await screen.findByRole('button', { name: '核对草稿' }))
+  expect(await screen.findByRole('region', { name: '本地识别信息' })).toHaveTextContent('0x0001')
+  expect(screen.getByText('保留完整原文')).toBeInTheDocument()
+  expect(screen.getByLabelText('原文摘录与核对依据')).toHaveValue('')
+  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+})
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
   read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('sensor-document') ? [] : { published: [], drafts: [] }))
   mutate.mockReset()
 })
 afterEach(() => vi.unstubAllGlobals())
+it('作废草稿需要单独确认，不触发发布或硬删除', async () => {
+  const draft = { draft_id: 'discard-1', revision: 3, status: 'DRAFT', template_id: 't', organization_id: 'org', manufacturer: '厂家', model_name: '型号', source_ref: 'manual', candidate: null, unresolved_issues: [], evidence: [], sample_frames: [] }
+  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/discard-1') ? draft : path.includes('sensor-document') ? [] : { published: [], drafts: [draft] }))
+  mutate.mockResolvedValue({ ...draft, status: 'REJECTED', revision: 4 })
+  render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} />)
+  fireEvent.click(await screen.findByRole('button', { name: '核对草稿' }))
+  const button = await screen.findByRole('button', { name: '作废草稿', hidden: true })
+  expect(button).toBeDisabled()
+  fireEvent.click(screen.getByLabelText('确认作废当前草稿，放弃未保存的修改'))
+  fireEvent.click(button)
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  expect(mutate.mock.calls[0][0]).toBe('/sensor-model-templates/drafts/discard-1/discard')
+  expect(mutate.mock.calls[0][1]).toBe('POST')
+  expect(mutate.mock.calls[0][2]).toEqual({ expected_revision: 3, confirmed: true })
+})
 it('手工草稿需要显式确认才允许发布，未解决问题阻止发布', async () => {
   mutate.mockImplementation(async (_path: string, _method: string, body: object) => ({ ...body, draft_id: 'draft-1', revision: 1, status: 'DRAFT', evidence: [] }))
   render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} />)

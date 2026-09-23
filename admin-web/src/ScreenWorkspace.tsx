@@ -1,0 +1,148 @@
+import { useEffect, useRef, useState } from 'react'
+import { adminApi } from './api'
+import type { AuthenticatedUser } from './types'
+import './screens.css'
+import PhoneChange from './PhoneChange'
+
+type Channel = {gateway_id:string;channel_id:string;name?:string;metric_code?:number;unit?:string}
+type Config = { channel_refs?:Array<{gateway_id:string;channel_id:string}>; schema_version: number; title: string; company_name: string; footer: string; theme: string; font_size: string; layout: string; modules: string[]; metric_codes: number[]; refresh_seconds: number; trend_hours: number }
+type Screen = {can_configure?:boolean;source_type?:string;data_truth?:string; station_id: string; organization_id: string; station_name: string; slug: string; status: string; version: number; published_revision_id?: string }
+type Revision = { revision_id: string; revision_no: number; config: Config; published_at: string }
+type Draft = { metrics?:Metric[]; available_channels?:Channel[]; screen: Screen; draft: { version: number; config: Config } }
+type Metric = {code:number;name:string;unit:string}
+type Bootstrap = { metrics?:Metric[]; screen: Screen; station: Record<string, unknown>; revision: Revision }
+type Snapshot = { devices?:Record<string,unknown>[]; revision_id?: string; observations: Record<string, unknown>[]; alerts: Record<string, unknown>[]; inspections?: Record<string, unknown>[]; advice?: Record<string, unknown>[]; data_truth: string; truth_label: string }
+const defaults: Config = { schema_version: 1, title: '', company_name: '', footer: '', theme: 'forest', font_size: 'normal', layout: 'standard', modules: ['overview', 'metrics', 'trends', 'devices', 'alerts'], metric_codes: [], refresh_seconds: 30, trend_hours: 6 }
+const labels: Record<string,string> = { overview: '基地概况', metrics: '实时指标', trends: '历史趋势', devices: '设备状态', alerts: '基地告警', inspections: '检测记录', advice: '已批准建议' }
+const display = (value: unknown) => value === null || value === undefined ? '未提供' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+const message = (e: unknown) => e instanceof Error ? e.message : '读取失败，请重试'
+
+export default function ScreenWorkspace({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
+  const [blocked,setBlocked]=useState(false)
+  useEffect(()=>{const clear=()=>setBlocked(true);window.addEventListener('huahai-screen-access-ended',clear);return()=>window.removeEventListener('huahai-screen-access-ended',clear)},[])
+  const path = window.location.pathname
+  const base = path.match(/^\/screens\/base\/([^/]+)\/?$/)
+  const settings = path.match(/^\/screen-settings\/(stations|organizations)\/([^/]+)\/?$/)
+  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏</a><span>{user.displayName}</span><PhoneChange /><a href="/">管理后台</a><button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
+}
+function Directory(_props: { user: AuthenticatedUser }) {
+  type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}
+  type Overview = {station_count:number;test_station_count:number;field_station_count:number;unknown_station_count?:number;gateway_count:number;sensor_count:number}
+  const [items,setItems] = useState<Screen[]>([])
+  const [total,setTotal] = useState(0)
+  const [offset,setOffset] = useState(0)
+  const [error,setError] = useState('')
+  const [loading,setLoading] = useState(true)
+  const [organization,setOrganization] = useState('')
+  const [stationType,setStationType] = useState('')
+  const [source,setSource] = useState('')
+  const [filters,setFilters] = useState<Filters>({organizations:[],station_types:[],source_types:[]})
+  const [overview,setOverview] = useState<Overview|null>(null)
+  useEffect(() => {
+    let active = true
+    setItems([]);setOverview(null);setLoading(true);setError('')
+    const query=new URLSearchParams({limit:'20',offset:String(offset)})
+    if(organization)query.set('organization_id',organization)
+    if(stationType)query.set('station_type',stationType)
+    if(source)query.set('source_type',source)
+    void Promise.all([
+      adminApi.read<{items:Screen[];total:number;filters?:Filters}>(`/screens?${query}`),
+      adminApi.read<Overview>(`/screen-overview?${query}`),
+    ]).then(([r,summary]) => {
+      if(active){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setOverview(summary)}
+    }).catch(e=>{if(active)setError(message(e))}).finally(()=>{if(active)setLoading(false)})
+    return ()=>{active=false}
+  },[offset,organization,stationType,source])
+  return <main className="screens-main">
+    <header><p className="eyebrow">授权基地目录</p><h1>每一座基地，独立呈现</h1><p>筛选与统计由服务端按授权范围计算。现场与测试来源分别统计。</p></header>
+    <div className="screen-editor">
+      <label>公司<select value={organization} onChange={e=>{setOrganization(e.target.value);setOffset(0)}}><option value="">全部授权公司</option>{filters.organizations.map(o=><option key={o.organization_id} value={o.organization_id}>{o.name}</option>)}</select></label>
+      <label>基地类型<select value={stationType} onChange={e=>{setStationType(e.target.value);setOffset(0)}}><option value="">全部类型</option>{filters.station_types.map(t=><option key={t} value={t}>{({CROP:'种植',AQUACULTURE:'水产',LIVESTOCK:'畜牧',POULTRY:'禽类',MIXED:'综合'} as Record<string,string>)[t]||t}</option>)}</select></label>
+      <label>数据来源<select value={source} onChange={e=>{setSource(e.target.value);setOffset(0)}}><option value="">全部来源</option>{filters.source_types.map(t=><option key={t} value={t}>{({TEST_GENERATOR:'测试生成',DEVICE:'现场设备',MANUAL:'人工录入',UNKNOWN:'未知来源'} as Record<string,string>)[t]||t}</option>)}</select></label>
+    </div>
+    {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error}</p>}
+    {overview&&<section aria-label="当前页授权基地统计"><p>以下统计仅覆盖当前页，基地总数见分页。</p><div className="screen-grid"><article>基地数 <strong>{overview.station_count??'未提供'}</strong></article><article>测试基地 <strong>{overview.test_station_count??'未提供'}</strong></article><article>已核验现场 <strong>{overview.field_station_count??'未提供'}</strong></article><article>待核验基地 <strong>{overview.unknown_station_count??'未提供'}</strong></article><article>网关 / 传感器 <strong>{overview.gateway_count??'未提供'} / {overview.sensor_count??'未提供'}</strong></article></div></section>}
+    <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type||'来源待核验'} · {s.data_truth||'质量待核验'}</small><h2>{s.station_name}</h2><a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
+    {!loading&&!error&&!items.length&&<p>当前筛选没有获授权基地，请调整条件或联系管理员。</p>}
+    <footer className="screen-actions"><button disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}>上一页</button><span>共 {total} 个授权基地</span><button disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>下一页</button></footer>
+  </main>
+}
+function BaseScreen({ slug }: {slug:string}) {
+  const [boot,setBoot]=useState<Bootstrap|null>(null); const [snapshot,setSnapshot]=useState<Snapshot|null>(null); const [error,setError]=useState('')
+  useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>; const load=async()=>{try{const b=await adminApi.read<Bootstrap>(`/screens/${encodeURIComponent(slug)}/bootstrap`);const s=await adminApi.read<Snapshot>(`/screens/${encodeURIComponent(slug)}/snapshot`);if(s.revision_id && s.revision_id!==b.revision.revision_id) throw new Error('配置版本更新中，请稍后刷新');if(active){setBoot(b);setSnapshot(s);setError('');timer=setTimeout(()=>{void load()},b.revision.config.refresh_seconds*1000)}}catch(e){if(active){setBoot(null);setSnapshot(null);setError(message(e));timer=setTimeout(()=>{void load()},30000)}}};void load();return()=>{active=false;clearTimeout(timer)}},[slug])
+  if(error)return <main className="screens-main" role="alert">基地大屏不可用：{error}</main>
+  if(!boot||!snapshot)return <main className="screens-main" role="status">正在核验基地权限并读取数据…</main>
+  return <ScreenView config={boot.revision.config} station={boot.screen.station_name} snapshot={snapshot} slug={slug} stationDetails={boot.station} metrics={boot.metrics} />
+}
+const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
+const qualityText=(v:unknown)=>({GOOD:'质量标记良好',SUSPECT:'质量存疑',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
+const onlineText=(v:unknown)=>({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'状态未知'} as Record<string,string>)[String(v)]||'状态未知'
+function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[]}) {
+  const modules=config.modules
+  let rowCount=1,rowWidth=0
+  const spans:Record<string,number>={overview:4,metrics:8,trends:6,devices:3,alerts:3,inspections:6,advice:6}
+  for(const m of modules){if(rowWidth+(spans[m]||6)>12){rowCount++;rowWidth=0}rowWidth+=spans[m]||6}
+  const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id} style={{order:modules.indexOf(id)+1,gridColumn:`span ${spans[id]||6}`}}><h2>{labels[id]}</h2><div className="screen-module-content">{children}</div></section>
+  const content:Record<string,React.ReactNode>={
+    overview:<><p className="base-name">{station}</p><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>传感器</span></p></div><p>{stationDetails?.latitude!=null&&stationDetails?.longitude!=null?`位置：${display(stationDetails.latitude)}, ${display(stationDetails.longitude)}`:'位置未配置'}</p></>,
+    metrics:<><div className="screen-grid">{snapshot?.observations.map((o,i)=>{
+      const unit=o.unit??metrics?.find(m=>m.code===o.metric_code)?.unit??''
+      const age=typeof o.observed_at==='string'?Math.max(0,Math.floor((Date.now()-Date.parse(o.observed_at))/60000)):NaN
+      return <article key={String(o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}:${i}`)}>
+        <h3>{display(metrics?.find(m=>m.code===o.metric_code)?.name??o.metric_name??o.metric_code)}</h3>
+        <strong className="observation-value">{display(o.value??o.value_text)} <small>{display(unit)}</small></strong>
+        <p className="data-source">{sourceText(o.source_type??o.data_truth)} · {qualityText(o.quality??o.quality_status)}</p>
+        <p>通道 {display(o.channel_id??o.sensor_id)}</p><p>采样 {display(o.observed_at)}</p>
+        <p>{Number.isFinite(age)?`${age} 分钟前采样`:'采样时间待核验'} · {o.field_verified===true?'现场来源已核验':'现场来源未核验'}</p>
+        {o.invalidated===true&&<p role="alert">观测已作废，请勿用作判断依据</p>}
+      </article>
+    })}</div>{!snapshot?.observations.length&&<p>当前没有可展示观测，不使用演示值补齐。</p>}</>,
+    trends:slug&&snapshot?<Trend slug={slug} hours={config.trend_hours} revision={snapshot.revision_id} observations={snapshot.observations}/>:<p>保存发布后可查询本站通道趋势。预览保持草稿数据隔离。</p>,
+    devices:<>{snapshot?.devices?.map((d,i)=><article className="device-row" key={i}><strong>{display(d.gateway_code)}</strong><p>{onlineText(d.online_status)}</p><small>最近通信 {display(d.last_seen_at)}</small></article>)}{!snapshot?.devices?.length&&<p>当前没有可展示设备。</p>}</>,
+    alerts:<>{snapshot?.alerts.map((a,i)=><p key={i}>{display(a.message??a.title)} · {({OPEN:'待处理',ACKNOWLEDGED:'已确认',RESOLVED:'已解除'} as Record<string,string>)[String(a.status)]||display(a.status)}</p>)}{!snapshot?.alerts.length&&<p>当前无可展示告警记录。</p>}</>,
+    inspections:<>{snapshot?.inspections?.map((r,i)=><p key={i}>{({PASS:'检测通过',FAIL:'检测未通过',INCONCLUSIVE:'结论不确定'} as Record<string,string>)[String(r.status)]||display(r.status)} · {display(r.finalized_at)}</p>)}{!snapshot?.inspections?.length&&<p>当前无可展示检测记录。</p>}</>,
+    advice:<>{snapshot?.advice?.map((r,i)=><article key={i}><h3>{display(r.title)}</h3><p>{display(r.content)}</p><p>有效期至 {display(r.valid_until)}</p></article>)}{!snapshot?.advice?.length&&<p>当前无有效且已批准的建议。</p>}</>,
+  }
+  return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout}`} style={{gridTemplateRows:`auto repeat(${rowCount},minmax(0,1fr)) auto`}}>
+    <header><div><p className="eyebrow">{preview?'草稿预览 · 尚未发布':config.company_name||'授权基地'}</p><h1>{config.title||station}</h1><p>{snapshot?.truth_label||'数据来源待核验'} · {sourceText(snapshot?.data_truth)}</p></div>{!preview&&<button onClick={()=>{void document.documentElement.requestFullscreen?.()}}>进入全屏</button>}</header>
+    {modules.map(m=>section(m,content[m]))}<footer>{config.footer}</footer>
+  </main>
+}
+function Trend({slug,hours,observations,revision}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string}) {
+  const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const generation=useRef(0)
+  const key=(o:Record<string,unknown>)=>o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}`
+  const options=[...new Map(observations.map(o=>[key(o),o])).entries()]
+  useEffect(()=>{generation.current+=1;setRows([]);setError('');setBusy(false);setSelection('');return()=>{generation.current+=1}},[slug,revision,hours])
+  const load=async()=>{
+    const chosen=options.find(([id])=>id===selection)?.[1];if(!chosen)return
+    const epoch=++generation.current;setRows([]);setBusy(true);setError('')
+    try{
+      const end=new Date(),query=new URLSearchParams({time_from:new Date(end.getTime()-hours*3600000).toISOString(),time_to:end.toISOString()})
+      if(chosen.channel_id){query.set('gateway_id',String(chosen.gateway_id));query.set('channel_id',String(chosen.channel_id))}else{query.set('metric_code',String(chosen.metric_code));if(chosen.sensor_id)query.set('sensor_id',String(chosen.sensor_id))}
+      const r=await adminApi.read<{items:Record<string,unknown>[];revision_id:string}>(`/screens/${encodeURIComponent(slug)}/series?${query}`)
+      if(revision&&r.revision_id!==revision)throw new Error('配置版本已变化，请重新读取')
+      if(epoch===generation.current)setRows(r.items)
+    }catch(e){if(epoch===generation.current)setError(message(e))}finally{if(epoch===generation.current)setBusy(false)}
+  }
+  const numeric=rows.map(r=>({t:Date.parse(String(r.observed_at)),v:r.value==null||r.value===''?NaN:Number(r.value)})).filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.v)).sort((a,b)=>a.t-b.t)
+  const minV=Math.min(...numeric.map(p=>p.v)),maxV=Math.max(...numeric.map(p=>p.v)),first=numeric[0]?.t||0,last=numeric[numeric.length-1]?.t||1
+  const points=numeric.map(p=>`${42+(p.t-first)/Math.max(1,last-first)*510},${160-(p.v-minV)/Math.max(.001,maxV-minV)*130}`).join(' ')
+  return <div className="trend-content"><div className="trend-toolbar"><label>本站通道<select disabled={busy} value={selection} onChange={e=>{setRows([]);setSelection(e.target.value)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{display(o.metric_name??o.metric_code)} · {display(o.channel_id??o.sensor_id)}</option>)}</select></label><button disabled={busy||!selection} onClick={()=>{void load()}}>查询历史</button><span>最近 {hours} 小时</span></div>{error&&<p role="alert">{error}</p>}
+    {numeric.length>0?<svg className="trend-chart" viewBox="0 0 580 190" role="img" aria-label="所选物理通道历史趋势"><path d="M42 20 V160 H552" stroke="currentColor" fill="none" opacity=".35"/><text x="2" y="32" fill="currentColor" fontSize="11">{maxV.toFixed(2)}</text><text x="2" y="160" fill="currentColor" fontSize="11">{minV.toFixed(2)}</text><polyline points={points} fill="none" stroke="#79d0a3" strokeWidth="2"/><text x="42" y="182" fill="currentColor" fontSize="10">{new Date(first).toLocaleTimeString()}</text><text x="485" y="182" fill="currentColor" fontSize="10">{new Date(last).toLocaleTimeString()}</text></svg>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>缺失观测不会填入虚构数值</small></div>}
+    {rows.length>0&&<details><summary>查看观测明细（{rows.length} 条）</summary><table><thead><tr><th>采样时间</th><th>数值</th><th>质量</th><th>来源</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{display(r.observed_at)}</td><td>{display(r.value)}</td><td>{qualityText(r.quality)}</td><td>{sourceText(r.source_type)}</td></tr>)}</tbody></table></details>}
+  </div>
+}
+function ConfigEditor({value,onChange,channels=[],metrics=[]}:{value:Config;onChange:(v:Config)=>void;channels?:Channel[];metrics?:Metric[]}) {
+ const field=(key:keyof Config,v:unknown)=>onChange({...value,[key]:v})
+ return <div className="screen-editor">{(['title','company_name','footer'] as const).map((k,i)=><label key={k}>{['大屏标题','公司名称','页脚'][i]}<input value={value[k]} maxLength={200} onChange={e=>field(k,e.target.value)}/></label>)}<label>主题<select value={value.theme} onChange={e=>field('theme',e.target.value)}><option value="forest">田野绿</option><option value="ocean">海洋蓝</option><option value="slate">石墨灰</option></select></label><label>字号<select value={value.font_size} onChange={e=>field('font_size',e.target.value)}><option value="normal">标准</option><option value="large">大字</option></select></label><label>布局<select value={value.layout} onChange={e=>field('layout',e.target.value)}><option value="standard">标准</option><option value="wide">宽屏</option></select></label><label>刷新间隔<select value={value.refresh_seconds} onChange={e=>field('refresh_seconds',Number(e.target.value))}>{[15,30,60].map(n=><option key={n} value={n}>{n} 秒</option>)}</select></label><label>趋势时间窗<select value={value.trend_hours} onChange={e=>field('trend_hours',Number(e.target.value))}>{[1,6,24].map(n=><option key={n} value={n}>{n} 小时</option>)}</select></label><fieldset><legend>展示模块</legend>{Object.entries(labels).map(([k,l])=><label key={k}><input type="checkbox" checked={value.modules.includes(k)} onChange={e=>field('modules',e.target.checked?[...value.modules,k]:value.modules.filter(m=>m!==k))}/>{l}</label>)}</fieldset><fieldset><legend>已启用模块顺序</legend>{value.modules.map((m,i)=><div key={m}>{labels[m]||m}<button type="button" disabled={i===0} onClick={()=>{const modules=[...value.modules];[modules[i-1],modules[i]]=[modules[i],modules[i-1]];field('modules',modules)}}>上移</button></div>)}</fieldset>{channels.length>0&&<fieldset><legend>本站已应用通道（未勾选表示全部可用通道）</legend>{channels.map(c=><label key={`${c.gateway_id}:${c.channel_id}`}><input type="checkbox" checked={value.channel_refs?.some(r=>r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id)??false} onChange={e=>field('channel_refs',e.target.checked?[...(value.channel_refs||[]),{gateway_id:c.gateway_id,channel_id:c.channel_id}]:(value.channel_refs||[]).filter(r=>!(r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id)))}/>{c.name||c.channel_id} · {c.metric_code} {c.unit} · 网关 {c.gateway_id}</label>)}</fieldset>}{metrics.length>0&&<fieldset><legend>传统传感器指标（不选则显示全部可用指标）</legend>{metrics.map(m=><label key={m.code}><input type="checkbox" checked={value.metric_codes.includes(m.code)} onChange={e=>field('metric_codes',e.target.checked?[...value.metric_codes,m.code]:value.metric_codes.filter(c=>c!==m.code))}/>{m.name} · {m.unit}</label>)}</fieldset>}</div>
+}
+function ScreenSettings({kind,id}:{kind:string;id:string}) {
+ const company=kind==='organizations'; const prefix=`/${kind}/${encodeURIComponent(id)}`; const endpoint=company?`${prefix}/screen-profile`:`${prefix}/screen-draft`
+ const [config,setConfig]=useState<Config>(defaults);const [record,setRecord]=useState<Draft|null>(null);const [version,setVersion]=useState(0);const [history,setHistory]=useState<Revision[]>([]);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [loaded,setLoaded]=useState(false);const [preview,setPreview]=useState<Config|null>(null);const [previewData,setPreviewData]=useState<Snapshot|undefined>();const [previewStation,setPreviewStation]=useState<Record<string,unknown>|undefined>();const [reason,setReason]=useState('');const [saved,setSaved]=useState('')
+ const load=async()=>{setError('');setPreview(null);try{if(company){const r=await adminApi.read<{version:number;config:Config}>(endpoint);setConfig(r.config);setVersion(r.version);setSaved(JSON.stringify(r.config))}else{const r=await adminApi.read<Draft>(endpoint);setRecord(r);setConfig(r.draft.config);setVersion(r.draft.version);setSaved(JSON.stringify(r.draft.config));const h=await adminApi.read<{items:Revision[]}>(`${prefix}/screen-revisions`);setHistory(h.items)}setLoaded(true)}catch(e){setLoaded(false);setRecord(null);setHistory([]);setError(message(e))}}
+ useEffect(()=>{void load()},[endpoint])
+ const action=async(task:()=>Promise<void>)=>{setBusy(true);setError('');setNotice('');try{await task()}catch(e){setPreview(null);setError(message(e))}finally{setBusy(false)}}
+ const dirty=JSON.stringify(config)!==saved
+ return <main className="screens-main"><h1>{company?'公司品牌与默认模板':'基地大屏配置'}</h1><p>修改草稿不会影响已发布大屏。公司模板更新后，基地需要单独预览、发布。</p>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<button onClick={()=>{void load()}}>重新读取</button>{loaded&&<><ConfigEditor metrics={record?.metrics} channels={record?.available_channels} value={config} onChange={v=>{setConfig(v);setPreview(null)}}/><div className="screen-actions"><button disabled={busy||(!dirty&&version>0)} onClick={()=>void action(async()=>{await adminApi.mutate(endpoint,'PATCH',{expected_version:version,config});await load();setNotice('草稿已保存')})}>保存草稿</button>{!company&&<button disabled={busy||dirty} onClick={()=>void action(async()=>{const p=await adminApi.read<{published_revision_id:string|null;revisions:Revision[]}>(`/organizations/${record?.screen.organization_id}/screen-profile`);const r=p.revisions.find(r=>r.revision_id===p.published_revision_id);if(!r)throw new Error('公司尚未发布模板');setConfig({...r.config,title:record?.screen.station_name||config.title,metric_codes:config.metric_codes,channel_refs:config.channel_refs||[]});setPreview(null);setNotice('已载入公司已发布模板，请核对、保存草稿并预览后发布。')})}>采用公司已发布模板</button>}{!company&&<button disabled={busy||dirty} onClick={()=>void action(async()=>{const p=await adminApi.mutate<Draft & {snapshot:Snapshot;station:Record<string,unknown>}>(`${prefix}/screen-preview`,'POST',{});setPreview(p.draft.config);setPreviewData(p.snapshot);setPreviewStation(p.station)})}>预览已保存草稿</button>}</div><label>发布或回滚原因<input value={reason} onChange={e=>setReason(e.target.value)}/></label>{!company&&<details><summary>与当前发布版本的差异</summary><table><thead><tr><th>配置项</th><th>当前发布</th><th>草稿</th></tr></thead><tbody>{Object.keys(config).filter(k=>JSON.stringify(history.find(r=>r.revision_id===record?.screen.published_revision_id)?.config[k as keyof Config])!==JSON.stringify(config[k as keyof Config])).map(k=><tr key={k}><td>{k}</td><td>{display(history.find(r=>r.revision_id===record?.screen.published_revision_id)?.config[k as keyof Config])}</td><td>{display(config[k as keyof Config])}</td></tr>)}</tbody></table></details>}<p>当前草稿版本 {version}。发布会将上方已保存配置整体替换当前发布版本。</p><button disabled={busy||dirty||version===0||!reason.trim()||(!company&&!preview)} onClick={()=>void action(async()=>{await adminApi.mutate(company?`${endpoint}/publish`:`${prefix}/screen-publish`,'POST',company?{expected_version:version,reason}:{expected_draft_version:version,expected_screen_version:record?.screen.version,reason});await load();setNotice('配置已发布')})}>确认发布已保存配置</button>{preview&&<ScreenView config={preview} station={record?.screen.station_name||'当前基地'} snapshot={previewData} stationDetails={previewStation} preview/>}{!company&&<section><h2>发布历史</h2>{history.map(r=><article key={r.revision_id}><p>版本 {r.revision_no} · {r.published_at} · {r.config.title}</p><button disabled={busy||!reason.trim()} onClick={()=>void action(async()=>{await adminApi.mutate(`${prefix}/screen-rollback`,'POST',{revision_id:r.revision_id,expected_screen_version:record?.screen.version,reason});await load();setNotice('已从历史内容创建新的发布版本')})}>回滚到此配置</button></article>)}</section>}</>}</main>
+}

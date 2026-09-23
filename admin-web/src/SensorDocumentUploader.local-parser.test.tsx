@@ -30,8 +30,31 @@ const localResult = {
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
-  read.mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [pdf]))
+  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [pdf]))
   mutate.mockReset().mockResolvedValue(localResult)
+})
+
+it('补充整理仅由点击触发，复用队列接口且不发布模板', async () => {
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('batches') ? [] : [docx]))
+  mutate.mockResolvedValue({ job_id: 'supplement-1', status: 'PENDING' })
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  const button = await screen.findByRole('button', { name: '补充整理（可能计费）', hidden: true })
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  expect(mutate.mock.calls[0][0]).toBe('/sensor-documents/docx-1/extract')
+  expect(mutate.mock.calls[0][2]).toEqual({ expected_document_revision: 7 })
+})
+
+it('复用旧任务后查看的是实际返回任务，不跳到另一配置的新任务', async () => {
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('sensor-document-extractions') ? { job_id: 'job-A', status: 'SUCCEEDED' } : path.includes('batches') ? [] : [{ ...docx, latest_job_id: 'job-B' }]))
+  mutate.mockResolvedValue({ job_id: 'job-A', document_id: docx.document_id, status: 'SUCCEEDED', reused: true })
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '补充整理（可能计费）', hidden: true }))
+  await screen.findByText('已复用同资料、同版本的任务，本次未重复发起识别。')
+  fireEvent.click(screen.getByRole('button', { name: '查看补充整理进度', hidden: true }))
+  await waitFor(() => expect(read).toHaveBeenCalledWith('/sensor-document-extractions/job-A'))
+  expect(read).not.toHaveBeenCalledWith('/sensor-document-extractions/job-B')
 })
 
 afterEach(() => vi.unstubAllGlobals())

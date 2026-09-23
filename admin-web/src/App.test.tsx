@@ -11,6 +11,15 @@ async function signIn(loginName = 'reviewer') {
 }
 
 describe('管理后台演示', () => {
+  it('保留真实养殖配置入口并在演示模式下阻止写入', async () => {
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '真实养殖配置' }))
+    expect(await screen.findByRole('heading', { name: '真实养殖配置' })).toBeInTheDocument()
+    expect(screen.getByText('基地或管理接口不可用。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建养殖草稿' })).not.toBeInTheDocument()
+  })
+
   it('完成 MFA 演示并始终标记测试数据', async () => {
     render(<App />)
     expect(screen.getByText('本演示仅使用隔离测试数据。')).toBeInTheDocument()

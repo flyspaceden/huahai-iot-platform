@@ -359,8 +359,24 @@ def install_sensor_document_routes(
         if extraction_provider is None:
             raise api_error(503, "AI_NOT_CONFIGURED", _safe_message("AI_NOT_CONFIGURED"))
         source = await invoke(repository.get_document, str(document_id))
-        if not isinstance(source, Mapping) or source.get("media_type") not in {"image/png", "image/jpeg"}:
-            raise api_error(422, "DOCUMENT_IMAGE_REQUIRED", "只有图片可调用模型；PDF和Word请使用本地解析。")
+        local_document = (
+            isinstance(source, Mapping)
+            and source.get("media_type")
+            in {"application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+            and source.get("state") == "QUARANTINED"
+            and source.get("quarantine_reason") == "PARSER_UNSUPPORTED"
+        )
+        if not isinstance(source, Mapping) or (
+            source.get("media_type") not in {"image/png", "image/jpeg"} and not local_document
+        ):
+            raise api_error(422, "DOCUMENT_IMAGE_REQUIRED", "该资料不能进行补充识别，请先核对文件安全状态。")
+        cache_options = {}
+        if isinstance(getattr(extraction_provider, "cache_profile", None), str):
+            cache_options = {
+                "processing_profile": extraction_provider.cache_profile,
+                "provider_code": extraction_provider.provider_code,
+                "provider_model": extraction_provider.model,
+            }
         value = await invoke(
             repository.enqueue_extraction,
             ExtractionRequest(
@@ -370,6 +386,7 @@ def install_sensor_document_routes(
             idempotency_key=idempotency_key(request),
             trace_id=_trace_id(request),
             actor_id=actor_id(principal),
+            **cache_options,
         )
         return result(request, value, status_code=202)
 

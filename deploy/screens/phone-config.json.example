@@ -1,0 +1,10 @@
+{
+  "provider": "aliyun",
+  "hmac_secret_base64": "<专用至少32字节随机密钥的Base64，不是短信服务商密钥>",
+  "aliyun": {
+    "access_key_id": "<SMS专用最小权限AccessKeyId>",
+    "access_key_secret": "<SMS专用AccessKeySecret>",
+    "sign_name": "深圳华海农业科技集团",
+    "template_code": "SMS_512630113"
+  }
+}

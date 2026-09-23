@@ -143,6 +143,23 @@ def test_worker_repository_rejects_non_strict_attempt_or_draft_identity():
         repository.complete_claimed_extraction(uuid4(), 1, uuid4(), draft, draft_id=uuid4())
 
 
+@pytest.mark.parametrize("batch", [False, True])
+def test_completion_omits_null_candidate_but_preserves_review_issues(batch):
+    calls = []
+    repository = SensorDocumentWorkerRepository(lambda: FakeConnection(calls, {"status": "SUCCEEDED"}))
+    draft = build_reviewable_draft(
+        document=document(),
+        result=ProviderExtractionResult(candidate=None, unresolved_issues=("缺少单位，待核对",)),
+        requested_by=ACTOR,
+    )
+    complete = repository.complete_claimed_batch if batch else repository.complete_claimed_extraction
+    complete(uuid4(), 1, uuid4(), draft)
+    payload = calls[0][1][3].obj
+    assert "candidate" not in payload
+    assert payload["unresolved_issues"] == ["缺少单位，待核对"]
+    assert payload["evidence"]
+
+
 def test_provider_environment_is_explicit_and_reads_token_only_in_worker(tmp_path: Path):
     token_file = tmp_path / "provider.token"
     token_file.write_text("test-token\n", encoding="utf-8")
@@ -170,7 +187,8 @@ def test_provider_environment_is_explicit_and_reads_token_only_in_worker(tmp_pat
         build_provider_from_environment(environ={}, transport=transport)
     with pytest.raises(ValueError, match="VISION_ORIGIN_INVALID"):
         build_provider_from_environment(
-            environ=environment | {
+            environ=environment
+            | {
                 "HUAI_DOCUMENT_PROVIDER_ORIGIN": "http://vision.example.test",
                 "HUAI_DOCUMENT_PROVIDER_ALLOWLIST": "http://vision.example.test",
             },
@@ -218,9 +236,7 @@ def test_provider_environment_can_select_approved_responses_adapter_without_read
     assert calls[0][0:2] == ("https://vision.example.test/v1/responses", "test-token")
 
     with pytest.raises(SensorDocumentError, match="AI_NOT_CONFIGURED"):
-        build_provider_from_environment(
-            environ={"HUAI_SENSOR_VISION_API": "responses"}, transport=transport
-        )
+        build_provider_from_environment(environ={"HUAI_SENSOR_VISION_API": "responses"}, transport=transport)
 
 
 def test_provider_preserves_bounded_transport_error_and_redirects_are_denied():
@@ -297,6 +313,22 @@ def test_dedicated_worker_persists_payload_and_never_calls_catalog_draft_sink():
     assert repository.failed == []
     assert len(repository.completed) == 1
     assert repository.completed[0][1]["draft_id"] is None
+
+
+def test_processing_profile_mismatch_fails_before_provider_call():
+    repository = DedicatedFakeRepository(document())
+    repository.job["processing_profile"] = "a" * 64
+
+    class Provider:
+        cache_profile = "b" * 64
+
+        def extract(self, **kwargs):
+            pytest.fail("mismatched worker must not charge a provider call")
+
+    with pytest.raises(SensorDocumentError, match="EXTRACTION_PROFILE_MISMATCH"):
+        ExtractionWorker(repository, provider=Provider(), worker_id="mismatch-worker").run_once()
+    assert repository.completed == []
+    assert repository.failed[0][1]["retryable"] is False
 
 
 def test_build_document_worker_requires_provider_configuration():

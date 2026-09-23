@@ -64,6 +64,15 @@ def _response_mapping(value: object) -> Mapping[str, object]:
     raise MetadataRepositoryError(503, "DOCUMENT_WORKER_RESPONSE_INVALID", "文档工作服务返回无效结果。")
 
 
+def _completion_payload(draft):
+    payload = draft_payload(draft)
+    # SQL's optional candidate contract uses an omitted key, not JSON null.
+    # Keep incomplete, issue-bearing results reviewable without inventing rules.
+    if payload.get("candidate") is None:
+        payload.pop("candidate", None)
+    return payload
+
+
 class SensorDocumentWorkerRepository:
     """Fixed service-RPC adapter for job claim/content/CAS completion."""
 
@@ -246,7 +255,7 @@ class SensorDocumentWorkerRepository:
                 "SELECT service_rpc.sensor_document_extraction_complete("
                 "%s::uuid,%s::integer,%s::uuid,%s::jsonb,%s::uuid,%s::text)"
             ),
-            (job, attempt, token, Jsonb(draft_payload(draft)), parsed_draft_id, provider_code),
+            (job, attempt, token, Jsonb(_completion_payload(draft)), parsed_draft_id, provider_code),
         )
 
     def mark_provider_context(
@@ -291,7 +300,7 @@ class SensorDocumentWorkerRepository:
         return self._rpc(
             "SELECT service_rpc.sensor_document_extraction_batch_complete("
             "%s::uuid,%s::integer,%s::uuid,%s::jsonb,%s::text)",
-            (job, attempt, token, Jsonb(draft_payload(draft)), provider_code),
+            (job, attempt, token, Jsonb(_completion_payload(draft)), provider_code),
         )
 
     def fail_claimed_extraction(

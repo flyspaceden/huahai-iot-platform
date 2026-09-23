@@ -10,6 +10,11 @@ type Draft = { draft_id: string; revision: number; status: string; template_id: 
 type Published = { organization_id: string; model_name: string; manufacturer: string; template: SensorTemplate }
 type Catalog = { published: Published[]; drafts: Draft[] }
 type Block = SensorTemplate['blocks'][number]
+type ReviewField = { label: string; value: string; page: number; source: string }
+export function reviewFields(value: unknown): ReviewField[] {
+  if (!value || typeof value !== 'object' || !('review_fields' in value) || !Array.isArray(value.review_fields)) return []
+  return value.review_fields.slice(0, 64).filter((item): item is ReviewField => !!item && typeof item === 'object' && typeof item.label === 'string' && typeof item.value === 'string' && typeof item.source === 'string' && Number.isInteger(item.page)).map(item => ({ label: item.label.slice(0, 128), value: item.value.slice(0, 512), page: item.page, source: item.source.slice(0, 512) }))
+}
 const id = () => crypto.randomUUID()
 const hashText = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map(n => n.toString(16).padStart(2, '0')).join('')
 const describeError = (error: unknown) => {
@@ -65,14 +70,16 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
   const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
   const [modelName, setModelName] = useState(draft?.model_name ?? published?.model_name ?? '')
   const [source, setSource] = useState(draft?.source_ref ?? base?.source_ref ?? '')
-  const [evidence, setEvidence] = useState(draft?.evidence.map(e => e.excerpt).join('\n') ?? '')
+  const [evidence, setEvidence] = useState(draft?.evidence.find(item => item.kind === 'MANUAL' && 'locator' in item && item.locator === '操作人核对记录')?.excerpt ?? '')
   const [issues, setIssues] = useState(draft?.unresolved_issues.join('\n') ?? '')
   const [blocks, setBlocks] = useState<Block[]>(base?.blocks ?? [{ block_id: 'read-1', function: 3, start: 0, count: 2 }])
   const [outputs, setOutputs] = useState<SensorOutput[]>(base?.outputs ?? [])
+  const recognized = reviewFields(draft?.candidate)
   const [samples, setSamples] = useState<Record<string, string>>(Object.fromEntries((draft?.sample_frames ?? []).map(s => [s.block_id, s.raw_hex])))
   const [saved, setSaved] = useState<Draft | null>(draft ?? null)
   const [dirty, setDirty] = useState(!draft)
   const [confirmed, setConfirmed] = useState(false)
+  const [discardConfirmed, setDiscardConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const nonce = useRef(id())
@@ -84,7 +91,8 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
     if (locked.current) return
     locked.current = true; setBusy(true); setError('')
     try {
-      const retained = saved?.evidence ?? draft?.evidence ?? []
+      // Replace this editor's mutable review note, retaining uploaded evidence.
+      const retained = (saved?.evidence ?? draft?.evidence ?? []).filter(item => !(item.kind === 'MANUAL' && 'locator' in item && item.locator === '操作人核对记录'))
       const payload = { organization_id: organizationId, template_id: templateId.current, manufacturer, model_name: modelName, source_ref: source,
         candidate: { template_id: templateId.current, version, source_ref: source, blocks, outputs },
         evidence: [...retained, { evidence_id: evidenceId.current, kind: 'MANUAL', source_ref: source, sha256: await hashText(evidence), locator: '操作人核对记录', excerpt: evidence }],
@@ -102,6 +110,14 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
     try { await adminApi.mutate(`/sensor-model-templates/drafts/${saved.draft_id}/publish`, 'POST', { expected_revision: saved.revision, confirmed: true }, { idempotencyKey: nonce.current + '-publish' }); onDone() }
     catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
   }
+  const discard = async () => {
+    if (!saved || saved.status !== 'DRAFT' || !discardConfirmed || locked.current) return
+    locked.current = true; setBusy(true); setError('')
+    try {
+      await adminApi.mutate(`/sensor-model-templates/drafts/${saved.draft_id}/discard`, 'POST', { expected_revision: saved.revision, confirmed: true }, { idempotencyKey: nonce.current + '-discard' })
+      onDone()
+    } catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
+  }
   const blockChange = (index: number, field: keyof Block, value: number) => setBlocks(current => current.map((b, n) => n === index ? { ...b, [field]: value } : b))
   const outputChange = (index: number, patch: Partial<SensorOutput>) => setOutputs(current => current.map((o, n) => n === index ? { ...o, ...patch } : o))
   const sourceDocuments = [...new Set([draft?.source_ref, ...(draft?.evidence ?? []).map(item => item.source_ref)]
@@ -110,6 +126,8 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
     <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>
     {sourceDocuments.map((reference, index) => <details key={reference}><summary>查看原始说明书资料 {index + 1}</summary><a href={`/api/iot/admin/v1/sensor-documents/${reference.slice('sensor-document:'.length)}/content`} target="_blank" rel="noreferrer">打开这一页原文核对</a><img className="sensor-source-image" src={`/api/iot/admin/v1/sensor-documents/${reference.slice('sensor-document:'.length)}/content`} alt={`说明书资料${index + 1}，模型摘录尚待人工核对`} /></details>)}
     {draft?.candidate && !usableTemplate(draft.candidate) && <p role="alert" className="boundary-note">识别字段尚不完整，未直接套用为读取规则。请根据原文补齐下面的字段；原候选内容仍保留在草稿记录中。</p>}
+    {recognized.length > 0 && <section aria-label="本地识别信息"><h2>从说明书整理的信息</h2><p>以下是原文候选信息，不是已发布配置。请对照来源，在下面的采集规则中修改、增加或移除指标。</p><div className="table-frame"><table><thead><tr><th>信息项</th><th>识别内容</th><th>来源</th></tr></thead><tbody>{recognized.map((field, index) => <tr key={index}><td>{field.label}</td><td>{field.value}</td><td><details><summary>来源位置 {field.page}</summary>{field.source}</details></td></tr>)}</tbody></table></div></section>}
+    {!!draft?.evidence.length && <details><summary>查看保留的原文摘录</summary>{draft.evidence.map((item, index) => <p key={item.evidence_id ?? index}>{item.excerpt}</p>)}</details>}
     <fieldset className="collection-fields" disabled={busy} onChange={edit}>
       <label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label>
       <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label>
@@ -121,13 +139,14 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
         <label>读取块<select value={output.block_id} onChange={e => outputChange(index, { block_id: e.target.value })}>{blocks.map((b, n) => <option key={b.block_id} value={b.block_id}>读取块 {n + 1}</option>)}</select></label><label>块内寄存器偏移<input type="number" min={0} max={124} value={output.register_offset} onChange={e => outputChange(index, { register_offset: Number(e.target.value) })} /></label>
         <label>数值类型<select value={output.data_type} onChange={e => outputChange(index, { data_type: e.target.value, byte_order: e.target.value.endsWith('16') ? 'AB' : 'ABCD' })}>{[['u16','16位无符号整数'],['s16','16位有符号整数'],['u32','32位无符号整数'],['s32','32位有符号整数'],['f32','32位浮点数']].map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>
         <label>字节顺序<select value={output.byte_order} onChange={e => outputChange(index, { byte_order: e.target.value })}>{(output.data_type.endsWith('16') ? ['AB','BA'] : ['ABCD','BADC','CDAB','DCBA']).map(v => <option key={v} value={v}>{v}</option>)}</select></label>
-        <label>倍率<input type="number" step="any" value={output.scale} onChange={e => outputChange(index, { scale: Number(e.target.value) })} /></label><label>偏移量<input type="number" step="any" value={output.offset} onChange={e => outputChange(index, { offset: Number(e.target.value) })} /></label><button className="text-button" type="button" onClick={() => { edit(); setOutputs(current => current.filter((_, n) => n !== index)) }}>移除此指标</button>
+        <label>倍率<input type="number" step="any" value={output.scale} onChange={e => outputChange(index, { scale: Number(e.target.value) })} /></label><label>偏移量<input type="number" step="any" value={output.offset} onChange={e => outputChange(index, { offset: Number(e.target.value) })} /></label><label><input type="checkbox" checked={output.reject_negative} onChange={e => outputChange(index, { reject_negative: e.target.checked })} />拒绝负值（平台过滤策略，请按指标用途确认）</label><button className="text-button" type="button" onClick={() => { edit(); setOutputs(current => current.filter((_, n) => n !== index)) }}>移除此指标</button>
       </fieldset>)}
       <button className="secondary" type="button" disabled={outputs.length >= 64} onClick={() => { edit(); setOutputs(current => [...current, { channel_key: `channel-${id()}`, metric_code: 0, unit: '', block_id: blocks[0].block_id, register_offset: 0, data_type: 'u16', byte_order: 'AB', scale: 1, offset: 0, reject_negative: false }]) }}>增加测量指标</button>
       <label>尚未解决的问题（一行一项）<textarea value={issues} maxLength={4000} onChange={e => setIssues(e.target.value)} placeholder="例如：说明书的湿度单位有两种写法，待确认" /></label>
     </fieldset>
     {saved && !dirty && <><p role="status">草稿已保存，尚未发布。版本 {saved.revision}。</p>{saved.sample_preview && <section className="boundary-note"><strong>样例报文解码预览（不是实时采样）</strong>{saved.sample_preview.map((sample, index) => <p key={sample.sample_id ?? index}>{sample.status === 'DECODED' ? Object.entries(sample.values ?? {}).map(([channel, value]) => { const output = outputs.find(item => item.channel_key === channel); return `${metrics.find(metric => Number(metric.code) === output?.metric_code)?.name ?? channel}：${value} ${output?.unit ?? ''}` }).join('；') : `样例未通过校验：${sample.reason_code ?? '待补齐'}`}</p>)}</section>}</>}{error && <p role="alert" className="form-error">{error}</p>}
     <label className="confirm-line"><input type="checkbox" disabled={busy || dirty || !saved || !!issues.trim()} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对原文、地址、单位、倍率和样例；知道发布不代表完成现场标定。</label>
+    {saved?.status === 'DRAFT' && <details><summary>不再使用这份草稿</summary><p>作废后不能继续编辑或发布；原文、证据与历史记录保留，不影响已经发布的设备配置。</p><label><input type="checkbox" disabled={busy} checked={discardConfirmed} onChange={e => setDiscardConfirmed(e.target.checked)} />确认作废当前草稿，放弃未保存的修改</label><button className="secondary" disabled={busy || !discardConfirmed} onClick={() => { void discard() }}>作废草稿</button></details>}
     <div className="mutation-footer"><button className="secondary" disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>保存草稿</button><button className="primary" disabled={busy || dirty || !saved || !confirmed || !!issues.trim()} onClick={() => { void publish() }}>确认并发布模板</button></div>
   </AssetDialog>
 }

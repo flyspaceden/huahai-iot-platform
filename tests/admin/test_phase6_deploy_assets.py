@@ -140,11 +140,16 @@ def test_nginx_route_map_exactly_matches_current_admin_openapi() -> None:
     }
     expected: set[str] = set()
     app = create_admin_app(repository=PostgresAdminRepository(connect_factory=lambda: None),
-                           settings=AdminSettings(sensor_config_enabled=True))
+                           settings=AdminSettings(sensor_config_enabled=True, screens_enabled=True))
+    uuid_pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     for path, operations in app.openapi()["paths"].items():
         if not path.startswith("/api/iot/admin/v1"):
             continue
-        pattern = re.sub(r"\{[^}]+\}", "[A-Za-z0-9_.:-]{1,128}", path)
+        strict_uuid = (
+            path.startswith("/api/iot/admin/v1/aquaculture/")
+            and path.endswith(("/rule", "/ack", "/scenario"))
+        ) or path.startswith("/api/iot/admin/v1/aquaculture-real/{")
+        pattern = re.sub(r"\{[^}]+\}", uuid_pattern if strict_uuid else "[A-Za-z0-9_.:-]{1,128}", path)
         for method in operations:
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
     assert actual == expected

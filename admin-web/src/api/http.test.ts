@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AdminRequestError, httpAdapter } from './http'
+import { AdminRequestError, httpAdapter, request } from './http'
 
 const response = (data: unknown, status = 200, extraHeaders: Record<string, string> = {}) => new Response(JSON.stringify(status < 400 ? { data, trace_id: 'trace-test' } : { error: data, trace_id: 'trace-test' }), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } })
 const requestPath = (input: string) => new URL(input, 'https://admin.test').pathname.replace('/api/iot/admin/v1', '')
@@ -293,4 +293,41 @@ describe('真实管理 API adapter', () => {
     expect(JSON.parse(String((fetchMock.mock.calls[5][1] as RequestInit).body))).toEqual({ recovery_code: 'r1' })
     expect(new Headers((fetchMock.mock.calls[5][1] as RequestInit).headers).get('X-CSRF-Token')).toBeNull()
   })
+})
+
+
+describe('短信及受限开通请求', () => {
+  it('匿名SMS与受限onboarding写入不触发业务会话bootstrap', async () => {
+    const fetchMock = vi.fn((_input: string) => Promise.resolve(response({status:'ONBOARDING_REQUIRED'})))
+    vi.stubGlobal('fetch',fetchMock)
+    for (const path of ['/auth/sms/challenges','/auth/sms/verify','/auth/phone-invitations/invitation/accept','/auth/phone-onboarding/mfa/enroll/start','/auth/phone-onboarding/mfa/enroll/confirm','/auth/phone-onboarding/complete']) {
+      await request(path,{method:'POST',body:'{}'})
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    expect(fetchMock.mock.calls.every(args => !String(args[0]).includes('/session/bootstrap'))).toBe(true)
+  })
+})
+
+it('换绑验证码先bootstrap并携带当前CSRF，不能沿用匿名登录例外', async () => {
+  const calls: Array<{path:string;csrf:string|null}> = []
+  vi.stubGlobal('fetch',vi.fn((input:string,init:RequestInit) => {
+    const path=requestPath(input)
+    calls.push({path,csrf:new Headers(init.headers).get('X-CSRF-Token')})
+    return Promise.resolve(response(path==='/auth/session/bootstrap'?{csrf_token:'fresh-change-token'}:{challenge_id:'change'}))
+  }))
+  await request('/auth/sms/challenges',{method:'POST',body:JSON.stringify({phone:'+8613800000000',purpose:'CHANGE_PHONE'})})
+  expect(calls.map(c=>c.path)).toEqual(['/auth/session/bootstrap','/auth/sms/challenges'])
+  expect(calls[1].csrf).toBe('fresh-change-token')
+})
+it('业务session bootstrap 401广播清屏事件',async()=>{
+ const ended=vi.fn();window.addEventListener('huahai-admin-session-ended',ended)
+ vi.stubGlobal('fetch',vi.fn(()=>Promise.resolve(response({reason_code:'AUTH_SESSION_EXPIRED'},401))))
+ await expect(request('/auth/session/bootstrap',{method:'POST'})).rejects.toThrow()
+ expect(ended).toHaveBeenCalledOnce();window.removeEventListener('huahai-admin-session-ended',ended)
+})
+it('成功登录广播带本标签标识的身份变化',async()=>{
+ const post=vi.fn();vi.stubGlobal('BroadcastChannel',class {postMessage=post;close=vi.fn()})
+ vi.stubGlobal('fetch',vi.fn(()=>Promise.resolve(response({status:'AUTHENTICATED',csrf_token:'new',user:{display_name:'new',roles:['VIEWER']}}))))
+ await request('/auth/sms/verify',{method:'POST',body:'{}'})
+ expect(post).toHaveBeenCalledWith({type:'auth-changed',tabId:expect.any(String)})
 })

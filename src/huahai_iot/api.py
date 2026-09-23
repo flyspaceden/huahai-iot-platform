@@ -426,6 +426,18 @@ def create_app(
     async def advice_error(_, exc: AdviceError):
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    @app.middleware("http")
+    async def legacy_dashboard_boundary(request: Request, call_next):
+        # 独立大屏上线时同时封闭旧接口，不能只隐藏旧 HTML 入口。
+        path = request.url.path
+        if (not current_settings.public_dashboard_enabled
+                and request.method in {"GET", "HEAD"}
+                and (path == "/api/iot/v1/stations"
+                     or path.startswith(("/api/iot/v1/stations/", "/api/iot/v1/dashboard/")))):
+            return JSONResponse(status_code=404, content={"detail": "Not found"},
+                                headers={"Cache-Control": "no-store"})
+        return await call_next(request)
+
     @app.exception_handler(FeedingError)
     async def feeding_error(_, exc: FeedingError):
         return JSONResponse(status_code=400, content={"detail": str(exc)})
@@ -749,6 +761,9 @@ def create_app(
 
     @app.websocket("/api/iot/v1/dashboard/stream")
     async def dashboard_stream(websocket: WebSocket):
+        if not current_settings.public_dashboard_enabled:
+            await websocket.close(code=1008, reason="legacy dashboard disabled")
+            return
         origin = websocket.headers.get("origin")
         host = websocket.headers.get("host")
         if origin and host and urlsplit(origin).netloc.lower() != host.lower():

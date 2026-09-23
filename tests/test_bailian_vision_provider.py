@@ -25,14 +25,112 @@ from huahai_iot_admin.sensor_documents import DocumentState, SensorDocumentError
 
 DASHSCOPE_ENDPOINT = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 DASHSCOPE_ORIGIN = "https://dashscope.aliyuncs.com"
-WORKSPACE_ENDPOINT = (
-    "https://test-workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
-)
+WORKSPACE_ENDPOINT = "https://test-workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
 WORKSPACE_ORIGIN = "https://test-workspace.cn-beijing.maas.aliyuncs.com"
 FAKE_TOKEN = "unit-test-token-not-a-real-key"
 PAGE_ONE = b"page-one"
 PAGE_TWO = b"page-two"
 ORG_ID = uuid4()
+
+
+def test_cache_profile_changes_with_processing_configuration_not_credentials(tmp_path):
+    provider, _, _ = _provider(tmp_path)
+    original_version = provider.processing_version
+    profile = provider.cache_profile
+    assert len(profile) == 64
+    provider.processing_version = "next-review-version"
+    assert provider.cache_profile != profile
+    provider.processing_version = original_version
+    assert provider.cache_profile == profile
+    provider.max_output_tokens = 2048
+    assert provider.cache_profile != profile
+
+
+def test_complete_local_result_never_reads_key_or_calls_model(tmp_path):
+    provider, calls, key = _provider(tmp_path)
+    document = _document(media_type="application/pdf")
+    candidate = {
+        "template_id": document.template_id,
+        "version": 1,
+        "source_ref": f"sensor-document:{document.document_id}",
+        "blocks": [{"block_id": "temperature", "function": 3, "start": 0, "count": 1}],
+        "outputs": [
+            {
+                "channel_key": "soil_temperature_c",
+                "metric_code": 41301,
+                "unit": "℃",
+                "block_id": "temperature",
+                "register_offset": 0,
+                "data_type": "s16",
+                "byte_order": "AB",
+                "scale": 0.1,
+                "offset": 0.0,
+                "reject_negative": False,
+            }
+        ],
+    }
+    key.unlink()  # This path must not even require a provider credential.
+    result = provider.resolve_local_result(
+        document=document,
+        local_result={
+            "candidate": candidate,
+            "unresolved_issues": [],
+            "excerpts": ["synthetic explicit table"],
+        },
+        text="not sent",
+    )
+    assert result.candidate == candidate
+    assert calls == []
+
+
+def test_pdf_complete_explicit_table_uses_local_mapper_without_provider(tmp_path, monkeypatch):
+    from huahai_iot_admin import local_manual_isolation
+    from huahai_iot_admin.sensor_documents import ProviderExtractionResult
+    from pydantic import ValidationError
+    provider, calls, key = _provider(tmp_path)
+    key.unlink()
+    table = [['指标', '零基地址', '功能码', '数据类型', '字节序', '倍率', '偏移量', '单位'],
+             ['土壤温度', '0', '3', 'int16', 'AB', '0.1', '0', '℃']]
+    parsed = {'pages': [{'number': 1, 'text': '', 'tables': [table]}], 'unreadable_pages': [], 'truncated': False}
+    monkeypatch.setattr(local_manual_isolation, 'parse_isolated', lambda *_: parsed)
+    result = provider.extract(document=_document(PAGE_ONE, media_type='application/pdf'), content=PAGE_ONE)
+    assert result._local_only is True
+    assert result.candidate['outputs'][0]['metric_code'] == 41301
+    assert calls == []
+    with pytest.raises(ValidationError):
+        ProviderExtractionResult.model_validate({'_local_only': True})
+
+
+def test_incomplete_local_result_uses_one_text_fallback(tmp_path):
+    provider, calls, _ = _provider(tmp_path)
+    provider.resolve_local_result(
+        document=_document(media_type="application/pdf"),
+        local_result={"candidate": None, "unresolved_issues": ["单位待确认"], "excerpts": []},
+        text="原文片段",
+    )
+    assert len(calls) == 1
+
+
+def test_local_text_fallback_sends_only_bounded_text(tmp_path):
+    provider, calls, _ = _provider(tmp_path, model="qwen3.8-flash")
+    assert calls == []
+    result = provider.extract_local_text(
+        document=_document(media_type="application/pdf"), text="第5页：寄存器0 温度；倍率待确认"
+    )
+    assert result.candidate is None
+    assert len(calls) == 1
+    parts = calls[0][2]["messages"][0]["content"]
+    assert all(part["type"] == "text" for part in parts)
+    assert "第5页" in parts[-1]["text"]
+    assert calls[0][2]["max_completion_tokens"] == 4096
+
+
+@pytest.mark.parametrize("text", ["", " ", "字" * 8001, None])
+def test_local_text_fallback_rejects_bad_scope_before_charge(tmp_path, text):
+    provider, calls, _ = _provider(tmp_path)
+    with pytest.raises(SensorDocumentError, match="LOCAL_TEXT_SCOPE_INVALID"):
+        provider.extract_local_text(document=_document(media_type="application/pdf"), text=text)
+    assert calls == []
 
 
 def _document(
@@ -321,6 +419,52 @@ def test_single_page_unsupported_media_is_rejected_before_transport(tmp_path):
     with pytest.raises(SensorDocumentError):
         provider.extract(document=source, content=PAGE_ONE)
     assert calls == []
+
+
+def test_pdf_fallback_parses_locally_before_sending_text(tmp_path, monkeypatch):
+    from huahai_iot_admin import local_manual_isolation
+
+    provider, calls, _ = _provider(tmp_path)
+    parsed = {
+        "pages": [{"number": 1, "text": "温度寄存器", "tables": []}],
+        "unreadable_pages": [],
+        "truncated": False,
+    }
+    monkeypatch.setattr(local_manual_isolation, "parse_isolated", lambda *_: parsed)
+    provider.extract(document=_document(PAGE_ONE, media_type="application/pdf"), content=PAGE_ONE)
+    assert len(calls) == 1
+    assert all(part["type"] == "text" for part in calls[0][2]["messages"][0]["content"])
+    calls.clear()
+    parsed["unreadable_pages"] = [1, 2, 3, 4, 5]
+    with pytest.raises(SensorDocumentError, match="LOCAL_DOCUMENT_SCOPE_REVIEW_REQUIRED"):
+        provider.extract(document=_document(PAGE_ONE, media_type="application/pdf"), content=PAGE_ONE)
+    assert calls == []
+
+
+def test_mixed_pdf_sends_only_unreadable_page_images(tmp_path, monkeypatch):
+    from huahai_iot_admin import local_manual_isolation
+
+    provider, calls, _ = _provider(tmp_path)
+    requests = []
+
+    def parse(content, media_type, **kwargs):
+        requests.append(kwargs)
+        return {
+            "pages": [
+                {"number": 1, "text": "原文寄存器", "tables": []},
+                {"number": 2, "text": "", "tables": []},
+            ],
+            "unreadable_pages": [2],
+            "truncated": False,
+            "images": [{"number": 2, "media_type": "image/jpeg", "data": "dGVzdA=="}],
+        }
+
+    monkeypatch.setattr(local_manual_isolation, "parse_isolated", parse)
+    provider.extract(document=_document(PAGE_ONE, media_type="application/pdf"), content=PAGE_ONE)
+    assert requests == [{}, {"render_pages": [2]}]
+    parts = calls[0][2]["messages"][0]["content"]
+    assert len([part for part in parts if part["type"] == "image_url"]) == 1
+    assert any("Original PDF page 2" in part.get("text", "") for part in parts)
 
 
 def test_batch_integrity_and_ready_state_are_checked_before_transport(tmp_path):

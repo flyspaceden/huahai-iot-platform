@@ -1,6 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
+import ScreenWorkspace from './ScreenWorkspace'
+import PhoneLogin from './PhoneLogin'
+import PhoneChange from './PhoneChange'
 import { AssetWorkspace } from './AssetWorkspace'
 import TelemetryExplorer from './TelemetryExplorer'
 import { cellSearchText, dateFieldNames, isoToLocalInput, localInputToIso } from './formValues'
@@ -16,10 +19,14 @@ import { UserWorkspace } from './UserWorkspace'
 import ProtocolWorkspace from './ProtocolWorkspace'
 import { CalibrationWorkspace } from './CalibrationWorkspace'
 import { ReviewWorkspace } from './ReviewWorkspace'
-import { sessionCoordinator } from './api/sessionCoordinator'
+import { sessionCoordinator, sessionTabId } from './api/sessionCoordinator'
 import type { Advice, AdminJob, AdminSnapshot, AuthenticatedUser, FeedingPlan, Gateway, Sensor, Station } from './types'
 
-type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'feeding' | 'audit'
+const RealAquacultureWorkspace = lazy(() =>
+  import('./RealAquacultureWorkspace').then((module) => ({ default: module.RealAquacultureWorkspace }))
+)
+
+type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
 type Detail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string } | null
 const AdminRoleContext = createContext<string[]>([])
 const ServerBindingContext = createContext<Record<string, Record<string, unknown>>>({})
@@ -37,7 +44,7 @@ const nav: Array<{ group: string; entries: Array<[Page, string]> }> = [
   { group: '组织与权限', entries: [['identity', '用户、角色与会话'], ['organizations', '经营主体']] },
   { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '传感器型号模板'], ['gateway-apps', '采集程序升级']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
-  { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
+  { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
   { group: '系统', entries: [['security', '安全告警'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
 ]
@@ -297,6 +304,7 @@ function PrepareConfirmation({ plan, onCancel, onConfirm }: { plan: FeedingPlan 
 }
 
 function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
+  const [phoneMode, setPhoneMode] = useState(adminApi.mode === 'api')
   const [phase, setPhase] = useState<'password' | 'mfa' | 'recovery'>('password')
   const [loginName, setLoginName] = useState(adminApi.mode === 'demo' ? 'reviewer' : '')
   const [password, setPassword] = useState(adminApi.mode === 'demo' ? 'demo-only' : '')
@@ -315,6 +323,7 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
       onDone(phase === 'recovery' ? await adminApi.verifyMfaRecovery(code) : await adminApi.verifyMfa(code))
     } catch { setError('验证失败，请检查凭据或验证码后重试') }
   }
+  if (phoneMode) return <PhoneLogin onDone={onDone} onPassword={() => setPhoneMode(false)} />
   return <main className="login-page"><section className="login-panel" aria-labelledby="login-title">
     <div className="field-line"><span>华海AI农业物联网</span><b>管理后台</b></div>
     <h1 id="login-title">进入受控运营工作区</h1>
@@ -325,6 +334,7 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="primary" type="submit">{phase === 'password' ? (adminApi.mode === 'api' ? '登录并进入' : '继续验证') : '验证并进入'}</button>
     </form>
+    {adminApi.mode === 'api' && <button className="text-button" onClick={() => setPhoneMode(true)}>手机号验证码登录</button>}
     <small>会话、权限范围与审计由管理服务 控制；前端不保存长期令牌。</small>
   </section></main>
 }
@@ -718,6 +728,10 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
     <RecoveryPage items={scopedData.recoveryIntegrations} jobs={scopedData.adminJobs} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'approvals' ? (
     <ApprovalWorkspace data={scopedData} roles={user.roles} onRefresh={onRefresh} />
+  ) : page === 'aquacultureReal' ? (
+    <Suspense fallback={<p role="status">正在加载真实养殖配置…</p>}>
+      <RealAquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
+    </Suspense>
   ) : page === 'aquaculture' ? (
     <AquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
   ) : page === 'advice' ? (
@@ -735,13 +749,14 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   const stationHealth = !data.moduleAvailability.gateways || !data.moduleAvailability.sensors
     ? '待核验'
     : selectedStation.status === 'ACTIVE' && hasHealthyGateway && hasFreshFacts
-    ? (selectedStation.source === 'TEST_GENERATOR' ? '测试数据活动' : '正常')
+    ? (selectedStation.source === 'TEST_GENERATOR' ? (page === 'aquaculture' ? '数据活动' : '测试数据活动') : '正常')
     : '离线'
-  return <div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><aside className="sidebar"><div className="brand"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div><nav aria-label="主导航">{nav.map((group) => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => <button className={page === key ? 'active' : ''} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => setPage(key)}>{label}</button>)}</section>)}</nav><div className="sidebar-source"><SourceTag source={selectedStation.source} /><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></div></aside><div className="main-wrap"><header className="topbar"><div className="context"><span>华海AI农业</span><span aria-hidden="true">/</span><select aria-label="当前基地" value={stationCode} onChange={(event) => setStationCode(event.target.value)}>{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select><SourceTag source={selectedStation.source} /></div><div className="user-menu"><span>{user.displayName}</span><small>{user.roles.map(uiText).join(' / ')}</small>{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${reason instanceof Error ? reason.message : 'AUTH_LOGOUT_FAILED'}`)) }}>退出</button></div></header><div className="status-band"><span className="band-path"><b>基地</b><i /> <b>设备</b><i /> <b>事实</b><i /> <b>建议</b><i /> <b>审批</b></span><span><Status>{stationHealth}</Status>{selectedStation.name} · {selectedStation.freshness} · <SourceTag source={selectedStation.source} /></span></div><main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}{content}</main></div><Drawer detail={detail} onClose={closeDetail} /><PrepareConfirmation plan={confirmPlan} onCancel={closeConfirm} onConfirm={() => { void prepare() }} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div>
+  return <div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><aside className="sidebar"><div className="brand"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div><nav aria-label="主导航"><a href="/screens">基地大屏目录</a>{nav.map((group) => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => <button className={page === key ? 'active' : ''} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => setPage(key)}>{label}</button>)}</section>)}</nav><div className="sidebar-source">{page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}<span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></div></aside><div className="main-wrap"><header className="topbar"><div className="context"><span>华海AI农业</span><span aria-hidden="true">/</span><select aria-label="当前基地" value={stationCode} onChange={(event) => setStationCode(event.target.value)}>{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select>{page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}</div><div className="user-menu"><span>{user.displayName}</span><small>{user.roles.map(uiText).join(' / ')}</small>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${reason instanceof Error ? reason.message : 'AUTH_LOGOUT_FAILED'}`)) }}>退出</button></div></header><div className="status-band"><span className="band-path"><b>基地</b><i /> <b>设备</b><i /> <b>事实</b><i /> <b>建议</b><i /> <b>审批</b></span><span><Status>{stationHealth}</Status>{selectedStation.name} · {selectedStation.freshness} · {page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}</span></div><main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}{content}</main></div><Drawer detail={detail} onClose={closeDetail} /><PrepareConfirmation plan={confirmPlan} onCancel={closeConfirm} onConfirm={() => { void prepare() }} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div>
 }
 
 export default function App() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null)
+  const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
   const [data, setData] = useState<AdminSnapshot | null>(null)
   const [loadError, setLoadError] = useState('')
   const [refreshError, setRefreshError] = useState('')
@@ -758,8 +773,17 @@ export default function App() {
     hasSnapshot.current = false
   }, [])
   useEffect(() => {
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('huahai-session-state') : null
+    let active = true
+    if (channel) channel.onmessage = event => {
+      if (event.data === 'logout') clearSessionState()
+      if (event.data?.type === 'auth-changed' && event.data.tabId !== sessionTabId) {
+        clearSessionState()
+        void adminApi.restoreSession().then(restored => { if(active) setUser(restored) }).catch(() => { /* Authentication stays cleared when restore fails. */ })
+      }
+    }
     window.addEventListener(SESSION_ENDED_EVENT, clearSessionState)
-    return () => window.removeEventListener(SESSION_ENDED_EVENT, clearSessionState)
+    return () => { active = false; window.removeEventListener(SESSION_ENDED_EVENT, clearSessionState); channel?.close() }
   }, [clearSessionState])
   useEffect(() => {
     if (adminApi.mode === 'demo') return
@@ -772,7 +796,7 @@ export default function App() {
     return () => { active = false }
   }, [])
   useEffect(() => {
-    if (!user) {
+    if (!user || screenRoute) {
       hasSnapshot.current = false
       return
     }
@@ -831,8 +855,9 @@ export default function App() {
   if (!sessionChecked) return <main className="loading">正在核验管理会话…</main>
   if (!user) return <Login onDone={setUser} />
   const logout = async () => {
-    try { await adminApi.logout() } finally { clearSessionState() }
+    try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }
+  if (screenRoute) return <ScreenWorkspace user={user} onLogout={logout} />
   if (loadError) return <EmptyState title="管理数据暂不可用" description={`加载失败：${loadError}`} onRetry={() => setLoadAttempt((value) => value + 1)} />
   if (!data) return <main className="loading">{adminApi.mode === 'demo' ? '正在读取受控演示数据…' : '正在读取授权管理数据…'}</main>
   const mfaCompleted = () => {

@@ -52,3 +52,11 @@
 ## 未完成的外部验收
 
 模型服务账号/数据处理授权、真实ED1首次安装与故障注入、多设备容量实测，以及长期凭据轮换/证书续期必须分别验证，不能用本地软件测试代替。
+# 2026-09-21 文档识别增量说明
+
+新文档识别批次请使用 `reviewed-migrations-documents-20260921.json`（001–015）。
+`apply_sensor_config_migrations.py` 会验证旧12项摘要，再仅执行待应用的013–015；不要重跑旧SQL或重建账号。
+源码使用 `install_sensor_runtime_release.py --document-profile`，须准备完整13文件stage及新鲜线上摘要对应的安装清单。
+旧 `sensor-runtime-manifest-bc1779a.json` 和旧静态包校验常量不能直接用于本批。
+先停旧 document worker，再迁移/安装相匹配的 API 与 worker；模型开关与密钥另行安全配置。
+详见 `docs/MANUAL_RECOGNITION_WORKFLOW.md`。以下原发布说明保留为历史记录。

@@ -14,6 +14,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/sensor-model-templates/[A-Za-z0-9_.:-]{1,128}/versions/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/sensor-model-templates/drafts$" 1;
     "~^POST:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}/publish$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}/discard$" 1;
     "~^GET:/api/iot/admin/v1/gateway-app-releases$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/application-state$" 1;
     "~^GET:/api/iot/admin/v1/gateway-app-releases/[A-Za-z0-9_.:-]{1,128}$" 1;
@@ -40,9 +41,9 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/mqtt/requests/[A-Za-z0-9_.:-]{1,128}/cancel$" 1;
     default 0;
     "~^GET:/api/iot/admin/v1/aquaculture$" 1;
-    "~^PATCH:/api/iot/admin/v1/aquaculture/[A-Za-z0-9_.:-]{1,128}/rule$" 1;
-    "~^POST:/api/iot/admin/v1/aquaculture/[A-Za-z0-9_.:-]{1,128}/scenario$" 1;
-    "~^POST:/api/iot/admin/v1/aquaculture/[A-Za-z0-9_.:-]{1,128}/ack$" 1;
+    "~^PATCH:/api/iot/admin/v1/aquaculture/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/rule$" 1;
+    "~^POST:/api/iot/admin/v1/aquaculture/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/scenario$" 1;
+    "~^POST:/api/iot/admin/v1/aquaculture/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ack$" 1;
     "~^GET:/api/iot/admin/v1/alerts$" 1;
     "~^GET:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}/ack$" 1;
@@ -152,4 +153,33 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/users$" 1;
     "~^POST:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}/revoke-sessions$" 1;
     "~^POST:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}/roles$" 1;
+    # Authenticated independent screens and phone proof; runtime remains opt-in.
+    "~^GET:/api/iot/admin/v1/auth/phone-onboarding/status$" 1;
+    "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/screen-profile$" 1;
+    "~^GET:/api/iot/admin/v1/screen-overview$" 1;
+    "~^GET:/api/iot/admin/v1/screens$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_.:-]{1,128}/bootstrap$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_.:-]{1,128}/series$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_.:-]{1,128}/snapshot$" 1;
+    "~^GET:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-draft$" 1;
+    "~^GET:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-revisions$" 1;
+    "~^PATCH:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/screen-profile$" 1;
+    "~^PATCH:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-draft$" 1;
+    "~^POST:/api/iot/admin/v1/auth/phone-invitations/[A-Za-z0-9_.:-]{1,128}/accept$" 1;
+    "~^POST:/api/iot/admin/v1/auth/phone-onboarding/complete$" 1;
+    "~^POST:/api/iot/admin/v1/auth/phone-onboarding/mfa/enroll/confirm$" 1;
+    "~^POST:/api/iot/admin/v1/auth/phone-onboarding/mfa/enroll/start$" 1;
+    "~^POST:/api/iot/admin/v1/auth/phone/change$" 1;
+    "~^POST:/api/iot/admin/v1/auth/sms/challenges$" 1;
+    "~^POST:/api/iot/admin/v1/auth/sms/verify$" 1;
+    "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/screen-profile/publish$" 1;
+    "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-preview$" 1;
+    "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-publish$" 1;
+    "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-rollback$" 1;
+    "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-status$" 1;
+    "~^POST:/api/iot/admin/v1/users/phone-invitations$" 1;
+    # 保留线上水产专项和说明书草稿路径，参数保持严格UUID校验。
+    "~^GET:/api/iot/admin/v1/aquaculture-real$" 1;
+    "~^PATCH:/api/iot/admin/v1/aquaculture-real/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+    "~^POST:/api/iot/admin/v1/aquaculture-real$" 1;
 }

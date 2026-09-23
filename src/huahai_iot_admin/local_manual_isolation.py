@@ -30,6 +30,30 @@ try:
     result = parse_manual(base64.b64decode(payload["data"], validate=True), payload["media_type"])
     output = dataclasses.asdict(result)
     output = {key: output[key] for key in ("pages", "unreadable_pages", "truncated", "needs_review")}
+    requested = payload.get("render_pages", [])
+    if requested:
+        import io, pdfplumber
+        images = []
+        total = 0
+        with pdfplumber.open(io.BytesIO(base64.b64decode(payload["data"], validate=True))) as pdf:
+            for number in requested:
+                page = pdf.pages[number - 1]
+                if page.width * page.height * (150 / 72) ** 2 > 6000000:
+                    raise LocalParseError("PAGE_LIMIT")
+                buffer = io.BytesIO()
+                page.to_image(resolution=150).original.convert("RGB").save(buffer, format="JPEG", quality=90)
+                data = buffer.getvalue()
+                total += len(data)
+                if total > 6 * 1024 * 1024:
+                    raise LocalParseError("INPUT_TOO_LARGE")
+                images.append(
+                    {
+                        "number": number,
+                        "media_type": "image/jpeg",
+                        "data": base64.b64encode(data).decode("ascii"),
+                    }
+                )
+        output["images"] = images
     print(json.dumps({"result": output}, ensure_ascii=False))
 except ImportError:
     print(json.dumps({"error": "LOCAL_PARSER_UNAVAILABLE"}))
@@ -49,13 +73,27 @@ def _privilege_options():
     return {}
 
 
-def parse_isolated(content: bytes, media_type: str) -> dict:
+def parse_isolated(content: bytes, media_type: str, *, render_pages=()) -> dict:
     if type(content) is not bytes or not 0 < len(content) <= MAX_DOCUMENT_BYTES:
         raise SensorDocumentError("DOCUMENT_SIZE_INVALID")
+    if render_pages and (
+        media_type != "application/pdf"
+        or not isinstance(render_pages, (tuple, list))
+        or len(render_pages) > 4
+        or any(type(n) is not int or not 1 <= n <= 64 for n in render_pages)
+        or len(set(render_pages)) != len(render_pages)
+    ):
+        raise SensorDocumentError("LOCAL_DOCUMENT_SCOPE_REVIEW_REQUIRED")
     if not _SLOTS.acquire(blocking=False):
         raise SensorDocumentError("LOCAL_PARSER_BUSY")
     try:
-        payload = json.dumps({"data": base64.b64encode(content).decode(), "media_type": media_type}).encode()
+        payload = json.dumps(
+            {
+                "data": base64.b64encode(content).decode(),
+                "media_type": media_type,
+                "render_pages": list(render_pages),
+            }
+        ).encode()
         child = subprocess.run(
             [sys.executable, "-I", "-B", "-c", _CHILD, str(Path(__file__).resolve().parents[1])],
             input=payload,
@@ -67,7 +105,7 @@ def parse_isolated(content: bytes, media_type: str) -> dict:
             check=False,
             **_privilege_options(),
         )
-        if child.returncode or len(child.stdout) > 512 * 1024:
+        if child.returncode or len(child.stdout) > (9 * 1024 * 1024 if render_pages else 512 * 1024):
             raise SensorDocumentError("LOCAL_DOCUMENT_PARSE_FAILED")
         response = json.loads(child.stdout)
         if "error" in response:

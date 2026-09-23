@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .aquaculture import install_aquaculture_routes
+from .aquaculture_real import install_aquaculture_real_routes
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import (
     AdminSession,
@@ -79,6 +80,7 @@ class AdminSettings:
     mfa_cookie_name: str = MFA_COOKIE
     require_login_mfa: bool = True
     sensor_config_enabled: bool = False
+    screens_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.allowed_origins:
@@ -330,6 +332,7 @@ def create_admin_app(
     settings: AdminSettings | None = None,
     now: Callable[[], datetime] | None = None,
     sensor_extraction_provider: Any = None,
+    phone_service: Any = None,
 ) -> FastAPI:
     """Build the isolated administration API.
 
@@ -671,7 +674,7 @@ def create_admin_app(
     def can_access_station(user: AdminUser, station: StationRecord) -> bool:
         if not can_access_organization(user, station.organization_id):
             return False
-        return not user.station_scopes or station.station_id in user.station_scopes
+        return not user.has_station_scope_limit or station.station_id in user.station_scopes
 
     def deny_scope(
         request: Request,
@@ -813,7 +816,8 @@ def create_admin_app(
                 "AUTH_LOGIN_TEMPORARILY_LOCKED",
                 "Login is temporarily unavailable for this client.",
             )
-        if user is None or not password_valid or user.status.value != "ACTIVE":
+        if (user is None or not password_valid or user.status.value != "ACTIVE"
+                or (user.login_name.startswith("sms_") and len(user.login_name) == 68)):
             locked = repo.record_login_failure(
                 throttle_key,
                 clock(),
@@ -1804,6 +1808,17 @@ def create_admin_app(
         record_event=record_event,
         can_access_station=can_access_station,
     )
+    install_aquaculture_real_routes(
+        app,
+        repo=repo,
+        clock=clock,
+        authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency,
+        success=_success,
+        api_error=AdminApiError,
+        record_event=record_event,
+        can_access_station=can_access_station,
+    )
     install_operations_routes(
         app,
         repo=repo,
@@ -1879,6 +1894,20 @@ def create_admin_app(
             extraction_provider=sensor_extraction_provider,
             **common,
         )
+    from .phone_api import install_phone_routes
+
+    install_phone_routes(
+        app, service=phone_service, repo=repo, settings=current_settings, clock=clock,
+        require_session=require_session, success=_success, api_error=AdminApiError,
+        issue_session=issue_session, set_session_cookie=set_session_cookie,
+        set_mfa_cookie=set_mfa_cookie, configured_user_json=configured_user_json,
+        record_event=record_event, iam_command=iam_command,
+    )
+    if current_settings.screens_enabled:
+        from .screens import install_screen_routes
+
+        install_screen_routes(app, repository=repo, require_session=require_session,
+                              success=_success, api_error=AdminApiError, clock=clock)
     return app
 
 

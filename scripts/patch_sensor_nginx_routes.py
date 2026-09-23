@@ -165,6 +165,24 @@ def patch_route_map(text, candidate):
     if present:
         if len(present) == len(routes) and len(matches) == 1 and all(value == 1 for value in counts.values()):
             return text
+        additions = {
+            '"~^POST:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/parse$" 1;',
+            '"~^POST:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}/discard$" 1;',
+        }
+        missing = [route for route in routes if counts[_route_signature(route)] == 0]
+        legacy = [route for route in routes if route not in missing]
+        legacy_matches, _, _ = _route_occurrences(body_lines, legacy)
+        if (
+            missing
+            and set(missing) <= additions
+            and len(legacy_matches) == 1
+            and all(value <= 1 for value in counts.values())
+        ):
+            start = legacy_matches[0]
+            first, last = body_lines[start], body_lines[start + len(legacy) - 1]
+            indent = re.match(r"[ \t]*", first[0]).group(0)
+            block = "".join(indent + route + _newline(text) for route in routes)
+            return text[: first[1]] + block + text[last[2] :]
         _fail("SENSOR_ROUTE_BLOCK_PARTIAL")
     anchor = next((item for item in body_lines if MQTT_ROUTE_RE.match(item[0])), None)
     if anchor is None:

@@ -53,6 +53,7 @@ def effective_user(user: AdminUser, at: datetime) -> AdminUser:
             for scope in user.station_scopes
             if scope not in station_expiry or station_expiry[scope] > at
         ),
+        station_scope_restricted=user.has_station_scope_limit,
     )
 
 
@@ -97,8 +98,14 @@ class IamManagementMemoryMixin:
             return True
         return (
             SystemRole.ORG_ADMIN in actor.roles
-            and bool(actor.organization_scopes & target.organization_scopes)
-            and SystemRole.PLATFORM_SUPER_ADMIN not in target.roles
+            and len(actor.organization_scopes) == 1
+            and len(target.organization_scopes) == 1
+            and target.organization_scopes <= actor.organization_scopes
+            and not target.roles & {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.AUDITOR}
+            and (
+                not actor.has_station_scope_limit
+                or (bool(target.station_scopes) and target.station_scopes <= actor.station_scopes)
+            )
         )
 
     @staticmethod
@@ -107,8 +114,9 @@ class IamManagementMemoryMixin:
             return True
         return (
             SystemRole.ORG_ADMIN in actor.roles
-            and role is not SystemRole.PLATFORM_SUPER_ADMIN
-            and bool(organization_ids)
+            and role in {SystemRole.VIEWER, SystemRole.STATION_OPERATOR}
+            and len(actor.organization_scopes) == 1
+            and len(organization_ids) == 1
             and organization_ids <= actor.organization_scopes
         )
 
@@ -144,7 +152,7 @@ class IamManagementMemoryMixin:
             bounds.extend(
                 organization_expiry[value] for value in organization_ids if value in organization_expiry
             )
-            if effective.station_scopes:
+            if effective.has_station_scope_limit:
                 if not station_ids or not station_ids <= effective.station_scopes:
                     return False
                 station_expiry = dict(actor.station_scope_valid_until)
@@ -206,7 +214,7 @@ class IamManagementMemoryMixin:
                         and item.organization_id in actor.organization_scopes
                         and (
                             item.station_id is None
-                            or not actor.station_scopes
+                            or not actor.has_station_scope_limit
                             or item.station_id in actor.station_scopes
                         )
                     )
@@ -273,7 +281,15 @@ class IamManagementMemoryMixin:
             if (
                 SystemRole.ORG_ADMIN in actor.roles
                 and SystemRole.PLATFORM_SUPER_ADMIN not in actor.roles
-                and (not organization_ids or not organization_ids <= actor.organization_scopes)
+                and (
+                    len(actor.organization_scopes) != 1
+                    or len(organization_ids) != 1
+                    or not organization_ids <= actor.organization_scopes
+                    or (
+                        actor.has_station_scope_limit
+                        and (not station_ids or not station_ids <= actor.station_scopes)
+                    )
+                )
             ):
                 raise MetadataRepositoryError(
                     403, "SCOPE_FORBIDDEN", "The user scope exceeds the actor scope."
@@ -643,6 +659,13 @@ class IamManagementMemoryMixin:
                     403, "CHANGE_REQUEST_APPROVING_CHECKER_REQUIRED", "The approving checker must apply."
                 )
             target, role, organizations = self._assert_iam_binding(item)
+            phone_guard = getattr(self, "_phone_role_apply_guard", None)
+            if (phone_guard is not None and not phone_guard(item.request_id)) or (
+                target.login_name.startswith("sms_") and phone_guard is None
+            ):
+                raise MetadataRepositoryError(
+                    409, "PHONE_INVITATION_REQUIRED", "The phone holder must accept the invitation first."
+                )
             stations = frozenset(str(value) for value in item.payload.get("station_ids", []))
             valid_until = (
                 datetime.fromisoformat(str(item.payload["valid_until"]))

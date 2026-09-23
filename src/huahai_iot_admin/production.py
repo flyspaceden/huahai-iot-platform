@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -187,11 +188,33 @@ def create_production_admin_app() -> FastAPI:
     sensor_enabled = os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true"
     if sensor_enabled:
         repository.validate_sensor_configuration_contract()
+    from .phone_runtime import load_phone_runtime
+
+    screens_enabled = os.getenv("HUAI_SCREENS_ENABLED") == "true"
+    phone_service = load_phone_runtime(
+        repo=repository, connect_factory=connect, envelope=decryptor,
+        clock=lambda: datetime.now(UTC),
+    )
+    if (screens_enabled or phone_service is not None) and not repository._rpc(
+        "SELECT to_regprocedure('iam.station_scope_is_restricted(uuid)') IS NOT NULL"
+    ):
+        raise RuntimeError("SCREEN_IAM_ISOLATION_MIGRATION_REQUIRED")
+    if phone_service is not None:
+        if not repository._rpc("SELECT to_regprocedure('admin_rpc.phone_contract()') IS NOT NULL"):
+            raise RuntimeError("PHONE_AUTH_MIGRATION_REQUIRED")
+        phone_contract = repository._rpc("SELECT admin_rpc.phone_contract()")
+        if (not isinstance(phone_contract, dict) or phone_contract.get("complete") is not True
+                or phone_contract.get("contract") != "phone_auth_001:v1:proof-bound-onboarding"):
+            raise RuntimeError("PHONE_AUTH_CONTRACT_INVALID")
     app = create_admin_app(
         repository=repository,
-        settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled),
+        settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled,
+                               screens_enabled=screens_enabled),
         sensor_extraction_provider=build_vision_provider_from_env(),
+        phone_service=phone_service,
     )
+    if screens_enabled:
+        app.state.screen_store.validate_contract()
     app.state.admin_capabilities = {**repository.capabilities, "aquaculture": aquaculture_enabled}
     app.state.admin_database_contract = contract
     _disable_unimplemented_routes(app, repository.capabilities)

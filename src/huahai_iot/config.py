@@ -52,6 +52,7 @@ class Settings:
     tcp_max_connections: int = 100
     tcp_max_messages_per_minute: int = 600
     mqtt_enabled: bool = False
+    public_dashboard_enabled: bool = True
 
     def __post_init__(self) -> None:
         if self.environment not in {"demo", "test", "production"}:
@@ -178,6 +179,7 @@ class Settings:
             tdengine_username=tdengine_username,
             tdengine_password_file=tdengine_password_file,
             worker_poll_seconds=_env_int("HUAI_WORKER_POLL_SECONDS", 1),
+            public_dashboard_enabled=_env_bool("HUAI_PUBLIC_DASHBOARD_ENABLED", environment != "production"),
             enable_control_api=enable_control_api,
             admin_token_file=admin_token_file,
             admin_subject=os.getenv("HUAI_ADMIN_SUBJECT", "demo-admin"),

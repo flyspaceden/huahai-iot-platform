@@ -25,6 +25,7 @@ from psycopg.errors import SerializationFailure
 from psycopg.types.json import Jsonb
 
 from .aquaculture import PostgresAquacultureMixin
+from .aquaculture_real import PostgresAquacultureRealMixin
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     AdminSession,
@@ -628,6 +629,7 @@ class _PostgresAdminCore:
             roles=frozenset(SystemRole(item) for item in value.get("roles", [])),
             organization_scopes=frozenset(str(item) for item in value.get("organization_scopes", [])),
             station_scopes=frozenset(str(item) for item in value.get("station_scopes", [])),
+            station_scope_restricted=bool(value.get("station_scope_restricted", False)),
             status=UserStatus(status_value),
             totp_secret=self._decrypt_totp(value),
             mfa_enabled=value.get("mfa_status") == "ENROLLED",
@@ -1459,6 +1461,7 @@ class PostgresPhase4Repository(PostgresPhase4Mixin, PostgresPhase3Repository):
 
 class PostgresAdminRepository(
     PostgresAquacultureMixin,
+    PostgresAquacultureRealMixin,
     PostgresOperationsMixin,
     PostgresIamManagementMixin,
     PostgresCalibrationMixin,

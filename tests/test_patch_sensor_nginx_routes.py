@@ -20,6 +20,19 @@ EDGE = (DEPLOY / "nginx-admin-edge-vhost.conf.example").read_text()
 API = (DEPLOY / "nginx-api-locations.conf.example").read_text()
 
 
+def test_existing_sensor_routes_can_gain_only_document_parse_and_discard():
+    before = (
+        "\n".join(line for line in ROUTE.splitlines() if "/parse$" not in line and "/discard$" not in line)
+        + "\n"
+    )
+    after = PATCH.patch_route_map(before, ROUTE)
+    assert after == ROUTE
+    assert PATCH.patch_route_map(after, ROUTE) == after
+    unexpected_partial = "\n".join(line for line in before.splitlines() if "/publish$" not in line) + "\n"
+    with pytest.raises(PATCH.PatchError, match="PARTIAL"):
+        PATCH.patch_route_map(unexpected_partial, ROUTE)
+
+
 def _git_text(path):
     return subprocess.check_output(["git", "show", "aa418d9:" + path], cwd=ROOT).decode()
 

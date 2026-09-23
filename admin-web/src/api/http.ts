@@ -1,6 +1,6 @@
 import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, MfaEnrollmentConfirm, MfaEnrollmentStart, ReviewStatus, SourceType } from '../types'
 import { parseDemoCapabilities } from '../DemoCapabilities'
-import { sessionCoordinator, type SessionTaskContext } from './sessionCoordinator'
+import { sessionCoordinator, sessionTabId, type SessionTaskContext } from './sessionCoordinator'
 import { readQueue } from './readQueue'
 
 const prefix = '/api/iot/admin/v1'
@@ -20,7 +20,9 @@ export class AdminRequestError extends Error {
 async function requestPage<T>(path: string, init: RequestInit = {}): Promise<PageResult<T>> {
   const method = (init.method ?? 'GET').toUpperCase()
   const readOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method)
-  const anonymous = ['/auth/login', '/auth/mfa/verify', '/auth/mfa/recovery/verify'].includes(path)
+  let changePhone = false
+  if (path === '/auth/sms/challenges' && typeof init.body === 'string') { try { changePhone = JSON.parse(init.body).purpose === 'CHANGE_PHONE' } catch { /* Invalid body is rejected by the service. */ } }
+  const anonymous = !changePhone && (['/auth/login', '/auth/mfa/verify', '/auth/mfa/recovery/verify', '/auth/sms/challenges', '/auth/sms/verify', '/auth/phone-onboarding/status', '/auth/phone-onboarding/mfa/enroll/start', '/auth/phone-onboarding/mfa/enroll/confirm', '/auth/phone-onboarding/complete'].includes(path) || /^\/auth\/phone-invitations\/[^/]+\/accept$/.test(path))
   const run = async (context: SessionTaskContext) => {
     if (!readOnly && !anonymous && path !== '/auth/session/bootstrap') {
       // Another tab may have replaced CSRF. Bootstrap and write share one lock.
@@ -48,14 +50,21 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
   catch { throw new AdminRequestError(response.ok ? 'ADMIN_RESPONSE_INVALID' : `ADMIN_HTTP_${response.status}`) }
   context.assertCurrent()
   if (!response.ok || payload.data === undefined) {
+    if ([403,404].includes(response.status) && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
+    if (response.status === 401 && (!path.startsWith('/auth/') || ['/auth/session/bootstrap','/auth/refresh','/auth/phone/change'].includes(path))) window.dispatchEvent(new Event('huahai-admin-session-ended'))
     const reason = payload.error?.reason_code ?? ''
     throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload.trace_id)
   }
   if (path.startsWith('/auth/') && payload.data && typeof payload.data === 'object' && 'csrf_token' in payload.data && typeof payload.data.csrf_token === 'string') csrfToken = payload.data.csrf_token
+  if (['/auth/login','/auth/mfa/verify','/auth/mfa/recovery/verify','/auth/sms/verify','/auth/phone-onboarding/complete'].includes(path) && payload.data && typeof payload.data === 'object' && 'user' in payload.data && 'csrf_token' in payload.data && typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel('huahai-session-state')
+    channel.postMessage({type:'auth-changed',tabId:sessionTabId})
+    channel.close()
+  }
   return { data: payload.data, nextCursor: response.headers.get('X-Next-Cursor') }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await requestPage<T>(path, init)).data
 }
 

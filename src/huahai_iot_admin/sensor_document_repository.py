@@ -178,7 +178,9 @@ class SensorDocumentRepository:
         self, document_id, *, expected_document_revision, idempotency_key, trace_id=None, actor_id=None
     ):
         """Local text/table extraction only; deliberately independent of any AI provider."""
+        from .local_manual_fields import extract_local_fields
         from .local_manual_isolation import parse_isolated
+        from .local_template_mapper import map_local_template
         from .sensor_catalog import TemplateDraftInput, TemplateEvidence
         from .sensor_catalog_repository import SensorTemplateCatalogRepository
 
@@ -203,10 +205,12 @@ class SensorDocumentRepository:
             raise SensorDocumentError("DOCUMENT_STATE_INVALID")
         source = self.get_document_content(identifier)
         parsed = parse_isolated(source["content"], media)
+        extracted = extract_local_fields(parsed)
         pages = parsed["pages"]
         if not 1 <= len(pages) <= 64:
             raise SensorDocumentError("LOCAL_DOCUMENT_PARSE_FAILED")
         ref = f"sensor-document:{identifier}"
+        mapping = map_local_template(parsed, template_id=metadata["template_id"], source_ref=ref)
         evidence = []
         budget = 18000
         table_count = 0
@@ -226,7 +230,8 @@ class SensorDocumentRepository:
             budget -= len(text)
             locator = f"PDF page {page['number']}" if media == "application/pdf" else "Word document order"
             for offset in range(0, len(text), 1800):
-                if len(evidence) >= 64:
+                # Reserve one evidence slot for the administrator's review note.
+                if len(evidence) >= 63:
                     truncated = True
                     break
                 evidence.append(
@@ -242,6 +247,9 @@ class SensorDocumentRepository:
         if not evidence:
             raise SensorDocumentError("LOCAL_DOCUMENT_NO_TEXT")
         issues = ["本地提取文字和表格，不调用模型；寄存器、单位及倍率需人工核对。"]
+        issues.extend(extracted["issues"])
+        issues.extend(mapping["issues"])
+        issues.extend(mapping["policy_notes"])
         unreadable = parsed.get("unreadable_pages", [])
         if unreadable:
             issues.append("部分页面没有可提取文字，未自动OCR或调用模型；请核对原文。")
@@ -268,9 +276,12 @@ class SensorDocumentRepository:
             manufacturer="待人工确认",
             model_name=metadata["template_id"],
             source_ref=ref,
-            candidate=None,
+            candidate=mapping["candidate"]
+            or ({"review_fields": extracted["review_fields"]} if extracted["review_fields"] else None),
             evidence=tuple(evidence),
-            unresolved_issues=tuple(issues),
+            # Multiple source tables may report the same missing field. Keep
+            # every distinct issue in source order without invalidating drafts.
+            unresolved_issues=tuple(dict.fromkeys(issues)),
             description="本地解析说明书草稿：未调用模型，未自动编译设备配置。",
         )
         saved = SensorTemplateCatalogRepository(self.repository).create_draft(
@@ -290,6 +301,8 @@ class SensorDocumentRepository:
                 "unreadable_pages": unreadable,
                 "truncated": truncated,
                 "source_kind": "PDF" if media == "application/pdf" else "DOCX",
+                "recognized_field_count": len(extracted["review_fields"]),
+                "mapped_output_count": len(mapping["candidate"]["outputs"]) if mapping["candidate"] else 0,
             },
         }
 
@@ -412,6 +425,9 @@ class SensorDocumentRepository:
         idempotency_key: str,
         trace_id: str | UUID | None = None,
         actor_id: str | UUID | None = None,
+        processing_profile: str | None = None,
+        provider_code: str | None = None,
+        provider_model: str | None = None,
     ) -> dict[str, object]:
         if not isinstance(request, ExtractionRequest):
             try:
@@ -423,11 +439,29 @@ class SensorDocumentRepository:
         if actor_id is not None:
             self._uuid(actor_id, reason_code="ACTOR_ID_INVALID")
         key_hash = hashlib.sha256(key.encode("ascii")).hexdigest()
+        profile_values = (
+            {}
+            if processing_profile is None
+            else {
+                "processing_profile": processing_profile,
+                "provider_code": provider_code,
+                "provider_model": provider_model,
+            }
+        )
+        if processing_profile is not None and (
+            type(processing_profile) is not str
+            or len(processing_profile) != 64
+            or any(c not in "0123456789abcdef" for c in processing_profile)
+            or not provider_code
+            or not provider_model
+        ):
+            raise SensorDocumentError("EXTRACTION_REQUEST_INVALID")
         request_hash = hashlib.sha256(
             encoded(
                 {
                     "document_id": str(request.document_id),
                     "expected_document_revision": request.expected_document_revision,
+                    **profile_values,
                 }
             )
         ).hexdigest()
@@ -436,6 +470,9 @@ class SensorDocumentRepository:
             (
                 "SELECT admin_rpc.sensor_extraction_enqueue("
                 "%s::uuid,%s::bigint,%s::char(64),%s::char(64),%s::uuid)"
+                if processing_profile is None
+                else "SELECT admin_rpc.sensor_extraction_enqueue_profiled("
+                "%s::uuid,%s::bigint,%s::text,%s::text,%s::uuid,%s::text,%s::text,%s::text)"
             ),
             (
                 request.document_id,
@@ -443,7 +480,8 @@ class SensorDocumentRepository:
                 key_hash,
                 request_hash,
                 trace,
-            ),
+            )
+            + (() if processing_profile is None else (processing_profile, provider_code, provider_model)),
             write=True,
         )
         return self._unwrap_write(value)

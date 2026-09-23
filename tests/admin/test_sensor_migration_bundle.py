@@ -53,3 +53,29 @@ def test_full_bundle_dry_run_apply_replay_and_drift_fail_closed(db, tmp_path):
         connection.commit()
         with pytest.raises(ValueError, match="DRIFT_OR_PARTIAL"):
             module.migrate(connection, bundle, database, apply=True)
+
+
+def test_installed_twelve_upgrade_only_pending_reviewed_migrations(db, tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "incremental_bundle", root / "scripts/apply_sensor_config_migrations.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    directory = root / "sql/postgresql/sensor_config"
+    manifest = tmp_path / "all-reviewed.json"
+    manifest.write_text(
+        json.dumps(
+            {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in module.FILES}
+        )
+    )
+    full = module.load_bundle(directory, manifest)
+    with psycopg.connect(db[0]) as connection:
+        database = connection.execute("SELECT current_database()").fetchone()[0]
+        connection.commit()
+        module.migrate(connection, full[:12], database, apply=True)
+        preflight = module.migrate(connection, full, database)
+        assert preflight["status"] == "READY_NOT_APPLIED"
+        assert len(preflight["migrations"]) == 3
+        module.migrate(connection, full, database, apply=True)
+        assert module.migrate(connection, full, database)["status"] == "ALREADY_APPLIED"

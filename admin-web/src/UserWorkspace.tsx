@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import { UserCreator } from './UserCreator'
+import PhoneInvitation from './PhoneInvitation'
 import type { AdminSnapshot } from './types'
 
 type UserDetail = { user_id: string; login_name: string; display_name: string; status: string; version: number; roles: string[]; organization_scopes: string[]; station_scopes: string[] }
@@ -37,6 +38,7 @@ export function UserWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot;
   const last = Math.max(0, Math.ceil(users.length / 15) - 1), current = Math.min(page, last)
   return <section className="page-section">
     <header className="page-title"><div><h1>用户、角色与会话</h1><p>账户维护与角色审批分开办理。授权范围以服务端核验结果为准。</p></div>{manage && <button className="primary" onClick={() => setCreating(value => !value)}>{creating ? '收起新建账号' : '新建管理账号'}</button>}</header>
+    <PhoneInvitation data={data} roles={roles} />
     {creating && manage && <UserCreator data={data} onRefresh={onRefresh} />}
     <div className="asset-toolbar"><label>搜索用户<input value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="姓名、登录名、角色或状态" /></label><span>已加载范围内 {users.length} 个用户</span></div>
     {notice && <p role="status">{notice}</p>}

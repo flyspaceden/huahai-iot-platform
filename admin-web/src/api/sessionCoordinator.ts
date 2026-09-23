@@ -97,3 +97,5 @@ export class SessionCoordinator {
 }
 
 export const sessionCoordinator = new SessionCoordinator()
+
+export const sessionTabId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `tab-${Date.now()}-${Math.random()}`

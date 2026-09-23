@@ -58,6 +58,13 @@ class TemplatePublishRequestBody(BaseModel):
     confirmed: StrictBool
 
 
+class TemplateDiscardRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    expected_revision: StrictInt = Field(ge=1)
+    confirmed: StrictBool
+
+
 def _safe_message(reason_code: str) -> str:
     return {
         "DRAFT_INVALID": "模板草稿内容无效。",
@@ -76,6 +83,9 @@ def _safe_message(reason_code: str) -> str:
         "TEMPLATE_PUBLISH_SAME_USER_REQUIRED": "只有创建草稿的同一用户可以确认发布。",
         "PUBLISH_CONFIRMATION_REQUIRED": "必须明确确认发布模板。",
         "PUBLISH_REQUEST_INVALID": "模板发布请求无效。",
+        "DISCARD_CONFIRMATION_REQUIRED": "必须明确确认丢弃模板草稿。",
+        "DRAFT_DISCARD_REQUEST_INVALID": "模板草稿丢弃请求无效。",
+        "TEMPLATE_DRAFT_NOT_DISCARDABLE": "当前草稿状态不能丢弃。",
         "TEMPLATE_VERSION_CONFLICT": "模板版本已经存在。",
         "DRAFT_CONTENT_CHANGED": "草稿内容已变化，请重新读取。",
         "TEMPLATE_DRAFT_NOT_EDITABLE": "已发布草稿不可编辑。",
@@ -163,6 +173,7 @@ def install_sensor_catalog_routes(
             "TEMPLATE_VERSION_CONFLICT",
             "TEMPLATE_DRAFT_NOT_PUBLISHABLE",
             "TEMPLATE_PUBLISH_SAME_USER_REQUIRED",
+            "TEMPLATE_DRAFT_NOT_DISCARDABLE",
         }
         status_code = 409 if error.reason_code in conflict_reasons else 422
         raise api_error(status_code, error.reason_code, _safe_message(error.reason_code)) from error
@@ -288,6 +299,24 @@ def install_sensor_catalog_routes(
         )
         return result(request, value)
 
+    @app.post(TEMPLATE_CATALOG_PATH + "/drafts/{draft_id}/discard")
+    async def discard_draft(
+        draft_id: UUID,
+        payload: TemplateDiscardRequestBody,
+        request: Request,
+        principal=write_dependency,
+    ):
+        value = await invoke(
+            repository.discard_draft,
+            str(draft_id),
+            expected_revision=payload.expected_revision,
+            confirmed=payload.confirmed,
+            idempotency_key=idempotency_key(request),
+            trace_id=_trace_id(request),
+            actor_id=actor_id(principal),
+        )
+        return result(request, value)
+
 
 __all__ = [
     "API_PREFIX",
@@ -296,5 +325,6 @@ __all__ = [
     "TemplateDraftUpdateRequest",
     "TemplatePublishRequest",
     "TemplatePublishRequestBody",
+    "TemplateDiscardRequestBody",
     "install_sensor_catalog_routes",
 ]

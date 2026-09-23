@@ -1,0 +1,10 @@
+# 仅在获准上线、核实真实域名/反向代理别名及备份后，替换原同名 location。
+# 不可与现有同名 location 并列粘贴；两台边缘/中继机器均须检查实际路由。
+# 官网可保留其他页面，大屏跳至同源 IAM 新入口。
+location = /screen/ {
+    return 302 https://iot-admin.huahainongke.com/screens;
+}
+location ^~ /screen/ { return 404; }
+location ^~ /screen-api/ { return 404; }
+# 旧API的现场数据入口不能继续公开。管理API在独立管理域。
+location ^~ /api/iot/v1/ { return 404; }

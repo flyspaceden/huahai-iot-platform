@@ -15,6 +15,32 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(RELEASE)
 
 
+def test_document_profile_contains_every_new_local_parser_module():
+    for name in (
+        "local_template_mapper.py",
+        "local_manual_fields.py",
+        "local_manual_isolation.py",
+        "local_manual_parser.py",
+    ):
+        assert "src/huahai_iot_admin/" + name in RELEASE.DOCUMENT_PATHS
+    assert "src/huahai_iot/bailian_vision_provider.py" in RELEASE.DOCUMENT_PATHS
+    assert all((ROOT / path).is_file() for path in RELEASE.DOCUMENT_PATHS)
+
+
+def test_document_profile_does_not_stop_mqtt_and_restores_runner_globals(monkeypatch, tmp_path):
+    prior = RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS
+    def install(config, *, apply):
+        assert not apply
+        assert config.required_paths == RELEASE.DOCUMENT_PATHS
+        assert 'huahai-document-worker.service' in RELEASE.SERVICES
+        assert not any('mqtt' in name for name in RELEASE.SERVICES)
+        assert RELEASE.TIMERS == RELEASE.ONESHOTS == ()
+        return {'status': 'DRY_RUN_READY'}
+    monkeypatch.setattr(RELEASE, 'install', install)
+    assert RELEASE.main(['--manifest', str(tmp_path / 'reviewed.json'), '--sha256', 'a' * 64, '--document-profile']) == 0
+    assert (RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS) == prior
+
+
 class FakeSystemd:
     def __init__(self, *, oneshot=False, fail_starts=()):
         self.active = {unit: True for unit in RELEASE.TIMERS + RELEASE.SERVICES}

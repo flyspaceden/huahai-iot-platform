@@ -31,6 +31,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StrictBool,
     StrictInt,
     StrictStr,
@@ -162,9 +163,7 @@ class DocumentBatchUploadRequest(DocumentModel):
     organization_id: UUID
     template_id: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")]
     hardware_revision: Annotated[StrictStr, Field(max_length=128)] | None = None
-    document_ids: tuple[UUID, ...] = Field(
-        min_length=MIN_BATCH_ITEMS, max_length=MAX_BATCH_ITEMS
-    )
+    document_ids: tuple[UUID, ...] = Field(min_length=MIN_BATCH_ITEMS, max_length=MAX_BATCH_ITEMS)
 
     @model_validator(mode="after")
     def bounded_document_ids(self) -> DocumentBatchUploadRequest:
@@ -245,9 +244,10 @@ class SensorDocumentBatch(DocumentModel):
     def validate_documents(self) -> SensorDocumentBatch:
         if not self.documents:
             return self
-        if len(self.documents) != self.item_count or len(
-            {document.document_id for document in self.documents}
-        ) != self.item_count:
+        if (
+            len(self.documents) != self.item_count
+            or len({document.document_id for document in self.documents}) != self.item_count
+        ):
             raise ValueError("DOCUMENT_BATCH_CONTENT_INVALID")
         page_indexes = [document.page_index for document in self.documents]
         if any(page_index is not None for page_index in page_indexes) and page_indexes != list(
@@ -283,6 +283,7 @@ class ExtractionJob(DocumentModel):
     worker_id: Annotated[StrictStr, Field(max_length=128)] | None = None
     provider_code: Annotated[StrictStr, Field(max_length=64)] | None = None
     provider_model: Annotated[StrictStr, Field(max_length=128)] | None = None
+    processing_profile: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     # Set by the dedicated service RPC immediately before crossing the
     # provider boundary.  It is deliberately separate from ``provider_code``:
     # a worker may have a configured provider but must not be retried after a
@@ -311,6 +312,8 @@ class ProviderExtractionResult(DocumentModel):
     """Strict untrusted provider response; provenance is server-generated."""
 
     candidate: dict[str, object] | None = None
+    # Not accepted from provider JSON and never serialized to a request.
+    _local_only: bool = PrivateAttr(default=False)
     unresolved_issues: tuple[
         Annotated[StrictStr, Field(min_length=1, max_length=MAX_PROVIDER_ISSUE_LENGTH)], ...
     ] = ()
@@ -391,9 +394,7 @@ def _read_provider_token(path: Path) -> str:
     try:
         descriptor = os.open(
             str(path),
-            os.O_RDONLY
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_CLOEXEC", 0),
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
         )
         info = os.fstat(descriptor)
         if (
@@ -791,9 +792,7 @@ def validate_upload(request: DocumentUploadRequest) -> ValidatedUpload:
     state = "READY" if media_type in {"image/png", "image/jpeg"} else "QUARANTINED"
     reason = None if state == "READY" else "PARSER_UNSUPPORTED"
     validation_label = (
-        "STRUCTURE_VALIDATED_NOT_SCANNED"
-        if state == "READY"
-        else "QUARANTINED_PARSER_UNSUPPORTED"
+        "STRUCTURE_VALIDATED_NOT_SCANNED" if state == "READY" else "QUARANTINED_PARSER_UNSUPPORTED"
     )
     return ValidatedUpload(
         request=request,
@@ -820,12 +819,22 @@ def build_reviewable_draft(
         kind="IMAGE" if document.media_type.startswith("image/") else "DATASHEET",
         source_ref=source_ref,
         sha256=document.sha256,
-        locator="provider-extraction-unverified",
-        excerpt="\n".join(f"[MODEL_UNVERIFIED] {item}" for item in result.excerpts),
+        locator="local-rule-extraction-unverified"
+        if result._local_only
+        else "provider-extraction-unverified",
+        excerpt="\n".join(
+            f"[{'LOCAL_RULES_UNVERIFIED' if result._local_only else 'MODEL_UNVERIFIED'}] {item}"
+            for item in result.excerpts
+        ),
     )
     unresolved_issues = tuple(result.unresolved_issues)
-    if result.excerpts and MODEL_EXCERPTS_UNVERIFIED not in unresolved_issues:
-        unresolved_issues += (MODEL_EXCERPTS_UNVERIFIED,)
+    review_issue = (
+        "本地规则整理结果须对照原文审核，尚未完成现场验证。"
+        if result._local_only
+        else MODEL_EXCERPTS_UNVERIFIED
+    )
+    if result.excerpts and review_issue not in unresolved_issues:
+        unresolved_issues += (review_issue,)
     try:
         return TemplateDraftInput.from_extraction(
             organization_id=document.organization_id,
@@ -874,9 +883,7 @@ def build_reviewable_batch_draft(
             source_ref=f"sensor-document:{document.document_id}",
             sha256=document.sha256,
             locator=f"provider-extraction-unverified-page-{index}",
-            excerpt="\n".join(
-                f"[MODEL_UNVERIFIED][PAGE {index}] {item}" for item in result.excerpts
-            ),
+            excerpt="\n".join(f"[MODEL_UNVERIFIED][PAGE {index}] {item}" for item in result.excerpts),
         )
         for index, document in enumerate(batch.documents, start=1)
     )
@@ -962,9 +969,7 @@ class ExtractionWorker:
             )
             raise SensorDocumentError("DOCUMENT_BATCH_PROVIDER_UNSUPPORTED")
         try:
-            raw_batch, contents = self.repository.get_claimed_batch(
-                job.job_id, job.attempts, job.lease_token
-            )
+            raw_batch, contents = self.repository.get_claimed_batch(job.job_id, job.attempts, job.lease_token)
             batch = SensorDocumentBatch.model_validate(raw_batch)
             if type(contents) is not tuple or len(contents) != len(batch.documents):
                 raise SensorDocumentError("DOCUMENT_BATCH_CONTENT_INVALID")
@@ -1066,18 +1071,38 @@ class ExtractionWorker:
             else:
                 raw_document = self.repository.get_document(str(job.document_id))
                 document = SensorDocument.model_validate(raw_document)
-                if document.state != "READY":
+                if document.state != "READY" and not (
+                    document.state == "QUARANTINED"
+                    and document.quarantine_reason == "PARSER_UNSUPPORTED"
+                    and document.media_type
+                    in {
+                        "application/pdf",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    }
+                ):
                     self.repository.fail_extraction_job(
                         job.job_id, "DOCUMENT_PARSER_UNSUPPORTED", retryable=False
                     )
                     raise SensorDocumentError("DOCUMENT_PARSER_UNSUPPORTED")
                 content = self.content_reader(document.document_id)
-            if document.state != "READY":
+            if document.state != "READY" and not (
+                document.state == "QUARANTINED"
+                and document.quarantine_reason == "PARSER_UNSUPPORTED"
+                and document.media_type
+                in {
+                    "application/pdf",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                }
+            ):
                 raise SensorDocumentError("DOCUMENT_PARSER_UNSUPPORTED")
             if type(content) is not bytes or len(content) != document.size_bytes:
                 raise SensorDocumentError("DOCUMENT_CONTENT_INTEGRITY_FAILED")
             if hashlib.sha256(content).hexdigest() != document.sha256:
                 raise SensorDocumentError("DOCUMENT_CONTENT_INTEGRITY_FAILED")
+            if job.processing_profile is not None and job.processing_profile != getattr(
+                self.provider, "cache_profile", None
+            ):
+                raise SensorDocumentError("EXTRACTION_PROFILE_MISMATCH")
             self._mark_provider_context(job)
             result = self.provider.extract(document=document, content=content)
             if not isinstance(result, ProviderExtractionResult):
@@ -1086,9 +1111,7 @@ class ExtractionWorker:
             # A service-RPC worker only persists the durable payload.  A
             # draft sink is retained for the older in-process/admin adapter
             # and test seam, where the caller explicitly owns draft creation.
-            if self.draft_sink is not None and not hasattr(
-                self.repository, "complete_claimed_extraction"
-            ):
+            if self.draft_sink is not None and not hasattr(self.repository, "complete_claimed_extraction"):
                 draft_result = self.draft_sink(draft, job.requested_by)
                 draft_id = str(draft_result.get("draft_id")) if isinstance(draft_result, Mapping) else None
             else:
@@ -1131,9 +1154,7 @@ class ExtractionWorker:
                     retryable=False,
                 )
             else:
-                self.repository.fail_extraction_job(
-                    job.job_id, "EXTRACTION_RESULT_INVALID", retryable=False
-                )
+                self.repository.fail_extraction_job(job.job_id, "EXTRACTION_RESULT_INVALID", retryable=False)
             raise SensorDocumentError("EXTRACTION_RESULT_INVALID") from error
         except Exception as error:
             if hasattr(self.repository, "fail_claimed_extraction"):
@@ -1145,9 +1166,7 @@ class ExtractionWorker:
                     retryable=True,
                 )
             else:
-                self.repository.fail_extraction_job(
-                    job.job_id, "EXTRACTION_PROVIDER_FAILED", retryable=True
-                )
+                self.repository.fail_extraction_job(job.job_id, "EXTRACTION_PROVIDER_FAILED", retryable=True)
             raise SensorDocumentError("EXTRACTION_PROVIDER_FAILED") from error
 
 

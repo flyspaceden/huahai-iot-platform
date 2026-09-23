@@ -325,6 +325,62 @@ class SensorTemplateCatalogRepository:
         )
         return self._unwrap_write(value)
 
+    def discard_draft(
+        self,
+        draft_id: UUID | str,
+        *,
+        expected_revision: int,
+        confirmed: bool,
+        idempotency_key: str,
+        trace_id: str | UUID | None = None,
+        actor_id: str | UUID | None = None,
+    ) -> dict[str, object]:
+        """Move an editable draft to ``REJECTED`` without deleting evidence.
+
+        The protected RPC performs the terminal-state check, revision check,
+        idempotency replay and append-only audit in one serializable
+        transaction.  In particular, do not reject a non-DRAFT value here
+        before the RPC: a retry with the original idempotency key must still
+        replay the committed discard result.
+        """
+
+        identifier = self._uuid(draft_id, reason_code="DRAFT_ID_INVALID")
+        revision = self._revision(expected_revision)
+        if type(confirmed) is not bool or not confirmed:
+            raise TemplateCatalogError("DISCARD_CONFIRMATION_REQUIRED")
+        key = self._idempotency_key(idempotency_key)
+        trace = self._trace_id(trace_id)
+        if actor_id is not None:
+            self._uuid(actor_id, reason_code="ACTOR_ID_INVALID")
+        raw_draft = self.get_draft(identifier)
+        try:
+            draft = TemplateDraft.model_validate(raw_draft)
+        except Exception as exc:
+            raise TemplateCatalogError("DRAFT_STORED_INVALID") from exc
+        key_hash = hashlib.sha256(key.encode("ascii")).hexdigest()
+        request_hash = hashlib.sha256(
+            encoded(
+                {
+                    "operation": "discard",
+                    "draft_id": str(identifier),
+                    "expected_revision": revision,
+                    "confirmed": confirmed,
+                }
+            )
+        ).hexdigest()
+        value = self._call(
+            "sensor.update",
+            (
+                "SELECT admin_rpc.sensor_template_draft_discard("
+                "%s::uuid,%s::bigint,%s::boolean,%s::char(64),"
+                "%s::char(64),%s::uuid)"
+            ),
+            (identifier, revision, confirmed, key_hash, request_hash, trace),
+            organization_id=draft.organization_id,
+            write=True,
+        )
+        return self._unwrap_write(value)
+
     def validate_published_templates(
         self,
         configuration: GatewayConfiguration,

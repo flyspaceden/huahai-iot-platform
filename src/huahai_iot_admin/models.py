@@ -210,6 +210,12 @@ class AdminUser:
     role_valid_until: tuple[tuple[SystemRole, datetime], ...] = ()
     organization_scope_valid_until: tuple[tuple[str, datetime], ...] = ()
     station_scope_valid_until: tuple[tuple[str, datetime], ...] = ()
+    station_scope_restricted: bool = False
+
+    @property
+    def has_station_scope_limit(self) -> bool:
+        # 授权全部到期后仍保留“受基地限制”，不能退化为组织内无限制。
+        return self.station_scope_restricted or bool(self.station_scopes or self.station_scope_valid_until)
 
     @property
     def requires_mfa(self) -> bool:

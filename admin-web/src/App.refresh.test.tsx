@@ -30,6 +30,7 @@ const snapshot = (name: string): AdminSnapshot => ({
 })
 
 async function signIn() {
+  fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
   await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
   fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'viewer' } })
   fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
@@ -43,8 +44,8 @@ describe('API 快照刷新', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     adminApi.login.mockResolvedValue({ mfaRequired: true })
-    adminApi.verifyMfa.mockResolvedValue({ displayName: '只读用户', roles: ['VIEWER'] })
-    adminApi.verifyMfaRecovery.mockResolvedValue({ displayName: '只读用户', roles: ['VIEWER'] })
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '只读用户', roles: ['AUDITOR'] })
+    adminApi.verifyMfaRecovery.mockResolvedValue({ displayName: '只读用户', roles: ['AUDITOR'] })
     adminApi.restoreSession.mockResolvedValue(null)
     adminApi.refreshSession.mockResolvedValue(undefined)
     adminApi.logout.mockResolvedValue(undefined)
@@ -114,7 +115,8 @@ describe('API 快照刷新', () => {
 
   it('MFA 登录可以切换到恢复码且错误文案不泄露服务端原因码', async () => {
     render(<App />)
-    await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
+    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
     await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '改用恢复码' }))
@@ -132,7 +134,8 @@ describe('API 快照刷新', () => {
       user: { displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] },
     })
     render(<App />)
-    await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
+    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
     fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'admin' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
@@ -149,7 +152,7 @@ describe('API 快照刷新', () => {
       vi.advanceTimersByTime(30_000)
       await Promise.resolve()
     })
-    expect(await screen.findByRole('heading', { name: '进入受控运营工作区' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
     expect(screen.queryByText('管理数据暂不可用')).not.toBeInTheDocument()
     expect(adminApi.clearLocalSession).toHaveBeenCalled()
   })
@@ -205,7 +208,7 @@ describe('API 快照刷新', () => {
     fireEvent.click(await screen.findByText('新建经营主体'))
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '新组织' } })
     fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
-    expect(await screen.findByRole('heading', { name: '进入受控运营工作区' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
     expect(screen.queryByText(/AUTH_SESSION_REVOKED/)).not.toBeInTheDocument()
   })
 
@@ -226,6 +229,29 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('再次输入新密码'), { target: { value: 'Huahai-Admin-2026!' } })
     fireEvent.click(within(passwordDialog).getByRole('button', { name: '修改密码' }))
     await waitFor(() => expect(adminApi.changePassword).toHaveBeenCalledWith({ currentPassword: '123456Huahai!', newPassword: 'Huahai-Admin-2026!' }))
-    expect(await screen.findByRole('heading', { name: '进入受控运营工作区' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
   })
+  it('其他标签更换身份时先清空旧基地再恢复新会话', async () => {
+    let receive: ((event: {data:unknown}) => void)|null = null
+    vi.stubGlobal('BroadcastChannel',class {
+      set onmessage(fn: (event:{data:unknown})=>void) { receive=fn }
+      postMessage() {}
+      close() {}
+    })
+    adminApi.getSnapshot.mockResolvedValue(snapshot('旧公司基地'))
+    render(<App />)
+    await signIn()
+    expect(screen.getAllByText('旧公司基地').length).toBeGreaterThan(0)
+    let finishRestore!: (user:{displayName:string;roles:string[]})=>void
+    adminApi.restoreSession.mockReturnValue(new Promise(resolve=>{finishRestore=resolve}))
+    adminApi.getSnapshot.mockResolvedValue(snapshot('新公司基地'))
+    await act(async()=>{receive?.({data:{type:'auth-changed',tabId:'other-tab'}})})
+    expect(screen.queryByText('旧公司基地')).not.toBeInTheDocument()
+    await act(async()=>{finishRestore({displayName:'新公司用户',roles:['AUDITOR']})})
+    await screen.findAllByText('新公司基地')
+    expect(screen.queryByText('旧公司基地')).not.toBeInTheDocument()
+    expect(adminApi.clearLocalSession).toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
 })

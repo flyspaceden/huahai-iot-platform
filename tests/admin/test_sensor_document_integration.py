@@ -35,13 +35,103 @@ OTHER_PNG = bytes.fromhex(
 PDF = b"%PDF-1.7 source"
 
 
+def test_profiled_requests_reuse_pending_and_success_without_overwriting_draft(document_repository):
+    repository, organization, _, _, db = document_repository
+    with psycopg.connect(db[0], autocommit=True) as connection:
+        connection.execute((ROOT / "sql/postgresql/sensor_config/014_extraction_reuse.sql").read_text())
+    created = repository.upload_document(request(organization), idempotency_key="reuse-upload")
+    payload = ExtractionRequest(document_id=created["document_id"], expected_document_revision=1)
+    options = dict(processing_profile="a" * 64, provider_code="TEST_ONLY", provider_model="model-1")
+    first = repository.enqueue_extraction(payload, idempotency_key="reuse-first", **options)
+    second = repository.enqueue_extraction(payload, idempotency_key="reuse-second", **options)
+    assert second["job_id"] == first["job_id"] and second["reused"] is True
+
+    def service_connection():
+        connection = psycopg.connect(db[0])
+        connection.execute("SET ROLE huahai_sensor_document_worker")
+        return connection
+
+    service = SensorDocumentWorkerRepository(service_connection)
+    claimed = service.claim_extraction_job("reuse-worker")
+    assert claimed["processing_profile"] == "a" * 64
+    service.mark_provider_context(
+        claimed["job_id"],
+        claimed["attempts"],
+        claimed["lease_token"],
+        provider_code="TEST_ONLY",
+        provider_model="model-1",
+    )
+    source, _ = service.get_claimed_document(claimed["job_id"], claimed["attempts"], claimed["lease_token"])
+    draft = build_reviewable_draft(
+        document=SensorDocument.model_validate(source),
+        result=ProviderExtractionResult(candidate={"test": True}),
+        requested_by=claimed["requested_by"],
+    )
+    service.complete_claimed_extraction(
+        claimed["job_id"], claimed["attempts"], claimed["lease_token"], draft, provider_code="TEST_ONLY"
+    )
+    third = repository.enqueue_extraction(payload, idempotency_key="reuse-third", **options)
+    assert third["job_id"] == first["job_id"] and third["status"] == "SUCCEEDED"
+    assert third["draft_payload"] is not None
+    changed = repository.enqueue_extraction(
+        payload, idempotency_key="reuse-changed", **(options | {"processing_profile": "b" * 64})
+    )
+    assert changed["job_id"] != first["job_id"]
+    failing = service.claim_extraction_job("failed-reuse-worker")
+    service.fail_claimed_extraction(
+        failing["job_id"], failing["attempts"], failing["lease_token"], "TEST_FAILURE", retryable=False
+    )
+    retry = repository.enqueue_extraction(
+        payload, idempotency_key="failed-new-request", **(options | {"processing_profile": "b" * 64})
+    )
+    assert retry["job_id"] != changed["job_id"]
+    with pytest.raises(MetadataRepositoryError):
+        repository.enqueue_extraction(
+            payload, idempotency_key="reuse-third", **(options | {"processing_profile": "c" * 64})
+        )
+
+
+def test_local_fallback_migration_preserves_quarantine_and_job_idempotency(document_repository):
+    repository, organization, _station, _gateway, db = document_repository
+    migration = (ROOT / "sql/postgresql/sensor_config/013_local_document_fallback.sql").read_text()
+    with psycopg.connect(db[0], autocommit=True) as connection:
+        connection.execute(migration)
+        connection.execute(migration)
+    created = repository.upload_document(
+        request(organization, filename="manual.pdf", content=PDF), idempotency_key="pdf-migration-upload"
+    )
+    payload = ExtractionRequest(document_id=created["document_id"], expected_document_revision=1)
+    queued = repository.enqueue_extraction(payload, idempotency_key="pdf-migration-queue")
+    replay = repository.enqueue_extraction(payload, idempotency_key="pdf-migration-queue")
+    assert queued["job_id"] == replay["job_id"]
+    assert repository.get_document(created["document_id"])["state"] == "QUARANTINED"
+
+    def service_connection():
+        connection = psycopg.connect(db[0])
+        connection.execute("SET ROLE huahai_sensor_document_worker")
+        return connection
+
+    service = SensorDocumentWorkerRepository(service_connection)
+    claimed = service.claim_extraction_job("pdf-test-worker")
+    source, content = service.get_claimed_document(
+        claimed["job_id"], claimed["attempts"], claimed["lease_token"]
+    )
+    assert source["document_id"] == created["document_id"]
+    assert content == PDF
+    # The immutable-source trigger must still protect quarantine metadata.
+    with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+        with psycopg.connect(db[0]) as connection:
+            connection.execute(
+                "UPDATE iot.sensor_documents SET quarantine_reason=NULL WHERE document_id=%s",
+                (created["document_id"],),
+            )
+
+
 @pytest.fixture
 def document_repository(db):
     with psycopg.connect(db[0]) as connection:
         path = ROOT / "sql/postgresql/sensor_config/006_sensor_documents.sql"
-        sql = "\n".join(
-            line for line in path.read_text().splitlines() if not line.lstrip().startswith("\\")
-        )
+        sql = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("\\"))
         connection.execute(sql)
     mqtt, station, gateway = actor_repo(db)
     with psycopg.connect(db[0]) as connection:
@@ -75,18 +165,19 @@ def test_upload_quarantine_hash_and_idempotency(document_repository):
     assert replay["document_id"] == document_id
     assert replay["replayed"] is True
     with pytest.raises(MetadataRepositoryError) as error:
-        repository.upload_document(
-            request(organization, content=OTHER_PNG), idempotency_key="upload-1"
-        )
+        repository.upload_document(request(organization, content=OTHER_PNG), idempotency_key="upload-1")
     assert error.value.reason_code == "IDEMPOTENCY_CONFLICT"
     listed = repository.list_documents(organization)
     assert listed[0]["document_id"] == document_id
 
     with psycopg.connect(db[0]) as connection:
         bad_crc = PNG[:-1] + bytes((PNG[-1] ^ 1,))
-        assert connection.execute(
-            "SELECT count(*) FROM iot.sensor_document_evidence WHERE document_id=%s", (document_id,)
-        ).fetchone()[0] == 1
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM iot.sensor_document_evidence WHERE document_id=%s", (document_id,)
+            ).fetchone()[0]
+            == 1
+        )
         assert connection.execute(
             "SELECT iot.sensor_document_png_structure_valid(%s::bytea), "
             "iot.sensor_document_png_structure_valid(%s::bytea), "
@@ -119,6 +210,7 @@ def test_png_extraction_job_claim_complete_and_original_actor_retained(document_
     )
     assert queued["status"] == "PENDING"
     assert repository.get_document(created["document_id"])["latest_job_id"] == queued["job_id"]
+
     def service_connection():
         connection = psycopg.connect(db[0])
         connection.execute("SET ROLE huahai_sensor_document_worker")
@@ -165,6 +257,7 @@ def test_job_fail_retry_then_terminal_failure(document_repository):
         ExtractionRequest(document_id=created["document_id"], expected_document_revision=1),
         idempotency_key="retry-enqueue",
     )
+
     def service_connection():
         connection = psycopg.connect(db[0])
         connection.execute("SET ROLE huahai_sensor_document_worker")
@@ -222,9 +315,10 @@ def test_real_db_worker_uses_explicit_test_only_provider_and_stores_draft_proven
     assert result["draft_payload"]["evidence"][0]["sha256"] == created["sha256"]
     assert result["draft_payload"]["evidence"][0]["locator"] == "provider-extraction-unverified"
     assert result["draft_payload"]["evidence"][0]["excerpt"] == "[MODEL_UNVERIFIED] page 1"
-    assert "MODEL_EXCERPTS_UNVERIFIED_REQUIRES_HUMAN_CONFIRMATION" in result[
-        "draft_payload"
-    ]["unresolved_issues"]
+    assert (
+        "MODEL_EXCERPTS_UNVERIFIED_REQUIRES_HUMAN_CONFIRMATION"
+        in result["draft_payload"]["unresolved_issues"]
+    )
     assert result["draft_payload"]["description"].endswith(str(created["uploaded_by"]) + "。")
 
 
@@ -269,13 +363,15 @@ def test_dedicated_service_worker_claims_content_and_completes_without_admin_ses
     # The worker cannot read the table directly and has no catalog/publish
     # privilege; all bytes and state crossed the four fixed service RPCs.
     with psycopg.connect(db[0]) as connection:
+        assert (
+            connection.execute(
+                "SELECT has_table_privilege('huahai_sensor_document_worker', "
+                "'iot.sensor_documents', 'SELECT')"
+            ).fetchone()[0]
+            is False
+        )
         assert connection.execute(
-            "SELECT has_table_privilege('huahai_sensor_document_worker', "
-            "'iot.sensor_documents', 'SELECT')"
-        ).fetchone()[0] is False
-        assert connection.execute(
-            "SELECT status, draft_id, requested_by FROM iot.sensor_extraction_jobs "
-            "WHERE job_id=%s",
+            "SELECT status, draft_id, requested_by FROM iot.sensor_extraction_jobs WHERE job_id=%s",
             (queued["job_id"],),
         ).fetchone() == ("SUCCEEDED", None, UUID(created["uploaded_by"]))
 
@@ -448,7 +544,10 @@ def test_document_scope_and_direct_login_table_access_are_denied(document_reposi
             "admin_rpc.sensor_extraction_complete(uuid,jsonb,uuid,text)",
             "admin_rpc.sensor_extraction_fail(uuid,text,boolean)",
         ):
-            assert connection.execute(
-                "SELECT has_function_privilege('huahai_admin_login', %s, 'EXECUTE')",
-                (signature,),
-            ).fetchone()[0] is False
+            assert (
+                connection.execute(
+                    "SELECT has_function_privilege('huahai_admin_login', %s, 'EXECUTE')",
+                    (signature,),
+                ).fetchone()[0]
+                is False
+            )

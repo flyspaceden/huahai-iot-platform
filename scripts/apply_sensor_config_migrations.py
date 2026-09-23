@@ -14,7 +14,7 @@ from pathlib import Path
 
 from huahai_iot.runtime import postgres_connection_factory
 
-FILES = (
+LEGACY_FILES = (
     "001_configuration_journal.sql",
     "002_template_catalog.sql",
     "003_control_dispatch.sql",
@@ -28,14 +28,20 @@ FILES = (
     "011_app_commissioning.sql",
     "012_sensor_document_batches.sql",
 )
+FILES = LEGACY_FILES + (
+    "013_local_document_fallback.sql",
+    "014_extraction_reuse.sql",
+    "015_draft_discard.sql",
+)
 
 
 def load_bundle(directory, manifest):
     expected = json.loads(Path(manifest).read_text())
-    if not isinstance(expected, dict) or set(expected) != set(FILES):
+    if not isinstance(expected, dict) or set(expected) not in (set(FILES), set(LEGACY_FILES)):
         raise ValueError("SENSOR_MANIFEST_MEMBERS_INVALID")
+    files = LEGACY_FILES if set(expected) == set(LEGACY_FILES) else FILES
     bundle = []
-    for name in FILES:
+    for name in files:
         path = Path(directory) / name
         if path.is_symlink() or not path.is_file():
             raise ValueError("SENSOR_MIGRATION_NOT_REGULAR")
@@ -54,7 +60,7 @@ def load_bundle(directory, manifest):
 
 
 def migrate(connection, bundle, expected_database, *, apply=False):
-    if tuple(item[0] for item in bundle) != FILES:
+    if tuple(item[0] for item in bundle) not in (FILES, LEGACY_FILES):
         raise ValueError("SENSOR_MIGRATION_ORDER")
     with connection.transaction():
         if connection.execute("SELECT current_database()").fetchone()[0] != expected_database:
@@ -80,14 +86,21 @@ def migrate(connection, bundle, expected_database, *, apply=False):
             "WHERE migration_key LIKE 'sensor\\_cfg\\_%' ESCAPE '\\'"
         ).fetchall()
         if installed:
-            if {key: (digest, status) for key, digest, status in installed} != desired:
+            actual = {key: (digest, status) for key, digest, status in installed}
+            prefix = dict(list(desired.items())[: len(actual)])
+            if len(actual) < len(LEGACY_FILES) or len(actual) > len(desired) or actual != prefix:
                 raise ValueError("SENSOR_MIGRATION_DRIFT_OR_PARTIAL")
-            return {"status": "ALREADY_APPLIED", "migrations": list(desired)}
-        if connection.execute("SELECT to_regclass('iot.sensor_configuration_versions')").fetchone()[0]:
+            if actual == desired:
+                return {"status": "ALREADY_APPLIED", "migrations": list(desired)}
+        elif connection.execute("SELECT to_regclass('iot.sensor_configuration_versions')").fetchone()[0]:
             raise ValueError("SENSOR_OBJECTS_WITHOUT_MIGRATION_RECORD")
+        pending = bundle[len(installed) :]
         if not apply:
-            return {"status": "READY_NOT_APPLIED", "migrations": list(desired)}
-        for name, digest, body in bundle:
+            return {
+                "status": "READY_NOT_APPLIED",
+                "migrations": ["sensor_cfg_" + Path(name).stem for name, _, _ in pending],
+            }
+        for name, digest, body in pending:
             connection.execute(body)
             connection.execute(
                 "INSERT INTO iam.schema_migrations(migration_key,contract_checksum,status,details) "

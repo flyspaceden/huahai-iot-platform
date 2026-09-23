@@ -84,6 +84,25 @@ _ADMIN = [
 REVIEWED_PATHS = frozenset("src/huahai_iot/" + p for p in _IOT) | frozenset(
     "src/huahai_iot_admin/" + p for p in _ADMIN
 )
+DOCUMENT_PATHS = frozenset(
+    ["src/huahai_iot/" + name for name in ("vision_provider.py", "bailian_vision_provider.py")]
+    + [
+        "src/huahai_iot_admin/" + name
+        for name in (
+            "production.py",
+            "sensor_document_api.py",
+            "sensor_document_repository.py",
+            "sensor_document_worker.py",
+            "sensor_documents.py",
+            "sensor_catalog_api.py",
+            "sensor_catalog_repository.py",
+            "local_manual_parser.py",
+            "local_manual_isolation.py",
+            "local_manual_fields.py",
+            "local_template_mapper.py",
+        )
+    ]
+)
 
 
 class ReleaseError(RuntimeError):
@@ -800,18 +819,34 @@ def install(
 
 
 def main(argv=None):
+    global SERVICES, TIMERS, ONESHOTS
+    prior_units = SERVICES, TIMERS, ONESHOTS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--sha256", "--manifest-sha256", dest="manifest_sha256", required=True)
     parser.add_argument("--apply", action="store_true", help="apply")
+    parser.add_argument(
+        "--document-profile",
+        action="store_true",
+        help="bounded manual-recognition overlay; requires fresh online hashes",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
     config = ReleaseConfig(manifest=args.manifest, manifest_sha256=args.manifest_sha256)
+    if args.document_profile:
+        config.required_paths = DOCUMENT_PATHS
+        config.stage_src = Path("/data/releases/huahai-documents-20260921/src")
+        config.backup_dir = Path("/data/backups/huahai-documents-20260921")
+        SERVICES = ("huahai-iot.service", "huahai-iot-admin.service", "huahai-document-worker.service")
+        TIMERS = ()
+        ONESHOTS = ()
     try:
         print(json.dumps(install(config, apply=args.apply), sort_keys=True))
         return 0
     except ReleaseError as error:
         print(json.dumps({"status": error.status, "reason": error.code}, sort_keys=True))
         return 3 if error.status == "REQUIRES_ATTENTION" else 2
+    finally:
+        SERVICES, TIMERS, ONESHOTS = prior_units
 
 
 if __name__ == "__main__":
