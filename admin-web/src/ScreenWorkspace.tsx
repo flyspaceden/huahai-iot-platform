@@ -92,7 +92,7 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
         <h3>{display(metrics?.find(m=>m.code===o.metric_code)?.name??o.metric_name??o.metric_code)}</h3>
         <strong className="observation-value">{display(o.value??o.value_text)} <small>{display(unit)}</small></strong>
         <p className="data-source">{sourceText(o.source_type??o.data_truth)} · {qualityText(o.quality??o.quality_status)}</p>
-        <p>通道 {display(o.channel_id??o.sensor_id)}</p><p>采样 {display(o.observed_at)}</p>
+        <p>{o.channel_id?'通道':'传感器'} {display(o.channel_id??o.sensor_id)}</p><p>采样 {display(o.observed_at)}</p>
         <p>{Number.isFinite(age)?`${age} 分钟前采样`:'采样时间待核验'} · {o.field_verified===true?'现场来源已核验':'现场来源未核验'}</p>
         {o.invalidated===true&&<p role="alert">观测已作废，请勿用作判断依据</p>}
       </article>
