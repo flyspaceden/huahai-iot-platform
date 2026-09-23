@@ -434,10 +434,13 @@ class _PostgresAdminCore:
         organization_id: str | None = None,
         station_id: str | None = None,
         write: bool = False,
+        statement_timeout_ms: int | None = None,
     ) -> Any:
         token = self._current_token_hash.get()
         if token is None:
             raise MetadataRepositoryError(401, "AUTH_SESSION_REQUIRED", "Authentication is required.")
+        if statement_timeout_ms is not None and not 100 <= statement_timeout_ms <= 30_000:
+            raise ValueError("invalid statement timeout")
         try:
             with self._connect() as connection:
                 if write:
@@ -446,6 +449,11 @@ class _PostgresAdminCore:
                     "SELECT iam.authorize_request(%s, %s, %s, %s)",
                     (token, action, _uuid_or_none(organization_id), _uuid_or_none(station_id)),
                 ).fetchone()
+                if statement_timeout_ms is not None:
+                    connection.execute(
+                        "SELECT set_config('statement_timeout', %s, true)",
+                        (f"{statement_timeout_ms}ms",),
+                    )
                 row = connection.execute(statement, params).fetchone()
                 return None if row is None else row[0]
         except psycopg.Error as exc:

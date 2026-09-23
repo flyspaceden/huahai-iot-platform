@@ -32,6 +32,7 @@ RUNTIME_FILES = (
 MIGRATIONS = (
     "sql/postgresql/screens/000_iam_isolation.sql",
     "sql/postgresql/screens/001_screens.sql",
+    "sql/postgresql/screens/002_channel_trend_summary.sql",
     "sql/postgresql/phone_auth/001_phone_auth.sql",
 )
 EXPECTED_ONLINE_SHA256 = {

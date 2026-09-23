@@ -577,6 +577,7 @@ def install_screen_routes(
         sensor_id: str | None = None,
         gateway_id: str | None = None,
         channel_id: str | None = None,
+        buckets: int | None = Query(default=None, ge=12, le=96),
     ):
         station, state, rev = published(request, slug)
         if (
@@ -585,6 +586,8 @@ def install_screen_routes(
             or not timedelta(0) < time_to - time_from <= timedelta(hours=24)
         ):
             fail(422, "SCREEN_QUERY_WINDOW_INVALID")
+        if "trends" not in rev["config"]["modules"]:
+            fail()
         if gateway_id or channel_id:
             if not gateway_id or not channel_id:
                 fail(422, "SCREEN_CHANNEL_IDENTITY_REQUIRED")
@@ -598,6 +601,36 @@ def install_screen_routes(
             )
             if channel is None:
                 fail()
+            if buckets is not None:
+                release = acquire_data(station)
+                try:
+                    items = call(
+                        lambda: channel_reader.summary(
+                            station,
+                            channel,
+                            int(time_from.timestamp() * 1000),
+                            int(time_to.timestamp() * 1000),
+                            buckets,
+                        )
+                    )
+                finally:
+                    release()
+                if not isinstance(items, list) or len(items) != buckets or any(
+                    not isinstance(item, dict) or item.get("bucket_index") != index
+                    for index, item in enumerate(items)
+                ):
+                    fail(503, "SCREEN_SUMMARY_INVALID")
+                return reply(
+                    request,
+                    {
+                        "revision_id": rev["revision_id"],
+                        "items": items,
+                        "aggregated": True,
+                        "aggregation": "bucket_mean",
+                        "sample_count": sum(int(item.get("sample_count", 0)) for item in items),
+                        "data_truth": station.data_truth,
+                    },
+                )
             release = acquire_data(station)
             try:
                 rows = call(
@@ -617,6 +650,8 @@ def install_screen_routes(
             return reply(
                 request, {"revision_id": rev["revision_id"], "items": [r for r in items if r is not None]}
             )
+        if buckets is not None:
+            fail(422, "SCREEN_SUMMARY_UNAVAILABLE")
         allowed = set(rev["config"]["metric_codes"]) or metrics(station)
         if metric_code not in allowed:
             fail()

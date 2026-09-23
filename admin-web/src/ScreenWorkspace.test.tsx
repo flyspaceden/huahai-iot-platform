@@ -56,6 +56,32 @@ it('does not draw an incomplete trend when the window exceeds the limit',async()
  expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
 })
 
+it('uses bounded V2 buckets and leaves an empty bucket as a line gap',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ const start=Date.parse('2026-09-23T00:00:00Z')
+ const items=Array.from({length:48},(_,index)=>({bucket_index:index,time_from_ms:start+index*450000,time_to_ms:start+(index+1)*450000,value:[0,1,3,4].includes(index)?20+index:null,quality:index===3?'SUSPECT':index===2?'MISSING':'GOOD',sample_count:[0,1,3,4].includes(index)?100:0,source_types:['DEVICE']}))
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['trends'],refresh_seconds:30,trend_hours:6}}}:path.endsWith('/snapshot')?{revision_id:'r',observations:[{metric_code:41206,gateway_id:'g1',channel_id:'c1'}],alerts:[]}:{revision_id:'r',items,aggregated:true,sample_count:400}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ fireEvent.change(await screen.findByLabelText('本站通道'),{target:{value:'g1:c1'}})
+ fireEvent.click(screen.getByText('查询历史'))
+ await screen.findByText(/完整时间窗内 400 条有效观测/)
+ const request=api.read.mock.calls.find(([path])=>String(path).includes('/series?'))?.[0] as string
+ expect(request).toContain('buckets=48')
+ expect(document.querySelectorAll('.trend-chart polyline')).toHaveLength(2)
+ expect(document.querySelectorAll('.trend-chart circle')).toHaveLength(4)
+})
+
+it('can query a published applied channel even when the latest snapshot has no reading',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['trends'],refresh_seconds:30,trend_hours:6}},available_channels:[{gateway_id:'g1',channel_id:'c1',metric_code:41301,name:'土壤温度'}]}:path.endsWith('/snapshot')?{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'NO_DATA'}}:{revision_id:'r',items:[],aggregated:true,sample_count:0}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ const selector=await screen.findByLabelText('本站通道')
+ expect(selector).toHaveTextContent('土壤温度')
+ fireEvent.change(selector,{target:{value:'g1:c1'}})
+ fireEvent.click(screen.getByText('查询历史'))
+ await waitFor(()=>expect(api.read.mock.calls.some(([path])=>String(path).includes('/series?')&&String(path).includes('buckets=48')&&String(path).includes('channel_id=c1'))).toBe(true))
+})
+
 it('distinguishes an unavailable metric feed from a genuine empty alert list',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:1},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics','alerts'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'UNAVAILABLE',alerts:'NO_DATA',inspections:'DISABLED'},data_truth:'FIELD_UNVERIFIED'}))

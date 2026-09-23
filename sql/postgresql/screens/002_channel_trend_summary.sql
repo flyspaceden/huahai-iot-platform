@@ -1,0 +1,81 @@
+\set ON_ERROR_STOP on
+-- Additive, station-scoped V2 trend summary. No raw observation or screen revision is rewritten.
+-- Apply after screens/001_screens.sql and sensor_config/004_channel_telemetry.sql.
+BEGIN;
+SET LOCAL lock_timeout='10s';
+CREATE OR REPLACE FUNCTION admin_rpc.screen_channel_summary(
+ target uuid, gateway uuid, selected_channel text,
+ window_start_ms bigint, window_end_ms bigint, bucket_count integer
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,iam,iot
+AS $$
+DECLARE applied jsonb; result jsonb; span_ms bigint;
+BEGIN
+ PERFORM admin_rpc.screen_assert('station',target,false);
+ IF gateway IS NULL OR selected_channel IS NULL
+  OR selected_channel !~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'
+  OR window_start_ms IS NULL OR window_end_ms IS NULL
+  OR window_start_ms<0 OR window_start_ms>4102444800000
+  OR window_end_ms<0 OR window_end_ms>4102444800000
+  OR bucket_count IS NULL OR bucket_count<12 OR bucket_count>96
+ THEN RAISE EXCEPTION 'HUAI_REASON:REQUEST_INVALID'; END IF;
+ span_ms:=window_end_ms-window_start_ms;
+ IF span_ms<60000 OR span_ms>86400000 THEN
+  RAISE EXCEPTION 'HUAI_REASON:REQUEST_INVALID';
+ END IF;
+ SELECT entry INTO applied
+ FROM jsonb_array_elements(admin_rpc.screen_channel_catalog(target)) AS catalog(entry)
+ WHERE entry->>'gateway_id'=gateway::text AND entry->>'channel_id'=selected_channel
+ LIMIT 1;
+ IF applied IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+ WITH scoped AS (
+  SELECT ((i.observed_at_ms-window_start_ms)*bucket_count/span_ms)::integer AS bucket_index,
+   CASE WHEN jsonb_typeof(i.frozen->'value')='number'
+      AND i.frozen->>'quality' IN ('GOOD','SUSPECT')
+    THEN (i.frozen->>'value')::numeric ELSE NULL END AS numeric_value,
+   i.frozen->>'quality' AS quality,
+   coalesce(i.frozen->>'source_type','UNKNOWN') AS source_type
+  FROM iot.channel_ingest i
+  WHERE i.station_id=target AND i.gateway_id=gateway AND i.state='STORED'
+   AND i.observed_at_ms>=window_start_ms AND i.observed_at_ms<window_end_ms
+   AND i.frozen @> jsonb_build_object(
+    'channel_id',selected_channel,
+    'metric_code',(applied->>'metric_code')::integer,
+    'config_revision',(applied->>'config_revision')::bigint,
+    'binding_revision',(applied->>'binding_revision')::bigint)
+ ),
+ aggregated AS (
+  SELECT bucket_index,count(*) AS total_count,count(numeric_value) AS sample_count,
+   round(avg(numeric_value),4) AS mean_value,
+   min(numeric_value) AS minimum_value,max(numeric_value) AS maximum_value,
+   count(*) FILTER (WHERE numeric_value IS NOT NULL AND quality='SUSPECT') AS suspect_count,
+   coalesce(jsonb_agg(DISTINCT source_type) FILTER (WHERE numeric_value IS NOT NULL),'[]'::jsonb)
+    AS source_types
+  FROM scoped GROUP BY bucket_index
+ )
+ SELECT coalesce(jsonb_agg(jsonb_build_object(
+  'bucket_index',b.index,
+  'time_from_ms',window_start_ms+span_ms*b.index/bucket_count,
+  'time_to_ms',window_start_ms+span_ms*(b.index+1)/bucket_count,
+  'value',a.mean_value,
+  'minimum',a.minimum_value,
+  'maximum',a.maximum_value,
+  'sample_count',coalesce(a.sample_count,0),
+  'excluded_count',coalesce(a.total_count,0)-coalesce(a.sample_count,0),
+  'quality',CASE WHEN coalesce(a.sample_count,0)=0 THEN 'MISSING'
+   WHEN a.suspect_count>0 THEN 'SUSPECT' ELSE 'GOOD' END,
+  'source_types',coalesce(a.source_types,'[]'::jsonb)
+ ) ORDER BY b.index),'[]'::jsonb)
+ INTO result
+ FROM generate_series(0,bucket_count-1) AS b(index)
+ LEFT JOIN aggregated a ON a.bucket_index=b.index;
+ RETURN result;
+END $$;
+ALTER FUNCTION admin_rpc.screen_channel_summary(uuid,uuid,text,bigint,bigint,integer)
+ OWNER TO huahai_admin_data_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.screen_channel_summary(uuid,uuid,text,bigint,bigint,integer)
+ FROM PUBLIC,huahai_admin_login;
+GRANT EXECUTE ON FUNCTION admin_rpc.screen_channel_summary(uuid,uuid,text,bigint,bigint,integer)
+ TO huahai_admin_login;
+COMMIT;

@@ -2,6 +2,9 @@
 
 from datetime import UTC, datetime
 
+from psycopg.errors import QueryCanceled
+
+from .metadata_repository import MetadataRepositoryError
 from .sensor_workspace_api import SensorWorkspaceRepository
 
 
@@ -21,6 +24,30 @@ class ScreenChannelReader:
 
     def observations(self, gateway_id, channel_id=None, since_ms=None, until_ms=None, limit=1000):
         return self.workspace.observations(gateway_id, channel_id, since_ms, limit, until_ms)
+
+    def summary(self, station, channel, since_ms, until_ms, buckets=48):
+        try:
+            return self.repository._protected_rpc(
+                "station.read",
+                "SELECT admin_rpc.screen_channel_summary(%s::uuid,%s::uuid,%s,%s,%s,%s)",
+                (
+                    station.station_id,
+                    channel["gateway_id"],
+                    channel["channel_id"],
+                    since_ms,
+                    until_ms,
+                    buckets,
+                ),
+                organization_id=station.organization_id,
+                station_id=station.station_id,
+                statement_timeout_ms=5_000,
+            )
+        except MetadataRepositoryError as exc:
+            if isinstance(exc.__cause__, QueryCanceled):
+                raise MetadataRepositoryError(
+                    503, "SCREEN_SUMMARY_TIMEOUT", "The trend summary timed out; narrow the time window."
+                ) from exc
+            raise
 
 
 def channel_observation(row, channel, station):

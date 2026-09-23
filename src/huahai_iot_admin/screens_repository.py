@@ -38,6 +38,8 @@ class PostgresScreenStore:
         available = self.repository._rpc(
             "SELECT to_regprocedure('admin_rpc.screen_get(text,uuid)') IS NOT NULL "
             "AND to_regprocedure('admin_rpc.screen_channels(uuid)') IS NOT NULL "
+            "AND to_regprocedure('admin_rpc.screen_channel_summary("
+            "uuid,uuid,text,bigint,bigint,integer)') IS NOT NULL "
             "AND to_regprocedure('admin_rpc.screen_save(text,uuid,bigint,jsonb,text,text)') IS NOT NULL "
             "AND EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
             "WHERE n.nspname='iot' AND c.relname='screen_configuration_state' "

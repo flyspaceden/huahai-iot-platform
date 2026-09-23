@@ -52,6 +52,8 @@ def env():
     class Channels:
         items = []
         rows = []
+        summary_items = []
+        summary_requests = []
 
         def catalog(self, station):
             return [c for c in self.items if c.get("station_id") == station.station_id]
@@ -62,6 +64,12 @@ def env():
                 for r in self.rows
                 if r.get("gateway_id") == gateway_id and (channel_id is None or r["channel_id"] == channel_id)
             ]
+
+        def summary(self, station, channel, since_ms, until_ms, buckets):
+            self.summary_requests.append(
+                (station.station_id, channel["gateway_id"], channel["channel_id"], buckets)
+            )
+            return self.summary_items
 
     reader = Channels()
     app.state.channel_reader = reader
@@ -310,9 +318,47 @@ def test_actual_tdengine_raw_projection_is_rendered(env):
     assert series.status_code == 200, series.text
     assert series.json()["data"]["items"][0]["value"] == "28.4"
     assert (
+        c.get(
+            P + "/screens/a1/series",
+            params={
+                "metric_code": 42403,
+                "time_from": (NOW - timedelta(hours=1)).isoformat(),
+                "time_to": NOW.isoformat(),
+                "buckets": 48,
+            },
+        ).status_code == 422
+    )
+    assert (
         c.post(P + "/stations/a1/screen-preview").json()["data"]["snapshot"]["observations"][0]["value"]
         == "28.4"
     )
+
+
+def test_history_requires_the_published_trend_module(env):
+    c, _, _, _ = env
+    publish(c)
+    draft = c.get(P + "/stations/a1/screen-draft").json()["data"]
+    config = draft["draft"]["config"] | {"modules": ["metrics"]}
+    saved = c.patch(
+        P + "/stations/a1/screen-draft",
+        json={"expected_version": draft["draft"]["version"], "config": config},
+    ).json()["data"]
+    c.headers["Idempotency-Key"] = "disable-trend"
+    published = c.post(
+        P + "/stations/a1/screen-publish",
+        json={
+            "expected_draft_version": saved["draft"]["version"],
+            "expected_screen_version": draft["screen"]["version"],
+            "reason": "hide trends",
+        },
+    )
+    assert published.status_code == 200, published.text
+    params = {
+        "metric_code": 42403,
+        "time_from": (NOW - timedelta(hours=1)).isoformat(),
+        "time_to": NOW.isoformat(),
+    }
+    assert c.get(P + "/screens/a1/series", params=params).status_code == 404
 
 
 def test_directory_filters_and_overview_share_eligibility(env):
@@ -375,6 +421,21 @@ def test_v2_channel_identity_and_reported_revision_filter(env):
     assert series.status_code == 200, series.text
     assert [r["value"] for r in series.json()["data"]["items"]] == [20]
     assert c.get(P + "/screens/a1/series", params=params | {"gateway_id": "other"}).status_code == 404
+    reader.summary_items = [
+        {"bucket_index": index, "value": 20 if index == 0 else None,
+         "sample_count": 1200 if index == 0 else 0}
+        for index in range(48)
+    ]
+    summary = c.get(P + "/screens/a1/series", params=params | {"buckets": 48})
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["data"]["aggregated"] is True
+    assert summary.json()["data"]["sample_count"] == 1200
+    assert len(summary.json()["data"]["items"]) == 48
+    assert reader.summary_requests == [("a1", "g", "one", 48)]
+    assert (
+        c.get(P + "/screens/a1/series", params=params | {"gateway_id": "other", "buckets": 48})
+        .status_code == 404
+    )
     config = ScreenConfig(channel_refs=[{"gateway_id": "other", "channel_id": "one"}]).model_dump()
     assert (
         c.patch(P + "/stations/a1/screen-draft", json={"expected_version": 1, "config": config}).status_code
