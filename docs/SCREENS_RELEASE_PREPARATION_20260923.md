@@ -1,0 +1,35 @@
+# 阳江独立大屏试点：凭据、备份与生产数据恢复演练
+
+日期：2026-09-23 UTC。范围为 `yangjiang_field_01` 试点的发布准备；**未上传大屏代码/静态资源、未在生产库运行新迁移、未切换 Nginx 或重启服务**。旧匿名 `/api/iot/v1/stations` 仍须与新入口上线同窗口关闭。
+
+## 阿里云短信身份
+
+- 用户授权后创建 RAM 程序用户 `huahai-iot-sms-prod`。`GetLoginProfile` 返回 `EntityNotExist.User.LoginProfile`，没有控制台登录资料。
+- 用户仅获 `HuahaiIotSmsSendOnly` 一个自定义策略。`GetPolicy` 的默认 `v1` 内容与 [SendSms-only 策略](../deploy/screens/aliyun-sms-send-only-policy.json) 相同：唯一 `Allow` 动作 `dysms:SendSms`、资源 `*`；策略引用数为 1。
+- `ListAccessKeys` 显示该用户只有一把 `Active` 密钥。密钥明文没有进入源码、Git、聊天、命令参数或发布包；通过一次性本机页面写入 `.huahai-secrets/phone-config.json`（0600），本地密码本仅记录受保护文件位置。
+- 相同配置经既有双跳 SSH 标准输入送至物联网 ECS `/etc/huahai-iot-admin/phone-config.json`，文件摘要与本机一致，属主 `huahai-iot-admin`、权限 0600。现有服务环境文件没有 `HUAHAI_PHONE_CONFIG_FILE`，运行目录没有 `phone_runtime.py`，因此该文件目前**未被运行服务加载**。
+- 模板 `SMS_512630113` 的一次阿里云控制台发送成功，用户确认收件。应用使用此新 AccessKey 的真实发送尚未执行；阿里云账号共用其他业务短信模板，现阶段未改变全局发送阈值或防盗刷设置，避免影响其他业务。
+
+## 发布前原样备份
+
+| 对象 | 位置 | 字节数 | SHA256 |
+|---|---|---:|---|
+| PostgreSQL `pg_dump -Fc` | IoT ECS `/data/backups/huahai-screens-pilot-20260923T024445Z/huahai_iot.dump` | 125849730 | `6a0c3de37012ba5fba5c140bcd916911515838105ad11b145b64603f50fa82b2` |
+| IoT 源码、管理路由、现有服务环境文件 | IoT ECS 同目录 `iot-before.tar.gz` | 1270201 | `1d13078093491bd2f1eb4a6ea4ff4e8b669f095721fb3a08cb28354b848a58ac` |
+| 网站路由、旧大屏门禁、当前管理前端 | 网站 ECS `/var/backups/huahai-screens-pilot-20260923T024445Z/website-before.tar.gz` | 1236937 | `e9df7733e372c9fe3ebcb52fee058e3cd665dbd8c0784084c857e53f2628ebda` |
+
+备份目录为 root-only，文件 0600。数据库归档通过 `pg_restore -l`；网站和 IoT 压缩包还需在正式安装前做目标文件级解包核查与当时 SHA 重检。备份是在此日期取得的时间点副本，后续上线前若线上文件或数据变化须重新记录切换基线。
+
+## 隔离恢复及迁移演练
+
+第一次尝试把归档通过网站跳板传到本机，带宽过低而主动停止，未完成的本机容器与匿名卷已移除。随后在 IoT ECS 使用本地已有 PostgreSQL 16.15 镜像启动临时容器，**无网络/无端口**，限制为 0.5 CPU、1536 MB 内存；恢复结束后容器与匿名卷也已移除。
+
+初次远端恢复因空白容器缺少备份中 RLS 策略引用的 `huahai_admin_rpc_owner` 等角色而失败。只从生产库读取 28 个非内置角色的**名称**，在临时容器创建 `NOLOGIN` 占位角色；未复制密码或授权，然后从空库重试成功。恢复库约 1085 MB。与生产库只读比对：组织 1、基地 12、网关 13、传感器 130、管理员 1、迁移台账 47，台账有序摘要一致。
+
+在恢复库按顺序执行 `screens/000_iam_isolation.sql`、`screens/001_screens.sql`、`phone_auth/001_phone_auth.sql`，均成功。执行后原业务数量不变；迁移台账为 49（`screens/001` 不另记项）；大屏配置表、手机挑战/身份表及关键 RPC 均存在，新增业务表为空。这证明迁移在实际生产数据快照上可应用；占位角色不等于生产授权复现，也不证明应用运行、短信发送、真实设备遥测或两家公司线上隔离。
+
+## 尚待发布验收
+
+1. 用精确候选文件与两台服务器当前 SHA 重核，制作可执行且可回滚的安装包；生产迁移使用迁移专用主体和实际审计记录。
+2. 在同一受控切换窗口安装应用、前端与两层精确路由，启用私有短信配置，并关闭旧匿名站点/读数/WS 旁路；执行两台真实服务器的 `nginx -t` 和无 Cookie 拒绝检查。
+3. 经再次授权的应用链路短信、验证码过期/重用和高权限 MFA 验收；甲/乙/平台先用隔离测试身份，真实第二公司开户后再做线上双公司验收。阳江现场数据当前仍为 `FIELD_UNVERIFIED`，需单独取得设备实测证据。
