@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from './types'
 import './screens.css'
 import PhoneChange from './PhoneChange'
 import ScreenMap from './ScreenMap'
+import ScreenOverview from './ScreenOverview'
 import type { MappedStation } from './ScreenMap'
 
 type Channel = {gateway_id:string;channel_id:string;name?:string;metric_code?:number;unit?:string}
@@ -26,7 +27,8 @@ export default function ScreenWorkspace({ user, onLogout }: { user: Authenticate
   const base = path.match(/^\/screens\/base\/([^/]+)\/?$/)
   const settings = path.match(/^\/screen-settings\/(stations|organizations)\/([^/]+)\/?$/)
   const hasManagementAccess=user.roles.some(role=>role!=='VIEWER'&&role!=='STATION_OPERATOR')
-  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏</a><span>{user.displayName}</span><PhoneChange />{hasManagementAccess&&<a href="/">管理后台</a>}<button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
+  const globalRead=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')
+  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏</a><span>{user.displayName}</span><PhoneChange />{globalRead&&<a href="/screens/overview">平台总屏</a>}{hasManagementAccess&&<a href="/">管理后台</a>}<button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : path === '/screens/overview' ? (globalRead ? <ScreenOverview/> : <main className="screens-main" role="alert">当前账号无权查看平台总屏。</main>) : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
 }
 function Directory({ user }: { user: AuthenticatedUser }) {
   type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}
