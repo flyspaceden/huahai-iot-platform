@@ -1,0 +1,60 @@
+{
+  "files": {
+    "src/huahai_iot/api.py": {
+      "candidate_sha256": "471427e4e607d3375e980388bc793e30f9859bc76ceb138be963eb76c3ea7442",
+      "expected_before": "16f63d6253d6b37ddc56647b7657b8412c7c3d605ff0b4d52b91bfc93a6688d8"
+    },
+    "src/huahai_iot/config.py": {
+      "candidate_sha256": "73d7615cd185e6328dd6e012cfc1a023917ab7ee81632225ec4a4bdfe5690af8",
+      "expected_before": "f9ce8b33dd732676402d4747814361d18b9fe6f8d82b174771d0af0366af59b2"
+    },
+    "src/huahai_iot_admin/api.py": {
+      "candidate_sha256": "2b8019d2ee986b5977da7a250ccbd0e7c852f49b958b528a41e0c09ff423dcf2",
+      "expected_before": "0b56be6319d8799db58ae81926d0cbab8d0f45b1b86b713f7fba4dbb7e0c8d42"
+    },
+    "src/huahai_iot_admin/iam_management.py": {
+      "candidate_sha256": "a5bf92bfc9d0ce074133c6c09d72d450f6ef9fa2fb621073e088cab00ba750be",
+      "expected_before": "76c09a86b1814b3280e6db6f6cd6562a4203aa5f4bf3195545be3fd1360a0f02"
+    },
+    "src/huahai_iot_admin/models.py": {
+      "candidate_sha256": "edc980a01aa8a0ec5a328b159e376ad3c9bbdb7924309072ecf887f078451c54",
+      "expected_before": "acc31db077326732ce43ef74f94b3013bc5c25ced6b7db36d74c6629f25aab49"
+    },
+    "src/huahai_iot_admin/phone_api.py": {
+      "candidate_sha256": "43b61f03d7094f5ba3d648e9c2a49559c79b981671df90a1decaa7c87fe8c372",
+      "expected_before": null
+    },
+    "src/huahai_iot_admin/phone_auth.py": {
+      "candidate_sha256": "b9d948b6571ba2b02844524fa7586327c20af3fa9bad38d8db457adafe32dae4",
+      "expected_before": null
+    },
+    "src/huahai_iot_admin/phone_iam.py": {
+      "candidate_sha256": "d03ae7a923aeeeeedede005404e468aa70703ab099683619740ef73ea1aeace7",
+      "expected_before": null
+    },
+    "src/huahai_iot_admin/phone_runtime.py": {
+      "candidate_sha256": "d1a6a60b8772357000b08183c1fc1418e90f4987f94562dbe7aa99fa76c74443",
+      "expected_before": null
+    },
+    "src/huahai_iot_admin/postgres_repository.py": {
+      "candidate_sha256": "ee3c7e49ad79afba2d1e70d962e743af11637a8379266004de288a8f77b156a9",
+      "expected_before": "21496c973323f4d4ab5468afa33dbce9f766b2c01397b30855689064d989cacc"
+    },
+    "src/huahai_iot_admin/production.py": {
+      "candidate_sha256": "01116ddcbe87bacdfee5273a38d2895a2c9f125611164713c5638e076048235b",
+      "expected_before": "133a108cf04de40f27a75b462ab2dfd5ab108313cc7bd4382cca134fc744673e"
+    },
+    "src/huahai_iot_admin/screens.py": {
+      "candidate_sha256": "331b0b24017c1f246b653dd6e9783f5f29f7085f7ac53e2d79b998eece51ee0b",
+      "expected_before": null
+    },
+    "src/huahai_iot_admin/screens_channels.py": {
+      "candidate_sha256": "4f6781f1f725a06b6b3f5eb836b283308220a8771ed7b29d4cb978ee0865efb8",
+      "expected_before": null
+    },
+    "src/huahai_iot_admin/screens_repository.py": {
+      "candidate_sha256": "51142d5297c802d7be98e830ac18913d4979680ddb9f85f5dfa740b440891c54",
+      "expected_before": null
+    }
+  }
+}
