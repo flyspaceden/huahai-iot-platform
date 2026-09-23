@@ -33,6 +33,49 @@ it('keeps V2 channels with the same metric separate in history requests',async()
  await waitFor(()=>expect(api.read.mock.calls.some(([path])=>path.includes('/series?')&&path.includes('gateway_id=g2')&&path.includes('channel_id=c2')&&!path.includes('metric_code='))).toBe(true))
 })
 
+it('does not draw an incomplete trend when the window exceeds the limit',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ let seriesCalls=0
+ api.read.mockImplementation((path:string)=>{
+  if(path.endsWith('/bootstrap'))return Promise.resolve({screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['trends'],refresh_seconds:30,trend_hours:6}},metrics:[{code:41206,name:'溶解氧',unit:'mg/L'}]})
+  if(path.endsWith('/snapshot'))return Promise.resolve({revision_id:'r',observations:[{metric_code:41206,gateway_id:'g1',channel_id:'c1'}],alerts:[],module_status:{metrics:'OK'}})
+  if(path.includes('/series?')){seriesCalls+=1;return seriesCalls===1?Promise.reject(new Error('TELEMETRY_RESULT_TOO_LARGE')):Promise.resolve({revision_id:'r',items:[{observed_at:'2026-09-23T01:00:00Z',value:6.1},{observed_at:'2026-09-23T01:30:00Z',value:6.3}]})}
+  return Promise.reject(new Error('unexpected request'))
+ })
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ fireEvent.change(await screen.findByLabelText('本站通道'),{target:{value:'g1:c1'}})
+ fireEvent.click(screen.getByText('查询历史'))
+ expect(await screen.findByText('所选时间窗超过安全查询上限，未生成不完整趋势。')).toBeInTheDocument()
+ expect(screen.queryByRole('img',{name:'所选物理通道历史趋势'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByText('改查最近 1 小时'))
+ await waitFor(()=>expect(seriesCalls).toBe(2))
+ const retryPath=api.read.mock.calls.filter(([path])=>String(path).includes('/series?'))[1][0] as string
+ const retryQuery=new URLSearchParams(retryPath.split('?')[1])
+ expect((Date.parse(retryQuery.get('time_to')!)-Date.parse(retryQuery.get('time_from')!))/3600000).toBeCloseTo(1,2)
+ expect(await screen.findByText('最近 1 小时')).toBeInTheDocument()
+ expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
+})
+
+it('distinguishes an unavailable metric feed from a genuine empty alert list',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:1},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics','alerts'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'UNAVAILABLE',alerts:'NO_DATA',inspections:'DISABLED'},data_truth:'FIELD_UNVERIFIED'}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ expect(await screen.findByText('数据暂不可用，请稍后重试。')).toBeInTheDocument()
+ expect(screen.getByText('当前无可展示告警记录。')).toBeInTheDocument()
+ expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('本站观测不可用')
+ expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('检测档案未启用')
+})
+
+it('shows only the published physical channels under their own gateway',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:2},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['devices'],channel_refs:[{gateway_id:'g1',channel_id:'c1'}],refresh_seconds:30,trend_hours:6}},available_channels:[{gateway_id:'g1',channel_id:'c1',name:'土壤温度',unit:'℃'},{gateway_id:'g2',channel_id:'c2',name:'其他通道'}]}:{revision_id:'r',observations:[],alerts:[],devices:[{gateway_id:'g1',gateway_code:'网关一',online_status:'UNKNOWN'},{gateway_id:'g2',gateway_code:'网关二',online_status:'UNKNOWN'}],module_status:{devices:'OK'}}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ expect(await screen.findByText('网关一')).toBeInTheDocument()
+ expect(screen.getByText('土壤温度')).toBeInTheDocument()
+ expect(screen.queryByText('其他通道')).not.toBeInTheDocument()
+ expect(screen.getByText('已应用通道，不代表网关在线')).toBeInTheDocument()
+})
+
 it('combined global-reader/company-admin identity sees configuration only for server-approved bases',async()=>{
  api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{station_id:'own',organization_id:'own-org',station_name:'本公司基地',slug:'own',can_configure:true},{station_id:'other',organization_id:'other-org',station_name:'其他公司基地',slug:'other',can_configure:false}],total:2}:{station_count:2}))
  render(<ScreenWorkspace user={{displayName:'组合身份',roles:['ORG_ADMIN','AUDITOR']}} onLogout={vi.fn()}/>)
