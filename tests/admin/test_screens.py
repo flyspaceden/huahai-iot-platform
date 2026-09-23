@@ -32,7 +32,11 @@ def env():
         for x in ("a", "b")
     ]
     stations = [
-        StationRecord(x, o, x, x, "ACTIVE", "TEST_GENERATOR", DataTruth.TEST_ONLY, "TEST", False)
+        StationRecord(
+            x, o, x, x, "ACTIVE", "TEST_GENERATOR", DataTruth.TEST_ONLY, "TEST", False,
+            province="广东省" if o == "a" else "广西壮族自治区",
+            city="阳江" if o == "a" else "桂林",
+        )
         for x, o in [("a1", "a"), ("a2", "a"), ("b1", "b")]
     ]
     repo = InMemoryAdminRepository(
@@ -119,6 +123,20 @@ def test_scope_unpublished_and_revocation(env):
     assert c.get(P + "/screens").json()["data"]["total"] == 0
     current["user"] = None
     assert c.get(P + "/screens/a1/bootstrap").status_code == 401
+
+
+def test_map_metadata_is_scoped_before_returning_locations(env):
+    c, current, _, _ = env
+    rows = c.get(P + "/screen-overview").json()["data"]["items"]
+    assert {row["station_id"] for row in rows} == {"a1", "a2"}
+    assert {row["province"] for row in rows} == {"广东省"}
+    assert all(row["city"] == "阳江" for row in rows)
+    publish(c, station="a2")
+    current["user"] = replace(
+        current["user"], roles=frozenset({SystemRole.VIEWER}), station_scopes=frozenset({"a2"})
+    )
+    rows = c.get(P + "/screen-overview").json()["data"]["items"]
+    assert [row["station_id"] for row in rows] == ["a2"]
 
 
 def test_cas_immutable_publication_rollback_and_disable(env):

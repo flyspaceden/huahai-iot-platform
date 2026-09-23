@@ -3,6 +3,8 @@ import { adminApi } from './api'
 import type { AuthenticatedUser } from './types'
 import './screens.css'
 import PhoneChange from './PhoneChange'
+import ScreenMap from './ScreenMap'
+import type { MappedStation } from './ScreenMap'
 
 type Channel = {gateway_id:string;channel_id:string;name?:string;metric_code?:number;unit?:string}
 type Config = { channel_refs?:Array<{gateway_id:string;channel_id:string}>; schema_version: number; title: string; company_name: string; footer: string; theme: string; font_size: string; layout: string; modules: string[]; metric_codes: number[]; refresh_seconds: number; trend_hours: number }
@@ -26,9 +28,9 @@ export default function ScreenWorkspace({ user, onLogout }: { user: Authenticate
   const hasManagementAccess=user.roles.some(role=>role!=='VIEWER'&&role!=='STATION_OPERATOR')
   return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏</a><span>{user.displayName}</span><PhoneChange />{hasManagementAccess&&<a href="/">管理后台</a>}<button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
 }
-function Directory(_props: { user: AuthenticatedUser }) {
+function Directory({ user }: { user: AuthenticatedUser }) {
   type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}
-  type Overview = {station_count:number;test_station_count:number;field_station_count:number;unknown_station_count?:number;gateway_count:number;sensor_count:number}
+  type Overview = {items:MappedStation[];station_count:number;test_station_count:number;field_station_count:number;unknown_station_count?:number;gateway_count:number;sensor_count:number}
   const [items,setItems] = useState<Screen[]>([])
   const [total,setTotal] = useState(0)
   const [offset,setOffset] = useState(0)
@@ -54,16 +56,22 @@ function Directory(_props: { user: AuthenticatedUser }) {
     }).catch(e=>{if(active)setError(message(e))}).finally(()=>{if(active)setLoading(false)})
     return ()=>{active=false}
   },[offset,organization,stationType,source])
+  const mappedStations=(overview?.items??[]).flatMap(station=>{
+    const screen=items.find(item=>item.station_id===station.station_id)
+    return screen?[{...station,slug:screen.slug,published_revision_id:screen.published_revision_id}]:[]
+  })
+  const mapScope=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')?'platform':'company'
   return <main className="screens-main">
-    <header><p className="eyebrow">授权基地目录</p><h1>每一座基地，独立呈现</h1><p>筛选与统计由服务端按授权范围计算。现场与测试来源分别统计。</p></header>
+    <header><p className="eyebrow">授权基地网络</p><h1>{mapScope==='platform'?'平台基地总览':'本公司基地总览'}</h1><p>地图、列表与统计由服务端按授权范围计算；测试来源和现场来源分别标明。</p></header>
     <div className="screen-editor">
       <label>公司<select value={organization} onChange={e=>{setOrganization(e.target.value);setOffset(0)}}><option value="">全部授权公司</option>{filters.organizations.map(o=><option key={o.organization_id} value={o.organization_id}>{o.name}</option>)}</select></label>
       <label>基地类型<select value={stationType} onChange={e=>{setStationType(e.target.value);setOffset(0)}}><option value="">全部类型</option>{filters.station_types.map(t=><option key={t} value={t}>{({CROP:'种植',AQUACULTURE:'水产',LIVESTOCK:'畜牧',POULTRY:'禽类',MIXED:'综合'} as Record<string,string>)[t]||t}</option>)}</select></label>
       <label>数据来源<select value={source} onChange={e=>{setSource(e.target.value);setOffset(0)}}><option value="">全部来源</option>{filters.source_types.map(t=><option key={t} value={t}>{({TEST_GENERATOR:'测试生成',DEVICE:'现场设备',MANUAL:'人工录入',UNKNOWN:'未知来源'} as Record<string,string>)[t]||t}</option>)}</select></label>
     </div>
     {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error}</p>}
+    {overview&&<section className="screen-directory-map"><header><h2>授权基地地图</h2><p>地图与列表使用同一页服务端授权结果；没有坐标的基地只显示行政区域。</p></header><ScreenMap stations={mappedStations} scope={mapScope}/></section>}
     {overview&&<section aria-label="当前页授权基地统计"><p>以下统计仅覆盖当前页，基地总数见分页。</p><div className="screen-grid"><article>基地数 <strong>{overview.station_count??'未提供'}</strong></article><article>测试基地 <strong>{overview.test_station_count??'未提供'}</strong></article><article>已核验现场 <strong>{overview.field_station_count??'未提供'}</strong></article><article>待核验基地 <strong>{overview.unknown_station_count??'未提供'}</strong></article><article>网关 / 传感器 <strong>{overview.gateway_count??'未提供'} / {overview.sensor_count??'未提供'}</strong></article></div></section>}
-    <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type||'来源待核验'} · {s.data_truth||'质量待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
+    <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type?sourceText(s.source_type):'来源待核验'} · {s.data_truth?sourceText(s.data_truth):'质量待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
     {!loading&&!error&&!items.length&&<p>当前筛选没有获授权基地，请调整条件或联系管理员。</p>}
     <footer className="screen-actions"><button disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}>上一页</button><span>共 {total} 个授权基地</span><button disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>下一页</button></footer>
   </main>
@@ -84,13 +92,14 @@ const localTime=(v:unknown)=>{
 }
 function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[]}) {
   const modules=config.modules
+  const mappedStation:MappedStation={station_id:String(stationDetails?.station_id??slug??station),station_name:station,province:typeof stationDetails?.province==='string'?stationDetails.province:null,city:typeof stationDetails?.city==='string'?stationDetails.city:null,latitude:typeof stationDetails?.latitude==='number'?stationDetails.latitude:null,longitude:typeof stationDetails?.longitude==='number'?stationDetails.longitude:null,data_truth:typeof stationDetails?.data_truth==='string'?stationDetails.data_truth:undefined}
   const latestSample=snapshot?.observations.reduce<string|null>((latest,o)=>{
     const sampled=typeof o.observed_at==='string'&&Number.isFinite(Date.parse(o.observed_at))?o.observed_at:null
     return sampled&&(!latest||Date.parse(sampled)>Date.parse(latest))?sampled:latest
   },null)
   const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id}><div className="screen-module-heading"><h2>{labels[id]}</h2><span>{({overview:'基地档案',metrics:'本站观测',trends:'物理通道',devices:'接入设备',alerts:'事件记录',inspections:'检测结果',advice:'审核内容'} as Record<string,string>)[id]}</span></div><div className="screen-module-content">{children}</div></section>
   const content:Record<string,React.ReactNode>={
-    overview:<><p className="base-name">{station}</p><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>接入网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>登记传感器</span></p></div><p className="base-location">{stationDetails?.latitude!=null&&stationDetails?.longitude!=null?`位置：${display(stationDetails.latitude)}, ${display(stationDetails.longitude)}`:'位置未配置'}</p></>,
+    overview:<><ScreenMap stations={[mappedStation]} scope="base"/><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>登记网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>登记传感器</span></p></div></>,
     metrics:<><div className="screen-grid">{snapshot?.observations.map((o,i)=>{
       const unit=o.unit??metrics?.find(m=>m.code===o.metric_code)?.unit??''
       const age=typeof o.observed_at==='string'?Math.max(0,Math.floor((Date.now()-Date.parse(o.observed_at))/60000)):NaN
@@ -110,7 +119,7 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
   }
   return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout}`} data-truth={snapshot?.data_truth??'UNKNOWN'}>
     <header className="screen-head"><div className="screen-head-top"><span className="screen-brand">{config.company_name||'华海农业物联网'}</span><span>{preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span><span>每 {config.refresh_seconds} 秒核验数据</span></div><div className="screen-head-main"><div><p className="screen-kicker">{preview?'正在预览配置':'当前基地'}</p><h1>{config.title||station}</h1></div>{!preview&&<button className="screen-fullscreen" onClick={()=>{void document.documentElement.requestFullscreen?.()}}>进入全屏</button>}</div><div className="screen-status"><span className="screen-truth">{snapshot?.truth_label||sourceText(snapshot?.data_truth)}</span><span>{snapshot?.observations.length??0} 项最新观测</span><span>最近采样（北京时间）：{latestSample?localTime(latestSample):'暂无可用采样'}</span></div></header>
-    <div className="screen-stage">{modules.map(m=>section(m,content[m]))}</div><footer><span>{config.footer}</span><span>仅展示当前基地获授权数据</span></footer>
+    <div className="screen-stage">{!modules.includes('overview')&&<section data-module="map"><div className="screen-module-heading"><h2>基地位置</h2><span>仅当前基地</span></div><div className="screen-module-content"><ScreenMap stations={[mappedStation]} scope="base"/></div></section>}{modules.map(m=>section(m,content[m]))}</div><footer><span>{config.footer}</span><span>仅展示当前基地获授权数据</span></footer>
   </main>
 }
 function Trend({slug,hours,observations,revision,metrics=[]}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[]}) {
