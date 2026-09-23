@@ -1,13 +1,13 @@
 # 阳江独立大屏试点：凭据、备份与生产数据恢复演练
 
-日期：2026-09-23 UTC。范围为 `yangjiang_field_01` 试点的发布准备与生产增量迁移；**尚未安装大屏代码/静态资源、未切换 Nginx 或重启服务**。旧匿名 `/api/iot/v1/stations` 仍须与新入口上线同窗口关闭。
+日期：2026-09-23 UTC。范围为 `yangjiang_field_01` 试点的发布准备、生产增量迁移及内网暗启用；**尚未安装网站前端或切换 Nginx，旧匿名目录仍可读取**。旧匿名 `/api/iot/v1/stations` 须与新入口上线同窗口关闭。
 
 ## 阿里云短信身份
 
 - 用户授权后创建 RAM 程序用户 `huahai-iot-sms-prod`。`GetLoginProfile` 返回 `EntityNotExist.User.LoginProfile`，没有控制台登录资料。
 - 用户仅获 `HuahaiIotSmsSendOnly` 一个自定义策略。`GetPolicy` 的默认 `v1` 内容与 [SendSms-only 策略](../deploy/screens/aliyun-sms-send-only-policy.json) 相同：唯一 `Allow` 动作 `dysms:SendSms`、资源 `*`；策略引用数为 1。
 - `ListAccessKeys` 显示该用户只有一把 `Active` 密钥。密钥明文没有进入源码、Git、聊天、命令参数或发布包；通过一次性本机页面写入 `.huahai-secrets/phone-config.json`（0600），本地密码本仅记录受保护文件位置。
-- 相同配置经既有双跳 SSH 标准输入送至物联网 ECS `/etc/huahai-iot-admin/phone-config.json`，文件摘要与本机一致，属主 `huahai-iot-admin`、权限 0600。现有服务环境文件没有 `HUAHAI_PHONE_CONFIG_FILE`，运行目录没有 `phone_runtime.py`，因此该文件目前**未被运行服务加载**。
+- 相同配置经既有双跳 SSH 标准输入送至物联网 ECS `/etc/huahai-iot-admin/phone-config.json`，文件摘要与本机一致，属主 `huahai-iot-admin`、权限 0600。它最初以未启用状态暂存；运行层安装及内网暗启用完成后，管理 API 已加载该配置，但公网短信路由仍关闭，尚无应用真实发送。
 - 模板 `SMS_512630113` 的一次阿里云控制台发送成功，用户确认收件。应用使用此新 AccessKey 的真实发送尚未执行；阿里云账号共用其他业务短信模板，现阶段未改变全局发送阈值或防盗刷设置，避免影响其他业务。
 
 ## 发布前原样备份
@@ -31,7 +31,7 @@
 ## 尚待发布验收
 
 1. 用精确候选文件与两台服务器当前 SHA 重核，制作可执行且可回滚的安装包。
-2. 在同一受控切换窗口安装应用、前端与两层精确路由，启用私有短信配置，并关闭旧匿名站点/读数/WS 旁路；执行两台真实服务器的 `nginx -t` 和无 Cookie 拒绝检查。
+2. 在同一受控切换窗口安装网站前端与两层精确路由，并在旧公开 API 应用层关闭匿名站点/读数/WS 旁路；执行两台真实服务器的 `nginx -t` 和无 Cookie 拒绝检查。内网管理模块已启用，仍需验证公网可达性和身份隔离。
 3. 经再次授权的应用链路短信、验证码过期/重用和高权限 MFA 验收；甲/乙/平台先用隔离测试身份，真实第二公司开户后再做线上双公司验收。阳江现场数据当前仍为 `FIELD_UNVERIFIED`，需单独取得设备实测证据。
 
 ## 生产增量迁移进展
@@ -39,3 +39,11 @@
 恢复演练后，两台目标服务器的 11 个关键原文件 SHA 仍与审查清单一致；两层当前 Nginx `-t` 通过。相同审核归档 SHA256 `298bde512b84b2d6525099210295b843dda9276f91babb01b6a00fcf85c610c4` 已分别暂存到两台服务器的 root-only 非运行目录，未用它覆盖运行文件。
 
 生产库在确认原台账 47 项且新增屏幕/手机号表不存在后，使用现有数据库 owner/migration 身份按已核验 SHA 顺序执行 `screens/000`、`screens/001`、`phone_auth/001`。执行日志位于 IoT ECS `/data/backups/huahai-screens-pilot-20260923T024445Z/migration-apply.log`，SHA256 `1b92ad8ab5aeabc416e59bcaa1c54475592caf74bbff6d806e3b7b6df9dd87b5`。后置核对：台账 49、新表与关键 RPC 存在，组织 1/基地 12/网关 13/传感器 130/管理员 1 未变。IoT、管理与通道服务 active，IoT readyz 200；旧大屏与匿名站点接口仍按原方式运行。生产应用、前端、路由和短信环境尚未切换。
+
+## 运行层第一阶段与内网暗启用
+
+基于本地提交 `4f36348` 的 [运行层清单](../deploy/screens/runtime-phase1-manifest.json)及[受控安装封装](../scripts/install_screen_runtime_phase1.py)，目标 IoT ECS 的 dry-run 返回 `DRY_RUN_READY`（14 文件，原文件 SHA、已备份数据库/迁移日志及关闭的功能开关全部核实）。安装脚本随后返回 `APPLIED`，备份在 `/data/backups/huahai-screens-runtime-phase1-20260923T0320Z`。它只替换 14 个 Python 文件，停止/重启 IoT API 和管理 API；通道及说明书 worker 未动。服务 readyz 均为 200，旧匿名站点仍 200，公网新 `/screens` 仍 404。
+
+管理环境文件另做 root 0600 原文备份 `/data/backups/huahai-screens-pilot-20260923T024445Z/admin-env-before-dark-activation`，然后原子加入 `HUAI_SCREENS_ENABLED=true` 与私有 `HUAHAI_PHONE_CONFIG_FILE` 路径，仅重启管理 API。启动契约通过、readyz 200；内网无 Cookie 的屏幕目录与手机号状态接口均返回 401，而公网相同新路径仍由旧路由白名单返回 404。此阶段没有向真实号码发短信、创建或发布任何基地大屏配置，也没有修改网站路由、前端或旧公开 API。新 AccessKey 已在进程中加载但只供该未公开的管理 API 使用。
+
+网站前端四个新哈希资源已从相同审核包按 SHA 校验后添加到静态 `assets/` 目录，原有资源未删；活动入口 `index.html` 仍是旧 SHA `d30f17d31ee184bf9fd722e326cbe77120efc6f36c60b224466e69de0c4c16ba`，因此该资源暂存不会改变用户正在加载的管理页面。
