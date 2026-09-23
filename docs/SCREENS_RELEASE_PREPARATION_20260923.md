@@ -46,6 +46,8 @@
 
 管理环境文件另做 root 0600 原文备份 `/data/backups/huahai-screens-pilot-20260923T024445Z/admin-env-before-dark-activation`，然后原子加入 `HUAI_SCREENS_ENABLED=true` 与私有 `HUAHAI_PHONE_CONFIG_FILE` 路径，仅重启管理 API。启动契约通过、readyz 200；内网无 Cookie 的屏幕目录与手机号状态接口均返回 401，而公网相同新路径仍由旧路由白名单返回 404。此阶段没有向真实号码发短信、创建或发布任何基地大屏配置，也没有修改网站路由、前端或旧公开 API。新 AccessKey 已在进程中加载但只供该未公开的管理 API 使用。
 
+内网手机号挑战接口的非发送检查：缺少可信 Origin 返回 `ORIGIN_REQUIRED` 403；携带管理域 Origin 且使用不可能的 11 位号码返回 `PHONE_REGION_UNSUPPORTED` 400，说明请求到达手机号服务校验层，未触发真实短信。此检查不能证明阿里云 API 签名或送达。
+
 网站前端四个新哈希资源已从相同审核包按 SHA 校验后添加到静态 `assets/` 目录，原有资源未删；活动入口 `index.html` 仍是旧 SHA `d30f17d31ee184bf9fd722e326cbe77120efc6f36c60b224466e69de0c4c16ba`，因此该资源暂存不会改变用户正在加载的管理页面。
 
 ## 旧静态别名补查
