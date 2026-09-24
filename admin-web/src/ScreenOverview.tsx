@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import ScreenMap, { geographicMapEnabled } from './ScreenMap'
 import type { MappedStation } from './ScreenMap'
+import { ScreenDisplayControls, useScreenDisplay } from './ScreenDisplayControls'
 
 type ScreenItem = {
   station_id: string
@@ -26,6 +27,7 @@ const stationType = (value?: string) => ({
 const errorText = (error: unknown) => error instanceof Error ? error.message : '读取失败，请重试'
 
 export default function ScreenOverview() {
+  const displayControls = useScreenDisplay()
   const [stations, setStations] = useState<MappedStation[]>([])
   const [overview, setOverview] = useState<OverviewResult | null>(null)
   const [total, setTotal] = useState(0)
@@ -64,10 +66,10 @@ export default function ScreenOverview() {
   const stat = (name: string, value: number | string, detail: string) =>
     <article key={name}><span>{name}</span><strong>{value}</strong><small>{detail}</small></article>
 
-  return <main className="screens-main screen-overview">
+  return <main className={`screens-main screen-overview appearance-${displayControls.appearance}`}>
     <header className="screen-overview-header">
       <div><p>华海农业物联网 · 平台视角</p><h1>全国基地网络</h1><span>按当前登录人的有效授权范围计算；现场、测试和待核验来源分别展示。</span></div>
-      <div className="screen-overview-actions"><a href="/screens">返回基地目录</a><button onClick={() => { void document.documentElement.requestFullscreen?.() }}>进入全屏</button></div>
+      <div className="screen-overview-actions"><a href="/screens">返回基地目录</a><ScreenDisplayControls fullscreen={displayControls.fullscreen} appearance={displayControls.appearance} onFullscreen={()=>{void displayControls.toggleFullscreen()}} onAppearance={displayControls.toggleAppearance}/></div>
     </header>
     {loading && <p role="status">正在读取授权基地…</p>}
     {error && <p role="alert">{error}</p>}

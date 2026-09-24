@@ -39,11 +39,16 @@ export function RegionDirectory({ stations, scope }: { stations: MappedStation[]
   const title = scope === 'platform' ? '当前页 · 全国授权基地' : scope === 'company' ? '当前页 · 本公司授权基地' : '本基地位置'
   return <div className={`screen-map screen-map--${scope} screen-map--region-directory`}>
     <div className="screen-map-stage screen-region-stage" role="group" aria-label="授权基地地区档案">
-      <div className="screen-region-heading"><h3>已登记地区</h3><p>基地档案按当前账号权限展示；地图底图暂不可用。</p></div>
-      <div className="screen-region-list">{provinces.length
-        ? provinces.map(province => <span key={province.label}>{province.label}<strong>{province.count}</strong></span>)
-        : <p>当前授权基地尚未登记省份。</p>}</div>
-      <p className="screen-region-foot">地区信息只表示基地档案，不代表设备位置或现场核验。</p>
+      {scope === 'base' ? <>
+        <div className="screen-region-heading"><p className="screen-region-label">基地档案位置</p><h3>{[selected?.province, selected?.city].filter(Boolean).join(' · ') || '地区待登记'}</h3><p>当前显示基地登记的行政区域。</p></div>
+        <p className="screen-region-foot">地图底图尚未公开启用；行政区域不能代表设备或基地的精确位置。</p>
+      </> : <>
+        <div className="screen-region-heading"><h3>授权基地覆盖省份</h3><p>仅统计当前页、当前账号可查看的基地。</p></div>
+        <div className="screen-region-list">{provinces.length
+          ? provinces.map(province => <span key={province.label}>{province.label}<strong>{province.count} 个基地</strong></span>)
+          : <p>当前授权基地尚未登记省份。</p>}</div>
+        <p className="screen-region-foot">地图底图尚未公开启用；地区信息不代表设备位置或现场核验。</p>
+      </>}
     </div>
     <div className="screen-map-detail">
       <p className="screen-map-scope">{title} <strong>{stations.length}</strong></p>

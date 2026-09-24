@@ -5,6 +5,7 @@ import './screens.css'
 import PhoneChange from './PhoneChange'
 import ScreenMap, { geographicMapEnabled } from './ScreenMap'
 import ScreenOverview from './ScreenOverview'
+import { ScreenDisplayControls, useScreenDisplay } from './ScreenDisplayControls'
 import type { MappedStation } from './ScreenMap'
 
 type Channel = {gateway_id:string;channel_id:string;name?:string;metric_code?:number;unit?:string}
@@ -95,6 +96,7 @@ const localTime=(v:unknown)=>{
   return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
 }
 function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics,channels=[]}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[];channels?:Channel[]}) {
+  const displayControls = useScreenDisplay()
   const modules=config.modules
   const visibleChannels=channels.filter(c=>!config.channel_refs?.length||config.channel_refs.some(r=>r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id))
   const status=snapshot?.module_status??{}
@@ -128,8 +130,8 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
     inspections:<>{snapshot?.inspections?.map((r,i)=><article className="business-row" key={i}><strong>{({PASS:'检测通过',FAIL:'检测未通过',INCONCLUSIVE:'结论不确定'} as Record<string,string>)[String(r.status)]||display(r.status)}</strong><span>批次 {display(r.batch_id)} · 完成于 {localTime(r.finalized_at)}（北京时间）</span></article>)}{!snapshot?.inspections?.length&&<p className="module-empty">{moduleEmpty(status.inspections,'当前无可展示检测记录。')}</p>}</>,
     advice:<>{snapshot?.advice?.map((r,i)=><article className="business-row" key={i}><strong>{display(r.title)}</strong><p>{display(r.content)}</p><span>仅展示已批准建议 · {r.valid_until?`有效期至 ${localTime(r.valid_until)}（北京时间）`:'未设截止时间'}</span></article>)}{!snapshot?.advice?.length&&<p className="module-empty">{moduleEmpty(status.advice,'当前无有效且已批准的建议。')}</p>}</>,
   }
-  return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout}`} data-truth={snapshot?.data_truth??'UNKNOWN'}>
-    <header className="screen-head"><div className="screen-head-top"><span className="screen-brand">{config.company_name||'华海农业物联网'}</span><span>{preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span><span>每 {config.refresh_seconds} 秒核验数据</span></div><div className="screen-head-main"><div><p className="screen-kicker">{preview?'正在预览配置':'当前基地'}</p><h1>{config.title||station}</h1></div>{!preview&&<button className="screen-fullscreen" onClick={()=>{void document.documentElement.requestFullscreen?.()}}>进入全屏</button>}</div><div className="screen-status"><span className="screen-truth">{snapshot?.truth_label||sourceText(snapshot?.data_truth)}</span><span>{snapshot?.observations.length??0} 项最新观测</span><span>最近采样（北京时间）：{latestSample?localTime(latestSample):'暂无可用采样'}</span>{snapshot?.retrieved_at&&<span>本次读取：{localTime(snapshot.retrieved_at)}</span>}</div></header>
+  return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout} appearance-${displayControls.appearance}`} data-truth={snapshot?.data_truth??'UNKNOWN'}>
+    <header className="screen-head"><div className="screen-head-top"><span className="screen-brand">{config.company_name||'华海农业物联网'}</span><span>{preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span><span>每 {config.refresh_seconds} 秒核验数据</span></div><div className="screen-head-main"><div><p className="screen-kicker">{preview?'正在预览配置':'当前基地'}</p><h1>{config.title||station}</h1></div>{!preview&&<ScreenDisplayControls fullscreen={displayControls.fullscreen} appearance={displayControls.appearance} onFullscreen={()=>{void displayControls.toggleFullscreen()}} onAppearance={displayControls.toggleAppearance}/>}</div><div className="screen-status"><span className="screen-truth">{snapshot?.truth_label||sourceText(snapshot?.data_truth)}</span><span>{snapshot?.observations.length??0} 项最新观测</span><span>最近采样（北京时间）：{latestSample?localTime(latestSample):'暂无可用采样'}</span>{snapshot?.retrieved_at&&<span>本次读取：{localTime(snapshot.retrieved_at)}</span>}</div></header>
     <div className="screen-facts" aria-label="当前基地运营概览">
       {fact('本站观测',factValue(status.metrics,observations.length),status.metrics==='PARTIAL_UNAVAILABLE'?'部分数据暂不可用':'仅最新可展示读数')}
       {fact('质量存疑或异常',factValue(status.metrics,suspectCount),'不包含未知质量')}
