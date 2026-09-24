@@ -3,7 +3,7 @@ import { adminApi } from './api'
 import type { AuthenticatedUser } from './types'
 import './screens.css'
 import PhoneChange from './PhoneChange'
-import ScreenMap from './ScreenMap'
+import ScreenMap, { geographicMapEnabled } from './ScreenMap'
 import ScreenOverview from './ScreenOverview'
 import type { MappedStation } from './ScreenMap'
 
@@ -71,7 +71,7 @@ function Directory({ user }: { user: AuthenticatedUser }) {
       <label>数据来源<select value={source} onChange={e=>{setSource(e.target.value);setOffset(0)}}><option value="">全部来源</option>{filters.source_types.map(t=><option key={t} value={t}>{({TEST_GENERATOR:'测试生成',DEVICE:'现场设备',MANUAL:'人工录入',UNKNOWN:'未知来源'} as Record<string,string>)[t]||t}</option>)}</select></label>
     </div>
     {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error}</p>}
-    {overview&&<section className="screen-directory-map"><header><h2>授权基地地图</h2><p>地图与列表使用同一页服务端授权结果；没有坐标的基地只显示行政区域。</p></header><ScreenMap stations={mappedStations} scope={mapScope}/></section>}
+    {overview&&<section className="screen-directory-map"><header><h2>{geographicMapEnabled?'授权基地地图':'授权基地地区档案'}</h2><p>{geographicMapEnabled?'地图与列表使用同一页服务端授权结果；没有坐标的基地只显示行政区域。':'地区与列表使用同一页服务端授权结果；地图底图尚待审核。'}</p></header><ScreenMap stations={mappedStations} scope={mapScope}/></section>}
     {overview&&<section aria-label="当前页授权基地统计"><p>以下统计仅覆盖当前页，基地总数见分页。</p><div className="screen-grid"><article>基地数 <strong>{overview.station_count??'未提供'}</strong></article><article>测试基地 <strong>{overview.test_station_count??'未提供'}</strong></article><article>已核验现场 <strong>{overview.field_station_count??'未提供'}</strong></article><article>待核验基地 <strong>{overview.unknown_station_count??'未提供'}</strong></article><article>网关 / 传感器 <strong>{overview.gateway_count??'未提供'} / {overview.sensor_count??'未提供'}</strong></article></div></section>}
     <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type?sourceText(s.source_type):'来源待核验'} · {s.data_truth?sourceText(s.data_truth):'质量待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
     {!loading&&!error&&!items.length&&<p>当前筛选没有获授权基地，请调整条件或联系管理员。</p>}

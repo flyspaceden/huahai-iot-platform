@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, it, expect, vi } from 'vitest'
-import ScreenMap from './ScreenMap'
+import ScreenMap, { RegionDirectory } from './ScreenMap'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -20,4 +20,17 @@ it('marks only authorized stations with recorded coordinates', async () => {
   await waitFor(() => expect(container.querySelectorAll('.screen-map-marker')).toHaveLength(1))
   expect(container.querySelector('.screen-map-marker')?.getAttribute('aria-label')).toContain('甲基地')
   expect(screen.getByText('1 个基地未登记坐标，未在地图上放置点位。')).toBeInTheDocument()
+})
+
+it('uses a region directory without loading unreviewed map boundaries in the API fallback', () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  render(<RegionDirectory scope="company" stations={[{
+    station_id: 'own', station_name: '本公司基地', province: '广东省', city: '阳江',
+    latitude: null, longitude: null, published_revision_id: 'r', slug: 'own',
+  }]} />)
+  expect(screen.getByRole('group', { name: '授权基地地区档案' })).toHaveTextContent('广东省1')
+  expect(screen.getByText('基地坐标未登记，不放置虚构点位')).toBeInTheDocument()
+  expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  expect(fetch).not.toHaveBeenCalled()
 })

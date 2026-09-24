@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
-import ScreenMap from './ScreenMap'
+import ScreenMap, { geographicMapEnabled } from './ScreenMap'
 import type { MappedStation } from './ScreenMap'
 
 type ScreenItem = {
@@ -79,13 +79,13 @@ export default function ScreenOverview() {
         {stat('现场来源已核验', overview.field_station_count, '按基地档案口径')}
         {stat('网关 / 传感器', `${overview.gateway_count} / ${overview.sensor_count}`, '登记数量，不代表在线')}
       </div>
-      <section className="screen-overview-map" aria-label="平台授权基地地图">
+      <section className="screen-overview-map" aria-label={geographicMapEnabled?'平台授权基地地图':'平台授权基地地区档案'}>
         <ScreenMap stations={stations} scope="platform" />
       </section>
       <div className="screen-overview-lower">
         <section><h2>基地类型</h2><div>{types.map(([name, count]) => <p key={name}><span>{name}</span><strong>{count}</strong></p>)}</div></section>
         <section><h2>来源核验</h2><p>测试数据 {overview.test_station_count} 个</p><p>已核验现场 {overview.field_station_count} 个</p><p>来源待核验 {overview.unknown_station_count} 个</p></section>
-        <section><h2>展示范围</h2><p>地图只覆盖当前授权页的 {stations.length} 个基地。没有档案坐标的基地只高亮所属行政区域。</p><p>{total > stations.length ? `还有 ${total - stations.length} 个基地在后续页，请到目录继续查看。` : '当前授权基地均已列出。'}</p></section>
+        <section><h2>展示范围</h2><p>{geographicMapEnabled?'地图':'地区档案'}只覆盖当前授权页的 {stations.length} 个基地。{geographicMapEnabled?'没有档案坐标的基地只高亮所属行政区域。':'地图底图未公开启用，不能据行政区域推定设备位置。'}</p><p>{total > stations.length ? `还有 ${total - stations.length} 个基地在后续页，请到目录继续查看。` : '当前授权基地均已列出。'}</p></section>
       </div>
       <footer>页面读取时间（北京时间）{loadedAt} · 基地间不同指标不合并求平均</footer>
     </>}
