@@ -552,7 +552,11 @@ class InMemoryAdminRepository(
             if session is None or session.revoked_at is not None:
                 return None
             bounded_idle_expiry = min(idle_expires_at, session.absolute_expires_at)
-            updated = replace(session, last_seen_at=now, idle_expires_at=bounded_idle_expiry)
+            updated = replace(
+                session,
+                last_seen_at=max(session.last_seen_at, now),
+                idle_expires_at=max(session.idle_expires_at, bounded_idle_expiry),
+            )
             self._sessions[session_id] = updated
             return updated
 
@@ -561,7 +565,7 @@ class InMemoryAdminRepository(
             session = self._sessions.get(session_id)
             if session is None or session.revoked_at is not None or session.absolute_expires_at <= now:
                 return None
-            updated = replace(session, csrf_hash=csrf_hash, last_seen_at=now)
+            updated = replace(session, csrf_hash=csrf_hash, last_seen_at=max(session.last_seen_at, now))
             self._sessions[session_id] = updated
             return updated
 
@@ -582,7 +586,14 @@ class InMemoryAdminRepository(
             del self._active_token_index[old_token_hash]
             self._rotated_tokens[old_token_hash] = current.family_id
             self._active_token_index[replacement.token_hash] = session_id
-            self._sessions[session_id] = replacement
+            self._sessions[session_id] = replace(
+                replacement,
+                last_seen_at=max(current.last_seen_at, replacement.last_seen_at),
+                idle_expires_at=max(
+                    current.idle_expires_at,
+                    min(replacement.idle_expires_at, current.absolute_expires_at),
+                ),
+            )
             return "ROTATED"
 
     def revoke_session(self, hashed_token: str, now: datetime) -> bool:

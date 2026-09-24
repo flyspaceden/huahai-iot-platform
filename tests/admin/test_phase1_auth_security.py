@@ -403,3 +403,45 @@ def test_second_concurrent_rotation_revokes_the_winning_session_family() -> None
     assert repository.rotate_session(token_hash(raw), replacement, NOW) == "ROTATED"
     assert repository.rotate_session(token_hash(raw), replacement, NOW) == "REUSED"
     assert repository.resolve_session(token_hash("new-session-token"), NOW).state is SessionState.REVOKED
+
+
+def test_out_of_order_session_activity_keeps_monotonic_idle_expiry() -> None:
+    user = _viewer_user()
+    repository = InMemoryAdminRepository.demo(users=[user])
+    original = AdminSession(
+        session_id="out-of-order-session",
+        family_id="out-of-order-family",
+        user_id=user.user_id,
+        user_version=user.version,
+        token_hash=token_hash("first-token"),
+        csrf_hash=token_hash("first-csrf"),
+        issued_at=NOW,
+        last_seen_at=NOW,
+        idle_expires_at=NOW + timedelta(minutes=15),
+        absolute_expires_at=NOW + timedelta(hours=8),
+        auth_time=NOW,
+        mfa_assurance=False,
+    )
+    repository.create_session(original)
+    later = NOW + timedelta(minutes=2)
+    earlier = NOW + timedelta(minutes=1)
+    repository.touch_session(original.session_id, later, later + timedelta(minutes=15))
+    touched = repository.touch_session(original.session_id, earlier, earlier + timedelta(minutes=15))
+    assert touched is not None
+    assert touched.last_seen_at == later
+    assert touched.idle_expires_at == later + timedelta(minutes=15)
+    repository.replace_session_csrf(original.session_id, token_hash("second-csrf"), earlier)
+    replacement = replace(
+        original,
+        token_hash=token_hash("second-token"),
+        csrf_hash=token_hash("second-csrf"),
+        last_seen_at=earlier,
+        idle_expires_at=earlier + timedelta(minutes=15),
+        rotated_from_hash=original.token_hash,
+    )
+    assert repository.rotate_session(original.token_hash, replacement, earlier) == "ROTATED"
+    current = repository.resolve_session(replacement.token_hash, later).session
+    assert current is not None
+    assert current.last_seen_at == later
+    assert current.idle_expires_at == later + timedelta(minutes=15)
+    assert current.idle_expires_at <= current.absolute_expires_at

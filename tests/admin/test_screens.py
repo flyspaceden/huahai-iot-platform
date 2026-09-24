@@ -117,6 +117,32 @@ def publish(client, station="a1", title="A"):
     return r.json()["data"]
 
 
+def test_screen_catalog_reads_do_not_repeat_for_every_metric(env, monkeypatch):
+    client, _, repo, _ = env
+    publish(client)
+    calls = {"gateways": 0, "sensors": 0}
+    original_gateways = repo.list_gateways
+    original_sensors = repo.list_sensors
+
+    def gateways():
+        calls["gateways"] += 1
+        return original_gateways()
+
+    def sensors():
+        calls["sensors"] += 1
+        return original_sensors()
+
+    monkeypatch.setattr(repo, "list_gateways", gateways)
+    monkeypatch.setattr(repo, "list_sensors", sensors)
+    response = client.get(f"{P}/screens/a1/bootstrap")
+    assert response.status_code == 200
+    assert calls == {"gateways": 2, "sensors": 2}
+    calls.update(gateways=0, sensors=0)
+    response = client.get(f"{P}/stations/a1/screen-draft")
+    assert response.status_code == 200
+    assert calls == {"gateways": 1, "sensors": 1}
+
+
 def test_scope_unpublished_and_revocation(env):
     c, current, repo, app = env
     assert c.get(P + "/screens").json()["data"]["total"] == 2

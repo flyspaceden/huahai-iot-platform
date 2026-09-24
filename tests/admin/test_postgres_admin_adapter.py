@@ -28,6 +28,9 @@ MIGRATION = (ROOT / "sql/postgresql/migrations/005_admin_rpc_rls.sql").read_text
 ROLLBACK = (ROOT / "sql/postgresql/migrations/005_admin_rpc_rls_rollback.sql").read_text(
     encoding="utf-8"
 )
+SESSION_ACTIVITY_FIX = (ROOT / "sql/postgresql/screens/003_session_activity_monotonic.sql").read_text(
+    encoding="utf-8"
+)
 # Current authentication requires 015 and its exact predecessor chain.
 CURRENT_AUTH_MIGRATIONS = tuple(
     path.read_text(encoding="utf-8")
@@ -178,6 +181,7 @@ def test_isolated_postgres_16_rpc_rls_sessions_idempotency_and_rollback(
         owner.execute(_without_psql_meta(MIGRATION))
         for sql in CURRENT_AUTH_MIGRATIONS:
             owner.execute(_without_psql_meta(sql))
+        owner.execute(_without_psql_meta(SESSION_ACTIVITY_FIX))
 
         for index, owner_role in enumerate((
             "huahai_schema_owner",
@@ -420,6 +424,34 @@ def test_isolated_postgres_16_rpc_rls_sessions_idempotency_and_rollback(
 
     viewer_session = _session(str(viewer_id), token_hash="1" * 64, csrf_hash="2" * 64, mfa=False)
     viewer_repository.create_session(viewer_session)
+    activity_session = _session(str(viewer_id), token_hash="a" * 64, csrf_hash="b" * 64, mfa=False)
+    viewer_repository.create_session(activity_session)
+    late = activity_session.issued_at + timedelta(minutes=2)
+    early = activity_session.issued_at + timedelta(minutes=1)
+    viewer_repository.touch_session(activity_session.session_id, late, late + timedelta(minutes=15))
+    touched = viewer_repository.touch_session(
+        activity_session.session_id, early, early + timedelta(minutes=15)
+    )
+    assert touched is not None
+    assert touched.last_seen_at == late
+    assert touched.idle_expires_at == late + timedelta(minutes=15)
+    activity_replacement = replace(
+        activity_session,
+        token_hash="c" * 64,
+        csrf_hash="d" * 64,
+        last_seen_at=early,
+        idle_expires_at=early + timedelta(minutes=15),
+        rotated_from_hash=activity_session.token_hash,
+    )
+    assert viewer_repository.rotate_session(
+        activity_session.token_hash, activity_replacement, early
+    ) == "ROTATED"
+    with psycopg.connect(owner_dsn) as owner:
+        observed = owner.execute(
+            "SELECT last_seen_at,idle_expires_at,absolute_expires_at FROM iam.admin_sessions "
+            "WHERE session_id=%s", (activity_session.session_id,),
+        ).fetchone()
+    assert observed == (late, late + timedelta(minutes=15), activity_session.absolute_expires_at)
     assert (
         viewer_repository.resolve_session(viewer_session.token_hash, datetime.now(UTC)).state.value
         == "ACTIVE"

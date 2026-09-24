@@ -236,6 +236,13 @@ def install_screen_routes(
             s.metric_code for s in repo.list_sensors() if s.gateway_id in gateways and s.status == "ACTIVE"
         }
 
+    def metric_details(codes):
+        return [
+            {"code": item.code, "name": item.name, "unit": item.unit}
+            for item in repo.list_metrics()
+            if item.code in codes
+        ]
+
     def channels(station):
         result = call(lambda: channel_reader.catalog(station)) if channel_reader else []
         if len(result) > 256:
@@ -374,19 +381,16 @@ def install_screen_routes(
     @app.get(prefix + "/screens/{slug}/bootstrap")
     def bootstrap(slug: str, request: Request):
         station, state, rev = published(request, slug)
+        available_codes = metrics(station)
         return reply(
             request,
             {
                 "station": station_json(station),
                 "screen": state["screen"],
                 "revision": rev,
-                "available_metric_codes": sorted(metrics(station)),
+                "available_metric_codes": sorted(available_codes),
                 "available_channels": channels(station),
-                "metrics": [
-                    {"code": m.code, "name": m.name, "unit": m.unit}
-                    for m in repo.list_metrics()
-                    if m.code in metrics(station)
-                ],
+                "metrics": metric_details(available_codes),
                 "capabilities": {"polling": True, "stream": False},
             },
         )
@@ -745,17 +749,14 @@ def install_screen_routes(
     def get_draft(station_id: str, request: Request):
         _, station = station_for(request, station_id, True)
         state = state_for(station)
+        available_codes = metrics(station)
         return reply(
             request,
             {
                 "screen": state["screen"],
                 "draft": state["draft"],
                 "available_channels": channels(station),
-                "metrics": [
-                    {"code": m.code, "name": m.name, "unit": m.unit}
-                    for m in repo.list_metrics()
-                    if m.code in metrics(station)
-                ],
+                "metrics": metric_details(available_codes),
             },
         )
 
@@ -770,17 +771,14 @@ def install_screen_routes(
             "config": validate(body.config.model_dump(), station),
         }
         state = save(station, state, "screen.configure", "save draft")
+        available_codes = metrics(station)
         return reply(
             request,
             {
                 "screen": state["screen"],
                 "draft": state["draft"],
                 "available_channels": channels(station),
-                "metrics": [
-                    {"code": m.code, "name": m.name, "unit": m.unit}
-                    for m in repo.list_metrics()
-                    if m.code in metrics(station)
-                ],
+                "metrics": metric_details(available_codes),
             },
         )
 
