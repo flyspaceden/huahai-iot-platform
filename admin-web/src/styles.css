@@ -77,4 +77,29 @@ main { padding: clamp(22px, 4vw, 46px); }.page-section { max-width: 1440px; marg
 /* Body locking alone cannot lock nested scroll containers behind a dialog. */
 .app-shell:has([role="dialog"]) > .main-wrap,
 .app-shell:has([role="dialog"]) > .sidebar > nav { overflow: hidden; }
+
+/* 大屏目录是跨页面入口，显式覆盖浏览器的已访问链接颜色。 */
+.sidebar nav .screen-directory-link,
+.sidebar nav .screen-directory-link:link,
+.sidebar nav .screen-directory-link:visited {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-left: 2px solid #8bd7c6;
+  background: #28584b;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.sidebar nav .screen-directory-link:hover,
+.sidebar nav .screen-directory-link:focus-visible { background: #346c5b; color: #fff; }
+.sidebar nav .screen-directory-link span { font-size: 16px; font-weight: 400; }
+@media (max-width: 760px) {
+  .sidebar nav .screen-directory-link { flex: 0 0 auto; height: 64px; margin: 0; padding: 0 14px; }
+}
 .evidence-drawer { overscroll-behavior: contain; }
