@@ -22,6 +22,8 @@ it('changes the full-screen action with the browser state and persists appearanc
   Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: request })
   Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit })
   const { unmount } = render(<Harness />)
+  expect(screen.getByRole('button', { name: '进入全屏' }).querySelector('svg')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '切换到亮色' }).querySelector('svg')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '进入全屏' }))
   expect(request).toHaveBeenCalledOnce()
   expect(screen.getByRole('button', { name: '退出全屏' })).toBeInTheDocument()

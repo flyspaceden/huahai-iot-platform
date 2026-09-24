@@ -35,6 +35,8 @@ it('uses a region directory without loading unreviewed map boundaries in the API
   expect(screen.getByRole('group', { name: '授权基地地区档案' })).toHaveTextContent('广东省2')
   expect(screen.queryByText('广东')).not.toBeInTheDocument()
   expect(screen.getByText('基地坐标未登记，不放置虚构点位')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '打开本公司基地大屏' })).toHaveAttribute('href', '/screens/base/own')
+  expect(screen.getByText('未发布')).toBeInTheDocument()
   expect(screen.queryByRole('img')).not.toBeInTheDocument()
   expect(fetch).not.toHaveBeenCalled()
 })

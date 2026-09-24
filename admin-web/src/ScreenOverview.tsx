@@ -81,6 +81,12 @@ export default function ScreenOverview() {
         {stat('现场来源已核验', overview.field_station_count, '按基地档案口径')}
         {stat('网关 / 传感器', `${overview.gateway_count} / ${overview.sensor_count}`, '登记数量，不代表在线')}
       </div>
+      <nav className="screen-overview-shortcuts" aria-label="已发布基地大屏快捷入口">
+        <strong>直接进入基地大屏</strong>
+        <div>{stations.filter(station => station.slug && station.published_revision_id).map(station =>
+          <a key={station.station_id} href={`/screens/base/${encodeURIComponent(station.slug!)}`}>{station.station_name}<span aria-hidden="true">↗</span></a>)}</div>
+        <small>{published ? `当前页 ${published} 个已发布基地可进入；其他基地发布后会出现在这里。` : '当前页没有已发布的大屏，请到基地目录查看可配置基地。'}</small>
+      </nav>
       <section className="screen-overview-map" aria-label={geographicMapEnabled?'平台授权基地地图':'平台授权基地地区档案'}>
         <ScreenMap stations={stations} scope="platform" />
       </section>

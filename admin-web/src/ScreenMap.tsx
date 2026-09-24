@@ -52,8 +52,8 @@ export function RegionDirectory({ stations, scope }: { stations: MappedStation[]
     </div>
     <div className="screen-map-detail">
       <p className="screen-map-scope">{title} <strong>{stations.length}</strong></p>
-      {selected ? <><h3>{selected.station_name}</h3><p>{[selected.province, selected.city].filter(Boolean).join(' · ') || '地区未登记'}</p><p>{truthText(selected.data_truth)}</p><p>{hasCoordinates(selected) ? '有档案坐标，尚未核实是否为基地精确位置' : '基地坐标未登记，不放置虚构点位'}</p>{selected.slug && selected.published_revision_id && scope !== 'base' && <a href={`/screens/base/${encodeURIComponent(selected.slug)}`}>打开基地大屏 →</a>}</> : <p>暂无授权基地</p>}
-      {scope !== 'base' && <div className="screen-map-list" aria-label="地区基地列表">{stations.map(station => <button key={station.station_id} type="button" aria-pressed={station.station_id === selected?.station_id} onClick={() => setSelectedId(station.station_id)}>{station.station_name}<small>{[station.province, station.city].filter(Boolean).join(' · ') || '地区未登记'}</small></button>)}</div>}
+      {selected ? <><h3>{selected.station_name}</h3><p>{[selected.province, selected.city].filter(Boolean).join(' · ') || '地区未登记'}</p><p>{truthText(selected.data_truth)}</p><p>{hasCoordinates(selected) ? '有档案坐标，尚未核实是否为基地精确位置' : '基地坐标未登记，不放置虚构点位'}</p>{selected.slug && selected.published_revision_id && scope !== 'base' && <a className="screen-map-primary-link" href={`/screens/base/${encodeURIComponent(selected.slug)}`}>打开当前基地大屏</a>}</> : <p>暂无授权基地</p>}
+      {scope !== 'base' && <div className="screen-map-list" aria-label="地区基地列表">{stations.map(station => <div className="screen-map-list-row" key={station.station_id}><button type="button" aria-pressed={station.station_id === selected?.station_id} onClick={() => setSelectedId(station.station_id)}>{station.station_name}<small>{[station.province, station.city].filter(Boolean).join(' · ') || '地区未登记'}</small></button>{station.slug && station.published_revision_id ? <a href={`/screens/base/${encodeURIComponent(station.slug)}`} aria-label={`打开${station.station_name}大屏`}>进入大屏</a> : <span>未发布</span>}</div>)}</div>}
     </div>
   </div>
 }

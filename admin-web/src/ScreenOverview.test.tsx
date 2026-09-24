@@ -28,6 +28,7 @@ it('uses only the intersected authorized page for the platform wallboard', async
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
   expect(await screen.findByRole('heading', { name: '全国基地网络' })).toBeInTheDocument()
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('已发布大屏1')
+  expect(screen.getByRole('navigation', { name: '已发布基地大屏快捷入口' }).querySelector('a')).toHaveAttribute('href', '/screens/base/a')
   await waitFor(() => expect(document.querySelectorAll('.screen-map-marker')).toHaveLength(1))
   expect(screen.queryByText('目录外基地')).not.toBeInTheDocument()
   expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0')

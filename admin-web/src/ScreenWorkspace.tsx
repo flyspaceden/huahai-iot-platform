@@ -64,17 +64,20 @@ function Directory({ user }: { user: AuthenticatedUser }) {
     return screen?[{...station,slug:screen.slug,published_revision_id:screen.published_revision_id}]:[]
   })
   const mapScope=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')?'platform':'company'
+  const publishedItems=items.filter(item=>item.published_revision_id)
+  const orderedItems=[...items].sort((a,b)=>Number(Boolean(b.published_revision_id))-Number(Boolean(a.published_revision_id)))
   return <main className="screens-main">
     <header><p className="eyebrow">授权基地网络</p><h1>{mapScope==='platform'?'平台基地目录':'本公司基地目录'}</h1><p>这里列出当前账号获授权的基地。选择已发布基地进入大屏；有配置权限时，可从基地卡片进入配置或公司模板。</p></header>
     <div className="screen-editor">
       <label>公司<select value={organization} onChange={e=>{setOrganization(e.target.value);setOffset(0)}}><option value="">全部授权公司</option>{filters.organizations.map(o=><option key={o.organization_id} value={o.organization_id}>{o.name}</option>)}</select></label>
       <label>基地类型<select value={stationType} onChange={e=>{setStationType(e.target.value);setOffset(0)}}><option value="">全部类型</option>{filters.station_types.map(t=><option key={t} value={t}>{({CROP:'种植',AQUACULTURE:'水产',LIVESTOCK:'畜牧',POULTRY:'禽类',MIXED:'综合'} as Record<string,string>)[t]||t}</option>)}</select></label>
-      <label>数据来源<select value={source} onChange={e=>{setSource(e.target.value);setOffset(0)}}><option value="">全部来源</option>{filters.source_types.map(t=><option key={t} value={t}>{({TEST_GENERATOR:'测试生成',DEVICE:'现场设备',MANUAL:'人工录入',UNKNOWN:'未知来源'} as Record<string,string>)[t]||t}</option>)}</select></label>
+      <label>数据来源<select value={source} onChange={e=>{setSource(e.target.value);setOffset(0)}}><option value="">全部来源</option>{filters.source_types.map(t=><option key={t} value={t}>{sourceText(t)}</option>)}</select></label>
     </div>
     {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error}</p>}
+    {!loading&&!error&&<nav className="screen-directory-shortcuts" aria-label="当前页已发布基地快捷入口"><strong>已发布基地</strong>{publishedItems.length?publishedItems.map(item=><a key={item.station_id} href={`/screens/base/${encodeURIComponent(item.slug)}`}>{item.station_name} ↗</a>):<span>当前筛选页没有可进入的大屏</span>}</nav>}
     {overview&&<section className="screen-directory-map"><header><h2>{geographicMapEnabled?'授权基地地图':'授权基地地区档案'}</h2><p>{geographicMapEnabled?'地图与列表使用同一页服务端授权结果；没有坐标的基地只显示行政区域。':'地区与列表使用同一页服务端授权结果；地图底图尚待审核。'}</p></header><ScreenMap stations={mappedStations} scope={mapScope}/></section>}
     {overview&&<section aria-label="当前页授权基地统计"><p>以下统计仅覆盖当前页，基地总数见分页。</p><div className="screen-grid"><article>基地数 <strong>{overview.station_count??'未提供'}</strong></article><article>测试基地 <strong>{overview.test_station_count??'未提供'}</strong></article><article>已核验现场 <strong>{overview.field_station_count??'未提供'}</strong></article><article>待核验基地 <strong>{overview.unknown_station_count??'未提供'}</strong></article><article>网关 / 传感器 <strong>{overview.gateway_count??'未提供'} / {overview.sensor_count??'未提供'}</strong></article></div></section>}
-    <div className="screen-grid">{items.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type?sourceText(s.source_type):'来源待核验'} · {s.data_truth?sourceText(s.data_truth):'质量待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
+    <div className="screen-grid">{orderedItems.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type?sourceText(s.source_type):'来源待核验'} · {s.data_truth?sourceText(s.data_truth):'来源待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
     {!loading&&!error&&!items.length&&<p>当前筛选没有获授权基地，请调整条件或联系管理员。</p>}
     <footer className="screen-actions"><button disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}>上一页</button><span>共 {total} 个授权基地</span><button disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>下一页</button></footer>
   </main>
@@ -86,8 +89,9 @@ function BaseScreen({ slug }: {slug:string}) {
   if(!boot||!snapshot)return <main className="screens-main" role="status">正在核验基地权限并读取数据…</main>
   return <ScreenView config={boot.revision.config} station={boot.screen.station_name} snapshot={snapshot} slug={slug} stationDetails={boot.station} metrics={boot.metrics} channels={boot.available_channels} />
 }
-const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
+const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
 const qualityText=(v:unknown)=>({GOOD:'质量标记良好',SUSPECT:'质量存疑',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
+const shortIdentifier=(value:unknown)=>{const id=display(value);return /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)?`${id.slice(0,8)}…${id.slice(-4)}`:id}
 const onlineText=(v:unknown)=>({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'状态未知'} as Record<string,string>)[String(v)]||'状态未知'
 const moduleEmpty=(status:unknown,empty:string)=>status==='UNAVAILABLE'||status==='PARTIAL_UNAVAILABLE'?'数据暂不可用，请稍后重试。':status==='DISABLED'?'本基地未启用此栏目。':empty
 const factValue=(status:unknown,count:number)=>status==='DISABLED'?'未启用':status==='UNAVAILABLE'?'不可用':String(count)
@@ -95,12 +99,15 @@ const localTime=(v:unknown)=>{
   if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return '时间待核验'
   return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
 }
-function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics,channels=[]}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[];channels?:Channel[]}) {
+export function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics,channels=[]}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[];channels?:Channel[]}) {
   const displayControls = useScreenDisplay()
   const modules=config.modules
   const visibleChannels=channels.filter(c=>!config.channel_refs?.length||config.channel_refs.some(r=>r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id))
   const status=snapshot?.module_status??{}
   const observations=snapshot?.observations??[]
+  const recentCount=observations.filter(o=>typeof o.observed_at==='string'&&Number.isFinite(Date.parse(o.observed_at))&&Date.now()-Date.parse(o.observed_at)>=0&&Date.now()-Date.parse(o.observed_at)<3600000).length
+  const earlierCount=observations.filter(o=>typeof o.observed_at==='string'&&Number.isFinite(Date.parse(o.observed_at))&&Date.now()-Date.parse(o.observed_at)>=3600000).length
+  const sortedObservations=[...observations].sort((a,b)=>(Date.parse(String(b.observed_at))||0)-(Date.parse(String(a.observed_at))||0))
   const suspectCount=observations.filter(o=>o.invalidated===true||['SUSPECT','BAD'].includes(String(o.quality??o.quality_status))).length
   const observedNames=[...new Set(observations.map(o=>String(metrics?.find(m=>m.code===Number(o.metric_code))?.name??visibleChannels.find(c=>c.gateway_id===o.gateway_id&&c.channel_id===o.channel_id)?.name??o.metric_name??o.metric_code??'未知指标')))]
   const fact=(label:string,value:string,note:string)=><article key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
@@ -112,15 +119,16 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
   const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id}><div className="screen-module-heading"><h2>{labels[id]}</h2><span>{({overview:'基地档案',metrics:'本站观测',trends:'物理通道',devices:'接入设备',alerts:'事件记录',inspections:'检测结果',advice:'审核内容'} as Record<string,string>)[id]}</span></div><div className="screen-module-content">{children}</div></section>
   const content:Record<string,React.ReactNode>={
     overview:<><ScreenMap stations={[mappedStation]} scope="base"/><div className="base-overview-foot"><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>登记网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>登记传感器</span></p></div><p className="base-coverage"><strong>已观测指标</strong>{observedNames.length?observedNames.slice(0,5).join(' / ')+(observedNames.length>5?` 等 ${observedNames.length} 项`:''):moduleEmpty(status.metrics,'暂无可展示观测')}</p></div></>,
-    metrics:<>{status.metrics==='PARTIAL_UNAVAILABLE'&&<p role="status" className="partial-data">部分观测暂不可用；以下仅展示成功读取的指标。</p>}<div className="screen-grid">{snapshot?.observations.map((o,i)=>{
+    metrics:<>{status.metrics==='PARTIAL_UNAVAILABLE'&&<p role="status" className="partial-data">部分观测暂不可用；以下仅展示成功读取的指标。</p>}{snapshot?.observations.some(o=>String(o.quality??o.quality_status)==='SUSPECT')&&<p className="reading-quality-help">“质量存疑”表示已收到读数，但测量质量尚待核验，例如设备未标定或标定过期。它不等于设备离线，也不能当作已验证的准确读数；具体原因请在管理后台核查。</p>}<div className="screen-grid">{sortedObservations.map((o,i)=>{
       const unit=o.unit??metrics?.find(m=>m.code===o.metric_code)?.unit??''
       const elapsed=typeof o.observed_at==='string'?Date.now()-Date.parse(o.observed_at):NaN
       const age=Number.isFinite(elapsed)&&elapsed>=0?Math.floor(elapsed/60000):NaN
       return <article className="reading" key={String(o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}:${i}`)}>
         <h3>{display(metrics?.find(m=>m.code===o.metric_code)?.name??visibleChannels.find(c=>c.gateway_id===o.gateway_id&&c.channel_id===o.channel_id)?.name??o.metric_name??o.metric_code)}</h3>
         <strong className="observation-value">{display(o.value??o.value_text)} <small>{display(unit)}</small></strong>
-        <p className="reading-quality">{qualityText(o.quality??o.quality_status)}</p>
-        <div className="reading-meta"><p>{sourceText(o.source_type??o.data_truth)}</p><p>{o.field_verified===true?'现场来源已核验':'现场来源未核验'}</p><p>{o.channel_id?'通道':'传感器'} {display(o.channel_id??o.sensor_id)}</p><p>采样（北京时间）{localTime(o.observed_at)}{Number.isFinite(age)?` · ${age} 分钟前`:''}</p></div>
+        <p className="reading-quality" data-quality={String(o.quality??o.quality_status??'UNKNOWN')}>{qualityText(o.quality??o.quality_status)}</p>
+        {age>=60&&<p className="reading-freshness">较早读数 · 超过 1 小时未更新，不代表设备离线</p>}
+        <dl className="reading-meta"><dt>数据来源</dt><dd>{sourceText(o.source_type??o.data_truth)}</dd><dt>现场核验</dt><dd>{o.field_verified===true?'已核验':'待核验'}</dd><dt>测点</dt><dd>{o.channel_id?'通道':'传感器'} <code title={display(o.channel_id??o.sensor_id)}>{shortIdentifier(o.channel_id??o.sensor_id)}</code></dd><dt>采样时间</dt><dd>{localTime(o.observed_at)}（北京）{Number.isFinite(age)?` · ${age} 分钟前`:''}</dd></dl>
         {o.invalidated===true&&<p role="alert">观测已作废，请勿用作判断依据</p>}
       </article>
     })}</div>{!snapshot?.observations.length&&<p>{moduleEmpty(status.metrics,'当前没有可展示观测，不使用演示值补齐。')}</p>}</>,
@@ -131,9 +139,9 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
     advice:<>{snapshot?.advice?.map((r,i)=><article className="business-row" key={i}><strong>{display(r.title)}</strong><p>{display(r.content)}</p><span>仅展示已批准建议 · {r.valid_until?`有效期至 ${localTime(r.valid_until)}（北京时间）`:'未设截止时间'}</span></article>)}{!snapshot?.advice?.length&&<p className="module-empty">{moduleEmpty(status.advice,'当前无有效且已批准的建议。')}</p>}</>,
   }
   return <main className={`screens-main screen-view ${preview?'screen-preview':'live-screen'} theme-${config.theme} font-${config.font_size} layout-${config.layout} appearance-${displayControls.appearance}`} data-truth={snapshot?.data_truth??'UNKNOWN'}>
-    <header className="screen-head"><div className="screen-head-top"><span className="screen-brand">{config.company_name||'华海农业物联网'}</span><span>{preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span><span>每 {config.refresh_seconds} 秒核验数据</span></div><div className="screen-head-main"><div><p className="screen-kicker">{preview?'正在预览配置':'当前基地'}</p><h1>{config.title||station}</h1></div>{!preview&&<ScreenDisplayControls fullscreen={displayControls.fullscreen} appearance={displayControls.appearance} onFullscreen={()=>{void displayControls.toggleFullscreen()}} onAppearance={displayControls.toggleAppearance}/>}</div><div className="screen-status"><span className="screen-truth">{snapshot?.truth_label||sourceText(snapshot?.data_truth)}</span><span>{snapshot?.observations.length??0} 项最新观测</span><span>最近采样（北京时间）：{latestSample?localTime(latestSample):'暂无可用采样'}</span>{snapshot?.retrieved_at&&<span>本次读取：{localTime(snapshot.retrieved_at)}</span>}</div></header>
+    <header className="screen-head"><div className="screen-head-top"><span className="screen-brand">{config.company_name||'华海农业物联网'}</span><span>{preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span>{!preview&&<a href="/screens">基地目录</a>}<span>每 {config.refresh_seconds} 秒核验数据</span></div><div className="screen-head-main"><div><p className="screen-kicker">{preview?'正在预览配置':'当前基地'}</p><h1>{config.title||station}</h1></div>{!preview&&<ScreenDisplayControls fullscreen={displayControls.fullscreen} appearance={displayControls.appearance} onFullscreen={()=>{void displayControls.toggleFullscreen()}} onAppearance={displayControls.toggleAppearance}/>}</div><div className="screen-status"><span className="screen-truth">{snapshot?.truth_label||sourceText(snapshot?.data_truth)}</span><span>{snapshot?.observations.length??0} 项最新观测</span><span>最近采样（北京时间）：{latestSample?localTime(latestSample):'暂无可用采样'}</span>{snapshot?.retrieved_at&&<span>本次读取：{localTime(snapshot.retrieved_at)}</span>}</div></header>
     <div className="screen-facts" aria-label="当前基地运营概览">
-      {fact('本站观测',factValue(status.metrics,observations.length),status.metrics==='PARTIAL_UNAVAILABLE'?'部分数据暂不可用':'仅最新可展示读数')}
+      {fact('本站观测',factValue(status.metrics,observations.length),status.metrics==='PARTIAL_UNAVAILABLE'?'部分数据暂不可用':`${recentCount} 项近 1 小时 · ${earlierCount} 项较早读数`)}
       {fact('质量存疑或异常',factValue(status.metrics,suspectCount),'不包含未知质量')}
       {fact('登记网关',display(stationDetails?.gateway_count),'不代表设备在线')}
       {fact('待处置告警',factValue(status.alerts,snapshot?.alerts.length??0),'仅本站开放记录')}
@@ -144,6 +152,7 @@ function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,m
 }
 function Trend({slug,hours,observations,revision,metrics=[],channels=[]}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[]}) {
   const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[windowHours,setWindowHours]=useState(hours),[tooLarge,setTooLarge]=useState(false),[aggregated,setAggregated]=useState(false),[sampleCount,setSampleCount]=useState(0)
+  const [page,setPage]=useState(1),[hoveredIndex,setHoveredIndex]=useState<number|null>(null)
   const generation=useRef(0)
   const key=(o:Record<string,unknown>)=>o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}`
   const channelOptions:[string,Record<string,unknown>][]=channels.map(c=>[`${c.gateway_id}:${c.channel_id}`,{...c}])
@@ -152,11 +161,11 @@ function Trend({slug,hours,observations,revision,metrics=[],channels=[]}:{slug:s
   const options=[...optionMap.entries()]
   const optionSignature=options.map(([id])=>id).join('|')
   const selectedValid=options.some(([id])=>id===selection)
-  useEffect(()=>{generation.current+=1;setRows([]);setError('');setBusy(false);setSelection('');setWindowHours(hours);setTooLarge(false);setAggregated(false);setSampleCount(0);return()=>{generation.current+=1}},[slug,revision,hours])
-  useEffect(()=>{if(selection&&!selectedValid){generation.current+=1;setRows([]);setBusy(false);setSelection('');setError('');setTooLarge(false);setAggregated(false);setSampleCount(0)}},[optionSignature,selection,selectedValid])
+  useEffect(()=>{generation.current+=1;setRows([]);setError('');setBusy(false);setSelection('');setWindowHours(hours);setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null);return()=>{generation.current+=1}},[slug,revision,hours])
+  useEffect(()=>{if(selection&&!selectedValid){generation.current+=1;setRows([]);setBusy(false);setSelection('');setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}},[optionSignature,selection,selectedValid])
   const load=async(queryHours=windowHours)=>{
     const chosen=options.find(([id])=>id===selection)?.[1];if(!chosen)return
-    const epoch=++generation.current;setRows([]);setBusy(true);setError('');setTooLarge(false);setWindowHours(queryHours);setAggregated(false);setSampleCount(0)
+    const epoch=++generation.current;setRows([]);setBusy(true);setError('');setTooLarge(false);setWindowHours(queryHours);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)
     try{
       const end=new Date(),query=new URLSearchParams({time_from:new Date(end.getTime()-queryHours*3600000).toISOString(),time_to:end.toISOString()})
       if(chosen.channel_id){query.set('gateway_id',String(chosen.gateway_id));query.set('channel_id',String(chosen.channel_id));query.set('buckets','48')}else{query.set('metric_code',String(chosen.metric_code));if(chosen.sensor_id)query.set('sensor_id',String(chosen.sensor_id))}
@@ -169,33 +178,44 @@ function Trend({slug,hours,observations,revision,metrics=[],channels=[]}:{slug:s
     t:aggregated?(Number(r.time_from_ms)+Number(r.time_to_ms))/2:Date.parse(String(r.observed_at)),
     v:r.invalidated===true||['BAD','MISSING'].includes(String(r.quality))||r.value==null||r.value===''?NaN:Number(r.value),
     quality:String(r.quality??'UNKNOWN'),
+    row:r,
   })).filter(p=>Number.isFinite(p.t)).sort((a,b)=>a.t-b.t)
   const numeric=plotted.filter(p=>Number.isFinite(p.v))
   const excludedCount=aggregated?rows.reduce((sum,row)=>sum+Number(row.excluded_count??0),0):0
   const minV=Math.min(...numeric.map(p=>p.v)),maxV=Math.max(...numeric.map(p=>p.v))
-  const first=aggregated?Number(rows[0]?.time_from_ms??0):numeric[0]?.t??0
-  const last=aggregated?Number(rows.at(-1)?.time_to_ms??1):numeric.at(-1)?.t??1
-  const chartX=(t:number)=>42+(t-first)/Math.max(1,last-first)*510
-  const chartY=(v:number)=>160-(v-minV)/Math.max(.001,maxV-minV)*130
+  const padding=numeric.length?Math.max((maxV-minV)*.1,Math.abs(maxV)*.0001,.001):1
+  const axisMin=minV-padding,axisMax=maxV+padding
+  const first=aggregated?Math.min(...rows.map(r=>Number(r.time_from_ms)).filter(Number.isFinite)):numeric[0]?.t??0
+  const last=aggregated?Math.max(...rows.map(r=>Number(r.time_to_ms)).filter(Number.isFinite)):numeric.at(-1)?.t??1
+  const chartX=(t:number)=>62+(t-first)/Math.max(1,last-first)*530
+  const chartY=(v:number)=>188-(v-axisMin)/Math.max(.001,axisMax-axisMin)*160
+  const hovered=hoveredIndex===null?null:numeric[hoveredIndex]??null
+  const selected=options.find(([id])=>id===selection)?.[1]
+  const unit=String(selected?.unit??metrics.find(m=>m.code===Number(selected?.metric_code))?.unit??'')
+  const rowTime=(r:Record<string,unknown>)=>typeof r.time_from_ms==='number'?r.time_from_ms:Date.parse(String(r.observed_at))||0
+  const newestFirst=[...rows].sort((a,b)=>rowTime(b)-rowTime(a))
+  const pageSize=10,pageCount=Math.max(1,Math.ceil(newestFirst.length/pageSize))
+  const visibleRows=newestFirst.slice((page-1)*pageSize,page*pageSize)
   const segments:string[][]=[]
   for(const point of plotted){if(!Number.isFinite(point.v)){segments.push([]);continue}if(!segments.length)segments.push([]);segments[segments.length-1].push(`${chartX(point.t)},${chartY(point.v)}`)}
   return <div className="trend-content">
     <div className="trend-toolbar">
-      <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {display(o.channel_id??o.sensor_id)}</option>)}</select></label>
-      <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value))}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
+      <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</option>)}</select></label>
+      <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value));setPage(1);setHoveredIndex(null)}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
       <button disabled={busy||!selectedValid} onClick={()=>{void load()}}>查询历史</button>
     </div>
     {error&&<p role="alert">{error}</p>}
     {tooLarge&&windowHours>1&&<button disabled={busy} onClick={()=>{void load(1)}}>改查最近 1 小时</button>}
     {aggregated&&rows.length>0&&<p className="trend-note">完整时间窗内 {sampleCount} 条有效观测，按 {rows.length} 个时间桶取均值；排除 {excludedCount} 条异常或非数值记录，缺口断线，存疑桶以金色标记。</p>}
-    {numeric.length>0?<svg className="trend-chart" viewBox="0 0 580 190" role="img" aria-label="所选物理通道历史趋势">
-      <path d="M42 20 V160 H552" stroke="currentColor" fill="none" opacity=".35"/>
-      <text x="2" y="32" fill="currentColor" fontSize="11">{maxV.toFixed(2)}</text><text x="2" y="160" fill="currentColor" fontSize="11">{minV.toFixed(2)}</text>
-      {segments.filter(segment=>segment.length>1).map((segment,index)=><polyline key={index} points={segment.join(' ')} fill="none" stroke="#79d0a3" strokeWidth="2"/>)}
-      {aggregated&&numeric.map((point,index)=><circle key={index} cx={chartX(point.t)} cy={chartY(point.v)} r="2.5" fill={point.quality==='SUSPECT'?'#f0c47a':'#79d0a3'}/>)}
-      <text x="42" y="182" fill="currentColor" fontSize="10">{localTime(new Date(first).toISOString())}</text><text x="485" y="182" fill="currentColor" fontSize="10">{localTime(new Date(last).toISOString())}</text>
-    </svg>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>异常或作废观测不会绘入曲线；缺失值不补造</small></div>}
-    {selectedValid&&rows.length>0&&<details><summary>查看观测明细（{rows.length} 条）</summary><table><thead><tr><th>采样或桶起始（北京时间）</th><th>数值 / 均值</th><th>桶内最小 / 最大</th><th>样本数</th><th>质量</th><th>来源</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{typeof r.time_from_ms==='number'?localTime(new Date(r.time_from_ms).toISOString()):display(r.observed_at)}</td><td>{display(r.value)}</td><td>{r.minimum!=null||r.maximum!=null?`${display(r.minimum)} / ${display(r.maximum)}`:'—'}</td><td>{display(r.sample_count??1)}</td><td>{qualityText(r.quality)}</td><td>{Array.isArray(r.source_types)?r.source_types.map(sourceText).join('、')||'无有效观测':sourceText(r.source_type)}</td></tr>)}</tbody></table></details>}
+    {numeric.length>0?<><div className="trend-stats" aria-label="所选通道趋势统计"><span>最新 <strong>{numeric.at(-1)!.v.toFixed(2)} {unit}</strong></span><span>最低 <strong>{minV.toFixed(2)} {unit}</strong></span><span>最高 <strong>{maxV.toFixed(2)} {unit}</strong></span><span>{aggregated?'有效样本':'可绘制观测'} <strong>{aggregated?sampleCount:numeric.length}</strong></span></div><div className="trend-chart-wrap" onMouseLeave={()=>setHoveredIndex(null)}><svg className="trend-chart" viewBox="0 0 620 240" role="img" aria-label="所选物理通道历史趋势">
+      {[axisMax,(axisMax+axisMin)/2,axisMin].map((tick,index)=><g key={index}><line className="trend-chart-grid" x1="62" x2="592" y1={28+index*80} y2={28+index*80}/><text x="4" y={32+index*80} fill="currentColor" fontSize="11">{tick.toFixed(2)}</text></g>)}
+      <path d="M62 28 V188 H592" stroke="currentColor" fill="none" opacity=".35"/>
+      {segments.filter(segment=>segment.length>1).map((segment,index)=><polyline className="trend-chart-line" key={index} points={segment.join(' ')}/>)}
+      {hovered&&<><line className="trend-crosshair" x1={chartX(hovered.t)} x2={chartX(hovered.t)} y1="28" y2="188"/><line className="trend-crosshair" x1="62" x2={chartX(hovered.t)} y1={chartY(hovered.v)} y2={chartY(hovered.v)}/></>}
+      {numeric.map((point,index)=><circle className="trend-point" data-quality={point.quality} key={`${point.t}-${index}`} cx={chartX(point.t)} cy={chartY(point.v)} r={hoveredIndex===index?7:4.5} tabIndex={0} aria-label={`${aggregated?localTime(new Date(Number(point.row.time_from_ms)).toISOString()):localTime(new Date(point.t).toISOString())}，${point.v.toFixed(2)} ${unit}，${qualityText(point.quality)}`} onMouseEnter={()=>setHoveredIndex(index)} onFocus={()=>setHoveredIndex(index)} onBlur={()=>setHoveredIndex(null)}/>)}
+      <text x="62" y="222" fill="currentColor" fontSize="11">{localTime(new Date(first).toISOString())}</text><text x="490" y="222" fill="currentColor" fontSize="11">{localTime(new Date(last).toISOString())}</text>
+    </svg>{hovered&&<div className="trend-tooltip" style={chartX(hovered.t)>365?{left:12}:{right:12}}><strong>{aggregated?`时间桶 ${localTime(new Date(Number(hovered.row.time_from_ms)).toISOString())}–${localTime(new Date(Number(hovered.row.time_to_ms)).toISOString())}`:`采样 ${localTime(new Date(hovered.t).toISOString())}`}</strong><strong>{hovered.v.toFixed(2)} {unit}</strong><span>{qualityText(hovered.quality)} · {Array.isArray(hovered.row.source_types)?hovered.row.source_types.map(sourceText).join('、'):sourceText(hovered.row.source_type)}</span>{aggregated&&<span>样本 {display(hovered.row.sample_count)} · 区间 {display(hovered.row.minimum)}–{display(hovered.row.maximum)} {unit}</span>}</div>}</div></>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>异常或作废观测不会绘入曲线；缺失值不补造</small></div>}
+    {selectedValid&&rows.length>0&&<details className="trend-details"><summary>查看观测明细（{rows.length} 条，最新在前）</summary><table><thead><tr><th>采样或桶起始（北京时间）</th><th>数值 / 均值</th><th>桶内最小 / 最大</th><th>样本数</th><th>质量</th><th>来源</th></tr></thead><tbody>{visibleRows.map((r,i)=><tr key={`${rowTime(r)}-${i}`}><td>{typeof r.time_from_ms==='number'?localTime(new Date(r.time_from_ms).toISOString()):localTime(r.observed_at)}</td><td>{display(r.value)}</td><td>{r.minimum!=null||r.maximum!=null?`${display(r.minimum)} / ${display(r.maximum)}`:'—'}</td><td>{display(r.sample_count??1)}</td><td>{qualityText(r.quality)}</td><td>{Array.isArray(r.source_types)?r.source_types.map(sourceText).join('、')||'无有效观测':sourceText(r.source_type)}</td></tr>)}</tbody></table><div className="trend-pagination"><span>第 {page} / {pageCount} 页 · 每页 {pageSize} 条</span><button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><button type="button" disabled={page===pageCount} onClick={()=>setPage(p=>p+1)}>下一页</button></div></details>}
   </div>
 }
 function ConfigEditor({value,onChange,channels=[],metrics=[]}:{value:Config;onChange:(v:Config)=>void;channels?:Channel[];metrics?:Metric[]}) {

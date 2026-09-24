@@ -7,7 +7,7 @@ const user={displayName:'基地查看者',roles:['VIEWER']}
 beforeEach(()=>{api.read.mockReset();window.history.replaceState({},'','/screens');vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({features:Array.from({length:34},(_,index)=>({properties:{name:`地区-${index}`},geometry:{type:'Polygon',coordinates:[[[110,20],[115,20],[115,25],[110,25],[110,20]]]}}))})}))})
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
 describe('authorized screens',()=>{
- it('shows only server directory and no configuration controls for viewers',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',station_name:'甲基地',slug:'alpha',status:'ACTIVE',published_revision_id:'r'}],total:1});render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'甲基地',level:2})).toBeInTheDocument();expect(screen.queryByText('配置大屏')).not.toBeInTheDocument();expect(screen.getAllByText('打开基地大屏 →')[0]).toHaveAttribute('href','/screens/base/alpha')})
+ it('shows only server directory and no configuration controls for viewers',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',station_name:'甲基地',slug:'alpha',status:'ACTIVE',published_revision_id:'r',source_type:'ADMIN_MANAGED'}],total:1});render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'甲基地',level:2})).toBeInTheDocument();expect(screen.queryByText('配置大屏')).not.toBeInTheDocument();expect(screen.getAllByText('打开基地大屏 →')[0]).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByRole('navigation',{name:'当前页已发布基地快捷入口'}).querySelector('a')).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByText(/管理建档/)).toBeInTheDocument()})
  it('does not offer a broken big-screen link before publication',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',organization_id:'org-a',station_name:'待发布基地',slug:'alpha',status:'ACTIVE',can_configure:true}],total:1});render(<ScreenWorkspace user={{displayName:'公司管理员',roles:['ORG_ADMIN']}} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'待发布基地',level:2})).toBeInTheDocument();expect(screen.queryByText('打开基地大屏 →')).not.toBeInTheDocument();expect(screen.getByText('尚未发布，配置并发布后可打开大屏。')).toBeInTheDocument();expect(screen.getByText('配置大屏')).toHaveAttribute('href','/screen-settings/stations/one')})
  it('clears old directory before loading another page that fails',async()=>{api.read.mockResolvedValueOnce({items:[{station_id:'one',station_name:'甲基地',slug:'alpha'}],total:21}).mockResolvedValueOnce({station_count:1}).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN')).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await screen.findByRole('heading',{name:'甲基地',level:2});fireEvent.click(screen.getByText('下一页'));await screen.findByRole('alert');expect(screen.queryAllByText('甲基地')).toHaveLength(0)})
  it('does not read shared legacy stream or admin snapshot for a fixed screen',async()=>{window.history.replaceState({},'','/screens/base/alpha');api.read.mockRejectedValue(new Error('SCREEN_NOT_FOUND'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('SCREEN_NOT_FOUND'));expect(api.read).toHaveBeenCalledTimes(1);expect(api.read).toHaveBeenCalledWith('/screens/alpha/bootstrap');expect(screen.queryByText('甲基地')).not.toBeInTheDocument()})
@@ -90,6 +90,30 @@ it('can query a published applied channel even when the latest snapshot has no r
  await waitFor(()=>expect(api.read.mock.calls.some(([path])=>String(path).includes('/series?')&&String(path).includes('buckets=48')&&String(path).includes('channel_id=c1'))).toBe(true))
 })
 
+it('shows newest history first, pages detail rows, and reveals both hover guides',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ const start=Date.parse('2026-09-23T00:00:00Z')
+ const items=Array.from({length:22},(_,index)=>({time_from_ms:start+index*900000,time_to_ms:start+(index+1)*900000,value:index+1,minimum:index,maximum:index+2,quality:'GOOD',sample_count:3,source_types:['DEVICE']}))
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['trends'],refresh_seconds:30,trend_hours:6}},available_channels:[{gateway_id:'g1',channel_id:'c1',name:'土壤温度',unit:'℃'}]}:path.endsWith('/snapshot')?{revision_id:'r',observations:[],alerts:[]}:{revision_id:'r',items,aggregated:true,sample_count:66}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ fireEvent.change(await screen.findByLabelText('本站通道'),{target:{value:'g1:c1'}})
+ fireEvent.click(screen.getByText('查询历史'))
+ const summary=await screen.findByText('查看观测明细（22 条，最新在前）')
+ fireEvent.click(summary)
+ const detail=summary.closest('details')!
+ expect(detail.querySelectorAll('tbody tr')).toHaveLength(10)
+ expect(detail.querySelector('tbody tr:first-child td')).toHaveTextContent('13:15')
+ fireEvent.click(screen.getByRole('button',{name:'下一页'}))
+ expect(detail.querySelector('tbody tr:first-child td')).toHaveTextContent('10:45')
+ expect(detail).toHaveTextContent('第 2 / 3 页')
+ const point=document.querySelector('.trend-point')!
+ fireEvent.mouseEnter(point)
+ expect(document.querySelectorAll('.trend-crosshair')).toHaveLength(2)
+ expect(document.querySelector('.trend-tooltip')).toHaveTextContent('样本 3')
+ fireEvent.mouseLeave(document.querySelector('.trend-chart-wrap')!)
+ expect(document.querySelectorAll('.trend-crosshair')).toHaveLength(0)
+})
+
 it('distinguishes an unavailable metric feed from a genuine empty alert list',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:1},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics','alerts'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'UNAVAILABLE',alerts:'NO_DATA',inspections:'DISABLED'},data_truth:'FIELD_UNVERIFIED'}))
@@ -98,6 +122,17 @@ it('distinguishes an unavailable metric feed from a genuine empty alert list',as
  expect(screen.getByText('当前无可展示告警记录。')).toBeInTheDocument()
  expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('本站观测不可用')
  expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('检测档案未启用')
+})
+
+it('puts current observations before old readings and marks the old sample as non-real-time',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ const old=new Date(Date.now()-2*3600000).toISOString(),recent=new Date().toISOString()
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics'],refresh_seconds:30,trend_hours:6}},metrics:[{code:1,name:'旧测点',unit:'℃'},{code:2,name:'新测点',unit:'℃'}]}:{revision_id:'r',observations:[{metric_code:1,value:1,observed_at:old,quality:'SUSPECT'},{metric_code:2,value:2,observed_at:recent,quality:'SUSPECT'}],alerts:[],module_status:{metrics:'OK'}}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ await screen.findByRole('heading',{name:'新测点'})
+ expect([...document.querySelectorAll('.reading h3')].map(node=>node.textContent)).toEqual(['新测点','旧测点'])
+ expect(screen.getByText(/超过 1 小时未更新/)).toBeInTheDocument()
+ expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('1 项近 1 小时 · 1 项较早读数')
 })
 
 it('shows only the published physical channels under their own gateway',async()=>{
@@ -130,5 +165,6 @@ it('labels V2 observations in the saved draft preview using metric metadata',asy
  fireEvent.click(await screen.findByText('预览已保存草稿'))
  expect(await screen.findByRole('heading',{name:'土壤温度'})).toBeInTheDocument()
  expect(screen.queryByRole('heading',{name:'41301'})).not.toBeInTheDocument()
- expect(screen.getByText('传感器 sensor-a')).toBeInTheDocument()
+ expect(screen.getByText('sensor-a').closest('dd')).toHaveTextContent('传感器 sensor-a')
+ expect(screen.getByText(/“质量存疑”表示已收到读数/)).toBeInTheDocument()
 })
