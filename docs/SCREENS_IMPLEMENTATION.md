@@ -63,7 +63,7 @@
 3. `sql/postgresql/screens/001_screens.sql`：大屏持久化、配置权限、CAS/历史及审计。
 4. `sql/postgresql/phone_auth/001_phone_auth.sql`：短信挑战、手机号身份、邀请、受限凭据及用途证明。
 
-追加的本地趋势候选另需 `sql/postgresql/screens/002_channel_trend_summary.sql`，在 `screens/001` 和 `sensor_config/004_channel_telemetry.sql` 之后执行。它只新增受保护的按时间桶汇总 RPC，不回填或改写历史观测；新管理进程会在启动时核验该 RPC 存在。该文件尚未在生产执行。
+追加的趋势候选另需 `sql/postgresql/screens/002_channel_trend_summary.sql`，在 `screens/001` 和 `sensor_config/004_channel_telemetry.sql` 之后执行。它只新增受保护的按时间桶汇总 RPC，不回填或改写历史观测；新管理进程会在启动时核验该 RPC 存在。该文件现已在生产执行并独立复核，但新管理进程与页面尚未部署，阳江趋势仍未发布。
 其聚合口径、权限、回退和本地 PostgreSQL 证据见[高频趋势候选记录](SCREENS_TREND_SUMMARY_20260923.md)。
 
 以上为新增候选 SQL。实施时使用迁移专用主体、备份和隔离恢复演练，不允许应用账号自行执行 DDL，也不在请求失败时自动建表。

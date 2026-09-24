@@ -1,6 +1,6 @@
 # 基地大屏高频趋势：完整时间桶汇总候选
 
-日期：2026-09-23。状态：**仅本地代码、独立 PostgreSQL 与浏览器样例通过；未迁移生产、未改阳江发布配置、未做真实遥测验收。**
+日期：2026-09-23。状态：**生产 `002` 已迁移并独立复核；新服务与页面尚未部署，阳江发布配置未改，真实遥测趋势尚未验收。**
 
 ## 触发与结果
 
@@ -29,8 +29,16 @@
 
 2026-09-23 UTC，阿里云云助手只读预检 `t-gz06xypadokazgg` 确认 IoT 管理服务 active，原归档 SHA 与旧记录一致，`/data` 可用约 94 GB、内存可用约 5.9 GB。数据库只读检查 `t-gz06xypra4if7y8` 显示生产仍**没有**新汇总 RPC；组织/基地/网关/传感器/大屏配置状态记录分别为 `1/12/13/130/1`，阳江仍为 `ACTIVE/FIELD_UNVERIFIED/DEVICE` 且发布修订为 3。
 
-生产执行脚本已准备为 [apply_screen_trend_migration_20260923.sh](../scripts/apply_screen_trend_migration_20260923.sh)，SHA256 `34d1a6ee702dfb554f3fe6020f0ec2c17f444356cefff3291c273b58c468a038`。它检查新备份与候选 SQL 精确哈希、函数尚不存在，执行后复核授权、五项业务数量和管理服务；目前**尚未在正式库执行**。
+生产执行脚本为 [apply_screen_trend_migration_20260923.sh](../scripts/apply_screen_trend_migration_20260923.sh)，SHA256 `34d1a6ee702dfb554f3fe6020f0ec2c17f444356cefff3291c273b58c468a038`。它检查新备份与候选 SQL 精确哈希、函数尚不存在，执行后复核授权、五项业务数量和管理服务；实际生产执行与独立复核见下节。
 
 新一致性 `pg_dump -Fc` 由 `t-gz06xyq17llarr4` 在 IoT ECS 本地生成，归档为 `/data/backups/huahai-screen-trend-20260923T195148Z/huahai_iot.dump`，128915839 字节、权限 `0600`、SHA256 `5527f48edcba6cab84050c53ea68a3efa72b53f0d7da36d88ea8313610df0400`；目录仅 root 可访问。归档目录索引验证通过，管理服务仍 active。没有向本机或网站传输数据库内容。
 
-`t-gz06xyqndflrklc` 在同一 IoT ECS 上以无网络、0.5 CPU、1536 MiB 内存的临时 PostgreSQL 16.15 容器恢复这份归档；仅创建 29 个无登录密码的角色占位，不复制生产凭据。恢复库的五项业务数量仍为 `1/12/13/130/1`，新 RPC 起初不存在。`t-gz06xyr5lp7wge8` 校验候选 SQL SHA256 `29aba0c2886b86014462f0dd71a23b3b71617bbf2146a9a0ced958395e14c43b` 后，**只在隔离恢复库**执行 `002`：函数存在、现有管理服务角色的执行授权存在，五项数量仍未变化，正式管理服务仍 active。候选 SQL 保存在同一 root-only 备份目录，权限 `0600`。截至本节记录时，生产数据库仍未执行 `002`，阳江已发布配置仍未修改。
+`t-gz06xyqndflrklc` 在同一 IoT ECS 上以无网络、0.5 CPU、1536 MiB 内存的临时 PostgreSQL 16.15 容器恢复这份归档；仅创建 29 个无登录密码的角色占位，不复制生产凭据。恢复库的五项业务数量仍为 `1/12/13/130/1`，新 RPC 起初不存在。`t-gz06xyr5lp7wge8` 校验候选 SQL SHA256 `29aba0c2886b86014462f0dd71a23b3b71617bbf2146a9a0ced958395e14c43b` 后，**只在隔离恢复库**执行 `002`：函数存在、现有管理服务角色的执行授权存在，五项数量仍未变化，正式管理服务仍 active。候选 SQL 保存在同一 root-only 备份目录，权限 `0600`。这一步完成时生产库仍未执行 `002`。
+
+## 生产迁移与独立复核
+
+用户针对正式库 `002` 操作再次确认后，云助手只读预检 `t-gz06xzrl7lspnnk` 在目标 IoT ECS `i-7xvg1vup3yrr8lq2nzoc` 核对新备份与 SQL 的上述 SHA、四份生产源码 SHA、函数原先不存在、业务数量 `1/12/13/130/1`、阳江 `ACTIVE/FIELD_UNVERIFIED/DEVICE` 与管理服务 active。临时恢复容器仍在运行，未与正式数据库混用。
+
+云助手 `t-gz06xzs3epdk000` 执行了与本地脚本**逐字相同且 SHA256 相同**的命令，目标只有该 IoT ECS；执行完成且退出码 0，返回 `MIGRATION_002_APPLIED`、新函数/现有管理登录角色执行授权 `t|t`、业务数量仍为 `1/12/13/130/1`，管理服务 active。root-only 执行日志 `/data/backups/huahai-screen-trend-20260923T195148Z/002-migration-apply.log` 的 SHA256 为 `9e91c2689fdc26ff2b35c8b0d0bf30778b5dd66974cbd37fcf28fbde613e8ca3`。
+
+独立只读复核 `t-gz06xzs7znqnv9c` 再次确认函数与授权均为 `t`、日志 SHA 和五项业务数量一致；阳江当前发布修订仍为 `b28f79d9-f365-4244-89ae-e3b2254d6c1a`，共 3 个修订，已发布模块仍只有 `overview/metrics/devices/alerts`，管理服务 active。**此证据只证明迁移与配置未变；新服务/页面、受保护真实通道查询及趋势发布仍待完成。**
