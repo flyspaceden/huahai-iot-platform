@@ -52,7 +52,7 @@ it('does not draw an incomplete trend when the window exceeds the limit',async()
  const retryPath=api.read.mock.calls.filter(([path])=>String(path).includes('/series?'))[1][0] as string
  const retryQuery=new URLSearchParams(retryPath.split('?')[1])
  expect((Date.parse(retryQuery.get('time_to')!)-Date.parse(retryQuery.get('time_from')!))/3600000).toBeCloseTo(1,2)
- expect(await screen.findByText('最近 1 小时')).toBeInTheDocument()
+ expect(screen.getByLabelText('趋势时间范围')).toHaveValue('1')
  expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
 })
 
@@ -69,6 +69,14 @@ it('uses bounded V2 buckets and leaves an empty bucket as a line gap',async()=>{
  expect(request).toContain('buckets=48')
  expect(document.querySelectorAll('.trend-chart polyline')).toHaveLength(2)
  expect(document.querySelectorAll('.trend-chart circle')).toHaveLength(4)
+ fireEvent.change(screen.getByLabelText('趋势时间范围'),{target:{value:'24'}})
+ expect(screen.queryByRole('img',{name:'所选物理通道历史趋势'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByText('查询历史'))
+ await waitFor(()=>expect(api.read.mock.calls.filter(([path])=>String(path).includes('/series?'))).toHaveLength(2))
+ const second=api.read.mock.calls.filter(([path])=>String(path).includes('/series?'))[1][0] as string
+ const parameters=new URLSearchParams(second.split('?')[1])
+ expect((Date.parse(parameters.get('time_to')!)-Date.parse(parameters.get('time_from')!))/3600000).toBeCloseTo(24,2)
+ expect(parameters.get('buckets')).toBe('48')
 })
 
 it('can query a published applied channel even when the latest snapshot has no reading',async()=>{

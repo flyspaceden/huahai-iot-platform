@@ -180,7 +180,8 @@ function Trend({slug,hours,observations,revision,metrics=[],channels=[]}:{slug:s
   return <div className="trend-content">
     <div className="trend-toolbar">
       <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {display(o.channel_id??o.sensor_id)}</option>)}</select></label>
-      <button disabled={busy||!selectedValid} onClick={()=>{void load()}}>查询历史</button><span>最近 {windowHours} 小时</span>
+      <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value))}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
+      <button disabled={busy||!selectedValid} onClick={()=>{void load()}}>查询历史</button>
     </div>
     {error&&<p role="alert">{error}</p>}
     {tooLarge&&windowHours>1&&<button disabled={busy} onClick={()=>{void load(1)}}>改查最近 1 小时</button>}
