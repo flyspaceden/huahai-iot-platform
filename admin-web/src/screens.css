@@ -10,6 +10,57 @@
 .screen-editor{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;margin:30px 0}
 .screen-editor label{display:flex;flex-direction:column;gap:8px}
 .screen-editor fieldset label{display:block}
+.screen-settings-heading{display:flex;align-items:end;justify-content:space-between;gap:20px}
+.screen-settings-heading h1{margin:4px 0 0}
+.screen-settings-heading-actions{display:flex;align-items:center;gap:12px}
+.screen-config-intro{max-width:78ch;margin:10px 0 18px;color:#526f65;line-height:1.6}
+.screen-settings-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 22px;padding:13px 16px;border:1px solid #bed4c7;border-radius:7px;background:#eaf3ed}
+.screen-settings-status span{padding:5px 9px;border-radius:4px;background:#fff;color:#235845;font-size:13px;font-weight:600}
+.screen-settings-status a{margin-left:auto;font-size:13px;font-weight:600}
+.screen-config-editor{display:grid;gap:18px;margin-bottom:18px}
+.screen-config-panel{min-width:0;padding:22px;border:1px solid #c8d9d0;border-radius:8px;background:#fff}
+.screen-config-panel h2{margin:0 0 16px;font-size:22px;color:#1e493b}
+.screen-config-panel>p{margin:0 0 16px;color:#526f65;line-height:1.55}
+.screen-config-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 20px}
+.screen-config-fields label{display:grid;gap:7px;min-width:0;color:#335b4b;font-size:13px;font-weight:600}
+.screen-config-fields input,.screen-config-fields select{width:100%;min-width:0}
+.screen-config-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+.screen-config-choices fieldset{min-width:0;margin:0;padding:16px;border:1px solid #d0dfd5;border-radius:6px}
+.screen-config-choices legend{padding:0 6px;color:#235845;font-size:15px;font-weight:650}
+.screen-config-choice-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 12px}
+.screen-config-choice-list label,.screen-config-modes label{display:flex;align-items:flex-start;gap:8px;min-width:0;color:#315246;font-size:13px;line-height:1.45;cursor:pointer}
+.screen-config-choice-list input,.screen-config-modes input{flex:none;margin:2px 0 0}
+.screen-config-choice-list small{display:block;margin-top:2px;color:#607b6c;font-size:11px;overflow-wrap:anywhere}
+.screen-config-modes{display:flex;gap:12px 20px;flex-wrap:wrap;margin:2px 0 15px;padding-bottom:13px;border-bottom:1px solid #dce8df}
+.screen-config-hint{margin:0 0 10px;color:#607b6c;font-size:12px}
+.screen-config-order{display:grid;gap:6px}
+.screen-config-order>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 8px;border-radius:4px;background:#f1f6f2;color:#315246;font-size:13px}
+.screen-config-order button{padding:3px 8px;font-size:12px}
+.screen-config-warning{margin:8px 0!important;color:#8b4b0b!important;font-size:12px;line-height:1.5}
+.screen-config-actions{display:flex;flex-wrap:wrap;gap:10px}
+.screen-config-save,.screen-config-publish{margin:18px 0}
+.screen-config-preview{margin:18px 0;border:1px solid #c8d9d0;border-radius:7px;background:#fff}
+.screen-config-preview summary{padding:14px 18px;color:#235845;font-weight:600;cursor:pointer}
+.screen-config-preview-window{max-height:600px;overflow:auto;border-top:1px solid #c8d9d0}
+.screen-config-preview .screen-view{margin:0;border:0}
+.screen-config-publish details{margin:10px 0 18px}
+.screen-config-publish summary{color:#286149;cursor:pointer}
+.screen-config-publish table{display:block;max-width:100%;overflow:auto;border-collapse:collapse;margin-top:10px;font-size:13px}
+.screen-config-publish th,.screen-config-publish td{padding:8px 12px;border-bottom:1px solid #dce8df;text-align:left;vertical-align:top}
+.screen-config-reason{display:grid;gap:8px;max-width:650px;margin:16px 0;color:#315246;font-size:13px;font-weight:600}
+.screen-config-publish>small{display:block;margin-top:10px;color:#607b6c}
+.screen-config-history{margin:24px 0}
+.screen-config-history h2{margin:0 0 5px;font-size:22px}
+.screen-config-history>p{margin:0 0 15px;color:#607b6c;font-size:13px}
+.screen-config-history>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.screen-config-history article{display:flex;justify-content:space-between;align-items:start;gap:12px;padding:15px;border:1px solid #c8d9d0;border-radius:6px;background:#fff}
+.screen-config-history strong{display:block;color:#1e493b;font-size:14px}
+.screen-config-history strong span{margin-left:7px;padding:2px 5px;border-radius:3px;background:#e1f1e6;color:#286149;font-size:11px}
+.screen-config-history small{display:block;margin:5px 0;color:#607b6c}
+.screen-config-history article p{margin:0;color:#315246;font-size:13px}
+.screen-config-history article button{flex:none;font-size:12px}
+@media(max-width:900px){.screen-config-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.screen-config-choices{grid-template-columns:1fr}}
+@media(max-width:600px){.screen-settings-heading{align-items:start;flex-direction:column}.screen-config-fields{grid-template-columns:1fr}.screen-config-panel{padding:16px}.screen-settings-status a{margin-left:0}.screen-config-choice-list{grid-template-columns:1fr}.screen-config-history article{flex-direction:column}}
 .phone-change{position:fixed;z-index:1000;inset:10vh max(16px,calc((100vw - 600px)/2)) auto;background:white;border:1px solid #c7d4ca;box-shadow:0 18px 80px #14251b44;padding:28px;max-height:80vh;overflow:auto}
 .phone-change label{display:block;margin:16px 0}
 .phone-change input{display:block;width:100%}

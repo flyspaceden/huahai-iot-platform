@@ -168,3 +168,48 @@ it('labels V2 observations in the saved draft preview using metric metadata',asy
  expect(screen.getByText('sensor-a').closest('dd')).toHaveTextContent('传感器 sensor-a')
  expect(screen.getByText(/“质量存疑”表示已收到读数/)).toBeInTheDocument()
 })
+
+it('requires an explicit physical channel before saving selected-only mode',async()=>{
+ window.history.replaceState({},'','/screen-settings/stations/base-a')
+ const config={...{schema_version:1,title:'甲基地',company_name:'甲公司',footer:'',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics'],metric_codes:[],channel_refs:[],refresh_seconds:30,trend_hours:6}}
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/screen-draft')?{screen:{station_name:'甲基地',organization_id:'org-a',version:1},draft:{version:1,config},available_channels:[{gateway_id:'g1',channel_id:'c1',name:'土壤温度',unit:'℃'}],metrics:[]}: {items:[]}))
+ api.mutate.mockReset();api.mutate.mockResolvedValue({})
+ render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+ expect(await screen.findByRole('radio',{name:'展示全部已应用通道'})).toBeChecked()
+ fireEvent.click(screen.getByRole('radio',{name:'只展示所选通道'}))
+ expect(screen.getByText('请至少选择一条物理通道后保存。')).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'保存草稿'})).toBeDisabled()
+ expect(screen.getByRole('button',{name:'预览已保存草稿'})).toBeDisabled()
+ fireEvent.click(screen.getByRole('checkbox',{name:/土壤温度 ·/}))
+ expect(screen.getByRole('button',{name:'保存草稿'})).toBeEnabled()
+ fireEvent.click(screen.getByRole('button',{name:'保存草稿'}))
+ await waitFor(()=>expect(api.mutate).toHaveBeenCalledWith('/stations/base-a/screen-draft','PATCH',expect.objectContaining({config:expect.objectContaining({channel_refs:[{gateway_id:'g1',channel_id:'c1'}]})})))
+})
+
+it('loads existing selected channels and can explicitly restore all-channel mode',async()=>{
+ window.history.replaceState({},'','/screen-settings/stations/base-a')
+ const config={schema_version:1,title:'甲基地',company_name:'甲公司',footer:'',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics'],metric_codes:[],channel_refs:[{gateway_id:'g1',channel_id:'c1'}],refresh_seconds:30,trend_hours:6}
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/screen-draft')?{screen:{station_name:'甲基地',organization_id:'org-a',version:1,published_revision_id:'r2',slug:'base-a'},draft:{version:2,config},available_channels:[{gateway_id:'g1',channel_id:'c1',name:'土壤温度'}],metrics:[]}: {items:[{revision_id:'r1',revision_no:1,config,published_at:'2026-09-23T00:00:00Z'},{revision_id:'r2',revision_no:2,config,published_at:'2026-09-24T04:00:00Z'}]}))
+ api.mutate.mockReset();api.mutate.mockResolvedValue({})
+ render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+ expect(await screen.findByRole('radio',{name:'只展示所选通道'})).toBeChecked()
+ expect(screen.getByLabelText('大屏配置状态')).toHaveTextContent('当前播放：第 2 版')
+ expect(screen.getByText(/2026\/09\/24 12:00/)).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('radio',{name:'展示全部已应用通道'}))
+ expect(screen.getByRole('button',{name:'保存草稿'})).toBeEnabled()
+ fireEvent.click(screen.getByRole('button',{name:'保存草稿'}))
+ await waitFor(()=>expect(api.mutate).toHaveBeenCalledWith('/stations/base-a/screen-draft','PATCH',expect.objectContaining({config:expect.objectContaining({channel_refs:[]})})))
+})
+
+it('does not discard an unsaved draft when reread is cancelled',async()=>{
+ window.history.replaceState({},'','/screen-settings/stations/base-a')
+ const config={schema_version:1,title:'甲基地',company_name:'甲公司',footer:'',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics'],metric_codes:[],channel_refs:[],refresh_seconds:30,trend_hours:6}
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/screen-draft')?{screen:{station_name:'甲基地',organization_id:'org-a',version:1},draft:{version:1,config},available_channels:[],metrics:[]}: {items:[]}))
+ const confirm=vi.fn().mockReturnValue(false);vi.stubGlobal('confirm',confirm)
+ render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+ fireEvent.change(await screen.findByRole('textbox',{name:'大屏标题'}),{target:{value:'未保存的新标题'}})
+ fireEvent.click(screen.getByRole('button',{name:'重新读取'}))
+ expect(confirm).toHaveBeenCalledOnce()
+ expect(api.read).toHaveBeenCalledTimes(2)
+ expect(screen.getByRole('textbox',{name:'大屏标题'})).toHaveValue('未保存的新标题')
+})

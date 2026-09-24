@@ -218,16 +218,117 @@ function Trend({slug,hours,observations,revision,metrics=[],channels=[]}:{slug:s
     {selectedValid&&rows.length>0&&<details className="trend-details"><summary>查看观测明细（{rows.length} 条，最新在前）</summary><table><thead><tr><th>采样或桶起始（北京时间）</th><th>数值 / 均值</th><th>桶内最小 / 最大</th><th>样本数</th><th>质量</th><th>来源</th></tr></thead><tbody>{visibleRows.map((r,i)=><tr key={`${rowTime(r)}-${i}`}><td>{typeof r.time_from_ms==='number'?localTime(new Date(r.time_from_ms).toISOString()):localTime(r.observed_at)}</td><td>{display(r.value)}</td><td>{r.minimum!=null||r.maximum!=null?`${display(r.minimum)} / ${display(r.maximum)}`:'—'}</td><td>{display(r.sample_count??1)}</td><td>{qualityText(r.quality)}</td><td>{Array.isArray(r.source_types)?r.source_types.map(sourceText).join('、')||'无有效观测':sourceText(r.source_type)}</td></tr>)}</tbody></table><div className="trend-pagination"><span>第 {page} / {pageCount} 页 · 每页 {pageSize} 条</span><button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><button type="button" disabled={page===pageCount} onClick={()=>setPage(p=>p+1)}>下一页</button></div></details>}
   </div>
 }
-function ConfigEditor({value,onChange,channels=[],metrics=[]}:{value:Config;onChange:(v:Config)=>void;channels?:Channel[];metrics?:Metric[]}) {
- const field=(key:keyof Config,v:unknown)=>onChange({...value,[key]:v})
- return <div className="screen-editor">{(['title','company_name','footer'] as const).map((k,i)=><label key={k}>{['大屏标题','公司名称','页脚'][i]}<input value={value[k]} maxLength={200} onChange={e=>field(k,e.target.value)}/></label>)}<label>主题<select value={value.theme} onChange={e=>field('theme',e.target.value)}><option value="forest">田野绿</option><option value="ocean">海洋蓝</option><option value="slate">石墨灰</option></select></label><label>字号<select value={value.font_size} onChange={e=>field('font_size',e.target.value)}><option value="normal">标准</option><option value="large">大字</option></select></label><label>布局<select value={value.layout} onChange={e=>field('layout',e.target.value)}><option value="standard">标准</option><option value="wide">宽屏</option></select></label><label>刷新间隔<select value={value.refresh_seconds} onChange={e=>field('refresh_seconds',Number(e.target.value))}>{[15,30,60].map(n=><option key={n} value={n}>{n} 秒</option>)}</select></label><label>趋势时间窗<select value={value.trend_hours} onChange={e=>field('trend_hours',Number(e.target.value))}>{[1,6,24].map(n=><option key={n} value={n}>{n} 小时</option>)}</select></label><fieldset><legend>展示模块</legend>{Object.entries(labels).map(([k,l])=><label key={k}><input type="checkbox" checked={value.modules.includes(k)} onChange={e=>field('modules',e.target.checked?[...value.modules,k]:value.modules.filter(m=>m!==k))}/>{l}</label>)}</fieldset><fieldset><legend>已启用模块顺序</legend>{value.modules.map((m,i)=><div key={m}>{labels[m]||m}<button type="button" disabled={i===0} onClick={()=>{const modules=[...value.modules];[modules[i-1],modules[i]]=[modules[i],modules[i-1]];field('modules',modules)}}>上移</button></div>)}</fieldset>{channels.length>0&&<fieldset><legend>本站已应用通道（未勾选表示全部可用通道）</legend>{channels.map(c=><label key={`${c.gateway_id}:${c.channel_id}`}><input type="checkbox" checked={value.channel_refs?.some(r=>r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id)??false} onChange={e=>field('channel_refs',e.target.checked?[...(value.channel_refs||[]),{gateway_id:c.gateway_id,channel_id:c.channel_id}]:(value.channel_refs||[]).filter(r=>!(r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id)))}/>{c.name||c.channel_id} · {c.metric_code} {c.unit} · 网关 {c.gateway_id}</label>)}</fieldset>}{metrics.length>0&&<fieldset><legend>传统传感器指标（不选则显示全部可用指标）</legend>{metrics.map(m=><label key={m.code}><input type="checkbox" checked={value.metric_codes.includes(m.code)} onChange={e=>field('metric_codes',e.target.checked?[...value.metric_codes,m.code]:value.metric_codes.filter(c=>c!==m.code))}/>{m.name} · {m.unit}</label>)}</fieldset>}</div>
+type SelectionMode = 'all' | 'selected'
+function ConfigEditor({value,onChange,channels=[],metrics=[],channelMode,metricMode,onChannelMode,onMetricMode}: {value:Config;onChange:(v:Config)=>void;channels?:Channel[];metrics?:Metric[];channelMode:SelectionMode;metricMode:SelectionMode;onChannelMode:(mode:SelectionMode)=>void;onMetricMode:(mode:SelectionMode)=>void}) {
+  const field=(key:keyof Config,v:unknown)=>onChange({...value,[key]:v})
+  return <div className="screen-config-editor">
+    <section className="screen-config-panel" aria-labelledby="screen-config-basics">
+      <h2 id="screen-config-basics">1 外观与刷新</h2>
+      <div className="screen-config-fields">
+        {(['title','company_name','footer'] as const).map((key,index)=><label key={key}>{['大屏标题','公司名称','页脚'][index]}<input value={value[key]} maxLength={200} onChange={event=>field(key,event.target.value)}/></label>)}
+        <label>主题<select value={value.theme} onChange={event=>field('theme',event.target.value)}><option value="forest">田野绿</option><option value="ocean">海洋蓝</option><option value="slate">石墨灰</option></select></label>
+        <label>字号<select value={value.font_size} onChange={event=>field('font_size',event.target.value)}><option value="normal">标准</option><option value="large">大字</option></select></label>
+        <label>布局<select value={value.layout} onChange={event=>field('layout',event.target.value)}><option value="standard">标准</option><option value="wide">宽屏</option></select></label>
+        <label>刷新间隔<select value={value.refresh_seconds} onChange={event=>field('refresh_seconds',Number(event.target.value))}>{[15,30,60].map(seconds=><option key={seconds} value={seconds}>{seconds} 秒</option>)}</select></label>
+        <label>趋势时间窗<select value={value.trend_hours} onChange={event=>field('trend_hours',Number(event.target.value))}>{[1,6,24].map(hours=><option key={hours} value={hours}>{hours} 小时</option>)}</select></label>
+      </div>
+    </section>
+    <section className="screen-config-panel" aria-labelledby="screen-config-content">
+      <h2 id="screen-config-content">2 栏目与测点</h2>
+      <div className="screen-config-choices">
+        <fieldset><legend>展示栏目</legend><div className="screen-config-choice-list">{Object.entries(labels).map(([key,label])=><label key={key}><input type="checkbox" checked={value.modules.includes(key)} onChange={event=>field('modules',event.target.checked?[...value.modules,key]:value.modules.filter(module=>module!==key))}/>{label}</label>)}</div></fieldset>
+        <fieldset><legend>播放顺序</legend><p className="screen-config-hint">上方勾选的栏目按此顺序展示。</p><div className="screen-config-order">{value.modules.map((module,index)=><div key={module}><span>{labels[module]||module}</span><button type="button" disabled={index===0} onClick={()=>{const modules=[...value.modules];[modules[index-1],modules[index]]=[modules[index],modules[index-1]];field('modules',modules)}}>上移</button></div>)}</div></fieldset>
+        {channels.length>0&&<fieldset><legend>物理通道</legend><div className="screen-config-modes"><label><input type="radio" name="screen-channel-mode" checked={channelMode==='all'} onChange={()=>onChannelMode('all')}/>展示全部已应用通道</label><label><input type="radio" name="screen-channel-mode" checked={channelMode==='selected'} onChange={()=>onChannelMode('selected')}/>只展示所选通道</label></div>{channelMode==='selected'&&<><div className="screen-config-choice-list">{channels.map(channel=><label key={`${channel.gateway_id}:${channel.channel_id}`}><input type="checkbox" checked={value.channel_refs?.some(ref=>ref.gateway_id===channel.gateway_id&&ref.channel_id===channel.channel_id)??false} onChange={event=>field('channel_refs',event.target.checked?[...(value.channel_refs||[]),{gateway_id:channel.gateway_id,channel_id:channel.channel_id}]:(value.channel_refs||[]).filter(ref=>!(ref.gateway_id===channel.gateway_id&&ref.channel_id===channel.channel_id)))}/><span>{channel.name||channel.channel_id} · {channel.metric_code} {channel.unit}<small>网关 {shortIdentifier(channel.gateway_id)}</small></span></label>)}</div>{!value.channel_refs?.length&&<p className="screen-config-warning" role="alert">请至少选择一条物理通道后保存。</p>}</>}</fieldset>}
+        {metrics.length>0&&<fieldset><legend>传统传感器指标</legend><div className="screen-config-modes"><label><input type="radio" name="screen-metric-mode" checked={metricMode==='all'} onChange={()=>onMetricMode('all')}/>展示全部可用指标</label><label><input type="radio" name="screen-metric-mode" checked={metricMode==='selected'} onChange={()=>onMetricMode('selected')}/>只展示所选指标</label></div>{metricMode==='selected'&&<><div className="screen-config-choice-list">{metrics.map(metric=><label key={metric.code}><input type="checkbox" checked={value.metric_codes.includes(metric.code)} onChange={event=>field('metric_codes',event.target.checked?[...value.metric_codes,metric.code]:value.metric_codes.filter(code=>code!==metric.code))}/>{metric.name} · {metric.unit}</label>)}</div>{!value.metric_codes.length&&<p className="screen-config-warning" role="alert">请至少选择一项传统传感器指标后保存。</p>}</>}</fieldset>}
+      </div>
+    </section>
+  </div>
+}
+const configFieldNames:Record<string,string>={title:'大屏标题',company_name:'公司名称',footer:'页脚',theme:'主题',font_size:'字号',layout:'布局',modules:'展示栏目',metric_codes:'传统传感器指标',channel_refs:'物理通道',refresh_seconds:'刷新间隔',trend_hours:'趋势时间窗',schema_version:'配置格式'}
+const publishedTime=(value:string)=>Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)):'时间待核验'
+function configValueText(key:string,value:unknown) {
+  if(key==='modules'&&Array.isArray(value))return value.map(module=>labels[String(module)]||String(module)).join('、')||'未启用'
+  if(key==='channel_refs'&&Array.isArray(value))return value.length?value.length+' 条物理通道':'全部已应用通道'
+  if(key==='metric_codes'&&Array.isArray(value))return value.length?value.length+' 项传统指标':'全部可用指标'
+  if(key==='theme')return ({forest:'田野绿',ocean:'海洋蓝',slate:'石墨灰'} as Record<string,string>)[String(value)]||display(value)
+  if(key==='font_size')return value==='large'?'大字':'标准'
+  if(key==='layout')return value==='wide'?'宽屏':'标准'
+  return display(value)
 }
 function ScreenSettings({kind,id}:{kind:string;id:string}) {
- const company=kind==='organizations'; const prefix=`/${kind}/${encodeURIComponent(id)}`; const endpoint=company?`${prefix}/screen-profile`:`${prefix}/screen-draft`
- const [config,setConfig]=useState<Config>(defaults);const [record,setRecord]=useState<Draft|null>(null);const [version,setVersion]=useState(0);const [history,setHistory]=useState<Revision[]>([]);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [loaded,setLoaded]=useState(false);const [preview,setPreview]=useState<Config|null>(null);const [previewData,setPreviewData]=useState<Snapshot|undefined>();const [previewStation,setPreviewStation]=useState<Record<string,unknown>|undefined>();const [reason,setReason]=useState('');const [saved,setSaved]=useState('')
- const load=async()=>{setError('');setPreview(null);try{if(company){const r=await adminApi.read<{version:number;config:Config}>(endpoint);setConfig(r.config);setVersion(r.version);setSaved(JSON.stringify(r.config))}else{const r=await adminApi.read<Draft>(endpoint);setRecord(r);setConfig(r.draft.config);setVersion(r.draft.version);setSaved(JSON.stringify(r.draft.config));const h=await adminApi.read<{items:Revision[]}>(`${prefix}/screen-revisions`);setHistory(h.items)}setLoaded(true)}catch(e){setLoaded(false);setRecord(null);setHistory([]);setError(message(e))}}
- useEffect(()=>{void load()},[endpoint])
- const action=async(task:()=>Promise<void>)=>{setBusy(true);setError('');setNotice('');try{await task()}catch(e){setPreview(null);setError(message(e))}finally{setBusy(false)}}
- const dirty=JSON.stringify(config)!==saved
- return <main className="screens-main"><h1>{company?'公司品牌与默认模板':'基地大屏配置'}</h1><p>{company?'这里配置公司品牌与基地默认模板，不是独立播放的公司大屏。模板发布后，各基地仍需分别采用、预览和发布。':'修改草稿不会影响已发布大屏。公司模板更新后，基地需要单独预览、发布。'}</p>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<button onClick={()=>{void load()}}>重新读取</button>{loaded&&<><ConfigEditor metrics={record?.metrics} channels={record?.available_channels} value={config} onChange={v=>{setConfig(v);setPreview(null)}}/><div className="screen-actions"><button disabled={busy||(!dirty&&version>0)} onClick={()=>void action(async()=>{await adminApi.mutate(endpoint,'PATCH',{expected_version:version,config});await load();setNotice('草稿已保存')})}>保存草稿</button>{!company&&<button disabled={busy||dirty} onClick={()=>void action(async()=>{const p=await adminApi.read<{published_revision_id:string|null;revisions:Revision[]}>(`/organizations/${record?.screen.organization_id}/screen-profile`);const r=p.revisions.find(r=>r.revision_id===p.published_revision_id);if(!r)throw new Error('公司尚未发布模板');setConfig({...r.config,title:record?.screen.station_name||config.title,metric_codes:config.metric_codes,channel_refs:config.channel_refs||[]});setPreview(null);setNotice('已载入公司已发布模板，请核对、保存草稿并预览后发布。')})}>采用公司已发布模板</button>}{!company&&<button disabled={busy||dirty} onClick={()=>void action(async()=>{const p=await adminApi.mutate<Draft & {snapshot:Snapshot;station:Record<string,unknown>}>(`${prefix}/screen-preview`,'POST',{});setPreview(p.draft.config);setPreviewData(p.snapshot);setPreviewStation(p.station)})}>预览已保存草稿</button>}</div><label>发布或回滚原因<input value={reason} onChange={e=>setReason(e.target.value)}/></label>{!company&&<details><summary>与当前发布版本的差异</summary><table><thead><tr><th>配置项</th><th>当前发布</th><th>草稿</th></tr></thead><tbody>{Object.keys(config).filter(k=>JSON.stringify(history.find(r=>r.revision_id===record?.screen.published_revision_id)?.config[k as keyof Config])!==JSON.stringify(config[k as keyof Config])).map(k=><tr key={k}><td>{k}</td><td>{display(history.find(r=>r.revision_id===record?.screen.published_revision_id)?.config[k as keyof Config])}</td><td>{display(config[k as keyof Config])}</td></tr>)}</tbody></table></details>}<p>当前草稿版本 {version}。发布会将上方已保存配置整体替换当前发布版本。</p><button disabled={busy||dirty||version===0||!reason.trim()||(!company&&!preview)} onClick={()=>void action(async()=>{await adminApi.mutate(company?`${endpoint}/publish`:`${prefix}/screen-publish`,'POST',company?{expected_version:version,reason}:{expected_draft_version:version,expected_screen_version:record?.screen.version,reason});await load();setNotice('配置已发布')})}>确认发布已保存配置</button>{preview&&<ScreenView config={preview} station={record?.screen.station_name||'当前基地'} snapshot={previewData} stationDetails={previewStation} metrics={record?.metrics} channels={record?.available_channels} preview/>}{!company&&<section><h2>发布历史</h2>{history.map(r=><article key={r.revision_id}><p>版本 {r.revision_no} · {r.published_at} · {r.config.title}</p><button disabled={busy||!reason.trim()} onClick={()=>void action(async()=>{await adminApi.mutate(`${prefix}/screen-rollback`,'POST',{revision_id:r.revision_id,expected_screen_version:record?.screen.version,reason});await load();setNotice('已从历史内容创建新的发布版本')})}>回滚到此配置</button></article>)}</section>}</>}</main>
+  const company=kind==='organizations'
+  const prefix='/'+kind+'/'+encodeURIComponent(id)
+  const endpoint=company?prefix+'/screen-profile':prefix+'/screen-draft'
+  const [config,setConfig]=useState<Config>(defaults)
+  const [record,setRecord]=useState<Draft|null>(null)
+  const [version,setVersion]=useState(0)
+  const [history,setHistory]=useState<Revision[]>([])
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [loaded,setLoaded]=useState(false)
+  const [preview,setPreview]=useState<Config|null>(null)
+  const [previewData,setPreviewData]=useState<Snapshot|undefined>()
+  const [previewStation,setPreviewStation]=useState<Record<string,unknown>|undefined>()
+  const [reason,setReason]=useState('')
+  const [saved,setSaved]=useState('')
+  const [modes,setModes]=useState<{channels:SelectionMode;metrics:SelectionMode}>({channels:'all',metrics:'all'})
+
+  const load=async()=>{
+    setError('');setLoaded(false);setPreview(null);setPreviewData(undefined);setPreviewStation(undefined)
+    try{
+      if(company){
+        const result=await adminApi.read<{version:number;config:Config}>(endpoint)
+        setRecord(null);setHistory([]);setConfig(result.config);setVersion(result.version);setSaved(JSON.stringify(result.config))
+        setModes({channels:'all',metrics:'all'})
+      }else{
+        const result=await adminApi.read<Draft>(endpoint)
+        const revisions=await adminApi.read<{items:Revision[]}>(prefix+'/screen-revisions')
+        setRecord(result);setConfig(result.draft.config);setVersion(result.draft.version);setSaved(JSON.stringify(result.draft.config));setHistory(revisions.items)
+        setModes({channels:result.draft.config.channel_refs?.length?'selected':'all',metrics:result.draft.config.metric_codes.length?'selected':'all'})
+      }
+      setLoaded(true)
+    }catch(cause){setRecord(null);setHistory([]);setError(message(cause))}
+  }
+  useEffect(()=>{void load()},[endpoint])
+  const action=async(task:()=>Promise<void>)=>{
+    setBusy(true);setError('');setNotice('')
+    try{await task()}catch(cause){setPreview(null);setError(message(cause))}finally{setBusy(false)}
+  }
+  const updateConfig=(next:Config)=>{setConfig(next);setPreview(null);setNotice('')}
+  const updateMode=(which:'channels'|'metrics',mode:SelectionMode)=>{
+    setModes(current=>({...current,[which]:mode}))
+    if(mode==='all')updateConfig({...config,[which==='channels'?'channel_refs':'metric_codes']:[]})
+    else setPreview(null)
+  }
+  const pendingChannels=modes.channels==='selected'&&Boolean(record?.available_channels?.length)&&!config.channel_refs?.length
+  const pendingMetrics=modes.metrics==='selected'&&Boolean(record?.metrics?.length)&&!config.metric_codes.length
+  const pendingSelection=pendingChannels||pendingMetrics
+  const dirty=JSON.stringify(config)!==saved
+  useEffect(()=>{
+    if(!dirty&&!pendingSelection)return
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''}
+    window.addEventListener('beforeunload',warn)
+    return()=>window.removeEventListener('beforeunload',warn)
+  },[dirty,pendingSelection])
+  const reread=()=>{if((dirty||pendingSelection)&&!window.confirm('重新读取会丢失尚未保存的修改，确定继续吗？'))return;void load()}
+  const currentRevision=history.find(item=>item.revision_id===record?.screen.published_revision_id)
+  const changedKeys=currentRevision?Object.keys(config).filter(key=>JSON.stringify(currentRevision.config[key as keyof Config])!==JSON.stringify(config[key as keyof Config])):[]
+  const canSave=!busy&&!pendingSelection&&(dirty||version===0)
+  const canPreview=!company&&!busy&&!pendingSelection&&!dirty&&version>0
+  const canPublish=!busy&&!pendingSelection&&!dirty&&version>0&&Boolean(reason.trim())&&(company||Boolean(preview))
+
+  return <main className="screens-main screen-settings-page">
+    <header className="screen-settings-heading"><div><p className="eyebrow">{company?'公司默认模板':'独立基地大屏'}</p><h1>{company?'公司品牌与默认模板':'基地大屏配置'}</h1></div><div className="screen-settings-heading-actions"><a href="/screens">返回基地目录</a><button type="button" disabled={busy} onClick={reread}>重新读取</button></div></header>
+    <p className="screen-config-intro">{company?'公司模板供基地采用，不是独立播放的公司大屏；模板发布不会自动覆盖各基地。':'修改草稿不会影响当前播放；保存后须预览，再填写原因发布。'}</p>
+    {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+    {loaded&&<>
+      <div className="screen-settings-status" aria-label="大屏配置状态"><span>{company?'公司模板':currentRevision?'当前播放：第 '+currentRevision.revision_no+' 版':'尚未发布'}</span><span>草稿：第 {version} 版 · {pendingSelection?'测点选择未完成':dirty?'有未保存修改':'已保存'}</span>{!company&&<span>预览：{preview?'已完成':'待完成'}</span>}{currentRevision&&record?.screen.slug&&<a href={'/screens/base/'+encodeURIComponent(record.screen.slug)}>查看当前播放大屏</a>}</div>
+      <ConfigEditor value={config} onChange={updateConfig} metrics={record?.metrics} channels={record?.available_channels} channelMode={modes.channels} metricMode={modes.metrics} onChannelMode={mode=>updateMode('channels',mode)} onMetricMode={mode=>updateMode('metrics',mode)}/>
+      <section className="screen-config-panel screen-config-save" aria-labelledby="screen-config-save-title"><h2 id="screen-config-save-title">3 保存与预览</h2><p>先保存草稿；基地大屏预览只读取已保存的版本。</p>{pendingSelection&&<p className="screen-config-warning">请完成上方测点选择后保存。</p>}<div className="screen-config-actions"><button type="button" disabled={!canSave} onClick={()=>void action(async()=>{await adminApi.mutate(endpoint,'PATCH',{expected_version:version,config});await load();setNotice('草稿已保存')})}>保存草稿</button>{!company&&<button type="button" disabled={busy||dirty||pendingSelection} onClick={()=>void action(async()=>{const profile=await adminApi.read<{published_revision_id:string|null;revisions:Revision[]}>( '/organizations/'+record?.screen.organization_id+'/screen-profile');const revision=profile.revisions.find(item=>item.revision_id===profile.published_revision_id);if(!revision)throw new Error('公司尚未发布模板');const next={...revision.config,title:record?.screen.station_name||config.title,metric_codes:config.metric_codes,channel_refs:config.channel_refs||[]};updateConfig(next);setModes({channels:next.channel_refs.length?'selected':'all',metrics:next.metric_codes.length?'selected':'all'});setNotice('已载入公司模板，请核对、保存并预览后发布。')})}>采用公司已发布模板</button>}{!company&&<button type="button" disabled={!canPreview} onClick={()=>void action(async()=>{const result=await adminApi.mutate<Draft&{snapshot:Snapshot;station:Record<string,unknown>}>(prefix+'/screen-preview','POST',{});setPreview(result.draft.config);setPreviewData(result.snapshot);setPreviewStation(result.station)})}>预览已保存草稿</button>}</div></section>
+      {preview&&<details className="screen-config-preview" open><summary>已保存草稿预览</summary><div className="screen-config-preview-window"><ScreenView config={preview} station={record?.screen.station_name||'当前基地'} snapshot={previewData} stationDetails={previewStation} metrics={record?.metrics} channels={record?.available_channels} preview/></div></details>}
+      <section className="screen-config-panel screen-config-publish" aria-labelledby="screen-config-publish-title"><h2 id="screen-config-publish-title">4 发布与回滚</h2><p>{company?'发布后，各基地仍需分别采用并发布。':'发布会把已保存草稿作为新版本；当前播放内容只在发布后改变。'}</p>{!company&&currentRevision&&<details><summary>与当前播放版本的差异（{changedKeys.length} 项）</summary>{changedKeys.length?<table><thead><tr><th>配置项</th><th>当前播放</th><th>草稿</th></tr></thead><tbody>{changedKeys.map(key=><tr key={key}><td>{configFieldNames[key]||key}</td><td>{configValueText(key,currentRevision.config[key as keyof Config])}</td><td>{configValueText(key,config[key as keyof Config])}</td></tr>)}</tbody></table>:<p>草稿与当前播放版本一致。</p>}</details>}<label className="screen-config-reason">发布或回滚原因<input value={reason} onChange={event=>setReason(event.target.value)} placeholder="简述此次修改的原因"/></label><button type="button" disabled={!canPublish} onClick={()=>void action(async()=>{await adminApi.mutate(company?endpoint+'/publish':prefix+'/screen-publish','POST',company?{expected_version:version,reason}:{expected_draft_version:version,expected_screen_version:record?.screen.version,reason});await load();setReason('');setNotice('配置已发布')})}>确认发布已保存配置</button>{!company&&!preview&&<small>基地大屏须先预览已保存草稿，发布按钮才会启用。</small>}</section>
+      {!company&&<section className="screen-config-history" aria-labelledby="screen-config-history-title"><h2 id="screen-config-history-title">发布历史</h2><p>回滚会创建新的发布版本，不会改写旧版本。请先填写上方原因。</p><div>{[...history].sort((a,b)=>b.revision_no-a.revision_no).map(revision=><article key={revision.revision_id}><div><strong>第 {revision.revision_no} 版 {revision.revision_id===record?.screen.published_revision_id&&<span>当前播放</span>}</strong><small><time dateTime={revision.published_at}>{publishedTime(revision.published_at)}（北京）</time></small><p>{revision.config.title}</p></div><button type="button" disabled={busy||!reason.trim()} onClick={()=>void action(async()=>{await adminApi.mutate(prefix+'/screen-rollback','POST',{revision_id:revision.revision_id,expected_screen_version:record?.screen.version,reason});await load();setReason('');setNotice('已从历史内容创建新的发布版本')})}>回滚到此配置</button></article>)}</div></section>}
+    </>}
+  </main>
 }
