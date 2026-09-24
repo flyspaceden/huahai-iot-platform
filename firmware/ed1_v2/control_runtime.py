@@ -39,7 +39,9 @@ class ControlRuntimeError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+
+    def __str__(self):
+        return self.reason_code
 
 
 # The host-side name is useful to callers that share error handling with the

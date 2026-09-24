@@ -87,6 +87,9 @@ server {
         limit_conn huahai_admin_connections 30;
         limit_req_status 429;
         limit_conn_status 429;
+        # The authenticated origin sets nosniff on 200 downloads. Keep exactly
+        # the edge's nosniff header: ED1 rejects duplicate HTTP headers.
+        proxy_hide_header X-Content-Type-Options;
         proxy_pass http://172.17.228.115:18081;
         proxy_http_version 1.1;
         proxy_set_header Host iot-admin.huahainongke.com;

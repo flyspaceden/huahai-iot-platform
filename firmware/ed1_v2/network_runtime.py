@@ -64,7 +64,9 @@ class NetworkRuntimeError(OSError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        OSError.__init__(self, reason_code)
+
+    def __str__(self):
+        return self.reason_code
 
 
 def _fail(reason):
