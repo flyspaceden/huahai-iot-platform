@@ -28,8 +28,12 @@ it('uses a region directory without loading unreviewed map boundaries in the API
   render(<RegionDirectory scope="company" stations={[{
     station_id: 'own', station_name: '本公司基地', province: '广东省', city: '阳江',
     latitude: null, longitude: null, published_revision_id: 'r', slug: 'own',
+  }, {
+    station_id: 'other-own', station_name: '同公司第二基地', province: '广东', city: '茂名',
+    latitude: null, longitude: null,
   }]} />)
-  expect(screen.getByRole('group', { name: '授权基地地区档案' })).toHaveTextContent('广东省1')
+  expect(screen.getByRole('group', { name: '授权基地地区档案' })).toHaveTextContent('广东省2')
+  expect(screen.queryByText('广东')).not.toBeInTheDocument()
   expect(screen.getByText('基地坐标未登记，不放置虚构点位')).toBeInTheDocument()
   expect(screen.queryByRole('img')).not.toBeInTheDocument()
   expect(fetch).not.toHaveBeenCalled()

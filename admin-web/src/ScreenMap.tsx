@@ -19,6 +19,8 @@ const hasCoordinates = (station: MappedStation) =>
   typeof station.longitude === 'number' && Number.isFinite(station.longitude) &&
   station.latitude >= -90 && station.latitude <= 90 &&
   station.longitude >= -180 && station.longitude <= 180
+const provinceKey = (name: string) =>
+  name.replace(/壮族自治区|维吾尔自治区|回族自治区|特别行政区|自治区|省|市/g, '')
 
 export function RegionDirectory({ stations, scope }: { stations: MappedStation[]; scope: 'platform' | 'company' | 'base' }) {
   const [selectedId, setSelectedId] = useState(stations[0]?.station_id ?? '')
@@ -26,13 +28,20 @@ export function RegionDirectory({ stations, scope }: { stations: MappedStation[]
     if (!stations.some(station => station.station_id === selectedId)) setSelectedId(stations[0]?.station_id ?? '')
   }, [stations, selectedId])
   const selected = stations.find(station => station.station_id === selectedId) ?? stations[0]
-  const provinces = [...new Set(stations.map(station => station.province).filter((name): name is string => Boolean(name)))].sort()
+  const provinces = [...stations.reduce((regions, station) => {
+    const province = station.province?.trim()
+    if (!province) return regions
+    const key = provinceKey(province)
+    const current = regions.get(key)
+    regions.set(key, { label: current && current.label.length > province.length ? current.label : province, count: (current?.count ?? 0) + 1 })
+    return regions
+  }, new Map<string, { label: string; count: number }>()).values()].sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
   const title = scope === 'platform' ? '当前页 · 全国授权基地' : scope === 'company' ? '当前页 · 本公司授权基地' : '本基地位置'
   return <div className={`screen-map screen-map--${scope} screen-map--region-directory`}>
     <div className="screen-map-stage screen-region-stage" role="group" aria-label="授权基地地区档案">
       <div className="screen-region-heading"><h3>已登记地区</h3><p>基地档案按当前账号权限展示；地图底图暂不可用。</p></div>
       <div className="screen-region-list">{provinces.length
-        ? provinces.map(province => <span key={province}>{province}<strong>{stations.filter(station => station.province === province).length}</strong></span>)
+        ? provinces.map(province => <span key={province.label}>{province.label}<strong>{province.count}</strong></span>)
         : <p>当前授权基地尚未登记省份。</p>}</div>
       <p className="screen-region-foot">地区信息只表示基地档案，不代表设备位置或现场核验。</p>
     </div>
