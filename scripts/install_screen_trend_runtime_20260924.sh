@@ -3,9 +3,9 @@
 set -euo pipefail
 umask 077
 
-STAGE=/data/releases/huahai-screen-trend-runtime-20260924
+STAGE=/data/releases/huahai-screen-trend-runtime-20260924-retry1
 RUNTIME=/opt/huahai-iot-platform/src/huahai_iot_admin
-BACKUP=/data/backups/huahai-screen-trend-runtime-002-20260924
+BACKUP=/data/backups/huahai-screen-trend-runtime-002-20260924-retry1
 LOCK=/run/huahai-aquaculture-release.lock
 FILES=(screens.py screens_channels.py screens_repository.py postgres_repository.py)
 BEFORE=(
@@ -31,6 +31,15 @@ test "$(find "$STAGE" -type f | wc -l | tr -d ' ')" = 5
 test "$(find "$STAGE" -type l | wc -l | tr -d ' ')" = 0
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
+wait_ready() {
+  for attempt in {1..60}; do
+    if curl --fail --silent --output /dev/null --max-time 2 http://127.0.0.1:8081/readyz; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
 for i in "${!FILES[@]}"; do
   name=${FILES[$i]}
   candidate="$STAGE/src/$name"
@@ -75,6 +84,7 @@ rollback() {
   if test "${#updated[@]}" -gt 0; then
     systemctl restart huahai-iot-admin.service || status=REQUIRES_ATTENTION
     test "$(systemctl is-active huahai-iot-admin.service)" = active || status=REQUIRES_ATTENTION
+    wait_ready || status=REQUIRES_ATTENTION
   fi
   printf 'status=%s backup=%s\n' "$status" "$BACKUP"
   exit 1
@@ -95,7 +105,7 @@ for i in "${!FILES[@]}"; do
 done
 systemctl restart huahai-iot-admin.service
 test "$(systemctl is-active huahai-iot-admin.service)" = active
-curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8081/readyz >/dev/null
+wait_ready
 for i in "${!FILES[@]}"; do
   test "$(sha "$RUNTIME/${FILES[$i]}")" = "${AFTER[$i]}"
 done
