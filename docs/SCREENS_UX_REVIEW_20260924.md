@@ -12,7 +12,7 @@
 
 本地 `admin-web` 全量 31 个测试文件、218 项通过，API 构建及 TypeScript 通过；API 包排除未获准公开的地图边界。模拟大屏在普通桌面宽度进行了浏览器渲染、趋势查询、点位悬停和配置表单操作检查。网站线上仍是旧版，不能将本地检查当作生产验收。
 
-本地待发布静态包：`outputs/screens/ux-20260924/release.tar.gz`（受 gitignore 保护），SHA256 `b8bf214bb333dd8f6a4dd599205fbd826bffd2bd146512e69abea2f9bedd6723`，只含新 `index.html` 和 4 个哈希资源；新入口 SHA256 为 `21040243ca752c4b4556d2cdeb36a56a4ed5445b4d1ae847d9ce21c95d4f1925`。安装脚本为 `scripts/install_screen_ux_20260924.sh`。只读线上预检时，现行入口 SHA256 为 `5e955a34b887e3778c570d423bcf1aab4a916e71f8f540c99a3cd9848a973623`，共享 vhost SHA256 为 `b9243e53b2ece13fe8826ef7fdd80babfbe08f2e831a4355ae98380f212e608b`。脚本只允许精确旧哈希切换，先备份旧入口，再安装不可变资源并原子换入口；失败可恢复入口。尚未上传或运行脚本。
+本地待发布静态包：`outputs/screens/ux-20260924/release.tar.gz`（受 gitignore 保护），SHA256 `497ebd34a9d1bc39443ec3823aa986dcae9adb3e184fb609ccb952456d86aa1e`，只含新 `index.html` 和 4 个哈希资源；新入口 SHA256 为 `21040243ca752c4b4556d2cdeb36a56a4ed5445b4d1ae847d9ce21c95d4f1925`。安装脚本为 `scripts/install_screen_ux_20260924.sh`。只读线上预检时，现行入口 SHA256 为 `5e955a34b887e3778c570d423bcf1aab4a916e71f8f540c99a3cd9848a973623`，共享 vhost SHA256 为 `b9243e53b2ece13fe8826ef7fdd80babfbe08f2e831a4355ae98380f212e608b`。脚本只允许精确旧哈希切换，先备份旧入口，再安装不可变资源并原子换入口；失败可恢复入口。第一次 macOS 归档因额外 `._` 元数据文件被服务器预检拒绝，未触碰入口；现已改用明确成员的无附带文件归档。尚未应用脚本。
 
 ## 实际使用中仍不顺手的地方
 
