@@ -152,6 +152,7 @@
 .screen-view .screen-grid article:first-child{padding-top:0}
 .screen-view .screen-grid article:last-child{border:0;padding-bottom:0}
 .reading h3{margin:0 0 8px;font-size:18px;font-weight:500;color:var(--screen-muted)}
+.reading-point-name{margin:0 0 5px!important;color:var(--screen-ink)!important;font-size:14px;font-weight:700;line-height:1.4;overflow-wrap:anywhere}
 .observation-value{display:block;font-size:clamp(42px,3.1vw,62px);font-weight:580;line-height:1.05;letter-spacing:-.045em;color:var(--screen-soft);font-variant-numeric:tabular-nums}
 .observation-value small{font-size:.31em;font-weight:500;letter-spacing:0}
 .reading-quality{margin:8px 0 12px!important;color:var(--screen-warn)!important;font-weight:600;font-size:13px}

@@ -14,13 +14,27 @@ class ScreenChannelReader:
         self.workspace = SensorWorkspaceRepository(repository)
 
     def catalog(self, station):
-        return self.repository._protected_rpc(
+        channels = self.repository._protected_rpc(
             "station.read",
             "SELECT admin_rpc.screen_channels(%s::uuid)",
             (station.station_id,),
             organization_id=station.organization_id,
             station_id=station.station_id,
         )
+        if not channels:
+            return channels
+        points = self.workspace.points(station.station_id)
+        names = {
+            str(point["point_id"]): point["name"]
+            for point in points
+            if isinstance(point, dict)
+            and isinstance(point.get("point_id"), str)
+            and isinstance(point.get("name"), str)
+        }
+        return [
+            {**channel, "point_name": names.get(str(channel.get("point_id")))}
+            for channel in channels
+        ]
 
     def observations(self, gateway_id, channel_id=None, since_ms=None, until_ms=None, limit=1000):
         return self.workspace.observations(gateway_id, channel_id, since_ms, limit, until_ms)

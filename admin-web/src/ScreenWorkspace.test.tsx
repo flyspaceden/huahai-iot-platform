@@ -135,6 +135,30 @@ it('puts current observations before old readings and marks the old sample as no
  expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('1 项近 1 小时 · 1 项较早读数')
 })
 
+it('identifies each physical probe by its reviewed point name, not by metric or channel ID alone',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ const now=new Date().toISOString()
+ const channels=[
+  {gateway_id:'g1',channel_id:'old-temp',point_name:'阳江旧温湿度探头',name:'土壤温度',metric_code:41301,unit:'℃'},
+  {gateway_id:'g1',channel_id:'new-temp',point_name:'阳江五插针桌面测点',name:'土壤温度',metric_code:41301,unit:'℃'},
+ ]
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{
+  screen:{station_name:'阳江设备联调点'},station:{},revision:{revision_id:'r',config:{title:'阳江设备联调点',theme:'ocean',font_size:'normal',layout:'standard',modules:['metrics','trends'],refresh_seconds:30,trend_hours:6}},available_channels:channels,metrics:[{code:41301,name:'土壤温度',unit:'℃'}]
+ }:path.endsWith('/snapshot')?{
+  revision_id:'r',observations:[{gateway_id:'g1',channel_id:'old-temp',metric_code:41301,value:26.7,observed_at:now},{gateway_id:'g1',channel_id:'new-temp',metric_code:41301,value:25.9,observed_at:now}],alerts:[],module_status:{metrics:'OK'}
+ }:{revision_id:'r',items:[]}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ await screen.findByText('阳江五插针桌面测点')
+ const cards=[...document.querySelectorAll('.reading')]
+ expect(cards).toHaveLength(2)
+ expect(cards[0]).toHaveTextContent('阳江旧温湿度探头')
+ expect(cards[0]).toHaveTextContent('26.7')
+ expect(cards[1]).toHaveTextContent('阳江五插针桌面测点')
+ expect(cards[1]).toHaveTextContent('25.9')
+ expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江旧温湿度探头 · 土壤温度')
+ expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江五插针桌面测点 · 土壤温度')
+})
+
 it('shows only the published physical channels under their own gateway',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:2},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['devices'],channel_refs:[{gateway_id:'g1',channel_id:'c1'}],refresh_seconds:30,trend_hours:6}},available_channels:[{gateway_id:'g1',channel_id:'c1',name:'土壤温度',unit:'℃'},{gateway_id:'g2',channel_id:'c2',name:'其他通道'}]}:{revision_id:'r',observations:[],alerts:[],devices:[{gateway_id:'g1',gateway_code:'网关一',online_status:'UNKNOWN'},{gateway_id:'g2',gateway_code:'网关二',online_status:'UNKNOWN'}],module_status:{devices:'OK'}}))
