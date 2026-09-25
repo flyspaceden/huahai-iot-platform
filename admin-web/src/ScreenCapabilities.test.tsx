@@ -12,6 +12,7 @@ it('lights only categories backed by authorized station observations', () => {
   expect(screen.getByRole('group', { name: '八类感知能力' }).querySelectorAll('button')).toHaveLength(8)
   expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 1 类有可展示读数')
   expect(screen.getByRole('button', { name: /土壤/ })).toHaveAttribute('data-active', 'true')
+  expect(screen.getByRole('button', { name: /土壤/ })).toHaveTextContent('2 近 1 小时 · 0 较早')
   expect(screen.getByRole('button', { name: /水体/ })).toHaveAttribute('data-active', 'false')
   expect(screen.getByText('28.7 ℃')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /声纳/ }))
@@ -25,6 +26,6 @@ it('distinguishes old and test-only readings from recent device coverage', () =>
     { metric_code: 41301, value: 28.5, observed_at: old, source_type: 'DEVICE', quality: 'SUSPECT' },
     { metric_code: 41206, value: 6.2, observed_at: old, source_type: 'TEST_GENERATOR', quality: 'GOOD' },
   ]} />)
-  expect(screen.getByRole('button', { name: /土壤/ })).toHaveTextContent('仅较早读数')
+  expect(screen.getByRole('button', { name: /土壤/ })).toHaveTextContent('0 近 1 小时 · 1 较早')
   expect(screen.getByRole('button', { name: /水体/ })).toHaveTextContent('仅测试观测')
 })

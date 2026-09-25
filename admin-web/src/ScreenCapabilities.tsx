@@ -25,6 +25,14 @@ const timeText = (item: Observation) => {
 }
 const qualityText = (item: Observation) => ({ GOOD: '质量标记良好', SUSPECT: '质量存疑', BAD: '质量异常', MISSING: '观测缺失' } as Record<string, string>)[String(item.quality ?? item.quality_status)] ?? '质量待核验'
 const sourceText = (item: Observation) => ({ DEVICE: '现场设备', TEST_GENERATOR: '测试生成', MANUAL: '人工录入', LAB: '实验室', AI_DERIVED: 'AI 分析' } as Record<string, string>)[String(item.source_type)] ?? '来源待核验'
+function coverageText(readings: Observation[], emptyStatus: string) {
+  if (!readings.length) return emptyStatus
+  if (readings.every(item => item.source_type === 'TEST_GENERATOR')) return '仅测试观测'
+  const recent = readings.filter(item => (ageMinutes(item) ?? Infinity) < 60).length
+  const earlier = readings.filter(item => (ageMinutes(item) ?? -1) >= 60).length
+  const unknown = readings.length - recent - earlier
+  return `${recent} 近 1 小时 · ${earlier} 较早${unknown ? ` · ${unknown} 时间待核验` : ''}`
+}
 
 export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason }: { observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string }) {
   const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
@@ -39,7 +47,7 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
     <p className="screen-capabilities-intro">八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示读数。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</p>
     <div className="screen-capability-grid" role="group" aria-label="八类感知能力">
       {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true) }}>
-        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.examples}</small><em>{category.readings.length === 0 ? emptyStatus : category.readings.every(item => item.source_type === 'TEST_GENERATOR') ? '仅测试观测' : category.readings.some(item => (ageMinutes(item) ?? Infinity) < 60) ? `${category.readings.length} 个测点有读数` : '仅较早读数'}</em></span>
+        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.examples}</small><em>{coverageText(category.readings, emptyStatus)}</em></span>
       </button>)}
     </div>
     <div className="screen-capability-detail" aria-live="polite"><h3>{selected.name}感知</h3>{selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
@@ -47,6 +55,6 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
       const age = ageMinutes(item)
       const key = String(item.channel_id ?? item.sensor_id ?? item.metric_code ?? index) + ':' + index
       return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{timeText(item)}（北京）{age == null ? '' : age < 60 ? ` · ${age} 分钟前` : ` · ${Math.floor(age / 60)} 小时前`} · {qualityText(item)} · {sourceText(item)}</small></li>
-    })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}</div>
+    })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</div>
   </div>
 }

@@ -139,6 +139,7 @@
 .screen-capability-detail li>div{display:flex;justify-content:space-between;gap:10px;color:var(--screen-ink);font-size:12px}
 .screen-capability-detail li>div span{color:var(--screen-soft);font-variant-numeric:tabular-nums;white-space:nowrap}
 .screen-capability-detail li>small{display:block;margin-top:4px;color:var(--screen-muted);font-size:10px;line-height:1.4}
+.screen-capability-more{display:block;margin-top:8px;color:var(--screen-muted);font-size:10px}
 .screen-stage p{margin:0;color:var(--screen-muted);line-height:1.55}
 .base-name{font-size:18px!important;color:var(--screen-ink)!important}
 .base-counts{display:flex;gap:36px;margin:17px 0 20px}
