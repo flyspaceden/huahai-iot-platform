@@ -18,4 +18,12 @@
 
 - 前端 32 个测试文件、223 项通过；`npm run build:api` 和 TypeScript 通过，最终 API 包无 `.geojson`。地图缩放、平台选站与迟到响应隔离、八类分类及空态均有专项测试。
 - Chrome 本地隔离预览看到了与旧屏同层级的“左侧感知—中央中国地图—右侧基地”结构；API 模式预览显示正式回退用的授权地区档案，不含中国边界。
-- 待发布的感知界面包为本地忽略文件 `outputs/screens/capabilities-20260925/release.tar.gz`，SHA256 `6c1215d6ebcacdeed825b0dd39ed2af12fee99c1a724fee6dd388b8d98c7e363`；含新 `index.html` 和四个哈希资源。新入口 SHA256 `3e1d084bae2d8757a325b59ab14663046578fad14a789d81382d99e62220a67d`，安装脚本 `scripts/install_screen_capabilities_20260925.sh` 仅允许从已读的旧入口 SHA256 `21040243ca752c4b4556d2cdeb36a56a4ed5445b4d1ae847d9ce21c95d4f1925` 切换，并锁定现有 vhost SHA256 `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`。实际线上状态和验收回执见后续记录。
+- 首包为本地忽略文件 `outputs/screens/capabilities-20260925/release.tar.gz`，SHA256 `6c1215d6ebcacdeed825b0dd39ed2af12fee99c1a724fee6dd388b8d98c7e363`；含新 `index.html` 和四个哈希资源。入口 SHA256 `3e1d084bae2d8757a325b59ab14663046578fad14a789d81382d99e62220a67d`，安装脚本 `scripts/install_screen_capabilities_20260925.sh` 只允许从已读的旧入口 SHA256 `21040243ca752c4b4556d2cdeb36a56a4ed5445b4d1ae847d9ce21c95d4f1925` 切换，并锁定现有 vhost SHA256 `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`。实际线上状态和验收回执见下节。
+
+## 生产执行与实际验收
+
+- 用户此前授权本轮界面修改可发布。网站 ECS 的旧入口和 vhost 哈希、`nginx -t` 均通过精确预检。首包在服务器 `--stage` 返回 `DRY_RUN_READY assets=4 map_boundary=excluded`，`--apply` 返回 `APPLIED`；旧入口留在 `/var/backups/huahai-screen-capabilities-20260925/index-before.html`。无管理 API、数据库、Nginx 配置或基地发布配置变更。
+- 已登录平台账号实测：总览仍显示授权基地 12 个、已发布大屏 1 个；左侧默认选择已发布的阳江设备联调点，只点亮有本站读数的土壤类，其他七类显示暂无本站观测。选择未发布的武汉基地后，阳江读数立即清除，八类卡均显示“大屏未发布”，没有跨站沿用。阳江固定大屏新增八类感知栏目；点“声纳”显示本站无观测，没有旧屏的演示值。阳江现场读数仍是质量存疑、来源待核验，不作为标定通过证明。
+- 首包上线后看到土壤卡把新旧读数简单相加，容易被理解为都实时。因此追加窄范围前端补丁：本地 `outputs/screens/capabilities-clarity-20260925/release.tar.gz` SHA256 `b7216c1d52500f4a30dbebeedebd6c84c36765758e84ffdc58cb4837a20644f2`，安装脚本 `scripts/install_screen_capabilities_clarity_20260925.sh`。最终入口 SHA256 `099cfef0e65b9dee43d39967415a21fd0e94c9e25037d71370d4a3b184c810de`；上一个入口备份在 `/var/backups/huahai-screen-capabilities-clarity-20260925/index-before.html`，SHA256 `3e1d084bae2d8757a325b59ab14663046578fad14a789d81382d99e62220a67d`。线上卡片现在分别标出近一小时和较早测点数；实时值会随设备新报文变化，验收时曾显示“4 近 1 小时 · 1 较早”。
+- 网站后置检查：最终入口和哈希 JS/CSS 返回 200，vhost SHA256 仍为 `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`，匿名目录 API 为 401，`nginx -t` 成功；正式资源目录中的 `china-provinces-*.geojson` 数量为 0。地图仍是**本地可审阅样图**，不能宣称旧中国地图已经上线。公司角色真实账号隔离、地图公开审核、真实传感器标定与电视长期运行不在本次前端验收范围。
+- 本仓库没有 Git remote；本次代码与发布记录只有本地提交，没有 push／CI。
