@@ -3,6 +3,7 @@ import { adminApi } from './api'
 import ScreenMap, { geographicMapEnabled } from './ScreenMap'
 import type { MappedStation } from './ScreenMap'
 import { ScreenDisplayControls, useScreenDisplay } from './ScreenDisplayControls'
+import ScreenCapabilities from './ScreenCapabilities'
 
 type ScreenItem = {
   station_id: string
@@ -34,6 +35,10 @@ export default function ScreenOverview() {
   const [loadedAt, setLoadedAt] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [selectedId, setSelectedId] = useState('')
+  const [selectedData, setSelectedData] = useState<{ observations: Record<string, unknown>[]; metrics: { code: number; name: string; unit: string }[]; status?: string } | null>(null)
+  const [selectedBusy, setSelectedBusy] = useState(false)
+  const [selectedError, setSelectedError] = useState('')
   useEffect(() => {
     let active = true
     setStations([]); setOverview(null); setLoading(true); setError('')
@@ -44,10 +49,12 @@ export default function ScreenOverview() {
       if (!active) return
       if (directory.total !== summary.total) throw new Error('基地目录正在更新，请重新加载')
       const screens = new Map(directory.items.map(item => [item.station_id, item]))
-      setStations(summary.items.flatMap(station => {
+      const authorized = summary.items.flatMap(station => {
         const screen = screens.get(station.station_id)
         return screen ? [{ ...station, slug: screen.slug, published_revision_id: screen.published_revision_id }] : []
-      }))
+      })
+      setStations(authorized)
+      setSelectedId(current => authorized.some(station => station.station_id === current) ? current : authorized.find(station => station.published_revision_id)?.station_id ?? authorized[0]?.station_id ?? '')
       setOverview(summary)
       setTotal(directory.total)
       setLoadedAt(new Intl.DateTimeFormat('zh-CN', {
@@ -57,6 +64,27 @@ export default function ScreenOverview() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
+  const selected = stations.find(station => station.station_id === selectedId)
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    setSelectedData(null); setSelectedError(''); setSelectedBusy(false)
+    if (!selected?.slug || !selected.published_revision_id) return () => { active = false }
+    setSelectedBusy(true)
+    const load = async () => {
+      if (!active) return
+      if (document.visibilityState === 'hidden') { timer = setTimeout(() => { void load() }, 30000); return }
+      try {
+        const bootstrap = await adminApi.read<{ revision: { revision_id: string }; metrics?: { code: number; name: string; unit: string }[] }>(`/screens/${encodeURIComponent(selected.slug!)}/bootstrap`)
+        const snapshot = await adminApi.read<{ revision_id?: string; observations: Record<string, unknown>[]; module_status?: Record<string, string> }>(`/screens/${encodeURIComponent(selected.slug!)}/snapshot`)
+        if (snapshot.revision_id && snapshot.revision_id !== bootstrap.revision.revision_id) throw new Error('版本更新中')
+        if (active) { setSelectedData({ observations: snapshot.observations, metrics: bootstrap.metrics ?? [], status: snapshot.module_status?.metrics }); setSelectedError('') }
+      } catch { if (active) { setSelectedData(null); setSelectedError('本站感知数据暂不可用，请稍后重试。') } }
+      finally { if (active) { setSelectedBusy(false); timer = setTimeout(() => { void load() }, 30000) } }
+    }
+    void load()
+    return () => { active = false; if (timer) clearTimeout(timer) }
+  }, [selected?.slug, selected?.published_revision_id])
   const published = stations.filter(station => station.published_revision_id).length
   const types = [...stations.reduce((counts, station) => {
     const label = stationType(station.station_type)
@@ -87,9 +115,12 @@ export default function ScreenOverview() {
           <a key={station.station_id} href={`/screens/base/${encodeURIComponent(station.slug!)}`}>{station.station_name}<span aria-hidden="true">↗</span></a>)}</div>
         <small>{published ? `当前页 ${published} 个已发布基地可进入；其他基地发布后会出现在这里。` : '当前页没有已发布的大屏，请到基地目录查看可配置基地。'}</small>
       </nav>
-      <section className="screen-overview-map" aria-label={geographicMapEnabled?'平台授权基地地图':'平台授权基地地区档案'}>
-        <ScreenMap stations={stations} scope="platform" />
-      </section>
+      <div className="screen-overview-primary">
+        <section className="screen-overview-capabilities" aria-label="当前选中基地感知能力"><header><h2>当前基地感知能力</h2><span>{selected?.station_name ?? '未选择基地'}</span></header><ScreenCapabilities key={selected?.station_id ?? 'none'} observations={selectedData?.observations ?? []} metrics={selectedData?.metrics} status={selectedData?.status} unavailableReason={!selected?.published_revision_id ? '该基地大屏尚未发布；不读取本站观测。' : selectedBusy ? '正在读取本站感知数据…' : selectedError || undefined}/></section>
+        <section className="screen-overview-map" aria-label={geographicMapEnabled?'平台授权基地地图':'平台授权基地地区档案'}>
+          <ScreenMap stations={stations} scope="platform" selectedStationId={selectedId} onSelect={setSelectedId} />
+        </section>
+      </div>
       <div className="screen-overview-lower">
         <section><h2>基地类型</h2><div>{types.map(([name, count]) => <p key={name}><span>{name}</span><strong>{count}</strong></p>)}</div></section>
         <section><h2>来源核验</h2><p>测试数据 {overview.test_station_count} 个</p><p>已核验现场 {overview.field_station_count} 个</p><p>来源待核验 {overview.unknown_station_count} 个</p></section>

@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from './types'
 import './screens.css'
 import PhoneChange from './PhoneChange'
 import ScreenMap, { geographicMapEnabled } from './ScreenMap'
+import ScreenCapabilities from './ScreenCapabilities'
 import ScreenOverview from './ScreenOverview'
 import { ScreenDisplayControls, useScreenDisplay } from './ScreenDisplayControls'
 import type { MappedStation } from './ScreenMap'
@@ -116,7 +117,8 @@ export function ScreenView({config,station,snapshot,preview=false,slug,stationDe
     const sampled=typeof o.observed_at==='string'&&Number.isFinite(Date.parse(o.observed_at))?o.observed_at:null
     return sampled&&(!latest||Date.parse(sampled)>Date.parse(latest))?sampled:latest
   },null)
-  const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id}><div className="screen-module-heading"><h2>{labels[id]}</h2><span>{({overview:'基地档案',metrics:'本站观测',trends:'物理通道',devices:'接入设备',alerts:'事件记录',inspections:'检测结果',advice:'审核内容'} as Record<string,string>)[id]}</span></div><div className="screen-module-content">{children}</div></section>
+  const section=(id:string,children:React.ReactNode)=><section key={id} data-module={id}><div className="screen-module-heading"><h2>{id==='capabilities'?'当前基地感知能力':labels[id]}</h2><span>{({overview:'基地档案',capabilities:'八类感知',metrics:'本站观测',trends:'物理通道',devices:'接入设备',alerts:'事件记录',inspections:'检测结果',advice:'审核内容'} as Record<string,string>)[id]}</span></div><div className="screen-module-content">{children}</div></section>
+  const capabilities=section('capabilities',<ScreenCapabilities observations={observations} metrics={metrics} status={status.metrics}/>)
   const content:Record<string,React.ReactNode>={
     overview:<><ScreenMap stations={[mappedStation]} scope="base"/><div className="base-overview-foot"><div className="base-counts"><p><strong>{display(stationDetails?.gateway_count)}</strong><span>登记网关</span></p><p><strong>{display(stationDetails?.sensor_count)}</strong><span>登记传感器</span></p></div><p className="base-coverage"><strong>已观测指标</strong>{observedNames.length?observedNames.slice(0,5).join(' / ')+(observedNames.length>5?` 等 ${observedNames.length} 项`:''):moduleEmpty(status.metrics,'暂无可展示观测')}</p></div></>,
     metrics:<>{status.metrics==='PARTIAL_UNAVAILABLE'&&<p role="status" className="partial-data">部分观测暂不可用；以下仅展示成功读取的指标。</p>}{snapshot?.observations.some(o=>String(o.quality??o.quality_status)==='SUSPECT')&&<p className="reading-quality-help">“质量存疑”表示已收到读数，但测量质量尚待核验，例如设备未标定或标定过期。它不等于设备离线，也不能当作已验证的准确读数；具体原因请在管理后台核查。</p>}<div className="screen-grid">{sortedObservations.map((o,i)=>{
@@ -147,7 +149,7 @@ export function ScreenView({config,station,snapshot,preview=false,slug,stationDe
       {fact('待处置告警',factValue(status.alerts,snapshot?.alerts.length??0),'仅本站开放记录')}
       {fact('检测档案',factValue(status.inspections,snapshot?.inspections?.length??0),'仅已完成检测')}
     </div>
-    <div className="screen-stage">{!modules.includes('overview')&&<section data-module="map"><div className="screen-module-heading"><h2>基地位置</h2><span>仅当前基地</span></div><div className="screen-module-content"><ScreenMap stations={[mappedStation]} scope="base"/></div></section>}{modules.map(m=>section(m,content[m]))}</div><footer><span>{config.footer}</span><span>仅展示当前基地获授权数据</span></footer>
+    <div className="screen-stage">{!modules.includes('overview')&&<section data-module="map"><div className="screen-module-heading"><h2>基地位置</h2><span>仅当前基地</span></div><div className="screen-module-content"><ScreenMap stations={[mappedStation]} scope="base"/></div></section>}{!modules.includes('overview')&&capabilities}{modules.flatMap(m=>m==='overview'?[section(m,content[m]),capabilities]:[section(m,content[m])])}</div><footer><span>{config.footer}</span><span>仅展示当前基地获授权数据</span></footer>
   </main>
 }
 function Trend({slug,hours,observations,revision,metrics=[],channels=[]}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[]}) {

@@ -1,0 +1,52 @@
+import { useState } from 'react'
+
+type Observation = Record<string, unknown>
+type Metric = { code: number; name: string; unit: string }
+
+const categories = [
+  { key: 'soil', glyph: '土', name: '土壤', examples: '温度 · 湿度 · EC · pH', matches: (code: number) => code >= 41300 && code < 41400 },
+  { key: 'water', glyph: '水', name: '水体', examples: '水温 · 溶氧 · 氨氮', matches: (code: number) => code >= 41200 && code < 41300 },
+  { key: 'feed', glyph: '料', name: '饲料', examples: '料位 · 重量 · 水分', matches: (code: number) => code === 42410 || code === 42411 },
+  { key: 'air', glyph: '气', name: '空气', examples: '温湿度 · CO₂ · 氨气', matches: (code: number) => [41101, 41102, 41107, 41108].includes(code) },
+  { key: 'climate', glyph: '候', name: '气候', examples: '风雨 · 光照 · 气压', matches: (code: number) => code === 41105 },
+  { key: 'sonar', glyph: '声', name: '声纳', examples: '密度 · 数量 · 游速', matches: (_code: number) => false },
+  { key: 'image', glyph: '像', name: '图像', examples: '长势 · 行为 · 病斑', matches: (_code: number) => false },
+  { key: 'remote', glyph: '遥', name: '遥感', examples: '覆盖 · 长势 · 热异常', matches: (_code: number) => false },
+] as const
+
+const usable = (item: Observation) => item.invalidated !== true && (item.value ?? item.value_text) != null && (item.value ?? item.value_text) !== '' && !['BAD', 'MISSING'].includes(String(item.quality ?? item.quality_status))
+const ageMinutes = (item: Observation) => {
+  const time = Date.parse(String(item.observed_at ?? ''))
+  return Number.isFinite(time) && Date.now() >= time ? Math.floor((Date.now() - time) / 60000) : null
+}
+const timeText = (item: Observation) => {
+  const time = Date.parse(String(item.observed_at ?? ''))
+  return Number.isFinite(time) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(time)) : '时间待核验'
+}
+const qualityText = (item: Observation) => ({ GOOD: '质量标记良好', SUSPECT: '质量存疑', BAD: '质量异常', MISSING: '观测缺失' } as Record<string, string>)[String(item.quality ?? item.quality_status)] ?? '质量待核验'
+const sourceText = (item: Observation) => ({ DEVICE: '现场设备', TEST_GENERATOR: '测试生成', MANUAL: '人工录入', LAB: '实验室', AI_DERIVED: 'AI 分析' } as Record<string, string>)[String(item.source_type)] ?? '来源待核验'
+
+export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason }: { observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string }) {
+  const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
+  const availableCount = categoryReadings.filter(category => category.readings.length > 0).length
+  const [manualKey, setManualKey] = useState('soil')
+  const [userSelected, setUserSelected] = useState(false)
+  const selectedKey = userSelected ? manualKey : categoryReadings.find(category => category.readings.length)?.key ?? 'soil'
+  const selected = categoryReadings.find(category => category.key === selectedKey) ?? categoryReadings[0]
+  const dataUnavailable = status === 'UNAVAILABLE' || status === 'PARTIAL_UNAVAILABLE' || status === 'DISABLED' || Boolean(unavailableReason)
+  const emptyStatus = unavailableReason?.includes('尚未发布') ? '大屏未发布' : unavailableReason?.includes('正在读取') ? '读取中' : status === 'DISABLED' ? '观测未启用' : dataUnavailable ? '读取暂不可用' : '暂无本站观测'
+  return <div className="screen-capabilities">
+    <p className="screen-capabilities-intro">八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示读数。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</p>
+    <div className="screen-capability-grid" role="group" aria-label="八类感知能力">
+      {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true) }}>
+        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.examples}</small><em>{category.readings.length === 0 ? emptyStatus : category.readings.every(item => item.source_type === 'TEST_GENERATOR') ? '仅测试观测' : category.readings.some(item => (ageMinutes(item) ?? Infinity) < 60) ? `${category.readings.length} 个测点有读数` : '仅较早读数'}</em></span>
+      </button>)}
+    </div>
+    <div className="screen-capability-detail" aria-live="polite"><h3>{selected.name}感知</h3>{selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
+      const metric = metrics.find(metric => metric.code === Number(item.metric_code))
+      const age = ageMinutes(item)
+      const key = String(item.channel_id ?? item.sensor_id ?? item.metric_code ?? index) + ':' + index
+      return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{timeText(item)}（北京）{age == null ? '' : age < 60 ? ` · ${age} 分钟前` : ` · ${Math.floor(age / 60)} 小时前`} · {qualityText(item)} · {sourceText(item)}</small></li>
+    })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}</div>
+  </div>
+}

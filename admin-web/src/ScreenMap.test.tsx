@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, it, expect, vi } from 'vitest'
 import ScreenMap, { RegionDirectory } from './ScreenMap'
 
@@ -39,4 +39,20 @@ it('uses a region directory without loading unreviewed map boundaries in the API
   expect(screen.getByText('未发布')).toBeInTheDocument()
   expect(screen.queryByRole('img')).not.toBeInTheDocument()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('lets a parent select a base and supports reviewed local map zoom', async () => {
+  const features = Array.from({ length: 34 }, (_, index) => ({ properties: { name: index ? `地区-${index}` : '广东省' }, geometry: { type: 'Polygon', coordinates: [[[110, 20], [116, 20], [116, 25], [110, 25], [110, 20]]] } }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ features }) }))
+  const select = vi.fn()
+  render(<ScreenMap scope="platform" selectedStationId="a" onSelect={select} stations={[{ station_id: 'a', station_name: '甲基地', province: '广东省', latitude: 22.1, longitude: 113.2 }, { station_id: 'b', station_name: '乙基地', province: '广东省', latitude: 22.3, longitude: 113.5 }]} />)
+  await screen.findByRole('button', { name: '放大地图' })
+  const map = screen.getByRole('img', { name: /行政区划地图/ })
+  const before = map.getAttribute('viewBox')
+  fireEvent.click(screen.getByRole('button', { name: '放大地图' }))
+  expect(map.getAttribute('viewBox')).not.toBe(before)
+  fireEvent.click(screen.getByRole('button', { name: '重置地图缩放' }))
+  expect(map.getAttribute('viewBox')).toBe(before)
+  fireEvent.click(screen.getByRole('button', { name: '查看乙基地位置档案' }))
+  expect(select).toHaveBeenCalledWith('b')
 })

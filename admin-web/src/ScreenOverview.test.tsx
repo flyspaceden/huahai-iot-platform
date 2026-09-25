@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ScreenWorkspace from './ScreenWorkspace'
 
@@ -39,4 +39,40 @@ it('does not fetch a platform wallboard for a viewer', () => {
   render(<ScreenWorkspace user={{ displayName: '查看者', roles: ['VIEWER'] }} onLogout={vi.fn()} />)
   expect(screen.getByRole('alert')).toHaveTextContent('无权查看平台总屏')
   expect(api.read).not.toHaveBeenCalled()
+})
+
+it('shows sensing only for the selected published base and clears it on an unpublished selection', async () => {
+  api.read.mockImplementation((path: string) => {
+    if (path.startsWith('/screens?')) return Promise.resolve({ items: [{ station_id: 'b', slug: 'b' }, { station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 2 })
+    if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [{ station_id: 'b', station_name: '乙基地', province: '广东省' }, { station_id: 'a', station_name: '甲基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 })
+    if (path === '/screens/a/bootstrap') return Promise.resolve({ revision: { revision_id: 'r' }, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }] })
+    if (path === '/screens/a/snapshot') return Promise.resolve({ revision_id: 'r', observations: [{ metric_code: 41301, value: 28.7, unit: '℃', observed_at: new Date().toISOString(), source_type: 'DEVICE' }] })
+    return Promise.reject(new Error('unexpected screen read'))
+  })
+  render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
+  expect(await screen.findByText('28.7 ℃')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /乙基地/ }))
+  expect(screen.queryByText('28.7 ℃')).not.toBeInTheDocument()
+  expect(screen.getByText('该基地大屏尚未发布；不读取本站观测。')).toBeInTheDocument()
+  expect(api.read).not.toHaveBeenCalledWith('/screens/b/bootstrap')
+})
+
+it('does not show a late response from the previously selected base', async () => {
+  let resolveOld: (value: unknown) => void = () => {}
+  const oldSnapshot = new Promise(resolve => { resolveOld = resolve })
+  api.read.mockImplementation((path: string) => {
+    if (path.startsWith('/screens?')) return Promise.resolve({ items: [{ station_id: 'a', slug: 'a', published_revision_id: 'a-r' }, { station_id: 'b', slug: 'b', published_revision_id: 'b-r' }], total: 2 })
+    if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [{ station_id: 'a', station_name: '甲基地', province: '广东省' }, { station_id: 'b', station_name: '乙基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 })
+    if (path === '/screens/a/bootstrap') return Promise.resolve({ revision: { revision_id: 'a-r' }, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }] })
+    if (path === '/screens/b/bootstrap') return Promise.resolve({ revision: { revision_id: 'b-r' }, metrics: [{ code: 41206, name: '溶解氧', unit: 'mg/L' }] })
+    if (path === '/screens/a/snapshot') return oldSnapshot
+    if (path === '/screens/b/snapshot') return Promise.resolve({ revision_id: 'b-r', observations: [{ metric_code: 41206, value: 6.1, unit: 'mg/L', observed_at: new Date().toISOString(), source_type: 'DEVICE' }] })
+    return Promise.reject(new Error('unexpected screen read'))
+  })
+  render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
+  await waitFor(() => expect(api.read).toHaveBeenCalledWith('/screens/a/snapshot'))
+  fireEvent.click(screen.getByRole('button', { name: /乙基地/ }))
+  expect(await screen.findByText('6.1 mg/L')).toBeInTheDocument()
+  resolveOld({ revision_id: 'a-r', observations: [{ metric_code: 41301, value: 28.5, unit: '℃' }] })
+  await waitFor(() => expect(screen.queryByText('28.5 ℃')).not.toBeInTheDocument())
 })
