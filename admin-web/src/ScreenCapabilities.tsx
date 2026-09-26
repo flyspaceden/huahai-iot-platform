@@ -34,7 +34,7 @@ function coverageText(readings: Observation[], emptyStatus: string) {
   return `${recent} 近 1 小时 · ${earlier} 较早${unknown ? ` · ${unknown} 时间待核验` : ''}`
 }
 
-export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason }: { observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string }) {
+export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string }) {
   const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
   const availableCount = categoryReadings.filter(category => category.readings.length > 0).length
   const [manualKey, setManualKey] = useState('soil')
@@ -50,11 +50,11 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
         <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.examples}</small><em>{coverageText(category.readings, emptyStatus)}</em></span>
       </button>)}
     </div>
-    <div className="screen-capability-detail" aria-live="polite"><h3>{selected.name}感知</h3>{selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
+    <details className="screen-capability-detail" open={compact ? undefined : true}><summary hidden={!compact}>查看{selected.name}观测明细</summary><h3>{selected.name}感知</h3>{selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
       const metric = metrics.find(metric => metric.code === Number(item.metric_code))
       const age = ageMinutes(item)
       const key = String(item.channel_id ?? item.sensor_id ?? item.metric_code ?? index) + ':' + index
       return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{timeText(item)}（北京）{age == null ? '' : age < 60 ? ` · ${age} 分钟前` : ` · ${Math.floor(age / 60)} 小时前`} · {qualityText(item)} · {sourceText(item)}</small></li>
-    })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</div>
+    })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</details>
   </div>
 }
