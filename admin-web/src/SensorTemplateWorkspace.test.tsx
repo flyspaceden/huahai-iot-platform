@@ -23,6 +23,24 @@ it('本地信息保留原文，管理员核对记录不预填整份PDF', async (
   expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
+it('再次编辑草稿保留所有既有证据和历史核对记录', async () => {
+  const pdf = { evidence_id: '00000000-0000-4000-8000-000000000001', kind: 'PDF', sha256: 'a'.repeat(64), source_ref: 'manual', locator: '第12页', excerpt: '寄存器表' }
+  const priorReview = { evidence_id: '00000000-0000-4000-8000-000000000002', kind: 'MANUAL', sha256: 'b'.repeat(64), source_ref: 'manual', locator: '操作人核对记录', excerpt: '已核对温度倍率' }
+  const draft = { draft_id: 'append-only-draft', revision: 2, status: 'DRAFT', template_id: 'soil5', organization_id: 'org', manufacturer: '厂家', model_name: '五插针', source_ref: 'manual', description: '', candidate: null, evidence: [pdf, priorReview], unresolved_issues: ['待结案'], sample_frames: [] }
+  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/append-only-draft') ? draft : path.includes('sensor-document') ? [] : { published: [], drafts: [draft] }))
+  mutate.mockResolvedValue({ ...draft, revision: 3 })
+  render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} />)
+  fireEvent.click(await screen.findByRole('button', { name: '核对草稿' }))
+  fireEvent.change(await screen.findByLabelText('尚未解决的问题（一行一项）'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  const evidence = mutate.mock.calls[0][2].evidence
+  expect(evidence).toHaveLength(3)
+  expect(evidence[0]).toEqual(pdf)
+  expect(evidence[1]).toEqual(priorReview)
+  expect(evidence[2].kind).toBe('MANUAL')
+  expect(evidence[2].evidence_id).not.toBe(priorReview.evidence_id)
+})
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
   read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('sensor-document') ? [] : { published: [], drafts: [] }))

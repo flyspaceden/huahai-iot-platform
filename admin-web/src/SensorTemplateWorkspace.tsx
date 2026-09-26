@@ -91,8 +91,10 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
     if (locked.current) return
     locked.current = true; setBusy(true); setError('')
     try {
-      // Replace this editor's mutable review note, retaining uploaded evidence.
-      const retained = (saved?.evidence ?? draft?.evidence ?? []).filter(item => !(item.kind === 'MANUAL' && 'locator' in item && item.locator === '操作人核对记录'))
+      // Evidence is append-only in both the API and database. Keep earlier
+      // operator reviews as well as uploaded source evidence when adding the
+      // next review note; removing a prior note rejects the whole edit.
+      const retained = saved?.evidence ?? draft?.evidence ?? []
       const payload = { organization_id: organizationId, template_id: templateId.current, manufacturer, model_name: modelName, source_ref: source,
         candidate: { template_id: templateId.current, version, source_ref: source, blocks, outputs },
         evidence: [...retained, { evidence_id: evidenceId.current, kind: 'MANUAL', source_ref: source, sha256: await hashText(evidence), locator: '操作人核对记录', excerpt: evidence }],
