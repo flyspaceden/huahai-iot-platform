@@ -132,3 +132,18 @@
 .screens-shell .platform-command .telemetry-compactcard .telemetry-reading{min-height:125px}
 @media(max-width:900px){.screens-shell .platform-command .telemetry-lower{grid-template-columns:minmax(0,2.2fr) minmax(165px,1fr);gap:8px}.screens-shell .platform-command .telemetry-device-panel .command-device-list article{padding:6px;gap:4px}}
 @media(max-width:600px){.screens-shell .platform-command .telemetry-lower{grid-template-columns:1fr}.screens-shell .platform-command .telemetry-device-panel .command-device-list{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}.screens-shell .platform-command .telemetry-compactcard .telemetry-reading{min-height:125px}}
+/* Make observed capabilities distinct from both empty categories and the selected category. */
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=true]{opacity:1;filter:saturate(1.15);background:color-mix(in srgb,var(--pc-green) 18%,var(--pc-raised));border-color:var(--pc-green)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=true] .screen-capability-glyph{background:var(--pc-green);color:var(--pc-bg);border-color:var(--pc-green)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=true] em{color:var(--pc-green);font-weight:750}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=false]{opacity:.54;filter:saturate(.55);background:var(--pc-panel);border-color:var(--pc-line)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=false] .screen-capability-glyph{color:var(--pc-muted);border-color:var(--pc-line)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=false] em{color:var(--pc-muted)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=false][aria-pressed=true]{opacity:.84;filter:saturate(.75);border-color:var(--pc-muted);box-shadow:inset 0 0 0 1px var(--pc-muted)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=true][aria-pressed=true]{border-width:2px;box-shadow:inset 0 0 0 1px var(--pc-ink)}
+.screen-view .screen-capability-card[data-active=true]{background:color-mix(in srgb,var(--screen-accent) 18%,var(--screen-field));border-color:var(--screen-accent)}
+.screen-view .screen-capability-card[data-active=true] .screen-capability-glyph{background:var(--screen-accent);color:var(--screen-bg);border-color:var(--screen-accent)}
+.screen-view .screen-capability-card[data-active=true] em{color:var(--screen-accent);font-weight:750}
+.screen-view .screen-capability-card[data-active=false]{opacity:.54;filter:saturate(.55);background:var(--screen-panel)}
+.screen-view .screen-capability-card[data-active=false] .screen-capability-glyph{color:var(--screen-muted)}
+.screen-view .screen-capability-card[data-active=false][aria-pressed=true]{opacity:.82;border-color:var(--screen-muted);box-shadow:inset 0 0 0 1px var(--screen-muted)}
