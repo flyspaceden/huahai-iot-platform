@@ -27,6 +27,34 @@ def test_document_profile_contains_every_new_local_parser_module():
     assert all((ROOT / path).is_file() for path in RELEASE.DOCUMENT_PATHS)
 
 
+def test_diagnostic_profile_contains_exact_new_boundary_and_preserves_runner_globals(monkeypatch, tmp_path):
+    required = {
+        "src/huahai_iot/config_control_service.py",
+        "src/huahai_iot/sensor_diagnostic.py",
+        "src/huahai_iot/sensor_diagnostic_service.py",
+        "src/huahai_iot_admin/api.py",
+        "src/huahai_iot_admin/sensor_diagnostic_api.py",
+        "src/huahai_iot_admin/sensor_diagnostic_repository.py",
+    }
+    assert required <= RELEASE.DIAGNOSTIC_PATHS
+    assert all((ROOT / path).is_file() for path in RELEASE.DIAGNOSTIC_PATHS)
+    previous = RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS
+
+    def install(config, *, apply):
+        assert not apply
+        assert config.required_paths == RELEASE.DIAGNOSTIC_PATHS
+        assert "huahai-config-dispatch.service" in RELEASE.SERVICES
+        assert RELEASE.TIMERS == RELEASE.ONESHOTS == ()
+        return {"status": "DRY_RUN_READY"}
+
+    monkeypatch.setattr(RELEASE, "install", install)
+    assert RELEASE.main([
+        "--manifest", str(tmp_path / "reviewed.json"), "--sha256", "a" * 64,
+        "--diagnostic-profile",
+    ]) == 0
+    assert previous == (RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS)
+
+
 def test_document_profile_does_not_stop_mqtt_and_restores_runner_globals(monkeypatch, tmp_path):
     prior = RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS
     def install(config, *, apply):
@@ -37,8 +65,11 @@ def test_document_profile_does_not_stop_mqtt_and_restores_runner_globals(monkeyp
         assert RELEASE.TIMERS == RELEASE.ONESHOTS == ()
         return {'status': 'DRY_RUN_READY'}
     monkeypatch.setattr(RELEASE, 'install', install)
-    assert RELEASE.main(['--manifest', str(tmp_path / 'reviewed.json'), '--sha256', 'a' * 64, '--document-profile']) == 0
-    assert (RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS) == prior
+    assert RELEASE.main([
+        '--manifest', str(tmp_path / 'reviewed.json'), '--sha256', 'a' * 64,
+        '--document-profile',
+    ]) == 0
+    assert prior == (RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS)
 
 
 class FakeSystemd:

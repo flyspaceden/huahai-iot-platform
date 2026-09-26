@@ -103,6 +103,17 @@ DOCUMENT_PATHS = frozenset(
         )
     ]
 )
+DIAGNOSTIC_PATHS = frozenset(
+    "src/huahai_iot/" + name for name in (
+        "config_control.py", "config_control_service.py", "config_dispatch.py",
+        "sensor_diagnostic.py", "sensor_diagnostic_service.py",
+    )
+) | frozenset(
+    "src/huahai_iot_admin/" + name for name in (
+        "api.py", "production.py", "sensor_diagnostic_api.py",
+        "sensor_diagnostic_repository.py",
+    )
+)
 
 
 class ReleaseError(RuntimeError):
@@ -830,13 +841,29 @@ def main(argv=None):
         action="store_true",
         help="bounded manual-recognition overlay; requires fresh online hashes",
     )
+    parser.add_argument(
+        "--diagnostic-profile",
+        action="store_true",
+        help="bounded read-only sensor diagnostic overlay; requires fresh online hashes",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.document_profile and args.diagnostic_profile:
+        parser.error("select one release profile")
     config = ReleaseConfig(manifest=args.manifest, manifest_sha256=args.manifest_sha256)
     if args.document_profile:
         config.required_paths = DOCUMENT_PATHS
         config.stage_src = Path("/data/releases/huahai-documents-20260921/src")
         config.backup_dir = Path("/data/backups/huahai-documents-20260921")
         SERVICES = ("huahai-iot.service", "huahai-iot-admin.service", "huahai-document-worker.service")
+        TIMERS = ()
+        ONESHOTS = ()
+    if args.diagnostic_profile:
+        config.required_paths = DIAGNOSTIC_PATHS
+        config.stage_src = Path("/data/releases/huahai-sensor-diagnostic-20260926/src")
+        config.backup_dir = Path("/data/backups/huahai-sensor-diagnostic-20260926")
+        SERVICES = (
+            "huahai-iot.service", "huahai-iot-admin.service", "huahai-config-dispatch.service"
+        )
         TIMERS = ()
         ONESHOTS = ()
     try:
