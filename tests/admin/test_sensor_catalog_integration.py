@@ -3,9 +3,10 @@
 # ruff: noqa: F401,F811 -- imported pytest fixture is intentionally injected by name
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -14,6 +15,7 @@ from test_sensor_catalog import draft
 
 from huahai_iot.sensor_configuration import GatewayConfiguration
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.sensor_catalog import TemplateEvidence
 from huahai_iot_admin.sensor_catalog_repository import SensorTemplateCatalogRepository
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -196,3 +198,27 @@ def test_login_cannot_directly_mutate_published_catalog_rows(catalog):
         connection.execute("UPDATE iot.sensor_template_versions SET template_hash=%s", ("b" * 64,))
     with psycopg.connect(db[1]) as connection, pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute("DELETE FROM iot.sensor_template_evidence")
+
+
+def test_probe_request_id_and_raw_frame_survive_draft_storage(catalog):
+    repository, organization, _station, _gateway, _db = catalog
+    source = draft(organization_id=organization)
+    frame = source.sample_frames[0].raw_hex
+    evidence_id = uuid4()
+    request_id = uuid4()
+    raw = TemplateEvidence(
+        evidence_id=evidence_id, kind="RAW_FRAME",
+        source_ref="diagnostic-read:" + str(request_id),
+        sha256=hashlib.sha256(frame.encode()).hexdigest(),
+        locator="盒子 ed1-yangjiang-01 · 总线 rs485-1 · 地址 1",
+        excerpt=frame,
+    )
+    reviewed = source.model_copy(update={
+        "evidence": source.evidence + (raw,),
+        "sample_frames": tuple(item.model_copy(update={"source_evidence_id": evidence_id})
+                               for item in source.sample_frames),
+    })
+    created = repository.create_draft(reviewed, idempotency_key="draft-field-probe")
+    fetched = repository.get_draft(created["draft_id"])
+    assert any(item["source_ref"] == "diagnostic-read:" + str(request_id) for item in fetched["evidence"])
+    assert fetched["sample_frames"][0]["source_evidence_id"] == str(evidence_id)

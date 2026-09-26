@@ -18,7 +18,9 @@ class Repository:
 
     def get(self, *args):
         self.calls.append(args)
-        return {"request_id": args[1], "status": "OK", "raw_frame_hex": "05030803e80117006800331ce7"}
+        return {"request_id": args[1], "status": "OK", "raw_frame_hex": "05030803e80117006800331ce7",
+                "address": 5, "function": 3, "start": 0, "count": 4,
+                "observed_at_ms": 1800000000000}
 
 
 def client_for(repository):
@@ -61,3 +63,22 @@ def test_probe_write_requires_auth_csrf_and_strict_read_bounds():
     assert repository.calls == [(GATEWAY, REQUEST, "rs485-1", 5, 3, 0, 4)]
     assert client.get(path + f"/{REQUEST}").status_code == 401
     assert client.get(path + f"/{REQUEST}", headers={"x-test-auth": "yes"}).json()["status"] == "OK"
+
+
+def test_live_preview_decodes_only_the_correlated_verified_block():
+    repository = Repository()
+    client = client_for(repository)
+    path = f"/api/iot/admin/v1/gateways/{GATEWAY}/diagnostic-reads/{REQUEST}/preview"
+    candidate = {
+        "template_id": "soil5", "version": 3, "source_ref": "manual",
+        "blocks": [{"block_id": "read-1", "function": 3, "start": 0, "count": 4}],
+        "outputs": [{"channel_key": "temperature", "metric_code": 41301, "unit": "℃",
+                     "block_id": "read-1", "register_offset": 1, "data_type": "s16",
+                     "byte_order": "AB", "scale": 0.1, "offset": 0}],
+    }
+    headers = {"x-test-auth": "yes", "x-test-csrf": "yes"}
+    response = client.post(path, json={"block_id": "read-1", "candidate": candidate}, headers=headers)
+    assert response.status_code == 200 and response.json()["values"]["temperature"] == 27.9
+    wrong = dict(candidate, blocks=[{"block_id": "read-1", "function": 3, "start": 1, "count": 4}])
+    invalid = client.post(path, json={"block_id": "read-1", "candidate": wrong}, headers=headers)
+    assert invalid.status_code == 422

@@ -1,12 +1,18 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import SensorReadProbe from './SensorReadProbe'
 import type { Gateway } from './types'
+import type { SensorTemplate } from './SensorConfigurationWorkspace'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
 
 const gateway: Gateway = { id: 'gateway-1', code: 'ED1', name: '阳江盒子', stationCode: 'YJ', serialNo: '', status: '正常', firmware: '', lastSeen: '', source: 'DEVICE' }
 const block = { block_id: 'read-1', function: 3, start: 0, count: 4 }
+const candidate: SensorTemplate = {
+  template_id: 'soil5', version: 3, source_ref: 'reviewed-manual', blocks: [block],
+  outputs: [{ channel_key: 'temperature', metric_code: 41301, unit: '℃', block_id: block.block_id,
+    register_offset: 1, data_type: 's16', byte_order: 'AB', scale: 0.1, offset: 0, reject_negative: false }],
+}
 
 afterEach(() => {
   vi.useRealTimers()
@@ -22,9 +28,11 @@ it('只读试采返回后由管理员明确选择填入样例', async () => {
       ? { desired_revision: 6, reported_revision: 6, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }
       : { request_id: 'req-1', status: 'OK', raw_frame_hex: frame, error_code: null, observed_at_ms: 1800000000000 },
   ))
-  mutate.mockResolvedValue({ request_id: 'req-1', status: 'PENDING' })
+  mutate.mockImplementation((path: string) => Promise.resolve(path.endsWith('/preview')
+    ? { values: { temperature: 25.8 } }
+    : { request_id: 'req-1', status: 'PENDING' }))
   const onFrame = vi.fn()
-  render(<SensorReadProbe block={block} gateways={[gateway]} onFrame={onFrame} />)
+  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} onFrame={onFrame} />)
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway-1' } })
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '只读试采一次' }))
@@ -38,13 +46,14 @@ it('只读试采返回后由管理员明确选择填入样例', async () => {
   expect(onFrame).not.toHaveBeenCalled()
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(screen.getByText(frame)).toBeInTheDocument()
+  expect(screen.getByText(/temperature：25.8 ℃/)).toBeInTheDocument()
   expect(onFrame).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '核对后填入样例' }))
-  expect(onFrame).toHaveBeenCalledWith(frame)
+  expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ raw: frame, requestId: 'req-1', gatewayId: 'gateway-1', address: 1 }))
 })
 
 it('超过单次试读上限的读取块不会提交', () => {
-  render(<SensorReadProbe block={{ ...block, count: 17 }} gateways={[gateway]} onFrame={() => {}} />)
+  render(<SensorReadProbe block={{ ...block, count: 17 }} gateways={[gateway]} candidate={candidate} onFrame={() => {}} />)
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway-1' } })
   expect(screen.getByRole('button', { name: '只读试采一次' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()

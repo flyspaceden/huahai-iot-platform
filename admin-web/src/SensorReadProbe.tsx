@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Gateway } from './types'
+import type { SensorTemplate } from './SensorConfigurationWorkspace'
 
 type Block = { block_id: string; function: number; start: number; count: number }
 type Diagnostic = { request_id: string; status: string; raw_frame_hex: string | null; error_code: string | null; observed_at_ms: number | null }
 type Config = { desired_revision: number; reported_revision: number | null; payload: string | null }
+export type ProbeSelection = { raw: string; requestId: string; observedAtMs: number | null; gatewayId: string; busId: string; address: number }
+type Preview = { values: Record<string, number> }
 
-export default function SensorReadProbe({ block, gateways, onFrame }: { block: Block; gateways: Gateway[]; onFrame: (raw: string) => void }) {
+export default function SensorReadProbe({ block, gateways, candidate, onFrame }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; onFrame: (probe: ProbeSelection) => void }) {
   const [gatewayId, setGatewayId] = useState('')
+  const [busId, setBusId] = useState('')
   const [address, setAddress] = useState(1)
   const [result, setResult] = useState<Diagnostic | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
+  const [preview, setPreview] = useState<Record<string, number> | null>(null)
+  const [previewError, setPreviewError] = useState('')
   const [busy, setBusy] = useState(false)
   const generation = useRef(0)
   useEffect(() => () => { generation.current++ }, [])
 
   async function start() {
     const current = ++generation.current
-    setError(''); setResult(null); setBusy(true); setStatus('核对盒子配置…')
+    setError(''); setResult(null); setPreview(null); setPreviewError(''); setBusy(true); setStatus('核对盒子配置…')
     try {
       const config = await adminApi.read<Config>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`)
       if (config.desired_revision < 1 || config.reported_revision !== config.desired_revision || !config.payload) {
@@ -27,6 +33,7 @@ export default function SensorReadProbe({ block, gateways, onFrame }: { block: B
       const body = JSON.parse(config.payload) as { buses?: Array<{ bus_id?: string }> }
       const busId = body.buses?.[0]?.bus_id
       if (!busId) throw new Error('未找到已配置的 RS485 总线。')
+      setBusId(busId)
       const requested = await adminApi.mutate<Diagnostic>(
         `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads`, 'POST',
         { request_id: crypto.randomUUID(), bus_id: busId, address, function: block.function, start: block.start, count: block.count },
@@ -43,6 +50,17 @@ export default function SensorReadProbe({ block, gateways, onFrame }: { block: B
         if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
           setResult(state)
           setStatus(state.status === 'OK' ? '已收到本次真实报文。请核对探头身份与数值。' : state.status === 'EXPIRED' ? '等待超时。请检查盒子是否在线、是否已更新到支持后台试读的程序。' : `试读失败：${state.error_code ?? '原因待核对'}`)
+          if (state.status === 'OK') {
+            try {
+              const decoded = await adminApi.mutate<Preview>(
+                `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads/${encodeURIComponent(requested.request_id)}/preview`,
+                'POST', { block_id: block.block_id, candidate },
+              )
+              if (generation.current === current) setPreview(decoded.values)
+            } catch {
+              if (generation.current === current) setPreviewError('试读成功，当前候选规则尚不能解码；请核对地址、指标和倍率。')
+            }
+          }
           return
         }
       }
@@ -57,10 +75,10 @@ export default function SensorReadProbe({ block, gateways, onFrame }: { block: B
   return <div className="boundary-note" aria-label={`读取块 ${block.block_id} 现场试读`}>
     <strong>从盒子获取现场原始报文</strong>
     <p>只读当前盒子已配置的 RS485 总线：功能码 {String(block.function).padStart(2, '0')}、起始地址 {block.start}、寄存器 {block.count} 个。若有多只探头共用地址，请先在现场隔离目标探头。</p>
-    <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => { generation.current++; setGatewayId(e.target.value); setResult(null); setStatus('') }}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+    <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => { generation.current++; setGatewayId(e.target.value); setResult(null); setPreview(null); setStatus('') }}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
       <label>探头实际地址<input type="number" min={1} max={247} value={address} disabled={busy} onChange={e => setAddress(Number(e.target.value))} /></label></div>
     <button className="secondary" type="button" disabled={busy || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>只读试采一次</button>
     {status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
-    {result?.raw_frame_hex && <div><p>原始回复：<code>{result.raw_frame_hex}</code></p><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{result.status === 'OK' && <button className="secondary" type="button" onClick={() => onFrame(result.raw_frame_hex!)}>核对后填入样例</button>}</div>}
+    {result?.raw_frame_hex && <div><p>原始回复：<code>{result.raw_frame_hex}</code></p><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{preview && <div><strong>按当前候选规则解码</strong>{Object.entries(preview).map(([channel, value]) => <p key={channel}>{channel}：{value} {candidate.outputs.find(output => output.channel_key === channel)?.unit ?? ''}</p>)}</div>}{previewError && <p role="status">{previewError}</p>}{result.status === 'OK' && <button className="secondary" type="button" onClick={() => onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address })}>核对后填入样例</button>}</div>}
   </div>
 }

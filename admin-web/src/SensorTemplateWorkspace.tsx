@@ -4,10 +4,11 @@ import { AssetDialog } from './AssetWorkspace'
 import type { Gateway, ProtocolMetric, Station } from './types'
 import type { SensorOutput, SensorTemplate } from './SensorConfigurationWorkspace'
 import SensorDocumentUploader from './SensorDocumentUploader'
-import SensorReadProbe from './SensorReadProbe'
+import SensorReadProbe, { type ProbeSelection } from './SensorReadProbe'
 import './sensor-configuration.css'
 
-type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Array<{ kind: string; sha256: string; source_ref: string; excerpt: string; evidence_id?: string }>; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
+type Evidence = { evidence_id: string; kind: string; source_ref: string; sha256: string; locator: string; excerpt: string }
+type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Evidence[]; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string; source_evidence_id?: string | null }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
 type Published = { organization_id: string; model_name: string; manufacturer: string; template: SensorTemplate }
 type Catalog = { published: Published[]; drafts: Draft[] }
 type Block = SensorTemplate['blocks'][number]
@@ -77,6 +78,8 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
   const [outputs, setOutputs] = useState<SensorOutput[]>(base?.outputs ?? [])
   const recognized = reviewFields(draft?.candidate)
   const [samples, setSamples] = useState<Record<string, string>>(Object.fromEntries((draft?.sample_frames ?? []).map(s => [s.block_id, s.raw_hex])))
+  const [sampleSources, setSampleSources] = useState<Record<string, string>>(Object.fromEntries((draft?.sample_frames ?? []).filter(s => s.source_evidence_id).map(s => [s.block_id, s.source_evidence_id!])))
+  const [probeEvidence, setProbeEvidence] = useState<Evidence[]>([])
   const [saved, setSaved] = useState<Draft | null>(draft ?? null)
   const [dirty, setDirty] = useState(!draft)
   const [confirmed, setConfirmed] = useState(false)
@@ -88,6 +91,16 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
   const locked = useRef(false)
   const edit = () => { setDirty(true); setConfirmed(false); nonce.current = id(); evidenceId.current = id() }
   const version = draft?.candidate?.version ?? (published ? published.template.version + 1 : 1)
+  const captureProbe = async (probe: ProbeSelection, blockId: string) => {
+    const evidence_id = id()
+    const digest = await hashText(probe.raw)
+    const observed = probe.observedAtMs === null ? '采样时间待核对' : new Date(probe.observedAtMs).toISOString()
+    const locator = `盒子 ${probe.gatewayId} · 总线 ${probe.busId} · 地址 ${probe.address} · ${observed}`.slice(0, 256)
+    edit()
+    setProbeEvidence(current => [...current, { evidence_id, kind: 'RAW_FRAME', source_ref: `diagnostic-read:${probe.requestId}`, sha256: digest, locator, excerpt: probe.raw }])
+    setSampleSources(current => ({ ...current, [blockId]: evidence_id }))
+    setSamples(current => ({ ...current, [blockId]: probe.raw }))
+  }
   const saveDraft = async () => {
     if (locked.current) return
     locked.current = true; setBusy(true); setError('')
@@ -98,13 +111,13 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
       const retained = saved?.evidence ?? draft?.evidence ?? []
       const payload = { organization_id: organizationId, template_id: templateId.current, manufacturer, model_name: modelName, source_ref: source,
         candidate: { template_id: templateId.current, version, source_ref: source, blocks, outputs },
-        evidence: [...retained, { evidence_id: evidenceId.current, kind: 'MANUAL', source_ref: source, sha256: await hashText(evidence), locator: '操作人核对记录', excerpt: evidence }],
+        evidence: [...retained, ...probeEvidence, { evidence_id: evidenceId.current, kind: 'MANUAL', source_ref: source, sha256: await hashText(evidence), locator: '操作人核对记录', excerpt: evidence }],
         unresolved_issues: issues.split('\n').map(v => v.trim()).filter(Boolean),
-        sample_frames: blocks.filter(b => samples[b.block_id]?.trim()).map(b => ({ sample_id: `sample-${b.block_id}`, block_id: b.block_id, raw_hex: samples[b.block_id] })) }
+        sample_frames: blocks.filter(b => samples[b.block_id]?.trim()).map(b => ({ sample_id: `sample-${b.block_id}`, block_id: b.block_id, raw_hex: samples[b.block_id], ...(sampleSources[b.block_id] ? { source_evidence_id: sampleSources[b.block_id] } : {}) })) }
       const result = saved
         ? await adminApi.mutate<Draft>(`/sensor-model-templates/drafts/${saved.draft_id}`, 'PATCH', { ...payload, expected_revision: saved.revision }, { idempotencyKey: nonce.current })
         : await adminApi.mutate<Draft>('/sensor-model-templates/drafts', 'POST', payload, { idempotencyKey: nonce.current })
-      setSaved(result); setDirty(false); setConfirmed(false)
+      setSaved(result); setProbeEvidence([]); setDirty(false); setConfirmed(false)
     } catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
   }
   const publish = async () => {
@@ -136,7 +149,7 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
       <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label>
       <label>说明书来源与页码<input value={source} maxLength={512} onChange={e => setSource(e.target.value)} placeholder="例如：USR-SS010-TH 说明书第2页" /></label>
       <label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} /></label>
-      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => setSamples(current => ({ ...current, [block.block_id]: e.target.value }))} placeholder="01 03 04 …" /></label><SensorReadProbe block={block} gateways={gateways} onFrame={raw => { edit(); setSamples(current => ({ ...current, [block.block_id]: raw })) }} /></fieldset>)}
+      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => { edit(); setSamples(current => ({ ...current, [block.block_id]: e.target.value })); setSampleSources(current => { const next = { ...current }; delete next[block.block_id]; return next }) }} placeholder="01 03 04 …" /></label><SensorReadProbe block={block} gateways={gateways} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} onFrame={probe => { void captureProbe(probe, block.block_id) }} /></fieldset>)}
       <button className="secondary" type="button" disabled={blocks.length >= 32} onClick={() => { edit(); setBlocks(current => [...current, { block_id: `read-${current.length + 1}`, function: 3, start: 0, count: 1 }]) }}>增加读取块</button>
       {outputs.map((output, index) => <fieldset key={output.channel_key}><legend>测量指标 {index + 1}</legend><label>平台指标<select value={output.metric_code} onChange={e => { const metric = metrics.find(m => m.code === e.target.value); outputChange(index, { metric_code: Number(e.target.value), unit: metric?.unit ?? '' }) }}><option value={0}>请选择指标</option>{metrics.map(metric => <option key={metric.code} value={metric.code}>{metric.name}（{metric.unit}）</option>)}</select></label>
         <label>读取块<select value={output.block_id} onChange={e => outputChange(index, { block_id: e.target.value })}>{blocks.map((b, n) => <option key={b.block_id} value={b.block_id}>读取块 {n + 1}</option>)}</select></label><label>块内寄存器偏移<input type="number" min={0} max={124} value={output.register_offset} onChange={e => outputChange(index, { register_offset: Number(e.target.value) })} /></label>
