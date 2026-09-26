@@ -80,3 +80,10 @@ it('retains the same-channel result on a transient failure with an explicit stal
  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('当前显示上次结果'))
  expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
 })
+it('only shows an empty message when there are no observations, while retaining partial-feed warnings',()=>{
+ const {rerender}=render(<PlatformTelemetry {...props} trendEnabled={false} message="当前基地暂无观测"/>)
+ expect(screen.queryByText('当前基地暂无观测')).not.toBeInTheDocument()
+ rerender(<PlatformTelemetry {...props} trendEnabled={false} message="当前基地暂无观测" notice="部分观测暂不可用"/>)
+ expect(screen.getByRole('status')).toHaveTextContent('部分观测暂不可用')
+ expect(screen.getAllByRole('button',{name:/详情与趋势/})).toHaveLength(2)
+})

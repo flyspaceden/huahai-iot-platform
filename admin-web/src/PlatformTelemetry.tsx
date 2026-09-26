@@ -3,7 +3,7 @@ import ScreenTrend from './ScreenTrend'
 export type PlatformMetric = { code:number; name:string; unit:string }
 export type PlatformChannel = { gateway_id:string; channel_id:string; point_id?:string; point_name?:string|null; name?:string; metric_code?:number; unit?:string }
 type Row=Record<string,unknown>
-type Props={slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string}
+type Props={slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
 const time=(value:unknown)=>{const t=Date.parse(String(value));return Number.isFinite(t)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(t):'时间待核验'}
 const quality=(row:Row)=>row.invalidated===true?'观测已作废':({GOOD:'质量标记良好',SUSPECT:'质量存疑',BAD:'质量异常',MISSING:'观测缺失'} as Record<string,string>)[String(row.quality??row.quality_status)]??'质量待核验'
 const source=(value:unknown)=>({DEVICE:'现场设备',TEST_GENERATOR:'测试生成',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI 分析'} as Record<string,string>)[String(value)]??'来源待核验'
@@ -24,7 +24,7 @@ export function buildReadings(observations:Row[],metrics:PlatformMetric[],channe
   }).sort((a,b)=>a.point.localeCompare(b.point,'zh-CN')||a.group.localeCompare(b.group)||Number(a.row.metric_code)-Number(b.row.metric_code)||a.key.localeCompare(b.key))
 }
 export default function PlatformTelemetry(props:Props){return <Telemetry key={`${props.slug??'preview'}:${props.revision??''}`} {...props}/>}
-function Telemetry({slug,revision,observations,metrics,channels,trendEnabled,showMetrics=true,hours=6,message}:Props){
+function Telemetry({slug,revision,observations,metrics,channels,trendEnabled,showMetrics=true,hours=6,message,notice}:Props){
   const [page,setPage]=useState(0),[search,setSearch]=useState(''),[metric,setMetric]=useState(''),[attentionOnly,setAttentionOnly]=useState(false)
   const [selectedKey,setSelectedKey]=useState(''),[detailsOpen,setDetailsOpen]=useState(false)
   const [expanded,setExpanded]=useState<Record<string,boolean>>({})
@@ -36,7 +36,7 @@ function Telemetry({slug,revision,observations,metrics,channels,trendEnabled,sho
   const metricOptions=[...new Map(entries.map(entry=>[String(entry.row.metric_code),entry.name])).entries()]
   return <div className="telemetry-workspace" onKeyDown={event=>{if(event.key==='Escape')setDetailsOpen(false)}}>
     {showMetrics&&<>
-      {message&&entries.length>0&&<p role="status" className="telemetry-partial">{message}</p>}
+      {notice&&<p role="status" className="telemetry-partial">{notice}</p>}
       <div className="telemetry-toolbar"><label>查找测点<input aria-label="查找测点或指标" placeholder="测点名称或指标" value={search} onChange={event=>{setSearch(event.target.value);setPage(0)}}/></label><label>指标<select value={metric} onChange={event=>{setMetric(event.target.value);setPage(0)}}><option value="">全部指标</option>{metricOptions.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label><label className="telemetry-attention"><input type="checkbox" checked={attentionOnly} onChange={event=>{setAttentionOnly(event.target.checked);setPage(0)}}/>只看需核验</label></div>
       <div className="telemetry-summary"><span>{groups.length} 个测点分组 · {filtered.length} 项读数</span><span>点击指标查看详情{trendEnabled?'与趋势':''}</span></div>
       <div className="telemetry-groups">{shown.map(([id,items])=><section className="telemetry-point" key={id} aria-label={items[0].point}><header><div><h3>{items[0].point}</h3><small>网关 {short(items[0].row.gateway_id)} · {items.length} 项指标</small></div><span className="telemetry-point-id" title={id}>{short(id.replace(/^.*:point:/,''))}</span></header><div className="telemetry-readings">{(expanded[id]?items:items.slice(0,6)).map(entry=><button key={entry.key} type="button" className="telemetry-reading" aria-pressed={selectedKey===entry.key} aria-expanded={selectedKey===entry.key&&detailsOpen} aria-label={`查看${entry.point}的${entry.name}详情与趋势`} onClick={()=>{setSelectedKey(entry.key);setDetailsOpen(true)}}><span className="telemetry-reading-name">{entry.name}</span><strong>{valueText(entry.row.value??entry.row.value_text)} <small>{entry.unit}</small></strong><span className="telemetry-quality" data-quality={entry.row.invalidated===true?'BAD':String(entry.row.quality??entry.row.quality_status??'UNKNOWN')}>{quality(entry.row)}</span>{entry.old&&<span className="telemetry-quality" data-quality="SUSPECT">较早读数 · 超过 1 小时未更新</span>}<span className="telemetry-peek" role="tooltip"><b>{entry.point} · {entry.name}</b><span>采样 {time(entry.row.observed_at)}（北京）</span><span>{source(entry.row.source_type)} · {quality(entry.row)}</span><span>点击查看通道与核验详情</span></span></button>)}</div>{items.length>6&&<button className="telemetry-expand" onClick={()=>setExpanded(value=>({...value,[id]:!value[id]}))}>{expanded[id]?'收起更多指标':`展开其余 ${items.length-6} 项指标`}</button>}</section>)}</div>
