@@ -112,3 +112,23 @@
 .screens-shell .platform-command .trend-compact .trend-toolbar label{white-space:nowrap}
 .screens-shell .platform-command .trend-compact .trend-toolbar select{width:auto;max-width:160px}
 .screens-shell .platform-command .telemetry-pager button{height:30px;min-height:30px;max-height:30px}
+/* Keep the trend and gateway status in the same visual band on base screens. */
+.screens-shell .platform-command .command-telemetry-row>.command-panel>.command-panel-body{padding:10px}
+.screens-shell .platform-command .telemetry-lower{display:grid;grid-template-columns:minmax(0,3.1fr) minmax(185px,1fr);gap:12px;align-items:start;border-top:1px solid var(--pc-line);margin-top:8px;padding-top:8px}
+.screens-shell .platform-command .telemetry-lower--solo{display:block}
+.screens-shell .platform-command .telemetry-lower--solo .telemetry-history{border-top:0;margin-top:0;padding-top:0}
+.screens-shell .platform-command .telemetry-device-panel{min-width:0;border:1px solid var(--pc-line);border-radius:12px;background:var(--pc-panel);overflow:hidden}
+.screens-shell .platform-command .telemetry-device-panel>header{padding:10px 11px;border-bottom:1px solid var(--pc-line)}
+.screens-shell .platform-command .telemetry-device-panel>header>span{font-size:10px;color:var(--pc-cyan);letter-spacing:.1em}
+.screens-shell .platform-command .telemetry-device-panel>header h3{margin:3px 0 0;font-size:14px}
+.screens-shell .platform-command .telemetry-device-panel .command-device-list{display:grid;gap:7px;padding:8px}
+.screens-shell .platform-command .telemetry-device-panel .command-device-list article{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;padding:8px;border:1px solid var(--pc-line);border-radius:8px;background:var(--pc-raised);font-size:11px}
+.screens-shell .platform-command .telemetry-device-panel .command-device-list article>strong{overflow-wrap:anywhere;font-size:11px}
+.screens-shell .platform-command .telemetry-device-panel .command-device-list article>span{font-size:10px;color:var(--pc-amber);white-space:nowrap}
+.screens-shell .platform-command .telemetry-device-panel .command-device-list article>small,.screens-shell .platform-command .telemetry-device-panel .command-device-list details{grid-column:1/-1;color:var(--pc-muted);font-size:10px;overflow-wrap:anywhere}
+.screens-shell .platform-command .telemetry-device-panel details summary{cursor:pointer}
+.screens-shell .platform-command .telemetry-device-panel details p{margin-top:6px;overflow-wrap:anywhere}
+.screens-shell .platform-command .telemetry-trend-link{display:none}
+.screens-shell .platform-command .telemetry-compactcard .telemetry-reading{min-height:125px}
+@media(max-width:900px){.screens-shell .platform-command .telemetry-lower{grid-template-columns:minmax(0,2.2fr) minmax(165px,1fr);gap:8px}.screens-shell .platform-command .telemetry-device-panel .command-device-list article{padding:6px;gap:4px}}
+@media(max-width:600px){.screens-shell .platform-command .telemetry-lower{grid-template-columns:1fr}.screens-shell .platform-command .telemetry-device-panel .command-device-list{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}.screens-shell .platform-command .telemetry-compactcard .telemetry-reading{min-height:125px}}
