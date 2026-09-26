@@ -12,6 +12,27 @@ it('本地整理信息有长度边界且不能当作可发布模板', () => {
   expect(usableTemplate(value)).toBeUndefined()
   expect(reviewFields({ review_fields: Array(100).fill(value.review_fields[0]) })).toHaveLength(64)
 })
+it('已发布型号可直接进入盒子配置步骤', async () => {
+  const template = { template_id: 'ph-model', version: 2, source_ref: 'manual', blocks: [{ block_id: 'read-1', function: 3, start: 0, count: 1 }], outputs: [{ channel_key: 'ph', metric_code: 41202, unit: '—', block_id: 'read-1', register_offset: 0, data_type: 'u16', byte_order: 'AB', scale: 0.1, offset: 0, reject_negative: false }] }
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('sensor-documents') || path.includes('sensor-document-batches') ? [] : { published: [{ organization_id: 'org', model_name: 'pH探头', manufacturer: '厂家', template }], drafts: [] }))
+  const onConfigure = vi.fn()
+  render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} onConfigure={onConfigure} />)
+  fireEvent.click(await screen.findByRole('button', { name: '配置到盒子' }))
+  expect(onConfigure).toHaveBeenCalledWith('ph-model:2')
+  expect(mutate).not.toHaveBeenCalled()
+})
+it('PDF 草稿按来源页本地预览，不把 PDF 当图片原件加载', async () => {
+  const docId = '11111111-1111-4111-8111-111111111111'
+  const ref = `sensor-document:${docId}`
+  const draft = { draft_id: 'pdf-draft', revision: 1, status: 'DRAFT', template_id: 'ph', organization_id: 'org', manufacturer: '厂家', model_name: 'pH', source_ref: ref, candidate: { review_fields: [{ label: 'pH寄存器', value: '0x0001', page: 5, source: '第5页' }] }, evidence: [{ evidence_id: 'e1', kind: 'PDF', source_ref: ref, sha256: 'a'.repeat(64), locator: 'PDF page 5', excerpt: 'PH 0x01' }], unresolved_issues: ['待核对'], sample_frames: [] }
+  read.mockImplementation((path: string) => Promise.resolve(path === `/sensor-documents/${docId}` ? { media_type: 'application/pdf' } : path.endsWith('/pdf-draft') ? draft : path.includes('sensor-documents') || path.includes('sensor-document-batches') ? [] : { published: [], drafts: [draft] }))
+  render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} />)
+  fireEvent.click(await screen.findByRole('button', { name: '核对草稿' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看 PDF 第 5 页' }))
+  const image = await screen.findByAltText('PDF 说明书第 5 页，本地渲染；请与候选字段核对')
+  expect(image).toHaveAttribute('src', `/api/iot/admin/v1/sensor-documents/${docId}/preview-page/5`)
+  expect(screen.getByRole('link', { name: '下载原始说明书' })).toHaveAttribute('href', `/api/iot/admin/v1/sensor-documents/${docId}/content`)
+})
 it('本地信息保留原文，管理员核对记录不预填整份PDF', async () => {
   const draft = { draft_id: 'local-draft', revision: 1, status: 'DRAFT', template_id: 'local', organization_id: 'org', manufacturer: '待确认', model_name: 'pH', source_ref: 'manual', description: '', candidate: { review_fields: [{ label: 'pH寄存器', value: '0x0001', page: 5, source: 'pH 0x0001' }] }, evidence: [{ kind: 'PDF', sha256: 'a'.repeat(64), source_ref: 'manual', excerpt: '保留完整原文' }], unresolved_issues: ['倍率待确认'], sample_frames: [] }
   read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/local-draft') ? draft : path.includes('sensor-document') ? [] : { published: [], drafts: [draft] }))

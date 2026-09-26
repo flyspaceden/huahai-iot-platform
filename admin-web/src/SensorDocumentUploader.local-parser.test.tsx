@@ -146,3 +146,17 @@ it('图片仍保留模型辅助识别入口，不被本地解析分支替换', a
   expect(await screen.findByRole('button', { name: '识别为候选草稿' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '本地解析（不调用模型）' })).not.toBeInTheDocument()
 })
+
+it('上传单份可读PDF后自动本地解析，不触发付费模型', async () => {
+  mutate.mockImplementation((path: string) => Promise.resolve(path === '/sensor-documents' ? pdf : localResult))
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  fireEvent.change(screen.getByLabelText('选择说明书文件'), {
+    target: { files: [new File(['%PDF-1.7'], 'sensor-manual.pdf', { type: 'application/pdf' })] },
+  })
+  fireEvent.click(screen.getByRole('button', { name: '上传并保留原文' }))
+  await screen.findByRole('button', { name: '打开本地解析草稿' })
+  expect(mutate.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+    '/sensor-documents', '/sensor-documents/pdf-1/parse',
+  ])
+  expect(screen.getByRole('status')).toHaveTextContent('本次未调用模型')
+})

@@ -246,8 +246,15 @@ class SensorDocumentRepository:
                 )
         if not evidence:
             raise SensorDocumentError("LOCAL_DOCUMENT_NO_TEXT")
-        issues = ["本地提取文字和表格，不调用模型；寄存器、单位及倍率需人工核对。"]
-        issues.extend(extracted["issues"])
+        issues = [
+            "本地已预填候选读取规则，未调用模型；发布前须核对原文并用现场回复验证。"
+            if mapping["candidate"]
+            else "本地提取文字和表格，不调用模型；寄存器、单位及倍率需人工核对。"
+        ]
+        issues.extend(
+            item for item in extracted["issues"]
+            if not mapping["candidate"] or "尚未自动确定完整采集规则" not in item
+        )
         issues.extend(mapping["issues"])
         issues.extend(mapping["policy_notes"])
         unreadable = parsed.get("unreadable_pages", [])

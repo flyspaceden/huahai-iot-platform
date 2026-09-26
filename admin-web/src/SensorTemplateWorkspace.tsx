@@ -32,7 +32,7 @@ export function usableTemplate(value: unknown): SensorTemplate | undefined {
   return item
 }
 
-export default function SensorTemplateWorkspace({ station, metrics, roles, gateways = [] }: { station?: Station; metrics: ProtocolMetric[]; roles: string[]; gateways?: Gateway[] }) {
+export default function SensorTemplateWorkspace({ station, metrics, roles, gateways = [], onConfigure }: { station?: Station; metrics: ProtocolMetric[]; roles: string[]; gateways?: Gateway[]; onConfigure?: (templateKey: string) => void }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -55,18 +55,18 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
   }
   const editGeneration = scopeGeneration.current
   return <section className="page-section collection-workspace">
-    <header className="page-title"><div><h1>传感器型号模板</h1><p>把说明书变成可核对的读取规则。发布模板不等于现场传感器已通过标定。</p></div><button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新模板</button></header>
+    <header className="page-title"><div><h1>传感器型号模板</h1><p>上传说明书 → 核对候选和原文 → 现场只读试采 → 发布型号 → 选择盒子与测点 → 核对回执和入库。发布模板不等于完成现场标定。</p></div><button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新模板</button></header>
     {error && <p role="alert" className="form-error">{error}</p>}
     {station?.organizationId && <SensorDocumentUploader key={station.organizationId} organizationId={station.organizationId} canEdit={canEdit} onDraft={draftId => { void openDraft(draftId) }} />}
     <div className="collection-heading"><h2>已发布型号</h2><button className="primary" disabled={!canEdit || !catalog || !station?.organizationId} onClick={() => { editorRequest.current++; setEditor({}) }}>手工建立模板</button></div>
-    <div className="table-frame"><table><thead><tr><th>厂家 / 型号</th><th>版本</th><th>采集指标</th><th>操作</th></tr></thead><tbody>{published.map(item => <tr key={`${item.template.template_id}:${item.template.version}`}><td>{item.manufacturer} / {item.model_name}</td><td>{item.template.version}</td><td>{item.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key} (${o.unit})`).join('、')}</td><td><button className="secondary" disabled={!canEdit} onClick={() => { editorRequest.current++; setEditor({ published: item }) }}>建立新版本</button></td></tr>)}</tbody></table></div>
+    <div className="table-frame"><table><thead><tr><th>厂家 / 型号</th><th>版本</th><th>采集指标</th><th>操作</th></tr></thead><tbody>{published.map(item => <tr key={`${item.template.template_id}:${item.template.version}`}><td>{item.manufacturer} / {item.model_name}</td><td>{item.template.version}</td><td>{item.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key} (${o.unit})`).join('、')}</td><td><button className="secondary" disabled={!canEdit} onClick={() => { editorRequest.current++; setEditor({ published: item }) }}>建立新版本</button> {onConfigure && <button className="secondary" disabled={!canEdit} onClick={() => onConfigure(`${item.template.template_id}:${item.template.version}`)}>配置到盒子</button>}</td></tr>)}</tbody></table></div>
     <h2 className="collection-heading">待核对草稿</h2>{drafts.map(draft => <div className="mutation-panel" key={draft.draft_id}><strong>{draft.manufacturer} / {draft.model_name}</strong><p>{draft.unresolved_issues.length ? `有 ${draft.unresolved_issues.length} 项待解决问题` : '等待来源与样例确认'}</p><button className="secondary" disabled={!canEdit} onClick={() => { void openDraft(draft.draft_id) }}>核对草稿</button></div>)}
     {catalog && !published.length && !drafts.length && <p>暂无模板。可先根据说明书填写寄存器表，再用一条实际回复验证。</p>}
-    {editor && station?.organizationId && <TemplateEditor key={editor.draft?.draft_id ?? `${editor.published?.template.template_id ?? 'new'}:${editor.published?.template.version ?? 0}`} organizationId={station.organizationId} metrics={metrics} gateways={gateways.filter(g => g.id && g.stationCode === station.code)} draft={editor.draft} published={editor.published} onClose={() => { editorRequest.current++; setEditor(null) }} onDone={() => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1) }} />}
+    {editor && station?.organizationId && <TemplateEditor key={editor.draft?.draft_id ?? `${editor.published?.template.template_id ?? 'new'}:${editor.published?.template.version ?? 0}`} organizationId={station.organizationId} metrics={metrics} gateways={gateways.filter(g => g.id && g.stationCode === station.code)} draft={editor.draft} published={editor.published} onClose={() => { editorRequest.current++; setEditor(null) }} onDone={() => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1) }} onPublished={value => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1); onConfigure?.(value) }} />}
   </section>
 }
 
-function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void }) {
+function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone, onPublished }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void; onPublished: (templateKey: string) => void }) {
   const base = usableTemplate(draft?.candidate) ?? published?.template
   const templateId = useRef(base?.template_id ?? draft?.template_id ?? id())
   const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
@@ -80,6 +80,9 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
   const [samples, setSamples] = useState<Record<string, string>>(Object.fromEntries((draft?.sample_frames ?? []).map(s => [s.block_id, s.raw_hex])))
   const [sampleSources, setSampleSources] = useState<Record<string, string>>(Object.fromEntries((draft?.sample_frames ?? []).filter(s => s.source_evidence_id).map(s => [s.block_id, s.source_evidence_id!])))
   const [probeEvidence, setProbeEvidence] = useState<Evidence[]>([])
+  const [sourceTypes, setSourceTypes] = useState<Record<string, string>>({})
+  const [sourcePages, setSourcePages] = useState<Record<string, number>>({})
+  const [openSource, setOpenSource] = useState('')
   const [saved, setSaved] = useState<Draft | null>(draft ?? null)
   const [dirty, setDirty] = useState(!draft)
   const [confirmed, setConfirmed] = useState(false)
@@ -123,7 +126,7 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
   const publish = async () => {
     if (!saved || dirty || !confirmed || locked.current) return
     locked.current = true; setBusy(true); setError('')
-    try { await adminApi.mutate(`/sensor-model-templates/drafts/${saved.draft_id}/publish`, 'POST', { expected_revision: saved.revision, confirmed: true }, { idempotencyKey: nonce.current + '-publish' }); onDone() }
+    try { const result = await adminApi.mutate<{ template_id: string; version: number }>(`/sensor-model-templates/drafts/${saved.draft_id}/publish`, 'POST', { expected_revision: saved.revision, confirmed: true }, { idempotencyKey: nonce.current + '-publish' }); onPublished(`${result.template_id}:${result.version}`) }
     catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
   }
   const discard = async () => {
@@ -138,11 +141,35 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
   const outputChange = (index: number, patch: Partial<SensorOutput>) => setOutputs(current => current.map((o, n) => n === index ? { ...o, ...patch } : o))
   const sourceDocuments = [...new Set([draft?.source_ref, ...(draft?.evidence ?? []).map(item => item.source_ref)]
     .filter((value): value is string => typeof value === 'string' && /^sensor-document:[0-9a-f-]{36}$/.test(value)))]
+  const sourceIds = sourceDocuments.join('|')
+  useEffect(() => {
+    let active = true
+    for (const reference of sourceIds.split('|').filter(Boolean)) {
+      const documentId = reference.slice('sensor-document:'.length)
+      void adminApi.read<{ media_type: string }>(`/sensor-documents/${documentId}`).then(value => {
+        if (active) setSourceTypes(current => ({ ...current, [reference]: value.media_type }))
+      }).catch(() => { /* The download link remains available if preview metadata cannot load. */ })
+    }
+    return () => { active = false }
+  }, [sourceIds])
   return <AssetDialog title="核对传感器读取模板" onClose={() => { if (!busy) onClose() }}>
     <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>
-    {sourceDocuments.map((reference, index) => <details key={reference}><summary>查看原始说明书资料 {index + 1}</summary><a href={`/api/iot/admin/v1/sensor-documents/${reference.slice('sensor-document:'.length)}/content`} target="_blank" rel="noreferrer">打开这一页原文核对</a><img className="sensor-source-image" src={`/api/iot/admin/v1/sensor-documents/${reference.slice('sensor-document:'.length)}/content`} alt={`说明书资料${index + 1}，模型摘录尚待人工核对`} /></details>)}
+    {sourceDocuments.map((reference, index) => {
+      const documentId = reference.slice('sensor-document:'.length)
+      const contentUrl = `/api/iot/admin/v1/sensor-documents/${documentId}/content`
+      const mediaType = sourceTypes[reference]
+      const page = sourcePages[reference] ?? 1
+      return <details key={reference} open={openSource === reference} onToggle={event => setOpenSource(event.currentTarget.open ? reference : '')}>
+        <summary>查看原始说明书资料 {index + 1}</summary>
+        <a href={contentUrl} target="_blank" rel="noreferrer">下载原始说明书</a>
+        {openSource === reference && mediaType === 'application/pdf' && <div className="sensor-source-preview"><label>PDF 来源页码（1–64）<input type="number" min={1} max={64} value={page} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1 && value <= 64) setSourcePages(current => ({ ...current, [reference]: value })) }} /></label><img className="sensor-source-image" src={`/api/iot/admin/v1/sensor-documents/${documentId}/preview-page/${page}`} alt={`PDF 说明书第 ${page} 页，本地渲染；请与候选字段核对`} /><p>PDF 在服务端本地渲染为图片，仅用于核对；原文件不会因为预览而发送给模型。</p></div>}
+        {openSource === reference && mediaType?.startsWith('image/') && <img className="sensor-source-image" src={contentUrl} alt={`说明书图片资料${index + 1}，请核对原文`} />}
+        {openSource === reference && mediaType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' && <div className="boundary-note"><p>DOCX 无可靠物理页码，以下按文档顺序展示已提取的原文；版式请下载原件核对。</p>{draft?.evidence.filter(item => item.source_ref === reference).slice(0, 12).map(item => <p key={item.evidence_id}>{item.excerpt}</p>)}</div>}
+        {openSource === reference && !mediaType && <p>正在读取原文类型；仍可下载原件核对。</p>}
+      </details>
+    })}
     {draft?.candidate && !usableTemplate(draft.candidate) && <p role="alert" className="boundary-note">识别字段尚不完整，未直接套用为读取规则。请根据原文补齐下面的字段；原候选内容仍保留在草稿记录中。</p>}
-    {recognized.length > 0 && <section aria-label="本地识别信息"><h2>从说明书整理的信息</h2><p>以下是原文候选信息，不是已发布配置。请对照来源，在下面的采集规则中修改、增加或移除指标。</p><div className="table-frame"><table><thead><tr><th>信息项</th><th>识别内容</th><th>来源</th></tr></thead><tbody>{recognized.map((field, index) => <tr key={index}><td>{field.label}</td><td>{field.value}</td><td><details><summary>来源位置 {field.page}</summary>{field.source}</details></td></tr>)}</tbody></table></div></section>}
+    {recognized.length > 0 && <section aria-label="本地识别信息"><h2>从说明书整理的信息</h2><p>以下是原文候选信息，不是已发布配置。请对照来源，在下面的采集规则中修改、增加或移除指标。</p><div className="table-frame"><table><thead><tr><th>信息项</th><th>识别内容</th><th>来源</th></tr></thead><tbody>{recognized.map((field, index) => <tr key={index}><td>{field.label}</td><td>{field.value}</td><td><details><summary>来源位置 {field.page}</summary>{field.source}</details>{sourceDocuments.length === 1 && sourceTypes[sourceDocuments[0]] === 'application/pdf' && <button className="text-button" onClick={() => { setSourcePages(current => ({ ...current, [sourceDocuments[0]]: field.page })); setOpenSource(sourceDocuments[0]) }}>查看 PDF 第 {field.page} 页</button>}</td></tr>)}</tbody></table></div></section>}
     {!!draft?.evidence.length && <details><summary>查看保留的原文摘录</summary>{draft.evidence.map((item, index) => <p key={item.evidence_id ?? index}>{item.excerpt}</p>)}</details>}
     <fieldset className="collection-fields" disabled={busy} onChange={edit}>
       <label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label>

@@ -18,5 +18,7 @@
 .sensor-documents li { overflow-wrap: anywhere; }
 .collection-document-upload input[type="file"] { max-width: 100%; }
 .sensor-source-image { display: block; max-width: 100%; height: auto; max-height: 600px; object-fit: contain; margin: 12px 0; }
+.sensor-source-preview { max-width: 760px; margin: 12px 0; }
+.sensor-source-preview input { display: block; width: 6rem; }
 .collection-fields textarea { min-height: 90px; width: 100%; border: 1px solid #aebdb5; padding: 10px; font: inherit; resize: vertical; }
 @media (max-width: 700px) { .collection-heading { align-items: stretch; flex-direction: column; } .collection-state > div { padding: 12px; } }

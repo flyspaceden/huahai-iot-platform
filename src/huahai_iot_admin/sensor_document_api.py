@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import uuid
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -63,6 +64,7 @@ def _safe_message(reason_code: str) -> str:
         "LOCAL_PARSER_BUSY": "本地解析任务繁忙，请稍后重试。",
         "LOCAL_DOCUMENT_UNSUPPORTED": "本地解析仅支持PDF和DOCX；图片请使用模型识别。",
         "LOCAL_DOCUMENT_PARSE_FAILED": "本地解析未完成，请核对文件是否损坏或过于复杂。",
+        "LOCAL_DOCUMENT_LIMIT": "页码超出允许范围；单次最多预览第1至64页。",
         "EXTRACTION_REQUEST_INVALID": "抽取请求无效。",
         "AI_NOT_CONFIGURED": "尚未配置受控文档抽取服务；可继续手工建立模板草稿。",
         "DOCUMENT_ID_INVALID": "文档编号无效。",
@@ -329,6 +331,52 @@ def install_sensor_document_routes(
                 "Cache-Control": "private, no-store",
                 "X-Content-Type-Options": "nosniff",
                 "Content-Disposition": f'{disposition}; filename="sensor-document-{document_id}.{suffix}"',
+            },
+        )
+
+    @app.get(DOCUMENTS_PATH + "/{document_id}/preview-page/{page_number}")
+    async def preview_pdf_page(
+        document_id: UUID,
+        page_number: int,
+        request: Request,
+        principal=authenticated_dependency,
+    ):
+        """Render a bounded PDF page as an inert image for source review."""
+        del request, principal
+        if not 1 <= page_number <= 64:
+            raise api_error(422, "LOCAL_DOCUMENT_LIMIT", _safe_message("LOCAL_DOCUMENT_LIMIT"))
+        source = await invoke(repository.get_document_content, str(document_id))
+        if (
+            not isinstance(source, Mapping)
+            or source.get("media_type") != "application/pdf"
+            or type(source.get("content")) is not bytes
+        ):
+            raise api_error(422, "LOCAL_DOCUMENT_UNSUPPORTED", _safe_message("LOCAL_DOCUMENT_UNSUPPORTED"))
+        from .local_manual_isolation import parse_isolated
+
+        parsed = await invoke(
+            parse_isolated, source["content"], "application/pdf", render_pages=(page_number,)
+        )
+        if not isinstance(parsed, Mapping) or len(parsed.get("images", [])) != 1:
+            raise api_error(422, "LOCAL_DOCUMENT_PARSE_FAILED", _safe_message("LOCAL_DOCUMENT_PARSE_FAILED"))
+        image = parsed["images"][0]
+        if image.get("number") != page_number or image.get("media_type") != "image/jpeg":
+            raise api_error(422, "LOCAL_DOCUMENT_PARSE_FAILED", _safe_message("LOCAL_DOCUMENT_PARSE_FAILED"))
+        try:
+            content = base64.b64decode(image["data"], validate=True)
+        except (KeyError, TypeError, ValueError) as error:
+            raise api_error(
+                422, "LOCAL_DOCUMENT_PARSE_FAILED", _safe_message("LOCAL_DOCUMENT_PARSE_FAILED")
+            ) from error
+        if not content.startswith(b"\xff\xd8") or len(content) > 6 * 1024 * 1024:
+            raise api_error(422, "LOCAL_DOCUMENT_PARSE_FAILED", _safe_message("LOCAL_DOCUMENT_PARSE_FAILED"))
+        return Response(
+            content=content,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'",
             },
         )
 

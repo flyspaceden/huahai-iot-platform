@@ -635,6 +635,7 @@ function RecoveryPage({ items, jobs, roles, onRefresh, onDetail }: { items: Admi
 
 function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh }: { data: AdminSnapshot; user: AuthenticatedUser; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void; onMfaCompleted: () => void }) {
   const [page, setPage] = useState<Page>('overview')
+  const [onboardingTemplate, setOnboardingTemplate] = useState('')
   const [stationCode, setStationCode] = useState(data.stations[0]?.code ?? '')
   const [detail, setDetail] = useState<Detail>(null)
   const [plans, setPlans] = useState(data.feedingPlans)
@@ -699,9 +700,9 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   ) : page === 'mqtt' ? (
     <MqttWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensor-config' ? (
-    <SensorConfigurationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} metrics={data.protocolMetrics} />
+    <SensorConfigurationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} metrics={data.protocolMetrics} preferredTemplateKey={onboardingTemplate} />
   ) : page === 'sensor-templates' ? (
-    <SensorTemplateWorkspace station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} gateways={scopedData.gateways} />
+    <SensorTemplateWorkspace station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} gateways={scopedData.gateways} onConfigure={value => { setOnboardingTemplate(value); setPage('sensor-config') }} />
   ) : page === 'gateway-apps' ? (
     <GatewayApplicationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensors' ? (

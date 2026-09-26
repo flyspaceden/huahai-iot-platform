@@ -35,6 +35,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/sensor-documents$" 1;
     "~^GET:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^GET:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/content$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/preview-page/[0-9]{1,2}$" 1;
     "~^POST:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/extract$" 1;
     "~^POST:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/parse$" 1;
     "~^GET:/api/iot/admin/v1/sensor-document-extractions/[A-Za-z0-9_.:-]{1,128}$" 1;

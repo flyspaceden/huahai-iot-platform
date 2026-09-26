@@ -10,7 +10,10 @@ import re
 from .sensor_catalog import modbus_crc16
 
 _REGISTER_HEADER = re.compile(r"寄存器|register|地址", re.I)
-_HEX_FRAME = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ \t]+){7,}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])")
+_HEX_FRAME = re.compile(
+    r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ \t]+){7,}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])"
+    r"|(?<![0-9A-Fa-f])[0-9A-Fa-f]{16}(?:[0-9A-Fa-f]{2}){0,119}(?![0-9A-Fa-f])"
+)
 _SERIAL = re.compile(r"波特率|baud|数据位|停止位|校验位|8N1", re.I)
 _PROTOCOL = re.compile(r"RS\s*[-－]?\s*485|MODBUS", re.I)
 
@@ -57,6 +60,10 @@ def extract_local_fields(parsed):
             # Only validate standard complete read requests/responses. Vendor
             # reset/calibration/write examples are deliberately not interpreted.
             for match in _HEX_FRAME.finditer(line):
+                if " " not in match.group() and "\t" not in match.group() and not re.search(
+                    r"发送|回复|响应|返回|读取|命令|报文|示例", line
+                ):
+                    continue
                 raw = bytes.fromhex(match.group())
                 request = len(raw) == 8 and raw[1] in (3, 4) and 1 <= int.from_bytes(raw[4:6], "big") <= 125
                 response = (

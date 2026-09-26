@@ -40,7 +40,7 @@ const errorText = (error: unknown) => {
   return `操作未完成，请核对配置或重试。${code ? `（${code}）` : ''}`
 }
 
-export default function SensorConfigurationWorkspace({ station, gateways, roles, metrics = [] }: { station?: Station; gateways: Gateway[]; roles: string[]; metrics?: ProtocolMetric[] }) {
+export default function SensorConfigurationWorkspace({ station, gateways, roles, metrics = [], preferredTemplateKey = '' }: { station?: Station; gateways: Gateway[]; roles: string[]; metrics?: ProtocolMetric[]; preferredTemplateKey?: string }) {
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
   const [gatewayId, setGatewayId] = useState('')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -56,6 +56,7 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
   const [refresh, setRefresh] = useState(0)
   const generation = useRef(0)
   const gateway = choices.find(g => g.id === gatewayId)
+  const onboardingModel = models.find(model => templateKey(model.template) === preferredTemplateKey)
   const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
   useEffect(() => { generation.current++; setGatewayId(''); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
@@ -96,6 +97,7 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
   return <section className="page-section collection-workspace">
     <header className="page-title"><div><h1>传感器采集配置</h1><p>选择型号与测点，保存后由盒子同步。接线和硬件地址仍需现场核对。</p></div>
       <button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新配置状态</button></header>
+    {preferredTemplateKey && <p role="status" className="boundary-note">已从型号审核进入配置步骤。{onboardingModel ? `型号：${onboardingModel.model_name}（v${onboardingModel.template.version}）。` : '请选择盒子以载入刚发布的型号。'}选择盒子、测点和实际地址，保存后继续核对设备回执与真实入库；发布模板本身不会启动采集。</p>}
     <label className="collection-gateway">采集盒子<select value={gatewayId} onChange={e => { setGatewayId(e.target.value); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setNotice('') }}><option value="">请选择当前基地的盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
     {adminApi.mode !== 'api' && <p className="boundary-note">演示模式不下发采集配置。请使用在线管理模式。</p>}
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="success-copy">{notice}</p>}
@@ -105,7 +107,7 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
       <p className="boundary-note">{runtime?.reported_at ? `运行回报：${new Date(runtime.reported_at).toLocaleString()}；应用 ${runtime.app_version}；待入库队列 ${runtime.queue_pending} 条；${runtime.clock_valid ? '设备时钟有效' : '设备时钟待校准，不上传正式采样'}。` : '尚未收到设备运行回报。'}运行回报与配置生效、数据入库是不同状态。</p>
       <button className="secondary" disabled={!canEdit || !configuration || !snapshot.binding_current} onClick={() => configuration && setBusEditing({ configuration, revision: snapshot.desired_revision })}>设置总线通信参数</button>
       <button className="secondary" onClick={() => setHistory({})}>查看通道历史</button>
-      <div className="collection-heading"><h2>实体传感器与测点</h2><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>新增传感器</button></div>
+      <div className="collection-heading"><h2>实体传感器与测点</h2><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>{onboardingModel ? '新增并选择刚发布的型号' : '新增传感器'}</button></div>
       {!models.length && <p className="boundary-note">当前没有已发布的型号模板。先到型号模板中上传说明书或手工填写并确认。</p>}
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>总线 / 地址</th><th>采样周期</th><th>指标与最近入库</th><th>操作</th></tr></thead><tbody>{configuration?.devices.map(device => <tr key={device.asset_id}>
         <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? device.template.template_id} · v{device.template.version}</small></td>
@@ -115,7 +117,7 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
       </tr>)}</tbody></table></div>
       {configuration?.devices.length === 0 && <p>还没有通用采集配置。旧版盒子的固定程序不在这里自动迁移，首次安装通用程序前原采集保持不变。</p>}
     </>}
-    {editing && gateway && station?.id && <CollectionEditor edit={editing} gatewayId={gatewayId} stationId={station.id} models={models} points={points} metrics={metrics} onClose={() => setEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setEditing(null); setNotice('目标配置已保存，等待盒子同步。请核对设备实际版本和新采样时间。'); setRefresh(v => v + 1) }} />}
+    {editing && gateway && station?.id && <CollectionEditor edit={editing} gatewayId={gatewayId} stationId={station.id} models={models} points={points} metrics={metrics} preferredTemplateKey={preferredTemplateKey} onClose={() => setEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setEditing(null); setNotice('目标配置已保存，等待盒子同步。请核对设备实际版本和新采样时间。'); setRefresh(v => v + 1) }} />}
     {busEditing && <BusEditor edit={busEditing} gatewayId={gatewayId} onClose={() => setBusEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setBusEditing(null); setNotice('总线目标参数已保存，等待设备同步；不会自动修改探头内部通信参数。'); setRefresh(v => v + 1) }} />}
     {history && gateway && <ChannelHistory gatewayId={gatewayId} channelId={history.channelId} metrics={metrics} pointName={pointName} onClose={() => setHistory(null)} />}
   </section>
@@ -155,16 +157,17 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
     </fieldset>{error && <p role="alert" className="form-error">{error}</p>}<button className="primary" disabled={busy || !confirmed} onClick={() => { void save() }}>保存总线配置</button></AssetDialog>
 }
 
-function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, onClose, onSaved }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; onClose: () => void; onSaved: () => void }) {
+function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: () => void }) {
   const original = edit.device
-  const [modelKey, setModelKey] = useState(original ? templateKey(original.template) : '')
+  const preferred = models.find(model => templateKey(model.template) === preferredTemplateKey)
+  const [modelKey, setModelKey] = useState(original ? templateKey(original.template) : preferred ? preferredTemplateKey : '')
   const [pointId, setPointId] = useState(original?.point_id ?? '')
   const [newPoint, setNewPoint] = useState('')
   const [createdPoints, setCreatedPoints] = useState<Point[]>([])
   const [address, setAddress] = useState(original?.modbus_address ?? 1)
   const [interval, setInterval] = useState(original?.interval_seconds ?? 30)
   const [enabled, setEnabled] = useState(original?.enabled ?? true)
-  const [selected, setSelected] = useState<string[]>(original?.channels.filter(c => c.enabled).map(c => c.channel_key) ?? [])
+  const [selected, setSelected] = useState<string[]>(original?.channels.filter(c => c.enabled).map(c => c.channel_key) ?? preferred?.template.outputs.map(o => o.channel_key) ?? [])
   const [busId, setBusId] = useState(original?.bus_id ?? edit.configuration.buses[0].bus_id)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
