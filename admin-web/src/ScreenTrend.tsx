@@ -1,0 +1,88 @@
+import { useEffect,useRef,useState } from 'react'
+import { adminApi } from './api'
+import { ReadQueue } from './api/readQueue'
+const historyQueue=new ReadQueue(1)
+import type { PlatformChannel as Channel, PlatformMetric as Metric } from './PlatformTelemetry'
+const display=(value:unknown)=>value==null?'未提供':typeof value==='object'?JSON.stringify(value):String(value)
+const message=(e:unknown)=>e instanceof Error?e.message:'读取失败，请重试'
+const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
+const qualityText=(v:unknown)=>({GOOD:'质量标记良好',SUSPECT:'质量存疑',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
+const shortIdentifier=(value:unknown)=>{const id=display(value);return /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)?`${id.slice(0,8)}…${id.slice(-4)}`:id}
+const localTime=(v:unknown)=>{
+  if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return '时间待核验'
+  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
+}
+export default function Trend({slug,hours,observations,revision,metrics=[],channels=[],selectedKey,onSelectionChange}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[];selectedKey?:string;onSelectionChange?:(key:string)=>void}) {
+  const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[windowHours,setWindowHours]=useState(hours),[tooLarge,setTooLarge]=useState(false),[aggregated,setAggregated]=useState(false),[sampleCount,setSampleCount]=useState(0)
+  const [page,setPage]=useState(1),[hoveredIndex,setHoveredIndex]=useState<number|null>(null)
+  const generation=useRef(0)
+  const lastIdentity=useRef('')
+  const [updatedAt,setUpdatedAt]=useState('')
+  const key=(o:Record<string,unknown>)=>o.channel_id?`${o.gateway_id}:${o.channel_id}`:`${o.sensor_id}:${o.metric_code}`
+  const channelOptions:[string,Record<string,unknown>][]=channels.map(c=>[`${c.gateway_id}:${c.channel_id}`,{...c}])
+  const optionMap=new Map<string,Record<string,unknown>>(channelOptions)
+  observations.forEach(o=>{const id=key(o);optionMap.set(id,{...optionMap.get(id),...o})})
+  const options=[...optionMap.entries()]
+  const optionSignature=options.map(([id])=>id).join('|')
+  const selectedValid=options.some(([id])=>id===selection)
+  useEffect(()=>{generation.current+=1;setRows([]);setError('');setBusy(false);setSelection('');setWindowHours(hours);setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null);return()=>{generation.current+=1}},[slug,revision,hours])
+  useEffect(()=>{if(selection&&!selectedValid){generation.current+=1;setRows([]);setBusy(false);setSelection('');setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}},[optionSignature,selection,selectedValid])
+  const load=async(queryHours=windowHours, chosenKey=selection)=>{
+    const chosen=options.find(([id])=>id===chosenKey)?.[1];if(!chosen)return
+    const identity=[slug,revision,chosenKey,queryHours].join('|');const retain=lastIdentity.current===identity
+    const epoch=++generation.current;if(!retain){setRows([]);setAggregated(false);setSampleCount(0);setPage(1)}setBusy(true);setError('');setTooLarge(false);setWindowHours(queryHours);setHoveredIndex(null)
+    try{
+      const end=new Date(),query=new URLSearchParams({time_from:new Date(end.getTime()-queryHours*3600000).toISOString(),time_to:end.toISOString()})
+      if(chosen.channel_id){query.set('gateway_id',String(chosen.gateway_id));query.set('channel_id',String(chosen.channel_id));query.set('buckets','48')}else{query.set('metric_code',String(chosen.metric_code));if(chosen.sensor_id)query.set('sensor_id',String(chosen.sensor_id))}
+      const r=await historyQueue.run(async()=>{if(epoch!==generation.current)throw new Error('SCREEN_QUERY_CANCELLED');return adminApi.read<{items:Record<string,unknown>[];revision_id:string;aggregated?:boolean;sample_count?:number}>(`/screens/${encodeURIComponent(slug)}/series?${query}`)})
+      if(revision&&r.revision_id!==revision)throw new Error('配置版本已变化，请重新读取')
+      if(epoch===generation.current){lastIdentity.current=identity;setUpdatedAt(localTime(new Date().toISOString()));setRows(r.items);setAggregated(r.aggregated===true);setSampleCount(Number(r.sample_count??r.items.length))}
+    }catch(e){if(epoch===generation.current){const reason=message(e);if(!/ADMIN_HTTP_5|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT|NETWORK|Failed to fetch/i.test(reason)){setRows([]);lastIdentity.current=''}const large=reason.includes('TELEMETRY_RESULT_TOO_LARGE'),timeout=reason.includes('SCREEN_SUMMARY_TIMEOUT');setTooLarge(large||timeout);setError(timeout?'完整时间窗的汇总查询超时，请缩短时间或稍后重试。':large?'所选时间窗超过安全查询上限，未生成不完整趋势。':reason)}}finally{if(epoch===generation.current)setBusy(false)}
+  }
+  useEffect(()=>{if(selectedKey&&options.some(([id])=>id===selectedKey)){setSelection(selectedKey);void load(windowHours,selectedKey)}},[selectedKey,slug,revision])
+  const loader=useRef(load);loader.current=load
+  useEffect(()=>{if(!selection)return;const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void loader.current()},60000);return()=>clearInterval(timer)},[selection])
+  const plotted=(selectedValid?rows:[]).map(r=>({
+    t:aggregated?(Number(r.time_from_ms)+Number(r.time_to_ms))/2:Date.parse(String(r.observed_at)),
+    v:r.invalidated===true||['BAD','MISSING'].includes(String(r.quality))||r.value==null||r.value===''?NaN:Number(r.value),
+    quality:String(r.quality??'UNKNOWN'),
+    row:r,
+  })).filter(p=>Number.isFinite(p.t)).sort((a,b)=>a.t-b.t)
+  const numeric=plotted.filter(p=>Number.isFinite(p.v))
+  const excludedCount=aggregated?rows.reduce((sum,row)=>sum+Number(row.excluded_count??0),0):0
+  const minV=Math.min(...numeric.map(p=>p.v)),maxV=Math.max(...numeric.map(p=>p.v))
+  const padding=numeric.length?Math.max((maxV-minV)*.1,Math.abs(maxV)*.0001,.001):1
+  const axisMin=minV-padding,axisMax=maxV+padding
+  const first=aggregated?Math.min(...rows.map(r=>Number(r.time_from_ms)).filter(Number.isFinite)):numeric[0]?.t??0
+  const last=aggregated?Math.max(...rows.map(r=>Number(r.time_to_ms)).filter(Number.isFinite)):numeric.at(-1)?.t??1
+  const chartX=(t:number)=>62+(t-first)/Math.max(1,last-first)*530
+  const chartY=(v:number)=>188-(v-axisMin)/Math.max(.001,axisMax-axisMin)*160
+  const hovered=hoveredIndex===null?null:numeric[hoveredIndex]??null
+  const selected=options.find(([id])=>id===selection)?.[1]
+  const rawUnit=String(selected?.unit??metrics.find(m=>m.code===Number(selected?.metric_code))?.unit??'');const unit=['—','-'].includes(rawUnit)?'':rawUnit
+  const rowTime=(r:Record<string,unknown>)=>typeof r.time_from_ms==='number'?r.time_from_ms:Date.parse(String(r.observed_at))||0
+  const newestFirst=[...rows].sort((a,b)=>rowTime(b)-rowTime(a))
+  const pageSize=10,pageCount=Math.max(1,Math.ceil(newestFirst.length/pageSize))
+  const visibleRows=newestFirst.slice((page-1)*pageSize,page*pageSize)
+  const segments:string[][]=[]
+  for(const point of plotted){if(!Number.isFinite(point.v)){segments.push([]);continue}if(!segments.length)segments.push([]);segments[segments.length-1].push(`${chartX(point.t)},${chartY(point.v)}`)}
+  return <div className="trend-content">
+    <div className="trend-toolbar">
+      <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);onSelectionChange?.(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{o.channel_id&&typeof o.point_name==='string'&&o.point_name.trim()?`${o.point_name.trim()} · `:''}{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</option>)}</select></label>
+      <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value));setPage(1);setHoveredIndex(null)}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
+      <button disabled={busy||!selectedValid} onClick={()=>{void load()}}>查询历史</button>
+    </div>
+    {busy&&rows.length>0&&<p role="status">正在更新趋势 · 保留上次结果（{updatedAt}）</p>}{error&&<p role="alert">{error}{rows.length>0&&` · 当前显示上次结果（${updatedAt}）`}</p>}
+    {tooLarge&&windowHours>1&&<button disabled={busy} onClick={()=>{void load(1)}}>改查最近 1 小时</button>}
+    {aggregated&&rows.length>0&&<p className="trend-note">完整时间窗内 {sampleCount} 条有效观测，按 {rows.length} 个时间桶取均值；排除 {excludedCount} 条异常或非数值记录，缺口断线，存疑桶以金色标记。</p>}
+    {numeric.length>0?<><div className="trend-stats" aria-label="所选通道趋势统计"><span>最新 <strong>{numeric.at(-1)!.v.toFixed(2)} {unit}</strong></span><span>最低 <strong>{minV.toFixed(2)} {unit}</strong></span><span>最高 <strong>{maxV.toFixed(2)} {unit}</strong></span><span>{aggregated?'有效样本':'可绘制观测'} <strong>{aggregated?sampleCount:numeric.length}</strong></span></div><div className="trend-chart-wrap" onMouseLeave={()=>setHoveredIndex(null)}><svg className="trend-chart" viewBox="0 0 620 240" role="img" aria-label="所选物理通道历史趋势">
+      {[axisMax,(axisMax+axisMin)/2,axisMin].map((tick,index)=><g key={index}><line className="trend-chart-grid" x1="62" x2="592" y1={28+index*80} y2={28+index*80}/><text x="4" y={32+index*80} fill="currentColor" fontSize="11">{tick.toFixed(2)}</text></g>)}
+      <path d="M62 28 V188 H592" stroke="currentColor" fill="none" opacity=".35"/>
+      {segments.filter(segment=>segment.length>1).map((segment,index)=><polyline className="trend-chart-line" key={index} points={segment.join(' ')}/>)}
+      {hovered&&<><line className="trend-crosshair" x1={chartX(hovered.t)} x2={chartX(hovered.t)} y1="28" y2="188"/><line className="trend-crosshair" x1="62" x2={chartX(hovered.t)} y1={chartY(hovered.v)} y2={chartY(hovered.v)}/></>}
+      {numeric.map((point,index)=><circle className="trend-point" data-quality={point.quality} key={`${point.t}-${index}`} cx={chartX(point.t)} cy={chartY(point.v)} r={hoveredIndex===index?7:4.5} tabIndex={0} aria-label={`${aggregated?localTime(new Date(Number(point.row.time_from_ms)).toISOString()):localTime(new Date(point.t).toISOString())}，${point.v.toFixed(2)} ${unit}，${qualityText(point.quality)}`} onMouseEnter={()=>setHoveredIndex(index)} onFocus={()=>setHoveredIndex(index)} onBlur={()=>setHoveredIndex(null)}/>)}
+      <text x="62" y="222" fill="currentColor" fontSize="11">{localTime(new Date(first).toISOString())}</text><text x="490" y="222" fill="currentColor" fontSize="11">{localTime(new Date(last).toISOString())}</text>
+    </svg>{hovered&&<div className="trend-tooltip" style={chartX(hovered.t)>365?{left:12}:{right:12}}><strong>{aggregated?`时间桶 ${localTime(new Date(Number(hovered.row.time_from_ms)).toISOString())}–${localTime(new Date(Number(hovered.row.time_to_ms)).toISOString())}`:`采样 ${localTime(new Date(hovered.t).toISOString())}`}</strong><strong>{hovered.v.toFixed(2)} {unit}</strong><span>{qualityText(hovered.quality)} · {Array.isArray(hovered.row.source_types)?hovered.row.source_types.map(sourceText).join('、'):sourceText(hovered.row.source_type)}</span>{aggregated&&<span>样本 {display(hovered.row.sample_count)} · 区间 {display(hovered.row.minimum)}–{display(hovered.row.maximum)} {unit}</span>}</div>}</div></>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>异常或作废观测不会绘入曲线；缺失值不补造</small></div>}
+    {selectedValid&&rows.length>0&&<details className="trend-details"><summary>查看观测明细（{rows.length} 条，最新在前）</summary><table><thead><tr><th>采样或桶起始（北京时间）</th><th>数值 / 均值</th><th>桶内最小 / 最大</th><th>样本数</th><th>质量</th><th>来源</th></tr></thead><tbody>{visibleRows.map((r,i)=><tr key={`${rowTime(r)}-${i}`}><td>{typeof r.time_from_ms==='number'?localTime(new Date(r.time_from_ms).toISOString()):localTime(r.observed_at)}</td><td>{display(r.value)}</td><td>{r.minimum!=null||r.maximum!=null?`${display(r.minimum)} / ${display(r.maximum)}`:'—'}</td><td>{display(r.sample_count??1)}</td><td>{qualityText(r.quality)}</td><td>{Array.isArray(r.source_types)?r.source_types.map(sourceText).join('、')||'无有效观测':sourceText(r.source_type)}</td></tr>)}</tbody></table><div className="trend-pagination"><span>第 {page} / {pageCount} 页 · 每页 {pageSize} 条</span><button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><button type="button" disabled={page===pageCount} onClick={()=>setPage(p=>p+1)}>下一页</button></div></details>}
+  </div>
+}

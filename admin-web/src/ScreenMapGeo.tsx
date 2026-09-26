@@ -89,15 +89,7 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
   const selected = stations.find(station => station.station_id === selectedId) ?? stations[0]
   const map = useMemo(() => geography(features), [features])
   const regions = new Set(stations.map(station => provinceKey(station.province)).filter(Boolean))
-  const focusPoints = map?.paths.filter(path => regions.has(provinceKey(path.name))).flatMap(path => path.points) ?? []
-  const viewBox = (() => {
-    if (scope !== 'company' || !focusPoints.length) return `0 0 ${WIDTH} ${HEIGHT}`
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
-    for (const [x, y] of focusPoints) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
-    const width = Math.max(120, x1 - x0), height = Math.max(110, y1 - y0)
-    const pad = .26
-    return `${(x0 - width * pad).toFixed(1)} ${(y0 - height * pad).toFixed(1)} ${(width * (1 + pad * 2)).toFixed(1)} ${(height * (1 + pad * 2)).toFixed(1)}`
-  })()
+  const viewBox = `0 0 ${WIDTH} ${HEIGHT}`
   const [viewX, viewY, viewWidth, viewHeight] = viewBox.split(' ').map(Number)
   const zoomedViewBox = `${(viewX + viewWidth * (1 - 1 / zoom) / 2).toFixed(1)} ${(viewY + viewHeight * (1 - 1 / zoom) / 2).toFixed(1)} ${(viewWidth / zoom).toFixed(1)} ${(viewHeight / zoom).toFixed(1)}`
   const unlocated = stations.filter(station => !hasCoordinates(station)).length

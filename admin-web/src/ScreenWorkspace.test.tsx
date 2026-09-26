@@ -118,19 +118,19 @@ it('distinguishes an unavailable metric feed from a genuine empty alert list',as
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:1},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics','alerts'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'UNAVAILABLE',alerts:'NO_DATA',inspections:'DISABLED'},data_truth:'FIELD_UNVERIFIED'}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
- expect(await screen.findByText('数据暂不可用，请稍后重试。')).toBeInTheDocument()
- expect(screen.getByText('当前无可展示告警记录。')).toBeInTheDocument()
- expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('本站观测不可用')
- expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('检测档案未启用')
+ expect(await screen.findByText('数据暂不可用，请稍后重试')).toBeInTheDocument()
+ expect(screen.getByText('当前无待处置提醒')).toBeInTheDocument()
+ expect(screen.getByText('本站观测').closest('article')?.querySelector('strong')).toHaveTextContent('不可用')
+ expect(screen.getAllByText('本基地未启用此栏目').length).toBeGreaterThan(0)
 })
 
-it('puts current observations before old readings and marks the old sample as non-real-time',async()=>{
+it('keeps a stable metric order and marks old readings without claiming devices are offline',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
  const old=new Date(Date.now()-2*3600000).toISOString(),recent=new Date().toISOString()
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['metrics'],refresh_seconds:30,trend_hours:6}},metrics:[{code:1,name:'旧测点',unit:'℃'},{code:2,name:'新测点',unit:'℃'}]}:{revision_id:'r',observations:[{metric_code:1,value:1,observed_at:old,quality:'SUSPECT'},{metric_code:2,value:2,observed_at:recent,quality:'SUSPECT'}],alerts:[],module_status:{metrics:'OK'}}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
- await screen.findByRole('heading',{name:'新测点'})
- expect([...document.querySelectorAll('.reading h3')].map(node=>node.textContent)).toEqual(['新测点','旧测点'])
+ await screen.findByRole('button',{name:/新测点详情与趋势/})
+ expect([...document.querySelectorAll('.telemetry-reading-name')].map(node=>node.textContent)).toEqual(['旧测点','新测点'])
  expect(screen.getByText(/超过 1 小时未更新/)).toBeInTheDocument()
  expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('1 项近 1 小时 · 1 项较早读数')
 })
@@ -148,13 +148,9 @@ it('identifies each physical probe by its reviewed point name, not by metric or 
   revision_id:'r',observations:[{gateway_id:'g1',channel_id:'old-temp',metric_code:41301,value:26.7,observed_at:now},{gateway_id:'g1',channel_id:'new-temp',metric_code:41301,value:25.9,observed_at:now}],alerts:[],module_status:{metrics:'OK'}
  }:{revision_id:'r',items:[]}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
- await screen.findByText('阳江五插针桌面测点')
- const cards=[...document.querySelectorAll('.reading')]
- expect(cards).toHaveLength(2)
- expect(cards[0]).toHaveTextContent('阳江旧温湿度探头')
- expect(cards[0]).toHaveTextContent('26.7')
- expect(cards[1]).toHaveTextContent('阳江五插针桌面测点')
- expect(cards[1]).toHaveTextContent('25.9')
+ await screen.findByRole('heading',{name:'阳江五插针桌面测点'})
+ expect(screen.getByRole('region',{name:'阳江旧温湿度探头'})).toHaveTextContent('26.7')
+ expect(screen.getByRole('region',{name:'阳江五插针桌面测点'})).toHaveTextContent('25.9')
  expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江旧温湿度探头 · 土壤温度')
  expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江五插针桌面测点 · 土壤温度')
 })
@@ -166,7 +162,7 @@ it('shows only the published physical channels under their own gateway',async()=
  expect(await screen.findByText('网关一')).toBeInTheDocument()
  expect(screen.getByText('土壤温度')).toBeInTheDocument()
  expect(screen.queryByText('其他通道')).not.toBeInTheDocument()
- expect(screen.getByText('已应用通道，不代表网关在线')).toBeInTheDocument()
+ expect(screen.getAllByText('已应用通道，不代表网关在线')).toHaveLength(2)
 })
 
 it('combined global-reader/company-admin identity sees configuration only for server-approved bases',async()=>{
@@ -187,10 +183,10 @@ it('labels V2 observations in the saved draft preview using metric metadata',asy
  api.mutate.mockResolvedValue({draft:{config},snapshot:{observations:[{metric_code:41301,sensor_id:'sensor-a',value:28.5,quality:'SUSPECT'}],alerts:[]},station:{gateway_count:1,sensor_count:2}})
  render(<ScreenWorkspace user={{displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
  fireEvent.click(await screen.findByText('预览已保存草稿'))
- expect(await screen.findByRole('heading',{name:'土壤温度'})).toBeInTheDocument()
+ fireEvent.click(await screen.findByRole('button',{name:/土壤温度详情与趋势/}))
  expect(screen.queryByRole('heading',{name:'41301'})).not.toBeInTheDocument()
- expect(screen.getByText('sensor-a').closest('dd')).toHaveTextContent('传感器 sensor-a')
- expect(screen.getByText(/“质量存疑”表示已收到读数/)).toBeInTheDocument()
+ expect(screen.getByText('sensor-a').closest('dd')).toHaveTextContent('sensor-a')
+ expect(screen.getByText(/“质量存疑”表示测量质量需要核查/)).toBeInTheDocument()
 })
 
 it('requires an explicit physical channel before saving selected-only mode',async()=>{
@@ -236,4 +232,15 @@ it('does not discard an unsaved draft when reread is cancelled',async()=>{
  expect(confirm).toHaveBeenCalledOnce()
  expect(api.read).toHaveBeenCalledTimes(2)
  expect(screen.getByRole('textbox',{name:'大屏标题'})).toHaveValue('未保存的新标题')
+})
+
+it('renders a fixed base with the shared command layout and never loads a multi-base catalog',async()=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'独立基地'},station:{station_id:'a',province:'广东省'},revision:{revision_id:'r',config:{title:'自定义基地屏',company_name:'甲公司',theme:'slate',font_size:'large',layout:'wide',modules:['metrics'],refresh_seconds:60,trend_hours:24}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'NO_DATA'}}))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ await screen.findByRole('heading',{name:'自定义基地屏'})
+ expect(document.querySelector('.command-scope-base.command-theme-slate.command-font-large.command-layout-wide')).toBeInTheDocument()
+ expect(screen.queryByRole('combobox',{name:'选择基地'})).not.toBeInTheDocument()
+ expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)
+ expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
 })

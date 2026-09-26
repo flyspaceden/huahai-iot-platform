@@ -1,47 +1,82 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import PlatformTelemetry from './PlatformTelemetry'
-const read = vi.hoisted(() => vi.fn())
-vi.mock('./api', () => ({ adminApi: { read } }))
-const rows = [{ gateway_id: 'g', channel_id: 'c', metric_code: 41301, value: 28, observed_at: '2026-09-25T10:00:00Z' }]
-const props = { slug: 'a', revision: 'r', observations: rows, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }], channels: [{ gateway_id: 'g', channel_id: 'c', point_name: '测点甲' }], trendEnabled: true }
-beforeEach(() => { read.mockReset() })
-it('keeps missing and invalid buckets out of the curve and exposes hover values', async () => {
-  const t = Date.now() - 1000000
-  read.mockResolvedValue({ revision_id: 'r', items: [
-    { time_from_ms: t, time_to_ms: t + 100, value: 28 },
-    { time_from_ms: t + 100, time_to_ms: t + 200, value: null },
-    { time_from_ms: t + 200, time_to_ms: t + 300, value: 29, quality: 'BAD' },
-    { time_from_ms: t + 300, time_to_ms: t + 400, value: 30 },
-  ] })
-  render(<PlatformTelemetry {...props}/>)
-  await screen.findByRole('img', { name: '当前基地六小时物理通道趋势' })
-  expect(document.querySelectorAll('.command-series circle')).toHaveLength(2)
-  expect(document.querySelectorAll('.command-series polyline')).toHaveLength(0)
-  fireEvent.mouseEnter(document.querySelector('.command-series circle')!)
-  expect(document.querySelector('.command-chart-tooltip')).toHaveTextContent('28.00 ℃')
-  expect(document.querySelectorAll('.command-crosshair line')).toHaveLength(2)
+import PlatformTelemetry, {buildReadings} from './PlatformTelemetry'
+const read=vi.hoisted(()=>vi.fn())
+vi.mock('./api',()=>({adminApi:{read}}))
+const channels=[{gateway_id:'g',channel_id:'c1',point_id:'p1',point_name:'测点甲',metric_code:41301,name:'土壤温度',unit:'℃'},{gateway_id:'g',channel_id:'c2',point_id:'p1',point_name:'测点甲',metric_code:41302,name:'土壤湿度',unit:'%VWC'}]
+const rows=channels.map((c,i)=>({...c,value:28+i,observed_at:new Date().toISOString(),quality:'SUSPECT'}))
+const props={slug:'a',revision:'r',observations:rows,channels,metrics:[],trendEnabled:true}
+beforeEach(()=>{read.mockReset();read.mockResolvedValue({revision_id:'r',items:[]})})
+it('groups by physical identity, never merges same-named points, and ignores sample arrival order',()=>{
+ const catalog=[...channels,{...channels[0],channel_id:'c3',point_id:'p2'}]
+ const values=[...rows,{...rows[0],channel_id:'c3'}]
+ const a=buildReadings(values,[],catalog),b=buildReadings([...values].reverse(),[],catalog)
+ expect(a.map(x=>x.key)).toEqual(b.map(x=>x.key))
+ expect(new Set(a.map(x=>x.group)).size).toBe(2)
+ expect(a.filter(x=>x.group==='g:point:p1')).toHaveLength(2)
 })
-it('never fetches history when the published configuration has trends disabled', () => {
-  render(<PlatformTelemetry {...props} trendEnabled={false}/>)
-  expect(read).not.toHaveBeenCalled()
-  expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
+it('opens details on demand and selects only the clicked channel history',async()=>{
+ render(<PlatformTelemetry {...props}/>)
+ expect(screen.queryByRole('region',{name:'读数详情'})).not.toBeInTheDocument()
+ expect(read).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'查看测点甲的土壤湿度详情与趋势'}))
+ expect(screen.getByRole('region',{name:'读数详情'})).toHaveTextContent('c2')
+ await waitFor(()=>expect(read).toHaveBeenCalledTimes(1))
+ expect(read.mock.calls[0][0]).toContain('channel_id=c2')
+ fireEvent.keyDown(screen.getByRole('region',{name:'读数详情'}),{key:'Escape'})
+ expect(screen.queryByRole('region',{name:'读数详情'})).not.toBeInTheDocument()
 })
-it('rejects history from a different published revision', async () => {
-  read.mockResolvedValue({ revision_id: 'wrong', items: [{ time_from_ms: 0, time_to_ms: 1, value: 999 }] })
-  render(<PlatformTelemetry {...props}/>)
-  await waitFor(() => expect(screen.getByText('历史暂不可用，请重试')).toBeInTheDocument())
-  expect(document.querySelector('.command-series')).toBeNull()
+it('does not fetch history when the published module is disabled',()=>{
+ render(<PlatformTelemetry {...props} trendEnabled={false}/>)
+ fireEvent.click(screen.getByRole('button',{name:'查看测点甲的土壤温度详情与趋势'}))
+ expect(read).not.toHaveBeenCalled()
+ expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
 })
-it('serializes multiple physical channels to leave a slot for snapshot polling', async () => {
-  const releases: Array<() => void> = []
-  read.mockImplementation(() => new Promise(resolve => releases.push(() => resolve({ revision_id: 'r', items: [] }))))
-  render(<PlatformTelemetry {...props} observations={[rows[0], { ...rows[0], channel_id: 'second' }, { ...rows[0], channel_id: 'third' }]}/>)
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
-  releases[0]()
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
-  releases[1]()
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
-  releases[2]()
-  await screen.findByText('时间窗内暂无可绘制观测')
+it('pages whole points and permits searching without expanding every reading',()=>{
+ const many=Array.from({length:10},(_,i)=>({...rows[0],channel_id:`c${i}`,point_id:`p${i}`,point_name:`测点${i}`}))
+ render(<PlatformTelemetry {...props} observations={many} channels={[]} trendEnabled={false}/>)
+ expect(document.querySelectorAll('.telemetry-point')).toHaveLength(4)
+ fireEvent.click(screen.getByRole('button',{name:'下一页测点'}))
+ expect(screen.getByRole('navigation',{name:'测点分页'})).toHaveTextContent('第 2 / 3 页')
+ fireEvent.change(screen.getByRole('textbox',{name:'查找测点或指标'}),{target:{value:'测点9'}})
+ expect(document.querySelectorAll('.telemetry-point')).toHaveLength(1)
+ expect(screen.getByRole('region',{name:'测点9'})).toBeInTheDocument()
+})
+it('retains a same-channel curve during refresh but never while switching channels',async()=>{
+ const t=Date.now()
+ read.mockResolvedValueOnce({revision_id:'r',aggregated:true,items:[{time_from_ms:t-200,time_to_ms:t-100,value:28},{time_from_ms:t-100,time_to_ms:t,value:29}]})
+ const view=render(<PlatformTelemetry {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'查看测点甲的土壤温度详情与趋势'}))
+ await screen.findByRole('img',{name:'所选物理通道历史趋势'})
+ let finish:(x:unknown)=>void=()=>{}
+ read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ fireEvent.click(screen.getByRole('button',{name:'查询历史'}))
+ expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
+ expect(screen.getByRole('status')).toHaveTextContent('保留上次结果')
+ fireEvent.click(screen.getByRole('button',{name:'查看测点甲的土壤湿度详情与趋势'}))
+ await waitFor(()=>expect(screen.queryByRole('img',{name:'所选物理通道历史趋势'})).not.toBeInTheDocument())
+ finish({revision_id:'r',aggregated:true,items:[{time_from_ms:t,time_to_ms:t+1,value:999}]})
+ await waitFor(()=>expect(within(view.container).queryByText('999')).not.toBeInTheDocument())
+})
+it('clears a previously displayed curve when the server reports a different revision',async()=>{
+ const t=Date.now()
+ read.mockResolvedValueOnce({revision_id:'r',aggregated:true,items:[{time_from_ms:t-1,time_to_ms:t,value:28}]})
+ render(<PlatformTelemetry {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'查看测点甲的土壤温度详情与趋势'}))
+ await screen.findByRole('img',{name:'所选物理通道历史趋势'})
+ read.mockResolvedValueOnce({revision_id:'changed',aggregated:true,items:[{time_from_ms:t,time_to_ms:t+1,value:999}]})
+ fireEvent.click(screen.getByRole('button',{name:'查询历史'}))
+ await screen.findByText('配置版本已变化，请重新读取')
+ expect(screen.queryByRole('img',{name:'所选物理通道历史趋势'})).not.toBeInTheDocument()
+})
+it('retains the same-channel result on a transient failure with an explicit stale-result notice',async()=>{
+ const t=Date.now()
+ read.mockResolvedValueOnce({revision_id:'r',aggregated:true,items:[{time_from_ms:t-1,time_to_ms:t,value:28}]})
+ render(<PlatformTelemetry {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'查看测点甲的土壤温度详情与趋势'}))
+ await screen.findByRole('img',{name:'所选物理通道历史趋势'})
+ read.mockRejectedValueOnce(new Error('SCREEN_QUERY_BUSY'))
+ fireEvent.click(screen.getByRole('button',{name:'查询历史'}))
+ await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('当前显示上次结果'))
+ expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
 })

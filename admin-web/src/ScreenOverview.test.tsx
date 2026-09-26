@@ -88,3 +88,14 @@ it('filters companies on the server and exposes a scoped directory link', async 
   expect(screen.getByRole('link', { name: '公司基地目录 →' })).toHaveAttribute('href', '/screens?organization_id=company-a')
   expect(screen.queryByRole('link', { name: '进入当前基地大屏 ↗' })).not.toBeInTheDocument()
 })
+
+it('offers a company screen using company-filtered protected endpoints for a scoped viewer', async () => {
+  window.history.replaceState({}, '', '/screens/company/company-a')
+  api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{station_id:'a',slug:'a',organization_id:'company-a'}],total:1,filters:{organizations:[{organization_id:'company-a',name:'甲公司'}]}}:{items:[{station_id:'a',station_name:'甲基地',province:'广东省'}],total:1,station_count:1,gateway_count:0,sensor_count:0}))
+  render(<ScreenWorkspace user={{displayName:'公司用户',roles:['VIEWER']}} onLogout={vi.fn()}/>)
+  expect(await screen.findByRole('heading',{name:'甲公司 · 农业指挥大屏'})).toBeInTheDocument()
+  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a')
+  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0&organization_id=company-a')
+  expect(screen.queryByRole('combobox',{name:'筛选公司'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:'平台总屏'})).not.toBeInTheDocument()
+})
