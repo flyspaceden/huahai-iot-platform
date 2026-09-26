@@ -77,3 +77,38 @@
 .screens-shell .platform-command .command-device-list article>small,.screens-shell .platform-command .command-device-list details{grid-column:1/-1;font-size:12px;color:var(--pc-muted)}
 .screens-shell .platform-command .command-device-list details p{margin-top:8px;overflow-wrap:anywhere}
 .screens-shell .platform-command .telemetry-reading[aria-expanded=true] .telemetry-peek{display:none}
+/* Wallboard density: one row of readings; details live in the browser top layer. */
+.screens-shell .platform-command .telemetry-compactbar{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap;font-size:12px}
+.screens-shell .platform-command .telemetry-compactbar>label{display:flex;align-items:center;gap:7px;flex:1;min-width:150px;color:var(--pc-muted)}
+.screens-shell .platform-command .telemetry-compactbar select{max-width:290px;min-width:0;font-size:12px}
+.screens-shell .platform-command .telemetry-pager{display:flex;align-items:center;gap:7px;height:auto;overflow:visible;width:auto;color:var(--pc-muted)}
+.screens-shell .platform-command .telemetry-pager button{flex:none;width:30px;padding:1px;font-size:23px;line-height:27px}
+.screens-shell .platform-command .telemetry-filters{position:relative;color:var(--pc-muted);font-size:12px}
+.screens-shell .platform-command .telemetry-filters>summary{cursor:pointer;padding:8px 0}
+.screens-shell .platform-command .telemetry-filters .telemetry-toolbar{position:absolute;top:100%;right:0;z-index:8;width:290px;max-width:80vw;display:grid;margin:0;padding:14px;border:1px solid var(--pc-line);background:var(--pc-panel);box-shadow:0 8px 24px #0003;border-radius:10px}
+.screens-shell .platform-command .telemetry-compactcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.screens-shell .platform-command .telemetry-compactcard{min-width:0;border:1px solid var(--pc-line);border-top:3px solid var(--series-color);border-radius:12px;background:var(--pc-raised)}
+.screens-shell .platform-command .telemetry-compactcard .telemetry-reading{width:100%;gap:7px;padding:11px 12px 6px;min-height:135px;border:0;border-radius:9px 9px 0 0}
+.screens-shell .platform-command .telemetry-card-point{font-size:10px;color:var(--pc-muted);line-height:1.5;min-height:30px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-align:left}
+.screens-shell .platform-command .telemetry-compactcard .telemetry-reading[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--pc-green)}
+.screens-shell .platform-command .telemetry-trend-link{display:flex;justify-content:space-between;width:100%;padding:5px 12px 9px;font-size:10px;background:transparent;border:0;color:var(--pc-green)}
+.screens-shell .platform-command .telemetry-compactcard:last-child .telemetry-peek{left:auto;right:0}
+.screens-shell .platform-command .telemetry-detail-overlay{position:fixed;inset:0 0 0 auto;margin:0;width:min(440px,100vw);height:100dvh;max-height:100dvh;max-width:100vw;overflow:auto;padding:24px;background:var(--pc-panel);color:var(--pc-ink);border:1px solid var(--pc-line);border-radius:16px 0 0 16px;box-shadow:-12px 0 45px #0004}
+.screens-shell .platform-command .telemetry-detail-overlay::backdrop{background:#001b1bcc}
+.screens-shell .platform-command .telemetry-detail-overlay dl{grid-template-columns:1fr;gap:20px;margin:28px 0}
+.screens-shell .platform-command .telemetry-history-compact{margin-top:12px;padding-top:10px}
+.screens-shell .platform-command .telemetry-history-compact>h3{font-size:12px;margin:0 0 8px;color:var(--pc-muted)}
+.screens-shell .platform-command .trend-compact .trend-toolbar{display:flex;justify-content:flex-end;align-items:center}
+.screens-shell .platform-command .trend-compact .trend-toolbar label:first-child{display:none}
+.screens-shell .platform-command .trend-compact .trend-toolbar label{display:flex;align-items:center;gap:8px;flex:none;font-size:11px}
+.screens-shell .platform-command .trend-compact .trend-toolbar button,.screens-shell .platform-command .trend-compact .trend-toolbar select{font-size:11px;padding:5px 8px}
+.screens-shell .platform-command .trend-method{font-size:10px;color:var(--pc-muted);margin:7px 0}
+.screens-shell .platform-command .trend-method>summary{cursor:pointer}
+.screens-shell .platform-command .trend-compact .trend-stats{gap:12px;margin:7px 0;font-size:11px}
+.screens-shell .platform-command .trend-compact .trend-stats span{border:0;padding:0;background:none;font-size:11px}
+.screens-shell .platform-command .trend-compact .trend-chart{height:180px}
+.screens-shell .platform-command .trend-compact .trend-empty{min-height:110px}
+@media(max-width:500px){.screens-shell .platform-command .telemetry-compactbar>label{width:100%;flex:auto}.screens-shell .platform-command .telemetry-compactbar select{flex:1}.screens-shell .platform-command .telemetry-pager{margin-left:auto}.screens-shell .platform-command .telemetry-compactcard .telemetry-reading{padding:8px 6px;min-height:138px}.screens-shell .platform-command .telemetry-compactcard .telemetry-reading>strong{font-size:23px}.screens-shell .platform-command .telemetry-compactcard .telemetry-reading-name{font-size:11px}.screens-shell .platform-command .telemetry-trend-link{padding:6px;font-size:9px}.screens-shell .platform-command .telemetry-filters .telemetry-toolbar{left:0;right:auto}.screens-shell .platform-command .telemetry-detail-overlay{border-radius:0}}
+.screens-shell .platform-command .trend-compact .trend-toolbar label{white-space:nowrap}
+.screens-shell .platform-command .trend-compact .trend-toolbar select{width:auto;max-width:160px}
+.screens-shell .platform-command .telemetry-pager button{height:30px;min-height:30px;max-height:30px}

@@ -12,7 +12,7 @@ const localTime=(v:unknown)=>{
   if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return '时间待核验'
   return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
 }
-export default function Trend({slug,hours,observations,revision,metrics=[],channels=[],selectedKey,onSelectionChange}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[];selectedKey?:string;onSelectionChange?:(key:string)=>void}) {
+export default function Trend({slug,hours,observations,revision,metrics=[],channels=[],selectedKey,onSelectionChange,compact=false}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[];selectedKey?:string;onSelectionChange?:(key:string)=>void;compact?:boolean}) {
   const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[windowHours,setWindowHours]=useState(hours),[tooLarge,setTooLarge]=useState(false),[aggregated,setAggregated]=useState(false),[sampleCount,setSampleCount]=useState(0)
   const [page,setPage]=useState(1),[hoveredIndex,setHoveredIndex]=useState<number|null>(null)
   const generation=useRef(0)
@@ -66,7 +66,7 @@ export default function Trend({slug,hours,observations,revision,metrics=[],chann
   const visibleRows=newestFirst.slice((page-1)*pageSize,page*pageSize)
   const segments:string[][]=[]
   for(const point of plotted){if(!Number.isFinite(point.v)){segments.push([]);continue}if(!segments.length)segments.push([]);segments[segments.length-1].push(`${chartX(point.t)},${chartY(point.v)}`)}
-  return <div className="trend-content">
+  return <div className={`trend-content ${compact?'trend-compact':''}`}>
     <div className="trend-toolbar">
       <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);onSelectionChange?.(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{o.channel_id&&typeof o.point_name==='string'&&o.point_name.trim()?`${o.point_name.trim()} · `:''}{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</option>)}</select></label>
       <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value));setPage(1);setHoveredIndex(null)}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
@@ -74,7 +74,7 @@ export default function Trend({slug,hours,observations,revision,metrics=[],chann
     </div>
     {busy&&rows.length>0&&<p role="status">正在更新趋势 · 保留上次结果（{updatedAt}）</p>}{error&&<p role="alert">{error}{rows.length>0&&` · 当前显示上次结果（${updatedAt}）`}</p>}
     {tooLarge&&windowHours>1&&<button disabled={busy} onClick={()=>{void load(1)}}>改查最近 1 小时</button>}
-    {aggregated&&rows.length>0&&<p className="trend-note">完整时间窗内 {sampleCount} 条有效观测，按 {rows.length} 个时间桶取均值；排除 {excludedCount} 条异常或非数值记录，缺口断线，存疑桶以金色标记。</p>}
+    {aggregated&&rows.length>0&&<details className="trend-method" open={!compact}><summary hidden={!compact}>数据说明 · {sampleCount} 条有效观测</summary><p className="trend-note">完整时间窗内 {sampleCount} 条有效观测，按 {rows.length} 个时间桶取均值；排除 {excludedCount} 条异常或非数值记录，缺口断线，存疑桶以金色标记。</p></details>}
     {numeric.length>0?<><div className="trend-stats" aria-label="所选通道趋势统计"><span>最新 <strong>{numeric.at(-1)!.v.toFixed(2)} {unit}</strong></span><span>最低 <strong>{minV.toFixed(2)} {unit}</strong></span><span>最高 <strong>{maxV.toFixed(2)} {unit}</strong></span><span>{aggregated?'有效样本':'可绘制观测'} <strong>{aggregated?sampleCount:numeric.length}</strong></span></div><div className="trend-chart-wrap" onMouseLeave={()=>setHoveredIndex(null)}><svg className="trend-chart" viewBox="0 0 620 240" role="img" aria-label="所选物理通道历史趋势">
       {[axisMax,(axisMax+axisMin)/2,axisMin].map((tick,index)=><g key={index}><line className="trend-chart-grid" x1="62" x2="592" y1={28+index*80} y2={28+index*80}/><text x="4" y={32+index*80} fill="currentColor" fontSize="11">{tick.toFixed(2)}</text></g>)}
       <path d="M62 28 V188 H592" stroke="currentColor" fill="none" opacity=".35"/>
