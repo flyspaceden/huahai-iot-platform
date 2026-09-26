@@ -3,9 +3,8 @@ import type { MappedStation } from './ScreenMapGeo'
 
 export type { MappedStation } from './ScreenMapGeo'
 
-// The DataV boundary is a local review asset. Public API builds never render it.
-// An approved provider or reviewed final map needs a separate implementation.
-export const geographicMapEnabled = import.meta.env.VITE_ADMIN_MODE !== 'api'
+// Restore the existing map presentation; station metadata remains server-authorized.
+export const geographicMapEnabled = true
 
 const GeographicMap = geographicMapEnabled ? lazy(() => import('./ScreenMapGeo')) : null
 

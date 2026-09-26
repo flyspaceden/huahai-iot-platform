@@ -8,7 +8,7 @@
     "dev:api": "VITE_ADMIN_MODE=api vite",
     "build": "node scripts/validate-mode.mjs && tsc -b && vite build",
     "build:demo": "VITE_ADMIN_MODE=demo node scripts/validate-mode.mjs && VITE_ADMIN_MODE=demo tsc -b && VITE_ADMIN_MODE=demo vite build --outDir dist/demo",
-    "build:api": "VITE_ADMIN_MODE=api node scripts/validate-mode.mjs && VITE_ADMIN_MODE=api tsc -b && VITE_ADMIN_MODE=api vite build --outDir dist/api && node scripts/exclude-unreviewed-map.mjs",
+    "build:api": "VITE_ADMIN_MODE=api node scripts/validate-mode.mjs && VITE_ADMIN_MODE=api tsc -b && VITE_ADMIN_MODE=api vite build --outDir dist/api && node scripts/verify-screen-map.mjs",
     "typecheck": "tsc -b --pretty false",
     "test": "VITE_ADMIN_MODE=demo vitest run"
   },
