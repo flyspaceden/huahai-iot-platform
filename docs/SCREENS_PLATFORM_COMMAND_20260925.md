@@ -16,3 +16,13 @@
 229 项前端测试通过，包含服务端公司筛选、越权角色拦截、未发布基地不读取、跨基地迟到响应丢弃、趋势版本校验及缺失桶断线。TypeScript 与 API 构建通过（主包超过 500 kB 的构建提示仍存在）。Chrome 本地夹具在 1512 和 390 像素宽度实测，亮暗模式、全国地图、手机导航无横向溢出。夹具明确标记测试数据，生产构建不包含夹具入口。
 
 基线保留 `c73fdb1` 的传感器模板证据追加修复。发布前实测网站入口 SHA256 `7e08b838f1aa96d9a7a669b075f12261b2704b492596c0e1d8a8d98be06ba31b`；候选 `b057bd6f0789773f6caf0782afae65e9f28142d9aa77ec961ce761f3be4a7d1e`，包 `47aeb191e707688d16245d2f9fced90fd49dd46850c6c9b7a575484b37cb35c9`。脚本 `scripts/install_screen_platform_command_20260925.sh` 精确核对旧入口、资源与 vhost；原子切换入口，失败自动回退。手动回滚可将 `/var/backups/huahai-screen-platform-command-20260925/index-before.html` 原子恢复为网站 `dist/api/index.html`，原资源保留。此次不涉及数据库或服务端应用变更。
+
+## 正式发布
+
+2026-09-26 02:42 UTC 前后（纽约时间 2026-09-25）已按代码提交 `6810875` 发布：服务器 `--stage`、`--apply` 通过，最终入口 SHA256 与候选 `b057bd6f…` 一致。脚本验证 Nginx 配置不变、`nginx -t` 通过、匿名目录 API 401，旧入口备份已保留。
+
+线上复核发现三条趋势并行请求可能超过 `screens.py` 的单基地／公司 2 请求槽位。提交 `31df7da` 将总屏历史读取串行排队，留出快照槽位，切换后的排队请求不再发出。增加并发回归后 230 项通过，重新构建并发布。最终入口 SHA256 `53d0b56083e6b5976f8eb09f0e1e3481936dc817ace5120ab9d53e66254bf97a`，包 `aa5b3fd468ac7a6f753042cc7f89e8747d6c40b0035e1fd47a5380ff1c074210`；安装脚本 `scripts/install_screen_platform_command_queue_20260925.sh` 的 stage/apply 与匿名 401 验证通过。该补丁备份位于 `/var/backups/huahai-screen-platform-command-queue-20260925/index-before.html`，完整旧版前端回滚仍使用上一节的 platform-command 备份。
+
+布局收尾提交 `1e84d5b`：总屏感知明细默认折叠，指标换组按钮取消后台全宽样式；独立基地的感知明细继续展开。最终候选入口 `79d343aea6aeb8272e5622a2ddf47acd65291bba1ee2cc7115535b13b80142e5`，归档 SHA256 `3d9da37f25fe40a6e83be365d2373eb338f13cc2d79e5e6adb5f8a2fe9572321`。230 项回归最终通过，期间旧趋势测试有一次异步等待超时，未改业务逻辑，复跑通过。API 构建通过。
+
+最终布局包已正式应用，服务器 stage/apply 均通过，入口 SHA 与最终候选一致，回退备份为 `/var/backups/huahai-screen-platform-command-layout-20260925/index-before.html`。在已登录 Chrome 实测：平台到公司目录的公司筛选被保留、公司目录可进入阳江独立大屏、基地屏仍显示全国且仅本站；两组共六条现场读数可翻组，串行读取后三路趋势都返回，未再出现该轮并发失败。总屏全国地图实际包含 35 区域路径。最终截图保存在本地忽略目录 `outputs/screens/platform-command-layout-20260925/online-platform.png`。
