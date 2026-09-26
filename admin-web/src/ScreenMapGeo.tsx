@@ -91,11 +91,11 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
   const regions = new Set(stations.map(station => provinceKey(station.province)).filter(Boolean))
   const focusPoints = map?.paths.filter(path => regions.has(provinceKey(path.name))).flatMap(path => path.points) ?? []
   const viewBox = (() => {
-    if (scope === 'platform' || !focusPoints.length) return `0 0 ${WIDTH} ${HEIGHT}`
+    if (scope !== 'company' || !focusPoints.length) return `0 0 ${WIDTH} ${HEIGHT}`
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
     for (const [x, y] of focusPoints) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
     const width = Math.max(120, x1 - x0), height = Math.max(110, y1 - y0)
-    const pad = scope === 'base' ? .32 : .26
+    const pad = .26
     return `${(x0 - width * pad).toFixed(1)} ${(y0 - height * pad).toFixed(1)} ${(width * (1 + pad * 2)).toFixed(1)} ${(height * (1 + pad * 2)).toFixed(1)}`
   })()
   const [viewX, viewY, viewWidth, viewHeight] = viewBox.split(' ').map(Number)
@@ -117,7 +117,7 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
           })}
         </svg>}
       {map&&<div className="screen-map-zoom-controls" aria-label="地图缩放"><button type="button" disabled={zoom<=1} onClick={()=>setZoom(value=>Math.max(1,Number((value/1.4).toFixed(2))))} aria-label="缩小地图">−</button><button type="button" disabled={zoom>=4} onClick={()=>setZoom(value=>Math.min(4,Number((value*1.4).toFixed(2))))} aria-label="放大地图">＋</button><button type="button" disabled={zoom===1} onClick={()=>setZoom(1)} aria-label="重置地图缩放">重置</button></div>}
-      <div className="screen-map-caption">省级行政区划 · 档案坐标精度待核验</div>
+      <div className="screen-map-caption">{scope === 'base' ? '全国底图 · 仅本基地信息' : '省级行政区划 · 档案坐标精度待核验'}</div>
     </div>
     <div className="screen-map-detail">
       <p className="screen-map-scope">{title} <strong>{stations.length}</strong></p>

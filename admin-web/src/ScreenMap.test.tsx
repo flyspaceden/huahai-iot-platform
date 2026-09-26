@@ -11,6 +11,12 @@ it('highlights a known region without inventing a base coordinate', async () => 
   await waitFor(() => expect(container.querySelectorAll('.screen-map-region.is-authorized')).toHaveLength(1))
   expect(container.querySelectorAll('.screen-map-marker')).toHaveLength(0)
   expect(screen.getByText('仅显示行政区域，基地坐标未登记')).toBeInTheDocument()
+  const map = screen.getByRole('img', { name: /本基地位置行政区划地图/ })
+  expect(map).toHaveAttribute('viewBox', '0.0 0.0 800.0 604.0')
+  expect(screen.queryByLabelText('地图基地列表')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '放大地图' }))
+  fireEvent.click(screen.getByRole('button', { name: '重置地图缩放' }))
+  expect(map).toHaveAttribute('viewBox', '0.0 0.0 800.0 604.0')
 })
 
 it('marks only authorized stations with recorded coordinates', async () => {

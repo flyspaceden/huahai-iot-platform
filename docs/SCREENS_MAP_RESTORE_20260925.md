@@ -11,3 +11,7 @@
 实际部署：2026-09-26 00:30 UTC 前后（纽约时间 2026-09-25）服务器 `--stage` 与 `--apply` 均成功。旧入口备份在 `/var/backups/huahai-screen-map-restore-20260925/index-before.html`；最终入口哈希与上方候选一致。地图 GeoJSON 和懒加载组件均返回 200，匿名基地目录 API 仍为 401；vhost 哈希保持 `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`，`nginx -t` 通过。
 
 已登录浏览器验收：阳江基地页真实显示广东区域地图和八类感知卡；放大后 SVG viewBox 从 `411.6 300.1 196.8 180.4` 变为 `439.7 325.9 140.6 128.9`，重置恢复原范围。实时卡仍显示两组已命名的测点、合计 4 条 V2 读数。平台总览实际渲染 35 个区域路径和 10 个有档案坐标的基地标记，原“地图底图尚未公开启用”占位不再出现。截图保存在本地忽略目录 `outputs/screens/map-restore-20260925/online-base.png` 与 `online-platform.png`。
+
+## 基地页全国视野补充
+
+用户要求基地页默认显示全国且只展示本站。现将基地默认视野和“重置”范围改为全国，高亮与点位仍只从本站数据生成；公司视角保留原聚焦逻辑。224 项测试和 API 构建通过。候选入口 SHA256 d513f853807b27732ac06f45a7a51067daa796a5039b68fa405bc5c1adc46d3a，发布包 SHA256 afa329e3d94c3f4e135ab72b4f84cd5d9eb17ede83b6aa3a818d439be9f2f0b2，脚本 scripts/install_screen_base_national_20260925.sh。
