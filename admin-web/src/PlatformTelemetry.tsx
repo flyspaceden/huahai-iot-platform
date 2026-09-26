@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
+import { ReadQueue } from './api/readQueue'
+// Leave capacity for the snapshot poll under the server's two-query base limit.
+const trendQueue = new ReadQueue(1)
 
 export type PlatformMetric = { code: number; name: string; unit: string }
 export type PlatformChannel = { gateway_id: string; channel_id: string; point_name?: string | null; name?: string; metric_code?: number; unit?: string }
@@ -25,14 +28,15 @@ function History({ slug, revision, entries, enabled }: { slug: string; revision:
     if (!enabled || !signature) return () => { active = false }
     const end = Date.now(), start = end - 6 * 3600000
     setRange([start, end]); setBusy(true)
-    void Promise.all(candidates.map(async entry => {
+    void Promise.all(candidates.map(entry => trendQueue.run(async () => {
+      if (!active) return { key: entry.key, label: entry.name, unit: entry.unit, rows: [], error: true }
       const query = new URLSearchParams({ time_from: new Date(start).toISOString(), time_to: new Date(end).toISOString(), gateway_id: String(entry.row.gateway_id), channel_id: String(entry.row.channel_id), buckets: '48' })
       try {
         const response = await adminApi.read<{ revision_id: string; items: Row[] }>('/screens/' + encodeURIComponent(slug) + '/series?' + query)
         if (response.revision_id !== revision) throw new Error('revision changed')
         return { key: entry.key, label: [entry.point, entry.name].filter(Boolean).join(' · '), unit: entry.unit, rows: response.items, error: false }
       } catch { return { key: entry.key, label: [entry.point, entry.name].filter(Boolean).join(' · '), unit: entry.unit, rows: [], error: true } }
-    })).then(result => { if (active) setSeries(result) }).finally(() => { if (active) setBusy(false) })
+    }))).then(result => { if (active) setSeries(result) }).finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [slug, revision, signature, enabled, refresh])
   const plots = series.map(item => {

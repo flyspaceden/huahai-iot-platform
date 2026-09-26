@@ -5,7 +5,7 @@ const read = vi.hoisted(() => vi.fn())
 vi.mock('./api', () => ({ adminApi: { read } }))
 const rows = [{ gateway_id: 'g', channel_id: 'c', metric_code: 41301, value: 28, observed_at: '2026-09-25T10:00:00Z' }]
 const props = { slug: 'a', revision: 'r', observations: rows, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }], channels: [{ gateway_id: 'g', channel_id: 'c', point_name: '测点甲' }], trendEnabled: true }
-beforeEach(() => read.mockReset())
+beforeEach(() => { read.mockReset() })
 it('keeps missing and invalid buckets out of the curve and exposes hover values', async () => {
   const t = Date.now() - 1000000
   read.mockResolvedValue({ revision_id: 'r', items: [
@@ -32,4 +32,16 @@ it('rejects history from a different published revision', async () => {
   render(<PlatformTelemetry {...props}/>)
   await waitFor(() => expect(screen.getByText('历史暂不可用，请重试')).toBeInTheDocument())
   expect(document.querySelector('.command-series')).toBeNull()
+})
+it('serializes multiple physical channels to leave a slot for snapshot polling', async () => {
+  const releases: Array<() => void> = []
+  read.mockImplementation(() => new Promise(resolve => releases.push(() => resolve({ revision_id: 'r', items: [] }))))
+  render(<PlatformTelemetry {...props} observations={[rows[0], { ...rows[0], channel_id: 'second' }, { ...rows[0], channel_id: 'third' }]}/>)
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+  releases[0]()
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+  releases[1]()
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+  releases[2]()
+  await screen.findByText('时间窗内暂无可绘制观测')
 })
