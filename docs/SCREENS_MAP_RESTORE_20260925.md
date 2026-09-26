@@ -15,3 +15,5 @@
 ## 基地页全国视野补充
 
 用户要求基地页默认显示全国且只展示本站。现将基地默认视野和“重置”范围改为全国，高亮与点位仍只从本站数据生成；公司视角保留原聚焦逻辑。224 项测试和 API 构建通过。候选入口 SHA256 d513f853807b27732ac06f45a7a51067daa796a5039b68fa405bc5c1adc46d3a，发布包 SHA256 afa329e3d94c3f4e135ab72b4f84cd5d9eb17ede83b6aa3a818d439be9f2f0b2，脚本 scripts/install_screen_base_national_20260925.sh。
+
+已完成正式发布：服务器预检与切换均成功，入口哈希为上述 d513f853…，旧入口保存在 `/var/backups/huahai-screen-base-national-20260925/index-before.html`。已登录阳江页实测默认和缩放后重置的 viewBox 均为 `0.0 0.0 800.0 604.0`；仅 1 个高亮省份、0 个虚构标记，没有其他基地列表，详情唯一基地为阳江设备联调点。现有测点名称及四条 V2 读数保留。匿名目录接口仍为 401，Nginx 配置哈希不变。线上截图为本地忽略文件 `outputs/screens/base-national-20260925/online-map.png`。
