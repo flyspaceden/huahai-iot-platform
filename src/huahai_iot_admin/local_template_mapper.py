@@ -148,6 +148,13 @@ def map_local_template(parsed, *, template_id, source_ref):
                 "outputs": outputs,
             }
         ).model_dump(mode="json")
+    if candidate is None:
+        from .local_vendor_mapper import map_vendor_template
+
+        vendor = map_vendor_template(parsed, template_id=template_id, source_ref=source_ref)
+        if vendor["candidate"] is not None:
+            return vendor
+        issues.extend(vendor["issues"])
     return {
         "candidate": candidate,
         "issues": issues,

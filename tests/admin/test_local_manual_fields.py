@@ -22,6 +22,12 @@ def test_ec_wrong_read_crc_is_flagged_without_correcting_original():
     assert any('84 0A' in issue for issue in result['issues'])
 
 
+def test_ec_compact_pdf_frame_is_flagged_without_model_or_device_write():
+    result = extract_local_fields(sample('主机发送命令：010300000001C40B'))
+    assert result['review_fields'][0]['value'] == '01 03 00 00 00 01 C4 0B'
+    assert any('84 0A' in issue for issue in result['issues'])
+
+
 def test_valid_crc_and_write_samples_are_not_reported_as_bad_read():
     result = extract_local_fields(sample('01 03 00 00 00 02 C4 0B\n00 06 00 01 21 E5'))
     assert len(result['review_fields']) == 1

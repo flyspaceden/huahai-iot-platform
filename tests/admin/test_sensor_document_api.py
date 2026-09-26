@@ -93,8 +93,7 @@ class FakeDocumentRepository:
             "item_count": len(payload.document_ids),
             "total_bytes": len(PNG) * len(payload.document_ids),
             "documents": [
-                {"document_id": str(document_id), "state": "READY"}
-                for document_id in payload.document_ids
+                {"document_id": str(document_id), "state": "READY"} for document_id in payload.document_ids
             ],
             "replayed": False,
         }
@@ -333,3 +332,33 @@ def test_pdf_content_is_attachment_with_fixed_server_filename():
     assert response.content == b"%PDF-1.7"
     assert "attachment" in response.headers["content-disposition"]
     assert f"sensor-document-{DOCUMENT_ID}.pdf" in response.headers["content-disposition"]
+
+
+def test_pdf_page_preview_is_authenticated_bounded_local_jpeg(monkeypatch):
+    from huahai_iot_admin import local_manual_isolation
+
+    class PdfRepository(FakeDocumentRepository):
+        def get_document_content(self, identifier):
+            return {"document_id": identifier, "media_type": "application/pdf", "content": b"%PDF-1.7"}
+
+    calls = []
+
+    def render(content, media_type, *, render_pages):
+        calls.append((content, media_type, render_pages))
+        return {
+            "images": [
+                {"number": 5, "media_type": "image/jpeg", "data": base64.b64encode(b"\xff\xd8safe").decode()}
+            ]
+        }
+
+    monkeypatch.setattr(local_manual_isolation, "parse_isolated", render)
+    client, _ = make_client(repository=PdfRepository())
+    url = f"{DOCUMENTS_PATH}/{DOCUMENT_ID}/preview-page/5"
+    assert client.get(url).status_code == 401
+    assert client.get(f"{DOCUMENTS_PATH}/{DOCUMENT_ID}/preview-page/65", headers=headers()).status_code == 422
+    response = client.get(url, headers=headers())
+    assert response.status_code == 200
+    assert response.content == b"\xff\xd8safe"
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert calls == [(b"%PDF-1.7", "application/pdf", (5,))]

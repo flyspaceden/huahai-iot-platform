@@ -4,7 +4,7 @@ import { adminApi } from './api'
 type DocumentRow = { document_id: string; original_filename: string; media_type: string; revision: number; state: string; quarantine_reason?: string | null; validation_label?: string | null; latest_job_id?: string | null }
 type BatchRow = { batch_id: string; revision: number; item_count: number; latest_job_id?: string | null; state?: string; documents?: DocumentRow[] }
 type Job = { job_id: string; document_id?: string; batch_id?: string; status: string; draft_id?: string | null; draft_payload?: Record<string, unknown> | null; error_code?: string | null; reused?: boolean }
-type LocalParseSummary = { source_kind: 'PDF' | 'DOCX'; page_count: number; table_count: number; unreadable_pages: number[]; truncated: boolean }
+type LocalParseSummary = { source_kind: 'PDF' | 'DOCX'; page_count: number; table_count: number; unreadable_pages: number[]; truncated: boolean; mapped_output_count?: number; recognized_field_count?: number }
 type LocalParseResult = { draft_id: string; revision: number; processing_mode: 'LOCAL_TEXT'; parse_summary: LocalParseSummary }
 type Page = { file: File; key: string }
 const fileBase64 = (file: File) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(new Error('file read failed')); reader.readAsDataURL(file) })
@@ -98,7 +98,20 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
         sources.push(source)
       }
       if (sources.length > 1) await adminApi.mutate<BatchRow>('/sensor-document-batches', 'POST', { organization_id: organizationId, template_id: templateId.current, document_ids: sources.map(source => source.document_id) }, { idempotencyKey: `pages-${pages.map(page => page.key.slice(0, 20)).join('-')}` })
-      if (mounted.current) { setRefresh(v => v + 1); setPages([]); uploaded.current.clear(); if (input.current) input.current.value = '' }
+      // Readable PDF/DOCX extraction is local and cost-free.  Make that the
+      // default next step; image/model extraction remains an explicit choice.
+      let parsed: LocalParseResult | null = null
+      const single = sources.length === 1 ? sources[0] : null
+      if (single && canParseLocally(single)) {
+        const parseKey = `${single.document_id}-v${single.revision}`
+        if (!localParseKeys.current.has(parseKey)) localParseKeys.current.set(parseKey, crypto.randomUUID())
+        try {
+          parsed = await adminApi.mutate<LocalParseResult>(`/sensor-documents/${single.document_id}/parse`, 'POST', { expected_document_revision: single.revision }, { idempotencyKey: localParseKeys.current.get(parseKey)! })
+        } catch (reason) {
+          if (mounted.current) setError(localMessage(reason) + ' 原始文件已保存，可在下方重新进行本地解析。')
+        }
+      }
+      if (mounted.current) { setLocalResult(parsed); setRefresh(v => v + 1); setPages([]); uploaded.current.clear(); if (input.current) input.current.value = '' }
     } catch (reason) { if (mounted.current) { setError(message(reason)); setRefresh(v => v + 1) } }
     finally { lock.current = false; if (mounted.current) setBusy(false) }
   }
@@ -157,7 +170,7 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
     {canEdit && documents.some(canParseLocally) && <details><summary>本地信息不足？使用模型补充整理</summary><p>请优先使用下方的免费本地解析。补充整理可能计费，结果另存为新草稿，不覆盖已经编辑的草稿。PDF仅将无文字页转为图片，最多4页；其他页面使用文字，超出限制会提示处理。</p>{documents.filter(canParseLocally).map(document => <div key={`supplement-${document.document_id}`}><span>{document.original_filename}</span><button className="secondary" disabled={busy} onClick={() => { void extract(document) }}>补充整理（可能计费）</button>{document.latest_job_id && <button className="text-button" disabled={busy} onClick={() => { void progress(document.latest_job_id!) }}>查看补充整理进度</button>}</div>)}</details>}
     {batches.map((batch, index) => <div className="sensor-document-row" key={batch.batch_id}><span>{batch.documents?.[0]?.original_filename ?? `说明书照片组 ${index + 1}`}<small className="asset-code">共{batch.item_count}页 · 按已保存页序合读</small>{batch.documents && <details><summary>查看各页原文</summary><ol>{batch.documents.map(page => <li key={page.document_id}><a href={`/api/iot/admin/v1/sensor-documents/${page.document_id}/content`} target="_blank" rel="noreferrer">{page.original_filename}</a></li>)}</ol></details>}</span>{canEdit && <button className="secondary" disabled={busy} onClick={() => { void extract(batch) }}>合读照片组</button>}{batch.latest_job_id && <button className="text-button" disabled={busy} onClick={() => { void progress(batch.latest_job_id!) }}>查看合读进度</button>}</div>)}
     {documents.map(document => <div className="sensor-document-row" key={document.document_id}><span>{document.original_filename}<small className="asset-code">{isLocalDocument(document) ? canParseLocally(document) ? (document.state === 'READY' ? '可进行本地文字和表格解析，不调用模型' : '已隔离，可进行本地文字和表格解析，不调用模型') : '已隔离，需管理员核对' : document.state === 'READY' ? '结构校验通过，尚未进行恶意软件扫描' : '已隔离，等待安全解析支持'}</small></span><a href={`/api/iot/admin/v1/sensor-documents/${document.document_id}/content`} target="_blank" rel="noreferrer">查看原文</a>{canEdit && canParseLocally(document) && <button className="secondary" disabled={busy} onClick={() => { void parseLocally(document) }}>本地解析（不调用模型）</button>}{canEdit && !isLocalDocument(document) && <button className="secondary" disabled={busy || document.state !== 'READY'} onClick={() => { void extract(document) }}>识别为候选草稿</button>}{document.latest_job_id && !isLocalDocument(document) && <button className="text-button" disabled={busy} onClick={() => { void progress(document.latest_job_id!) }}>查看识别进度</button>}</div>)}
-    {localResult && <div role="status" className="boundary-note"><p>本地文字和表格解析完成，待人工核对。</p><p>{localResult.parse_summary.source_kind === 'DOCX' ? '文档内容（不对应Word分页）' : `共${localResult.parse_summary.page_count}页`}，{localResult.parse_summary.table_count}个表格{localResult.parse_summary.unreadable_pages.length ? `；无法读取第${localResult.parse_summary.unreadable_pages.join('、')}页` : ''}{localResult.parse_summary.truncated ? '；结果已截断' : ''}。</p><button className="primary" disabled={busy || !canEdit} onClick={() => { onDraft(localResult.draft_id) }}>打开本地解析草稿</button></div>}
+    {localResult && <div role="status" className="boundary-note"><p>本地文字和表格解析完成，待人工核对；本次未调用模型。</p><p>{localResult.parse_summary.source_kind === 'DOCX' ? '文档内容（不对应Word分页）' : `共${localResult.parse_summary.page_count}页`}，{localResult.parse_summary.table_count}个表格；已预填 {localResult.parse_summary.mapped_output_count ?? 0} 个测量通道{localResult.parse_summary.unreadable_pages.length ? `；无法读取第${localResult.parse_summary.unreadable_pages.join('、')}页` : ''}{localResult.parse_summary.truncated ? '；结果已截断' : ''}。预填不是现场验证，仍需核对原文、只读试采和设备回执。</p><button className="primary" disabled={busy || !canEdit} onClick={() => { onDraft(localResult.draft_id) }}>打开本地解析草稿</button></div>}
     {job && <div role="status" className="boundary-note"><p>{jobText[job.status] ?? '等待状态确认'}</p>{job.reused && <p>已复用同资料、同版本的任务，本次未重复发起识别。</p>}{job.error_code && <p>原因：{job.error_code}。失败任务不会自动重复调用模型；重新识别可能再次计费。</p>}{job.status === 'SUCCEEDED' && <button className="primary" disabled={busy || !canEdit} onClick={() => { void review() }}>打开候选草稿核对</button>}</div>}
   </section>
 }

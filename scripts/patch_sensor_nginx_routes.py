@@ -167,6 +167,8 @@ def patch_route_map(text, candidate):
             return text
         additions = {
             '"~^POST:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/parse$" 1;',
+            '"~^GET:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/preview-page/'
+            '[0-9]{1,2}$" 1;',
             '"~^POST:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}/discard$" 1;',
             '"~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads$" 1;',
             '"~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads/'

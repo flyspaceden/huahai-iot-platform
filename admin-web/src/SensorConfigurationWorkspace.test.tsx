@@ -34,6 +34,15 @@ it('按实体创建多个通道，不要求用户写JSON，保存不假称设备
   expect(save[2].expected_revision).toBe(0)
   expect(screen.getByText('尚未回报')).toBeInTheDocument()
 })
+it('从模板发布跳转后预选同一型号，但仍须选择盒子测点并核对变更', async () => {
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} preferredTemplateKey="soil:1" />)
+  expect(screen.getByRole('status')).toHaveTextContent('选择盒子、测点和实际地址')
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  fireEvent.click(await screen.findByRole('button', { name: '新增并选择刚发布的型号' }))
+  expect(screen.getByLabelText('已发布型号')).toHaveValue('soil:1')
+  expect(screen.getByRole('button', { name: '保存并同步' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+})
 it('查看者不能新增或编辑配置', async () => {
   await openEditor(['VIEWER'])
   expect(screen.getByRole('button', { name: '新增传感器' })).toBeDisabled()
