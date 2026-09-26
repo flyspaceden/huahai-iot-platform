@@ -40,7 +40,7 @@ function Directory({ user }: { user: AuthenticatedUser }) {
   const [offset,setOffset] = useState(0)
   const [error,setError] = useState('')
   const [loading,setLoading] = useState(true)
-  const [organization,setOrganization] = useState('')
+  const [organization,setOrganization] = useState(() => new URLSearchParams(window.location.search).get('organization_id') ?? '')
   const [stationType,setStationType] = useState('')
   const [source,setSource] = useState('')
   const [filters,setFilters] = useState<Filters>({organizations:[],station_types:[],source_types:[]})
