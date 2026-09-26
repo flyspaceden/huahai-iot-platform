@@ -28,3 +28,13 @@
 最终 33 个测试文件、235 项测试通过（以 2 workers 限制本地并发复核）；默认并发曾出现一次历史查询断言等待超时，保留记录。TypeScript 与 API 构建通过，主 JS 约 538 kB 的构建体积提示仍在。Chrome 本地实测测点分组、点击详情／趋势、收起、390 像素宽度无横向溢出。
 
 发布前线上入口 SHA256 `79d343aea6aeb8272e5622a2ddf47acd65291bba1ee2cc7115535b13b80142e5`，vhost `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`；候选入口 `0c6a2e215229b1473adf3b3f1078393eeb69b54da77632b00f0d94bb2cb12ea2`，包 `44e6dc94ff4430090198ec20454e5b18e12c653bce5e9483ff0394e107247f5d`。脚本 `scripts/install_screen_unified_display_20260926.sh` 精确验证入口、6 资源、原地图与 vhost，原子切换并在失败时回退。备份路径 `/var/backups/huahai-screen-unified-display-20260926/index-before.html`；手动回退可将其原子恢复为网站入口，原资源不删除。
+
+## 正式部署
+
+代码提交 `e3707d1` 已完成正式静态发布。服务器 stage/apply 均成功，入口 SHA256 与候选 `0c6a2e21…` 一致；脚本验证 Nginx 配置不变、`nginx -t` 成功、匿名目录 API 返回 401。旧入口备份已保留；未执行数据库、服务端应用或账号权限变更。
+
+线上首轮验收确认阳江六项读数按两个物理测点归组，点击五插针温度后详情与历史通道一致，6 小时查询返回 107 条有效样本。修正了有数据时误展示空态文案的问题：提示使用独立 notice 属性，部分不可用仍保留警示。补充回归后 236 项测试与 API 构建通过。补丁候选入口 `e715dc5ce605a5a747d88fa170c226e7389c90666689a8c8d1a4b3ef63e99101`，包 `ce27b55ed91f8ff15dd9e0996258636a432c9cd0ed59c4a795ab9ffeb6dab8c5`，脚本 `scripts/install_screen_unified_notice_20260926.sh`。
+
+最终空态修正提交 `305bd0f` 已正式发布，stage/apply 成功，最终入口 SHA256 `e715dc5ce605a5a747d88fa170c226e7389c90666689a8c8d1a4b3ef63e99101`，补丁备份为 `/var/backups/huahai-screen-unified-notice-20260926/index-before.html`。如需撤回整个统一布局，应恢复上一节 unified-display 的旧入口备份。已登录浏览器实测平台→公司屏→阳江基地跳转，公司屏无跨公司选择框、地图标识为本公司授权基地；阳江固定页只展示本站全国底图和两测点六项读数。此次在线账号为平台管理员；公司／查看者角色路径与跨范围防护由前端回归覆盖，未额外执行短信登录或更改账号授权。
+
+最终版本在线复核：基地页面无横向溢出、2 个测点分组、6 项读数，空态误提示已消失；点击展开五插针温度后所选历史通道仍为同一物理通道。截图 `outputs/screens/unified-notice-20260926/online-reading-details.png`。

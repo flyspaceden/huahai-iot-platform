@@ -148,9 +148,9 @@ it('identifies each physical probe by its reviewed point name, not by metric or 
   revision_id:'r',observations:[{gateway_id:'g1',channel_id:'old-temp',metric_code:41301,value:26.7,observed_at:now},{gateway_id:'g1',channel_id:'new-temp',metric_code:41301,value:25.9,observed_at:now}],alerts:[],module_status:{metrics:'OK'}
  }:{revision_id:'r',items:[]}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
- await screen.findByRole('heading',{name:'阳江五插针桌面测点'})
- expect(screen.getByRole('region',{name:'阳江旧温湿度探头'})).toHaveTextContent('26.7')
- expect(screen.getByRole('region',{name:'阳江五插针桌面测点'})).toHaveTextContent('25.9')
+ await screen.findByRole('button',{name:'查看阳江五插针桌面测点的土壤温度详情与趋势'})
+ expect(screen.getByRole('button',{name:'查看阳江旧温湿度探头的土壤温度详情与趋势'})).toHaveTextContent('26.7')
+ expect(screen.getByRole('button',{name:'查看阳江五插针桌面测点的土壤温度详情与趋势'})).toHaveTextContent('25.9')
  expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江旧温湿度探头 · 土壤温度')
  expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江五插针桌面测点 · 土壤温度')
 })
