@@ -37,6 +37,7 @@ from huahai_iot.sensor_configuration import (  # noqa: E402
     GatewayConfiguration,
     compile_configuration,
 )
+from huahai_iot.sensor_diagnostic import ReadRequest, signed_message  # noqa: E402
 
 KEY = b"0123456789abcdef0123456789abcdef"
 NODE = "node-01"
@@ -1301,6 +1302,39 @@ def test_control_desired_is_verified_downloaded_applied_committed_then_acked(tmp
     acks = [item for item in client.published if item[0].endswith(b"/ack")]
     assert acks[-1][1]["status"] == "APPLIED"
     assert acks[-1][2:] == (False, 1)
+
+
+def test_diagnostic_desired_reads_once_preserves_config_and_rejects_replay(tmp_path):
+    request = ReadRequest(
+        request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+        address=5, function=3, start=0, count=4, expires_at_ms=1800000030000,
+    )
+    raw = signed_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=7, key=KEY)
+    client = Client(messages=[(b"huahai/control/v1/devices/node-01/desired", raw)])
+    app, _, _, scheduler, _, store, _ = make_app(tmp_path, client=client)
+    reads = []
+    floor = [0]
+
+    def read(*args):
+        reads.append(args)
+        return {"raw_frame_hex": "05030803e80117006800331ce7", "error_code": None}
+
+    def accept(epoch, seq, kind, digest, version=None):
+        floor[0] = seq
+        return True
+
+    scheduler.diagnostic_read = read
+    app.command_min_seq = lambda: floor[0]
+    app.command_seq_accept = accept
+    app.step(0)
+    app.step(0)
+    assert reads == [("rs485-1", 5, 3, 0, 4)]
+    results = [body for topic, body, *_ in client.published if topic.endswith(b"/diagnostic")]
+    assert len(results) == 1 and results[0]["raw_frame_hex"] == "05030803e80117006800331ce7"
+    assert store.load() is None
+    client.messages.append((b"huahai/control/v1/devices/node-01/desired", raw))
+    app.step(0)
+    assert len(reads) == 1 and app.last_error == "DIAGNOSTIC_SEQUENCE_REPLAY"
 
 
 def test_config_ack_sequence_is_independent_from_command_and_recovery_gets_new_seq(tmp_path):

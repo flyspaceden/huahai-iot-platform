@@ -38,6 +38,14 @@ class Broker:
             self.roles[kwargs["rolename"]] = kwargs
         elif command == "createClient":
             self.clients[kwargs["username"]] = kwargs
+        elif command == "addRoleACL":
+            self.roles[kwargs["rolename"]]["acls"].append({
+                key: kwargs[key] for key in ("acltype", "topic", "allow", "priority")
+            })
+        elif command == "removeRoleACL":
+            role = self.roles[kwargs["rolename"]]
+            role["acls"] = [acl for acl in role["acls"] if
+                            (acl["acltype"], acl["topic"]) != (kwargs["acltype"], kwargs["topic"])]
         else:
             raise AssertionError("unapproved mutation")
         self.mutations.append(command)
@@ -72,3 +80,25 @@ def test_existing_conflicting_role_is_not_overwritten_and_secret_files_are_priva
     path.chmod(0o644)
     with pytest.raises(ValueError):
         module.secret(path)
+
+
+def test_existing_control_identity_gains_only_diagnostic_result_acl():
+    broker = Broker()
+    broker.roles[module.SERVICE] = {"acls": module.acls(diagnostic=False)}
+    broker.clients[module.SERVICE] = {
+        "clientid": module.SERVICE, "groups": [], "disabled": False,
+        "roles": [{"rolename": module.SERVICE}], "password": "existing-secret",
+    }
+    assert module.reconcile(broker, "ignored")["status"] == "DIAGNOSTIC_ACL_READY_NOT_APPLIED"
+    assert not broker.mutations
+    assert module.reconcile(broker, "ignored", apply=True)["status"] == "DIAGNOSTIC_ACL_ENABLED"
+    assert broker.mutations == ["addRoleACL", "addRoleACL"]
+    assert module.normalized(broker.roles[module.SERVICE]["acls"]) == module.normalized(module.acls())
+    assert broker.clients[module.SERVICE]["password"] == "existing-secret"
+
+
+def test_legacy_role_without_client_is_upgraded_during_initial_client_creation():
+    broker = Broker()
+    broker.roles[module.SERVICE] = {"acls": module.acls(diagnostic=False)}
+    assert module.reconcile(broker, "x" * 43, apply=True)["status"] == "CONFIGURED_NOT_STARTED"
+    assert module.normalized(broker.roles[module.SERVICE]["acls"]) == module.normalized(module.acls())

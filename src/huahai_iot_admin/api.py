@@ -80,9 +80,12 @@ class AdminSettings:
     mfa_cookie_name: str = MFA_COOKIE
     require_login_mfa: bool = True
     sensor_config_enabled: bool = False
+    sensor_diagnostic_enabled: bool = False
     screens_enabled: bool = False
 
     def __post_init__(self) -> None:
+        if self.sensor_diagnostic_enabled and not self.sensor_config_enabled:
+            raise ValueError("diagnostic reads require sensor configuration")
         if not self.allowed_origins:
             raise ValueError("at least one admin origin is required")
         for origin in self.allowed_origins:
@@ -1848,6 +1851,8 @@ def create_admin_app(
         from .sensor_catalog_repository import SensorTemplateCatalogRepository
         from .sensor_config_api import install_sensor_config_routes
         from .sensor_config_repository import SensorConfigurationRepository
+        from .sensor_diagnostic_api import install_sensor_diagnostic_routes
+        from .sensor_diagnostic_repository import AdminDiagnosticRepository
         from .sensor_document_api import install_sensor_document_routes
         from .sensor_document_repository import SensorDocumentRepository
         from .sensor_workspace_api import SensorWorkspaceRepository, install_sensor_workspace_routes
@@ -1888,6 +1893,8 @@ def create_admin_app(
             **common,
         )
         install_sensor_workspace_routes(app, repository=workspace, **common)
+        if current_settings.sensor_diagnostic_enabled:
+            install_sensor_diagnostic_routes(app, repository=AdminDiagnosticRepository(repo), **common)
         install_sensor_document_routes(
             app,
             repository=SensorDocumentRepository(repo),

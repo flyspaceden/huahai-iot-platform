@@ -152,7 +152,7 @@ def _counter(value, reason, minimum=0, maximum=MAX_COUNTER):
 
 def _topic(node, channel):
     _identifier(node, "INVALID_NODE_ID")
-    if channel not in ("hello", "desired", "ack", "reported"):
+    if channel not in ("hello", "desired", "ack", "reported", "diagnostic"):
         _error("INVALID_CONTROL_CHANNEL")
     return (CONTROL_TOPIC_PREFIX + node + "/" + channel).encode("ascii")
 
@@ -367,6 +367,7 @@ class Application:
         self.app_package_sha256 = None
         self._derive_slot_identity()
         self.capabilities["app_version"] = self.app_version
+        self.capabilities["diagnostic_read_v1"] = callable(getattr(self.scheduler, "diagnostic_read", None))
         if self.app_package_sha256 is not None:
             self.capabilities["app_package_sha256"] = self.app_package_sha256
         _json_bytes(self.capabilities, MAX_CAPABILITY_BYTES)
@@ -375,6 +376,7 @@ class Application:
         self.next_ack_seq = 1
         self._ack_cache = {}
         self._release_ack_queue = []
+        self._diagnostic_results = []
         self._session_nonce_ready = False
         self._reboot_requested = False
         self._pending_config_epoch = None
@@ -1152,6 +1154,9 @@ class Application:
         manifest = None
         try:
             desired = parse_desired_message(raw, expected_node=self.node_id)
+            if "diagnostic" in desired:
+                self._handle_diagnostic(desired["diagnostic"], desired["payload"])
+                return
             if "release" in desired:
                 self._handle_release_offer(desired["release"], desired["download_grant"])
                 return
@@ -1239,6 +1244,74 @@ class Application:
                     self._publish_ack(manifest, "REJECTED", reason)
                 except Exception:
                     pass
+
+    def _handle_diagnostic(self, envelope, payload):
+        """Execute a single authenticated read between normal scheduler turns."""
+        try:
+            if not self.clock_trusted or verify_control_envelope is None:
+                raise ApplicationError("CLOCK_UNVERIFIED")
+            floor = self._command_floor()
+            if envelope.seq <= floor:
+                raise ApplicationError("DIAGNOSTIC_SEQUENCE_REPLAY")
+            verify_control_envelope(
+                envelope, self.control_key, self.node_id, self.control_epoch,
+                self.boot_nonce, floor + 1, "DIAGNOSTIC_READ", payload,
+            )
+            request = json.loads(payload.decode("ascii"))
+            expected = {"request_id", "bus_id", "address", "function", "start", "count", "expires_at_ms"}
+            if type(request) is not dict or set(request) != expected:
+                raise ApplicationError("DIAGNOSTIC_REQUEST_INVALID")
+            request_id = _identifier(request["request_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
+            bus_id = _identifier(request["bus_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
+            address = _counter(request["address"], "DIAGNOSTIC_ADDRESS_INVALID", 1, 247)
+            function = _counter(request["function"], "DIAGNOSTIC_FUNCTION_INVALID", 3, 4)
+            if function not in (3, 4):
+                raise ApplicationError("DIAGNOSTIC_FUNCTION_INVALID")
+            start = _counter(request["start"], "DIAGNOSTIC_START_INVALID", 0, 65535)
+            count = _counter(request["count"], "DIAGNOSTIC_COUNT_INVALID", 1, 16)
+            if start + count > 65536:
+                raise ApplicationError("DIAGNOSTIC_RANGE_INVALID")
+            expires_at = _counter(request["expires_at_ms"], "DIAGNOSTIC_EXPIRY_INVALID")
+            now = utc_ms(self.clock)
+            if not now < expires_at <= now + 120000:
+                raise ApplicationError("DIAGNOSTIC_EXPIRED")
+            if not self._sequence_accept(envelope, "DIAGNOSTIC_READ", envelope.payload_sha256):
+                raise ApplicationError("COMMAND_SEQUENCE_REJECTED")
+        except Exception as error:
+            self.last_error = getattr(error, "reason_code", None) or "DIAGNOSTIC_REJECTED"
+            return
+        raw_frame = None
+        reason = None
+        try:
+            probe = self.scheduler.diagnostic_read(bus_id, address, function, start, count)
+            if type(probe) is not dict or set(probe) != {"raw_frame_hex", "error_code"}:
+                raise ApplicationError("DIAGNOSTIC_RESULT_INVALID")
+            raw_frame = probe["raw_frame_hex"]
+            reason = probe["error_code"]
+            if type(raw_frame) is not str or len(raw_frame) > 74:
+                raise ApplicationError("DIAGNOSTIC_RESULT_INVALID")
+            status = "OK" if reason is None else "FAILED"
+        except Exception as error:
+            status = "FAILED"
+            reason = getattr(error, "reason_code", None) or "DIAGNOSTIC_READ_FAILED"
+            if type(reason) is not str or len(reason) > 64:
+                reason = "DIAGNOSTIC_READ_FAILED"
+        result = {
+            "schema": "HH-DIAGNOSTIC-RESULT-v1", "node": self.node_id,
+            "epoch": envelope.epoch, "nonce": envelope.nonce, "boot_id": self.boot_id,
+            "seq": envelope.seq, "request_id": request_id,
+            "payload_sha256": envelope.payload_sha256, "status": status,
+            "raw_frame_hex": raw_frame, "error_code": reason,
+            "observed_at_ms": utc_ms(self.clock),
+        }
+        self._diagnostic_results.append(_json_bytes(result))
+
+    def _flush_diagnostic_results(self):
+        if self.client is None:
+            return
+        while self._diagnostic_results:
+            self._publish(_topic(self.node_id, "diagnostic"), self._diagnostic_results[0])
+            self._diagnostic_results.pop(0)
 
     def _handle_release_offer(self, offer, grant):
         recovered_match = (
@@ -1329,6 +1402,7 @@ class Application:
             self.retry_delay_ms = 1000
             self._publish_hello(now)
             self._flush_release_acks()
+            self._flush_diagnostic_results()
             self.publish_due_ms = now
             return "CONNECTED"
         except Exception as error:
@@ -1353,6 +1427,7 @@ class Application:
             return self._connect(now)
         try:
             self.client.check_msg()
+            self._flush_diagnostic_results()
             if self._diff(now, self.hello_due_ms) >= 0:
                 self._publish_hello(now)
             if self._diff(now, self.publish_due_ms) >= 0 and not self._upload_paused(now):
@@ -1526,7 +1601,7 @@ def _validate_sequence_record(record):
         _error("CONTROL_SEQUENCE_STATE_INVALID")
     if body.get("schema") != "HH-CONTROL-SEQUENCE-v1":
         _error("CONTROL_SEQUENCE_STATE_INVALID")
-    if body.get("kind") not in ("CONFIG", "APP_RELEASE"):
+    if body.get("kind") not in ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ"):
         _error("CONTROL_SEQUENCE_STATE_INVALID")
     if body.get("epoch") != record.get("epoch") or body.get("seq") != record.get("seq"):
         _error("CONTROL_SEQUENCE_STATE_INVALID")
@@ -1687,6 +1762,7 @@ def run(
             uart,
             clock,
             devices,
+            bus_id=initial_bus["bus_id"],
             config_revision=max(1, config_revision),
             config_epoch=config_epoch,
             timeout_ms=initial_timing[0],
@@ -1732,7 +1808,7 @@ def run(
                 max_backoff_ms=old_scheduler.max_backoff_ms,
                 poll_ms=old_scheduler.poll_ms,
                 inter_frame_delay_ms=new_timing[1],
-                bus_id=None,
+                bus_id=new_uart["bus_id"],
                 request_builder=old_scheduler.request_builder,
                 response_decoder=old_scheduler.response_decoder,
             )

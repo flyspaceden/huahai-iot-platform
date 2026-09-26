@@ -8,6 +8,8 @@ the stable root launcher and all protected credential/queue files.
 
 import argparse
 import ast
+import collections
+import copy
 import hashlib
 import io
 import json
@@ -56,6 +58,87 @@ class _StripDocs(ast.NodeTransformer):
     visit_ClassDef = visit_Module
 
 
+def _pool_repeated_strings(tree):
+    """Share repeated literals without changing their values or source ABI.
+
+    The generated package is verified by expanding every pool reference back
+    to its original literal before comparison with the reviewed source AST.
+    F-string fragments and match patterns are intentionally left alone.
+    """
+
+    class Collector(ast.NodeVisitor):
+        def __init__(self):
+            self.counts = collections.Counter()
+
+        def visit_Constant(self, node):
+            if isinstance(node.value, str):
+                self.counts[node.value] += 1
+
+        def visit_JoinedStr(self, node):
+            return None
+
+        def visit_MatchValue(self, node):
+            return None
+
+    collector = Collector()
+    collector.visit(tree)
+    occupied = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    occupied.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
+    literals = {}
+    for value, count in collector.counts.items():
+        index = len(literals)
+        name = f"_s{index}"
+        while name in occupied:
+            index += 1
+            name = f"_s{index}"
+        # Account for one assignment and keep a useful margin for unparse.
+        if count * (len(repr(value)) - len(name)) <= len(repr(value)) + len(name) + 4:
+            continue
+        literals[value] = name
+        occupied.add(name)
+    if not literals:
+        return tree
+
+    class Pooler(ast.NodeTransformer):
+        def visit_Constant(self, node):
+            if isinstance(node.value, str) and node.value in literals:
+                return ast.copy_location(ast.Name(id=literals[node.value], ctx=ast.Load()), node)
+            return node
+
+        def visit_JoinedStr(self, node):
+            return node
+
+        def visit_MatchValue(self, node):
+            return node
+
+    original = copy.deepcopy(tree)
+    tree = Pooler().visit(tree)
+    assignments = [
+        ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=ast.Constant(value=value))
+        for value, name in literals.items()
+    ]
+    insert_at = 0
+    while (insert_at < len(tree.body) and isinstance(tree.body[insert_at], ast.ImportFrom)
+           and tree.body[insert_at].module == "__future__"):
+        insert_at += 1
+    tree.body[insert_at:insert_at] = assignments
+    ast.fix_missing_locations(tree)
+
+    restored = copy.deepcopy(tree)
+    del restored.body[insert_at:insert_at + len(assignments)]
+    reverse = {name: value for value, name in literals.items()}
+
+    class Restore(ast.NodeTransformer):
+        def visit_Name(self, node):
+            if isinstance(node.ctx, ast.Load) and node.id in reverse:
+                return ast.copy_location(ast.Constant(value=reverse[node.id]), node)
+            return node
+
+    if ast.dump(Restore().visit(restored)) != ast.dump(original):
+        raise BundleError("STRING_POOL_CHANGED_EXECUTABLE_AST")
+    return tree
+
+
 def compact_application_source(raw):
     """Remove only comments/docs/optional whitespace, verifying executable AST.
 
@@ -74,10 +157,10 @@ def compact_application_source(raw):
             and node.value == "__doc__"
         ):
             raise BundleError("DOCSTRING_INTROSPECTION_NOT_COMPACTABLE")
-    tree = _StripDocs().visit(tree)
+    tree = _pool_repeated_strings(_StripDocs().visit(tree))
     canonical = ast.unparse(tree)
     result, depth, beginning, previous = [], 0, True, None
-    words = {tokenize.NAME, tokenize.NUMBER, tokenize.STRING}
+    words = {tokenize.NAME, tokenize.NUMBER, tokenize.STRING, getattr(tokenize, "FSTRING_START", -1)}
     for token in tokenize.generate_tokens(io.StringIO(canonical).readline):
         kind, value = token.type, token.string
         if kind == tokenize.INDENT:

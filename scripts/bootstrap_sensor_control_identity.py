@@ -20,7 +20,7 @@ from huahai_iot.mqtt_identity import DynamicSecurityBroker
 SERVICE = "huahai-config-control"
 
 
-def acls():
+def acls(*, diagnostic=True):
     entries = [
         {
             "acltype": "publishClientSend",
@@ -29,7 +29,8 @@ def acls():
             "priority": 0,
         }
     ]
-    for channel in ("hello", "ack", "reported"):
+    channels = ("hello", "ack", "reported", "diagnostic") if diagnostic else ("hello", "ack", "reported")
+    for channel in channels:
         for kind in ("subscribePattern", "publishClientReceive"):
             entries.append(
                 {
@@ -66,9 +67,13 @@ def reconcile(broker, password, *, apply=False):
 
     role_exists = SERVICE in names("listRoles", "roles", "rolename")
     client_exists = SERVICE in names("listClients", "clients", "username")
-    if role_exists and normalized(
-        broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]
-    ) != normalized(acls()):
+    current = (
+        set(normalized(broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]))
+        if role_exists else set()
+    )
+    desired = set(normalized(acls()))
+    legacy = set(normalized(acls(diagnostic=False)))
+    if role_exists and current not in (desired, legacy):
         raise ValueError("CONTROL_ROLE_CONFLICT")
     if client_exists:
         client = broker.request("getClient", username=SERVICE)["data"]["client"]
@@ -80,6 +85,25 @@ def reconcile(broker, password, *, apply=False):
             or client.get("roles") not in ([{"rolename": SERVICE}], [{"rolename": SERVICE, "priority": 0}])
         ):
             raise ValueError("CONTROL_CLIENT_CONFLICT")
+        if current == legacy:
+            if not apply:
+                return {"status": "DIAGNOSTIC_ACL_READY_NOT_APPLIED", "credential_unchanged": True}
+            try:
+                for entry in acls():
+                    if next(iter(normalized([entry]))) not in current:
+                        broker.request("addRoleACL", rolename=SERVICE, **entry)
+                actual = set(normalized(broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]))
+                if actual != desired:
+                    raise ValueError("CONTROL_ROLE_CONFLICT")
+            except Exception:
+                actual = set(normalized(broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]))
+                for entry in acls():
+                    value = next(iter(normalized([entry])))
+                    if value in actual - current:
+                        broker.request("removeRoleACL", rolename=SERVICE,
+                                       acltype=entry["acltype"], topic=entry["topic"])
+                raise
+            return {"status": "DIAGNOSTIC_ACL_ENABLED", "credential_unchanged": True}
         return {"status": "ALREADY_CONFIGURED", "credential_tested": False, "credential_unchanged": True}
     if not apply:
         return {"status": "READY_NOT_APPLIED", "credential_tested": False}
@@ -88,7 +112,7 @@ def reconcile(broker, password, *, apply=False):
     broker.request(
         "createClient", username=SERVICE, clientid=SERVICE, password=password, roles=[{"rolename": SERVICE}]
     )
-    result = reconcile(broker, password)
+    result = reconcile(broker, password, apply=True)
     return {**result, "status": "CONFIGURED_NOT_STARTED", "credential_created": True}
 
 

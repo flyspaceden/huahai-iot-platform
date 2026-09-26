@@ -1,5 +1,7 @@
 # 传感器配置发布候选
 
+后台只读试采扩展的独立实施状态、权限增量和真机验收清单见 [SENSOR_DIAGNOSTIC_READ_IMPLEMENTATION_20260926.md](../../docs/SENSOR_DIAGNOSTIC_READ_IMPLEMENTATION_20260926.md)。旧的 001—015 摘要文件保持原样；016 使用 `reviewed-migrations-diagnostic-20260926.json`，先验 hash 和 dry-run，再按迁移门禁执行。现有控制服务身份增补精确 `/diagnostic` 订阅 ACL，设备身份增补同主题发布 ACL；两侧 `HUAI_SENSOR_DIAGNOSTIC_ENABLED` 在迁移、ACL 和兼容应用就绪前保持 false。此处是候选操作记录，不表示线上已启用。
+
 本目录不是已执行的部署记录。所有服务默认不安装、不启动。现有V1 MQTT采集保持运行。
 本文件涉及的Python脚本统一使用项目虚拟环境解释器调用：`PYTHONPATH=/opt/huahai-iot-platform/src /opt/huahai-iot-platform/.venv/bin/python scripts/<脚本名>.py ...`，不依赖可执行位或系统Python。使用固定命令发布通道时，由独立审批的安装/运行记录核对实际import来源；不能因为虚拟环境可用就误运行旧版本包。
 

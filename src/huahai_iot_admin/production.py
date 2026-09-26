@@ -186,8 +186,17 @@ def create_production_admin_app() -> FastAPI:
     from huahai_iot.vision_provider import build_vision_provider_from_env
 
     sensor_enabled = os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true"
+    diagnostic_enabled = os.getenv("HUAI_SENSOR_DIAGNOSTIC_ENABLED") == "true"
+    if diagnostic_enabled and not sensor_enabled:
+        raise RuntimeError("SENSOR_DIAGNOSTIC_REQUIRES_CONFIG")
     if sensor_enabled:
         repository.validate_sensor_configuration_contract()
+    if diagnostic_enabled and not repository._rpc(
+        "SELECT to_regprocedure("
+        "'admin_rpc.sensor_diagnostic_create(uuid,uuid,text,integer,integer,integer,integer,uuid)'"
+        ") IS NOT NULL"
+    ):
+        raise RuntimeError("SENSOR_DIAGNOSTIC_MIGRATION_REQUIRED")
     from .phone_runtime import load_phone_runtime
 
     screens_enabled = os.getenv("HUAI_SCREENS_ENABLED") == "true"
@@ -209,6 +218,7 @@ def create_production_admin_app() -> FastAPI:
     app = create_admin_app(
         repository=repository,
         settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled,
+                               sensor_diagnostic_enabled=diagnostic_enabled,
                                screens_enabled=screens_enabled),
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,

@@ -196,11 +196,13 @@ def test_topics_and_acl_are_exact_per_node_without_wildcards():
         control_topic(NODE, "desired"),
         control_topic(NODE, "ack"),
         control_topic(NODE, "reported"),
+        control_topic(NODE, "diagnostic"),
     ]
     assert [item["acltype"] for item in control_acls(NODE)] == [
         "publishClientSend",
         "subscribeLiteral",
         "publishClientReceive",
+        "publishClientSend",
         "publishClientSend",
         "publishClientSend",
     ]

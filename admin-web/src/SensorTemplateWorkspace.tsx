@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
-import type { ProtocolMetric, Station } from './types'
+import type { Gateway, ProtocolMetric, Station } from './types'
 import type { SensorOutput, SensorTemplate } from './SensorConfigurationWorkspace'
 import SensorDocumentUploader from './SensorDocumentUploader'
+import SensorReadProbe from './SensorReadProbe'
 import './sensor-configuration.css'
 
 type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Array<{ kind: string; sha256: string; source_ref: string; excerpt: string; evidence_id?: string }>; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
@@ -30,7 +31,7 @@ export function usableTemplate(value: unknown): SensorTemplate | undefined {
   return item
 }
 
-export default function SensorTemplateWorkspace({ station, metrics, roles }: { station?: Station; metrics: ProtocolMetric[]; roles: string[] }) {
+export default function SensorTemplateWorkspace({ station, metrics, roles, gateways = [] }: { station?: Station; metrics: ProtocolMetric[]; roles: string[]; gateways?: Gateway[] }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -60,11 +61,11 @@ export default function SensorTemplateWorkspace({ station, metrics, roles }: { s
     <div className="table-frame"><table><thead><tr><th>厂家 / 型号</th><th>版本</th><th>采集指标</th><th>操作</th></tr></thead><tbody>{published.map(item => <tr key={`${item.template.template_id}:${item.template.version}`}><td>{item.manufacturer} / {item.model_name}</td><td>{item.template.version}</td><td>{item.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key} (${o.unit})`).join('、')}</td><td><button className="secondary" disabled={!canEdit} onClick={() => { editorRequest.current++; setEditor({ published: item }) }}>建立新版本</button></td></tr>)}</tbody></table></div>
     <h2 className="collection-heading">待核对草稿</h2>{drafts.map(draft => <div className="mutation-panel" key={draft.draft_id}><strong>{draft.manufacturer} / {draft.model_name}</strong><p>{draft.unresolved_issues.length ? `有 ${draft.unresolved_issues.length} 项待解决问题` : '等待来源与样例确认'}</p><button className="secondary" disabled={!canEdit} onClick={() => { void openDraft(draft.draft_id) }}>核对草稿</button></div>)}
     {catalog && !published.length && !drafts.length && <p>暂无模板。可先根据说明书填写寄存器表，再用一条实际回复验证。</p>}
-    {editor && station?.organizationId && <TemplateEditor key={editor.draft?.draft_id ?? `${editor.published?.template.template_id ?? 'new'}:${editor.published?.template.version ?? 0}`} organizationId={station.organizationId} metrics={metrics} draft={editor.draft} published={editor.published} onClose={() => { editorRequest.current++; setEditor(null) }} onDone={() => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1) }} />}
+    {editor && station?.organizationId && <TemplateEditor key={editor.draft?.draft_id ?? `${editor.published?.template.template_id ?? 'new'}:${editor.published?.template.version ?? 0}`} organizationId={station.organizationId} metrics={metrics} gateways={gateways.filter(g => g.id && g.stationCode === station.code)} draft={editor.draft} published={editor.published} onClose={() => { editorRequest.current++; setEditor(null) }} onDone={() => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1) }} />}
   </section>
 }
 
-function TemplateEditor({ organizationId, metrics, published, draft, onClose, onDone }: { organizationId: string; metrics: ProtocolMetric[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void }) {
+function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void }) {
   const base = usableTemplate(draft?.candidate) ?? published?.template
   const templateId = useRef(base?.template_id ?? draft?.template_id ?? id())
   const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
@@ -135,7 +136,7 @@ function TemplateEditor({ organizationId, metrics, published, draft, onClose, on
       <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label>
       <label>说明书来源与页码<input value={source} maxLength={512} onChange={e => setSource(e.target.value)} placeholder="例如：USR-SS010-TH 说明书第2页" /></label>
       <label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} /></label>
-      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => setSamples(current => ({ ...current, [block.block_id]: e.target.value }))} placeholder="01 03 04 …" /></label></fieldset>)}
+      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => setSamples(current => ({ ...current, [block.block_id]: e.target.value }))} placeholder="01 03 04 …" /></label><SensorReadProbe block={block} gateways={gateways} onFrame={raw => { edit(); setSamples(current => ({ ...current, [block.block_id]: raw })) }} /></fieldset>)}
       <button className="secondary" type="button" disabled={blocks.length >= 32} onClick={() => { edit(); setBlocks(current => [...current, { block_id: `read-${current.length + 1}`, function: 3, start: 0, count: 1 }]) }}>增加读取块</button>
       {outputs.map((output, index) => <fieldset key={output.channel_key}><legend>测量指标 {index + 1}</legend><label>平台指标<select value={output.metric_code} onChange={e => { const metric = metrics.find(m => m.code === e.target.value); outputChange(index, { metric_code: Number(e.target.value), unit: metric?.unit ?? '' }) }}><option value={0}>请选择指标</option>{metrics.map(metric => <option key={metric.code} value={metric.code}>{metric.name}（{metric.unit}）</option>)}</select></label>
         <label>读取块<select value={output.block_id} onChange={e => outputChange(index, { block_id: e.target.value })}>{blocks.map((b, n) => <option key={b.block_id} value={b.block_id}>读取块 {n + 1}</option>)}</select></label><label>块内寄存器偏移<input type="number" min={0} max={124} value={output.register_offset} onChange={e => outputChange(index, { register_offset: Number(e.target.value) })} /></label>

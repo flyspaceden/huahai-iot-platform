@@ -168,6 +168,9 @@ def patch_route_map(text, candidate):
         additions = {
             '"~^POST:/api/iot/admin/v1/sensor-documents/[A-Za-z0-9_.:-]{1,128}/parse$" 1;',
             '"~^POST:/api/iot/admin/v1/sensor-model-templates/drafts/[A-Za-z0-9_.:-]{1,128}/discard$" 1;',
+            '"~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads$" 1;',
+            '"~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads/'
+            '[A-Za-z0-9_.:-]{1,128}$" 1;',
         }
         missing = [route for route in routes if counts[_route_signature(route)] == 0]
         legacy = [route for route in routes if route not in missing]

@@ -28,18 +28,20 @@ LEGACY_FILES = (
     "011_app_commissioning.sql",
     "012_sensor_document_batches.sql",
 )
-FILES = LEGACY_FILES + (
+PRE_DIAGNOSTIC_FILES = LEGACY_FILES + (
     "013_local_document_fallback.sql",
     "014_extraction_reuse.sql",
     "015_draft_discard.sql",
 )
+FILES = PRE_DIAGNOSTIC_FILES + ("016_diagnostic_reads.sql",)
+ALLOWED_BUNDLES = (FILES, PRE_DIAGNOSTIC_FILES, LEGACY_FILES)
 
 
 def load_bundle(directory, manifest):
     expected = json.loads(Path(manifest).read_text())
-    if not isinstance(expected, dict) or set(expected) not in (set(FILES), set(LEGACY_FILES)):
+    if not isinstance(expected, dict) or set(expected) not in (set(item) for item in ALLOWED_BUNDLES):
         raise ValueError("SENSOR_MANIFEST_MEMBERS_INVALID")
-    files = LEGACY_FILES if set(expected) == set(LEGACY_FILES) else FILES
+    files = next(item for item in ALLOWED_BUNDLES if set(expected) == set(item))
     bundle = []
     for name in files:
         path = Path(directory) / name
@@ -60,7 +62,7 @@ def load_bundle(directory, manifest):
 
 
 def migrate(connection, bundle, expected_database, *, apply=False):
-    if tuple(item[0] for item in bundle) not in (FILES, LEGACY_FILES):
+    if tuple(item[0] for item in bundle) not in ALLOWED_BUNDLES:
         raise ValueError("SENSOR_MIGRATION_ORDER")
     with connection.transaction():
         if connection.execute("SELECT current_database()").fetchone()[0] != expected_database:

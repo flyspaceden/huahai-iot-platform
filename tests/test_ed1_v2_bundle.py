@@ -36,6 +36,21 @@ def test_bundle_contains_reviewed_v2_app_root_and_v1_network_support(tmp_path):
     assert (output / "preflight/capability_probe.py").is_file()
 
 
+def test_repeated_literal_pool_keeps_runtime_values_and_fstring_fragments():
+    source = (
+        b"VALUE='payload_sha256'\n"
+        b"def check(item):\n"
+        b"    return item['payload_sha256']=='payload_sha256' and VALUE=='payload_sha256'\n"
+        b"def show():\n"
+        b"    return f'prefix {VALUE} suffix'\n"
+    )
+    compact, _ = builder.compact_application_source(source)
+    namespace = {}
+    exec(compile(compact, "<reviewed bundle>", "exec"), namespace)
+    assert namespace["check"]({"payload_sha256": "payload_sha256"}) is True
+    assert namespace["show"]() == "prefix payload_sha256 suffix"
+
+
 def test_bundle_manifest_is_accepted_by_device_package_validator(tmp_path):
     result = builder.build_bundle(tmp_path / "bundle", source_root=ROOT)
     import sys

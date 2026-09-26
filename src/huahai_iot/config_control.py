@@ -27,10 +27,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal
 
-ControlKind = Literal["CONFIG", "APP_RELEASE"]
+ControlKind = Literal["CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ"]
 
 PROTOCOL_VERSION: Final = "HHCTRL1"
-ALLOWED_KINDS: Final = frozenset(("CONFIG", "APP_RELEASE"))
+ALLOWED_KINDS: Final = frozenset(("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ"))
 
 # Node IDs are also used in MQTT topic paths.  Keep the same conservative
 # identifier alphabet used by the sensor configuration contract.  Control keys

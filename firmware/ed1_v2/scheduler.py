@@ -312,6 +312,34 @@ class SerialScheduler:
             _error("SENSOR_RESPONSE_TIMEOUT")
         return bytes(data)
 
+    def diagnostic_read(self, bus_id, address, function, start, count):
+        """One serialized FC03/04 read; never changes the normal device schedule."""
+        if bus_id != self.bus_id:
+            _error("DIAGNOSTIC_BUS_MISMATCH")
+        _strict_counter(address, "INVALID_DIAGNOSTIC_ADDRESS", 1, 247)
+        _strict_counter(function, "INVALID_DIAGNOSTIC_FUNCTION", 3, 4)
+        if function not in (3, 4):
+            _error("INVALID_DIAGNOSTIC_FUNCTION")
+        _strict_counter(start, "INVALID_DIAGNOSTIC_START", 0, 65535)
+        _strict_counter(count, "INVALID_DIAGNOSTIC_COUNT", 1, 16)
+        if start + count > 65536:
+            _error("INVALID_DIAGNOSTIC_RANGE")
+        block = {"block_id": "diagnostic", "function": function, "start": start, "count": count}
+        frame = self._read_frame({"modbus_address": address}, block)
+        raw = _strict_bytes_hex(frame)
+        if (
+            len(frame) != 5 + 2 * count or frame[0] != address
+            or frame[1] != function or frame[2] != 2 * count
+        ):
+            return {"raw_frame_hex": raw, "error_code": "DIAGNOSTIC_FRAME_INVALID"}
+        try:
+            from template_codec import crc16
+        except ImportError:
+            _error("TEMPLATE_CODEC_UNAVAILABLE")
+        if frame[-2:] != crc16(frame[:-2]):
+            return {"raw_frame_hex": raw, "error_code": "DIAGNOSTIC_CRC_INVALID"}
+        return {"raw_frame_hex": raw, "error_code": None}
+
     def _output_map(self, device):
         return {item["channel_key"]: item for item in device["template"]["outputs"]}
 

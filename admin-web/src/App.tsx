@@ -701,7 +701,7 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   ) : page === 'sensor-config' ? (
     <SensorConfigurationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} metrics={data.protocolMetrics} />
   ) : page === 'sensor-templates' ? (
-    <SensorTemplateWorkspace station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} />
+    <SensorTemplateWorkspace station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} gateways={scopedData.gateways} />
   ) : page === 'gateway-apps' ? (
     <GatewayApplicationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensors' ? (

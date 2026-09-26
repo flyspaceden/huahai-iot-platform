@@ -32,7 +32,7 @@ from typing import Any, Final, Literal, Protocol
 
 from .config_control import ControlEnvelope, ControlEnvelopeError, sign_control_envelope
 
-ControlChannel = Literal["hello", "desired", "ack", "reported"]
+ControlChannel = Literal["hello", "desired", "ack", "reported", "diagnostic"]
 ControlStatus = Literal[
     "RECEIVED",
     "VALIDATED",
@@ -61,7 +61,7 @@ _NONCE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _BOOT_ID_RE = _NONCE_RE
 _HASH_RE = re.compile(r"[0-9a-f]{64}\Z")
 _GRANT_RE = re.compile(r"[!-~]{1,512}\Z")
-_CHANNELS = frozenset(("hello", "desired", "ack", "reported"))
+_CHANNELS = frozenset(("hello", "desired", "ack", "reported", "diagnostic"))
 _ACK_STATUSES = frozenset(
     (
         "RECEIVED",
@@ -220,6 +220,11 @@ def control_acls(node: str) -> tuple[dict[str, object], ...]:
         {
             "acltype": "publishClientSend",
             "topic": control_topic(node, "reported"),
+            "allow": True,
+        },
+        {
+            "acltype": "publishClientSend",
+            "topic": control_topic(node, "diagnostic"),
             "allow": True,
         },
     )
