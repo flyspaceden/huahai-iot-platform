@@ -32,7 +32,9 @@ it('只读试采返回后由管理员明确选择填入样例', async () => {
     ? { values: { temperature: 25.8 } }
     : { request_id: 'req-1', status: 'PENDING' }))
   const onFrame = vi.fn()
-  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} onFrame={onFrame} />)
+  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} metrics={[{
+    code: '41301', name: '土壤温度', unit: '℃', version: '1', status: '生效', source: 'DEVICE',
+  }]} onFrame={onFrame} />)
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway-1' } })
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '只读试采一次' }))
@@ -46,7 +48,7 @@ it('只读试采返回后由管理员明确选择填入样例', async () => {
   expect(onFrame).not.toHaveBeenCalled()
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(screen.getByText(frame)).toBeInTheDocument()
-  expect(screen.getByText(/temperature：25.8 ℃/)).toBeInTheDocument()
+  expect(screen.getByText(/土壤温度：25.8 ℃/)).toBeInTheDocument()
   expect(onFrame).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '核对后填入样例' }))
   expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ raw: frame, requestId: 'req-1', gatewayId: 'gateway-1', address: 1 }))

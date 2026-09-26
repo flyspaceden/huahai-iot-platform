@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
-import type { Gateway } from './types'
+import type { Gateway, ProtocolMetric } from './types'
 import type { SensorTemplate } from './SensorConfigurationWorkspace'
 
 type Block = { block_id: string; function: number; start: number; count: number }
@@ -9,7 +9,7 @@ type Config = { desired_revision: number; reported_revision: number | null; payl
 export type ProbeSelection = { raw: string; requestId: string; observedAtMs: number | null; gatewayId: string; busId: string; address: number }
 type Preview = { values: Record<string, number> }
 
-export default function SensorReadProbe({ block, gateways, candidate, onFrame }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; onFrame: (probe: ProbeSelection) => void }) {
+export default function SensorReadProbe({ block, gateways, candidate, metrics = [], onFrame }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; onFrame: (probe: ProbeSelection) => void }) {
   const [gatewayId, setGatewayId] = useState('')
   const [busId, setBusId] = useState('')
   const [address, setAddress] = useState(1)
@@ -79,6 +79,6 @@ export default function SensorReadProbe({ block, gateways, candidate, onFrame }:
       <label>探头实际地址<input type="number" min={1} max={247} value={address} disabled={busy} onChange={e => setAddress(Number(e.target.value))} /></label></div>
     <button className="secondary" type="button" disabled={busy || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>只读试采一次</button>
     {status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
-    {result?.raw_frame_hex && <div><p>原始回复：<code>{result.raw_frame_hex}</code></p><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{preview && <div><strong>按当前候选规则解码</strong>{Object.entries(preview).map(([channel, value]) => <p key={channel}>{channel}：{value} {candidate.outputs.find(output => output.channel_key === channel)?.unit ?? ''}</p>)}</div>}{previewError && <p role="status">{previewError}</p>}{result.status === 'OK' && <button className="secondary" type="button" onClick={() => onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address })}>核对后填入样例</button>}</div>}
+    {result?.raw_frame_hex && <div><p>原始回复：<code>{result.raw_frame_hex}</code></p><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{preview && <div><strong>按当前候选规则解码</strong>{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <p key={channel}>{name}：{value} {output?.unit ?? ''}</p> })}</div>}{previewError && <p role="status">{previewError}</p>}{result.status === 'OK' && <button className="secondary" type="button" onClick={() => onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address })}>核对后填入样例</button>}</div>}
   </div>
 }
