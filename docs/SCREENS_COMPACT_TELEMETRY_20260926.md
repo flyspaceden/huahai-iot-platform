@@ -15,3 +15,9 @@
 ## 发布候选
 
 实测线上旧入口 `e715dc5ce605a5a747d88fa170c226e7389c90666689a8c8d1a4b3ef63e99101`；新入口 `65835c3f6293901db52030c57bb5e2b439581c3dfc890823a92f3747afc28387`，归档包 `8e2a51dbbbac83c3dd0b3ca1a5881a0953cb77bf6e8a8f2a026f2ac6598861b2`。脚本 `scripts/install_screen_compact_telemetry_20260926.sh` 精确校验旧入口、静态资产与 vhost，原子切换并保留 `/var/backups/huahai-screen-compact-telemetry-20260926/index-before.html`；异常时可原子恢复该入口，不涉及数据库回退。
+
+## 正式部署
+
+代码提交 `4e4b6c9` 已发布，服务器 stage/apply 均成功，最终入口 SHA256 为 `65835c3f6293901db52030c57bb5e2b439581c3dfc890823a92f3747afc28387`。发布脚本验证匿名目录接口 401、Nginx 配置哈希不变与语法检查通过；旧入口备份保留。无数据库、服务端应用或权限改动。
+
+已登录正式阳江页面复核：默认 3 张卡片、共 2 页，无横向溢出，默认趋势成功返回；详情原生 modal 打开前后指标工作区均为 578px。关闭恢复主屏，翻至第 2 页显示五插针 pH 与 ED1 温湿度。截图：`outputs/screens/compact-telemetry-20260926/online-compact.png`、`online-detail.png`。
