@@ -8,4 +8,6 @@
 - 本地 32 个测试文件、224 项通过，TypeScript／API 生产构建通过。
 - 发布包 `outputs/screens/map-restore-20260925/release.tar.gz` SHA256 `35c44a8b9787d761019fda946a3d168da740874323c33c88491b8edcd12c4cc8`；入口从 `d00fdaca5b47f54fff177a5ac3707c1c8733ca640bb49471b815c7311eb0a280` 切换到 `6b1afdc1d73b34dfa7934ac30f93ed02ca295d18155b9c969df9130dd504e88e`。安装脚本 `scripts/install_screen_map_restore_20260925.sh` 核对 7 个文件及现网 vhost 哈希，保留旧入口用于回退。
 
-实际部署和浏览器验收结果待执行后补充。
+实际部署：2026-09-26 00:30 UTC 前后（纽约时间 2026-09-25）服务器 `--stage` 与 `--apply` 均成功。旧入口备份在 `/var/backups/huahai-screen-map-restore-20260925/index-before.html`；最终入口哈希与上方候选一致。地图 GeoJSON 和懒加载组件均返回 200，匿名基地目录 API 仍为 401；vhost 哈希保持 `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`，`nginx -t` 通过。
+
+已登录浏览器验收：阳江基地页真实显示广东区域地图和八类感知卡；放大后 SVG viewBox 从 `411.6 300.1 196.8 180.4` 变为 `439.7 325.9 140.6 128.9`，重置恢复原范围。实时卡仍显示两组已命名的测点、合计 4 条 V2 读数。平台总览实际渲染 35 个区域路径和 10 个有档案坐标的基地标记，原“地图底图尚未公开启用”占位不再出现。截图保存在本地忽略目录 `outputs/screens/map-restore-20260925/online-base.png` 与 `online-platform.png`。
