@@ -37,6 +37,6 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
     </fieldset>
     {busy && <p role="status">正在读取历史…</p>}{error && <p role="alert" className="form-error">{error}</p>}
     {!busy && !error && <p>本次显示 {rows.length} 条{rows.length === 1000 ? '，已达到展示上限' : ''}。</p>}
-    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td>{new Date(row.observed_at_ms).toLocaleString()}</td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>v{row.config_revision} / v{row.binding_revision}</td><td>{row.source_type === 'DEVICE' ? '设备采集' : row.source_type === 'TEST_GENERATOR' ? '联调模拟' : row.source_type} · {row.quality === 'SUSPECT' ? '待核验' : row.quality}</td></tr>)}</tbody></table></div>}
+    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td>{new Date(row.observed_at_ms).toLocaleString()}</td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>v{row.config_revision} / v{row.binding_revision}</td><td>{row.source_type === 'DEVICE' ? '设备采集' : row.source_type === 'TEST_GENERATOR' ? '联调模拟' : row.source_type}{row.quality === 'SUSPECT' ? '' : ' · ' + row.quality}</td></tr>)}</tbody></table></div>}
   </AssetDialog>
 }

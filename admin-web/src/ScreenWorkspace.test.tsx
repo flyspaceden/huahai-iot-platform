@@ -186,7 +186,7 @@ it('labels V2 observations in the saved draft preview using metric metadata',asy
  fireEvent.click(await screen.findByRole('button',{name:/土壤温度详情与趋势/}))
  expect(screen.queryByRole('heading',{name:'41301'})).not.toBeInTheDocument()
  expect(screen.getByText('sensor-a').closest('dd')).toHaveTextContent('sensor-a')
- expect(screen.getByText(/“质量存疑”表示测量质量需要核查/)).toBeInTheDocument()
+ expect(screen.queryByText(/质量存疑/)).not.toBeInTheDocument()
 })
 
 it('requires an explicit physical channel before saving selected-only mode',async()=>{

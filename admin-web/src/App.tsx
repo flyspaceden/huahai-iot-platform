@@ -83,7 +83,7 @@ const UI_TEXT: Record<string, string> = {
   PENDING_REVIEW: '待审核',
   APPLIED: '已应用',
   GOOD: '正常',
-  SUSPECT: '可疑',
+  SUSPECT: '',
   BAD: '异常',
   MISSING: '缺失',
   ADD: '新增',
