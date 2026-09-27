@@ -187,8 +187,13 @@ def create_production_admin_app() -> FastAPI:
 
     sensor_enabled = os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true"
     diagnostic_enabled = os.getenv("HUAI_SENSOR_DIAGNOSTIC_ENABLED") == "true"
+    address_enabled = os.getenv("HUAI_SENSOR_ADDRESS_ENABLED") == "true"
     if diagnostic_enabled and not sensor_enabled:
         raise RuntimeError("SENSOR_DIAGNOSTIC_REQUIRES_CONFIG")
+    if address_enabled and not sensor_enabled:
+        raise RuntimeError("SENSOR_ADDRESS_REQUIRES_CONFIG")
+    if address_enabled and not diagnostic_enabled:
+        raise RuntimeError("SENSOR_ADDRESS_REQUIRES_DIAGNOSTIC")
     if sensor_enabled:
         repository.validate_sensor_configuration_contract()
     if diagnostic_enabled and not repository._rpc(
@@ -197,6 +202,14 @@ def create_production_admin_app() -> FastAPI:
         ") IS NOT NULL"
     ):
         raise RuntimeError("SENSOR_DIAGNOSTIC_MIGRATION_REQUIRED")
+    if address_enabled and not repository._rpc(
+        "SELECT to_regprocedure("
+        "'admin_rpc.sensor_address_change_create(uuid,uuid,text,text,integer,integer,boolean,uuid)'"
+        ") IS NOT NULL AND to_regprocedure("
+        "'admin_rpc.sensor_address_change_reconcile(uuid,uuid,uuid,uuid,boolean,uuid)'"
+        ") IS NOT NULL"
+    ):
+        raise RuntimeError("SENSOR_ADDRESS_MIGRATION_REQUIRED")
     from .phone_runtime import load_phone_runtime
 
     screens_enabled = os.getenv("HUAI_SCREENS_ENABLED") == "true"
@@ -219,6 +232,7 @@ def create_production_admin_app() -> FastAPI:
         repository=repository,
         settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
+                               sensor_address_enabled=address_enabled,
                                screens_enabled=screens_enabled),
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,

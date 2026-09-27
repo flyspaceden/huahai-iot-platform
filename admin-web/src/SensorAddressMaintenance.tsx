@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState } from 'react'
+import { adminApi } from './api'
+import type { CollectionConfig } from './SensorConfigurationWorkspace'
+
+type Profile = { id: string; label: string }
+const profiles: Profile[] = [
+  { id: 'LD758C_ID_0064_V1', label: 'LD758C pH 电极（9600，地址寄存器 0064）' },
+  { id: 'LD764C_ID_0064_V1', label: 'LD764C EC 变送器（9600，地址寄存器 0064）' },
+  { id: 'SOIL5_ID_07D0_V1', label: '五插针土壤探头（9600，地址寄存器 07D0）' },
+]
+type Result = {
+  request_id: string
+  bus_id?: string
+  old_address?: number
+  new_address?: number
+  reconciled_address?: number | null
+  status: 'PENDING' | 'RESERVED' | 'SENT' | 'APPLIED' | 'FAILED' | 'UNCERTAIN' | 'EXPIRED'
+  before_hex?: string | null
+  write_echo_hex?: string | null
+  after_hex?: string | null
+  probe_hex?: string | null
+  error_code?: string | null
+}
+type ReadProbe = { request_id: string; status: string; error_code?: string | null; raw_frame_hex?: string | null }
+
+export default function SensorAddressMaintenance({ gatewayId, configuration, ready, onApplied }: {
+  gatewayId: string
+  configuration: CollectionConfig
+  ready: boolean
+  onApplied: (address: number) => void
+}) {
+  const [profile, setProfile] = useState(profiles[0].id)
+  const [bus, setBus] = useState(configuration.buses[0]?.bus_id ?? '')
+  const [oldAddress, setOldAddress] = useState(1)
+  const [newAddress, setNewAddress] = useState(2)
+  const [isolated, setIsolated] = useState(false)
+  const [result, setResult] = useState<Result | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [latestRefresh, setLatestRefresh] = useState(0)
+  const [historyReady, setHistoryReady] = useState(false)
+  const [probes, setProbes] = useState<{ old?: ReadProbe; next?: ReadProbe }>({})
+  const generation = useRef(0)
+  useEffect(() => () => { generation.current++ }, [])
+  useEffect(() => {
+    let active = true
+    setResult(null); setProbes({}); setIsolated(false); setHistoryReady(false)
+    void adminApi.read<Result | null>(`/gateways/${encodeURIComponent(gatewayId)}/address-changes`)
+      .then(value => { if (active) { setResult(value); setHistoryReady(true); setError('') } })
+      .catch(() => { if (active) setError('暂时无法核对上一笔改址任务，请勿再次发送写入。') })
+    return () => { active = false }
+  }, [gatewayId, latestRefresh])
+  const selectedBus = configuration.buses.find(item => item.bus_id === bus)
+  const supportedBus = selectedBus?.baudrate === 9600 && selectedBus.data_bits === 8
+    && selectedBus.parity === 'N' && selectedBus.stop_bits === 1
+  const occupied = configuration.devices.some(item => item.enabled && item.bus_id === bus
+    && item.modbus_address === newAddress)
+  const blocked = Boolean(error) || (result != null && !['FAILED', 'EXPIRED'].includes(result.status))
+  const valid = ready && historyReady && supportedBus && isolated && !blocked && Number.isInteger(oldAddress)
+    && Number.isInteger(newAddress) && oldAddress >= 1 && oldAddress <= 247
+    && newAddress >= 1 && newAddress <= 247 && oldAddress !== newAddress && !occupied
+
+  async function start() {
+    if (!valid || busy) return
+    const current = ++generation.current
+    setBusy(true); setError(''); setResult(null)
+    try {
+      const base = `/gateways/${encodeURIComponent(gatewayId)}/address-changes`
+      const submitted = await adminApi.mutate<Result>(base, 'POST', {
+        request_id: crypto.randomUUID(), bus_id: bus, profile_id: profile,
+        old_address: oldAddress, new_address: newAddress, isolation_confirmed: true,
+      })
+      setResult(submitted)
+      for (let attempt = 0; attempt < 50; attempt++) {
+        await new Promise(resolve => window.setTimeout(resolve, 2000))
+        if (generation.current !== current) return
+        const state = await adminApi.read<Result>(`${base}/${encodeURIComponent(submitted.request_id)}`)
+        if (generation.current !== current) return
+        setResult(state)
+        if (['APPLIED', 'FAILED', 'UNCERTAIN', 'EXPIRED'].includes(state.status)) return
+      }
+      setError('本次任务尚无可靠回报。请勿重复点击；先按请求编号查看后台状态和探头实际地址。')
+    } catch (reason) {
+      if (generation.current === current) setError(reason instanceof Error ? reason.message : '改址未完成。请勿盲目重试。')
+    } finally {
+      if (generation.current === current) setBusy(false)
+    }
+  }
+
+  async function readAddress(which: 'old' | 'next') {
+    if (!result || result.status !== 'UNCERTAIN' || result.reconciled_address != null
+        || !isolated || busy || !result.bus_id) return
+    const address = which === 'old' ? result.old_address : result.new_address
+    if (!address) return
+    const current = ++generation.current
+    setBusy(true); setError('')
+    try {
+      const base = `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads`
+      const submitted = await adminApi.mutate<ReadProbe>(base, 'POST', {
+        request_id: crypto.randomUUID(), bus_id: result.bus_id,
+        address, function: 3, start: 0, count: 1,
+      })
+      for (let attempt = 0; attempt < 48; attempt++) {
+        await new Promise(resolve => window.setTimeout(resolve, 2000))
+        if (generation.current !== current) return
+        const state = await adminApi.read<ReadProbe>(`${base}/${encodeURIComponent(submitted.request_id)}`)
+        if (generation.current !== current) return
+        if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
+          setProbes(value => ({ ...value, [which]: state }))
+          return
+        }
+      }
+      setError('只读核对未收到结果；不得以猜测的地址解除不确定状态。')
+    } catch (reason) {
+      if (generation.current === current) setError(reason instanceof Error ? reason.message : '只读核对失败。')
+    } finally {
+      if (generation.current === current) setBusy(false)
+    }
+  }
+
+  async function reconcile() {
+    if (!result || !probes.old || !probes.next || !isolated || busy) return
+    setBusy(true); setError('')
+    try {
+      await adminApi.mutate(
+        `/gateways/${encodeURIComponent(gatewayId)}/address-changes/${encodeURIComponent(result.request_id)}/reconcile`,
+        'POST', { old_probe_id: probes.old.request_id, new_probe_id: probes.next.request_id,
+          isolation_confirmed: true },
+      )
+      setLatestRefresh(value => value + 1)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '核对证据不足，未解除不确定状态。')
+    } finally { setBusy(false) }
+  }
+
+  const complementary = probes.old && probes.next && (
+    (probes.old.status === 'OK' && probes.next.status === 'FAILED'
+      && probes.next.error_code === 'SENSOR_RESPONSE_TIMEOUT')
+    || (probes.next.status === 'OK' && probes.old.status === 'FAILED'
+      && probes.old.error_code === 'SENSOR_RESPONSE_TIMEOUT')
+  )
+
+  return <div className="boundary-note" aria-label="现场探头改址">
+    <strong>现场维护：为受支持的新探头设置独立 RS485 地址</strong>
+    <p>这会写入探头硬件，不是只修改后台地址。先断开同一 RS485 总线上的其他探头，仅保留目标探头并确认供电；完成后再接回其他探头。地址冲突时绝不可带多只探头执行。</p>
+    <div className="mutation-grid">
+      <label>探头型号<select value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false) }}>{profiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+      <label>盒子总线<select value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }}>{configuration.buses.map(item => <option key={item.bus_id} value={item.bus_id}>{item.bus_id}</option>)}</select></label>
+      <label>当前硬件地址<input type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} /></label>
+      <label>目标硬件地址<input type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} /></label>
+    </div>
+    {!supportedBus && <p role="alert">此版本只支持盒子总线与探头均为 9600/8N1。请先核对实际通信参数，不会自动改变波特率。</p>}
+    {occupied && <p role="alert">目标地址已被当前采样配置占用，请选择其他地址。</p>}
+    <label className="confirm-line"><input type="checkbox" checked={isolated} disabled={busy} onChange={event => setIsolated(event.target.checked)} />我已现场确认：其他探头已从这条 RS485 总线断开，只有目标探头连接并供电；型号与当前地址已核实。</label>
+    <button className="secondary" type="button" disabled={!valid || busy} onClick={() => { void start() }}>只执行一次改址并读回核验</button>
+    <button className="secondary" type="button" disabled={busy} onClick={() => { setError(''); setLatestRefresh(value => value + 1) }}>刷新上一笔任务</button>
+    {result && <div role="status"><p>请求编号：<code>{result.request_id}</code>；状态：{result.status === 'APPLIED' ? '写入及读回均已验证' : result.status === 'UNCERTAIN' ? '写入可能已发生，结果不确定，禁止直接重试' : result.status === 'FAILED' ? '写入前失败，请先排查接线和型号' : result.status === 'EXPIRED' ? '未执行或未收到可靠回报，请核对设备' : '等待盒子回报'}{result.error_code ? `（${result.error_code}）` : ''}</p>
+      {result.before_hex && <p>写前地址回复：<code>{result.before_hex}</code></p>}
+      {result.write_echo_hex && <p>写入回显：<code>{result.write_echo_hex}</code></p>}
+      {result.after_hex && <p>写后地址读回：<code>{result.after_hex}</code></p>}
+      {result.probe_hex && <p>新地址试读：<code>{result.probe_hex}</code></p>}
+      {result.status === 'APPLIED' && <><p>现在可接回其他探头，再使用新地址 {result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。</p><button className="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address)}>用新地址新增采样配置</button></>}
+      {result.status === 'APPLIED' && <button className="secondary" type="button" onClick={() => { setResult(null); setIsolated(false) }}>开始另一只探头</button>}
+      {result.status === 'UNCERTAIN' && result.reconciled_address == null && <div><p role="alert">本次可能已写入硬件。保持只有目标探头接线，用后台分别只读旧、新地址；一边读通、另一边超时才可审计地解除不确定状态。不得直接重试写入。</p>
+        <button className="secondary" type="button" disabled={!isolated || busy} onClick={() => { void readAddress('old') }}>只读核对旧地址 {result.old_address}</button>
+        <button className="secondary" type="button" disabled={!isolated || busy || !probes.old} onClick={() => { void readAddress('next') }}>只读核对新地址 {result.new_address}</button>
+        {probes.old && <p>旧地址：{probes.old.status}{probes.old.error_code ? `（${probes.old.error_code}）` : ''}</p>}
+        {probes.next && <p>新地址：{probes.next.status}{probes.next.error_code ? `（${probes.next.error_code}）` : ''}</p>}
+        <button className="secondary" type="button" disabled={!complementary || !isolated || busy} onClick={() => { void reconcile() }}>提交只读证据并解除不确定状态</button>
+      </div>}
+      {result.status === 'UNCERTAIN' && result.reconciled_address != null && <div><p role="status">已用两次只读任务核对：目标探头当前地址为 {result.reconciled_address}。原改址结果仍保留“不确定”历史，不伪装成写入成功。</p>
+        {result.reconciled_address === result.new_address && <button className="primary" type="button" onClick={() => result.reconciled_address && onApplied(result.reconciled_address)}>用核对后的地址新增采样配置</button>}
+        <button className="secondary" type="button" onClick={() => { setResult(null); setProbes({}); setIsolated(false) }}>开始另一笔维护任务</button>
+      </div>}
+    </div>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}

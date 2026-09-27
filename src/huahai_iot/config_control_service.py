@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, Response
 from huahai_iot_admin.app_release_repository import AppReleaseRepository
 from huahai_iot_admin.config_dispatch_repository import ConfigDispatchRepository
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.sensor_address_repository import ControlAddressRepository
 from huahai_iot_admin.sensor_diagnostic_repository import ControlDiagnosticRepository
 from huahai_iot_admin.sensor_report_repository import SensorReportRepository
 
@@ -38,6 +39,7 @@ from .config_dispatch import (
 from .mqtt_ingest import MQTTIngestRunner, create_client
 from .mqtt_payload_adapter import _reject_constant, _unique_object
 from .runtime import postgres_connection_factory
+from .sensor_address_service import AddressControlService
 from .sensor_diagnostic_service import DiagnosticControlService
 
 
@@ -182,11 +184,13 @@ def create_download_app(repository=None, release_repository=None):
 
 class ControlHandler:
     def __init__(
-        self, service, release_service=None, report_repository=None, diagnostic_service=None
+        self, service, release_service=None, report_repository=None,
+        diagnostic_service=None, address_service=None,
     ):
         self.service = service
         self.release_service, self.report_repository = release_service, report_repository
         self.diagnostic_service = diagnostic_service
+        self.address_service = address_service
         self._budgets = {}
 
     def cooling(self, topic):
@@ -242,8 +246,13 @@ class ControlHandler:
                     self.service.handle_ack(message.topic, body)
             elif message.topic.endswith("/reported") and self.report_repository is not None:
                 self.report_repository.handle_reported(message.topic, message.payload)
-            elif message.topic.endswith("/diagnostic") and self.diagnostic_service is not None:
-                self.diagnostic_service.handle_result(message.topic, message.payload)
+            elif message.topic.endswith("/diagnostic"):
+                if body.get("schema") == "HH-ADDRESS-RESULT-v1" and self.address_service is not None:
+                    self.address_service.handle_result(message.topic, message.payload)
+                elif self.diagnostic_service is not None:
+                    self.diagnostic_service.handle_result(message.topic, message.payload)
+                else:
+                    raise ConfigDispatchError("UNSUPPORTED_CONTROL_FRAME")
             else:
                 raise ConfigDispatchError("UNSUPPORTED_CONTROL_FRAME")
         except (ConfigDispatchError, ValueError, UnicodeError, RecursionError):
@@ -257,10 +266,13 @@ class ControlHandler:
 
 class ControlRunner(MQTTIngestRunner):
     def __init__(
-        self, client, service, release_service=None, report_repository=None, diagnostic_service=None
+        self, client, service, release_service=None, report_repository=None,
+        diagnostic_service=None, address_service=None,
     ):
         super().__init__(client, None)
-        self.handler = ControlHandler(service, release_service, report_repository, diagnostic_service)
+        self.handler = ControlHandler(
+            service, release_service, report_repository, diagnostic_service, address_service,
+        )
         self._last_diagnostic_poll = 0.0
 
     def on_connect(self, client, userdata, flags, reason_code, properties):
@@ -270,7 +282,7 @@ class ControlRunner(MQTTIngestRunner):
         channels = ["hello", "ack"]
         if self.handler.report_repository is not None:
             channels.append("reported")
-        if self.handler.diagnostic_service is not None:
+        if self.handler.diagnostic_service is not None or self.handler.address_service is not None:
             channels.append("diagnostic")
         code, _ = client.subscribe(
             [
@@ -282,12 +294,15 @@ class ControlRunner(MQTTIngestRunner):
             self.failed.set()
 
     def flush_receipts(self):
-        if self.handler.diagnostic_service is None:
+        if self.handler.diagnostic_service is None and self.handler.address_service is None:
             return None
         now = time.monotonic()
         if now - self._last_diagnostic_poll >= 1.0:
             self._last_diagnostic_poll = now
-            self.handler.diagnostic_service.dispatch_one()
+            if self.handler.diagnostic_service is not None:
+                self.handler.diagnostic_service.dispatch_one()
+            if self.handler.address_service is not None:
+                self.handler.address_service.dispatch_one()
 
 
 def main():
@@ -299,6 +314,10 @@ def main():
     parser.add_argument("--password-file", required=True)
     parser.add_argument("--ca-file", type=Path)
     args = parser.parse_args()
+    if _env_bool("HUAI_SENSOR_ADDRESS_ENABLED", False) and not _env_bool(
+        "HUAI_SENSOR_DIAGNOSTIC_ENABLED", False
+    ):
+        raise RuntimeError("SENSOR_ADDRESS_REQUIRES_DIAGNOSTIC")
     factory = service_connection_factory()
     repository = ConfigDispatchRepository(factory)
     vault = FileControlKeyVault(os.environ["HUAI_CONTROL_KEY_DIRECTORY"])
@@ -316,8 +335,13 @@ def main():
         DiagnosticControlService(ControlDiagnosticRepository(factory), vault, client)
         if _env_bool("HUAI_SENSOR_DIAGNOSTIC_ENABLED", False) else None
     )
+    address_service = (
+        AddressControlService(ControlAddressRepository(factory), vault, client)
+        if _env_bool("HUAI_SENSOR_ADDRESS_ENABLED", False) else None
+    )
     runner = ControlRunner(
-        client, service, release_service, SensorReportRepository(factory), diagnostic_service,
+        client, service, release_service, SensorReportRepository(factory),
+        diagnostic_service, address_service,
     )
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())

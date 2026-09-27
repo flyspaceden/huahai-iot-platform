@@ -55,6 +55,26 @@ def test_diagnostic_profile_contains_exact_new_boundary_and_preserves_runner_glo
     assert previous == (RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS)
 
 
+def test_address_profile_is_eight_file_dry_run_with_dispatch_restart(monkeypatch, tmp_path):
+    assert len(RELEASE.ADDRESS_PATHS) == 8
+    assert all((ROOT / path).is_file() for path in RELEASE.ADDRESS_PATHS)
+    previous = RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS
+
+    def install(config, *, apply):
+        assert not apply
+        assert config.required_paths == RELEASE.ADDRESS_PATHS
+        assert "huahai-config-dispatch.service" in RELEASE.SERVICES
+        assert RELEASE.TIMERS == RELEASE.ONESHOTS == ()
+        return {"status": "DRY_RUN_READY"}
+
+    monkeypatch.setattr(RELEASE, "install", install)
+    assert RELEASE.main([
+        "--manifest", str(tmp_path / "reviewed.json"), "--sha256", "a" * 64,
+        "--address-profile",
+    ]) == 0
+    assert previous == (RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS)
+
+
 def test_document_profile_does_not_stop_mqtt_and_restores_runner_globals(monkeypatch, tmp_path):
     prior = RELEASE.SERVICES, RELEASE.TIMERS, RELEASE.ONESHOTS
     def install(config, *, apply):

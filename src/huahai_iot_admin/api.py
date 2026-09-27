@@ -81,11 +81,16 @@ class AdminSettings:
     require_login_mfa: bool = True
     sensor_config_enabled: bool = False
     sensor_diagnostic_enabled: bool = False
+    sensor_address_enabled: bool = False
     screens_enabled: bool = False
 
     def __post_init__(self) -> None:
         if self.sensor_diagnostic_enabled and not self.sensor_config_enabled:
             raise ValueError("diagnostic reads require sensor configuration")
+        if self.sensor_address_enabled and not self.sensor_config_enabled:
+            raise ValueError("address maintenance requires sensor configuration")
+        if self.sensor_address_enabled and not self.sensor_diagnostic_enabled:
+            raise ValueError("address maintenance requires diagnostic result transport")
         if not self.allowed_origins:
             raise ValueError("at least one admin origin is required")
         for origin in self.allowed_origins:
@@ -1847,6 +1852,8 @@ def create_admin_app(
 
         from .app_release_api import install_app_release_routes
         from .app_release_repository import AppReleaseRepository
+        from .sensor_address_api import install_sensor_address_routes
+        from .sensor_address_repository import AdminAddressRepository
         from .sensor_catalog_api import install_sensor_catalog_routes
         from .sensor_catalog_repository import SensorTemplateCatalogRepository
         from .sensor_config_api import install_sensor_config_routes
@@ -1895,6 +1902,8 @@ def create_admin_app(
         install_sensor_workspace_routes(app, repository=workspace, **common)
         if current_settings.sensor_diagnostic_enabled:
             install_sensor_diagnostic_routes(app, repository=AdminDiagnosticRepository(repo), **common)
+        if current_settings.sensor_address_enabled:
+            install_sensor_address_routes(app, repository=AdminAddressRepository(repo), **common)
         install_sensor_document_routes(
             app,
             repository=SensorDocumentRepository(repo),

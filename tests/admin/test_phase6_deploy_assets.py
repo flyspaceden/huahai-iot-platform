@@ -142,7 +142,8 @@ def test_nginx_route_map_exactly_matches_current_admin_openapi() -> None:
     app = create_admin_app(
         repository=PostgresAdminRepository(connect_factory=lambda: None),
         settings=AdminSettings(
-            sensor_config_enabled=True, sensor_diagnostic_enabled=True, screens_enabled=True
+            sensor_config_enabled=True, sensor_diagnostic_enabled=True,
+            sensor_address_enabled=True, screens_enabled=True
         ),
     )
     uuid_pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"

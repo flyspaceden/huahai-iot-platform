@@ -51,6 +51,31 @@ def test_repeated_literal_pool_keeps_runtime_values_and_fstring_fragments():
     assert namespace["show"]() == "prefix payload_sha256 suffix"
 
 
+def test_local_compaction_preserves_public_keyword_arguments_and_reflection():
+    source = (
+        b"BASE=10\n"
+        b"def calculate(value, increment=2):\n"
+        b"    accumulated=value+increment\n"
+        b"    accumulated=accumulated+BASE\n"
+        b"    accumulated=accumulated+increment\n"
+        b"    return accumulated\n"
+        b"def reflective(value):\n"
+        b"    accumulated=value+BASE\n"
+        b"    return locals()['accumulated']\n"
+    )
+    compact, _ = builder.compact_application_source(source)
+    namespace = {}
+    exec(compile(compact, "<reviewed bundle>", "exec"), namespace)
+    assert namespace["calculate"](value=3, increment=4) == 21
+    assert namespace["reflective"](3) == 13
+
+
+def test_address_capable_release_stays_within_installed_launcher_limit(tmp_path):
+    result = builder.build_bundle(tmp_path / "address-capable", source_root=ROOT)
+    assert result["manifest"]["total_size"] <= 128 * 1024
+    assert result["manifest"]["total_size"] > 0
+
+
 def test_bundle_manifest_is_accepted_by_device_package_validator(tmp_path):
     result = builder.build_bundle(tmp_path / "bundle", source_root=ROOT)
     import sys
@@ -68,6 +93,58 @@ def test_bundle_manifest_is_accepted_by_device_package_validator(tmp_path):
         )
         is result["manifest"]
     )
+
+
+def test_compacted_address_runtime_executes_the_reviewed_exchange(tmp_path, monkeypatch):
+    from huahai_iot.sensor_diagnostic import crc16
+
+    bundle = builder.build_bundle(tmp_path / "bundle", source_root=ROOT)
+    app_dir = bundle["app_dir"]
+    monkeypatch.syspath_prepend(str(app_dir))
+    monkeypatch.delitem(sys.modules, "template_codec", raising=False)
+    packed = importlib.util.spec_from_file_location("_packed_address_scheduler", app_dir / "scheduler.py")
+    module = importlib.util.module_from_spec(packed)
+    packed.loader.exec_module(module)
+    probe = bytes.fromhex("030302011e")
+    frames = [bytes.fromhex(value) for value in (
+        "fa030200019c50", "fa06006400039d9f", "fa030200031d91",
+    )] + [probe + crc16(probe)]
+
+    class UART:
+        pending = b""
+
+        def any(self):
+            return len(self.pending)
+
+        def read(self, size):
+            value, self.pending = self.pending[:size], self.pending[size:]
+            return value
+
+        def write(self, raw):
+            self.pending = frames.pop(0)
+            return len(raw)
+
+    class Clock:
+        value = 0
+
+        def ticks_ms(self):
+            return self.value
+
+        def ticks_diff(self, now, before):
+            return now - before
+
+        def sleep_ms(self, milliseconds):
+            self.value += milliseconds
+
+    scheduler = module.SerialScheduler(UART(), Clock(), [], bus_id="rs485-1")
+    status, before, echo, after, measured, attempted, error = scheduler.address_change(
+        "rs485-1", "LD758C_ID_0064_V1", 1, 3,
+    )
+    assert (status, attempted, error) == ("APPLIED", True, None)
+    assert before.hex() == "fa030200019c50"
+    assert echo.hex() == "fa06006400039d9f"
+    assert after.hex() == "fa030200031d91"
+    assert measured == probe + crc16(probe)
 
 
 def test_bundle_does_not_include_private_configuration_or_overwrite_existing_output(tmp_path):

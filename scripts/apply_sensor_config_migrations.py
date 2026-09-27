@@ -33,8 +33,9 @@ PRE_DIAGNOSTIC_FILES = LEGACY_FILES + (
     "014_extraction_reuse.sql",
     "015_draft_discard.sql",
 )
-FILES = PRE_DIAGNOSTIC_FILES + ("016_diagnostic_reads.sql",)
-ALLOWED_BUNDLES = (FILES, PRE_DIAGNOSTIC_FILES, LEGACY_FILES)
+DIAGNOSTIC_FILES = PRE_DIAGNOSTIC_FILES + ("016_diagnostic_reads.sql",)
+FILES = DIAGNOSTIC_FILES + ("017_address_maintenance.sql",)
+ALLOWED_BUNDLES = (FILES, DIAGNOSTIC_FILES, PRE_DIAGNOSTIC_FILES, LEGACY_FILES)
 
 
 def load_bundle(directory, manifest):

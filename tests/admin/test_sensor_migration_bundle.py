@@ -76,6 +76,6 @@ def test_installed_twelve_upgrade_only_pending_reviewed_migrations(db, tmp_path)
         module.migrate(connection, full[:12], database, apply=True)
         preflight = module.migrate(connection, full, database)
         assert preflight["status"] == "READY_NOT_APPLIED"
-        assert len(preflight["migrations"]) == 4
+        assert len(preflight["migrations"]) == 5
         module.migrate(connection, full, database, apply=True)
         assert module.migrate(connection, full, database)["status"] == "ALREADY_APPLIED"

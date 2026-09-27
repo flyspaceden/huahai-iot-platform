@@ -139,6 +139,82 @@ def _pool_repeated_strings(tree):
     return tree
 
 
+def _shorten_nonreflective_locals(tree):
+    """Shorten only ordinary local bindings, with an exact inverse-AST check.
+
+    Public parameter names, globals, nested/closure scopes and functions that
+    inspect their local namespace are left untouched. The shipped Python keeps
+    the same executable tree after reversing these private spelling changes.
+    """
+    original = copy.deepcopy(tree)
+    inverse = {}
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body_nodes = [node for statement in function.body for node in ast.walk(statement)]
+        if any(
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))
+            for node in body_nodes
+        ):
+            continue
+        if any(isinstance(node, (ast.Global, ast.Nonlocal, ast.Match,
+                                 ast.Import, ast.ImportFrom, ast.AnnAssign)) for node in body_nodes):
+            continue
+        if any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id in {"locals", "globals", "vars", "eval", "exec"}
+            for node in body_nodes
+        ):
+            continue
+        parameters = {
+            arg.arg for arg in (*function.args.posonlyargs, *function.args.args,
+                                *function.args.kwonlyargs)
+        }
+        if function.args.vararg:
+            parameters.add(function.args.vararg.arg)
+        if function.args.kwarg:
+            parameters.add(function.args.kwarg.arg)
+        exception_names = {node.name for node in body_nodes if isinstance(node, ast.ExceptHandler)}
+        occupied = ({node.id for node in body_nodes if isinstance(node, ast.Name)}
+                    | parameters | exception_names)
+        loads = collections.Counter(node.id for node in body_nodes if isinstance(node, ast.Name))
+        bound = {
+            node.id for node in body_nodes
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        }
+        mapping = {}
+        for name in sorted(bound):
+            if (len(name) < 4 or loads[name] < 3 or name in parameters
+                    or name in exception_names or name.startswith("__")):
+                continue
+            alias = next((letter for letter in alphabet if letter not in occupied), None)
+            if alias is None:
+                break
+            mapping[name] = alias
+            occupied.add(alias)
+        if not mapping:
+            continue
+        for node in body_nodes:
+            if isinstance(node, ast.Name) and node.id in mapping:
+                node.id = mapping[node.id]
+        inverse[(function.lineno, function.name)] = {
+            alias: name for name, alias in mapping.items()
+        }
+
+    restored = copy.deepcopy(tree)
+    for function in ast.walk(restored):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        mapping = inverse.get((function.lineno, function.name), {})
+        for node in (item for statement in function.body for item in ast.walk(statement)):
+            if isinstance(node, ast.Name) and node.id in mapping:
+                node.id = mapping[node.id]
+    if ast.dump(restored) != ast.dump(original):
+        raise BundleError("LOCAL_RENAME_CHANGED_EXECUTABLE_AST")
+    return tree
+
+
 def compact_application_source(raw):
     """Remove only comments/docs/optional whitespace, verifying executable AST.
 
@@ -157,7 +233,7 @@ def compact_application_source(raw):
             and node.value == "__doc__"
         ):
             raise BundleError("DOCSTRING_INTROSPECTION_NOT_COMPACTABLE")
-    tree = _pool_repeated_strings(_StripDocs().visit(tree))
+    tree = _pool_repeated_strings(_shorten_nonreflective_locals(_StripDocs().visit(tree)))
     canonical = ast.unparse(tree)
     result, depth, beginning, previous = [], 0, True, None
     words = {tokenize.NAME, tokenize.NUMBER, tokenize.STRING, getattr(tokenize, "FSTRING_START", -1)}

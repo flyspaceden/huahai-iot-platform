@@ -260,9 +260,6 @@ class SerialScheduler:
             _error("UART_NOT_IDLE")
 
     def _read_frame(self, device, block):
-        self._flush_uart()
-        if self.inter_frame_delay_ms:
-            self.clock.sleep_ms(self.inter_frame_delay_ms)
         try:
             request = self.request_builder(device["modbus_address"], block)
         except SchedulerError:
@@ -271,11 +268,16 @@ class SerialScheduler:
             _error("REQUEST_BUILD_FAILED")
         if type(request) is not bytes or len(request) > 8:
             _error("REQUEST_INVALID")
+        return self._exchange(request, 5 + block["count"] * 2)
+
+    def _exchange(self, request, expected):
+        self._flush_uart()
+        if self.inter_frame_delay_ms:
+            self.clock.sleep_ms(self.inter_frame_delay_ms)
         written = self.uart.write(request)
         if type(written) is not int or written != len(request):
             _error("UART_WRITE_INCOMPLETE")
         start = self._now()
-        expected = 5 + block["count"] * 2
         data = bytearray()
         # The iteration cap remains finite even if a vendor clock or injected
         # test clock fails to advance while ``sleep_ms`` is called.
@@ -311,6 +313,45 @@ class SerialScheduler:
         if len(data) != expected:
             _error("SENSOR_RESPONSE_TIMEOUT")
         return bytes(data)
+
+    def address_change(self, bus_id, profile_id, old_address, new_address):
+        """Return status and CRC-checked proof for one reviewed FC06 address rule."""
+        from template_codec import crc16
+
+        if bus_id != self.bus_id or old_address == new_address:
+            _error("ADDRESS_BUS_OR_VALUE_INVALID")
+        _strict_counter(old_address, "ADDRESS_INVALID", 1, 247)
+        _strict_counter(new_address, "ADDRESS_INVALID", 1, 247)
+        if profile_id in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1"):
+            query, register = 250, 100
+        elif profile_id == "SOIL5_ID_07D0_V1":
+            query, register = old_address, 2000
+        else:
+            _error("ADDRESS_PROFILE_UNSUPPORTED")
+
+        target = query if query == 250 else new_address
+        steps = ((query, 3, register, 1, bytes((query, 3, 2, 0, old_address))),
+                 (query, 6, register, new_address, None),
+                 (target, 3, register, 1, bytes((target, 3, 2, 0, new_address))),
+                 (new_address, 3, 0, 1, bytes((new_address, 3, 2))))
+        proof = []
+        for index, (address, function, start, value, expected) in enumerate(steps):
+            try:
+                body = bytes((address, function, start >> 8, start & 255, 0, value))
+                request = body + crc16(body)
+                frame = self._exchange(request, 8 if function == 6 else 7)
+                if frame[-2:] != crc16(frame[:-2]) or (
+                    frame != request if function == 6 else frame[:len(expected)] != expected
+                ):
+                    _error("ADDRESS_FRAME_INVALID")
+                proof.append(frame)
+            except Exception:
+                while len(proof) < 4:
+                    proof.append(None)
+                return (("FAILED" if index == 0 else "UNCERTAIN"),
+                        proof[0], proof[1], proof[2], proof[3], index != 0,
+                        "ADDRESS_BEFORE_FAILED" if index == 0 else "ADDRESS_READBACK_FAILED")
+        return ("APPLIED", proof[0], proof[1], proof[2], proof[3], True, None)
 
     def diagnostic_read(self, bus_id, address, function, start, count):
         """One serialized FC03/04 read; never changes the normal device schedule."""

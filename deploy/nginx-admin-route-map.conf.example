@@ -27,6 +27,10 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/diagnostic-reads/[A-Za-z0-9_.:-]{1,128}/preview$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes$" 1;
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes/[A-Za-z0-9_.:-]{1,128}/reconcile$" 1;
     "~^GET:/api/iot/admin/v1/measurement-points$" 1;
     "~^POST:/api/iot/admin/v1/measurement-points$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-telemetry$" 1;

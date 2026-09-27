@@ -2,6 +2,10 @@
 
 后台只读试采扩展的独立实施状态、权限增量和真机验收清单见 [SENSOR_DIAGNOSTIC_READ_IMPLEMENTATION_20260926.md](../../docs/SENSOR_DIAGNOSTIC_READ_IMPLEMENTATION_20260926.md)。旧的 001—015 摘要文件保持原样；016 使用 `reviewed-migrations-diagnostic-20260926.json`，先验 hash 和 dry-run，再按迁移门禁执行。现有控制服务身份增补精确 `/diagnostic` 订阅 ACL，设备身份增补同主题发布 ACL；两侧 `HUAI_SENSOR_DIAGNOSTIC_ENABLED` 在迁移、ACL 和兼容应用就绪前保持 false。此处是候选操作记录，不表示线上已启用。
 
+后台单探头改址的候选实施见 [SENSOR_ADDRESS_MAINTENANCE_DESIGN_20260927.md](../../docs/SENSOR_ADDRESS_MAINTENANCE_DESIGN_20260927.md)。017 使用 `reviewed-migrations-address-20260927.json` 的 17 项精确 hash；先在隔离库 dry-run/执行/重放验证，再按发布门禁进入线上。改址结果复用已经授权的 `/diagnostic` 回报主题，不增加新 MQTT 主题。`HUAI_SENSOR_ADDRESS_ENABLED` 默认保持 false，直到兼容盒子应用远程升级并完成单探头真机验收。
+
+后台 Python 增量包使用 `build_sensor_address_overlay.py --verified-baseline <现场只读摘要JSON> --output <空目录>`；四个已部署文件的旧 SHA-256 必须来自发布前线上只读检查，四个新模块的值为 `null`。安装时选择 `install_sensor_runtime_release.py --address-profile`，先 dry-run，核对反向代理新增的 `GET/POST address-changes` 精确路由与回退备份。不得用本地 Git 摘要猜测线上旧文件，也不得在并行大屏任务仍修改同一管理 API 文件时覆盖其变更。
+
 本目录不是已执行的部署记录。所有服务默认不安装、不启动。现有V1 MQTT采集保持运行。
 本文件涉及的Python脚本统一使用项目虚拟环境解释器调用：`PYTHONPATH=/opt/huahai-iot-platform/src /opt/huahai-iot-platform/.venv/bin/python scripts/<脚本名>.py ...`，不依赖可执行位或系统Python。使用固定命令发布通道时，由独立审批的安装/运行记录核对实际import来源；不能因为虚拟环境可用就误运行旧版本包。
 

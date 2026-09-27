@@ -32,6 +32,12 @@ outbox_spec.loader.exec_module(outbox_module)
 Outbox = outbox_module.Outbox
 
 from huahai_iot.config_dispatch import build_config_manifest  # noqa: E402
+from huahai_iot.sensor_address_maintenance import (  # noqa: E402
+    AddressChangeRequest,
+)
+from huahai_iot.sensor_address_maintenance import (  # noqa: E402
+    signed_message as signed_address_message,
+)
 from huahai_iot.sensor_configuration import (  # noqa: E402
     CapabilityProfile,
     GatewayConfiguration,
@@ -1335,6 +1341,42 @@ def test_diagnostic_desired_reads_once_preserves_config_and_rejects_replay(tmp_p
     client.messages.append((b"huahai/control/v1/devices/node-01/desired", raw))
     app.step(0)
     assert len(reads) == 1 and app.last_error == "DIAGNOSTIC_SEQUENCE_REPLAY"
+
+
+def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
+    request = AddressChangeRequest(
+        request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+        profile_id="LD758C_ID_0064_V1", old_address=1, new_address=3,
+        expires_at_ms=1800000030000, isolation_confirmed=True,
+    )
+    raw = signed_address_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=7, key=KEY)
+    client = Client(messages=[(b"huahai/control/v1/devices/node-01/desired", raw)])
+    app, _, _, scheduler, _, store, _ = make_app(tmp_path, client=client)
+    calls = []
+    floor = [0]
+
+    def change(*args):
+        calls.append(args)
+        return ("APPLIED", bytes.fromhex("fa030200019c50"), bytes.fromhex("fa06006400039d9f"),
+                bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e0b2c"), True, None)
+
+    def accept(epoch, seq, kind, digest, version=None):
+        floor[0] = seq
+        return True
+
+    scheduler.address_change = change
+    app.command_min_seq = lambda: floor[0]
+    app.command_seq_accept = accept
+    app.step(0)
+    app.step(0)
+    assert calls == [("rs485-1", "LD758C_ID_0064_V1", 1, 3)]
+    result = [body for topic, body, *_ in client.published if topic.endswith(b"/diagnostic")]
+    assert result and result[0]["schema"] == "HH-ADDRESS-RESULT-v1"
+    assert result[0]["write_echo_hex"] == "fa06006400039d9f"
+    assert store.load() is None
+    client.messages.append((b"huahai/control/v1/devices/node-01/desired", raw))
+    app.step(0)
+    assert len(calls) == 1
 
 
 def test_config_ack_sequence_is_independent_from_command_and_recovery_gets_new_seq(tmp_path):

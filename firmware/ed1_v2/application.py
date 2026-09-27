@@ -368,6 +368,7 @@ class Application:
         self._derive_slot_identity()
         self.capabilities["app_version"] = self.app_version
         self.capabilities["diagnostic_read_v1"] = callable(getattr(self.scheduler, "diagnostic_read", None))
+        self.capabilities["address_change_v1"] = callable(getattr(self.scheduler, "address_change", None))
         if self.app_package_sha256 is not None:
             self.capabilities["app_package_sha256"] = self.app_package_sha256
         _json_bytes(self.capabilities, MAX_CAPABILITY_BYTES)
@@ -1154,6 +1155,9 @@ class Application:
         manifest = None
         try:
             desired = parse_desired_message(raw, expected_node=self.node_id)
+            if "address" in desired:
+                self._handle_diagnostic(desired["address"], desired["payload"], True)
+                return
             if "diagnostic" in desired:
                 self._handle_diagnostic(desired["diagnostic"], desired["payload"])
                 return
@@ -1245,7 +1249,7 @@ class Application:
                 except Exception:
                     pass
 
-    def _handle_diagnostic(self, envelope, payload):
+    def _handle_diagnostic(self, envelope, payload, address_change=False):
         """Execute a single authenticated read between normal scheduler turns."""
         try:
             if not self.clock_trusted or verify_control_envelope is None:
@@ -1253,32 +1257,60 @@ class Application:
             floor = self._command_floor()
             if envelope.seq <= floor:
                 raise ApplicationError("DIAGNOSTIC_SEQUENCE_REPLAY")
+            kind = "ADDRESS_CHANGE" if address_change else "DIAGNOSTIC_READ"
             verify_control_envelope(
                 envelope, self.control_key, self.node_id, self.control_epoch,
-                self.boot_nonce, floor + 1, "DIAGNOSTIC_READ", payload,
+                self.boot_nonce, floor + 1, kind, payload,
             )
             request = json.loads(payload.decode("ascii"))
-            expected = {"request_id", "bus_id", "address", "function", "start", "count", "expires_at_ms"}
+            expected = ({"request_id", "bus_id", "profile_id", "old_address", "new_address",
+                         "expires_at_ms", "isolation_confirmed"} if address_change else
+                        {"request_id", "bus_id", "address", "function", "start", "count", "expires_at_ms"})
             if type(request) is not dict or set(request) != expected:
                 raise ApplicationError("DIAGNOSTIC_REQUEST_INVALID")
             request_id = _identifier(request["request_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             bus_id = _identifier(request["bus_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
-            address = _counter(request["address"], "DIAGNOSTIC_ADDRESS_INVALID", 1, 247)
-            function = _counter(request["function"], "DIAGNOSTIC_FUNCTION_INVALID", 3, 4)
-            if function not in (3, 4):
-                raise ApplicationError("DIAGNOSTIC_FUNCTION_INVALID")
-            start = _counter(request["start"], "DIAGNOSTIC_START_INVALID", 0, 65535)
-            count = _counter(request["count"], "DIAGNOSTIC_COUNT_INVALID", 1, 16)
-            if start + count > 65536:
-                raise ApplicationError("DIAGNOSTIC_RANGE_INVALID")
+            if address_change:
+                if request["profile_id"] not in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "SOIL5_ID_07D0_V1"):
+                    raise ApplicationError("ADDRESS_PROFILE_UNSUPPORTED")
+                old_address = _counter(request["old_address"], "ADDRESS_INVALID", 1, 247)
+                new_address = _counter(request["new_address"], "ADDRESS_INVALID", 1, 247)
+                if old_address == new_address or request["isolation_confirmed"] is not True:
+                    raise ApplicationError("ADDRESS_ISOLATION_REQUIRED")
+            else:
+                address = _counter(request["address"], "DIAGNOSTIC_ADDRESS_INVALID", 1, 247)
+                function = _counter(request["function"], "DIAGNOSTIC_FUNCTION_INVALID", 3, 4)
+                if function not in (3, 4):
+                    raise ApplicationError("DIAGNOSTIC_FUNCTION_INVALID")
+                start = _counter(request["start"], "DIAGNOSTIC_START_INVALID", 0, 65535)
+                count = _counter(request["count"], "DIAGNOSTIC_COUNT_INVALID", 1, 16)
+                if start + count > 65536:
+                    raise ApplicationError("DIAGNOSTIC_RANGE_INVALID")
             expires_at = _counter(request["expires_at_ms"], "DIAGNOSTIC_EXPIRY_INVALID")
             now = utc_ms(self.clock)
             if not now < expires_at <= now + 120000:
                 raise ApplicationError("DIAGNOSTIC_EXPIRED")
-            if not self._sequence_accept(envelope, "DIAGNOSTIC_READ", envelope.payload_sha256):
+            if not self._sequence_accept(envelope, kind, envelope.payload_sha256):
                 raise ApplicationError("COMMAND_SEQUENCE_REJECTED")
         except Exception as error:
             self.last_error = getattr(error, "reason_code", None) or "DIAGNOSTIC_REJECTED"
+            return
+        if address_change:
+            status, before, echo, after, probe, attempted, reason = self.scheduler.address_change(
+                bus_id, request["profile_id"], old_address, new_address,
+            )
+            result = {
+                "schema": "HH-ADDRESS-RESULT-v1", "node": self.node_id,
+                "epoch": envelope.epoch, "nonce": envelope.nonce, "boot_id": self.boot_id,
+                "seq": envelope.seq, "request_id": request_id,
+                "payload_sha256": envelope.payload_sha256, "observed_at_ms": utc_ms(self.clock),
+                "status": status, "write_attempted": attempted, "error_code": reason,
+                "before_hex": binascii.hexlify(before).decode("ascii") if before is not None else None,
+                "write_echo_hex": binascii.hexlify(echo).decode("ascii") if echo is not None else None,
+                "after_hex": binascii.hexlify(after).decode("ascii") if after is not None else None,
+                "probe_hex": binascii.hexlify(probe).decode("ascii") if probe is not None else None,
+            }
+            self._diagnostic_results.append(_json_bytes(result))
             return
         raw_frame = None
         reason = None

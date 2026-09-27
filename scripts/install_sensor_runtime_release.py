@@ -114,6 +114,16 @@ DIAGNOSTIC_PATHS = frozenset(
         "sensor_diagnostic_repository.py",
     )
 )
+ADDRESS_PATHS = frozenset(
+    "src/huahai_iot/" + name for name in (
+        "config_control.py", "config_control_service.py",
+        "sensor_address_maintenance.py", "sensor_address_service.py",
+    )
+) | frozenset(
+    "src/huahai_iot_admin/" + name for name in (
+        "api.py", "production.py", "sensor_address_api.py", "sensor_address_repository.py",
+    )
+)
 
 
 class ReleaseError(RuntimeError):
@@ -846,8 +856,13 @@ def main(argv=None):
         action="store_true",
         help="bounded read-only sensor diagnostic overlay; requires fresh online hashes",
     )
+    parser.add_argument(
+        "--address-profile",
+        action="store_true",
+        help="bounded single-probe address overlay; requires fresh online hashes",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
-    if args.document_profile and args.diagnostic_profile:
+    if sum((args.document_profile, args.diagnostic_profile, args.address_profile)) > 1:
         parser.error("select one release profile")
     config = ReleaseConfig(manifest=args.manifest, manifest_sha256=args.manifest_sha256)
     if args.document_profile:
@@ -861,6 +876,15 @@ def main(argv=None):
         config.required_paths = DIAGNOSTIC_PATHS
         config.stage_src = Path("/data/releases/huahai-sensor-diagnostic-20260926/src")
         config.backup_dir = Path("/data/backups/huahai-sensor-diagnostic-20260926")
+        SERVICES = (
+            "huahai-iot.service", "huahai-iot-admin.service", "huahai-config-dispatch.service"
+        )
+        TIMERS = ()
+        ONESHOTS = ()
+    if args.address_profile:
+        config.required_paths = ADDRESS_PATHS
+        config.stage_src = Path("/data/releases/huahai-sensor-address-20260927/src")
+        config.backup_dir = Path("/data/backups/huahai-sensor-address-20260927")
         SERVICES = (
             "huahai-iot.service", "huahai-iot-admin.service", "huahai-config-dispatch.service"
         )

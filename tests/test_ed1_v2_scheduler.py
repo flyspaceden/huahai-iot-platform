@@ -130,6 +130,55 @@ def test_single_bus_read_emits_identity_binding_revision_and_raw_frame():
     assert runner.state("soil-1")["healthy"] is True
 
 
+def test_address_change_fixed_profile_records_four_verified_frames():
+    from template_codec import crc16
+
+    responses = [
+        bytes.fromhex("fa030200019c50"), bytes.fromhex("fa06006400039d9f"),
+        bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e") + crc16(bytes.fromhex("030302011e")),
+    ]
+
+    class AddressUART(UART):
+        def write(self, value):
+            self.writes.append(bytes(value))
+            self.pending.append(responses.pop(0))
+            return len(value)
+
+    uart = AddressUART()
+    runner = scheduler.SerialScheduler(uart, Clock(), [device()], timeout_ms=100)
+    proof = runner.address_change("rs485-1", "LD758C_ID_0064_V1", 1, 3)
+    assert proof[0] == "APPLIED" and proof[5] is True
+    assert proof[1].hex() == "fa030200019c50"
+    assert proof[2].hex() == "fa06006400039d9f"
+    assert [packet[:2] for packet in uart.writes] == [b"\xfa\x03", b"\xfa\x06", b"\xfa\x03", b"\x03\x03"]
+
+
+def test_address_change_no_write_before_match_and_no_retry_after_write():
+    class AddressUART(UART):
+        def __init__(self, frames):
+            super().__init__()
+            self.frames = list(frames)
+
+        def write(self, value):
+            self.writes.append(bytes(value))
+            if self.frames:
+                frame = self.frames.pop(0)
+                if frame is not None:
+                    self.pending.append(frame)
+            return len(value)
+
+    uart = AddressUART([bytes.fromhex("fa030200029c50")])
+    runner = scheduler.SerialScheduler(uart, Clock(), [device()], timeout_ms=50)
+    assert runner.address_change("rs485-1", "LD758C_ID_0064_V1", 1, 3)[0] == "FAILED"
+    assert len(uart.writes) == 1
+
+    uart = AddressUART([bytes.fromhex("fa030200019c50"), None])
+    runner = scheduler.SerialScheduler(uart, Clock(), [device()], timeout_ms=50)
+    proof = runner.address_change("rs485-1", "LD758C_ID_0064_V1", 1, 3)
+    assert proof[0] == "UNCERTAIN" and proof[5] is True
+    assert len(uart.writes) == 2
+
+
 def test_sampling_interval_bounds_repeat_reads_without_duplicate_due_poll():
     clock = Clock()
     uart = UART({1: [GOOD_FRAME]})
