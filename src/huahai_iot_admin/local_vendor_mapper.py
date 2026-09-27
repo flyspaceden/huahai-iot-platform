@@ -158,6 +158,7 @@ def map_vendor_template(parsed, *, template_id, source_ref):
         if len(outputs) >= 32:
             issues.append("可安全预填的读取通道达到32项上限；其余寄存器请分批人工核对。")
             break
+        display_name = " ".join(row["name"].split())
         label, description, address = _norm(row["name"]), _norm(row["description"]), row["address"]
         if address in used:
             issues.append(f"来源位置 {row['page']} 的 0x{address:04X} 有重复只读定义，未自动套用。")
@@ -176,10 +177,10 @@ def map_vendor_template(parsed, *, template_id, source_ref):
         if metric is None:
             if label in ("温度", "温度值", "水温", "电导率", "ec", "ec值", "ph", "ph值"):
                 issues.append(
-                    f"来源位置 {row['page']} 的 {row['name']} 未确定使用介质/平台指标，请人工选择。"
+                    f"来源位置 {row['page']} 的 {display_name} 未确定使用介质/平台指标，请人工选择。"
                 )
             else:
-                issues.append(f"来源位置 {row['page']} 的 {row['name']} 未纳入候选，请确认是否需要该指标。")
+                issues.append(f"来源位置 {row['page']} 的 {display_name} 未纳入候选，请确认是否需要该指标。")
             continue
         code, unit, data_type = metric
         if code == 41301 and "补码" not in compact:
