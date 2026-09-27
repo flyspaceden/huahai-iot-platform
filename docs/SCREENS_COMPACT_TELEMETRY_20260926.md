@@ -29,3 +29,14 @@
 前端 API 构建通过。候选入口 SHA256 `d5ed28e00129380ef426effbcad81739362b071088ea01379c2aea695d549595`，发布包 `f7d6065ab647a51d68a30bb5881ba43c9d0a8a91fbb2694b6ee00518fe7d2833`，发布脚本 `scripts/install_screen_capability_active_state_20260926.sh`。
 
 感知有／无数据的视觉状态修复 `3c6e64d` 已发布，正式入口 SHA256 `d5ed28e00129380ef426effbcad81739362b071088ea01379c2aea695d549595`。线上核对当前本站显示土壤 4 条、水体 1 条：两类亮显，另外六类变暗；无观测类别仍可点击查看空状态说明，土壤当前选中边框仍单独可见。地图、指标及趋势区保持正常。
+
+## 水体水质 PH 能力展示（2026-09-27）
+
+只更新共享 `ScreenCapabilities` 的水体示例文案：由“水温 · 溶氧 · 氨氮”改为“水温 · 水质PH · 溶氧 · 氨氮”。指标目录 `41202 水质PH` 已由版本化审批流程批准并应用，探头配置为 `rs485-1 / 03 / 30 秒`；本次不改数据库、采集程序、测点或采样配置。阳江水体 pH 联调测点当前记录 `7.4`，数据质量仍为待核验，不代表已完成标定。
+
+源码 `npm run build:api` 构建成功。生产站点使用的 Vite 入口同时被懒加载模块引用，因此保留线上入口资产 URL `index-D1Uf7UBw.js`，仅按精确旧摘要在该原 URL 下替换一次文本，并更新 HTML 中的修订标记以刷新入口。发布脚本 `scripts/install_screen_water_ph_same_url_20260927.sh` 先核验原入口、原 JS、vhost 与 Nginx，再暂存并原子替换；没有重启服务或修改认证路由。
+
+- 网站 ECS `i-7xvhp6ssraqu3rjkmo8s` 上，发布前入口 SHA256 `d101f0f31efa1f11c47cfdb02864577c55124e462f6317215307640df3ca1b67`，入口 JS SHA256 `dbfc85b5d5b956a39a649b1aa3e7645bb07365cc7a5aafebc4790ececea34379`；vhost SHA256 `f6422bb858fea77156df71dbae4aef9d2de53180663f340f4a8e7b0e874fe673`。
+- 最终入口 SHA256 `0fcd1668eb9ded8d2eb152c29a0e5cc5c9325aedbe80c8156b9a30153210ee1f`，原 URL 的 JS SHA256 `4826258402fff378cc1381ebf51f31c7382aca9b186836038720a88f99327552`。归档 `outputs/screens/water-ph-20260927-retry1/release.tar.gz` SHA256 `ce583ff26650da089e0e365a6ce5e06b9dd692251c1535d61033fba21486ae01`；安装脚本 SHA256 `8bf2557e3fe1d57159f30ba4624ea2c4963c50cab9a842dce7ae7935b4f9bb41`。
+- 阿里云云助手的最终应用任务 `t-gz06yb23098u96o` 返回 `status=APPLIED`；`--stage` 与 `--check` 均返回成功。旧入口和旧 JS 分别保存在 `/var/backups/huahai-screen-water-ph-20260927-retry1/index-before.html` 与 `index-js-before.js`。站点 HTTPS 入口及 JS 公网摘要与候选一致，未登录大屏 API 仍返回 401，vhost 未变。
+- 首个候选改用了新 JS URL，浏览器验收触发 React 重复模块错误，随后通过精确备份回滚，公网入口恢复至旧 SHA `d101f0f31efa1f11c47cfdb02864577c55124e462f6317215307640df3ca1b67`；回滚时保留了失败候选副本。最终候选保留入口 JS 原 URL 后重新部署，Chrome 登录页显示水体能力文案“水温 · 水质PH · 溶氧 · 氨氮”，并在测点卡片显示水质 PH `7.4`；最终页运行时无新增前端错误。
