@@ -155,9 +155,9 @@ def test_repeated_table_issues_are_deduplicated_before_draft_validation(monkeypa
 def test_local_fields_are_saved_as_non_executable_review_candidate(monkeypatch):
     from huahai_iot_admin import local_manual_fields
     from huahai_iot_admin.sensor_catalog import (
+        TemplateCatalogError,
         TemplateDraftInput,
         validate_draft_for_publish,
-        TemplateCatalogError,
     )
 
     repo = LocalRepo()
@@ -231,9 +231,20 @@ def test_actual_local_parse_creates_only_review_draft(monkeypatch):
     assert "Register" in repo.saved[0][0]["evidence"][0]["excerpt"]
 
 
+def test_uploaded_filename_prefills_review_name_without_claiming_model_verification(monkeypatch):
+    repo = LocalRepo()
+    repo.metadata["original_filename"] = "LD758C PH一体式数字电极说明书.pdf"
+    monkeypatch.setattr(local_manual_isolation, "parse_isolated", lambda *_: parsed())
+    invoke(repo)
+    draft = repo.saved[0][0]
+    assert draft["model_name"] == "LD758C PH一体式数字电极说明书"
+    assert any("实物铭牌" in issue for issue in draft["unresolved_issues"])
+
+
 def test_isolated_pdf_render_is_bounded_and_retains_page_number():
-    from test_local_manual_parser import _pdf
     import base64
+
+    from test_local_manual_parser import _pdf
 
     result = local_manual_isolation.parse_isolated(_pdf(table=True), "application/pdf", render_pages=[1])
     assert result["images"][0]["number"] == 1
@@ -244,6 +255,7 @@ def test_isolated_pdf_render_is_bounded_and_retains_page_number():
 
 def test_image_only_pdf_is_identified_and_rendered_locally():
     import io
+
     from PIL import Image, ImageDraw
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas

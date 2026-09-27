@@ -264,6 +264,13 @@ class SensorDocumentRepository:
             issues.append("提取结果达到长度限制，草稿仅含部分内容；完整原文仍保留。")
         if parsed.get("needs_review") and not unreadable and not truncated:
             issues.append("本地解析器无法确认全部版面或表格结构，请对照原文人工核对。")
+        filename = metadata.get("original_filename")
+        filename_stem = filename.rsplit(".", 1)[0].strip() if isinstance(filename, str) else ""
+        if filename_stem and len(filename_stem) <= 128:
+            model_name = filename_stem
+            issues.append("型号名称按上传文件名预填，须核对传感器实物铭牌。")
+        else:
+            model_name = metadata["template_id"]
         latest = self.get_document(identifier)
         if not isinstance(latest, Mapping) or any(
             latest.get(field) != metadata.get(field)
@@ -281,7 +288,7 @@ class SensorDocumentRepository:
             organization_id=metadata["organization_id"],
             template_id=metadata["template_id"],
             manufacturer="待人工确认",
-            model_name=metadata["template_id"],
+            model_name=model_name,
             source_ref=ref,
             candidate=mapping["candidate"]
             or ({"review_fields": extracted["review_fields"]} if extracted["review_fields"] else None),

@@ -51,8 +51,9 @@ def test_soil_table_continues_across_pages_and_does_not_promote_temporary_values
             "tables": [
                 [
                     ["0003H", "40004", "PH值", "只读", "扩大十倍"],
-                    ["0004H", "40005", "氮含量暂存值", "读写", "测试值"],
-                    ["0007H", "40008", "盐度", "只读", "仅供参考"],
+                ["0004H", "40005", "氮含量暂存值", "读写", "测试值"],
+                ["0007H", "40008", "盐度", "只读", "仅供参考"],
+                ["0008H", "40009", "总溶解固体\nTDS", "只读", "仅供参考"],
                 ]
             ],
         },
@@ -67,6 +68,8 @@ def test_soil_table_continues_across_pages_and_does_not_promote_temporary_values
         (41304, 0.1, "u16"),
     ]
     assert any("盐度" in issue for issue in result["issues"])
+    assert any("总溶解固体 TDS" in issue for issue in result["issues"])
+    assert all("\n" not in issue for issue in result["issues"])
     assert all(out["metric_code"] != 41307 for out in candidate["outputs"])
 
 
