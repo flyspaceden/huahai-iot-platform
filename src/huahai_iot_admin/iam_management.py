@@ -472,6 +472,8 @@ class IamManagementMemoryMixin:
                 ),
                 None,
             )
+            if self._admin_can_self_approve(actor_id):
+                checker = maker
             if checker is None:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_CHECKER_REQUIRED", "An independent eligible checker is required."
@@ -583,7 +585,7 @@ class IamManagementMemoryMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_STATE_CONFLICT", "The request is not pending review."
                 )
-            if reviewer_id == item.created_by:
+            if reviewer_id == item.created_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403, "CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN", "The maker cannot review."
                 )
@@ -652,7 +654,7 @@ class IamManagementMemoryMixin:
                 )
             if (
                 actor_id != item.intended_applier_id
-                or actor_id == item.created_by
+                or (actor_id == item.created_by and not self._admin_can_self_approve(actor_id))
                 or supplied_payload_hash != item.payload_hash
             ):
                 raise MetadataRepositoryError(

@@ -1,0 +1,11 @@
+
+-- Keep a versioned receipt for reviewed deployment and rollback.
+INSERT INTO iam.schema_migrations(migration_key,contract_checksum,status,applied_at,last_verified_at,details)
+VALUES('023_admin_self_approval',encode(public.digest(
+    '023_admin_self_approval:v1:2026-09-27','sha256'),'hex'),'APPLIED',now(),now(),
+  jsonb_build_object('named_admin_self_approval',true,'other_accounts_independent_review',true))
+ON CONFLICT (migration_key) DO UPDATE SET status=excluded.status,
+  last_verified_at=excluded.last_verified_at,details=excluded.details
+WHERE iam.schema_migrations.contract_checksum=excluded.contract_checksum;
+
+COMMIT;

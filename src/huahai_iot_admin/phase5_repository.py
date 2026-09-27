@@ -495,7 +495,7 @@ class Phase5GovernanceMixin:
                 raise MetadataRepositoryError(
                     409, "CORRECTION_REVIEW_ALREADY_CONSUMED", "This correction was already reviewed."
                 )
-            if reviewer_id == item.submitted_by:
+            if reviewer_id == item.submitted_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403, "CORRECTION_SELF_REVIEW_FORBIDDEN", "The maker cannot review the correction."
                 )
@@ -771,7 +771,7 @@ class Phase5GovernanceMixin:
                 raise MetadataRepositoryError(
                     409, "METRIC_REVIEW_ALREADY_CONSUMED", "The request was already reviewed."
                 )
-            if reviewer_id == item.submitted_by:
+            if reviewer_id == item.submitted_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403, "METRIC_SELF_REVIEW_FORBIDDEN", "The maker cannot review the metric request."
                 )
@@ -848,7 +848,7 @@ class Phase5GovernanceMixin:
                 raise MetadataRepositoryError(
                     409, "METRIC_APPLICATION_ALREADY_CONSUMED", "The request was already applied."
                 )
-            if actor_id == item.submitted_by:
+            if actor_id == item.submitted_by and not self._admin_can_self_approve(actor_id):
                 raise MetadataRepositoryError(
                     403, "METRIC_SELF_APPLY_FORBIDDEN", "The maker cannot apply the same request."
                 )

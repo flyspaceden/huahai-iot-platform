@@ -49,6 +49,7 @@ from .models import (
     SessionResolution,
     SessionState,
     StationRecord,
+    SystemRole,
     TelemetryCorrectionRecord,
     UserStatus,
 )
@@ -322,6 +323,17 @@ class InMemoryAdminRepository(
         with self._lock:
             user_id = self._login_index.get(login_name.strip().casefold())
             return self._users.get(user_id) if user_id is not None else None
+
+    def _admin_can_self_approve(self, user_id: str) -> bool:
+        user = self._users.get(user_id)
+        return bool(
+            user is not None
+            and user.login_name.strip().casefold() == "admin"
+            and user.status is UserStatus.ACTIVE
+            and user.mfa_enabled
+            and user.totp_secret is not None
+            and SystemRole.PLATFORM_SUPER_ADMIN in user.roles
+        )
 
     def get_user(self, user_id: str) -> AdminUser | None:
         with self._lock:

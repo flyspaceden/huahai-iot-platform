@@ -501,7 +501,7 @@ class Phase3QualityMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_EXPIRED", "The change request has expired."
                 )
-            if reviewer_id == current.created_by:
+            if reviewer_id == current.created_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403, "CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN", "The maker cannot review the same request."
                 )
@@ -510,7 +510,7 @@ class Phase3QualityMixin:
                     current.action, current.object_type, current.object_id
                 )
                 assert isinstance(target, InspectionRecord)
-                if reviewer_id == target.created_by:
+                if reviewer_id == target.created_by and not self._admin_can_self_approve(reviewer_id):
                     raise MetadataRepositoryError(
                         403,
                         "INSPECTION_MAKER_CHECKER_FORBIDDEN",
@@ -583,13 +583,13 @@ class Phase3QualityMixin:
             target = self._assert_phase3_change_binding_locked(item)
             if item.action == "inspection.finalize":
                 assert isinstance(target, InspectionRecord)
-                if actor_id == target.created_by:
+                if actor_id == target.created_by and not self._admin_can_self_approve(actor_id):
                     raise MetadataRepositoryError(
                         403,
                         "INSPECTION_MAKER_CHECKER_FORBIDDEN",
                         "The original inspection maker cannot apply its finalization.",
                     )
-            if actor_id == item.created_by or not any(
+            if (actor_id == item.created_by and not self._admin_can_self_approve(actor_id)) or not any(
                 review.reviewer_id == actor_id and review.decision == "APPROVE" for review in item.reviews
             ):
                 raise MetadataRepositoryError(

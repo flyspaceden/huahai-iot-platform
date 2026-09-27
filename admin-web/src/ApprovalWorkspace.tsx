@@ -15,7 +15,7 @@ const fields: Record<string, string> = { target_status: '目标状态', reason: 
 const rolesText: Record<string, string> = { PLATFORM_SUPER_ADMIN: '平台超级管理员', ORG_ADMIN: '机构管理员', REVIEWER: '审核人员', STATION_OPERATOR: '基地操作员', INSPECTOR: '检测人员', VIEWER: '只读用户', AUDITOR: '审计人员', CONTROL_OPERATOR: '设备控制员', AI_ANALYST: 'AI分析人员' }
 const errorCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : reason instanceof Error ? reason.message : ''
 const errors: Record<string, string> = {
-  CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN: '申请人与审核人不能是同一人，请由另一位有权限的人员审核。',
+  CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN: '当前账号不符合这项申请的自审条件，请核对审核身份。',
   CHANGE_REQUEST_MAKER_REQUIRED: '只有申请人可以提交此草稿。',
   CHANGE_REQUEST_APPROVING_CHECKER_REQUIRED: '只有符合审批规则的批准人员可以应用此申请。',
   CHANGE_REQUEST_EXPIRED: '申请已过期，请重新发起申请。',
@@ -117,7 +117,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
   }
   const filtered = data.approvals.filter(item => `${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), activePage = Math.min(page, pages - 1)
-  return <section className="workspace-block"><div className="section-heading"><div><h1>待审批</h1><p>先查看申请内容，再提交、审核或应用。申请人与审核人必须不同，服务端再次验证权限和审批规则。</p></div></div>
+  return <section className="workspace-block"><div className="section-heading"><div><h1>待审批</h1><p>先查看申请内容，再提交、审核或应用。服务端会核验账号权限并保留审批证据。</p></div></div>
     {notice && <p role="status">{notice}</p>}
     <label>搜索申请<input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></label>
     <div className="table-frame" tabIndex={0} aria-label="审批列表，可横向滚动"><table><thead><tr><th>申请</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead><tbody>{filtered.slice(activePage * 20, (activePage + 1) * 20).map(item => <tr key={item.id}><td>{actions[item.action ?? item.type] ?? '其他变更申请'}</td><td>{nameFor(item.objectId ?? item.target)}</td><td>{nameFor(item.applicant)}</td><td>{statuses[item.rawStatus ?? ''] ?? '状态待核验'}</td><td><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</button></td></tr>)}</tbody></table></div>
@@ -134,7 +134,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       {!validHash && <p role="alert">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
       {expired && <p role="status">申请已过期或有效期未获取，不能操作。</p>}
       {!known && <p role="status">此变更类型暂不支持在本页面处理。</p>}
-      {allowed ? <><p>请核对上述内容。提交后仍由服务端校验双人复核、对象版本及内容一致性，不会绕过审批。</p>{operation === 'reviews' && <label>审核决定<select disabled={busy} value={decision} onChange={event => { setDecision(event.target.value); setConfirmed(false) }}><option value="APPROVE">批准</option><option value="REJECT">拒绝</option></select></label>}<label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />我已核对本次申请内容和操作影响</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</button></> : <p>当前状态或权限下没有可执行操作。</p>}
+      {allowed ? <><p>请核对上述内容。提交后服务端仍会校验账号权限、对象版本及内容一致性。</p>{operation === 'reviews' && <label>审核决定<select disabled={busy} value={decision} onChange={event => { setDecision(event.target.value); setConfirmed(false) }}><option value="APPROVE">批准</option><option value="REJECT">拒绝</option></select></label>}<label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />我已核对本次申请内容和操作影响</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</button></> : <p>当前状态或权限下没有可执行操作。</p>}
       </>}
     </AssetDialog>}
   </section>

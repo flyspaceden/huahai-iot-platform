@@ -1,0 +1,102 @@
+\set ON_ERROR_STOP on
+
+-- A named-account exception for the existing login "admin". Other accounts
+-- retain independent review. The authenticated actor, evidence hashes,
+-- version checks, and application audit remain mandatory.
+BEGIN;
+SET LOCAL lock_timeout='10s';
+SET LOCAL statement_timeout='5min';
+
+DO $$
+DECLARE expected_checksum TEXT:=encode(public.digest(
+  '023_admin_self_approval:v1:2026-09-27','sha256'),'hex');
+DECLARE existing_checksum TEXT;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM iam.schema_migrations WHERE migration_key='012_admin_calibration_write'
+    AND status='APPLIED' AND contract_checksum=encode(public.digest(
+      '012_admin_calibration_write:v1:2026-09-03','sha256'),'hex')) THEN
+    RAISE EXCEPTION '023 requires exact APPLIED 012_admin_calibration_write v1 contract';
+  END IF;
+  SELECT contract_checksum INTO existing_checksum FROM iam.schema_migrations
+    WHERE migration_key='023_admin_self_approval';
+  IF existing_checksum IS NOT NULL AND existing_checksum<>expected_checksum THEN
+    RAISE EXCEPTION '023_admin_self_approval checksum mismatch';
+  END IF;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION iam.admin_can_self_approve(actor UUID)
+RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER
+SET search_path=pg_catalog,iam AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM iam.admin_users AS users
+    JOIN iam.user_roles AS binding ON binding.user_id=users.user_id
+    JOIN iam.roles AS role ON role.role_id=binding.role_id
+    WHERE users.user_id=actor AND lower(users.login_name)='admin'
+      AND users.status='ACTIVE' AND users.mfa_status='ENROLLED'
+      AND EXISTS(SELECT 1 FROM iam.admin_mfa_credentials AS credential
+        WHERE credential.user_id=users.user_id AND credential.confirmed_at IS NOT NULL
+          AND credential.revoked_at IS NULL)
+      AND role.role_code='PLATFORM_SUPER_ADMIN'
+      AND role.status='ACTIVE' AND binding.valid_from<=now()
+      AND (binding.valid_until IS NULL OR binding.valid_until>now())
+  )
+$$;
+ALTER FUNCTION iam.admin_can_self_approve(UUID) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION iam.admin_can_self_approve(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION iam.admin_can_self_approve(UUID)
+  TO huahai_admin_rpc_owner,huahai_admin_data_rpc_owner,huahai_admin_login;
+
+-- Replace hard-coded actor separation CHECKs with trigger/RPC checks below.
+-- The trigger/RPC checks retain separation for every account except admin.
+DO $$
+DECLARE item RECORD; DECLARE constraint_name TEXT; DECLARE match_count INTEGER;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('iam','change_requests','intended_applier_id','created_by'),
+    ('iam','change_requests','applied_by','submitted_by'),
+    ('iot','inspection_revisions','approved_by','submitted_by'),
+    ('iot','telemetry_corrections','approved_by','submitted_by'),
+    ('iot','feeder_safety_states','released_by','locked_by'),
+    ('iot','sensor_calibration_candidates','created_by','intended_checker_id')
+  ) AS entries(schema_name,table_name,left_column,right_column) LOOP
+    SELECT count(*),max(constraint_row.conname) INTO match_count,constraint_name
+    FROM pg_constraint AS constraint_row
+    WHERE constraint_row.conrelid=format('%I.%I',item.schema_name,item.table_name)::regclass
+      AND constraint_row.contype='c'
+      AND position(item.left_column IN pg_get_constraintdef(constraint_row.oid))>0
+      AND position(item.right_column IN pg_get_constraintdef(constraint_row.oid))>0
+      AND position('<>' IN pg_get_constraintdef(constraint_row.oid))>0;
+    IF match_count=0 AND EXISTS(SELECT 1 FROM iam.schema_migrations
+      WHERE migration_key='023_admin_self_approval' AND status='APPLIED') THEN
+      CONTINUE;
+    END IF;
+    IF match_count<>1 THEN
+      RAISE EXCEPTION 'expected one separation CHECK for %.% (%/%), found %',
+        item.schema_name,item.table_name,item.left_column,item.right_column,match_count;
+    END IF;
+    EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I',
+      item.schema_name,item.table_name,constraint_name);
+  END LOOP;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION iot.enforce_calibration_candidate_checker()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,iot,iam AS $$
+BEGIN
+  IF NEW.created_by=NEW.intended_checker_id
+    AND NOT iam.admin_can_self_approve(NEW.created_by) THEN
+    RAISE EXCEPTION 'calibration candidate requires an independent checker';
+  END IF;
+  RETURN NEW;
+END
+$$;
+ALTER FUNCTION iot.enforce_calibration_candidate_checker() OWNER TO huahai_schema_owner;
+REVOKE ALL ON FUNCTION iot.enforce_calibration_candidate_checker() FROM PUBLIC;
+DROP TRIGGER IF EXISTS calibration_candidate_checker_guard ON iot.sensor_calibration_candidates;
+CREATE TRIGGER calibration_candidate_checker_guard
+  BEFORE INSERT ON iot.sensor_calibration_candidates
+  FOR EACH ROW EXECUTE FUNCTION iot.enforce_calibration_candidate_checker();
+
+-- The checked-in migration continues with exact function replacements.

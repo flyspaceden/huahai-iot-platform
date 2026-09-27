@@ -1,0 +1,37 @@
+
+DROP TRIGGER IF EXISTS calibration_candidate_checker_guard ON iot.sensor_calibration_candidates;
+DROP FUNCTION IF EXISTS iot.enforce_calibration_candidate_checker();
+
+DO $$
+DECLARE item RECORD;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('iam','change_requests','change_requests_intended_applier_separation_ck',
+      'intended_applier_id <> created_by'),
+    ('iam','change_requests','change_requests_applied_actor_separation_ck',
+      'applied_by IS NULL OR applied_by <> submitted_by'),
+    ('iot','inspection_revisions','inspection_revisions_reviewer_separation_ck',
+      'approved_by IS NULL OR approved_by <> submitted_by'),
+    ('iot','telemetry_corrections','telemetry_corrections_reviewer_separation_ck',
+      'approved_by IS NULL OR approved_by <> submitted_by'),
+    ('iot','feeder_safety_states','feeder_safety_states_release_separation_ck',
+      'released_by IS NULL OR released_by <> locked_by'),
+    ('iot','sensor_calibration_candidates','sensor_calibration_candidates_checker_separation_ck',
+      'created_by <> intended_checker_id')
+  ) AS entries(schema_name,table_name,constraint_name,expression) LOOP
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint AS constraint_row
+      WHERE constraint_row.conrelid=format('%I.%I',item.schema_name,item.table_name)::regclass
+        AND constraint_row.conname=item.constraint_name) THEN
+      EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I CHECK (%s) NOT VALID',
+        item.schema_name,item.table_name,item.constraint_name,item.expression);
+    END IF;
+  END LOOP;
+END
+$$;
+
+DROP FUNCTION IF EXISTS iam.admin_can_self_approve(UUID);
+UPDATE iam.schema_migrations SET status='ROLLED_BACK_PRESERVED',last_verified_at=now(),
+  details=jsonb_build_object('named_admin_self_approval',false,
+    'historical_self_approval_evidence_preserved',true)
+WHERE migration_key='023_admin_self_approval';
+COMMIT;

@@ -39,7 +39,7 @@ function ReviewDetail({ id, kind, roles, onClose, onSaved }: { id: string; kind:
   const reportError = (e: unknown) => {
     const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
     if (code.startsWith('AUTH_SESSION_')) window.dispatchEvent(new Event('huahai-admin-session-ended'))
-    return /SELF|MAKER|CHECKER/.test(code) ? '申请人和审核人必须分开，请由符合规则的另一位人员操作。' : /SCOPE|FORBIDDEN/.test(code) ? '当前账号无权操作此记录。' : '操作或读取尚未确认，请重新读取最新详情后核对。'
+    return /SELF|MAKER|CHECKER/.test(code) ? '当前账号不符合这项申请的审核身份要求。' : /SCOPE|FORBIDDEN/.test(code) ? '当前账号无权操作此记录。' : '操作或读取尚未确认，请重新读取最新详情后核对。'
   }
   useEffect(() => {
     let current = true; setDetail(null); setError(''); setConfirmed(false)

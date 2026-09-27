@@ -1055,7 +1055,7 @@ class Phase2MetadataMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_EXPIRED", "The change request has expired."
                 )
-            if reviewer_id == item.created_by:
+            if reviewer_id == item.created_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403,
                     "CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN",
@@ -1130,7 +1130,7 @@ class Phase2MetadataMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_EXPIRED", "The change request has expired."
                 )
-            if actor_id == item.created_by or not any(
+            if (actor_id == item.created_by and not self._admin_can_self_approve(actor_id)) or not any(
                 review.reviewer_id == actor_id and review.decision == "APPROVE" for review in item.reviews
             ):
                 raise MetadataRepositoryError(

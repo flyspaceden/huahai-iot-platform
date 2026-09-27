@@ -1,0 +1,22 @@
+\set ON_ERROR_STOP on
+
+-- Restore independent review for future requests. Historical self-approved
+-- records stay immutable and auditable; no business data is deleted.
+BEGIN;
+SET LOCAL lock_timeout='10s';
+SET LOCAL statement_timeout='5min';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM iam.schema_migrations
+    WHERE migration_key='023_admin_self_approval'
+      AND status IN ('APPLIED','ROLLED_BACK_PRESERVED')
+      AND contract_checksum=encode(public.digest(
+        '023_admin_self_approval:v1:2026-09-27','sha256'),'hex')) THEN
+    RAISE EXCEPTION '023 rollback requires the exact installed migration';
+  END IF;
+END
+$$;
+
+-- The generator inserts the prior function definitions below. Once those
+-- definitions are restored, the final statements remove the exception.

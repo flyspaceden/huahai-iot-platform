@@ -28,13 +28,13 @@ describe('审批工作区', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(adminApi.mutate).not.toHaveBeenCalled()
   })
-  it('查看角色不能审核；服务端双人复核拒绝用中文反馈', async () => {
+  it('查看角色不能审核；不具备自审条件时给出中文反馈', async () => {
     const view = renderPage(['VIEWER']); await open()
     expect(screen.queryByRole('button', { name: '提交审核决定' })).not.toBeInTheDocument()
     view.rerender(<ApprovalWorkspace data={data} roles={['REVIEWER']} onRefresh={vi.fn()} />)
     adminApi.mutate.mockRejectedValueOnce({ reasonCode: 'CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN' })
     fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('申请人与审核人不能是同一人')
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前账号不符合这项申请的自审条件')
   })
   it('重复点击被锁定，网络结果不确定时必须重新读取，核验后重试复用幂等键', async () => {
     let reject!: (reason: unknown) => void

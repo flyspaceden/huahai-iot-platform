@@ -427,7 +427,7 @@ class Phase4AiFeedingMixin:
                 raise MetadataRepositoryError(
                     422, "ADVICE_DECISION_INVALID", "Review decision must be APPROVED or REJECTED."
                 )
-            if reviewer_id == item.generated_by:
+            if reviewer_id == item.generated_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403, "ADVICE_SELF_REVIEW_FORBIDDEN", "The advice generator cannot review it."
                 )
@@ -834,7 +834,9 @@ class Phase4AiFeedingMixin:
                 raise MetadataRepositoryError(
                     422, "FEEDING_REVIEW_DECISION_INVALID", "Decision must be APPROVED or REJECTED."
                 )
-            if reviewer_id == item.created_by or reviewer_id == item.submitted_by:
+            if reviewer_id in (item.created_by, item.submitted_by) and not self._admin_can_self_approve(
+                reviewer_id
+            ):
                 raise MetadataRepositoryError(
                     403, "FEEDING_SELF_REVIEW_FORBIDDEN", "The maker cannot review the same plan."
                 )
@@ -1204,7 +1206,7 @@ class Phase4AiFeedingMixin:
                     "FEEDING_SAFETY_RELEASE_ALREADY_CONSUMED",
                     "The release request was already consumed.",
                 )
-            if reviewer_id == item.release_requested_by:
+            if reviewer_id == item.release_requested_by and not self._admin_can_self_approve(reviewer_id):
                 raise MetadataRepositoryError(
                     403, "FEEDING_SAFETY_RELEASE_SELF_REVIEW_FORBIDDEN", "The maker cannot release the lock."
                 )
