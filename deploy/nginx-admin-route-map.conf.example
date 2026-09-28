@@ -48,6 +48,11 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^PATCH:/api/iot/admin/v1/aquaculture/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/rule$" 1;
     "~^POST:/api/iot/admin/v1/aquaculture/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/scenario$" 1;
     "~^POST:/api/iot/admin/v1/aquaculture/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ack$" 1;
+    "~^GET:/api/iot/admin/v1/disease-demo$" 1;
+    "~^POST:/api/iot/admin/v1/disease-demo/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(aquaculture|plant)/reset$" 1;
+    "~^POST:/api/iot/admin/v1/disease-demo/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(aquaculture|plant)/advance$" 1;
+    "~^POST:/api/iot/admin/v1/disease-demo/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(aquaculture|plant)/ack$" 1;
+    "~^POST:/api/iot/admin/v1/disease-demo/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(aquaculture|plant)/complete-task$" 1;
     "~^GET:/api/iot/admin/v1/alerts$" 1;
     "~^GET:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/alerts/[A-Za-z0-9_.:-]{1,128}/ack$" 1;

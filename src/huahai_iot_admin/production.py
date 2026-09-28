@@ -181,6 +181,13 @@ def create_production_admin_app() -> FastAPI:
     aquaculture_enabled = repository.aquaculture_available()
     if aquaculture_enabled:
         repository.validate_aquaculture_contract()
+    disease_demo_check = getattr(repository, "disease_demo_available", None)
+    disease_demo_available = disease_demo_check() if callable(disease_demo_check) else False
+    disease_demo_enabled = os.getenv("HUAI_DISEASE_DEMO_ENABLED") == "true"
+    if disease_demo_enabled and not disease_demo_available:
+        raise RuntimeError("DISEASE_DEMO_MIGRATION_REQUIRED")
+    if disease_demo_available:
+        repository.validate_disease_demo_contract()
     # The project owner selected password-only login for the production admin UI.
     # TOTP enrollment data remains available if the policy is re-enabled later.
     from huahai_iot.vision_provider import build_vision_provider_from_env
@@ -219,13 +226,18 @@ def create_production_admin_app() -> FastAPI:
         repository=repository,
         settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
-                               screens_enabled=screens_enabled),
+                               screens_enabled=screens_enabled,
+                               disease_demo_enabled=disease_demo_enabled),
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,
     )
     if screens_enabled:
         app.state.screen_store.validate_contract()
-    app.state.admin_capabilities = {**repository.capabilities, "aquaculture": aquaculture_enabled}
+    app.state.admin_capabilities = {
+        **repository.capabilities,
+        "aquaculture": aquaculture_enabled,
+        "disease_demo": disease_demo_enabled and disease_demo_available,
+    }
     app.state.admin_database_contract = contract
     _disable_unimplemented_routes(app, repository.capabilities)
     return app

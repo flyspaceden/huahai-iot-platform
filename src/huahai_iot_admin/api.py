@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .aquaculture import install_aquaculture_routes
 from .aquaculture_real import install_aquaculture_real_routes
+from .disease_demo_api import install_disease_demo_routes
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import (
     AdminSession,
@@ -82,6 +83,7 @@ class AdminSettings:
     sensor_config_enabled: bool = False
     sensor_diagnostic_enabled: bool = False
     screens_enabled: bool = False
+    disease_demo_enabled: bool = False
 
     def __post_init__(self) -> None:
         if self.sensor_diagnostic_enabled and not self.sensor_config_enabled:
@@ -1822,6 +1824,17 @@ def create_admin_app(
         record_event=record_event,
         can_access_station=can_access_station,
     )
+    if current_settings.disease_demo_enabled:
+        install_disease_demo_routes(
+            app,
+            repo=repo,
+            clock=clock,
+            authenticated_dependency=authenticated_dependency,
+            write_dependency=write_dependency,
+            success=_success,
+            api_error=AdminApiError,
+            can_access_station=can_access_station,
+        )
     install_operations_routes(
         app,
         repo=repo,
