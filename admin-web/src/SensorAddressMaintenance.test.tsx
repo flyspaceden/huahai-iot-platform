@@ -61,6 +61,24 @@ it('disables a target address already occupied by an enabled device', async () =
   expect(mutate).not.toHaveBeenCalled()
 })
 
+it('offers only the corrected LD764C current-address profile for new EC jobs', async () => {
+  vi.useFakeTimers()
+  read.mockResolvedValue(null)
+  mutate.mockResolvedValue({ request_id: 'ec-job', status: 'PENDING' })
+  render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration}
+    ready onApplied={() => {}} />)
+  await act(async () => { await Promise.resolve() })
+  const selector = screen.getByLabelText('探头型号')
+  expect(screen.getByRole('option', { name: /LD764C EC 变送器/ })).toHaveValue('LD764C_ID_0064_V2')
+  expect(screen.queryByRole('option', { name: /LD764C_ID_0064_V1/ })).not.toBeInTheDocument()
+  fireEvent.change(selector, { target: { value: 'LD764C_ID_0064_V2' } })
+  fireEvent.click(screen.getByRole('checkbox'))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '只执行一次改址并读回核验' })); await Promise.resolve() })
+  expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes', 'POST',
+    expect.objectContaining({ profile_id: 'LD764C_ID_0064_V2', old_address: 1,
+      new_address: 2, isolation_confirmed: true }))
+})
+
 it('restores an uncertain previous job and refuses a blind second write', async () => {
   read.mockResolvedValue({ request_id: 'old-job', status: 'UNCERTAIN', new_address: 3 })
   render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration}

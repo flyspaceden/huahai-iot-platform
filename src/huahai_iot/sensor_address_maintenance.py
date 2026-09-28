@@ -20,6 +20,10 @@ RESULT_SCHEMA = "HH-ADDRESS-RESULT-v1"
 PROFILES = {
     "LD758C_ID_0064_V1": (250, 250, 0x0064),
     "LD764C_ID_0064_V1": (250, 250, 0x0064),
+    # EC V1 is retained only for interpreting any historical result.  The
+    # reviewed LD764C manual and isolated device both use their current slave
+    # address for register 0x0064, not the pH probe's 0xFA service address.
+    "LD764C_ID_0064_V2": (None, None, 0x0064),
     "SOIL5_ID_07D0_V1": (None, None, 0x07D0),
 }
 _BUS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")

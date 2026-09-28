@@ -49,7 +49,7 @@ class OutboxError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+        # Keep the reason field without calling absent MicroPython base __init__.
 
 
 TelemetryOutboxError = OutboxError

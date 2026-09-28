@@ -33,6 +33,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
     with psycopg.connect(db[0]) as connection:
         for relative in (
             "sql/postgresql/sensor_config/004_channel_telemetry.sql",
+            "sql/postgresql/sensor_config/005_measurement_points.sql",
             "sql/postgresql/screens/000_iam_isolation.sql",
             "sql/postgresql/screens/001_screens.sql",
         ):

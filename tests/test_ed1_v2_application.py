@@ -621,6 +621,18 @@ def test_default_run_wires_slots_shared_sequence_transport_and_uart_settings(tmp
             "timeout": 20,
         }
     ]
+    # An authenticated address write consumes the shared sequence. Rebooting
+    # with that journal must remain possible, and the next command must use a
+    # strictly newer sequence (the 1.0.5 source rejected this journal kind).
+    recorded = application._json_bytes(
+        application._sequence_body(1, 43, "ADDRESS_CHANGE", "a" * 64, None)
+    )
+    result["command_store"].commit(recorded, 1, 43)
+    rebooted = application.run(
+        runtime=RuntimeWithDownload(), config=config, root=str(tmp_path),
+        clock=Clock(), uart=UARTProbe(), iterations=1,
+    )
+    assert rebooted["application"].command_min_seq() == 44
 
 
 def test_default_run_reconfigures_uart_and_rejects_multiple_snapshot_buses(tmp_path):
@@ -1343,6 +1355,29 @@ def test_diagnostic_desired_reads_once_preserves_config_and_rejects_replay(tmp_p
     assert len(reads) == 1 and app.last_error == "DIAGNOSTIC_SEQUENCE_REPLAY"
 
 
+def test_diagnostic_timeout_retains_specific_reason_for_read_only_reconciliation(tmp_path):
+    request = ReadRequest(
+        request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+        address=2, function=3, start=0, count=1, expires_at_ms=1800000030000,
+    )
+    raw = signed_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=7, key=KEY)
+    client = Client(messages=[(b"huahai/control/v1/devices/node-01/desired", raw)])
+    app, _, _, scheduler, _, _, _ = make_app(tmp_path, client=client)
+
+    def no_reply(*_):
+        raise application.ApplicationError("SENSOR_RESPONSE_TIMEOUT")
+
+    scheduler.diagnostic_read = no_reply
+    app.command_min_seq = lambda: 0
+    app.command_seq_accept = lambda *_: True
+    app.step(0)
+    app.step(0)
+    results = [body for topic, body, *_ in client.published if topic.endswith(b"/diagnostic")]
+    assert len(results) == 1
+    assert results[0]["status"] == "FAILED"
+    assert results[0]["error_code"] == "SENSOR_RESPONSE_TIMEOUT"
+
+
 def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
     request = AddressChangeRequest(
         request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
@@ -1373,6 +1408,12 @@ def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
     result = [body for topic, body, *_ in client.published if topic.endswith(b"/diagnostic")]
     assert result and result[0]["schema"] == "HH-ADDRESS-RESULT-v1"
     assert result[0]["write_echo_hex"] == "fa06006400039d9f"
+    assert app.last_address_request_id == request.request_id
+    assert app.last_address_status == "RESULT_APPLIED"
+    app._publish_hello(0)
+    hellos = [body for topic, body, *_ in client.published if topic.endswith(b"/hello")]
+    assert hellos[-1]["capabilities"]["last_address_request_id"] == request.request_id
+    assert hellos[-1]["capabilities"]["last_address_status"] == "RESULT_APPLIED"
     assert store.load() is None
     client.messages.append((b"huahai/control/v1/devices/node-01/desired", raw))
     app.step(0)

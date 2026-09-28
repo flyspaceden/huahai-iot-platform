@@ -39,7 +39,7 @@ class ControlRuntimeError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+        # MicroPython's ValueError does not expose __init__ on this board.
 
 
 # The host-side name is useful to callers that share error handling with the

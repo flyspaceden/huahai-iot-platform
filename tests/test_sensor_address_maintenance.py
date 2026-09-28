@@ -110,3 +110,26 @@ def test_uncertain_write_cannot_be_reported_as_safe_failure():
                 error_code="READBACK_TIMEOUT",
             )
         )
+
+
+def test_ld764c_v2_proof_requires_current_then_new_slave_address():
+    request = AddressChangeRequest(
+        request_id=REQUEST.request_id, bus_id="rs485-1", profile_id="LD764C_ID_0064_V2",
+        old_address=1, new_address=2, expires_at_ms=REQUEST.expires_at_ms,
+        isolation_confirmed=True,
+    )
+    body = json.loads(_result())
+    body["payload_sha256"] = hashlib.sha256(request.payload()).hexdigest()
+    body["before_hex"] = _frame(bytes.fromhex("0103020001"))
+    body["write_echo_hex"] = _frame(bytes.fromhex("010600640002"))
+    body["after_hex"] = _frame(bytes.fromhex("0203020002"))
+    body["probe_hex"] = _frame(bytes.fromhex("0203020002"))
+
+    def parse(value):
+        return parse_result(json.dumps(value).encode(), node="node-01", request=request,
+                            epoch=1, nonce="boot-1", boot_id="boot-id-1", seq=7,
+                            digest=body["payload_sha256"])
+
+    assert parse(body)["status"] == "APPLIED"
+    with pytest.raises(AddressMaintenanceError, match="ADDRESS_READBACK_INVALID"):
+        parse({**body, "before_hex": _frame(bytes.fromhex("fa03020001"))})

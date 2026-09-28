@@ -29,7 +29,8 @@ KEY = b"isolated-control-key-material-32!"
 def test_postgres_address_sequence_proof_and_no_automatic_configuration_change(db, control_setup):
     configuration, _, _, _, _, gateway, node, _ = control_setup
     with psycopg.connect(db[0]) as connection:
-        for number in ("016_diagnostic_reads.sql", "017_address_maintenance.sql"):
+        for number in ("016_diagnostic_reads.sql", "017_address_maintenance.sql",
+                       "018_ld764c_address_profile_v2.sql"):
             source = (ROOT / "sql/postgresql/sensor_config" / number).read_text()
             connection.execute("\n".join(line for line in source.splitlines() if not line.startswith("\\")))
         connection.execute(
@@ -107,11 +108,14 @@ def test_postgres_address_sequence_proof_and_no_automatic_configuration_change(d
 def test_uncertain_job_requires_two_later_read_only_probes_before_new_write(db, control_setup):
     configuration, _, _, _, _, gateway, _, _ = control_setup
     with psycopg.connect(db[0]) as connection:
-        for number in ("016_diagnostic_reads.sql", "017_address_maintenance.sql"):
+        for number in ("016_diagnostic_reads.sql", "017_address_maintenance.sql",
+                       "018_ld764c_address_profile_v2.sql"):
             source = (ROOT / "sql/postgresql/sensor_config" / number).read_text()
             connection.execute("\n".join(line for line in source.splitlines() if not line.startswith("\\")))
         connection.execute(
-            "UPDATE iot.sensor_configuration_state SET reported_revision=desired_revision,"
+            "UPDATE iot.sensor_configuration_state s SET reported_revision=desired_revision,"
+            "reported_hash=(SELECT payload_hash FROM iot.sensor_configuration_versions v "
+            "WHERE v.gateway_id=s.gateway_id AND v.revision=s.desired_revision),"
             "sync_status='APPLIED' WHERE gateway_id=%s", (gateway,),
         )
     admin = AdminAddressRepository(configuration.repository)
@@ -151,3 +155,44 @@ def test_uncertain_job_requires_two_later_read_only_probes_before_new_write(db, 
     assert admin.get(gateway, uncertain)["reconciled_address"] == 3
     resumed = admin.create(gateway, str(uuid4()), "rs485-1", "LD758C_ID_0064_V1", 3, 4, True)
     assert resumed["status"] == "PENDING"
+
+
+def test_ld764c_v2_requires_new_device_capability_and_rejects_old_ec_profile(db, control_setup):
+    configuration, _, _, _, _, gateway, node, _ = control_setup
+    with psycopg.connect(db[0]) as connection:
+        for number in ("016_diagnostic_reads.sql", "017_address_maintenance.sql",
+                       "018_ld764c_address_profile_v2.sql"):
+            source = (ROOT / "sql/postgresql/sensor_config" / number).read_text()
+            connection.execute("\n".join(line for line in source.splitlines() if not line.startswith("\\")))
+        connection.execute(
+            "UPDATE iot.sensor_configuration_state s SET reported_revision=desired_revision,"
+            "reported_hash=(SELECT payload_hash FROM iot.sensor_configuration_versions v "
+            "WHERE v.gateway_id=s.gateway_id AND v.revision=s.desired_revision),"
+            "sync_status='APPLIED' WHERE gateway_id=%s", (gateway,),
+        )
+    admin = AdminAddressRepository(configuration.repository)
+    with pytest.raises(MetadataRepositoryError) as old:
+        admin.create(gateway, str(uuid4()), "rs485-1", "LD764C_ID_0064_V1", 1, 3, True)
+    assert old.value.reason_code == "ADDRESS_REQUEST_INVALID"
+    created = admin.create(gateway, str(uuid4()), "rs485-1", "LD764C_ID_0064_V2", 1, 3, True)
+    assert created["status"] == "PENDING"
+
+    def connect():
+        connection = psycopg.connect(db[0])
+        connection.execute("SET ROLE huahai_config_dispatch")
+        return connection
+
+    dispatch = ConfigDispatchRepository(connect)
+    dispatch.register_hello(GatewayHello.from_mapping({
+        "node": node, "epoch": 1, "boot_nonce": "old-app-nonce", "boot_id": "old-app-boot",
+        "reported_revision": None, "reported_hash": None,
+        "capabilities": {"address_change_v1": True},
+    }))
+    repository = ControlAddressRepository(connect)
+    assert repository.claim() is None
+    dispatch.register_hello(GatewayHello.from_mapping({
+        "node": node, "epoch": 1, "boot_nonce": "new-app-nonce", "boot_id": "new-app-boot",
+        "reported_revision": None, "reported_hash": None,
+        "capabilities": {"address_change_v1": True, "address_change_v2": True},
+    }))
+    assert repository.claim()["profile_id"] == "LD764C_ID_0064_V2"

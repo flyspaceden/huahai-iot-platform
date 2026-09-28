@@ -32,7 +32,7 @@ class SchedulerError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+        # Exception.__new__ stores args; MicroPython has no ValueError.__init__.
 
 
 SerialSchedulerError = SchedulerError
@@ -324,6 +324,8 @@ class SerialScheduler:
         _strict_counter(new_address, "ADDRESS_INVALID", 1, 247)
         if profile_id in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1"):
             query, register = 250, 100
+        elif profile_id == "LD764C_ID_0064_V2":
+            query, register = old_address, 100
         elif profile_id == "SOIL5_ID_07D0_V1":
             query, register = old_address, 2000
         else:

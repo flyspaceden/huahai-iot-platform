@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import importlib.util
 import json
@@ -34,6 +35,19 @@ def test_bundle_contains_reviewed_v2_app_root_and_v1_network_support(tmp_path):
         assert (output / "support" / name).is_file()
     assert (output / "INSTALL.txt").is_file()
     assert (output / "preflight/capability_probe.py").is_file()
+
+
+def test_ota_exception_classes_do_not_call_missing_micropython_base_init():
+    for name in builder.PACKAGE_FILES:
+        tree = ast.parse((ROOT / "firmware/ed1_v2" / name).read_text())
+        assert not any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "__init__"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "ValueError"
+            for node in ast.walk(tree)
+        ), name
 
 
 def test_repeated_literal_pool_keeps_runtime_values_and_fstring_fragments():

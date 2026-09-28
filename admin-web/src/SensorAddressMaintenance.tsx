@@ -5,7 +5,7 @@ import type { CollectionConfig } from './SensorConfigurationWorkspace'
 type Profile = { id: string; label: string }
 const profiles: Profile[] = [
   { id: 'LD758C_ID_0064_V1', label: 'LD758C pH 电极（9600，地址寄存器 0064）' },
-  { id: 'LD764C_ID_0064_V1', label: 'LD764C EC 变送器（9600，地址寄存器 0064）' },
+  { id: 'LD764C_ID_0064_V2', label: 'LD764C EC 变送器（9600，旧地址读写 0064）' },
   { id: 'SOIL5_ID_07D0_V1', label: '五插针土壤探头（9600，地址寄存器 07D0）' },
 ]
 type Result = {

@@ -73,7 +73,8 @@ class ApplicationError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+        # The ED1 MicroPython ValueError type has no callable __init__.
+        # Exception.__new__ has already retained the constructor argument.
 
 
 def _v2_module(name, required_attribute):
@@ -369,6 +370,7 @@ class Application:
         self.capabilities["app_version"] = self.app_version
         self.capabilities["diagnostic_read_v1"] = callable(getattr(self.scheduler, "diagnostic_read", None))
         self.capabilities["address_change_v1"] = callable(getattr(self.scheduler, "address_change", None))
+        self.capabilities["address_change_v2"] = self.capabilities["address_change_v1"]
         if self.app_package_sha256 is not None:
             self.capabilities["app_package_sha256"] = self.app_package_sha256
         _json_bytes(self.capabilities, MAX_CAPABILITY_BYTES)
@@ -403,6 +405,9 @@ class Application:
             self.control_epoch = self.current["epoch"]
         self.current_snapshot = None
         self.last_error = None
+        self.last_address_request_id = None
+        self.last_address_status = None
+        self.last_address_error = None
 
     def _default_nonce(self):
         return binascii.hexlify(os.urandom(16)).decode("ascii")
@@ -768,6 +773,11 @@ class Application:
 
     def _publish_hello(self, now):
         revision, digest = self._reported()
+        if self.last_address_request_id is not None:
+            self.capabilities["last_address_request_id"] = self.last_address_request_id
+            self.capabilities["last_address_status"] = self.last_address_status
+        if self.last_address_error is not None:
+            self.capabilities["last_address_error"] = self._safe_report_error(self.last_address_error)
         self.capabilities["local_health"] = (
             "HEALTHY"
             if self.app_slots is not None and self.app_slots.state().get("status") == "HEALTHY"
@@ -1271,7 +1281,7 @@ class Application:
             request_id = _identifier(request["request_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             bus_id = _identifier(request["bus_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             if address_change:
-                if request["profile_id"] not in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "SOIL5_ID_07D0_V1"):
+                if request["profile_id"] not in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "LD764C_ID_0064_V2", "SOIL5_ID_07D0_V1"):
                     raise ApplicationError("ADDRESS_PROFILE_UNSUPPORTED")
                 old_address = _counter(request["old_address"], "ADDRESS_INVALID", 1, 247)
                 new_address = _counter(request["new_address"], "ADDRESS_INVALID", 1, 247)
@@ -1293,12 +1303,25 @@ class Application:
             if not self._sequence_accept(envelope, kind, envelope.payload_sha256):
                 raise ApplicationError("COMMAND_SEQUENCE_REJECTED")
         except Exception as error:
-            self.last_error = getattr(error, "reason_code", None) or "DIAGNOSTIC_REJECTED"
+            reason = getattr(error, "reason_code", None) or "DIAGNOSTIC_REJECTED"
+            self.last_error = reason
+            if address_change:
+                self.last_address_error = reason
             return
         if address_change:
-            status, before, echo, after, probe, attempted, reason = self.scheduler.address_change(
-                bus_id, request["profile_id"], old_address, new_address,
-            )
+            self.last_address_request_id = request_id
+            self.last_address_status = "VERIFIED"
+            self.last_address_error = None
+            try:
+                status, before, echo, after, probe, attempted, reason = self.scheduler.address_change(
+                    bus_id, request["profile_id"], old_address, new_address,
+                )
+            except Exception as error:
+                self.last_address_status = "EXECUTION_ERROR"
+                self.last_address_error = getattr(error, "reason_code", None) or "ADDRESS_EXECUTION_ERROR"
+                raise
+            self.last_address_status = "RESULT_" + status
+            self.last_address_error = reason
             result = {
                 "schema": "HH-ADDRESS-RESULT-v1", "node": self.node_id,
                 "epoch": envelope.epoch, "nonce": envelope.nonce, "boot_id": self.boot_id,
@@ -1633,7 +1656,7 @@ def _validate_sequence_record(record):
         _error("CONTROL_SEQUENCE_STATE_INVALID")
     if body.get("schema") != "HH-CONTROL-SEQUENCE-v1":
         _error("CONTROL_SEQUENCE_STATE_INVALID")
-    if body.get("kind") not in ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ"):
+    if body.get("kind") not in ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ", "ADDRESS_CHANGE"):
         _error("CONTROL_SEQUENCE_STATE_INVALID")
     if body.get("epoch") != record.get("epoch") or body.get("seq") != record.get("seq"):
         _error("CONTROL_SEQUENCE_STATE_INVALID")
@@ -1905,6 +1928,8 @@ def run(
             ):
                 return max(config_floor, record["seq"] + 1)
             return max(config_floor, record["seq"])
+        if record["kind"] in ("DIAGNOSTIC_READ", "ADDRESS_CHANGE"):
+            return max(config_floor, record["seq"] + 1)
         if app_slots is not None:
             state = app_slots.state()
             if (

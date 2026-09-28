@@ -179,6 +179,56 @@ def test_address_change_no_write_before_match_and_no_retry_after_write():
     assert len(uart.writes) == 2
 
 
+def test_ld764c_v2_uses_current_slave_address_for_every_prewrite_read():
+    from template_codec import crc16
+
+    def frame(body):
+        return body + crc16(body)
+
+    responses = [
+        bytes.fromhex("01030200017984"),
+        frame(bytes.fromhex("010600640002")),
+        frame(bytes.fromhex("0203020002")),
+        frame(bytes.fromhex("0203020002")),
+    ]
+
+    class AddressUART(UART):
+        def write(self, value):
+            self.writes.append(bytes(value))
+            self.pending.append(responses.pop(0))
+            return len(value)
+
+    uart = AddressUART()
+    runner = scheduler.SerialScheduler(uart, Clock(), [device()], timeout_ms=100)
+    proof = runner.address_change("rs485-1", "LD764C_ID_0064_V2", 1, 2)
+    assert proof[0] == "APPLIED" and proof[5] is True
+    assert proof[1].hex() == "01030200017984"
+    assert [(packet[0], packet[1], packet[2:4]) for packet in uart.writes] == [
+        (1, 3, b"\x00\x64"), (1, 6, b"\x00\x64"),
+        (2, 3, b"\x00\x64"), (2, 3, b"\x00\x00"),
+    ]
+
+
+def test_ld764c_v2_wrong_old_id_never_writes():
+    class AddressUART(UART):
+        def write(self, value):
+            self.writes.append(bytes(value))
+            self.pending.append(bytes.fromhex("01030200023985"))
+            return len(value)
+
+    uart = AddressUART()
+    runner = scheduler.SerialScheduler(uart, Clock(), [device()], timeout_ms=100)
+    assert runner.address_change("rs485-1", "LD764C_ID_0064_V2", 1, 2)[0] == "FAILED"
+    assert len(uart.writes) == 1
+
+
+def test_read_only_no_reply_keeps_specific_timeout_reason():
+    runner = scheduler.SerialScheduler(UART(), Clock(), [device()], timeout_ms=25)
+    with pytest.raises(scheduler.SchedulerError) as error:
+        runner.diagnostic_read("rs485-1", 2, 3, 0, 1)
+    assert error.value.reason_code == "SENSOR_RESPONSE_TIMEOUT"
+
+
 def test_sampling_interval_bounds_repeat_reads_without_duplicate_due_poll():
     clock = Clock()
     uart = UART({1: [GOOD_FRAME]})
