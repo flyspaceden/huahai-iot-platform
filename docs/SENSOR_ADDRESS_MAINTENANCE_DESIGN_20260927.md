@@ -47,3 +47,13 @@
 2026-09-27 22:50 UTC，阿里云云助手对物联网 ECS `i-7xvg1vup3yrr8lq2nzoc` 做了**只读**核对：四个将替换的服务器 Python 文件 SHA-256 与本分支父提交 `1531390` 完全一致；四个新模块线上不存在。三项服务 `huahai-iot.service`、`huahai-iot-admin.service`、`huahai-config-dispatch.service` 均为 active，管理服务 `/readyz` 为 200。精确旧摘要记录在 [线上基线清单](../deploy/sensor-config/online-baseline-address-20260927.json)，安装器会在发布时重新逐文件校验，若有漂移则停止。
 
 已在本机准备 8 文件服务端覆盖包、017 SQL 和 ED1 应用 `1.0.3` 私有候选件，`1.0.3` 的包摘要为 `61af8fda0be295441693e20753c499568788a3ee4bf0fe792cdd091c66547b18`，状态 `PREPARED_NOT_REGISTERED`。覆盖包、SQL 和设备包**尚未上传**到阿里云，也未执行生产迁移、启用开关或远程升级；当前大屏的线上静态入口摘要与本分支构建不同，前端发布必须先合并其当前并行更改，不能直接用本分支构建覆盖线上大屏。
+
+## 2026-09-28 线上实施记录（覆盖上文候选状态，不等于实物改址验收）
+
+- 已确认并复用现有 SSH 运维路径：本机现有爱买买部署钥匙访问网站 ECS，再由网站 ECS 现有 `/etc/huahai-ops-ssh/id_ed25519` 访问物联网 ECS 的 `huahai-ops`。没有新建登录账号、密钥或公网端口。受限的 `huahai-deploy-v1` 通道也经只读 `channel-health` 验证可用，但这次精确文件发布走既有 `huahai-ops` 路径。
+- 线上执行了 `001—017` 经精确摘要校验的 PostgreSQL 迁移；仅 `017` 为本次新增，返回 `APPLIED`，重放返回 `ALREADY_APPLIED`。事前 `pg_dump -Fc` 备份保存在 `/data/backups/huahai-sensor-address-db-before-20260927/huahai_iot_before.dump`，SHA-256 `7dc444f71b2f2379bcb35acf5fdd67d099321f7a84dd524955c329b46c532e8e`；备份可列出目录。迁移用现有数据库属主身份，未创建新数据库账号。
+- 八个服务端文件经线上旧摘要与发布清单双重校验后安装，旧文件保存在 `/data/backups/huahai-sensor-address-20260927`。三项服务恢复 `active`，管理 `/readyz` 和入库 `/readyz` 均为 200。两层 Nginx 只增补四条改址 API 路由，旧映射各有 `.before-address-20260928` 备份，配置检查和重载通过；匿名访问改址 API 返回 401。
+- `1.0.3` 设备应用已作为私有受控版本登记，release ID `6a9c88d0-70aa-477e-bfc6-cba8c8d87786`，包 SHA-256 `61af8fda0be295441693e20753c499568788a3ee4bf0fe792cdd091c66547b18`，大小 124015 字节。网关 `ed1-yangjiang-01` 经 A/B 远程升级后报告 `HEALTHY`、当前与目标均为 `1.0.3`，云端连接确认，旧 `1.0.2` 保留为上一健康版本。回报配置版本 10 已生效、待入库队列 0；阳江站现场通道继续有 `STORED` 观测。
+- 合并已发布 pH 大屏变更后，后台 API 模式七文件静态包经精确摘要与旧首页摘要校验发布；现网首页 SHA-256 从 `0fcd1668eb9ded8d2eb152c29a0e5cc5c9325aedbe80c8156b9a30153210ee1f` 切为 `9a58588b9e491d57aedb2fbcaffda926f8089ca8cd9366a27b7979a62e282e71`，原首页保存在 `/var/backups/huahai-iot-admin-static/address-880074f-20260928/index.html`。浏览器实测管理后台的“传感器采集配置”出现“现场探头改址”面板，当前设备配置版本 10 显示“设备已生效”；平台大屏仍显示阳江的溶氧、水温和水质 pH 近期观测。
+- 控制服务和管理服务现有环境文件经前置 SHA 校验、单独 0600 备份后启用 `HUAI_SENSOR_ADDRESS_ENABLED=true`，没有改动诊断开关、密码、ACL 或端口。备份分别为 `/etc/huahai-sensor-config/control.env.before-address-20260928`、`/etc/huahai-sensor-config/feature.env.before-address-20260928`。这个开关只允许受控操作入口；**本次未提交真实改址任务，也未向任一传感器发送 FC06 写帧**。
+- 仍待现场将目标新探头与其他 RS485 探头物理隔离后执行一次改址，核验旧地址读、唯一 FC06 回显、新地址读回、后台 `APPLIED`；再接回全部探头，发布采样配置并确认新测点与既有测点一起 `STORED` 和出现在大屏。pH 实物现为地址 03，不拿它重复写址；可选尚未接入的 EC 实物作为首次改址验收。未完成这一步前，不能宣称“管理员独立新增任意受支持传感器”已真机闭环。

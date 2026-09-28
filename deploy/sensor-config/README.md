@@ -1,5 +1,7 @@
 # 传感器配置发布候选
 
+> 状态更新（2026-09-28）：单探头改址 G03 的 `017` 迁移、服务器代码、网关应用 `1.0.3`、后台页面和功能开关已在阳江联调环境部署；尚未对真实探头执行写址。以下早期“候选／默认关闭／未部署”文字是原发布计划，不代表当前实况。精确线上摘要、备份位置、真机剩余验收见 [单探头改址实施记录](../../docs/SENSOR_ADDRESS_MAINTENANCE_DESIGN_20260927.md#2026-09-28-线上实施记录覆盖上文候选状态不等于实物改址验收)。
+
 后台只读试采扩展的独立实施状态、权限增量和真机验收清单见 [SENSOR_DIAGNOSTIC_READ_IMPLEMENTATION_20260926.md](../../docs/SENSOR_DIAGNOSTIC_READ_IMPLEMENTATION_20260926.md)。旧的 001—015 摘要文件保持原样；016 使用 `reviewed-migrations-diagnostic-20260926.json`，先验 hash 和 dry-run，再按迁移门禁执行。现有控制服务身份增补精确 `/diagnostic` 订阅 ACL，设备身份增补同主题发布 ACL；两侧 `HUAI_SENSOR_DIAGNOSTIC_ENABLED` 在迁移、ACL 和兼容应用就绪前保持 false。此处是候选操作记录，不表示线上已启用。
 
 后台单探头改址的候选实施见 [SENSOR_ADDRESS_MAINTENANCE_DESIGN_20260927.md](../../docs/SENSOR_ADDRESS_MAINTENANCE_DESIGN_20260927.md)。017 使用 `reviewed-migrations-address-20260927.json` 的 17 项精确 hash；先在隔离库 dry-run/执行/重放验证，再按发布门禁进入线上。改址结果复用已经授权的 `/diagnostic` 回报主题，不增加新 MQTT 主题。`HUAI_SENSOR_ADDRESS_ENABLED` 默认保持 false，直到兼容盒子应用远程升级并完成单探头真机验收。
