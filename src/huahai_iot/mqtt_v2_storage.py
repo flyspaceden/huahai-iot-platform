@@ -14,6 +14,32 @@ from .mqtt_v2 import parse_v2, resolve_sample
 from .sensor_configuration import ConfigurationError, GatewayConfiguration
 
 
+def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
+    """Keep unverified field EC visible without declaring its protocol active.
+
+    This is a narrow pilot for the already registered water EC code.  A
+    published immutable device template and authenticated DEVICE identity
+    still gate ingress; raw decoding always forces SUSPECT/UNVERIFIED and
+    disables control. Other pending protocol metrics remain unavailable.
+    """
+    if metric is None or len(metric) != 3 or metric[0] != frozen["unit"]:
+        return False
+    _, registry_status, station_truth = metric
+    if registry_status == "ACTIVE":
+        return True
+    if registry_status == "TEST_ONLY" and source == "TEST_GENERATOR":
+        return True
+    return (
+        registry_status == "PENDING_CONFIRMATION"
+        and source == "DEVICE"
+        and station_truth == "FIELD_UNVERIFIED"
+        and metric_code == 41204
+        and frozen["quality"] == "SUSPECT"
+        and frozen["calibration_state"] == "UNVERIFIED"
+        and frozen["control_eligible"] is False
+    )
+
+
 class ChannelMQTTStore(PostgresMQTTStore):
     def __init__(self, factory, *, authorize_offer, allow_device=False, allow_test=True):
         super().__init__(factory, allow_device=allow_device, allow_test=allow_test)
@@ -122,14 +148,16 @@ class ChannelMQTTStore(PostgresMQTTStore):
                 raise MQTTStoreRejected(error.reason_code) from error
             # Metric availability and station suitability remain server decisions.
             cursor.execute(
-                """SELECT d.unit FROM iot.metric_definitions d JOIN iot.stations s ON s.station_id=%s
+                """SELECT d.unit,d.registry_status,s.data_truth FROM iot.metric_definitions d
+              JOIN iot.stations s ON s.station_id=%s
               WHERE d.code=%s AND s.station_type=ANY(d.allowed_station_types)
-                AND (d.registry_status='ACTIVE' OR (%s='TEST_GENERATOR' AND d.registry_status='TEST_ONLY'))
               FOR SHARE OF d""",
-                (station, sample.metric_code, source),
+                (station, sample.metric_code),
             )
             metric = cursor.fetchone()
-            if metric is None or metric[0] != frozen["unit"]:
+            if not metric_admitted_for_frozen_sample(
+                metric, source=source, metric_code=sample.metric_code, frozen=frozen
+            ):
                 raise MQTTStoreRejected("V2_METRIC_UNAVAILABLE")
             frozen.update(
                 gateway_id=gateway,
