@@ -12,6 +12,17 @@
 
 浏览器打开 <http://127.0.0.1:8769/>。脚本优先使用当前目录的 `.venv`，也可复用相邻 `huahai-iot-platform-base-screens/.venv`。若两者均不存在，可设置 `HUAI_DISEASE_DEMO_PYTHON` 指向已安装项目运行依赖的 Python。改端口用 `HUAI_DISEASE_DEMO_PORT=8770`。
 
+大屏同源预览位于 <http://127.0.0.1:8769/screen/>。右侧“告警与处置”包含独立的“水产与种植病害预警”演示摘要，点“查看预警详情”进入同屏详情。真实基地的顶部待处置计数不会加上这些模拟事件。部署到公开大屏时，独立演示入口默认不出现；正式接入需要通过按基地授权的服务端事件接口。
+
+现有后台“水产预警”已复用其演示规则编辑和共享预警接口。本地还可预览同一个新增场景控制组件：
+
+```bash
+cd admin-web
+VITE_ADMIN_MODE=demo VITE_DISEASE_DEMO_PREVIEW=1 npm run dev -- --host 127.0.0.1 --port 4174
+```
+
+打开 <http://127.0.0.1:4174/disease-preview.html>。页面调用 Vite 同源代理下的本地 `/api/state`，可以选水产／种植场景、设随机种子、逐小时推进，并让本地大屏读取相同状态。该独立页面只是开发期的后台控件预览；正式管理后台不会因为这个开关自动连本机端口。
+
 自测：
 
 ```bash

@@ -39,6 +39,10 @@ try{
   assert.match(q('#aquaSharedMetrics').textContent,/5\.8 mg\/L/);
   assert.match(q('#aquaSharedVersion').textContent,/数据版本 7.*规则版本 3.*run-4/);
   assert.match(q('#aquaSharedAck').textContent,/已恢复.*未登记确认/);
+  response=fixture();response.units[0].evaluation.status='critical';response.units[0].evaluation.risk_status='critical';click('#aquaSharedRefresh');await flush();
+  assert.equal(q('.aqua-entry').dataset.risk,'critical','unacknowledged severe rule marks the screen entry');
+  assert.equal(q('#aquaSharedMetrics .aqua-metric').dataset.pulse,'true','only severe unacknowledged metric pulses');
+  click('#aquaSharedRefresh');await flush();assert.equal(q('#aquaSharedMetrics .aqua-metric').dataset.pulse,'false','polling does not restart a severe pulse');
   assert.doesNotMatch(q('#aquaSharedAck').textContent,/待后台确认/);
   assert.equal(q('#aquaSharedChart svg').getAttribute('role'),'img');
   assert.match(q('#aquaSharedTimeline').textContent,/09:05.*09:10/);

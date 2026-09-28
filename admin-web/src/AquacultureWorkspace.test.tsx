@@ -14,6 +14,9 @@ it('读取真实共享接口并标明来源、基地和大屏链接', async () =
   expect(screen.getByText(/数据库演示数据，不代表现场采样/)).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '查看指挥大屏' })).toHaveAttribute('href', 'https://huahainongke.com/screen/?alerts=shared&station=station-s1')
   expect(screen.getByText('演示第 900 秒 · 生成预警')).toBeInTheDocument()
+  expect(screen.getByText('当前触发规则')).toBeInTheDocument()
+  expect(screen.getByText('6.5–8')).toBeInTheDocument()
+  expect(screen.getByText('当前触发规则').closest('tr')).toHaveAttribute('data-warning-status', 'active')
 })
 it('无水体、读取失败及范围不匹配不伪造读数', async () => {
   read.mockResolvedValueOnce({ ...snapshot(), units: [] });mount()

@@ -21,6 +21,7 @@ from .domain import (
 from .simulation import MAX_STEP, METRICS, SCENARIO_BY_ID, SCENARIOS, sample
 
 STATIC = Path(__file__).parent / "static"
+SCREEN_STATIC = Path(__file__).resolve().parents[1] / "dashboard" / "screen-aquaculture"
 
 
 class ResetRequest(BaseModel):
@@ -253,6 +254,22 @@ def asset(filename: str):
     if filename not in {"app.js", "styles.css"}:
         raise HTTPException(404)
     return FileResponse(STATIC / filename)
+
+
+@app.get("/screen/")
+def dashboard_preview():
+    return FileResponse(SCREEN_STATIC / "index.html")
+
+
+@app.get("/screen/{filename}")
+def dashboard_asset(filename: str):
+    path = SCREEN_STATIC / filename
+    if (
+        filename not in {entry.name for entry in SCREEN_STATIC.iterdir() if entry.is_file()}
+        or not path.is_file()
+    ):
+        raise HTTPException(404)
+    return FileResponse(path)
 
 
 @app.get("/health")
