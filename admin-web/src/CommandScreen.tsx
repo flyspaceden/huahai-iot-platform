@@ -35,7 +35,7 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
         <div className="command-column command-right">
           <Panel eyebrow="当班工作" title="告警与处置">
             <div className="command-record-list">{snapshot?.alerts?.length ? snapshot.alerts.slice(0, 5).map((row, index) => <article key={text(row.alert_id, String(index))}><strong>{text(row.title, text(row.message, '基地告警'))}</strong><p>{text(row.severity)} · {text(row.status)}</p></article>) : <div className="command-empty"><span className="command-empty-icon">◇</span><strong>{moduleMessage('alerts', '当前无待处置提醒')}</strong><p>只展示当前基地开放中的告警。</p></div>}</div>
-            <CommandDiseasePreview stationId={selected?.station_id} enabled={!preview}/>
+            <CommandDiseasePreview key={selected?.station_id ?? 'no-station'} stationId={selected?.station_id} enabled={!preview}/>
           </Panel>
           <Panel eyebrow="决策与处置" title="已审核决策建议" extra={<small>仅展示有效建议</small>}><div className="command-record-list">{snapshot?.advice?.length ? snapshot.advice.slice(0, 4).map((row, index) => <article key={text(row.advice_id, String(index))}><strong>{text(row.title)}</strong><p>{text(row.content)}</p></article>) : <div className="command-empty"><span className="command-empty-icon">◇</span><strong>{moduleMessage('advice', '暂无已审核建议')}</strong><p>原始观测独立展示；建议审核通过后才会显示。</p></div>}</div></Panel>
           <Panel eyebrow="智能投喂" title="投喂建议与执行状态"><div className="command-feeding"><span>建议投喂量</span><strong>—</strong><p>投喂数据尚未接入此大屏</p></div><dl className="command-feeding-status"><div><dt>安全校验</dt><dd>暂无可展示记录</dd></div><div><dt>审核状态</dt><dd>暂无可展示记录</dd></div><div><dt>命令状态</dt><dd>待接入</dd></div><div><dt>设备回执</dt><dd>待接入</dd></div></dl></Panel>

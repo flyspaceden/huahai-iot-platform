@@ -1,54 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
+import DiseaseDemoWorkbench, {
+  type DemoEnvelope, type DemoScenario, type DemoState,
+  verifyDemoEnvelope, verifyDemoState,
+} from './DiseaseDemoWorkbench'
 import './command-disease-preview.css'
-
-type Rule = { id: string; label: string; status: string; detail: string; source?: { id?: string; title?: string; clause?: string } }
-type Signal = { id: string; title: string; level: string; reason: string; task?: string; probability?: number | null }
-type Event = { id: string; status: string; severity?: string; detail?: string; ack?: unknown }
-type Metric = { key: string; label: string; unit: string; value: number | null; quality: string }
-type DemoState = {
-  scenario: { id: string; label: string }
-  sector: 'aquaculture' | 'plant'
-  host: string
-  step: number
-  seed: number
-  source_type: string
-  data_truth: string
-  metrics: Metric[]
-  rules: Rule[]
-  signals: Signal[]
-  events: Event[]
-  tasks?: { id: string; text: string; status: string }[]
-}
-type DemoEnvelope = {
-  station_id?: string
-  source_type: string
-  data_truth: string
-  states: Partial<Record<'aquaculture' | 'plant', { version: number; snapshot: DemoState }>>
-}
 
 const localEnabled = import.meta.env.VITE_DISEASE_DEMO_PREVIEW === '1'
 const remoteFeatureEnabled = import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1'
 const sectorName = (value: string) => value === 'plant' ? '种植' : '水产'
-function verifyState(value: DemoState) {
-  if (value.source_type !== 'TEST_GENERATOR' || value.data_truth !== 'TEST_ONLY'
-    || !value.scenario || !Array.isArray(value.rules) || !Array.isArray(value.signals)
-    || !Array.isArray(value.events) || !Array.isArray(value.metrics)) throw new Error('演示数据来源或格式无效')
-  return value
-}
-function verifyEnvelope(value: DemoEnvelope) {
-  if (value.source_type !== 'TEST_GENERATOR' || value.data_truth !== 'TEST_ONLY' || !value.states) {
-    throw new Error('演示数据来源或格式无效')
+
+function localEnvelope(state: DemoState, scenarios: DemoScenario[]): DemoEnvelope {
+  verifyDemoState(state)
+  if (!Array.isArray(scenarios)) throw new Error('演示场景格式无效')
+  return {
+    source_type: 'TEST_GENERATOR', data_truth: 'TEST_ONLY', scenarios,
+    states: { [state.sector]: { version: 0, snapshot: state } },
   }
+}
+
+function mergeEnvelope(previous: DemoEnvelope | null, next: DemoEnvelope): DemoEnvelope {
+  if (!previous || previous.station_id !== next.station_id) return next
+  const states = { ...next.states }
   for (const sector of ['aquaculture', 'plant'] as const) {
-    const state = value.states[sector]?.snapshot
-    if (state) verifyState(state)
+    const before = previous.states[sector], incoming = next.states[sector]
+    if (before && incoming && (before.version > incoming.version
+      || (before.version === incoming.version && before.snapshot.run_id === incoming.snapshot.run_id
+        && before.snapshot.step > incoming.snapshot.step))) states[sector] = before
   }
-  return value
-}
-function localEnvelope(state: DemoState): DemoEnvelope {
-  verifyState(state)
-  return { source_type: 'TEST_GENERATOR', data_truth: 'TEST_ONLY', states: { [state.sector]: { version: 0, snapshot: state } } }
+  return { ...next, states }
 }
 
 export default function CommandDiseasePreview({ stationId, enabled = true, previewEnabled, remoteEnabled }: {
@@ -59,14 +39,17 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
 }) {
   const isLocal = ['127.0.0.1', 'localhost'].includes(location.hostname)
   const localPreview = enabled && (previewEnabled ?? localEnabled) && isLocal
-  const allowRemote = remoteEnabled ?? remoteFeatureEnabled
-  const remotePreview = enabled && !isLocal && allowRemote && adminApi.mode === 'api' && Boolean(stationId)
+  const remotePreview = enabled && !isLocal && (remoteEnabled ?? remoteFeatureEnabled)
+    && adminApi.mode === 'api' && Boolean(stationId)
   const [current, setCurrent] = useState<DemoEnvelope | null>(null)
   const [error, setError] = useState('')
+  const [opened, setOpened] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
+    setCurrent(null)
+    setError('')
     if (!localPreview && !remotePreview) return
     let active = true
     const read = async () => {
@@ -74,13 +57,19 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
       try {
         let next: DemoEnvelope
         if (remotePreview && stationId) {
-          next = verifyEnvelope(await adminApi.read<DemoEnvelope>(`/disease-demo?station_id=${encodeURIComponent(stationId)}`))
+          next = verifyDemoEnvelope(await adminApi.read<DemoEnvelope>(
+            '/disease-demo?station_id=' + encodeURIComponent(stationId)), stationId)
         } else {
-          const response = await fetch('/disease-preview/api/state', { cache: 'no-store' })
-          if (!response.ok) throw new Error('本地演示服务暂不可用')
-          next = localEnvelope(await response.json() as DemoState)
+          const [stateResponse, scenarioResponse] = await Promise.all([
+            fetch('/disease-preview/api/state', { cache: 'no-store' }),
+            fetch('/disease-preview/api/scenarios', { cache: 'no-store' }),
+          ])
+          if (!stateResponse.ok || !scenarioResponse.ok) throw new Error('本地演示服务暂不可用')
+          const state = await stateResponse.json() as DemoState
+          const listing = await scenarioResponse.json() as { scenarios: DemoScenario[] }
+          next = localEnvelope(state, listing.scenarios)
         }
-        if (active) { setCurrent(next); setError('') }
+        if (active) { setCurrent(previous => mergeEnvelope(previous, next)); setError('') }
       } catch (reason) {
         if (active) {
           setCurrent(null)
@@ -101,6 +90,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
   const breaches = states.flatMap(state => state.rules.filter(rule => rule.status === 'breach'))
   const critical = states.some(state => state.events.some(event => event.status === 'OPEN' && event.severity === '严重预警' && !event.ack))
   const risk = critical ? 'critical' : breaches.length ? 'warning' : 'none'
+  const openDialog = () => { if (states.length) { setOpened(true); dialog.current?.showModal() } }
 
   return <section className="command-disease-preview" data-risk={risk} aria-label="水产与种植病害预警演示">
     <header><strong>水产与种植病害预警</strong><span>独立演示</span></header>
@@ -118,24 +108,12 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
       <p className="command-disease-open-count">{activeCount} 项演示事件待处理</p>
     </> : <p>{error || '正在读取演示状态…'}</p>}
     <small>TEST_ONLY 模拟数据，不代表当前基地现场；不计入本站待处置数。</small>
-    <button ref={opener} type="button" disabled={!states.length} onClick={() => dialog.current?.showModal()}>查看预警详情</button>
-    <dialog ref={dialog} className="command-disease-dialog" onClose={() => opener.current?.focus()} aria-label="水产与种植病害预警演示">
-      <header><strong>病害预警演示详情</strong><span>测试数据</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
-      <div className="command-disease-details">
-        {states.map(state => <section key={state.sector}>
-          <h3>{sectorName(state.sector)} · {state.scenario.label} · 第{state.step}小时</h3>
-          <p className="command-disease-provenance">演示宿主：{state.host} · 来源 TEST_GENERATOR · 标记 TEST_ONLY · 风险概率未校准，不显示为感染概率</p>
-          <h4>模拟环境指标</h4>
-          <ul>{state.metrics.map(metric => <li key={metric.key}>{metric.label}：{metric.value ?? '数据不足'} {metric.unit} · {metric.quality === 'GOOD' ? '演示有效读数' : `质量 ${metric.quality}`}</li>)}</ul>
-          <h4>国家标准条款检查</h4>
-          <ul>{state.rules.map(rule => <li key={rule.id}>{rule.label}：{rule.status === 'breach' ? '越界' : rule.status === 'pass' ? '本条款符合' : '数据不足'} · {rule.detail}{rule.source?.id ? `（${rule.source.id} ${rule.source.clause ?? ''}）` : ''}</li>)}</ul>
-          <h4>病害环境线索</h4>
-          <ul>{state.signals.map(signal => <li key={signal.id}>{signal.title}：{signal.level === 'high' ? '建议调查' : signal.level === 'watch' ? '环境线索' : signal.level === 'insufficient' ? '证据不足' : '线索较低'} · {signal.reason} · 概率：未校准</li>)}</ul>
-          <h4>演示事件与巡检</h4>
-          <ul>{state.events.map(event => <li key={event.id}>{event.severity ?? '演示事件'} · {event.status === 'OPEN' ? '待处理' : '已恢复'} · {event.detail ?? event.id}</li>)}</ul>
-          {state.tasks?.length ? <ul>{state.tasks.map(task => <li key={task.id}>巡检任务：{task.text} · {task.status === 'DONE' ? '已完成' : '待完成'}</li>)}</ul> : null}
-        </section>)}
-      </div>
+    <button ref={opener} type="button" disabled={!states.length} onClick={openDialog}>查看预警详情</button>
+    <dialog ref={dialog} className="command-disease-dialog" onClose={() => { setOpened(false); opener.current?.focus() }} aria-label="水产与种植病害预警演示">
+      <header><strong>病害预警演示</strong><span>测试数据</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
+      {opened && <DiseaseDemoWorkbench current={current} stationId={stationId} localPreview={localPreview}
+        onChange={next => setCurrent(previous => mergeEnvelope(previous, verifyDemoEnvelope(next, remotePreview ? stationId : undefined)))}
+        readError={error} />}
     </dialog>
   </section>
 }
