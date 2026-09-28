@@ -10,3 +10,39 @@
 .screens-shell .platform-command .disease-workbench{height:100%;overflow:auto;overscroll-behavior:contain}
 .screens-shell .platform-command .disease-workbench .app-shell{min-height:100%}
 .screens-shell .platform-command .disease-workbench .export-link{border:0;border-bottom:1px solid currentColor;background:transparent;padding:0;color:var(--teal);font-weight:600;cursor:pointer}
+
+/* The demo inherits the command screen appearance without changing its light preview. */
+.screens-shell .platform-command.appearance-dark .disease-workbench{--ink:var(--pc-ink);--sub:var(--pc-muted);--teal:var(--pc-green);--teal-soft:var(--pc-raised);--bg:var(--pc-bg);--surface:var(--pc-panel);--line:var(--pc-line);--amber:var(--pc-amber);--amber-soft:#49371f;--red:#f38f86;--red-soft:#492d2b;--grey:var(--pc-raised);color:var(--ink)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .masthead,
+.screens-shell .platform-command.appearance-dark .disease-workbench .chart-wrap,
+.screens-shell .platform-command.appearance-dark .disease-workbench .rule-row,
+.screens-shell .platform-command.appearance-dark .disease-workbench .signal-row,
+.screens-shell .platform-command.appearance-dark .disease-workbench .event,
+.screens-shell .platform-command.appearance-dark .disease-workbench .task,
+.screens-shell .platform-command.appearance-dark .disease-workbench .empty-copy,
+.screens-shell .platform-command.appearance-dark .disease-workbench .site-footer{background:var(--surface)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .control-shelf,
+.screens-shell .platform-command.appearance-dark .disease-workbench .incident-rail{background:var(--pc-raised)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .brand-mark{background:var(--pc-raised);color:var(--ink);border:1px solid var(--line)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .simulation-label{background:var(--amber-soft);color:#ffe0aa;border-color:#74572f}
+.screens-shell .platform-command.appearance-dark .disease-workbench .sector-button.active{background:var(--pc-panel);color:var(--ink);border-color:var(--teal)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .sector-button:hover:not(.active){background:var(--pc-panel)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .control-shelf select,
+.screens-shell .platform-command.appearance-dark .disease-workbench .control-shelf input,
+.screens-shell .platform-command.appearance-dark .disease-workbench .event input,
+.screens-shell .platform-command.appearance-dark .disease-workbench .task input,
+.screens-shell .platform-command.appearance-dark .disease-workbench .play-controls button{background:var(--pc-panel);color:var(--ink);border-color:var(--line)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .control-shelf input::placeholder,
+.screens-shell .platform-command.appearance-dark .disease-workbench .event input::placeholder,
+.screens-shell .platform-command.appearance-dark .disease-workbench .task input::placeholder{color:var(--sub)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .rule-row p,
+.screens-shell .platform-command.appearance-dark .disease-workbench .signal-row p,
+.screens-shell .platform-command.appearance-dark .disease-workbench .event p,
+.screens-shell .platform-command.appearance-dark .disease-workbench .task p{color:var(--ink)}
+.screens-shell .platform-command.appearance-dark .disease-workbench .solid-button,
+.screens-shell .platform-command.appearance-dark .disease-workbench .event button,
+.screens-shell .platform-command.appearance-dark .disease-workbench .task button{background:#267a62;color:#fff;border-color:#267a62}
+.screens-shell .platform-command.appearance-dark .disease-workbench .solid-button:hover,
+.screens-shell .platform-command.appearance-dark .disease-workbench .event button:hover:not(:disabled),
+.screens-shell .platform-command.appearance-dark .disease-workbench .task button:hover:not(:disabled){background:#2e8c72}
+.screens-shell .platform-command.appearance-dark .disease-workbench .error-banner{border-color:var(--red)}

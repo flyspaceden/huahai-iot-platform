@@ -118,11 +118,11 @@ function TraceChart({ state }: { state: DemoState }) {
   return <>
     <div className="section-heading"><div><h2>时间曲线</h2><p className="section-caption">{label}（{unit}） · {water ? '国标 5 mg/L 参考线；24小时要求另见下方' : '6小时为本 DEMO 暖湿观察假设'}</p></div><span className="time-basis">最新 30 个小时样本</span></div>
     <div className="chart-wrap">{rows.length ? <svg role="img" aria-label={label + '过去' + rows.length + '小时曲线'} viewBox={'0 0 ' + width + ' ' + height} preserveAspectRatio="none">
-      <line x1={left} x2={width - right} y1={y(0)} y2={y(0)} stroke="#d4e1dc" />
+      <line x1={left} x2={width - right} y1={y(0)} y2={y(0)} stroke="var(--line)" />
       <text x="0" y={top + 4}>{upper}</text><text x="9" y={y(0)}>0</text>
-      <line x1={left} x2={width - right} y1={y(threshold)} y2={y(threshold)} stroke="#c6943b" strokeWidth="1.1" strokeDasharray="5 5" />
+      <line x1={left} x2={width - right} y1={y(threshold)} y2={y(threshold)} stroke="var(--amber)" strokeWidth="1.1" strokeDasharray="5 5" />
       <text x={width - right} y={y(threshold) - 6} textAnchor="end">{threshold}</text>
-      {segments.map((segment, index) => <polyline key={index} fill="none" stroke="#177c74" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" points={segment} />)}
+      {segments.map((segment, index) => <polyline key={index} fill="none" stroke="var(--teal)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" points={segment} />)}
       {tickIndices.map(index => <text key={index} x={x(index)} y={height - 5} textAnchor={index === 0 ? 'start' : index === rows.length - 1 ? 'end' : 'middle'}>{timeLabel(rows[index].at)}</text>)}
     </svg> : <p className="empty-copy">暂无曲线样本。</p>}</div>
   </>
