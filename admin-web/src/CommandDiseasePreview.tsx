@@ -110,7 +110,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
     <small>TEST_ONLY 模拟数据，不代表当前基地现场；不计入本站待处置数。</small>
     <button ref={opener} type="button" disabled={!states.length} onClick={openDialog}>查看预警详情</button>
     <dialog ref={dialog} className="command-disease-dialog" onClose={() => { setOpened(false); opener.current?.focus() }} aria-label="水产与种植病害预警演示">
-      <header><strong>病害预警演示</strong><span>测试数据</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
+      <header><strong>病害预警演示</strong><small className="command-disease-scroll-hint">向下滚动查看完整规则 ↓</small><span>测试数据</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
       {opened && <DiseaseDemoWorkbench current={current} stationId={stationId} localPreview={localPreview}
         onChange={next => setCurrent(previous => mergeEnvelope(previous, verifyDemoEnvelope(next, remotePreview ? stationId : undefined)))}
         readError={error} />}

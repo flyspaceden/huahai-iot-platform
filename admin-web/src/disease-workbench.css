@@ -7,8 +7,8 @@
 @media(max-width:480px){.screens-shell .platform-command .disease-workbench .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.screens-shell .platform-command .disease-workbench .metric{padding:10px}.screens-shell .platform-command .disease-workbench .rule-row,.screens-shell .platform-command .disease-workbench .signal-row{grid-template-columns:1fr;gap:5px}.screens-shell .platform-command .disease-workbench .section-heading{align-items:flex-start}.screens-shell .platform-command .disease-workbench .time-basis{display:none}.screens-shell .platform-command .disease-workbench .simulation-label{order:3;width:100%;text-align:center}}
 @media(prefers-reduced-motion:reduce){.screens-shell .platform-command .disease-workbench,.screens-shell .platform-command .disease-workbench *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
-.screens-shell .platform-command .disease-workbench{height:100%;overflow:auto;overscroll-behavior:contain}
-.screens-shell .platform-command .disease-workbench .app-shell{min-height:100%}
+.screens-shell .platform-command .disease-workbench{height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--sub) var(--bg)}
+.screens-shell .platform-command .disease-workbench .app-shell{height:auto;min-height:100%;overflow:visible}
 .screens-shell .platform-command .disease-workbench .export-link{border:0;border-bottom:1px solid currentColor;background:transparent;padding:0;color:var(--teal);font-weight:600;cursor:pointer}
 
 /* The demo inherits the command screen appearance without changing its light preview. */

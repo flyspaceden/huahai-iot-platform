@@ -18,5 +18,6 @@
 .command-disease-dialog::backdrop{background:rgba(0,14,18,.78)}
 .command-disease-dialog>header{flex:none;min-height:54px;display:flex;align-items:center;gap:12px;padding:8px 15px;background:#12343c}
 .command-disease-dialog>header strong{margin-right:auto}
+.screens-shell .platform-command .command-disease-dialog>header .command-disease-scroll-hint{color:#b7d4cc;font-size:12px;white-space:nowrap}
 .command-disease-dialog>.disease-workbench{flex:1;min-height:0}
-@media(max-width:760px){.command-disease-dialog{width:calc(100vw - 12px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}.command-disease-dialog>header{min-height:48px}}
+@media(max-width:760px){.command-disease-dialog{width:calc(100vw - 12px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}.command-disease-dialog>header{min-height:48px}.command-disease-dialog>header .command-disease-scroll-hint{display:none}}
