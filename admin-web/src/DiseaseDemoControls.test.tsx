@@ -28,7 +28,7 @@ it('controls the same local replay using a guarded source contract', async () =>
   fireEvent.click(screen.getByText('前进1小时'))
   await waitFor(() => expect(screen.getByText(/灌溉水参数越界 · 第2小时/)).toBeInTheDocument())
   expect(screen.getByText(/灌溉用水pH：越界/)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '查看本地大屏预览' })).toHaveAttribute('href', 'http://127.0.0.1:8769/screen/')
+  expect(screen.getByRole('link', { name: '查看新版基地大屏预览' })).toHaveAttribute('href', 'http://127.0.0.1:4174/command-preview.html?scope=base')
 })
 
 it('rejects a non-test response before presenting it as the demo', async () => {

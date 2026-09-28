@@ -4,7 +4,6 @@ const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const node = document.createElement(tag); node.className = cls; if (text != null) node.textContent = text; return node; };
 const labels = { normal: '正常', attention: '关注', candidate: '超限待确认', active: '持续预警', critical: '严重', recovering: '恢复观察', recovered: '已恢复', stale: '采样中断', quality: '采样质量异常' };
 let snapshot = null, error = '', selectedId = null, currentSite = $('siteSelect').value, opener = null;
-const pulsedEvents = new Set();
 const range = rule => rule.min != null && rule.max != null ? `${rule.min}–${rule.max}` : rule.min != null ? `≥${rule.min}` : rule.max != null ? `≤${rule.max}` : '待配置';
 const time = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 const playTime = seconds => { if (seconds == null) return '—'; const mins = 540 + Math.floor(seconds / 60); return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`; };
@@ -57,10 +56,6 @@ function render() {
   const units = snapshot?.units ?? [];
   if (!units.some(unit => unit.id === selectedId)) selectedId = units[0]?.id ?? null;
   const active = units.filter(unit => !['normal', 'attention', 'recovered'].includes(unit.evaluation.status));
-  const severe = units.some(unit => unit.evaluation.status === 'critical' && !unit.ack);
-  const warning = units.some(unit => ['candidate', 'active', 'critical'].includes(unit.evaluation.status));
-  entry.dataset.risk = severe ? 'critical' : warning ? 'warning' : 'none';
-  top.dataset.risk = entry.dataset.risk;
   summary.textContent = error ? '共享预警暂不可用，请查看状态' : !snapshot ? '正在读取共享预警…' : units.length ? `${units.length} 个演示水体 · ${active.length} 项需关注` : '当前基地未配置水产演示';
   $('aquaSharedUnits').replaceChildren();
   for (const unit of units) {
@@ -78,11 +73,8 @@ function render() {
   $('aquaSharedVersion').textContent = `数据版本 ${unit.version} · 规则版本 ${unit.rule_version} · 回放 ${unit.run_id}`;
   $('aquaSharedStatus').textContent = error ? '结果已过期' : labels[r.status] ?? r.status;
   $('aquaSharedStatus').dataset.status = error ? 'stale' : r.status;
-  const pulse = !error && r.status === 'critical' && !unit.ack && r.event_id && !pulsedEvents.has(r.event_id);
-  if (pulse) pulsedEvents.add(r.event_id);
   $('aquaSharedMetrics').replaceChildren(...unit.metrics.map(metric => {
     const node = make('article', 'aqua-metric'); node.dataset.status = error || r.status === 'stale' ? 'stale' : metric.key === unit.rule.metric_key ? r.status : 'normal';
-    node.dataset.pulse = pulse && metric.key === unit.rule.metric_key ? 'true' : 'false';
     node.append(make('span', '', metric.name), make('strong', '', `${metric.value ?? '—'} ${metric.unit}`), make('small', '', `演示范围 ${range(metric)}`)); return node;
   }));
   const facts = [['指标', unit.rule.metric_name], ['边界', `${range(unit.rule)} ${unit.rule.unit}`], ['持续要求', `${unit.rule.duration_seconds / 60} 分钟`], ['恢复要求', `${unit.rule.recovery_seconds / 60} 分钟`], ['触发时间', playTime(r.triggered_at_seconds)], ['事件 ID', r.event_id ?? '尚未形成事件']];

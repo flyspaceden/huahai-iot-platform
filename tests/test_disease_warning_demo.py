@@ -78,6 +78,7 @@ def test_replay_is_reproducible_and_event_has_ack_task_and_recovery():
     run.advance(3)
     event = next(event for event in run.events if event["key"] == "gb_do_24h")
     assert event["status"] == "OPEN"
+    assert event["severity"] == "严重预警"
     assert run.tasks
     run.acknowledge(event["id"], "现场复核")
     run.complete_task(f"task-{event['id']}", "已记录复测")

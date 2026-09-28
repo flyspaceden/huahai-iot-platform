@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from .domain import (
@@ -21,7 +21,6 @@ from .domain import (
 from .simulation import MAX_STEP, METRICS, SCENARIO_BY_ID, SCENARIOS, sample
 
 STATIC = Path(__file__).parent / "static"
-SCREEN_STATIC = Path(__file__).resolve().parents[1] / "dashboard" / "screen-aquaculture"
 
 
 class ResetRequest(BaseModel):
@@ -131,10 +130,15 @@ class DemoRun:
             identity = "STANDARD", rule["id"]
             if rule["status"] == "breach":
                 present.add(identity)
+                severity = (
+                    "严重预警"
+                    if rule["id"] == "gb_do_24h" and rule["evidence"].get("minimum", 3) < 3
+                    else "标准条款不符合"
+                )
                 self._event(
                     *identity,
                     rule["label"],
-                    "标准条款不符合",
+                    severity,
                     rule["detail"],
                     f"复核{rule['label']}的原始测量和采样条件",
                 )
@@ -249,27 +253,16 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/screen/")
+def legacy_local_preview_redirect():
+    return RedirectResponse("http://127.0.0.1:4174/command-preview.html?scope=base")
+
+
 @app.get("/assets/{filename}")
 def asset(filename: str):
     if filename not in {"app.js", "styles.css"}:
         raise HTTPException(404)
     return FileResponse(STATIC / filename)
-
-
-@app.get("/screen/")
-def dashboard_preview():
-    return FileResponse(SCREEN_STATIC / "index.html")
-
-
-@app.get("/screen/{filename}")
-def dashboard_asset(filename: str):
-    path = SCREEN_STATIC / filename
-    if (
-        filename not in {entry.name for entry in SCREEN_STATIC.iterdir() if entry.is_file()}
-        or not path.is_file()
-    ):
-        raise HTTPException(404)
-    return FileResponse(path)
 
 
 @app.get("/health")
