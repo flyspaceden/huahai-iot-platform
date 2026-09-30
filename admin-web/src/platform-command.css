@@ -36,6 +36,8 @@
 .screens-shell .platform-command .telemetry-reading>strong{font:700 clamp(23px,2vw,32px) monospace;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .screens-shell .platform-command .telemetry-reading>strong small{font:500 11px sans-serif;color:var(--pc-muted)}
 .screens-shell .platform-command .telemetry-quality{font-size:10px;color:var(--pc-muted)}
+.screens-shell .platform-command .telemetry-quality:empty{display:none}
+.screens-shell .platform-command .telemetry-quality:empty{display:none}
 .screens-shell .platform-command .telemetry-quality[data-quality=GOOD]{color:var(--pc-green)}
 .screens-shell .platform-command .telemetry-quality[data-quality=SUSPECT]{color:var(--pc-amber)}
 .screens-shell .platform-command .telemetry-quality[data-quality=BAD]{color:#dd7772;font-weight:700}

@@ -8,7 +8,7 @@ it('按采样时间区间和通道读取历史，并保留原绑定与质量', a
   render(<ChannelHistory gatewayId="g1" metrics={[]} pointName={() => '原测点'} onClose={() => {}} />)
   await screen.findByText('28.2 ℃')
   expect(screen.getByText('v1 / v1')).toBeInTheDocument()
-  expect(screen.getByText('设备采集 · 待核验')).toBeInTheDocument()
+  expect(screen.getByText('设备采集')).toBeInTheDocument()
   const query = new URLSearchParams(read.mock.calls[0][0].split('?')[1])
   expect(Number(query.get('until_ms'))).toBeGreaterThan(Number(query.get('since_ms')))
   fireEvent.change(screen.getByLabelText('历史通道'), { target: { value: 'c1' } })

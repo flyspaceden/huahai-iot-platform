@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 
 from .aquaculture import PostgresAquacultureMixin
 from .aquaculture_real import PostgresAquacultureRealMixin
+from .disease_demo_api import PostgresDiseaseDemoMixin
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     AdminSession,
@@ -1468,6 +1469,7 @@ class PostgresPhase4Repository(PostgresPhase4Mixin, PostgresPhase3Repository):
 
 
 class PostgresAdminRepository(
+    PostgresDiseaseDemoMixin,
     PostgresAquacultureMixin,
     PostgresAquacultureRealMixin,
     PostgresOperationsMixin,

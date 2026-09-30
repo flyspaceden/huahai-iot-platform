@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from 'react'
+import { adminApi } from './api'
+import DiseaseDemoWorkbench, {
+  type DemoEnvelope, type DemoScenario, type DemoState,
+  verifyDemoEnvelope, verifyDemoState,
+} from './DiseaseDemoWorkbench'
+import './command-disease-preview.css'
+
+const localEnabled = import.meta.env.VITE_DISEASE_DEMO_PREVIEW === '1'
+const remoteFeatureEnabled = import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1'
+const sectorName = (value: string) => value === 'plant' ? '种植' : '水产'
+
+function localEnvelope(state: DemoState, scenarios: DemoScenario[]): DemoEnvelope {
+  verifyDemoState(state)
+  if (!Array.isArray(scenarios)) throw new Error('演示场景格式无效')
+  return {
+    source_type: 'TEST_GENERATOR', data_truth: 'TEST_ONLY', scenarios,
+    states: { [state.sector]: { version: 0, snapshot: state } },
+  }
+}
+
+function mergeEnvelope(previous: DemoEnvelope | null, next: DemoEnvelope): DemoEnvelope {
+  if (!previous || previous.station_id !== next.station_id) return next
+  const states = { ...next.states }
+  for (const sector of ['aquaculture', 'plant'] as const) {
+    const before = previous.states[sector], incoming = next.states[sector]
+    if (before && incoming && (before.version > incoming.version
+      || (before.version === incoming.version && before.snapshot.run_id === incoming.snapshot.run_id
+        && before.snapshot.step > incoming.snapshot.step))) states[sector] = before
+  }
+  return { ...next, states }
+}
+
+export default function CommandDiseasePreview({ stationId, enabled = true, previewEnabled, remoteEnabled }: {
+  stationId?: string
+  enabled?: boolean
+  previewEnabled?: boolean
+  remoteEnabled?: boolean
+}) {
+  const isLocal = ['127.0.0.1', 'localhost'].includes(location.hostname)
+  const localPreview = enabled && (previewEnabled ?? localEnabled) && isLocal
+  const remotePreview = enabled && !isLocal && (remoteEnabled ?? remoteFeatureEnabled)
+    && adminApi.mode === 'api' && Boolean(stationId)
+  const [current, setCurrent] = useState<DemoEnvelope | null>(null)
+  const [error, setError] = useState('')
+  const [opened, setOpened] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    setCurrent(null)
+    setError('')
+    if (!localPreview && !remotePreview) return
+    let active = true
+    const read = async () => {
+      if (document.hidden) return
+      try {
+        let next: DemoEnvelope
+        if (remotePreview && stationId) {
+          next = verifyDemoEnvelope(await adminApi.read<DemoEnvelope>(
+            '/disease-demo?station_id=' + encodeURIComponent(stationId)), stationId)
+        } else {
+          const [stateResponse, scenarioResponse] = await Promise.all([
+            fetch('/disease-preview/api/state', { cache: 'no-store' }),
+            fetch('/disease-preview/api/scenarios', { cache: 'no-store' }),
+          ])
+          if (!stateResponse.ok || !scenarioResponse.ok) throw new Error('本地演示服务暂不可用')
+          const state = await stateResponse.json() as DemoState
+          const listing = await scenarioResponse.json() as { scenarios: DemoScenario[] }
+          next = localEnvelope(state, listing.scenarios)
+        }
+        if (active) { setCurrent(previous => mergeEnvelope(previous, next)); setError('') }
+      } catch (reason) {
+        if (active) {
+          setCurrent(null)
+          setError(reason instanceof Error ? reason.message : '演示数据暂不可用')
+        }
+      }
+    }
+    void read()
+    const timer = setInterval(() => { void read() }, remotePreview ? 15000 : 5000)
+    return () => { active = false; clearInterval(timer) }
+  }, [localPreview, remotePreview, stationId])
+
+  if (!localPreview && !remotePreview) return null
+  const states = (['aquaculture', 'plant'] as const)
+    .map(sector => current?.states[sector]?.snapshot)
+    .filter((state): state is DemoState => Boolean(state))
+  const activeCount = states.reduce((count, state) => count + state.events.filter(event => event.status === 'OPEN').length, 0)
+  const breaches = states.flatMap(state => state.rules.filter(rule => rule.status === 'breach'))
+  const critical = states.some(state => state.events.some(event => event.status === 'OPEN' && event.severity === '严重预警' && !event.ack))
+  const risk = critical ? 'critical' : breaches.length ? 'warning' : 'none'
+  const openDialog = () => { if (states.length) { setOpened(true); dialog.current?.showModal() } }
+
+  return <section className="command-disease-preview" data-risk={risk} aria-label="水产与种植病害预警演示">
+    <header><strong>水产与种植病害预警</strong><span>独立演示</span></header>
+    {states.length ? <>
+      {states.map(state => {
+        const alerts = state.rules.filter(rule => rule.status === 'breach')
+        const signals = state.signals.filter(signal => ['high', 'watch', 'insufficient'].includes(signal.level))
+        return <article className="command-disease-sector" key={state.sector}>
+          <div className="command-disease-sector-title"><b>{sectorName(state.sector)}</b><span>{state.scenario.label} · 第{state.step}小时</span></div>
+          {alerts.slice(0, 1).map(rule => <p className="command-disease-rule" key={rule.id}>{rule.detail}</p>)}
+          {signals.slice(0, 1).map(signal => <p className="command-disease-signal" key={signal.id}>{signal.title}：{signal.level === 'high' ? '建议调查' : signal.level === 'watch' ? '环境线索' : '证据不足'}</p>)}
+          {!alerts.length && !signals.length && <p>当前演示场景暂无越界或病害线索。</p>}
+        </article>
+      })}
+      <p className="command-disease-open-count">{activeCount} 项演示事件待处理</p>
+    </> : <p>{error || '正在读取演示状态…'}</p>}
+    <small>TEST_ONLY 模拟数据，不代表当前基地现场；不计入本站待处置数。</small>
+    <button ref={opener} type="button" disabled={!states.length} onClick={openDialog}>查看预警详情</button>
+    <dialog ref={dialog} className="command-disease-dialog" onClose={() => { setOpened(false); opener.current?.focus() }} aria-label="水产与种植病害预警演示">
+      <header><strong>病害预警演示</strong><small className="command-disease-scroll-hint">向下滚动查看完整规则 ↓</small><span>测试数据</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
+      {opened && <DiseaseDemoWorkbench current={current} stationId={stationId} localPreview={localPreview}
+        onChange={next => setCurrent(previous => mergeEnvelope(previous, verifyDemoEnvelope(next, remotePreview ? stationId : undefined)))}
+        readError={error} />}
+    </dialog>
+  </section>
+}

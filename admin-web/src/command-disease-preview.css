@@ -1,0 +1,23 @@
+.screens-shell .command-disease-preview{border-top:1px solid var(--pc-line);margin-top:12px;padding-top:12px;color:var(--pc-ink)}
+.command-disease-preview>header,.command-disease-sector-title{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.command-disease-preview>header strong{font-size:13px}
+.command-disease-preview>header span,.command-disease-dialog>header span{font-size:11px;color:#eac77d;border:1px solid #a78d58;padding:2px 5px;border-radius:3px;white-space:nowrap}
+.command-disease-preview>p,.command-disease-sector p,.command-disease-preview>small{font-size:12px;line-height:1.5}
+.command-disease-preview>p,.command-disease-sector p{margin:7px 0}.command-disease-preview>small{display:block;color:var(--pc-muted)}
+.command-disease-sector{border-left:2px solid var(--pc-line);padding:2px 0 2px 8px;margin-top:8px}
+.command-disease-sector-title{font-size:12px}.command-disease-sector-title span{color:var(--pc-muted)}
+.command-disease-rule{color:#f08378}.command-disease-signal{color:#eac77d}.command-disease-open-count{font-weight:700}
+.screens-shell .command-disease-preview>button,.screens-shell .command-disease-dialog>header button{font:inherit;padding:7px 10px;border:1px solid var(--pc-line);border-radius:5px;color:var(--pc-ink);background:var(--pc-raised);cursor:pointer}
+.screens-shell .command-disease-preview>button{width:100%;margin-top:8px}.screens-shell .command-disease-preview>button:disabled{opacity:.55;cursor:not-allowed}
+.screens-shell .command-disease-preview[data-risk=warning]{border-top-color:#d36258}.screens-shell .command-disease-preview[data-risk=warning]>header strong{color:#e27a70}
+.screens-shell .command-disease-preview[data-risk=critical]{border-top:3px solid #e36c63}.screens-shell .command-disease-preview[data-risk=critical]>header strong{color:#f08378}
+@keyframes command-disease-pulse{50%{box-shadow:0 0 0 4px rgba(227,108,99,.35)}}
+@media(prefers-reduced-motion:no-preference){.screens-shell .command-disease-preview[data-risk=critical]{animation:command-disease-pulse 1.2s ease-in-out 3}}
+.command-disease-dialog{width:min(2000px,calc(100vw - 40px));max-width:none;height:min(1060px,calc(100vh - 48px));max-height:calc(100vh - 48px);padding:0;color:#e5f1ed;background:#0c2730;border:1px solid #527079;border-radius:10px;overflow:hidden}
+.command-disease-dialog[open]{display:flex;flex-direction:column}
+.command-disease-dialog::backdrop{background:rgba(0,14,18,.78)}
+.command-disease-dialog>header{flex:none;min-height:54px;display:flex;align-items:center;gap:12px;padding:8px 15px;background:#12343c}
+.command-disease-dialog>header strong{margin-right:auto}
+.screens-shell .platform-command .command-disease-dialog>header .command-disease-scroll-hint{color:#b7d4cc;font-size:12px;white-space:nowrap}
+.command-disease-dialog>.disease-workbench{flex:1;min-height:0}
+@media(max-width:760px){.command-disease-dialog{width:calc(100vw - 12px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}.command-disease-dialog>header{min-height:48px}.command-disease-dialog>header .command-disease-scroll-hint{display:none}}

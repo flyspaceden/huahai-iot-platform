@@ -12,7 +12,7 @@ it('读取真实共享接口并标明来源、基地和大屏链接', async () =
   mount();await screen.findByText('水体s1 · 黄鳝')
   expect(read).toHaveBeenCalledWith('/aquaculture?station_id=s1')
   expect(screen.getByText(/数据库演示数据，不代表现场采样/)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '查看指挥大屏' })).toHaveAttribute('href', 'https://huahainongke.com/screen/?alerts=shared&station=station-s1')
+  expect(screen.getByRole('link', { name: '查看新版基地大屏' })).toHaveAttribute('href', '/screens/base/s1')
   expect(screen.getByText('演示第 900 秒 · 生成预警')).toBeInTheDocument()
 })
 it('无水体、读取失败及范围不匹配不伪造读数', async () => {

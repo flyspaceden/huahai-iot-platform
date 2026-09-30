@@ -142,13 +142,21 @@ def test_nginx_route_map_exactly_matches_current_admin_openapi() -> None:
     app = create_admin_app(
         repository=PostgresAdminRepository(connect_factory=lambda: None),
         settings=AdminSettings(
-            sensor_config_enabled=True, sensor_diagnostic_enabled=True,
-            sensor_address_enabled=True, screens_enabled=True
+            sensor_config_enabled=True,
+            sensor_diagnostic_enabled=True,
+            sensor_address_enabled=True,
+            screens_enabled=True,
+            disease_demo_enabled=True,
         ),
     )
     uuid_pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     for path, operations in app.openapi()["paths"].items():
         if not path.startswith("/api/iot/admin/v1"):
+            continue
+        if path.startswith("/api/iot/admin/v1/disease-demo/"):
+            pattern = path.replace("{station_id}", uuid_pattern).replace("{sector}", "(aquaculture|plant)")
+            for method in operations:
+                expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
             continue
         strict_uuid = (
             path.startswith("/api/iot/admin/v1/aquaculture/")

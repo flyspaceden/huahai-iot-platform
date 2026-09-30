@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#153b42">
+  <title>华海农科｜病害预警演示台</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="masthead">
+      <div class="identity"><span class="brand-mark" aria-hidden="true">华</span><span><strong>华海农科</strong><small>基地病害预警演示台</small></span></div>
+      <div class="simulation-label"><span class="dot" aria-hidden="true"></span>模拟数据 · 本地演示</div>
+      <a class="export-link" href="/api/export" download>导出本次回放</a>
+    </header>
+
+    <div class="body-layout">
+      <aside class="control-shelf" aria-label="演示控制">
+        <p class="shelf-title">业务板块</p>
+        <div class="sector-switch" role="group" aria-label="选择业务板块">
+          <button id="sector-aquaculture" class="sector-button" type="button">水产养殖</button>
+          <button id="sector-plant" class="sector-button" type="button">作物种植</button>
+        </div>
+        <div class="shelf-divider"></div>
+        <label class="field-label" for="scenario-select">演示场景</label>
+        <select id="scenario-select"></select>
+        <p id="scenario-summary" class="scenario-summary"></p>
+        <label class="field-label" for="seed-input">随机种子</label>
+        <input id="seed-input" type="number" value="42" min="0" max="1000000" step="1">
+        <button id="load-button" class="solid-button" type="button">载入并重置场景</button>
+        <div class="shelf-divider"></div>
+        <p class="field-label">回放时钟</p>
+        <div class="time-reading"><strong id="clock-time">第 0 小时</strong><span id="clock-date">—</span></div>
+        <div class="play-controls"><button id="step-button" type="button">前进 1 小时</button><button id="fast-button" type="button">前进 8 小时</button></div>
+        <button id="play-button" class="outline-button" type="button">自动播放</button>
+        <p class="helper-copy">同一场景和随机种子可重复回放。每个模拟读数代表随后一小时的假设状态。</p>
+      </aside>
+
+      <main id="main-content">
+        <section class="overview-strip" aria-label="当前单元概况">
+          <div><p class="overline" id="sector-name">水产养殖</p><h1 id="unit-name">演示池塘 1</h1><p class="subcopy" id="host-name">鲤鱼</p></div>
+          <div class="overview-state"><span class="status-label">当前处理</span><strong id="overall-state">—</strong><span id="state-explainer">正在读取回放</span></div>
+        </section>
+        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+        <section class="signal-section" aria-labelledby="metric-heading">
+          <div class="section-heading"><h2 id="metric-heading">本小时观测</h2><span id="quality-summary">—</span></div>
+          <div id="metric-grid" class="metric-grid"></div>
+        </section>
+        <section class="trace-section" aria-labelledby="trace-heading">
+          <div class="section-heading"><div><h2 id="trace-heading">时间曲线</h2><p id="trace-caption" class="section-caption">—</p></div><span class="time-basis">最新 30 个小时样本</span></div>
+          <div id="chart" class="chart-wrap"></div>
+        </section>
+        <section class="rule-section" aria-labelledby="rules-heading">
+          <div class="section-heading"><div><h2 id="rules-heading">标准规则</h2><p class="section-caption">仅展示本 DEMO 已核对的部分条款</p></div></div>
+          <div id="rule-list" class="rule-list"></div>
+          <p id="scope-note" class="section-footnote"></p>
+        </section>
+        <section class="model-section" aria-labelledby="model-heading">
+          <div class="section-heading"><div><h2 id="model-heading">病害环境线索</h2><p class="section-caption">模型输出风险等级与依据，暂无真实基地发病概率</p></div></div>
+          <div id="signal-list" class="signal-list"></div>
+        </section>
+      </main>
+
+      <aside class="incident-rail" aria-label="事件与巡检">
+        <div class="rail-heading"><p class="overline">值班工作</p><h2>事件与巡检</h2><span id="event-count">—</span></div>
+        <div id="event-list" class="event-list"></div>
+        <div class="rail-divider"></div>
+        <h3>巡检任务</h3>
+        <div id="task-list" class="task-list"></div>
+        <div class="rail-divider"></div>
+        <details class="audit-details"><summary>操作与状态记录</summary><ol id="audit-list"></ol></details>
+      </aside>
+    </div>
+    <footer class="site-footer"><span>测试来源 TEST_GENERATOR · 不连接真实设备和正式通知</span><span>标准符合性与病害线索分别评价</span></footer>
+  </div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>
