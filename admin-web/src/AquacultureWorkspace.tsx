@@ -38,7 +38,7 @@ function ScopedWorkspace({ station, roles }: { station?: Station; roles: string[
     }).catch(reason => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
   }, [station?.id, load])
-  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>数据库演示数据，不代表现场采样。后台与指挥大屏读取同一份记录。</p></div></header>
+  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>{adminApi.mode === 'api' && import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1' ? '真实探头联调与模拟回放分开管理；请按板块核对数据来源。后台与基地大屏读取同一份规则和记录。' : '数据库演示数据，不代表现场采样。后台与指挥大屏读取同一份记录。'}</p></div></header>
     <p>{station?.name ?? '未选择基地'} · <a href={station?.id ? `/screens/base/${encodeURIComponent(station.id)}` : '/screens'} target="_blank" rel="noopener noreferrer">查看新版基地大屏</a></p>
     {adminApi.mode === 'api' && station?.id && import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1' && <WaterMonitorAdmin key={station.id} stationId={station.id} roles={roles}/>}
     {!station?.id || adminApi.mode !== 'api' ? <p>当前基地标识或接口不可用，不能读取共享预警。</p> : <>
