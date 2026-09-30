@@ -8,7 +8,7 @@ import CommandScreen from './CommandScreen'
 import ScreenOverview from './ScreenOverview'
 import type { MappedStation } from './ScreenMap'
 
-type Channel = {point_id?:string;gateway_id:string;channel_id:string;name?:string;point_name?:string|null;metric_code?:number;unit?:string}
+type Channel = {asset_id?:string;point_id?:string;gateway_id:string;channel_id:string;name?:string;point_name?:string|null;metric_code?:number;unit?:string}
 type Config = { channel_refs?:Array<{gateway_id:string;channel_id:string}>; schema_version: number; title: string; company_name: string; footer: string; theme: string; font_size: string; layout: string; modules: string[]; metric_codes: number[]; refresh_seconds: number; trend_hours: number }
 type Screen = {can_configure?:boolean;source_type?:string;data_truth?:string; station_id: string; organization_id: string; station_name: string; slug: string; status: string; version: number; published_revision_id?: string }
 type Revision = { revision_id: string; revision_no: number; config: Config; published_at: string }
@@ -103,11 +103,12 @@ export function ScreenView({config,station,snapshot,preview=false,slug,stationDe
   const recent=rows.filter(row=>Date.now()-Date.parse(String(row.observed_at))>=0&&Date.now()-Date.parse(String(row.observed_at))<3600000).length
   const earlier=rows.filter(row=>Date.now()-Date.parse(String(row.observed_at))>=3600000).length
   const needsReview=rows.filter(row=>row.invalidated===true||['SUSPECT','BAD'].includes(String(row.quality??row.quality_status))).length
+  const configuredProbes=new Set(channels.filter(c=>c.asset_id).map(c=>`${c.gateway_id}:${c.asset_id}`)).size
   const fact=(label:string,value:unknown,note:string)=><article><div><span>{label}</span><small>{note}</small></div><strong>{display(value)}</strong></article>
   return <CommandScreen scope="base" title={config.title||station} stations={[mappedStation]} selectedId={id} config={config} preview={preview}
     data={snapshot?{slug:preview?'':slug??'',boot:{revision:{revision_id:snapshot.revision_id??'',config}},snapshot,metrics:mergedMetrics,channels:visibleChannels}:null}
     navigation={!preview&&<><a href="/screens">切换授权基地 →</a><small>当前范围：仅 {station}</small></>}
-    stats={<div className="command-kpis" aria-label="当前基地运营概览">{fact('本站观测',factValue(status.metrics,rows.length),`${recent} 项近 1 小时 · ${earlier} 项较早读数`)}{fact('需核验读数',factValue(status.metrics,needsReview),'质量存疑或异常')}{fact('登记网关',stationDetails?.gateway_count,'登记数量，不代表在线')}{fact('登记传感器',stationDetails?.sensor_count,'本站设备档案')}{fact('本站待处置提醒',factValue(status.alerts,snapshot?.alerts.length??0),'仅本站开放记录')}</div>}/>
+    stats={<div className="command-kpis" aria-label="当前基地运营概览">{fact('本站观测',factValue(status.metrics,rows.length),`${recent} 项近 1 小时 · ${earlier} 项较早读数`)}{fact('需核验读数',factValue(status.metrics,needsReview),'质量存疑或异常')}{fact('登记网关',stationDetails?.gateway_count,'登记数量，不代表在线')}{fact(configuredProbes?'采集探头':'登记传感器',configuredProbes||stationDetails?.sensor_count,configuredProbes?'已生效配置中的实体探头':'旧版设备档案')}{fact('本站待处置提醒',factValue(status.alerts,snapshot?.alerts.length??0),'仅本站开放记录')}</div>}/>
 }
 type SelectionMode = 'all' | 'selected'
 function ConfigEditor({value,onChange,channels=[],metrics=[],channelMode,metricMode,onChannelMode,onMetricMode}: {value:Config;onChange:(v:Config)=>void;channels?:Channel[];metrics?:Metric[];channelMode:SelectionMode;metricMode:SelectionMode;onChannelMode:(mode:SelectionMode)=>void;onMetricMode:(mode:SelectionMode)=>void}) {

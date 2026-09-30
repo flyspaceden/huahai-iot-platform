@@ -77,6 +77,7 @@ describe('管理后台演示', () => {
     render(<App />)
     await signIn()
     fireEvent.click(screen.getByRole('button', { name: '传感器' }))
+    fireEvent.click(screen.getByRole('tab', { name: '旧版档案' }))
     expect(await screen.findByText('41206 · mg/L')).toBeInTheDocument()
     expect(screen.getByText('41201 · °C')).toBeInTheDocument()
     expect(screen.getByText('41202 · —')).toBeInTheDocument()

@@ -13,6 +13,7 @@ import DemoCapabilities from './DemoCapabilities'
 import { AquacultureWorkspace } from './AquacultureWorkspace'
 import MqttWorkspace from './MqttWorkspace'
 import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
+import SensorInventoryWorkspace from './SensorInventoryWorkspace'
 import SensorTemplateWorkspace from './SensorTemplateWorkspace'
 import GatewayApplicationWorkspace from './GatewayApplicationWorkspace'
 import { UserWorkspace } from './UserWorkspace'
@@ -707,7 +708,7 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
     <GatewayApplicationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensors' ? (
     <><DemoCapabilities key={selectedStation?.code} station={selectedStation} telemetry={scopedData.telemetry} />
-    <AssetWorkspace key={`sensors-${selectedStation?.code}`} kind="sensors" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} maintenance={key => { const sensor = data.sensors.find(s => s.code === key); return sensor && <><MutationPanel title="变更传感器状态" path={`/sensors/${encodeURIComponent(key)}/transition`} version={sensor.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="改变所选传感器档案状态" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} /><CalibrationWorkspace sensor={sensor} roles={user.roles} onRefresh={onRefresh} /></> }} />
+    <SensorInventoryWorkspace key={`sensors-${selectedStation?.code}`} station={selectedStation} data={data} roles={user.roles} onRefresh={onRefresh} legacyMaintenance={key => { const sensor = data.sensors.find(s => s.code === key); return sensor && <><MutationPanel title="变更传感器状态" path={`/sensors/${encodeURIComponent(key)}/transition`} version={sensor.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="改变所选传感器档案状态" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} /><CalibrationWorkspace sensor={sensor} roles={user.roles} onRefresh={onRefresh} /></> }} />
     </>
   ) : page === 'batches' ? (
     <AssetWorkspace key={`batches-${selectedStation?.code}`} kind="batches" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} />

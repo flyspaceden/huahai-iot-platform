@@ -193,6 +193,7 @@ describe('API 快照刷新', () => {
     await signIn()
     fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: '旧版档案' }))
     fireEvent.click(screen.getAllByRole('button', { name: '状态与高级维护' })[0])
     expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
     expect(await screen.findAllByText('变更传感器状态')).toHaveLength(1)

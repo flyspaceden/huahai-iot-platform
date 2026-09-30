@@ -23,9 +23,10 @@ const readableError = (error: unknown) => {
   return '保存失败，请检查填写内容或刷新后核对。' + (code ? `（${code}）` : '')
 }
 
-export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance }: {
+export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance, historical = false }: {
   kind: Kind; data: AdminSnapshot; currentStationCode?: string; roles: string[]; onRefresh: () => void;
   maintenance?: (key: string) => ReactNode;
+  historical?: boolean;
 }) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -34,7 +35,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const [advanced, setAdvanced] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const canManage = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
-  const canCreate = canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
+  const canCreate = !historical && canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
   const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ key: s.code, label: s.name, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), latitude: value(s.latitude), longitude: value(s.longitude) },
@@ -48,9 +49,9 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
   const shownPage = Math.min(page, maxPage)
   useEffect(() => { setEditing(null); setAdvanced(null); setQuery(''); setPage(0); setNotice('') }, [currentStationCode, kind])
-  const headers = kind === 'stations' ? ['经营主体', '档案状态', '来源'] : kind === 'gateways' ? ['基地', '设备序列号', '档案状态', '来源'] : kind === 'sensors' ? ['基地', '当前值', '档案状态', '来源'] : ['基地', '品种', '状态', '来源']
+  const headers = kind === 'stations' ? ['经营主体', '档案状态', '来源'] : kind === 'gateways' ? ['基地', '设备序列号', '档案状态', '来源'] : kind === 'sensors' ? ['基地', historical ? '历史记录值' : '当前值', '档案状态', '来源'] : ['基地', '品种', '状态', '来源']
   return <section className="page-section asset-workspace">
-    <header className="page-title"><div><h1>{labels[kind]}</h1><p>选择名称办理业务，内部编号由系统关联。档案启用不代表设备已经在线。</p></div>{canCreate && <button className="primary" onClick={() => { setNotice(''); setEditing('new') }}>新建{labels[kind]}</button>}</header>
+    <header className="page-title"><div><h1>{historical ? '旧版传感器档案' : labels[kind]}</h1><p>{historical ? '保留旧版建档记录。档案状态与当前通用采集配置分别记录。' : '选择名称办理业务，内部编号由系统关联。档案启用不代表设备已经在线。'}</p></div>{canCreate && <button className="primary" onClick={() => { setNotice(''); setEditing('new') }}>新建{labels[kind]}</button>}</header>
     <div className="asset-toolbar"><label>搜索{labels[kind]}<input value={query} placeholder="名称、编号或状态" onChange={e => { setQuery(e.target.value); setPage(0) }} /></label><label>查看范围<select value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }}><option value="current">当前基地</option><option value="all">全部授权基地</option></select></label><span>当前已加载 {filtered.length} 条</span></div>
     {notice && <p role="status" className="success-copy">{notice}</p>}
     <div className="table-frame"><table><thead><tr><th>{labels[kind]}</th>{headers.map(h => <th key={h}>{h}</th>)}<th>操作</th></tr></thead><tbody>
