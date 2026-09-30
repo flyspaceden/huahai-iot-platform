@@ -4,7 +4,8 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from huahai_iot_admin.water_monitor import MonitorConfig, MonitorRule, evaluate
+from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.water_monitor import MonitorConfig, MonitorRule, PostgresMonitorStore, evaluate
 
 NOW = datetime(2026, 9, 29, 12, tzinfo=UTC)
 CHANNEL = str(uuid4())
@@ -118,3 +119,31 @@ def test_unconfigured_metric_not_reported_normal_and_strict_inputs():
         MonitorRule(metric_code=41303, channel_id=CHANNEL)
     with pytest.raises(ValidationError):
         MonitorRule(metric_code=41206, channel_id=CHANNEL, minimum=5.0, maximum=4.0)
+
+
+def test_serializable_monitor_conflicts_retry_boundedly_without_retrying_permission_failures():
+    from types import SimpleNamespace
+
+    class Repo:
+        calls = 0
+        reason = "SERIALIZATION_CONFLICT"
+        always = False
+
+        def _protected_rpc(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1 or self.always:
+                raise MetadataRepositoryError(409, self.reason, "Conflict")
+            return False
+
+    station = SimpleNamespace(station_id="station", organization_id="org")
+    repo = Repo()
+    assert PostgresMonitorStore(repo).state(station, 1, 0, {}) is False
+    assert repo.calls == 2
+    repo.calls, repo.always = 0, True
+    with pytest.raises(MetadataRepositoryError):
+        PostgresMonitorStore(repo).state(station, 1, 0, {})
+    assert repo.calls == 3
+    repo.calls, repo.reason = 0, "SCOPE_FORBIDDEN"
+    with pytest.raises(MetadataRepositoryError):
+        PostgresMonitorStore(repo).state(station, 1, 0, {})
+    assert repo.calls == 1

@@ -255,14 +255,19 @@ class PostgresMonitorStore:
         self.repo = repo
 
     def call(self, station, capability, query, args, write=False):
-        return self.repo._protected_rpc(
-            capability,
-            query,
-            args,
-            write=write,
-            organization_id=station.organization_id,
-            station_id=station.station_id,
-        )
+        for attempt in range(3):
+            try:
+                return self.repo._protected_rpc(
+                    capability,
+                    query,
+                    args,
+                    write=write,
+                    organization_id=station.organization_id,
+                    station_id=station.station_id,
+                )
+            except MetadataRepositoryError as error:
+                if error.reason_code != "SERIALIZATION_CONFLICT" or attempt == 2:
+                    raise
 
     def read(self, station):
         return self.call(
