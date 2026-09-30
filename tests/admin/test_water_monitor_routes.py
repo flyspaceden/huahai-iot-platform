@@ -1,0 +1,162 @@
+from copy import deepcopy
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.models import SystemRole
+from huahai_iot_admin.water_monitor import install_water_monitor_routes
+
+
+@pytest.fixture
+def monitor():
+    station_id, organization_id, actor, channel, gateway = [str(uuid4()) for _ in range(5)]
+    station = SimpleNamespace(
+        station_id=station_id, organization_id=organization_id, status="ACTIVE", source_type="DEVICE"
+    )
+    principal = SimpleNamespace(user=SimpleNamespace(user_id=actor, roles={SystemRole.ORG_ADMIN}))
+    now = datetime(2026, 9, 29, 12, tzinfo=UTC)
+    binding = {
+        "channel_id": channel,
+        "gateway_id": gateway,
+        "metric_code": 41206,
+        "unit": "mg/L",
+        "config_revision": 13,
+        "binding_revision": 1,
+        "asset_id": str(uuid4()),
+        "point_id": str(uuid4()),
+    }
+
+    class Repo:
+        def get_station(self, key):
+            return station if key == station_id else None
+
+        def get_organization(self, key):
+            return SimpleNamespace(status="ACTIVE") if key == organization_id else None
+
+    class Store:
+        current = {"version": 0, "state_version": 0, "config": None, "state": {"channels": {}, "events": []}}
+        cached = {}
+
+        def read(self, station):
+            return deepcopy(self.current)
+
+        def save(self, station, expected, config, command):
+            if command.idempotency_key_hash in self.cached:
+                return self.cached[command.idempotency_key_hash]
+            if self.current["version"] != expected:
+                raise MetadataRepositoryError(409, "VERSION_CONFLICT", "Conflict")
+            self.current = {
+                "version": expected + 1,
+                "state_version": 0,
+                "config": config,
+                "state": {"channels": {}, "events": []},
+            }
+            result = {"value": {"station_id": station_id, "version": expected + 1, "config": config}}
+            self.cached[command.idempotency_key_hash] = result
+            return result
+
+        def state(self, station, config_version, version, state):
+            if self.current["version"] != config_version or self.current["state_version"] != version:
+                return False
+            self.current.update(state=state, state_version=version + 1)
+            return True
+
+    class Reader:
+        def catalog(self, station):
+            return [binding]
+
+        def observations(self, *args, **kwargs):
+            return [
+                {
+                    **binding,
+                    "observed_at_ms": int(now.timestamp() * 1000),
+                    "value": 4.0,
+                    "source_type": "DEVICE",
+                    "quality": "SUSPECT",
+                    "calibration_state": "UNVERIFIED",
+                }
+            ]
+
+    def auth(request: Request):
+        if request.headers.get("Authorization") != "test":
+            raise HTTPException(401)
+        return principal
+
+    def write(request: Request):
+        value = auth(request)
+        if request.headers.get("X-CSRF-Token") != "csrf":
+            raise HTTPException(403)
+        return value
+
+    app = FastAPI()
+    store = Store()
+    install_water_monitor_routes(
+        app,
+        repo=Repo(),
+        clock=lambda: now,
+        store=store,
+        reader=Reader(),
+        authenticated_dependency=Depends(auth),
+        write_dependency=Depends(write),
+        success=lambda request, value, status_code: JSONResponse(value, status_code=status_code),
+        api_error=lambda code, reason, message: HTTPException(code, detail=reason),
+        can_access_station=lambda user, station: True,
+    )
+    with TestClient(app) as client:
+        yield client, station_id, channel, principal, store, binding
+
+
+def payload(channel):
+    return {"rules": [{"metric_code": 41206, "channel_id": channel, "minimum": 5.0}]}
+
+
+def headers():
+    return {
+        "Authorization": "test",
+        "X-CSRF-Token": "csrf",
+        "If-Match": "0",
+        "Idempotency-Key": "configure-one",
+    }
+
+
+def test_real_reads_scope_and_controls_permissions(monitor):
+    c, station, channel, principal, _, binding = monitor
+    url = "/api/iot/admin/v1/water-monitor"
+    assert c.get(url, params={"station_id": station}).status_code == 401
+    assert c.get(url, params={"station_id": str(uuid4())}, headers=headers()).status_code == 404
+    configure = url + "/" + station + "/configure"
+    assert c.post(configure, json=payload(channel), headers={"Authorization": "test"}).status_code == 403
+    assert c.post(configure, json=payload(str(uuid4())), headers=headers()).status_code == 422
+    principal.user.roles = {SystemRole.VIEWER}
+    assert c.post(configure, json=payload(channel), headers=headers()).status_code == 403
+    principal.user.roles = {SystemRole.ORG_ADMIN}
+    binding["unit"] = "mS/cm"
+    assert c.post(configure, json=payload(channel), headers=headers()).status_code == 422
+
+
+def test_live_read_is_provisional_and_refresh_does_not_duplicate_samples(monitor):
+    c, station, channel, _, store, _ = monitor
+    url = "/api/iot/admin/v1/water-monitor"
+    response = c.post(url + "/" + station + "/configure", json=payload(channel), headers=headers())
+    assert response.status_code == 200
+    assert (
+        c.post(url + "/" + station + "/configure", json=payload(channel), headers=headers()).json()
+        == response.json()
+    )
+    first = c.get(url, params={"station_id": station}, headers=headers())
+    assert first.status_code == 200
+    data = first.json()
+    assert data["source_type"] == "DEVICE" and data["purpose"] == "COMMISSIONING"
+    assert data["data_truth"] == "FIELD_UNVERIFIED"
+    assert data["metrics"][0]["value"] == 4.0 and data["metrics"][0]["quality"] == "SUSPECT"
+    assert data["metrics"][0]["status"] == "pending" and not data["events"]
+    assert len(data["metrics"][0]["history"]) == 1
+    second = c.get(url, params={"station_id": station}, headers=headers()).json()
+    assert second["state_version"] == data["state_version"]
+    assert store.current["state"]["channels"]["do"]["count"] == 1

@@ -375,3 +375,11 @@ def install_disease_demo_routes(
                            body: TaskBody, principal=write_dependency):
         station = station_scope(principal, str(station_id))
         return write(request, principal, station, sector, "task", body)
+
+    from .water_monitor import install_water_monitor_routes
+
+    install_water_monitor_routes(
+        app, repo=repo, clock=clock, authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency, success=success, api_error=api_error,
+        can_access_station=can_access_station,
+    )

@@ -23,6 +23,127 @@ def read_sql(path: Path) -> str:
     return "\n".join(line for line in path.read_text().splitlines() if not line.startswith("\\"))
 
 
+def test_water_monitor_migration_scope_cas_and_config_history():
+    from types import SimpleNamespace
+
+    from huahai_iot_admin.water_monitor import PostgresMonitorStore
+
+    dsn = os.environ.get("WATER_MONITOR_TEST_DSN")
+    if not dsn:
+        pytest.skip("isolated WATER_MONITOR_TEST_DSN required")
+    assert conninfo_to_dict(dsn).get("dbname", "").startswith("huahai_disease_demo_test_water_")
+    prior = os.environ.get("DISEASE_DEMO_TEST_DSN")
+    os.environ["DISEASE_DEMO_TEST_DSN"] = dsn
+    try:
+        test_full_chain_applies_023_and_enforces_test_only_station_scoped_rpc()
+    finally:
+        if prior is None:
+            os.environ.pop("DISEASE_DEMO_TEST_DSN", None)
+        else:
+            os.environ["DISEASE_DEMO_TEST_DSN"] = prior
+    with psycopg.connect(dsn, autocommit=True) as owner:
+        migration = read_sql(ROOT / "sql/postgresql/migrations/024_water_monitor_commissioning.sql")
+        owner.execute(migration)
+        owner.execute(migration)
+        station_id, organization_id = owner.execute(
+            "SELECT station_id,organization_id FROM iot.stations WHERE station_code='aquaculture_station_01'"
+        ).fetchone()
+        gateway = owner.execute(
+            "SELECT gateway_id FROM iot.gateways WHERE station_id=%s LIMIT 1", (station_id,)
+        ).fetchone()[0]
+        actor = owner.execute(
+            "SELECT user_id FROM iam.admin_users WHERE login_name='disease-demo-manager'"
+        ).fetchone()[0]
+        assert owner.execute(
+            "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class "
+            "WHERE oid='iot.water_monitor_commissioning'::regclass"
+        ).fetchone()[0]
+        assert not owner.execute(
+            "SELECT has_table_privilege('huahai_admin_login','iot.water_monitor_commissioning',"
+            "'SELECT,INSERT,UPDATE,DELETE')"
+        ).fetchone()[0]
+    parsed = conninfo_to_dict(dsn)
+    admin_dsn = make_conninfo(
+        **{**parsed, "user": "huahai_admin_login", "password": "disease-demo-test-only"}
+    )
+    repo = PostgresAdminRepository(connect_factory=lambda: psycopg.connect(admin_dsn))
+    now = datetime.now(UTC)
+    session = AdminSession(
+        session_id=str(uuid4()),
+        family_id=str(uuid4()),
+        user_id=str(actor),
+        user_version=1,
+        token_hash=hashlib.sha256(uuid4().bytes).hexdigest(),
+        csrf_hash="c" * 64,
+        issued_at=now,
+        last_seen_at=now,
+        idle_expires_at=now + timedelta(minutes=15),
+        absolute_expires_at=now + timedelta(hours=8),
+        auth_time=now,
+        mfa_assurance=True,
+    )
+    repo.create_session(session)
+    repo.resolve_session(session.token_hash, now)
+    store = PostgresMonitorStore(repo)
+    station = SimpleNamespace(station_id=str(station_id), organization_id=str(organization_id))
+    channel = str(uuid4())
+    config = {
+        "enabled": True,
+        "unit_name": "联调水桶",
+        "note": "test",
+        "configured_at": now.isoformat(),
+        "rules": [
+            {
+                "metric_code": 41206,
+                "channel_id": channel,
+                "binding": {"gateway_id": str(gateway), "channel_id": channel},
+            }
+        ],
+    }
+
+    def command(key):
+        return WriteCommand(
+            actor_id=str(actor),
+            route_key="water-monitor.configure|isolated-test",
+            request_hash=hashlib.sha256(key.encode()).hexdigest(),
+            idempotency_key_hash=hashlib.sha256(key.encode()).hexdigest(),
+            audit_event=SecurityAuditEvent(
+                event_id=uuid4().hex,
+                trace_id=uuid4().hex,
+                actor_hint=str(actor),
+                action="water_monitor.configure",
+                target_hint=str(station_id),
+                result="SUCCESS",
+                reason_code="WATER_MONITOR_CONFIGURED",
+                occurred_at=now,
+                organization_id=str(organization_id),
+                station_id=str(station_id),
+            ),
+        )
+
+    assert store.read(station)["version"] == 0
+    created = store.save(station, 0, config, command("wm-1"))
+    assert created["value"]["version"] == 1
+    assert store.save(station, 0, config, command("wm-1"))["replayed"]
+    event = {"id": "test", "status": "OPEN", "kind": "range", "key": "do"}
+    assert store.state(station, 1, 0, {"channels": {}, "events": [event]})
+    assert not store.state(station, 1, 0, {"channels": {}, "events": []})
+    changed = store.save(station, 1, {**config, "enabled": False}, command("wm-2"))
+    assert changed["value"]["version"] == 2
+    state = store.read(station)
+    assert state["state"]["events"][0]["status"] == "CLOSED_CONFIG_CHANGE"
+    assert not store.state(station, 1, 1, {"channels": {}, "events": []})
+    with pytest.raises(MetadataRepositoryError):
+        store.save(station, 0, config, command("wm-stale"))
+    with psycopg.connect(dsn, autocommit=True) as owner:
+        assert (
+            owner.execute(
+                "SELECT count(*) FROM iot.water_monitor_commissioning WHERE purpose='COMMISSIONING'"
+            ).fetchone()[0]
+            == 1
+        )
+
+
 def test_full_chain_applies_023_and_enforces_test_only_station_scoped_rpc():
     dsn = os.environ.get("DISEASE_DEMO_TEST_DSN")
     if not dsn:
@@ -69,7 +190,8 @@ def test_full_chain_applies_023_and_enforces_test_only_station_scoped_rpc():
         ).fetchone()[0]
         owner.execute(
             "INSERT INTO iam.user_roles(user_id,role_id) "
-            "SELECT %s,role_id FROM iam.roles WHERE role_code='ORG_ADMIN'", (actor,)
+            "SELECT %s,role_id FROM iam.roles WHERE role_code='ORG_ADMIN'",
+            (actor,),
         )
         owner.execute(
             "INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",
@@ -82,7 +204,8 @@ def test_full_chain_applies_023_and_enforces_test_only_station_scoped_rpc():
         ).fetchone()[0]
         owner.execute(
             "INSERT INTO iam.user_roles(user_id,role_id) "
-            "SELECT %s,role_id FROM iam.roles WHERE role_code='VIEWER'", (viewer,)
+            "SELECT %s,role_id FROM iam.roles WHERE role_code='VIEWER'",
+            (viewer,),
         )
         owner.execute(
             "INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",
@@ -156,10 +279,14 @@ def test_full_chain_applies_023_and_enforces_test_only_station_scoped_rpc():
         )
 
     with psycopg.connect(dsn, autocommit=True) as owner:
-        assert owner.execute(
-            "SELECT count(*) FROM iot.disease_demo_runs WHERE station_id=%s AND sector='plant' "
-            "AND source_type='TEST_GENERATOR' AND data_truth='TEST_ONLY'", (station_id,)
-        ).fetchone()[0] == 1
+        assert (
+            owner.execute(
+                "SELECT count(*) FROM iot.disease_demo_runs WHERE station_id=%s AND sector='plant' "
+                "AND source_type='TEST_GENERATOR' AND data_truth='TEST_ONLY'",
+                (station_id,),
+            ).fetchone()[0]
+            == 1
+        )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             owner.execute("SET ROLE huahai_admin_login")
             owner.execute("SELECT * FROM iot.disease_demo_runs")

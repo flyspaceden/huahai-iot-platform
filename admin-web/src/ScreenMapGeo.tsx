@@ -5,6 +5,7 @@ export type MappedStation = {
   station_id: string
   station_name: string
   station_type?: string
+  source_type?: string
   province?: string | null
   city?: string | null
   latitude?: number | null

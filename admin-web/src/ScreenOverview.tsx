@@ -34,7 +34,7 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
       if (!active) return
       if (directory.total !== summary.total) throw new Error('基地目录正在更新，请重试')
       const screens = new Map(directory.items.map(item => [item.station_id, item]))
-      const authorized = summary.items.flatMap(station => { const item = screens.get(station.station_id); return item ? [{ ...station, slug: item.slug, published_revision_id: item.published_revision_id, organization_id: item.organization_id, can_configure: item.can_configure }] : [] })
+      const authorized = summary.items.flatMap(station => { const item = screens.get(station.station_id); return item ? [{ ...station, source_type: item.source_type ?? station.source_type, slug: item.slug, published_revision_id: item.published_revision_id, organization_id: item.organization_id, can_configure: item.can_configure }] : [] })
       setStations(authorized); setOverview(summary); setTotal(directory.total)
       setOrganizations(directory.filters?.organizations ?? [])
       setSelectedId(current => authorized.some(item => item.station_id === current) ? current : authorized.find(item => item.published_revision_id)?.station_id ?? authorized[0]?.station_id ?? '')
