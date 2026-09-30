@@ -1,9 +1,16 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import ScreenWorkspace from './ScreenWorkspace'
+import ScreenWorkspace, { ScreenView } from './ScreenWorkspace'
 const api=vi.hoisted(()=>({mode:'api',read:vi.fn(),mutate:vi.fn()}))
 vi.mock('./api',()=>({adminApi:api}))
 const user={displayName:'基地查看者',roles:['VIEWER']}
+it('基地大屏按实体探头去重计数，不把多个指标或旧版档案数当探头数',()=>{
+ const channels=[{gateway_id:'g1',channel_id:'a',asset_id:'soil'},{gateway_id:'g1',channel_id:'b',asset_id:'soil'},{gateway_id:'g1',channel_id:'c',asset_id:'ph'},{gateway_id:'g1',channel_id:'d',asset_id:'ec'},{gateway_id:'g1',channel_id:'e',asset_id:'do'}]
+ render(<ScreenView station="阳江" stationDetails={{sensor_count:2}} channels={channels} config={{schema_version:1,title:'阳江',company_name:'华海',footer:'',theme:'forest',font_size:'normal',layout:'standard',modules:[],metric_codes:[],refresh_seconds:30,trend_hours:6,channel_refs:[{gateway_id:'g1',channel_id:'a'}]}}/>)
+ const card=screen.getByText('采集探头').closest('article')!
+ expect(card).toHaveTextContent('4')
+ expect(card).toHaveTextContent('已生效配置中的实体探头')
+})
 beforeEach(()=>{api.read.mockReset();window.history.replaceState({},'','/screens');vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({features:Array.from({length:34},(_,index)=>({properties:{name:`地区-${index}`},geometry:{type:'Polygon',coordinates:[[[110,20],[115,20],[115,25],[110,25],[110,20]]]}}))})}))})
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
 describe('authorized screens',()=>{

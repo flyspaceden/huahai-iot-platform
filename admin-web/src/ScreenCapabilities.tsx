@@ -5,7 +5,7 @@ type Metric = { code: number; name: string; unit: string }
 
 const categories = [
   { key: 'soil', glyph: '土', name: '土壤', examples: '温度 · 湿度 · EC · pH', matches: (code: number) => code >= 41300 && code < 41400 },
-  { key: 'water', glyph: '水', name: '水体', examples: '水温 · 溶氧 · 氨氮', matches: (code: number) => code >= 41200 && code < 41300 },
+  { key: 'water', glyph: '水', name: '水体', examples: '水温 · 水质PH · 溶氧 · 氨氮', matches: (code: number) => code >= 41200 && code < 41300 },
   { key: 'feed', glyph: '料', name: '饲料', examples: '料位 · 重量 · 水分', matches: (code: number) => code === 42410 || code === 42411 },
   { key: 'air', glyph: '气', name: '空气', examples: '温湿度 · CO₂ · 氨气', matches: (code: number) => [41101, 41102, 41107, 41108].includes(code) },
   { key: 'climate', glyph: '候', name: '气候', examples: '风雨 · 光照 · 气压', matches: (code: number) => code === 41105 },

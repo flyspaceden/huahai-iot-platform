@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import ChannelHistory from './ChannelHistory'
+import SensorAddressMaintenance from './SensorAddressMaintenance'
 import type { Gateway, ProtocolMetric, Station } from './types'
 import './sensor-configuration.css'
 
@@ -10,12 +11,12 @@ export type SensorTemplate = { template_id: string; version: number; source_ref:
 type Channel = { channel_id: string; channel_key: string; binding_revision: number; enabled: boolean }
 export type PhysicalSensor = { asset_id: string; point_id: string; bus_id: string; modbus_address: number; interval_seconds: number; enabled: boolean; template: SensorTemplate; channels: Channel[] }
 export type CollectionConfig = { node_id: string; buses: Array<{ bus_id: string; baudrate: number; data_bits: number; parity: string; stop_bits: number }>; devices: PhysicalSensor[] }
-type Snapshot = { desired_revision: number; reported_revision: number | null; sync_status: string; payload: string | null; node_id: string; binding_current: boolean }
-type Point = { point_id: string; name: string }
+export type Snapshot = { desired_revision: number; reported_revision: number | null; sync_status: string; payload: string | null; node_id: string; binding_current: boolean }
+export type Point = { point_id: string; name: string }
 export type PublishedModel = { organization_id: string; model_name: string; template: SensorTemplate }
-type Reading = { channel_id: string; point_id: string; asset_id: string; value: number; unit: string; observed_at_ms: number; quality: string; calibration_state: string; config_revision: number; binding_revision: number }
-type RuntimeStatus = { app_version: string | null; queue_pending: number | null; clock_valid: boolean | null; reported_at: string | null; channels: Array<{ channel_id: string; status: string; error_code?: string; reported_at?: string }> }
-type Edit = { configuration: CollectionConfig; revision: number; device?: PhysicalSensor }
+export type Reading = { channel_id: string; point_id: string; asset_id: string; value: number; unit: string; observed_at_ms: number; quality: string; calibration_state: string; config_revision: number; binding_revision: number }
+export type RuntimeStatus = { app_version: string | null; queue_pending: number | null; clock_valid: boolean | null; reported_at: string | null; channels: Array<{ channel_id: string; status: string; error_code?: string; reported_at?: string }> }
+type Edit = { configuration: CollectionConfig; revision: number; device?: PhysicalSensor; initialAddress?: number }
 const key = () => crypto.randomUUID()
 const templateKey = (template: SensorTemplate) => `${template.template_id}:${template.version}`
 const statusText: Record<string, string> = { NOT_CONFIGURED: '尚未配置', WAITING_DEVICE: '等待设备同步', OFFERED: '已发送配置', APPLIED: '设备已生效', FAILED: '同步失败', APPLIED_WITH_WARNINGS: '已生效，部分采集异常' }
@@ -106,6 +107,7 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
       {!configuration && <p role="alert">保存的配置无法读取。请联系管理员，不会以空配置覆盖。</p>}
       <p className="boundary-note">{runtime?.reported_at ? `运行回报：${new Date(runtime.reported_at).toLocaleString()}；应用 ${runtime.app_version}；待入库队列 ${runtime.queue_pending} 条；${runtime.clock_valid ? '设备时钟有效' : '设备时钟待校准，不上传正式采样'}。` : '尚未收到设备运行回报。'}运行回报与配置生效、数据入库是不同状态。</p>
       <button className="secondary" disabled={!canEdit || !configuration || !snapshot.binding_current} onClick={() => configuration && setBusEditing({ configuration, revision: snapshot.desired_revision })}>设置总线通信参数</button>
+      {canEdit && configuration && <SensorAddressMaintenance gatewayId={gatewayId} configuration={configuration} ready={snapshot.binding_current && snapshot.sync_status === 'APPLIED' && snapshot.reported_revision === snapshot.desired_revision} onApplied={address => setEditing({ configuration, revision: snapshot.desired_revision, initialAddress: address })} />}
       <button className="secondary" onClick={() => setHistory({})}>查看通道历史</button>
       <div className="collection-heading"><h2>实体传感器与测点</h2><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>{onboardingModel ? '新增并选择刚发布的型号' : '新增传感器'}</button></div>
       {!models.length && <p className="boundary-note">当前没有已发布的型号模板。先到型号模板中上传说明书或手工填写并确认。</p>}
@@ -157,14 +159,14 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
     </fieldset>{error && <p role="alert" className="form-error">{error}</p>}<button className="primary" disabled={busy || !confirmed} onClick={() => { void save() }}>保存总线配置</button></AssetDialog>
 }
 
-function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: () => void }) {
+export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: () => void }) {
   const original = edit.device
   const preferred = models.find(model => templateKey(model.template) === preferredTemplateKey)
   const [modelKey, setModelKey] = useState(original ? templateKey(original.template) : preferred ? preferredTemplateKey : '')
   const [pointId, setPointId] = useState(original?.point_id ?? '')
   const [newPoint, setNewPoint] = useState('')
   const [createdPoints, setCreatedPoints] = useState<Point[]>([])
-  const [address, setAddress] = useState(original?.modbus_address ?? 1)
+  const [address, setAddress] = useState(original?.modbus_address ?? edit.initialAddress ?? 1)
   const [interval, setInterval] = useState(original?.interval_seconds ?? 30)
   const [enabled, setEnabled] = useState(original?.enabled ?? true)
   const [selected, setSelected] = useState<string[]>(original?.channels.filter(c => c.enabled).map(c => c.channel_key) ?? preferred?.template.outputs.map(o => o.channel_key) ?? [])
