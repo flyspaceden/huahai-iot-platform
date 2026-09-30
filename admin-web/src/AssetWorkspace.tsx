@@ -43,7 +43,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     values: { station_id: value(g.stationId), serial_no: g.serialNo === '—' ? '' : g.serialNo },
     cells: [stationName(g.stationCode), g.serialNo, states[g.rawStatus ?? ''] ?? '状态待核验', sources[g.source] ?? '来源待补充'] })) : kind === 'sensors' ? data.sensors.map(s => ({ key: s.code, label: s.metric, stationCode: s.stationCode, version: s.version,
     values: { gateway_id: value(s.gatewayId), metric_code: value(s.metricCode), modbus_address: value(s.modbusAddress), install_position: value(s.installPosition) },
-    cells: [stationName(s.stationCode), s.value, states[s.rawStatus ?? ''] ?? s.status, sources[s.source] ?? '来源待补充'] })) : data.batches.map(b => ({ key: b.id, label: b.name, stationCode: b.stationCode, version: b.version,
+    cells: [stationName(s.stationCode), historical ? `${s.value}（最后采样：${s.freshness && !Number.isNaN(Date.parse(s.freshness)) ? new Date(s.freshness).toLocaleString() : s.freshness || '时间未记录'}）` : s.value, historical && s.rawStatus === 'INACTIVE' ? '已停用' : states[s.rawStatus ?? ''] ?? s.status, sources[s.source] ?? '来源待补充'] })) : data.batches.map(b => ({ key: b.id, label: b.name, stationCode: b.stationCode, version: b.version,
     values: { station_id: value(data.stations.find(s => s.code === b.stationCode)?.id), commodity: b.species, planned_started_at: localDate(b.startedAt) }, cells: [stationName(b.stationCode), b.species, b.status, sources[b.source] ?? '来源待补充'] }))
   const filtered = items.filter(i => (allStations || !currentStationCode || i.stationCode === currentStationCode) && `${i.label} ${i.key} ${i.cells.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)

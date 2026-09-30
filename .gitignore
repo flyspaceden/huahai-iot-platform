@@ -27,4 +27,5 @@ outputs/
 *密码本*
 *.token
 *.password
+/output/sensor-inventory-20260930/
 /firmware/ed1_v1/device_config.py

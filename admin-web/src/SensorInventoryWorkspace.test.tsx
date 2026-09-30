@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import SensorInventoryWorkspace from './SensorInventoryWorkspace'
+import SensorInventoryWorkspace, { currentSensorReading } from './SensorInventoryWorkspace'
 import type { AdminSnapshot, Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -12,6 +12,12 @@ const state = { payload: JSON.stringify(config), desired_revision: 13, reported_
 const reading = { channel_id: 'temp', asset_id: 'new-soil', point_id: 'p1', binding_revision: 2, config_revision: 13, observed_at_ms: Date.now(), value: 25, unit: '℃', quality: 'SUSPECT', calibration_state: 'UNVERIFIED' }
 const data = { stations: [station], gateways: [gateway], sensors: [{ code: 'legacy-soil', stationCode: 'S1', metric: '旧土壤温度', value: '28.5', rawStatus: 'INACTIVE', status: '停用', source: 'DEVICE' }], organizations: [], batches: [], protocolMetrics: [{ code: '41301', name: '土壤温度', unit: '℃' }, { code: '41302', name: '土壤湿度', unit: '%VWC' }] } as unknown as AdminSnapshot
 const renderInventory = (roles = ['PLATFORM_SUPER_ADMIN']) => render(<SensorInventoryWorkspace station={station} data={data} roles={roles} onRefresh={vi.fn()} />)
+it('停用视图允许相同绑定的最后历史采样，当前视图不使用旧版本值', () => {
+  const pack = { gateway, snapshot: state, config, readings: [{ ...reading, config_revision: 12 }], runtime: { app_version: '1.0.6', queue_pending: 0, clock_valid: true, reported_at: null, channels: [] } }
+  expect(currentSensorReading(pack, device, device.channels[0])).toBeUndefined()
+  expect(currentSensorReading(pack, device, device.channels[0], true)?.config_revision).toBe(12)
+  expect(currentSensorReading(pack, { ...device, point_id: 'another' }, device.channels[0], true)).toBeUndefined()
+})
 beforeEach(() => {
   mutate.mockReset().mockResolvedValue({ added: [], changed: ['new-soil'], removed: [] })
   read.mockReset().mockImplementation((path: string) => Promise.resolve(path.endsWith('/configuration') ? state : path.includes('sensor-model') ? { published: [{ organization_id: 'o1', model_name: '五插针', template }] } : path.includes('measurement-points') ? [{ point_id: 'p1', name: '新探头测点' }, { point_id: 'p0', name: '淘汰探头' }] : path.includes('channel-telemetry') ? [reading, { ...reading, channel_id: 'water', value: 100, unit: '%VWC' }, { ...reading, config_revision: 12, value: 999, observed_at_ms: Date.now() + 1000 }] : { channels: [{ channel_id: 'temp', status: 'OK' }] }))

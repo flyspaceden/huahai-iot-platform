@@ -13,8 +13,8 @@ const stamp = (ms: number) => new Date(ms).toLocaleString()
 const syncLabels: Record<string, string> = { APPLIED: '设备已生效', APPLIED_WITH_WARNINGS: '已生效，部分采集异常', WAITING_DEVICE: '等待设备同步', OFFERED: '等待设备确认', FAILED: '同步失败', NOT_CONFIGURED: '尚未配置' }
 const readLabels: Record<string, string> = { OK: '最近读取正常', TIMEOUT: '读取超时', READ_ERROR: '读取异常', DISABLED: '设备已停用' }
 
-export function currentSensorReading(pack: Pack, device: PhysicalSensor, channel: PhysicalSensor['channels'][number]) {
-  return pack.readings.filter(r => r.channel_id === channel.channel_id && r.asset_id === device.asset_id && r.point_id === device.point_id && r.binding_revision === channel.binding_revision && r.config_revision === pack.snapshot.reported_revision)
+export function currentSensorReading(pack: Pack, device: PhysicalSensor, channel: PhysicalSensor['channels'][number], historical = false) {
+  return pack.readings.filter(r => r.channel_id === channel.channel_id && r.asset_id === device.asset_id && r.point_id === device.point_id && r.binding_revision === channel.binding_revision && (r.config_revision === pack.snapshot.reported_revision || historical && pack.snapshot.reported_revision !== null && r.config_revision <= pack.snapshot.reported_revision))
     .sort((a, b) => b.observed_at_ms - a.observed_at_ms)[0]
 }
 
@@ -93,7 +93,7 @@ export default function SensorInventoryWorkspace({ station, data, roles, onRefre
         <td>{enabled(device) ? `目标采样周期 ${device.interval_seconds} 秒` : '已停用'}<small className="asset-code">{syncLabels[pack.snapshot.sync_status] ?? '同步状态待核对'} · 目标 {pack.snapshot.desired_revision} / 实际 {pack.snapshot.reported_revision ?? '未回报'}</small></td>
         <td>{device.channels.filter(c => view === 'inactive' || c.enabled).map(channel => {
           const output = device.template.outputs.find(o => o.channel_key === channel.channel_key)
-          const reading = currentSensorReading(pack, device, channel)
+          const reading = currentSensorReading(pack, device, channel, view === 'inactive')
           const runtime = pack.runtime?.channels?.find(c => c.channel_id === channel.channel_id)
           const stale = reading && Date.now() - reading.observed_at_ms > Math.max(90000, device.interval_seconds * 3000)
           return <div className="inventory-reading" key={channel.channel_id}><strong>{data.protocolMetrics.find(m => Number(m.code) === output?.metric_code)?.name ?? `指标 ${output?.metric_code}`}：{reading ? `${reading.value} ${reading.unit}` : '尚无当前绑定读数'}</strong>{reading && <small>{view === 'inactive' ? '最后采样' : '采样时间'}：{stamp(reading.observed_at_ms)}{stale ? ' · 较早读数' : ''} · {reading.quality === 'SUSPECT' ? '质量存疑' : reading.quality === 'GOOD' ? '质量合格' : '质量待核验'}</small>}<small>{runtime ? readLabels[runtime.status] ?? '读取状态待核对' : '尚未回报读取状态'}{runtime?.reported_at ? ` · ${new Date(runtime.reported_at).toLocaleString()}` : ''}</small></div>
