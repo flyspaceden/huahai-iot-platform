@@ -39,7 +39,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
   const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ key: s.code, label: s.name, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), latitude: value(s.latitude), longitude: value(s.longitude) },
-    cells: [s.organization, states[s.status] ?? s.status, sources[s.source] ?? '来源待补充'] })) : kind === 'gateways' ? data.gateways.map(g => ({ key: g.code, label: g.code, stationCode: g.stationCode, version: g.version,
+    cells: [s.organization, states[s.status] ?? s.status, sources[s.source] ?? '来源待补充'] })) : kind === 'gateways' ? data.gateways.map(g => ({ key: g.code, label: g.name || g.code, stationCode: g.stationCode, version: g.version,
     values: { station_id: value(g.stationId), serial_no: g.serialNo === '—' ? '' : g.serialNo },
     cells: [stationName(g.stationCode), g.serialNo, states[g.rawStatus ?? ''] ?? '状态待核验', sources[g.source] ?? '来源待补充'] })) : kind === 'sensors' ? data.sensors.map(s => ({ key: s.code, label: s.metric, stationCode: s.stationCode, version: s.version,
     values: { gateway_id: value(s.gatewayId), metric_code: value(s.metricCode), modbus_address: value(s.modbusAddress), install_position: value(s.installPosition) },

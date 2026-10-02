@@ -1,0 +1,11 @@
+.gateway-onboarding .page-title{display:flex;gap:16px;justify-content:space-between;align-items:flex-start}
+.onboarding-fields{display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:20px 0}
+.onboarding-fields label{display:grid;gap:8px;flex:1;min-width:180px}
+.onboarding-fields input,.onboarding-fields select{min-height:44px;padding:10px;border:1px solid #aebdb5;color:#173b33;background:white;font:inherit}
+.onboarding-current{border-left:4px solid #2e6f56;padding:8px 24px;margin:24px 0;max-width:960px}
+.onboarding-state{font-size:22px;font-weight:650;color:#173b33}
+.onboarding-steps{display:flex;flex-wrap:wrap;gap:12px 36px;padding-left:24px;color:#526c64;line-height:1.8}
+.onboarding-confirm{display:flex;gap:10px;align-items:start;margin:18px 0;line-height:1.7}
+.gateway-onboarding button{margin-right:12px;margin-bottom:12px}
+.gateway-onboarding button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:760px){.gateway-onboarding .page-title{flex-direction:column}.onboarding-fields{display:grid;grid-template-columns:1fr}.onboarding-current{padding:8px 14px}.onboarding-steps{display:block}}

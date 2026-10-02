@@ -721,6 +721,8 @@ class _PostgresAdminCore:
             firmware_version=value.get("firmware_version"),
             auth_status=GatewayStatus(str(value["auth_status"])),
             version=int(value["version"]),
+            display_name=value.get("display_name"),
+            install_position=value.get("install_position"),
         )
 
     @staticmethod

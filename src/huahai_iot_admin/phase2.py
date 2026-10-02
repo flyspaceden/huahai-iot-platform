@@ -217,7 +217,7 @@ def _station_json(item: StationRecord) -> dict[str, object]:
 
 
 def _gateway_json(item: GatewayRecord) -> dict[str, object]:
-    return {
+    value = {
         "gateway_id": item.gateway_id,
         "station_id": item.station_id,
         "gateway_code": item.gateway_code,
@@ -227,6 +227,10 @@ def _gateway_json(item: GatewayRecord) -> dict[str, object]:
         "auth_status": _enum(item.auth_status),
         "version": item.version,
     }
+
+    if item.display_name is not None:
+        value.update(display_name=item.display_name, install_position=item.install_position)
+    return value
 
 
 def _credential_json(item: GatewayCredentialRecord) -> dict[str, object]:

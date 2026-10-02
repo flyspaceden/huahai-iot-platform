@@ -468,3 +468,100 @@ def test_app_manifest_and_file_limits_and_paths_are_distinct_from_config():
     assert "import pathlib" not in source
     assert "import json" not in source
     assert "import stat" not in source
+
+class LTE:
+    def __init__(self):
+        self.enabled = []; self.dials = 0; self.connected = False; self.code = 0
+    def active(self, value):
+        self.enabled.append(value)
+    def connect_unb(self):
+        self.dials += 1
+    def isconnected(self):
+        return self.connected
+    def status(self):
+        return self.code
+
+
+def lte_runtime():
+    clock = Clock()
+    wlan = WLAN()
+    modem = LTE()
+    network = Network(wlan)
+    network.LTE = lambda: modem
+    config = type('LTEConfig', (Config,), {'NETWORK_MODE': 'LTE', 'WIFI_SSID': '', 'WIFI_PASSWORD': ''})
+    runtime = network_runtime.Runtime(config, network_module=network, time_module=clock,
+                                     ntptime_module=NTP(clock))
+    return runtime, clock, modem, wlan
+
+
+def test_lte_initialization_waits_and_never_uses_blocking_dial_or_wifi_secrets():
+    runtime, clock, modem, wlan = lte_runtime()
+    assert runtime.prepare() is False
+    assert modem.enabled == [True] and modem.dials == 0
+    clock.sleep_ms(1000)
+    modem.code = 6  # Actual board observed False with successful transport.
+    assert runtime.prepare() is True
+    assert runtime.network_connected is True
+    assert modem.dials == 1 and wlan.connect_calls == []
+    for _ in range(3):
+        runtime.prepare()
+    assert modem.enabled == [True] and modem.dials == 1
+
+
+def test_lte_deadline_has_backoff_and_disables_failed_attempt():
+    runtime, clock, modem, _ = lte_runtime()
+    runtime.prepare(); clock.sleep_ms(1000); runtime.prepare()
+    clock.sleep_ms(60000)
+    assert runtime.prepare() is False
+    assert modem.enabled == [True, False]
+    runtime.prepare()
+    assert modem.enabled == [True, False]
+    clock.sleep_ms(60000); runtime.prepare()
+    assert modem.enabled == [True, False, True]
+
+
+def test_disabled_lte_upload_never_activates_modem():
+    runtime, _, modem, _ = lte_runtime()
+    runtime.config.UPLOAD_ENABLED = False
+    with pytest.raises(network_runtime.NetworkRuntimeError, match='UPLOAD_DISABLED'):
+        runtime.prepare()
+    assert modem.enabled == []
+
+class WrapClock(Clock):
+    def ticks_add(self, tick, amount):
+        return (tick + amount) % (1 << 30)
+    def ticks_diff(self, current, previous):
+        half = 1 << 29
+        return (current - previous + half) % (1 << 30) - half
+    def sleep_ms(self, amount):
+        self.tick = self.ticks_add(self.tick, amount)
+
+
+def test_lte_high_uptime_and_wrap_do_not_reuse_expired_ready_deadline():
+    runtime, _, modem, _ = lte_runtime()
+    clock = WrapClock(); clock.tick = (1 << 30) - 500
+    runtime.clock = clock
+    runtime.ntptime_module = NTP(clock)
+    runtime.prepare()
+    assert modem.enabled == [True]
+    clock.sleep_ms(1000); modem.code = 6; runtime.prepare()
+    assert runtime.lte_phase == 'READY'
+    clock.sleep_ms((1 << 29) + 2000)
+    modem.code = 7
+    runtime.prepare()
+    assert runtime.lte_phase == 'CONNECTING' and modem.dials == 2
+
+
+def test_lte_transport_recovery_ignores_auth_and_certificate_errors():
+    runtime, clock, modem, _ = lte_runtime()
+    runtime.prepare(); clock.sleep_ms(1000); modem.code = 6; runtime.prepare()
+    for error in (OSError(-9984), OSError('MQTT authentication error')):
+        runtime.transport_failure(error)
+    assert runtime.lte_phase == 'READY'
+    for _ in range(2):
+        runtime.transport_failure(OSError(116))
+    assert modem.enabled == [True]
+    runtime.transport_success()
+    for _ in range(3):
+        runtime.transport_failure(OSError(116))
+    assert runtime.lte_phase == 'OFF' and modem.enabled == [True, False]

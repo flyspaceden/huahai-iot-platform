@@ -1,0 +1,32 @@
+[Unit]
+Description=Huahai private gateway first-install delivery candidate
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# Privileged file ownership bridge; the admin process cannot read the vaults.
+User=root
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+EnvironmentFile=/etc/huahai-gateway-onboarding/onboarding.env
+RuntimeDirectory=huahai-gateway-onboarding
+RuntimeDirectoryMode=0750
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python /opt/huahai-iot-platform/scripts/run_gateway_onboarding_service.py --socket /run/huahai-gateway-onboarding/delivery.sock --socket-group huahai-iot-admin --mqtt-directory /var/lib/huahai-mqtt-provisioner/credentials --control-directory /var/lib/huahai-sensor-config/control/keys --config-template /opt/huahai-iot-platform/firmware/ed1_v2/config.example.py
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/huahai-sensor-config/control/keys
+
+[Install]
+WantedBy=multi-user.target

@@ -16,6 +16,8 @@ import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
 import SensorInventoryWorkspace from './SensorInventoryWorkspace'
 import SensorTemplateWorkspace from './SensorTemplateWorkspace'
 import GatewayApplicationWorkspace from './GatewayApplicationWorkspace'
+import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
+import GatewayOnboardingPortal from './GatewayOnboardingPortal'
 import { UserWorkspace } from './UserWorkspace'
 import ProtocolWorkspace from './ProtocolWorkspace'
 import { CalibrationWorkspace } from './CalibrationWorkspace'
@@ -27,7 +29,7 @@ const RealAquacultureWorkspace = lazy(() =>
   import('./RealAquacultureWorkspace').then((module) => ({ default: module.RealAquacultureWorkspace }))
 )
 
-type Page = 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
+type Page = 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
 type Detail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string } | null
 const AdminRoleContext = createContext<string[]>([])
 const ServerBindingContext = createContext<Record<string, Record<string, unknown>>>({})
@@ -43,7 +45,7 @@ const sessionEnded = (reason: unknown) => {
 const nav: Array<{ group: string; entries: Array<[Page, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
   { group: '组织与权限', entries: [['identity', '用户、角色与会话'], ['organizations', '经营主体']] },
-  { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '传感器型号模板'], ['gateway-apps', '采集程序升级']] },
+  { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['gateway-onboarding', '新增网关接入'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '传感器型号模板'], ['gateway-apps', '采集程序升级']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
   { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
@@ -698,6 +700,8 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
     <AssetWorkspace key={`stations-${selectedStation?.code}`} kind="stations" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} maintenance={key => <MutationPanel title="变更基地状态" path={`/stations/${encodeURIComponent(key)}/transition`} version={data.stations.find(s => s.code === key)?.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'MAINTENANCE'] }]} highRisk impact="更改所选基地档案状态，不代表设备已在线" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} />} />
   ) : page === 'gateways' ? (
     <AssetWorkspace key={`gateways-${selectedStation?.code}`} kind="gateways" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} maintenance={key => <><p>真实设备认证接入仍需单独配置。已有批准申请由系统关联，不手填申请编号或校验码。</p><MutationPanel title="隔离网关" path={`/gateways/${encodeURIComponent(key)}/quarantine`} version={data.gateways.find(g => g.code === key)?.version} fields={[{ name: 'reason', label: '隔离原因', required: true }]} highRisk impact="暂停所选网关接入解释" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} />{['activate', 'revoke'].map(action => <MutationPanel key={action} title={action === 'activate' ? '应用网关激活申请' : '应用网关撤销申请'} path={`/gateways/${key}/${action}`} fields={[{ name: 'change_request_id', label: '批准申请', required: true }, { name: 'payload_hash', label: '系统内容绑定', required: true }]} highRisk impact="执行已有批准申请" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'])} onSuccess={onRefresh} />)}</>} />
+  ) : page === 'gateway-onboarding' ? (
+    <GatewayOnboardingWorkspace station={selectedStation} roles={user.roles} onReady={() => { onRefresh(); setPage('sensor-config') }} />
   ) : page === 'mqtt' ? (
     <MqttWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensor-config' ? (
@@ -758,6 +762,7 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
 
 export default function App() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null)
+  const gatewayRoute = window.location.pathname === '/gateway-onboarding'
   const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
   const [data, setData] = useState<AdminSnapshot | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -798,7 +803,7 @@ export default function App() {
     return () => { active = false }
   }, [])
   useEffect(() => {
-    if (!user || screenRoute) {
+    if (!user || screenRoute || gatewayRoute) {
       hasSnapshot.current = false
       return
     }
@@ -859,6 +864,7 @@ export default function App() {
   const logout = async () => {
     try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }
+  if (gatewayRoute) return <GatewayOnboardingPortal user={user} onLogout={logout} />
   if (screenRoute) return <ScreenWorkspace user={user} onLogout={logout} />
   if (loadError) return <EmptyState title="管理数据暂不可用" description={`加载失败：${loadError}`} onRetry={() => setLoadAttempt((value) => value + 1)} />
   if (!data) return <main className="loading">{adminApi.mode === 'demo' ? '正在读取受控演示数据…' : '正在读取授权管理数据…'}</main>

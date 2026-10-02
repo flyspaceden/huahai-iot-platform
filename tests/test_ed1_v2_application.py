@@ -1969,3 +1969,28 @@ def test_app_release_desired_wire_downloads_manifest_stages_files_and_reports_tr
     # TRIAL_BOOT only after selecting and actually starting the candidate.
     assert reports and reports[-1][2] == "REBOOT_PENDING"
     assert transport.calls == [(offer.manifest_path, None), ("application.py", None)]
+
+
+def test_application_starts_network_after_soft_reset_at_high_chip_uptime(tmp_path,monkeypatch):
+    class HighClock(Clock):
+        def __init__(self):
+            super().__init__();self.tick=(1<<29)+1000
+        def ticks_add(self,tick,amount):return (tick+amount)%(1<<30)
+        def ticks_diff(self,current,previous):return (current-previous+(1<<29))%(1<<30)-(1<<29)
+    monkeypatch.setitem(make_app.__globals__,'Clock',HighClock)
+    app,clock,runtime,*_=make_app(tmp_path)
+    app._prepare(clock.ticks_ms())
+    assert app.clock_trusted is True
+
+
+def test_onboarding_proof_binds_version_boot_nonce_capacity_and_timestamp(tmp_path):
+    import hmac
+    app,clock,runtime,*_=make_app(tmp_path,client=Client())
+    app.onboarding={'session_id':'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa','install_nonce':'b'*48}
+    app.app_package_sha256='a'*64
+    assert app._connect(0)=='CONNECTED'
+    messages=[raw for topic,raw,*_ in app.client.published if topic.endswith(b'/hello')]
+    caps=messages[0]['capabilities'];proof=caps['onboarding_proof']
+    parts=['HH-GATEWAY-ONBOARDING-v1',proof['session_id'],proof['install_nonce'],NODE,'1',BOOT_ID,NONCE,
+           app.app_version,'a'*64,'16','64',str(proof['observed_at_ms']),'UNKNOWN']
+    assert proof['signature']==hmac.new(KEY,'\n'.join(parts).encode(),hashlib.sha256).hexdigest()

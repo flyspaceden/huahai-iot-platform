@@ -1,0 +1,198 @@
+"""Scoped onboarding routes. Long-lived secrets stay in the private delivery service."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+from fastapi import Request
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+
+from .metadata_repository import MetadataRepositoryError
+from .models import SystemRole
+
+ROLES = {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN, SystemRole.STATION_OPERATOR}
+
+
+class Begin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    gateway_id: UUID | None = None
+    station_id: UUID | None = None
+    serial_no: str | None = Field(default=None, max_length=128)
+    name: str = Field(min_length=1, max_length=120)
+    install_position: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def target(self):
+        if (self.gateway_id is None) == (self.station_id is None):
+            raise ValueError("Choose exactly one target")
+        return self
+
+
+class Mutation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: StrictInt = Field(ge=1)
+
+
+class Probe(Mutation):
+    hardware: Literal["ED1-V2"]
+    vendor_firmware: Literal["2.1.6"]
+    uid: str = Field(pattern=r"^[0-9a-f]{12,64}$")
+    free_bytes: StrictInt = Field(ge=0, le=2**32)
+    existing_identity: StrictBool
+    previous_session_id: UUID | None = None
+
+
+class Prepare(Mutation):
+    bundle_id: UUID
+
+
+class Delivery(Mutation):
+    delivery_token: str = Field(pattern=r"^[A-Za-z0-9_-]{43,128}$")
+
+
+class Report(Mutation):
+    success: StrictBool
+
+
+class OnboardingRepository:
+    def __init__(self, repository: Any):
+        self.repo = repository
+
+    def call(self, action, function, params=(), *, write=False):
+        try:
+            return self.repo._protected_rpc(action, "SELECT admin_rpc." + function, params, write=write)
+        except MetadataRepositoryError as error:
+            cause = error.__cause__
+            if getattr(cause, "sqlstate", None) in {"42883", "42P01"}:
+                raise MetadataRepositoryError(
+                    503, "ONBOARDING_NOT_CONFIGURED", "网关接入服务尚未配置。"
+                ) from error
+            raise
+
+    def begin(self, gateway, name, position, key, trace):
+        return self.call(
+            "gateway.update",
+            "gateway_onboarding_begin(%s::uuid,%s,%s,%s,%s::uuid)",
+            (gateway, name, position, key, trace),
+            write=True,
+        )
+
+    def create(self, station, name, position, serial, key, trace):
+        return self.call(
+            "gateway.create",
+            "gateway_onboarding_create(%s::uuid,%s,%s,%s,%s,%s::uuid)",
+            (station, name, position, serial, key, trace),
+            write=True,
+        )
+
+    def get(self, session):
+        return self.call("gateway.read", "gateway_onboarding_get(%s::uuid)", (session,))
+
+    def list(self, station):
+        return self.call("gateway.read", "gateway_onboarding_list(%s::uuid)", (station,))
+
+    def bundles(self):
+        return self.call("gateway.read", "gateway_install_bundles()")
+
+    def mutate(self, session, version, operation, body, key, trace):
+        return self.call(
+            "gateway.update",
+            "gateway_onboarding_mutate(%s::uuid,%s,%s,%s::jsonb,%s,%s::uuid)",
+            (session, version, operation, Jsonb(body), key, trace),
+            write=True,
+        )
+
+
+def install_onboarding_routes(
+    app, *, repository, delivery_client, authenticated_dependency, write_dependency, api_error, success
+):
+    prefix = "/api/iot/admin/v1"
+
+    async def invoke(method, *args):
+        try:
+            return await asyncio.to_thread(method, *args)
+        except MetadataRepositoryError as error:
+            raise api_error(
+                error.status_code, error.reason_code, "网关接入请求未完成，请核对页面状态。"
+            ) from error
+        except Exception as error:
+            raise api_error(503, "ONBOARDING_UNAVAILABLE", "网关接入服务暂不可用。") from error
+
+    def context(request, principal):
+        if not principal.user.roles & ROLES:
+            raise api_error(403, "ROLE_FORBIDDEN", "当前账号不能接入网关。")
+        key = request.headers.get("Idempotency-Key", "")
+        if not key or len(key) > 256 or any(ord(c) < 33 or ord(c) > 126 for c in key):
+            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "请使用有效请求编号重试。")
+        return hashlib.sha256(key.encode()).hexdigest(), str(uuid4())
+
+    @app.get(prefix + "/gateway-install-bundles")
+    async def bundles(request: Request, principal=authenticated_dependency):
+        return success(request, await invoke(repository.bundles))
+
+    @app.get(prefix + "/gateway-onboardings")
+    async def listing(request: Request, station_id: UUID, principal=authenticated_dependency):
+        return success(request, await invoke(repository.list, str(station_id)))
+
+    @app.get(prefix + "/gateway-onboardings/{session_id}")
+    async def get(session_id: UUID, request: Request, principal=authenticated_dependency):
+        return success(request, await invoke(repository.get, str(session_id)))
+
+    @app.post(prefix + "/gateway-onboardings")
+    async def begin(body: Begin, request: Request, principal=write_dependency):
+        key, trace = context(request, principal)
+        if body.station_id is not None:
+            state = await invoke(
+                repository.create,
+                str(body.station_id),
+                body.name,
+                body.install_position,
+                body.serial_no,
+                key,
+                trace,
+            )
+        else:
+            state = await invoke(
+                repository.begin, str(body.gateway_id), body.name, body.install_position, key, trace
+            )
+        return success(request, state, status_code=201)
+
+    async def mutation(session_id, body, operation, request, principal):
+        key, trace = context(request, principal)
+        if request.headers.get("If-Match", "").strip('"') != str(body.expected_version):
+            raise api_error(409, "VERSION_CONFLICT", "接入版本不一致，请刷新。")
+        value = body.model_dump(mode="json", exclude={"expected_version"})
+        return await invoke(
+            repository.mutate, str(session_id), body.expected_version, operation, value, key, trace
+        )
+
+    @app.post(prefix + "/gateway-onboardings/{session_id}/probe")
+    async def probe(session_id: UUID, body: Probe, request: Request, principal=write_dependency):
+        return success(request, await mutation(session_id, body, "probe", request, principal))
+
+    @app.post(prefix + "/gateway-onboardings/{session_id}/prepare")
+    async def prepare(session_id: UUID, body: Prepare, request: Request, principal=write_dependency):
+        return success(request, await mutation(session_id, body, "prepare", request, principal))
+
+    @app.post(prefix + "/gateway-onboardings/{session_id}/installation-report")
+    async def report(session_id: UUID, body: Report, request: Request, principal=write_dependency):
+        return success(request, await mutation(session_id, body, "installation-report", request, principal))
+
+    @app.post(prefix + "/gateway-onboardings/{session_id}/cancel")
+    async def cancel(session_id: UUID, body: Mutation, request: Request, principal=write_dependency):
+        return success(request, await mutation(session_id, body, "cancel", request, principal))
+
+    @app.post(prefix + "/gateway-onboardings/{session_id}/delivery")
+    async def delivery(session_id: UUID, body: Delivery, request: Request, principal=write_dependency):
+        state = await mutation(session_id, body, "delivery", request, principal)
+        if delivery_client is None:
+            raise api_error(503, "ONBOARDING_DELIVERY_DISABLED", "私有安装服务尚未配置。")
+        payload = await invoke(delivery_client.deliver, str(session_id), body.delivery_token)
+        response = success(request, {"session": state, "installation": payload})
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Pragma"] = "no-cache"
+        return response

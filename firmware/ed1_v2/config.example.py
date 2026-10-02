@@ -25,6 +25,9 @@ UART_DATA_BITS = 8
 UART_PARITY = "N"
 UART_STOP_BITS = 1
 
+NETWORK_MODE = "WIFI"  # LTE for a reviewed ED1 V2 profile
+LTE_APN = ""  # Only fill a carrier-supplied APN when required
+
 WIFI_SSID = "填写现场Wi-Fi"
 WIFI_PASSWORD = "填写现场Wi-Fi密码"
 MQTT_HOST = "iot-admin.huahainongke.com"
@@ -54,9 +57,12 @@ TEST_ITERATIONS = None
 def validate():
     """Fail closed on placeholders and unsafe endpoint/configuration values."""
     values = (
-        NODE_ID, WIFI_SSID, WIFI_PASSWORD, MQTT_CLIENT_ID,
-        MQTT_USERNAME, MQTT_PASSWORD, VENDOR_FIRMWARE,
+        NODE_ID, MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD, VENDOR_FIRMWARE,
     )
+    if NETWORK_MODE not in ("WIFI", "LTE"):
+        raise ValueError("unsupported network mode")
+    if NETWORK_MODE == "WIFI":
+        values += (WIFI_SSID, WIFI_PASSWORD)
     if any(type(value) is not str or not value or value.startswith("replace-") or value.startswith("填写")
            for value in values):
         raise ValueError("fill private ED1 V2 configuration placeholders")
@@ -67,7 +73,7 @@ def validate():
             raise ValueError("control key must be hexadecimal")
     if type(CONTROL_EPOCH) is not int or CONTROL_EPOCH < 1:
         raise ValueError("positive control epoch required")
-    if HARDWARE != "ED1-V1" or CONFIG_SCHEMA != "HH-CONFIG-v1":
+    if HARDWARE not in ("ED1-V1", "ED1-V2") or CONFIG_SCHEMA != "HH-CONFIG-v1":
         raise ValueError("unexpected ED1 compatibility profile")
     if MQTT_HOST != "iot-admin.huahainongke.com" or MQTT_PORT != 8883:
         raise ValueError("unexpected MQTT endpoint")
