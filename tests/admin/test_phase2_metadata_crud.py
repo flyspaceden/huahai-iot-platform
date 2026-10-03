@@ -225,6 +225,13 @@ def test_station_address_preserves_old_request_hash_and_conflicts_on_changed_add
     first = client.post(f"{API_PREFIX}/stations", json=addressed, headers=_post_headers(headers, "address-key"))
     assert first.status_code == 201 and first.json()["data"]["address_detail"] == addressed["address_detail"]
     assert first.json()["data"]["status"] == "INACTIVE"
+    # Creation and reads use separate serializers; both must retain persisted addresses.
+    station_id = first.json()["data"]["station_id"]
+    listed = client.get(f"{API_PREFIX}/stations").json()["data"]
+    assert next(s for s in listed if s["station_id"] == station_id)["address_detail"] == addressed["address_detail"]
+    assert "address_detail" not in next(s for s in listed if s["station_id"] == "station-a")
+    detail = client.get(f"{API_PREFIX}/stations/{station_id}")
+    assert detail.status_code == 200 and detail.json()["data"]["address_detail"] == addressed["address_detail"]
     conflict = client.post(f"{API_PREFIX}/stations", json={**addressed, "address_detail": "二号塘路9号"}, headers=_post_headers(headers, "address-key"))
     assert conflict.status_code == 409
     invalid = client.post(f"{API_PREFIX}/stations", json={**body, "address_detail": "长" * 513}, headers=_post_headers(headers, "too-long"))

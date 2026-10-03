@@ -286,7 +286,7 @@ def _organization_json(item: OrganizationRecord) -> dict[str, Any]:
 
 
 def _station_json(item: StationRecord) -> dict[str, Any]:
-    return {
+    result = {
         "station_id": item.station_id,
         "organization_id": item.organization_id,
         "station_code": item.station_code,
@@ -309,6 +309,9 @@ def _station_json(item: StationRecord) -> dict[str, Any]:
         "demo_capabilities": item.demo_capabilities,
         "version": item.version,
     }
+    if item.address_detail is not None:
+        result["address_detail"] = item.address_detail
+    return result
 
 
 def _user_json(user: AdminUser) -> dict[str, Any]:

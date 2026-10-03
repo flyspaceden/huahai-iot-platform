@@ -43,3 +43,8 @@ IoT 成功回执 `STATION_IOT_DEPLOY_PASS_EXISTING_STATE_UNCHANGED`；新迁移 
 网站成功回执 `STATION_EDGE_DEPLOY_PASS`；备份 `/data/backups/huahai-station-address-20261002-edge/index-before.html`。管理 API、MQTT 入库、配置分发、配置下载、自助接入服务均 active。匿名基地/安装包仍 401。正式登录后入口 HTML 与生产构建精确相同；基地、主体、模板、网关及旧网关 configuration/runtime-status/address-changes/channel-telemetry 共 10 项读取通过。生产测试档案创建数为 0，地址写入与重放在隔离 PostgreSQL 验证。
 
 正式浏览器显示“先选择所属基地”“新建基地”、省/市/区县过滤与详细地址搜索；新建表单省市区与详细地址可用，已在正式浏览器依次选择广东省／阳江市／阳东区，未填写或提交新基地。按广东省／阳江市及“联调点”搜索，正式列表返回 1 个原授权基地，旧短地区名也可匹配。正式截图保存于忽略的 `runtime/station-address/online-create-base.png` 与 `online-address-filter.png`。原 V1 的身份、程序和 13/13 配置保持，本轮仍不代表新 V2 已安装或新传感器数据已上传。部署与无凭据变更记录已即时更新本地忽略的运维记录。
+
+
+### 首次真实建档后的读取修复
+
+用户创建“阳江永兴水产”后，真实数据库已有详细地址，但 GET 列表/详情沿用 `api.py` 独立 JSON 序列化函数，遗漏 `address_detail`。先前 POST/PATCH 与数据库列表测试不足以覆盖这一层。只补 GET 共用序列化中的非空地址输出，旧空记录结构保持；建档/读取/RBAC 21 项、独立只读审查通过。已精确热修单文件，服务器 SHA `4fa9c98707bfd98ab3d69ea7009a26284922803be90305af51eedc56d86a1cd6`，备份 `/data/backups/huahai-station-address-read-fix-20261002/`。正式授权 GET 列表和详情都返回“广东省／阳江市／江城区／阳江平岗农场”，状态仍 INACTIVE；没有改写用户基地或设备。
