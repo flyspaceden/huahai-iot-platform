@@ -22,7 +22,7 @@ from huahai_iot_admin import (
 from huahai_iot_admin.api import API_PREFIX, SESSION_COOKIE
 from huahai_iot_admin.generated_codes import generated_code
 from huahai_iot_admin.models import AdminSession
-from huahai_iot_admin.security import token_hash
+from huahai_iot_admin.security import canonical_json_hash, token_hash
 
 ORIGIN = "https://admin.test"
 NOW = datetime(2026, 9, 2, 12, 0, tzinfo=UTC)
@@ -202,6 +202,33 @@ def test_generated_identifier_namespaces_are_stable_and_distinct() -> None:
         ("idempotency_key", "request-2"),
     ]:
         assert generated_code(**{**values, field: replacement}) != code
+
+
+def test_station_address_preserves_old_request_hash_and_conflicts_on_changed_address() -> None:
+    repo = _repository()
+    client, headers = _client(_app(repo), repo, "platform")
+    body = {"organization_id": "org-a", "station_code": "LEGACY", "name": "旧请求", "station_type": "LAB"}
+    key = "legacy-station-retry"
+    response = client.post(f"{API_PREFIX}/stations", json=body, headers=_post_headers(headers, key))
+    assert response.status_code == 201
+    identity = ("platform", f"station.create|{API_PREFIX}/stations", token_hash(key))
+    old_body = {**body, "subtype": None, "province": None, "city": None, "district": None,
+                "latitude": None, "longitude": None}
+    old_hash = canonical_json_hash({"route": identity[1], "target": "LEGACY", "body": old_body})
+    saved_hash, saved_value = repo._idempotency[identity]
+    assert saved_hash == old_hash
+    # Seed the exact pre-address request digest, then retry through the new endpoint.
+    repo._idempotency[identity] = (old_hash, saved_value)
+    again = client.post(f"{API_PREFIX}/stations", json=body, headers=_post_headers(headers, key))
+    assert again.status_code == 201 and again.json()["data"] == response.json()["data"]
+    addressed = {**body, "station_code": "ADDRESSED", "address_detail": "一号塘路9号"}
+    first = client.post(f"{API_PREFIX}/stations", json=addressed, headers=_post_headers(headers, "address-key"))
+    assert first.status_code == 201 and first.json()["data"]["address_detail"] == addressed["address_detail"]
+    assert first.json()["data"]["status"] == "INACTIVE"
+    conflict = client.post(f"{API_PREFIX}/stations", json={**addressed, "address_detail": "二号塘路9号"}, headers=_post_headers(headers, "address-key"))
+    assert conflict.status_code == 409
+    invalid = client.post(f"{API_PREFIX}/stations", json={**body, "address_detail": "长" * 513}, headers=_post_headers(headers, "too-long"))
+    assert invalid.status_code == 422
 
 
 def test_generated_business_codes_replay_and_preserve_creation_guards() -> None:

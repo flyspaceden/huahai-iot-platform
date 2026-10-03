@@ -9,3 +9,12 @@
 .gateway-onboarding button{margin-right:12px;margin-bottom:12px}
 .gateway-onboarding button:disabled{opacity:.55;cursor:not-allowed}
 @media(max-width:760px){.gateway-onboarding .page-title{flex-direction:column}.onboarding-fields{display:grid;grid-template-columns:1fr}.onboarding-current{padding:8px 14px}.onboarding-steps{display:block}}
+
+.gateway-base-picker{border-bottom:1px solid #c6d1ca;padding:16px 0 22px;margin-bottom:24px}
+.gateway-base-picker header{display:flex;justify-content:space-between;gap:24px;align-items:start}
+.gateway-base-picker h1{font-size:26px;margin-top:0}.gateway-base-picker p{color:#526c64;line-height:1.7}
+.gateway-base-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 1.5fr;gap:16px;margin:18px 0}
+.gateway-base-picker label{display:grid;gap:8px}.gateway-base-picker input,.gateway-base-picker select{min-height:44px;padding:10px;font:inherit;border:1px solid #aebdb5;background:white;color:#173b33;min-width:0;width:100%;box-sizing:border-box}
+.gateway-base-choice{max-width:100%}.station-address-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.station-address-fields{margin:18px 0}.station-address-fields h3{margin:0}.station-address-detail{grid-column:1/-1}.station-address-fields small{display:block;line-height:1.6;color:#526c64;margin-top:10px}.onboarding-fields small{font-size:14px;color:#526c64;line-height:1.6}
+@media(max-width:800px){.gateway-base-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.gateway-base-filters{grid-template-columns:1fr}.gateway-base-picker header{display:block}.station-address-head{align-items:start;flex-direction:column}}

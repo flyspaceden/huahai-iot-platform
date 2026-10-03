@@ -273,6 +273,7 @@ class StationRecord:
     province: str | None = None
     city: str | None = None
     district: str | None = None
+    address_detail: str | None = None
     latitude: float | None = None
     longitude: float | None = None
     version: int = 1

@@ -69,6 +69,7 @@ class StationCreate(StrictRequest):
     province: str | None = Field(default=None, max_length=64)
     city: str | None = Field(default=None, max_length=64)
     district: str | None = Field(default=None, max_length=64)
+    address_detail: str | None = Field(default=None, max_length=512)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -80,6 +81,7 @@ class StationPatch(VersionedRequest):
     province: str | None = Field(default=None, max_length=64)
     city: str | None = Field(default=None, max_length=64)
     district: str | None = Field(default=None, max_length=64)
+    address_detail: str | None = Field(default=None, max_length=512)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -191,7 +193,7 @@ def _organization_json(item: OrganizationRecord) -> dict[str, object]:
 
 
 def _station_json(item: StationRecord) -> dict[str, object]:
-    return {
+    result = {
         "station_id": item.station_id,
         "organization_id": item.organization_id,
         "station_code": item.station_code,
@@ -214,6 +216,9 @@ def _station_json(item: StationRecord) -> dict[str, object]:
         "demo_capabilities": item.demo_capabilities,
         "version": item.version,
     }
+    if item.address_detail is not None:
+        result["address_detail"] = item.address_detail
+    return result
 
 
 def _gateway_json(item: GatewayRecord) -> dict[str, object]:
@@ -667,6 +672,9 @@ def install_phase2_routes(
         )
         require_org_scope(request, principal, payload.organization_id)
         body = stable_body(payload)
+        # 新增可选字段不改变旧建档请求的幂等摘要；显式地址仍参与摘要。
+        if payload.address_detail is None:
+            body.pop("address_detail", None)
         values = payload.model_dump()
         code = payload.station_code or generated_code(
             actor_id=principal.user.user_id,

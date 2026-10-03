@@ -369,6 +369,7 @@ class Phase2MetadataMixin:
         district: str | None,
         latitude: float | None,
         longitude: float | None,
+        address_detail: str | None = None,
         command: WriteCommand,
     ) -> WriteResult:
         def operation() -> StationRecord:
@@ -393,6 +394,7 @@ class Phase2MetadataMixin:
                 province=province,
                 city=city,
                 district=district,
+                address_detail=address_detail,
                 latitude=latitude,
                 longitude=longitude,
             )
