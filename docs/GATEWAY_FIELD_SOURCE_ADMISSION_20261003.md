@@ -14,4 +14,14 @@
 
 新范围内只对Postgres 40001/40P01写事务回滚做最多3次新事务重试，相同参数/版本/幂等键；业务拒绝、真实版本冲突、网络/设备IO不重试。源码、SQL及限定发布脚本均经独立只读审查，High/Medium已清。发布回退针对提交响应丢失重新读取登记/RPC SHA，未知状态不覆盖；3项故障注入通过。
 
-候选 SQL SHA256 `5e30b2e5fdd28fef0d7a15f474083443447c826682eb115edace280386d2fafc`；Python `gateway_onboarding.py` SHA256 `05f09af3b86db4e34cab30bd6ba3ccb9670e683e65c3bc430303b839eb2cfc79`。已通过线上精确旧RPC/源码、服务健康与迁移未应用预检。实际部署输出 FIELD_ADMISSION_DEPLOY_PASS_NO_EXISTING_STATE_CHANGE，备份 `/data/backups/huahai-gateway-field-admission-20261003/`，dump 204,442,322 字节、目录验证通过。原身份/配置/程序/基地行在迁移前后完全相同；管理API已恢复健康，入库及签发/交付不重启。实际用户prepare重试与新盒子安装、采样仍待验收。
+候选 SQL SHA256 `5e30b2e5fdd28fef0d7a15f474083443447c826682eb115edace280386d2fafc`；Python `gateway_onboarding.py` SHA256 `05f09af3b86db4e34cab30bd6ba3ccb9670e683e65c3bc430303b839eb2cfc79`。已通过线上精确旧RPC/源码、服务健康与迁移未应用预检。实际部署输出 FIELD_ADMISSION_DEPLOY_PASS_NO_EXISTING_STATE_CHANGE，备份 `/data/backups/huahai-gateway-field-admission-20261003/`，dump 204,442,322 字节、目录验证通过。原身份/配置/程序/基地行在迁移前后完全相同；管理API已恢复健康，入库及签发/交付不重启。真实安装与后续采样验收分项记录如下。
+
+## 首台新盒子的真实安装验收
+
+2026-10-03（America/New_York），用户在另一台 Mac 的 Chrome 完成设备检测、准备身份与安装，截图依次显示安装进度、等待上线和“网关已就绪”。线上数据库只读核对：基地“阳江永兴水产”，网关“华海/永兴ED1-V2-0001”（`365aab14-1781-4dfe-9a8a-ea06abe81923`），会话 `ca565f3e-66b7-4d6c-b890-47ce36761c3b` 已从 WAITING_DEVICE 转为 READY，无错误；网关授权 ACTIVE，MQTT 身份 ACTIVE / SYNCED / DEVICE，实际应用 1.1.0、应用与本地健康均 HEALTHY，ONBOARDING_PROOF 基线已建立。
+
+基地来源已按受限准入变为 DEVICE；data_truth 仍为 FIELD_UNVERIFIED，field_telemetry_verified 仍为 false。最近运行回报接收于 `2026-10-04 01:02:24.734423+08:00`，查询时距接收 14 秒：config_revision 0、channel_count 0、queue_pending 0、clock_valid true。尚无采集配置版本及通道入库记录，因此页面的“未配置 / 尚未回报”指传感器配置，不能当作安装失败，也不代表传感器已经产生数据。
+
+本次同时只读核对原 V1（ed1-yangjiang-01）：程序仍为 1.0.6 / HEALTHY，配置仍为 13/13 APPLIED。本次验收未向旧盒子发出升级或硬件命令。
+
+下一步从“实体传感器与测点”的“新增传感器”选择已发布型号、实际硬件地址和测点，检查变更后保存并同步；核对设备已生效及新鲜 STORED 读数。黄色现场维护区为独立的硬件改址入口，只有实际需要改址时才执行，不能将其视为新增传感器的必要步骤。首探头配置 ACK、持续入库与页面显示、独立供电冷启动及测量校准仍待分别验收；本轮没有重做网络出口隔离测试。
