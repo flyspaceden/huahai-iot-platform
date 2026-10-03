@@ -119,6 +119,7 @@ function Onboarding({ station, roles, onReady }: { station?: Pick<Station, 'id' 
       {!final.has(session.phase) && session.phase !== 'CANCEL_PENDING' && <>
         <p>为新盒子准备供电、SIM 和 4G 天线。选择串口前关闭 Thonny 的设备连接；检测会短暂停止盒子当前程序。</p>
         <button className="secondary" disabled={busy || !enabled || !GatewaySerial.supported()} onClick={connect}>连接并检测盒子</button>
+        {GatewaySerial.supported() && !probe && ['DRAFT', 'DETECTED'].includes(session.phase) && <p>点击后，请在 Chrome 的设备选择窗口中选中盒子串口，再点击“连接”。没有看到窗口时可退出浏览器全屏检查；此时无需重新创建档案。</p>}
         {!GatewaySerial.supported() && <p>当前浏览器不支持设备串口，请使用桌面 Chrome 打开后台。</p>}
         {probe && <p>已检测：ED1 V2，厂商固件 {probe.vendor_firmware}；剩余存储 {Math.floor(probe.free_bytes / 1024)} KiB。</p>}
         {session.phase === 'DETECTED' && <div className="onboarding-fields"><label>安装版本<select value={bundleId} disabled={busy} onChange={e => setBundleId(e.target.value)}><option value="">请选择已核验版本</option>{bundles.map(b => <option key={b.bundle_id} value={b.bundle_id}>{b.version} · ED1 V2 / 4G</option>)}</select></label><button className="primary" disabled={busy || !bundleId || !probe} onClick={() => void act(async () => { await change('prepare', { bundle_id: bundleId }) })}>准备设备身份</button></div>}

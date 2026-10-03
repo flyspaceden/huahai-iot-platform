@@ -21,7 +21,14 @@ export class GatewaySerial {
     const api = (navigator as Navigator & { serial?: SerialApi }).serial
     if (!api || !window.isSecureContext) throw new Error('请在桌面 Chrome 的安全页面中连接盒子。')
     // 必须在用户点击事件内调用，不能延迟到 API 请求完成后。
-    const port = await api.requestPort()
+    let port: SerialPort
+    try { port = await api.requestPort() }
+    catch (error) {
+      if (error && typeof error === 'object' && 'name' in error && error.name === 'NotFoundError') {
+        throw new Error('浏览器没有返回已选串口，盒子检测尚未开始。请重新点击，在设备选择窗口中选中盒子的串口后点“连接”；若没有窗口或列表为空，请保留本次档案，先核对电脑的串口识别情况。', { cause: error })
+      }
+      throw error
+    }
     await port.open({ baudRate: 115200 })
     const instance = new GatewaySerial(port)
     instance.reader = port.readable.getReader(); instance.writer = port.writable.getWriter()

@@ -15,3 +15,12 @@
 网站已输出 STATION_EDGE_PREFLIGHT_PASS / STATION_EDGE_DEPLOY_PASS。备份 `/data/backups/huahai-station-ui-20261003-edge/index-before.html` 保留原首页；没有重启管理 API 或 IoT 服务。正式登录态入口 HTML 与本次生产构建相同，10 项既有页面/API读取通过，匿名接口仍401。“阳江永兴水产”的列表/详情完整地址相同，状态仍INACTIVE；未替用户启用或停用真实基地。
 
 正式浏览器确认自定义下拉名称/地址分行、选择后完整名称地址卡，保存 `runtime/station-ui-20261003/online-selected-base.png`。正式基地页确认“档案状态”栏的开关可见且为未启用，编号缩略与复制按钮可见，完整编号仍保存在 title 中，保存 `online-base-status-copy.png`。复制的完整 writeText 参数及拒绝回退已在单元测试通过；正式按钮返回“已复制”。浏览器控制工具的虚拟剪贴板独立于页面 Clipboard API，读取为空，自动粘贴回读未作为通过证据；没有据此猜测性改写复制实现。测试未改变基地档案。
+
+
+## 串口选择无结果的中文指引
+
+用户现场Mac通过Chrome点击检测，收到requestPort的NotFoundError，且未看到设备窗口。只读设备列表存在USB串口候选 `/dev/cu.usbserial-140`；用户报告Chrome154 arm64。尚不能断言用户取消、固件故障或浏览器问题已解决，仍需本机Chrome普通窗口确认选择面板。
+
+本轮仅在requestPort阶段把NotFoundError改成中性中文，保留cause：未取得已选串口，检测未开始；可重新选设备，未见窗口/空列表则保留档案核对本机识别。SecurityError与选中后open阶段NotFound不误映射。初始DRAFT/DETECTED且无probe时提示设备选择流程，安装/READY不提示重选。
+
+44文件294项全量、15项驱动真实命令模拟/选择阶段/UI定向与API生产构建通过，独立只读源与候选审查通过。8文件静态候选SHA256 `42bf4e0b8ce11d85edca087c5e6e5afd2d8d4d544e9b81bc98614b39982271a5`；已正式静态发布 STATION_EDGE_DEPLOY_PASS，备份 `/data/backups/huahai-serial-selection-help-20261003-edge/index-before.html`。随后用户现场实际完成设备选择与ED1 V2/厂商2.1.6检测；原无窗口最初原因未据此猜测，安装/身份/数据仍另行验收。
