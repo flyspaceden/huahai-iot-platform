@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
 import GatewayStationCreate from './GatewayStationCreate'
+import GatewayStationPicker from './GatewayStationPicker'
 import type { GatewayStation } from './GatewayStationCreate'
 import { addressText, cityChoices, districtChoices, normalizeArea, provinceChoices, provinceKey } from './StationAddressFields'
 import { adminApi } from './api'
@@ -69,8 +70,9 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
           <label>按地级市筛选<select aria-label="按地级市筛选" disabled={!province} value={city} onChange={e => filter('city', e.target.value)}><option value="">全部城市</option>{cities.map(c => <option key={c.code} value={c.name}>{c.name}</option>)}{extra(cities.map(c => c.name), inProvince.map(s => s.city)).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
           <label>按区县筛选<select aria-label="按区县筛选" disabled={!city} value={district} onChange={e => filter('district', e.target.value)}><option value="">全部区县</option>{districts.map(d => <option key={d.code} value={d.name}>{d.name}</option>)}{extra(districts.map(d => d.name), inCity.map(s => s.district)).map(d => <option key={d} value={d}>{d}</option>)}</select></label>
           <label>搜索基地或地址<input aria-label="搜索基地或地址" value={query} placeholder="基地名称、村名、道路或门牌" onChange={e => { setQuery(e.target.value); select('') }} /></label>
-        </div><label className="gateway-base-choice">所属基地<select aria-label="所属基地" value={selected} onChange={e => select(e.target.value)}><option value="">请选择所属基地</option>{(station && !visible.some(s => s.id === station.id) ? [station, ...visible] : visible).map(s => <option key={s.id} value={s.id}>{s.name} · {addressText(s) || '地址未填写'}</option>)}</select></label><p>找到 {visible.length} 个授权基地。</p></>}
+        </div><GatewayStationPicker stations={visible} selected={station} onSelect={select} /><p>找到 {visible.length} 个授权基地。</p></>}
       </section>
+      {station && <section className="gateway-selected-base" aria-label="当前选中基地"><div><small>当前选中基地</small><h2>{station.name}</h2><p>{addressText(station) || '地址未填写'}</p></div><span className={`gateway-selected-state ${station.status === 'INACTIVE' ? 'inactive' : ''}`}>{({ ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中' } as Record<string, string>)[station.status ?? ''] ?? '状态待核对'}</span></section>}
       {notice && <p role="status">{notice}</p>}
       {!loading && !stations.length && !error && <p>当前没有可管理的授权基地。</p>}
       {station?.status === 'INACTIVE' ? <p className="boundary-note">“{station.name}”尚未启用。请先到<a href="/?workspace=stations">基地管理</a>启用并完成现场设备接入准备，再接入盒子。地址已保存，之后可以按地址找到这个基地。</p> : station && (configure ? <><button className="secondary" onClick={() => setConfigure(false)}>返回网关接入</button><SensorConfigurationWorkspace key={station.id} station={station} gateways={gateways} roles={user.roles} metrics={metrics} /></> : <GatewayOnboardingWorkspace station={station} roles={user.roles} onReady={() => setConfigure(true)} />)}

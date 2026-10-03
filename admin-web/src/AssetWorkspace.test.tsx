@@ -89,3 +89,28 @@ it('StrictMode下保存仍结束，基地操作员无新建基地权限', async 
   expect(screen.queryByRole('button', { name: '新建基地' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled()
 })
+
+it('长基地编号缩略显示，复制仍写入完整原编号', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const data = fixture(), code = 'HH-ST-133f414a534a98309591c6ef6fe2493f40875641aec87950'
+  data.stations[0].code = code
+  try {
+    render(<AssetWorkspace kind="stations" data={data} currentStationCode={code} roles={roles} onRefresh={vi.fn()} />)
+    expect(screen.getByTitle(code)).toHaveTextContent('…')
+    expect(screen.queryByText(code, { exact: true })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '复制甲基地的基地编号' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(code))
+    expect(await screen.findByText('已复制')).toBeInTheDocument()
+    expect(mutate).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})
+it('复制被拒绝时提供完整编号手动复制，不显示已复制', async () => {
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+  try {
+    render(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制甲基地的基地编号' }))
+    expect(await screen.findByRole('textbox', { name: '甲基地的完整基地编号' })).toHaveValue('S0')
+    expect(screen.queryByText('已复制')).not.toBeInTheDocument()
+  } finally { vi.unstubAllGlobals() }
+})

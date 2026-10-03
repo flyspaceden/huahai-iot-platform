@@ -4,11 +4,12 @@ import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
 import './asset-workspace.css'
 import StationAddressFields from './StationAddressFields'
+import StationStatusToggle from './StationStatusToggle'
 
 type Kind = 'stations' | 'gateways' | 'sensors' | 'batches'
 type Option = { value: string; label: string }
 type Field = { key: string; label: string; required?: boolean; type?: 'number' | 'datetime-local'; options?: Option[]; hint?: string; min?: number; max?: number; integer?: boolean }
-type Item = { key: string; label: string; stationCode: string; version?: number; values: Record<string, string>; cells: string[] }
+type Item = { status?: string; key: string; label: string; stationCode: string; version?: number; values: Record<string, string>; cells: string[] }
 const labels: Record<Kind, string> = { stations: '基地', gateways: '网关', sensors: '传感器', batches: '生产批次' }
 const states: Record<string, string> = { ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中', PENDING: '待激活', QUARANTINED: '已隔离', REVOKED: '已撤销', FAULT: '故障', CALIBRATION_DUE: '待标定' }
 const sources: Record<string, string> = { DEVICE: '现场设备', TEST_GENERATOR: '测试生成数据', ADMIN_MANAGED: '管理建档', MANUAL: '人工录入', UNKNOWN: '来源待补充', UNAVAILABLE: '当前不适用', LAB: '实验室', LEGACY_IMPORT: '历史导入' }
@@ -22,6 +23,26 @@ const readableError = (error: unknown) => {
   if (/FORBIDDEN|SCOPE/.test(code)) return '你没有此对象的操作权限，请核对基地和授权范围。'
   if (/NETWORK/.test(code)) return '网络异常，结果尚待确认。请保留当前内容重试，不要另建一条记录。'
   return '保存失败，请检查填写内容或刷新后核对。' + (code ? `（${code}）` : '')
+}
+
+function StationCode({ code, name }: { code: string; name: string }) {
+  const [busy, setBusy] = useState(false), [copied, setCopied] = useState(false), [manual, setManual] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  const copy = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await navigator.clipboard.writeText(code)
+      if (alive.current) { setCopied(true); setManual(false) }
+    } catch { if (alive.current) { setCopied(false); setManual(true) } }
+    finally { if (alive.current) setBusy(false) }
+  }
+  return <div className="station-code">
+    <div className="station-code-row"><small className="asset-code" title={code}>编号：{code.length > 24 ? `${code.slice(0, 10)}…${code.slice(-6)}` : code}</small><button type="button" className="text-button" aria-label={`复制${name}的基地编号`} disabled={busy} onClick={() => void copy()}>{copied ? '已复制' : '复制'}</button></div>
+    <span className="station-code-feedback" role="status">{copied ? '完整基地编号已复制' : ''}</span>
+    {manual && <><small role="alert">复制未完成，可选中下面的完整编号复制。</small><input readOnly aria-label={`${name}的完整基地编号`} value={code} onFocus={event => event.currentTarget.select()} /></>}
+  </div>
 }
 
 export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance, historical = false }: {
@@ -38,7 +59,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const canManage = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
   const canCreate = !historical && canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
-  const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ key: s.code, label: s.name, stationCode: s.code, version: s.version,
+  const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), address_detail: value(s.addressDetail), latitude: value(s.latitude), longitude: value(s.longitude) },
     cells: [s.organization, [s.province, s.city, s.district, s.addressDetail].filter(Boolean).join(' / ') || '地址未填写', states[s.status] ?? s.status, sources[s.source] ?? '来源待补充'] })) : kind === 'gateways' ? data.gateways.map(g => ({ key: g.code, label: g.name || g.code, stationCode: g.stationCode, version: g.version,
     values: { station_id: value(g.stationId), serial_no: g.serialNo === '—' ? '' : g.serialNo },
@@ -56,7 +77,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     <div className="asset-toolbar"><label>搜索{labels[kind]}<input value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label><label>查看范围<select value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }}><option value="current">当前基地</option><option value="all">全部授权基地</option></select></label><span>当前已加载 {filtered.length} 条</span></div>
     {notice && <p role="status" className="success-copy">{notice}</p>}
     <div className="table-frame"><table><thead><tr><th>{labels[kind]}</th>{headers.map(h => <th key={h}>{h}</th>)}<th>操作</th></tr></thead><tbody>
-      {filtered.slice(shownPage * 15, shownPage * 15 + 15).map(i => <tr key={i.key}><td data-label={labels[kind]}>{i.label}{kind !== 'batches' && <small className="asset-code">{i.key}</small>}</td>{i.cells.map((c, n) => <td key={n} data-label={headers[n]}>{c}</td>)}<td data-label="操作"><button className="secondary" disabled={!canManage || !i.version} onClick={() => setEditing(i)}>编辑</button>{maintenance && <button className="text-button" onClick={() => setAdvanced(i.key)}>状态与高级维护</button>}</td></tr>)}
+      {filtered.slice(shownPage * 15, shownPage * 15 + 15).map(i => <tr key={i.key}><td data-label={labels[kind]}>{i.label}{kind === 'stations' ? <StationCode code={i.key} name={i.label} /> : kind !== 'batches' && <small className="asset-code">{i.key}</small>}</td>{i.cells.map((c, n) => <td key={n} data-label={headers[n]}>{kind === 'stations' && n === 2 ? <StationStatusToggle code={i.key} name={i.label} status={i.status ?? ''} version={i.version} allowed={canManage} onRefresh={onRefresh} /> : c}</td>)}<td data-label="操作"><button className="secondary" disabled={!canManage || !i.version} onClick={() => setEditing(i)}>编辑</button>{maintenance && <button className="text-button" onClick={() => setAdvanced(i.key)}>状态与高级维护</button>}</td></tr>)}
     </tbody></table></div>
     {!filtered.length && <p className="boundary-note">当前范围没有匹配的{labels[kind]}。可以调整筛选；有权限的人员可新建档案。</p>}
     <div className="asset-pagination"><button className="secondary" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</button><span>第 {shownPage + 1} / {maxPage + 1} 页</span><button className="secondary" disabled={shownPage === maxPage} onClick={() => setPage(shownPage + 1)}>下一页</button></div>
