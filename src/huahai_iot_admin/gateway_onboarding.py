@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import time
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -63,15 +64,22 @@ class OnboardingRepository:
         self.repo = repository
 
     def call(self, action, function, params=(), *, write=False):
-        try:
-            return self.repo._protected_rpc(action, "SELECT admin_rpc." + function, params, write=write)
-        except MetadataRepositoryError as error:
-            cause = error.__cause__
-            if getattr(cause, "sqlstate", None) in {"42883", "42P01"}:
-                raise MetadataRepositoryError(
-                    503, "ONBOARDING_NOT_CONFIGURED", "网关接入服务尚未配置。"
-                ) from error
-            raise
+        for attempt in range(3):
+            try:
+                return self.repo._protected_rpc(action, "SELECT admin_rpc." + function, params, write=write)
+            except MetadataRepositoryError as error:
+                state = getattr(error.__cause__, "sqlstate", None)
+                # These errors guarantee rollback. Replay the same version/body/key
+                # in a fresh transaction; never retry business rejection or network IO.
+                if write and state in {"40001", "40P01"} and attempt < 2:
+                    time.sleep(0.01 * (2 ** attempt))
+                    continue
+                if state in {"42883", "42P01"}:
+                    raise MetadataRepositoryError(
+                        503, "ONBOARDING_NOT_CONFIGURED", "网关接入服务尚未配置。"
+                    ) from error
+                raise
+        raise RuntimeError("ONBOARDING_RETRY_EXHAUSTED")
 
     def begin(self, gateway, name, position, key, trace):
         return self.call(
