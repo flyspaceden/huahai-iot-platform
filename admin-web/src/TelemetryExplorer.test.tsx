@@ -13,6 +13,28 @@ function query() { fireEvent.click(screen.getByRole('button', { name: '查询历
 describe('历史数据查询', () => {
   beforeEach(() => { adminApi.read.mockReset(); adminApi.read.mockResolvedValue([row]); adminApi.mode = 'api' })
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
+  it('按查询基地显示V2测点、地址及读数，不用顶部工作基地覆盖查询', () => {
+    const value={id:'channel-event',stationCode:'code-0',sensorCode:'永兴1号鱼塘东侧',metric:'41206 · 溶解氧 mg/L',metricCode:41206,value:'4.19',observedAt:new Date().toISOString(),kind:'实时' as const,source:'DEVICE' as const,gatewayId:'gateway-do',channelId:'do-1',pointName:'永兴1号鱼塘东侧',busId:'rs485-1',modbusAddress:1}
+    render(<TelemetryExplorer stations={stations} currentStationCode="code-1" telemetry={[value]} metrics={metrics}/>)
+    expect(screen.queryByText('4.19')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('查询基地'),{target:{value:'code-0'}})
+    expect(screen.getByText('4.19')).toBeInTheDocument()
+    expect(screen.getByRole('cell',{name:'永兴1号鱼塘东侧 · rs485-1 / 地址 1'})).toBeInTheDocument()
+    expect(screen.getByLabelText('查询基地')).toHaveValue('code-0')
+  })
+  it('使用真实V2网关和通道查询历史，不伪造sensor_id',async()=>{
+    const value={id:'channel-event',stationCode:'code-0',sensorCode:'鱼塘东侧',metric:'41206 · 溶解氧 mg/L',metricCode:41206,value:'4.19',observedAt:new Date().toISOString(),kind:'实时' as const,source:'DEVICE' as const,gatewayId:'gateway-do',channelId:'do-1',pointName:'鱼塘东侧',busId:'rs485-1',modbusAddress:1}
+    adminApi.read.mockResolvedValue([{telemetry_id:'channel-history',observation_event_id:null,station_id:'id-0',sensor_id:null,gateway_id:'gateway-do',channel_id:'do-1',point_name:'鱼塘东侧',bus_id:'rs485-1',modbus_address:1,metric_code:41206,observed_at:new Date().toISOString(),original:{value_text:'4.19',source_type:'DEVICE'}}])
+    render(<TelemetryExplorer stations={stations} telemetry={[value]} metrics={[{...metrics[0],code:'41206',name:'溶解氧',unit:'mg/L'}]}/>)
+    fireEvent.change(screen.getByLabelText('测点与通道'),{target:{value:'gateway-do|do-1'}})
+    openHistory();query()
+    expect(await screen.findByText('4.19 mg/L')).toBeInTheDocument()
+    const url=new URL(adminApi.read.mock.calls[0][0],'https://example.com')
+    expect(url.searchParams.get('station_id')).toBe('id-0')
+    expect(url.searchParams.get('gateway_id')).toBe('gateway-do')
+    expect(url.searchParams.get('channel_id')).toBe('do-1')
+    expect(url.searchParams.has('sensor_id')).toBe(false)
+  })
   it('提交真实基地ID及带时区时间，展示原始数据和单位，不创建更正入口', async () => {
     render(<TelemetryExplorer stations={stations} telemetry={[]} metrics={metrics} />)
     openHistory()

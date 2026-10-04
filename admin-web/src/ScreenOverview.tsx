@@ -27,9 +27,13 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
   const [selectedError, setSelectedError] = useState('')
   useEffect(() => {
     let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
     setStations([]); setOverview(null); setLoading(true); setError(''); setSelectedData(null)
     const query = new URLSearchParams({ limit: '100', offset: String(offset) })
     if (organization) query.set('organization_id', organization)
+    const loadDirectory = () => {
+    if (!active) return
+    if (document.visibilityState === 'hidden') { timer = setTimeout(loadDirectory, 30000); return }
     void Promise.all([adminApi.read<DirectoryResult>('/screens?' + query), adminApi.read<OverviewResult>('/screen-overview?' + query)]).then(([directory, summary]) => {
       if (!active) return
       if (directory.total !== summary.total) throw new Error('基地目录正在更新，请重试')
@@ -38,8 +42,11 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
       setStations(authorized); setOverview(summary); setTotal(directory.total)
       setOrganizations(directory.filters?.organizations ?? [])
       setSelectedId(current => authorized.some(item => item.station_id === current) ? current : authorized.find(item => item.published_revision_id)?.station_id ?? authorized[0]?.station_id ?? '')
-    }).catch(reason => { if (active) { setStations([]); setOverview(null); setError(reason instanceof Error ? reason.message : '读取失败，请重试') } }).finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
+      setError('')
+    }).catch(reason => { if (active) { setStations([]); setOverview(null); setSelectedData(null); setError(reason instanceof Error ? reason.message : '读取失败，请重试') } }).finally(() => { if (active) { setLoading(false); timer = setTimeout(loadDirectory, 30000) } })
+    }
+    loadDirectory()
+    return () => { active = false; if (timer) clearTimeout(timer) }
   }, [organization, offset, retry])
   const selected = stations.find(station => station.station_id === selectedId)
   useEffect(() => {

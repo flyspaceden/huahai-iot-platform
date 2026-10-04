@@ -6,6 +6,19 @@ const requestPath = (input: string) => new URL(input, 'https://admin.test').path
 afterEach(() => vi.unstubAllGlobals())
 
 describe('真实管理 API adapter', () => {
+  it('映射已入库V2通道而不伪造旧sensor_id或可更正事件',async()=>{
+    const data:Record<string,unknown>={
+      '/organizations':[{organization_id:'org-v2',name:'华海'}],
+      '/stations':[{station_id:'base-v2',station_code:'YJ-V2',organization_id:'org-v2',name:'永兴'}],
+      '/metrics':[{code:41206,name:'溶解氧',unit:'mg/L'}],
+      '/telemetry/latest':[{telemetry_id:'channel-event',station_id:'base-v2',sensor_id:null,gateway_id:'gw-v2',channel_id:'do-v2',point_name:'鱼塘东侧',bus_id:'rs485-1',modbus_address:1,metric_code:41206,observed_at:'2026-10-04T05:35:00Z',original:{value_text:'4.19',source_type:'DEVICE'},correction_eligible:false}],
+    }
+    vi.stubGlobal('fetch',vi.fn((input:string)=>Promise.resolve(response(data[requestPath(input)]??[]))))
+    const snapshot=await httpAdapter.getSnapshot()
+    expect(snapshot.telemetry[0]).toMatchObject({id:'channel-event',stationCode:'YJ-V2',sensorCode:'鱼塘东侧',gatewayId:'gw-v2',channelId:'do-v2',modbusAddress:1,value:'4.19',correctionEligible:false})
+    expect(snapshot.telemetry[0].observationEventId).toBeUndefined()
+    expect(snapshot.sensors).toHaveLength(0)
+  })
   it('首页历史预览不追下一页游标，并明确标记还有历史未加载', async () => {
     const counts: Record<string, number> = {}
     const windowed = ['/ingest/messages', '/ingest/rejections', '/audit-logs', '/system/jobs']

@@ -185,8 +185,8 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
             "tdengine_queried": True,
         }
 
-    def _project(self, station_ids: frozenset[str], fetch) -> list[dict[str, object]]:
-        stations, gateways, sensors = self._authorized_catalog(station_ids)
+    def _project(self, station_ids: frozenset[str], fetch, *, catalog=None) -> list[dict[str, object]]:
+        stations, gateways, sensors = catalog or self._authorized_catalog(station_ids)
         values: list[dict[str, object]] = []
         for station_id, station in sorted(stations.items()):
             for record in fetch(station.station_code):
@@ -211,10 +211,50 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
                 )
         return values
 
+    def _channel_project(
+        self,
+        stations,
+        *,
+        metric_code=None,
+        time_from=None,
+        time_to=None,
+        latest_only=True,
+        gateway_id=None,
+        channel_id=None,
+    ):
+        values = []
+        since_ms = int(time_from.timestamp() * 1000) if time_from is not None else None
+        until_ms = int(time_to.timestamp() * 1000) if time_to is not None else None
+        for station_id, station in sorted(stations.items()):
+            rows = self._protected_rpc(
+                "telemetry.read",
+                "SELECT admin_rpc.telemetry_channel_query(%s::uuid,%s,%s,%s,%s,%s::uuid,%s)",
+                (station_id, metric_code, since_ms, until_ms, latest_only, gateway_id, channel_id),
+                organization_id=station.organization_id,
+                station_id=station_id,
+                statement_timeout_ms=5_000,
+            )
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or row.get("station_id") != station_id for row in rows
+            ):
+                raise MetadataRepositoryError(
+                    503, "TELEMETRY_READ_UNAVAILABLE", "Invalid channel projection."
+                )
+            if len(rows) > (10000 if latest_only else 1000):
+                raise MetadataRepositoryError(
+                    422, "TELEMETRY_RESULT_TOO_LARGE", "Narrow the time range or select a metric."
+                )
+            values.extend(rows)
+        return values
+
     def query_latest_telemetry(
         self, *, station_ids: frozenset[str], metric_code: int | None, observed_since: datetime | None
     ) -> list[dict[str, object]]:
-        values = self._project(station_ids, lambda code: self._tdengine_query.admin_latest(code, metric_code))
+        catalog = self._authorized_catalog(station_ids)
+        values = self._project(
+            station_ids, lambda code: self._tdengine_query.admin_latest(code, metric_code), catalog=catalog
+        )
+        values.extend(self._channel_project(catalog[0], metric_code=metric_code, time_from=observed_since))
         if len(values) > 10000:
             raise MetadataRepositoryError(422, "TELEMETRY_RESULT_TOO_LARGE", "Select a station or metric.")
         if observed_since is not None:
@@ -223,7 +263,11 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
             ]
         return sorted(
             values,
-            key=lambda item: (str(item["station_id"]), str(item["sensor_id"]), int(item["metric_code"])),
+            key=lambda item: (
+                str(item["station_id"]),
+                str(item.get("channel_id") or item["sensor_id"]),
+                int(item["metric_code"]),
+            ),
         )
 
     def query_telemetry_series(
@@ -243,14 +287,39 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
                 )
             return rows
 
+        catalog = self._authorized_catalog(station_ids)
         values = self._project(
             station_ids,
             fetch_series,
+            catalog=catalog,
         )
+        values.extend(
+            self._channel_project(
+                catalog[0], metric_code=metric_code, time_from=time_from, time_to=time_to, latest_only=False
+            )
+        )
+        if len(values) > 1000:
+            raise MetadataRepositoryError(
+                422, "TELEMETRY_RESULT_TOO_LARGE", "Narrow the time range or select a metric."
+            )
         values = [
             item for item in values if time_from <= datetime.fromisoformat(str(item["observed_at"])) < time_to
         ]
         return sorted(values, key=lambda item: (str(item["observed_at"]), str(item["telemetry_id"])))
+
+    def query_channel_telemetry_series(
+        self, *, station_ids, metric_code, time_from, time_to, gateway_id, channel_id
+    ):
+        catalog = self._authorized_catalog(station_ids)
+        return self._channel_project(
+            catalog[0],
+            metric_code=metric_code,
+            time_from=time_from,
+            time_to=time_to,
+            latest_only=False,
+            gateway_id=gateway_id,
+            channel_id=channel_id,
+        )
 
 
 __all__ = ["AdminTDengineRestQuery", "PostgresTdengineAdminRepository"]

@@ -111,6 +111,8 @@ class FakeRepository(PostgresTdengineAdminRepository):
 
     def _protected_rpc(self, action, statement, params=(), **scope):
         self.authorizations.append((action, statement, scope))
+        if 'telemetry_channel_query' in statement:
+            return []
         return True
 
 
@@ -126,10 +128,12 @@ def test_repository_requires_telemetry_permission_and_does_not_fake_observation_
     values = repository.query_latest_telemetry(
         station_ids=frozenset({"station-id"}), metric_code=41206, observed_since=None
     )
-    assert repository.authorizations == [
+    assert repository.authorizations[:2] == [
         ("telemetry.read", "SELECT true", {}),
         ("telemetry.read", "SELECT true", {"organization_id": "org-1", "station_id": "station-id"}),
     ]
+    assert 'telemetry_channel_query' in repository.authorizations[2][1]
+    assert repository.authorizations[2][0] == 'telemetry.read'
     assert values[0]["observation_event_id"] is None
     assert values[0]["correction_eligible"] is False
     assert values[0]["tdengine_queried"] is True

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ScreenWorkspace from './ScreenWorkspace'
 
@@ -16,6 +16,27 @@ beforeEach(() => {
   }))
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('discovers an automatically published base without a manual reload', async () => {
+  vi.useFakeTimers()
+  let published=false
+  api.read.mockImplementation((path:string) => {
+    if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'new',slug:'new',published_revision_id:published?'auto-r1':undefined}],total:1})
+    if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'new',station_name:'新水产基地'}],total:1,station_count:1,gateway_count:1,sensor_count:1})
+    if(path==='/screens/new/bootstrap')return Promise.resolve({revision:{revision_id:'auto-r1'},metrics:[{code:41206,name:'溶解氧',unit:'mg/L'}]})
+    if(path==='/screens/new/snapshot')return Promise.resolve({revision_id:'auto-r1',observations:[{metric_code:41206,value:4.19,unit:'mg/L',observed_at:new Date().toISOString(),source_type:'DEVICE'}]})
+    return Promise.reject(new Error('unexpected read'))
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try {
+    await act(async()=>{await Promise.resolve();await Promise.resolve()})
+    expect(screen.getAllByText('该基地大屏尚未发布；不读取本站观测。').length).toBeGreaterThan(0)
+    published=true
+    await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(screen.getByText('4.19 mg/L')).toBeInTheDocument()
+    expect(api.read).toHaveBeenCalledWith('/screens/new/snapshot')
+  } finally {view.unmount();vi.useRealTimers()}
+})
 
 it('uses only the intersected authorized page for the platform wallboard', async () => {
   api.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/screens?')

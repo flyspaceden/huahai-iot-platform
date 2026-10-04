@@ -47,18 +47,24 @@ function Directory({ user }: { user: AuthenticatedUser }) {
   const [overview,setOverview] = useState<Overview|null>(null)
   useEffect(() => {
     let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
     setItems([]);setOverview(null);setLoading(true);setError('')
     const query=new URLSearchParams({limit:'20',offset:String(offset)})
     if(organization)query.set('organization_id',organization)
     if(stationType)query.set('station_type',stationType)
     if(source)query.set('source_type',source)
+    const loadDirectory = () => {
+    if (!active) return
+    if (document.visibilityState === 'hidden') { timer=setTimeout(loadDirectory,30000);return }
     void Promise.all([
       adminApi.read<{items:Screen[];total:number;filters?:Filters}>(`/screens?${query}`),
       adminApi.read<Overview>(`/screen-overview?${query}`),
     ]).then(([r,summary]) => {
-      if(active){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setOverview(summary)}
-    }).catch(e=>{if(active)setError(message(e))}).finally(()=>{if(active)setLoading(false)})
-    return ()=>{active=false}
+      if(active){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setOverview(summary);setError('')}
+    }).catch(e=>{if(active){setItems([]);setOverview(null);setError(message(e))}}).finally(()=>{if(active){setLoading(false);timer=setTimeout(loadDirectory,30000)}})
+    }
+    loadDirectory()
+    return ()=>{active=false;if(timer)clearTimeout(timer)}
   },[offset,organization,stationType,source])
   const mappedStations=(overview?.items??[]).flatMap(station=>{
     const screen=items.find(item=>item.station_id===station.station_id)

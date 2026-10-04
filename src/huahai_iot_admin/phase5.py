@@ -510,6 +510,10 @@ def install_phase5_routes(
         metric_code: Annotated[int | None, Query(ge=10_000, le=99_999)] = None,
         limit: int = Query(default=50, ge=1, le=200),
         cursor: str | None = Query(default=None, max_length=256),
+        gateway_id: Annotated[uuid.UUID | None, Query()] = None,
+        channel_id: Annotated[
+            str | None, Query(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
+        ] = None,
     ):
         aware_query_time(time_from, "time_from")
         aware_query_time(time_to, "time_to")
@@ -521,12 +525,24 @@ def install_phase5_routes(
                 "TELEMETRY_TIME_RANGE_TOO_LARGE",
                 "The in-memory telemetry query window cannot exceed 31 days.",
             )
+        if (gateway_id is None) != (channel_id is None):
+            raise api_error(422, "TELEMETRY_QUERY_INVALID", "Select a gateway and channel together.")
+        if gateway_id is not None and station_id is None:
+            raise api_error(422, "TELEMETRY_QUERY_INVALID", "Select the channel's station.")
+        operation = repo.query_telemetry_series
+        extra = {}
+        if gateway_id is not None:
+            operation = getattr(repo, "query_channel_telemetry_series", None)
+            if not callable(operation):
+                raise api_error(503, "TELEMETRY_READ_UNAVAILABLE", "Channel history is unavailable.")
+            extra = {"gateway_id": str(gateway_id), "channel_id": channel_id}
         values = await read_telemetry(
-            repo.query_telemetry_series,
+            operation,
             station_ids=visible_station_ids(request, principal, station_id),
             metric_code=metric_code,
             time_from=time_from,
             time_to=time_to,
+            **extra,
         )
         return page(
             request,
