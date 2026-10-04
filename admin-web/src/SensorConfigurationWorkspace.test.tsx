@@ -83,6 +83,18 @@ it('改变采样周期后必须重新检查变更', async () => {
   fireEvent.change(screen.getByLabelText('采样周期（秒）'), { target: { value: '60' } })
   expect(screen.getByRole('button', { name: '保存并同步' })).toBeDisabled()
 })
+it.each([
+  ['CONFIG_METRIC_STATION_MISMATCH', '已启用指标不适用于当前基地类别'],
+  ['CONFIG_METRIC_UNAVAILABLE', '已启用指标尚未获准入库'],
+  ['CONFIG_METRIC_UNIT_MISMATCH', '模板单位与登记指标不一致'],
+])('发布前 %s 给出可操作原因且不声称已保存', async (reasonCode, message) => {
+  await openEditor(); await fill()
+  mutate.mockRejectedValueOnce({ reasonCode })
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(screen.getByRole('alert')).not.toHaveTextContent('结果不确定时')
+  expect(screen.queryByText(/目标配置已保存/)).not.toBeInTheDocument()
+})
 it('预览不偷偷创建测点，必须明确点击独立建档动作', async () => {
   await openEditor()
   fireEvent.change(screen.getByLabelText('已发布型号'), { target: { value: 'soil:1' } })

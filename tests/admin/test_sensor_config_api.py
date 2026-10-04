@@ -182,6 +182,31 @@ def test_preview_uses_write_dependency_and_passes_typed_configuration_and_revisi
     assert calls[0][3] == 0
 
 
+@pytest.mark.parametrize(
+    "code,text",
+    [
+        ("CONFIG_METRIC_STATION_MISMATCH", "已启用指标不适用于当前基地类别"),
+        ("CONFIG_METRIC_UNAVAILABLE", "已启用指标尚未获准入库"),
+        ("CONFIG_METRIC_UNIT_MISMATCH", "模板单位与登记指标不一致"),
+    ],
+)
+def test_preflight_errors_remain_actionable_without_exposing_repository_data(code, text):
+    class Repo:
+        def preview(self, *_args):
+            raise MetadataRepositoryError(422, code, "sensitive-internal-context")
+
+    client, _, _ = make_client(repository=Repo())
+    response = client.post(
+        f"/api/iot/admin/v1/gateways/{GATEWAY_ID}/configuration/preview",
+        json=body(),
+        headers=auth_headers(csrf=True),
+    )
+    assert response.status_code == 422
+    assert reason(response) == code
+    assert text in response.json()["detail"]["message"]
+    assert "sensitive-internal-context" not in response.text
+
+
 def test_configuration_alias_is_rejected_as_an_unknown_field():
     client, calls, _ = make_client()
     path = f"/api/iot/admin/v1/gateways/{GATEWAY_ID}/configuration/preview"

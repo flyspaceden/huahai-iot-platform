@@ -74,6 +74,12 @@ def _safe_message(reason_code: str) -> str:
         "MESSAGE_CAPACITY_EXCEEDED": "采样计划超过上传速率预算，请延长周期或减少启用通道。",
         "BUS_COUNT_UNSUPPORTED": "当前ED1配置仅支持一条RS485总线。",
         "DEVICE_PROFILE_NOT_VERIFIED": "请先完成这台盒子的首次通用程序安装与能力登记；现有采集保持不变。",
+        "CONFIG_METRIC_STATION_MISMATCH": (
+            "已启用指标不适用于当前基地类别。请核对基地类别或停用不匹配的通道；本次未发布。"
+        ),
+        "CONFIG_METRIC_UNAVAILABLE": "已启用指标尚未获准入库。请核对指标登记状态；本次未发布。",
+        "CONFIG_METRIC_UNIT_MISMATCH": "模板单位与登记指标不一致。请审核模板的单位与换算；本次未发布。",
+        "CONFIG_METRIC_VALIDATION_UNAVAILABLE": "指标入库校验不可用，暂不能发布配置。",
         "MODBUS_ADDRESS_CONFLICT": "总线地址存在冲突。",
         "TEMPLATE_VERSION_MUTATED": "已发布模板版本不可修改。",
         "PUBLISHED_TEMPLATE_UNTRUSTED": "配置必须引用已发布的不可变模板版本。",

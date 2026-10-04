@@ -1920,7 +1920,8 @@ def create_admin_app(
         install_sensor_config_routes(
             app,
             repository=SensorConfigurationRepository(
-                repo, CapabilityProfile(max_buses=1), require_device_profile=True
+                repo, CapabilityProfile(max_buses=1), require_device_profile=True,
+                require_metric_admission=True,
             ),
             published_template_validator=validate_templates,
             **common,

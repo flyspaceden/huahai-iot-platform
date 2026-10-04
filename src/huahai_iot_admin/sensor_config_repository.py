@@ -10,6 +10,8 @@ import hashlib
 import json
 from uuid import UUID, uuid4
 
+from psycopg.types.json import Jsonb
+
 from huahai_iot.sensor_configuration import (
     CapabilityProfile,
     CompiledConfiguration,
@@ -24,10 +26,18 @@ from .metadata_repository import MetadataRepositoryError
 
 
 class SensorConfigurationRepository:
-    def __init__(self, repository, profile: CapabilityProfile, *, require_device_profile=False):
+    def __init__(
+        self,
+        repository,
+        profile: CapabilityProfile,
+        *,
+        require_device_profile=False,
+        require_metric_admission=False,
+    ):
         self.repository = repository
         self.profile = profile
         self.require_device_profile = require_device_profile
+        self.require_metric_admission = require_metric_admission
 
     def _effective_profile(self, identifier):
         gateway, station = self._context(identifier)
@@ -115,9 +125,21 @@ class SensorConfigurationRepository:
         snapshot = self.get(identifier)
         if snapshot["node_id"] != desired.node_id:
             raise ConfigurationError("GATEWAY_NODE_MISMATCH")
-        return plan_configuration(
+        plan = plan_configuration(
             self._previous(snapshot), desired, expected_revision, self._effective_profile(identifier)
         )
+        if self.require_metric_admission:
+            gateway, station = self._context(identifier)
+            accepted = self._call(
+                gateway,
+                station,
+                "gateway.read",
+                "SELECT admin_rpc.sensor_configuration_metric_preview(%s::uuid,%s::jsonb)",
+                (gateway.gateway_id, Jsonb(canonical_spec(desired))),
+            )
+            if accepted is not True:
+                raise ConfigurationError("CONFIG_METRIC_VALIDATION_UNAVAILABLE")
+        return plan
 
     def save(
         self,

@@ -78,7 +78,7 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (submitting.current || !allowed || !station?.id || !available.some(g => g.id === gatewayId) || !reason.trim()) return
-    if (action !== 'ENROLL' && (!enrolled || identity?.status === 'REVOKED')) { setError('请先选择可维护的已有接入身份。'); return }
+    if (action !== 'ENROLL' && (!enrolled || (identity?.status === 'REVOKED' && identity.can_renew !== true))) { setError('请先选择可维护的已有接入身份。'); return }
     if (action === 'ENROLL' && enrolled) { setError('该网关已有 MQTT 身份，请选择轮换或撤销操作。'); return }
     const body = { station_id: station.id, gateway_id: gatewayId, action, expected_version: identity?.credential_version ?? 0, reason: reason.trim() }
     const content = JSON.stringify(body)
