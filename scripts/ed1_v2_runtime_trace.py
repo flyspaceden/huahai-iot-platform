@@ -42,7 +42,9 @@ def digest(filename):
 def safe_code(value):
     if value is None:
         return None
-    if isinstance(value, str) and len(value) <= 64 and all(c.isalnum() or c == '_' for c in value):
+    if isinstance(value, str) and len(value) <= 64 and all(
+            'A' <= c <= 'Z' or 'a' <= c <= 'z' or '0' <= c <= '9' or c == '_'
+            for c in value):
         return value
     return 'UNCLASSIFIED'
 
@@ -96,7 +98,7 @@ def preflight(config):
         fail('TRACE_ROOT_MAIN_CHANGED')
 
 def run_trace():
-    print('HH_ED1_V2_RUNTIME_TRACE_V2')
+    print('HH_ED1_V2_RUNTIME_TRACE_V3')
     import device_config as config
     preflight(config)
     if os.uname().machine != 'HaaS506-ED1 module V2.1.6 with ESP32S3':

@@ -24,6 +24,31 @@ def test_error_output_never_prints_exception_string_arguments():
     assert trace.error_summary(OSError(116)) == ('OSError', 116)
     assert trace.safe_code('private value with spaces') == 'UNCLASSIFIED'
 
+@pytest.mark.parametrize('value,expected', [
+    (None, None),
+    ('NETWORK_NOT_READY', 'NETWORK_NOT_READY'),
+    ('Error116', 'Error116'),
+    ('A' * 64, 'A' * 64),
+    ('A' * 65, 'UNCLASSIFIED'),
+    ('é', 'UNCLASSIFIED'),
+    ('１２３', 'UNCLASSIFIED'),
+    ('BAD-CODE', 'UNCLASSIFIED'),
+    ('BAD\nCODE', 'UNCLASSIFIED'),
+    (116, 'UNCLASSIFIED'),
+])
+def test_safe_code_uses_only_bounded_ascii_tokens(value, expected):
+    assert trace.safe_code(value) == expected
+
+def test_safe_code_works_without_micropython_string_classification_methods():
+    class RestrictedString(str):
+        def __iter__(self):
+            for character in super().__iter__():
+                yield type(self)(character)
+        def isalnum(self):
+            raise AttributeError('isalnum is unavailable on this MicroPython firmware')
+    value = RestrictedString('NETWORK_NOT_READY')
+    assert trace.safe_code(value) == 'NETWORK_NOT_READY'
+
 def test_inspected_factory_reappearing_is_preserved_and_unknown_factory_is_rejected(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
     config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True)
@@ -98,6 +123,12 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
         def _ntptime(self): return ntp
         def prepare(self):
             if self.lte_phase=='OFF':
+                self.lte_phase='STARTING'
+                return False
+            if self.lte_phase=='STARTING':
+                self.lte_phase='CONNECTING'
+                return False
+            if self.lte_phase=='CONNECTING':
                 self.lte.active(True); self.lte.connect_unb()
                 assert self.lte.isconnected() and self.lte.status()==6
                 self.lte_phase='READY'; self.ntptime_module.settime()
@@ -108,7 +139,10 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
         client=None
         def __init__(self,runtime): self.runtime=runtime
         def step(self):
-            self.runtime.prepare()
+            if not self.runtime.prepare():
+                self.last_error='NETWORK_NOT_READY'
+                return ['NETWORK_RETRY']
+            self.last_error=None
             if self.client is None:
                 self.client=self.runtime.client_type(); self.client.connect()
             return ['CONNECTED']
@@ -124,6 +158,8 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
     trace.run_trace()
     output=capsys.readouterr().out
     assert 'MQTT_CONNECT_OK' in output and 'TRACE_FINAL_CONFIG_REVISION 1' in output
+    assert "APP_MARKERS ('NETWORK_RETRY',) ERROR NETWORK_NOT_READY" in output
+    assert 'TRACE_ERROR' not in output
     assert 'TRACE_DONE_STARTUP_FILES_UNCHANGED True' in output
     assert 'private-password' not in output
     assert calls==[('verify_slot','A','1.1.0','inspected-app-hash'),('active',True),('connect_unb',),('ntp',),('connect',),('disconnect',)]
@@ -139,5 +175,6 @@ def test_trace_never_imports_factory_or_removes_any_startup_file():
             assert node.module != 'factory'
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             assert node.func.attr not in ('remove', 'unlink', 'rename', 'mkdir')
+            assert node.func.attr not in ('isalnum', 'isalpha', 'isdigit', 'isascii')
             if isinstance(node.func.value, ast.Name) and node.func.value.id == 'os':
                 assert node.func.attr != 'replace'

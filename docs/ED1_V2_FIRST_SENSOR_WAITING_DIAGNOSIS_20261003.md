@@ -62,3 +62,13 @@ UTC `2026-10-04 03:38:50` 服务器复核：最后 hello 仍为 UTC 01:37:06，�
 增加已知原factory重现仍保持内容、未知factory拒绝、缺失备份拒绝、存在与不存在factory两条完整委托路径和无factory导入/删除操作契约测试。现场运行V2无需再次删除文件或冷重启；输出 `FACTORY_MATCHES_INSPECTED` 后再据真实LTE/NTP/MQTT阶段决定修复方向。该调整只让诊断取得证据，不改变独立冷启动未验收的结论。
 
 V2源码编译、21项相关测试及diff检查通过。尚未在这台真机执行，未改动线上服务、应用包或设备启动文件；下一步需要现场运行V2返回阶段输出，而不是重复移除factory。
+
+## V2真机日志：平台可手动加载，诊断的字符串API不兼容
+
+用户返回 `FACTORY_PRESENT True`、`FACTORY_BACKUP_VALID True`、`FACTORY_MATCHES_INSPECTED True`：重现的根目录factory与已核验原件相同，备份完整，但恢复者仍未确认。平台A槽1.1.0校验与导入通过，`RUNTIME_BUILD_OK LTE`、`LTE_ACTIVE_OK`、`NETWORK_STATE ('STARTING', False, False, None, None)`、`APPLICATION_START_OK`均出现；这证明手动诊断可启动已装应用并进入LTE激活阶段，不证明独立冷启或LTE联网成功。
+
+随后 `scripts/ed1_v2_runtime_trace.py` 的 `safe_code(app.last_error)` 在诊断打印环节触发 `AttributeError: 'str' object has no attribute 'isalnum'`。这是诊断脚本使用CPython字符串分类方法造成的MicroPython兼容性错误，不是此日志已证实的采集应用、LTE或MQTT失败；实际网络还处于STARTING，原prepare周期尚未等到后续步骤。日志末尾 `TRACE_DONE_STARTUP_FILES_UNCHANGED True` 确认本次启动文件及身份/厂家备份摘要保持不变。
+
+诊断V3将safe_code改为有界ASCII字符区间比较，不依赖isalnum/isalpha/isdigit/isascii，不增加任何设备文件修改。新增受限字符串回归、ASCII/长度/Unicode/控制字符校验及模拟STARTING→NETWORK_RETRY非空last_error→联网成功的完整运行测试，避免只测last_error=None而漏掉真机错误打印路径。其余槽校验、网络/TLS、应用正常同步/采样、清理和文件保护逻辑保持不变；现场仍需再次运行V3约两分钟获取实际LTE/NTP/MQTT阶段，不能将本次手动启动当作自动运行验收。
+
+V3编译、32项本地相关测试及diff检查通过；只更新现场诊断源码、测试和本记录，没有部署或修改盒子应用/启动规则。
