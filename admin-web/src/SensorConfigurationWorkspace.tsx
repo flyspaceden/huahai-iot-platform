@@ -55,11 +55,12 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false)
   const generation = useRef(0)
   const gateway = choices.find(g => g.id === gatewayId)
   const onboardingModel = models.find(model => templateKey(model.template) === preferredTemplateKey)
   const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
-  useEffect(() => { generation.current++; setGatewayId(''); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setNotice(''); setError('') }, [station?.id])
+  useEffect(() => { generation.current++; setGatewayId(''); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
     const current = ++generation.current
     setSnapshot(null); setReadings([]); setRuntime(null); setError('')
@@ -96,10 +97,10 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
   const editGeneration = generation.current
   for (const row of readings) if (!latest.has(row.channel_id)) latest.set(row.channel_id, row)
   return <section className="page-section collection-workspace">
-    <header className="page-title"><div><h1>传感器采集配置</h1><p>选择型号与测点，保存后由盒子同步。接线和硬件地址仍需现场核对。</p></div>
+    <header className="page-title"><div><h1>传感器采集配置</h1><p>从“新增传感器”开始，选择型号、测点、实际地址和采样周期，保存后同步给盒子。</p></div>
       <button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新配置状态</button></header>
     {preferredTemplateKey && <p role="status" className="boundary-note">已从型号审核进入配置步骤。{onboardingModel ? `型号：${onboardingModel.model_name}（v${onboardingModel.template.version}）。` : '请选择盒子以载入刚发布的型号。'}选择盒子、测点和实际地址，保存后继续核对设备回执与真实入库；发布模板本身不会启动采集。</p>}
-    <label className="collection-gateway">采集盒子<select value={gatewayId} onChange={e => { setGatewayId(e.target.value); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setNotice('') }}><option value="">请选择当前基地的盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+    <label className="collection-gateway">采集盒子<select value={gatewayId} onChange={e => { setGatewayId(e.target.value); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice('') }}><option value="">请选择当前基地的盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
     {adminApi.mode !== 'api' && <p className="boundary-note">演示模式不下发采集配置。请使用在线管理模式。</p>}
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="success-copy">{notice}</p>}
     {snapshot && <><div className="collection-state"><div><span>后台目标版本</span><strong>{snapshot.desired_revision || '未配置'}</strong></div><div><span>设备实际版本</span><strong>{snapshot.reported_revision ?? '尚未回报'}</strong></div><div><span>同步状态</span><strong>{statusText[snapshot.sync_status] ?? '等待状态确认'}</strong></div></div>
@@ -107,9 +108,8 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
       {!configuration && <p role="alert">保存的配置无法读取。请联系管理员，不会以空配置覆盖。</p>}
       <p className="boundary-note">{runtime?.reported_at ? `运行回报：${new Date(runtime.reported_at).toLocaleString()}；应用 ${runtime.app_version}；待入库队列 ${runtime.queue_pending} 条；${runtime.clock_valid ? '设备时钟有效' : '设备时钟待校准，不上传正式采样'}。` : '尚未收到设备运行回报。'}运行回报与配置生效、数据入库是不同状态。</p>
       <button className="secondary" disabled={!canEdit || !configuration || !snapshot.binding_current} onClick={() => configuration && setBusEditing({ configuration, revision: snapshot.desired_revision })}>设置总线通信参数</button>
-      {canEdit && configuration && <SensorAddressMaintenance gatewayId={gatewayId} configuration={configuration} ready={snapshot.binding_current && snapshot.sync_status === 'APPLIED' && snapshot.reported_revision === snapshot.desired_revision} onApplied={address => setEditing({ configuration, revision: snapshot.desired_revision, initialAddress: address })} />}
       <button className="secondary" onClick={() => setHistory({})}>查看通道历史</button>
-      <div className="collection-heading"><h2>实体传感器与测点</h2><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>{onboardingModel ? '新增并选择刚发布的型号' : '新增传感器'}</button></div>
+      <div className="collection-heading"><div><h2>已配置传感器与测点</h2><p>在这里新增探头，或编辑已有探头的采样设置。</p></div><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>{onboardingModel ? '新增并选择刚发布的型号' : '新增传感器'}</button></div>
       {!models.length && <p className="boundary-note">当前没有已发布的型号模板。先到型号模板中上传说明书或手工填写并确认。</p>}
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>总线 / 地址</th><th>采样周期</th><th>指标与最近入库</th><th>操作</th></tr></thead><tbody>{configuration?.devices.map(device => <tr key={device.asset_id}>
         <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? device.template.template_id} · v{device.template.version}</small></td>
@@ -118,6 +118,10 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
         <td><button className="secondary" disabled={!canEdit || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑并同步</button></td>
       </tr>)}</tbody></table></div>
       {configuration?.devices.length === 0 && <p>还没有通用采集配置。旧版盒子的固定程序不在这里自动迁移，首次安装通用程序前原采集保持不变。</p>}
+      {canEdit && configuration && <details className="collection-hardware-maintenance" open={maintenanceOpen} onToggle={event => setMaintenanceOpen(event.currentTarget.open)}>
+        <summary><span><strong>修改探头硬件地址</strong><small>仅在地址重复或需要更改探头地址时使用</small></span><span className="maintenance-disclosure">{maintenanceOpen ? '收起工具' : '展开改地址工具'}</span></summary>
+        {maintenanceOpen && <SensorAddressMaintenance gatewayId={gatewayId} configuration={configuration} ready={snapshot.binding_current && snapshot.sync_status === 'APPLIED' && snapshot.reported_revision === snapshot.desired_revision} onApplied={address => setEditing({ configuration, revision: snapshot.desired_revision, initialAddress: address })} />}
+      </details>}
     </>}
     {editing && gateway && station?.id && <CollectionEditor edit={editing} gatewayId={gatewayId} stationId={station.id} models={models} points={points} metrics={metrics} preferredTemplateKey={preferredTemplateKey} onClose={() => setEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setEditing(null); setNotice('目标配置已保存，等待盒子同步。请核对设备实际版本和新采样时间。'); setRefresh(v => v + 1) }} />}
     {busEditing && <BusEditor edit={busEditing} gatewayId={gatewayId} onClose={() => setBusEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setBusEditing(null); setNotice('总线目标参数已保存，等待设备同步；不会自动修改探头内部通信参数。'); setRefresh(v => v + 1) }} />}

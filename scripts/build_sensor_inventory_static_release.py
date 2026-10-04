@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'admin-web/dist/api'
 OUTPUT = ROOT / 'output/sensor-inventory-20260930'
 REMOTE = '/data/releases/huahai-sensor-inventory-20260930'
+BACKUP = '/var/backups/huahai-iot-admin-static/sensor-inventory-20260930'
 OLD_INDEX = 'd1bdcd8fc87a2eb672f4e0c552d7bde7c05f1833896f6b654efccc4040684030'
 
 def main():
@@ -35,10 +36,10 @@ installer.ARCHIVE_SHA256 = m['archive_sha256']
 installer.EXPECTED_FILES = tuple(sorted(m['files']))
 installer.EXPECTED_FILE_SHA256 = {k: v['sha256'] for k, v in m['files'].items()}
 installer.EXPECTED_FILE_SIZES = {k: v['size'] for k, v in m['files'].items()}
-result = installer.install(target_root=installer.DEFAULT_TARGET_ROOT, archive=Path(REMOTE + '/admin-static.tar.gz'), backup_dir=Path('/var/backups/huahai-iot-admin-static/sensor-inventory-20260930'), apply='--apply' in sys.argv, expected_old_index_sha256=m['old_index_sha256'], lock_path=installer.RELEASE_LOCK)
+result = installer.install(target_root=installer.DEFAULT_TARGET_ROOT, archive=Path(REMOTE + '/admin-static.tar.gz'), backup_dir=Path(BACKUP), apply='--apply' in sys.argv, expected_old_index_sha256=m['old_index_sha256'], lock_path=installer.RELEASE_LOCK)
 print(json.dumps(result, sort_keys=True))
 '''
-    prefix = f'REMOTE = {REMOTE!r}\nMANIFEST_SHA = {hashlib.sha256(raw).hexdigest()!r}\n'
+    prefix = f'REMOTE = {REMOTE!r}\nBACKUP = {BACKUP!r}\nMANIFEST_SHA = {hashlib.sha256(raw).hexdigest()!r}\n'
     (OUTPUT / 'install_inventory.py').write_text(prefix + wrapper)
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
 

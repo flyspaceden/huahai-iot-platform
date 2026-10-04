@@ -24,6 +24,27 @@ async function fill() {
   fireEvent.click(screen.getByRole('button', { name: '检查变更' }))
   await screen.findByText('变更核对')
 }
+it('采集列表优先显示，硬件改地址默认收起且展开也不会自动写入', async () => {
+  const original = read.getMockImplementation()!
+  read.mockImplementation(path => path.endsWith('/address-changes') ? Promise.resolve(null) : original(path))
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  const heading = await screen.findByRole('heading', { name: '已配置传感器与测点' })
+  const details = screen.getByText('修改探头硬件地址').closest('details') as HTMLDetailsElement
+  expect(details.open).toBe(false)
+  expect(heading.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByLabelText('改地址规则（支持的型号）')).not.toBeInTheDocument()
+  expect(read.mock.calls.some(call => call[0].endsWith('/address-changes'))).toBe(false)
+  details.open = true; fireEvent(details, new Event('toggle'))
+  await screen.findByLabelText('改地址规则（支持的型号）')
+  expect(screen.getByText(/不是扫描或自动识别出的传感器列表/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  await screen.findByRole('heading', { name: '已配置传感器与测点' })
+  expect(screen.queryByLabelText('改地址规则（支持的型号）')).not.toBeInTheDocument()
+})
 it('按实体创建多个通道，不要求用户写JSON，保存不假称设备已生效', async () => {
   await openEditor(); await fill()
   fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))

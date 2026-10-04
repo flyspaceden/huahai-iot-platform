@@ -28,4 +28,5 @@ outputs/
 *.token
 *.password
 /output/sensor-inventory-20260930/
+/output/address-maintenance-ui-20261003/
 /firmware/ed1_v1/device_config.py

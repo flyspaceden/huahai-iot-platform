@@ -29,9 +29,9 @@ it('only sends a reviewed address change after explicit single-probe confirmatio
   render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration}
     ready onApplied={onApplied} />)
   await act(async () => { await Promise.resolve() })
-  const action = screen.getByRole('button', { name: '只执行一次改址并读回核验' })
+  const action = screen.getByRole('button', { name: '执行一次硬件改地址并核验' })
   expect(action).toBeDisabled()
-  fireEvent.change(screen.getByLabelText('目标硬件地址'), { target: { value: '3' } })
+  fireEvent.change(screen.getByLabelText('改后硬件地址'), { target: { value: '3' } })
   fireEvent.click(screen.getByRole('checkbox'))
   await act(async () => { fireEvent.click(action); await Promise.resolve() })
   expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes', 'POST',
@@ -57,7 +57,7 @@ it('disables a target address already occupied by an enabled device', async () =
     ready onApplied={() => {}} />)
   await act(async () => { await Promise.resolve() })
   fireEvent.click(screen.getByRole('checkbox'))
-  expect(screen.getByRole('button', { name: '只执行一次改址并读回核验' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
 
@@ -68,12 +68,12 @@ it('offers only the corrected LD764C current-address profile for new EC jobs', a
   render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration}
     ready onApplied={() => {}} />)
   await act(async () => { await Promise.resolve() })
-  const selector = screen.getByLabelText('探头型号')
+  const selector = screen.getByLabelText('改地址规则（支持的型号）')
   expect(screen.getByRole('option', { name: /LD764C EC 变送器/ })).toHaveValue('LD764C_ID_0064_V2')
   expect(screen.queryByRole('option', { name: /LD764C_ID_0064_V1/ })).not.toBeInTheDocument()
   fireEvent.change(selector, { target: { value: 'LD764C_ID_0064_V2' } })
   fireEvent.click(screen.getByRole('checkbox'))
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '只执行一次改址并读回核验' })); await Promise.resolve() })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })); await Promise.resolve() })
   expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes', 'POST',
     expect.objectContaining({ profile_id: 'LD764C_ID_0064_V2', old_address: 1,
       new_address: 2, isolation_confirmed: true }))
@@ -84,9 +84,9 @@ it('restores an uncertain previous job and refuses a blind second write', async 
   render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration}
     ready onApplied={() => {}} />)
   await act(async () => { await Promise.resolve() })
-  fireEvent.change(screen.getByLabelText('目标硬件地址'), { target: { value: '4' } })
+  fireEvent.change(screen.getByLabelText('改后硬件地址'), { target: { value: '4' } })
   fireEvent.click(screen.getByRole('checkbox'))
-  expect(screen.getByRole('button', { name: '只执行一次改址并读回核验' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeDisabled()
   expect(screen.getByText(/保持只有目标探头接线/)).toBeInTheDocument()
   expect(mutate).not.toHaveBeenCalled()
 })

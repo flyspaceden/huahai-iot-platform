@@ -140,19 +140,20 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       && probes.old.error_code === 'SENSOR_RESPONSE_TIMEOUT')
   )
 
-  return <div className="boundary-note" aria-label="现场探头改址">
-    <strong>现场维护：为受支持的新探头设置独立 RS485 地址</strong>
-    <p>这会写入探头硬件，不是只修改后台地址。先断开同一 RS485 总线上的其他探头，仅保留目标探头并确认供电；完成后再接回其他探头。地址冲突时绝不可带多只探头执行。</p>
+  return <div className="address-maintenance-body" aria-label="探头硬件地址维护">
+    <p className="address-maintenance-purpose"><strong>此工具会写入探头硬件地址。</strong>地址已经独立的探头，可直接在上方“新增传感器”中配置采样。</p>
+    <p>先断开同一 RS485 总线上的其他探头，仅保留目标探头并确认供电；完成后再接回其他探头。</p>
+    <p className="address-rules-note">下面是平台支持的改地址规则，不是扫描或自动识别出的传感器列表。采集型号请在“新增传感器”表单中选择。</p>
     <div className="mutation-grid">
-      <label>探头型号<select value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false) }}>{profiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+      <label>改地址规则（支持的型号）<select value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false) }}>{profiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
       <label>盒子总线<select value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }}>{configuration.buses.map(item => <option key={item.bus_id} value={item.bus_id}>{item.bus_id}</option>)}</select></label>
-      <label>当前硬件地址<input type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} /></label>
-      <label>目标硬件地址<input type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} /></label>
+      <label>改前硬件地址<input type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} /></label>
+      <label>改后硬件地址<input type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} /></label>
     </div>
     {!supportedBus && <p role="alert">此版本只支持盒子总线与探头均为 9600/8N1。请先核对实际通信参数，不会自动改变波特率。</p>}
     {occupied && <p role="alert">目标地址已被当前采样配置占用，请选择其他地址。</p>}
     <label className="confirm-line"><input type="checkbox" checked={isolated} disabled={busy} onChange={event => setIsolated(event.target.checked)} />我已现场确认：其他探头已从这条 RS485 总线断开，只有目标探头连接并供电；型号与当前地址已核实。</label>
-    <button className="secondary" type="button" disabled={!valid || busy} onClick={() => { void start() }}>只执行一次改址并读回核验</button>
+    <button className="secondary" type="button" disabled={!valid || busy} onClick={() => { void start() }}>执行一次硬件改地址并核验</button>
     <button className="secondary" type="button" disabled={busy} onClick={() => { setError(''); setLatestRefresh(value => value + 1) }}>刷新上一笔任务</button>
     {result && <div role="status"><p>请求编号：<code>{result.request_id}</code>；状态：{result.status === 'APPLIED' ? '写入及读回均已验证' : result.status === 'UNCERTAIN' ? '写入可能已发生，结果不确定，禁止直接重试' : result.status === 'FAILED' ? '写入前失败，请先排查接线和型号' : result.status === 'EXPIRED' ? '未执行或未收到可靠回报，请核对设备' : '等待盒子回报'}{result.error_code ? `（${result.error_code}）` : ''}</p>
       {result.before_hex && <p>写前地址回复：<code>{result.before_hex}</code></p>}
