@@ -132,6 +132,30 @@ def test_receipt_stored_only_after_successful_worker_and_retry_stable(db, channe
     assert len(writes) == 1
 
 
+@pytest.mark.parametrize("kind", ["AQUACULTURE", "CROP", "LIVESTOCK", "POULTRY", "LAB", "MIXED"])
+def test_registered_soil_channel_ingestion_is_independent_of_business_category(db, channel_setup, kind):
+    _, store, worker, gateway, node, _ = channel_setup
+    with psycopg.connect(db[0]) as c:
+        c.execute(
+            "UPDATE iot.stations SET station_type=%s WHERE station_id="
+            "(SELECT station_id FROM iot.gateways WHERE gateway_id=%s)",
+            (kind, gateway),
+        )
+    sample = packet(node, message="category-independent")
+    assert store.accept_raw(*sample)["status"] == "QUEUED"
+    writes = []
+
+    class Writer:
+        def write_channel(self, job):
+            writes.append(job)
+
+    assert process_channel_once(worker, Writer())
+    assert store.accept_raw(*sample)["status"] == "STORED"
+    assert writes[0]["frozen"]["quality"] == "SUSPECT"
+    assert writes[0]["frozen"]["calibration_state"] == "UNVERIFIED"
+    assert writes[0]["frozen"]["control_eligible"] is False
+
+
 def test_old_config_buffer_uses_original_binding_and_bad_value_rejected(channel_setup):
     repo, store, _, gateway, node, spec = channel_setup
     spec["devices"][0]["modbus_address"] = 3

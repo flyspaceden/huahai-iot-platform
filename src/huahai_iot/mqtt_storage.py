@@ -46,7 +46,7 @@ class PostgresMQTTStore:
           AND i.status='ACTIVE' AND i.sync_status='SYNCED' AND i.expires_at>now()
           AND iot.mqtt_node_source(i.node_id)=%s AND i.format_version='HH-MQTT-v1'
           AND g.auth_status='ACTIVE' AND st.status='ACTIVE' AND o.status='ACTIVE'
-          AND s.status='ACTIVE' AND st.station_type=ANY(d.allowed_station_types)
+          AND s.status='ACTIVE'
           AND d.registry_status IN ('ACTIVE','TEST_ONLY')
           AND (i.source_policy='TEST_ONLY' OR d.registry_status='ACTIVE')
         ORDER BY s.sensor_code LIMIT 2 FOR SHARE OF i,g,st,o,s,d,c

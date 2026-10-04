@@ -57,6 +57,17 @@ def test_v2_latest_and_history_expose_real_values_without_fake_sensor_identity(d
     history=query(reader,accepted,latest=False,gateway=accepted[1],channel=accepted[4])
     assert len(history)==2 and all(row['station_id']==accepted[0] for row in history)
 
+def test_query_plan_setting_is_rpc_scoped_and_does_not_grant_table_access(db,accepted,reader):
+    with psycopg.connect(db[0]) as c:
+        setting=c.execute("SELECT proconfig FROM pg_proc WHERE oid='admin_rpc.telemetry_channel_query(uuid,integer,bigint,bigint,boolean,uuid,text)'::regprocedure").fetchone()[0]
+        assert 'plan_cache_mode=force_generic_plan' in setting
+        oid=c.execute("SELECT 'iot.channel_ingest'::regclass::oid").fetchone()[0]
+    with psycopg.connect(db[1]) as c:
+        assert c.execute("SELECT current_setting('plan_cache_mode')").fetchone()[0]=='auto'
+        assert c.execute("SELECT has_table_privilege(current_user,%s,'SELECT')",(oid,)).fetchone()[0] is False
+    sample(db,accepted,state='STORED')
+    assert len(query(reader,accepted))==1
+
 def test_no_cross_station_query_even_when_other_uuid_is_supplied(db,accepted,reader):
     sample(db,accepted,state='STORED')
     with psycopg.connect(db[0]) as connection:

@@ -1,4 +1,4 @@
-"""Publication admission follows the same registry/base rules as V2 ingestion."""
+"""Business category never blocks registered sensor collection."""
 
 # ruff: noqa: F401,F811 -- imported pytest fixtures
 import json
@@ -21,6 +21,7 @@ SQL = (
 def checked(db, journal):
     with psycopg.connect(db[0]) as c:
         c.execute(SQL.read_text())
+        c.execute((SQL.parent / "020_category_independent_collection.sql").read_text())
     repo, station, gateway, node = journal
     repo.require_metric_admission = True
     return repo, station, gateway, node
@@ -39,26 +40,28 @@ def assert_reason(reason, call):
         assert error.value.status_code == 422
 
 
-def test_aquaculture_cannot_publish_soil_even_with_an_older_api_binary(db, checked):
+@pytest.mark.parametrize("kind", ["AQUACULTURE", "CROP", "LIVESTOCK", "POULTRY", "LAB", "MIXED"])
+def test_all_business_categories_can_publish_soil_without_reclassification(db, checked, kind):
     repo, station, gateway, node = checked
-    site_type(db, station, "AQUACULTURE")
-    assert_reason("CONFIG_METRIC_STATION_MISMATCH", lambda: repo.preview(gateway, config(node), 0))
+    site_type(db, station, kind)
+    assert repo.preview(gateway, config(node), 0).state == "PENDING_PERSISTENCE"
     repo.require_metric_admission = False  # old API has no preview check
-    assert_reason("CONFIG_METRIC_STATION_MISMATCH", lambda: repo.save(gateway, config(node), 0, "wrong-site"))
+    assert repo.save(gateway, config(node), 0, "all-sites")["revision"] == 1
     with psycopg.connect(db[0]) as c:
-        assert c.execute("SELECT count(*) FROM iot.sensor_configuration_versions").fetchone()[0] == 0
-        assert c.execute("SELECT count(*) FROM iot.sensor_configuration_state").fetchone()[0] == 0
+        assert (
+            c.execute("SELECT station_type FROM iot.stations WHERE station_id=%s", (station,)).fetchone()[0]
+            == kind
+        )
+        assert c.execute("SELECT count(*) FROM iot.sensor_configuration_versions").fetchone()[0] == 1
 
 
-def test_mixed_base_can_publish_soil_and_station_drift_is_rechecked_on_save(db, checked):
+def test_category_change_between_preview_and_save_does_not_block_collecting(db, checked):
     repo, station, gateway, node = checked
     site_type(db, station, "MIXED")
     assert repo.preview(gateway, config(node), 0).state == "PENDING_PERSISTENCE"
     site_type(db, station, "AQUACULTURE")
-    assert_reason(
-        "CONFIG_METRIC_STATION_MISMATCH", lambda: repo.save(gateway, config(node), 0, "site-changed")
-    )
-    assert repo.get(gateway)["desired_revision"] == 0
+    assert repo.save(gateway, config(node), 0, "site-changed")["revision"] == 1
+    assert repo.get(gateway)["desired_revision"] == 1
 
 
 def test_disabled_channels_allow_cleanup_without_reclassifying_base_or_old_history(db, checked):
@@ -97,6 +100,36 @@ def test_only_enabled_selected_outputs_are_checked(db, checked):
         repo.save(gateway, GatewayConfiguration.model_validate(desired), 0, "disabled-device")["revision"]
         == 1
     )
+
+
+def test_category_migration_works_before_optional_preflight_and_preserves_legacy_uniqueness(db, journal):
+    _repo, station, _gateway, _node = journal
+    with psycopg.connect(db[0]) as c:
+        c.execute((SQL.parent / "020_category_independent_collection.sql").read_text())
+        c.execute("UPDATE iot.stations SET station_type='AQUACULTURE' WHERE station_id=%s", (station,))
+        sensor = c.execute(
+            "SELECT sensor_id FROM iot.sensors WHERE status='ACTIVE' AND metric_code=41301 "
+            "AND gateway_id IN (SELECT gateway_id FROM iot.gateways WHERE station_id=%s)",
+            (station,),
+        ).fetchone()
+        assert sensor is not None
+        # Exercise the real category guard on an already admitted sensor.
+        # A new registration must still start INACTIVE and undergo calibration.
+        c.execute("UPDATE iot.sensors SET metric_code=metric_code WHERE sensor_id=%s", (sensor[0],))
+    with psycopg.connect(db[0]) as c:
+        functions = c.execute(
+            "SELECT pg_get_functiondef(p.oid) FROM pg_proc p "
+            "JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='admin_rpc' "
+            "AND p.proname IN ('assert_calibration_request','create_calibration_change_request')"
+        ).fetchall()
+        assert len(functions) == 2
+        assert all("station_type=ANY" not in row[0] for row in functions)
+        assert all("metric.registry_status='ACTIVE'" in row[0] for row in functions)
+        guard = c.execute(
+            "SELECT pg_get_functiondef('iot.enforce_single_active_sensor_per_station_metric()'::regprocedure)"
+        ).fetchone()[0]
+        assert "MVP permits only one ACTIVE sensor per station and metric" in guard
+        assert "pg_advisory_xact_lock" in guard
 
 
 def test_scoped_preview_rejects_unit_drift_and_login_has_no_private_function_access(db, checked):

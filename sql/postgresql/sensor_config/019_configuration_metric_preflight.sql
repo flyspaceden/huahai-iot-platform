@@ -40,8 +40,6 @@ BEGIN
    SELECT * INTO metric FROM iot.metric_definitions
     WHERE code=(output->>'metric_code')::int FOR SHARE;
    IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:CONFIG_METRIC_UNAVAILABLE'; END IF;
-   IF (site.station_type=ANY(metric.allowed_station_types)) IS DISTINCT FROM true THEN
-    RAISE EXCEPTION 'HUAI_REASON:CONFIG_METRIC_STATION_MISMATCH'; END IF;
    IF metric.unit IS DISTINCT FROM output->>'unit' THEN
     RAISE EXCEPTION 'HUAI_REASON:CONFIG_METRIC_UNIT_MISMATCH'; END IF;
    -- Same narrow EC pilot as metric_admitted_for_frozen_sample(). Templates

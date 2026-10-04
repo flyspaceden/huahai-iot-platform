@@ -59,7 +59,6 @@ class PostgresMetadataResolver:
           AND gw.auth_status = 'ACTIVE'
           AND st.status = 'ACTIVE'
           AND sensor.status = 'ACTIVE'
-          AND st.station_type = ANY(definition.allowed_station_types)
         ORDER BY sensor.sensor_code
         LIMIT 2
     """
@@ -72,7 +71,6 @@ class PostgresMetadataResolver:
         WHERE gw.node_id = %s
           AND gw.auth_status = 'ACTIVE'
           AND st.status = 'ACTIVE'
-          AND st.station_type = ANY(definition.allowed_station_types)
         ORDER BY gw.gateway_code
         LIMIT 2
     """

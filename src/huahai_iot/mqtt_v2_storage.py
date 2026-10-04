@@ -146,11 +146,12 @@ class ChannelMQTTStore(PostgresMQTTStore):
                 )
             except ConfigurationError as error:
                 raise MQTTStoreRejected(error.reason_code) from error
-            # Metric availability and station suitability remain server decisions.
+            # Registry availability and units remain server decisions. Station
+            # category describes the business, not which sensors it can collect.
             cursor.execute(
                 """SELECT d.unit,d.registry_status,s.data_truth FROM iot.metric_definitions d
               JOIN iot.stations s ON s.station_id=%s
-              WHERE d.code=%s AND s.station_type=ANY(d.allowed_station_types)
+              WHERE d.code=%s
               FOR SHARE OF d""",
                 (station, sample.metric_code),
             )

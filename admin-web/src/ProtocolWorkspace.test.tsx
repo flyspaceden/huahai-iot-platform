@@ -9,6 +9,12 @@ const detail = { request_id: 'change-1', action: 'CHANGE', code: 41201, status: 
 const data = { protocolMetrics: [{ code: '41201', name: '水温', unit: '℃' }], protocolChanges: [{ id: 'change-1', title: '水温修改', rawStatus: 'PENDING_REVIEW' }], moduleAvailability: { protocol: true } } as unknown as AdminSnapshot
 function renderPage(roles = ['REVIEWER'], snapshot = data) { return render(<ProtocolWorkspace data={snapshot} roles={roles} onRefresh={vi.fn()} />) }
 describe('协议目录交互', () => {
+  it('基地类型只作为推荐场景，不声称限制采集', async () => {
+    renderPage()
+    expect(screen.getByText(/基地类别和推荐场景不限制传感器采集/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '修改指标' }))
+    expect(await screen.findByText('推荐基地类型（仅场景说明，不限制传感器采集）')).toBeInTheDocument()
+  })
   beforeEach(() => { adminApi.read.mockReset(); adminApi.mutate.mockReset(); adminApi.read.mockImplementation((path: string) => Promise.resolve(path.includes('/versions') ? [metric] : detail)); adminApi.mutate.mockResolvedValue({}); adminApi.mode = 'api' })
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
   it('修改使用服务端唯一生效版本，不让人填写基线，保留附加规则', async () => {
