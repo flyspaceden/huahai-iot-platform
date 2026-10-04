@@ -42,3 +42,5 @@ UTC `2026-10-04 03:38:50` 服务器复核：最后 hello 仍为 UTC 01:37:06，�
 恢复脚本使用同一校验，从备份复制到临时文件并校验后恢复 `/factory.py`，不销毁备份。此项是**现场受控启动维护候选**，不是远程采集应用包；既有禁止任意包覆盖 boot/factory 的限制未放宽，浏览器安装器也尚未自动执行该切换。候选编译与 14 项保护/备份/幂等/恢复/并发/只读脱敏测试通过，**尚未在这台盒子执行**。现场切换后须关闭Thonny、断开USB调试连接并使用正常独立电源冷启动，核对新hello、1/1 APPLIED、新溶氧STORED；成功后再把已核验策略接进新盒子的后台安装流程。
 
 用户随后报告“已独立重新上电”，但没有返回切换脚本输出。UTC 2026-10-04 04:14:13及04:16:39两次线上核对，最后hello仍为UTC01:37:06、原boot_id `5bcddf5c9bafb04be144476e23e3de36`；配置1/NULL WAITING_DEVICE，无offer/ACK、通道报告或遥测记录。**本次冷启动恢复未验收通过**，不能推定厂家文件已移动，也不能把工厂循环当成已确认唯一根因。下一步先取得脚本的FACTORY_ENTRY_BACKED_UP/ALREADY_SWITCHED或STOPPED结果；若输出已丢失，可以运行同一目标限定脚本核对，成功已切换时仅返回幂等状态，不重复移动。文件切换确认后才继续定位平台主程序与LTE/校时/MQTT阶段，不重复新增探头、改址、清队列或签发身份。
+
+随后用户实际回传 `%Run` 输出：`FACTORY_STARTUP_SWITCH_RESULT FACTORY_ENTRY_BACKED_UP`、备份路径 `/ed1/vendor-factory-backup-20261004/factory.py.original`、`MAIN_PRIVATE_CONFIG_AND_STATE_UNCHANGED`，脚本结束回到REPL。该输出确认这一次文件切换和保护快照校验成功；开头 `factory.py exist` 是脚本执行前的固件提示，不可据它否定随后经校验的rename结果。此前那次口头“已独立重新上电”尚不能当作这次已完成切换后的冷启动验收。现在等待关闭Thonny、断开USB调试后独立上电，再用新hello/boot_id、1/1 APPLIED和溶氧STORED验证；没有因为文件切换成功就宣称联网或遥测已经恢复。
