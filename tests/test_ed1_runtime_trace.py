@@ -1,0 +1,113 @@
+import hashlib
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('runtime_trace', ROOT / 'scripts/ed1_v2_runtime_trace.py')
+trace = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(trace)
+
+def test_traceback_redaction_handles_secrets_split_across_writes():
+    messages = []
+    writer = trace.RedactedWriter(SimpleNamespace(MQTT_PASSWORD='private-password', CONTROL_KEY_HEX='abcdef-secret-key'), messages.append)
+    writer.write('password=private-pa')
+    writer.write('ssword; key=abcdef-secret-key\n')
+    writer.flush()
+    assert messages == ['password=<redacted>; key=<redacted>']
+
+def test_error_output_never_prints_exception_string_arguments():
+    assert trace.error_summary(OSError('private-value')) == ('OSError', None)
+    assert trace.error_summary(OSError(116)) == ('OSError', 116)
+    assert trace.safe_code('private value with spaces') == 'UNCLASSIFIED'
+
+def test_factory_reappearing_blocks_trace_before_any_runtime_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
+    config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True)
+    directory = tmp_path/'ed1/vendor-factory-backup-20261004'
+    directory.mkdir(parents=True)
+    factory = b'inspected factory'
+    monkeypatch.setattr(trace, 'EXPECTED_FACTORY', hashlib.sha256(factory).hexdigest())
+    (directory/'factory.py.original').write_bytes(factory)
+    (tmp_path/'factory.py').write_bytes(factory)
+    with pytest.raises(ValueError, match='TRACE_FACTORY_SWITCH_NOT_VERIFIED'):
+        trace.preflight(config)
+    (tmp_path/'factory.py').unlink()
+    (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
+    trace.preflight(config)
+
+def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
+    config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True,MQTT_PASSWORD='private-password')
+    directory = tmp_path/'ed1/vendor-factory-backup-20261004'
+    directory.mkdir(parents=True)
+    factory = b'inspected factory'
+    monkeypatch.setattr(trace, 'EXPECTED_FACTORY', hashlib.sha256(factory).hexdigest())
+    (directory/'factory.py.original').write_bytes(factory)
+    (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
+    (tmp_path/'boot.py').write_bytes(b'known boot')
+    (tmp_path/'device_config.py').write_bytes(b'private identity')
+    before = {p:p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+    class Clock:
+        ticks = 0
+        @classmethod
+        def ticks_ms(cls): return cls.ticks
+        @staticmethod
+        def ticks_diff(a,b): return a-b
+        @classmethod
+        def sleep_ms(cls,n): cls.ticks += n
+        @staticmethod
+        def gmtime(): return (2026,10,4,0,0,0,0,0)
+    monkeypatch.setattr(trace, 'time', Clock)
+    monkeypatch.setattr(trace, 'DURATION_MS', 1000)
+    monkeypatch.setattr(trace.os, 'uname', lambda:SimpleNamespace(machine='HaaS506-ED1 module V2.1.6 with ESP32S3'))
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    monkeypatch.delitem(sys.modules, 'application', raising=False)
+    calls = []
+    class LTE:
+        def active(self,v): calls.append(('active',v))
+        def connect_unb(self): calls.append(('connect_unb',)); return True
+        def isconnected(self): return True
+        def status(self): return 6
+    class Client:
+        def connect(self,*args,**kwargs): calls.append(('connect',)); return 0
+    ntp = SimpleNamespace(host='',timeout=0,settime=lambda:calls.append(('ntp',)))
+    class Runtime:
+        def __init__(self,cfg,mqtt_client_class):
+            self.lte=LTE(); self.network_mode='LTE'; self.lte_phase='OFF'; self.client_type=mqtt_client_class
+        @property
+        def network_connected(self): return self.lte_phase=='READY'
+        def _ntptime(self): return ntp
+        def prepare(self):
+            if self.lte_phase=='OFF':
+                self.lte.active(True); self.lte.connect_unb()
+                assert self.lte.isconnected() and self.lte.status()==6
+                self.lte_phase='READY'; self.ntptime_module.settime()
+            return True
+    class App:
+        last_error=None
+        current={'seq':1}
+        client=None
+        def __init__(self,runtime): self.runtime=runtime
+        def step(self):
+            self.runtime.prepare()
+            if self.client is None:
+                self.client=self.runtime.client_type(); self.client.connect()
+            return ['CONNECTED']
+        def _disconnect(self): calls.append(('disconnect',)); self.client=None
+    def run(**kwargs):
+        app=App(kwargs['runtime']); app.step()
+        return {'application':app}
+    launcher=SimpleNamespace(select_slot=lambda *args:{'slot':'A','path':str(tmp_path/'ed1/apps/A'),'state':{'status':'HEALTHY','active_version':'1.1.0','pending_slot':None}},run=run)
+    for name,value in [('device_config',config),('main',launcher),('network_runtime',SimpleNamespace(Runtime=Runtime)),('wifi_runtime',SimpleNamespace(Client=Client))]:
+        monkeypatch.setitem(sys.modules,name,value)
+    trace.run_trace()
+    output=capsys.readouterr().out
+    assert 'MQTT_CONNECT_OK' in output and 'TRACE_FINAL_CONFIG_REVISION 1' in output
+    assert 'TRACE_DONE_STARTUP_FILES_UNCHANGED True' in output
+    assert 'private-password' not in output
+    assert calls==[('active',True),('connect_unb',),('ntp',),('connect',),('disconnect',)]
+    assert before=={p:p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
