@@ -30,3 +30,13 @@ UTC `2026-10-04 03:38:50` 服务器复核：最后 hello 仍为 UTC 01:37:06，�
 用户返回 V1 脚本输出后：boot.py 没有被旧筛选规则选中的行，不能据此直接说文件为空；factory.py 显示蓝牙、LED、继电器和串口工厂测试函数，输出到第 501 行左右触发 `SOURCE_LIMIT_REACHED`。这是诊断输出设计不足，主程序调用可能位于后面，不能把“采样片段没有 main”判断为缺失启动调用。
 
 已修正脚本为 `HH_ED1_V2_VENDOR_BOOT_READ_ONLY_V2_FOCUSED`：先扫描完整有界源码，优先提取 main/__name__/exec/execfile/start_new_thread 及附近行，并始终包含文件末尾 80 行；不再让前面的通用 if/def 消耗 100 行上限。增加覆盖第 600 行以后的入口、入口不在末尾 80 行仍保留、实际最后调用保留的回归测试，三项测试与编译通过。UTC 03:50:21 的云端复核仍无新 hello、配置仍 1/NULL WAITING_DEVICE。等待现场运行更新后的同一只读脚本，不修改已安装程序。
+
+## 2026-10-04 厂家工厂入口与可恢复切换候选
+
+用户的新输出覆盖完整 738 行文件：factory 第 646 行定义自己的 main，第 724 行无条件调用 `main()`；该函数第 648 行创建 LED 测试线程，659/660 行执行 Wi-Fi/网络测试，716/717 行永久 `while 1: time.sleep(1)`，该入口没有调用平台 `/main.py`。boot.py 只有 5 行且没有入口引用。结合设备启动打印 `factory.py exist`，**这是一个明确的工厂脚本启动阻塞点**；厂商固件如何选择工厂模式仍没有源码文档，不能仅凭 Python 内容声称它是唯一原因，最终需通过独立冷启动回报验证。
+
+本地收货示例文件的 raw/LF SHA均与用户的 factory 摘要不同，未把它当成同一版本。厂家语雀 Wiki无法通过浏览工具读取，其他阿里云HaaS506芯片的文档不适用于此ESP32-S3固件。参考[MicroPython标准启动顺序](https://docs.micropython.org/en/latest/reference/reset_boot.html)可以理解boot/main与raw REPL的区别，但它不证明定制固件的factory选择逻辑。
+
+已准备目标限定的[工厂入口备份切换脚本](../scripts/ed1_v2_factory_boot_switch.py)：只允许当前节点、ED1-V2/2.1.6、上传启用、main/boot/工厂文件的实际已核验SHA，以及A槽1.1.0 HEALTHY且无待试用槽。通过前置检查后，将 `/factory.py` 原样 rename 到 `/ed1/vendor-factory-backup-20261004/factory.py.original`，并验证原内容、main/boot/私有配置/root支持文件及整个有界 `/ed1/state` 快照不变。变更过程中若保护状态有并发变化，恢复厂家文件，保留外部新状态而不覆盖队列。重复成功运行不重复操作；未知文件或已有非空备份拒绝覆盖。
+
+恢复脚本使用同一校验，从备份复制到临时文件并校验后恢复 `/factory.py`，不销毁备份。此项是**现场受控启动维护候选**，不是远程采集应用包；既有禁止任意包覆盖 boot/factory 的限制未放宽，浏览器安装器也尚未自动执行该切换。候选编译与 14 项保护/备份/幂等/恢复/并发/只读脱敏测试通过，**尚未在这台盒子执行**。现场切换后须关闭Thonny、断开USB调试连接并使用正常独立电源冷启动，核对新hello、1/1 APPLIED、新溶氧STORED；成功后再把已核验策略接进新盒子的后台安装流程。

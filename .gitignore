@@ -29,4 +29,5 @@ outputs/
 *.password
 /output/sensor-inventory-20260930/
 /output/address-maintenance-ui-20261003/
+/output/factory-boot-recovery-20261004/
 /firmware/ed1_v1/device_config.py
