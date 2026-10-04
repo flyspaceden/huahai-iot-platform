@@ -72,3 +72,13 @@ V2源码编译、21项相关测试及diff检查通过。尚未在这台真机执
 诊断V3将safe_code改为有界ASCII字符区间比较，不依赖isalnum/isalpha/isdigit/isascii，不增加任何设备文件修改。新增受限字符串回归、ASCII/长度/Unicode/控制字符校验及模拟STARTING→NETWORK_RETRY非空last_error→联网成功的完整运行测试，避免只测last_error=None而漏掉真机错误打印路径。其余槽校验、网络/TLS、应用正常同步/采样、清理和文件保护逻辑保持不变；现场仍需再次运行V3约两分钟获取实际LTE/NTP/MQTT阶段，不能将本次手动启动当作自动运行验收。
 
 V3编译、32项本地相关测试及diff检查通过；只更新现场诊断源码、测试和本记录，没有部署或修改盒子应用/启动规则。
+
+## V3真机日志：LTE/NTP通过，MQTT失败且服务器凭据已轮换
+
+用户完整两分钟日志显示LTE激活成功，约30秒后connect_unb返回True，NTP成功将时间校正为UTC `2026-10-04 04:54:56`，原Runtime状态为READY、network_connected=True。MQTT七次连接均失败，配置版本None、NETWORK_RETRY；没有取得CONNACK成功、配置ACK或入库证据。wifi_runtime.Client会将MQTTException/AssertionError/ValueError/IndexError统一转换为 `OSError('MQTT protocol/authentication error')`，MicroPython不支持exception chaining，诊断没有原始CONNACK；不能单靠此日志认定是证书或密码错误。
+
+UTC04:57:55云端复核仍为旧hello UTC01:37:06、配置1/NULL WAITING_DEVICE、无ACK。进一步查到本设备首次安装会话已READY且记录凭据版本1，但当前MQTT身份为版本2、ACTIVE/SYNCED、DEVICE，未过期。轮换请求在UTC `2026-10-04 01:37:22.955528` 创建、01:37:26.048484应用；最后hello恰在轮换之前。Broker目标客户端存在、未禁用，client_id与数据库一致，角色存在。没有因为READY旧会话TTL而撤销新版身份。
+
+对该单一目标做两次顺序、TLS验证开启、MQTTv311登录检查，复用现有受限身份及其已批准的两版私有vault凭据，不输出秘密、不发布、不订阅、不新增账号、不修改密码/ACL：初始ENROLL凭据被Broker拒绝（Paho V2转换后的CONNACK原因135，Not authorized），当前ROTATE凭据CONNACK 0成功。这里的135是Paho ReasonCode映射，不是声称MQTT3.1.1原始一字节返回值135。验证后断开本次诊断会话；用户两分钟诊断已结束，不与另一个持续采集客户端并发测试。
+
+因此服务器当前身份可登录、旧密码已失效；盒子可能仍保留初次安装的密码，**尚待设备端摘要确认**。此轮不再修改采集应用或启动文件，也不恢复旧密码/撤销新版身份。下一步只读导入现有device_config，计算MQTT_PASSWORD的SHA256并与服务器保留的两版摘要比较，禁止把密码、私有配置全文或控制密钥发到聊天。确认版本后再通过受控本地维护交付已批准的当前凭据，保留NODE_ID、控制key、配置状态和队列；当前程序没有自动远程更换私有MQTT_PASSWORD的实现，不能把修改采样配置当作密码更新。MQTT恢复和独立冷启仍是两项独立待验收。
