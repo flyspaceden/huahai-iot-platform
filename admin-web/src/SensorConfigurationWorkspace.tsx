@@ -41,7 +41,7 @@ const errorText = (error: unknown) => {
   return `操作未完成，请核对配置或重试。${code ? `（${code}）` : ''}`
 }
 
-export default function SensorConfigurationWorkspace({ station, gateways, roles, metrics = [], preferredTemplateKey = '' }: { station?: Station; gateways: Gateway[]; roles: string[]; metrics?: ProtocolMetric[]; preferredTemplateKey?: string }) {
+export default function SensorConfigurationWorkspace({ station, gateways, roles, metrics = [], preferredTemplateKey = '' }: { station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; gateways: Gateway[]; roles: string[]; metrics?: ProtocolMetric[]; preferredTemplateKey?: string }) {
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
   const [gatewayId, setGatewayId] = useState('')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)

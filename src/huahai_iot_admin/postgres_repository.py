@@ -702,6 +702,7 @@ class _PostgresAdminCore:
             province=value.get("province"),
             city=value.get("city"),
             district=value.get("district"),
+            address_detail=value.get("address_detail"),
             latitude=float(value["latitude"]) if value.get("latitude") is not None else None,
             longitude=float(value["longitude"]) if value.get("longitude") is not None else None,
             version=int(value["version"]),
@@ -721,6 +722,8 @@ class _PostgresAdminCore:
             firmware_version=value.get("firmware_version"),
             auth_status=GatewayStatus(str(value["auth_status"])),
             version=int(value["version"]),
+            display_name=value.get("display_name"),
+            install_position=value.get("install_position"),
         )
 
     @staticmethod
@@ -1117,9 +1120,13 @@ class _PostgresAdminCore:
             values.get("longitude"),
             self._command(command),
         )
+        statement = "SELECT admin_rpc.create_station(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+        if values.get("address_detail") is not None:
+            params = params[:-1] + (values["address_detail"], params[-1])
+            statement = "SELECT admin_rpc.create_station(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
         value = self._protected_rpc(
             "station.create",
-            "SELECT admin_rpc.create_station(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            statement,
             params,
             organization_id=organization_id,
             write=True,

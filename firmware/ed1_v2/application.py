@@ -293,6 +293,7 @@ class Application:
         report_interval_ms=REPORT_INTERVAL_MS,
         report_seq=0,
         reboot_callback=None,
+        onboarding=None,
     ):
         _identifier(node_id, "INVALID_NODE_ID")
         if not callable(getattr(clock, "ticks_ms", None)):
@@ -367,6 +368,7 @@ class Application:
         self.app_version = _identifier(app_version, "INVALID_APP_VERSION", 64)
         self.app_package_sha256 = None
         self._derive_slot_identity()
+        self.onboarding = onboarding
         self.capabilities["app_version"] = self.app_version
         self.capabilities["diagnostic_read_v1"] = callable(getattr(self.scheduler, "diagnostic_read", None))
         self.capabilities["address_change_v1"] = callable(getattr(self.scheduler, "address_change", None))
@@ -393,12 +395,13 @@ class Application:
         self._last_channel_read_ms = {}
         self.client = None
         self.clock_trusted = False
-        self.prepare_due_ms = 0
-        self.hello_due_ms = 0
-        self.publish_due_ms = 0
-        self.report_due_ms = 0
-        self.retry_due_ms = 0
-        self.upload_pause_until_ms = 0
+        initial_now = self.clock.ticks_ms()
+        self.prepare_due_ms = initial_now
+        self.hello_due_ms = initial_now
+        self.publish_due_ms = initial_now
+        self.report_due_ms = initial_now
+        self.retry_due_ms = initial_now
+        self.upload_pause_until_ms = initial_now
         self.retry_delay_ms = 1000
         self.current = self.config_store.load()
         if self.current is not None:
@@ -783,6 +786,18 @@ class Application:
             if self.app_slots is not None and self.app_slots.state().get("status") == "HEALTHY"
             else "UNKNOWN"
         )
+        if self.onboarding is not None and self.app_package_sha256 is not None:
+            from control_runtime import _hmac_sha256
+            observed = utc_ms(self.clock)
+            parts = ["HH-GATEWAY-ONBOARDING-v1", self.onboarding["session_id"],
+                     self.onboarding["install_nonce"], self.node_id, str(self.control_epoch),
+                     self.boot_id, self.boot_nonce, self.app_version, self.app_package_sha256,
+                     str(self.capabilities["max_devices"]), str(self.capabilities["max_channels"]),
+                     str(observed), self.capabilities["local_health"]]
+            signature = binascii.hexlify(_hmac_sha256(self.control_key, "\n".join(parts).encode())).decode()
+            self.capabilities["onboarding_proof"] = {"session_id": self.onboarding["session_id"],
+                "install_nonce": self.onboarding["install_nonce"], "observed_at_ms": observed,
+                "signature": signature}
         hello = hello_message(
             self.node_id,
             self.control_epoch,
@@ -1454,6 +1469,9 @@ class Application:
             self.client.connect()
             self.client.subscribe(_topic(self.node_id, "desired"), qos=1)
             self.client.subscribe(("huahai/v1/devices/" + self.node_id + "/receipts").encode("ascii"), qos=1)
+            recovered = getattr(self.runtime, "transport_success", None)
+            if callable(recovered):
+                recovered()
             self.retry_delay_ms = 1000
             self._publish_hello(now)
             self._flush_release_acks()
@@ -1461,6 +1479,9 @@ class Application:
             self.publish_due_ms = now
             return "CONNECTED"
         except Exception as error:
+            failure = getattr(self.runtime, "transport_failure", None)
+            if callable(failure):
+                failure(error)
             self._disconnect()
             self.retry_due_ms = self._deadline(now, self.retry_delay_ms)
             self.retry_delay_ms = min(MAX_RETRY_DELAY_MS, self.retry_delay_ms * 2)
@@ -2008,6 +2029,9 @@ def run(
         config_restore=restore_snapshot,
         download_transport=download_transport,
         capabilities={"max_devices": 16, "max_channels": 64},
+        onboarding=({"session_id": config.ONBOARDING_SESSION_ID,
+                     "install_nonce": config.ONBOARDING_INSTALL_NONCE}
+                    if getattr(config, "ONBOARDING_SESSION_ID", None) else None),
         control_epoch=config_epoch,
         # A boot identifier is fresh evidence, not a static private-config
         # label.  Direct Application callers may still inject one for tests.

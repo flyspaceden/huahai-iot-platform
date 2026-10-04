@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,8 +24,15 @@ def test_recovery_keeps_address_journal_and_active_app_while_staging_v106(tmp_pa
     recovery = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(recovery)
     root = tmp_path / "ed1"
-    old = build_bundle(tmp_path / "old", version="1.0.5")
-    new = build_bundle(tmp_path / "new", version="1.0.6")
+    # Recovery 1.0.6 is immutable: rebuild its recorded source, not a new candidate under the old version.
+    frozen = tmp_path / "source-v106"
+    paths = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "d7fc201", "firmware"], cwd=ROOT, text=True).splitlines()
+    for path in paths:
+        target = frozen / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(subprocess.check_output(["git", "show", "d7fc201:" + path], cwd=ROOT))
+    old = build_bundle(tmp_path / "old", version="1.0.5", source_root=frozen)
+    new = build_bundle(tmp_path / "new", version="1.0.6", source_root=frozen)
     assert new["manifest_sha256"] == recovery.PACKAGE_SHA256
 
     class Transport:

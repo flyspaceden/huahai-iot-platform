@@ -185,12 +185,13 @@ def create_download_app(repository=None, release_repository=None):
 class ControlHandler:
     def __init__(
         self, service, release_service=None, report_repository=None,
-        diagnostic_service=None, address_service=None,
+        diagnostic_service=None, address_service=None, onboarding_service=None,
     ):
         self.service = service
         self.release_service, self.report_repository = release_service, report_repository
         self.diagnostic_service = diagnostic_service
         self.address_service = address_service
+        self.onboarding_service = onboarding_service
         self._budgets = {}
 
     def cooling(self, topic):
@@ -230,9 +231,12 @@ class ControlHandler:
             if not isinstance(body, dict):
                 raise ConfigDispatchError("INVALID_CONTROL_FRAME")
             if message.topic.endswith("/hello"):
+                parsed_hello = GatewayHello.from_mapping(body, expected_node=parse_control_topic(message.topic).node)
+                if self.onboarding_service is not None:
+                    self.onboarding_service.handle_hello(message.topic, body)
                 if self.release_service is not None:
                     state = self.service.repository.register_hello(
-                        GatewayHello.from_mapping(body, expected_node=parse_control_topic(message.topic).node)
+                        parsed_hello
                     )
                     released = self.release_service.handle_hello(message.topic, body, state=state)
                     if released.reason_code == "NO_PENDING_RELEASE":
@@ -267,11 +271,11 @@ class ControlHandler:
 class ControlRunner(MQTTIngestRunner):
     def __init__(
         self, client, service, release_service=None, report_repository=None,
-        diagnostic_service=None, address_service=None,
+        diagnostic_service=None, address_service=None, onboarding_service=None,
     ):
         super().__init__(client, None)
         self.handler = ControlHandler(
-            service, release_service, report_repository, diagnostic_service, address_service,
+            service, release_service, report_repository, diagnostic_service, address_service, onboarding_service,
         )
         self._last_diagnostic_poll = 0.0
 
@@ -339,9 +343,16 @@ def main():
         AddressControlService(ControlAddressRepository(factory), vault, client)
         if _env_bool("HUAI_SENSOR_ADDRESS_ENABLED", False) else None
     )
+    onboarding_service = None
+    if _env_bool("HUAI_GATEWAY_ONBOARDING_ENABLED", False):
+        from .gateway_onboarding_service import OnboardingProofReceiver
+        onboarding_factory = postgres_connection_factory(
+            os.environ["HUAI_ONBOARDING_POSTGRES_DSN"], os.environ["HUAI_ONBOARDING_POSTGRES_PASSWORD_FILE"]
+        )
+        onboarding_service = OnboardingProofReceiver(onboarding_factory, control_directory=os.environ["HUAI_CONTROL_KEY_DIRECTORY"])
     runner = ControlRunner(
         client, service, release_service, SensorReportRepository(factory),
-        diagnostic_service, address_service,
+        diagnostic_service, address_service, onboarding_service,
     )
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())

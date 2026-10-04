@@ -235,15 +235,26 @@ def create_production_admin_app() -> FastAPI:
         if (not isinstance(phone_contract, dict) or phone_contract.get("complete") is not True
                 or phone_contract.get("contract") != "phone_auth_001:v1:proof-bound-onboarding"):
             raise RuntimeError("PHONE_AUTH_CONTRACT_INVALID")
+    onboarding_enabled = os.getenv("HUAI_GATEWAY_ONBOARDING_ENABLED") == "true"
+    delivery_client = None
+    if onboarding_enabled:
+        if not sensor_enabled or not repository._rpc("SELECT to_regprocedure('admin_rpc.gateway_onboarding_get(uuid)') IS NOT NULL"):
+            raise RuntimeError("GATEWAY_ONBOARDING_CONTRACT_REQUIRED")
+        from .gateway_delivery_client import GatewayDeliveryClient
+        socket_path = os.getenv("HUAI_GATEWAY_DELIVERY_SOCKET", "")
+        if not socket_path.startswith("/"):
+            raise RuntimeError("GATEWAY_DELIVERY_SOCKET_REQUIRED")
+        delivery_client = GatewayDeliveryClient(socket_path)
     app = create_admin_app(
         repository=repository,
-        settings=AdminSettings(require_login_mfa=False, sensor_config_enabled=sensor_enabled,
+        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
                                sensor_address_enabled=address_enabled,
                                screens_enabled=screens_enabled,
                                disease_demo_enabled=disease_demo_enabled),
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,
+        gateway_delivery_client=delivery_client,
     )
     if screens_enabled:
         app.state.screen_store.validate_contract()

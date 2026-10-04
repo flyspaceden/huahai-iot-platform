@@ -11,6 +11,7 @@ export interface Station {
   province?: string
   city?: string
   district?: string
+  addressDetail?: string
   latitude?: number
   longitude?: number
   code: string

@@ -451,7 +451,13 @@ class FixedHTTPSDownloadTransport:
             if not callable(getattr(raw_socket, "settimeout", None)):
                 _fail("HTTP_SOCKET_TIMEOUT_UNAVAILABLE")
             raw_socket.settimeout(HTTP_TIMEOUT_MS / 1000)
-            raw_socket.connect(address)
+            try:
+                raw_socket.connect(address)
+            except OSError as error:
+                callback = getattr(self.runtime, "transport_failure", None)
+                if callable(callback):
+                    callback(error)
+                raise
             if self.context_factory is not None:
                 context = self.context_factory()
             else:
@@ -460,7 +466,11 @@ class FixedHTTPSDownloadTransport:
                     ca_file=self.runtime.ca_file,
                     clock=self.clock,
                 )
-            return context.wrap_socket(raw_socket, HTTPS_HOST)
+            wrapped = context.wrap_socket(raw_socket, HTTPS_HOST)
+            recovered = getattr(self.runtime, "transport_success", None)
+            if callable(recovered):
+                recovered()
+            return wrapped
         except NetworkRuntimeError:
             _quiet_call(getattr(raw_socket, "close", None))
             raise
@@ -608,10 +618,24 @@ class Runtime:
         self.mqtt_context_factory = mqtt_context_factory
         self.download_context_factory = download_context_factory
         self._validate_static_config()
+        self.network_mode = getattr(config, "NETWORK_MODE", "WIFI")
+        if self.network_mode not in ("WIFI", "LTE"):
+            _fail("NETWORK_MODE_UNSUPPORTED")
+        self.lte = None
+        self.lte_failures = 0
+        self.lte_phase = "OFF"
+        self.lte_due_ms = None
+        self.lte_deadline_ms = 0
         try:
             self.wlan = self.network.WLAN(self.network.STA_IF)
+            if self.network_mode == "LTE":
+                self.lte = self.network.LTE()
+                if not callable(getattr(self.lte, "connect_unb", None)):
+                    _fail("LTE_NONBLOCKING_ADAPTER_UNAVAILABLE")
+        except NetworkRuntimeError:
+            raise
         except Exception as error:
-            raise NetworkRuntimeError("WIFI_ADAPTER_UNAVAILABLE") from error
+            raise NetworkRuntimeError("NETWORK_ADAPTER_UNAVAILABLE") from error
         self.last_sync_ms = None
         self.ca_file = getattr(self.config, "CA_FILE", DEFAULT_CA_FILE)
         self.download_transport = FixedHTTPSDownloadTransport(
@@ -646,13 +670,19 @@ class Runtime:
             _fail("UNEXPECTED_HTTPS_ORIGIN")
         ca_file = getattr(config, "CA_FILE", None)
         _safe_ascii(ca_file, "INVALID_CA_FILE", 128, _is_path_component)
-        for name, maximum in (
-            ("WIFI_SSID", 128),
-            ("WIFI_PASSWORD", 256),
-            ("MQTT_CLIENT_ID", 128),
+        mode = getattr(config, "NETWORK_MODE", "WIFI")
+        if mode not in ("WIFI", "LTE"):
+            _fail("NETWORK_MODE_UNSUPPORTED")
+        if mode == "LTE":
+            apn = getattr(config, "LTE_APN", "")
+            if apn:
+                _safe_ascii(apn, "INVALID_LTE_APN", 100)
+        private_fields = [("MQTT_CLIENT_ID", 128),
             ("MQTT_USERNAME", 256),
-            ("MQTT_PASSWORD", 512),
-        ):
+            ("MQTT_PASSWORD", 512)]
+        if mode == "WIFI":
+            private_fields += [("WIFI_SSID", 128), ("WIFI_PASSWORD", 256)]
+        for name, maximum in private_fields:
             value = getattr(config, name, None)
             _safe_config_text(value, "INVALID_" + name, maximum)
             if value.startswith("填写") or value.startswith("replace-"):
@@ -677,9 +707,78 @@ class Runtime:
     def network_connected(self):
         """Report current Wi-Fi reachability independently from clock trust."""
         try:
+            if self.network_mode == "LTE":
+                # This firmware can report False while authenticated sockets work.
+                # This is permission to try a verified transport, not proof of online status.
+                return self.lte_phase == "READY"
             return self.wlan.isconnected() is True
         except Exception:
             return False
+
+    def transport_success(self):
+        self.lte_failures = 0
+
+    def transport_failure(self, error):
+        # Certificate/authentication/business rejections must not reset the modem.
+        code = error.args[0] if getattr(error, "args", None) else None
+        if self.network_mode != "LTE" or code not in (101, 104, 110, 113, 116):
+            return
+        self.lte_failures += 1
+        if self.lte_failures >= 3:
+            self.lte_phase = "OFF"
+            self.lte_due_ms = self._lte_deadline(_ticks_ms(self.clock), 60000)
+            self.lte_failures = 0
+            try:  # noqa: SIM105 - MicroPython has no required contextlib dependency.
+                self.lte.active(False)
+            except Exception:
+                pass
+
+    def _lte_deadline(self, now, delay):
+        add = getattr(self.clock, "ticks_add", None)
+        return add(now, delay) if callable(add) else now + delay
+
+    def _prepare_lte(self):
+        now = _ticks_ms(self.clock)
+        if (self.lte_phase in ("OFF", "STARTING") and self.lte_due_ms is not None
+                and _ticks_diff(self.clock, now, self.lte_due_ms) < 0):
+            return
+        try:
+            if self.lte_phase == "OFF":
+                self.wlan.active(False)
+                # Disable AP too; do not instantiate or configure a LAN interface.
+                if hasattr(self.network, "AP_IF"):
+                    self.network.WLAN(self.network.AP_IF).active(False)
+                if self.wlan.isconnected():
+                    _fail("WIFI_NOT_DISABLED")
+                apn = getattr(self.config, "LTE_APN", "")
+                self.lte.active(True)
+                if apn:
+                    self.lte.apn(apn)
+                self.lte_phase = "STARTING"
+                self.lte_due_ms = self._lte_deadline(now, 1000)
+                return
+            if self.lte_phase == "STARTING":
+                self.lte.connect_unb()
+                self.lte_phase = "CONNECTING"
+                self.lte_deadline_ms = self._lte_deadline(now, 60000)
+            ready = self.lte.isconnected() is True or self.lte.status() == 6
+            if ready:
+                self.lte_phase = "READY"
+                return
+            if self.lte_phase == "READY":
+                # Try again on the next bounded preparation tick, without resetting the modem.
+                self.lte_phase = "CONNECTING"
+                self.lte_deadline_ms = self._lte_deadline(now, 60000)
+                self.lte.connect_unb()
+            if _ticks_diff(self.clock, now, self.lte_deadline_ms) >= 0:
+                raise OSError("LTE deadline")
+        except Exception:
+            self.lte_phase = "OFF"
+            self.lte_due_ms = self._lte_deadline(now, 60000)
+            try:  # noqa: SIM105 - MicroPython has no required contextlib dependency.
+                self.lte.active(False)
+            except Exception:
+                pass
 
     def _require_network_connected(self):
         if self.network_connected is not True:
@@ -707,6 +806,16 @@ class Runtime:
 
         self._require_upload_enabled()
         try:
+            if self.network_mode == "LTE":
+                self._prepare_lte()
+            else:
+                self._prepare_wifi()
+        except Exception:
+            pass
+        return self._prepare_clock()
+
+    def _prepare_wifi(self):
+        try:
             self.wlan.active(True)
             if not self.network_connected:
                 _quiet_call(getattr(self.wlan, "disconnect", None))
@@ -725,6 +834,8 @@ class Runtime:
             _quiet_call(getattr(self.wlan, "disconnect", None))
             # A valid prior NTP synchronization remains usable for offline
             # timestamping even when the reconnect attempt itself fails.
+
+    def _prepare_clock(self):
         trusted = (
             self.last_sync_ms is not None
             and 0
@@ -740,6 +851,7 @@ class Runtime:
                 ntptime.timeout = NTP_TIMEOUT_SECONDS
             except Exception:
                 return False
+            network_error = None
             for host in NTP_HOSTS:
                 try:
                     ntptime.host = host
@@ -748,9 +860,14 @@ class Runtime:
                         raise OSError("clock out of range")
                     self.last_sync_ms = _ticks_ms(self.clock)
                     trusted = True
+                    self.transport_success()
                     break
-                except Exception:
-                    pass
+                except Exception as error:
+                    code = error.args[0] if getattr(error, "args", None) else None
+                    if code in (101, 104, 110, 113, 116):
+                        network_error = error
+            if not trusted and network_error is not None:
+                self.transport_failure(network_error)
         return trusted
 
     def _mqtt_context(self):

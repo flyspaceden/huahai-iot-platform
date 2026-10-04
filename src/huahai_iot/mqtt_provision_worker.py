@@ -81,6 +81,11 @@ class MQTTProvisionWorker:
 
     def process_once(self):
         with self.connect() as connection:
+            if os.getenv("HUAI_GATEWAY_ONBOARDING_ENABLED") == "true":
+                from .gateway_onboarding_service import cleanup_onboarding
+                cleaned = cleanup_onboarding(connection, self.broker)
+                if cleaned is not None:
+                    return cleaned
             candidates = connection.execute("""SELECT id,gateway_id FROM iot.mqtt_admin_requests
                 WHERE status IN ('APPROVED','APPLYING') AND coalesce(next_attempt_at,created_at)<=now()
                 ORDER BY created_at LIMIT 20""").fetchall()
