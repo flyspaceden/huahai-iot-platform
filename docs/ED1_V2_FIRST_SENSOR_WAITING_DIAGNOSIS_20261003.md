@@ -16,3 +16,13 @@
 请现场电脑通过 Thonny 打开并运行 [ed1_v2_boot_readonly_probe.py](../scripts/ed1_v2_boot_readonly_probe.py)，不保存到盒子。该脚本仅读取固件、当前 reset cause、根目录文件、main/boot/factory 的摘要、私有配置有效性与非秘密运行参数、A/B 状态记录；不调用主程序、不启动网络或 UART、不写文件、不清队列、不重启、不显示密码或控制密钥。使用 Thonny 连接或停止程序可能改变当前运行/复位状态，`RESET_CAUSE` 只能解释为检查时状态，不能自动作为上次物理上电原因。
 
 脚本通过 Python 编译与 AST 只读操作审查，但尚未在这台真机执行。下一次依据 `MAIN_SHA256`、`PRIVATE_CONFIG_VALID`、`NETWORK_MODE`、`UPLOAD_ENABLED`、`TEST_ITERATIONS`、`SLOT_STATE_RECORD` 及已有串口异常定位；如果这些记录正常，再做受控网络/启动诊断，不先猜测修改固件。首次安装后的独立供电冷启、首配置 ACK 与新鲜持续 STORED 尚未验收通过。
+
+## 用户回传只读检查后的更新
+
+用户返回固件 `HaaS506-ED1 module V2.1.6 with ESP32S3`、MicroPython 1.28.0；根目录有 main、boot、factory、私有配置和 ed1 目录。`MAIN_SHA256=98041ee05f36ec6d2f7d97ccceb9a100dad6692979ed8eec4cb27d620e8f6639` 与平台稳定启动器一致。`BOOT_SHA256=16f5b4bcb120e9a032242b47967e649a0cc577b41939e81ef7d4b4da181bd17f`，`FACTORY_SHA256=b39c4a774b00dee44921feb595a7624d2c1c0a6728b83b8ec411cbaa1cc41e11`；目前没有对应内容，不据摘要推断厂商执行方式。
+
+`PRIVATE_CONFIG_VALID=True`，节点正确，`NETWORK_MODE=LTE`、`UPLOAD_ENABLED=True`、`TEST_ITERATIONS=None`。A 槽 1.1.0 的状态记录为 HEALTHY、没有待试用槽、trial_attempts 0。运行次数不是退出原因；没有证据需要重装身份或应用。`RESET_CAUSE=5` 来自 `%Run` 软重启后的检查，不能解释为此前物理断电的复位原因。
+
+UTC `2026-10-04 03:38:50` 服务器复核：最后 hello 仍为 UTC 01:37:06，目标配置 1、实际 NULL、WAITING_DEVICE、无 offer。问题尚位于设备启动/网络/控制连接之前，未进入探头读取。仍不能确定是主程序没有被上电调用，还是 LTE/校时/MQTT 阶段失败。
+
+下一份检查为 [厂商启动调用只读脚本](../scripts/ed1_v2_vendor_boot_readonly.py)，只读 `/boot.py` 和 `/factory.py` 中的导入、主程序入口及相关控制结构，保留 main.py/__main__ 等入口字面量，隐藏其他字符串和敏感行；不导入或执行厂商程序，不运行 main，不建立网络/UART，不写文件。编译与两项只读/脱敏契约测试通过，尚待该真机返回。先确认厂商是否以脚本、模块导入或后台线程方式调用 main，再设计单实例的限时联网跟踪；避免在未知启动方式下并发运行第二份采集程序。未据网上其他固件版本的第三方说明替代这台设备源码。
