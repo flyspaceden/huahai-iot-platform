@@ -1,6 +1,7 @@
 """Run the installed ED1 V2 app for up to about two minutes from Thonny.
 
-Requires the inspected factory entry to be absent with its verified backup.
+Requires the verified factory backup. A reappeared factory entry is allowed
+only when its hash matches that inspected original; it is never run or removed.
 Does not replace startup files or private identity. The existing app may apply
 the already saved signed config and persist/upload normal sensor samples.
 Debug hooks live only in RAM. Do not save this script to the device.
@@ -50,6 +51,10 @@ def error_summary(error):
     args = getattr(error, 'args', ())
     return reason, args[0] if args and type(args[0]) is int else None
 
+def fail(reason):
+    print('TRACE_STOP_REASON', reason)
+    raise ValueError(reason)
+
 class RedactedWriter:
     def __init__(self, config, emit=print):
         self.emit = emit
@@ -76,34 +81,43 @@ def preflight(config):
             or getattr(config, 'APP_ROOT', None) != path('ed1')
             or getattr(config, 'NETWORK_MODE', None) != 'LTE'
             or getattr(config, 'UPLOAD_ENABLED', None) is not True):
-        raise ValueError('TRACE_TARGET_PROFILE_MISMATCH')
+        fail('TRACE_TARGET_PROFILE_MISMATCH')
     factory = digest(path('factory.py'))
     backup = digest(path('ed1/vendor-factory-backup-20261004/factory.py.original'))
     print('FACTORY_PRESENT', factory is not None, 'FACTORY_BACKUP_VALID', backup == EXPECTED_FACTORY)
-    if factory is not None or backup != EXPECTED_FACTORY:
-        raise ValueError('TRACE_FACTORY_SWITCH_NOT_VERIFIED')
+    print('FACTORY_MATCHES_INSPECTED', factory == EXPECTED_FACTORY)
+    if backup != EXPECTED_FACTORY:
+        fail('TRACE_FACTORY_BACKUP_NOT_VERIFIED')
+    if factory is not None and factory != EXPECTED_FACTORY:
+        fail('TRACE_FACTORY_SOURCE_CHANGED')
+    if factory is not None:
+        print('TRACE_FACTORY_PRESERVED_NOT_IMPORTED')
     if digest(path('main.py')) != EXPECTED_MAIN:
-        raise ValueError('TRACE_ROOT_MAIN_CHANGED')
+        fail('TRACE_ROOT_MAIN_CHANGED')
 
 def run_trace():
-    print('HH_ED1_V2_RUNTIME_TRACE_V1')
+    print('HH_ED1_V2_RUNTIME_TRACE_V2')
     import device_config as config
     preflight(config)
     if os.uname().machine != 'HaaS506-ED1 module V2.1.6 with ESP32S3':
-        raise ValueError('TRACE_PHYSICAL_FIRMWARE_MISMATCH')
+        fail('TRACE_PHYSICAL_FIRMWARE_MISMATCH')
     print('TRACE_PREFLIGHT_OK', os.uname().machine)
     if 'application' in sys.modules:
         print('TRACE_EXISTING_APP_MODULE', getattr(sys.modules['application'], '__file__', 'unknown'))
         print('TRACE_STOPPED_APPLICATION_ALREADY_IMPORTED')
         return
-    protected_files = {name: digest(path(name)) for name in ('main.py', 'boot.py', 'device_config.py')}
+    protected_files = {name: digest(path(name)) for name in ('main.py', 'boot.py', 'device_config.py', 'factory.py', 'ed1/vendor-factory-backup-20261004/factory.py.original')}
     import main as launcher
     selected = launcher.select_slot(config.APP_ROOT, config.HARDWARE, config.VENDOR_FIRMWARE,
         getattr(config, 'CONFIG_SCHEMA', 'HH-CONFIG-v1'), getattr(config, 'LAUNCHER_VERSION', '1.0.0'),
         getattr(config, 'MANUAL_OPERATOR_PROFILE', False))
     state = selected['state']
     if state.get('status') != 'HEALTHY' or state.get('active_version') != '1.1.0' or state.get('pending_slot') is not None:
-        raise ValueError('TRACE_APPLICATION_STATE_CHANGED')
+        fail('TRACE_APPLICATION_STATE_CHANGED')
+    manager = launcher._manager(config.APP_ROOT, config.HARDWARE, config.VENDOR_FIRMWARE,
+        getattr(config, 'CONFIG_SCHEMA', 'HH-CONFIG-v1'), getattr(config, 'LAUNCHER_VERSION', '1.0.0'),
+        getattr(config, 'MANUAL_OPERATOR_PROFILE', False))
+    manager.verify_slot(selected['slot'], state['active_version'], state.get('active_package_sha256'))
     print('TRACE_SELECTED_APP', selected['slot'], state['active_version'])
     for directory in (getattr(config, 'SUPPORT_PATH', path('ed1/support')), selected['path']):
         if directory not in sys.path:

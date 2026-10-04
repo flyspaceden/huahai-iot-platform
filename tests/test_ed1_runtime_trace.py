@@ -24,7 +24,7 @@ def test_error_output_never_prints_exception_string_arguments():
     assert trace.error_summary(OSError(116)) == ('OSError', 116)
     assert trace.safe_code('private value with spaces') == 'UNCLASSIFIED'
 
-def test_factory_reappearing_blocks_trace_before_any_runtime_start(tmp_path, monkeypatch):
+def test_inspected_factory_reappearing_is_preserved_and_unknown_factory_is_rejected(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
     config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True)
     directory = tmp_path/'ed1/vendor-factory-backup-20261004'
@@ -33,13 +33,26 @@ def test_factory_reappearing_blocks_trace_before_any_runtime_start(tmp_path, mon
     monkeypatch.setattr(trace, 'EXPECTED_FACTORY', hashlib.sha256(factory).hexdigest())
     (directory/'factory.py.original').write_bytes(factory)
     (tmp_path/'factory.py').write_bytes(factory)
-    with pytest.raises(ValueError, match='TRACE_FACTORY_SWITCH_NOT_VERIFIED'):
-        trace.preflight(config)
-    (tmp_path/'factory.py').unlink()
     (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
     trace.preflight(config)
+    assert (tmp_path/'factory.py').read_bytes() == factory
+    assert 'TRACE_FACTORY_PRESERVED_NOT_IMPORTED' in capsys.readouterr().out
+    (tmp_path/'factory.py').write_bytes(b'unknown factory content')
+    with pytest.raises(ValueError, match='TRACE_FACTORY_SOURCE_CHANGED'):
+        trace.preflight(config)
+    assert 'TRACE_STOP_REASON TRACE_FACTORY_SOURCE_CHANGED' in capsys.readouterr().out
+    (tmp_path/'factory.py').unlink()
+    trace.preflight(config)
 
-def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_files(tmp_path, monkeypatch, capsys):
+def test_verified_factory_backup_is_still_required(tmp_path, monkeypatch):
+    monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
+    config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True)
+    (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
+    with pytest.raises(ValueError, match='TRACE_FACTORY_BACKUP_NOT_VERIFIED'):
+        trace.preflight(config)
+
+@pytest.mark.parametrize('factory_present', [False, True])
+def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_files(tmp_path, monkeypatch, capsys, factory_present):
     monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
     config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True,MQTT_PASSWORD='private-password')
     directory = tmp_path/'ed1/vendor-factory-backup-20261004'
@@ -47,6 +60,8 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
     factory = b'inspected factory'
     monkeypatch.setattr(trace, 'EXPECTED_FACTORY', hashlib.sha256(factory).hexdigest())
     (directory/'factory.py.original').write_bytes(factory)
+    if factory_present:
+        (tmp_path/'factory.py').write_bytes(factory)
     (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
     (tmp_path/'boot.py').write_bytes(b'known boot')
     (tmp_path/'device_config.py').write_bytes(b'private identity')
@@ -101,7 +116,9 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
     def run(**kwargs):
         app=App(kwargs['runtime']); app.step()
         return {'application':app}
-    launcher=SimpleNamespace(select_slot=lambda *args:{'slot':'A','path':str(tmp_path/'ed1/apps/A'),'state':{'status':'HEALTHY','active_version':'1.1.0','pending_slot':None}},run=run)
+    def verify_slot(*args):
+        calls.append(('verify_slot',) + args)
+    launcher=SimpleNamespace(select_slot=lambda *args:{'slot':'A','path':str(tmp_path/'ed1/apps/A'),'state':{'status':'HEALTHY','active_version':'1.1.0','pending_slot':None,'active_package_sha256':'inspected-app-hash'}},_manager=lambda *args:SimpleNamespace(verify_slot=verify_slot),run=run)
     for name,value in [('device_config',config),('main',launcher),('network_runtime',SimpleNamespace(Runtime=Runtime)),('wifi_runtime',SimpleNamespace(Client=Client))]:
         monkeypatch.setitem(sys.modules,name,value)
     trace.run_trace()
@@ -109,5 +126,18 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
     assert 'MQTT_CONNECT_OK' in output and 'TRACE_FINAL_CONFIG_REVISION 1' in output
     assert 'TRACE_DONE_STARTUP_FILES_UNCHANGED True' in output
     assert 'private-password' not in output
-    assert calls==[('active',True),('connect_unb',),('ntp',),('connect',),('disconnect',)]
+    assert calls==[('verify_slot','A','1.1.0','inspected-app-hash'),('active',True),('connect_unb',),('ntp',),('connect',),('disconnect',)]
     assert before=={p:p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+
+def test_trace_never_imports_factory_or_removes_any_startup_file():
+    import ast
+    tree = ast.parse((ROOT/'scripts/ed1_v2_runtime_trace.py').read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(alias.name != 'factory' for alias in node.names)
+        if isinstance(node, ast.ImportFrom):
+            assert node.module != 'factory'
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            assert node.func.attr not in ('remove', 'unlink', 'rename', 'mkdir')
+            if isinstance(node.func.value, ast.Name) and node.func.value.id == 'os':
+                assert node.func.attr != 'replace'
