@@ -1994,3 +1994,33 @@ def test_onboarding_proof_binds_version_boot_nonce_capacity_and_timestamp(tmp_pa
     parts=['HH-GATEWAY-ONBOARDING-v1',proof['session_id'],proof['install_nonce'],NODE,'1',BOOT_ID,NONCE,
            app.app_version,'a'*64,'16','64',str(proof['observed_at_ms']),'UNKNOWN']
     assert proof['signature']==hmac.new(KEY,'\n'.join(parts).encode(),hashlib.sha256).hexdigest()
+
+
+def test_pending_identity_retries_new_connection_after_healthy_old_fallback(tmp_path):
+    client = Client()
+    app, clock, runtime, *_ = make_app(tmp_path, client=client)
+    class Pending:
+        use_previous = True
+        selected_pending = False
+        def proof(self, *_args):
+            return None
+        def retry_pending(self):
+            self.use_previous = False
+            return True
+    identity = Pending()
+    runtime.credential_store = identity
+    app.clock_trusted = True
+    app.client = client
+    app.credential_retry_due_ms = 30000
+    assert app._network(1000) == 'CONNECTED'
+    assert identity.use_previous is True
+    assert app._network(30000) == 'NETWORK_RETRY'
+    assert identity.use_previous is False and app.client is None
+
+
+def test_app_upgrade_or_rollback_waits_for_durable_identity_result(tmp_path):
+    app,_,runtime,*_=make_app(tmp_path)
+    runtime.credential_store=types.SimpleNamespace(status=lambda:{'request_id':'pending-id','committed':False})
+    with pytest.raises(application.ApplicationError) as stopped:
+        app.stage_app_release(None,{},b'{}')
+    assert stopped.value.reason_code=='IDENTITY_MIGRATION_PENDING'

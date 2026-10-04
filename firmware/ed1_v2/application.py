@@ -776,6 +776,15 @@ class Application:
 
     def _publish_hello(self, now):
         revision, digest = self._reported()
+        identity_store = getattr(self.runtime, "credential_store", None)
+        if identity_store is not None:
+            self.capabilities["credential_migration"] = "HH-CREDENTIAL-MIGRATION-v1"
+            self.capabilities["credential_root"] = getattr(
+                getattr(self.runtime, "config", None), "CREDENTIAL_ROOT_SCHEMA", "UNAVAILABLE"
+            )
+            proof = identity_store.proof(self.boot_id, utc_ms(self.clock))
+            if proof is not None:
+                self._publish(identity_store.topic("proof"), proof)
         if self.last_address_request_id is not None:
             self.capabilities["last_address_request_id"] = self.last_address_request_id
             self.capabilities["last_address_status"] = self.last_address_status
@@ -1024,6 +1033,10 @@ class Application:
             self._handle_desired(raw)
         elif topic == ("huahai/v1/devices/" + self.node_id + "/receipts").encode("ascii"):
             self._handle_receipt(raw)
+        else:
+            identity_store = getattr(self.runtime, "credential_store", None)
+            if identity_store is not None and identity_store.selected_pending and topic == identity_store.topic("result"):
+                identity_store.result(raw)
 
     def _fetch_download(self, path, grant, reason):
         try:
@@ -1071,6 +1084,11 @@ class Application:
         stable launcher records a real reboot/trial boot.  Local health and
         cloud confirmation are separate later facts.
         """
+        identity_store = getattr(self.runtime, "credential_store", None)
+        if identity_store is not None:
+            identity = identity_store.status()
+            if identity.get("request_id") and identity.get("committed") is not True:
+                _error("IDENTITY_MIGRATION_PENDING")
         if self.app_slots is None or verify_control_envelope is None or verify_release_offer is None:
             _error("APP_SLOT_RUNTIME_UNAVAILABLE")
         current = self.config_store.load()
@@ -1467,6 +1485,11 @@ class Application:
             self._new_session_nonce()
             self.client.set_callback(self._on_message)
             self.client.connect()
+            identity_store = getattr(self.runtime, "credential_store", None)
+            if identity_store is not None and identity_store.use_previous:
+                self.credential_retry_due_ms = self._deadline(now, 30000)
+            if identity_store is not None and identity_store.selected_pending:
+                self.client.subscribe(identity_store.topic("result"), qos=1)
             self.client.subscribe(_topic(self.node_id, "desired"), qos=1)
             self.client.subscribe(("huahai/v1/devices/" + self.node_id + "/receipts").encode("ascii"), qos=1)
             recovered = getattr(self.runtime, "transport_success", None)
@@ -1479,6 +1502,9 @@ class Application:
             self.publish_due_ms = now
             return "CONNECTED"
         except Exception as error:
+            identity_store = getattr(self.runtime, "credential_store", None)
+            if identity_store is not None:
+                identity_store.connect_failed()
             failure = getattr(self.runtime, "transport_failure", None)
             if callable(failure):
                 failure(error)
@@ -1501,6 +1527,12 @@ class Application:
             return "NETWORK_WAIT_CLOCK"
         if self.client is None:
             return self._connect(now)
+        identity_store = getattr(self.runtime, "credential_store", None)
+        if (identity_store is not None and identity_store.use_previous and
+                self._diff(now, getattr(self, "credential_retry_due_ms", now)) >= 0
+                and identity_store.retry_pending()):
+            self._disconnect()
+            return "NETWORK_RETRY"
         try:
             self.client.check_msg()
             self._flush_diagnostic_results()

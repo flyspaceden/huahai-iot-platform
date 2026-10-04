@@ -599,8 +599,21 @@ class Runtime:
         mqtt_client_class=None,
         mqtt_context_factory=None,
         download_context_factory=None,
+        credential_store=None,
     ):
         self.config = config
+        self.credential_store = credential_store
+        if credential_store is None and getattr(config, "CREDENTIAL_MIGRATION_ENABLED", False) is True:
+            import binascii
+            import hashlib
+            import machine
+            from credential_store import CredentialStore
+
+            uid = binascii.hexlify(machine.unique_id()).decode()
+            hardware = binascii.hexlify(hashlib.sha256(uid.encode()).digest()).decode()
+            self.credential_store = CredentialStore(
+                config, getattr(config, "APP_ROOT", "/ed1").rstrip("/") + "/state/identity", hardware
+            )
         self.network = (
             network_module
             if network_module is not None
@@ -894,13 +907,17 @@ class Runtime:
             except ImportError:
                 _fail("MQTT_ADAPTER_UNAVAILABLE")
         config = self.config
+        identity = self.credential_store.profile() if self.credential_store is not None else {
+            "client_id": config.MQTT_CLIENT_ID, "username": config.MQTT_USERNAME,
+            "password": config.MQTT_PASSWORD,
+        }
         try:
             return client_class(
-                config.MQTT_CLIENT_ID.encode(),
+                identity["client_id"].encode(),
                 config.MQTT_HOST,
                 port=config.MQTT_PORT,
-                user=config.MQTT_USERNAME.encode(),
-                password=config.MQTT_PASSWORD.encode(),
+                user=identity["username"].encode(),
+                password=identity["password"].encode(),
                 keepalive=60,
                 ssl=self._mqtt_context(),
             )

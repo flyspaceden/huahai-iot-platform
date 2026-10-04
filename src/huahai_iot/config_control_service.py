@@ -184,14 +184,21 @@ def create_download_app(repository=None, release_repository=None):
 
 class ControlHandler:
     def __init__(
-        self, service, release_service=None, report_repository=None,
-        diagnostic_service=None, address_service=None, onboarding_service=None,
+        self,
+        service,
+        release_service=None,
+        report_repository=None,
+        diagnostic_service=None,
+        address_service=None,
+        onboarding_service=None,
+        credential_proof_handler=None,
     ):
         self.service = service
         self.release_service, self.report_repository = release_service, report_repository
         self.diagnostic_service = diagnostic_service
         self.address_service = address_service
         self.onboarding_service = onboarding_service
+        self.credential_proof_handler = credential_proof_handler
         self._budgets = {}
 
     def cooling(self, topic):
@@ -199,7 +206,10 @@ class ControlHandler:
         # Dropping a repeated hello is not an APPLIED/STORED business ACK;
         # desired state stays durable and the device periodically asks again.
         try:
-            node = parse_control_topic(topic).node
+            proof_topic = re.fullmatch(
+                r"huahai/identity/v1/devices/([A-Za-z0-9_-]{1,128})/[1-9][0-9]{0,9}/proof", topic
+            )
+            node = proof_topic[1] if proof_topic else parse_control_topic(topic).node
         except (ValueError, ConfigDispatchError):
             return True
         now = time.monotonic()
@@ -230,14 +240,19 @@ class ControlHandler:
             )
             if not isinstance(body, dict):
                 raise ConfigDispatchError("INVALID_CONTROL_FRAME")
-            if message.topic.endswith("/hello"):
-                parsed_hello = GatewayHello.from_mapping(body, expected_node=parse_control_topic(message.topic).node)
+            if (
+                message.topic.startswith("huahai/identity/v1/devices/")
+                and self.credential_proof_handler is not None
+            ):
+                self.credential_proof_handler.handle(message.topic, body)
+            elif message.topic.endswith("/hello"):
+                parsed_hello = GatewayHello.from_mapping(
+                    body, expected_node=parse_control_topic(message.topic).node
+                )
                 if self.onboarding_service is not None:
                     self.onboarding_service.handle_hello(message.topic, body)
                 if self.release_service is not None:
-                    state = self.service.repository.register_hello(
-                        parsed_hello
-                    )
+                    state = self.service.repository.register_hello(parsed_hello)
                     released = self.release_service.handle_hello(message.topic, body, state=state)
                     if released.reason_code == "NO_PENDING_RELEASE":
                         self.service.handle_hello(message.topic, body, state=state)
@@ -270,12 +285,25 @@ class ControlHandler:
 
 class ControlRunner(MQTTIngestRunner):
     def __init__(
-        self, client, service, release_service=None, report_repository=None,
-        diagnostic_service=None, address_service=None, onboarding_service=None,
+        self,
+        client,
+        service,
+        release_service=None,
+        report_repository=None,
+        diagnostic_service=None,
+        address_service=None,
+        onboarding_service=None,
+        credential_proof_handler=None,
     ):
         super().__init__(client, None)
         self.handler = ControlHandler(
-            service, release_service, report_repository, diagnostic_service, address_service, onboarding_service,
+            service,
+            release_service,
+            report_repository,
+            diagnostic_service,
+            address_service,
+            onboarding_service,
+            credential_proof_handler,
         )
         self._last_diagnostic_poll = 0.0
 
@@ -288,12 +316,10 @@ class ControlRunner(MQTTIngestRunner):
             channels.append("reported")
         if self.handler.diagnostic_service is not None or self.handler.address_service is not None:
             channels.append("diagnostic")
-        code, _ = client.subscribe(
-            [
-                (f"huahai/control/v1/devices/+/{suffix}", 1)
-                for suffix in channels
-            ]
-        )
+        subscriptions = [(f"huahai/control/v1/devices/+/{suffix}", 1) for suffix in channels]
+        if self.handler.credential_proof_handler is not None:
+            subscriptions.append(("huahai/identity/v1/devices/+/+/proof", 1))
+        code, _ = client.subscribe(subscriptions)
         if code != 0:
             self.failed.set()
 
@@ -337,22 +363,38 @@ def main():
     )
     diagnostic_service = (
         DiagnosticControlService(ControlDiagnosticRepository(factory), vault, client)
-        if _env_bool("HUAI_SENSOR_DIAGNOSTIC_ENABLED", False) else None
+        if _env_bool("HUAI_SENSOR_DIAGNOSTIC_ENABLED", False)
+        else None
     )
     address_service = (
         AddressControlService(ControlAddressRepository(factory), vault, client)
-        if _env_bool("HUAI_SENSOR_ADDRESS_ENABLED", False) else None
+        if _env_bool("HUAI_SENSOR_ADDRESS_ENABLED", False)
+        else None
     )
     onboarding_service = None
     if _env_bool("HUAI_GATEWAY_ONBOARDING_ENABLED", False):
         from .gateway_onboarding_service import OnboardingProofReceiver
+
         onboarding_factory = postgres_connection_factory(
             os.environ["HUAI_ONBOARDING_POSTGRES_DSN"], os.environ["HUAI_ONBOARDING_POSTGRES_PASSWORD_FILE"]
         )
-        onboarding_service = OnboardingProofReceiver(onboarding_factory, control_directory=os.environ["HUAI_CONTROL_KEY_DIRECTORY"])
+        onboarding_service = OnboardingProofReceiver(
+            onboarding_factory, control_directory=os.environ["HUAI_CONTROL_KEY_DIRECTORY"]
+        )
+    credential_proof_handler = None
+    if _env_bool("HUAI_CREDENTIAL_MIGRATION_ENABLED", False):
+        from .credential_migration import CredentialProofHandler
+
+        credential_proof_handler = CredentialProofHandler(factory, vault, client)
     runner = ControlRunner(
-        client, service, release_service, SensorReportRepository(factory),
-        diagnostic_service, address_service, onboarding_service,
+        client,
+        service,
+        release_service,
+        SensorReportRepository(factory),
+        diagnostic_service,
+        address_service,
+        onboarding_service,
+        credential_proof_handler,
     )
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())

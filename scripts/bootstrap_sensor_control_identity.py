@@ -20,7 +20,7 @@ from huahai_iot.mqtt_identity import DynamicSecurityBroker
 SERVICE = "huahai-config-control"
 
 
-def acls(*, diagnostic=True):
+def acls(*, diagnostic=True, credential_migration=False):
     entries = [
         {
             "acltype": "publishClientSend",
@@ -40,6 +40,19 @@ def acls(*, diagnostic=True):
                     "priority": 0,
                 }
             )
+    if credential_migration:
+        entries.append(
+            dict(
+                acltype="publishClientSend",
+                topic="huahai/identity/v1/devices/+/+/result",
+                allow=True,
+                priority=0,
+            )
+        )
+        for kind in ("subscribePattern", "publishClientReceive"):
+            entries.append(
+                dict(acltype=kind, topic="huahai/identity/v1/devices/+/+/proof", allow=True, priority=0)
+            )
     return entries
 
 
@@ -49,7 +62,7 @@ def normalized(entries):
     )
 
 
-def reconcile(broker, password, *, apply=False):
+def reconcile(broker, password, *, apply=False, credential_migration=False):
     defaults = broker.request("getDefaultACLAccess")["data"]["acls"]
     if (
         len(defaults) != 4
@@ -69,11 +82,14 @@ def reconcile(broker, password, *, apply=False):
     client_exists = SERVICE in names("listClients", "clients", "username")
     current = (
         set(normalized(broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]))
-        if role_exists else set()
+        if role_exists
+        else set()
     )
-    desired = set(normalized(acls()))
+    target_acls = acls(credential_migration=credential_migration)
+    desired = set(normalized(target_acls))
     legacy = set(normalized(acls(diagnostic=False)))
-    if role_exists and current not in (desired, legacy):
+    base = set(normalized(acls()))
+    if role_exists and current not in (desired, legacy, base):
         raise ValueError("CONTROL_ROLE_CONFLICT")
     if client_exists:
         client = broker.request("getClient", username=SERVICE)["data"]["client"]
@@ -85,11 +101,16 @@ def reconcile(broker, password, *, apply=False):
             or client.get("roles") not in ([{"rolename": SERVICE}], [{"rolename": SERVICE, "priority": 0}])
         ):
             raise ValueError("CONTROL_CLIENT_CONFLICT")
-        if current == legacy:
+        if current != desired:
             if not apply:
-                return {"status": "DIAGNOSTIC_ACL_READY_NOT_APPLIED", "credential_unchanged": True}
+                return {
+                    "status": "MIGRATION_ACL_READY_NOT_APPLIED"
+                    if credential_migration
+                    else "DIAGNOSTIC_ACL_READY_NOT_APPLIED",
+                    "credential_unchanged": True,
+                }
             try:
-                for entry in acls():
+                for entry in target_acls:
                     if next(iter(normalized([entry]))) not in current:
                         broker.request("addRoleACL", rolename=SERVICE, **entry)
                 actual = set(normalized(broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]))
@@ -97,22 +118,26 @@ def reconcile(broker, password, *, apply=False):
                     raise ValueError("CONTROL_ROLE_CONFLICT")
             except Exception:
                 actual = set(normalized(broker.request("getRole", rolename=SERVICE)["data"]["role"]["acls"]))
-                for entry in acls():
+                for entry in target_acls:
                     value = next(iter(normalized([entry])))
                     if value in actual - current:
-                        broker.request("removeRoleACL", rolename=SERVICE,
-                                       acltype=entry["acltype"], topic=entry["topic"])
+                        broker.request(
+                            "removeRoleACL", rolename=SERVICE, acltype=entry["acltype"], topic=entry["topic"]
+                        )
                 raise
-            return {"status": "DIAGNOSTIC_ACL_ENABLED", "credential_unchanged": True}
+            return {
+                "status": "MIGRATION_ACL_ENABLED" if credential_migration else "DIAGNOSTIC_ACL_ENABLED",
+                "credential_unchanged": True,
+            }
         return {"status": "ALREADY_CONFIGURED", "credential_tested": False, "credential_unchanged": True}
     if not apply:
         return {"status": "READY_NOT_APPLIED", "credential_tested": False}
     if not role_exists:
-        broker.request("createRole", rolename=SERVICE, acls=acls())
+        broker.request("createRole", rolename=SERVICE, acls=target_acls)
     broker.request(
         "createClient", username=SERVICE, clientid=SERVICE, password=password, roles=[{"rolename": SERVICE}]
     )
-    result = reconcile(broker, password, apply=True)
+    result = reconcile(broker, password, apply=True, credential_migration=credential_migration)
     return {**result, "status": "CONFIGURED_NOT_STARTED", "credential_created": True}
 
 
@@ -140,6 +165,7 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--expected-private-address", required=True)
     parser.add_argument("--port", type=int, default=8883)
+    parser.add_argument("--credential-migration", action="store_true")
     for name in (
         "ca-file",
         "operator-username",
@@ -182,7 +208,11 @@ def main():
             operator_password,
             args.operator_client_id,
         )
-        print(json.dumps(reconcile(broker, password, apply=args.apply)))
+        print(
+            json.dumps(
+                reconcile(broker, password, apply=args.apply, credential_migration=args.credential_migration)
+            )
+        )
         return 0
     except Exception:
         print(json.dumps({"status": "FAILED", "reason": "CONTROL_IDENTITY_PREFLIGHT_OR_APPLY_FAILED"}))

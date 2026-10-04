@@ -35,6 +35,8 @@ MQTT_PORT = 8883
 MQTT_CLIENT_ID = "replace-mqtt-client-id"
 MQTT_USERNAME = "填写设备MQTT用户名"
 MQTT_PASSWORD = "填写设备MQTT密码"
+MQTT_CREDENTIAL_VERSION = 1
+CREDENTIAL_MIGRATION_ENABLED = False  # reviewed app + private maintenance commissioning required
 RELEASE_ORIGIN = "https://iot-admin.huahainongke.com"
 CA_FILE = "isrgrootx1.pem"
 

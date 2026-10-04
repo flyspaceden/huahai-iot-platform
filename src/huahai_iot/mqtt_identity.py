@@ -292,8 +292,9 @@ class MqttIdentityLifecycle:
         if self.broker.request("getClient", username=username)["data"]["client"].get("disabled") is not True:
             raise IdentitySyncError("Disable not verified")
 
-    def _broker_apply(self, d, credential, active):
+    def _broker_apply(self, d, credential, active, *, extra_acls=()):
         b = self.broker
+        acls = list(device_acls(d.node_id, control_enabled=self.control_enabled)) + list(extra_acls)
         # listClients returns only configured usernames, not password hashes.
         clients = b.request("listClients", count=-1).get("data", {}).get("clients", [])
         exists = any((c if isinstance(c, str) else c.get("username")) == d.username for c in clients)
@@ -318,14 +319,14 @@ class MqttIdentityLifecycle:
         roles = b.request("listRoles", count=-1).get("data", {}).get("roles", [])
         if role not in [r if isinstance(r, str) else r.get("rolename") for r in roles]:
             b.request(
-                "createRole", rolename=role, acls=device_acls(d.node_id, control_enabled=self.control_enabled)
+                "createRole", rolename=role, acls=acls
             )
         role_info = b.request("getRole", rolename=role)["data"]["role"]
 
         def norm(acls):
             return {(x["acltype"], x["topic"], x["allow"], x.get("priority", 0)) for x in acls}
 
-        if norm(role_info["acls"]) != norm(device_acls(d.node_id, control_enabled=self.control_enabled)):
+        if norm(role_info["acls"]) != norm(acls):
             raise IdentitySyncError("Role ACL mismatch")
         b.request("addClientRole", username=d.username, rolename=role)
         b.request("setClientPassword", username=d.username, password=credential.value)

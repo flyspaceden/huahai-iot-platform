@@ -472,3 +472,62 @@ def test_old_closed_session_does_not_authorize_later_independent_identity(db, se
         )
     with pytest.raises(MetadataRepositoryError):
         repo.begin(state["gateway_id"], "不应接管", "", secrets.token_hex(32), str(uuid4()))
+
+
+@pytest.mark.parametrize("violation", [None, "prior_ready", "different_uid"])
+def test_cancelled_device_first_install_can_retry_only_same_unready_box(db, setup, tmp_path, violation):
+    repo, station = setup[:2]
+    with psycopg.connect(db[0]) as c:
+        c.execute(
+            (ROOT / "sql/postgresql/gateway_onboarding/004_credential_migration_profile.sql").read_text()
+        )
+        c.execute(
+            "UPDATE iot.organizations SET data_truth='FIELD_UNVERIFIED' WHERE organization_id="
+            "(SELECT organization_id FROM iot.stations WHERE station_id=%s)",
+            (station,),
+        )
+        c.execute(
+            "UPDATE iot.stations SET source_type='DEVICE',data_truth='FIELD_UNVERIFIED' WHERE station_id=%s",
+            (station,),
+        )
+    state, _, keys, broker, mqtt = provisioning(db, setup, tmp_path)
+    state = mutate(repo, state, "cancel")
+    with role_connect(db[0], "huahai_mqtt_provisioner")() as c:
+        cleanup_onboarding(c, broker)
+    closed = repo.get(state["id"])
+    renewed = repo.begin(state["gateway_id"], "同盒子首次安装重试", "", secrets.token_hex(32), str(uuid4()))
+    with psycopg.connect(db[0]) as c:
+        uid = c.execute(
+            "SELECT probe->>'uid' FROM iot.gateway_onboardings WHERE id=%s", (closed["id"],)
+        ).fetchone()[0]
+    renewed = mutate(
+        repo,
+        renewed,
+        "probe",
+        dict(
+            hardware="ED1-V2",
+            vendor_firmware="2.1.6",
+            uid=uid,
+            free_bytes=1000000,
+            existing_identity=True,
+            previous_session_id=closed["id"],
+        ),
+    )
+    renewed = mutate(repo, renewed, "prepare", {"bundle_id": setup[2]})
+    with psycopg.connect(db[0]) as c:
+        if violation == "prior_ready":
+            c.execute("UPDATE iot.gateway_onboardings SET ready_at=now() WHERE id=%s", (closed["id"],))
+        elif violation == "different_uid":
+            c.execute(
+                "UPDATE iot.gateway_onboardings SET hardware_hash=repeat('f',64) WHERE id=%s",
+                (renewed["id"],),
+            )
+    before = len(broker.passwords_applied)
+    assert mqtt.process_once()["status"] == ("APPLIED" if violation is None else "FAILED")
+    if violation is None:
+        worker = OnboardingWorker(
+            role_connect(db[0], "huahai_gateway_onboarding_worker"), control_directory=keys
+        )
+        assert worker.process_once()["phase"] == "INSTALL_READY"
+    else:
+        assert len(broker.passwords_applied) == before

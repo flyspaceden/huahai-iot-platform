@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from build_ed1_v2_bundle import PACKAGE_FILES, ROOT_FILES, V1_SUPPORT_FILES
+from build_ed1_v2_bundle import PACKAGE_FILES, ROOT_FILES, V1_SUPPORT_FILES, V2_SUPPORT_FILES
 from patch_gateway_onboarding_nginx import patch_delivery, patch_routes
 
 SOURCE_PATHS = frozenset(
@@ -14,6 +14,8 @@ SOURCE_PATHS = frozenset(
         "src/huahai_iot/config_control_service.py",
         "src/huahai_iot/mqtt_provision_worker.py",
         "src/huahai_iot/gateway_onboarding_service.py",
+        "src/huahai_iot/credential_migration.py",
+        "src/huahai_iot/mqtt_identity.py",
         "src/huahai_iot_admin/api.py",
         "src/huahai_iot_admin/production.py",
         "src/huahai_iot_admin/gateway_delivery_client.py",
@@ -25,6 +27,11 @@ SOURCE_PATHS = frozenset(
 )
 PUBLIC_FILES = (
     "sql/postgresql/gateway_onboarding/001_self_service.sql",
+    "sql/postgresql/gateway_onboarding/004_credential_migration_profile.sql",
+    "sql/postgresql/mqtt/014_credential_migrations.sql",
+    "scripts/bootstrap_sensor_control_identity.py",
+    "scripts/export_credential_migration.py",
+    "scripts/ed1_stage_credential_migration.py",
     "scripts/run_gateway_onboarding_service.py",
     "scripts/register_gateway_install_bundle.py",
     "scripts/register_sensor_app_release.py",
@@ -57,6 +64,7 @@ DEVICE_PATHS = (
     }
     | {"root/" + name for name in ROOT_FILES}
     | {"support/" + name for name in V1_SUPPORT_FILES}
+    | {"support/" + name for name in V2_SUPPORT_FILES}
     | {"apps/candidate/" + name for name in PACKAGE_FILES}
 )
 ASSET_REF = re.compile(r"(?:assets/|\./)?([A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.(?:js|css|geojson))")

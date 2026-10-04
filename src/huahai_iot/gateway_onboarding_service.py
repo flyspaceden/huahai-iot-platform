@@ -299,7 +299,10 @@ s.id=%s FOR UPDATE OF s""",
                     if count != 1:
                         raise ValueError("CONFIG_TEMPLATE_INVALID")
                 config += (
-                    "\nONBOARDING_SESSION_ID = "
+                    "\nMQTT_CREDENTIAL_VERSION = " + repr(row[12])
+                    + "\nCREDENTIAL_MIGRATION_ENABLED = " + repr(any(
+                        item["path"] == "ed1/support/credential_store.py" for item in row[17]))
+                    + "\nONBOARDING_SESSION_ID = "
                     + repr(str(sid))
                     + "\nONBOARDING_INSTALL_NONCE = "
                     + repr(row[5])

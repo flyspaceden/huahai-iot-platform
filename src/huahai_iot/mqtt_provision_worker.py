@@ -73,22 +73,42 @@ class FileCredentialVault:
 
 
 class MQTTProvisionWorker:
-    def __init__(self, connect, broker, vault, *, control_enabled=False):
+    def __init__(self, connect, broker, vault, *, control_enabled=False, migration_service=None):
         if type(control_enabled) is not bool:
             raise ValueError("control_enabled must be boolean")
         self.connect, self.broker, self.vault = connect, broker, vault
         self.control_enabled = control_enabled
+        self.migration_service = migration_service
 
     def process_once(self):
+        if self.migration_service is not None:
+            try:
+                migrated = self.migration_service.sweep_one()
+                if migrated is not None:
+                    return migrated
+            except Exception:
+                return {"status": "RETRY"}  # sanitized; durable task remains pending
         with self.connect() as connection:
             if os.getenv("HUAI_GATEWAY_ONBOARDING_ENABLED") == "true":
                 from .gateway_onboarding_service import cleanup_onboarding
+
                 cleaned = cleanup_onboarding(connection, self.broker)
                 if cleaned is not None:
                     return cleaned
-            candidates = connection.execute("""SELECT id,gateway_id FROM iot.mqtt_admin_requests
+            waiting_filter = (
+                ""
+                if self.migration_service is None
+                else """ AND NOT EXISTS(
+                SELECT 1 FROM iot.mqtt_credential_migrations m WHERE m.request_id=q.id
+                AND m.phase IN ('WAITING_DEVICE','DEVICE_CONFIRMED','COMMITTED'))"""
+            )
+            candidates = connection.execute(
+                """SELECT id,gateway_id FROM iot.mqtt_admin_requests q
                 WHERE status IN ('APPROVED','APPLYING') AND coalesce(next_attempt_at,created_at)<=now()
-                ORDER BY created_at LIMIT 20""").fetchall()
+                """
+                + waiting_filter
+                + " ORDER BY created_at LIMIT 20"
+            ).fetchall()
             connection.commit()
             for request_id, gateway_id in candidates:
                 locked = connection.execute(
@@ -124,6 +144,40 @@ class MQTTProvisionWorker:
                 raise ValueError("Request lacks valid approval")
             if row[6] <= datetime.now(UTC) and not (row[0] == "APPLYING" and row[4] == "REVOKE"):
                 raise ValueError("Approved operation expired")
+            initial_retry = False
+            if row[4] == "ROTATE" and row[8] == "DEVICE":
+                registered = connection.execute(
+                    "SELECT to_regprocedure('iot.mqtt_initial_retry_authorized(uuid)') IS NOT NULL"
+                ).fetchone()[0]
+                if registered:
+                    initial_retry = connection.execute(
+                        "SELECT iot.mqtt_initial_retry_authorized(%s)", (request_id,)
+                    ).fetchone()[0]
+                if initial_retry:
+                    old = connection.execute(
+                        "SELECT username,client_id,credential_version FROM "
+                        "iot.mqtt_identities WHERE gateway_id=%s",
+                        (gateway_id,),
+                    ).fetchone()
+                    if old[2] == row[5]:
+                        client = self.broker.request("getClient", username=old[0])["data"]["client"]
+                        if client.get("disabled") is not True or client.get("clientid") != old[1]:
+                            raise ValueError("First install retry requires disabled old identity")
+            if row[4] == "ROTATE" and row[8] == "DEVICE" and not initial_retry:
+                # A direct Broker password replacement strands a working box.
+                # Fail before touching its identity, vault, or Broker. DEVICE
+                # rotation is exclusively handled by the migration service.
+                if self.migration_service is None:
+                    connection.execute(
+                        "UPDATE iot.mqtt_admin_requests SET status='FAILED',version=version+1,"
+                        "last_error='DEVICE_MIGRATION_REQUIRED',next_attempt_at=NULL WHERE id=%s",
+                        (request_id,),
+                    )
+                    connection.commit()
+                    return {"request_id": str(request_id), "status": "FAILED"}
+                connection.rollback()
+                remote_attempted = True
+                return self.migration_service.process_on_connection(connection, request_id)
             gateway = connection.execute(
                 "SELECT node_id,station_id FROM iot.gateways WHERE gateway_id=%s", (gateway_id,)
             ).fetchone()
@@ -184,8 +238,11 @@ class MQTTProvisionWorker:
                 connection.execute("SELECT iot.mqtt_finalize_device_admission(%s)", (request_id,))
             connection.commit()
             return {"request_id": str(request_id), "status": "APPLIED"}
-        except Exception:
+        except Exception as error:
             connection.rollback()
+            maintenance_required = str(error) == "DEVICE_MIGRATION_UPGRADE_REQUIRED"
+            if maintenance_required:
+                remote_attempted = False
             if remote_attempted:
                 connection.execute(
                     """UPDATE iot.mqtt_admin_requests SET status='APPLYING',version=version+1,
@@ -196,8 +253,13 @@ class MQTTProvisionWorker:
             else:
                 connection.execute(
                     """UPDATE iot.mqtt_admin_requests SET status='FAILED',version=version+1,
-                    last_error='PROVISIONING_FAILED' WHERE id=%s AND status IN ('APPROVED','APPLYING')""",
-                    (request_id,),
+                    last_error=%s WHERE id=%s AND status IN ('APPROVED','APPLYING')""",
+                    (
+                        "DEVICE_MIGRATION_UPGRADE_REQUIRED"
+                        if maintenance_required
+                        else "PROVISIONING_FAILED",
+                        request_id,
+                    ),
                 )
             connection.commit()
             return {"request_id": str(request_id), "status": "RETRY" if remote_attempted else "FAILED"}
@@ -222,11 +284,20 @@ def main():
         broker = DynamicSecurityBroker(
             args.host, args.port, args.ca_file, args.username, password, args.client_id
         )
+        vault = FileCredentialVault(args.credential_directory)
+        migration = None
+        if os.getenv("HUAI_CREDENTIAL_MIGRATION_ENABLED") == "true":
+            from .credential_migration import CredentialMigration
+
+            migration = CredentialMigration(
+                connect, broker, vault, control_enabled=os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true"
+            )
         result = MQTTProvisionWorker(
             connect,
             broker,
-            FileCredentialVault(args.credential_directory),
+            vault,
             control_enabled=os.getenv("HUAI_SENSOR_CONFIG_ENABLED") == "true",
+            migration_service=migration,
         ).process_once()
         print(json.dumps(result or {"status": "IDLE"}))
         return 1 if result and result["status"] == "FAILED" else 0

@@ -39,13 +39,16 @@ class Broker:
         elif command == "createClient":
             self.clients[kwargs["username"]] = kwargs
         elif command == "addRoleACL":
-            self.roles[kwargs["rolename"]]["acls"].append({
-                key: kwargs[key] for key in ("acltype", "topic", "allow", "priority")
-            })
+            self.roles[kwargs["rolename"]]["acls"].append(
+                {key: kwargs[key] for key in ("acltype", "topic", "allow", "priority")}
+            )
         elif command == "removeRoleACL":
             role = self.roles[kwargs["rolename"]]
-            role["acls"] = [acl for acl in role["acls"] if
-                            (acl["acltype"], acl["topic"]) != (kwargs["acltype"], kwargs["topic"])]
+            role["acls"] = [
+                acl
+                for acl in role["acls"]
+                if (acl["acltype"], acl["topic"]) != (kwargs["acltype"], kwargs["topic"])
+            ]
         else:
             raise AssertionError("unapproved mutation")
         self.mutations.append(command)
@@ -86,8 +89,11 @@ def test_existing_control_identity_gains_only_diagnostic_result_acl():
     broker = Broker()
     broker.roles[module.SERVICE] = {"acls": module.acls(diagnostic=False)}
     broker.clients[module.SERVICE] = {
-        "clientid": module.SERVICE, "groups": [], "disabled": False,
-        "roles": [{"rolename": module.SERVICE}], "password": "existing-secret",
+        "clientid": module.SERVICE,
+        "groups": [],
+        "disabled": False,
+        "roles": [{"rolename": module.SERVICE}],
+        "password": "existing-secret",
     }
     assert module.reconcile(broker, "ignored")["status"] == "DIAGNOSTIC_ACL_READY_NOT_APPLIED"
     assert not broker.mutations
@@ -102,3 +108,23 @@ def test_legacy_role_without_client_is_upgraded_during_initial_client_creation()
     broker.roles[module.SERVICE] = {"acls": module.acls(diagnostic=False)}
     assert module.reconcile(broker, "x" * 43, apply=True)["status"] == "CONFIGURED_NOT_STARTED"
     assert module.normalized(broker.roles[module.SERVICE]["acls"]) == module.normalized(module.acls())
+
+
+def test_migration_acl_extension_is_explicit_and_preserves_service_password():
+    broker = Broker()
+    module.reconcile(broker, "x" * 43, apply=True)
+    before = broker.clients[module.SERVICE]["password"]
+    assert (
+        module.reconcile(broker, "never-used", credential_migration=True)["status"]
+        == "MIGRATION_ACL_READY_NOT_APPLIED"
+    )
+    assert (
+        module.reconcile(broker, "never-used", apply=True, credential_migration=True)["status"]
+        == "MIGRATION_ACL_ENABLED"
+    )
+    assert broker.clients[module.SERVICE]["password"] == before
+    added = set(module.normalized(module.acls(credential_migration=True))) - set(
+        module.normalized(module.acls())
+    )
+    assert len(added) == 3
+    assert all("huahai/identity/v1/devices/+/+/" in entry[1] for entry in added)

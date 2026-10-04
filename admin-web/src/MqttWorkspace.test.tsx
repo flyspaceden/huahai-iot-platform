@@ -160,3 +160,29 @@ it('审批版本冲突保留未确认状态，刷新后采用新版本', async (
   await screen.findByText(/审批已通过/)
   expect(mutate.mock.calls[1][2]).toMatchObject({ version: 5 })
 })
+
+it.each([
+ ['PREPARING', '准备新凭证，保留原凭证'],
+ ['WAITING_DEVICE', '等待设备保存并验证新凭证'],
+ ['DEVICE_CONFIRMED', '设备已确认，等待服务端切换'],
+ ['COMMITTED', '新凭证已生效，正在停用旧凭证'],
+ ['COMPLETE', '设备迁移完成，旧凭证已停用'],
+ ['EXPIRED', '迁移窗口已结束，原凭证保持原到期时间'],
+])('凭据迁移 %s 显示对应设备阶段', async (migration_phase, text) => {
+ read.mockResolvedValue({ ...snapshot, requests: [{ ...pending, action: 'ROTATE', status: 'APPLYING', migration_phase, can_review: false, can_cancel: false }] })
+ page()
+ expect(await screen.findByText(text)).toBeInTheDocument()
+})
+it('旧设备维护要求明确且不显示迁移完成', async () => {
+ read.mockResolvedValue({ ...snapshot, requests: [{ ...pending, action: 'ROTATE', status: 'FAILED', maintenance_required: true }] })
+ page()
+ expect(await screen.findByText('需要先升级或现场维护，原凭证未更换')).toBeInTheDocument()
+ expect(screen.queryByText('设备迁移完成，旧凭证已停用')).not.toBeInTheDocument()
+})
+it.each([true, false])('自然到期续期入口只服从服务端许可 %s', async can_renew => {
+  read.mockResolvedValue({ ...snapshot, identities: [{ gateway_id: 'gw-a', gateway_code: 'GW01', node_id: 'node-a', status: 'REVOKED', sync_status: 'SYNCED', credential_version: 2, expires_at: '2026-10-01T00:00:00Z', latest_received_at: null, latest_stored_at: null, last_sync_error: null, can_renew }] })
+  page(); await fill()
+  const option = screen.getByRole('option', { name: can_renew ? '申请到期续期' : '申请轮换凭证' })
+  expect(option).toHaveProperty('disabled', !can_renew)
+  expect(screen.getByRole('option', { name: '申请撤销接入' })).toHaveProperty('disabled', !can_renew)
+})

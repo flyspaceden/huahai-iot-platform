@@ -29,6 +29,7 @@ PACKAGE_FILES = (
 )
 ROOT_FILES = ("main.py", "app_slots.py", "config_store.py", "config.example.py")
 V1_SUPPORT_FILES = ("hh_mqtt_base.py", "wifi_runtime.py", "telemetry_clock.py", "UMQTT_LICENSE")
+V2_SUPPORT_FILES = ("credential_store.py",)  # controlled identity-maintenance install, outside OTA
 PUBLIC_CA_FILE = "isrgrootx1.pem"
 PACKAGE_SCHEMA = "HH-APP-PACKAGE-v1"
 MAX_FILE_BYTES = 64 * 1024
@@ -420,6 +421,8 @@ def build_bundle(
     (output_dir / "source-map.json").write_text(json.dumps(source_map, sort_keys=True), encoding="utf-8")
     for name in ROOT_FILES:
         _copy(source_root / "firmware" / "ed1_v2" / name, root_dir / name)
+    for name in V2_SUPPORT_FILES:
+        _copy(source_root / "firmware" / "ed1_v2" / name, support_dir / name)
     _copy(source_root / "firmware/ed1_v2/capability_probe.py", output_dir / "preflight/capability_probe.py")
     for name in V1_SUPPORT_FILES:
         _copy(source_root / "firmware" / "ed1_v1" / name, support_dir / name)

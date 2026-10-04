@@ -174,3 +174,33 @@ def test_control_flood_budget_is_bounded_per_node_and_refills(monkeypatch):
     assert len(handler._budgets) == 1024
     now[0] += 61
     assert not handler.cooling("huahai/control/v1/devices/new-node/hello")
+
+
+@pytest.mark.parametrize("node", [[], {}, 1, None, True])
+def test_invalid_credential_proof_node_rejects_without_database_or_runner_failure(node, caplog):
+    from huahai_iot.credential_migration import CredentialProofHandler, PROOF_FIELDS
+
+    def unavailable():
+        raise AssertionError("Invalid frame must not reach database")
+
+    receiver = CredentialProofHandler(unavailable, None, None)
+    handler = ControlHandler(SimpleNamespace(), credential_proof_handler=receiver)
+    body = dict.fromkeys(PROOF_FIELDS, "a")
+    body.update(
+        request_id="11111111-1111-1111-1111-111111111111",
+        node_id=node,
+        control_epoch=1,
+        sequence=2,
+        credential_version=2,
+        observed_at_ms=1,
+        signature="a" * 64,
+    )
+    handler.process(
+        SimpleNamespace(
+            topic="huahai/identity/v1/devices/node-1/2/proof",
+            qos=1,
+            retain=False,
+            payload=json.dumps(body).encode(),
+        )
+    )
+    assert "Invalid control frame rejected" in caplog.text

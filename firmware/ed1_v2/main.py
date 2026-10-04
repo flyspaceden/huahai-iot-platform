@@ -19,6 +19,7 @@ except ImportError:
 
 DEFAULT_APP_ROOT = "/ed1"
 LAUNCHER_VERSION = "1.0.0"
+CREDENTIAL_RUNTIME_SCHEMA = "HH-CREDENTIAL-ROOT-v1"
 DEFAULT_HARDWARE = "ED1-V1"
 DEFAULT_VENDOR_FIRMWARE = "1.0.0"
 DEFAULT_CONFIG_SCHEMA = "HH-CONFIG-v1"
@@ -89,7 +90,38 @@ def _load_private_config(config=None):
         validator()
     except Exception:
         raise AppSlotsError("PRIVATE_DEVICE_CONFIG_INVALID") from None
-    return config
+    return _committed_credentials(config)
+
+
+def _committed_credentials(config, store=None):
+    """Keep a committed identity available across application-slot rollback."""
+    if getattr(config, "CREDENTIAL_MIGRATION_ENABLED", False) is not True:
+        return config
+    try:
+        if store is None:
+            import binascii
+            import hashlib
+
+            import machine
+
+            support = getattr(config, "SUPPORT_PATH", "/ed1/support")
+            if support not in sys.path:
+                sys.path.insert(0, support)
+            from credential_store import CredentialStore
+
+            uid = binascii.hexlify(machine.unique_id()).decode()
+            hardware = binascii.hexlify(hashlib.sha256(uid.encode()).digest()).decode()
+            store = CredentialStore(config, getattr(config, "APP_ROOT", "/ed1") + "/state/identity", hardware)
+        config.CREDENTIAL_ROOT_SCHEMA = CREDENTIAL_RUNTIME_SCHEMA
+        if store.status().get("committed") is True:
+            profile = store.profile()
+            config.MQTT_USERNAME = profile["username"]
+            config.MQTT_CLIENT_ID = profile["client_id"]
+            config.MQTT_PASSWORD = profile["password"]
+            config.MQTT_CREDENTIAL_VERSION = profile["credential_version"]
+        return config
+    except Exception:
+        raise AppSlotsError("CREDENTIAL_STATE_UNAVAILABLE") from None
 
 
 def _read_manifest(path):
@@ -119,6 +151,7 @@ def _clear_slot_module_cache():
         "scheduler",
         "control_runtime",
         "network_runtime",
+        "credential_store",
         "template_codec",
     ):
         sys.modules.pop(name, None)

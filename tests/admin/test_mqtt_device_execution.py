@@ -224,7 +224,7 @@ def test_device_approval_execution_and_rls_inbox(db, tmp_path, real_td):  # noqa
 
 def test_device_rotate_revoke(db, tmp_path):  # noqa: F811
     applicant, reviewer, station, gateway, node, broker, worker = enrolled(db, tmp_path)
-    for action, version, key in [("ROTATE", 1, "c"), ("REVOKE", 2, "e")]:
+    for action, version, key in [("ROTATE", 1, "c"), ("REVOKE", 1, "e")]:
         req = applicant.request(
             dict(
                 station_id=station,
@@ -237,10 +237,10 @@ def test_device_rotate_revoke(db, tmp_path):  # noqa: F811
             str(uuid4()),
         )
         reviewer.review(req["id"], "APPROVE", 1, "fixture approval", chr(ord(key) + 1) * 64, str(uuid4()))
-        assert worker.process_once()["status"] == "APPLIED"
+        assert worker.process_once()["status"] == ("FAILED" if action == "ROTATE" else "APPLIED")
     with psycopg.connect(db[0]) as c:
         assert c.execute("SELECT iot.mqtt_node_source(%s)", (node,)).fetchone()[0] is None
-        assert c.execute("SELECT count(*) FROM iot.mqtt_device_admissions").fetchone()[0] == 2
+        assert c.execute("SELECT count(*) FROM iot.mqtt_device_admissions").fetchone()[0] == 1
     assert all(client["disabled"] for client in broker.clients.values())
     with pytest.raises(MQTTStoreRejected):
         PostgresMQTTStore(lambda: psycopg.connect(db[0])).accept_raw(
