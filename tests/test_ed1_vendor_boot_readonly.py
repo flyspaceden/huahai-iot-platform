@@ -25,3 +25,11 @@ def test_probe_does_not_execute_vendor_code_or_change_device_state():
             assert name not in forbidden
             if name == 'open':
                 assert isinstance(node.args[1], ast.Constant) and node.args[1].value == 'rb'
+
+def test_entrypoint_after_hundreds_of_factory_helpers_is_always_included():
+    lines = ['if True:'] * 600 + ["exec(open('main.py').read())"] + ['factory_tick()'] * 100
+    selected, references = probe.focused_lines(lines)
+    assert references == 1
+    assert 600 in selected  # Outside the final 80 lines, but still retained.
+    assert 700 in selected  # The file's actual final calls also remain visible.
+    assert 0 not in selected
