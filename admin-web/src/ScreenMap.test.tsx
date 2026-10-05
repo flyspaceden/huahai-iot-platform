@@ -62,3 +62,17 @@ it('lets a parent select a base and supports reviewed local map zoom', async () 
   fireEvent.click(screen.getByRole('button', { name: '查看乙基地位置档案' }))
   expect(select).toHaveBeenCalledWith('b')
 })
+
+it('moves the selected highlight to the new province without inventing a missing coordinate', async()=>{
+ const features=Array.from({length:34},(_,index)=>({properties:{name:index===0?'湖北省':index===1?'广东省':`地区-${index}`},geometry:{type:'Polygon',coordinates:[[[110,20],[116,20],[116,25],[110,25],[110,20]]]}}))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({features})}))
+ const stations=[{station_id:'wuhan',station_name:'武汉',province:'湖北省',latitude:30.5,longitude:114.3},{station_id:'yangjiang',station_name:'阳江',province:'广东省',latitude:null,longitude:null}]
+ const view=render(<ScreenMap scope="platform" stations={stations} selectedStationId="wuhan"/>)
+ await waitFor(()=>expect(view.container.querySelector('.screen-map-marker.is-selected')).not.toBeNull())
+ view.rerender(<ScreenMap scope="platform" stations={stations} selectedStationId="yangjiang"/>)
+ expect(view.container.querySelector('.screen-map-marker.is-selected')).toBeNull()
+ expect(view.container.querySelectorAll('.screen-map-marker')).toHaveLength(1)
+ expect(view.container.querySelectorAll('.screen-map-region')[1]).toHaveClass('is-selected')
+ expect(view.container.querySelectorAll('.screen-map-region')[0]).not.toHaveClass('is-selected')
+ expect(screen.getByText('当前：阳江 · 黄色省份高亮')).toBeInTheDocument()
+})

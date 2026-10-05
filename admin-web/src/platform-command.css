@@ -149,3 +149,9 @@
 .screen-view .screen-capability-card[data-active=false]{opacity:.54;filter:saturate(.55);background:var(--screen-panel)}
 .screen-view .screen-capability-card[data-active=false] .screen-capability-glyph{color:var(--screen-muted)}
 .screen-view .screen-capability-card[data-active=false][aria-pressed=true]{opacity:.82;border-color:var(--screen-muted);box-shadow:inset 0 0 0 1px var(--screen-muted)}
+
+.screens-shell .platform-command .command-demo-notice{padding:12px 16px;margin:0 0 16px;border:1px solid var(--pc-line);border-left:4px solid var(--pc-gold);border-radius:10px;background:var(--pc-raised);color:var(--pc-ink);font-size:13px}
+.screens-shell .platform-command .screen-map-region.is-selected{fill:#53684a;stroke:#f3bd5d;stroke-width:2.5}
+.screens-shell .platform-command.appearance-light .screen-map-region.is-selected{fill:#f5e3af;stroke:#a3650b}
+.screens-shell .platform-command .screen-map-marker:not(.is-selected) circle{fill:var(--pc-raised);stroke:var(--pc-muted);stroke-width:2}
+.screens-shell .platform-command .screen-map-marker.is-selected circle{fill:#f3bd5d;stroke:#fff;stroke-width:3}

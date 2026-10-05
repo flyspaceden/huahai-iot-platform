@@ -10,6 +10,7 @@ const stations = [{ station_id: 'a', station_name: '阳江设备联调点', prov
 const channels = [{ gateway_id: 'g', channel_id: 'temperature', point_id:'probe-a', point_name: '阳江ED1桌面联调探头', name: '土壤温度', metric_code: 41301, unit: '℃' }, { gateway_id: 'g', channel_id: 'humidity', point_id:'probe-a', point_name: '阳江ED1桌面联调探头', name: '土壤湿度', metric_code: 41302, unit: '%VWC' }, { gateway_id: 'g', channel_id: 'probe', point_id:'probe-b', point_name: '阳江五插针桌面联调测点', name: '土壤温度', metric_code: 41301, unit: '℃' }]
 Object.assign(adminApi, { read: async (path: string) => {
   const url = new URL(path, location.origin), items = url.searchParams.has('organization_id') ? stations.filter(s => s.organization_id === url.searchParams.get('organization_id')) : stations
+  if (path.startsWith('/telemetry/latest?')) return []
   if (path.startsWith('/screens?')) return { items, total: items.length, filters: { organizations: [{ organization_id: 'company-a', name: '本地测试甲公司' }, { organization_id: 'company-b', name: '本地测试乙公司' }] } }
   if (path.startsWith('/screen-overview?')) return { items, total: items.length, station_count: items.length, test_station_count: items.length, field_station_count: 0, unknown_station_count: 0, gateway_count: 2, sensor_count: 3 }
   if (path.endsWith('/bootstrap')) return { revision: { revision_id: 'r', config: { modules: ['metrics', 'trends', 'alerts'] } }, available_channels: channels }

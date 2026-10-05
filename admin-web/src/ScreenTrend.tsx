@@ -1,18 +1,19 @@
 import { useEffect,useRef,useState } from 'react'
+import { demoSeries } from './screenDemo'
 import { adminApi } from './api'
 import { ReadQueue } from './api/readQueue'
 const historyQueue=new ReadQueue(1)
 import type { PlatformChannel as Channel, PlatformMetric as Metric } from './PlatformTelemetry'
 const display=(value:unknown)=>value==null?'未提供':typeof value==='object'?JSON.stringify(value):String(value)
 const message=(e:unknown)=>e instanceof Error?e.message:'读取失败，请重试'
-const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
+const sourceText=(v:unknown)=>({TEST_GENERATOR:'DEMO 演示数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
 const qualityText=(v:unknown)=>String(v)==='SUSPECT'?'':({GOOD:'质量标记良好',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
 const shortIdentifier=(value:unknown)=>{const id=display(value);return /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)?`${id.slice(0,8)}…${id.slice(-4)}`:id}
 const localTime=(v:unknown)=>{
   if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return '时间待核验'
   return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
 }
-export default function Trend({slug,hours,observations,revision,metrics=[],channels=[],selectedKey,onSelectionChange,compact=false}:{slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[];selectedKey?:string;onSelectionChange?:(key:string)=>void;compact?:boolean}) {
+export default function Trend({demoStationId,slug,hours,observations,revision,metrics=[],channels=[],selectedKey,onSelectionChange,compact=false}:{demoStationId?:string;slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[];selectedKey?:string;onSelectionChange?:(key:string)=>void;compact?:boolean}) {
   const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[windowHours,setWindowHours]=useState(hours),[tooLarge,setTooLarge]=useState(false),[aggregated,setAggregated]=useState(false),[sampleCount,setSampleCount]=useState(0)
   const [page,setPage]=useState(1),[hoveredIndex,setHoveredIndex]=useState<number|null>(null)
   const generation=useRef(0)
@@ -34,7 +35,7 @@ export default function Trend({slug,hours,observations,revision,metrics=[],chann
     try{
       const end=new Date(),query=new URLSearchParams({time_from:new Date(end.getTime()-queryHours*3600000).toISOString(),time_to:end.toISOString()})
       if(chosen.channel_id){query.set('gateway_id',String(chosen.gateway_id));query.set('channel_id',String(chosen.channel_id));query.set('buckets','48')}else{query.set('metric_code',String(chosen.metric_code));if(chosen.sensor_id)query.set('sensor_id',String(chosen.sensor_id))}
-      const r=await historyQueue.run(async()=>{if(epoch!==generation.current)throw new Error('SCREEN_QUERY_CANCELLED');return adminApi.read<{items:Record<string,unknown>[];revision_id:string;aggregated?:boolean;sample_count?:number}>(`/screens/${encodeURIComponent(slug)}/series?${query}`)})
+      const r=demoStationId ? { items:demoSeries(demoStationId,Number(chosen.metric_code),queryHours), revision_id:revision ?? '', aggregated:false, sample_count:49 } : await historyQueue.run(async()=>{if(epoch!==generation.current)throw new Error('SCREEN_QUERY_CANCELLED');return adminApi.read<{items:Record<string,unknown>[];revision_id:string;aggregated?:boolean;sample_count?:number}>(`/screens/${encodeURIComponent(slug)}/series?${query}`)})
       if(revision&&r.revision_id!==revision)throw new Error('配置版本已变化，请重新读取')
       if(epoch===generation.current){lastIdentity.current=identity;setUpdatedAt(localTime(new Date().toISOString()));setRows(r.items);setAggregated(r.aggregated===true);setSampleCount(Number(r.sample_count??r.items.length))}
     }catch(e){if(epoch===generation.current){const reason=message(e);if(!/ADMIN_HTTP_5|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT|NETWORK|Failed to fetch/i.test(reason)){setRows([]);lastIdentity.current=''}const large=reason.includes('TELEMETRY_RESULT_TOO_LARGE'),timeout=reason.includes('SCREEN_SUMMARY_TIMEOUT');setTooLarge(large||timeout);setError(timeout?'完整时间窗的汇总查询超时，请缩短时间或稍后重试。':large?'所选时间窗超过安全查询上限，未生成不完整趋势。':reason)}}finally{if(epoch===generation.current)setBusy(false)}

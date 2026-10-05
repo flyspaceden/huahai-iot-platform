@@ -3,7 +3,7 @@ import ScreenTrend from './ScreenTrend'
 export type PlatformMetric = { code:number; name:string; unit:string }
 export type PlatformChannel = { gateway_id:string; channel_id:string; point_id?:string; point_name?:string|null; name?:string; metric_code?:number; unit?:string }
 type Row=Record<string,unknown>
-type Props={devices?:Row[];showDevices?:boolean;slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
+type Props={demoStationId?:string;devices?:Row[];showDevices?:boolean;slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
 const time=(value:unknown)=>{const t=Date.parse(String(value));return Number.isFinite(t)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(t):'时间待核验'}
 const quality=(row:Row)=>{
   if(row.invalidated===true)return '观测已作废'
@@ -11,7 +11,7 @@ const quality=(row:Row)=>{
   if(value==='SUSPECT')return ''
   return ({GOOD:'质量标记良好',BAD:'质量异常',MISSING:'观测缺失'} as Record<string,string>)[value]??'质量待核验'
 }
-const source=(value:unknown)=>({DEVICE:'现场设备',TEST_GENERATOR:'测试生成',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI 分析'} as Record<string,string>)[String(value)]??'来源待核验'
+const source=(value:unknown)=>({DEVICE:'现场设备',TEST_GENERATOR:'DEMO 演示',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI 分析'} as Record<string,string>)[String(value)]??'来源待核验'
 const short=(value:unknown)=>{const text=String(value??'未登记');return text.length>20?text.slice(0,8)+'…'+text.slice(-4):text}
 const valueText=(value:unknown)=>value==null||value===''?'—':typeof value==='number'?new Intl.NumberFormat('zh-CN',{maximumFractionDigits:6,useGrouping:false}).format(value):String(value)
 export function buildReadings(observations:Row[],metrics:PlatformMetric[],channels:PlatformChannel[]) {
@@ -30,7 +30,7 @@ export function buildReadings(observations:Row[],metrics:PlatformMetric[],channe
   }).sort((a,b)=>a.point.localeCompare(b.point,'zh-CN')||a.group.localeCompare(b.group)||Number(a.row.metric_code)-Number(b.row.metric_code)||a.key.localeCompare(b.key))
 }
 export default function PlatformTelemetry(props:Props){return <Telemetry key={`${props.slug??'preview'}:${props.revision??''}`} {...props}/>}
-function Telemetry({devices=[],showDevices=false,slug,revision,observations,metrics,channels,trendEnabled,showMetrics=true,hours=6,message,notice}:Props){
+function Telemetry({demoStationId,devices=[],showDevices=false,slug,revision,observations,metrics,channels,trendEnabled,showMetrics=true,hours=6,message,notice}:Props){
   const [page,setPage]=useState(0),[search,setSearch]=useState(''),[metric,setMetric]=useState(''),[attentionOnly,setAttentionOnly]=useState(false)
   const [selectedKey,setSelectedKey]=useState(''),[detailsOpen,setDetailsOpen]=useState(false)
   const [point,setPoint]=useState('')
@@ -48,7 +48,7 @@ function Telemetry({devices=[],showDevices=false,slug,revision,observations,metr
       {!filtered.length&&<p className="command-empty">{entries.length?'没有符合筛选条件的读数':message??'当前基地暂无可展示观测'}</p>}
       {selected&&detailsOpen&&<ReadingDetails selected={selected} onClose={()=>setDetailsOpen(false)}/>}
     </>}
-    <div className={showDevices?"telemetry-lower":"telemetry-lower telemetry-lower--solo"}>{trendEnabled ? slug ? <div className="telemetry-history telemetry-history-compact"><h3>{selected?`${selected.point} · ${selected.name}`:'历史趋势'}</h3><ScreenTrend slug={slug} revision={revision} hours={hours} observations={observations} metrics={metrics} channels={channels} compact={showMetrics&&Boolean(selected)} selectedKey={selected?.key} onSelectionChange={showMetrics?key=>{setSelectedKey(key);setDetailsOpen(false)}:undefined}/></div>:<p className="command-empty">保存发布后可查询本站通道趋势。预览保持草稿数据隔离。</p> : <p className="command-empty">当前基地未启用历史趋势</p>}{showDevices&&<section className="telemetry-device-panel"><header><span>接入设备</span><h3>设备状态</h3></header><div className="command-device-list">{devices.length?devices.map((row,index)=><article key={String(row.gateway_id??index)}><strong>{String(row.gateway_code??'网关未命名')}</strong><span>{({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'状态未知'} as Record<string,string>)[String(row.online_status)]??'状态未知'}</span><small>最近通信 {typeof row.last_seen_at==='string'&&Number.isFinite(Date.parse(row.last_seen_at))?time(row.last_seen_at):'时间待核验'}</small><details><summary>已应用通道，不代表网关在线</summary>{channels.filter(channel=>channel.gateway_id===row.gateway_id).map(channel=><p key={channel.channel_id}>{channel.point_name?channel.point_name+' · ':''}{channel.name??channel.channel_id} <small>{channel.unit} · {channel.channel_id}</small></p>)}</details></article>):<p className="command-empty">当前没有可展示设备</p>}</div></section>}</div>
+    <div className={showDevices?"telemetry-lower":"telemetry-lower telemetry-lower--solo"}>{trendEnabled ? slug ? <div className="telemetry-history telemetry-history-compact"><h3>{selected?`${selected.point} · ${selected.name}`:'历史趋势'}</h3><ScreenTrend demoStationId={demoStationId} slug={slug} revision={revision} hours={hours} observations={observations} metrics={metrics} channels={channels} compact={showMetrics&&Boolean(selected)} selectedKey={selected?.key} onSelectionChange={showMetrics?key=>{setSelectedKey(key);setDetailsOpen(false)}:undefined}/></div>:<p className="command-empty">保存发布后可查询本站通道趋势。预览保持草稿数据隔离。</p> : <p className="command-empty">当前基地未启用历史趋势</p>}{showDevices&&<section className="telemetry-device-panel"><header><span>接入设备</span><h3>设备状态</h3></header><div className="command-device-list">{devices.length?devices.map((row,index)=><article key={String(row.gateway_id??index)}><strong>{String(row.gateway_code??'网关未命名')}</strong><span>{({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'状态未知'} as Record<string,string>)[String(row.online_status)]??'状态未知'}</span><small>最近通信 {typeof row.last_seen_at==='string'&&Number.isFinite(Date.parse(row.last_seen_at))?time(row.last_seen_at):'时间待核验'}</small><details><summary>已应用通道，不代表网关在线</summary>{channels.filter(channel=>channel.gateway_id===row.gateway_id).map(channel=><p key={channel.channel_id}>{channel.point_name?channel.point_name+' · ':''}{channel.name??channel.channel_id} <small>{channel.unit} · {channel.channel_id}</small></p>)}</details></article>):<p className="command-empty">当前没有可展示设备</p>}</div></section>}</div>
   </div>
 }
 

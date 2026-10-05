@@ -192,7 +192,11 @@ export const httpAdapter: AdminAdapter = {
     if (options.version !== undefined) headers.set('If-Match', `"${options.version}"`)
     return request<T>(path, { method, headers, body: JSON.stringify(payload) })
   },
-  async read<T = unknown>(path: string): Promise<T> { return request<T>(path) },
+  async read<T = unknown>(path: string): Promise<T> {
+    // A partial latest page must not be mistaken for a base without device readings.
+    if (path.split('?')[0] === '/telemetry/latest') return await getCollection<Row>(path) as T
+    return request<T>(path)
+  },
   async getSnapshot() {
     const [organizations, stations, managedUsers, roleCatalog, permissionCatalog, gateways, sensors, batches, inspections, changeRequests, alerts, advice, plans, telemetry, corrections, metrics, metricChanges, ingestMessages, ingestRejections, systemHealth, jobs, audit] = await Promise.all([
       getCollection<Row>('/organizations'), getCollection<Row>('/stations'),

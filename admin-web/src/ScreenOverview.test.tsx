@@ -25,12 +25,13 @@ it('discovers an automatically published base without a manual reload', async ()
     if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'new',station_name:'新水产基地'}],total:1,station_count:1,gateway_count:1,sensor_count:1})
     if(path==='/screens/new/bootstrap')return Promise.resolve({revision:{revision_id:'auto-r1'},metrics:[{code:41206,name:'溶解氧',unit:'mg/L'}]})
     if(path==='/screens/new/snapshot')return Promise.resolve({revision_id:'auto-r1',observations:[{metric_code:41206,value:4.19,unit:'mg/L',observed_at:new Date().toISOString(),source_type:'DEVICE'}]})
+    if(path.startsWith('/telemetry/latest?'))return Promise.resolve([])
     return Promise.reject(new Error('unexpected read'))
   })
   const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
   try {
     await act(async()=>{await Promise.resolve();await Promise.resolve()})
-    expect(screen.getAllByText('该基地大屏尚未发布；不读取本站观测。').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/DEMO 演示模式/).length).toBeGreaterThan(0)
     published=true
     await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
     expect(screen.getByText('4.19 mg/L')).toBeInTheDocument()
@@ -62,19 +63,20 @@ it('does not fetch a platform wallboard for a viewer', () => {
   expect(api.read).not.toHaveBeenCalled()
 })
 
-it('shows sensing only for the selected published base and clears it on an unpublished selection', async () => {
+it('shows sensing only for the selected published base and uses labeled demo on an unpublished selection', async () => {
   api.read.mockImplementation((path: string) => {
     if (path.startsWith('/screens?')) return Promise.resolve({ items: [{ station_id: 'b', slug: 'b' }, { station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 2 })
     if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [{ station_id: 'b', station_name: '乙基地', province: '广东省' }, { station_id: 'a', station_name: '甲基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 })
     if (path === '/screens/a/bootstrap') return Promise.resolve({ revision: { revision_id: 'r' }, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }] })
     if (path === '/screens/a/snapshot') return Promise.resolve({ revision_id: 'r', observations: [{ metric_code: 41301, value: 28.7, unit: '℃', observed_at: new Date().toISOString(), source_type: 'DEVICE' }] })
+    if(path.startsWith('/telemetry/latest?'))return Promise.resolve([])
     return Promise.reject(new Error('unexpected screen read'))
   })
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
   expect(await screen.findByText('28.7 ℃')).toBeInTheDocument()
   fireEvent.change(screen.getByRole('combobox', { name: '选择基地' }), { target: { value: 'b' } })
   expect(screen.queryByText('28.7 ℃')).not.toBeInTheDocument()
-  expect(screen.getAllByText('该基地大屏尚未发布；不读取本站观测。')[0]).toBeInTheDocument()
+  expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
   expect(api.read).not.toHaveBeenCalledWith('/screens/b/bootstrap')
 })
 
@@ -88,6 +90,7 @@ it('does not show a late response from the previously selected base', async () =
     if (path === '/screens/b/bootstrap') return Promise.resolve({ revision: { revision_id: 'b-r' }, metrics: [{ code: 41206, name: '溶解氧', unit: 'mg/L' }] })
     if (path === '/screens/a/snapshot') return oldSnapshot
     if (path === '/screens/b/snapshot') return Promise.resolve({ revision_id: 'b-r', observations: [{ metric_code: 41206, value: 6.1, unit: 'mg/L', observed_at: new Date().toISOString(), source_type: 'DEVICE' }] })
+    if(path.startsWith('/telemetry/latest?'))return Promise.resolve([])
     return Promise.reject(new Error('unexpected screen read'))
   })
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
@@ -119,4 +122,58 @@ it('offers a company screen using company-filtered protected endpoints for a sco
   expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0&organization_id=company-a')
   expect(screen.queryByRole('combobox',{name:'筛选公司'})).not.toBeInTheDocument()
   expect(screen.queryByRole('link',{name:'平台总屏'})).not.toBeInTheDocument()
+})
+
+it('keeps a published read failure visible instead of disguising it as demo', async () => {
+  api.read.mockImplementation((path:string)=>{
+    if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'a',slug:'a',published_revision_id:'r'}],total:1})
+    if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
+    return Promise.reject(new Error('ADMIN_HTTP_504'))
+  })
+  render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  await screen.findAllByText('本站数据暂不可用，请稍后重试。')
+  expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
+})
+
+it('uses station-specific demo curves without querying production history', async () => {
+  api.read.mockImplementation((path:string)=>{
+    if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'wuhan',slug:'wuhan'}],total:1})
+    if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'wuhan',station_name:'武汉基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
+    if(path.startsWith('/telemetry/latest?'))return Promise.resolve([])
+    return Promise.reject(new Error('unexpected read'))
+  })
+  render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
+  expect(await screen.findByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
+  expect(screen.getAllByText('水温').length).toBeGreaterThan(0)
+  expect(api.read.mock.calls.some(([path])=>String(path).includes('/series?'))).toBe(false)
+  expect(api.read.mock.calls.some(([path])=>String(path).includes('/wuhan/bootstrap'))).toBe(false)
+})
+
+it('fills only empty metrics while retaining published real alerts and disabled modules',async()=>{
+ api.read.mockImplementation((path:string)=>{
+  if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'a',slug:'a',published_revision_id:'r',source_type:'DEVICE'}],total:1})
+  if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
+  if(path.endsWith('/bootstrap'))return Promise.resolve({revision:{revision_id:'r',config:{modules:['metrics','alerts']}},metrics:[]})
+  if(path.endsWith('/snapshot'))return Promise.resolve({revision_id:'r',observations:[],alerts:[{title:'真实设备离线',severity:'HIGH',status:'OPEN'}],module_status:{metrics:'AVAILABLE',alerts:'AVAILABLE',inspections:'DISABLED'}})
+  return Promise.reject(new Error('unexpected read'))
+ })
+ render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+ expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
+ expect(screen.getByText('真实设备离线')).toBeInTheDocument()
+ expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
+})
+
+it('shows ingested data before automatic publication instead of substituting demo',async()=>{
+ api.read.mockImplementation((path:string)=>{
+  if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'pending',slug:'pending',source_type:'DEVICE'}],total:1})
+  if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'pending',station_name:'待发布水产基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
+  if(path.startsWith('/telemetry/latest?'))return Promise.resolve([{station_id:'pending',gateway_id:'g',channel_id:'c',metric_code:41206,unit:'mg/L',observed_at:new Date().toISOString(),original:{value_text:'5.37',source_type:'DEVICE',quality:'SUSPECT'}}])
+  return Promise.reject(new Error('unexpected read'))
+ })
+ render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+ expect(await screen.findByText('5.37 mg/L')).toBeInTheDocument()
+ expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
+ expect(api.read).toHaveBeenCalledWith('/telemetry/latest?station_id=pending&limit=200')
+ expect(api.read.mock.calls.some(([path])=>String(path).includes('/pending/bootstrap'))).toBe(false)
 })
