@@ -112,7 +112,6 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
       })}
       <p className="command-disease-open-count">{activeCount} 项演示事件待处理</p>
     </> : <p>{error || '正在读取演示状态…'}</p>}
-    <small>TEST_ONLY 模拟数据，不代表当前基地现场；不计入本站待处置数。</small>
     </>}
     <button ref={opener} type="button" disabled={mode === 'demo' && !states.length} onClick={openDialog}>查看预警详情</button>
     <dialog ref={dialog} className="command-disease-dialog" onClose={() => { setOpened(false); opener.current?.focus() }} aria-label="基地病害预警">
