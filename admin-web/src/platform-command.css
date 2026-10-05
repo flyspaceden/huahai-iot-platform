@@ -155,3 +155,7 @@
 .screens-shell .platform-command.appearance-light .screen-map-region.is-selected{fill:#f5e3af;stroke:#a3650b}
 .screens-shell .platform-command .screen-map-marker:not(.is-selected) circle{fill:var(--pc-raised);stroke:var(--pc-muted);stroke-width:2}
 .screens-shell .platform-command .screen-map-marker.is-selected circle{fill:#f3bd5d;stroke:#fff;stroke-width:3}
+
+.screens-shell .platform-command .command-company-website,.screens-shell .platform-command .command-company-website:visited{display:inline-flex;align-items:center;gap:8px;flex-shrink:0;padding:10px 14px;border:1px solid var(--pc-cyan);border-radius:10px;background:var(--pc-raised);color:var(--pc-cyan);font-size:13px;font-weight:600;white-space:nowrap}
+.screens-shell .platform-command .command-company-website:hover{background:var(--pc-panel);text-decoration:none}
+@media(max-width:1250px){.screens-shell .platform-command .command-brandbar.has-company-website .command-context{order:1}.screens-shell .platform-command .command-company-website{order:2}.screens-shell .platform-command .command-brandbar.has-company-website .command-clock{order:3}}
