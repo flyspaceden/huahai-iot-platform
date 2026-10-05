@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import mapAssetUrl from './assets/china-provinces.geojson?url'
 
 export type MappedStation = {
+  source_type?: string
   station_id: string
   station_name: string
   station_type?: string

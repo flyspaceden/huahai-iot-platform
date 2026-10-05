@@ -70,6 +70,7 @@ it('reads only the selected authorized station and writes through versioned admi
   vi.mocked(adminApi.restoreSession).mockResolvedValue({ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
   vi.mocked(adminApi.mutate).mockResolvedValue({ station_id: stationId, sector: 'plant', version: 2, snapshot: fixture() })
   render(<CommandDiseasePreview stationId={stationId} remoteEnabled />)
+  fireEvent.click(screen.getByRole('button', { name: '模拟回放' }))
   expect(await screen.findByText(/灌溉水参数越界/)).toBeInTheDocument()
   expect(adminApi.read).toHaveBeenCalledWith('/disease-demo?station_id=' + stationId)
   fireEvent.click(screen.getByRole('button', { name: '查看预警详情' }))
@@ -87,6 +88,7 @@ it('keeps replay controls read-only for viewer roles', async () => {
   vi.mocked(adminApi.read).mockResolvedValue(remote())
   vi.mocked(adminApi.restoreSession).mockResolvedValue({ displayName: '访客', roles: ['VIEWER'] })
   render(<CommandDiseasePreview stationId={stationId} remoteEnabled />)
+  fireEvent.click(screen.getByRole('button', { name: '模拟回放' }))
   await screen.findByText(/灌溉水参数越界/)
   fireEvent.click(screen.getByRole('button', { name: '查看预警详情' }))
   expect(await screen.findByText(/当前账户只读/)).toBeInTheDocument()
@@ -98,6 +100,7 @@ it('rejects a response scoped to a different station', async () => {
   vi.stubGlobal('location', { hostname: 'iot-admin.huahainongke.com' })
   vi.mocked(adminApi.read).mockResolvedValue({ ...remote(), station_id: '00000000-0000-4000-8000-000000000002' })
   render(<CommandDiseasePreview stationId={stationId} remoteEnabled />)
+  fireEvent.click(screen.getByRole('button', { name: '模拟回放' }))
   expect(await screen.findByText('演示数据来源、基地范围或格式无效')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '查看预警详情' })).toBeDisabled()
 })
@@ -112,4 +115,20 @@ it('shows a brief severe-event pulse and stays absent when disabled', async () =
   unmount()
   render(<CommandDiseasePreview />)
   expect(screen.queryByText('水产与种植病害预警')).not.toBeInTheDocument()
+})
+
+it('shows the default warning entry for a new device base without a build flag', async () => {
+  vi.mocked(adminApi.restoreSession).mockResolvedValue({ displayName: '访客', roles: ['VIEWER'] })
+  vi.stubGlobal('location', { hostname: 'iot-admin.huahainongke.com' })
+  vi.mocked(adminApi.read).mockImplementation(async (path: string) => path.startsWith('/water-monitor') ? {
+    station_id: stationId, source_type: 'DEVICE', data_truth: 'FIELD_UNVERIFIED', purpose: 'COMMISSIONING',
+    version: 0, state_version: 0, config: null, candidates: [], metrics: [], events: [],
+    checked_at: '', evaluation_mode: 'ON_REFRESH', poll_seconds: 15,
+  } : remote())
+  render(<CommandDiseasePreview stationId={stationId} deviceSource />)
+  expect(await screen.findByText('待接入水体探头或选择唯一测点')).toBeInTheDocument()
+  expect(screen.getByText('病害预警 · 水体环境')).toBeInTheDocument()
+  expect(adminApi.read).toHaveBeenCalledWith('/water-monitor?station_id=' + stationId)
+  fireEvent.click(screen.getByRole('button', { name: '查看预警详情' }))
+  expect(screen.getByText(/栏目已启用。接入本基地水体探头后自动加载初始规则/)).toBeInTheDocument()
 })

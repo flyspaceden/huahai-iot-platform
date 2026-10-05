@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import DiseaseDemoControls from './DiseaseDemoControls'
+import { WaterMonitorAdmin } from './WaterMonitor'
 import type { Station } from './types'
 import './aquaculture.css'
 
@@ -37,7 +38,8 @@ function ScopedWorkspace({ station, roles }: { station?: Station; roles: string[
     }).catch(reason => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
   }, [station?.id, load])
-  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>数据库演示数据，不代表现场采样。后台与指挥大屏读取同一份记录。</p></div></header>
+  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>真实水体预警按当前基地的物理通道评价；下方模拟回放独立显示。</p></div></header>
+    {adminApi.mode === 'api' && station?.id && station.source === 'DEVICE' && <WaterMonitorAdmin stationId={station.id} roles={roles}/>}
     <p>{station?.name ?? '未选择基地'} · <a href={station?.id ? `/screens/base/${encodeURIComponent(station.id)}` : '/screens'} target="_blank" rel="noopener noreferrer">查看新版基地大屏</a></p>
     {!station?.id || adminApi.mode !== 'api' ? <p>当前基地标识或接口不可用，不能读取共享预警。</p> : <>
       <button className="secondary" onClick={() => setLoad(value => value + 1)}>刷新共享数据</button>
