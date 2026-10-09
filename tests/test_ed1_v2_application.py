@@ -1338,7 +1338,7 @@ def test_diagnostic_desired_reads_once_preserves_config_and_rejects_replay(tmp_p
         return {"raw_frame_hex": "05030803e80117006800331ce7", "error_code": None}
 
     def accept(epoch, seq, kind, digest, version=None):
-        floor[0] = seq
+        floor[0] = seq + 1
         return True
 
     scheduler.diagnostic_read = read
@@ -1353,6 +1353,61 @@ def test_diagnostic_desired_reads_once_preserves_config_and_rejects_replay(tmp_p
     client.messages.append((b"huahai/control/v1/devices/node-01/desired", raw))
     app.step(0)
     assert len(reads) == 1 and app.last_error == "DIAGNOSTIC_SEQUENCE_REPLAY"
+
+
+@pytest.mark.parametrize("address_change", [False, True])
+def test_diagnostic_accepts_inclusive_next_sequence_without_skipping_commands(tmp_path, address_change):
+    app, _, _, scheduler, _, store, _ = make_app(tmp_path, client=Client())
+    calls = []
+    # The real persisted callback returns the next legal sequence, not the
+    # last accepted one. Config seq 9 therefore makes command 10 legal.
+    minimum = [10]
+
+    def accept(epoch, seq, kind, digest, version=None):
+        assert seq >= minimum[0]
+        minimum[0] = seq + 1
+        return True
+
+    def read(*args):
+        calls.append(args)
+        return {"raw_frame_hex": "05030803e80117006800331ce7", "error_code": None}
+
+    def change(*args):
+        calls.append(args)
+        return ("APPLIED", bytes.fromhex("fa030200019c50"), bytes.fromhex("fa06006400039d9f"),
+                bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e0b2c"), True, None)
+
+    scheduler.diagnostic_read = read
+    scheduler.address_change = change
+    app.command_min_seq = lambda: minimum[0]
+    app.command_seq_accept = accept
+    app.step(0)
+    app.step(0)
+    raw_commands = []
+    for seq in (10, 11, 12):
+        request_id = f"12478ebc-b614-49ed-af1f-{seq:012d}"
+        if address_change:
+            request = AddressChangeRequest(
+                request_id=request_id, bus_id="rs485-1", profile_id="LD758C_ID_0064_V1",
+                old_address=1, new_address=3, expires_at_ms=1800000030000,
+                isolation_confirmed=True,
+            )
+            raw = signed_address_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=seq, key=KEY)
+        else:
+            request = ReadRequest(
+                request_id=request_id, bus_id="rs485-1", address=5, function=3,
+                start=0, count=4, expires_at_ms=1800000030000,
+            )
+            raw = signed_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=seq, key=KEY)
+        raw_commands.append(raw)
+        app._handle_desired(raw)
+        assert len(calls) == seq - 9
+    assert minimum[0] == 13
+    for raw in raw_commands:
+        app._handle_desired(raw)
+        assert app.last_error == "DIAGNOSTIC_SEQUENCE_REPLAY"
+    assert len(calls) == 3
+    assert store.load() is None
 
 
 def test_diagnostic_timeout_retains_specific_reason_for_read_only_reconciliation(tmp_path):
@@ -1396,7 +1451,7 @@ def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
                 bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e0b2c"), True, None)
 
     def accept(epoch, seq, kind, digest, version=None):
-        floor[0] = seq
+        floor[0] = seq + 1
         return True
 
     scheduler.address_change = change
