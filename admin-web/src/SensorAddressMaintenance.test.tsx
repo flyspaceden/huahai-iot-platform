@@ -17,6 +17,80 @@ afterEach(() => {
   mutate.mockReset()
 })
 
+it('HK requires power cycling before old/new readback and never treats the echo as applied', async () => {
+  vi.useFakeTimers()
+  let reconciled = false
+  const hkJob = {
+    request_id: 'hk-job', status: 'UNCERTAIN', profile_id: 'HK_TH_ID_000A_V1',
+    bus_id: 'rs485-1', old_address: 1, new_address: 4,
+    error_code: 'ADDRESS_POWER_CYCLE_REQUIRED', write_echo_hex: '0106000a0004a80b',
+    expires_at: new Date(Date.now() - 1000).toISOString(),
+  }
+  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/address-changes')
+    ? { ...hkJob, reconciled_address: reconciled ? 4 : null }
+    : path.endsWith('/old-hk-probe')
+      ? { request_id: 'old-hk-probe', status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT' }
+      : { request_id: 'new-hk-probe', status: 'OK', raw_frame_hex: '0403020112' }))
+  mutate.mockImplementation((path: string, _method: string, body: { address?: number }) => {
+    if (path.endsWith('/reconcile')) { reconciled = true; return Promise.resolve({ reconciled_address: 4 }) }
+    return Promise.resolve({ request_id: body.address === 1 ? 'old-hk-probe' : 'new-hk-probe' })
+  })
+  const onApplied = vi.fn()
+  render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration} ready onApplied={onApplied} />)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.getByText(/地址写入已有回显，等待重新上电核对/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '用新地址新增采样配置' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText(/我已现场确认/))
+  expect(screen.getByRole('button', { name: '只读核对旧地址 1' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText(/我已给目标汇控探头断电并重新上电/))
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '只读核对旧地址 1' }))
+    await vi.advanceTimersByTimeAsync(2000)
+  })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '只读核对新地址 4' }))
+    await vi.advanceTimersByTimeAsync(2000)
+  })
+  expect(onApplied).not.toHaveBeenCalled()
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '提交只读证据并解除不确定状态' }))
+    await Promise.resolve()
+  })
+  expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes/hk-job/reconcile', 'POST',
+    { old_probe_id: 'old-hk-probe', new_probe_id: 'new-hk-probe', isolation_confirmed: true })
+  expect(screen.getByText(/目标探头当前地址为 4/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
+  expect(onApplied).toHaveBeenCalledWith(4)
+})
+
+it('HK readback remains disabled until the original command window has ended', async () => {
+  vi.useFakeTimers()
+  read.mockResolvedValue({
+    request_id: 'hk-window', status: 'UNCERTAIN', profile_id: 'HK_TH_ID_000A_V1',
+    bus_id: 'rs485-1', old_address: 1, new_address: 4,
+    error_code: 'ADDRESS_POWER_CYCLE_REQUIRED', expires_at: new Date(Date.now() + 20000).toISOString(),
+  })
+  render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration} ready onApplied={vi.fn()} />)
+  await act(async () => { await Promise.resolve() })
+  fireEvent.click(screen.getByLabelText(/我已现场确认/))
+  fireEvent.click(screen.getByLabelText(/我已给目标汇控探头断电并重新上电/))
+  expect(screen.getByRole('button', { name: '只读核对旧地址 1' })).toBeDisabled()
+  await act(async () => { await vi.advanceTimersByTimeAsync(21000) })
+  expect(screen.getByRole('button', { name: '只读核对旧地址 1' })).toBeEnabled()
+  expect(mutate).not.toHaveBeenCalled()
+})
+
+it('selecting HK defaults to 04 but does not write until single-probe confirmation', async () => {
+  read.mockResolvedValue(null)
+  render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration} ready onApplied={vi.fn()} />)
+  await act(async () => { await Promise.resolve() })
+  fireEvent.change(screen.getByLabelText('改地址规则（支持的型号）'), { target: { value: 'HK_TH_ID_000A_V1' } })
+  expect(screen.getByLabelText('改后硬件地址')).toHaveValue(4)
+  expect(screen.getByRole('button', { name: '写入一次地址，随后重新上电核对' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+})
+
 it('only sends a reviewed address change after explicit single-probe confirmation', async () => {
   vi.useFakeTimers()
   read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/address-changes') ? null : {

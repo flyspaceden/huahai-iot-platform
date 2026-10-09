@@ -328,6 +328,8 @@ class SerialScheduler:
             query, register = old_address, 100
         elif profile_id == "SOIL5_ID_07D0_V1":
             query, register = old_address, 2000
+        elif profile_id == "HK_TH_ID_000A_V1":
+            query, register = old_address, 10
         else:
             _error("ADDRESS_PROFILE_UNSUPPORTED")
 
@@ -336,6 +338,12 @@ class SerialScheduler:
                  (query, 6, register, new_address, None),
                  (target, 3, register, 1, bytes((target, 3, 2, 0, new_address))),
                  (new_address, 3, 0, 1, bytes((new_address, 3, 2))))
+        requires_power_cycle = profile_id == "HK_TH_ID_000A_V1"
+        if requires_power_cycle:
+            # The reviewed HK manual says the saved station number takes
+            # effect after power cycling. Never repeat the write or pretend
+            # a response at the new address is possible before that boundary.
+            steps = steps[:2]
         proof = []
         for index, (address, function, start, value, expected) in enumerate(steps):
             try:
@@ -353,6 +361,9 @@ class SerialScheduler:
                 return (("FAILED" if index == 0 else "UNCERTAIN"),
                         proof[0], proof[1], proof[2], proof[3], index != 0,
                         "ADDRESS_BEFORE_FAILED" if index == 0 else "ADDRESS_READBACK_FAILED")
+        if requires_power_cycle:
+            return ("UNCERTAIN", proof[0], proof[1], None, None, True,
+                    "ADDRESS_POWER_CYCLE_REQUIRED")
         return ("APPLIED", proof[0], proof[1], proof[2], proof[3], True, None)
 
     def diagnostic_read(self, bus_id, address, function, start, count):

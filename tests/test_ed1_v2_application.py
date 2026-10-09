@@ -1433,6 +1433,36 @@ def test_diagnostic_timeout_retains_specific_reason_for_read_only_reconciliation
     assert results[0]["error_code"] == "SENSOR_RESPONSE_TIMEOUT"
 
 
+def test_hk_address_change_reports_pending_power_cycle_without_reboot_or_config_change(tmp_path):
+    request = AddressChangeRequest(
+        request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+        profile_id="HK_TH_ID_000A_V1", old_address=1, new_address=4,
+        expires_at_ms=1800000030000, isolation_confirmed=True,
+    )
+    raw = signed_address_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=1, key=KEY)
+    client = Client(messages=[(b"huahai/control/v1/devices/node-01/desired", raw)])
+    app, _, _, scheduler, _, store, _ = make_app(tmp_path, client=client)
+    calls = []
+
+    def change(*args):
+        calls.append(args)
+        return ("UNCERTAIN", bytes.fromhex("01030200017984"),
+                bytes.fromhex("0106000a0004a80b"), None, None, True,
+                "ADDRESS_POWER_CYCLE_REQUIRED")
+
+    scheduler.address_change = change
+    app.command_min_seq = lambda: 1
+    app.command_seq_accept = lambda *_: True
+    app.step(0)
+    app.step(0)
+    result = [body for topic, body, *_ in client.published if topic.endswith(b"/diagnostic")]
+    assert calls == [("rs485-1", "HK_TH_ID_000A_V1", 1, 4)]
+    assert result[-1]["status"] == "UNCERTAIN"
+    assert result[-1]["error_code"] == "ADDRESS_POWER_CYCLE_REQUIRED"
+    assert result[-1]["after_hex"] is None and result[-1]["probe_hex"] is None
+    assert store.load() is None
+
+
 def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
     request = AddressChangeRequest(
         request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",

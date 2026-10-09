@@ -40,3 +40,10 @@ it('read-only users cannot submit', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: '切换到 4G' })).toBeDisabled())
   expect(api.mutate).not.toHaveBeenCalled()
 })
+it('explains the maintenance gate without offering a network switch', async () => {
+  api.read.mockResolvedValue({ ...state, device_busy: true, maintenance_busy: true })
+  render(<GatewayNetworkSettings gatewayId="box" canEdit />)
+  await screen.findByText(/正在试采、改址或等待改址核对/)
+  expect(screen.getByRole('button', { name: '切换到 4G' })).toBeDisabled()
+  expect(api.mutate).not.toHaveBeenCalled()
+})

@@ -373,6 +373,7 @@ class Application:
         self.capabilities["diagnostic_read_v1"] = callable(getattr(self.scheduler, "diagnostic_read", None))
         self.capabilities["address_change_v1"] = callable(getattr(self.scheduler, "address_change", None))
         self.capabilities["address_change_v2"] = self.capabilities["address_change_v1"]
+        self.capabilities["address_change_hk_th_v1"] = self.capabilities["address_change_v1"]
         if self.app_package_sha256 is not None:
             self.capabilities["app_package_sha256"] = self.app_package_sha256
         _json_bytes(self.capabilities, MAX_CAPABILITY_BYTES)
@@ -1312,7 +1313,7 @@ class Application:
     def _handle_network(self, envelope, payload):
         store = getattr(self.runtime, "network_settings", None)
         identities = getattr(self.runtime, "credential_store", None)
-        if (store is None or not self.clock_trusted or self._reboot_requested
+        if (store is None or not self.clock_trusted or self._reboot_requested or self._diagnostic_results
                 or self.app_slots is None or self.app_slots.state().get("status") != "HEALTHY"
                 or (identities is not None and identities.status().get("request_id") is not None and not identities.status().get("committed"))):
             _error("NETWORK_CHANGE_UNAVAILABLE")
@@ -1369,6 +1370,9 @@ class Application:
     def _handle_diagnostic(self, envelope, payload, address_change=False):
         """Execute a single authenticated read between normal scheduler turns."""
         try:
+            network_store = getattr(self.runtime, "network_settings", None)
+            if network_store is not None and (network_store.state["pending"] is not None or network_store.state["result"] is not None):
+                raise ApplicationError("NETWORK_CHANGE_BUSY")
             if not self.clock_trusted or verify_control_envelope is None:
                 raise ApplicationError("CLOCK_UNVERIFIED")
             # _command_floor already returns the inclusive next legal sequence.
@@ -1390,7 +1394,10 @@ class Application:
             request_id = _identifier(request["request_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             bus_id = _identifier(request["bus_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             if address_change:
-                if request["profile_id"] not in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "LD764C_ID_0064_V2", "SOIL5_ID_07D0_V1"):
+                if request["profile_id"] not in (
+                    "LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "LD764C_ID_0064_V2",
+                    "SOIL5_ID_07D0_V1", "HK_TH_ID_000A_V1",
+                ):
                     raise ApplicationError("ADDRESS_PROFILE_UNSUPPORTED")
                 old_address = _counter(request["old_address"], "ADDRESS_INVALID", 1, 247)
                 new_address = _counter(request["new_address"], "ADDRESS_INVALID", 1, 247)

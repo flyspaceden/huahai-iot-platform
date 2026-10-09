@@ -25,6 +25,9 @@ PROFILES = {
     # address for register 0x0064, not the pH probe's 0xFA service address.
     "LD764C_ID_0064_V2": (None, None, 0x0064),
     "SOIL5_ID_07D0_V1": (None, None, 0x07D0),
+    # HK TH series: station number is saved in 000A and requires a power
+    # cycle. A verified write echo alone is not an APPLIED address result.
+    "HK_TH_ID_000A_V1": (None, None, 0x000A),
 }
 _BUS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")
 _ERROR = re.compile(r"[A-Z0-9_]{1,64}\Z")
@@ -207,6 +210,16 @@ def parse_result(
     if type(body["write_attempted"]) is not bool or body["status"] not in ("APPLIED", "FAILED", "UNCERTAIN"):
         raise AddressMaintenanceError("ADDRESS_RESULT_INVALID")
     query, write, register = PROFILES[request.profile_id]
+    if body["error_code"] == "ADDRESS_POWER_CYCLE_REQUIRED" and (
+        request.profile_id != "HK_TH_ID_000A_V1"
+        or body["status"] != "UNCERTAIN"
+        or body["write_attempted"] is not True
+        or body["before_hex"] is None
+        or body["write_echo_hex"] is None
+        or body["after_hex"] is not None
+        or body["probe_hex"] is not None
+    ):
+        raise AddressMaintenanceError("ADDRESS_RESULT_INVALID")
     query_address = request.old_address if query is None else query
     write_address = request.old_address if write is None else write
     if body["before_hex"] is not None:

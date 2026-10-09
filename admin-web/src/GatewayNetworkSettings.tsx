@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import './gateway-network.css'
 
-type State = { version: number; supported: boolean; ready: boolean; online: boolean; current_mode: 'WIFI' | 'LTE' | null; device_busy: boolean; request_id: string | null; requested_mode: string | null; ssid: string | null; status: string | null; reported_at: string | null }
+type State = { version: number; supported: boolean; ready: boolean; online: boolean; current_mode: 'WIFI' | 'LTE' | null; device_busy: boolean; maintenance_busy?: boolean; request_id: string | null; requested_mode: string | null; ssid: string | null; status: string | null; reported_at: string | null }
 type Payload = { request_id: string; expected_version: number; mode: 'WIFI' | 'LTE'; ssid: string; password: string }
 const labels: Record<string, string> = { PENDING: '等待盒子接收', RESERVED: '正在准备切换', SENT: '等待盒子通过新网络确认', APPLIED: '切换已生效', ROLLED_BACK: '切换失败，已恢复原方式', EXPIRED: '尚未确认切换，请核对当前方式' }
 const active = new Set(['PENDING', 'RESERVED', 'SENT'])
@@ -63,6 +63,7 @@ export default function GatewayNetworkSettings({ gatewayId, canEdit }: { gateway
     <div className="network-state"><span>当前联网方式<strong>{!state?.online ? '等待在线回报' : state.current_mode === 'WIFI' ? 'Wi-Fi' : state.current_mode === 'LTE' ? '4G' : '尚未确认'}</strong></span><span>本次切换<strong>{labels[state?.status ?? ''] ?? '暂无切换请求'}</strong></span></div>
     {state && !state.supported && <p className="boundary-note">当前仅支持 ED1 V2／2.1.6；盒子需先运行支持后台切换的采集程序。</p>}
     {state?.supported && !state.online && <p className="boundary-note">盒子离线，恢复联网后才能下发新的切换设置。</p>}
+    {state?.maintenance_busy && <p className="boundary-note">盒子正在试采、改址或等待改址核对，完成后才能切换网络。</p>}
     <fieldset disabled={frozen}><legend>选择要使用的网络</legend><div className="network-options">
       <label className={mode === 'WIFI' ? 'selected' : ''}><input type="radio" name={`network-${gatewayId}`} value="WIFI" checked={mode === 'WIFI'} onChange={() => setMode('WIFI')} /><strong>Wi-Fi</strong><span>使用现场无线网络</span></label>
       <label className={mode === 'LTE' ? 'selected' : ''}><input type="radio" name={`network-${gatewayId}`} value="LTE" checked={mode === 'LTE'} onChange={() => setMode('LTE')} /><strong>4G</strong><span>使用盒子里的 SIM 卡</span></label>

@@ -62,6 +62,18 @@ ALTER FUNCTION service_rpc.gateway_network_busy(uuid) OWNER TO huahai_config_dis
 REVOKE ALL ON FUNCTION service_rpc.gateway_network_busy(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION service_rpc.gateway_network_busy(uuid) TO huahai_admin_data_rpc_owner,huahai_mqtt_provisioner;
 
+CREATE FUNCTION service_rpc.gateway_network_maintenance_busy(target uuid) RETURNS boolean LANGUAGE sql SECURITY DEFINER
+SET search_path=pg_catalog,iot AS $$
+ SELECT EXISTS(SELECT 1 FROM iot.sensor_address_changes WHERE gateway_id=target
+   AND ((status IN ('PENDING','RESERVED') AND expires_at>clock_timestamp()) OR status='SENT'
+     OR (status='UNCERTAIN' AND reconciled_at IS NULL)))
+ OR EXISTS(SELECT 1 FROM iot.sensor_diagnostic_reads WHERE gateway_id=target
+   AND status IN ('PENDING','RESERVED','SENT') AND expires_at>clock_timestamp());
+$$;
+ALTER FUNCTION service_rpc.gateway_network_maintenance_busy(uuid) OWNER TO huahai_config_dispatch_owner;
+REVOKE ALL ON FUNCTION service_rpc.gateway_network_maintenance_busy(uuid) FROM PUBLIC,huahai_admin_login;
+GRANT EXECUTE ON FUNCTION service_rpc.gateway_network_maintenance_busy(uuid) TO huahai_admin_data_rpc_owner;
+
 CREATE FUNCTION admin_rpc.gateway_network_snapshot(target uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,iot,iam,admin_rpc AS $$
 DECLARE state_row iot.gateway_network_state%ROWTYPE; control iot.sensor_control_state%ROWTYPE;
@@ -79,7 +91,8 @@ BEGIN
   'current_mode',CASE WHEN fresh AND supported AND caps->>'network_mode' IN ('WIFI','LTE') THEN caps->>'network_mode' ELSE NULL END,
   'request_id',job.request_id,'requested_mode',job.mode,'ssid',CASE WHEN job.mode='WIFI' THEN job.ssid ELSE NULL END,
   'status',CASE WHEN job.status IN ('PENDING','RESERVED','SENT') AND job.expires_at<=clock_timestamp() THEN 'EXPIRED' ELSE job.status END,
-  'reported_at',state_row.reported_at,'device_busy',service_rpc.gateway_network_busy(target));
+  'reported_at',state_row.reported_at,'maintenance_busy',service_rpc.gateway_network_maintenance_busy(target),
+  'device_busy',service_rpc.gateway_network_busy(target) OR service_rpc.gateway_network_maintenance_busy(target));
 END $$;
 
 CREATE FUNCTION admin_rpc.gateway_network_get(target uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
@@ -136,6 +149,7 @@ BEGIN
  DELETE FROM iot.gateway_network_private p USING iot.gateway_network_requests r WHERE p.request_id=r.request_id AND r.status IN ('EXPIRED','APPLIED','ROLLED_BACK');
  SELECT r.* INTO job FROM iot.gateway_network_requests r JOIN iot.sensor_control_state s USING(gateway_id)
  WHERE r.status='PENDING' AND s.last_hello_at>clock_timestamp()-interval '90 seconds'
+ AND NOT service_rpc.gateway_network_maintenance_busy(r.gateway_id)
  AND coalesce((SELECT h.capabilities->'network_settings_v1'='true'::jsonb AND h.capabilities->>'local_health'='HEALTHY' AND coalesce(h.capabilities->'network_change_busy','false'::jsonb)='false'::jsonb FROM iot.sensor_control_hello_events h WHERE h.gateway_id=r.gateway_id AND h.control_epoch=s.control_epoch AND h.boot_nonce=s.current_boot_nonce AND h.boot_id=s.boot_id ORDER BY received_at DESC LIMIT 1),false)
  ORDER BY r.created_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED;
  IF NOT FOUND THEN RETURN NULL; END IF;
@@ -222,6 +236,27 @@ DO $$ DECLARE definition text; marker text; BEGIN
  marker:=' actor:=iam.require_capability(''gateway.update'');';
  IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'network mqtt-submit baseline mismatch'; END IF;
  definition:=replace(definition,marker,marker||E'\n IF body->>''action'' IN (''ROTATE'',''RENEW'') AND NOT EXISTS(SELECT 1 FROM iot.mqtt_admin_requests WHERE actor_id=actor AND key_hash=idempotency_hash) THEN\n  IF NOT iam.capability_allows_gateway((body->>''gateway_id'')::uuid) THEN RAISE EXCEPTION ''HUAI_REASON:RESOURCE_NOT_FOUND''; END IF;\n  PERFORM pg_advisory_xact_lock(hashtextextended(body->>''gateway_id'',51706));\n  IF service_rpc.gateway_network_busy((body->>''gateway_id'')::uuid) THEN RAISE EXCEPTION ''HUAI_REASON:NETWORK_DEVICE_BUSY''; END IF;\n END IF;');
+ EXECUTE definition;
+END $$;
+DO $$ DECLARE definition text; marker text; BEGIN
+ definition:=pg_get_functiondef('admin_rpc.sensor_address_change_create(uuid,uuid,text,text,integer,integer,boolean,uuid)'::regprocedure);
+ marker:='  IF EXISTS(SELECT 1 FROM iot.sensor_address_changes WHERE gateway_id=target';
+ IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'network address-create baseline mismatch'; END IF;
+ definition:=replace(definition,marker,E'  IF service_rpc.gateway_network_busy(target) THEN RAISE EXCEPTION ''HUAI_REASON:NETWORK_DEVICE_BUSY''; END IF;\n'||marker);
+ EXECUTE definition;
+ definition:=pg_get_functiondef('admin_rpc.sensor_diagnostic_create(uuid,uuid,text,integer,integer,integer,integer,uuid)'::regprocedure);
+ marker:='  IF EXISTS(SELECT 1 FROM iot.sensor_diagnostic_reads WHERE gateway_id=target';
+ IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'network diagnostic-create baseline mismatch'; END IF;
+ definition:=replace(definition,marker,E'  IF service_rpc.gateway_network_busy(target) THEN RAISE EXCEPTION ''HUAI_REASON:NETWORK_DEVICE_BUSY''; END IF;\n'||marker);
+ EXECUTE definition;
+ definition:=pg_get_functiondef('service_rpc.sensor_address_change_claim()'::regprocedure);
+ marker:='    WHERE d.status=''PENDING'' AND d.expires_at>clock_timestamp()';
+ IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'network address-claim baseline mismatch'; END IF;
+ definition:=replace(definition,marker,marker||E'\n      AND NOT service_rpc.gateway_network_busy(d.gateway_id)');
+ EXECUTE definition;
+ definition:=pg_get_functiondef('service_rpc.sensor_diagnostic_claim()'::regprocedure);
+ IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'network diagnostic-claim baseline mismatch'; END IF;
+ definition:=replace(definition,marker,marker||E'\n      AND NOT service_rpc.gateway_network_busy(d.gateway_id)');
  EXECUTE definition;
 END $$;
 COMMIT;

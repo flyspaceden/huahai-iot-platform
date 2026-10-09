@@ -135,7 +135,7 @@ shutil.copytree(args.frontend, output / "web")
 with tempfile.TemporaryDirectory(prefix="huahai-network-device-") as temporary:
     bundle = build_bundle(
         Path(temporary) / "bundle",
-        version="1.3.0",
+        version="1.3.1",
         target_hardware="ED1-V2",
         vendor_firmware_min="2.1.6",
         vendor_firmware_max="2.1.6",
@@ -156,7 +156,7 @@ manifest = {
     "status": "LOCAL_CANDIDATE_NOT_DEPLOYED",
     "hardware": "ED1-V2",
     "vendor_firmware": "2.1.6",
-    "app_version": "1.3.0",
+    "app_version": "1.3.1",
     "device_manifest_sha256": device_hash,
     "device_package_bytes": device_size,
     "server_baseline": expected,
