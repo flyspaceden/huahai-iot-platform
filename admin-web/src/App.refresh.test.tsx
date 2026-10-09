@@ -256,3 +256,39 @@ describe('API 快照刷新', () => {
   })
 
 })
+
+it('V2采样持续更新时不因旧传感器档案为空而显示离线或等待接入',async()=>{
+ const data=snapshot('阳江永兴水产')
+ data.gateways=[{id:'g-v2',code:'g-v2',name:'真实网关',stationCode:'S-1',serialNo:'v2',status:'正常',firmware:'2',lastSeen:'最后数据待核验',source:'DEVICE'}]
+ data.sensors=[]
+ data.moduleAvailability.sensors=false
+ data.telemetry=[{id:'t-v2',stationCode:'S-1',sensorCode:'永兴1号塘',gatewayId:'g-v2',channelId:'c-v2',metric:'溶解氧',value:'3.92',observedAt:new Date().toISOString(),kind:'实时',source:'DEVICE'}]
+ adminApi.restoreSession.mockResolvedValue({displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']})
+ adminApi.getSnapshot.mockResolvedValue(data)
+ render(<App/>)
+ expect(await screen.findByText('在线',{selector:'.status'})).toBeInTheDocument()
+ expect(screen.getByRole('heading',{name:'数据已接入'})).toBeInTheDocument()
+ expect(screen.queryByRole('heading',{name:'等待基地接入'})).not.toBeInTheDocument()
+ expect(screen.queryByText('离线',{selector:'.status'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:/数据新鲜度/}))
+ expect(await screen.findByRole('cell',{name:'3.92'})).toBeInTheDocument()
+})
+
+it('刷新失败保留的旧采样会自行变旧，不持续显示在线',async()=>{
+ vi.useFakeTimers({toFake:['setInterval','clearInterval']})
+ const epoch=Date.parse('2026-10-09T10:00:00+08:00')
+ const clock=vi.spyOn(Date,'now').mockReturnValue(epoch)
+ const data=snapshot('缓存基地')
+ data.gateways=[{id:'g',code:'g',name:'网关',stationCode:'S-1',serialNo:'s',status:'正常',firmware:'2',lastSeen:'最后数据待核验',source:'DEVICE'}]
+ data.telemetry=[{id:'t',stationCode:'S-1',sensorCode:'测点',gatewayId:'g',channelId:'c',metric:'水温',value:'28',observedAt:new Date(epoch).toISOString(),kind:'实时',source:'DEVICE'}]
+ adminApi.restoreSession.mockResolvedValue({displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']})
+ adminApi.getSnapshot.mockResolvedValueOnce(data).mockRejectedValue(new Error('NETWORK_UNAVAILABLE'))
+ render(<App/>)
+ try {
+  expect(await screen.findByText('在线',{selector:'.status'})).toBeInTheDocument()
+  clock.mockReturnValue(epoch+6*60000)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+  expect(screen.getByText('数据较早',{selector:'.status'})).toBeInTheDocument()
+  expect(screen.queryByText('在线',{selector:'.status'})).not.toBeInTheDocument()
+ } finally {clock.mockRestore();vi.useRealTimers()}
+})
