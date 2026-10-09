@@ -160,8 +160,12 @@
 .screens-shell .platform-command .command-company-website:hover{background:var(--pc-panel);text-decoration:none}
 /* 商城入口属于大屏公共展示，不依赖角色、公司或基地配置。 */
 .screens-shell .platform-command .command-outbound-links{display:flex;align-items:center;gap:10px;flex-shrink:0}
-.screens-shell .platform-command .command-aimai-link,.screens-shell .platform-command .command-aimai-link:visited{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:10px 14px;border:1px solid var(--pc-green);border-radius:10px;background:var(--pc-green);color:var(--pc-bg);font-size:13px;font-weight:700;white-space:nowrap}
-.screens-shell .platform-command .command-aimai-link:hover{text-decoration:none;filter:brightness(1.08)}
-.screens-shell .platform-command .command-aimai-link:focus-visible{outline:2px solid var(--pc-ink);outline-offset:4px}
+.screens-shell .platform-command .command-aimai-link,.screens-shell .platform-command .command-aimai-link:visited,.screens-shell .platform-command .command-market-link,.screens-shell .platform-command .command-market-link:visited{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:10px 14px;border:1px solid var(--pc-green);border-radius:10px;background:var(--pc-green);color:var(--pc-bg);font-size:13px;font-weight:700;white-space:nowrap}
+.screens-shell .platform-command .command-aimai-link:hover,.screens-shell .platform-command .command-market-link:hover{text-decoration:none;filter:brightness(1.08)}
+.screens-shell .platform-command .command-aimai-link:focus-visible,.screens-shell .platform-command .command-market-link:focus-visible{outline:2px solid var(--pc-ink);outline-offset:4px}
 @media(min-width:1251px){.screens-shell .platform-command .command-brandbar{flex-wrap:nowrap;gap:clamp(10px,1vw,20px)}.screens-shell .platform-command .command-brand{min-width:0;flex-shrink:1}.screens-shell .platform-command .command-brand>div{min-width:0}.screens-shell .platform-command .command-brand h1{overflow-wrap:anywhere}.screens-shell .platform-command .command-context{gap:8px;padding:10px 12px}.screens-shell .platform-command .command-clock{flex-shrink:0}}
 @media(max-width:1250px){.screens-shell .platform-command .command-brandbar.has-company-website .command-context{order:1}.screens-shell .platform-command .command-outbound-links{order:2}.screens-shell .platform-command .command-brandbar.has-company-website .command-clock{order:3}}
+
+/* 用市场入口替换顶部来源说明，保持当前基地上下文与整排高度。 */
+.screens-shell .platform-command .command-context:has(.command-market-link){padding:6px 8px 6px 14px}
+.screens-shell .platform-command .command-context .command-market-link{flex-shrink:0;padding:8px 12px;min-height:36px}

@@ -4,7 +4,7 @@ import ScreenWorkspace, { ScreenView } from './ScreenWorkspace'
 const api=vi.hoisted(()=>({mode:'api',read:vi.fn(),mutate:vi.fn()}))
 vi.mock('./api',()=>({adminApi:api}))
 const user={displayName:'基地查看者',roles:['VIEWER']}
-it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR','INSPECTOR','AI_ANALYST','REVIEWER','CONTROL_OPERATOR'])('获授权的 %s 都能在基地大屏看到公开爱买买入口',async(role)=>{
+it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR','INSPECTOR','AI_ANALYST','REVIEWER','CONTROL_OPERATOR'])('获授权的 %s 都能看到公开商城入口，顶部来源说明替换为AI农贸市场',async(role)=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'授权基地'},station:{station_id:'ordinary-base',province:'广东省'},revision:{revision_id:'r',config:{title:'授权基地',modules:[],theme:'forest',font_size:'normal',layout:'standard',refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{}}))
  render(<ScreenWorkspace user={{displayName:'用户',roles:[role]}} onLogout={vi.fn()}/>)
@@ -13,6 +13,12 @@ it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR
  expect(link).toHaveAttribute('target','_blank')
  expect(link).toHaveAttribute('rel','noopener noreferrer')
  expect(link.closest('.command-brandbar')).not.toBeNull()
+ const market=screen.getByRole('link',{name:'AI农贸市场（新标签打开）'})
+ expect(market).toHaveAttribute('href','https://market.huahainongke.com/')
+ expect(market).toHaveAttribute('target','_blank')
+ expect(market).toHaveAttribute('rel','noopener noreferrer')
+ expect(market.closest('.command-context')).toHaveTextContent('当前查看授权基地')
+ expect(market.closest('.command-context')?.querySelector('em')).toBeNull()
  expect(screen.queryByRole('link',{name:'进入公司网站'})).not.toBeInTheDocument()
  expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)
 })
