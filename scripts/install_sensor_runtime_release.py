@@ -665,7 +665,7 @@ def _rollback(runner, reader, states, config, records, metadata, installed, open
     errors.extend(_start_previous(runner, states, SERVICES))
     if not errors:
         errors.extend(_verify_active(reader, [u for u in SERVICES if states[u] == "active"], config, sleep))
-        if states["huahai-iot.service"] == "active":
+        if states.get("huahai-iot.service") == "active":
             try:
                 _ready(opener, config, sleep)
             except ReleaseError:
@@ -781,7 +781,7 @@ def install(
             _fail("SERVICE_RESTART_FAILED")
         if _verify_active(reader, [unit for unit in SERVICES if states[unit] == "active"], config, sleep):
             _fail("SERVICE_RESTART_FAILED")
-        if states["huahai-iot.service"] == "active":
+        if states.get("huahai-iot.service") == "active":
             _ready(opener, config, sleep)
         timer_errors = _start_previous(runner, states, TIMERS)
         if timer_errors or _verify_active(

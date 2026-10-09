@@ -173,6 +173,47 @@ def _fixture(tmp_path, *, missing=None, old_mode=0o640, wait_seconds=0):
     return config, records, owner
 
 
+@pytest.mark.parametrize("restart_fails_once", [False, True])
+def test_bounded_service_subset_without_main_iot_has_complete_apply_and_rollback(
+    monkeypatch, tmp_path, restart_fails_once
+):
+    monkeypatch.setattr(RELEASE, "SERVICES", ("huahai-iot-admin.service", "huahai-config-dispatch.service"))
+    monkeypatch.setattr(RELEASE, "TIMERS", ())
+    monkeypatch.setattr(RELEASE, "ONESHOTS", ())
+    config, records, _ = _fixture(tmp_path)
+
+    class OnceSystemd(FakeSystemd):
+        failed = False
+
+        def __call__(self, argv, timeout):
+            if (restart_fails_once and not self.failed and argv[1] == "start"
+                    and argv[-1] == "huahai-iot-admin.service"):
+                self.failed = True
+                self.calls.append(("start", argv[-1]))
+                return 1
+            return super().__call__(argv, timeout)
+
+    systemd = OnceSystemd()
+
+    def no_unrelated_main_health(*_args, **_kwargs):
+        raise AssertionError("unselected main IoT service must not be stopped or health-probed")
+
+    if restart_fails_once:
+        with pytest.raises(RELEASE.ReleaseError) as error:
+            RELEASE.install(config, apply=True, runner=systemd, state_reader=_state_reader(systemd),
+                            opener=no_unrelated_main_health)
+        assert error.value.status == "ROLLED_BACK"
+        for canonical, record in records.items():
+            digest = hashlib.sha256((config.runtime_root / canonical).read_bytes()).hexdigest()
+            assert digest == record["expected_before"]
+    else:
+        result = RELEASE.install(config, apply=True, runner=systemd, state_reader=_state_reader(systemd),
+                                 opener=no_unrelated_main_health)
+        assert result["status"] == "APPLIED"
+    assert all(systemd.active.values())
+    assert all(unit in RELEASE.SERVICES for _, unit in systemd.calls)
+
+
 def test_root_manifest_is_accepted_and_has_38_exact_records():
     path = ROOT / "release/sensor-runtime-manifest-bc1779a.json"
     if not path.exists():
