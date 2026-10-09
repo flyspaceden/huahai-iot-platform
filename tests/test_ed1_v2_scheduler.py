@@ -222,6 +222,45 @@ def test_ld764c_v2_wrong_old_id_never_writes():
     assert len(uart.writes) == 1
 
 
+@pytest.mark.parametrize("before_address,write_reply", [(1, True), (1, False), (2, True)])
+def test_hk_address_change_is_one_write_and_requires_power_cycle(before_address, write_reply):
+    from template_codec import crc16
+
+    def frame(body):
+        return body + crc16(body)
+
+    responses = [frame(bytes((1, 3, 2, 0, before_address)))]
+    responses.append(frame(bytes.fromhex("0106000a0004")) if write_reply else None)
+
+    class AddressUART(UART):
+        def write(self, value):
+            self.writes.append(bytes(value))
+            response = responses.pop(0)
+            if response is not None:
+                self.pending.append(response)
+            return len(value)
+
+    uart = AddressUART()
+    runner = scheduler.SerialScheduler(uart, Clock(), [device()], timeout_ms=50)
+    proof = runner.address_change("rs485-1", "HK_TH_ID_000A_V1", 1, 4)
+    assert uart.writes[0][2:4] == b"\x00\x0a"
+    if before_address != 1:
+        assert proof[0] == "FAILED" and proof[5] is False
+        assert len(uart.writes) == 1
+    else:
+        assert proof[0] == "UNCERTAIN" and proof[5] is True
+        assert len(uart.writes) == 2
+        assert uart.writes[1] == frame(bytes.fromhex("0106000a0004"))
+        assert proof[3:5] == (None, None)
+        if write_reply:
+            assert proof[2] == uart.writes[1]
+            assert proof[6] == "ADDRESS_POWER_CYCLE_REQUIRED"
+        else:
+            assert proof[2] is None and proof[6] == "ADDRESS_READBACK_FAILED"
+    # There are no premature reads of 04 and no writes to baudrate 000B.
+    assert all(packet[0] == 1 and packet[2:4] == b"\x00\x0a" for packet in uart.writes)
+
+
 def test_read_only_no_reply_keeps_specific_timeout_reason():
     runner = scheduler.SerialScheduler(UART(), Clock(), [device()], timeout_ms=25)
     with pytest.raises(scheduler.SchedulerError) as error:

@@ -373,6 +373,7 @@ class Application:
         self.capabilities["diagnostic_read_v1"] = callable(getattr(self.scheduler, "diagnostic_read", None))
         self.capabilities["address_change_v1"] = callable(getattr(self.scheduler, "address_change", None))
         self.capabilities["address_change_v2"] = self.capabilities["address_change_v1"]
+        self.capabilities["address_change_hk_th_v1"] = self.capabilities["address_change_v1"]
         if self.app_package_sha256 is not None:
             self.capabilities["app_package_sha256"] = self.app_package_sha256
         _json_bytes(self.capabilities, MAX_CAPABILITY_BYTES)
@@ -1298,7 +1299,10 @@ class Application:
             request_id = _identifier(request["request_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             bus_id = _identifier(request["bus_id"], "DIAGNOSTIC_REQUEST_INVALID", 64)
             if address_change:
-                if request["profile_id"] not in ("LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "LD764C_ID_0064_V2", "SOIL5_ID_07D0_V1"):
+                if request["profile_id"] not in (
+                    "LD758C_ID_0064_V1", "LD764C_ID_0064_V1", "LD764C_ID_0064_V2",
+                    "SOIL5_ID_07D0_V1", "HK_TH_ID_000A_V1",
+                ):
                     raise ApplicationError("ADDRESS_PROFILE_UNSUPPORTED")
                 old_address = _counter(request["old_address"], "ADDRESS_INVALID", 1, 247)
                 new_address = _counter(request["new_address"], "ADDRESS_INVALID", 1, 247)

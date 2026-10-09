@@ -65,6 +65,40 @@ def _parse(raw):
     )
 
 
+def test_hk_power_cycle_pending_requires_exact_old_read_and_write_echo():
+    from dataclasses import replace
+
+    request = replace(REQUEST, profile_id="HK_TH_ID_000A_V1", new_address=4)
+    changes = {
+        "status": "UNCERTAIN", "error_code": "ADDRESS_POWER_CYCLE_REQUIRED",
+        "before_hex": _frame(bytes.fromhex("0103020001")),
+        "write_echo_hex": _frame(bytes.fromhex("0106000a0004")),
+        "after_hex": None, "probe_hex": None,
+        "payload_sha256": hashlib.sha256(request.payload()).hexdigest(),
+    }
+
+    def parse(**overrides):
+        return parse_result(
+            _result(**(changes | overrides)), node="node-01", request=request,
+            epoch=1, nonce="boot-1", boot_id="boot-id-1", seq=7,
+            digest=hashlib.sha256(request.payload()).hexdigest(),
+        )
+
+    assert parse()["status"] == "UNCERTAIN"
+    for extra in ({"before_hex": None}, {"write_echo_hex": None}, {"status": "APPLIED"},
+                  {"write_attempted": False}, {"probe_hex": _frame(bytes.fromhex("040302011e"))}):
+        with pytest.raises(AddressMaintenanceError):
+            parse(**extra)
+    with pytest.raises(AddressMaintenanceError, match="ADDRESS_ECHO_INVALID"):
+        parse(write_echo_hex=_frame(bytes.fromhex("010601000004")))
+
+
+def test_other_profiles_cannot_claim_hk_power_cycle_pending():
+    with pytest.raises(AddressMaintenanceError, match="ADDRESS_RESULT_INVALID"):
+        _parse(_result(status="UNCERTAIN", error_code="ADDRESS_POWER_CYCLE_REQUIRED",
+                       after_hex=None, probe_hex=None))
+
+
 def test_reviewed_profile_payload_is_exact_and_signed():
     raw = signed_message(request=REQUEST, node="node-01", epoch=1, nonce="boot-1", seq=7, key=KEY)
     body = json.loads(raw)
