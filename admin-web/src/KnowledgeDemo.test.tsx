@@ -49,8 +49,10 @@ it('provides visible knowledge and demo buttons on the screen card',()=>{
  HTMLDialogElement.prototype.showModal=showModal
  render(<PathogenKnowledge stationName="甲" snapshot={null} error="" deviceSource={false} onRefresh={()=>{}}/>)
  expect(screen.getByRole('button',{name:'打开知识库'})).toBeInTheDocument()
- expect(screen.getByText('DEMO 场景预告 · 模拟读数')).toBeInTheDocument()
- fireEvent.click(screen.getByRole('button',{name:'查看数据演示'}))
+ expect(screen.queryByText('DEMO 场景预告 · 模拟读数')).not.toBeInTheDocument()
+ expect(screen.queryByText('3.5 mg/L')).not.toBeInTheDocument()
+ expect(screen.queryByText('20℃')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'独立模拟演示'}))
  expect(showModal).toHaveBeenCalledOnce()
  expect(screen.getByLabelText('知识库数据演示')).toBeInTheDocument()
 })
