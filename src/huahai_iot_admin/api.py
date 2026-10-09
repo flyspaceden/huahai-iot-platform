@@ -80,6 +80,7 @@ class AdminSettings:
     session_cookie_name: str = SESSION_COOKIE
     mfa_cookie_name: str = MFA_COOKIE
     require_login_mfa: bool = True
+    gateway_network_enabled: bool = False
     gateway_onboarding_enabled: bool = False
     sensor_config_enabled: bool = False
     sensor_diagnostic_enabled: bool = False
@@ -1865,6 +1866,11 @@ def create_admin_app(
         api_error=AdminApiError,
         success=_success,
     )
+    if current_settings.gateway_network_enabled:
+        from .network_settings import AdminNetworkRepository, install_network_routes
+        if not callable(getattr(repo, "_protected_rpc", None)):
+            raise RuntimeError("network settings require protected PostgreSQL repository")
+        install_network_routes(app, repository=AdminNetworkRepository(repo), authenticated_dependency=authenticated_dependency, write_dependency=write_dependency, api_error=AdminApiError, success=_success)
     if current_settings.gateway_onboarding_enabled:
         from .gateway_onboarding import OnboardingRepository, install_onboarding_routes
         if not callable(getattr(repo, "_protected_rpc", None)):

@@ -117,7 +117,7 @@ it('服务不可用不会显示已保存或假空配置', async () => {
   read.mockRejectedValue({ reasonCode: 'ADMIN_CAPABILITY_DISABLED' })
   render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} />)
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
-  await screen.findByRole('alert')
+  await screen.findByRole('alert', { name: '采集配置错误' })
   expect(screen.queryByRole('button', { name: '新增传感器' })).not.toBeInTheDocument()
 })
 it('切换基地后丢弃旧请求返回', async () => {

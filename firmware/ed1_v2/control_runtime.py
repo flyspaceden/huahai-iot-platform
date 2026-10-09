@@ -17,7 +17,7 @@ import hashlib
 import json
 
 PROTOCOL_VERSION = "HHCTRL1"
-ALLOWED_KINDS = ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ", "ADDRESS_CHANGE")
+ALLOWED_KINDS = ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ", "ADDRESS_CHANGE", "NETWORK_CHANGE")
 MAX_NODE_LENGTH = 64
 MAX_NONCE_LENGTH = 128
 MAX_COUNTER = (1 << 63) - 1
@@ -456,7 +456,7 @@ def parse_desired_message(raw, expected_node=None, expected_revision=None):
         _error("INVALID_DESIRED_MESSAGE")
     if set(value.keys()) == frozenset(("schema", "envelope", "payload")):
         kinds = {"HH-DIAGNOSTIC-DESIRED-v1": "DIAGNOSTIC_READ",
-                 "HH-ADDRESS-DESIRED-v1": "ADDRESS_CHANGE"}
+                 "HH-ADDRESS-DESIRED-v1": "ADDRESS_CHANGE", "HH-NETWORK-DESIRED-v1": "NETWORK_CHANGE"}
         kind = kinds.get(value["schema"])
         if kind is None or type(value["payload"]) is not str:
             _error("INVALID_DIAGNOSTIC_MESSAGE")
@@ -464,14 +464,14 @@ def parse_desired_message(raw, expected_node=None, expected_revision=None):
             payload = value["payload"].encode("ascii")
         except UnicodeError:
             _error("INVALID_DIAGNOSTIC_MESSAGE")
-        if not 1 <= len(payload) <= 512:
+        if not 1 <= len(payload) <= (1536 if kind == "NETWORK_CHANGE" else 512):
             _error("INVALID_DIAGNOSTIC_MESSAGE")
         envelope = ControlEnvelope.from_mapping(value["envelope"])
         if envelope.kind != kind or (
             expected_node is not None and envelope.node != expected_node
         ):
             _error("INVALID_DIAGNOSTIC_MESSAGE")
-        return {"address" if kind == "ADDRESS_CHANGE" else "diagnostic": envelope,
+        return {"network" if kind == "NETWORK_CHANGE" else "address" if kind == "ADDRESS_CHANGE" else "diagnostic": envelope,
                 "payload": payload}
     if set(value.keys()) == frozenset(("manifest", "download_grant")):
         if type(value["manifest"]) is dict and value["manifest"].get("kind") == "APP_RELEASE":

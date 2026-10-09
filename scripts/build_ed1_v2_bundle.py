@@ -24,6 +24,7 @@ PACKAGE_FILES = (
     "control_runtime.py",
     "mqtt_outbox.py",
     "network_runtime.py",
+    "network_settings.py",
     "scheduler.py",
     "template_codec.py",
 )
@@ -88,10 +89,10 @@ def _pool_repeated_strings(tree):
     literals = {}
     for value, count in collector.counts.items():
         index = len(literals)
-        name = f"_s{index}"
+        name = f"_{index:x}"
         while name in occupied:
             index += 1
-            name = f"_s{index}"
+            name = f"_{index:x}"
         # Account for one assignment and keep a useful margin for unparse.
         if count * (len(repr(value)) - len(name)) <= len(repr(value)) + len(name) + 4:
             continue
@@ -119,14 +120,17 @@ def _pool_repeated_strings(tree):
         for value, name in literals.items()
     ]
     insert_at = 0
-    while (insert_at < len(tree.body) and isinstance(tree.body[insert_at], ast.ImportFrom)
-           and tree.body[insert_at].module == "__future__"):
+    while (
+        insert_at < len(tree.body)
+        and isinstance(tree.body[insert_at], ast.ImportFrom)
+        and tree.body[insert_at].module == "__future__"
+    ):
         insert_at += 1
     tree.body[insert_at:insert_at] = assignments
     ast.fix_missing_locations(tree)
 
     restored = copy.deepcopy(tree)
-    del restored.body[insert_at:insert_at + len(assignments)]
+    del restored.body[insert_at : insert_at + len(assignments)]
     reverse = {name: value for value, name in literals.items()}
 
     class Restore(ast.NodeTransformer):
@@ -141,79 +145,100 @@ def _pool_repeated_strings(tree):
 
 
 def _shorten_nonreflective_locals(tree):
-    """Shorten only ordinary local bindings, with an exact inverse-AST check.
+    """Keep signatures intact; verify local/parameter aliases by exact inversion.
 
-    Public parameter names, globals, nested/closure scopes and functions that
-    inspect their local namespace are left untouched. The shipped Python keeps
-    the same executable tree after reversing these private spelling changes.
+    Names shadowed in nested scopes, imports, exception bindings and reflective
+    functions are excluded. Parameter spelling remains public; an ordinary
+    assignment gives repeated body references a shorter private name.
     """
     original = copy.deepcopy(tree)
     inverse = {}
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-    for function in ast.walk(tree):
+    for function in list(ast.walk(tree)):
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        body_nodes = [node for statement in function.body for node in ast.walk(statement)]
-        if any(
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))
-            for node in body_nodes
-        ):
-            continue
-        if any(isinstance(node, (ast.Global, ast.Nonlocal, ast.Match,
-                                 ast.Import, ast.ImportFrom, ast.AnnAssign)) for node in body_nodes):
+        body_nodes = [n for statement in function.body for n in ast.walk(statement)]
+        if any(isinstance(n, (ast.Global, ast.Nonlocal, ast.Match, ast.AnnAssign)) for n in body_nodes):
             continue
         if any(
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id in {"locals", "globals", "vars", "eval", "exec"}
-            for node in body_nodes
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id in {"locals", "globals", "vars", "eval", "exec"}
+            for n in body_nodes
         ):
             continue
         parameters = {
-            arg.arg for arg in (*function.args.posonlyargs, *function.args.args,
-                                *function.args.kwonlyargs)
+            a.arg for a in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)
         }
         if function.args.vararg:
             parameters.add(function.args.vararg.arg)
         if function.args.kwarg:
             parameters.add(function.args.kwarg.arg)
-        exception_names = {node.name for node in body_nodes if isinstance(node, ast.ExceptHandler)}
-        occupied = ({node.id for node in body_nodes if isinstance(node, ast.Name)}
-                    | parameters | exception_names)
-        loads = collections.Counter(node.id for node in body_nodes if isinstance(node, ast.Name))
+        excluded = {"self", "cls"} | {n.name for n in body_nodes if isinstance(n, ast.ExceptHandler)}
+        nested_nodes = set()
+        for n in body_nodes:
+            if isinstance(n, (ast.Import, ast.ImportFrom)):
+                excluded.update(a.asname or a.name.split(".")[0] for a in n.names)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                nested_nodes.update(ast.walk(n))
+                excluded.update(a.arg for a in ast.walk(n) if isinstance(a, ast.arg))
+                excluded.update(
+                    a.id for a in ast.walk(n) if isinstance(a, ast.Name) and isinstance(a.ctx, ast.Store)
+                )
+                if hasattr(n, "name"):
+                    excluded.add(n.name)
+        for n in body_nodes:
+            if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                excluded.update(
+                    v.id for v in ast.walk(n) if isinstance(v, ast.Name) and isinstance(v.ctx, ast.Store)
+                )
+        occupied = {n.id for n in body_nodes if isinstance(n, ast.Name)} | parameters | excluded
+        loads = collections.Counter(n.id for n in body_nodes if isinstance(n, ast.Name))
         bound = {
-            node.id for node in body_nodes
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+            n.id
+            for n in body_nodes
+            if n not in nested_nodes and isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
         }
         mapping = {}
-        for name in sorted(bound):
-            if (len(name) < 4 or loads[name] < 3 or name in parameters
-                    or name in exception_names or name.startswith("__")):
-                continue
+        bindings = []
+        for name in sorted((bound | parameters) - excluded):
             alias = next((letter for letter in alphabet if letter not in occupied), None)
-            if alias is None:
-                break
+            if alias is None or len(name) < 2 or name.startswith("__"):
+                continue
+            overhead = len(name) + 3 if name in parameters else 0
+            if loads[name] * (len(name) - 1) <= overhead + 2:
+                continue
             mapping[name] = alias
             occupied.add(alias)
+            if name in parameters:
+                bindings.append(
+                    ast.Assign(
+                        targets=[ast.Name(id=alias, ctx=ast.Store())], value=ast.Name(id=name, ctx=ast.Load())
+                    )
+                )
         if not mapping:
             continue
-        for node in body_nodes:
-            if isinstance(node, ast.Name) and node.id in mapping:
-                node.id = mapping[node.id]
-        inverse[(function.lineno, function.name)] = {
-            alias: name for name, alias in mapping.items()
-        }
-
+        for n in body_nodes:
+            if isinstance(n, ast.Name) and n.id in mapping:
+                n.id = mapping[n.id]
+        function.body = bindings + function.body
+        inverse[(function.lineno, function.name)] = (
+            {alias: name for name, alias in mapping.items()},
+            len(bindings),
+        )
     restored = copy.deepcopy(tree)
-    for function in ast.walk(restored):
+    for function in reversed(list(ast.walk(restored))):
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        mapping = inverse.get((function.lineno, function.name), {})
-        for node in (item for statement in function.body for item in ast.walk(statement)):
-            if isinstance(node, ast.Name) and node.id in mapping:
-                node.id = mapping[node.id]
+        mapping, count = inverse.get((function.lineno, function.name), ({}, 0))
+        if count:
+            del function.body[:count]
+        for n in (item for statement in function.body for item in ast.walk(statement)):
+            if isinstance(n, ast.Name) and n.id in mapping:
+                n.id = mapping[n.id]
     if ast.dump(restored) != ast.dump(original):
         raise BundleError("LOCAL_RENAME_CHANGED_EXECUTABLE_AST")
-    return tree
+    return ast.fix_missing_locations(tree)
 
 
 def compact_application_source(raw):
@@ -455,7 +480,8 @@ def build_bundle(
         "服务端须先部署V2接收、配置服务和本设备精确主题ACL。\n"
         "7. 首次运行检查hello、目标/实际版本、逐通道读取及STORED。"
         "关闭Thonny、拔掉电脑USB，用独立电源冷启动再验收。\n\n"
-        "应用文件经过仅删除文档字符串/注释/可省空白的确定性压缩，构建器核对可执行AST一致。"
+        "应用文件经过确定性压缩，包括删除文档字符串/注释/可省空白及复用常量和局部别名，"
+        "公开函数参数保持不变，构建器逆向展开后核对可执行AST一致。"
         "source-map.json对应源代码和部署版hash及行号；容量上限没有扩大。\n"
         "固件兼容、掉电恢复、看门狗和容量仍需在实际ED1上验证，电脑测试不能代替。\n",
         encoding="utf-8",

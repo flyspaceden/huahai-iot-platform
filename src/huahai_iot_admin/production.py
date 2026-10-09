@@ -247,7 +247,7 @@ def create_production_admin_app() -> FastAPI:
         delivery_client = GatewayDeliveryClient(socket_path)
     app = create_admin_app(
         repository=repository,
-        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
+        settings=AdminSettings(require_login_mfa=False, gateway_network_enabled=os.getenv("HUAI_GATEWAY_NETWORK_ENABLED") == "true", gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
                                sensor_address_enabled=address_enabled,
                                screens_enabled=screens_enabled,

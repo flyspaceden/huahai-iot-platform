@@ -411,6 +411,7 @@ class Application:
         self.last_address_request_id = None
         self.last_address_status = None
         self.last_address_error = None
+        self._network_change_requested = False
 
     def _default_nonce(self):
         return binascii.hexlify(os.urandom(16)).decode("ascii")
@@ -790,6 +791,9 @@ class Application:
             self.capabilities["last_address_status"] = self.last_address_status
         if self.last_address_error is not None:
             self.capabilities["last_address_error"] = self._safe_report_error(self.last_address_error)
+        network_store = getattr(self.runtime, "network_settings", None)
+        if network_store is not None:
+            self.capabilities.update(network_settings_v1=True, network_mode=self.runtime.network_mode, network_change_busy=network_store.state["pending"] is not None or network_store.state["result"] is not None)
         self.capabilities["local_health"] = (
             "HEALTHY"
             if self.app_slots is not None and self.app_slots.state().get("status") == "HEALTHY"
@@ -1089,6 +1093,9 @@ class Application:
             identity = identity_store.status()
             if identity.get("request_id") and identity.get("committed") is not True:
                 _error("IDENTITY_MIGRATION_PENDING")
+        network_store = getattr(self.runtime, "network_settings", None)
+        if network_store is not None and (network_store.state["pending"] is not None or network_store.state["result"] is not None):
+            _error("NETWORK_CHANGE_BUSY")
         if self.app_slots is None or verify_control_envelope is None or verify_release_offer is None:
             _error("APP_SLOT_RUNTIME_UNAVAILABLE")
         current = self.config_store.load()
@@ -1197,7 +1204,17 @@ class Application:
             return
         manifest = None
         try:
+            untrusted = json.loads(raw)
+            if untrusted.get("schema") == "HH-NETWORK-CONFIRMED-v1":
+                network_store = getattr(self.runtime, "network_settings", None)
+                if network_store is not None:
+                    network_store.confirm(raw, self.node_id, self.boot_nonce, self.control_key)
+                    self.hello_due_ms = self._now()
+                return
             desired = parse_desired_message(raw, expected_node=self.node_id)
+            if "network" in desired:
+                self._handle_network(desired["network"], desired["payload"])
+                return
             if "address" in desired:
                 self._handle_diagnostic(desired["address"], desired["payload"], True)
                 return
@@ -1292,18 +1309,77 @@ class Application:
                 except Exception:
                     pass
 
+    def _handle_network(self, envelope, payload):
+        store = getattr(self.runtime, "network_settings", None)
+        identities = getattr(self.runtime, "credential_store", None)
+        if (store is None or not self.clock_trusted or self._reboot_requested
+                or self.app_slots is None or self.app_slots.state().get("status") != "HEALTHY"
+                or (identities is not None and identities.status().get("request_id") is not None and not identities.status().get("committed"))):
+            _error("NETWORK_CHANGE_UNAVAILABLE")
+        verify_control_envelope(envelope, self.control_key, self.node_id, self.control_epoch, self.boot_nonce, self._command_floor(), "NETWORK_CHANGE", payload)
+        if not self._sequence_accept(envelope, "DIAGNOSTIC_READ", envelope.payload_sha256):
+            _error("COMMAND_SEQUENCE_REJECTED")
+        store.stage(envelope, payload, self._now(), utc_ms(self.clock), lambda now, delay: self._deadline(now, delay))
+        self._network_change_requested = True
+
+    def _network_tick(self, now):
+        store = getattr(self.runtime, "network_settings", None)
+        if store is None:
+            return
+        interface_due = getattr(self, "_network_interface_due_ms", None)
+        if self._network_change_requested and interface_due is not None and self._diff(now, interface_due) < 0:
+            return
+        switch = self._network_change_requested
+        expired = store.deadline is not None and self._diff(now, store.deadline) >= 0
+        if expired or store.rollback_pending:
+            try:
+                store.finish(False)
+            except Exception:
+                self.last_error = "NETWORK_ROLLBACK_STORAGE_RETRY"
+            profile = store.profile()
+            config = getattr(self.runtime, "config", None)
+            switch = switch or self.runtime.network_mode != profile["mode"] or getattr(config, "WIFI_SSID", "") != profile["ssid"] or getattr(config, "WIFI_PASSWORD", "") != profile["password"]
+        if switch:
+            self._disconnect()
+            try:
+                self.runtime.switch_profile(store.profile())
+                self._network_change_requested = False
+                self._network_interface_due_ms = None
+                self.retry_due_ms = now
+                self.retry_delay_ms = 1000
+                self.prepare_due_ms = now
+            except Exception:
+                # Keep acquisition running; recovery uses the previous active
+                # profile even if its persistence or interface reset failed.
+                try:
+                    store.finish(False)
+                except Exception:
+                    pass
+                self.last_error = "NETWORK_INTERFACE_RETRY"
+                self._network_change_requested = True
+                self._network_interface_due_ms = self._deadline(now, 1000)
+
+    def _flush_network_result(self):
+        store = getattr(self.runtime, "network_settings", None)
+        if store is not None:
+            raw = store.result(self.node_id, self.boot_nonce, self.boot_id, self.control_key)
+            if raw is not None:
+                self._publish(_topic(self.node_id, "diagnostic"), raw)
+
     def _handle_diagnostic(self, envelope, payload, address_change=False):
         """Execute a single authenticated read between normal scheduler turns."""
         try:
             if not self.clock_trusted or verify_control_envelope is None:
                 raise ApplicationError("CLOCK_UNVERIFIED")
+            # _command_floor already returns the inclusive next legal sequence.
+            # Raising it again rejects every other freshly signed command.
             floor = self._command_floor()
-            if envelope.seq <= floor:
+            if envelope.seq < floor:
                 raise ApplicationError("DIAGNOSTIC_SEQUENCE_REPLAY")
             kind = "ADDRESS_CHANGE" if address_change else "DIAGNOSTIC_READ"
             verify_control_envelope(
                 envelope, self.control_key, self.node_id, self.control_epoch,
-                self.boot_nonce, floor + 1, kind, payload,
+                self.boot_nonce, floor, kind, payload,
             )
             request = json.loads(payload.decode("ascii"))
             expected = ({"request_id", "bus_id", "profile_id", "old_address", "new_address",
@@ -1496,7 +1572,15 @@ class Application:
             if callable(recovered):
                 recovered()
             self.retry_delay_ms = 1000
+            network_store = getattr(self.runtime, "network_settings", None)
+            if network_store is not None and network_store.trial and not network_store.rollback_pending:
+                if (self._network_change_requested or network_store.deadline is None
+                        or self._diff(self._now(), network_store.deadline) >= 0
+                        or self.runtime.network_mode != network_store.profile()["mode"]):
+                    _error("NETWORK_TRIAL_EXPIRED")
+                network_store.finish(True)
             self._publish_hello(now)
+            self._flush_network_result()
             self._flush_release_acks()
             self._flush_diagnostic_results()
             self.publish_due_ms = now
@@ -1538,6 +1622,7 @@ class Application:
             self._flush_diagnostic_results()
             if self._diff(now, self.hello_due_ms) >= 0:
                 self._publish_hello(now)
+                self._flush_network_result()
             if self._diff(now, self.publish_due_ms) >= 0 and not self._upload_paused(now):
                 self.outbox.publish_pending(
                     self.client,
@@ -1565,6 +1650,7 @@ class Application:
         # Refresh the bounded board/time prerequisite first.  This call is a
         # separately bounded adapter operation; MQTT reconnect/callback work
         # still happens only after the sensor schedule below.
+        self._network_tick(now)
         self._prepare(now)
         # Acquisition precedes all MQTT work.  A reconnect or callback cannot
         # starve a healthy UART schedule.

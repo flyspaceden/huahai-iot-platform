@@ -136,6 +136,10 @@ class CredentialMigration:
         if not gateway:
             raise MigrationError("APPROVED_ROTATION_REQUIRED")
         with self.locked(gateway[0]) as c:
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,51706))", (str(gateway[0]),))
+            if c.execute("SELECT to_regprocedure('service_rpc.gateway_network_busy(uuid)') IS NOT NULL").fetchone()[0]:
+                if c.execute("SELECT service_rpc.gateway_network_busy(%s::uuid)", (gateway[0],)).fetchone()[0]:
+                    raise MigrationError("NETWORK_CHANGE_BUSY")
             with c.cursor(row_factory=dict_row) as cursor:
                 q = cursor.execute(
                     "SELECT *,iot.mqtt_request_review_valid(id) AS review_valid "

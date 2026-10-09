@@ -199,6 +199,7 @@ class ControlHandler:
         self.address_service = address_service
         self.onboarding_service = onboarding_service
         self.credential_proof_handler = credential_proof_handler
+        self.network_service = None
         self._budgets = {}
 
     def cooling(self, topic):
@@ -266,7 +267,9 @@ class ControlHandler:
             elif message.topic.endswith("/reported") and self.report_repository is not None:
                 self.report_repository.handle_reported(message.topic, message.payload)
             elif message.topic.endswith("/diagnostic"):
-                if body.get("schema") == "HH-ADDRESS-RESULT-v1" and self.address_service is not None:
+                if body.get("schema") == "HH-NETWORK-RESULT-v1" and self.network_service is not None:
+                    self.network_service.handle_result(message.topic, message.payload)
+                elif body.get("schema") == "HH-ADDRESS-RESULT-v1" and self.address_service is not None:
                     self.address_service.handle_result(message.topic, message.payload)
                 elif self.diagnostic_service is not None:
                     self.diagnostic_service.handle_result(message.topic, message.payload)
@@ -314,7 +317,7 @@ class ControlRunner(MQTTIngestRunner):
         channels = ["hello", "ack"]
         if self.handler.report_repository is not None:
             channels.append("reported")
-        if self.handler.diagnostic_service is not None or self.handler.address_service is not None:
+        if self.handler.diagnostic_service is not None or self.handler.address_service is not None or self.handler.network_service is not None:
             channels.append("diagnostic")
         subscriptions = [(f"huahai/control/v1/devices/+/{suffix}", 1) for suffix in channels]
         if self.handler.credential_proof_handler is not None:
@@ -324,7 +327,7 @@ class ControlRunner(MQTTIngestRunner):
             self.failed.set()
 
     def flush_receipts(self):
-        if self.handler.diagnostic_service is None and self.handler.address_service is None:
+        if self.handler.diagnostic_service is None and self.handler.address_service is None and self.handler.network_service is None:
             return None
         now = time.monotonic()
         if now - self._last_diagnostic_poll >= 1.0:
@@ -333,6 +336,8 @@ class ControlRunner(MQTTIngestRunner):
                 self.handler.diagnostic_service.dispatch_one()
             if self.handler.address_service is not None:
                 self.handler.address_service.dispatch_one()
+            if self.handler.network_service is not None:
+                self.handler.network_service.dispatch_one()
 
 
 def main():
@@ -396,6 +401,10 @@ def main():
         onboarding_service,
         credential_proof_handler,
     )
+    if _env_bool("HUAI_GATEWAY_NETWORK_ENABLED", False):
+        from .network_settings import NetworkControlService
+        from huahai_iot_admin.network_settings import ControlNetworkRepository
+        runner.handler.network_service = NetworkControlService(ControlNetworkRepository(factory), vault, client)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())
     try:

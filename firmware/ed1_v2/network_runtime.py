@@ -634,7 +634,21 @@ class Runtime:
         self.network_mode = getattr(config, "NETWORK_MODE", "WIFI")
         if self.network_mode not in ("WIFI", "LTE"):
             _fail("NETWORK_MODE_UNSUPPORTED")
+        self.network_settings = None
+        if getattr(config, "HARDWARE", None) == "ED1-V2":
+            from network_settings import NetworkSettings
+            root = getattr(config, "APP_ROOT", "/ed1")
+            if type(root) is not str or not root.startswith("/") or ".." in root.split("/"):
+                _fail("NETWORK_STORE_PATH_INVALID")
+            self.network_settings = NetworkSettings(root.rstrip("/") + "/state/network", {"mode": self.network_mode, "ssid": getattr(config, "WIFI_SSID", ""), "password": getattr(config, "WIFI_PASSWORD", "")})
+            saved = self.network_settings.profile()
+            self.network_mode = saved["mode"]
+            config.NETWORK_MODE, config.WIFI_SSID, config.WIFI_PASSWORD = saved["mode"], saved["ssid"], saved["password"]
+            self._validate_static_config()
         self.lte = None
+        self.wifi_phase = "OFF"
+        self.wifi_deadline_ms = None
+        self._lte_disabled = False
         self.lte_failures = 0
         self.lte_phase = "OFF"
         self.lte_due_ms = None
@@ -727,6 +741,22 @@ class Runtime:
             return self.wlan.isconnected() is True
         except Exception:
             return False
+
+    def switch_profile(self, profile):
+        if self.lte is not None:
+            self.lte.active(False)
+        self.wlan.active(False)
+        self.config.NETWORK_MODE = profile["mode"]
+        self.config.WIFI_SSID, self.config.WIFI_PASSWORD = profile["ssid"], profile["password"]
+        self._validate_static_config()
+        self.network_mode = profile["mode"]
+        self.wifi_phase, self.wifi_deadline_ms = "OFF", None
+        self._lte_disabled = self.lte is not None
+        self.lte_phase, self.lte_due_ms = "OFF", None
+        if self.network_mode == "LTE" and self.lte is None:
+            self.lte = self.network.LTE()
+            if not callable(getattr(self.lte, "connect_unb", None)):
+                _fail("LTE_NONBLOCKING_ADAPTER_UNAVAILABLE")
 
     def transport_success(self):
         self.lte_failures = 0
@@ -827,7 +857,32 @@ class Runtime:
             pass
         return self._prepare_clock()
 
+    def _prepare_wifi_cooperative(self):
+        now = _ticks_ms(self.clock)
+        try:
+            if not self._lte_disabled:
+                if self.lte is None:
+                    self.lte = self.network.LTE()
+                self.lte.active(False)
+                self._lte_disabled = True
+            if self.wlan.isconnected():
+                self.wifi_phase = "READY"
+                return
+            if self.wifi_phase == "OFF":
+                self.wlan.active(True)
+                self.wlan.connect(self.config.WIFI_SSID, self.config.WIFI_PASSWORD)
+                self.wifi_phase = "CONNECTING"
+                self.wifi_deadline_ms = self._lte_deadline(now, WIFI_TIMEOUT_MS)
+            elif self.wifi_phase == "READY" or _ticks_diff(self.clock, now, self.wifi_deadline_ms) >= 0:
+                _quiet_call(getattr(self.wlan, "disconnect", None))
+                self.wifi_phase = "OFF"
+        except Exception:
+            self.wifi_phase = "OFF"
+
     def _prepare_wifi(self):
+        if self.network_settings is not None:
+            self._prepare_wifi_cooperative()
+            return
         try:
             self.wlan.active(True)
             if not self.network_connected:

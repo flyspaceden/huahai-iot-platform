@@ -211,6 +211,11 @@ class CredentialStore:
         )
 
     def stage(self, raw, now_ms):
+        network = ConfigStore(getattr(self.config, "APP_ROOT", "/ed1").rstrip("/") + "/state/network").load()
+        if network is not None:
+            state = json.loads(network["payload"].decode("utf-8"))
+            if state.get("pending") is not None or state.get("result") is not None:
+                _fail("NETWORK_CHANGE_BUSY")
         if type(raw) is not bytes or len(raw) > 4096 or type(now_ms) is not int or now_ms < 1767225600000:
             _fail("CREDENTIAL_PACKAGE_OR_CLOCK_INVALID")
         p = _strict_json(raw)
