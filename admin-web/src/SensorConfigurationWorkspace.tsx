@@ -226,7 +226,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     finally { lock.current = false; setBusy(false) }
   }
   const Wrapper = inline ? InlineInstallation : AssetDialog
-  const addressConflict = edit.configuration.devices.some(d => d.asset_id !== original?.asset_id && d.bus_id === busId && d.modbus_address === address)
+  const addressConflict = enabled && edit.configuration.devices.some(d => d.enabled && d.asset_id !== original?.asset_id && d.bus_id === busId && d.modbus_address === address)
   const blocker = !template ? '先选择已发布型号。' : !pointId || pointId === 'new' ? '先选择安装测点，或填写名称并创建测点档案。' : !selected.length ? '至少选择一个采集指标。' : !Number.isInteger(address) || address < 1 || address > 247 ? '填写 1–247 的实际通信地址。' : addressConflict ? '该总线地址已被另一只探头配置占用；请核对实际地址，必要时使用单探头改地址工具。' : !Number.isInteger(interval) || interval < 10 || interval > 86400 ? '采样周期应为 10–86400 秒。' : ''
   return <Wrapper title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
     <p className="boundary-note">一个探头可以有多个指标。这里只改变盒子的读取配置，不修改传感器内部地址。</p>

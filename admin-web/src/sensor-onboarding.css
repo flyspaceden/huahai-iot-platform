@@ -11,7 +11,7 @@
 .onboarding-task-head { margin-bottom: 26px; }
 .onboarding-task-head h2 { font-size: 24px; margin-bottom: 8px; }
 .onboarding-task-head p { color: var(--onboarding-muted); }
-.onboarding-start { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 28px; }
+.onboarding-start { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 28px; }
 .onboarding-known, .onboarding-start > .sensor-documents { margin: 0; padding: 24px; background: white; border: 1px solid var(--onboarding-line); border-radius: 8px; min-width: 0; }
 .onboarding-start h2 { font-size: 19px; margin: 0 0 10px; }
 .sensor-onboarding label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; }

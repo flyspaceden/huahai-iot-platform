@@ -83,7 +83,7 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
     return () => { active = false; clearInterval(timer) }
   }, [job?.job_id, job?.status])
   const choose = (files: FileList | null) => {
-    uploaded.current.clear(); templateId.current = crypto.randomUUID(); setError(''); setLocalResult(null)
+    uploaded.current.clear(); templateId.current = crypto.randomUUID(); progressRequest.current++; setJob(null); setCurrentIds([]); setError(''); setLocalResult(null)
     setPages(Array.from(files ?? []).map(file => ({ file, key: crypto.randomUUID() })))
   }
   const upload = async () => {

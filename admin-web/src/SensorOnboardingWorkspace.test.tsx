@@ -116,3 +116,19 @@ it('旧版本、旧绑定、旧探头、过期和未ACK的读数均不能通过�
   expect(onboardingReading({ ...pack, snapshot: { ...pack.snapshot, reported_revision: 9 } }, device, device.channels[0], now)).toBeUndefined()
   expect(onboardingReading({ ...pack, snapshot: { ...pack.snapshot, binding_current: false } }, device, device.channels[0], now)).toBeUndefined()
 })
+
+it.each([true, false])('地址冲突提示仅匹配已启用配置，保留原探头（enabled=%s）', async existingEnabled => {
+  const existing: PhysicalSensor = { asset_id: 'existing', point_id: 'p1', bus_id: 'rs485-1', modbus_address: 4, interval_seconds: 30, enabled: existingEnabled, template, channels: [{ channel_id: 'old-channel', channel_key: 'temp', binding_revision: 1, enabled: true }] }
+  const original = read.getMockImplementation()!
+  read.mockImplementation((path: string) => path.endsWith('/configuration') ? Promise.resolve({ ...snapshot, payload: JSON.stringify({ ...config, devices: [existing] }) }) : original(path))
+  mutate.mockResolvedValue({ added: ['new'], changed: [], removed: [] })
+  render(<SensorOnboardingWorkspace {...props} />)
+  await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
+  fireEvent.change(screen.getByLabelText('选择已发布型号'), { target: { value: 'air:1' } })
+  fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' }))
+  fireEvent.change(await screen.findByLabelText('安装测点'), { target: { value: 'p1' } })
+  fireEvent.change(screen.getByLabelText('传感器实际地址'), { target: { value: '4' } })
+  const button = screen.getByRole('button', { name: '检查变更' })
+  if (existingEnabled) { expect(button).toBeDisabled(); expect(screen.getByText(/该总线地址已被另一只探头配置占用/)).toBeInTheDocument(); expect(mutate).not.toHaveBeenCalled() }
+  else { expect(button).toBeEnabled(); fireEvent.click(button); await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1)); expect(mutate.mock.calls[0][2].desired.devices[0]).toEqual(existing); expect(mutate.mock.calls[0][2].desired.devices).toHaveLength(2) }
+})
