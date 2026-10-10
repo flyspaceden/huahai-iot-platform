@@ -1,17 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import './disease-workbench.css'
+import type { KnowledgeAssessment } from './PathogenKnowledge'
 
 type Binding = { gateway_id: string; channel_id: string; metric_code: number; unit: string; point_name?: string; config_revision: number; binding_revision: number }
 export type WaterRule = {metric_code:number;channel_id:string;minimum:number|null;maximum:number|null;duration_seconds:number;recovery_seconds:number;freshness_seconds:number;max_gap_seconds:number;min_samples:number;hysteresis:number;binding?:Binding}
 type Config = {enabled:boolean;unit_name:string;note:string;rules:WaterRule[]}
 type Metric = {key:string;label:string;unit:string;value:number|null;observed_at:string|null;quality:string;calibration_state:string;status:string;detail:string;rule:WaterRule;point_name?:string;history:{at:string;value:number;quality:string;gap_before:boolean}[]}
-export type WaterSnapshot = {station_id:string;source_type:'DEVICE';data_truth:'FIELD_UNVERIFIED';purpose:'COMMISSIONING';version:number;state_version:number;config:Config|null;candidates:Binding[];metrics:Metric[];events:{id:string;key:string;kind:string;label:string;detail:string;context?:string;status:string;first_seen_at:string;resolved_at?:string}[];checked_at:string;evaluation_mode:'ON_REFRESH';poll_seconds:number}
+export type WaterSnapshot = {knowledge_assessment?:KnowledgeAssessment;station_id:string;source_type:'DEVICE';data_truth:'FIELD_UNVERIFIED';purpose:'COMMISSIONING';version:number;state_version:number;config:Config|null;candidates:Binding[];metrics:Metric[];events:{id:string;key:string;kind:string;label:string;detail:string;context?:string;status:string;first_seen_at:string;resolved_at?:string}[];checked_at:string;evaluation_mode:'ON_REFRESH';poll_seconds:number}
 const names:Record<number,string>={41201:'水温',41206:'溶解氧',41202:'水体pH',41204:'水体EC'}
 const statuses:Record<string,string>={normal:'未触发联调阈值',pending:'越界待确认',breach:'持续越界',recovering:'恢复观察',quality:'数据待核对',stale:'数据过期',unconfigured:'未配置阈值',disabled:'已暂停',waiting:'等待新样本'}
 const time=(at?:string|null)=>at?new Date(at).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'—'
 export function verifyWaterSnapshot(v:WaterSnapshot,stationId:string):WaterSnapshot {
   if(!v||v.station_id!==stationId||v.source_type!=='DEVICE'||v.data_truth!=='FIELD_UNVERIFIED'||v.purpose!=='COMMISSIONING'||v.evaluation_mode!=='ON_REFRESH'||!Number.isInteger(v.version)||!Array.isArray(v.candidates)||!Array.isArray(v.metrics)||!Array.isArray(v.events)||v.metrics.some(m=>!names[m.rule?.metric_code]||!Array.isArray(m.history)||(m.value!==null&&(!Number.isFinite(m.value)||typeof m.value!=='number'))))throw new Error('真实水体数据来源、范围或格式无效')
+  const a = v.knowledge_assessment
+  if (a && (a.mode !== 'ENVIRONMENT_REFERENCE' || a.evaluation_mode !== 'ON_REFRESH'
+    || typeof a.knowledge_version !== 'string' || !['insufficient', 'review'].includes(a.status)
+    || !Number.isFinite(Date.parse(a.checked_at)) || typeof a.summary !== 'string'
+    || !Array.isArray(a.gaps) || a.gaps.some(x => typeof x !== 'string')
+    || !Array.isArray(a.actions) || a.actions.some(x => typeof x !== 'string')
+    || !Array.isArray(a.findings) || a.findings.some(f => !f || typeof f.title !== 'string'
+      || typeof f.detail !== 'string' || typeof f.point_id !== 'string' || typeof f.point_name !== 'string'
+      || !Array.isArray(f.pathogen_ids) || f.pathogen_ids.some(id => typeof id !== 'string')
+      || !Array.isArray(f.evidence) || f.evidence.some(e => !e || typeof e.value !== 'number'
+        || !Number.isFinite(e.value) || !Number.isFinite(Date.parse(e.observed_at))
+        || e.point_id !== f.point_id || typeof e.channel_id !== 'string')))) {
+    throw new Error('知识库分析格式或证据范围无效')
+  }
   return v
 }
 export function useWaterMonitor(stationId?:string,enabled=true){

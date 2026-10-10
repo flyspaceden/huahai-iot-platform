@@ -31,11 +31,12 @@ function mergeEnvelope(previous: DemoEnvelope | null, next: DemoEnvelope): DemoE
   return { ...next, states }
 }
 
-export default function CommandDiseasePreview({ stationId, enabled = true, previewEnabled, remoteEnabled, deviceSource = true }: {
+export default function CommandDiseasePreview({ stationId, enabled = true, previewEnabled, remoteEnabled, deviceSource = true, waterMonitor }: {
   stationId?: string
   enabled?: boolean
   previewEnabled?: boolean
   remoteEnabled?: boolean
+  waterMonitor?: ReturnType<typeof useWaterMonitor>
   deviceSource?: boolean
 }) {
   const isLocal = ['127.0.0.1', 'localhost'].includes(location.hostname)
@@ -46,7 +47,8 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
   const [error, setError] = useState('')
   const [opened, setOpened] = useState(false)
   const [mode, setMode] = useState<'real' | 'demo'>(isLocal || !deviceSource ? 'demo' : 'real')
-  const real = useWaterMonitor(stationId, remotePreview && deviceSource)
+  const fallbackWater = useWaterMonitor(stationId, !waterMonitor && remotePreview && deviceSource)
+  const real = waterMonitor ?? fallbackWater
   const dialog = useRef<HTMLDialogElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
 

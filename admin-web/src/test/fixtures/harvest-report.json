@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "report_kind": "HARVEST_DRAFT",
+  "knowledge_version": "2026.10.09-r1",
+  "generated_at": "2026-10-09T04:37:03.520272+00:00",
+  "station_id": "qa-station",
+  "station_name": "本地演示基地（非现场数据）",
+  "batch_id": "qa-batch",
+  "batch_code": "QA-REPORT-001",
+  "commodity": "草鱼（演示档案）",
+  "batch_status": "ACTIVE",
+  "planned_started_at": null,
+  "market_basis": "中国国家标准基线；出口目的地附加要求另行匹配",
+  "conclusion_code": "INSUFFICIENT_EVIDENCE",
+  "conclusion": "全流程证据及适用标准尚未核验完整，暂不能判定符合国家标准。",
+  "process_conclusion": "全周期监测证据不足，不能判定养殖全过程符合。",
+  "product_conclusion": "须核对全部适用出栏检验项目；单条PASS不代表产品全项目合格。",
+  "can_finalize": false,
+  "requirements": [
+    {
+      "id": "batch_identity",
+      "title": "批次与养殖单元",
+      "required": "实际投苗／出栏时间、数量、鱼种学名、养殖阶段、土塘及来源记录",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "standard_profile",
+      "title": "适用国家标准",
+      "required": "有效版本、条款、对象、单位、检测方法、统计时段及审核记录",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "cycle_monitoring",
+      "title": "全周期环境监测",
+      "required": "批次与测点的有效期绑定、校准证据、原始采样、断采时长和覆盖率",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "husbandry",
+      "title": "养殖投入与生产操作",
+      "required": "投饵、换水、增氧、底泥检测及投入品批号；缺记录不得写未使用",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "disease",
+      "title": "病害监测与处置",
+      "required": "风险事件、现场症状、镜检／病原检测、处置与复查闭环",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "medication",
+      "title": "用药与休药期",
+      "required": "药品及批准信息、用药时间／剂量、停药要求和实际结束时间",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "harvest_tests",
+      "title": "出栏产品检测",
+      "required": "本批次采样、实验室及报告、适用项目、方法、检出限、实际结果和判定",
+      "status": "待补齐／待核验"
+    },
+    {
+      "id": "review",
+      "title": "报告审核与出栏档案",
+      "required": "责任主体复核、报告版本、证据摘要及出栏数量；正式定稿须冻结证据",
+      "status": "待补齐／待核验"
+    }
+  ],
+  "standards": [
+    {
+      "number": "GB 11607-1989",
+      "name": "渔业水质标准",
+      "scope": "渔业水域水质",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=6D05F0255394F993F1824840927F98B0",
+      "note": "按水体类型、原文项目及统计时段评价；仅有pH／溶氧读数不足以证明全项目符合。",
+      "review_status": "目录基线；批次适用条款与限值尚未审核"
+    },
+    {
+      "number": "GB 2733-2015",
+      "name": "食品安全国家标准 鲜、冻动物性水产品",
+      "scope": "适用产品形态须核对，不能将塘水当成鱼肉样本",
+      "url": "https://www.nhc.gov.cn/sps/spaqmu/202601/b8bc7bf0fd6243c1914d8c0708d9929a.shtml",
+      "note": "按具体产品核对感官、理化及引用标准；不是活鱼全生产周期的单一认证标准。",
+      "review_status": "目录基线；批次适用条款与限值尚未审核"
+    },
+    {
+      "number": "GB 2762-2025",
+      "name": "食品安全国家标准 食品中污染物限量",
+      "scope": "产品中适用污染物项目，按食品分类选择条款",
+      "url": "https://www.nhc.gov.cn/sps/spaqmu/202601/b8bc7bf0fd6243c1914d8c0708d9929a.shtml",
+      "note": "核对生产／出栏日期适用版本及可食部分；不得用塘水或底泥结果代替成品检测。",
+      "review_status": "目录基线；批次适用条款与限值尚未审核"
+    },
+    {
+      "number": "GB 31650-2019、GB 31650.1-2022",
+      "name": "食品中兽药最大残留限量及补充标准",
+      "scope": "适用动物、组织、药物及残留标志物",
+      "url": "https://www.nhc.gov.cn/sps/spaqmu/202601/b8bc7bf0fd6243c1914d8c0708d9929a.shtml",
+      "note": "连同有效公告、禁用清单、检测方法及停药要求核验，不从未记录用药推定无药残。",
+      "review_status": "目录基线；批次适用条款与限值尚未审核"
+    },
+    {
+      "number": "GB 2763-2026",
+      "name": "食品安全国家标准 食品中农药最大残留限量",
+      "scope": "按具体食品类别与适用农药项目核验",
+      "url": "https://www.nhc.gov.cn/sps/c100088/202602/c0c4a9266f7e43cda1bf3bec59fc2786.shtml",
+      "note": "官方公告2026年3月1日起实施；不能只沿用旧目录的2021版，具体项目仍需审核。",
+      "review_status": "目录基线；批次适用条款与限值尚未审核"
+    }
+  ],
+  "inspections": [],
+  "environment_appendix": {
+    "scope": "基地当前环境参考；尚无完整批次—测点有效期绑定，不归属为该批次全周期证据",
+    "checked_at": "2026-10-09T04:37:03.520272+00:00",
+    "assessment": {
+      "knowledge_version": "2026.10.09-r1",
+      "status": "review",
+      "summary": "发现待复核的环境风险线索",
+      "mode": "ENVIRONMENT_REFERENCE",
+      "evaluation_mode": "ON_REFRESH",
+      "checked_at": "2026-10-09T04:37:03.520272+00:00",
+      "findings": [
+        {
+          "id": "qa-pond-do",
+          "kind": "water",
+          "title": "溶解氧持续低于材料参考值5 mg/L",
+          "point_id": "qa-pond",
+          "point_name": "本地演示测点",
+          "pathogen_ids": [],
+          "evidence": [
+            {
+              "key": "do",
+              "label": "溶解氧",
+              "value": 3.4,
+              "unit": "mg/L",
+              "observed_at": "2026-10-09T04:37:03.520272+00:00",
+              "quality": "SUSPECT",
+              "calibration_state": "UNVERIFIED",
+              "channel_id": "do",
+              "point_id": "qa-pond"
+            }
+          ],
+          "review_status": "REVIEW_REQUIRED",
+          "sources": [
+            "user-water"
+          ],
+          "detail": "环境参考条件命中；复核实际水质与养殖对象，不等于病原检出。"
+        },
+        {
+          "id": "qa-pond-pathogen-context",
+          "kind": "pathogen",
+          "title": "水温与水质胁迫同时命中候选条件",
+          "point_id": "qa-pond",
+          "point_name": "本地演示测点",
+          "pathogen_ids": [
+            "ich",
+            "trichodina",
+            "chilodonella",
+            "dactylogyrus",
+            "gyrodactylus",
+            "lernaea"
+          ],
+          "evidence": [
+            {
+              "key": "water_temp",
+              "label": "水温",
+              "value": 20,
+              "unit": "℃",
+              "observed_at": "2026-10-09T04:37:03.520272+00:00",
+              "quality": "SUSPECT",
+              "calibration_state": "UNVERIFIED",
+              "channel_id": "water_temp",
+              "point_id": "qa-pond"
+            },
+            {
+              "key": "do",
+              "label": "溶解氧",
+              "value": 3.4,
+              "unit": "mg/L",
+              "observed_at": "2026-10-09T04:37:03.520272+00:00",
+              "quality": "SUSPECT",
+              "calibration_state": "UNVERIFIED",
+              "channel_id": "do",
+              "point_id": "qa-pond"
+            }
+          ],
+          "review_status": "REVIEW_REQUIRED",
+          "sources": [
+            "user-water",
+            "user-disease"
+          ],
+          "detail": "相关病原仅作为排查目录；品种适用性和原文温区未完成审核，不能排序为最可能感染。病毒须依宿主及检测单独调查。"
+        }
+      ],
+      "gaps": [
+        "尚未绑定经核验的养殖品种、批次和生长阶段",
+        "缺少症状记录及病原检测",
+        "溶解氧标定或读数质量待核验",
+        "水温标定或读数质量待核验",
+        "缺少水体pH有效通道"
+      ],
+      "actions": [
+        "先核对测点、采样时间及标定状态，再人工复测水样。",
+        "出现异常死亡或持续症状时及时联系专业人员采样检查。"
+      ]
+    },
+    "readings": [
+      {
+        "key": "do",
+        "label": "溶解氧",
+        "unit": "mg/L",
+        "value": 3.4,
+        "observed_at": "2026-10-09T04:37:03.520272+00:00",
+        "quality": "SUSPECT",
+        "calibration_state": "UNVERIFIED",
+        "point_name": "本地演示测点"
+      },
+      {
+        "key": "water_temp",
+        "label": "水温",
+        "unit": "℃",
+        "value": 20,
+        "observed_at": "2026-10-09T04:37:03.520272+00:00",
+        "quality": "SUSPECT",
+        "calibration_state": "UNVERIFIED",
+        "point_name": "本地演示测点"
+      }
+    ]
+  },
+  "limitations": [
+    "草稿用于整理证据，不是正式合格报告、检验报告或承诺达标合格证。",
+    "当前15秒刷新和最多120个联调样本不能代表从投苗至出栏的完整记录。",
+    "未接入全周期归档、标准条款审核、药品休药期及正式报告签发链路。",
+    "环境线索不等于病原检出，不计算发病概率；未检出也必须保留方法与检出限。"
+  ],
+  "evidence_hash": "7f061b1ed692eb2d80bfdf5ccdd54f8d2228b0e09b2f7a386c979ceca1fe77e0"
+}

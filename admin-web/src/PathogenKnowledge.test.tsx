@@ -1,0 +1,46 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { KnowledgeWorkspace, type KnowledgeAssessment } from './PathogenKnowledge'
+const assessment: KnowledgeAssessment = {
+ knowledge_version:'2026.10.09-r1',status:'review',summary:'发现待复核的环境风险线索',mode:'ENVIRONMENT_REFERENCE',evaluation_mode:'ON_REFRESH',checked_at:new Date().toISOString(),gaps:['尚未绑定养殖品种','标定待核验'],actions:['人工复测水样'],findings:[{id:'p1',kind:'pathogen',title:'候选条件命中',point_id:'a',point_name:'测试测点',pathogen_ids:['ich'],review_status:'REVIEW_REQUIRED',sources:['user-water'],detail:'仅供排查，不表示感染',evidence:[{key:'do',label:'溶解氧',value:3,unit:'mg/L',observed_at:new Date().toISOString(),quality:'SUSPECT',calibration_state:'UNVERIFIED',channel_id:'c',point_id:'a'}]}]
+}
+it('searches and filters structural pathogen entries and exposes limitations',()=>{
+ render(<KnowledgeWorkspace stationName="测试基地"/>)
+ fireEvent.change(screen.getByLabelText('类别'),{target:{value:'virus'}})
+ expect(screen.getByText('4 个病原档案')).toBeInTheDocument()
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'IHNV'}})
+ expect(screen.getByText('1 个病原档案')).toBeInTheDocument()
+ expect(screen.getByText(/不能套用细菌或其他病毒高温规则/)).toBeInTheDocument()
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'unknownxxxx'}})
+ expect(screen.getByText(/没有匹配条目/)).toBeInTheDocument()
+})
+it('opens source corrections and separate water sediment and food scope',()=>{
+ render(<KnowledgeWorkspace stationName="测试基地"/>)
+ fireEvent.click(screen.getByRole('button',{name:'水质与底泥指标'}))
+ expect(screen.getByRole('heading',{name:'总氨氮'})).toBeInTheDocument()
+ expect(screen.getByText(/EC不是盐度/)).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'来源与纠错'}))
+ expect(screen.getByText(/编号、年份与名称不匹配/)).toBeInTheDocument()
+ expect(screen.getByText(/17 条原文/)).toBeInTheDocument()
+})
+it('links observed evidence to a pathogen dossier without implying diagnosis',()=>{
+ render(<KnowledgeWorkspace stationName="测试基地" assessment={assessment} deviceSource/>)
+ expect(screen.getByText('候选条件命中')).toBeInTheDocument()
+ fireEvent.click(within(screen.getByLabelText('相关病原排查目录')).getByRole('button',{name:'小瓜虫'}))
+ expect(screen.getByRole('heading',{name:'小瓜虫'})).toBeInTheDocument()
+ expect(screen.getByText(/尚无离线持续通知/)).toBeInTheDocument()
+})
+it.each([{error:'网络中断',deviceSource:true},{error:'',deviceSource:false}])('hides cached findings when unavailable or not device data (%s)',props=>{
+ render(<KnowledgeWorkspace stationName="测试基地" assessment={assessment} {...props}/>)
+ expect(screen.queryByText('候选条件命中')).not.toBeInTheDocument()
+})
+it('rejects an incompatible assessment version',()=>{
+ render(<KnowledgeWorkspace stationName="测试基地" assessment={{...assessment,knowledge_version:'old'}} deviceSource/>)
+ expect(screen.getByRole('alert')).toHaveTextContent('版本不一致')
+ expect(screen.queryByText('候选条件命中')).not.toBeInTheDocument()
+})
+it('expires an old assessment rather than displaying old risk findings',()=>{
+ render(<KnowledgeWorkspace stationName="测试基地" assessment={{...assessment,checked_at:'2020-01-01T00:00:00Z'}} deviceSource/>)
+ expect(screen.getByRole('alert')).toHaveTextContent('分析已过期')
+ expect(screen.queryByText('候选条件命中')).not.toBeInTheDocument()
+})
