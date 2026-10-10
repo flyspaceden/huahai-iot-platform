@@ -916,6 +916,14 @@ class _PostgresAdminCore:
             (Jsonb(_json_value(asdict(session))),),
         )
 
+    def bind_session_context(self, hashed_token: str) -> None:
+        """Bind an already authenticated identity in the calling request task.
+
+        This only propagates worker authentication context. Every protected RPC
+        still authorizes this token against the database in its own transaction.
+        """
+        self._current_token_hash.set(hashed_token)
+
     def resolve_session(self, hashed_token: str, now: datetime) -> SessionResolution:
         value = self._rpc("SELECT admin_rpc.resolve_session(%s, %s)", (hashed_token, now))
         state = SessionState(str(value["state"]))

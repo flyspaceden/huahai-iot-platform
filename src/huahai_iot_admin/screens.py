@@ -120,7 +120,7 @@ def install_screen_routes(
         return response
 
     def actor(request, write=False):
-        principal = require_session(request, csrf=write and request.method not in ("GET", "HEAD"))
+        principal = call(lambda: require_session(request, csrf=write and request.method not in ("GET", "HEAD")))
         expiry = dict(principal.user.role_valid_until)
         roles = {r for r in principal.user.roles if r not in expiry or expiry[r] > now()}
         if not roles & (WRITE_ROLES if write else READ_ROLES):
@@ -139,10 +139,14 @@ def install_screen_routes(
             window.append(tick)
         return principal, roles
 
-    def visible(user, roles, station, *, write=False):
+    def visible(user, roles, station, *, write=False, organizations=None):
         if station.status != "ACTIVE":
             return False
-        organization = repo.get_organization(station.organization_id)
+        organization = (
+            organizations.get(station.organization_id)
+            if organizations is not None
+            else call(lambda: repo.get_organization(station.organization_id))
+        )
         if organization is None or organization.status != "ACTIVE":
             return False
         org_expiry = dict(user.organization_scope_valid_until)
@@ -195,6 +199,22 @@ def install_screen_routes(
             ]
         } | {"station_name": station.name}
 
+    def screen_metadata(station):
+        return {
+            "station_id": station.station_id,
+            "organization_id": station.organization_id,
+            "station_name": station.name,
+            "slug": station.station_id,
+            "status": "ACTIVE",
+            "version": 0,
+            "published_revision_id": None,
+        }
+
+    def directory_state(station):
+        if isinstance(store, PostgresScreenStore):
+            return call(lambda: store.get_for_station(station))
+        return call(lambda: store.get("station", station.station_id))
+
     def initial(station):
         config = ScreenConfig(title=station.name).model_dump()
         profile = call(lambda: store.get("organization", station.organization_id))
@@ -209,15 +229,7 @@ def install_screen_routes(
             config["title"] = station.name
         return {
             "storage_version": 0,
-            "screen": {
-                "station_id": station.station_id,
-                "organization_id": station.organization_id,
-                "station_name": station.name,
-                "slug": station.station_id,
-                "status": "ACTIVE",
-                "version": 0,
-                "published_revision_id": None,
-            },
+            "screen": screen_metadata(station),
             "draft": {"version": 0, "config": config},
             "revisions": [],
             "idempotency": {},
@@ -325,7 +337,11 @@ def install_screen_routes(
     ):
         principal, roles = actor(request)
         rows = []
-        authorized = [s for s in repo.list_stations() if visible(principal.user, roles, s)]
+        organizations = {o.organization_id: o for o in call(repo.list_organizations)}
+        authorized = [
+            s for s in call(repo.list_stations)
+            if visible(principal.user, roles, s, organizations=organizations)
+        ]
         for station in authorized:
             if (
                 (organization_id and station.organization_id != organization_id)
@@ -333,8 +349,10 @@ def install_screen_routes(
                 or (source_type and station.source_type != source_type)
             ):
                 continue
-            can_configure = bool(roles & WRITE_ROLES) and visible(principal.user, roles, station, write=True)
-            state = call(lambda station=station: store.get("station", station.station_id))
+            can_configure = bool(roles & WRITE_ROLES) and visible(
+                principal.user, roles, station, write=True, organizations=organizations
+            )
+            state = directory_state(station)
             if state and (
                 can_configure
                 or (state["screen"]["status"] == "ACTIVE" and state["screen"]["published_revision_id"])
@@ -350,7 +368,7 @@ def install_screen_routes(
                 )
             elif state is None and can_configure:
                 rows.append(
-                    initial(station)["screen"]
+                    screen_metadata(station)
                     | {
                         "station_type": station.station_type,
                         "source_type": station.source_type,
@@ -369,7 +387,7 @@ def install_screen_routes(
                 "filters": {
                     "organizations": [
                         {"organization_id": o.organization_id, "name": o.name}
-                        for o in repo.list_organizations()
+                        for o in organizations.values()
                         if o.organization_id in {s.organization_id for s in authorized}
                     ],
                     "station_types": sorted({s.station_type for s in authorized}),
@@ -707,20 +725,23 @@ def install_screen_routes(
         source_type: str | None = None,
     ):
         principal, roles = actor(request)
+        organizations = {o.organization_id: o for o in call(repo.list_organizations)}
         stations = [
             s
-            for s in repo.list_stations()
-            if visible(principal.user, roles, s)
+            for s in call(repo.list_stations)
+            if visible(principal.user, roles, s, organizations=organizations)
             and (not organization_id or s.organization_id == organization_id)
             and (not station_type or s.station_type == station_type)
             and (not source_type or s.source_type == source_type)
         ]
         eligible = []
         for station in stations:
-            if roles & WRITE_ROLES and visible(principal.user, roles, station, write=True):
+            if roles & WRITE_ROLES and visible(
+                principal.user, roles, station, write=True, organizations=organizations
+            ):
                 eligible.append(station)
                 continue
-            state = call(lambda station=station: store.get("station", station.station_id))
+            state = directory_state(station)
             if state and state["screen"]["status"] == "ACTIVE" and state["screen"]["published_revision_id"]:
                 eligible.append(station)
         stations = eligible

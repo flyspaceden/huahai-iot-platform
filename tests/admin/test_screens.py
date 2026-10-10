@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.models import (
     AdminUser,
     DataTruth,
@@ -95,6 +96,49 @@ def env():
     )
     client = TestClient(app, headers={"X-CSRF-Token": "ok", "Idempotency-Key": "one"})
     return client, current, repo, app
+
+
+@pytest.mark.parametrize("path", ["/screens", "/screen-overview"])
+def test_directory_reads_organizations_once_and_refreshes_scope_next_request(env, monkeypatch, path):
+    client, current, repo, _ = env
+    calls = {"list": 0, "get": 0}
+    original_list = repo.list_organizations
+    original_get = repo.get_organization
+    disabled = False
+
+    def organizations():
+        calls["list"] += 1
+        return [replace(item, status="INACTIVE") if disabled else item for item in original_list()]
+
+    def organization(*args):
+        calls["get"] += 1
+        return original_get(*args)
+
+    monkeypatch.setattr(repo, "list_organizations", organizations)
+    monkeypatch.setattr(repo, "get_organization", organization)
+    result = client.get(P + path)
+    assert result.status_code == 200
+    assert {item["station_id"] for item in result.json()["data"]["items"]} == {"a1", "a2"}
+    assert calls == {"list": 1, "get": 0}
+    disabled = True
+    result = client.get(P + path)
+    assert result.status_code == 200
+    assert result.json()["data"]["items"] == []
+    assert calls == {"list": 2, "get": 0}, "Authorization metadata must not be cached across requests"
+
+
+@pytest.mark.parametrize("path", ["/screens", "/screen-overview"])
+@pytest.mark.parametrize("method", ["list_organizations", "list_stations"])
+def test_directory_preserves_database_permission_failure(env, monkeypatch, path, method):
+    client, _, repo, _ = env
+
+    def denied():
+        raise MetadataRepositoryError(403, "SCOPE_FORBIDDEN", "Permission changed")
+
+    monkeypatch.setattr(repo, method, denied)
+    result = client.get(P + path)
+    assert result.status_code == 403
+    assert result.json()["detail"] == "SCOPE_FORBIDDEN"
 
 
 def publish(client, station="a1", title="A"):

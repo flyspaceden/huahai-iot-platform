@@ -64,6 +64,16 @@ class PostgresScreenStore:
             **self._scope(kind, target),
         )
 
+    def get_for_station(self, station):
+        """Reuse the station read by this request; SQL rechecks its current scope."""
+        return self.repository._protected_rpc(
+            "station.read",
+            "SELECT admin_rpc.screen_get(%s,%s::uuid)",
+            ("station", station.station_id),
+            organization_id=station.organization_id,
+            station_id=station.station_id,
+        )
+
     def save(self, kind, target, expected, state, *, action, reason):
         for attempt in range(3):
             try:

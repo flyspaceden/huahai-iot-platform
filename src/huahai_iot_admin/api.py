@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .aquaculture import install_aquaculture_routes
@@ -658,13 +659,26 @@ def create_admin_app(
             raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
         return Principal(user=resolution.user, session=touched, raw_token=raw_token)
 
+    async def resolve_principal(request: Request, *, csrf: bool = False) -> Principal:
+        # Database session locks must not stop unrelated ASGI requests. Bind the
+        # verified identity in this task after the worker returns: ContextVar
+        # changes made in a worker do not propagate back into the request task.
+        try:
+            principal = await run_in_threadpool(require_session, request, csrf=csrf)
+        except MetadataRepositoryError as exc:
+            raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
+        bind = getattr(repo, "bind_session_context", None)
+        if bind is not None:
+            bind(token_hash(principal.raw_token))
+        return principal
+
     async def authenticated(request: Request) -> Principal:
-        return require_session(request)
+        return await resolve_principal(request)
 
     authenticated_dependency = Depends(authenticated)
 
     async def authenticated_write(request: Request) -> Principal:
-        return require_session(request, csrf=True)
+        return await resolve_principal(request, csrf=True)
 
     write_dependency = Depends(authenticated_write)
 
@@ -1240,7 +1254,7 @@ def create_admin_app(
         return response
 
     @app.post(f"{API_PREFIX}/auth/refresh")
-    async def refresh(request: Request):
+    def refresh(request: Request):
         principal = require_session(request, csrf=True)
         refreshed_at = clock()
         new_raw_token = new_opaque_token()
@@ -1277,7 +1291,7 @@ def create_admin_app(
         return response
 
     @app.post(f"{API_PREFIX}/auth/session/bootstrap")
-    async def bootstrap_session(request: Request):
+    def bootstrap_session(request: Request):
         principal = require_session(request)
         new_csrf = new_opaque_token()
         updated = repo.replace_session_csrf(
@@ -1304,7 +1318,7 @@ def create_admin_app(
         )
 
     @app.post(f"{API_PREFIX}/auth/logout")
-    async def logout(request: Request):
+    def logout(request: Request):
         principal = require_session(request, csrf=True)
         repo.revoke_session(token_hash(principal.raw_token), clock())
         record_event(
@@ -1695,7 +1709,7 @@ def create_admin_app(
         return _success(request, _station_json(item))
 
     @app.get(f"{API_PREFIX}/overview")
-    async def overview(
+    def overview(
         request: Request,
         principal=authenticated_dependency,
         organization_id: str | None = Query(default=None, max_length=128),

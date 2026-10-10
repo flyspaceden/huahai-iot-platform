@@ -89,12 +89,16 @@ async def test_metadata_read_does_not_block_health_and_inherits_auth_context(
     observed: dict[str, object] = {}
 
     def resolve(hashed_token, now):
-        assert threading.get_ident() == event_loop_thread
+        assert threading.get_ident() != event_loop_thread
         result = original_resolve(hashed_token, now)
         # Same place where PostgresAdminRepository.resolve_session writes its
         # request-specific _current_token_hash before a protected RPC read.
         auth_context.set(hashed_token)
         return result
+
+    def bind(hashed_token):
+        assert threading.get_ident() == event_loop_thread
+        auth_context.set(hashed_token)
 
     def slow_read(*args, **kwargs):
         observed["thread"] = threading.get_ident()
@@ -104,6 +108,7 @@ async def test_metadata_read_does_not_block_health_and_inherits_auth_context(
         return original_read(*args, **kwargs)
 
     monkeypatch.setattr(repo, "resolve_session", resolve)
+    monkeypatch.setattr(repo, "bind_session_context", bind, raising=False)
     monkeypatch.setattr(repo, method, slow_read)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         login = await client.post(
@@ -124,6 +129,44 @@ async def test_metadata_read_does_not_block_health_and_inherits_auth_context(
             assert observed["thread"] != event_loop_thread
             assert observed["token"] == token_hash(cookie)
             assert auth_context.get() is None, "Request context must not leak to the caller task"
+        finally:
+            release.set()
+            response = await slow
+        assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["resolve_session", "touch_session"])
+async def test_waiting_for_session_database_lock_does_not_stop_other_requests(method, monkeypatch):
+    user = AdminUser(
+        user_id="lock-admin", login_name="lock-admin", display_name="Lock admin",
+        password_hash=PASSWORD_HASH, roles=frozenset({SystemRole.PLATFORM_SUPER_ADMIN}),
+    )
+    repo = InMemoryAdminRepository.demo(users=[user])
+    app = create_admin_app(
+        repository=repo,
+        settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False),
+        now=lambda: NOW,
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        response = await client.post(f"{API_PREFIX}/auth/login", headers={"Origin": ORIGIN},
+                                    json={"login_name": user.login_name, "password": PASSWORD})
+        assert response.status_code == 200
+        started, release = threading.Event(), threading.Event()
+        original = getattr(repo, method)
+
+        def waiting(*args, **kwargs):
+            started.set()
+            assert release.wait(5), "Authentication blocked the ASGI event loop"
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(repo, method, waiting)
+        slow = asyncio.create_task(client.get(f"{API_PREFIX}/stations"))
+        try:
+            assert await asyncio.to_thread(started.wait, 1)
+            health = await asyncio.wait_for(client.get("/healthz"), timeout=1)
+            assert health.status_code == 200
+            assert not slow.done()
         finally:
             release.set()
             response = await slow
