@@ -104,7 +104,7 @@ export function ScreenView({config,station,snapshot,preview=false,slug,stationDe
   const mergedMetrics=[...metrics]
   visibleChannels.forEach(c=>{if(c.metric_code!=null&&!mergedMetrics.some(m=>m.code===c.metric_code))mergedMetrics.push({code:c.metric_code,name:c.name??String(c.metric_code),unit:c.unit??''})})
   const id=String(stationDetails?.station_id??slug??station)
-  const mappedStation:MappedStation={station_id:id,station_name:station,province:typeof stationDetails?.province==='string'?stationDetails.province:null,city:typeof stationDetails?.city==='string'?stationDetails.city:null,latitude:typeof stationDetails?.latitude==='number'?stationDetails.latitude:null,longitude:typeof stationDetails?.longitude==='number'?stationDetails.longitude:null,data_truth:typeof stationDetails?.data_truth==='string'?stationDetails.data_truth:undefined}
+  const mappedStation:MappedStation={station_id:id,station_name:station,province:typeof stationDetails?.province==='string'?stationDetails.province:null,city:typeof stationDetails?.city==='string'?stationDetails.city:null,latitude:typeof stationDetails?.latitude==='number'?stationDetails.latitude:null,longitude:typeof stationDetails?.longitude==='number'?stationDetails.longitude:null,data_truth:typeof stationDetails?.data_truth==='string'?stationDetails.data_truth:undefined,source_type:typeof stationDetails?.source_type==='string'?stationDetails.source_type:undefined}
   const rows=snapshot?.observations??[],status=snapshot?.module_status??{}
   const recent=rows.filter(row=>Date.now()-Date.parse(String(row.observed_at))>=0&&Date.now()-Date.parse(String(row.observed_at))<3600000).length
   const earlier=rows.filter(row=>Date.now()-Date.parse(String(row.observed_at))>=3600000).length

@@ -344,3 +344,15 @@ it('成功登录广播带本标签标识的身份变化',async()=>{
  await request('/auth/sms/verify',{method:'POST',body:'{}'})
  expect(post).toHaveBeenCalledWith({type:'auth-changed',tabId:expect.any(String)})
 })
+
+it('reads bounded latest pages before deciding whether a base has device data',async()=>{
+ const fetch=vi.fn((input:string)=>{
+  const url=new URL(input,'https://admin.test')
+  expect(url.searchParams.get('station_id')).toBe('own')
+  return Promise.resolve(url.searchParams.has('cursor') ? response([{station_id:'own',original:{source_type:'DEVICE'}}]) : response([{station_id:'own',original:{source_type:'TEST_GENERATOR'}}],200,{'X-Next-Cursor':'next-page'}))
+ })
+ vi.stubGlobal('fetch',fetch)
+ const result=await httpAdapter.read<{station_id:string;original:{source_type:string}}[]>('/telemetry/latest?station_id=own&limit=200')
+ expect(result.map(row=>row.original.source_type)).toEqual(['TEST_GENERATOR','DEVICE'])
+ expect(fetch).toHaveBeenCalledTimes(2)
+})

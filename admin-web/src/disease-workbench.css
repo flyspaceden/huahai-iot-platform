@@ -46,3 +46,13 @@
 .screens-shell .platform-command.appearance-dark .disease-workbench .event button:hover:not(:disabled),
 .screens-shell .platform-command.appearance-dark .disease-workbench .task button:hover:not(:disabled){background:#2e8c72}
 .screens-shell .platform-command.appearance-dark .disease-workbench .error-banner{border-color:var(--red)}
+.water-mode-switch{display:flex;gap:6px;margin:10px 0}.water-mode-switch button[aria-pressed=true]{border-color:var(--pc-green);font-weight:700}
+.screens-shell .platform-command .water-monitor .metric.real-status-breach strong{color:var(--red)}
+.screens-shell .platform-command .water-monitor .metric:is(.real-status-pending,.real-status-quality,.real-status-stale) strong{color:var(--amber)}
+.screens-shell .platform-command .water-rule-editor{margin-top:20px;padding:16px;border:1px solid var(--line);background:var(--surface)}
+.screens-shell .platform-command .water-rule-editor fieldset{margin:12px 0;border:1px solid var(--line);padding:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.screens-shell .platform-command .water-rule-editor fieldset>fieldset{grid-column:1/-1}.screens-shell .platform-command .water-rule-editor label{display:grid;gap:4px;color:var(--ink);font-size:12px}
+.screens-shell .platform-command .water-rule-editor input,.screens-shell .platform-command .water-rule-editor select{width:100%;min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line);padding:7px}
+.screens-shell .platform-command .water-rule-editor input[type=checkbox]{width:auto}.screens-shell .platform-command .water-rule-editor p{font-size:12px;color:var(--sub)}
+.water-monitor-admin .platform-command{padding:0;min-height:0}.screens-shell.water-monitor-admin .platform-command .disease-workbench{height:auto;max-height:none;overflow:visible}.screens-shell.water-monitor-admin .platform-command .disease-workbench .app-shell{min-height:0}
+@media(max-width:760px){.screens-shell .platform-command .water-rule-editor fieldset{grid-template-columns:1fr}}

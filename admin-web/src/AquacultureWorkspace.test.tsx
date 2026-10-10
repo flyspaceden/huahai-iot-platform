@@ -11,7 +11,7 @@ const mount = (allowed = roles) => render(<AquacultureWorkspace station={station
 it('读取真实共享接口并标明来源、基地和大屏链接', async () => {
   mount();await screen.findByText('水体s1 · 黄鳝')
   expect(read).toHaveBeenCalledWith('/aquaculture?station_id=s1')
-  expect(screen.getByText(/数据库演示数据，不代表现场采样/)).toBeInTheDocument()
+  expect(screen.getByText(/下方模拟回放独立显示/)).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '查看新版基地大屏' })).toHaveAttribute('href', '/screens/base/s1')
   expect(screen.getByText('演示第 900 秒 · 生成预警')).toBeInTheDocument()
 })

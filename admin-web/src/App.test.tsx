@@ -63,14 +63,15 @@ describe('管理后台演示', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('切换基地后只展示该基地范围与正确离线状态', async () => {
+  it('切换基地后只展示该基地范围并区分档案停用与联网状态', async () => {
     render(<App />)
     await signIn()
     fireEvent.change(screen.getByLabelText('当前基地'), { target: { value: 'JZ-AQ-01' } })
     expect(await screen.findByRole('heading', { name: '荆州水产试验站' })).toBeInTheDocument()
-    expect(screen.getByText('等待基地接入')).toBeInTheDocument()
+    expect(screen.getByText('等待观测接入')).toBeInTheDocument()
     expect(screen.queryByText('GW-WH-001 · 正常')).not.toBeInTheDocument()
-    expect(screen.getAllByText('离线').length).toBeGreaterThan(0)
+    expect(document.querySelector('.status-band')).toHaveTextContent('已停用')
+    expect(document.querySelector('.status-band')).toHaveTextContent('测试生成数据')
   })
 
   it('水体传感器使用 v2.1 的 412xx 指标编码', async () => {

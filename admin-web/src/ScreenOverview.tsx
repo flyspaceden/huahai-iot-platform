@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import type { MappedStation } from './ScreenMap'
+import { buildScreenDemo, unpublishedTelemetry } from './screenDemo'
 import CommandScreen, { type CommandConfig } from './CommandScreen'
 import type { PlatformChannel, PlatformMetric } from './PlatformTelemetry'
 
@@ -9,8 +10,8 @@ type Station = MappedStation & { organization_id?: string; can_configure?: boole
 type DirectoryResult = { items: Station[]; total: number; filters?: { organizations: { organization_id: string; name: string }[] } }
 type OverviewResult = { items: MappedStation[]; total: number; station_count: number; test_station_count: number; field_station_count: number; unknown_station_count: number; gateway_count: number; sensor_count: number }
 type Bootstrap = { revision: { revision_id: string; config?: CommandConfig }; metrics?: PlatformMetric[]; available_channels?: PlatformChannel[] }
-type Snapshot = { revision_id?: string; observations?: Row[]; alerts?: Row[]; inspections?: Row[]; advice?: Row[]; module_status?: Record<string, string>; retrieved_at?: string }
-type SelectedData = { slug: string; boot: Bootstrap; snapshot: Snapshot; metrics: PlatformMetric[]; channels: PlatformChannel[] }
+type Snapshot = { truth_label?: string; revision_id?: string; observations?: Row[]; alerts?: Row[]; inspections?: Row[]; advice?: Row[]; module_status?: Record<string, string>; retrieved_at?: string }
+type SelectedData = { demo?: boolean; slug: string; boot: Bootstrap; snapshot: Snapshot; metrics: PlatformMetric[]; channels: PlatformChannel[] }
 export default function ScreenOverview({ organizationId }: { organizationId?: string } = {}) {
   const [stations, setStations] = useState<Station[]>([])
   const [overview, setOverview] = useState<OverviewResult | null>(null)
@@ -38,7 +39,7 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
       if (!active) return
       if (directory.total !== summary.total) throw new Error('基地目录正在更新，请重试')
       const screens = new Map(directory.items.map(item => [item.station_id, item]))
-      const authorized = summary.items.flatMap(station => { const item = screens.get(station.station_id); return item ? [{ ...station, slug: item.slug, published_revision_id: item.published_revision_id, organization_id: item.organization_id, can_configure: item.can_configure }] : [] })
+      const authorized = summary.items.flatMap(station => { const item = screens.get(station.station_id); return item ? [{ ...station, source_type: item.source_type ?? station.source_type, slug: item.slug, published_revision_id: item.published_revision_id, organization_id: item.organization_id, can_configure: item.can_configure }] : [] })
       setStations(authorized); setOverview(summary); setTotal(directory.total)
       setOrganizations(directory.filters?.organizations ?? [])
       setSelectedId(current => authorized.some(item => item.station_id === current) ? current : authorized.find(item => item.published_revision_id)?.station_id ?? authorized[0]?.station_id ?? '')
@@ -53,7 +54,23 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     setSelectedData(null); setSelectedError(''); setSelectedBusy(false)
-    if (!selected?.slug || !selected.published_revision_id) return () => { active = false }
+    if (!selected) return () => { active = false }
+    if (!selected.slug || !selected.published_revision_id) {
+      setSelectedBusy(true)
+      const loadUnpublished = async () => {
+        if (!active) return
+        if (document.visibilityState === 'hidden') { timer = setTimeout(() => { void loadUnpublished() }, 30000); return }
+        try {
+          const rows = await adminApi.read<Row[]>('/telemetry/latest?' + new URLSearchParams({ station_id:selected.station_id, limit:'200' }))
+          if (!Array.isArray(rows) || rows.some(row=>row.station_id !== selected.station_id || !row.original || typeof row.original !== 'object' || typeof (row.original as Row).value_text !== 'string' || !Number.isFinite(Date.parse(String(row.observed_at))) || !Number.isInteger(Number(row.metric_code)))) throw new Error('ADMIN_RESPONSE_INVALID')
+          const collected = rows.filter(row=>(row.original as Row).source_type !== 'TEST_GENERATOR')
+          if (active) { setSelectedData(collected.length ? unpublishedTelemetry(selected,collected) : buildScreenDemo(selected)); setSelectedError('') }
+        } catch { if (active) { setSelectedData(null); setSelectedError('本站采集状态暂不可用，请稍后重试。') } }
+        finally { if (active) { setSelectedBusy(false); timer = setTimeout(() => { void loadUnpublished() },30000) } }
+      }
+      void loadUnpublished()
+      return () => { active = false; if (timer) clearTimeout(timer) }
+    }
     setSelectedBusy(true)
     const load = async () => {
       if (!active) return
@@ -66,26 +83,35 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
         const channels = (boot.available_channels ?? []).filter(channel => !refs?.length || refs.some(ref => ref.gateway_id === channel.gateway_id && ref.channel_id === channel.channel_id))
         const metrics = [...(boot.metrics ?? [])]
         channels.forEach(channel => { if (channel.metric_code != null && !metrics.some(metric => metric.code === channel.metric_code)) metrics.push({ code: channel.metric_code, name: channel.name ?? String(channel.metric_code), unit: channel.unit ?? '' }) })
-        if (active) { setSelectedData({ slug: selected.slug!, boot, snapshot, metrics, channels }); setSelectedError('') }
+        if (active) {
+          const metricStatus = snapshot.module_status?.metrics
+          const metricsEnabled = !boot.revision.config?.modules || boot.revision.config.modules.includes('metrics')
+          if (metricsEnabled && !['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED'].includes(metricStatus ?? '') && !snapshot.observations?.length) {
+            const demo = buildScreenDemo(selected)
+            // Only fill the empty metric panel. Preserve real alerts, rules and published settings.
+            setSelectedData({ ...demo, boot, snapshot: { ...snapshot, observations: demo.snapshot.observations, truth_label: 'DEMO 指标 · 非现场采样' } })
+          } else setSelectedData({ slug: selected.slug!, boot, snapshot, metrics, channels })
+          setSelectedError('')
+        }
       } catch { if (active) { setSelectedData(null); setSelectedError('本站数据暂不可用，请稍后重试。') } }
       finally { if (active) { setSelectedBusy(false); timer = setTimeout(() => { void load() }, 30000) } }
     }
     void load()
     return () => { active = false; if (timer) clearTimeout(timer) }
-  }, [selected?.slug, selected?.published_revision_id, retry])
+  }, [selected?.station_id, selected?.slug, selected?.station_type, selected?.published_revision_id, retry])
   // Render only the selected base even before the effect clears an older response.
-  const data = selectedData?.slug === selected?.slug ? selectedData : null
+  const data = selectedData?.slug === (selected?.slug ?? selected?.station_id) ? selectedData : null
   const snapshot = data?.snapshot
   const status = snapshot?.module_status ?? {}
   const published = stations.filter(station => station.published_revision_id)
-  const unavailable = !selected ? '请选择一个授权基地' : !selected.published_revision_id ? '该基地大屏尚未发布；不读取本站观测。' : selectedBusy ? '正在读取本站数据…' : selectedError || (!data ? '本站数据暂不可用' : '')
+  const unavailable = !selected ? '请选择一个授权基地' : selectedBusy ? '正在读取本站数据…' : selectedError || (!data ? '本站数据暂不可用' : '')
   const companyId = organization || selected?.organization_id
   const stat = (label: string, value: string | number, detail: string) => <article><div><span>{label}</span><small>{detail}</small></div><strong>{value}</strong></article>
   const companyName = organizations.find(item=>item.organization_id===(organizationId || organization))?.name
   if (loading) return <main className="screens-main" role="status">正在读取授权基地…</main>
   if (error) return <main className="screens-main" role="alert">{error}<button onClick={()=>setRetry(value=>value+1)}>重新读取</button></main>
   return <CommandScreen scope={organizationId?'company':'platform'} title={organizationId ? `${companyName ?? '授权公司'} · 农业指挥大屏` : '华海AI农业指挥大屏'} stations={stations} selectedId={selectedId} onSelect={setSelectedId} data={data} config={data?.boot.revision.config} unavailable={unavailable}
-    navigation={<>{!organizationId&&<label>公司<select aria-label="筛选公司" value={organization} onChange={event=>{setOrganization(event.target.value);setOffset(0)}}><option value="">全部授权公司</option>{organizations.map(item=><option key={item.organization_id} value={item.organization_id}>{item.name}</option>)}</select></label>}<a href="/screens">基地目录 →</a>{companyId&&<><a href={'/screens/company/'+encodeURIComponent(companyId)}>公司大屏 →</a><a href={'/screens?organization_id='+encodeURIComponent(companyId)}>公司基地目录 →</a></>}{selected?.slug&&selected.published_revision_id&&<a className="command-primary-link" href={'/screens/base/'+encodeURIComponent(selected.slug)}>进入当前基地大屏 ↗</a>}<small>{organizationId?'公司授权范围':'平台授权范围'} · 业务数据仅来自选中基地</small></>}
+    navigation={<>{!organizationId&&<label>公司<select aria-label="筛选公司" value={organization} onChange={event=>{setOrganization(event.target.value);setOffset(0)}}><option value="">全部授权公司</option>{organizations.map(item=><option key={item.organization_id} value={item.organization_id}>{item.name}</option>)}</select></label>}<a href="/screens">基地目录 →</a>{companyId&&<><a href={'/screens/company/'+encodeURIComponent(companyId)}>公司大屏 →</a><a href={'/screens?organization_id='+encodeURIComponent(companyId)}>公司基地目录 →</a></>}{selected?.slug&&selected.published_revision_id&&<a className="command-primary-link" href={'/screens/base/'+encodeURIComponent(selected.slug)}>进入当前基地大屏 ↗</a>}<small>{organizationId?'公司授权范围':'平台授权范围'} · 当前基地{data?.demo?'展示 DEMO 演示数据':'展示已采集数据'}</small></>}
     stats={overview&&<div className="command-kpis" aria-label={organizationId?'当前页公司基地统计':'当前页平台基地统计'}>{stat('授权基地',overview.station_count,`当前页 / 共 ${total} 个`)}{stat('已发布大屏',published.length,'可进入独立基地大屏')}{stat('登记网关',overview.gateway_count,'登记数量，不代表在线')}{stat('登记传感器',overview.sensor_count,'当前页基地档案统计')}{stat('本站待处置提醒',unavailable||status.alerts==='UNAVAILABLE'?'—':status.alerts==='DISABLED'?'未启用':(snapshot?.alerts??[]).length,'仅当前选中基地')}</div>}
     footer={<><nav className="command-base-links" aria-label="已发布基地大屏快捷入口"><strong>已发布基地</strong>{published.map(station=><a key={station.station_id} href={'/screens/base/'+encodeURIComponent(station.slug!)}>{station.station_name} ↗</a>)}{!published.length&&<span>当前页尚无已发布大屏</span>}</nav>{total>100&&<nav className="command-page"><button disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-100))}>上一页基地</button><span>第 {Math.floor(offset/100)+1} 页 · 共 {total} 个</span><button disabled={offset+100>=total} onClick={()=>setOffset(offset+100)}>下一页基地</button></nav>}<span>当前页仅展示授权范围内基地，指标不跨基地汇总</span></>}/>
 }

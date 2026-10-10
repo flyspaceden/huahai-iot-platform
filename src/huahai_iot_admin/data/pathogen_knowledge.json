@@ -1,0 +1,1040 @@
+{
+  "version": "2026.10.09-r1",
+  "title": "病毒病菌／寄生虫知识库",
+  "review_status": "整理候选版；未发布生产诊断规则",
+  "categories": [
+    {
+      "id": "parasite",
+      "name": "寄生虫"
+    },
+    {
+      "id": "bacteria",
+      "name": "细菌"
+    },
+    {
+      "id": "virus",
+      "name": "病毒"
+    }
+  ],
+  "sources": [
+    {
+      "id": "user-water",
+      "title": "水产出口标准大模型（水产品水质指标标准数据库规范）(1).docx",
+      "kind": "用户材料",
+      "status": "部分条款有误；阈值待审核",
+      "locator": "一至四节",
+      "filename": "水产出口标准大模型（水产品水质指标标准数据库规范）(1).docx",
+      "sha256": "d9e6bd59c4227defc063d3903e3d7548e9fdd650ee11c3e584100cf13e71acbd"
+    },
+    {
+      "id": "user-disease",
+      "title": "华海寄生虫／病害预警／处理大模型",
+      "kind": "用户材料",
+      "status": "候选知识；非已验证模型",
+      "locator": "一至六节",
+      "filename": "华海-寄生虫:病害预警:处理大模型-水产病原（寄生虫、细菌、病毒）滋生环境、诱因、文献综述 + 预警大模型建设方案 + 病害处置方案.docx",
+      "sha256": "c775febc819dde0e08e8cb6df89dd63efeac13c950fce59d092df565076053b1"
+    },
+    {
+      "id": "gb11607",
+      "title": "GB 11607-1989 渔业水质标准",
+      "kind": "国家标准",
+      "status": "已核验标准名称及用途；规则条款须另行审核",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=6D05F0255394F993F1824840927F98B0",
+      "locator": "国家标准公开目录"
+    },
+    {
+      "id": "gb11607-text",
+      "title": "渔业水质标准原文",
+      "kind": "官方原文",
+      "status": "已核对表1的pH、溶解氧、非离子氨条款；批次适用性另审",
+      "url": "https://english.mee.gov.cn/Resources/standards/water_environment/quality_standard/200710/W020061027513493926084.pdf",
+      "locator": "水质要求及附录A"
+    },
+    {
+      "id": "fao-monogenea",
+      "title": "FAO 鱼类寄生虫资料：单殖吸虫",
+      "kind": "机构技术资料",
+      "status": "用于生活史纠错；不采用历史药物处方",
+      "url": "https://www.fao.org/4/v9551e/v9551e13.htm",
+      "locator": "Life history and biology"
+    },
+    {
+      "id": "uk-ihn",
+      "title": "英国政府鱼类健康资料：IHN",
+      "kind": "官方技术资料",
+      "status": "用于区分冷水性病毒；不外推全部病毒",
+      "url": "https://www.gov.uk/government/publications/infectious-haematopoietic-necrosis-ihn",
+      "locator": "疾病概况"
+    }
+  ],
+  "entries": [
+    {
+      "id": "ich",
+      "name": "小瓜虫",
+      "latin": "Ichthyophthirius multifiliis",
+      "category": "parasite",
+      "hosts": "淡水鱼，尤其苗种",
+      "temperature": [
+        15,
+        22
+      ],
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "白点、擦身、呼吸异常",
+      "confirmation": "体表／鳃部刮片镜检",
+      "caution": "原材料温区仅为候选；不同虫株及宿主条件会改变发育过程，不能靠升温自行判定清除。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "trichodina",
+      "name": "车轮虫",
+      "latin": "Trichodina spp.",
+      "category": "parasite",
+      "hosts": "鱼类，苗种需重点观察",
+      "temperature": [
+        20,
+        28
+      ],
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "黏液增多、擦身、鳃部异常",
+      "confirmation": "皮肤／鳃部镜检并记录感染强度",
+      "caution": "有机负荷为环境线索，不代表水体中已检出虫体。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "chilodonella",
+      "name": "斜管虫",
+      "latin": "Chilodonella spp.",
+      "category": "parasite",
+      "hosts": "鱼类",
+      "temperature": [
+        20,
+        28
+      ],
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "体表黏液、呼吸异常",
+      "confirmation": "皮肤／鳃部镜检",
+      "caution": "原材料把不同种类合并为20–28℃；存在种间差异，该温区待核验，未命中不代表排除。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "dactylogyrus",
+      "name": "指环虫",
+      "latin": "Dactylogyrus spp.",
+      "category": "parasite",
+      "hosts": "鱼类，鱼苗／幼鱼",
+      "temperature": [
+        18,
+        25
+      ],
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "鳃部异常、游边、呼吸加快",
+      "confirmation": "鳃部镜检、虫种与感染强度鉴定",
+      "caution": "单殖吸虫直接生活史，不应把清除螺或桡足类当成通用必要防治环节。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease",
+        "fao-monogenea"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "gyrodactylus",
+      "name": "三代虫",
+      "latin": "Gyrodactylus spp.",
+      "category": "parasite",
+      "hosts": "鱼类，依虫种匹配宿主",
+      "temperature": [
+        18,
+        25
+      ],
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "体表／鳃部异常、擦身",
+      "confirmation": "皮肤／鳃部镜检",
+      "caution": "直接生活史；不能照搬依赖中间宿主的寄生虫处置。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease",
+        "fao-monogenea"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "lernaea",
+      "name": "锚头鳋",
+      "latin": "Lernaea spp.",
+      "category": "parasite",
+      "hosts": "淡水鱼",
+      "temperature": [
+        20,
+        30
+      ],
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "体表可见附着虫体、局部损伤",
+      "confirmation": "肉眼检查结合显微鉴定",
+      "caution": "寄生桡足类自身有发育阶段；不能把其他桡足类统一写成其中间宿主。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "myxozoa",
+      "name": "黏孢子虫（含原文“粘孢子虫／孢子虫”）",
+      "latin": "Myxozoa",
+      "category": "parasite",
+      "hosts": "鱼类，具体宿主待鉴定",
+      "temperature": null,
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "组织或鳃部异常，表现依种类变化",
+      "confirmation": "镜检、组织病理，必要时分子鉴定",
+      "caution": "范围很广，生活史及中间宿主依种类而异；底泥有机质不能单独证明感染。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "clonorchis",
+      "name": "肝吸虫囊蚴",
+      "latin": "Clonorchis sinensis",
+      "category": "parasite",
+      "hosts": "淡水鱼及食用安全检查",
+      "temperature": null,
+      "conditions": [
+        "水质胁迫",
+        "有机负荷及养殖密度待调查"
+      ],
+      "signs": "鱼体外观不能排除囊蚴",
+      "confirmation": "按适用食品检验方法检查囊蚴",
+      "caution": "纳入产品安全与寄生虫检测档案，不通过DO或pH推断成品检出结果。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "分开使用不同池塘的工具，记录复查结果。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "候选温区，仅作环境线索"
+    },
+    {
+      "id": "aeromonas",
+      "name": "嗜水气单胞菌",
+      "latin": "Aeromonas hydrophila",
+      "category": "bacteria",
+      "hosts": "淡水鱼",
+      "temperature": [
+        22,
+        30
+      ],
+      "conditions": [
+        "温度应激",
+        "低溶氧／水质恶化",
+        "残饵、底泥及密度待调查"
+      ],
+      "signs": "摄食下降、体表或鳃部异常等均不具特异性",
+      "confirmation": "由专业人员选择细菌培养、鉴定及必要的药敏检测",
+      "caution": "原材料22–30℃为细菌组概括，非该菌种经验证发病阈值；检出也须结合菌株、载量、宿主与症状。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "疑似细菌病先采样；是否用药及停药要求由专业人员依适用规定判断。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "组级候选温区，不计算感染概率"
+    },
+    {
+      "id": "veronii",
+      "name": "维氏气单胞菌",
+      "latin": "Aeromonas veronii",
+      "category": "bacteria",
+      "hosts": "淡水鱼",
+      "temperature": [
+        22,
+        30
+      ],
+      "conditions": [
+        "温度应激",
+        "低溶氧／水质恶化",
+        "残饵、底泥及密度待调查"
+      ],
+      "signs": "摄食下降、体表或鳃部异常等均不具特异性",
+      "confirmation": "由专业人员选择细菌培养、鉴定及必要的药敏检测",
+      "caution": "原材料22–30℃为细菌组概括，非该菌种经验证发病阈值；检出也须结合菌株、载量、宿主与症状。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "疑似细菌病先采样；是否用药及停药要求由专业人员依适用规定判断。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "组级候选温区，不计算感染概率"
+    },
+    {
+      "id": "vibrio",
+      "name": "副溶血性弧菌",
+      "latin": "Vibrio parahaemolyticus",
+      "category": "bacteria",
+      "hosts": "海水／咸淡水养殖及产品安全",
+      "temperature": [
+        22,
+        30
+      ],
+      "conditions": [
+        "温度应激",
+        "低溶氧／水质恶化",
+        "残饵、底泥及密度待调查"
+      ],
+      "signs": "摄食下降、体表或鳃部异常等均不具特异性",
+      "confirmation": "由专业人员选择细菌培养、鉴定及必要的药敏检测",
+      "caution": "原材料22–30℃为细菌组概括，非该菌种经验证发病阈值；检出也须结合菌株、载量、宿主与症状。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "疑似细菌病先采样；是否用药及停药要求由专业人员依适用规定判断。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "组级候选温区，不计算感染概率"
+    },
+    {
+      "id": "cholerae",
+      "name": "霍乱弧菌",
+      "latin": "Vibrio cholerae",
+      "category": "bacteria",
+      "hosts": "水体与产品卫生检测",
+      "temperature": null,
+      "conditions": [
+        "温度应激",
+        "低溶氧／水质恶化",
+        "残饵、底泥及密度待调查"
+      ],
+      "signs": "摄食下降、体表或鳃部异常等均不具特异性",
+      "confirmation": "由专业人员选择细菌培养、鉴定及必要的药敏检测",
+      "caution": "原材料22–30℃为细菌组概括，非该菌种经验证发病阈值；检出也须结合菌株、载量、宿主与症状。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "疑似细菌病先采样；是否用药及停药要求由专业人员依适用规定判断。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "组级候选温区，不计算感染概率"
+    },
+    {
+      "id": "streptococcus",
+      "name": "链球菌",
+      "latin": "Streptococcus spp.",
+      "category": "bacteria",
+      "hosts": "鱼类，需结合菌种及宿主",
+      "temperature": [
+        22,
+        30
+      ],
+      "conditions": [
+        "温度应激",
+        "低溶氧／水质恶化",
+        "残饵、底泥及密度待调查"
+      ],
+      "signs": "摄食下降、体表或鳃部异常等均不具特异性",
+      "confirmation": "由专业人员选择细菌培养、鉴定及必要的药敏检测",
+      "caution": "原材料22–30℃为细菌组概括，非该菌种经验证发病阈值；检出也须结合菌株、载量、宿主与症状。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "疑似细菌病先采样；是否用药及停药要求由专业人员依适用规定判断。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "组级候选温区，不计算感染概率"
+    },
+    {
+      "id": "edwardsiella",
+      "name": "爱德华氏菌",
+      "latin": "Edwardsiella spp.",
+      "category": "bacteria",
+      "hosts": "鱼类，需结合菌种及宿主",
+      "temperature": [
+        22,
+        30
+      ],
+      "conditions": [
+        "温度应激",
+        "低溶氧／水质恶化",
+        "残饵、底泥及密度待调查"
+      ],
+      "signs": "摄食下降、体表或鳃部异常等均不具特异性",
+      "confirmation": "由专业人员选择细菌培养、鉴定及必要的药敏检测",
+      "caution": "原材料22–30℃为细菌组概括，非该菌种经验证发病阈值；检出也须结合菌株、载量、宿主与症状。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "疑似细菌病先采样；是否用药及停药要求由专业人员依适用规定判断。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "组级候选温区，不计算感染概率"
+    },
+    {
+      "id": "gcrv",
+      "name": "草鱼出血病病毒",
+      "latin": "GCRV",
+      "category": "virus",
+      "hosts": "草鱼等，须核对具体病毒及宿主",
+      "temperature": null,
+      "conditions": [
+        "宿主及苗种来源",
+        "接触史、水源与工具传播",
+        "环境应激仅为辅助线索"
+      ],
+      "signs": "异常死亡、摄食及体表变化须结合宿主和流行病学调查",
+      "confirmation": "按病原及样本类型选择经验证的PCR／RT-PCR等实验室方法",
+      "caution": "材料未提供可核验的特异数值规则；不从通用水质阈值推断病毒检出或爆发。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "避免池塘间工具和水源交叉传播；异常死亡及时报告并接受专业调查。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "无可执行特异温区，需病原检测"
+    },
+    {
+      "id": "ihnv",
+      "name": "传染性造血器官坏死病毒",
+      "latin": "IHNV",
+      "category": "virus",
+      "hosts": "以易感鲑鳟类为主",
+      "temperature": null,
+      "conditions": [
+        "宿主及苗种来源",
+        "接触史、水源与工具传播",
+        "环境应激仅为辅助线索"
+      ],
+      "signs": "异常死亡、摄食及体表变化须结合宿主和流行病学调查",
+      "confirmation": "按病原及样本类型选择经验证的PCR／RT-PCR等实验室方法",
+      "caution": "IHN常在8–15℃发生，不能套用细菌或其他病毒高温规则；此资料只用于知识说明。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "避免池塘间工具和水源交叉传播；异常死亡及时报告并接受专业调查。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease",
+        "uk-ihn"
+      ],
+      "rule_status": "无可执行特异温区，需病原检测"
+    },
+    {
+      "id": "ipnv",
+      "name": "传染性胰腺坏死病毒",
+      "latin": "IPNV",
+      "category": "virus",
+      "hosts": "易感鱼种，须核对具体宿主",
+      "temperature": null,
+      "conditions": [
+        "宿主及苗种来源",
+        "接触史、水源与工具传播",
+        "环境应激仅为辅助线索"
+      ],
+      "signs": "异常死亡、摄食及体表变化须结合宿主和流行病学调查",
+      "confirmation": "按病原及样本类型选择经验证的PCR／RT-PCR等实验室方法",
+      "caution": "材料未提供可核验的特异数值规则；不从通用水质阈值推断病毒检出或爆发。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "避免池塘间工具和水源交叉传播；异常死亡及时报告并接受专业调查。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "无可执行特异温区，需病原检测"
+    },
+    {
+      "id": "wssv",
+      "name": "白斑综合征病毒",
+      "latin": "WSSV",
+      "category": "virus",
+      "hosts": "易感甲壳类，包括养殖虾",
+      "temperature": null,
+      "conditions": [
+        "宿主及苗种来源",
+        "接触史、水源与工具传播",
+        "环境应激仅为辅助线索"
+      ],
+      "signs": "异常死亡、摄食及体表变化须结合宿主和流行病学调查",
+      "confirmation": "按病原及样本类型选择经验证的PCR／RT-PCR等实验室方法",
+      "caution": "材料未提供可核验的特异数值规则；不从通用水质阈值推断病毒检出或爆发。",
+      "actions": [
+        "核对探头、采样时间并人工复测水样。",
+        "观察摄食、游动、鳃部和死亡变化，记录池塘及批次。",
+        "异常持续或出现症状时联系水生动物诊疗人员，按其要求采样送检。",
+        "避免池塘间工具和水源交叉传播；异常死亡及时报告并接受专业调查。"
+      ],
+      "sources": [
+        "user-water",
+        "user-disease"
+      ],
+      "rule_status": "无可执行特异温区，需病原检测"
+    },
+    {
+      "id": "salmonella",
+      "name": "沙门氏菌",
+      "latin": "Salmonella spp.",
+      "category": "bacteria",
+      "hosts": "水产品加工／成品卫生检查",
+      "temperature": null,
+      "conditions": [
+        "生产加工卫生、冷链及检验计划"
+      ],
+      "signs": "感官正常不代表食品检验合格",
+      "confirmation": "按产品类别及出口目的地要求开展实验室检验",
+      "caution": "属于本次材料中的成品检测对象，不作为塘口传感器可识别的感染风险。",
+      "actions": [
+        "核对成品批次、检测方法和目的地要求，留存检测报告。"
+      ],
+      "sources": [
+        "user-water"
+      ],
+      "rule_status": "实验室检测对象"
+    },
+    {
+      "id": "staph",
+      "name": "金黄色葡萄球菌",
+      "latin": "Staphylococcus aureus",
+      "category": "bacteria",
+      "hosts": "水产品加工／成品卫生检查",
+      "temperature": null,
+      "conditions": [
+        "生产加工卫生、冷链及检验计划"
+      ],
+      "signs": "感官正常不代表食品检验合格",
+      "confirmation": "按产品类别及出口目的地要求开展实验室检验",
+      "caution": "属于本次材料中的成品检测对象，不作为塘口传感器可识别的感染风险。",
+      "actions": [
+        "核对成品批次、检测方法和目的地要求，留存检测报告。"
+      ],
+      "sources": [
+        "user-water"
+      ],
+      "rule_status": "实验室检测对象"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "water_temp",
+      "name": "水温",
+      "medium": "塘内水体",
+      "proposed": "20～30℃",
+      "unit": "℃",
+      "collection": "在线探头",
+      "note": "不同宿主、病原、阶段适温不同，不能作为统一合格区间。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "ph",
+      "name": "pH",
+      "medium": "塘内水体",
+      "proposed": "6.5～8.5",
+      "unit": "无量纲",
+      "collection": "在线探头",
+      "note": "候选生产参考；不是每个物种的最适区间。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "do",
+      "name": "溶解氧",
+      "medium": "塘内水体",
+      "proposed": "≥5；育苗≥6",
+      "unit": "mg/L",
+      "collection": "在线探头",
+      "note": "瞬时值不能代表具有时间统计要求的标准符合性。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "tan",
+      "name": "总氨氮",
+      "medium": "塘内水体",
+      "proposed": "≤0.2",
+      "unit": "mg/L，计量基准待核验",
+      "collection": "传感器或实验室",
+      "note": "总氨、氨氮和非离子氨必须区分；不得直接与非离子氨限值比较。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "nitrite",
+      "name": "亚硝酸盐氮",
+      "medium": "塘内水体",
+      "proposed": "≤0.1",
+      "unit": "mg/L，以N计待核验",
+      "collection": "传感器或实验室",
+      "note": "区分NO₂-N与NO₂⁻，未经确认不换算。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "nitrate",
+      "name": "硝酸盐",
+      "medium": "塘内水体",
+      "proposed": "≤20",
+      "unit": "mg/L，计量基准待核验",
+      "collection": "实验室或专用设备",
+      "note": "原文未明确以N还是NO₃⁻计。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "tp",
+      "name": "总磷",
+      "medium": "塘内水体",
+      "proposed": "≤0.2",
+      "unit": "mg/L",
+      "collection": "实验室",
+      "note": "不由EC或土壤磷探头推算。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "tn",
+      "name": "总氮",
+      "medium": "塘内水体",
+      "proposed": "≤2.0",
+      "unit": "mg/L",
+      "collection": "实验室",
+      "note": "不由EC或土壤氮探头推算。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "salinity",
+      "name": "盐度",
+      "medium": "塘内水体",
+      "proposed": "淡水0；咸淡水5～15",
+      "unit": "‰",
+      "collection": "专用探头／实验室",
+      "note": "按品种和阶段匹配；EC不是盐度，无核验模型不转换。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "water-count",
+      "name": "菌落总数／大肠菌群",
+      "medium": "塘内水体",
+      "proposed": "≤10⁴／≤100",
+      "unit": "CFU/mL",
+      "collection": "实验室",
+      "note": "原文数值及方法待核验，不能称为GB11607的通用强制要求。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "pathogen",
+      "name": "细菌／病毒／寄生虫检出",
+      "medium": "塘水、鱼体、鳃、内脏",
+      "proposed": "原文含“不得检出”及感染强度分级",
+      "unit": "方法与检出限须记录",
+      "collection": "镜检／培养／分子检测",
+      "note": "分开记录检出、感染、确诊；数值不能由理化探头提供。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "sediment-ph",
+      "name": "底泥pH",
+      "medium": "塘底底泥",
+      "proposed": "6.0～8.5",
+      "unit": "无量纲",
+      "collection": "底泥采样",
+      "note": "水体pH与底泥pH不是同一介质。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "sediment-organic",
+      "name": "底泥有机质",
+      "medium": "塘底底泥",
+      "proposed": "20～40",
+      "unit": "g/kg",
+      "collection": "底泥采样",
+      "note": "候选经验范围，干基／湿基及方法须确认。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "sediment-n",
+      "name": "底泥总氮",
+      "medium": "塘底底泥",
+      "proposed": "≤1.5",
+      "unit": "g/kg",
+      "collection": "底泥采样",
+      "note": "不能套用水体总氮或土壤探头估算值。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "sediment-p",
+      "name": "底泥总磷",
+      "medium": "塘底底泥",
+      "proposed": "≤0.8",
+      "unit": "g/kg",
+      "collection": "底泥采样",
+      "note": "须核对底泥条件与检测口径。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "metals",
+      "name": "重金属",
+      "medium": "底泥／成品",
+      "proposed": "原文引用农用地风险筛选值",
+      "unit": "逐元素及介质记录",
+      "collection": "实验室",
+      "note": "GB15618农用地标准不可直接充当塘底或鱼肉通用限值。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "food",
+      "name": "成品微生物、囊蚴、药残",
+      "medium": "成品水产品",
+      "proposed": "按产品与出口目的地核验",
+      "unit": "按检测项目记录",
+      "collection": "实验室",
+      "note": "GB11607不能作为成品渔药残留／重金属合格依据。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "id": "sediment-pathogen",
+      "name": "底泥病原与微生物",
+      "medium": "塘底底泥",
+      "proposed": "原文无可验证数值阈值",
+      "unit": "菌落计数／检出／载量",
+      "collection": "底泥采样及实验室",
+      "note": "芽孢杆菌不能不区分菌株就统一视为致病菌；病毒在环境中存留不等于在底泥自主繁殖。",
+      "status": "用户材料候选，待适用性审核",
+      "sources": [
+        "user-water"
+      ]
+    }
+  ],
+  "corrections": [
+    {
+      "claim": "GB 11607-2021《食品安全国家标准 水产品》",
+      "resolution": "编号、年份与名称不匹配。官方目录为GB 11607-1989《渔业水质标准》。",
+      "sources": [
+        "user-water",
+        "gb11607"
+      ]
+    },
+    {
+      "claim": "GB18596可直接作为水产养殖尾水标准",
+      "resolution": "材料所列名称是畜禽养殖业污染物排放标准，不能直接外推水产尾水；应按所在地及排放对象另核。",
+      "sources": [
+        "user-water"
+      ]
+    },
+    {
+      "claim": "总氨≤0.2可替代非离子氨判断",
+      "resolution": "两者计量对象不同。缺pH、水温、盐度和适用公式时，不计算非离子氨。",
+      "sources": [
+        "user-water",
+        "gb11607-text"
+      ]
+    },
+    {
+      "claim": "所有寄生虫均依赖螺、桡足类等中间宿主",
+      "resolution": "生活史须逐种建档；指环虫和三代虫属于直接生活史，不能套用统一中间宿主处理。",
+      "sources": [
+        "user-disease",
+        "fao-monogenea"
+      ]
+    },
+    {
+      "claim": "传感器预测未来7天发病概率／自动保险及信用评分",
+      "resolution": "材料仅提出能力目标；当前无校准样本、模型验证或业务授权，不生成概率或修改保险与信用。",
+      "sources": [
+        "user-disease"
+      ]
+    },
+    {
+      "claim": "固定减料30%、每次换水15%～20%、微生物或合成生物制剂治疗",
+      "resolution": "保留为原文待审建议，不做自动处方。应依据品种、症状、水源、实际水质及专业诊疗意见制定措施。",
+      "sources": [
+        "user-disease"
+      ]
+    }
+  ],
+  "references": [
+    {
+      "title": "中国水产科学研究院。淡水养殖鱼类寄生虫病流行规律与环境驱动因子研究 [J]. 水产学报，2021,45 (06):921-934.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "农业农村部渔业渔政管理局。中国水产养殖病害监测年报（2022–2024）.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "张永安，等。淡水养殖细菌性疾病与水体微生态环境关联性研究 [J]. 水生生物学报，2022,46 (09):1320-1330.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "王庆，等。鱼类病毒病环境诱发机制研究进展 [J]. 微生物学报，2023.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "黄志斌。土塘养殖寄生虫生活史及预警指标体系构建 [D]. 华中农业大学，2023.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "Bondad-Reantaso M G. Aquatic animal diseases and risk factors in pond aquaculture[J]. Journal of Fish Diseases,2018.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "Peeler E J. Environmental drivers of parasite outbreaks in freshwater aquaculture[J]. Aquaculture,2020.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "Suttle C A. Viral ecology in aquatic sediment and water column[J]. Nature Reviews Microbiology,2019.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "Martinez-Porchas M. Machine learning for early warning of aquaculture diseases[J]. Aquaculture Reports,2022.",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "GB/T 36787 水产养殖病害测报规范",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "NY/T 5361 无公害农产品 淡水养殖产地环境条件",
+      "status": "原文书目线索，作者／题名／版本／可检索性待核验",
+      "source": "user-disease"
+    },
+    {
+      "title": "GB 11607-2021 食品安全国家标准 水产品",
+      "status": "原文标准引用，名称／版本／适用介质待核验",
+      "source": "user-water"
+    },
+    {
+      "title": "GB 15618-2018 土壤环境质量 农用地土壤污染风险管控标准",
+      "status": "原文标准引用，名称／版本／适用介质待核验",
+      "source": "user-water"
+    },
+    {
+      "title": "GB 3838-2002 地表水环境质量标准",
+      "status": "原文标准引用，名称／版本／适用介质待核验",
+      "source": "user-water"
+    },
+    {
+      "title": "GB 18596-2001 畜禽养殖业污染物排放标准",
+      "status": "原文标准引用，名称／版本／适用介质待核验",
+      "source": "user-water"
+    },
+    {
+      "title": "NY 5051-2001 无公害食品 淡水养殖水质标准",
+      "status": "原文标准引用，名称／版本／适用介质待核验",
+      "source": "user-water"
+    },
+    {
+      "title": "NY/T 5361-2016 无公害农产品 淡水养殖产地环境条件",
+      "status": "原文标准引用，名称／版本／适用介质待核验",
+      "source": "user-water"
+    }
+  ],
+  "boundaries": [
+    "环境线索不等于病原检出或感染诊断。",
+    "用户材料温区只作可解释参考，不输出发病概率。",
+    "当前按页面刷新评价；页面关闭后不保证持续通知。",
+    "用药、休药期、出口合格结论需专业判断及适用检验依据。"
+  ],
+  "national_clauses": [
+    {
+      "id": "gb-ph",
+      "standard": "GB 11607-1989",
+      "clause": "3.1 表1 项目4（官方PDF第2页）",
+      "metric": "pH",
+      "requirement": "淡水6.5～8.5；海水7.0～8.5",
+      "unit": "无量纲",
+      "scope": "先确认淡水／海水及监测代表性",
+      "evaluation": "当前水体类型和全周期样本未绑定，不能给出批次符合性结论",
+      "source": "gb11607-text"
+    },
+    {
+      "id": "gb-do",
+      "standard": "GB 11607-1989",
+      "clause": "3.1 表1 项目5（官方PDF第2页）",
+      "metric": "溶解氧",
+      "requirement": "连续24小时中16小时以上须大于5 mg/L，其余任何时候不得低于3 mg/L；鲑科鱼类冰封期其余任何时候不得低于4 mg/L",
+      "unit": "mg/L",
+      "scope": "按连续时段、特殊对象及测量覆盖评价；大于5与大于等于5不同",
+      "evaluation": "当前联调窗口不足24小时，不能把瞬时≥5判作国标符合",
+      "source": "gb11607-text"
+    },
+    {
+      "id": "gb-nh3",
+      "standard": "GB 11607-1989",
+      "clause": "3.1 表1 项目19及附录A（官方PDF第2、4页）",
+      "metric": "非离子氨",
+      "requirement": "≤0.02 mg/L",
+      "unit": "mg/L（非离子氨）",
+      "scope": "不能用总氨／氨氮传感器值直接比较；如换算须核验公式与输入",
+      "evaluation": "待适用检测证据；当前未由EC、土壤N或总氨推算",
+      "source": "gb11607-text"
+    }
+  ]
+}

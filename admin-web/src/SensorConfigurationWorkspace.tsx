@@ -33,6 +33,9 @@ export function usableConfiguration(value: unknown): value is CollectionConfig {
 }
 const errorText = (error: unknown) => {
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
+  if (code === 'CONFIG_METRIC_STATION_MISMATCH') return '已启用指标不适用于当前基地类别。请核对基地类别，或停用不匹配的通道后重新检查；本次未发布，不会修改正在采集的配置。'
+  if (code === 'CONFIG_METRIC_UNAVAILABLE') return '已启用指标尚未获准入库。请先核对指标登记状态；本次未发布，不会修改正在采集的配置。'
+  if (code === 'CONFIG_METRIC_UNIT_MISMATCH') return '模板单位与登记指标不一致。请在型号模板中审核单位与换算后，再发布新版本；本次采集配置未发布。'
   if (code === 'DEVICE_PROFILE_NOT_VERIFIED') return '这台盒子尚未完成首次通用程序安装与能力登记；原采集不受影响。登记后即可在后台新增传感器。'
   if (code === 'MODBUS_ADDRESS_CONFLICT') return '同一总线上的地址已被占用。请先核对新探头的实际地址，后台不会自动改写探头地址。'
   if (/CAPACITY_EXCEEDED|BUS_COUNT_UNSUPPORTED/.test(code)) return '配置超过这台盒子已验证的容量或通信预算，请减少通道、延长周期或使用另一台盒子。'
@@ -212,7 +215,11 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     if (!preview || lock.current) return
     lock.current = true; setBusy(true); setError('')
     try { await adminApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: preview.target, expected_revision: edit.revision }, { idempotencyKey: requestKey.current }); onSaved() }
-    catch (reason) { setError(errorText(reason) + '结果不确定时请使用同一保存按钮重试，不要另建传感器。') }
+    catch (reason) {
+      const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
+      const admissionRejected = ['CONFIG_METRIC_STATION_MISMATCH', 'CONFIG_METRIC_UNAVAILABLE', 'CONFIG_METRIC_UNIT_MISMATCH'].includes(code)
+      setError(errorText(reason) + (admissionRejected ? '' : '结果不确定时请使用同一保存按钮重试，不要另建传感器。'))
+    }
     finally { lock.current = false; setBusy(false) }
   }
   return <AssetDialog title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
