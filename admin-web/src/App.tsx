@@ -15,7 +15,7 @@ import { AquacultureWorkspace } from './AquacultureWorkspace'
 import MqttWorkspace from './MqttWorkspace'
 import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
 import SensorInventoryWorkspace from './SensorInventoryWorkspace'
-import SensorTemplateWorkspace from './SensorTemplateWorkspace'
+import SensorOnboardingWorkspace from './SensorOnboardingWorkspace'
 import GatewayApplicationWorkspace from './GatewayApplicationWorkspace'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import GatewayOnboardingPortal from './GatewayOnboardingPortal'
@@ -46,7 +46,7 @@ const sessionEnded = (reason: unknown) => {
 const nav: Array<{ group: string; entries: Array<[Page, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
   { group: '组织与权限', entries: [['identity', '用户、角色与会话'], ['organizations', '经营主体']] },
-  { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['gateway-onboarding', '新增网关接入'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '传感器型号模板'], ['gateway-apps', '采集程序升级']] },
+  { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['gateway-onboarding', '新增网关接入'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '接入新传感器'], ['gateway-apps', '采集程序升级']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
   { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
@@ -640,7 +640,6 @@ function RecoveryPage({ items, jobs, roles, onRefresh, onDetail }: { items: Admi
 
 function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh }: { data: AdminSnapshot; user: AuthenticatedUser; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void; onMfaCompleted: () => void }) {
   const [page, setPage] = useState<Page>(() => new URLSearchParams(window.location.search).get('workspace') === 'stations' ? 'stations' : 'overview')
-  const [onboardingTemplate, setOnboardingTemplate] = useState('')
   const [stationCode, setStationCode] = useState(data.stations[0]?.code ?? '')
   const [detail, setDetail] = useState<Detail>(null)
   const [plans, setPlans] = useState(data.feedingPlans)
@@ -709,14 +708,14 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   ) : page === 'mqtt' ? (
     <MqttWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensor-config' ? (
-    <SensorConfigurationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} metrics={data.protocolMetrics} preferredTemplateKey={onboardingTemplate} />
+    <SensorConfigurationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} metrics={data.protocolMetrics} />
   ) : page === 'sensor-templates' ? (
-    <SensorTemplateWorkspace station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} gateways={scopedData.gateways} onConfigure={value => { setOnboardingTemplate(value); setPage('sensor-config') }} />
+    <SensorOnboardingWorkspace key={`onboarding-${selectedStation?.id}`} station={selectedStation} metrics={data.protocolMetrics} roles={user.roles} gateways={scopedData.gateways} onInventory={() => setPage('sensors')} />
   ) : page === 'gateway-apps' ? (
     <GatewayApplicationWorkspace station={selectedStation} gateways={scopedData.gateways} roles={user.roles} />
   ) : page === 'sensors' ? (
     <><DemoCapabilities key={selectedStation?.code} station={selectedStation} telemetry={scopedData.telemetry} />
-    <SensorInventoryWorkspace key={`sensors-${selectedStation?.code}`} station={selectedStation} data={data} roles={user.roles} onRefresh={onRefresh} legacyMaintenance={key => { const sensor = data.sensors.find(s => s.code === key); return sensor && <><MutationPanel title="变更传感器状态" path={`/sensors/${encodeURIComponent(key)}/transition`} version={sensor.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="改变所选传感器档案状态" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} /><CalibrationWorkspace sensor={sensor} roles={user.roles} onRefresh={onRefresh} /></> }} />
+    <SensorInventoryWorkspace onAdd={() => setPage('sensor-templates')} key={`sensors-${selectedStation?.code}`} station={selectedStation} data={data} roles={user.roles} onRefresh={onRefresh} legacyMaintenance={key => { const sensor = data.sensors.find(s => s.code === key); return sensor && <><MutationPanel title="变更传感器状态" path={`/sensors/${encodeURIComponent(key)}/transition`} version={sensor.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="改变所选传感器档案状态" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} /><CalibrationWorkspace sensor={sensor} roles={user.roles} onRefresh={onRefresh} /></> }} />
     </>
   ) : page === 'batches' ? (
     <AssetWorkspace key={`batches-${selectedStation?.code}`} kind="batches" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} />

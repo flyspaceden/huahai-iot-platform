@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import type { Gateway, ProtocolMetric, Station } from './types'
@@ -11,6 +12,7 @@ type Evidence = { evidence_id: string; kind: string; source_ref: string; sha256:
 type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Evidence[]; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string; source_evidence_id?: string | null }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
 type Published = { organization_id: string; model_name: string; manufacturer: string; template: SensorTemplate }
 type Catalog = { published: Published[]; drafts: Draft[] }
+export type { Draft, Published, Catalog }
 type Block = SensorTemplate['blocks'][number]
 type ReviewField = { label: string; value: string; page: number; source: string }
 export function reviewFields(value: unknown): ReviewField[] {
@@ -41,11 +43,12 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
   const editorRequest = useRef(0)
   const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
   useEffect(() => {
-    let active = true; scopeGeneration.current++; setCatalog(null); setError(''); setEditor(null)
+    let active = true; setError('')
     if (!station?.organizationId || adminApi.mode !== 'api') return
     adminApi.read<Catalog>(`/sensor-model-templates?organization_id=${encodeURIComponent(station.organizationId)}`).then(value => { if (active) setCatalog(value) }).catch(reason => { if (active) setError(describeError(reason)) })
     return () => { active = false }
   }, [station?.organizationId, refresh])
+  useEffect(() => { scopeGeneration.current++; editorRequest.current++; setCatalog(null); setEditor(null) }, [station?.organizationId])
   const published = catalog?.published.filter(p => p.organization_id === station?.organizationId) ?? []
   const drafts = catalog?.drafts.filter(d => d.organization_id === station?.organizationId && d.status === 'DRAFT') ?? []
   const openDraft = async (draftId: string) => {
@@ -57,7 +60,7 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
   return <section className="page-section collection-workspace">
     <header className="page-title"><div><h1>传感器型号模板</h1><p>上传说明书 → 核对候选和原文 → 现场只读试采 → 发布型号 → 选择盒子与测点 → 核对回执和入库。发布模板不等于完成现场标定。</p></div><button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新模板</button></header>
     {error && <p role="alert" className="form-error">{error}</p>}
-    {station?.organizationId && <SensorDocumentUploader key={station.organizationId} organizationId={station.organizationId} canEdit={canEdit} onDraft={draftId => { void openDraft(draftId) }} />}
+    {station?.organizationId && <SensorDocumentUploader key={station.organizationId} organizationId={station.organizationId} canEdit={canEdit} onParsed={() => setRefresh(v => v + 1)} onDraft={draftId => { void openDraft(draftId) }} />}
     <div className="collection-heading"><h2>已发布型号</h2><button className="primary" disabled={!canEdit || !catalog || !station?.organizationId} onClick={() => { editorRequest.current++; setEditor({}) }}>手工建立模板</button></div>
     <div className="table-frame"><table><thead><tr><th>厂家 / 型号</th><th>版本</th><th>采集指标</th><th>操作</th></tr></thead><tbody>{published.map(item => <tr key={`${item.template.template_id}:${item.template.version}`}><td>{item.manufacturer} / {item.model_name}</td><td>{item.template.version}</td><td>{item.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key} (${o.unit})`).join('、')}</td><td><button className="secondary" disabled={!canEdit} onClick={() => { editorRequest.current++; setEditor({ published: item }) }}>建立新版本</button> {onConfigure && <button className="secondary" disabled={!canEdit} onClick={() => onConfigure(`${item.template.template_id}:${item.template.version}`)}>配置到盒子</button>}</td></tr>)}</tbody></table></div>
     <h2 className="collection-heading">待核对草稿</h2>{drafts.map(draft => <div className="mutation-panel" key={draft.draft_id}><strong>{draft.manufacturer} / {draft.model_name}</strong><p>{draft.unresolved_issues.length ? `有 ${draft.unresolved_issues.length} 项待解决问题` : '等待来源与样例确认'}</p><button className="secondary" disabled={!canEdit} onClick={() => { void openDraft(draft.draft_id) }}>核对草稿</button></div>)}
@@ -66,7 +69,9 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
   </section>
 }
 
-function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone, onPublished }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void; onPublished: (templateKey: string) => void }) {
+function InlineReview({ children, onClose }: { children: ReactNode; title: string; onClose: () => void }) { return <div className="onboarding-review"><button className="text-button" onClick={onClose}>返回说明书与型号选择</button>{children}</div> }
+
+export function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone, onPublished, inline = false }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void; onPublished: (templateKey: string) => void; inline?: boolean }) {
   const base = usableTemplate(draft?.candidate) ?? published?.template
   const templateId = useRef(base?.template_id ?? draft?.template_id ?? id())
   const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
@@ -152,8 +157,10 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
     }
     return () => { active = false }
   }, [sourceIds])
-  return <AssetDialog title="核对传感器读取模板" onClose={() => { if (!busy) onClose() }}>
-    <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>
+  const Wrapper = inline ? InlineReview : AssetDialog
+  const publishBlocker = busy ? '正在处理，请等待结果。' : dirty && (!manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()) ? '展开“核对和修改协议字段”，补齐厂家、型号、来源和操作人核对依据，再保存草稿。' : dirty ? '先保存修改，再核对样例解码结果。' : !saved ? '先保存草稿。' : issues.trim() ? '仍有待解决问题；核对原文后逐项处理，不能直接发布。' : !confirmed ? '确认已核对协议、倍率和样例后才可发布。' : ''
+  return <Wrapper title="核对传感器读取模板" onClose={() => { if (!busy && (!inline || !dirty || window.confirm('有未保存的核对修改。返回会放弃这些修改，已保存的草稿和原文仍保留。确定返回？'))) onClose() }}>
+    {inline ? <section className="onboarding-result" aria-label="当前识别结果"><h2>{modelName || '型号待确认'}</h2><p>{outputs.length ? `已整理 ${outputs.length} 个测量指标，请先核对以下指标。` : '尚未生成完整指标规则。请对照原文补齐，不会自动发布。'}</p>{outputs.length > 0 && <ul>{outputs.map(output => <li key={output.channel_key}>{metrics.find(m => Number(m.code) === output.metric_code)?.name ?? `指标 ${output.metric_code}`}（{output.unit}）</li>)}</ul>}{issues.trim() && <details open><summary>待解决 {issues.split('\n').filter(v => v.trim()).length} 项问题</summary><ul>{issues.split('\n').filter(v => v.trim()).map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}</section> : <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>}
     {sourceDocuments.map((reference, index) => {
       const documentId = reference.slice('sensor-document:'.length)
       const contentUrl = `/api/iot/admin/v1/sensor-documents/${documentId}/content`
@@ -171,12 +178,12 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
     {draft?.candidate && !usableTemplate(draft.candidate) && <p role="alert" className="boundary-note">识别字段尚不完整，未直接套用为读取规则。请根据原文补齐下面的字段；原候选内容仍保留在草稿记录中。</p>}
     {recognized.length > 0 && <section aria-label="本地识别信息"><h2>从说明书整理的信息</h2><p>以下是原文候选信息，不是已发布配置。请对照来源，在下面的采集规则中修改、增加或移除指标。</p><div className="table-frame"><table><thead><tr><th>信息项</th><th>识别内容</th><th>来源</th></tr></thead><tbody>{recognized.map((field, index) => <tr key={index}><td>{field.label}</td><td>{field.value}</td><td><details><summary>来源位置 {field.page}</summary>{field.source}</details>{sourceDocuments.length === 1 && sourceTypes[sourceDocuments[0]] === 'application/pdf' && <button className="text-button" onClick={() => { setSourcePages(current => ({ ...current, [sourceDocuments[0]]: field.page })); setOpenSource(sourceDocuments[0]) }}>查看 PDF 第 {field.page} 页</button>}</td></tr>)}</tbody></table></div></section>}
     {!!draft?.evidence.length && <details><summary>查看保留的原文摘录</summary>{draft.evidence.map((item, index) => <p key={item.evidence_id ?? index}>{item.excerpt}</p>)}</details>}
-    <fieldset className="collection-fields" disabled={busy} onChange={edit}>
+    <details open={!inline}><summary>核对和修改协议字段</summary><p>寄存器起始地址为零基地址；它不是探头的 RS485 通信地址。</p><fieldset className="collection-fields" disabled={busy} onChange={edit}>
       <label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label>
       <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label>
       <label>说明书来源与页码<input value={source} maxLength={512} onChange={e => setSource(e.target.value)} placeholder="例如：USR-SS010-TH 说明书第2页" /></label>
       <label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} /></label>
-      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => { edit(); setSamples(current => ({ ...current, [block.block_id]: e.target.value })); setSampleSources(current => { const next = { ...current }; delete next[block.block_id]; return next }) }} placeholder="01 03 04 …" /></label><SensorReadProbe block={block} gateways={gateways} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} metrics={metrics} onFrame={probe => { void captureProbe(probe, block.block_id) }} /></fieldset>)}
+      {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => { edit(); setSamples(current => ({ ...current, [block.block_id]: e.target.value })); setSampleSources(current => { const next = { ...current }; delete next[block.block_id]; return next }) }} placeholder="01 03 04 …" /></label>{!inline && <SensorReadProbe block={block} gateways={gateways} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} metrics={metrics} onFrame={probe => { void captureProbe(probe, block.block_id) }} />}</fieldset>)}
       <button className="secondary" type="button" disabled={blocks.length >= 32} onClick={() => { edit(); setBlocks(current => [...current, { block_id: `read-${current.length + 1}`, function: 3, start: 0, count: 1 }]) }}>增加读取块</button>
       {outputs.map((output, index) => <fieldset key={output.channel_key}><legend>测量指标 {index + 1}</legend><label>平台指标<select value={output.metric_code} onChange={e => { const metric = metrics.find(m => m.code === e.target.value); outputChange(index, { metric_code: Number(e.target.value), unit: metric?.unit ?? '' }) }}><option value={0}>请选择指标</option>{metrics.map(metric => <option key={metric.code} value={metric.code}>{metric.name}（{metric.unit}）</option>)}</select></label>
         <label>读取块<select value={output.block_id} onChange={e => outputChange(index, { block_id: e.target.value })}>{blocks.map((b, n) => <option key={b.block_id} value={b.block_id}>读取块 {n + 1}</option>)}</select></label><label>块内寄存器偏移<input type="number" min={0} max={124} value={output.register_offset} onChange={e => outputChange(index, { register_offset: Number(e.target.value) })} /></label>
@@ -186,10 +193,12 @@ function TemplateEditor({ organizationId, metrics, gateways, published, draft, o
       </fieldset>)}
       <button className="secondary" type="button" disabled={outputs.length >= 64} onClick={() => { edit(); setOutputs(current => [...current, { channel_key: `channel-${id()}`, metric_code: 0, unit: '', block_id: blocks[0].block_id, register_offset: 0, data_type: 'u16', byte_order: 'AB', scale: 1, offset: 0, reject_negative: false }]) }}>增加测量指标</button>
       <label>尚未解决的问题（一行一项）<textarea value={issues} maxLength={4000} onChange={e => setIssues(e.target.value)} placeholder="例如：说明书的湿度单位有两种写法，待确认" /></label>
-    </fieldset>
+    </fieldset></details>
+    {inline && <section className="onboarding-detection"><h2>检测连接，核对实际读数</h2><p>只读试采不会改探头地址，也不会开始正式采集。协议字段正确后，获取样例并保存草稿。</p>{blocks.map(block => <SensorReadProbe key={block.block_id} block={block} gateways={gateways} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} metrics={metrics} onFrame={probe => { void captureProbe(probe, block.block_id) }} />)}</section>}
     {saved && !dirty && <><p role="status">草稿已保存，尚未发布。版本 {saved.revision}。</p>{saved.sample_preview && <section className="boundary-note"><strong>样例报文解码预览（不是实时采样）</strong>{saved.sample_preview.map((sample, index) => <p key={sample.sample_id ?? index}>{sample.status === 'DECODED' ? Object.entries(sample.values ?? {}).map(([channel, value]) => { const output = outputs.find(item => item.channel_key === channel); return `${metrics.find(metric => Number(metric.code) === output?.metric_code)?.name ?? channel}：${value} ${output?.unit ?? ''}` }).join('；') : `样例未通过校验：${sample.reason_code ?? '待补齐'}`}</p>)}</section>}</>}{error && <p role="alert" className="form-error">{error}</p>}
     <label className="confirm-line"><input type="checkbox" disabled={busy || dirty || !saved || !!issues.trim()} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对原文、地址、单位、倍率和样例；知道发布不代表完成现场标定。</label>
     {saved?.status === 'DRAFT' && <details><summary>不再使用这份草稿</summary><p>作废后不能继续编辑或发布；原文、证据与历史记录保留，不影响已经发布的设备配置。</p><label><input type="checkbox" disabled={busy} checked={discardConfirmed} onChange={e => setDiscardConfirmed(e.target.checked)} />确认作废当前草稿，放弃未保存的修改</label><button className="secondary" disabled={busy || !discardConfirmed} onClick={() => { void discard() }}>作废草稿</button></details>}
-    <div className="mutation-footer"><button className="secondary" disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>保存草稿</button><button className="primary" disabled={busy || dirty || !saved || !confirmed || !!issues.trim()} onClick={() => { void publish() }}>确认并发布模板</button></div>
-  </AssetDialog>
+    <div className="mutation-footer"><button className="secondary" disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>{busy ? '正在处理…' : '保存草稿'}</button><button className="primary" disabled={busy || dirty || !saved || !confirmed || !!issues.trim()} onClick={() => { void publish() }}>确认并发布模板</button></div>
+    {publishBlocker && <p className="help" role="status">下一步：{publishBlocker}</p>}
+  </Wrapper>
 }

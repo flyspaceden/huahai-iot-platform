@@ -18,8 +18,8 @@ export function currentSensorReading(pack: Pack, device: PhysicalSensor, channel
     .sort((a, b) => b.observed_at_ms - a.observed_at_ms)[0]
 }
 
-export default function SensorInventoryWorkspace({ station, data, roles, onRefresh, legacyMaintenance }: {
-  station?: Station; data: AdminSnapshot; roles: string[]; onRefresh: () => void; legacyMaintenance?: (key: string) => ReactNode;
+export default function SensorInventoryWorkspace({ station, data, roles, onRefresh, legacyMaintenance, onAdd }: {
+  station?: Station; data: AdminSnapshot; roles: string[]; onRefresh: () => void; legacyMaintenance?: (key: string) => ReactNode; onAdd?: () => void;
 }) {
   const choices = data.gateways.filter(g => g.id && g.stationCode === station?.code)
   const scope = choices.map(g => g.id).sort().join(',')
@@ -84,7 +84,7 @@ export default function SensorInventoryWorkspace({ station, data, roles, onRefre
     <header className="page-title"><div><h1>传感器</h1><p>按实体探头管理。一个探头的多个指标显示在同一条档案内，读数每 30 秒刷新。</p></div><button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新传感器</button></header>
     <div className="inventory-tabs" role="tablist" aria-label="传感器档案范围">{([['current', '当前探头'], ['inactive', '停用探头'], ['legacy', '旧版档案']] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={view === value} onClick={() => { setView(value); setEditing(null) }}>{label}</button>)}</div>
     {view === 'legacy' ? <><p className="boundary-note">旧版档案保留历史追溯。这里的数值是历史记录，不能作为当前探头读数。</p><AssetWorkspace kind="sensors" data={data} currentStationCode={station?.code} roles={roles} onRefresh={onRefresh} maintenance={legacyMaintenance} historical /></> : <>
-      <div className="asset-toolbar"><label>搜索探头<input value={query} placeholder="测点、型号、网关或地址" onChange={e => setQuery(e.target.value)} /></label><label>采集网关<select value={gatewayFilter} onChange={e => { setGatewayFilter(e.target.value); setEditing(null) }}><option value="">当前基地全部网关</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label><span>{loading ? '正在读取…' : `${visible.length} 只${view === 'current' ? '当前' : '停用'}探头`}</span>{canEdit && <button className="primary" disabled={!selectedPack || !selectedPack.snapshot.binding_current || !models.length} onClick={() => selectedPack && setEditing({ pack: selectedPack })}>新增传感器</button>}</div>
+      <div className="asset-toolbar"><label>搜索探头<input value={query} placeholder="测点、型号、网关或地址" onChange={e => setQuery(e.target.value)} /></label><label>采集网关<select value={gatewayFilter} onChange={e => { setGatewayFilter(e.target.value); setEditing(null) }}><option value="">当前基地全部网关</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label><span>{loading ? '正在读取…' : `${visible.length} 只${view === 'current' ? '当前' : '停用'}探头`}</span>{canEdit && <button className="primary" disabled={!onAdd && (!selectedPack || !selectedPack.snapshot.binding_current || !models.length)} onClick={() => onAdd ? onAdd() : selectedPack && setEditing({ pack: selectedPack })}>新增传感器</button>}</div>
       {canEdit && packs.length > 1 && !gatewayFilter && <p className="boundary-note">新增传感器时，请先选择它连接的采集网关。</p>}
       {errors.map(message => <p role="alert" key={message} className="form-error">{message}</p>)}{notice && <p role="status" className="success-copy">{notice}</p>}
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>网关 / 通信地址</th><th>采集状态</th><th>指标与最新读数</th><th>操作</th></tr></thead><tbody>{visible.map(({ pack, device }) => <tr key={`${pack.gateway.id}:${device.asset_id}`}>

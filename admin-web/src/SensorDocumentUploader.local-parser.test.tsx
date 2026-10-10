@@ -111,7 +111,7 @@ it('切换组织时清理旧本地结果，且待完成请求不会回写旧草�
   mutate.mockReturnValueOnce(new Promise<typeof localResult>(resolve => { resolveParse = resolve }))
   const view = render(<SensorDocumentUploader organizationId="org-a" canEdit onDraft={() => {}} />)
   fireEvent.click(await screen.findByRole('button', { name: '本地解析（不调用模型）' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '本地解析（不调用模型）' })).toBeDisabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '正在本地解析…' })).toBeDisabled())
 
   view.rerender(<SensorDocumentUploader organizationId="org-b" canEdit onDraft={() => {}} />)
   expect(screen.queryByRole('button', { name: '打开本地解析草稿' })).not.toBeInTheDocument()

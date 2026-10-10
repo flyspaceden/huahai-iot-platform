@@ -19,12 +19,14 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
   const [preview, setPreview] = useState<Record<string, number> | null>(null)
   const [previewError, setPreviewError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
   const generation = useRef(0)
   useEffect(() => () => { generation.current++ }, [])
+  useEffect(() => { if (!busy) return; const timer = window.setInterval(() => setElapsed(v => v + 1), 1000); return () => clearInterval(timer) }, [busy])
 
   async function start() {
     const current = ++generation.current
-    setError(''); setResult(null); setPreview(null); setPreviewError(''); setBusy(true); setStatus('核对盒子配置…')
+    setError(''); setResult(null); setPreview(null); setPreviewError(''); setElapsed(0); setBusy(true); setStatus('核对盒子配置…')
     try {
       const config = await adminApi.read<Config>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`)
       if (config.desired_revision < 1 || config.reported_revision !== config.desired_revision || !config.payload) {
@@ -73,12 +75,12 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
   }
 
   return <div className="boundary-note" aria-label={`读取块 ${block.block_id} 现场试读`}>
-    <strong>从盒子获取现场原始报文</strong>
+    <strong>检测这只探头的连接与读数</strong>
     <p>只读当前盒子已配置的 RS485 总线：功能码 {String(block.function).padStart(2, '0')}、起始地址 {block.start}、寄存器 {block.count} 个。若有多只探头共用地址，请先在现场隔离目标探头。</p>
     <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => { generation.current++; setGatewayId(e.target.value); setResult(null); setPreview(null); setStatus('') }}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
       <label>探头实际地址<input type="number" min={1} max={247} value={address} disabled={busy} onChange={e => setAddress(Number(e.target.value))} /></label></div>
-    <button className="secondary" type="button" disabled={busy || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>只读试采一次</button>
-    {status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
-    {result?.raw_frame_hex && <div><p>原始回复：<code>{result.raw_frame_hex}</code></p><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{preview && <div><strong>按当前候选规则解码</strong>{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <p key={channel}>{name}：{value} {output?.unit ?? ''}</p> })}</div>}{previewError && <p role="status">{previewError}</p>}{result.status === 'OK' && <button className="secondary" type="button" onClick={() => onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address })}>核对后填入样例</button>}</div>}
+    <button className="secondary" type="button" disabled={busy || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>{busy ? `等待盒子回复（${elapsed} 秒）` : '只读试采一次'}</button>
+    {!busy && !gatewayId && <p className="help">先选择探头连接的采集盒子。</p>}{status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
+    {result?.raw_frame_hex && <div><details><summary>查看原始报文与 CRC</summary><code>{result.raw_frame_hex}</code></details><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{preview && <div><strong>按当前候选规则解码</strong>{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <p key={channel}>{name}：{value} {output?.unit ?? ''}</p> })}</div>}{previewError && <p role="status">{previewError}</p>}{result.status === 'OK' && <button className="secondary" type="button" onClick={() => onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address })}>核对后填入样例</button>}</div>}
   </div>
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import ChannelHistory from './ChannelHistory'
@@ -166,7 +167,9 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
     </fieldset>{error && <p role="alert" className="form-error">{error}</p>}<button className="primary" disabled={busy || !confirmed} onClick={() => { void save() }}>保存总线配置</button></AssetDialog>
 }
 
-export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: () => void }) {
+function InlineInstallation({ children }: { children: ReactNode; title: string; onClose: () => void }) { return <div className="onboarding-installation">{children}</div> }
+
+export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved, inline = false }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: (assetId: string) => void; inline?: boolean }) {
   const original = edit.device
   const preferred = models.find(model => templateKey(model.template) === preferredTemplateKey)
   const [modelKey, setModelKey] = useState(original ? templateKey(original.template) : preferred ? preferredTemplateKey : '')
@@ -214,7 +217,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
   const save = async () => {
     if (!preview || lock.current) return
     lock.current = true; setBusy(true); setError('')
-    try { await adminApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: preview.target, expected_revision: edit.revision }, { idempotencyKey: requestKey.current }); onSaved() }
+    try { await adminApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: preview.target, expected_revision: edit.revision }, { idempotencyKey: requestKey.current }); onSaved(stableAsset.current) }
     catch (reason) {
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
       const admissionRejected = ['CONFIG_METRIC_STATION_MISMATCH', 'CONFIG_METRIC_UNAVAILABLE', 'CONFIG_METRIC_UNIT_MISMATCH'].includes(code)
@@ -222,7 +225,10 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     }
     finally { lock.current = false; setBusy(false) }
   }
-  return <AssetDialog title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
+  const Wrapper = inline ? InlineInstallation : AssetDialog
+  const addressConflict = edit.configuration.devices.some(d => d.asset_id !== original?.asset_id && d.bus_id === busId && d.modbus_address === address)
+  const blocker = !template ? '先选择已发布型号。' : !pointId || pointId === 'new' ? '先选择安装测点，或填写名称并创建测点档案。' : !selected.length ? '至少选择一个采集指标。' : !Number.isInteger(address) || address < 1 || address > 247 ? '填写 1–247 的实际通信地址。' : addressConflict ? '该总线地址已被另一只探头配置占用；请核对实际地址，必要时使用单探头改地址工具。' : !Number.isInteger(interval) || interval < 10 || interval > 86400 ? '采样周期应为 10–86400 秒。' : ''
+  return <Wrapper title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
     <p className="boundary-note">一个探头可以有多个指标。这里只改变盒子的读取配置，不修改传感器内部地址。</p>
     <fieldset disabled={busy} className="collection-fields" onChange={invalidated}>
       <label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · v{m.template.version}</option>)}</select></label>
@@ -236,6 +242,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     </fieldset>
     {error && <p role="alert" className="form-error">{error}</p>}
     {preview && <div className="boundary-note"><strong>变更核对</strong><p>新增 {preview.added.length} 台，修改 {preview.changed.length} 台，移除 {preview.removed.length} 台。</p><p>目标基于版本 {edit.revision}。设备离线时会等待联网；配置保存不代表探头已读取成功。</p></div>}
-    <div className="mutation-footer"><button className="secondary" disabled={busy} onClick={onClose}>取消</button><button className="secondary" disabled={busy || !template || !pointId || pointId === 'new' || !selected.length || !Number.isInteger(address) || address < 1 || address > 247 || !Number.isInteger(interval) || interval < 10 || interval > 86400} onClick={() => { void buildPreview() }}>检查变更</button><button className="primary" disabled={busy || !preview} onClick={() => { void save() }}>{busy ? '正在处理…' : '保存并同步'}</button></div>
-  </AssetDialog>
+    {blocker && <p className="help" role="status">下一步：{blocker}</p>}
+    <div className="mutation-footer"><button className="secondary" disabled={busy} onClick={onClose}>{inline ? '返回型号选择' : '取消'}</button><button className={inline ? 'primary' : 'secondary'} disabled={busy || !!blocker} onClick={() => { void buildPreview() }}>{busy ? '检查变更中…' : '检查变更'}</button><button className="primary" disabled={busy || !preview || !!blocker} onClick={() => { void save() }}>{busy ? '保存并同步中…' : '保存并同步'}</button></div>
+  </Wrapper>
 }
