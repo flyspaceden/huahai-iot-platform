@@ -7,9 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'admin-web/dist/api'
-OUT = ROOT / 'output/sensor-onboarding-ux-20261010-r2'
+OUT = ROOT / 'output/sensor-onboarding-ux-20261010-r3'
 BASELINE = '1bf9dcbcd8138c9137a323ef1af5b8fc62b5a0e4'
-EXPECTED_INDEX = '808cda71064f1429457243e4d41a675ac98cb77cf46f08765cefae63781a7cf7'
+EXPECTED_INDEX = 'ebf7ed244d3d10c2b76f5e6d66eed556bbf57b86b4728f978db42e3c2f5c2d32'
 EXPECTED_VHOST = 'f22c2b00bde3d6d48d292841d5a4d77be647f5f4afa423aeea4b02231cdbdff9'
 
 
@@ -31,6 +31,7 @@ def main():
     changed = git('diff', '--name-only', BASELINE, '--', 'admin-web').splitlines()
     allowed = {'admin-web/onboarding-preview.html'} | {'admin-web/src/' + name for name in (
         'App.tsx', 'SensorConfigurationWorkspace.tsx', 'SensorDocumentUploader.tsx',
+        'AdminSidebar.tsx', 'AdminSidebar.test.tsx',
         'SensorDocumentUploader.local-parser.test.tsx', 'SensorInventoryWorkspace.tsx',
         'SensorOnboardingWorkspace.tsx', 'SensorOnboardingWorkspace.test.tsx',
         'SensorOnboardingPortal.tsx', 'SensorOnboardingPortal.test.tsx',

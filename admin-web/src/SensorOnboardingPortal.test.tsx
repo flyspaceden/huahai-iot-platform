@@ -27,6 +27,9 @@ it('独立入口只读取三类必要授权资料，不预载全量读数或审�
   expect(await screen.findByRole('region', { name: '接入流程' })).toHaveTextContent('基地一 / s1 / STATION_OPERATOR')
   expect(collection.mock.calls.map(call => call[0])).toEqual(['/stations', '/gateways', '/metrics'])
   expect(screen.getByRole('combobox', { name: '探头所属基地' })).toHaveValue('s1')
+  expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '接入新传感器' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('link', { name: '传感器采集配置' })).toHaveAttribute('href', '/?station_id=s1&workspace=sensor-config')
 })
 
 it('未授权的URL基地不自动选择其他基地，也不泄露其信息', async () => {
