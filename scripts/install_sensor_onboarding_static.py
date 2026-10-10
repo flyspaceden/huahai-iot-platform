@@ -12,9 +12,9 @@ import subprocess
 import sys
 import tarfile
 
-INCOMING = Path('/tmp/huahai-sensor-onboarding-20261010-r1')
+INCOMING = Path('/tmp/huahai-sensor-onboarding-20261010-r2')
 ROOT = Path('/var/www/huahai-iot-admin/dist/api')
-BASE = Path('/data/backups/huahai-sensor-onboarding-20261010-r1/edge')
+BASE = Path('/data/backups/huahai-sensor-onboarding-20261010-r2/edge')
 VHOST = Path('/www/server/panel/vhost/nginx/iot-admin.huahainongke.com.conf')
 HOST = 'iot-admin.huahainongke.com'
 EXPECTED_MANIFEST_SHA = '@MANIFEST_SHA@'

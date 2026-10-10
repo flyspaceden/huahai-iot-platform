@@ -37,3 +37,9 @@
 .onboarding-screen-link { display: inline-flex; align-items: center; padding: 10px 16px; text-decoration: none; border-radius: 4px; background: var(--onboarding-action); color: white; }
 @media (max-width: 800px) { .onboarding-start { grid-template-columns: 1fr; } .onboarding-steps { grid-template-columns: repeat(2, 1fr); row-gap: 16px; } .onboarding-task-head h2 { font-size: 21px; } .onboarding-known, .onboarding-start > .sensor-documents { padding: 18px; } .onboarding-checks strong { display: block; } .onboarding-resume > div { flex-direction: column; align-items: flex-start; } }
 @media (prefers-reduced-motion: reduce) { .sensor-onboarding * { scroll-behavior: auto; transition: none; } }
+.sensor-onboarding-portal { max-width: 1120px; margin: 0 auto; padding: 24px 20px; }
+.onboarding-portal-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; border-bottom: 1px solid #d4dfd8; padding-bottom: 18px; margin-bottom: 24px; }
+.onboarding-portal-head > a { font-size: 20px; font-weight: 700; color: #173b33; text-decoration: none; }
+.onboarding-portal-head > div { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; font-size: 14px; }
+.onboarding-portal-station { display: flex; flex-direction: column; gap: 8px; max-width: 440px; margin-bottom: 22px; font-weight: 600; }
+.onboarding-portal-station select { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid #9fb3a8; border-radius: 4px; background: white; font: inherit; }
