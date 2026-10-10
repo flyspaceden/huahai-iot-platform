@@ -17,6 +17,77 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('retains a previously authorized directory on temporary failure, retries, and clears on permission loss', async () => {
+  vi.useFakeTimers()
+  let failure = ''
+  api.read.mockImplementation((path: string) => {
+    if (path.startsWith('/screens?') || path.startsWith('/screen-overview?')) {
+      if (failure) return Promise.reject(new Error(failure))
+      return Promise.resolve(path.startsWith('/screens?')
+        ? { items: [{ station_id: 'retry-base', slug: 'retry-base' }], total: 1 }
+        : { items: [{ station_id: 'retry-base', station_name: '重试基地' }], total: 1, station_count: 1 })
+    }
+    if (path.startsWith('/telemetry/latest?')) return Promise.resolve([])
+    return Promise.reject(new Error('unexpected read'))
+  })
+  const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
+  try {
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+    failure = 'ADMIN_HTTP_504'
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+    expect(screen.getByText(/目录更新暂未成功/)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '选择基地' })).toHaveValue('retry-base')
+    failure = ''
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.queryByText(/目录更新暂未成功/)).not.toBeInTheDocument()
+    failure = 'ROLE_FORBIDDEN'
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+    expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('ROLE_FORBIDDEN')
+  } finally { view.unmount(); vi.useRealTimers() }
+})
+
+it('automatically recovers an initial timeout without a manual reload', async () => {
+  vi.useFakeTimers()
+  let available = false
+  api.read.mockImplementation((path: string) => {
+    if (!available) return Promise.reject(new Error('ADMIN_HTTP_504'))
+    if (path.startsWith('/screens?')) return Promise.resolve({ items: [], total: 0 })
+    if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [], total: 0, station_count: 0 })
+    return Promise.reject(new Error('unexpected read'))
+  })
+  const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
+  try {
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByRole('alert')).toHaveTextContent('服务暂未响应，正在自动重试。')
+    available = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+  } finally { view.unmount(); vi.useRealTimers() }
+})
+
+it('clears cached authorization when a later 403 follows an earlier 504', async () => {
+  vi.useFakeTimers()
+  let refresh = false
+  let rejectSummary: (reason: Error) => void = () => undefined
+  api.read.mockImplementation((path: string) => {
+    if (path.startsWith('/screens?')) return refresh ? Promise.reject(new Error('ADMIN_HTTP_504')) : Promise.resolve({ items: [], total: 0 })
+    if (path.startsWith('/screen-overview?')) return refresh ? new Promise((_, reject) => { rejectSummary = reject }) : Promise.resolve({ items: [], total: 0, station_count: 0 })
+    return Promise.reject(new Error('unexpected read'))
+  })
+  const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
+  try {
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+    refresh = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+    await act(async () => { rejectSummary(new Error('ADMIN_HTTP_403')); await Promise.resolve() })
+    expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('ADMIN_HTTP_403')
+  } finally { view.unmount(); vi.useRealTimers() }
+})
+
 it('discovers an automatically published base without a manual reload', async () => {
   vi.useFakeTimers()
   let published=false

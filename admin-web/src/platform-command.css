@@ -198,3 +198,5 @@
 @media(max-width:500px){.screens-shell .platform-command .screen-lunar-sections{grid-template-columns:1fr}.screens-shell .platform-command .screen-lunar-dialog>header,.screens-shell .platform-command .screen-lunar-date{padding-left:18px;padding-right:18px}.screens-shell .platform-command .screen-lunar-sections{padding-left:18px;padding-right:18px}}
 
 .screens-shell .platform-command .screen-lunar-loading{font-size:12px;line-height:1.4;color:var(--pc-muted)}
+
+.command-refresh-warning{flex-basis:100%;padding:.6rem .8rem;border:1px solid var(--pc-line);border-radius:.5rem;color:var(--pc-text)}.command-refresh-warning button{margin-left:.7rem}
