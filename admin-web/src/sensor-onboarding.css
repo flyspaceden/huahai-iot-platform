@@ -43,3 +43,7 @@
 .onboarding-portal-head > div { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; font-size: 14px; }
 .onboarding-portal-station { display: flex; flex-direction: column; gap: 8px; max-width: 440px; margin-bottom: 22px; font-weight: 600; }
 .onboarding-portal-station select { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid #9fb3a8; border-radius: 4px; background: white; font: inherit; }
+.admin-sidebar nav .admin-nav-entry { display: block; padding: 10px 12px; width: 100%; color: #eaf2ed; background: transparent; border-left: 2px solid transparent; text-decoration: none; font-size: 16px; line-height: normal; }
+.admin-sidebar nav .admin-nav-entry:hover { background: #255045; }
+.admin-sidebar nav .admin-nav-entry.active { border-left-color: #7cc6bb; background: #28584b; color: #fff; font-weight: 700; }
+@media (max-width: 760px) { .admin-sidebar nav .admin-nav-entry { display: flex; align-items: center; flex: 0 0 auto; width: auto; height: 64px; padding: 0 12px; white-space: nowrap; } }
