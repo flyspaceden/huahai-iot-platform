@@ -33,7 +33,7 @@ def main():
         'App.tsx', 'SensorConfigurationWorkspace.tsx', 'SensorDocumentUploader.tsx',
         'SensorDocumentUploader.local-parser.test.tsx', 'SensorInventoryWorkspace.tsx',
         'SensorOnboardingWorkspace.tsx', 'SensorOnboardingWorkspace.test.tsx',
-        'SensorReadProbe.tsx', 'SensorTemplateWorkspace.tsx', 'sensor-onboarding.css',
+        'SensorReadProbe.tsx', 'SensorReadProbe.test.tsx', 'SensorTemplateWorkspace.tsx', 'sensor-onboarding.css',
         'test/onboarding-preview.tsx',
     )}
     assert set(changed) <= allowed, 'UNRELATED_FRONTEND_CHANGE'

@@ -60,3 +60,18 @@ it('超过单次试读上限的读取块不会提交', () => {
   expect(screen.getByRole('button', { name: '只读试采一次' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
+
+it('协议字段变化后不接受旧请求回复作为新规则样例', async () => {
+  vi.useFakeTimers()
+  read.mockResolvedValue({ desired_revision: 1, reported_revision: 1, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) })
+  mutate.mockResolvedValue({ request_id: 'old-request', status: 'PENDING' })
+  const onFrame = vi.fn()
+  const { rerender } = render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} onFrame={onFrame} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway-1' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '只读试采一次' })); await Promise.resolve(); await Promise.resolve() })
+  rerender(<SensorReadProbe block={{ ...block, start: 2 }} gateways={[gateway]} candidate={{ ...candidate, blocks: [{ ...block, start: 2 }] }} onFrame={onFrame} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  expect(screen.queryByRole('button', { name: '核对后填入样例' })).not.toBeInTheDocument()
+  expect(read.mock.calls.filter(call => call[0].includes('/diagnostic-reads/'))).toHaveLength(0)
+  expect(onFrame).not.toHaveBeenCalled()
+})

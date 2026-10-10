@@ -22,6 +22,12 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
   const [elapsed, setElapsed] = useState(0)
   const generation = useRef(0)
   useEffect(() => () => { generation.current++ }, [])
+  const ruleKey = JSON.stringify([block, candidate])
+  useEffect(() => {
+    // A reply belongs to the exact requested probe and decode rules. A form
+    // edit invalidates both the pending poll and a previously displayed frame.
+    generation.current++; setResult(null); setPreview(null); setPreviewError(''); setStatus(''); setError(''); setBusy(false)
+  }, [ruleKey, address])
   useEffect(() => { if (!busy) return; const timer = window.setInterval(() => setElapsed(v => v + 1), 1000); return () => clearInterval(timer) }, [busy])
 
   async function start() {
@@ -29,6 +35,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
     setError(''); setResult(null); setPreview(null); setPreviewError(''); setElapsed(0); setBusy(true); setStatus('核对盒子配置…')
     try {
       const config = await adminApi.read<Config>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`)
+      if (generation.current !== current) return
       if (config.desired_revision < 1 || config.reported_revision !== config.desired_revision || !config.payload) {
         throw new Error('盒子尚未应用当前采样配置。请先检查配置同步状态。')
       }
@@ -40,6 +47,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
         `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads`, 'POST',
         { request_id: crypto.randomUUID(), bus_id: busId, address, function: block.function, start: block.start, count: block.count },
       )
+      if (generation.current !== current) return
       setStatus('已提交试读，等待盒子回复…')
       for (let attempt = 0; attempt < 48; attempt++) {
         if (generation.current !== current) return
