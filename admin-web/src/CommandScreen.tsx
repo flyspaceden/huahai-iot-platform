@@ -7,6 +7,7 @@ import CommandDiseasePreview from './CommandDiseasePreview'
 import './platform-command.css'
 import PathogenKnowledge from './PathogenKnowledge'
 import { useWaterMonitor } from './WaterMonitor'
+import RealCaseChain from './RealCaseChain'
 export type ScreenRow = Record<string, unknown>
 export type CommandConfig = { title?: string; company_name?: string; footer?: string; theme?: string; font_size?: string; layout?: string; modules?: string[]; refresh_seconds?: number; trend_hours?: number; channel_refs?: PlatformChannel[] }
 export type CommandSnapshot = { revision_id?: string; observations?: ScreenRow[]; alerts?: ScreenRow[]; inspections?: ScreenRow[]; advice?: ScreenRow[]; devices?: ScreenRow[]; module_status?: Record<string,string>; retrieved_at?: string; truth_label?: string }
@@ -40,6 +41,7 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
         <div className="command-column command-right">
           <Panel eyebrow="病原知识与环境线索" title="病毒病菌／寄生虫知识库">
             <PathogenKnowledge appearance={display.appearance} stationId={selected?.station_id} key={'knowledge-' + (selected?.station_id ?? 'none')} stationName={selected?.station_name ?? '未选择基地'} deviceSource={knowledgeDevice} snapshot={waterMonitor.snapshot?.station_id === selected?.station_id ? waterMonitor.snapshot : null} error={waterMonitor.error} onRefresh={waterMonitor.refresh}/>
+            <RealCaseChain key={'real-cases-'+(selected?.station_id??'none')} stationId={selected?.station_id} stationName={selected?.station_name??'未选择基地'} enabled={!preview&&Boolean(selected?.station_id)&&selected?.source_type!=='TEST_GENERATOR'} appearance={display.appearance}/>
           </Panel>
           <Panel eyebrow="当班工作" title="告警与处置">
             <div className="command-record-list">{snapshot?.alerts?.length ? snapshot.alerts.slice(0, 5).map((row, index) => <article key={text(row.alert_id, String(index))}><strong>{text(row.title, text(row.message, '基地告警'))}</strong><p>{text(row.severity)} · {text(row.status)}</p></article>) : <div className="command-empty"><span className="command-empty-icon">◇</span><strong>{moduleMessage('alerts', '当前无待处置提醒')}</strong><p>只展示当前基地开放中的告警。</p></div>}</div>

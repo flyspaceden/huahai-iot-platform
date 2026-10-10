@@ -150,13 +150,21 @@ class Phase3QualityMixin:
                         409, "BATCH_ACTIVE_STATION_REQUIRED", "An active station is required."
                     )
                 if any(
-                    candidate.batch_id != item.batch_id
-                    and candidate.station_id == item.station_id
-                    and candidate.status is BatchStatus.ACTIVE
-                    for candidate in self._batches.values()
+                    b.station_id == item.station_id
+                    and b.status is BatchStatus.ACTIVE
+                    and b.batch_id != item.batch_id
+                    for b in self._batches.values()
+                ) and any(
+                    str(sensor.status) == "ACTIVE"
+                    and sensor.metric_code // 100 in {422, 423, 424}
+                    and self._gateways[sensor.gateway_id].station_id == item.station_id
+                    for sensor in self._sensors.values()
                 ):
                     raise MetadataRepositoryError(
-                        409, "BATCH_ACTIVE_STATION_CONFLICT", "Only one active batch is allowed per station."
+                        409,
+                        "BATCH_SCOPED_DEVICE_BINDING_REQUIRED",
+                        "Existing stock-scoped probes need an explicit batch binding "
+                        "before activating another batch.",
                     )
             updated = replace(item, status=target_status, version=item.version + 1)
             self._batches[item.batch_id] = updated

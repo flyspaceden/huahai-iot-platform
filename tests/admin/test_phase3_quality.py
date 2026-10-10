@@ -212,7 +212,7 @@ def approve_change(
     return request
 
 
-def test_batch_scope_state_machine_and_single_active_with_concurrent_version_guard() -> None:
+def test_batch_scope_state_machine_and_multiple_active_with_concurrent_version_guard() -> None:
     repo = repository()
     web, headers, batch = create_batch(repo)
     cross, cross_headers = client(repo, "operator-b")
@@ -239,10 +239,8 @@ def test_batch_scope_state_machine_and_single_active_with_concurrent_version_gua
         headers=post_headers(headers, "batch-b-active"),
         json={"version": 1, "target_status": "ACTIVE"},
     )
-    assert (
-        conflict.status_code == 409
-        and conflict.json()["error"]["reason_code"] == "BATCH_ACTIVE_STATION_CONFLICT"
-    )
+    assert conflict.status_code == 200
+    assert conflict.json()["data"]["status"] == "ACTIVE"
     assert (
         web.patch(
             f"{API_PREFIX}/batches/BATCH-A",

@@ -86,6 +86,7 @@ class AdminSettings:
     sensor_address_enabled: bool = False
     screens_enabled: bool = False
     disease_demo_enabled: bool = False
+    real_cases_enabled: bool = False
 
     def __post_init__(self) -> None:
         if self.sensor_diagnostic_enabled and not self.sensor_config_enabled:
@@ -1789,6 +1790,11 @@ def create_admin_app(
         record_event=record_event,
         can_access_station=can_access_station,
     )
+    if current_settings.real_cases_enabled:
+        from .real_cases import install_real_case_routes
+        install_real_case_routes(app, repo=repo, clock=clock, authenticated_dependency=authenticated_dependency,
+            write_dependency=write_dependency, success=_success, api_error=AdminApiError,
+            can_access_station=can_access_station)
     install_phase4_routes(
         app,
         repo=repo,

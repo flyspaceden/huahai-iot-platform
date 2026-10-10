@@ -245,13 +245,19 @@ def create_production_admin_app() -> FastAPI:
         if not socket_path.startswith("/"):
             raise RuntimeError("GATEWAY_DELIVERY_SOCKET_REQUIRED")
         delivery_client = GatewayDeliveryClient(socket_path)
+    real_cases_enabled = os.getenv("HUAI_REAL_CASES_ENABLED") == "true"
+    if real_cases_enabled:
+        ready = repository._rpc("SELECT admin_rpc.real_case_contract_ready()")
+        if ready is not True:
+            raise RuntimeError("REAL_CASE_CHAIN_CONTRACT_REQUIRED")
     app = create_admin_app(
         repository=repository,
         settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
                                sensor_address_enabled=address_enabled,
                                screens_enabled=screens_enabled,
-                               disease_demo_enabled=disease_demo_enabled),
+                               disease_demo_enabled=disease_demo_enabled,
+                               real_cases_enabled=real_cases_enabled),
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,
         gateway_delivery_client=delivery_client,

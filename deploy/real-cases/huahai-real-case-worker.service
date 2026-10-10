@@ -1,0 +1,20 @@
+[Unit]
+Description=Huahai real pond DEVICE evidence and case analysis
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=huahai-channel-worker
+Group=huahai-channel-worker
+WorkingDirectory=/opt/huahai-iot-platform
+Environment=PYTHONPATH=/opt/huahai-iot-platform/src
+EnvironmentFile=/etc/huahai-sensor-config/channel-worker.env
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot.real_case_worker
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target

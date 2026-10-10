@@ -20,7 +20,7 @@ it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR
  expect(market.closest('.command-context')).toHaveTextContent('当前查看授权基地')
  expect(market.closest('.command-context')?.querySelector('em')).toBeNull()
  expect(screen.queryByRole('link',{name:'进入公司网站'})).not.toBeInTheDocument()
- expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)
+ expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/')||path==='/real-cases?station_id=ordinary-base')).toBe(true)
 })
 it('基地大屏按实体探头去重计数，不把多个指标或旧版档案数当探头数',()=>{
  const channels=[{gateway_id:'g1',channel_id:'a',asset_id:'soil'},{gateway_id:'g1',channel_id:'b',asset_id:'soil'},{gateway_id:'g1',channel_id:'c',asset_id:'ph'},{gateway_id:'g1',channel_id:'d',asset_id:'ec'},{gateway_id:'g1',channel_id:'e',asset_id:'do'}]
@@ -266,6 +266,6 @@ it('renders a fixed base with the shared command layout and never loads a multi-
  await screen.findByRole('heading',{name:'自定义基地屏'})
  expect(document.querySelector('.command-scope-base.command-theme-slate.command-font-large.command-layout-wide')).toBeInTheDocument()
  expect(screen.queryByRole('combobox',{name:'选择基地'})).not.toBeInTheDocument()
- expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)
+ expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/')||path==='/real-cases?station_id=a')).toBe(true)
  expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
 })

@@ -81,6 +81,8 @@ class PostgresCatalog:
             SELECT pb.batch_code, pb.species, pb.growth_stage, pb.current_quantity
             FROM iot.production_batches AS pb
             WHERE pb.station_id = st.station_id AND pb.status = 'ACTIVE'
+              AND (SELECT count(*) FROM iot.production_batches same
+                   WHERE same.station_id=st.station_id AND same.status='ACTIVE')=1
             ORDER BY pb.start_date DESC, pb.batch_code
             LIMIT 1
         ) AS batch ON TRUE
