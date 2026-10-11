@@ -181,21 +181,24 @@
 .screens-shell .platform-command .screen-lunar-toggle:hover{color:var(--pc-green)}
 .screens-shell .platform-command .screen-lunar-dialog{position:fixed;width:min(550px,calc(100vw - 32px));max-height:calc(100dvh - 40px);overflow:auto;margin:auto;padding:0;border:1px solid var(--pc-line);border-radius:18px;background:var(--pc-panel);color:var(--pc-ink);text-align:left;box-shadow:0 20px 80px #0005}
 .screens-shell .platform-command .screen-lunar-dialog::backdrop{background:#061b18a6}
-.screens-shell .platform-command .screen-lunar-dialog>header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 24px 16px;border-bottom:1px solid var(--pc-line)}
+.screens-shell .platform-command .screen-lunar-dialog>header{position:sticky;top:0;z-index:1;background:var(--pc-panel);display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 24px 16px;border-bottom:1px solid var(--pc-line)}
 .screens-shell .platform-command .screen-lunar-dialog h2{margin:6px 0 0;font-size:23px}
-.screens-shell .platform-command .screen-lunar-dialog>header>button{flex:none;width:34px;height:34px;padding:0;font-size:23px}
-.screens-shell .platform-command .screen-lunar-date{display:grid;gap:8px;padding:20px 24px}
-.screens-shell .platform-command .screen-lunar-date>strong{font-size:24px}
-.screens-shell .platform-command .screen-lunar-date>span{font-size:15px;color:var(--pc-muted)}
-.screens-shell .platform-command .screen-lunar-sections{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 24px 24px}
-.screens-shell .platform-command .screen-lunar-sections>section{min-width:0;padding:16px;border:1px solid var(--pc-line);border-radius:12px;background:var(--pc-raised)}
-.screens-shell .platform-command .screen-lunar-sections h3{display:flex;gap:8px;align-items:center;margin:0 0 14px;font-size:12px;color:var(--pc-muted)}
-.screens-shell .platform-command .screen-lunar-sections h3 b{font-size:24px;color:var(--pc-green)}
-.screens-shell .platform-command .screen-lunar-ji h3 b{color:var(--pc-amber)}
-.screens-shell .platform-command .screen-lunar-sections ul{display:flex;flex-wrap:wrap;gap:7px;list-style:none;margin:0;padding:0}
-.screens-shell .platform-command .screen-lunar-sections li{border:1px solid var(--pc-line);border-radius:7px;padding:5px 8px;font-size:14px}
-.screens-shell .platform-command .screen-lunar-dialog>footer{padding:0 24px 18px;color:var(--pc-muted);font-size:12px}
-@media(max-width:500px){.screens-shell .platform-command .screen-lunar-sections{grid-template-columns:1fr}.screens-shell .platform-command .screen-lunar-dialog>header,.screens-shell .platform-command .screen-lunar-date{padding-left:18px;padding-right:18px}.screens-shell .platform-command .screen-lunar-sections{padding-left:18px;padding-right:18px}}
+.screens-shell .platform-command .screen-lunar-dialog>header>button{flex:none;width:44px;height:44px;padding:0;font-size:23px}
+/* 农事日历：节气为主视觉，农事与故事使用连续阅读布局。 */
+.screens-shell .platform-command .screen-lunar-dialog{width:min(650px,calc(100vw - 32px))}
+.screens-shell .platform-command .screen-farming-season{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;padding:20px 24px;border-bottom:1px solid var(--pc-line)}
+.screens-shell .platform-command .screen-farming-season h3{margin:4px 0 10px;font:600 42px/1.15 'Songti SC','STSong',serif;letter-spacing:.12em;color:var(--pc-green)}
+.screens-shell .platform-command .screen-farming-season p{font-size:13px;line-height:1.8;color:var(--pc-muted)}
+.screens-shell .platform-command .screen-farming-date{display:grid;align-content:center;gap:9px;text-align:right;font-size:14px}
+.screens-shell .platform-command .screen-farming-date>strong{font-size:17px}.screens-shell .platform-command .screen-farming-date>span{color:var(--pc-muted)}
+.screens-shell .platform-command .screen-farming-care{padding:18px 24px 4px}.screens-shell .platform-command .screen-farming-care h3{margin:0 0 12px;font-size:16px}
+.screens-shell .platform-command .screen-farming-care dl{margin:0}.screens-shell .platform-command .screen-farming-care dl>div{display:grid;grid-template-columns:42px minmax(0,1fr);gap:12px;margin-bottom:12px}
+.screens-shell .platform-command .screen-farming-care dt{color:var(--pc-green);font-size:13px;padding-top:2px}.screens-shell .platform-command .screen-farming-care dd{margin:0;font-size:13px;line-height:1.8}
+.screens-shell .platform-command .screen-farming-story{margin:0 24px 16px;padding:16px 18px;border-left:3px solid var(--pc-amber);background:var(--pc-raised);border-radius:0 10px 10px 0}
+.screens-shell .platform-command .screen-farming-story h3{margin:6px 0 9px;font-size:18px}.screens-shell .platform-command .screen-farming-story p{font-size:13px;line-height:1.9}
+.screens-shell .platform-command .screen-farming-sources{margin:0 24px 16px;font-size:12px;color:var(--pc-muted)}.screens-shell .platform-command .screen-farming-sources summary{cursor:pointer}.screens-shell .platform-command .screen-farming-sources ul{margin:8px 0 0;padding-left:18px;line-height:1.9}
+.screens-shell .platform-command .screen-lunar-dialog>footer{padding:0 24px 18px;color:var(--pc-muted);font-size:12px;line-height:1.7}
+@media(max-width:500px){.screens-shell .platform-command .screen-farming-season{grid-template-columns:minmax(0,1fr);gap:16px}.screens-shell .platform-command .screen-farming-date{text-align:left}.screens-shell .platform-command .screen-lunar-dialog>header,.screens-shell .platform-command .screen-farming-season,.screens-shell .platform-command .screen-farming-care{padding-left:18px;padding-right:18px}.screens-shell .platform-command .screen-farming-story,.screens-shell .platform-command .screen-farming-sources{margin-left:18px;margin-right:18px}}
 
 .screens-shell .platform-command .screen-lunar-loading{font-size:12px;line-height:1.4;color:var(--pc-muted)}
 
