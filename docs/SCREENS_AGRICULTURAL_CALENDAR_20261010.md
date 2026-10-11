@@ -25,3 +25,8 @@
 ## 大屏实际静态发布
 
 仅大屏静态候选`81a9ca36a4541d306d11bed702b601efaee1299d`按旧入口SHA771cf0a7做CAS发布，正式入口`beb90ca76c6ced64f05ca2fa4f485c7fedaa919ea999b387d8ff716deab4ccfd`，8项公网资源HTTP200/SHA全部一致。备份`/data/backups/huahai-agricultural-calendar-81a9ca3/edge`，保留index-before.html与全部旧散列资源；回退只在新入口仍匹配时原子恢复旧入口。没有后端/SQL/设备/权限变更。集团官网的独立候选仍未push或部署，不以大屏发布代表官网上线。
+
+
+### 正式大屏浏览器验收
+
+已使用原有管理员账号正常登录（未改凭据/权限），正式总屏显示13基地，新按钮“查看2026年10月11日农事日历”可打开农历九月初二/寒露/下一节气霜降10月23日、种植/水产提示和当天故事。无宜忌列表，旧网站入口及地图/基地导航在页面内。正式截图 outputs/20261010-agricultural-calendar-81a9ca3/farming-calendar-live.png；官网位置本地截图 website-home-preview.png，未代表官网上线。
