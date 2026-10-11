@@ -13,7 +13,9 @@ REMOTE = "/data/releases/huahai-weather-20261011-r1"
 BASE = "c4300ed"
 BEFORE = {
     "src/huahai_iot/metrics.py": "bc27de866e349486b117006d79294be1cb8bcdba3be035fc20ef5185fbf79353",
-    "src/huahai_iot_admin/local_template_mapper.py": "dee022b519369f6c4cb625144a6a2a22730e02cdad414d0efa9ac9bce21b4675",
+    "src/huahai_iot_admin/local_template_mapper.py": (
+        "dee022b519369f6c4cb625144a6a2a22730e02cdad414d0efa9ac9bce21b4675"
+    ),
     "src/huahai_iot_admin/local_weather_mapper.py": None,
 }
 EXPECTED_INDEX = "beb90ca76c6ced64f05ca2fa4f485c7fedaa919ea999b387d8ff716deab4ccfd"
