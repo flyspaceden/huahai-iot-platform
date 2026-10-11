@@ -150,3 +150,18 @@ def test_every_numeric_metric_has_a_governed_physical_sanity_range() -> None:
     numeric = [metric for metric in iter_metrics() if metric.is_numeric]
     assert numeric
     assert all(physical_sanity_range(metric.code) is not None for metric in numeric)
+
+
+def test_weather_extension_preserves_existing_codes_and_documents_units():
+    expected = {
+        41103: ("大气压力", "hPa"), 41104: ("风速", "m/s"),
+        41111: ("PM2.5", "μg/m³"), 41112: ("PM10", "μg/m³"),
+        41115: ("风向", "°"), 41116: ("风力等级", "级"), 41117: ("雨量", "mm"),
+        41118: ("噪声", "dB"), 41119: ("电子罗盘角度", "°"), 41120: ("太阳总辐射", "W/m²"),
+    }
+    for code, identity in expected.items():
+        metric = require_metric(code)
+        assert (metric.name, metric.unit) == identity
+        assert metric.is_numeric and physical_sanity_range(code) is not None
+    assert require_metric(41105).unit == "lux"
+    assert get_metric(41106) is None  # PAR is not total solar irradiance.

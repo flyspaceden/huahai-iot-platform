@@ -8,7 +8,7 @@ const categories = [
   { key: 'water', glyph: '水', name: '水体', examples: '水温 · 水质PH · 溶氧 · 氨氮', matches: (code: number) => code >= 41200 && code < 41300 },
   { key: 'feed', glyph: '料', name: '饲料', examples: '料位 · 重量 · 水分', matches: (code: number) => code === 42410 || code === 42411 },
   { key: 'air', glyph: '气', name: '空气', examples: '温湿度 · CO₂ · 氨气', matches: (code: number) => [41101, 41102, 41107, 41108].includes(code) },
-  { key: 'climate', glyph: '候', name: '气候', examples: '风雨 · 光照 · 气压', matches: (code: number) => code === 41105 },
+  { key: 'climate', glyph: '候', name: '气象', examples: '风速 · 风向 · 雨量 · 气压', matches: (code: number) => [41103, 41104, 41105, 41111, 41112, 41115, 41116, 41117, 41118, 41119, 41120].includes(code) },
   { key: 'sonar', glyph: '声', name: '声纳', examples: '密度 · 数量 · 游速', matches: (_code: number) => false },
   { key: 'image', glyph: '像', name: '图像', examples: '长势 · 行为 · 病斑', matches: (_code: number) => false },
   { key: 'remote', glyph: '遥', name: '遥感', examples: '覆盖 · 长势 · 热异常', matches: (_code: number) => false },

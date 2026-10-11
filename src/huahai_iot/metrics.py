@@ -1,10 +1,14 @@
-"""Frozen code registry derived from the approved v2.1 design baseline.
+"""Governed code registry derived from the v2.1 design baseline.
 
 The first delivery registers every metric in Appendix A of
 ``华海农业物联网系统总体设计方案-v1.0`` plus the v2.1 main protocol's explicit
 ``40105`` online/heartbeat event.  New production codes must go through the
 protocol change process; callers must not auto-register an unknown code after
 receiving it from a device.
+
+The 2026-10-11 weather extension is documented in
+``docs/WEATHER_SENSOR_ONBOARDING_20261011.md``. Protocol registration does not
+assert that an optional module is installed or that a device is calibrated.
 """
 
 from __future__ import annotations
@@ -139,6 +143,18 @@ _METRICS: tuple[MetricDefinition, ...] = (
         41102, "相对湿度", "%", display="5m", recommended="5m", display_seconds=300, recommended_seconds=300
     ),
     _metric(
+        41103,
+        "大气压力",
+        "hPa",
+        display="30s",
+        recommended="30m",
+        display_seconds=30,
+        recommended_seconds=1800,
+    ),
+    _metric(
+        41104, "风速", "m/s", display="30s", recommended="10m", display_seconds=30, recommended_seconds=600
+    ),
+    _metric(
         41105, "光照强度", "lux", display="5m", recommended="5m", display_seconds=300, recommended_seconds=300
     ),
     _metric(
@@ -146,6 +162,47 @@ _METRICS: tuple[MetricDefinition, ...] = (
     ),
     _metric(
         41108, "氨气", "ppm", display="10m", recommended="10m", display_seconds=600, recommended_seconds=600
+    ),
+    _metric(
+        41111,
+        "PM2.5",
+        "μg/m³",
+        display="30s",
+        recommended="30m",
+        display_seconds=30,
+        recommended_seconds=1800,
+    ),
+    _metric(
+        41112, "PM10", "μg/m³", display="30s", recommended="30m", display_seconds=30, recommended_seconds=1800
+    ),
+    # Explicit weather extension; 41106 remains PAR, not solar irradiance.
+    _metric(41115, "风向", "°", display="30s", recommended="30s", display_seconds=30, recommended_seconds=30),
+    _metric(
+        41116, "风力等级", "级", display="30s", recommended="30s", display_seconds=30, recommended_seconds=30
+    ),
+    _metric(
+        41117, "雨量", "mm", display="30s", recommended="30s", display_seconds=30, recommended_seconds=30
+    ),
+    _metric(
+        41118, "噪声", "dB", display="30s", recommended="30s", display_seconds=30, recommended_seconds=30
+    ),
+    _metric(
+        41119,
+        "电子罗盘角度",
+        "°",
+        display="30s",
+        recommended="30s",
+        display_seconds=30,
+        recommended_seconds=30,
+    ),
+    _metric(
+        41120,
+        "太阳总辐射",
+        "W/m²",
+        display="30s",
+        recommended="30s",
+        display_seconds=30,
+        recommended_seconds=30,
     ),
     # 412xx 水体环境
     _metric(
@@ -561,53 +618,61 @@ METRIC_REGISTRY: Final[Mapping[int, MetricDefinition]] = _build_registry(_METRIC
 # deliberately allow a wide operating range while preventing impossible or
 # overflow-scale facts from remaining GOOD. Actual purchased sensor ranges
 # must replace/refine these values through the governed registry process.
-PHYSICAL_SANITY_RANGES: Final[Mapping[int, tuple[float | None, float | None]]] = (
-    MappingProxyType(
-        {
-            41101: (-100.0, 200.0),
-            41102: (0.0, 100.0),
-            41105: (0.0, 1_000_000.0),
-            41107: (0.0, 1_000_000.0),
-            41108: (0.0, 100_000.0),
-            41201: (-20.0, 100.0),
-            41202: (0.0, 14.0),
-            41203: (0.0, 1_000_000.0),
-            41204: (0.0, 10_000_000.0),
-            41206: (0.0, 1_000.0),
-            41207: (0.0, 100_000.0),
-            41208: (0.0, 100_000.0),
-            41301: (-100.0, 200.0),
-            41302: (0.0, 100.0),
-            41303: (0.0, 100_000.0),
-            41304: (0.0, 14.0),
-            41307: (0.0, 10_000_000.0),
-            41308: (0.0, 10_000_000.0),
-            41309: (0.0, 10_000_000.0),
-            41311: (0.0, 10_000_000.0),
-            42201: (0.0, 100_000.0),
-            42202: (0.0, 100_000.0),
-            42203: (0.0, 1_000_000_000_000.0),
-            42208: (0.0, 1_000_000_000.0),
-            42211: (0.0, 1_000_000_000.0),
-            42215: (0.0, 100.0),
-            42216: (0.0, 100.0),
-            42301: (0.0, 1_000_000_000_000.0),
-            42302: (0.0, 100_000.0),
-            42304: (0.0, 100_000.0),
-            42305: (0.0, 1_000_000_000_000.0),
-            42306: (0.0, 100.0),
-            42310: (0.0, 100.0),
-            42312: (0.0, 100.0),
-            42401: (0.0, 1_000_000_000.0),
-            42402: (0.0, 100_000.0),
-            42403: (0.0, 1_000_000_000_000.0),
-            42404: (0.0, 1_000_000.0),
-            42406: (0.0, 100.0),
-            42407: (0.0, 1_000_000.0),
-            42410: (0.0, 1_000_000_000.0),
-            42411: (0.0, 1_000_000_000.0),
-        }
-    )
+PHYSICAL_SANITY_RANGES: Final[Mapping[int, tuple[float | None, float | None]]] = MappingProxyType(
+    {
+        41101: (-100.0, 200.0),
+        41102: (0.0, 100.0),
+        41103: (0.0, 2_000.0),
+        41104: (0.0, 150.0),
+        41105: (0.0, 1_000_000.0),
+        41107: (0.0, 1_000_000.0),
+        41108: (0.0, 100_000.0),
+        41111: (0.0, 65_535.0),
+        41112: (0.0, 65_535.0),
+        41115: (0.0, 360.0),
+        41116: (0.0, 18.0),
+        41117: (0.0, 65_535.0),
+        41118: (0.0, 200.0),
+        41119: (0.0, 360.0),
+        41120: (0.0, 5_000.0),
+        41201: (-20.0, 100.0),
+        41202: (0.0, 14.0),
+        41203: (0.0, 1_000_000.0),
+        41204: (0.0, 10_000_000.0),
+        41206: (0.0, 1_000.0),
+        41207: (0.0, 100_000.0),
+        41208: (0.0, 100_000.0),
+        41301: (-100.0, 200.0),
+        41302: (0.0, 100.0),
+        41303: (0.0, 100_000.0),
+        41304: (0.0, 14.0),
+        41307: (0.0, 10_000_000.0),
+        41308: (0.0, 10_000_000.0),
+        41309: (0.0, 10_000_000.0),
+        41311: (0.0, 10_000_000.0),
+        42201: (0.0, 100_000.0),
+        42202: (0.0, 100_000.0),
+        42203: (0.0, 1_000_000_000_000.0),
+        42208: (0.0, 1_000_000_000.0),
+        42211: (0.0, 1_000_000_000.0),
+        42215: (0.0, 100.0),
+        42216: (0.0, 100.0),
+        42301: (0.0, 1_000_000_000_000.0),
+        42302: (0.0, 100_000.0),
+        42304: (0.0, 100_000.0),
+        42305: (0.0, 1_000_000_000_000.0),
+        42306: (0.0, 100.0),
+        42310: (0.0, 100.0),
+        42312: (0.0, 100.0),
+        42401: (0.0, 1_000_000_000.0),
+        42402: (0.0, 100_000.0),
+        42403: (0.0, 1_000_000_000_000.0),
+        42404: (0.0, 1_000_000.0),
+        42406: (0.0, 100.0),
+        42407: (0.0, 1_000_000.0),
+        42410: (0.0, 1_000_000_000.0),
+        42411: (0.0, 1_000_000_000.0),
+    }
 )
 
 
