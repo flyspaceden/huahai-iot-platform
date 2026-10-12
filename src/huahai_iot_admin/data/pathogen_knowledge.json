@@ -1,7 +1,7 @@
 {
-  "version": "2026.10.09-r1",
+  "version": "2026.10.11-r2",
   "title": "病毒病菌／寄生虫知识库",
-  "review_status": "整理候选版；未发布生产诊断规则",
+  "review_status": "知识整理候选版；氨氮资料已分项核验，未发布新增生产阈值或自动处置规则",
   "categories": [
     {
       "id": "parasite",
@@ -66,6 +66,94 @@
       "status": "用于区分冷水性病毒；不外推全部病毒",
       "url": "https://www.gov.uk/government/publications/infectious-haematopoietic-necrosis-ihn",
       "locator": "疾病概况"
+    },
+    {
+      "id": "user-ammonia-guide",
+      "title": "咸淡水土塘养鱼氨氮安全标准与实操指南.docx",
+      "kind": "用户材料",
+      "status": "部分AI生成；统一安全分级、盐度外推及固定处置待核验",
+      "locator": "标准摘要、工况表及实操建议",
+      "filename": "咸淡水土塘养鱼氨氮安全标准与实操指南.docx",
+      "sha256": "8636139b52a6ccd2621fa8e34ef0f6361d0be3bd19a2178701d53703faaef4fb",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "user-nitrogen-cycle",
+      "title": "水产养殖土塘氮循环分析.docx",
+      "kind": "用户材料",
+      "status": "部分AI生成；氮循环机制已整理，阈值及绝对化结论须纠错",
+      "locator": "一至五节",
+      "filename": "水产养殖土塘氮循环分析.docx",
+      "sha256": "62db6d1ab65c52c2a213234b79f18fe8b07e601bc340b93995eb44dd7d335895",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "user-ammonia-standard-csv",
+      "title": "表格_20261012.csv",
+      "kind": "用户材料",
+      "status": "AI生成；与国标原表核对，不能作为本站检测结果",
+      "locator": "4行指标摘要；末行AI生成声明不作数据",
+      "filename": "表格_20261012.csv",
+      "sha256": "0bf24812633b292b71c270b20eb2273d36995866e25d4bd134abe706149e4a0d",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "user-ammonia-monitoring",
+      "title": "养鱼塘氨氮监测依据与传感器量程选型说明.docx",
+      "kind": "用户材料",
+      "status": "标准口径分项核对；选型与报价内容按用户要求排除",
+      "locator": "仅第2节标准/计量口径及采样资料；不收录选型、型号、量程、报价和采购段",
+      "filename": "养鱼塘氨氮监测依据与传感器量程选型说明.docx",
+      "sha256": "6189ecfa8a026a1fd96a8e970812570b233768314e8b0a24eeb451d7658d2f43",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "user-ammonia-conditions-csv",
+      "title": "表格_20261012 (1).csv",
+      "kind": "用户材料",
+      "status": "AI生成；近似查表值，不是实时采样或咸淡水统一阈值",
+      "locator": "4行pH／温度工况；末行AI生成声明不作数据",
+      "filename": "表格_20261012 (1).csv",
+      "sha256": "7c62d82cc5049655af55362c2d32ccbaf7a79f0a542d130aa5a509aea6f9d7a8",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "gb11607-cn",
+      "title": "GB 11607-1989 中文官方原文",
+      "kind": "官方原文",
+      "status": "已视觉核对表1项目19/20、附录A2及3.2/3.3；计量方法与咸淡水适用性另审",
+      "url": "https://www.mee.gov.cn/gkml/hbb/bgth/200910/W020090724340379526341.pdf",
+      "locator": "PDF第3、4、6页；附录表头为NH4+ + NH3",
+      "sha256": "51ffcabe4f66c1e8327b2222aa5c92edd57203f677882166b288238bb159639d",
+      "filename": "GB11607-1989官方中文原文.pdf",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "hj535",
+      "title": "HJ 535-2009 水质 氨氮的测定 纳氏试剂分光光度法",
+      "kind": "官方方法标准",
+      "status": "已核对生态环境部公告：取代并废止GB7479-87；实际样品及盐分干扰由实验室审核",
+      "url": "https://www.mee.gov.cn/ywgz/fgbz/bz/bzwb/jcffbz/201001/t20100112_184155.htm",
+      "locator": "生态环境部标准说明及替代关系",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "fao-nitrogen",
+      "title": "FAO 水产氮循环与水质技术资料",
+      "kind": "机构技术资料",
+      "status": "用于核对矿化、硝化、同化及反硝化路径；不照搬物种阈值或历史处方",
+      "url": "https://www.fao.org/4/ac175e/AC175E18.htm",
+      "locator": "18 Nitrogen；18.3 Nitrite；18.4 Nitrate",
+      "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "uf-nitrification",
+      "title": "UF/IFAS 循环水养殖水质与硝化管理",
+      "kind": "大学技术资料",
+      "status": "用于核对硝化需要氧与碱度、硝酸盐相对低毒；RAS数值不直接外推土塘",
+      "url": "https://ask.ifas.ufl.edu/publication/FA099",
+      "locator": "Water quality；nitrification and alkalinity",
+      "reviewed_on": "2026-10-11"
     }
   ],
   "entries": [
@@ -670,26 +758,33 @@
       "id": "tan",
       "name": "总氨氮",
       "medium": "塘内水体",
-      "proposed": "≤0.2",
-      "unit": "mg/L，计量基准待核验",
+      "proposed": "材料含0.2与0.5两种巡塘参考线，均非统一安全上限",
+      "unit": "mg/L；以N计／以NH3计须确认",
       "collection": "传感器或实验室",
-      "note": "总氨、氨氮和非离子氨必须区分；不得直接与非离子氨限值比较。",
+      "note": "总氨氮、铵离子与非离子氨不是同一计量对象。须配合同塘同时间pH、水温、盐度和适用方法；不能直接套用非离子氨0.02mg/L。",
       "status": "用户材料候选，待适用性审核",
       "sources": [
-        "user-water"
+        "user-water",
+        "user-ammonia-guide",
+        "user-nitrogen-cycle",
+        "user-ammonia-monitoring",
+        "gb11607-cn"
       ]
     },
     {
       "id": "nitrite",
       "name": "亚硝酸盐氮",
       "medium": "塘内水体",
-      "proposed": "≤0.1",
+      "proposed": "材料引用≤0.1或0.1～0.2；不是GB11607的统一限值",
       "unit": "mg/L，以N计待核验",
       "collection": "传感器或实验室",
-      "note": "区分NO₂-N与NO₂⁻，未经确认不换算。",
+      "note": "记录NO2-N或NO2−基准；关注鱼种、阶段、氯离子及盐度，不能仅凭低氧确定亚硝酸盐升高。",
       "status": "用户材料候选，待适用性审核",
       "sources": [
-        "user-water"
+        "user-water",
+        "user-ammonia-guide",
+        "user-nitrogen-cycle",
+        "fao-nitrogen"
       ]
     },
     {
@@ -699,10 +794,12 @@
       "proposed": "≤20",
       "unit": "mg/L，计量基准待核验",
       "collection": "实验室或专用设备",
-      "note": "原文未明确以N还是NO₃⁻计。",
+      "note": "硝酸盐相对氨／亚硝酸盐通常毒性较低，但不能称为绝对无毒；长期累积仍需结合浓度、鱼种及暴露时间评价。",
       "status": "用户材料候选，待适用性审核",
       "sources": [
-        "user-water"
+        "user-water",
+        "user-nitrogen-cycle",
+        "uf-nitrification"
       ]
     },
     {
@@ -907,6 +1004,51 @@
       "sources": [
         "user-disease"
       ]
+    },
+    {
+      "claim": "氨氮≤0.2统一安全、>0.5统一超标、≥1.0必然急性中毒",
+      "resolution": "原文分级不是跨pH、水温、盐度、计量基准与物种的统一判据；标为待审核经验，不生成国标结论。",
+      "sources": [
+        "user-ammonia-guide",
+        "user-nitrogen-cycle",
+        "user-ammonia-monitoring",
+        "gb11607-cn"
+      ]
+    },
+    {
+      "claim": "氮循环中的硝酸盐“无毒”，亚盐高一定只因缺氧",
+      "resolution": "改为相对低毒、积累仍需评价；转化失衡需结合DO、碱度、温度、菌群和负荷实测，不单因确诊。",
+      "sources": [
+        "user-nitrogen-cycle",
+        "fao-nitrogen",
+        "uf-nitrification"
+      ]
+    },
+    {
+      "claim": "GB7479试剂盒可直接作为现行国标复核",
+      "resolution": "生态环境部已发布HJ535-2009取代并废止GB7479-87；实际方法、样品干扰及报告基准需另审。",
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-monitoring",
+        "hj535"
+      ]
+    },
+    {
+      "claim": "咸淡水可直接套用海水pH档或附录A2",
+      "resolution": "保留水域、盐度、计量基准与适用性待核验，不以水体名称代替适用证据。",
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-monitoring",
+        "gb11607-cn"
+      ]
+    },
+    {
+      "claim": "材料中的固定停料、换水、补菌／碳源与沸石方案",
+      "resolution": "保留为待评估措施，不作为每个土塘通用处置方案，不自动下发操作。",
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-monitoring"
+      ]
     }
   ],
   "references": [
@@ -1000,7 +1142,8 @@
     "环境线索不等于病原检出或感染诊断。",
     "用户材料温区只作可解释参考，不输出发病概率。",
     "当前按页面刷新评价；页面关闭后不保证持续通知。",
-    "用药、休药期、出口合格结论需专业判断及适用检验依据。"
+    "用药、休药期、出口合格结论需专业判断及适用检验依据。",
+    "氨氮新增资料只作结构化知识参考；盐度、计量基准与测量能力未核验前不启用换算或自动处置。"
   ],
   "national_clauses": [
     {
@@ -1028,13 +1171,362 @@
     {
       "id": "gb-nh3",
       "standard": "GB 11607-1989",
-      "clause": "3.1 表1 项目19及附录A（官方PDF第2、4页）",
+      "clause": "3.1 表1项目19及附录A2（官方中文PDF第3、6页）",
       "metric": "非离子氨",
       "requirement": "≤0.02 mg/L",
-      "unit": "mg/L（非离子氨）",
-      "scope": "不能用总氨／氨氮传感器值直接比较；如换算须核验公式与输入",
+      "unit": "mg/L（非离子氨；附录A2标明NH3）",
+      "scope": "总氨附录表头为NH4+ + NH3；若设备/试剂报告以N计，须先核验计量基准与转换方法，不能直接比较",
       "evaluation": "待适用检测证据；当前未由EC、土壤N或总氨推算",
-      "source": "gb11607-text"
+      "source": "gb11607-cn"
+    },
+    {
+      "id": "gb-tkn",
+      "standard": "GB 11607-1989",
+      "clause": "3.1 表1 项目20（官方中文PDF第3页）",
+      "metric": "凯氏氮",
+      "requirement": "≤0.05 mg/L",
+      "unit": "mg/L（凯氏氮；检测报告基准另核）",
+      "scope": "不得与总氮、总氨氮或土壤N探头混为同一指标",
+      "evaluation": "须有适用方法与现场检测证据；本次未新增生产监测或合格判断",
+      "source": "gb11607-cn"
+    }
+  ],
+  "environment_topics": [
+    {
+      "id": "ammonia-basis",
+      "title": "氨氮口径与国标依据",
+      "summary": "先确认测的是什么，再选择比较的限值。",
+      "facts": [
+        "GB11607表1项目19为非离子氨≤0.02mg/L；附录A2明确标注NH3。总氨参考表的对象是NH4+ + NH3，不应把表中数字直接当作任意TAN-N仪表的阈值。",
+        "总氨氮（TAN）、铵离子／铵氮、非离子氨、凯氏氮和总氮分别建档。报告以N计或以NH3计的质量基准不同，必须记录方法和单位。",
+        "国标表1另列凯氏氮≤0.05mg/L；它不是总氨氮限值。CSV里的pH与溶氧摘要已与原表核对，特殊鱼类和24小时统计条件仍保留。",
+        "GB11607区分淡水与海水pH；咸淡水不能仅凭名称自动归到海水档，应核对水域和适用依据。0.2、0.5、1.0mg/L不能分别统一等同安全、超标和急性中毒。"
+      ],
+      "actions": [
+        "保留测量对象、质量基准、方法、采样点和采样时间。",
+        "由适用检测证据与经审核规则判断，缺少关键输入时显示证据不足。"
+      ],
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-standard-csv",
+        "user-nitrogen-cycle",
+        "gb11607-cn"
+      ],
+      "tables": [],
+      "status": "知识参考；适用条件和检测证据另审，不自动发布监测或处置规则"
+    },
+    {
+      "id": "ammonia-reference",
+      "title": "pH、水温与总氨参考表",
+      "summary": "同一个总氨读数在不同环境下需要不同的解释；以下均为查表记录。",
+      "facts": [
+        "一般情况下pH和水温升高会增加非离子氨比例。附录A2列的是非离子氨恰为0.020mg/L时对应的总氨浓度，而不是本站测量值。",
+        "附录A2未提供盐度维度；咸淡水外推、计量基准及所用模型须审核，本次不插值、不自动换算，也不生成统一安全上限。",
+        "第二份CSV仅是第一份DOCX工况表的4行近似摘录。30℃、pH8.5的“≈0.10”来自原表0.099的近似表示，保留两者区别。"
+      ],
+      "actions": [
+        "同一土塘、同一采样时段配套记录总氨对象、pH、水温和盐度。",
+        "盐度未知或仅有EC时，不把EC直接当盐度参与换算。"
+      ],
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-monitoring",
+        "user-ammonia-conditions-csv",
+        "gb11607-cn"
+      ],
+      "tables": [
+        {
+          "id": "appendix-a2",
+          "title": "附录A2摘录：NH3为0.020mg/L时对应的总氨参考浓度",
+          "columns": [
+            "水温",
+            "pH 7.0",
+            "pH 7.5",
+            "pH 8.0",
+            "pH 8.5",
+            "pH 9.0"
+          ],
+          "rows": [
+            [
+              "15℃",
+              "7.3",
+              "2.3",
+              "0.75",
+              "0.25",
+              "0.093"
+            ],
+            [
+              "20℃",
+              "5.1",
+              "1.6",
+              "0.52",
+              "0.18",
+              "0.070"
+            ],
+            [
+              "25℃",
+              "3.5",
+              "1.1",
+              "0.37",
+              "0.13",
+              "0.055"
+            ],
+            [
+              "30℃",
+              "2.5",
+              "0.81",
+              "0.27",
+              "0.099",
+              "0.045"
+            ]
+          ],
+          "note": "单位mg/L，按官方表A2原计量对象摘录；不代表实时采样，不是可直接套用的咸淡水或TAN-N判定规则。",
+          "sources": [
+            "gb11607-cn",
+            "user-ammonia-monitoring"
+          ]
+        },
+        {
+          "id": "user-conditions",
+          "title": "用户CSV工况摘录（原称“总氨氮安全上限”）",
+          "columns": [
+            "原文件工况",
+            "原文件近似值"
+          ],
+          "rows": [
+            [
+              "pH 8.0、水温 25℃",
+              "≈ 0.37 mg/L"
+            ],
+            [
+              "pH 8.0、水温 30℃",
+              "≈ 0.27 mg/L"
+            ],
+            [
+              "pH 8.5、水温 25℃",
+              "≈ 0.13 mg/L"
+            ],
+            [
+              "pH 8.5、水温 30℃",
+              "≈ 0.10 mg/L"
+            ]
+          ],
+          "note": "AI生成材料，4行与附录摘录相对应；≈0.10是0.099的近似。单位／盐度／适用性未确认时不能判合格。",
+          "sources": [
+            "user-ammonia-conditions-csv"
+          ]
+        }
+      ],
+      "status": "知识参考；适用条件和检测证据另审，不自动发布监测或处置规则"
+    },
+    {
+      "id": "nitrogen-cycle",
+      "title": "土塘氮循环与诱因排查",
+      "summary": "物质转化用于解释和排查，不把环境因子直接当氮浓度测量。",
+      "facts": [
+        "残饵、排泄物、死藻／残骸和底泥有机物经矿化可形成氨；鱼鳃排氨、进水或施肥也可直接增加输入，氨不是整个氮循环唯一的起点。",
+        "硝化包括氨／铵向亚硝酸盐、亚硝酸盐向硝酸盐两步。过程需要氧并消耗碱度；菌群受损、有机负荷增加、温度或水体混合变化都需排查。",
+        "亚硝酸盐积累可能提示转化速率失衡，但不能把所有升高都归因于缺氧或认定某一步一定中断。",
+        "藻类／微生物同化、适当条件下的反硝化等也是氮的去向。补碳源涉及不同路径并可能增加耗氧，不等同“加碳就促进硝化”。",
+        "硝酸盐通常相对低毒，长期累积仍需看浓度、鱼种和暴露时间，不能称为绝对无毒。",
+        "亚硝酸盐可影响血液携氧；即使水中溶氧正常仍可能出现类似缺氧表现，症状不能单独确诊。"
+      ],
+      "actions": [
+        "按投喂／施肥、进水、死藻、底泥、增氧、天气及消毒记录逐项排查。",
+        "以实测总氨／亚硝酸盐／硝酸盐、pH、溶氧及碱度变化验证线索。"
+      ],
+      "sources": [
+        "user-nitrogen-cycle",
+        "fao-nitrogen",
+        "uf-nitrification"
+      ],
+      "tables": [],
+      "status": "知识参考；适用条件和检测证据另审，不自动发布监测或处置规则"
+    },
+    {
+      "id": "nitrogen-sampling",
+      "title": "采样复核与分级响应",
+      "summary": "先复测与核对输入，再制定符合本塘条件的处置方案。",
+      "facts": [
+        "可在实际pH高峰加密同步氨氮、pH与水温采样，也应关注清晨低氧、底层与雨后情况。14～16点不是所有塘必须遵守的唯一采样时段。",
+        "旧GB7479-87已由HJ535-2009替代并废止；复核方法要由实验室确认适用性、盐分／色度干扰、检出限和报告基准，不能把任意试剂盒直接当标准方法。",
+        "减料、增氧、换水、改底等保留为待评估措施。原文停料1～2天、全开增氧机、换水1/4～1/3、补菌／碳源及沸石建议不进入自动操作指令。",
+        "原材料20亩、1.5m、约2万m³只是计算示例，不是当前基地档案。换水需核验实际水量、水源、温差、盐度及排放条件；未评估前不按示例调度水泵。",
+        "避免未经评估大幅改变pH；出现持续异常或死亡时应及时联系水产技术／诊疗人员取样复核。"
+      ],
+      "actions": [
+        "复核传感器、校准与水样，记录鱼种、生长阶段、数量／体重、摄食及症状。",
+        "处置后保存前后同口径测值、时间和人工操作记录。"
+      ],
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-monitoring",
+        "hj535",
+        "fao-nitrogen"
+      ],
+      "tables": [],
+      "status": "知识参考；适用条件和检测证据另审，不自动发布监测或处置规则"
+    },
+    {
+      "id": "nitrogen-evidence",
+      "title": "与真实传感器、土塘批次和病例的衔接",
+      "summary": "这些条目先进入知识库；实测接入与规则审核是另外的环节。",
+      "facts": [
+        "需要实际土塘／批次、采样点和时间，以及总氨对象、报告基准、pH、水温、盐度、亚硝酸盐、溶氧、方法、质量和校准信息。",
+        "只有pH、水温、EC或土壤氮探头时，不能推算出总氨氮的实测浓度。诱因与天气标签属于排查背景，不冒充测量结果。",
+        "新文件和CSV表均为知识参考；不写入真实采样、病例或检测报告。演示维持TEST_ONLY，实际设备采样仍独立。",
+        "正式规则需确认测量方法、咸淡水适用性、物种／阶段及误差范围。证据不足时不能判国标合格，也不能从氮异常推定病毒／细菌／寄生虫确诊。"
+      ],
+      "actions": [
+        "未来实际氨氮通道接入后，再逐项核验输入、计量基准与校准。",
+        "在病例中分别保存实测证据、人工背景、引用条目及复核／处置记录。"
+      ],
+      "sources": [
+        "user-ammonia-guide",
+        "user-nitrogen-cycle",
+        "user-ammonia-monitoring",
+        "gb11607-cn"
+      ],
+      "tables": [],
+      "status": "知识参考；适用条件和检测证据另审，不自动发布监测或处置规则"
+    }
+  ],
+  "reference_rules_policy": {
+    "version": "2026.10.11-nitrogen-ref-1",
+    "status": "DRAFT_REVIEW_REQUIRED",
+    "enabled": false,
+    "purpose": "后续现场风险预警的参考规则；当前未接入自动评价或设备控制",
+    "alignment": "必须核对实际土塘、批次有效归属、采样点及采样时段；最大时间差、连续样本数和持续时段按方法与现场条件审核后设定",
+    "quality": "核对测量对象、单位/质量基准、检测方法、误差范围、检出/定量限、质量与校准；人工背景单独记录来源和日期",
+    "uncertainty": "临界值附近、误差区间跨限值或关键输入缺失时转人工复核，不自动判超标或合格",
+    "allowed_outputs": [
+      "环境风险线索",
+      "补充检测/采样建议",
+      "人工复核任务"
+    ],
+    "excluded_outputs": [
+      "病原确诊",
+      "国标合格证明",
+      "发病概率",
+      "自动投药/调水/设备指令"
+    ]
+  },
+  "reference_rules": [
+    {
+      "id": "nitrogen-nh3-reference",
+      "title": "非离子氨限值对照待复核",
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false,
+      "required_inputs": [
+        "实际土塘/批次/采样时间",
+        "非离子氨NH3结果与计量基准",
+        "检测方法或经审核转换方法及输入",
+        "质量、校准、误差和水域适用性"
+      ],
+      "trigger": "经适用方法测得或经审核转换得到的非离子氨（以NH3计）超过参考限值，且必须先按质量与不确定性政策复核。总氨氮原始值不能直接比较。",
+      "checks": [
+        "复核样品、计量对象、误差及适用标准条款。",
+        "只有总氨氮时，先补齐同塘同时间pH、水温、盐度及适用模型；不能直接套用附录或执行未审核换算。"
+      ],
+      "sources": [
+        "gb11607-cn",
+        "user-ammonia-guide",
+        "user-ammonia-monitoring"
+      ],
+      "reference_limit": {
+        "metric": "非离子氨",
+        "value": 0.02,
+        "unit": "mg/L，以NH3计",
+        "operator": ">",
+        "standard": "GB11607-1989表1项目19",
+        "use": "供审核后对照，不是已启用规则"
+      }
+    },
+    {
+      "id": "nitrogen-ph-temperature",
+      "title": "总氨与pH/水温共同变化线索",
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false,
+      "required_inputs": [
+        "同塘实测总氨对象、单位、时间与质量",
+        "同步pH、水温",
+        "盐度与水域类别",
+        "可比的连续样本"
+      ],
+      "trigger": "总氨实测值存在或持续上升，同时pH/水温升高，提示复核非离子氨暴露；不将任何0.2或0.5总氨值直接判为安全/超标。",
+      "checks": [
+        "对齐采样时段、检查质量并复测水样。",
+        "补齐盐度、计量基准和方法适用证据；缺失时不输出换算浓度。"
+      ],
+      "sources": [
+        "user-ammonia-guide",
+        "user-ammonia-monitoring",
+        "gb11607-cn",
+        "fao-nitrogen"
+      ]
+    },
+    {
+      "id": "nitrogen-nitrification",
+      "title": "氮转化失衡与低氧/碱度线索",
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false,
+      "required_inputs": [
+        "实测总氨或亚硝酸盐及计量基准",
+        "同塘溶氧、碱度、水温与时间",
+        "投喂、消毒、水源和底泥记录"
+      ],
+      "trigger": "实际总氨/亚硝酸盐持续升高并伴溶氧或碱度异常时，提示排查氮转化与负荷失衡。不能仅凭低氧认定氮浓度升高或硝化链确定中断。",
+      "checks": [
+        "复测总氨、亚硝酸盐、溶氧和碱度，必要时补硝酸盐趋势。",
+        "按鱼种、盐度/氯离子和阶段审核亚硝酸盐阈值；不套用统一0.1国标。"
+      ],
+      "sources": [
+        "user-nitrogen-cycle",
+        "fao-nitrogen",
+        "uf-nitrification"
+      ]
+    },
+    {
+      "id": "nitrogen-load",
+      "title": "养殖增长与氮输入负荷排查",
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false,
+      "required_inputs": [
+        "本塘批次、阶段及人工数量/体重估算的记录日",
+        "实际投喂/施肥量、残饵/死藻/底泥及进水记录",
+        "可比的实测氮指标和溶氧变化"
+      ],
+      "trigger": "养殖生物量、投喂或含氮输入增加，并由实测氮指标上升或溶氧变化佐证时，提示排查承载与管理；仅有人工估算时只作背景和补测提示。",
+      "checks": [
+        "核对分塘后的本塘数量、体重及记录时间，不把批次总量当每塘数量。",
+        "核查摄食、残饵、水源及底泥；增氧、调水和饲喂调整由现场评估决定，不生成固定用量。"
+      ],
+      "sources": [
+        "user-nitrogen-cycle",
+        "user-ammonia-guide",
+        "uf-nitrification"
+      ]
+    },
+    {
+      "id": "nitrogen-evidence-missing",
+      "title": "氮风险评价证据不足",
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false,
+      "required_inputs": [
+        "土塘/批次/点位/采样时间",
+        "所需测量对象与单位/基准",
+        "方法、质量/校准及适用性状态"
+      ],
+      "trigger": "只有pH、水温、EC或土壤N，缺实际总氨/非离子氨测量；或单位/基准未知、关键输入缺失、数据不可比/过期、质量未核验时，显示证据不足。",
+      "checks": [
+        "列明缺项并请求实测或人工复核，不用知识库表格/DEMO补缺。",
+        "缺盐度或只有EC时，不把EC当盐度；未经审核不做浓度换算、病原确诊或国标合格判断。"
+      ],
+      "sources": [
+        "user-ammonia-guide",
+        "user-nitrogen-cycle",
+        "gb11607-cn"
+      ]
     }
   ]
 }
