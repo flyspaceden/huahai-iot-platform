@@ -750,6 +750,36 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   return <div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} onSelect={key => { if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id)); return }; setPage(key) }} footer={<>{page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}<span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><header className="topbar"><div className="context"><span>华海AI农业</span><span aria-hidden="true">/</span><select aria-label="当前基地" value={stationCode} onChange={(event) => setStationCode(event.target.value)}>{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select>{page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}</div><div className="user-menu"><span>{user.displayName}</span><small>{user.roles.map(uiText).join(' / ')}</small>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${reason instanceof Error ? reason.message : 'AUTH_LOGOUT_FAILED'}`)) }}>退出</button></div></header><div className="status-band"><span className="band-path"><b>基地</b><i /> <b>设备</b><i /> <b>事实</b><i /> <b>建议</b><i /> <b>审批</b></span><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation.name} · {selectedStation.freshness} · {page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}</span></div><main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}{content}</main></div><Drawer detail={detail} onClose={closeDetail} /><PrepareConfirmation plan={confirmPlan} onCancel={closeConfirm} onConfirm={() => { void prepare() }} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div>
 }
 
+function AuthenticatedDataShell({ user, error, onRetry, onLogout }: { user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void> }) {
+  const [page, setPage] = useState<AdminPage>(() => initialAdminPage(window.location.search))
+  const [notice, setNotice] = useState('')
+  const stationId = new URLSearchParams(window.location.search).get('station_id') ?? undefined
+  const selectPage = (next: AdminPage) => {
+    const href = adminPageHref(next, stationId)
+    if (['gateway-onboarding', 'sensor-templates'].includes(next) && adminApi.mode === 'api') {
+      window.location.assign(href)
+      return
+    }
+    setPage(next)
+    const params = new URLSearchParams(window.location.search)
+    params.set('workspace', next)
+    window.history.replaceState(null, '', '/?' + params.toString())
+  }
+  return <div className="app-shell">
+    <a className="skip-link" href="#main">跳到主内容</a>
+    <AdminSidebar page={page} stationId={stationId} onSelect={selectPage} />
+    <div className="main-wrap">
+      <header className="topbar"><div className="context"><span>华海AI农业</span><strong>已登录</strong></div><div className="user-menu"><span>{user.displayName}</span><button className="text-button" onClick={() => { void onLogout().catch(() => setNotice('退出未完成，请重试。')) }}>退出</button></div></header>
+      <main id="main" tabIndex={-1} className="empty-state" aria-busy={!error}>
+        {notice && <p role="alert">{notice}</p>}
+        <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
+        <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
+        {error && <button className="primary" onClick={onRetry}>重新加载数据</button>}
+      </main>
+    </div>
+  </div>
+}
+
 export default function App() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null)
   const gatewayRoute = window.location.pathname === '/gateway-onboarding'
@@ -858,8 +888,7 @@ export default function App() {
   if (gatewayRoute) return <GatewayOnboardingPortal user={user} onLogout={logout} />
   if (sensorOnboardingRoute) return <SensorOnboardingPortal user={user} onLogout={logout} />
   if (screenRoute) return <ScreenWorkspace user={user} onLogout={logout} />
-  if (loadError) return <EmptyState title="管理数据暂不可用" description={`加载失败：${loadError}`} onRetry={() => setLoadAttempt((value) => value + 1)} />
-  if (!data) return <main className="loading">{adminApi.mode === 'demo' ? '正在读取受控演示数据…' : '正在读取授权管理数据…'}</main>
+  if (!data) return <AuthenticatedDataShell user={user} error={loadError} onLogout={logout} onRetry={() => { setLoadError(''); setLoadAttempt(value => value + 1) }} />
   const mfaCompleted = () => {
     adminApi.clearLocalSession()
     setUser(null)

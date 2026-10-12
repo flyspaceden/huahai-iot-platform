@@ -42,6 +42,7 @@ async function signIn() {
 
 describe('API 快照刷新', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/')
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     adminApi.login.mockResolvedValue({ mfaRequired: true })
     adminApi.verifyMfa.mockResolvedValue({ displayName: '只读用户', roles: ['AUDITOR'] })
@@ -60,6 +61,52 @@ describe('API 快照刷新', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+  })
+
+  it('会话成功后先显示后台框架，数据未完成也能导航且不重复请求', async () => {
+    let finish!: (value: AdminSnapshot) => void
+    adminApi.restoreSession.mockResolvedValue({ displayName: '管理员', roles: ['AUDITOR'] })
+    adminApi.getSnapshot.mockImplementation(() => new Promise<AdminSnapshot>(resolve => { finish = resolve }))
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: '已登录，正在更新管理数据' })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '退出' })).toBeInTheDocument()
+    expect(screen.queryByText('尚无授权基地')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '实时与历史遥测' }))
+    expect(screen.getByRole('button', { name: '实时与历史遥测' })).toHaveAttribute('aria-current', 'page')
+    await act(async () => { vi.advanceTimersByTime(60_000); await Promise.resolve() })
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1)
+    await act(async () => { finish(snapshot('基地一')); await Promise.resolve() })
+    expect(screen.queryByRole('heading', { name: '已登录，正在更新管理数据' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '实时与历史遥测' })).toHaveAttribute('aria-current', 'page')
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('首次数据失败保留登录和导航，重试只加载数据', async () => {
+    adminApi.restoreSession.mockResolvedValue({ displayName: '管理员', roles: ['AUDITOR'] })
+    adminApi.getSnapshot.mockRejectedValueOnce(new Error('ADMIN_NETWORK_UNAVAILABLE')).mockResolvedValue(snapshot('基地一'))
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: '管理数据暂不可用' })).toBeInTheDocument()
+    expect(screen.getByText('已登录')).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新加载数据' }))
+    expect(await screen.findByRole('heading', { name: '运营总览' })).toBeInTheDocument()
+    expect(adminApi.login).not.toHaveBeenCalled()
+    expect(adminApi.restoreSession).toHaveBeenCalledTimes(1)
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('数据仍在加载时退出，迟到的结果不能恢复已退出界面', async () => {
+    let finish!: (value: AdminSnapshot) => void
+    adminApi.restoreSession.mockResolvedValue({ displayName: '管理员', roles: ['AUDITOR'] })
+    adminApi.getSnapshot.mockImplementation(() => new Promise<AdminSnapshot>(resolve => { finish = resolve }))
+    render(<App />)
+    await screen.findByRole('heading', { name: '已登录，正在更新管理数据' })
+    fireEvent.click(screen.getByRole('button', { name: '退出' }))
+    await screen.findByRole('heading', { name: '进入你的基地工作区' })
+    await act(async () => { finish(snapshot('旧资料')); await Promise.resolve() })
+    expect(screen.getByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
+    expect(screen.queryByText('旧资料')).not.toBeInTheDocument()
   })
 
   it('每30秒刷新一次，后台刷新失败时保留已有数据并提示', async () => {
