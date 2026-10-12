@@ -92,3 +92,11 @@ def test_water_catalog_uses_same_approval_flow_without_changing_existing_weather
     assert client.metrics[0]["valid_max"] == 300000
     assert client.metrics[0]["metadata"]["capability_group"] == "water"
     assert REGISTRATION.register(client, apply=True, codes=(41209,))["existing_preserved"] == 1
+
+
+@pytest.mark.parametrize("code", [*REGISTRATION.WEATHER_CODES, 41209])
+def test_generated_payload_conforms_to_real_admin_request_schema(code):
+    from huahai_iot_admin.phase5 import MetricChangeCreate
+
+    value = MetricChangeCreate.model_validate(REGISTRATION.metric_payload(code))
+    assert value.code == code

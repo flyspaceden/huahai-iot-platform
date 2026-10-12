@@ -38,7 +38,7 @@ def metric_payload(code):
         "valid_max": maximum,
         "allowed_station_types": [],
         "registry_status": "ACTIVE",
-        "protocol_version": "v2.1+water-20261012" if code == 41209 else "v2.1+weather",
+        "protocol_version": "v2.1+water" if code == 41209 else "v2.1+weather",
         "metadata": {
             "storage": ["tdengine"],
             "capability_group": "water" if code == 41209 else "weather",
