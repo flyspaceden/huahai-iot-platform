@@ -228,11 +228,12 @@ class PostgresOperationsMixin:
             )
         try:
             with self._connect() as connection:
-                connection.execute("SET LOCAL statement_timeout = '3000ms'")
-                connection.execute("SET LOCAL lock_timeout = '1000ms'")
                 connection.execute(
                     "SELECT iam.authorize_request(%s,'system.read',NULL,NULL)", (token,)
                 ).fetchone()
+                # 探针预算只约束探针，认证沿用其它管理读取的会话锁等待规则。
+                connection.execute("SET LOCAL statement_timeout = '3000ms'")
+                connection.execute("SET LOCAL lock_timeout = '1000ms'")
                 row = connection.execute(
                     "SELECT admin_rpc.postgres_operations_health(%s)", (checked_at,)
                 ).fetchone()
