@@ -1,3 +1,4 @@
+import catalog from '../../src/huahai_iot_admin/data/pathogen_knowledge.json'
 import { fireEvent, render, screen, within, act, cleanup } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import PathogenKnowledge, { KnowledgeWorkspace } from './PathogenKnowledge'
@@ -78,7 +79,7 @@ it('resumes a paused replay from the same frame',()=>{
 it('expires the screen summary when evidence expires before the evaluation timestamp',()=>{
  vi.useFakeTimers()
  const at=new Date().toISOString(),old=new Date(Date.now()-119000).toISOString()
- const snapshot={knowledge_assessment:{knowledge_version:'2026.10.09-r1',mode:'ENVIRONMENT_REFERENCE',checked_at:at,summary:'旧风险摘要',findings:[{evidence:[{observed_at:old}]}]}} as unknown as import('./WaterMonitor').WaterSnapshot
+ const snapshot={knowledge_assessment:{knowledge_version:catalog.version,mode:'ENVIRONMENT_REFERENCE',checked_at:at,summary:'旧风险摘要',findings:[{evidence:[{observed_at:old}]}]}} as unknown as import('./WaterMonitor').WaterSnapshot
  render(<PathogenKnowledge stationName="甲" snapshot={snapshot} error="" deviceSource onRefresh={()=>{}}/>)
  expect(screen.getByText('旧风险摘要')).toBeInTheDocument()
  act(()=>vi.advanceTimersByTime(6000))

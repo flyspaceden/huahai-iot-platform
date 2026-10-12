@@ -20,6 +20,7 @@ ADDITIONS = (
     "deploy/real-cases/README.md",
     "docs/REAL_POND_CASE_CHAIN_20261009.md",
     "docs/REAL_POND_CASE_CHAIN_PLAN_20261009.md",
+    "docs/NITROGEN_KNOWLEDGE_20261011.md",
 )
 INTEGRATION = (
     "src/huahai_iot_admin/api.py",

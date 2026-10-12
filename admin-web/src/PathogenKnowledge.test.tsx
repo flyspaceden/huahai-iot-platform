@@ -1,8 +1,9 @@
+import catalog from '../../src/huahai_iot_admin/data/pathogen_knowledge.json'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { KnowledgeWorkspace, type KnowledgeAssessment } from './PathogenKnowledge'
 const assessment: KnowledgeAssessment = {
- knowledge_version:'2026.10.09-r1',status:'review',summary:'发现待复核的环境风险线索',mode:'ENVIRONMENT_REFERENCE',evaluation_mode:'ON_REFRESH',checked_at:new Date().toISOString(),gaps:['尚未绑定养殖品种','标定待核验'],actions:['人工复测水样'],findings:[{id:'p1',kind:'pathogen',title:'候选条件命中',point_id:'a',point_name:'测试测点',pathogen_ids:['ich'],review_status:'REVIEW_REQUIRED',sources:['user-water'],detail:'仅供排查，不表示感染',evidence:[{key:'do',label:'溶解氧',value:3,unit:'mg/L',observed_at:new Date().toISOString(),quality:'SUSPECT',calibration_state:'UNVERIFIED',channel_id:'c',point_id:'a'}]}]
+ knowledge_version:catalog.version,status:'review',summary:'发现待复核的环境风险线索',mode:'ENVIRONMENT_REFERENCE',evaluation_mode:'ON_REFRESH',checked_at:new Date().toISOString(),gaps:['尚未绑定养殖品种','标定待核验'],actions:['人工复测水样'],findings:[{id:'p1',kind:'pathogen',title:'候选条件命中',point_id:'a',point_name:'测试测点',pathogen_ids:['ich'],review_status:'REVIEW_REQUIRED',sources:['user-water'],detail:'仅供排查，不表示感染',evidence:[{key:'do',label:'溶解氧',value:3,unit:'mg/L',observed_at:new Date().toISOString(),quality:'SUSPECT',calibration_state:'UNVERIFIED',channel_id:'c',point_id:'a'}]}]
 }
 it('searches and filters structural pathogen entries and exposes limitations',()=>{
  render(<KnowledgeWorkspace stationName="测试基地"/>)
@@ -43,4 +44,19 @@ it('expires an old assessment rather than displaying old risk findings',()=>{
  render(<KnowledgeWorkspace stationName="测试基地" assessment={{...assessment,checked_at:'2020-01-01T00:00:00Z'}} deviceSource/>)
  expect(screen.getByRole('alert')).toHaveTextContent('分析已过期')
  expect(screen.queryByText('候选条件命中')).not.toBeInTheDocument()
+})
+it('shows nitrogen knowledge and draft warning rules without equipment selection',()=>{
+ render(<KnowledgeWorkspace stationName="测试基地"/>)
+ fireEvent.click(screen.getByRole('button',{name:'氨氮与氮循环'}))
+ expect(screen.getByRole('heading',{name:'土塘氮循环与诱因排查'})).toBeInTheDocument()
+ const table=screen.getByRole('table',{name:'附录A2摘录：NH3为0.020mg/L时对应的总氨参考浓度'})
+ expect(within(table).getByRole('row',{name:'30℃ 2.5 0.81 0.27 0.099 0.045'})).toBeInTheDocument()
+ expect(screen.getByRole('heading',{name:'后续现场风险预警参考规则'})).toBeInTheDocument()
+ expect(screen.getByText(/全部为待审核草案，尚未启用/)).toBeInTheDocument()
+ expect(screen.queryByRole('heading',{name:'氨氮传感器量程与计量能力'})).not.toBeInTheDocument()
+ expect(screen.queryByText(/RS-NHN/)).not.toBeInTheDocument()
+ expect(screen.getByText(/不写入真实采样、病例或检测报告/)).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'来源与纠错'}))
+ expect(screen.getAllByText('表格_20261012.csv').length).toBeGreaterThan(0)
+ expect(screen.getAllByText('表格_20261012 (1).csv').length).toBeGreaterThan(0)
 })
