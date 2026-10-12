@@ -210,7 +210,10 @@ class SensorDocumentRepository:
         if not 1 <= len(pages) <= 64:
             raise SensorDocumentError("LOCAL_DOCUMENT_PARSE_FAILED")
         ref = f"sensor-document:{identifier}"
-        mapping = map_local_template(parsed, template_id=metadata["template_id"], source_ref=ref)
+        mapping = map_local_template(
+            parsed, template_id=metadata["template_id"], source_ref=ref,
+            document_sha256=hashlib.sha256(source["content"]).hexdigest(),
+        )
         evidence = []
         budget = 18000
         table_count = 0

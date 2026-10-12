@@ -56,3 +56,9 @@
 .screens-shell .platform-command .water-rule-editor input[type=checkbox]{width:auto}.screens-shell .platform-command .water-rule-editor p{font-size:12px;color:var(--sub)}
 .water-monitor-admin .platform-command{padding:0;min-height:0}.screens-shell.water-monitor-admin .platform-command .disease-workbench{height:auto;max-height:none;overflow:visible}.screens-shell.water-monitor-admin .platform-command .disease-workbench .app-shell{min-height:0}
 @media(max-width:760px){.screens-shell .platform-command .water-rule-editor fieldset{grid-template-columns:1fr}}
+
+/* 物理来源随指标单列展示，避免多路同名读数在窄屏挤成相邻文字。 */
+.screens-shell .platform-command .water-monitor .sector-switch{display:grid;grid-template-columns:minmax(0,1fr)}
+.screens-shell .platform-command .water-monitor .sector-button small{display:block;color:inherit;font-weight:400;font-size:12px;line-height:1.5;margin-top:4px;overflow-wrap:anywhere}
+.screens-shell .platform-command .water-monitor .water-rule-editor fieldset{min-width:0}
+.screens-shell .platform-command .water-monitor .water-rule-editor legend{max-width:100%;overflow-wrap:anywhere}

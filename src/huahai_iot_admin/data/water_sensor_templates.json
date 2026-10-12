@@ -1,0 +1,164 @@
+[
+  {
+    "manufacturer": "山东仁科测控技术有限公司",
+    "model_name": "RS-NHN-N01-3-100",
+    "manual_filename": "RS-NHN-N01-3-100氨氮变送器485型说明书.pdf",
+    "manual_sha256": "6f490a616dc1b0e972d0d93ef5d376699e6686fcd3b692cce63ef58e6183775f",
+    "page": 8,
+    "issues": [
+      "仅适用于氨氮100量程型号，请核对实物铭牌和以N计口径；不把氨氮当游离氨。",
+      "低浓度精度待厂家确认；现场只读试采、标定未完成。"
+    ],
+    "template": {
+      "template_id": "rs-nhn-n01-3-100",
+      "version": 1,
+      "source_ref": "manual-sha256:6f490a616dc1b0e972d0d93ef5d376699e6686fcd3b692cce63ef58e6183775f",
+      "blocks": [
+        {
+          "block_id": "water",
+          "function": 3,
+          "start": 0,
+          "count": 3
+        }
+      ],
+      "outputs": [
+        {
+          "channel_key": "ammonia",
+          "metric_code": 41207,
+          "unit": "mg/L",
+          "block_id": "water",
+          "register_offset": 0,
+          "data_type": "u16",
+          "byte_order": "AB",
+          "scale": 0.01,
+          "offset": 0,
+          "reject_negative": false
+        },
+        {
+          "channel_key": "ph",
+          "metric_code": 41202,
+          "unit": "—",
+          "block_id": "water",
+          "register_offset": 1,
+          "data_type": "u16",
+          "byte_order": "AB",
+          "scale": 0.01,
+          "offset": 0,
+          "reject_negative": false
+        },
+        {
+          "channel_key": "water_temperature",
+          "metric_code": 41201,
+          "unit": "℃",
+          "block_id": "water",
+          "register_offset": 2,
+          "data_type": "s16",
+          "byte_order": "AB",
+          "scale": 0.1,
+          "offset": 0,
+          "reject_negative": false
+        }
+      ]
+    }
+  },
+  {
+    "manufacturer": "山东仁科测控技术有限公司",
+    "model_name": "RS-BA-N01-2",
+    "manual_filename": "RS-BA-N01-2 蓝绿藻变送器用户手册.pdf",
+    "manual_sha256": "4b01a8108c99b45c654b1ee912bb7161955e0f75a349c558f77d130b79a4a5f4",
+    "page": 9,
+    "issues": [
+      "蓝绿藻41209须经指标审批登记后使用；荧光法浓度不表示藻毒素。",
+      "手册第9页示例回复CRC为254F，计算应为BC91；必须使用现场有效回复，不得修补示例充当实测。"
+    ],
+    "template": {
+      "template_id": "rs-ba-n01-2",
+      "version": 1,
+      "source_ref": "manual-sha256:4b01a8108c99b45c654b1ee912bb7161955e0f75a349c558f77d130b79a4a5f4",
+      "blocks": [
+        {
+          "block_id": "water",
+          "function": 3,
+          "start": 0,
+          "count": 3
+        }
+      ],
+      "outputs": [
+        {
+          "channel_key": "blue_green_algae",
+          "metric_code": 41209,
+          "unit": "cells/mL",
+          "block_id": "water",
+          "register_offset": 0,
+          "data_type": "f32",
+          "byte_order": "ABCD",
+          "scale": 1,
+          "offset": 0,
+          "reject_negative": false
+        },
+        {
+          "channel_key": "water_temperature",
+          "metric_code": 41201,
+          "unit": "℃",
+          "block_id": "water",
+          "register_offset": 2,
+          "data_type": "s16",
+          "byte_order": "AB",
+          "scale": 0.1,
+          "offset": 0,
+          "reject_negative": false
+        }
+      ]
+    }
+  },
+  {
+    "manufacturer": "山东仁科测控技术有限公司",
+    "model_name": "RS-LNO2-N01-3-100",
+    "manual_filename": "RS-Lxx-N01-3一体式离子变送器485型说明书.pdf",
+    "manual_sha256": "b7405598723bbb3048b1132b3e0e5fd6c3f347ca33a05e1d9663159523368232",
+    "page": 10,
+    "issues": [
+      "本手册覆盖多种离子；当前模板仅用于RS-LNO2-N01-3-100亚硝酸根型号，必须核对铭牌。",
+      "确认原始mg/L按NO₂⁻计，与平台口径一致；不得直接当NO₂-N。低浓度精度待核验。"
+    ],
+    "template": {
+      "template_id": "rs-lno2-n01-3-100",
+      "version": 1,
+      "source_ref": "manual-sha256:b7405598723bbb3048b1132b3e0e5fd6c3f347ca33a05e1d9663159523368232",
+      "blocks": [
+        {
+          "block_id": "water",
+          "function": 3,
+          "start": 0,
+          "count": 2
+        }
+      ],
+      "outputs": [
+        {
+          "channel_key": "nitrite",
+          "metric_code": 41208,
+          "unit": "mg/L",
+          "block_id": "water",
+          "register_offset": 0,
+          "data_type": "u16",
+          "byte_order": "AB",
+          "scale": 0.01,
+          "offset": 0,
+          "reject_negative": false
+        },
+        {
+          "channel_key": "water_temperature",
+          "metric_code": 41201,
+          "unit": "℃",
+          "block_id": "water",
+          "register_offset": 1,
+          "data_type": "s16",
+          "byte_order": "AB",
+          "scale": 0.1,
+          "offset": 0,
+          "reject_negative": false
+        }
+      ]
+    }
+  }
+]
