@@ -135,9 +135,8 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
         if len(station_ids) > 32:
             raise MetadataRepositoryError(422, "TELEMETRY_SCOPE_TOO_LARGE", "Select fewer stations.")
         stations = {}
-        for station_id in sorted(station_ids):
-            station = self.get_station(station_id)
-            if station is None:
+        for station in self.list_stations():
+            if station.station_id not in station_ids:
                 continue
             self._protected_rpc(
                 "telemetry.read",
@@ -225,15 +224,32 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
         values = []
         since_ms = int(time_from.timestamp() * 1000) if time_from is not None else None
         until_ms = int(time_to.timestamp() * 1000) if time_to is not None else None
-        for station_id, station in sorted(stations.items()):
-            rows = self._protected_rpc(
+        latest_by_station = None
+        if latest_only and stations:
+            # 同一事务复用查询计划；RPC 仍逐基地执行权限、绑定及质量检查。
+            latest_by_station = self._protected_rpc(
                 "telemetry.read",
-                "SELECT admin_rpc.telemetry_channel_query(%s::uuid,%s,%s,%s,%s,%s::uuid,%s)",
-                (station_id, metric_code, since_ms, until_ms, latest_only, gateway_id, channel_id),
-                organization_id=station.organization_id,
-                station_id=station_id,
+                "SELECT jsonb_object_agg(target::text, admin_rpc.telemetry_channel_query("
+                "target,%s,%s,%s,true,%s::uuid,%s)) FROM unnest(%s::uuid[]) AS target",
+                (metric_code, since_ms, until_ms, gateway_id, channel_id, sorted(stations)),
                 statement_timeout_ms=5_000,
             )
+            if not isinstance(latest_by_station, dict) or set(latest_by_station) != set(stations):
+                raise MetadataRepositoryError(
+                    503, "TELEMETRY_READ_UNAVAILABLE", "Invalid channel projection."
+                )
+        for station_id, station in sorted(stations.items()):
+            if latest_by_station is not None:
+                rows = latest_by_station[station_id]
+            else:
+                rows = self._protected_rpc(
+                    "telemetry.read",
+                    "SELECT admin_rpc.telemetry_channel_query(%s::uuid,%s,%s,%s,%s,%s::uuid,%s)",
+                    (station_id, metric_code, since_ms, until_ms, latest_only, gateway_id, channel_id),
+                    organization_id=station.organization_id,
+                    station_id=station_id,
+                    statement_timeout_ms=5_000,
+                )
             if not isinstance(rows, list) or any(
                 not isinstance(row, dict) or row.get("station_id") != station_id for row in rows
             ):

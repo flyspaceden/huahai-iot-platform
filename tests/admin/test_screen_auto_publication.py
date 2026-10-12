@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def apply_schema(db):
     with psycopg.connect(db[0]) as connection:
-        for name in ('000_iam_isolation.sql','001_screens.sql','002_channel_trend_summary.sql','003_session_activity_monotonic.sql','004_first_stored_auto_publication.sql','005_unified_channel_telemetry.sql','006_channel_query_generic_plan.sql'):
+        for name in ('000_iam_isolation.sql','001_screens.sql','002_channel_trend_summary.sql','003_session_activity_monotonic.sql','004_first_stored_auto_publication.sql','005_unified_channel_telemetry.sql','006_channel_query_generic_plan.sql','007_channel_query_no_jit.sql'):
             path=ROOT/'sql/postgresql/screens'/name
             connection.execute('\n'.join(line for line in path.read_text().splitlines() if not line.lstrip().startswith('\\')))
     return db
