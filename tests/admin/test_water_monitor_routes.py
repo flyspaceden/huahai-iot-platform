@@ -159,7 +159,7 @@ def test_live_read_is_provisional_and_refresh_does_not_duplicate_samples(monitor
     assert len(data["metrics"][0]["history"]) == 1
     second = c.get(url, params={"station_id": station}, headers=headers()).json()
     assert second["state_version"] == data["state_version"]
-    assert store.current["state"]["channels"]["do"]["count"] == 1
+    assert next(iter(store.current["state"]["channels"].values()))["count"] == 1
 
 
 def test_new_base_initializes_once_and_preserves_paused_configuration(monitor):

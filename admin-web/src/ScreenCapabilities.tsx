@@ -1,3 +1,4 @@
+import { channelIdentity } from './channelIdentity'
 import { useState } from 'react'
 
 type Observation = Record<string, unknown>
@@ -5,7 +6,7 @@ type Metric = { code: number; name: string; unit: string }
 
 const categories = [
   { key: 'soil', glyph: '土', name: '土壤', examples: '温度 · 湿度 · EC · pH', matches: (code: number) => code >= 41300 && code < 41400 },
-  { key: 'water', glyph: '水', name: '水体', examples: '水温 · 水质PH · 溶氧 · 氨氮', matches: (code: number) => code >= 41200 && code < 41300 },
+  { key: 'water', glyph: '水', name: '水体', examples: '水温 · pH · 溶氧 · 氨氮 · 亚硝酸盐 · 蓝绿藻', matches: (code: number) => code >= 41200 && code < 41300 },
   { key: 'feed', glyph: '料', name: '饲料', examples: '料位 · 重量 · 水分', matches: (code: number) => code === 42410 || code === 42411 },
   { key: 'air', glyph: '气', name: '空气', examples: '温湿度 · CO₂ · 氨气', matches: (code: number) => [41101, 41102, 41107, 41108].includes(code) },
   { key: 'climate', glyph: '候', name: '气象', examples: '风速 · 风向 · 雨量 · 气压', matches: (code: number) => [41103, 41104, 41105, 41111, 41112, 41115, 41116, 41117, 41118, 41119, 41120].includes(code) },
@@ -59,7 +60,7 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
       const age = ageMinutes(item)
       const key = String(item.channel_id ?? item.sensor_id ?? item.metric_code ?? index) + ':' + index
       const ageLabel=age==null?'':age<60?age+' 分钟前':Math.floor(age/60)+' 小时前'
-      const detail=[timeText(item)+'（北京）',ageLabel,qualityText(item),sourceText(item)].filter(Boolean).join(' · ')
+      const detail=[channelIdentity(item),timeText(item)+'（北京）',ageLabel,qualityText(item),sourceText(item)].filter(Boolean).join(' · ')
       return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{detail}</small></li>
     })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</details>
   </div>

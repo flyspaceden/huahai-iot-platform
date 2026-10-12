@@ -1,3 +1,4 @@
+import { channelIdentity } from './channelIdentity'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import DiseaseDemoWorkbench, {
@@ -100,7 +101,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
   return <section className="command-disease-preview" data-risk={risk} aria-label="基地病害预警">
     <header><strong>{mode === 'real' ? '病害预警 · 水体环境' : '水产与种植病害预警'}</strong><span>{mode === 'real' ? '真实探头' : '独立演示'}</span></header>
     {remotePreview && deviceSource && <div className="water-mode-switch"><button type="button" aria-pressed={mode === 'real'} onClick={() => setMode('real')}>真实探头联调</button><button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>模拟回放</button></div>}
-    {mode === 'real' ? <><p>{real.error || (real.snapshot?.config ? real.snapshot.metrics.map(m => `${m.label} ${m.value ?? '—'}${m.unit === '—' ? '' : m.unit}`).join(' · ') : real.snapshot ? '待接入水体探头或选择唯一测点' : '正在读取真实探头…')}</p><small>环境联调参考 · 标定待核验 · 刷新时评价</small></> : <>
+    {mode === 'real' ? <><p>{real.error || (real.snapshot?.config ? real.snapshot.metrics.map(m => `${channelIdentity(m)} · ${m.label} ${m.value ?? '—'}${m.unit === '—' ? '' : m.unit}`).join(' · ') : real.snapshot ? '待接入水体探头或选择唯一测点' : '正在读取真实探头…')}</p><small>环境联调参考 · 标定待核验 · 刷新时评价</small></> : <>
     {states.length ? <>
       {states.map(state => {
         const alerts = state.rules.filter(rule => rule.status === 'breach')

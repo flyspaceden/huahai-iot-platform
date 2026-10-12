@@ -21,6 +21,9 @@ METRICS = {
     41206: ("do", "溶解氧", "mg/L"),
     41202: ("ph", "水体pH", "—"),
     41204: ("ec", "水体EC", "μS/cm"),
+    41207: ("tan", "氨氮", "mg/L"),
+    41208: ("nitrite", "亚硝酸盐", "mg/L"),
+    41209: ("algae", "蓝绿藻浓度", "cells/mL"),
 }
 PREFIX = "/api/iot/admin/v1/water-monitor"
 MANAGERS = {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}
@@ -58,12 +61,12 @@ class MonitorConfig(BaseModel):
     enabled: bool = True
     unit_name: str = Field(default="联调水桶", min_length=1, max_length=100)
     note: str = Field(default="真实探头联调；测量标定待核验", max_length=1000)
-    rules: list[MonitorRule] = Field(min_length=1, max_length=4)
+    rules: list[MonitorRule] = Field(min_length=1, max_length=16)
 
     @model_validator(mode="after")
     def unique_rules(self):
-        if not self.unit_name.strip() or len({r.metric_code for r in self.rules}) != len(self.rules):
-            raise ValueError("Empty name or duplicate metric")
+        if not self.unit_name.strip() or len({r.channel_id for r in self.rules}) != len(self.rules):
+            raise ValueError("Empty name or duplicate channel")
         return self
 
 
@@ -85,7 +88,11 @@ def evaluate(config, previous, readings, now):
     for rule in config["rules"]:
         binding = rule["binding"]
         code = rule["metric_code"]
-        key, label, unit = METRICS[code]
+        metric_key, label, unit = METRICS[code]
+        key = f"{binding['gateway_id']}:{binding['channel_id']}"
+        # 旧配置唯一指标的状态继续沿用；保存新规则后自然使用通道身份，不回填历史事件。
+        if metric_key in state["channels"] and sum(r["metric_code"] == code for r in config["rules"]) == 1:
+            key = metric_key
         track = state["channels"].setdefault(key, {"history": []})
         row = readings.get(binding["channel_id"])
         at = _time(row.get("observed_at")) if row else None
@@ -116,7 +123,7 @@ def evaluate(config, previous, readings, now):
             f"联调阈值 {rule['minimum']}～{rule['maximum']} {unit}；配置说明：{config.get('note', '')}"
         )
 
-        def event(kind, message, key=key, label=label, context=context_note):
+        def event(kind, message, key=key, label=label, context=context_note, binding=binding):
             existing = next(
                 (
                     e
@@ -132,6 +139,14 @@ def evaluate(config, previous, readings, now):
                         "key": key,
                         "kind": kind,
                         "label": label,
+                        "channel_id": binding["channel_id"],
+                        "gateway_id": binding["gateway_id"],
+                        "point_name": binding.get("point_name"),
+                        "model_name": binding.get("model_name"),
+                        "gateway_code": binding.get("gateway_code"),
+                        "asset_id": binding.get("asset_id"),
+                        "modbus_address": binding.get("modbus_address"),
+                        "bus_id": binding.get("bus_id"),
                         "detail": message,
                         "status": "OPEN",
                         "first_seen_at": now.isoformat(),
@@ -233,6 +248,7 @@ def evaluate(config, previous, readings, now):
         output.append(
             {
                 "key": key,
+                "metric_key": metric_key,
                 "label": label,
                 "unit": unit,
                 "value": value if usable else None,
@@ -244,6 +260,13 @@ def evaluate(config, previous, readings, now):
                 "rule": rule,
                 "history": track["history"],
                 "point_name": binding.get("point_name"),
+                "model_name": binding.get("model_name"),
+                "gateway_code": binding.get("gateway_code"),
+                "modbus_address": binding.get("modbus_address"),
+                "bus_id": binding.get("bus_id"),
+                "gateway_id": binding["gateway_id"],
+                "channel_id": binding["channel_id"],
+                "asset_id": binding.get("asset_id"),
             }
         )
     state["events"] = state["events"][-100:]
@@ -285,8 +308,11 @@ class PostgresMonitorStore:
 
     def initialize(self, station):
         return self.call(
-            station, "station.read", "SELECT admin_rpc.water_monitor_initialize(%s::uuid)",
-            (station.station_id,), True,
+            station,
+            "station.read",
+            "SELECT admin_rpc.water_monitor_initialize(%s::uuid)",
+            (station.station_id,),
+            True,
         )
 
     def state(self, station, config_version, state_version, state):
@@ -364,9 +390,19 @@ def install_water_monitor_routes(
                                 readings[channel["channel_id"]] = value
                 state, metrics = evaluate(current["config"], current["state"], readings, clock())
                 for metric in metrics:
-                    channel = next((c for c in candidates if c["channel_id"] == metric["rule"]["channel_id"]), None)
+                    channel = next(
+                        (c for c in candidates if c["channel_id"] == metric["rule"]["channel_id"]), None
+                    )
                     if channel:
-                        metric["point_name"] = channel.get("point_name")
+                        for field in (
+                            "point_name",
+                            "model_name",
+                            "modbus_address",
+                            "bus_id",
+                            "asset_id",
+                            "gateway_code",
+                        ):
+                            metric[field] = channel.get(field)
                 if state != current["state"]:
                     if not store.state(station, current["version"], current["state_version"], state):
                         continue

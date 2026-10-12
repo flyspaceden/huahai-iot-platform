@@ -5,7 +5,9 @@ scale and metric unit qualify. Ordinary vendor prose stays in source evidence
 and can take the reviewed model/manual route. No instructions are executed.
 """
 
+import json
 import re
+from pathlib import Path
 
 from huahai_iot.metrics import iter_metrics
 from huahai_iot.sensor_configuration import Template
@@ -43,7 +45,27 @@ def _norm(value):
     return re.sub(r"\s+", "", str(value or "")).casefold()
 
 
-def map_local_template(parsed, *, template_id, source_ref):
+def map_local_template(parsed, *, template_id, source_ref, document_sha256=None):
+    # 仅匹配已逐页核对的原件；修订版和同系列其他型号仍走原有人工核对流程。
+    if document_sha256:
+        presets = json.loads((Path(__file__).parent / "data/water_sensor_templates.json").read_text())
+        for preset in presets:
+            if preset["manual_sha256"] == document_sha256:
+                candidate = {**preset["template"], "template_id": template_id, "source_ref": source_ref}
+                Template.model_validate(candidate)
+                candidate["review_fields"] = [
+                    {
+                        "label": "说明书核对模板",
+                        "value": preset["model_name"],
+                        "page": preset["page"],
+                        "source": "仅为候选；需核对实物型号、量程、单位与现场有效报文。",
+                    }
+                ]
+                return {
+                    "candidate": candidate,
+                    "issues": preset["issues"],
+                    "policy_notes": ["地址和波特率必须核对实物；不自动改址、发布、下发或提升标定状态。"],
+                }
     metrics = {_norm(metric.name): metric for metric in iter_metrics() if metric.is_numeric}
     blocks, outputs, issues = [], [], []
     seen = set()

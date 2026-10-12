@@ -77,6 +77,7 @@ DEFAULT_METRICS = (
     MetricDefinitionRecord(41206, "溶解氧", "mg/L"),
     MetricDefinitionRecord(41207, "氨氮", "mg/L"),
     MetricDefinitionRecord(41208, "亚硝酸盐", "mg/L"),
+    MetricDefinitionRecord(41209, "蓝绿藻浓度", "cells/mL"),
     MetricDefinitionRecord(41301, "土壤温度", "℃"),
     MetricDefinitionRecord(41302, "土壤湿度", "%VWC"),
     MetricDefinitionRecord(41303, "土壤电导率", "mS/cm"),

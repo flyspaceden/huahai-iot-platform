@@ -38,16 +38,18 @@ def metric_payload(code):
         "valid_max": maximum,
         "allowed_station_types": [],
         "registry_status": "ACTIVE",
-        "protocol_version": "v2.1+weather",
+        "protocol_version": "v2.1+water-20261012" if code == 41209 else "v2.1+weather",
         "metadata": {
             "storage": ["tdengine"],
-            "capability_group": "weather",
-            "governed_extension": "2026-10-11",
+            "capability_group": "water" if code == 41209 else "weather",
+            "governed_extension": "2026-10-12" if code == 41209 else "2026-10-11",
             "calibration_verified": False,
             "automatic_control_enabled": False,
             **({"rainfall_period": "UNCONFIRMED"} if code == 41117 else {}),
         },
-        "source_document_ref": SOURCE,
+        "source_document_ref": "docs/WATER_SENSOR_CHANNELS_20261012.md; RS-BA-N01-2 V1.2 pp4,9"
+        if code == 41209
+        else SOURCE,
         "compatibility_plan": "Additive catalog; preserve existing codes, facts, bindings and quality. "
         "No device command. Actual optional modules require manual review.",
         "schema_change_required": False,
@@ -59,7 +61,9 @@ def _binding(item):
     return {name: item[name] for name in ("payload_hash", "object_hash", "scope_hash")}
 
 
-def register(client, *, apply=False):
+def register(client, *, apply=False, codes=WEATHER_CODES):
+    if codes not in (WEATHER_CODES, (41209,)):
+        raise ValueError("UNREVIEWED_CATALOG")
     principal = client.call("/me")
     if "PLATFORM_SUPER_ADMIN" not in principal.get("roles", []) or principal.get("mfa_assurance") is not True:
         raise ValueError("FRESH_AUTHENTICATED_ADMIN_REQUIRED")
@@ -68,7 +72,7 @@ def register(client, *, apply=False):
         raise ValueError("CATALOG_RESPONSE_INVALID")
     current = {row["code"]: row for row in rows}
     missing = []
-    for code in WEATHER_CODES:
+    for code in codes:
         metric = current.get(code)
         expected = metric_payload(code)
         if metric is None:
@@ -79,7 +83,7 @@ def register(client, *, apply=False):
         return {
             "status": "READY_NOT_APPLIED",
             "missing_codes": missing,
-            "existing_preserved": len(WEATHER_CODES) - len(missing),
+            "existing_preserved": len(codes) - len(missing),
         }
     results = []
     for code in missing:
@@ -87,7 +91,9 @@ def register(client, *, apply=False):
         digest = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()[:16]
-        prefix = f"weather-catalog-20261011-{code}-{digest}"
+        prefix = (
+            f"{'water-catalog-20261012' if code == 41209 else 'weather-catalog-20261011'}-{code}-{digest}"
+        )
         request = client.call("/metric-change-requests", payload, key=prefix + "-create")
         identifier = request["request_id"]
         request = client.call(f"/metric-change-requests/{identifier}")
@@ -114,19 +120,20 @@ def register(client, *, apply=False):
             raise ValueError(f"METRIC_REQUEST_NOT_APPLIED:{code}:{request['status']}")
         results.append({"code": code, "request_id": identifier, "status": request["status"]})
     observed = {row["code"]: row for row in client.call("/metrics?limit=200")}
-    for code in WEATHER_CODES:
+    for code in codes:
         expected = metric_payload(code)
         if any(
             observed.get(code, {}).get(field) != expected[field]
             for field in ("unit", "value_type", "registry_status")
         ):
             raise ValueError(f"CATALOG_VERIFY_FAILED:{code}")
-    return {"status": "APPLIED", "requests": results, "existing_preserved": len(WEATHER_CODES) - len(missing)}
+    return {"status": "APPLIED", "requests": results, "existing_preserved": len(codes) - len(missing)}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--catalog", choices=("weather", "water"), default="weather")
     parser.add_argument("--client-helper", type=Path, default=DEFAULT_HELPER)
     args = parser.parse_args()
     if not args.client_helper.is_file() or args.client_helper.is_symlink():
@@ -137,7 +144,14 @@ def main():
     client = provider.Admin()
     try:
         client.login()
-        print(json.dumps(register(client, apply=args.apply), sort_keys=True))
+        print(
+            json.dumps(
+                register(
+                    client, apply=args.apply, codes=(41209,) if args.catalog == "water" else WEATHER_CODES
+                ),
+                sort_keys=True,
+            )
+        )
     finally:
         client.close()
 

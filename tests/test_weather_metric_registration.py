@@ -81,3 +81,14 @@ def test_role_and_mfa_are_required_without_creating_or_expanding_authority():
     with pytest.raises(ValueError, match="FRESH_AUTHENTICATED_ADMIN_REQUIRED"):
         REGISTRATION.register(client, apply=True)
     assert client.writes == []
+
+
+def test_water_catalog_uses_same_approval_flow_without_changing_existing_weather():
+    client = Client()
+    assert REGISTRATION.register(client, codes=(41209,))["missing_codes"] == [41209]
+    result = REGISTRATION.register(client, apply=True, codes=(41209,))
+    assert result["status"] == "APPLIED" and len(client.writes) == 3
+    assert client.metrics[0]["unit"] == "cells/mL"
+    assert client.metrics[0]["valid_max"] == 300000
+    assert client.metrics[0]["metadata"]["capability_group"] == "water"
+    assert REGISTRATION.register(client, apply=True, codes=(41209,))["existing_preserved"] == 1

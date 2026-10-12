@@ -1,3 +1,4 @@
+import { channelIdentity } from './channelIdentity'
 import { useEffect,useRef,useState } from 'react'
 import { demoSeries } from './screenDemo'
 import { adminApi } from './api'
@@ -70,7 +71,7 @@ export default function Trend({demoStationId,slug,hours,observations,revision,me
   for(const point of plotted){if(!Number.isFinite(point.v)){segments.push([]);continue}if(!segments.length)segments.push([]);segments[segments.length-1].push(`${chartX(point.t)},${chartY(point.v)}`)}
   return <div className={`trend-content ${compact?'trend-compact':''}`}>
     <div className="trend-toolbar">
-      <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);onSelectionChange?.(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{o.channel_id&&typeof o.point_name==='string'&&o.point_name.trim()?`${o.point_name.trim()} · `:''}{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</option>)}</select></label>
+      <label>本站通道<select disabled={busy} value={selection} onChange={e=>{generation.current+=1;setBusy(false);setRows([]);setSelection(e.target.value);onSelectionChange?.(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{o.channel_id&&channelIdentity(o)?`${channelIdentity(o)} · `:''}{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</option>)}</select></label>
       <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value));setPage(1);setHoveredIndex(null)}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
       <button disabled={busy||!selectedValid} onClick={()=>{void load()}}>查询历史</button>
     </div>
