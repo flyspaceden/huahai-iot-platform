@@ -441,7 +441,7 @@ def install_phase4_routes(
         return item, station(item.station_id)
 
     @app.get(f"{API_PREFIX}/decision-advice")
-    async def list_advice(
+    def list_advice(
         request: Request,
         principal=authenticated_dependency,
         review_status: Annotated[AdviceStatus | None, Query()] = None,
@@ -556,7 +556,7 @@ def install_phase4_routes(
         return resource(request, _advice_json(updated), status_code=200, version=updated.version)
 
     @app.get(f"{API_PREFIX}/feeding-plans")
-    async def list_feeding_plans(
+    def list_feeding_plans(
         request: Request,
         principal=authenticated_dependency,
         status: Annotated[AdminFeedingStatus | None, Query()] = None,

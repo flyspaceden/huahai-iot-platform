@@ -483,7 +483,7 @@ def install_phase5_routes(
             aware_query_time(observed_since, "observed_since")
         values = await read_telemetry(
             repo.query_latest_telemetry,
-            station_ids=visible_station_ids(request, principal, station_id),
+            station_ids=await asyncio.to_thread(visible_station_ids, request, principal, station_id),
             metric_code=metric_code,
             observed_since=observed_since,
         )
@@ -538,7 +538,7 @@ def install_phase5_routes(
             extra = {"gateway_id": str(gateway_id), "channel_id": channel_id}
         values = await read_telemetry(
             operation,
-            station_ids=visible_station_ids(request, principal, station_id),
+            station_ids=await asyncio.to_thread(visible_station_ids, request, principal, station_id),
             metric_code=metric_code,
             time_from=time_from,
             time_to=time_to,
@@ -554,7 +554,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/telemetry-corrections")
-    async def list_corrections(
+    def list_corrections(
         request: Request,
         principal=authenticated_dependency,
         station_id: Annotated[str | None, Query(max_length=128)] = None,
@@ -780,7 +780,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/metric-change-requests")
-    async def list_metric_requests(
+    def list_metric_requests(
         request: Request,
         _principal=authenticated_dependency,
         status: Annotated[ChangeRequestStatus | None, Query()] = None,
@@ -1038,7 +1038,7 @@ def install_phase5_routes(
         return resource(request, _job_json(job), status_code=202, version=job.version)
 
     @app.get(f"{API_PREFIX}/system/jobs")
-    async def list_jobs(
+    def list_jobs(
         request: Request,
         principal=authenticated_dependency,
         status: Annotated[AdminJobStatus | None, Query()] = None,
