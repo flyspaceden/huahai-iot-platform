@@ -134,17 +134,21 @@ class PostgresTdengineAdminRepository(PostgresAdminRepository):
         self._protected_rpc("telemetry.read", "SELECT true")
         if len(station_ids) > 32:
             raise MetadataRepositoryError(422, "TELEMETRY_SCOPE_TOO_LARGE", "Select fewer stations.")
-        stations = {}
-        for station in self.list_stations():
-            if station.station_id not in station_ids:
-                continue
-            self._protected_rpc(
+        stations = {station.station_id: station for station in self.list_stations()
+                    if station.station_id in station_ids}
+        if stations:
+            ordered = sorted(stations.values(), key=lambda station: station.station_id)
+            # 原有逐基地授权在同一连接执行，保留会话锁并减少反复排队。
+            count = self._protected_rpc(
                 "telemetry.read",
-                "SELECT true",
-                organization_id=station.organization_id,
-                station_id=station.station_id,
+                "SELECT count(iam.authorize_request(%s,'telemetry.read',organization_id,station_id)) "
+                "FROM unnest(%s::uuid[],%s::uuid[]) AS scope(organization_id,station_id)",
+                (self._current_token_hash.get(), [station.organization_id for station in ordered],
+                 [station.station_id for station in ordered]),
+                statement_timeout_ms=5_000,
             )
-            stations[station.station_id] = station
+            if count != len(stations):
+                raise MetadataRepositoryError(503, "TELEMETRY_READ_UNAVAILABLE", "Invalid scope projection.")
         gateways = {item.gateway_code: item for item in self.list_gateways() if item.station_id in stations}
         sensors = {
             item.sensor_code: item

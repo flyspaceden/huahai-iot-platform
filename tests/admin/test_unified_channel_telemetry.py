@@ -138,3 +138,25 @@ def test_batch_matches_individual_queries_for_two_authorized_stations(db, accept
             (sid,), organization_id=station.organization_id, station_id=sid,
         ))
     assert repo._channel_project(stations) == expected
+
+
+@pytest.mark.parametrize('reader', [True], indirect=True)
+def test_catalog_batches_each_original_scope_check_and_rejects_foreign_station(db, accepted, reader):
+    from types import SimpleNamespace
+    from huahai_iot_admin.tdengine_repository import PostgresTdengineAdminRepository
+    original = reader[0]
+    repo = PostgresTdengineAdminRepository(tdengine_query=None, connect_factory=original._connect)
+    repo._current_token_hash.set(original._current_token_hash.get())
+    allowed = original.list_stations()
+    ids = frozenset(row.station_id for row in allowed)
+    assert len(ids) == 2
+    assert set(repo._authorized_catalog(ids)[0]) == ids
+    with psycopg.connect(db[0]) as c:
+        other, org = c.execute(
+            'SELECT station_id,organization_id FROM iot.stations WHERE NOT station_id=ANY(%s::uuid[]) LIMIT 1',
+            (list(ids),),
+        ).fetchone()
+    repo.list_stations = lambda: allowed + [SimpleNamespace(station_id=str(other), organization_id=str(org))]
+    with pytest.raises(MetadataRepositoryError) as error:
+        repo._authorized_catalog(ids | {str(other)})
+    assert error.value.reason_code == 'SCOPE_FORBIDDEN'

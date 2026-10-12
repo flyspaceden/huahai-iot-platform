@@ -816,13 +816,11 @@ def install_phase2_routes(
         status: Annotated[GatewayStatus | None, Query()] = None,
     ):
         visible = []
-        # Request-local object cache only. Scope checks still run for every row;
-        # None is cached too so broken bindings do not cause repeated queries.
-        station_cache: dict[str, StationRecord | None] = {}
-        for gateway in repo.list_gateways():
-            if gateway.station_id not in station_cache:
-                station_cache[gateway.station_id] = repo.get_station(gateway.station_id)
-            station = station_cache[gateway.station_id]
+        # 仅在本请求复用已授权目录，每行仍执行基地范围校验。
+        gateways = repo.list_gateways()
+        stations = {station.station_id: station for station in repo.list_stations()} if gateways else {}
+        for gateway in gateways:
+            station = stations.get(gateway.station_id)
             if (
                 station is not None
                 and can_access_station(principal.user, station)
@@ -1071,15 +1069,13 @@ def install_phase2_routes(
         status: Annotated[SensorStatus | None, Query()] = None,
     ):
         visible = []
-        gateway_cache: dict[str, GatewayRecord | None] = {}
-        station_cache: dict[str, StationRecord | None] = {}
-        for sensor in repo.list_sensors():
-            if sensor.gateway_id not in gateway_cache:
-                gateway_cache[sensor.gateway_id] = repo.get_gateway(sensor.gateway_id)
-            gateway = gateway_cache[sensor.gateway_id]
-            if gateway is not None and gateway.station_id not in station_cache:
-                station_cache[gateway.station_id] = repo.get_station(gateway.station_id)
-            station = station_cache[gateway.station_id] if gateway is not None else None
+        sensors = repo.list_sensors()
+        gateways = {gateway.gateway_id: gateway for gateway in repo.list_gateways()} if sensors else {}
+        needs_stations = any(sensor.gateway_id in gateways for sensor in sensors)
+        stations = {station.station_id: station for station in repo.list_stations()} if needs_stations else {}
+        for sensor in sensors:
+            gateway = gateways.get(sensor.gateway_id)
+            station = stations.get(gateway.station_id) if gateway is not None else None
             if (
                 station is not None
                 and can_access_station(principal.user, station)

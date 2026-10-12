@@ -85,8 +85,10 @@ def test_latest_keeps_sensor_identity_and_partitions_per_sensor():
 
 class FakeRepository(PostgresTdengineAdminRepository):
     def __init__(self, query):
-        self._tdengine_query = query
+        super().__init__(tdengine_query=query, connect_factory=lambda: None)
+        self._current_token_hash.set('a' * 64)
         self.authorizations = []
+        self.scope_batches = []
 
     def get_station(self, station_id):
         return StationRecord(
@@ -114,6 +116,9 @@ class FakeRepository(PostgresTdengineAdminRepository):
 
     def _protected_rpc(self, action, statement, params=(), **scope):
         self.authorizations.append((action, statement, scope))
+        if 'count(iam.authorize_request' in statement:
+            self.scope_batches.append(params[1:])
+            return len(params[2])
         if 'jsonb_object_agg' in statement:
             return {key: [] for key in params[-1]}
         if 'telemetry_channel_query' in statement:
@@ -133,10 +138,9 @@ def test_repository_requires_telemetry_permission_and_does_not_fake_observation_
     values = repository.query_latest_telemetry(
         station_ids=frozenset({"station-id"}), metric_code=41206, observed_since=None
     )
-    assert repository.authorizations[:2] == [
-        ("telemetry.read", "SELECT true", {}),
-        ("telemetry.read", "SELECT true", {"organization_id": "org-1", "station_id": "station-id"}),
-    ]
+    assert repository.authorizations[0] == ('telemetry.read', 'SELECT true', {})
+    assert repository.scope_batches == [(['org-1'], ['station-id'])]
+    assert repository.authorizations[1][2]['statement_timeout_ms'] == 5000
     assert 'telemetry_channel_query' in repository.authorizations[2][1]
     assert repository.authorizations[2][0] == 'telemetry.read'
     assert values[0]["observation_event_id"] is None
@@ -178,8 +182,7 @@ def test_latest_batch_reuses_catalog_and_keeps_each_station_authorization():
     repository.query_latest_telemetry(
         station_ids=frozenset({'station-id', 'station-two'}), metric_code=None, observed_since=None,
     )
-    scoped = [scope['station_id'] for _, _, scope in repository.authorizations if 'station_id' in scope]
-    assert scoped == ['station-id', 'station-two']
+    assert repository.scope_batches == [(['org-1', 'org-1'], ['station-id', 'station-two'])]
     batch = [(sql, scope) for _, sql, scope in repository.authorizations if 'telemetry_channel_query' in sql]
     assert len(batch) == 1 and batch[0][1]['statement_timeout_ms'] == 5000
 

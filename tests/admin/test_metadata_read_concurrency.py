@@ -206,34 +206,28 @@ def metadata_fixture():
 
 
 @pytest.mark.parametrize("path", ["sensors", "gateways"])
-def test_binding_lookups_are_bounded_by_unique_ids_and_not_cached_across_requests(
-    path: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_binding_catalogs_are_read_once_per_request(path, monkeypatch):
     repo, app, _ = metadata_fixture()
-    gateway_calls: Counter[str] = Counter()
-    station_calls: Counter[str] = Counter()
-    original_gateway, original_station = repo.get_gateway, repo.get_station
-
-    def get_gateway(identifier):
-        gateway_calls[identifier] += 1
-        return original_gateway(identifier)
-
-    def get_station(identifier):
-        station_calls[identifier] += 1
-        return original_station(identifier)
-
-    monkeypatch.setattr(repo, "get_gateway", get_gateway)
-    monkeypatch.setattr(repo, "get_station", get_station)
+    calls = Counter()
+    for method in ['list_stations', 'list_gateways', 'list_sensors']:
+        original = getattr(repo, method)
+        def counted(*args, name=method, read=original, **kwargs):
+            calls[name] += 1
+            return read(*args, **kwargs)
+        monkeypatch.setattr(repo, method, counted)
+    def unexpected(*args):
+        raise AssertionError('列表不得逐行重新查询绑定')
+    monkeypatch.setattr(repo, 'get_gateway', unexpected)
+    monkeypatch.setattr(repo, 'get_station', unexpected)
     with TestClient(app, base_url=ORIGIN) as client:
         assert client.post(f"{API_PREFIX}/auth/login", headers={"Origin": ORIGIN},
                            json={"login_name": "super", "password": PASSWORD}).status_code == 200
         for number in (1, 2):
             result = client.get(f"{API_PREFIX}/{path}?limit=200")
             assert result.status_code == 200, result.text
-            assert len(result.json()["data"]) == (125 if path == "sensors" else 10)
-            assert station_calls == Counter({f"site-{i}": number for i in range(10)})
-            if path == "sensors":
-                assert gateway_calls == Counter({f"gateway-{i}": number for i in range(10)})
+            assert len(result.json()['data']) == (125 if path == 'sensors' else 10)
+            assert calls['list_stations'] == calls['list_gateways'] == number
+            assert calls['list_sensors'] == (number if path == 'sensors' else 0)
 
 
 def test_sensor_lookup_cache_preserves_scope_and_hides_missing_bindings(
@@ -242,23 +236,17 @@ def test_sensor_lookup_cache_preserves_scope_and_hides_missing_bindings(
     repo, app, sensors = metadata_fixture()
     sensors += [SensorRecord(f"broken-{i}", gateway, f"BROKEN-{i}", 41201)
                 for i, gateway in enumerate(["absent-gateway"] * 3 + ["orphan-gateway"] * 3)]
-    original_gateway, original_station = repo.get_gateway, repo.get_station
-    gateway_calls: Counter[str] = Counter()
-    station_calls: Counter[str] = Counter()
-
-    def get_gateway(identifier):
-        gateway_calls[identifier] += 1
-        if identifier == "orphan-gateway":
-            return GatewayRecord(identifier, "absent-station", "ORPHAN", "orphan-node")
-        return original_gateway(identifier)
-
-    def get_station(identifier):
-        station_calls[identifier] += 1
-        return original_station(identifier)
-
-    monkeypatch.setattr(repo, "list_sensors", lambda: sensors)
-    monkeypatch.setattr(repo, "get_gateway", get_gateway)
-    monkeypatch.setattr(repo, "get_station", get_station)
+    original_gateways, original_stations = repo.list_gateways, repo.list_stations
+    calls = Counter()
+    def list_gateways():
+        calls['gateways'] += 1
+        return original_gateways() + [GatewayRecord('orphan-gateway', 'absent-station', 'ORPHAN', 'node')]
+    def list_stations():
+        calls['stations'] += 1
+        return original_stations()
+    monkeypatch.setattr(repo, 'list_sensors', lambda: sensors)
+    monkeypatch.setattr(repo, 'list_gateways', list_gateways)
+    monkeypatch.setattr(repo, 'list_stations', list_stations)
     with TestClient(app, base_url=ORIGIN) as client:
         login = client.post(f"{API_PREFIX}/auth/login", headers={"Origin": ORIGIN},
                             json={"login_name": "limited", "password": PASSWORD})
@@ -268,12 +256,24 @@ def test_sensor_lookup_cache_preserves_scope_and_hides_missing_bindings(
         assert {row["sensor_id"] for row in result.json()["data"]} == {
             f"sensor-{i}" for i in range(0, 125, 10)
         }
-        assert gateway_calls["absent-gateway"] == 1
-        assert gateway_calls["orphan-gateway"] == 1
-        assert station_calls["absent-station"] == 1
-        # A second request must repeat even negative lookups, rather than keep
-        # stale absence or permission data in a shared process cache.
+        assert calls == Counter({'gateways': 1, 'stations': 1})
+        # 第二次请求重新读目录，不能复用旧权限或旧绑定。
         again = client.get(f"{API_PREFIX}/sensors?limit=200")
         assert again.status_code == 200
-        assert gateway_calls["absent-gateway"] == 2
-        assert station_calls["absent-station"] == 2
+        assert calls == Counter({'gateways': 2, 'stations': 2})
+
+
+@pytest.mark.parametrize('path,empty_method', [('sensors', 'list_sensors'), ('gateways', 'list_gateways')])
+def test_empty_list_does_not_require_unneeded_related_catalog_permissions(path, empty_method, monkeypatch):
+    repo, app, _ = metadata_fixture()
+    monkeypatch.setattr(repo, empty_method, lambda: [])
+    def forbidden(*args):
+        raise AssertionError('空列表不应额外要求关联目录权限')
+    monkeypatch.setattr(repo, 'list_stations', forbidden)
+    if path == 'sensors':
+        monkeypatch.setattr(repo, 'list_gateways', forbidden)
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.post(f'{API_PREFIX}/auth/login', headers={'Origin': ORIGIN},
+                           json={'login_name': 'limited', 'password': PASSWORD}).status_code == 200
+        response = client.get(f'{API_PREFIX}/{path}')
+        assert response.status_code == 200 and response.json()['data'] == []
