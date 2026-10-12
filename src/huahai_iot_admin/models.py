@@ -609,7 +609,7 @@ class ChangeRequestReview:
     action: str
     object_type: str
     object_id: str
-    base_version: int
+    base_version: int | None
     payload_hash: str
     scope_hash: str
     object_hash: str
@@ -628,7 +628,7 @@ class ChangeRequestRecord:
     payload_hash: str
     scope_hash: str
     object_hash: str
-    base_version: int
+    base_version: int | None
     status: ChangeRequestStatus
     created_by: str
     expires_at: datetime
