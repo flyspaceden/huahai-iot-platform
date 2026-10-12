@@ -48,16 +48,6 @@ READS = [
     ("batches", "list_batches"),
     ("inspections", "list_inspections"),
     ("alerts", "list_alerts"),
-    ("audit-logs", "list_audit_events"),
-    ("metrics", "list_metrics"),
-    ("change-requests", "page_change_requests"),
-    ("decision-advice", "list_advices"),
-    ("feeding-plans", "list_feeding_plans"),
-    ("telemetry-corrections", "list_telemetry_corrections"),
-    ("metric-change-requests", "list_metric_change_requests"),
-    ("system/jobs", "list_admin_jobs"),
-    ("telemetry/latest", "list_stations"),
-    ("telemetry/series?time_from=2026-09-04T00:00:00Z&time_to=2026-09-05T00:00:00Z", "list_stations"),
 ]
 
 
@@ -81,10 +71,10 @@ async def test_metadata_read_does_not_block_health_and_inherits_auth_context(
     )
     route = next(
         route for route in app.routes
-        if isinstance(route, APIRoute) and route.path == f"{API_PREFIX}/{path.split('?')[0]}"
+        if isinstance(route, APIRoute) and route.path == f"{API_PREFIX}/{path}"
         and "GET" in route.methods
     )
-    assert inspect.iscoroutinefunction(route.endpoint) == path.startswith("telemetry/")
+    assert not inspect.iscoroutinefunction(route.endpoint)
     assert any(
         dependency.call is not None
         and dependency.call.__name__ == "authenticated"

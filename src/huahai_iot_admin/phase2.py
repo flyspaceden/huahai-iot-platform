@@ -1375,7 +1375,7 @@ def install_phase2_routes(
         return resource_response(request, _sensor_json(item), status_code=200, version=item.version)
 
     @app.get(f"{API_PREFIX}/metrics")
-    def list_metrics(
+    async def list_metrics(
         request: Request,
         _principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),
@@ -1397,7 +1397,7 @@ def install_phase2_routes(
         )
 
     @app.get(f"{API_PREFIX}/change-requests")
-    def list_change_requests_route(
+    async def list_change_requests_route(
         request: Request,
         principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),

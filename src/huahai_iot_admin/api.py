@@ -1755,7 +1755,7 @@ def create_admin_app(
         )
 
     @app.get(f"{API_PREFIX}/audit-logs")
-    def audit_logs(
+    async def audit_logs(
         request: Request,
         principal=authenticated_dependency,
         organization_id: str | None = Query(default=None, max_length=128),
