@@ -19,6 +19,7 @@ it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR
  expect(market).toHaveAttribute('rel','noopener noreferrer')
  expect(market.closest('.command-context')).toHaveTextContent('当前查看授权基地')
  expect(market.closest('.command-context')?.querySelector('em')).toBeNull()
+ expect(screen.getByRole('button',{name:'打开饲料营养知识库'})).toBeInTheDocument()
  expect(screen.queryByRole('link',{name:'进入公司网站'})).not.toBeInTheDocument()
  expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)
 })

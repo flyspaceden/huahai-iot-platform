@@ -6,6 +6,7 @@ import { ScreenDisplayControls, useScreenDisplay } from './ScreenDisplayControls
 import CommandDiseasePreview from './CommandDiseasePreview'
 import './platform-command.css'
 import PathogenKnowledge from './PathogenKnowledge'
+import AquaticFeedKnowledge from './AquaticFeedKnowledge'
 import { useWaterMonitor } from './WaterMonitor'
 import RemoteSensingDialog, { useRemoteCatalog } from './RemoteSensing'
 
@@ -56,6 +57,9 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
         <div className="command-column command-right">
           <Panel eyebrow="病原知识与环境线索" title="病毒病菌／寄生虫知识库">
             <PathogenKnowledge appearance={display.appearance} stationId={selected?.station_id} key={'knowledge-' + (selected?.station_id ?? 'none')} stationName={selected?.station_name ?? '未选择基地'} deviceSource={knowledgeDevice} snapshot={waterMonitor.snapshot?.station_id === selected?.station_id ? waterMonitor.snapshot : null} error={waterMonitor.error} onRefresh={waterMonitor.refresh}/>
+          </Panel>
+          <Panel eyebrow="营养与投喂依据" title="水产饲料营养知识库">
+            <AquaticFeedKnowledge appearance={display.appearance} stationName={selected?.station_name ?? '未选择基地'} key={'feed-' + (selected?.station_id ?? 'none')}/>
           </Panel>
           <Panel eyebrow="当班工作" title="告警与处置">
             <div className="command-record-list">{snapshot?.alerts?.length ? snapshot.alerts.slice(0, 5).map((row, index) => <article key={text(row.alert_id, String(index))}><strong>{text(row.title, text(row.message, '基地告警'))}</strong><p>{text(row.severity)} · {text(row.status)}</p></article>) : <div className="command-empty"><span className="command-empty-icon">◇</span><strong>{moduleMessage('alerts', '当前无待处置提醒')}</strong><p>只展示当前基地开放中的告警。</p></div>}</div>

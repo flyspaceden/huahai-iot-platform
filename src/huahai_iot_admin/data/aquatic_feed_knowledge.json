@@ -1,0 +1,1019 @@
+{
+  "version": "2026.10.14-r1",
+  "title": "水产养殖饲料国家与国际营养标准知识库",
+  "reviewed_on": "2026-10-14",
+  "mode": "KNOWLEDGE_ONLY",
+  "species": [
+    {
+      "id": "grass-carp",
+      "name": "草鱼"
+    },
+    {
+      "id": "common-carp",
+      "name": "鲤鱼"
+    },
+    {
+      "id": "tilapia",
+      "name": "罗非鱼"
+    },
+    {
+      "id": "crucian-carp",
+      "name": "鲫鱼"
+    },
+    {
+      "id": "loach",
+      "name": "泥鳅"
+    },
+    {
+      "id": "largemouth-bass",
+      "name": "大口黑鲈"
+    },
+    {
+      "id": "grouper",
+      "name": "石斑鱼"
+    },
+    {
+      "id": "basa",
+      "name": "巴沙鱼"
+    }
+  ],
+  "sources": [
+    {
+      "id": "gb-grass",
+      "title": "草鱼配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 36205-2018",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=581F55ED1C1935B07983F2DFD976E5AA",
+      "locator": "第3章表1，第4.3条表3；官方PDF第3—4页，印刷页1—2",
+      "scope": [
+        "grass-carp"
+      ],
+      "review": "题录、体重分类及营养表已视觉核对；只摘录部分条款，完整采样、方法、允差和产品验收需另核验。",
+      "issued": "2018-05-14",
+      "effective": "2018-12-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-carp",
+      "title": "鲤鱼配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 36782-2018",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=7643B2F250D4267CE05397BE0A0AAF6A",
+      "locator": "官方题录、修订计划20253038-T-469",
+      "scope": [
+        "common-carp"
+      ],
+      "review": "题录现行；已列修订计划，计划与征求意见稿不作现行条款。营养全文待核验。",
+      "issued": "2018-09-17",
+      "effective": "2019-04-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-tilapia",
+      "title": "水产配合饲料 第10部分：罗非鱼配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 22919.10-2024",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=0EF4ADA223251FAE72C4B07EDD8B7CEC",
+      "locator": "第4章表1，第5.3条表3及续表；官方PDF第6—7页，印刷页2—3",
+      "scope": [
+        "tilapia"
+      ],
+      "review": "题录、体重分类及营养表已视觉核对；只摘录部分条款，完整采样、方法、允差和产品验收需另核验。",
+      "issued": "2024-03-15",
+      "effective": "2024-10-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-crucian",
+      "title": "水产配合饲料 第12部分：鲫鱼配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 22919.12-2024",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailedCNF?id=14156507D1120337E06397BE0A0AE656",
+      "locator": "官方题录及基础信息",
+      "scope": [
+        "crucian-carp"
+      ],
+      "review": "题录已核对；营养指标及检验条款全文待核验。",
+      "issued": "2024-03-15",
+      "effective": "2024-10-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-loach",
+      "title": "水产配合饲料 第11部分：泥鳅配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 22919.11-2024",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=4E4125913F3DFA7579B1DB67CF034846",
+      "locator": "官方题录：编号、名称、中文发布日期、实施日期、状态",
+      "scope": [
+        "loach"
+      ],
+      "review": "题录已核对；营养指标及检验条款全文待核验。",
+      "issued": "2024-03-15",
+      "effective": "2024-10-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-bass",
+      "title": "水产配合饲料 第9部分：大口黑鲈配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 22919.9-2024",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailedCNF?id=14156507D1140337E06397BE0A0AE656",
+      "locator": "官方中文题录及基础信息；外文发布日期不混作中文日期",
+      "scope": [
+        "largemouth-bass"
+      ],
+      "review": "中文题录已核对；营养全文待核验。不能把大口黑鲈与第3部分鲈鱼自动互换。",
+      "issued": "2024-03-15",
+      "effective": "2024-10-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-grouper",
+      "title": "水产配合饲料 第6部分：石斑鱼配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 22919.6-2024",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=FC33AC032053E2A3B28B998FECBE626A",
+      "locator": "官方题录：编号、名称、中文发布日期、实施日期、状态",
+      "scope": [
+        "grouper"
+      ],
+      "review": "题录已核对；营养指标及检验条款全文待核验。2008版已被全部替代，不纳入当前阈值。",
+      "issued": "2024-03-15",
+      "effective": "2024-10-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-basa",
+      "title": "水产配合饲料 第8部分：巴沙鱼配合饲料",
+      "kind": "国家推荐性标准",
+      "publisher": "国家市场监督管理总局／国家标准委",
+      "version": "GB/T 22919.8-2024",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=78C61458BEED8865CA3FF20728ED0632",
+      "locator": "官方题录：编号、名称、中文发布日期、实施日期、状态",
+      "scope": [
+        "basa"
+      ],
+      "review": "题录已核对；营养指标及检验条款全文待核验。",
+      "issued": "2024-03-15",
+      "effective": "2024-10-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-hygiene",
+      "title": "饲料卫生标准",
+      "kind": "国家强制性标准",
+      "publisher": "原国家质检总局／国家标准委",
+      "version": "GB 13078-2017",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=9E5467EA1922E8342AF5F180319F34A0",
+      "locator": "官方题录",
+      "scope": [
+        "all"
+      ],
+      "review": "题录现行；污染物／微生物项目应按适用饲料类别和方法逐项核对全文，未转为统一安全限值。",
+      "issued": "2017-10-14",
+      "effective": "2018-05-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "gb-label",
+      "title": "饲料标签",
+      "kind": "国家强制性标准",
+      "publisher": "国家标准主管部门",
+      "version": "GB 10648-2013（含第1号修改单）",
+      "url": "https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=F08C4A6B7F30AE0E94AC9CEE37F8391C",
+      "locator": "官方题录及修改单提示",
+      "scope": [
+        "all"
+      ],
+      "review": "题录与修改单提示已核对；标签与营养保证值条款全文待核验，不能只核对旧原版。",
+      "issued": "2013-10-10",
+      "effective": "2014-07-01",
+      "standard_status": "现行（查询日）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "codex",
+      "title": "良好动物饲养规范",
+      "kind": "国际安全规范",
+      "publisher": "FAO／WHO Codex Alimentarius",
+      "version": "CXC 54-2004；2008、2024修订",
+      "url": "https://www.fao.org/fao-who-codexalimentarius/thematic-areas/animal-feed/en/",
+      "locator": "FAO主题页、官方目录修订年份",
+      "scope": [
+        "all"
+      ],
+      "review": "全链条饲料安全框架已核对；2024修订正文待逐条复核。不是鱼种蛋白质比例标准，也不自动代替目的地法规。",
+      "issued": "2004",
+      "effective": "",
+      "standard_status": "国际规范（各地适用性另核对）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "asc",
+      "title": "ASC Feed Standard",
+      "kind": "国际自愿认证",
+      "publisher": "Aquaculture Stewardship Council",
+      "version": "v1.1",
+      "url": "https://programme-centre.asc-aqua.org/app/uploads/2025/04/ASC-STD-002-ASC-Feed-Standard-V1.1-May-2025.pdf",
+      "locator": "文内p1版本史、p14认证对象、3.4.1产品蛋白／C／N／P信息披露",
+      "scope": [
+        "all"
+      ],
+      "review": "仅摘录认证范围和信息披露；对象为饲料厂，认证与负责采购不同于鱼种营养最低量，也不表示本基地或饲料已获认证。",
+      "issued": "2025-05-01",
+      "effective": "2025-11-01",
+      "standard_status": "自愿认证文件（查询日v1.1）",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "fao-tilapia",
+      "title": "FAO AFFRIS：尼罗罗非鱼营养需求表2",
+      "kind": "营养研究参考",
+      "publisher": "FAO",
+      "version": "表2；引用2002—2006研究",
+      "url": "https://www.fao.org/fileadmin/user_upload/affris/docs/tilapiaT2.pdf",
+      "locator": "第1页：淡水蛋白需求、EAA两种基准、脂肪项目",
+      "scope": [
+        "tilapia"
+      ],
+      "review": "原表数值与单位已核对；旧研究汇编，不是当前国标、国际强制限值或本塘适用处方。",
+      "issued": "",
+      "effective": "",
+      "standard_status": "研究参考",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "fao-nutrients",
+      "title": "养殖鱼虾营养与投喂培训手册：完全日粮",
+      "kind": "营养研究参考",
+      "publisher": "FAO",
+      "version": "Tacon，1987",
+      "url": "https://www.fao.org/4/AB470E/AB470E08.htm",
+      "locator": "8.1适用场景，表15—18及脚注",
+      "scope": [
+        "all"
+      ],
+      "review": "清水集约化参考；原文明确不能直接给半集约化土塘统一日粮建议，不复制旧补充剂配方。",
+      "issued": "1987",
+      "effective": "",
+      "standard_status": "历史技术资料",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "nrc",
+      "title": "Nutrient Requirements of Fish and Shrimp",
+      "kind": "营养研究专著",
+      "publisher": "National Research Council／National Academies Press",
+      "version": "2011；DOI 10.17226/13039",
+      "url": "https://www.nationalacademies.org/publications/13039",
+      "locator": "书目、官方Summary pp1—3（Chapter Skim）",
+      "scope": [
+        "all"
+      ],
+      "review": "概述与书目已阅；营养可利用性和环境影响作为框架，未读取并摘录全书物种数值表。",
+      "issued": "2011",
+      "effective": "",
+      "standard_status": "学术共识专著；非法律标准",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "fao-feed-safety",
+      "title": "Good practices for the feed sector",
+      "kind": "国际技术指南",
+      "publisher": "FAO／IFIF",
+      "version": "2020；DOI 10.4060/cb1761en",
+      "url": "https://ifif.org/wp-content/uploads/2020/11/IFIF-FAO-Feed-Manual-2020_CB1761EN_FINAL.pdf",
+      "locator": "文内p11—25危害、p30追溯、p75—84采样/分析",
+      "scope": [
+        "all"
+      ],
+      "review": "已阅危害分类、追溯与采样框架；2020手册不替代Codex 2024修订正文。只存独立知识摘要与链接，未转载全文。",
+      "issued": "2020",
+      "effective": "",
+      "standard_status": "技术指南",
+      "reviewed_on": "2026-10-14"
+    },
+    {
+      "id": "khalil2021",
+      "title": "尼罗罗非鱼：赖氨酸、氮留存与施肥土塘试验",
+      "kind": "原始研究论文",
+      "publisher": "Khalil等；Aquaculture Nutrition 27(6):2320—2332",
+      "version": "2021；DOI 10.1111/anu.13365",
+      "url": "https://onlinelibrary.wiley.com/doi/10.1111/anu.13365",
+      "locator": "Abstract、2.1—2.2试验条件、5 Conclusion",
+      "scope": [
+        "tilapia"
+      ],
+      "review": "70天试验，RAS与施肥土塘条件不同；天然食物会改变摄入贡献，结论不自动外推本塘或授权降低饲料营养。",
+      "issued": "2021",
+      "effective": "",
+      "standard_status": "原始研究；需场景适用性复核",
+      "reviewed_on": "2026-10-14"
+    }
+  ],
+  "nutrition_profiles": [
+    {
+      "id": "tilapia-protein-0",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "初次开口仔鱼",
+      "weight_min_g": null,
+      "weight_max_g": null,
+      "weight_note": "原表未列",
+      "value_min": 45,
+      "value_max": 50,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-protein-1",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "鱼苗",
+      "weight_min_g": 0.02,
+      "weight_max_g": 1,
+      "weight_note": "0.02—1g",
+      "value_min": 40,
+      "value_max": 40,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-protein-2",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "鱼种",
+      "weight_min_g": 1,
+      "weight_max_g": 10,
+      "weight_note": "1—10g",
+      "value_min": 35,
+      "value_max": 40,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-protein-3",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "幼鱼",
+      "weight_min_g": 10,
+      "weight_max_g": 25,
+      "weight_note": "10—25g",
+      "value_min": 30,
+      "value_max": 35,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-protein-4",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "原表Adults",
+      "weight_min_g": 25,
+      "weight_max_g": 200,
+      "weight_note": "25—200g",
+      "value_min": 30,
+      "value_max": 32,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-protein-5",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "原表Adults（>200g）",
+      "weight_min_g": 200,
+      "weight_max_g": null,
+      "weight_note": ">200g",
+      "value_min": 28,
+      "value_max": 30,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-protein-6",
+      "species": "tilapia",
+      "metric": "粗蛋白",
+      "stage": "亲鱼",
+      "weight_min_g": null,
+      "weight_max_g": null,
+      "weight_note": "原表未列",
+      "value_min": 40,
+      "value_max": 45,
+      "unit": "%",
+      "basis": "干饲料质量；不是饲喂率",
+      "scope": "尼罗罗非鱼，淡水；FAO历史研究汇编",
+      "source": "fao-tilapia",
+      "locator": "表2：Protein requirement in freshwater",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-lysine-diet",
+      "species": "tilapia",
+      "metric": "赖氨酸",
+      "stage": "原表EAA汇编；未分体重",
+      "weight_min_g": null,
+      "weight_max_g": null,
+      "weight_note": "原表未列",
+      "value_min": 1.43,
+      "value_max": 1.43,
+      "unit": "%",
+      "basis": "日粮质量（表头默认干饲料）",
+      "scope": "尼罗罗非鱼；不与占蛋白比例混用",
+      "source": "fao-tilapia",
+      "locator": "表2 EAA Lysine：% of diet",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-lysine-protein",
+      "species": "tilapia",
+      "metric": "赖氨酸",
+      "stage": "原表EAA汇编；未分体重",
+      "weight_min_g": null,
+      "weight_max_g": null,
+      "weight_note": "原表未列",
+      "value_min": 5.12,
+      "value_max": 5.12,
+      "unit": "%",
+      "basis": "饲料蛋白质量；不是整个日粮",
+      "scope": "尼罗罗非鱼；与占日粮1.43%分别记录",
+      "source": "fao-tilapia",
+      "locator": "表2 EAA Lysine：% of protein",
+      "status": "RESEARCH_REFERENCE",
+      "enabled": false
+    }
+  ],
+  "topics": [
+    {
+      "id": "protein-aa",
+      "title": "蛋白质与必需氨基酸",
+      "facts": [
+        "粗蛋白含量与营养可利用性分别核查；氨基酸平衡不能只由蛋白标签推定。",
+        "赖氨酸等要记录占日粮、占蛋白或可消化口径；FAO两栏1.43%与5.12%不能直接互换。",
+        "国标成品要求与FAO营养需求不同，产品分类的体重边界也不同；已阅国标百分比不自动按干基与研究数值比较。"
+      ],
+      "sources": [
+        "fao-tilapia",
+        "nrc",
+        "khalil2021",
+        "gb-grass",
+        "gb-tilapia"
+      ]
+    },
+    {
+      "id": "fat-energy",
+      "title": "脂肪、脂肪酸与能量",
+      "facts": [
+        "脂肪比例、脂肪酸来源和蛋白／能量配合分别建档；不能只按肉食／杂食给所有鱼同一配方。",
+        "百分比、g/kg、mg/kg、IU/kg以及总能／可消化能属于不同口径，保留原单位。"
+      ],
+      "sources": [
+        "fao-nutrients",
+        "nrc"
+      ]
+    },
+    {
+      "id": "minerals-vitamins",
+      "title": "矿物质与维生素",
+      "facts": [
+        "总磷与有效磷不同，维生素原料添加量与成品检测含量不同。",
+        "加工、储存和入水流失是核查背景；未按物种与方法核验，不发布统一补充剂剂量。"
+      ],
+      "sources": [
+        "fao-nutrients"
+      ]
+    },
+    {
+      "id": "physical-feed",
+      "title": "饲料形态与实际摄食",
+      "facts": [
+        "记录粒径、形态、投喂量、残饵和摄食反应；营养含量百分比不等于每天投喂鱼重的百分比。",
+        "标签、批次合格资料与实际样品检测分别保存，不能用厂家保证值冒充实测。"
+      ],
+      "sources": [
+        "fao-feed-safety",
+        "gb-label"
+      ]
+    },
+    {
+      "id": "pond-food",
+      "title": "土塘天然食物与营养贡献",
+      "facts": [
+        "2021年尼罗罗非鱼试验显示施肥土塘与清水RAS的氮利用反应不同；天然食物会改变配合饲料的贡献。",
+        "FAO清水集约化资料不直接作为半集约化土塘阈值；肥力、密度、天然食物及鱼种需另核对。"
+      ],
+      "sources": [
+        "khalil2021",
+        "fao-nutrients"
+      ]
+    },
+    {
+      "id": "safety-trace",
+      "title": "安全、追溯与批次证据",
+      "facts": [
+        "营养适配与饲料安全分开判断；危害检测不能用水温、pH、溶氧或蓝绿藻读数代替。",
+        "保存饲料生产批号、供应商、留样、检验与使用去向，联系到本塘本批次。"
+      ],
+      "sources": [
+        "gb-hygiene",
+        "fao-feed-safety",
+        "codex"
+      ]
+    }
+  ],
+  "reference_rules": [
+    {
+      "id": "feed-profile-match",
+      "title": "鱼种、体重与营养口径匹配",
+      "inputs": [
+        "本塘有效批次、鱼种及平均体重（含记录日期）",
+        "饲料批号、营养保证值/实测值、单位与干基/原样基准",
+        "经审核的适用标准全文条款或研究参考"
+      ],
+      "trigger": "鱼种或阶段不匹配、质量基准未知，或实测与适用条款不一致时，提示人工核查；只有研究参考时不判国标不合格。",
+      "checks": [
+        "分塘后核对本塘数量/体重，不能套用基地或原批次总量。",
+        "复核标准版本、样品方法及物种适用性；缺信息显示证据不足。"
+      ],
+      "sources": [
+        "gb-tilapia",
+        "fao-tilapia",
+        "nrc"
+      ],
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false
+    },
+    {
+      "id": "feed-water-load",
+      "title": "投喂与低氧／氮负荷共同变化",
+      "inputs": [
+        "同塘投喂实际重量、时间、饲料批号和摄食/残饵记录",
+        "同塘同时间水温、溶氧、pH、实际氨氮/亚硝酸盐（有测量口径）",
+        "数量/体重、塘水量、增氧/天气及质量/校准信息"
+      ],
+      "trigger": "投喂或负荷变化伴随实际水质异常时，提示排查；环境线索不能反推出饲料蛋白、投喂重量或病原确诊。",
+      "checks": [
+        "先对齐点位、时段与单位，水质规则复用经审核的氨氮知识依据。",
+        "缺氮通道或质量不明时补测；不生成固定停料、加料或增氧命令。"
+      ],
+      "sources": [
+        "nrc",
+        "khalil2021",
+        "fao-nutrients"
+      ],
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false
+    },
+    {
+      "id": "feed-growth-efficiency",
+      "title": "生长、转塘与饲料效率记录",
+      "inputs": [
+        "本塘实际投喂重量与起止时间",
+        "期初/期末数量、抽样体重、死亡、分塘/转入/转出账",
+        "鱼种/阶段和饲料营养信息"
+      ],
+      "trigger": "先建立同一边界的饲料效率记录，转塘/死亡/抽样或投喂记录不完整时提示补证；不默认全塘精确存鱼量。",
+      "checks": [
+        "投喂/生物量分别标明实测与人工估算，不重复累计转塘重量。",
+        "阈值、样本数和窗口按鱼种/系统审核，不套用统一FCR目标。"
+      ],
+      "sources": [
+        "khalil2021",
+        "nrc"
+      ],
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false
+    },
+    {
+      "id": "feed-safety-review",
+      "title": "饲料安全与追溯复核",
+      "inputs": [
+        "供应商、生产批号、入库/使用/保质期与储存记录",
+        "对应批号的样品检测、方法及适用卫生标准全文",
+        "实际使用土塘/批次去向"
+      ],
+      "trigger": "批次证据缺失、标签/留样不一致或疑似霉变/污染时转人工复核，不能用营养达标代替安全检测。",
+      "checks": [
+        "区分国家强制标准、国际规范和自愿认证，不声称已有认证。",
+        "国标限值正文未核验或缺检测时不作合格结论；不自动投药或处置。"
+      ],
+      "sources": [
+        "gb-hygiene",
+        "gb-label",
+        "codex",
+        "fao-feed-safety"
+      ],
+      "status": "DRAFT_REVIEW_REQUIRED",
+      "enabled": false
+    }
+  ],
+  "policy": {
+    "enabled": false,
+    "standard_limits_status": "PARTIALLY_REVIEWED_DISABLED",
+    "principle": "国家标准、国际规范、自愿认证与营养研究分别记录；研究值不作法定合格线。",
+    "source_boundary": "草鱼、罗非鱼分类与营养表已核对官方正文；其余未复核正文的国标限值不填数值。标准计划、草案及商业转载不作现行条款。",
+    "evidence_boundary": "知识内容不是真实投喂、传感器、病例或检测数据；当前未读取现场数据、未执行分析或发送设备命令。",
+    "alignment": "按有效土塘/批次归属、鱼种、体重/阶段、日期、样品/投喂点位与时段关联；同批次分塘须保留转移记录。",
+    "allowed_outputs": [
+      "营养适配核查线索",
+      "需补充的投喂/检测证据",
+      "人工复核任务"
+    ],
+    "excluded_outputs": [
+      "国标合格证明",
+      "病原确诊",
+      "自动投喂/投药/增氧",
+      "未经检测的饲料安全结论"
+    ]
+  },
+  "national_tables": [
+    {
+      "id": "grass-national",
+      "species": "grass-carp",
+      "title": "草鱼国标营养条款摘录",
+      "source": "gb-grass",
+      "standard": "GB/T 36205-2018",
+      "locator": "第3章表1，第4.3条表3；官方PDF第3—4页，印刷页1—2",
+      "basis": "原表质量百分比（%）；质量基准须与实际检测报告核对，不擅自换算干基",
+      "stages": [
+        {
+          "id": "fry",
+          "label": "鱼苗 <10g",
+          "weight_min_g": null,
+          "weight_max_g": 10,
+          "upper_exclusive": true
+        },
+        {
+          "id": "fingerling",
+          "label": "鱼种 10—<250g",
+          "weight_min_g": 10,
+          "weight_max_g": 250,
+          "upper_exclusive": true
+        },
+        {
+          "id": "early",
+          "label": "成鱼前期 250—<1500g",
+          "weight_min_g": 250,
+          "weight_max_g": 1500,
+          "upper_exclusive": true
+        },
+        {
+          "id": "late",
+          "label": "成鱼后期 ≥1500g",
+          "weight_min_g": 1500,
+          "weight_max_g": null,
+          "upper_exclusive": false
+        }
+      ],
+      "rows": [
+        {
+          "metric": "粗蛋白质",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 32,
+              "max": null
+            },
+            {
+              "min": 29,
+              "max": null
+            },
+            {
+              "min": 26,
+              "max": null
+            },
+            {
+              "min": 20,
+              "max": null
+            }
+          ]
+        },
+        {
+          "metric": "粗脂肪",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 3,
+              "max": null
+            },
+            {
+              "min": 3,
+              "max": null
+            },
+            {
+              "min": 3,
+              "max": null
+            },
+            {
+              "min": 2.5,
+              "max": null
+            }
+          ]
+        },
+        {
+          "metric": "粗灰分",
+          "unit": "%",
+          "limits": [
+            {
+              "min": null,
+              "max": 15
+            },
+            {
+              "min": null,
+              "max": 15
+            },
+            {
+              "min": null,
+              "max": 13
+            },
+            {
+              "min": null,
+              "max": 13
+            }
+          ]
+        },
+        {
+          "metric": "粗纤维",
+          "unit": "%",
+          "limits": [
+            {
+              "min": null,
+              "max": 10
+            },
+            {
+              "min": null,
+              "max": 12
+            },
+            {
+              "min": null,
+              "max": 15
+            },
+            {
+              "min": null,
+              "max": 15
+            }
+          ]
+        },
+        {
+          "metric": "总磷",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 1,
+              "max": 1.8
+            },
+            {
+              "min": 1,
+              "max": 1.8
+            },
+            {
+              "min": 0.8,
+              "max": 1.6
+            },
+            {
+              "min": 0.8,
+              "max": 1.6
+            }
+          ]
+        },
+        {
+          "metric": "赖氨酸",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 1.6,
+              "max": null
+            },
+            {
+              "min": 1.4,
+              "max": null
+            },
+            {
+              "min": 1.2,
+              "max": null
+            },
+            {
+              "min": 1,
+              "max": null
+            }
+          ]
+        }
+      ],
+      "note": "已视觉核对分类与营养表；仅为部分条款，不代表完整产品验收。加工质量、卫生、采样、方法及允许误差等须另核对。",
+      "status": "PARTIAL_CLAUSE_REVIEWED",
+      "enabled": false
+    },
+    {
+      "id": "tilapia-national",
+      "species": "tilapia",
+      "title": "罗非鱼国标理化条款摘录",
+      "source": "gb-tilapia",
+      "standard": "GB/T 22919.10-2024",
+      "locator": "第4章表1，第5.3条表3及续表；官方PDF第6—7页，印刷页2—3",
+      "basis": "原表质量百分比（%）；质量基准须与实际检测报告核对，不擅自换算干基",
+      "stages": [
+        {
+          "id": "fry",
+          "label": "鱼苗 <10g",
+          "weight_min_g": null,
+          "weight_max_g": 10,
+          "upper_exclusive": true
+        },
+        {
+          "id": "fingerling",
+          "label": "鱼种 10—<50g",
+          "weight_min_g": 10,
+          "weight_max_g": 50,
+          "upper_exclusive": true
+        },
+        {
+          "id": "adult",
+          "label": "成鱼 ≥50g",
+          "weight_min_g": 50,
+          "weight_max_g": null,
+          "upper_exclusive": false
+        }
+      ],
+      "rows": [
+        {
+          "metric": "粗蛋白质",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 28,
+              "max": 36
+            },
+            {
+              "min": 26,
+              "max": 34
+            },
+            {
+              "min": 25,
+              "max": 34
+            }
+          ]
+        },
+        {
+          "metric": "粗脂肪",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 5,
+              "max": null
+            },
+            {
+              "min": 5,
+              "max": null
+            },
+            {
+              "min": 5,
+              "max": null
+            }
+          ]
+        },
+        {
+          "metric": "粗纤维",
+          "unit": "%",
+          "limits": [
+            {
+              "min": null,
+              "max": 8
+            },
+            {
+              "min": null,
+              "max": 10
+            },
+            {
+              "min": null,
+              "max": 10
+            }
+          ]
+        },
+        {
+          "metric": "粗灰分",
+          "unit": "%",
+          "limits": [
+            {
+              "min": null,
+              "max": 13
+            },
+            {
+              "min": null,
+              "max": 13
+            },
+            {
+              "min": null,
+              "max": 13
+            }
+          ]
+        },
+        {
+          "metric": "总磷",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 1,
+              "max": 1.6
+            },
+            {
+              "min": 0.8,
+              "max": 1.6
+            },
+            {
+              "min": 0.8,
+              "max": 1.6
+            }
+          ]
+        },
+        {
+          "metric": "赖氨酸",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 1.6,
+              "max": null
+            },
+            {
+              "min": 1.4,
+              "max": null
+            },
+            {
+              "min": 1.3,
+              "max": null
+            }
+          ]
+        },
+        {
+          "metric": "赖氨酸／粗蛋白质（比值）",
+          "unit": "%",
+          "limits": [
+            {
+              "min": 5,
+              "max": null
+            },
+            {
+              "min": 5,
+              "max": null
+            },
+            {
+              "min": 5,
+              "max": null
+            }
+          ]
+        }
+      ],
+      "note": "已视觉核对分类、理化表和续表；不是完整合格判定。产品质量、卫生、采样、试验方法与结果允许误差仍须核对；研究资料的鱼龄/干基不可直接套入此表。",
+      "status": "PARTIAL_CLAUSE_REVIEWED",
+      "enabled": false
+    }
+  ]
+}
