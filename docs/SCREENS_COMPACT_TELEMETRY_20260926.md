@@ -40,3 +40,14 @@
 - 最终入口 SHA256 `0fcd1668eb9ded8d2eb152c29a0e5cc5c9325aedbe80c8156b9a30153210ee1f`，原 URL 的 JS SHA256 `4826258402fff378cc1381ebf51f31c7382aca9b186836038720a88f99327552`。归档 `outputs/screens/water-ph-20260927-retry1/release.tar.gz` SHA256 `ce583ff26650da089e0e365a6ce5e06b9dd692251c1535d61033fba21486ae01`；安装脚本 SHA256 `8bf2557e3fe1d57159f30ba4624ea2c4963c50cab9a842dce7ae7935b4f9bb41`。
 - 阿里云云助手的最终应用任务 `t-gz06yb23098u96o` 返回 `status=APPLIED`；`--stage` 与 `--check` 均返回成功。旧入口和旧 JS 分别保存在 `/var/backups/huahai-screen-water-ph-20260927-retry1/index-before.html` 与 `index-js-before.js`。站点 HTTPS 入口及 JS 公网摘要与候选一致，未登录大屏 API 仍返回 401，vhost 未变。
 - 首个候选改用了新 JS URL，浏览器验收触发 React 重复模块错误，随后通过精确备份回滚，公网入口恢复至旧 SHA `d101f0f31efa1f11c47cfdb02864577c55124e462f6317215307640df3ca1b67`；回滚时保留了失败候选副本。最终候选保留入口 JS 原 URL 后重新部署，Chrome 登录页显示水体能力文案“水温 · 水质PH · 溶氧 · 氨氮”，并在测点卡片显示水质 PH `7.4`；最终页运行时无新增前端错误。
+
+
+## 2026-10-14 指标卡自主打开详情
+
+用户要求将“切换趋势”和“打开右侧详情”拆开。aaa9dbeb9b15bfb1fb99f38d43865063239e909b仅调整共用PlatformTelemetry与本栏目CSS：整卡只选中趋势，每张卡右下角“更多细节”打开自己的通道详情；显式聚焦触发按钮，关闭/Escape返回它并保持滚动，按钮互为同级且不嵌套。原悬停摘要下移到按钮下方，不遮挡入口。平台、公司、基地及草稿预览共用此交互，通道身份仍为网关＋通道；其他栏目、KPI、接口、权限和数据库未改。
+
+主检查和独立只读审查分别完成相同66项测试与TypeScript，API构建及地图资源检查通过；独立审查发现的鼠标点击未必自动聚焦边界已修正，回归不预先聚焦触发按钮。不同组合曾触发既有trends-only安全窗口单例时序问题及act告警，该路径不渲染指标卡且未改，本轮没有混修。Chrome本地鼠标/键盘、Escape关闭回焦、390px宽度与暗色已检查，文档宽390无横向溢出、按钮58×36；未做Safari/真机触屏或电视遥控器验收。
+
+正式静态发布APPLIED，8个新构建资源公网200且SHA/大小一致，活动入口c60272c169bfe4f83dde28e3ba4424ce30500c282016883a3068534dce7aec28。原入口及资源备份/data/backups/huahai-screen-metric-details-20261014/edge；同一install_edge.py --rollback精确核对活动候选后原子恢复原入口，不回填或回退数据库。Nginx、IoT运行源码、数据库汇总定义/权限/索引/大屏配置/档案数量保持；六小时函数仍为f168e637e38367144b304ba2b984e50481f8805efb3b8c0aaa023ad5249e1ac0。
+
+正式浏览器选择永兴后，点击相对湿度只切换曲线（dialog=false），点击“更多细节”显示该湿度通道f6ba8f5e-5512-5b96-af7c-dd03fa78f64a，Escape关闭回到同一按钮，原统计13/2/15/130/0。原平冈遥感摘要245/2392.8/2026-10-10待核验继续显示。总览及两已发布基地bootstrap JSON与发布前相同；正式六小时请求200约2.546秒、48桶715条可绘制观测，仍遵守原质量/完整窗口与5秒数据库保护。证据位于忽略目录outputs/metric-details/，正式截图live-cards.png、live-drawer.png。仓库无remote，本轮没有PR/CI或主分支合入；部署绑定上述代码候选。
