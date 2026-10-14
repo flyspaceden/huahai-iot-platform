@@ -18,3 +18,4 @@
 .kb-demo-chart svg{max-height:240px}
 
 .kb-table-scroll{overflow-x:auto;max-width:100%;margin-top:18px}.kb-table-scroll table{width:100%;min-width:540px;border-collapse:collapse;font-size:13px}.kb-table-scroll caption{text-align:left;font-weight:650;margin-bottom:10px}.kb-table-scroll th,.kb-table-scroll td{padding:9px 12px;border:1px solid var(--kb-line);text-align:left}.kb-table-scroll th{background:var(--kb-soft)}.kb-table-scroll:focus-visible{outline:3px solid var(--kb-accent);outline-offset:2px}.kb-tabs{overflow-x:auto}.kb-tabs button{white-space:nowrap;flex-shrink:0}
+.feed-knowledge .kb-table-scroll th{color:var(--kb-ink)}.feed-knowledge .kb-table-scroll tbody tr:hover{background:var(--kb-soft)}
