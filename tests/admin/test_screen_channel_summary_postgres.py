@@ -3,6 +3,8 @@
 # ruff: noqa: F401,F811 -- imported pytest fixtures are injected by name
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -34,8 +36,10 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         for relative in (
             "sql/postgresql/sensor_config/004_channel_telemetry.sql",
             "sql/postgresql/sensor_config/005_measurement_points.sql",
+            "sql/postgresql/sensor_config/002_template_catalog.sql",
             "sql/postgresql/screens/000_iam_isolation.sql",
             "sql/postgresql/screens/001_screens.sql",
+            "sql/postgresql/migrations/026_water_sensor_channels.sql",
         ):
             _migration(connection, relative)
         connection.commit()
@@ -43,13 +47,14 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
             PostgresScreenStore(config_repo.repository).validate_contract()
         _migration(connection, "sql/postgresql/screens/002_channel_trend_summary.sql")
         payload_hash = connection.execute(
-            "SELECT payload_hash FROM iot.sensor_configuration_versions "
-            "WHERE gateway_id=%s AND revision=1", (gateway,)
+            "SELECT payload_hash FROM iot.sensor_configuration_versions WHERE gateway_id=%s AND revision=1",
+            (gateway,),
         ).fetchone()[0]
         connection.execute("UPDATE iot.gateways SET auth_status='ACTIVE' WHERE gateway_id=%s", (gateway,))
         connection.execute(
             "UPDATE iot.sensor_configuration_state SET reported_revision=1,reported_hash=%s,"
-            "sync_status='APPLIED' WHERE gateway_id=%s", (payload_hash, gateway)
+            "sync_status='APPLIED' WHERE gateway_id=%s",
+            (payload_hash, gateway),
         )
         start = datetime.now(UTC) - timedelta(hours=6)
         start_ms = int(start.timestamp() * 1000)
@@ -67,19 +72,28 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
                 "quality": "GOOD",
                 "source_type": "DEVICE",
             }
-            rows.append((
-                gateway, station, f"summary-{index}", "a" * 64, Jsonb(frozen),
-                "b" * 64, observed_ms, observed_ms,
-            ))
-        for extra_index, (suffix, revision, quality, value) in enumerate((
-            ("suspect", 1, "SUSPECT", 30),
-            ("bad", 1, "BAD", 100),
-            ("old-binding", 0, "GOOD", 999),
-            ("end-boundary", 1, "GOOD", 888),
-        )):
+            rows.append(
+                (
+                    gateway,
+                    station,
+                    f"summary-{index}",
+                    "a" * 64,
+                    Jsonb(frozen),
+                    hashlib.sha256(f"{gateway}:temperature-1:1".encode()).hexdigest(),
+                    observed_ms,
+                    observed_ms,
+                )
+            )
+        for extra_index, (suffix, revision, quality, value) in enumerate(
+            (
+                ("suspect", 1, "SUSPECT", 30),
+                ("bad", 1, "BAD", 100),
+                ("old-binding", 0, "GOOD", 999),
+                ("end-boundary", 1, "GOOD", 888),
+            )
+        ):
             observed_ms = (
-                end_ms if suffix == "end-boundary"
-                else start_ms + (1100 + extra_index) * 15_000 + 1_000
+                end_ms if suffix == "end-boundary" else start_ms + (1100 + extra_index) * 15_000 + 1_000
             )
             frozen = {
                 "channel_id": "temperature-1",
@@ -91,22 +105,80 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
                 "quality": quality,
                 "source_type": "DEVICE",
             }
-            rows.append((
-                gateway, station, f"summary-{suffix}", "a" * 64, Jsonb(frozen),
-                "b" * 64, observed_ms, observed_ms,
-            ))
+            rows.append(
+                (
+                    gateway,
+                    station,
+                    f"summary-{suffix}",
+                    "a" * 64,
+                    Jsonb(frozen),
+                    hashlib.sha256(f"{gateway}:temperature-1:1".encode()).hexdigest(),
+                    observed_ms,
+                    observed_ms,
+                )
+            )
+        # 同基地的旧通道会占时间索引；迟到数据的存储时间可以晚于窗口终点。
+        for index in range(6000):
+            observed_ms = start_ms + index * 3_000
+            frozen = {
+                "channel_id": "historical-other",
+                "metric_code": 41301,
+                "config_revision": 1,
+                "binding_revision": 1,
+                "observed_at_ms": observed_ms,
+                "value": 999,
+                "quality": "GOOD",
+                "source_type": "DEVICE",
+            }
+            rows.append(
+                (
+                    gateway,
+                    station,
+                    f"other-{index}",
+                    "a" * 64,
+                    Jsonb(frozen),
+                    hashlib.sha256(f"{gateway}:historical-other:1".encode()).hexdigest(),
+                    observed_ms,
+                    observed_ms,
+                )
+            )
+        late_ms = start_ms + 17_000_000
+        late = {
+            "channel_id": "temperature-1",
+            "metric_code": 41301,
+            "config_revision": 1,
+            "binding_revision": 1,
+            "observed_at_ms": late_ms,
+            "value": 20,
+            "quality": "GOOD",
+            "source_type": "DEVICE",
+        }
+        rows.append(
+            (
+                gateway,
+                station,
+                "late-arrival",
+                "a" * 64,
+                Jsonb(late),
+                hashlib.sha256(f"{gateway}:temperature-1:1".encode()).hexdigest(),
+                end_ms + 60_000,
+                late_ms,
+            )
+        )
         connection.cursor().executemany(
             "INSERT INTO iot.channel_ingest(gateway_id,station_id,message_id,payload_hash,"
             "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state) "
             "VALUES(%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED')",
             rows,
         )
+        connection.execute("ANALYZE iot.channel_ingest")
     reader = ScreenChannelReader(config_repo.repository)
     PostgresScreenStore(config_repo.repository).validate_contract()
     station_record = config_repo.repository.get_station(station)
     with pytest.raises(MetadataRepositoryError) as deadline:
         config_repo.repository._protected_rpc(
-            "station.read", "SELECT pg_sleep(0.3)",
+            "station.read",
+            "SELECT pg_sleep(0.3)",
             organization_id=station_record.organization_id,
             station_id=station_record.station_id,
             statement_timeout_ms=100,
@@ -115,7 +187,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
     channel = next(c for c in reader.catalog(station_record) if c["channel_id"] == "temperature-1")
     result = reader.summary(station_record, channel, start_ms, end_ms, 48)
     assert len(result) == 48
-    assert sum(item["sample_count"] for item in result) == 1201
+    assert sum(item["sample_count"] for item in result) == 1202
     assert sum(item["excluded_count"] for item in result) == 1
     assert any(item["quality"] == "SUSPECT" for item in result)
     assert any(item["source_types"] == ["DEVICE"] for item in result)
@@ -124,6 +196,58 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
     assert result[-1]["sample_count"] == 0
     assert result[-1]["value"] is None and result[-1]["quality"] == "MISSING"
     assert result[-1]["source_types"] == []
+    with psycopg.connect(db[0]) as owner:
+        before = owner.execute(
+            "SELECT proowner,proacl,prosecdef,proconfig FROM pg_proc "
+            "WHERE oid='admin_rpc.screen_channel_summary("
+            "uuid,uuid,text,bigint,bigint,integer)'::regprocedure"
+        ).fetchone()
+        indexes = owner.execute(
+            "SELECT indexname,indexdef FROM pg_indexes "
+            "WHERE schemaname='iot' AND tablename='channel_ingest' ORDER BY indexname"
+        ).fetchall()
+        _migration(owner, "sql/postgresql/screens/008_channel_summary_stream_index.sql")
+        _migration(owner, "sql/postgresql/screens/008_channel_summary_stream_index.sql")
+        assert (
+            owner.execute(
+                "SELECT proowner,proacl,prosecdef,proconfig FROM pg_proc "
+                "WHERE oid='admin_rpc.screen_channel_summary("
+                "uuid,uuid,text,bigint,bigint,integer)'::regprocedure"
+            ).fetchone()
+            == before
+        )
+        assert (
+            owner.execute(
+                "SELECT indexname,indexdef FROM pg_indexes "
+                "WHERE schemaname='iot' AND tablename='channel_ingest' ORDER BY indexname"
+            ).fetchall()
+            == indexes
+        )
+    assert reader.summary(station_record, channel, start_ms, end_ms, 48) == result
+    with psycopg.connect(db[0]) as owner:
+        owner.execute("SET LOCAL SESSION AUTHORIZATION huahai_admin_login")
+        owner.execute(
+            "SELECT iam.authorize_request(%s,'station.read',%s,%s)",
+            (
+                config_repo.repository._current_token_hash.get(),
+                station_record.organization_id,
+                station_record.station_id,
+            ),
+        )
+        owner.execute("RESET SESSION AUTHORIZATION")
+        owner.execute("SET LOCAL ROLE huahai_admin_data_rpc_owner")
+        key = hashlib.sha256(f"{gateway}:temperature-1:1".encode()).hexdigest()
+        owner.execute("SET LOCAL enable_seqscan=off")
+        plan = owner.execute(
+            "EXPLAIN (FORMAT JSON) SELECT event_id FROM iot.channel_ingest "
+            "WHERE station_id=%s AND gateway_id=%s AND state='STORED' "
+            "AND stream_key=%s::char(64) AND storage_ts_ms>=%s "
+            "AND observed_at_ms>=%s AND observed_at_ms<%s",
+            (station, gateway, key, start_ms, start_ms, end_ms),
+        ).fetchone()[0]
+        rendered = json.dumps(plan)
+        assert "channel_ingest_stream_key_storage_ts_ms_key" in rendered
+        assert "stream_key =" in rendered and "storage_ts_ms >=" in rendered
     with pytest.raises(MetadataRepositoryError, match="database rejected") as error:
         reader.summary(
             station_record,

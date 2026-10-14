@@ -42,7 +42,8 @@ def db(request):
     paths += [
         p
         for p in sorted((root / "sql/postgresql/migrations").glob("*.sql"))
-        if not p.name.endswith("_rollback.sql")
+        # 026依赖模板和大屏目录，由对应功能夹具在装好依赖后执行。
+        if not p.name.endswith("_rollback.sql") and p.name != "026_water_sensor_channels.sql"
     ]
     paths += sorted((root / "sql/postgresql/mqtt").glob("*.sql"))
     with psycopg.connect(owner_dsn) as c:
