@@ -10,7 +10,7 @@ it('lights only categories backed by authorized station observations', () => {
     { metric_code: 41206, value: 0, quality: 'BAD', observed_at: recent },
   ]} metrics={[{ code: 41301, name: '土壤温度', unit: '℃' }, { code: 41302, name: '土壤湿度', unit: '%VWC' }]} />)
   expect(screen.getByRole('group', { name: '八类感知能力' }).querySelectorAll('button')).toHaveLength(8)
-  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 1 类有可展示读数')
+  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 1 类有可展示数据')
   expect(screen.getByRole('button', { name: /土壤/ })).toHaveAttribute('data-active', 'true')
   expect(screen.getByRole('button', { name: /土壤/ })).toHaveTextContent('2 近 1 小时 · 0 较早')
   expect(screen.getByRole('button', { name: /水体/ })).toHaveAttribute('data-active', 'false')

@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import mapAssetUrl from './assets/china-provinces.geojson?url'
+import { clusterMapPoints, useMapViewport } from './MapViewport'
+import './remote-sensing.css'
+import type { RemoteArea } from './ScreenMap'
 
 export type MappedStation = {
   source_type?: string
@@ -69,10 +72,11 @@ function geography(features: Feature[]) {
   })) }
 }
 
-export default function ScreenMap({ stations, scope, selectedStationId, onSelect }: { stations: MappedStation[]; scope: 'platform' | 'company' | 'base'; selectedStationId?: string; onSelect?: (id: string) => void }) {
+export default function ScreenMap({ stations, scope, selectedStationId, onSelect, onOpenRemote, remoteStationIds, remoteAreas = [], onOpenRemoteArea }: { stations: MappedStation[]; scope: 'platform' | 'company' | 'base'; selectedStationId?: string; onSelect?: (id: string) => void; onOpenRemote?: (id: string) => void; remoteStationIds?: Set<string>; remoteAreas?: RemoteArea[]; onOpenRemoteArea?: (id: string) => void }) {
   const [features, setFeatures] = useState<Feature[]>([])
   const [error, setError] = useState('')
-  const [zoom, setZoom] = useState(1)
+  const viewport = useMapViewport(WIDTH, HEIGHT)
+  const [pickedIds, setPickedIds] = useState<string[]>([])
   const [internalId, setInternalId] = useState(stations[0]?.station_id ?? '')
   const selectedId = selectedStationId ?? internalId
   useEffect(() => {
@@ -86,34 +90,47 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
     return () => controller.abort()
   }, [])
   useEffect(() => { if (selectedStationId === undefined && !stations.some(station => station.station_id === internalId)) setInternalId(stations[0]?.station_id ?? '') }, [stations, internalId, selectedStationId])
-  const select = (id: string) => { if (selectedStationId === undefined) setInternalId(id); onSelect?.(id) }
+  const select = (id: string) => { if (selectedStationId === undefined) setInternalId(id); setPickedIds([]); onSelect?.(id); onOpenRemote?.(id) }
   const selected = stations.find(station => station.station_id === selectedId) ?? stations[0]
   const map = useMemo(() => geography(features), [features])
   const regions = new Set(stations.map(station => provinceKey(station.province)).filter(Boolean))
-  const viewBox = `0 0 ${WIDTH} ${HEIGHT}`
-  const [viewX, viewY, viewWidth, viewHeight] = viewBox.split(' ').map(Number)
-  const zoomedViewBox = `${(viewX + viewWidth * (1 - 1 / zoom) / 2).toFixed(1)} ${(viewY + viewHeight * (1 - 1 / zoom) / 2).toFixed(1)} ${(viewWidth / zoom).toFixed(1)} ${(viewHeight / zoom).toFixed(1)}`
+  const rect = viewport.svg.current?.getBoundingClientRect()
+  const pixelScale = Math.min((rect?.width || 600) / WIDTH, (rect?.height || 453) / HEIGHT) * viewport.zoom
+  const points = map ? stations.filter(hasCoordinates).map(station => { const [x, y] = map.project([station.longitude!, station.latitude!]); return { x, y, station } }) : []
+  const groups = clusterMapPoints(points, 22 / pixelScale)
+  const picked = stations.filter(station => pickedIds.includes(station.station_id))
   const unlocated = stations.filter(station => !hasCoordinates(station)).length
   const title = scope === 'platform' ? '当前页 · 全国授权基地' : scope === 'company' ? '当前页 · 本公司授权基地' : '本基地位置'
   return <div className={`screen-map screen-map--${scope}`}>
     <div className="screen-map-stage">
       {error ? <p role="status">{error}，右侧基地列表仍可使用。</p> : !map ? <p role="status">正在加载地图…</p> :
-        <svg viewBox={zoomedViewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${title}行政区划地图；仅标记有档案坐标的授权基地`}>
+        <svg ref={viewport.svg} className="rs-national-map" viewBox={viewport.viewBox} {...viewport.pointerEvents} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${title}行政区划地图；仅标记有档案坐标的授权基地`}>
           <title>{title}</title>
           <desc>黄色表示当前选中基地或所在省份；其他点仅为授权基地档案坐标。没有坐标时不放置虚构点位。</desc>
           {map.paths.map(path => <path key={path.name} d={path.d} className={['screen-map-region', regions.has(provinceKey(path.name)) ? 'is-authorized' : '', selected && provinceKey(path.name) === provinceKey(selected.province) ? 'is-selected' : ''].filter(Boolean).join(' ')} vectorEffect="non-scaling-stroke" />)}
-          {stations.filter(hasCoordinates).map(station => {
-            const [x, y] = map.project([station.longitude!, station.latitude!])
-            return <g key={station.station_id} className={`screen-map-marker ${station.data_truth === 'TEST_ONLY' ? 'is-test' : station.data_truth === 'FIELD_VERIFIED' ? 'is-verified' : 'is-unverified'} ${station.station_id === selected?.station_id ? 'is-selected' : ''}`} role="button" tabIndex={0} aria-label={`查看${station.station_name}位置档案`} onClick={() => select(station.station_id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(station.station_id) } }}>
-              <circle cx={x} cy={y} r={station.station_id === selected?.station_id ? 7 : 5} /><title>{station.station_name} · 档案坐标，精度待核验</title>
+          {groups.map(group => {
+            if (group.length > 1) {
+              const x = group.reduce((sum, point) => sum + point.x, 0) / group.length, y = group.reduce((sum, point) => sum + point.y, 0) / group.length
+              const open = () => { viewport.focus(group); setPickedIds(group.map(point => point.station.station_id)) }
+              return <g key={group.map(point => point.station.station_id).join(',')} className="rs-map-cluster" role="button" tabIndex={0} aria-label={`放大并选择此处 ${group.length} 个授权基地`} onClick={() => { if (!viewport.gestured.current) open() }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open() } }}><circle cx={x} cy={y} r={15 / pixelScale} vectorEffect="non-scaling-stroke" /><text x={x} y={y} textAnchor="middle" dominantBaseline="central" fontSize={13 / pixelScale}>{group.length}</text><title>{group.length} 个基地 · 点击局部放大与选择</title></g>
+            }
+            const { x, y, station } = group[0]
+            return <g key={station.station_id} className={`screen-map-marker ${station.data_truth === 'TEST_ONLY' ? 'is-test' : station.data_truth === 'FIELD_VERIFIED' ? 'is-verified' : 'is-unverified'} ${station.station_id === selected?.station_id ? 'is-selected' : ''}`} role="button" tabIndex={0} aria-label={`查看${station.station_name}位置档案`} onClick={() => { if (!viewport.gestured.current) select(station.station_id) }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(station.station_id) } }}>
+              {remoteStationIds?.has(station.station_id) && <circle className="rs-remote-ring" cx={x} cy={y} r={13 / pixelScale} vectorEffect="non-scaling-stroke" />}
+              <circle cx={x} cy={y} r={(station.station_id === selected?.station_id ? 7 : 5) / pixelScale} vectorEffect="non-scaling-stroke" /><title>{station.station_name} · 档案坐标，精度待核验</title>
             </g>
           })}
+          {remoteAreas.map(area => { const [left, bottom, right, top] = area.bbox_wgs84, [x, y] = map.project([(left+right)/2, (bottom+top)/2]), r = 8/pixelScale
+            return <g key={area.dataset_id} className="rs-map-area" role="button" tabIndex={0} aria-label={`查看${area.name}区域遥感`} onClick={() => { if (!viewport.gestured.current) onOpenRemoteArea?.(area.dataset_id) }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenRemoteArea?.(area.dataset_id) } }}><path d={`M${x},${y-r} L${x+r},${y} L${x},${y+r} L${x-r},${y} Z`} vectorEffect="non-scaling-stroke" /><title>{area.name} · 未绑定基地的区域样区</title></g>
+          })}
         </svg>}
-      {map&&<div className="screen-map-zoom-controls" aria-label="地图缩放"><button type="button" disabled={zoom<=1} onClick={()=>setZoom(value=>Math.max(1,Number((value/1.4).toFixed(2))))} aria-label="缩小地图">−</button><button type="button" disabled={zoom>=4} onClick={()=>setZoom(value=>Math.min(4,Number((value*1.4).toFixed(2))))} aria-label="放大地图">＋</button><button type="button" disabled={zoom===1} onClick={()=>setZoom(1)} aria-label="重置地图缩放">重置</button></div>}
+      {picked.length > 0 && <div className="rs-base-picker" role="region" aria-label="重叠基地选择"><header><strong>选择基地 <small>{picked.length} 个授权点位</small></strong><button onClick={() => setPickedIds([])} aria-label="收起重叠基地列表">×</button></header><p>已局部放大；相同坐标仍可逐个选择。</p>{picked.map(station => <button key={station.station_id} onClick={() => select(station.station_id)}><strong>{station.station_name}</strong><small>{[station.province, station.city].filter(Boolean).join(' · ')}{remoteStationIds?.has(station.station_id) ? ' · 真实遥感可查看' : ' · 遥感未接入'}</small></button>)}</div>}
+      {map&&<div className="screen-map-zoom-controls" aria-label="地图缩放"><button type="button" disabled={viewport.zoom<=1} onClick={()=>viewport.zoomBy(.7)} aria-label="缩小地图">−</button><button type="button" disabled={viewport.zoom>=256} onClick={()=>viewport.zoomBy(1.4)} aria-label="放大地图">＋</button><button type="button" disabled={viewport.zoom===1} onClick={()=>{viewport.reset();setPickedIds([])}} aria-label="重置地图缩放">返回全国</button></div>}
       <div className="screen-map-caption">{selected ? `当前：${selected.station_name} · 黄色${hasCoordinates(selected) ? '点位' : '省份'}高亮` : '请选择基地'}</div>
     </div>
     <div className="screen-map-detail">
       <p className="screen-map-scope">{title} <strong>{stations.length}</strong></p>
+      {selected && onOpenRemote && <button className="rs-open-remote" type="button" onClick={() => onOpenRemote(selected.station_id)}>查看基地遥感</button>}
       {selected ? <><h3>{selected.station_name}</h3><p>{[selected.province, selected.city].filter(Boolean).join(' · ') || '地区未登记'}</p><p>{truthText(selected.data_truth)}</p><p>{hasCoordinates(selected) ? '有档案坐标，尚未核实是否为基地精确位置' : '仅显示行政区域，基地坐标未登记'}</p>{selected.slug && selected.published_revision_id && scope !== 'base' && <a href={`/screens/base/${encodeURIComponent(selected.slug)}`}>打开基地大屏 →</a>}</> : <p>暂无授权基地</p>}
       {scope !== 'base' && <div className="screen-map-list" aria-label="地图基地列表">{stations.map(station => <button key={station.station_id} type="button" aria-pressed={station.station_id === selected?.station_id} onClick={() => select(station.station_id)}>{station.station_name}<small>{[station.province, station.city].filter(Boolean).join(' · ') || '地区未登记'}{!hasCoordinates(station) && ' · 待定位'}</small></button>)}</div>}
       {unlocated > 0 && <p className="screen-map-note">{unlocated} 个基地未登记坐标，未在地图上放置点位。</p>}

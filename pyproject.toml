@@ -38,7 +38,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-huahai_iot_admin = ["data/*.json"]
+huahai_iot_admin = ["data/*.json", "data/remote_sensing/*.json", "data/remote_sensing/*.webp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

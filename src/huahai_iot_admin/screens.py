@@ -178,6 +178,15 @@ def install_screen_routes(
             fail()
         return principal, station
 
+    from .remote_sensing import install_remote_sensing_routes
+
+    install_remote_sensing_routes(
+        app, actor=actor, reply=reply, fail=fail,
+        station_for_dataset=lambda user, roles, station_id: (
+            (station := get_station(station_id)) is not None and visible(user, roles, station)
+        ),
+    )
+
     def station_json(station):
         return {
             k: getattr(station, k)
