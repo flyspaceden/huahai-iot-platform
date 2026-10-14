@@ -2,6 +2,7 @@ import { webcrypto } from 'node:crypto'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import Portal from './GatewayOnboardingPortal'
+import { gcjToWgs } from './stationLocation'
 import { cityChoices, provinceKey } from './StationAddressFields'
 
 const { collection, mutate } = vi.hoisted(() => ({ collection: vi.fn(), mutate: vi.fn() }))
@@ -16,6 +17,7 @@ const stations = [
 ]
 beforeEach(() => {
   vi.clearAllMocks();vi.stubGlobal('crypto', webcrypto);window.history.replaceState({}, '', '/')
+  vi.stubGlobal('fetch',vi.fn(async (url:string) => ({ok:true,text:async()=>JSON.stringify({features:[{properties:{adcode:Number(url.split('/').at(-1)?.replace('.json','')),name:'所选地区',center:[112.01,21.86]},geometry:{type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]]}}]})})))
   collection.mockImplementation(async (path: string) => path === '/stations' ? stations : [{ organization_id: 'org', name: '华海', status: 'ACTIVE' }])
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -44,10 +46,11 @@ it('没有基地也可新建，联动地址保存并选中，保留默认未启�
   fireEvent.change(screen.getByRole('combobox', { name: '地级市 / 地区 / 自治州' }), { target: { value: '阳江市' } })
   fireEvent.change(screen.getByRole('combobox', { name: '区 / 县 / 县级市' }), { target: { value: '阳东区' } })
   fireEvent.change(screen.getByRole('textbox', { name: '详细地址' }), { target: { value: '大沟镇海边村一号塘' } })
+  fireEvent.click(await screen.findByRole('button', { name: '使用区域定位（待核验）' }))
   fireEvent.click(screen.getByRole('button', { name: '创建基地' }));fireEvent.click(screen.getByRole('button', { name: '正在创建…' }))
   expect(mutate).toHaveBeenCalledTimes(1)
-  expect(mutate.mock.calls[0][2]).toEqual({ organization_id: 'org', name: '新养殖场', station_type: 'AQUACULTURE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘' })
-  await act(async () => finish({ station_id: 'new', station_code: 'NEW', organization_id: 'org', name: '新养殖场', status: 'INACTIVE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘' }))
+  expect(mutate.mock.calls[0][2]).toEqual({ organization_id: 'org', name: '新养殖场', station_type: 'AQUACULTURE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘', longitude:Number(gcjToWgs([112.01,21.86])[0].toFixed(6)), latitude:Number(gcjToWgs([112.01,21.86])[1].toFixed(6)) })
+  await act(async () => finish({ station_id: 'new', station_code: 'NEW', organization_id: 'org', name: '新养殖场', status: 'INACTIVE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘', longitude:Number(gcjToWgs([112.01,21.86])[0].toFixed(6)), latitude:Number(gcjToWgs([112.01,21.86])[1].toFixed(6)) }))
   expect(screen.getByRole('combobox', { name: '所属基地' })).toHaveTextContent('新养殖场')
   expect(screen.getByText(/尚未启用/)).toBeInTheDocument();expect(screen.queryByText('接入基地：新养殖场')).not.toBeInTheDocument()
   expect(mutate).toHaveBeenCalledTimes(1)
@@ -75,10 +78,12 @@ it.each(['ADMIN_NETWORK_UNAVAILABLE', 'INTERNAL_ERROR', 'UNKNOWN_ERROR'])('创�
   fireEvent.change(screen.getByRole('combobox', { name: '地级市 / 地区 / 自治州' }), { target: { value: '阳江市' } })
   fireEvent.change(screen.getByRole('combobox', { name: '区 / 县 / 县级市' }), { target: { value: '阳东区' } })
   fireEvent.change(screen.getByRole('textbox', { name: '详细地址' }), { target: { value: '海边村一号塘' } })
+  fireEvent.click(await screen.findByRole('button', { name: '使用区域定位（待核验）' }))
   fireEvent.click(screen.getByRole('button', { name: '创建基地' }))
   await screen.findByRole('button', { name: '重试确认创建结果' })
   expect(screen.getByRole('textbox', { name: '基地名称' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()
+  const lockedMap=screen.getByRole('application',{name:'点击选择基地位置'});expect(lockedMap).toHaveAttribute('aria-disabled','true');fireEvent.keyDown(lockedMap,{key:'ArrowRight'});fireEvent.keyDown(lockedMap,{key:'Enter'})
   fireEvent.click(screen.getByRole('button', { name: '关闭编辑' }))
   expect(screen.getByRole('dialog', { name: '新建基地' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '重试确认创建结果' }))

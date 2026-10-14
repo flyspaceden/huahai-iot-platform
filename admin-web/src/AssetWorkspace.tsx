@@ -4,6 +4,7 @@ import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
 import './asset-workspace.css'
 import StationAddressFields from './StationAddressFields'
+import StationLocationPicker from './StationLocationPicker'
 import StationStatusToggle from './StationStatusToggle'
 
 type Kind = 'stations' | 'gateways' | 'sensors' | 'batches'
@@ -146,6 +147,11 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved }:
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); if (locked.current) return; setError('')
     const payload: Record<string, unknown> = {}
+    if (kind === 'stations') {
+      const addressChanged = !creating && ['province','city','district','address_detail'].some(key => (values[key] ?? '').trim() !== (item.values[key] ?? '').trim())
+      if (creating && ['province','city','district','address_detail'].some(key => !values[key]?.trim())) { setError('请选择省市区并填写详细地址。'); return }
+      if ((creating || addressChanged) && (!values.latitude?.trim() || !values.longitude?.trim())) { setError('请在地图上选择位置，或确认使用区域定位。'); return }
+    }
     for (const f of fields) {
       const v = (values[f.key] ?? '').trim()
       if (f.required && !v) { setError(`请选择或填写${f.label}`); return }
@@ -178,9 +184,9 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved }:
   }
   return <AssetDialog title={`${creating ? '新建' : '编辑'}${labels[kind]}`} onClose={dismiss}>
     <p className="boundary-note">{creating ? '编号由系统生成；无需填写数据库 ID。' : '已带入当前资料，仅提交你修改的字段。'}{kind === 'gateways' && '固件与在线信息需设备认证后核验；当前不提供一键联网。'}</p>
-    {kind === 'stations' && <p>省市区可以逐级选择；选项未包含的现行地区可手动补充。详细地址填写乡镇、村名、道路或门牌；坐标按实际现场定位填写。</p>}
+    {kind === 'stations' && <p>省市区可以逐级选择；选项未包含的现行地区可手动补充。详细地址填写乡镇、村名、道路或门牌；地图选点后由系统记录位置。</p>}
     {uncertain && <p role="status">上次保存结果尚未确认，已暂时锁定内容。请用相同内容重试，或关闭后先核对列表。</p>}
-    <form onSubmit={submit}><fieldset disabled={busy || uncertain} className="asset-fields"><div className="mutation-grid">{fields.filter(f => kind !== 'stations' || !['province','city','district','address_detail'].includes(f.key)).map(f => <label key={f.key}>{f.label}{f.required ? ' *' : ''}{f.options ? <select aria-label={f.label} required={f.required} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'station_id' ? { gateway_id: '' } : {}) })) }}><option value="">请选择</option>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input aria-label={f.label} list={['province','city','district'].includes(f.key) ? `${addressListId}-${f.key}` : undefined} required={f.required} type={f.type ?? 'text'} step={f.integer ? 1 : 'any'} min={f.min} max={f.max} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'province' ? { city: '', district: '' } : f.key === 'city' ? { district: '' } : {}) })) }} />}{f.hint && <small>{f.hint}</small>}</label>)}</div>{kind === 'stations' && <StationAddressFields value={values} onChange={address => { setDirty(true); setValues(v => ({ ...v, ...address })) }} manual={manualAddress} onManualChange={setManualAddress} />}{kind === 'stations' && (['province','city','district'] as const).map(key => <datalist key={key} id={`${addressListId}-${key}`}>{addressValues(key).map(address => <option key={address} value={address} />)}</datalist>)}</fieldset>
+    <form onSubmit={submit}><fieldset disabled={busy || uncertain} className="asset-fields"><div className="mutation-grid">{fields.filter(f => kind !== 'stations' || !['province','city','district','address_detail','latitude','longitude'].includes(f.key)).map(f => <label key={f.key}>{f.label}{f.required ? ' *' : ''}{f.options ? <select aria-label={f.label} required={f.required} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'station_id' ? { gateway_id: '' } : {}) })) }}><option value="">请选择</option>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input aria-label={f.label} list={['province','city','district'].includes(f.key) ? `${addressListId}-${f.key}` : undefined} required={f.required} type={f.type ?? 'text'} step={f.integer ? 1 : 'any'} min={f.min} max={f.max} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'province' ? { city: '', district: '' } : f.key === 'city' ? { district: '' } : {}) })) }} />}{f.hint && <small>{f.hint}</small>}</label>)}</div>{kind === 'stations' && <StationAddressFields value={values} onChange={address => { setDirty(true); setValues(v => { const next = { ...v, ...address }; const keys = ['province','city','district','address_detail'] as const; if (keys.every(key => (next[key] ?? '').trim() === (v[key] ?? '').trim())) return next; const restored = !creating && keys.every(key => (next[key] ?? '').trim() === (item.values[key] ?? '').trim()); return { ...next, latitude: restored ? item.values.latitude ?? '' : '', longitude: restored ? item.values.longitude ?? '' : '' } }) }} manual={manualAddress} onManualChange={setManualAddress} required={creating} />}{kind === 'stations' && <StationLocationPicker disabled={busy || uncertain} value={values} onChange={position => { setDirty(true); setValues(v => ({ ...v, ...position })) }} />}{kind === 'stations' && (['province','city','district'] as const).map(key => <datalist key={key} id={`${addressListId}-${key}`}>{addressValues(key).map(address => <option key={address} value={address} />)}</datalist>)}</fieldset>
     {error && <p role="alert" className="form-error">{error}</p>}<div className="drawer-actions"><button type="button" className="secondary" disabled={busy} onClick={dismiss}>取消</button><button className="primary" disabled={busy} type="submit">{busy ? '正在保存…' : creating ? '创建档案' : '保存修改'}</button></div></form>
   </AssetDialog>
 }

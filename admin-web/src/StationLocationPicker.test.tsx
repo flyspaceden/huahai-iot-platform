@@ -1,0 +1,71 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { useState } from 'react'
+import StationLocationPicker from './StationLocationPicker'
+import { addressRegionCode, gcjToWgs, loadRegionMap, pointInRegion, wgsToGcj } from './stationLocation'
+const region = (code: number) => ({ features: [{ properties: { adcode: code, name: '江城区', center: [111.968909,21.859182] }, geometry: { type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]] } }] })
+const response = (value: unknown) => ({ ok:true, text:async()=>JSON.stringify(value) })
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('matches saved short area names and municipality district codes',()=>{
+ expect(addressRegionCode({province:'广东',city:'阳江',district:'江城区'})).toBe('441702')
+ expect(addressRegionCode({province:'重庆市',city:'重庆市',district:'巫山县'})).toBe('500237')
+ expect(addressRegionCode({province:'not an area'})).toBe('')
+})
+it('keeps map/storage coordinate systems consistent and leaves overseas coordinates unchanged',()=>{
+ expect(wgsToGcj([116.404,39.915])[0]).toBeCloseTo(116.41024449916938,8)
+ expect(wgsToGcj([116.404,39.915])[1]).toBeCloseTo(39.91640428150164,8)
+ const restored=gcjToWgs(wgsToGcj([111.9,21.73]))
+ expect(restored[0]).toBeCloseTo(111.9,6);expect(restored[1]).toBeCloseTo(21.73,6)
+ expect(wgsToGcj([-71.31,42.63])).toEqual([-71.31,42.63])
+})
+it('rejects points in holes and accepts separate polygons',()=>{
+ const geometry={type:'Polygon' as const,coordinates:[[[0,0],[10,0],[10,10],[0,10],[0,0]],[[4,4],[6,4],[6,6],[4,6],[4,4]]] as [number,number][][]}
+ expect(pointInRegion([5,5],geometry)).toBe(false);expect(pointInRegion([1,1],geometry)).toBe(true)
+})
+it('requests only public region codes without credentials or referrers and rejects another region response',async()=>{
+ const read=vi.fn().mockResolvedValue(response(region(441702)));vi.stubGlobal('fetch',read)
+ await loadRegionMap('441702',new AbortController().signal)
+ expect(read).toHaveBeenCalledWith('https://geo.datav.aliyun.com/areas_v3/bound/441702.json',expect.objectContaining({ credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:expect.any(AbortSignal) }))
+ read.mockResolvedValue(response(region(441704)))
+ await expect(loadRegionMap('441702',new AbortController().signal)).rejects.toThrow('REGION_INVALID')
+})
+it('rejects failed, oversized, and invalid region requests without choosing a position',async()=>{
+ const read=vi.fn().mockResolvedValue({ok:false});vi.stubGlobal('fetch',read)
+ await expect(loadRegionMap('441702',new AbortController().signal)).rejects.toThrow('REGION_UNAVAILABLE')
+ read.mockResolvedValue({ok:true,text:async()=> ' '.repeat(2_000_001)})
+ await expect(loadRegionMap('441702',new AbortController().signal)).rejects.toThrow('REGION_TOO_LARGE')
+ await expect(loadRegionMap('../bad',new AbortController().signal)).rejects.toThrow('INVALID_REGION_CODE')
+ expect(read).toHaveBeenCalledTimes(2)
+})
+it('records coordinates after a region-point choice without numeric inputs and supports keyboard adjustment',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(response(region(441702))))
+ const changes=vi.fn()
+ function View(){const [value,setValue]=useState({province:'广东省',city:'阳江市',district:'江城区',latitude:'',longitude:''});return <StationLocationPicker value={value} onChange={point=>{changes(point);setValue(v=>({...v,...point}))}}/>}
+ render(<View/>);fireEvent.click(await screen.findByRole('button',{name:'使用区域定位（待核验）'}))
+ expect(screen.getByText('已选位置 · 待核验')).toBeInTheDocument();expect(document.querySelector('input[type="number"]')).toBeNull()
+ const before=changes.mock.calls[0][0]
+ fireEvent.keyDown(screen.getByRole('application',{name:'点击选择基地位置'}),{key:'ArrowRight'})
+ expect(Number(changes.mock.calls[1][0].longitude)).toBeGreaterThan(Number(before.longitude))
+})
+it('does not reveal an old region after switching while a request is pending',async()=>{
+ let deliver:(value:unknown)=>void=()=>{}
+ vi.stubGlobal('fetch',vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{deliver=resolve})).mockResolvedValueOnce(response(region(441704))))
+ const view=render(<StationLocationPicker value={{province:'广东省',city:'阳江市',district:'江城区'}} onChange={()=>{}}/>)
+ view.rerender(<StationLocationPicker value={{province:'广东省',city:'阳江市',district:'阳东区'}} onChange={()=>{}}/>)
+ await screen.findByRole('application',{name:'点击选择基地位置'})
+ await act(async()=>{deliver(response(region(441702)));await Promise.resolve()})
+ expect(screen.getAllByRole('application')).toHaveLength(1)
+})
+it('times out and retries without newer AbortSignal static helpers',async()=>{
+ vi.useFakeTimers();vi.stubGlobal('AbortSignal',undefined)
+ try {
+  const read=vi.fn().mockImplementationOnce((_url,options)=>new Promise((_resolve,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true}))).mockResolvedValueOnce(response(region(441702)))
+  vi.stubGlobal('fetch',read)
+  render(<StationLocationPicker value={{province:'广东省',city:'阳江市',district:'江城区'}} onChange={()=>{}}/>)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(8_000)})
+  expect(screen.getByRole('alert')).toHaveTextContent('区域图暂时无法读取')
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'重新读取区域图'}))})
+  expect(screen.getByRole('application',{name:'点击选择基地位置'})).toBeInTheDocument()
+  expect(read).toHaveBeenCalledTimes(2)
+ } finally {vi.useRealTimers()}
+})

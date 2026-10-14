@@ -3,6 +3,7 @@ import { AssetDialog } from './AssetWorkspace'
 import { adminApi } from './api'
 import { readAuthorizedCollection } from './api/http'
 import StationAddressFields from './StationAddressFields'
+import StationLocationPicker from './StationLocationPicker'
 
 export type GatewayStation = { id: string; code: string; name: string; organizationId: string; status?: string; province?: string; city?: string; district?: string; address_detail?: string }
 type Row = Record<string, unknown>
@@ -53,10 +54,11 @@ export default function GatewayStationCreate({ preferredOrganization, onCreated,
     }
     if (!organizations.some(o => o.id === payload.organization_id)) { setError('请选择当前有权限的经营主体。'); return }
     for (const field of ['subtype', 'province', 'city', 'district']) if (values[field]?.trim()) payload[field] = values[field].trim()
+    if (!values.latitude?.trim() || !values.longitude?.trim()) { setError('请在地图上选择位置，或确认使用区域定位。'); return }
     for (const field of ['latitude', 'longitude']) {
       if (!values[field]?.trim()) continue
       const value = Number(values[field]), limit = field === 'latitude' ? 90 : 180
-      if (!Number.isFinite(value) || Math.abs(value) > limit) { setError('现场坐标超出有效范围；没有定位资料可以留空。'); return }
+      if (!Number.isFinite(value) || Math.abs(value) > limit) { setError('定位结果无效，请重新在地图上选择位置。'); return }
       payload[field] = value
     }
     const body = JSON.stringify(payload)
@@ -89,9 +91,8 @@ export default function GatewayStationCreate({ preferredOrganization, onCreated,
         <label>基地名称 *<input aria-label="基地名称" required maxLength={256} value={values.name ?? ''} onChange={e => setValues(v => ({ ...v, name: e.target.value }))} /></label>
         <label>基地类型 *<select aria-label="基地类型" required value={values.station_type ?? ''} onChange={e => setValues(v => ({ ...v, station_type: e.target.value }))}><option value="">请选择基地类型</option>{stationTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         {input('subtype', '具体用途（选填）', 128)}
-        {input('latitude', '现场纬度（选填）', 32, 'number')}{input('longitude', '现场经度（选填）', 32, 'number')}
-      </div><StationAddressFields value={values} onChange={address => setValues(v => ({ ...v, ...address }))} required manual={manualAddress} onManualChange={setManualAddress} /></fieldset>
-      <p>坐标按现场定位填写；没有资料可以留空。</p>
+      </div><StationAddressFields value={values} onChange={address => setValues(v => ({ ...v, ...address, latitude: '', longitude: '' }))} required manual={manualAddress} onManualChange={setManualAddress} /><StationLocationPicker disabled={loading || busy || uncertain} value={values} onChange={position => setValues(v => ({ ...v, ...position }))} /></fieldset>
+      <p>地图位置由系统记录；区域定位仍需核验，不代表基地真实边界。</p>
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="drawer-actions"><button type="button" className="secondary" disabled={busy || uncertain} onClick={close}>取消</button><button type="submit" disabled={busy || loading || !organizations.length}>{busy ? '正在创建…' : uncertain ? '重试确认创建结果' : '创建基地'}</button></div>
     </form>

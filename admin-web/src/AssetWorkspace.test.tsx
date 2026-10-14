@@ -4,6 +4,7 @@ import type { AdminSnapshot } from './types'
 import { StrictMode } from 'react'
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', mutate } }))
+afterEach(() => vi.unstubAllGlobals())
 function fixture(): AdminSnapshot {
   return {
     organizations: [{ id: 'org-id', name: '华海', status: 'ACTIVE', source: 'ADMIN_MANAGED' }],
@@ -113,4 +114,34 @@ it('复制被拒绝时提供完整编号手动复制，不显示已复制', asyn
     expect(await screen.findByRole('textbox', { name: '甲基地的完整基地编号' })).toHaveValue('S0')
     expect(screen.queryByText('已复制')).not.toBeInTheDocument()
   } finally { vi.unstubAllGlobals() }
+})
+
+it('新建基地通过地址与地图记录坐标，未选点不能保存', async () => {
+  vi.stubGlobal('fetch',vi.fn(async (url:string) => ({ok:true,text:async()=>JSON.stringify({features:[{properties:{adcode:Number(url.split('/').at(-1)?.replace('.json','')),name:'江城区',center:[111.968909,21.859182]},geometry:{type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]]}}]})})))
+  render(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button',{name:'新建基地'}))
+  expect(screen.queryByLabelText('现场纬度')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('基地名称'),{target:{value:'新基地'}})
+  fireEvent.change(screen.getByLabelText('基地类型'),{target:{value:'AQUACULTURE'}})
+  fireEvent.change(screen.getByLabelText('省份 / 自治区 / 直辖市'),{target:{value:'广东省'}})
+  fireEvent.change(screen.getByLabelText('地级市 / 地区 / 自治州'),{target:{value:'阳江市'}})
+  fireEvent.change(screen.getByLabelText('区 / 县 / 县级市'),{target:{value:'江城区'}})
+  fireEvent.change(screen.getByLabelText('详细地址'),{target:{value:'平冈农场'}})
+  fireEvent.click(screen.getByRole('button',{name:'创建档案'}))
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.click(await screen.findByRole('button',{name:'使用区域定位（待核验）'}))
+  fireEvent.click(screen.getByRole('button',{name:'创建档案'}))
+  await waitFor(()=>expect(mutate).toHaveBeenCalledTimes(1))
+  expect(mutate.mock.calls[0][2]).toMatchObject({name:'新基地',province:'广东省',city:'阳江市',district:'江城区',address_detail:'平冈农场',latitude:expect.any(Number),longitude:expect.any(Number)})
+})
+
+it('地址改回原值后恢复已保存定位，改名称不清空原坐标', async () => {
+  const data=fixture();Object.assign(data.stations[0],{province:'广东省',city:'阳江市',district:'江城区',addressDetail:'原塘区',latitude:21.731234,longitude:111.901234})
+  render(<AssetWorkspace kind="stations" data={data} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button',{name:'编辑'}))
+  fireEvent.change(screen.getByLabelText('详细地址'),{target:{value:'新塘区'}})
+  fireEvent.change(screen.getByLabelText('详细地址'),{target:{value:'原塘区'}})
+  fireEvent.change(screen.getByLabelText('基地名称'),{target:{value:'更新名称'}})
+  fireEvent.click(screen.getByRole('button',{name:'保存修改'}))
+  await waitFor(()=>expect(mutate).toHaveBeenCalledWith('/stations/S0','PATCH',{name:'更新名称',version:2},expect.objectContaining({version:2})))
 })
