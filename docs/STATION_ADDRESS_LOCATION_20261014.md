@@ -21,8 +21,26 @@
 
 ## 验证与回退
 
-独立只读审查已关闭地图锁定和地址改回原文清空坐标的问题。最终代码、构建、静态资产和 CSP 的精确指纹、发布回执与浏览器证据记录在忽略目录 outputs/station-location/；实际发布结果执行后补充。
+独立只读审查已关闭地图锁定和地址改回原文清空坐标的问题。最终代码、构建、静态资产和 CSP 的精确指纹、发布回执与浏览器证据记录在忽略目录 outputs/station-location/；实际发布结果见下文。
 
 发布只替换限定前端资产与单条 CSP 来源，保留旧静态入口和原网站配置。回退先恢复旧前端入口，再恢复网站 CSP；采用候选/前版 SHA 守卫，拒绝覆盖其他版本。没有数据迁移需要回退；用户授权的永兴位置作为独立基地档案事实保留，需要改变时通过原后台编辑。
 
 现场位置/归属、真实公司账号及无障碍辅助设备验收另行开展。
+
+## 正式发布结果
+
+2026-10-14 限定发布代码候选 `1834b43a2b95874d21926b8c347a2b97b6971367`，发布包 SHA `533a430f49c5954e21a76272f7af923c5e6c308cd1fb8741ed0fec8244d2a531`。
+
+- 最终前端 58 文件 422 项通过、定向 28 项与既有 screens/remote 后端 29 项通过；TypeScript/API 构建和地图资产检查通过。独立只读审查覆盖最终源码、包、暂存、安装器与回退，无剩余 High/Medium 必修问题。没有 Git remote，因此没有 GitHub CI/PR。
+- 八项前端资源与网站 CSP 已 APPLIED。公网逐项 HTTP 200、长度与 SHA 一致；最终入口 SHA `b63e67fb2cc16d3ef51e4a9d0289f5e3a6afc04ccd3dfdbce555b4d58222f419`。网站 vhost SHA 从 `f22c2b00bde3d6d48d292841d5a4d77be647f5f4afa423aeea4b02231cdbdff9` 变为 `16630a0079957b796b1ec1a30b37409f79409a1eba3c5732b705bd745c9e9af8`，只有 connect-src 的固定 HTTPS GeoAtlas 来源变化。
+- 公网 globals 白名单保持 `ab0d71e4c4af0dfc9b0fbe0072d01b0c2753896f5fdd2045ecc9c2ffcf8c7781`；私网路由保持 `9070165042826e5913b97d4de22e8325f28f21060ceb3fd8e0d5526c7ecdc3a4`，没有新增 API 代理。IoT screens.py 保持 `e59147b94f3dca4ddb329bd70838a9cb8dc15c0c2a927b7b809a575164ab60d0`，管理服务 active/readyz 200，没有安装地理代理或重启 IoT 服务。
+- 公网大屏、遥感目录与平冈影像的匿名请求均 401，原组织/基地权限保持。临时样区仍仅平台管理员可见。
+- 正式已登录 Chrome：基地新建表单选择广东/阳江/江城、填写平冈农场后真实区域图加载正常；鼠标选点显示“已选位置·待核验”，经纬度输入框为 0。没有创建正式测试基地。390px 正式表单文档宽度与视口均为 390，无横向溢出，临时视口已恢复。
+- 正式地图广东聚合列表从 4 增至 5，包含阳江永兴水产；通过地图列表选择永兴可打开它的平冈 2026-10-10 影像、245 候选/2392.8 亩及归属未确认结论，关闭弹窗保持局部放大与当前基地。永兴侧栏显示有档案坐标、精确位置待核验。
+- 前后五项原统计的全部文字与数值逐项相同，仍为 13 / 2 / 15 / 130 / 0；没有替换为遥感统计。其他基地数据和原设备状态口径保持。
+
+前端与 CSP 的备份根为 `/data/backups/huahai-station-location-20261014/`。回退先执行发布目录 `edge/install_edge.py --rollback`，再执行 `config/install_routes.py --rollback`；均使用原 manifest、当前候选 SHA 与锁守卫。没有新增数据迁移；永兴用户授权的临时区域位置不随代码回退撤销。
+
+证据位于 `outputs/station-location/release/` 的两个 apply 回执、`public-verification.json`、`runtime-final.json`，及 `outputs/station-location/production-address-picker.jpg`、`production-address-mobile.jpg`、`production-yongxing-map.jpg`、`production-yongxing-popup.jpg`。服务器操作已即时登记到本地忽略运维文档。
+
+本轮未做 POI/门牌自动搜索、现场 GPS/塘界/归属与真实公司账号验收；正式观察到原 6 小时历史趋势仍有汇总查询超时，此功能未在本轮调整。地图接入成功不代表全部传感器标定或全部历史查询已验收。
