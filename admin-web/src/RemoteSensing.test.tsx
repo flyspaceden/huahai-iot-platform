@@ -1,0 +1,88 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { adminApi } from './api'
+import RemoteSensingDialog, { useRemoteCatalog, type RemoteSummary } from './RemoteSensing'
+import ScreenCapabilities from './ScreenCapabilities'
+import ScreenMap from './ScreenMap'
+import { clusterMapPoints } from './MapViewport'
+
+const summary: RemoteSummary = { dataset_id: 'pinggang', version: 'v1', name: '平冈真实遥感样区', station_id: 'own', association: 'TEMPORARY', ownership_status: 'UNCONFIRMED', observed_at: '2026-10-10T03:11:53Z', source: 'Sentinel-2 L2A', analysis_pixel_m: 20, valid_area_pct: 90.81, candidate_count: 1, water_area_mu: 5.4, water_area_m2: 3600, bbox_wgs84: [111.85,21.68,111.95,21.78], image_size: [100, 100], conclusions: ['影像当日识别有水，候选待核验。'], credit: 'Copernicus Sentinel (2026)' }
+const detail = { ...summary, image_url: '/api/iot/admin/v1/remote-sensing/pinggang/image', features: [{ id: 'water-25', label: 'PG-025', path: 'M10,10 L30,10 L30,30 L10,30 Z', area_m2: 3600, area_mu: 5.4, longitude: 111.9, latitude: 21.73, mndwi: .3, status: 'WATER_OBSERVED', verification: 'UNVERIFIED' }], method: { grid: '20 米分析网格，每像元 400 平方米。' } }
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals();vi.useRealTimers() })
+
+it('keeps coincident and transitive nearby bases individually selectable', () => {
+  const points = [{id:'a',x:1,y:1},{id:'b',x:1,y:1},{id:'c',x:15,y:1},{id:'d',x:60,y:1}]
+  expect(clusterMapPoints(points,15).map(group=>group.map(point=>point.id))).toEqual([['a','b','c'],['d']])
+})
+
+it('locally zooms an overlapping group and opens the selected base, preserving zoom', async () => {
+  const features = Array.from({length:34},(_,i)=>({properties:{name:i?'region-'+i:'广东省'},geometry:{type:'Polygon',coordinates:[[[110,20],[116,20],[116,25],[110,25],[110,20]]]}}))
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({features})}))
+  const select=vi.fn(), open=vi.fn()
+  render(<ScreenMap scope="platform" onSelect={select} onOpenRemote={open} stations={[{station_id:'a',station_name:'甲基地',latitude:21.73,longitude:111.9},{station_id:'b',station_name:'乙基地',latitude:21.73,longitude:111.9}]}/>)
+  const cluster=await screen.findByRole('button',{name:'放大并选择此处 2 个授权基地'})
+  const map=screen.getByRole('img',{name:/行政区划地图/}), before=map.getAttribute('viewBox')
+  fireEvent.keyDown(cluster,{key:'Enter'})
+  expect(map.getAttribute('viewBox')).not.toBe(before)
+  const after=map.getAttribute('viewBox')
+  fireEvent.click(within(screen.getByRole('region',{name:'重叠基地选择'})).getByRole('button',{name:/乙基地/}))
+  expect(select).toHaveBeenCalledWith('b');expect(open).toHaveBeenCalledWith('b')
+  expect(screen.queryByRole('region',{name:'重叠基地选择'})).not.toBeInTheDocument()
+  expect(map.getAttribute('viewBox')).toBe(after)
+})
+
+it('lights remote sensing with authorized real metadata without inventing sensor readings', () => {
+  const open=vi.fn()
+  render(<ScreenCapabilities observations={[]} remote={summary} onOpenRemote={open}/>)
+  const button=screen.getByRole('button',{name:/遥感.*塘面分布/})
+  expect(button).toHaveAttribute('data-active','true')
+  expect(button).toHaveTextContent('真实影像 2026-10-10')
+  expect(screen.getByText('1 处候选 · 5.4 亩可见水面')).toBeInTheDocument()
+  fireEvent.click(button);expect(open).toHaveBeenCalledOnce()
+  expect(screen.getByRole('button',{name:/水体/})).toHaveAttribute('data-active','false')
+})
+
+it('shows real image date, candidate details and explicit unassessed water quality', async () => {
+  vi.spyOn(adminApi,'read').mockResolvedValue(detail)
+  const close=vi.fn()
+  render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={close}/>)
+  const water=await screen.findByRole('button',{name:'查看候选 PG-025，水面 5.4 亩'})
+  fireEvent.keyDown(water,{key:'Enter'})
+  expect(screen.getByRole('heading',{name:'候选 PG-025'})).toBeInTheDocument()
+  expect(screen.getByText('未评估')).toBeInTheDocument()
+  expect(screen.getByText('区域样区仅平台管理员可见')).toBeInTheDocument()
+  expect(document.querySelector('svg image')).toHaveAttribute('href',detail.image_url)
+  fireEvent.click(screen.getByRole('button',{name:'关闭遥感弹窗'}));expect(close).toHaveBeenCalledOnce()
+})
+
+it('fails closed when an API result belongs to another dataset or image resource', async () => {
+  vi.spyOn(adminApi,'read').mockResolvedValue({...detail,station_id:'other',image_url:'https://example.com/image.webp'})
+  render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('当前账号已无查看权限'))
+  expect(document.querySelector('svg image')).toBeNull()
+  expect(screen.queryByRole('button',{name:/查看候选/})).not.toBeInTheDocument()
+})
+
+it('does not show an old dataset while a new selection is loading', async () => {
+  const read=vi.spyOn(adminApi,'read').mockResolvedValueOnce(detail).mockImplementationOnce(()=>new Promise(()=>{}))
+  const view=render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  await screen.findByRole('button',{name:/查看候选/})
+  view.rerender(<RemoteSensingDialog summary={{...summary,dataset_id:'maoming',station_id:'maoming'}} stationName="茂名基地" onClose={()=>{}}/>)
+  expect(screen.queryByRole('button',{name:/查看候选/})).not.toBeInTheDocument()
+  expect(document.querySelector('svg image')).toBeNull()
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('removes private remote content after role expiry even when base IDs stay unchanged', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[summary]}).mockResolvedValueOnce(detail).mockResolvedValueOnce({items:[]})
+  function ProtectedView(){const catalog=useRemoteCatalog(true,'unchanged-base-ids');return <><span data-testid="remote-light">{catalog.items.length?'on':'off'}</span><RemoteSensingDialog summary={catalog.items[0]} stationName="永兴" onClose={()=>{}}/></>}
+  render(<ProtectedView/>)
+  await act(async()=>{await Promise.resolve();await Promise.resolve()})
+  expect(screen.getByTestId('remote-light')).toHaveTextContent('on')
+  expect(document.querySelector('svg image')).not.toBeNull()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+  expect(screen.getByTestId('remote-light')).toHaveTextContent('off')
+  expect(document.querySelector('svg image')).toBeNull()
+  expect(screen.queryByRole('button',{name:/查看候选/})).not.toBeInTheDocument()
+})

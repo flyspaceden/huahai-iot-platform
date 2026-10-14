@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { remoteDate, remoteNumber, type RemoteSummary } from './RemoteSensing'
 
 type Observation = Record<string, unknown>
 type Metric = { code: number; name: string; unit: string }
@@ -38,9 +39,9 @@ function coverageText(readings: Observation[], emptyStatus: string) {
   return `${recent} 近 1 小时 · ${earlier} 较早${unknown ? ` · ${unknown} 时间待核验` : ''}`
 }
 
-export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string }) {
+export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false, remote, onOpenRemote }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string; remote?: RemoteSummary; onOpenRemote?: () => void }) {
   const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
-  const availableCount = categoryReadings.filter(category => category.readings.length > 0).length
+  const availableCount = categoryReadings.filter(category => category.readings.length > 0).length + (remote ? 1 : 0)
   const [manualKey, setManualKey] = useState('soil')
   const [userSelected, setUserSelected] = useState(false)
   const selectedKey = userSelected ? manualKey : categoryReadings.find(category => category.readings.length)?.key ?? 'soil'
@@ -48,13 +49,14 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
   const dataUnavailable = status === 'UNAVAILABLE' || status === 'PARTIAL_UNAVAILABLE' || status === 'DISABLED' || Boolean(unavailableReason)
   const emptyStatus = unavailableReason?.includes('尚未发布') ? '大屏未发布' : unavailableReason?.includes('正在读取') ? '读取中' : status === 'DISABLED' ? '观测未启用' : dataUnavailable ? '读取暂不可用' : '暂无本站观测'
   return <div className="screen-capabilities">
-    <p className="screen-capabilities-intro">八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示读数。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</p>
+    <p className="screen-capabilities-intro">八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示数据。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</p>
     <div className="screen-capability-grid" role="group" aria-label="八类感知能力">
-      {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true) }}>
-        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.examples}</small><em>{coverageText(category.readings, emptyStatus)}</em></span>
+      {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0 || category.key === 'remote' && Boolean(remote)} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true); if (category.key === 'remote') onOpenRemote?.() }}>
+        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : coverageText(category.readings, emptyStatus)}</em></span>
       </button>)}
     </div>
-    <details className="screen-capability-detail" open={compact ? undefined : true}><summary hidden={!compact}>查看{selected.name}观测明细</summary><h3>{selected.name}感知</h3>{selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
+    {remote && <div className="rs-capability-summary"><span className="rs-live-dot" aria-hidden="true" /><strong>真实遥感已接入</strong><p>{remote.candidate_count} 处候选 · {remoteNumber(remote.water_area_mu)} 亩可见水面</p><small>影像 {remoteDate(remote.observed_at)} · 候选待核验</small><button type="button" onClick={onOpenRemote}>查看影像与结论</button></div>}
+    <details className="screen-capability-detail" open={compact ? undefined : true}><summary hidden={!compact}>查看{selected.name}观测明细</summary><h3>{selected.name}感知</h3>{selected.key === 'remote' && remote ? <p>影像 {remoteDate(remote.observed_at)} · {remote.candidate_count} 处候选水面 · {remoteNumber(remote.water_area_mu)} 亩。候选待核验，详细结论见遥感弹窗。</p> : selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
       const metric = metrics.find(metric => metric.code === Number(item.metric_code))
       const age = ageMinutes(item)
       const key = String(item.channel_id ?? item.sensor_id ?? item.metric_code ?? index) + ':' + index
