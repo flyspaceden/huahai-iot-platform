@@ -202,9 +202,9 @@ it('pans the full image, places the legend outside it and locates a selected edg
   const path=document.querySelector('.rs-water')!
   Object.defineProperty(path,'getBBox',{value:()=>({x:10,y:75,width:8,height:5})})
   fireEvent.change(screen.getByRole('combobox',{name:'选择候选塘面'}),{target:{value:'water-25'}})
-  expect(map.getAttribute('viewBox')).toBe('8.0 71.5 12.0 12.0')
+  expect(map.getAttribute('viewBox')).toBe('-10.0 53.5 48.0 48.0')
   expect(path).toHaveClass('is-selected')
   expect(screen.getByText(/叶绿素 a 与浊度需水质反演及现场校准/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'全貌'}));expect(map.getAttribute('viewBox')).toBe(initial)
-  fireEvent.click(screen.getByRole('button',{name:'定位选中'}));expect(map.getAttribute('viewBox')).toBe('8.0 71.5 12.0 12.0')
+  fireEvent.click(screen.getByRole('button',{name:'定位选中'}));expect(map.getAttribute('viewBox')).toBe('-10.0 53.5 48.0 48.0')
 })

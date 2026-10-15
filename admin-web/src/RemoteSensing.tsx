@@ -106,7 +106,11 @@ function RemoteContent({ result, selectedId, onSelect, imageError, onImageError 
     const index = result.features.findIndex(feature=>feature.id===id)
     const outline = viewport.svg.current?.querySelectorAll<SVGPathElement>('.rs-water')[index]
     const bounds = outline?.getBBox?.()
-    if (bounds) viewport.focus([{x:bounds.x,y:bounds.y},{x:bounds.x+bounds.width,y:bounds.y+bounds.height}])
+    if (bounds) {
+      const padding = Math.max(12, Math.max(bounds.width,bounds.height)/2)
+      viewport.focus([{x:bounds.x-padding,y:bounds.y-padding},{x:bounds.x+bounds.width+padding,y:bounds.y+bounds.height+padding}])
+    }
+    viewport.svg.current?.scrollIntoView?.({block:'center'})
   }
   const choose = (feature: WaterFeature) => { if (!viewport.gestured.current) select(feature.id) }
   return <div className="rs-layout"><section className="rs-map-section" aria-label="卫星影像与候选水面"><div className="rs-map-toolbar"><span>{result.source} <small>{result.analysis_pixel_m} 米分析网格</small></span><div><button onClick={() => viewport.zoomBy(.7)} disabled={viewport.zoom === 1} aria-label="缩小遥感地图">−</button><button onClick={() => viewport.zoomBy(1.4)} aria-label="放大遥感地图">＋</button><button onClick={viewport.reset}>全貌</button>{selected&&<button onClick={()=>select(selected.id)}>定位选中</button>}</div></div><div className="rs-map-stage">{imageError ? <p role="alert">影像暂不可用，候选轮廓暂不绘制。</p> : <svg ref={viewport.svg} viewBox={viewport.viewBox} {...viewport.pointerEvents} onDragStart={event=>event.preventDefault()} role="img" aria-label={`${result.name}真实卫星影像及候选塘面，支持拖动缩放`}><image href={result.image_url} width={width} height={height} onError={onImageError} />{result.features.map(feature => <g key={feature.id} role="button" tabIndex={feature.id === (selected?.id || result.features[0]?.id) ? 0 : -1} aria-label={`查看候选 ${feature.label}，水面 ${feature.area_mu} 亩`} onClick={() => choose(feature)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(feature.id) } }}><path d={feature.path} className={'rs-water' + (selectedId === feature.id ? ' is-selected' : '')} vectorEffect="non-scaling-stroke" fillRule="evenodd" /><title>{feature.label} · {feature.area_mu} 亩 · 候选待核验</title></g>)}</svg>}</div><div className="rs-map-legend"><span><i />候选待核验</span><span><i />当前选中</span><small>拖动移动 · 滚轮或双指缩放</small></div><p className="rs-image-caption">影像拍摄于 {remoteDate(result.observed_at)}，呈现影像当日状态。{result.credit}</p></section>

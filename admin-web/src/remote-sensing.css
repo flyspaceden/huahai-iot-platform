@@ -13,3 +13,11 @@
 @media(prefers-reduced-motion:reduce){.rs-dialog *{scroll-behavior:auto}}
 .rs-refresh-status{display:grid;gap:5px;margin:10px 0;padding:9px;border:1px solid var(--pc-line,#bfd7ca);border-radius:6px;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
 .rs-refresh-status strong{font-size:11px}.rs-refresh-status small{font-size:10px}.rs-refresh-status p{margin:0!important;font-size:11px}.rs-refresh-status[data-status=FAILED]{border-color:var(--pc-amber,#98600e)}
+
+/* 详情长度不能撑高影像窗口；图例始终在独立行。 */
+.rs-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+.rs-header,.rs-map-toolbar,.rs-map-legend,.rs-image-caption{flex-shrink:0}
+.rs-layout{flex:1;min-height:0;overflow:hidden}
+.rs-map-section,.rs-details{min-height:0}
+.rs-map-stage{min-height:0}
+@media(max-width:650px){.rs-dialog[open]{display:block;overflow:auto}.rs-layout{overflow:visible}.rs-map-stage{min-height:360px}.rs-details{overflow:visible}}
