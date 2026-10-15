@@ -72,3 +72,22 @@ it('shows one verification state before sensing is confirmed, including faster r
   expect(screen.getByText(/正在核验本站感知状态/)).toBeInTheDocument()
   expect(screen.queryByText('真实遥感已接入')).not.toBeInTheDocument()
 })
+
+it('opens the selected capability readings in compact view and can reopen after the user collapses them', () => {
+  render(<ScreenCapabilities compact observations={[
+    {metric_code:41301,value:28.5,unit:'℃',quality:'SUSPECT',source_type:'DEVICE',observed_at:'2026-10-14T12:00:00Z'},
+    {metric_code:41206,value:6.2,unit:'mg/L',quality:'SUSPECT',source_type:'DEVICE',observed_at:'2026-10-14T12:00:00Z'},
+  ]} metrics={[{code:41301,name:'土壤温度',unit:'℃'},{code:41206,name:'溶解氧',unit:'mg/L'}]}/>)
+  expect(screen.getByText('28.5 ℃')).not.toBeVisible()
+  fireEvent.click(screen.getByRole('button',{name:/^水体/}))
+  expect(screen.getByRole('heading',{name:'水体感知'})).toBeVisible()
+  expect(screen.getByText('6.2 mg/L')).toBeVisible()
+  expect(screen.getByText(/10\/14 20:00（北京）.*现场设备/)).toBeVisible()
+  fireEvent.click(document.querySelector('.screen-capability-detail summary')!)
+  expect(screen.getByText('6.2 mg/L')).not.toBeVisible()
+  fireEvent.click(screen.getByRole('button',{name:/^土壤/}))
+  expect(screen.getByText('28.5 ℃')).toBeVisible()
+  expect(screen.queryByText('6.2 mg/L')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:/^声纳/}))
+  expect(screen.getByText('当前没有可展示的本站观测，不使用演示值补齐。')).toBeVisible()
+})
