@@ -21,3 +21,14 @@
 .rs-map-section,.rs-details{min-height:0}
 .rs-map-stage{min-height:0}
 @media(max-width:650px){.rs-dialog[open]{display:block;overflow:auto}.rs-layout{overflow:visible}.rs-map-stage{min-height:360px}.rs-details{overflow:visible}}
+
+.rs-water-quality{padding:16px 0;border-bottom:1px solid var(--rs-line)}
+.rs-water-quality h4{margin:0 0 8px;font-size:14px;color:var(--rs-ink)}
+.rs-water-quality .rs-quality-label{color:var(--rs-amber);font-size:11px;margin-bottom:8px}
+.rs-water-quality>p,.rs-quality-metric>p{color:var(--rs-muted);font-size:11px;line-height:1.65}
+.rs-quality-metric{padding:12px 0;border-top:1px solid var(--rs-line)}
+.rs-quality-metric>div{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:12px}
+.rs-quality-metric small{display:block;font-size:10px;line-height:1.6}
+.rs-quality-metric strong{font-size:16px;font-variant-numeric:tabular-nums;color:var(--rs-cyan);white-space:nowrap}
+.rs-quality-metric[data-status=DATA_INSUFFICIENT] strong{font-size:13px;color:var(--rs-muted)}
+.rs-water-quality .rs-quality-note{font-size:10px;margin-top:8px}

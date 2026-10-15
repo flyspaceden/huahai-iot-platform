@@ -212,6 +212,7 @@ def install_remote_sensing_routes(
             | {
                 "image_url": f"{prefix}/{value['dataset_id']}/image",
                 "features": deepcopy(value["features"]),
+                "water_quality": deepcopy(value.get("water_quality")),
                 "method": deepcopy(value["method"]),
             },
         )

@@ -79,6 +79,27 @@ def test_company_catalog_and_assets_never_expose_other_or_unconfirmed_areas(env)
     assert image.headers["cache-control"] == "private, no-store"
 
 
+def test_water_screening_details_follow_existing_base_and_pending_ownership_guards(env):
+    from huahai_iot.remote_sensing_store import WATER_QUALITY_POLICY
+
+    client, current, values, _ = env
+    for value in values:
+        value["water_quality"] = deepcopy(WATER_QUALITY_POLICY)
+        value["features"][0]["water_quality"] = {
+            "core_pixels": 0,
+            "chlorophyll": {"status": "DATA_INSUFFICIENT"},
+            "turbidity": {"status": "DATA_INSUFFICIENT"},
+        }
+    own = client.get(P + "/own").json()["data"]
+    assert own["water_quality"]["label"] == "遥感估算、未实测校准"
+    assert own["features"][0]["water_quality"]["core_pixels"] == 0
+    assert "water_quality" not in client.get(P).json()["data"]["items"][0]
+    for forbidden in ("pending", "other", "unbound"):
+        assert client.get(P + "/" + forbidden).status_code == 404
+    current["user"] = replace(current["user"], roles=frozenset({SystemRole.PLATFORM_SUPER_ADMIN}))
+    assert client.get(P + "/pending").json()["data"]["water_quality"] == WATER_QUALITY_POLICY
+
+
 def test_platform_admin_can_read_all_including_unbound_and_pending(env):
     client, current, _, _ = env
     current["user"] = replace(

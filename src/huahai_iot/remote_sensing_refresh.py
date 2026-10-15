@@ -201,6 +201,49 @@ def candidate_labels(water, valid):
     return labels, sizes, selected
 
 
+def screen_water_quality(labels, chosen, valid, red, rededge, rededge_valid):
+    """只输出未校准光谱线索；先剔除一圈岸边像元，再检查内区样本。"""
+    policy = store.WATER_QUALITY_POLICY
+    red_good = valid & np.isfinite(red) & (red > policy["minimum_reflectance"]) & (red <= 1)
+    edge_good = (
+        red_good
+        & rededge_valid
+        & np.isfinite(rededge)
+        & (rededge > policy["minimum_reflectance"])
+        & (rededge <= 1)
+        & (red + rededge > policy["minimum_ratio_sum"])
+    )
+    ndci = np.full(red.shape, np.nan, dtype=np.float32)
+    ndci[edge_good] = (rededge[edge_good] - red[edge_good]) / (rededge[edge_good] + red[edge_good])
+    sections = ndimage.find_objects(labels)
+    result = {}
+    for ident in chosen:
+        section = sections[ident - 1]
+        core = ndimage.binary_erosion(labels[section] == ident, structure=np.ones((3, 3)), border_value=0)
+        core_count = int(core.sum())
+        quality = {"core_pixels": core_count}
+        for name, signal, good in (("chlorophyll", ndci, edge_good), ("turbidity", red, red_good)):
+            samples = signal[section][core & good[section]]
+            count = int(samples.size)
+            enough = (
+                count >= policy["minimum_pixels"] and count >= core_count * policy["minimum_valid_fraction"]
+            )
+            quality[name] = {
+                "status": "ESTIMATED" if enough else "DATA_INSUFFICIENT",
+                "value": round(float(np.median(samples)), 6) if enough else None,
+                "valid_pixels": count,
+                "reason": None
+                if enough
+                else (
+                    "CORE_PIXELS_INSUFFICIENT"
+                    if core_count < policy["minimum_pixels"]
+                    else "VALID_PIXELS_INSUFFICIENT"
+                ),
+            }
+        result[ident] = quality
+    return result
+
+
 def analyze(seed, item, prepared=None):
     if item["collection"] != COLLECTION:
         raise ValueError("Unsupported satellite calibration collection")
@@ -221,6 +264,11 @@ def analyze(seed, item, prepared=None):
         & (ratio(bands["nir"], bands["red"]) < 0.25)
     )
     labels, sizes, chosen = candidate_labels(water, valid)
+    quality = {}
+    if chosen:
+        # 获取失败沿原任务失败/重试链路处理，不把网络错误写成水质结论。
+        edge_valid, edge = read_band(item, "rededge1", extent, scl.shape, crs)
+        quality = screen_water_quality(labels, chosen, valid, bands["red"], edge, edge_valid)
     region = seed.get("job_id") or store.dataset_region(seed["dataset_id"])
     ident = (
         region
@@ -228,7 +276,7 @@ def analyze(seed, item, prepared=None):
         + (f"r{seed['config_revision']}-" if seed.get("job_id") else "")
         + item["properties"]["datetime"][:10].replace("-", "")
         + "-"
-        + store.digest(item["id"].encode())[:8]
+        + store.digest((item["id"] + "|" + store.WATER_QUALITY_POLICY["version"]).encode())[:8]
     )
     features = []
     for geom, number in shapes(labels.astype(np.int32), mask=np.isin(labels, chosen)):
@@ -252,6 +300,7 @@ def analyze(seed, item, prepared=None):
                 "mndwi": round(float(np.nanmedian(mndwi[labels == number])), 3),
                 "status": "WATER_OBSERVED",
                 "verification": "UNVERIFIED",
+                "water_quality": quality[number],
             }
         )
     rgb = np.clip(np.stack([bands["red"], bands["green"], bands["blue"]], axis=-1) / 0.3, 0, 1) ** (1 / 1.6)
@@ -272,12 +321,18 @@ def analyze(seed, item, prepared=None):
         water_area_m2=area,
         water_area_mu=round(area / (2000 / 3), 2),
         valid_area_pct=round(coverage, 2),
+        water_quality=deepcopy(store.WATER_QUALITY_POLICY),
     )
     value["method"] = {
         **seed["method"],
         "source_item": item["id"],
         "source_collection": COLLECTION,
         "calibration": "C1产品scale/offset仅应用一次；云/云影膨胀20米；现场精度与归属未核验。",
+        "water_quality": (
+            "叶绿素相关NDCI=(B5-B4)/(B5+B4)；浊度相关B4反射率。"
+            "使用L2A地表反射率，未做水体专用大气、邻近效应与耀斑校正。"
+            "遥感估算、未实测校准，不换算浓度或NTU。"
+        ),
     }
     value["conclusions"] = [
         f"识别到 {len(features)} 处候选塘状水面，可见水面合计 {value['water_area_mu']} 亩。",
@@ -291,6 +346,49 @@ def analyze(seed, item, prepared=None):
         "data": value,
         "image": base64.b64encode(image).decode(),
         "evidence": {"source": item, "valid_area_pct": coverage},
+    }
+
+
+def enrich_existing(seed, item):
+    """首次补充已展示影像；塘口、面积、影像字节与影像日期必须保持。"""
+    region = store.dataset_region(seed["dataset_id"])
+    if seed != store.seeds().get(region):
+        raise ValueError("Existing enrichment requires the protected original sample")
+    original_image = (store.SEED_ROOT / seed["image_file"]).read_bytes()
+    result = analyze(seed, item)
+    if result is None:
+        raise ValueError("Existing image no longer passes its quality gate")
+    analyzed = result["data"]
+    if (
+        store.timestamp(seed["observed_at"]) != store.timestamp(analyzed["observed_at"])
+        or seed["image_size"] != analyzed["image_size"]
+        or seed["features"]
+        != [{k: v for k, v in feature.items() if k != "water_quality"} for feature in analyzed["features"]]
+    ):
+        raise ValueError("Existing candidate geometry or imagery baseline differs")
+    value = deepcopy(seed)
+    value.update(
+        dataset_id=analyzed["dataset_id"],
+        image_file=analyzed["image_file"],
+        image_sha256=store.digest(original_image),
+        features=analyzed["features"],
+        water_quality=analyzed["water_quality"],
+    )
+    value["method"].update(
+        {k: analyzed["method"][k] for k in ("source_item", "source_collection", "water_quality")}
+    )
+    value.pop("version", None)
+    value["version"] = store.digest(store.json_bytes(value))[:16]
+    store.validate_dataset(value, seed)
+    return {
+        "data": value,
+        "image": base64.b64encode(original_image).decode(),
+        "evidence": result["evidence"]
+        | {
+            "previous_dataset_id": seed["dataset_id"],
+            "previous_version": seed["version"],
+            "image_preserved": True,
+        },
     }
 
 

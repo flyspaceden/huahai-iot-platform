@@ -18,6 +18,65 @@ SEEDS = {"pinggang": "pinggang-20261010", "maoming": "maoming-20260930"}
 STATUSES = {"UPDATED", "NO_NEW_IMAGE", "NO_USABLE_IMAGE", "FAILED"}
 MAX_JSON = 8_000_000
 UTC = timezone.utc  # noqa: UP017 -- root导入器使用系统Python 3.10。
+WATER_QUALITY_POLICY = {
+    "version": "spectral-screen-v1",
+    "label": "遥感估算、未实测校准",
+    "reflectance": "SENTINEL2_C1_L2A_BOA",
+    "pixel_m": 20,
+    "shore_buffer_m": 20,
+    "minimum_pixels": 9,
+    "minimum_valid_fraction": 0.8,
+    "minimum_reflectance": 0.0001,
+    "minimum_ratio_sum": 0.001,
+    "chlorophyll_method": "NDCI_B5_B4",
+    "turbidity_method": "RED_REFLECTANCE_PROXY",
+}
+
+
+def validate_water_quality(value):
+    policy = value.get("water_quality")
+    if policy is None:
+        if any(feature.get("water_quality") is not None for feature in value["features"]):
+            raise ValueError("Remote water screening policy missing")
+        return
+    if policy != WATER_QUALITY_POLICY or value["analysis_pixel_m"] != policy["pixel_m"]:
+        raise ValueError("Remote water screening policy differs")
+    for feature in value["features"]:
+        quality = feature.get("water_quality")
+        if not isinstance(quality, dict) or set(quality) != {"core_pixels", "chlorophyll", "turbidity"}:
+            raise ValueError("Invalid remote water screening")
+        core = quality["core_pixels"]
+        if type(core) is not int or not 0 <= core <= feature["area_m2"] / policy["pixel_m"] ** 2:
+            raise ValueError("Invalid remote water screening pixels")
+        for name in ("chlorophyll", "turbidity"):
+            metric = quality[name]
+            if not isinstance(metric, dict) or set(metric) != {"status", "value", "valid_pixels", "reason"}:
+                raise ValueError("Invalid remote water screening metric")
+            count = metric["valid_pixels"]
+            if type(count) is not int or not 0 <= count <= core:
+                raise ValueError("Invalid remote water screening sample count")
+            enough = count >= policy["minimum_pixels"] and count >= core * policy["minimum_valid_fraction"]
+            if enough:
+                number = metric["value"]
+                valid_number = type(number) in (int, float) and math.isfinite(number)
+                valid_number = valid_number and (
+                    -1 <= number <= 1
+                    if name == "chlorophyll"
+                    else policy["minimum_reflectance"] <= number <= 1
+                )
+                if metric["status"] != "ESTIMATED" or metric["reason"] is not None or not valid_number:
+                    raise ValueError("Invalid remote water screening estimate")
+            elif (
+                metric["status"] != "DATA_INSUFFICIENT"
+                or metric["value"] is not None
+                or metric["reason"]
+                != (
+                    "CORE_PIXELS_INSUFFICIENT"
+                    if core < policy["minimum_pixels"]
+                    else "VALID_PIXELS_INSUFFICIENT"
+                )
+            ):
+                raise ValueError("Insufficient remote water screening needs an explicit reason")
 
 
 def timestamp(value):
@@ -124,6 +183,7 @@ def validate_dataset(value, seed):
         abs_tol=0.011,
     ):
         raise ValueError("Remote total area differs")
+    validate_water_quality(value)
     return value
 
 
@@ -417,6 +477,43 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None, expect
         current = (
             load_dataset(old["dataset_id"], root, seed_root, target) if old and old["dataset_id"] else target
         )
+        if row["dataset_id"] in supplied:
+            _, image, evidence = supplied[row["dataset_id"]]
+            if "image_preserved" in evidence:
+                baseline = evidence.get("previous_dataset_id")
+                if baseline != SEEDS.get(region) or current["dataset_id"] not in {
+                    baseline,
+                    value["dataset_id"],
+                }:
+                    raise ValueError("Preserved remote imagery needs its current protected sample")
+                original = load_dataset(baseline, root, seed_root, target)
+                changed = {
+                    "dataset_id",
+                    "image_file",
+                    "image_sha256",
+                    "features",
+                    "method",
+                    "version",
+                    "water_quality",
+                    "_image_path",
+                }
+                if (
+                    evidence["image_preserved"] is not True
+                    or evidence.get("previous_dataset_id") != original["dataset_id"]
+                    or evidence.get("previous_version") != original["version"]
+                    or digest(image) != digest(Path(original["_image_path"]).read_bytes())
+                    or {k: v for k, v in value.items() if k not in changed}
+                    != {k: v for k, v in original.items() if k not in changed}
+                    or [{k: v for k, v in f.items() if k != "water_quality"} for f in value["features"]]
+                    != original["features"]
+                    or {
+                        k: v
+                        for k, v in value["method"].items()
+                        if k not in {"source_item", "source_collection", "water_quality"}
+                    }
+                    != original["method"]
+                ):
+                    raise ValueError("Preserved remote imagery or candidate baseline differs")
         if timestamp(row["observed_at"]) != timestamp(value["observed_at"]):
             raise ValueError("Remote state and imagery date differ")
         if (

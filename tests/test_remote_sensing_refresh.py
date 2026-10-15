@@ -363,7 +363,10 @@ def test_a_truncated_band_cannot_be_stretched_into_full_valid_coverage(monkeypat
 
 
 @pytest.mark.parametrize("dynamic", [False, True])
-def test_known_water_pixels_run_through_analysis_image_and_atomic_install(tmp_path, monkeypatch, dynamic):
+@pytest.mark.parametrize("pond_size", [3, 7])
+def test_known_water_pixels_run_through_analysis_image_and_atomic_install(
+    tmp_path, monkeypatch, dynamic, pond_size
+):
     seed_values = store.seeds()
     seed = seed_values["pinggang"]
     if dynamic:
@@ -410,11 +413,12 @@ def test_known_water_pixels_run_through_analysis_image_and_atomic_install(tmp_pa
         ("blue", 1800, 1300),
         ("green", 1800, 3000),
         ("red", 2000, 1200),
+        ("rededge1", 2000, 1300),
         ("nir", 4000, 1200),
         ("swir16", 3000, 1100),
     ]:
         data = np.full((height, width), background, dtype=np.uint16)
-        data[height // 2 : height // 2 + 3, width // 2 : width // 2 + 3] = wet
+        data[height // 2 : height // 2 + pond_size, width // 2 : width // 2 + pond_size] = wet
         paths[band] = tmp_path / (band + ".tif")
         with rasterio.open(
             paths[band],
@@ -439,14 +443,21 @@ def test_known_water_pixels_run_through_analysis_image_and_atomic_install(tmp_pa
     result = packet["datasets"][0]
     value = result["data"]
     assert value["candidate_count"] == 1
-    assert value["water_area_m2"] == 3600 and value["water_area_mu"] == 5.4
+    area = pond_size**2 * 400
+    assert value["water_area_m2"] == area and value["water_area_mu"] == pytest.approx(area / (2000 / 3))
+    assert value["water_quality"]["label"] == "遥感估算、未实测校准"
+    quality = value["features"][0]["water_quality"]
+    assert quality["chlorophyll"]["status"] == ("ESTIMATED" if pond_size == 7 else "DATA_INSUFFICIENT")
+    if pond_size == 7:
+        assert quality["chlorophyll"]["value"] == pytest.approx(0.2)
+        assert quality["turbidity"]["value"] == pytest.approx(0.02)
     with Image.open(io.BytesIO(base64.b64decode(result["image"]))) as image:
         assert list(image.size) == value["image_size"]
     live = tmp_path / "live"
     live.mkdir()
     store.install_packet(packet, live, now=NOW, expected_targets=seed_values)
     loaded = next(item for item in store.catalog(live) if item["dataset_id"] == value["dataset_id"])
-    assert loaded["water_area_mu"] == 5.4
+    assert loaded["water_area_mu"] == pytest.approx(area / (2000 / 3))
     if dynamic:
         assert loaded["job_id"] == monitoring.job_id(station_id)
         assert loaded["config_revision"] == 1 and loaded["ownership_status"] == "CONFIRMED"

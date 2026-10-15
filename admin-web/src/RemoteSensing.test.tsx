@@ -111,6 +111,24 @@ it('does not show an old dataset while a new selection is loading', async () => 
   expect(read).toHaveBeenCalledTimes(2)
 })
 
+it('switches water screening with the selected candidate and clears values for insufficient data',async()=>{
+  const policy={version:'spectral-screen-v1',label:'遥感估算、未实测校准',pixel_m:20,shore_buffer_m:20,minimum_pixels:9,minimum_valid_fraction:.8,chlorophyll_method:'NDCI_B5_B4',turbidity_method:'RED_REFLECTANCE_PROXY'}
+  const estimated={status:'ESTIMATED',value:.2,valid_pixels:25,reason:null}
+  const insufficient={status:'DATA_INSUFFICIENT',value:null,valid_pixels:0,reason:'CORE_PIXELS_INSUFFICIENT'}
+  vi.spyOn(adminApi,'read').mockResolvedValue({...detail,water_quality:policy,candidate_count:2,features:[
+    {...detail.features[0],area_m2:19600,water_quality:{core_pixels:25,chlorophyll:estimated,turbidity:{...estimated,value:.02}}},
+    {...detail.features[0],id:'water-26',label:'PG-026',water_quality:{core_pixels:0,chlorophyll:insufficient,turbidity:insufficient}}
+  ]})
+  render(<RemoteSensingDialog summary={{...summary,candidate_count:2}} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  const select=await screen.findByRole('combobox',{name:'选择候选塘面'})
+  fireEvent.change(select,{target:{value:'water-25'}})
+  const panel=within(screen.getByRole('region',{name:'水质遥感初筛'}))
+  expect(panel.getByText('0.200')).toBeInTheDocument();expect(panel.getByText('2.00%')).toBeInTheDocument()
+  fireEvent.change(select,{target:{value:'water-26'}})
+  expect(panel.queryByText('0.200')).not.toBeInTheDocument();expect(panel.queryByText('2.00%')).not.toBeInTheDocument()
+  expect(panel.getAllByText('数据不足')).toHaveLength(2)
+})
+
 it('removes private remote content after role expiry even when base IDs stay unchanged', async () => {
   vi.useFakeTimers()
   vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[summary]}).mockResolvedValueOnce(detail).mockResolvedValueOnce({items:[]})
@@ -204,7 +222,7 @@ it('pans the full image, places the legend outside it and locates a selected edg
   fireEvent.change(screen.getByRole('combobox',{name:'选择候选塘面'}),{target:{value:'water-25'}})
   expect(map.getAttribute('viewBox')).toBe('-10.0 53.5 48.0 48.0')
   expect(path).toHaveClass('is-selected')
-  expect(screen.getByText(/叶绿素 a 与浊度需水质反演及现场校准/)).toBeInTheDocument()
+  expect(screen.getByText('遥感估算、未实测校准')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'全貌'}));expect(map.getAttribute('viewBox')).toBe(initial)
   fireEvent.click(screen.getByRole('button',{name:'定位选中'}));expect(map.getAttribute('viewBox')).toBe('-10.0 53.5 48.0 48.0')
 })
