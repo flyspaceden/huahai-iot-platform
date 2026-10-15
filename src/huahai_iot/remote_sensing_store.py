@@ -487,6 +487,12 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None, expect
                 }:
                     raise ValueError("Preserved remote imagery needs its current protected sample")
                 original = load_dataset(baseline, root, seed_root, target)
+                method = original["method"] | {
+                    k: v
+                    for k, v in value["method"].items()
+                    if k in {"source_item", "source_collection", "water_quality"}
+                    and k not in original["method"]
+                }
                 changed = {
                     "dataset_id",
                     "image_file",
@@ -506,12 +512,7 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None, expect
                     != {k: v for k, v in original.items() if k not in changed}
                     or [{k: v for k, v in f.items() if k != "water_quality"} for f in value["features"]]
                     != original["features"]
-                    or {
-                        k: v
-                        for k, v in value["method"].items()
-                        if k not in {"source_item", "source_collection", "water_quality"}
-                    }
-                    != original["method"]
+                    or value["method"] != method
                 ):
                     raise ValueError("Preserved remote imagery or candidate baseline differs")
         if timestamp(row["observed_at"]) != timestamp(value["observed_at"]):

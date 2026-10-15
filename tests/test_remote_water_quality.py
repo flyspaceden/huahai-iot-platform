@@ -158,40 +158,48 @@ def test_root_validates_positive_estimates_and_rejects_nonfinite_or_out_of_range
             store.validate_water_quality(value)
 
 
-def enrichment(monkeypatch):
-    seed = store.seeds()["pinggang"]
+def enrichment(monkeypatch, region="pinggang"):
+    seed = store.seeds()[region]
     analyzed = deepcopy(seed)
     analyzed.update(
-        dataset_id="pinggang-20261010-abcdef01",
-        image_file="pinggang-20261010-abcdef01.webp",
+        dataset_id=seed["dataset_id"] + "-abcdef01",
+        image_file=seed["dataset_id"] + "-abcdef01.webp",
         water_quality=deepcopy(store.WATER_QUALITY_POLICY),
     )
     for feature in analyzed["features"]:
         feature["water_quality"] = run(fixture(3))
     analyzed["method"].update(
-        source_item="real-scene", source_collection=job.COLLECTION, water_quality="spectral screening"
+        source_item=seed["method"].get("source_item", "real-scene"),
+        source_collection=job.COLLECTION,
+        water_quality="spectral screening",
     )
     monkeypatch.setattr(
-        job, "analyze", lambda *_: {"data": analyzed, "evidence": {"source": {"id": "real-scene"}}}
+        job,
+        "analyze",
+        lambda *_: {"data": analyzed, "evidence": {"source": {"id": analyzed["method"]["source_item"]}}},
     )
     return seed, job.enrich_existing(seed, {})
 
 
+@pytest.mark.parametrize("region", ["pinggang", "maoming"])
 def test_first_enrichment_preserves_protected_image_and_every_old_feature_and_is_idempotent(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, region
 ):
-    seed, result = enrichment(monkeypatch)
+    seed, result = enrichment(monkeypatch, region)
     image = (store.SEED_ROOT / seed["image_file"]).read_bytes()
     assert base64.b64decode(result["image"]) == image
     assert [{k: v for k, v in f.items() if k != "water_quality"} for f in result["data"]["features"]] == seed[
         "features"
     ]
     state = state_for(store.seeds())
-    state["regions"]["pinggang"]["dataset_id"] = result["data"]["dataset_id"]
+    state["regions"][region]["dataset_id"] = result["data"]["dataset_id"]
     packet = {"state": state, "datasets": [result]}
     store.install_packet(packet, tmp_path, now=NOW)
     store.install_packet(packet, tmp_path, now=NOW)
-    assert store.catalog(tmp_path)[0]["candidate_count"] == 245
+    assert (
+        next(v for v in store.catalog(tmp_path) if v["dataset_id"].startswith(region))["candidate_count"]
+        == seed["candidate_count"]
+    )
     changed = deepcopy(seed)
     changed["features"][0]["label"] = "changed"
     with pytest.raises(ValueError, match="protected original"):
@@ -224,3 +232,18 @@ def test_root_rejects_self_consistent_enrichment_that_changes_trusted_baseline(
         store.install_packet({"state": state, "datasets": [result]}, tmp_path, now=NOW)
     assert (tmp_path / "current.json").read_bytes() == before
     assert not (tmp_path / "datasets").exists()
+
+
+def test_existing_maoming_source_identity_cannot_be_changed_even_with_resigned_evidence(
+    tmp_path, monkeypatch
+):
+    _, result = enrichment(monkeypatch, "maoming")
+    value = result["data"]
+    value["method"]["source_item"] = "different-source"
+    result["evidence"]["source"]["id"] = "different-source"
+    value["version"] = store.digest(store.json_bytes({k: v for k, v in value.items() if k != "version"}))[:16]
+    state = state_for(store.seeds())
+    state["regions"]["maoming"]["dataset_id"] = value["dataset_id"]
+    with pytest.raises(ValueError, match="baseline differs"):
+        store.install_packet({"state": state, "datasets": [result]}, tmp_path, now=NOW)
+    assert not (tmp_path / "current.json").exists() and not (tmp_path / "datasets").exists()
