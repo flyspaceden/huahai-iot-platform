@@ -40,7 +40,9 @@ function coverageText(readings: Observation[], emptyStatus: string) {
   return `${recent} 近 1 小时 · ${earlier} 较早${unknown ? ` · ${unknown} 时间待核验` : ''}`
 }
 
-export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false, remote, onOpenRemote }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string; remote?: RemoteSummary; onOpenRemote?: () => void }) {
+export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false, remote, onOpenRemote, loading = false, refreshError = false, remoteStatus = 'ready' }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string; remote?: RemoteSummary; onOpenRemote?: () => void; loading?: boolean; refreshError?: boolean; remoteStatus?: 'loading' | 'ready' | 'error' }) {
+  observations = loading ? [] : observations
+  remote = loading ? undefined : remote
   const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
   const availableCount = categoryReadings.filter(category => category.readings.length > 0).length + (remote ? 1 : 0)
   const [manualKey, setManualKey] = useState('soil')
@@ -48,12 +50,13 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
   const selectedKey = userSelected ? manualKey : categoryReadings.find(category => category.readings.length)?.key ?? 'soil'
   const selected = categoryReadings.find(category => category.key === selectedKey) ?? categoryReadings[0]
   const dataUnavailable = status === 'UNAVAILABLE' || status === 'PARTIAL_UNAVAILABLE' || status === 'DISABLED' || Boolean(unavailableReason)
-  const emptyStatus = unavailableReason?.includes('尚未发布') ? '大屏未发布' : unavailableReason?.includes('正在读取') ? '读取中' : status === 'DISABLED' ? '观测未启用' : dataUnavailable ? '读取暂不可用' : '暂无本站观测'
+  const emptyStatus = loading ? '读取中' : unavailableReason?.includes('尚未发布') ? '大屏未发布' : unavailableReason?.includes('正在读取') ? '读取中' : status === 'DISABLED' ? '观测未启用' : dataUnavailable ? '读取暂不可用' : '暂无本站观测'
   return <div className="screen-capabilities">
-    <p className="screen-capabilities-intro">八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示数据。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</p>
-    <div className="screen-capability-grid" role="group" aria-label="八类感知能力">
+    <p className="screen-capabilities-intro">{loading ? '正在核验本站感知状态，读取完成后按实际数据点亮。' : <>八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示数据。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</>}</p>
+    {refreshError && <p role="status" className="screen-capabilities-intro">状态复核暂不可用，保留本基地上次确认的感知状态。</p>}
+    <div className="screen-capability-grid" role="group" aria-label="八类感知能力" aria-busy={loading}>
       {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0 || category.key === 'remote' && Boolean(remote)} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true); if (category.key === 'remote') onOpenRemote?.() }}>
-        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : coverageText(category.readings, emptyStatus)}</em></span>
+        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : category.key === 'remote' && !loading && remoteStatus !== 'ready' ? remoteStatus === 'loading' ? '读取中' : '读取暂不可用' : coverageText(category.readings, emptyStatus)}</em></span>
       </button>)}
     </div>
     {remote && <div className="rs-capability-summary"><span className="rs-live-dot" aria-hidden="true" /><strong>真实遥感已接入</strong><p>{remote.candidate_count} 处候选 · {remoteNumber(remote.water_area_mu)} 亩可见水面</p><small>影像 {remoteDate(remote.observed_at)} · 候选待核验</small><button type="button" onClick={onOpenRemote}>查看影像与结论</button></div>}

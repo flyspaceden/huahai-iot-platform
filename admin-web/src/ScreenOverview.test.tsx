@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ScreenWorkspace from './ScreenWorkspace'
 
@@ -287,4 +287,212 @@ it('keeps the original five stats and binds remote imagery to the current base t
   expect(screen.getByRole('dialog')).not.toHaveTextContent('电白样区')
   expect(screen.queryByText('真实遥感已接入')).not.toBeInTheDocument()
   await waitFor(() => expect(document.querySelector('.command-kpis')!.textContent).toBe(stats))
+})
+
+const sensingRemote = {dataset_id:'remote-a',version:'1',name:'甲样区',station_id:'a',association:'TEMPORARY',ownership_status:'UNCONFIRMED',observed_at:'2026-10-10T00:00:00Z',source:'Sentinel-2',analysis_pixel_m:20,valid_area_pct:90,candidate_count:1,water_area_m2:400,water_area_mu:.6,bbox_wgs84:[111,21,112,22],image_size:[100,100],conclusions:[],credit:'Copernicus'}
+function sensingDirectory(path:string,revision='r-a') {
+  if(path.startsWith('/screens?'))return {items:[{station_id:'a',slug:'a',published_revision_id:revision},{station_id:'b',slug:'b',published_revision_id:'r-b'}],total:2}
+  if(path.startsWith('/screen-overview?'))return {items:[{station_id:'a',station_name:'甲基地'},{station_id:'b',station_name:'乙基地'}],total:2,station_count:2,gateway_count:15,sensor_count:130}
+  if(path==='/remote-sensing')return {items:[sensingRemote]}
+}
+const sensingBoot=(id:string,revision='r-'+id)=>({revision:{revision_id:revision,config:{modules:['metrics']}}})
+const sensingSnapshot=(id:string)=>({revision_id:'r-'+id,module_status:{metrics:'OK'},observations:(id==='a'?[41301,41201,41101]:[41201]).map(code=>({gateway_id:'g-'+id,channel_id:'c-'+code,metric_code:code,value:20,observed_at:new Date().toISOString(),source_type:'DEVICE',quality:'SUSPECT'}))})
+const sensingButton=(name:string)=>within(screen.getByRole('group',{name:'八类感知能力'})).getByRole('button',{name:new RegExp('^'+name)})
+
+it('loads sensing in parallel, confirms all categories together, and restores only the revisited base', async()=>{
+  let bootReady:(value:unknown)=>void=()=>undefined, snapshotReady:(value:unknown)=>void=()=>undefined
+  let bootCalls=0,snapshotCalls=0
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return ++bootCalls===1?new Promise(resolve=>{bootReady=resolve}):new Promise(()=>{})
+    if(path==='/screens/a/snapshot')return ++snapshotCalls===1?new Promise(resolve=>{snapshotReady=resolve}):new Promise(()=>{})
+    if(path==='/screens/b/bootstrap')return Promise.resolve(sensingBoot('b'))
+    if(path==='/screens/b/snapshot')return Promise.resolve(sensingSnapshot('b'))
+    return Promise.resolve({items:[]})
+  })
+  render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens/a/snapshot'))
+  expect(api.read).toHaveBeenCalledWith('/screens/a/bootstrap')
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+  expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+  expect(screen.queryByText('真实遥感已接入')).not.toBeInTheDocument()
+  await act(async()=>{snapshotReady(sensingSnapshot('a'));await Promise.resolve()})
+  await waitFor(()=>expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(4))
+  expect(screen.getAllByText('正在读取本站数据…').length).toBeGreaterThan(0)
+  await act(async()=>{bootReady(sensingBoot('a'));await Promise.resolve()})
+  fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'b'}})
+  expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+  expect(sensingButton('遥感')).toHaveAttribute('data-active','false')
+  await waitFor(()=>expect(sensingButton('水体')).toHaveAttribute('data-active','true'))
+  fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(4)
+  expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','false')
+  expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('登记网关登记数量，不代表在线15')
+  expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('登记传感器当前页基地档案统计130')
+})
+
+it('keeps confirmed sensing through partial reads, applies new invalidations, and honors confirmed empty data',async()=>{
+  vi.useFakeTimers();let phase=0
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return Promise.resolve(sensingBoot('a'))
+    if(path==='/screens/a/snapshot'){
+      const snapshot=sensingSnapshot('a')
+      if(phase===1)return Promise.resolve({...snapshot,observations:[{...snapshot.observations[0],quality:'BAD'}],module_status:{metrics:'PARTIAL_UNAVAILABLE'}})
+      if(phase===2)return Promise.resolve({...snapshot,observations:[],module_status:{metrics:'NO_DATA'}})
+      return Promise.resolve(snapshot)
+    }
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try {
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    phase=1;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    expect(sensingButton('水体')).toHaveAttribute('data-active','true')
+    expect(sensingButton('空气')).toHaveAttribute('data-active','true')
+    expect(screen.getByText(/保留本基地上次确认/)).toBeInTheDocument()
+    phase=2;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('水体')).toHaveAttribute('data-active','false')
+    expect(sensingButton('空气')).toHaveAttribute('data-active','false')
+    expect(sensingButton('遥感')).toHaveAttribute('data-active','true')
+  }finally{view.unmount();vi.useRealTimers()}
+})
+
+it('clears confirmed sensing when a delayed denial follows an earlier temporary read failure',async()=>{
+  vi.useFakeTimers();let refreshing=false;let deny:(reason:Error)=>void=()=>undefined
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return refreshing?new Promise((_,reject)=>{deny=reject}):Promise.resolve(sensingBoot('a'))
+    if(path==='/screens/a/snapshot')return refreshing?Promise.reject(new Error('ADMIN_HTTP_504')):Promise.resolve(sensingSnapshot('a'))
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try{
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    refreshing=true;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    await act(async()=>{deny(new Error('ADMIN_HTTP_403'));await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    expect(sensingButton('水体')).toHaveAttribute('data-active','false')
+  }finally{view.unmount();vi.useRealTimers()}
+})
+
+it('does not relight a cached base from a late snapshot after bootstrap has denied access',async()=>{
+  vi.useFakeTimers();let refreshing=false;let late:(value:unknown)=>void=()=>undefined
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return refreshing?Promise.reject(new Error('ADMIN_HTTP_403')):Promise.resolve(sensingBoot('a'))
+    if(path==='/screens/a/snapshot')return refreshing?new Promise(resolve=>{late=resolve}):Promise.resolve(sensingSnapshot('a'))
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try{
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    refreshing=true;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    await act(async()=>{late(sensingSnapshot('a'));await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+  }finally{view.unmount();vi.useRealTimers()}
+})
+
+it('invalidates confirmed sensing when the authorized published revision changes',async()=>{
+  vi.useFakeTimers();let revision='r-a'
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path,revision);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return revision==='r-a'?Promise.resolve(sensingBoot('a')):new Promise(()=>{})
+    if(path==='/screens/a/snapshot')return revision==='r-a'?Promise.resolve(sensingSnapshot('a')):new Promise(()=>{})
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try{
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    revision='r-a-new';await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    expect(sensingButton('遥感')).toHaveAttribute('data-active','false')
+    expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+  }finally{view.unmount();vi.useRealTimers()}
+})
+
+it('does not merge or restore an older capability revision when the directory lags behind the response',async()=>{
+  vi.useFakeTimers();let phase=0
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return phase===2?new Promise(()=>{}):Promise.resolve(sensingBoot('a',phase?'r-a-new':'r-a'))
+    if(path==='/screens/a/snapshot'){
+      if(phase===2)return new Promise(()=>{})
+      const snapshot=sensingSnapshot('a')
+      return Promise.resolve(phase?{...snapshot,revision_id:'r-a-new',observations:[snapshot.observations[1]],module_status:{metrics:'PARTIAL_UNAVAILABLE'}}:snapshot)
+    }
+    if(path==='/screens/b/bootstrap')return Promise.resolve(sensingBoot('b'))
+    if(path==='/screens/b/snapshot')return Promise.resolve(sensingSnapshot('b'))
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try{
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    phase=1;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    expect(sensingButton('空气')).toHaveAttribute('data-active','false')
+    expect(sensingButton('水体')).toHaveAttribute('data-active','true')
+    fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'b'}})
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    phase=2;fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
+    expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+    expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+  }finally{view.unmount();vi.useRealTimers()}
+})
+
+it('ignores an older snapshot after a newer polling round has confirmed empty data',async()=>{
+  vi.useFakeTimers();let phase=0;let late:(value:unknown)=>void=()=>undefined
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return phase===1?Promise.reject(new Error('ADMIN_HTTP_504')):Promise.resolve(sensingBoot('a'))
+    if(path==='/screens/a/snapshot')return phase===1?new Promise(resolve=>{late=resolve}):Promise.resolve(phase===2?{...sensingSnapshot('a'),observations:[],module_status:{metrics:'NO_DATA'}}:sensingSnapshot('a'))
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try{
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    phase=1;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    phase=2;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    expect(sensingButton('水体')).toHaveAttribute('data-active','false')
+    await act(async()=>{late(sensingSnapshot('a'));await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    expect(sensingButton('水体')).toHaveAttribute('data-active','false')
+    expect(sensingButton('遥感')).toHaveAttribute('data-active','true')
+  }finally{view.unmount();vi.useRealTimers()}
+})
+
+it('drops a known older revision as soon as a validated newer snapshot arrives even when bootstrap fails',async()=>{
+  vi.useFakeTimers();let phase=0;let bootFailure:(reason:Error)=>void=()=>undefined
+  api.read.mockImplementation((path:string)=>{
+    const directory=sensingDirectory(path);if(directory)return Promise.resolve(directory)
+    if(path==='/screens/a/bootstrap')return phase===1?new Promise((_,reject)=>{bootFailure=reject}):phase===2?new Promise(()=>{}):Promise.resolve(sensingBoot('a'))
+    if(path==='/screens/a/snapshot')return phase===2?new Promise(()=>{}):Promise.resolve(phase===1?{...sensingSnapshot('a'),revision_id:'r-a-new'}:sensingSnapshot('a'))
+    if(path==='/screens/b/bootstrap')return Promise.resolve(sensingBoot('b'))
+    if(path==='/screens/b/snapshot')return Promise.resolve(sensingSnapshot('b'))
+    return Promise.resolve({items:[]})
+  })
+  const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
+  try{
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','true')
+    phase=1;await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    await act(async()=>{bootFailure(new Error('ADMIN_HTTP_504'));await Promise.resolve();await Promise.resolve()})
+    expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
+    fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'b'}})
+    await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+    phase=2;fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
+    expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+  }finally{view.unmount();vi.useRealTimers()}
 })

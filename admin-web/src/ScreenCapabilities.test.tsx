@@ -62,3 +62,13 @@ it('does not light weather with missing, invalidated or bad readings', () => {
   fireEvent.click(weather)
   expect(screen.getByText('当前没有可展示的本站观测，不使用演示值补齐。')).toBeInTheDocument()
 })
+
+it('shows one verification state before sensing is confirmed, including faster remote metadata', () => {
+  render(<ScreenCapabilities loading observations={[{metric_code:41301,value:20}]} remote={{dataset_id:'r',version:'1',name:'样区',station_id:'a',association:'TEMPORARY',ownership_status:'UNCONFIRMED',observed_at:'2026-10-10T00:00:00Z',source:'Sentinel-2',analysis_pixel_m:20,valid_area_pct:90,candidate_count:1,water_area_m2:400,water_area_mu:.6,bbox_wgs84:[111,21,112,22],image_size:[100,100],conclusions:[],credit:'Copernicus'}}/>)
+  expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+  expect(document.querySelectorAll('.screen-capability-card em')).toHaveLength(8)
+  expect([...document.querySelectorAll('.screen-capability-card em')].every(node=>node.textContent==='读取中')).toBe(true)
+  expect(screen.getByText(/正在核验本站感知状态/)).toBeInTheDocument()
+  expect(screen.queryByText('真实遥感已接入')).not.toBeInTheDocument()
+})

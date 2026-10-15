@@ -17,32 +17,40 @@ export const remoteDate = (value: string) => value.slice(0, 10)
 export const remoteNumber = (value: number) => new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)
 
 export function useRemoteCatalog(enabled: boolean, scopeKey: string, path = '/remote-sensing') {
+  const key = JSON.stringify([scopeKey, path])
   const [state, setState] = useState<{ key: string; items: RemoteSummary[]; status: 'loading' | 'ready' | 'error' }>({ key: '', items: [], status: 'loading' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let active = true
     let generation = 0
+    let inFlight: number | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
-    setState({ key: scopeKey, items: [], status: enabled ? 'loading' : 'ready' })
+    setState({ key, items: [], status: enabled ? 'loading' : 'ready' })
     const load = () => {
-      if (!active || !enabled || document.visibilityState === 'hidden') return
+      if (!active || !enabled || inFlight !== undefined || document.visibilityState === 'hidden') return
       const requestGeneration = ++generation
+      inFlight = requestGeneration
       void (async () => { return await adminApi.read<{ items: RemoteSummary[] }>(path) })().then(result => {
         if (!Array.isArray(result.items) || result.items.some(item => !item.dataset_id || !Number.isFinite(item.water_area_mu) || !Number.isFinite(Date.parse(item.observed_at)) || item.bbox_wgs84.length !== 4 || item.bbox_wgs84.some(value => !Number.isFinite(value)))) throw new Error('REMOTE_RESPONSE_INVALID')
-        if (active && generation === requestGeneration) setState({ key: scopeKey, items: result.items, status: 'ready' })
-      }).catch(() => { if (active && generation === requestGeneration) setState({ key: scopeKey, items: [], status: 'error' }) }).finally(() => {
+        if (active && generation === requestGeneration) setState({ key, items: result.items, status: 'ready' })
+      }).catch(reason => { if (active && generation === requestGeneration) {
+        const temporary = reason instanceof Error && /^(ADMIN_HTTP_50[234]|ADMIN_NETWORK_UNAVAILABLE)(?:\s|$)/.test(reason.message)
+        setState(previous => ({ key, items: temporary && previous.key === key ? previous.items : [], status: 'error' }))
+      } }).finally(() => {
+        if (inFlight === requestGeneration) inFlight = undefined
         if (active && generation === requestGeneration) timer = setTimeout(load, 30000)
       })
     }
-    const recheck = () => { if (timer) clearTimeout(timer); generation++; setState({ key: scopeKey, items: [], status: enabled ? 'loading' : 'ready' }); load() }
+    const recheck = () => { if (timer) clearTimeout(timer); load() }
+    const invalidate = () => { generation++; inFlight = undefined; setState({ key, items: [], status: enabled ? 'loading' : 'ready' }); recheck() }
     const channel = enabled && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('huahai-session-state') : null
-    if (channel) channel.onmessage = event => { if (event.data?.type === 'auth-changed') recheck() }
+    if (channel) channel.onmessage = event => { if (event.data?.type === 'auth-changed' || event.data === 'logout') invalidate() }
     document.addEventListener('visibilitychange', recheck)
     window.addEventListener('focus', recheck)
     load()
     return () => { active = false; generation++; if (timer) clearTimeout(timer); channel?.close(); document.removeEventListener('visibilitychange', recheck); window.removeEventListener('focus', recheck) }
-  }, [enabled, scopeKey, path, retry])
-  return { items: state.key === scopeKey ? state.items : [], status: state.key === scopeKey ? state.status : 'loading', retry: () => setRetry(value => value + 1) }
+  }, [enabled, key, path, retry])
+  return { items: enabled && state.key === key ? state.items : [], status: !enabled ? 'ready' : state.key === key ? state.status : 'loading', retry: () => setRetry(value => value + 1) }
 }
 
 export default function RemoteSensingDialog({ summary, stationName, unavailable, onClose }: { summary?: RemoteSummary; stationName: string; unavailable?: string; onClose: () => void }) {

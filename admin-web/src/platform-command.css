@@ -142,8 +142,8 @@
 .screens-shell .platform-command .command-panel .screen-capability-card[data-active=false]{opacity:.54;filter:saturate(.55);background:var(--pc-panel);border-color:var(--pc-line)}
 .screens-shell .platform-command .command-panel .screen-capability-card[data-active=false] .screen-capability-glyph{color:var(--pc-muted);border-color:var(--pc-line)}
 .screens-shell .platform-command .command-panel .screen-capability-card[data-active=false] em{color:var(--pc-muted)}
-.screens-shell .platform-command .command-panel .screen-capability-card[data-active=false][aria-pressed=true]{opacity:.84;filter:saturate(.75);border-color:var(--pc-muted);box-shadow:inset 0 0 0 1px var(--pc-muted)}
-.screens-shell .platform-command .command-panel .screen-capability-card[data-active=true][aria-pressed=true]{border-width:2px;box-shadow:inset 0 0 0 1px var(--pc-ink)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=false][aria-pressed=true]{opacity:.84;filter:saturate(.75);border-color:var(--pc-muted);box-shadow:inset 0 0 12px color-mix(in srgb,var(--pc-muted) 12%,transparent)}
+.screens-shell .platform-command .command-panel .screen-capability-card[data-active=true][aria-pressed=true]{border-width:1px;box-shadow:inset 0 0 12px color-mix(in srgb,var(--pc-green) 16%,transparent)}
 .screen-view .screen-capability-card[data-active=true]{background:color-mix(in srgb,var(--screen-accent) 18%,var(--screen-field));border-color:var(--screen-accent)}
 .screen-view .screen-capability-card[data-active=true] .screen-capability-glyph{background:var(--screen-accent);color:var(--screen-bg);border-color:var(--screen-accent)}
 .screen-view .screen-capability-card[data-active=true] em{color:var(--screen-accent);font-weight:750}

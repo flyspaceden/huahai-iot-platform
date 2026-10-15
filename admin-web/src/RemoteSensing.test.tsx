@@ -86,3 +86,66 @@ it('removes private remote content after role expiry even when base IDs stay unc
   expect(document.querySelector('svg image')).toBeNull()
   expect(screen.queryByRole('button',{name:/查看候选/})).not.toBeInTheDocument()
 })
+
+it('keeps confirmed remote state on focus/visibility and coalesces the recheck', async () => {
+  let finish: (value: unknown) => void = () => undefined
+  let visibility = 'visible'
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility as DocumentVisibilityState)
+  const read = vi.spyOn(adminApi, 'read').mockResolvedValueOnce({items:[summary]}).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  function Catalog(){const value=useRemoteCatalog(true,'scope');return <span data-testid="catalog">{value.status}:{value.items.length}</span>}
+  render(<Catalog/>)
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1'))
+  visibility='hidden';fireEvent(document,new Event('visibilitychange'))
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1')
+  visibility='visible';fireEvent(document,new Event('visibilitychange'));fireEvent(window,new Event('focus'));fireEvent(window,new Event('focus'))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1')
+  await act(async()=>{finish({items:[summary]});await Promise.resolve()})
+  expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1')
+})
+
+it('retains a confirmed catalog on a temporary network failure but clears denied data', async () => {
+  const read=vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[summary]}).mockRejectedValueOnce(new Error('ADMIN_HTTP_504')).mockRejectedValueOnce(new Error('ADMIN_HTTP_403'))
+  function Catalog(){const value=useRemoteCatalog(true,'scope');return <span data-testid="catalog">{value.status}:{value.items.length}</span>}
+  render(<Catalog/>)
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1'))
+  fireEvent(window,new Event('focus'))
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('error:1'))
+  fireEvent(window,new Event('focus'))
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('error:0'))
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('clears an auth-changed catalog immediately and rejects the old in-flight result', async () => {
+  let oldResult:(value:unknown)=>void=()=>undefined
+  let newResult:(value:unknown)=>void=()=>undefined
+  let onMessage:((event:MessageEvent)=>void)|null=null
+  vi.stubGlobal('BroadcastChannel',class {set onmessage(value:((event:MessageEvent)=>void)|null){onMessage=value} close(){}})
+  const read=vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[summary]}).mockImplementationOnce(()=>new Promise(resolve=>{oldResult=resolve})).mockImplementationOnce(()=>new Promise(resolve=>{newResult=resolve}))
+  function Catalog(){const value=useRemoteCatalog(true,'scope');return <span data-testid="catalog">{value.status}:{value.items.length}</span>}
+  render(<Catalog/>)
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1'))
+  fireEvent(window,new Event('focus'))
+  act(()=>{onMessage?.({data:{type:'auth-changed'}} as MessageEvent)})
+  expect(screen.getByTestId('catalog')).toHaveTextContent('loading:0')
+  expect(read).toHaveBeenCalledTimes(3)
+  await act(async()=>{oldResult({items:[summary]});await Promise.resolve();await Promise.resolve()})
+  fireEvent(window,new Event('focus'))
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(screen.getByTestId('catalog')).toHaveTextContent('loading:0')
+  await act(async()=>{newResult({items:[]});await Promise.resolve()})
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('ready:0'))
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('does not reuse a catalog across a changed path or a disabled reader', async () => {
+  vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[summary]}).mockImplementation(()=>new Promise(()=>{}))
+  function Catalog({path,enabled=true}:{path:string;enabled?:boolean}){const value=useRemoteCatalog(enabled,'same-scope',path);return <span data-testid="catalog">{value.status}:{value.items.length}</span>}
+  const view=render(<Catalog path="/first"/>)
+  await waitFor(()=>expect(screen.getByTestId('catalog')).toHaveTextContent('ready:1'))
+  view.rerender(<Catalog path="/second"/>)
+  expect(screen.getByTestId('catalog')).toHaveTextContent('loading:0')
+  view.rerender(<Catalog path="/second" enabled={false}/>)
+  expect(screen.getByTestId('catalog')).toHaveTextContent('ready:0')
+})
