@@ -141,7 +141,7 @@ def reflectance(raw, metadata, offset_applied=None, collection=None, embedded=No
     return raw.astype(np.float32) * scale + correction
 
 
-def read_band(item, band, extent, target_shape, crs):
+def read_band(item, band, extent, target_shape, crs, *, native_pixel_m=None):
     metadata = item["assets"][band]["raster:bands"][0]
     with rasterio.Env(**ENV), rasterio.open(asset_url(item, band)) as source:
         transform = source.transform
@@ -165,7 +165,16 @@ def read_band(item, band, extent, target_shape, crs):
         ):
             raise ValueError("Satellite band does not cover the aligned sample")
         window = Window(*(round(value) for value in coordinates))
-        raw = source.read(1, window=window, out_shape=target_shape, resampling=Resampling.average)
+        if native_pixel_m is not None and (
+            transform.a != native_pixel_m or target_shape != (window.height, window.width)
+        ):
+            raise ValueError("Expected an unresampled native satellite grid")
+        raw = source.read(
+            1,
+            window=window,
+            out_shape=target_shape,
+            resampling=Resampling.nearest if native_pixel_m is not None else Resampling.average,
+        )
         calibrated = reflectance(
             raw,
             metadata,
@@ -201,8 +210,44 @@ def candidate_labels(water, valid):
     return labels, sizes, selected
 
 
-def screen_water_quality(labels, chosen, valid, red, rededge, rededge_valid):
-    """只输出未校准光谱线索；先剔除一圈岸边像元，再检查内区样本。"""
+def screen_water_metric(labels, chosen, signal, good):
+    """各指标按自己的原生网格剔除一圈岸边，再按有效样本分级。"""
+    policy = store.WATER_QUALITY_POLICY
+    sections = ndimage.find_objects(labels)
+    result = {}
+    for ident in chosen:
+        section = sections[ident - 1] if ident <= len(sections) else None
+        if section is None:
+            core_count, samples = 0, np.empty(0)
+        else:
+            core = ndimage.binary_erosion(labels[section] == ident, structure=np.ones((3, 3)), border_value=0)
+            core_count = int(core.sum())
+            samples = signal[section][core & good[section]]
+        count = int(samples.size)
+        usable = (
+            count >= policy["minimum_low_confidence_pixels"]
+            and count >= core_count * policy["minimum_valid_fraction"]
+        )
+        low = usable and count < policy["minimum_pixels"]
+        result[ident] = {
+            "core_pixels": core_count,
+            "status": "LOW_CONFIDENCE" if low else "ESTIMATED" if usable else "DATA_INSUFFICIENT",
+            "value": round(float(np.median(samples)), 6) if usable else None,
+            "valid_pixels": count,
+            "reason": "FEW_VALID_PIXELS"
+            if low
+            else None
+            if usable
+            else (
+                "CORE_PIXELS_INSUFFICIENT"
+                if core_count < policy["minimum_low_confidence_pixels"]
+                else "VALID_PIXELS_INSUFFICIENT"
+            ),
+        }
+    return result
+
+
+def screen_water_quality(labels, chosen, valid, red, rededge, rededge_valid, native, native_valid):
     policy = store.WATER_QUALITY_POLICY
     red_good = valid & np.isfinite(red) & (red > policy["minimum_reflectance"]) & (red <= 1)
     edge_good = (
@@ -215,33 +260,30 @@ def screen_water_quality(labels, chosen, valid, red, rededge, rededge_valid):
     )
     ndci = np.full(red.shape, np.nan, dtype=np.float32)
     ndci[edge_good] = (rededge[edge_good] - red[edge_good]) / (rededge[edge_good] + red[edge_good])
-    sections = ndimage.find_objects(labels)
-    result = {}
-    for ident in chosen:
-        section = sections[ident - 1]
-        core = ndimage.binary_erosion(labels[section] == ident, structure=np.ones((3, 3)), border_value=0)
-        core_count = int(core.sum())
-        quality = {"core_pixels": core_count}
-        for name, signal, good in (("chlorophyll", ndci, edge_good), ("turbidity", red, red_good)):
-            samples = signal[section][core & good[section]]
-            count = int(samples.size)
-            enough = (
-                count >= policy["minimum_pixels"] and count >= core_count * policy["minimum_valid_fraction"]
-            )
-            quality[name] = {
-                "status": "ESTIMATED" if enough else "DATA_INSUFFICIENT",
-                "value": round(float(np.median(samples)), 6) if enough else None,
-                "valid_pixels": count,
-                "reason": None
-                if enough
-                else (
-                    "CORE_PIXELS_INSUFFICIENT"
-                    if core_count < policy["minimum_pixels"]
-                    else "VALID_PIXELS_INSUFFICIENT"
-                ),
-            }
-        result[ident] = quality
-    return result
+    chlorophyll = screen_water_metric(labels, chosen, ndci, edge_good)
+    fine_shape = tuple(n * 2 for n in labels.shape)
+    if native_valid.shape != fine_shape or any(data.shape != fine_shape for data in native.values()):
+        raise ValueError("Native water screening grid differs")
+    native_valid = native_valid & valid.repeat(2, axis=0).repeat(2, axis=1)
+    for name in ("green", "red", "nir"):
+        native_valid &= np.isfinite(native[name]) & (native[name] <= 1)
+    native_valid &= (
+        (native["green"] > policy["minimum_reflectance"])
+        & (native["red"] > policy["minimum_reflectance"])
+        & (native["nir"] >= 0)
+        & (native["green"] + native["nir"] > policy["minimum_ratio_sum"])
+        & (native["red"] + native["nir"] > policy["minimum_ratio_sum"])
+    )
+    water = np.zeros(fine_shape, dtype=bool)
+    water[native_valid] = (ratio(native["green"][native_valid], native["nir"][native_valid]) > 0) & (
+        ratio(native["nir"][native_valid], native["red"][native_valid]) < 0.25
+    )
+    fine_labels = labels.repeat(2, axis=0).repeat(2, axis=1)
+    # 缺测仍留在内区分母；只有可靠非水像元才能细化边缘。
+    fine_labels[native_valid & ~water] = 0
+    red_good = native_valid & water
+    turbidity = screen_water_metric(fine_labels, chosen, native["red"], red_good)
+    return {ident: {"chlorophyll": chlorophyll[ident], "turbidity": turbidity[ident]} for ident in chosen}
 
 
 def analyze(seed, item, prepared=None):
@@ -268,7 +310,16 @@ def analyze(seed, item, prepared=None):
     if chosen:
         # 获取失败沿原任务失败/重试链路处理，不把网络错误写成水质结论。
         edge_valid, edge = read_band(item, "rededge1", extent, scl.shape, crs)
-        quality = screen_water_quality(labels, chosen, valid, bands["red"], edge, edge_valid)
+        native, native_valid = {}, np.ones(tuple(n * 2 for n in scl.shape), dtype=bool)
+        for band in ("green", "red", "nir"):
+            band_valid, native[band] = read_band(
+                item, band, extent, native_valid.shape, crs, native_pixel_m=10
+            )
+            native_valid &= band_valid
+        quality = screen_water_quality(
+            labels, chosen, valid, bands["red"], edge, edge_valid, native, native_valid
+        )
+        del native, native_valid, band_valid
     region = seed.get("job_id") or store.dataset_region(seed["dataset_id"])
     ident = (
         region
@@ -329,7 +380,9 @@ def analyze(seed, item, prepared=None):
         "source_collection": COLLECTION,
         "calibration": "C1产品scale/offset仅应用一次；云/云影膨胀20米；现场精度与归属未核验。",
         "water_quality": (
-            "叶绿素相关NDCI=(B5-B4)/(B5+B4)；浊度相关B4反射率。"
+            "叶绿素NDCI=(B5-B4)/(B5+B4)，20米网格；浊度B4反射率按原生10米独立计算。"
+            "浊度仅在原候选内用原生B3/B4/B8筛选NDWI>0、NDVI<0.25的水像元。"
+            "各网格剔除一圈岸边；有效内区3–8像元为低可信初筛，至少9像元为普通初筛，覆盖均须达80%。"
             "使用L2A地表反射率，未做水体专用大气、邻近效应与耀斑校正。"
             "遥感估算、未实测校准，不换算浓度或NTU。"
         ),

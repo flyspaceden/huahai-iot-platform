@@ -86,13 +86,12 @@ def test_water_screening_details_follow_existing_base_and_pending_ownership_guar
     for value in values:
         value["water_quality"] = deepcopy(WATER_QUALITY_POLICY)
         value["features"][0]["water_quality"] = {
-            "core_pixels": 0,
-            "chlorophyll": {"status": "DATA_INSUFFICIENT"},
-            "turbidity": {"status": "DATA_INSUFFICIENT"},
+            "chlorophyll": {"core_pixels": 0, "status": "DATA_INSUFFICIENT"},
+            "turbidity": {"core_pixels": 0, "status": "DATA_INSUFFICIENT"},
         }
     own = client.get(P + "/own").json()["data"]
     assert own["water_quality"]["label"] == "遥感估算、未实测校准"
-    assert own["features"][0]["water_quality"]["core_pixels"] == 0
+    assert own["features"][0]["water_quality"]["chlorophyll"]["core_pixels"] == 0
     assert "water_quality" not in client.get(P).json()["data"]["items"][0]
     for forbidden in ("pending", "other", "unbound"):
         assert client.get(P + "/" + forbidden).status_code == 404

@@ -32,3 +32,4 @@
 .rs-quality-metric strong{font-size:16px;font-variant-numeric:tabular-nums;color:var(--rs-cyan);white-space:nowrap}
 .rs-quality-metric[data-status=DATA_INSUFFICIENT] strong{font-size:13px;color:var(--rs-muted)}
 .rs-water-quality .rs-quality-note{font-size:10px;margin-top:8px}
+.rs-quality-metric[data-status=LOW_CONFIDENCE] strong,.rs-quality-metric .rs-low-confidence{color:var(--rs-amber)}

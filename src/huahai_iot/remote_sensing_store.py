@@ -18,7 +18,7 @@ SEEDS = {"pinggang": "pinggang-20261010", "maoming": "maoming-20260930"}
 STATUSES = {"UPDATED", "NO_NEW_IMAGE", "NO_USABLE_IMAGE", "FAILED"}
 MAX_JSON = 8_000_000
 UTC = timezone.utc  # noqa: UP017 -- root导入器使用系统Python 3.10。
-WATER_QUALITY_POLICY = {
+WATER_QUALITY_POLICY_V1 = {
     "version": "spectral-screen-v1",
     "label": "遥感估算、未实测校准",
     "reflectance": "SENTINEL2_C1_L2A_BOA",
@@ -31,6 +31,17 @@ WATER_QUALITY_POLICY = {
     "chlorophyll_method": "NDCI_B5_B4",
     "turbidity_method": "RED_REFLECTANCE_PROXY",
 }
+WATER_QUALITY_POLICY = {
+    **{k: v for k, v in WATER_QUALITY_POLICY_V1.items() if k not in {"pixel_m", "shore_buffer_m"}},
+    "version": "spectral-screen-v2",
+    "analysis_pixel_m": 20,
+    "minimum_low_confidence_pixels": 3,
+    "chlorophyll_pixel_m": 20,
+    "chlorophyll_shore_buffer_m": 20,
+    "turbidity_pixel_m": 10,
+    "turbidity_shore_buffer_m": 10,
+    "turbidity_mask": "NATIVE_NDWI_NDVI_WITHIN_CANDIDATE",
+}
 
 
 def validate_water_quality(value):
@@ -39,24 +50,30 @@ def validate_water_quality(value):
         if any(feature.get("water_quality") is not None for feature in value["features"]):
             raise ValueError("Remote water screening policy missing")
         return
-    if policy != WATER_QUALITY_POLICY or value["analysis_pixel_m"] != policy["pixel_m"]:
+    legacy = policy == WATER_QUALITY_POLICY_V1
+    if (not legacy and policy != WATER_QUALITY_POLICY) or value["analysis_pixel_m"] != 20:
         raise ValueError("Remote water screening policy differs")
     for feature in value["features"]:
         quality = feature.get("water_quality")
-        if not isinstance(quality, dict) or set(quality) != {"core_pixels", "chlorophyll", "turbidity"}:
+        keys = {"chlorophyll", "turbidity"} | ({"core_pixels"} if legacy else set())
+        if not isinstance(quality, dict) or set(quality) != keys:
             raise ValueError("Invalid remote water screening")
-        core = quality["core_pixels"]
-        if type(core) is not int or not 0 <= core <= feature["area_m2"] / policy["pixel_m"] ** 2:
-            raise ValueError("Invalid remote water screening pixels")
         for name in ("chlorophyll", "turbidity"):
             metric = quality[name]
-            if not isinstance(metric, dict) or set(metric) != {"status", "value", "valid_pixels", "reason"}:
+            keys = {"status", "value", "valid_pixels", "reason"} | (set() if legacy else {"core_pixels"})
+            if not isinstance(metric, dict) or set(metric) != keys:
                 raise ValueError("Invalid remote water screening metric")
+            core = quality["core_pixels"] if legacy else metric["core_pixels"]
+            pixel_m = policy["pixel_m"] if legacy else policy[name + "_pixel_m"]
+            if type(core) is not int or not 0 <= core <= feature["area_m2"] / pixel_m**2:
+                raise ValueError("Invalid remote water screening pixels")
             count = metric["valid_pixels"]
             if type(count) is not int or not 0 <= count <= core:
                 raise ValueError("Invalid remote water screening sample count")
-            enough = count >= policy["minimum_pixels"] and count >= core * policy["minimum_valid_fraction"]
-            if enough:
+            minimum = policy["minimum_pixels"] if legacy else policy["minimum_low_confidence_pixels"]
+            usable = count >= minimum and count >= core * policy["minimum_valid_fraction"]
+            if usable:
+                low = count < policy["minimum_pixels"]
                 number = metric["value"]
                 valid_number = type(number) in (int, float) and math.isfinite(number)
                 valid_number = valid_number and (
@@ -64,17 +81,17 @@ def validate_water_quality(value):
                     if name == "chlorophyll"
                     else policy["minimum_reflectance"] <= number <= 1
                 )
-                if metric["status"] != "ESTIMATED" or metric["reason"] is not None or not valid_number:
+                if (
+                    metric["status"] != ("LOW_CONFIDENCE" if low else "ESTIMATED")
+                    or metric["reason"] != ("FEW_VALID_PIXELS" if low else None)
+                    or not valid_number
+                ):
                     raise ValueError("Invalid remote water screening estimate")
             elif (
                 metric["status"] != "DATA_INSUFFICIENT"
                 or metric["value"] is not None
                 or metric["reason"]
-                != (
-                    "CORE_PIXELS_INSUFFICIENT"
-                    if core < policy["minimum_pixels"]
-                    else "VALID_PIXELS_INSUFFICIENT"
-                )
+                != ("CORE_PIXELS_INSUFFICIENT" if core < minimum else "VALID_PIXELS_INSUFFICIENT")
             ):
                 raise ValueError("Insufficient remote water screening needs an explicit reason")
 
@@ -481,16 +498,17 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None, expect
             _, image, evidence = supplied[row["dataset_id"]]
             if "image_preserved" in evidence:
                 baseline = evidence.get("previous_dataset_id")
-                if baseline != SEEDS.get(region) or current["dataset_id"] not in {
+                if dataset_region(baseline) != region or current["dataset_id"] not in {
                     baseline,
                     value["dataset_id"],
                 }:
-                    raise ValueError("Preserved remote imagery needs its current protected sample")
+                    raise ValueError("Preserved remote imagery needs its current trusted baseline")
                 original = load_dataset(baseline, root, seed_root, target)
                 method = original["method"] | {
                     k: v
                     for k, v in value["method"].items()
-                    if k in {"source_item", "source_collection", "water_quality"}
+                    if k == "water_quality"
+                    or k in {"source_item", "source_collection"}
                     and k not in original["method"]
                 }
                 changed = {
@@ -511,7 +529,7 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None, expect
                     or {k: v for k, v in value.items() if k not in changed}
                     != {k: v for k, v in original.items() if k not in changed}
                     or [{k: v for k, v in f.items() if k != "water_quality"} for f in value["features"]]
-                    != original["features"]
+                    != [{k: v for k, v in f.items() if k != "water_quality"} for f in original["features"]]
                     or value["method"] != method
                 ):
                     raise ValueError("Preserved remote imagery or candidate baseline differs")

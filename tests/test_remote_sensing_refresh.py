@@ -363,7 +363,7 @@ def test_a_truncated_band_cannot_be_stretched_into_full_valid_coverage(monkeypat
 
 
 @pytest.mark.parametrize("dynamic", [False, True])
-@pytest.mark.parametrize("pond_size", [3, 7])
+@pytest.mark.parametrize("pond_size", [3, 4, 7])
 def test_known_water_pixels_run_through_analysis_image_and_atomic_install(
     tmp_path, monkeypatch, dynamic, pond_size
 ):
@@ -405,7 +405,6 @@ def test_known_water_pixels_run_through_analysis_image_and_atomic_install(
     west, south = np.floor([west / 20, south / 20]).astype(int) * 20 - 40
     east, north = np.ceil([east / 20, north / 20]).astype(int) * 20 + 40
     width, height = int((east - west) / 20), int((north - south) / 20)
-    transform = from_origin(west, north, 20, 20)
     paths = {}
     scene = item(seed, "synthetic-clear") | {"collection": job.COLLECTION, "assets": {}}
     for band, background, wet in [
@@ -417,19 +416,23 @@ def test_known_water_pixels_run_through_analysis_image_and_atomic_install(
         ("nir", 4000, 1200),
         ("swir16", 3000, 1100),
     ]:
-        data = np.full((height, width), background, dtype=np.uint16)
-        data[height // 2 : height // 2 + pond_size, width // 2 : width // 2 + pond_size] = wet
+        factor = 2 if band in ("green", "red", "nir") else 1
+        data = np.full((height * factor, width * factor), background, dtype=np.uint16)
+        data[
+            (height // 2) * factor : (height // 2 + pond_size) * factor,
+            (width // 2) * factor : (width // 2 + pond_size) * factor,
+        ] = wet
         paths[band] = tmp_path / (band + ".tif")
         with rasterio.open(
             paths[band],
             "w",
             driver="GTiff",
-            width=width,
-            height=height,
+            width=width * factor,
+            height=height * factor,
             count=1,
             dtype="uint16",
             crs=crs,
-            transform=transform,
+            transform=from_origin(west, north, 20 / factor, 20 / factor),
             nodata=0,
             compress="deflate",
         ) as target:
@@ -447,7 +450,12 @@ def test_known_water_pixels_run_through_analysis_image_and_atomic_install(
     assert value["water_area_m2"] == area and value["water_area_mu"] == pytest.approx(area / (2000 / 3))
     assert value["water_quality"]["label"] == "遥感估算、未实测校准"
     quality = value["features"][0]["water_quality"]
-    assert quality["chlorophyll"]["status"] == ("ESTIMATED" if pond_size == 7 else "DATA_INSUFFICIENT")
+    assert (
+        quality["chlorophyll"]["status"]
+        == {3: "DATA_INSUFFICIENT", 4: "LOW_CONFIDENCE", 7: "ESTIMATED"}[pond_size]
+    )
+    assert quality["turbidity"]["status"] == "ESTIMATED"
+    assert quality["turbidity"]["core_pixels"] == (pond_size * 2 - 2) ** 2
     if pond_size == 7:
         assert quality["chlorophyll"]["value"] == pytest.approx(0.2)
         assert quality["turbidity"]["value"] == pytest.approx(0.02)
@@ -472,3 +480,41 @@ def test_unmanaged_existing_catalog_entries_are_preserved(tmp_path, monkeypatch)
     monkeypatch.setattr(api, "DATA_ROOT", seed_root)
     monkeypatch.setattr(api, "LIVE_ROOT", tmp_path / "not-installed")
     assert {row["dataset_id"] for row in api.datasets()} == set(store.SEEDS.values()) | {"additional-area"}
+
+
+@pytest.mark.parametrize("pixel_m", [10, 20])
+def test_native_ten_metre_reader_never_upsamples_a_coarser_band(tmp_path, monkeypatch, pixel_m):
+    path = tmp_path / "native-red.tif"
+    raw = np.arange(100, dtype=np.uint16).reshape(10, 10) + 1100
+    crs = CRS.from_epsg(32649)
+    transform = from_origin(500000, 2000200, pixel_m, pixel_m)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=10,
+        height=10,
+        count=1,
+        dtype="uint16",
+        crs=crs,
+        transform=transform,
+        nodata=0,
+    ) as writer:
+        writer.write(raw, 1)
+        writer.scales, writer.offsets = (0.0001,), (-0.1,)
+    scene = {
+        "collection": job.COLLECTION,
+        "properties": {},
+        "assets": {"red": {"raster:bands": [{"nodata": 0, "scale": 0.0001, "offset": -0.1}]}},
+    }
+    monkeypatch.setattr(job, "asset_url", lambda *_: str(path))
+    extent = (500000, 2000200 - 10 * pixel_m, 500000 + 10 * pixel_m, 2000200)
+    if pixel_m == 20:
+        with pytest.raises(ValueError, match="unresampled native"):
+            job.read_band(scene, "red", extent, (20, 20), crs, native_pixel_m=10)
+    else:
+        valid, data = job.read_band(scene, "red", extent, (10, 10), crs, native_pixel_m=10)
+        assert valid.all() and data.shape == (10, 10)
+        np.testing.assert_allclose(data, raw.astype(np.float32) * 0.0001 - 0.1, atol=1e-7)
+        with pytest.raises(ValueError, match="unresampled native"):
+            job.read_band(scene, "red", extent, (20, 20), crs, native_pixel_m=10)
