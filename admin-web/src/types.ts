@@ -3,6 +3,7 @@ export type Health = '正常' | '需关注' | '离线' | '已隔离'
 export type ReviewStatus = '草稿' | '待审批' | '已批准' | '已拒绝' | '已过期' | '已应用' | '已取消' | '已撤销'
 
 export interface Station {
+  remoteMonitoring?: import('./remoteMonitoring').RemoteMonitoring
   demoCapabilities?: DemoCapability[]
   id?: string
   organizationId?: string

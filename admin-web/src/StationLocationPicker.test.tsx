@@ -69,3 +69,19 @@ it('times out and retries without newer AbortSignal static helpers',async()=>{
   expect(read).toHaveBeenCalledTimes(2)
  } finally {vi.useRealTimers()}
 })
+it('adjusts a bounded monitoring range with keyboard and sliders without moving the location, and hides company confirmation',async()=>{
+ const {defaultMonitoring}=await import('./remoteMonitoring')
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(response(region(441702))))
+ const changes=vi.fn(),positions=vi.fn()
+ function View(){const [monitoring,setMonitoring]=useState({...defaultMonitoring(111.9,21.73),ownership_status:'CONFIRMED' as const});return <StationLocationPicker value={{province:'广东省',city:'阳江市',district:'江城区',longitude:'111.9',latitude:'21.73'}} monitoring={monitoring} onChange={positions} onMonitoringChange={next=>{changes(next);setMonitoring(next as typeof monitoring)}}/>}
+ render(<View/>);await screen.findByRole('application',{name:'点击选择基地位置'})
+ expect(screen.queryByRole('checkbox',{name:'已核实此范围归属本基地'})).not.toBeInTheDocument()
+ fireEvent.change(screen.getByRole('slider',{name:'监测范围宽度（公里）'}),{target:{value:'3'}})
+ expect(changes.mock.lastCall?.[0].ownership_status).toBe('UNCONFIRMED')
+ const before=changes.mock.lastCall?.[0].bbox_wgs84[0]
+ fireEvent.keyDown(screen.getByRole('button',{name:/移动遥感监测范围/}),{key:'ArrowRight'})
+ expect(changes.mock.lastCall?.[0].bbox_wgs84[0]).toBeGreaterThan(before);expect(positions).not.toHaveBeenCalled()
+ const range=JSON.stringify(changes.mock.lastCall?.[0])
+ for(const control of screen.getAllByRole('button',{name:/移动遥感监测范围|调整监测范围.*角/}))fireEvent.keyDown(control,{key:'Enter'})
+ expect(positions).not.toHaveBeenCalled();expect(JSON.stringify(changes.mock.lastCall?.[0])).toBe(range)
+})

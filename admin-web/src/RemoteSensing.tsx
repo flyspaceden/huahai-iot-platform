@@ -5,6 +5,7 @@ import { useMapViewport } from './MapViewport'
 import './remote-sensing.css'
 
 export type RemoteSummary = {
+  job_id?: string | null; config_revision?: number | null;
   dataset_id: string; version: string; name: string; station_id: string | null;
   association: 'TEMPORARY' | 'BASE_CLIPPED'; ownership_status: 'UNCONFIRMED' | 'CONFIRMED';
   observed_at: string; source: string; analysis_pixel_m: number; valid_area_pct: number;
@@ -13,45 +14,51 @@ export type RemoteSummary = {
   automatic_refresh?: boolean; last_checked_at?: string | null; next_check_at?: string | null;
   update_status?: string | null; update_message?: string | null;
 }
+export type RemoteJob = {job_id:string;station_id:string;config_revision:number;ownership_status:'CONFIRMED'|'UNCONFIRMED';status:'QUEUED'|'WAITING_OWNERSHIP'|'UPDATED'|'NO_NEW_IMAGE'|'NO_USABLE_IMAGE'|'FAILED';message:string;last_checked_at:string|null;next_check_at:string|null}
 type WaterFeature = { id: string; label: string; path: string; area_m2: number; area_mu: number; longitude: number; latitude: number; mndwi: number; status: 'WATER_OBSERVED'; verification: 'UNVERIFIED' }
 type RemoteDetail = RemoteSummary & { image_url: string; features: WaterFeature[]; method: Record<string, string> }
 export const remoteDate = (value: string) => value.slice(0, 10)
 export const remoteNumber = (value: number) => new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)
+const remoteTime = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)) : '待检查'
+
+export function RemoteJobStatus({job}:{job:RemoteJob}) {
+  return <div className="rs-refresh-status rs-job-status" role="status"><strong>{job.status==='WAITING_OWNERSHIP'?'范围归属待确认':job.status==='QUEUED'?'遥感任务已排队':job.status==='FAILED'?'遥感检查暂未成功':'等待合格遥感影像'}</strong><p>{job.message}</p>{job.last_checked_at&&<small>上次检查 {remoteTime(job.last_checked_at)} · 下次 {remoteTime(job.next_check_at)}（北京）</small>}<small>后台自动获取 · 每五天检查 · 候选待核验</small></div>
+}
 
 export function RemoteRefreshStatus({ summary }: { summary: RemoteSummary }) {
   if (!summary.automatic_refresh) return null
-  const time = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)) : '待核验'
-  return <div className="rs-refresh-status" data-status={summary.update_status}><strong>服务器自动检查 · 每5天</strong><small>上次 {time(summary.last_checked_at)} · 下次 {time(summary.next_check_at)}（北京）</small><p>{summary.update_message}</p></div>
+  return <div className="rs-refresh-status" data-status={summary.update_status}><strong>服务器自动检查 · 每5天</strong><small>上次 {remoteTime(summary.last_checked_at)} · 下次 {remoteTime(summary.next_check_at)}（北京）</small><p>{summary.update_message}</p></div>
 }
 
 export function useRemoteCatalog(enabled: boolean, scopeKey: string, path = '/remote-sensing') {
   const key = JSON.stringify([scopeKey, path])
-  const [state, setState] = useState<{ key: string; items: RemoteSummary[]; status: 'loading' | 'ready' | 'error' }>({ key: '', items: [], status: 'loading' })
+  const [state, setState] = useState<{ key: string; items: RemoteSummary[]; jobs: RemoteJob[]; status: 'loading' | 'ready' | 'error' }>({ key: '', items: [], jobs: [], status: 'loading' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let active = true
     let generation = 0
     let inFlight: number | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
-    setState({ key, items: [], status: enabled ? 'loading' : 'ready' })
+    setState({ key, items: [], jobs: [], status: enabled ? 'loading' : 'ready' })
     const load = () => {
       if (!active || !enabled || inFlight !== undefined || document.visibilityState === 'hidden') return
       const requestGeneration = ++generation
       inFlight = requestGeneration
-      void (async () => { return await adminApi.read<{ items: RemoteSummary[] }>(path) })().then(result => {
+      void (async () => { return await adminApi.read<{ items: RemoteSummary[]; jobs?: RemoteJob[] }>(path) })().then(result => {
         if (!Array.isArray(result.items) || result.items.some(item => !item.dataset_id || !Number.isFinite(item.water_area_mu) || !Number.isFinite(Date.parse(item.observed_at)) || item.bbox_wgs84.length !== 4 || item.bbox_wgs84.some(value => !Number.isFinite(value)))) throw new Error('REMOTE_RESPONSE_INVALID')
         if (result.items.some(item => item.automatic_refresh && (!Number.isFinite(Date.parse(item.last_checked_at ?? '')) || !Number.isFinite(Date.parse(item.next_check_at ?? '')) || typeof item.update_message !== 'string'))) throw new Error('REMOTE_RESPONSE_INVALID')
-        if (active && generation === requestGeneration) setState({ key, items: result.items, status: 'ready' })
+        if (result.jobs!==undefined && (!Array.isArray(result.jobs) || result.jobs.some(job=>!job.station_id || !/^base-[0-9a-f]{32}$/.test(job.job_id) || !Number.isInteger(job.config_revision) || job.config_revision<1 || !['CONFIRMED','UNCONFIRMED'].includes(job.ownership_status) || typeof job.message!=='string' || !['QUEUED','WAITING_OWNERSHIP','UPDATED','NO_NEW_IMAGE','NO_USABLE_IMAGE','FAILED'].includes(job.status) || [job.last_checked_at,job.next_check_at].some(value=>value!==null&&!Number.isFinite(Date.parse(value)))))) throw new Error('REMOTE_RESPONSE_INVALID')
+        if (active && generation === requestGeneration) setState({ key, items: result.items, jobs: result.jobs??[], status: 'ready' })
       }).catch(reason => { if (active && generation === requestGeneration) {
         const temporary = reason instanceof Error && /^(ADMIN_HTTP_50[234]|ADMIN_NETWORK_UNAVAILABLE)(?:\s|$)/.test(reason.message)
-        setState(previous => ({ key, items: temporary && previous.key === key ? previous.items : [], status: 'error' }))
+        setState(previous => ({ key, items: temporary && previous.key === key ? previous.items : [], jobs:temporary && previous.key===key?previous.jobs:[], status: 'error' }))
       } }).finally(() => {
         if (inFlight === requestGeneration) inFlight = undefined
         if (active && generation === requestGeneration) timer = setTimeout(load, 30000)
       })
     }
     const recheck = () => { if (timer) clearTimeout(timer); load() }
-    const invalidate = () => { generation++; inFlight = undefined; setState({ key, items: [], status: enabled ? 'loading' : 'ready' }); recheck() }
+    const invalidate = () => { generation++; inFlight = undefined; setState({ key, items: [], jobs: [], status: enabled ? 'loading' : 'ready' }); recheck() }
     const channel = enabled && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('huahai-session-state') : null
     if (channel) channel.onmessage = event => { if (event.data?.type === 'auth-changed' || event.data === 'logout') invalidate() }
     document.addEventListener('visibilitychange', recheck)
@@ -59,10 +66,10 @@ export function useRemoteCatalog(enabled: boolean, scopeKey: string, path = '/re
     load()
     return () => { active = false; generation++; if (timer) clearTimeout(timer); channel?.close(); document.removeEventListener('visibilitychange', recheck); window.removeEventListener('focus', recheck) }
   }, [enabled, key, path, retry])
-  return { items: enabled && state.key === key ? state.items : [], status: !enabled ? 'ready' : state.key === key ? state.status : 'loading', retry: () => setRetry(value => value + 1) }
+  return { items: enabled && state.key === key ? state.items : [], jobs:enabled&&state.key===key?state.jobs:[], status: !enabled ? 'ready' : state.key === key ? state.status : 'loading', retry: () => setRetry(value => value + 1) }
 }
 
-export default function RemoteSensingDialog({ summary, stationName, unavailable, onClose }: { summary?: RemoteSummary; stationName: string; unavailable?: string; onClose: () => void }) {
+export default function RemoteSensingDialog({ summary, stationName, unavailable, onClose, job }: { summary?: RemoteSummary; stationName: string; unavailable?: string; onClose: () => void; job?:RemoteJob }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [result, setResult] = useState<RemoteDetail | null>(null)
   const [error, setError] = useState('')
@@ -85,8 +92,8 @@ export default function RemoteSensingDialog({ summary, stationName, unavailable,
     return () => { active = false }
   }, [summary?.dataset_id, summary?.version, retry])
   return createPortal(<dialog ref={dialog} className="rs-dialog" aria-labelledby="rs-title" onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>塘面识别</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions"><span className="rs-status">候选待核验</span><button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
-    {error ? <div className="rs-empty" role="alert"><h3>暂时无法读取遥感</h3><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新读取</button></div> : !summary ? <div className="rs-empty" role="status"><h3>暂无可查看的遥感数据</h3><p>{unavailable || '公司账号仅查看已确认归属的基地数据；待核验区域样区仅平台管理员可见。'}</p></div> : !currentResult ? <div className="rs-empty" role="status">正在读取真实遥感影像与候选水面…</div> : <RemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} selectedId={selectedId} onSelect={setSelectedId} imageError={imageError} onImageError={() => setImageError(true)} />}
+    <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>塘面识别</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions"><span className="rs-status">{summary?'候选待核验':job?.status==='WAITING_OWNERSHIP'?'归属待确认':'等待影像'}</span><button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
+    {error ? <div className="rs-empty" role="alert"><h3>暂时无法读取遥感</h3><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新读取</button></div> : !summary && job ? <div className="rs-empty"><RemoteJobStatus job={job}/><p>只有通过质量检查的真实影像才会显示塘面分布和面积，影像日期以实际拍摄时间为准。</p></div> : !summary ? <div className="rs-empty" role="status"><h3>暂无可查看的遥感数据</h3><p>{unavailable || '公司账号仅查看已确认归属的基地数据；待核验区域样区仅平台管理员可见。'}</p></div> : !currentResult ? <div className="rs-empty" role="status">正在读取真实遥感影像与候选水面…</div> : <RemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} selectedId={selectedId} onSelect={setSelectedId} imageError={imageError} onImageError={() => setImageError(true)} />}
   </dialog>, document.body)
 }
 

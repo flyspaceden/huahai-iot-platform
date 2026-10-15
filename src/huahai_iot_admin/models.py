@@ -278,6 +278,7 @@ class StationRecord:
     longitude: float | None = None
     version: int = 1
     demo_capabilities: list[dict[str, object]] = field(default_factory=list)
+    remote_monitoring: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)

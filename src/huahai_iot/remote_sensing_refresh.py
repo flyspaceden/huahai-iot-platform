@@ -97,7 +97,7 @@ def read_scl(item, bbox):
         scl = source.read(1, window=window)
         transform, crs = source.window_transform(window), source.crs
         if (
-            crs.to_epsg() != 32649
+            crs.to_epsg() not in {*range(32601, 32661), *range(32701, 32761)}
             or abs(transform.a - 20) > 1e-6
             or abs(transform.e + 20) > 1e-6
             or transform.b != 0
@@ -221,10 +221,11 @@ def analyze(seed, item, prepared=None):
         & (ratio(bands["nir"], bands["red"]) < 0.25)
     )
     labels, sizes, chosen = candidate_labels(water, valid)
-    region = store.dataset_region(seed["dataset_id"])
+    region = seed.get("job_id") or store.dataset_region(seed["dataset_id"])
     ident = (
         region
         + "-"
+        + (f"r{seed['config_revision']}-" if seed.get("job_id") else "")
         + item["properties"]["datetime"][:10].replace("-", "")
         + "-"
         + store.digest(item["id"].encode())[:8]
@@ -242,7 +243,7 @@ def analyze(seed, item, prepared=None):
         features.append(
             {
                 "id": f"{region}-water-{number}",
-                "label": f"{'PG' if region == 'pinggang' else 'MM'}-{number:03d}",
+                "label": f"{ {'pinggang': 'PG', 'maoming': 'MM'}.get(region, 'RS') }-{number:03d}",
                 "path": path,
                 "area_m2": area,
                 "area_mu": round(area / (2000 / 3), 2),
@@ -299,21 +300,38 @@ def next_check(now, days):
 
 def build_packet(previous, now, seed_values, find=search, classify=read_scl, process=analyze):
     state = deepcopy(previous) if previous else {"schema_version": 1, "regions": {}}
-    results, checked = [], False
+    removed = {
+        key
+        for key, row in state["regions"].items()
+        if key not in seed_values or row.get("config_revision") != seed_values[key].get("config_revision")
+    }
+    state["regions"] = {key: row for key, row in state["regions"].items() if key not in removed}
+    if any(key.startswith("base-") for key in seed_values) or removed:
+        state["schema_version"] = 2
+    results, checks, checked, processed = [], [], bool(removed), 0
     for region, seed in seed_values.items():
         old = state["regions"].get(region)
+        if old and old.get("config_revision") != seed.get("config_revision"):
+            old = None
         if old and store.timestamp(old["next_check_at"]) > now:
             continue
-        checked = True
+        # 每轮最多八个到期基地；其余留在队列，下一次守卫继续。
+        if processed == 8:
+            break
+        processed += 1
         current = old["dataset_id"] if old else seed["dataset_id"]
-        after = old["observed_at"] if old else seed["observed_at"]
+        observed = old["observed_at"] if old else seed["observed_at"]
+        after = observed or store.utc_text(now - timedelta(days=90))
         row = {
             "dataset_id": current,
-            "observed_at": after,
+            "observed_at": observed,
             "checked_at": store.utc_text(now),
             "next_check_at": store.utc_text(next_check(now, 5)),
             "diagnostics": [],
         }
+        if seed.get("job_id"):
+            row["config_revision"] = seed["config_revision"]
+        scenes, result = [], None
         try:
             items = find(seed, after, now)
             row.update(
@@ -323,17 +341,20 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
             # shortcut: 每期至多分析最近8幅完整场景，长期多云再另行评估多景合成。
             analyzed = 0
             for item in items:
-                evidence = {"source_item": item["id"], "source": item}
+                evidence = {"source_item": item["id"]}
                 row["diagnostics"].append(evidence)
                 if not shape(item["geometry"]).covers(box(*seed["bbox_wgs84"])):
                     evidence["reason"] = "INCOMPLETE_FOOTPRINT"
                     if len(row["diagnostics"]) > 24:
                         row["diagnostics"].pop()
+                    else:
+                        scenes.append(item)
                     continue
                 if analyzed == 8:
                     row["diagnostics"].pop()
                     break
                 analyzed += 1
+                scenes.append(item)
                 prepared = classify(item, seed["bbox_wgs84"])
                 coverage = float(prepared[-1].sum() / prepared[-2].sum()) * 100
                 evidence["valid_scl_pct"] = round(coverage, 2)
@@ -341,7 +362,6 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
                     continue
                 result = process(seed, item, prepared)
                 if result is not None:
-                    results.append(result)
                     row.update(
                         dataset_id=result["data"]["dataset_id"],
                         observed_at=result["data"]["observed_at"],
@@ -356,8 +376,32 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
                 error_type=type(error).__name__,
                 next_check_at=store.utc_text(next_check(now, 1)),
             )
-        state["regions"][region] = row
-    return {"state": state, "datasets": results} if checked else None
+        evidence = {
+            "region": region,
+            "config_revision": seed.get("config_revision"),
+            "checked_at": row["checked_at"],
+            "scenes": scenes,
+            "error_type": row.get("error_type"),
+        }
+        row["evidence_id"] = store.digest(store.json_bytes(evidence))
+        candidate = {**state, "regions": {**state["regions"], region: row}}
+        next_results = results + ([result] if result is not None and row["status"] == "UPDATED" else [])
+        # 原始场景只存本轮证据；不在所有基地的当前指针中重复累计。
+        if (
+            len(
+                store.json_bytes(
+                    {"state": candidate, "datasets": next_results, "checks": checks + [evidence]}
+                )
+            )
+            > 14_000_000
+            and checked
+        ):
+            break
+        state = candidate
+        results = next_results
+        checks.append(evidence)
+        checked = True
+    return {"state": state, "datasets": results, "checks": checks} if checked else None
 
 
 def main():
@@ -366,7 +410,9 @@ def main():
     with (work / ".refresh.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         store.atomic_json(work / "pending.json", {"status": "NOT_DUE"})
-        packet = build_packet(store.load_state(), datetime.now(UTC), store.seeds())
+        registry_path = store.LIVE_ROOT / "registry.json"
+        registry = store.read_json(registry_path) if registry_path.exists() else None
+        packet = build_packet(store.load_state(), datetime.now(UTC), store.targets(registry))
         if packet is None:
             print(json.dumps({"status": "NOT_DUE"}), flush=True)
             return

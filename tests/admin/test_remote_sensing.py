@@ -157,3 +157,78 @@ def test_real_pinggang_data_keeps_source_and_candidate_area_consistent():
     assert all(
         f["status"] == "WATER_OBSERVED" and f["verification"] == "UNVERIFIED" for f in value["features"]
     )
+
+
+def test_dynamic_results_and_historical_assets_follow_live_base_revision_and_ownership(
+    env, monkeypatch, tmp_path
+):
+    from test_remote_monitoring import NOW as CHECKED
+    from test_remote_monitoring import STATION, dynamic_result, registry
+    from test_remote_sensing_refresh import item, prepared
+
+    from huahai_iot import remote_sensing_refresh as refresh
+    from huahai_iot import remote_sensing_store as store
+
+    client, current, values, repo = env
+    live = tmp_path / "live"
+    live.mkdir()
+    monkeypatch.setattr(remote_sensing, "LIVE_ROOT", live)
+    station = replace(
+        repo._stations.pop("own"),
+        station_id=STATION,
+        remote_monitoring=registry(status="CONFIRMED")["stations"][0]["remote_monitoring"],
+    )
+    repo._stations[STATION] = station
+    for value in values:
+        if value["station_id"] == "own":
+            value["station_id"] = STATION
+    monkeypatch.setattr(remote_sensing, "datasets", lambda: tuple(values) + store.catalog(live))
+    pending = client.get(P).json()["data"]
+    assert pending["items"] == [] and pending["jobs"][0]["status"] == "QUEUED"
+
+    def publish(revision=1, status="CONFIRMED"):
+        targets = {
+            k: v for k, v in store.targets(registry(revision, status)).items() if k.startswith("base-")
+        }
+        packet = refresh.build_packet(
+            None,
+            CHECKED,
+            targets,
+            find=lambda seed, *_: [item(seed)],
+            classify=lambda *_: prepared(95),
+            process=lambda seed, *_: dynamic_result(seed),
+        )
+        store.install_packet(packet, live, now=CHECKED, expected_targets=targets)
+        return packet["datasets"][0]["data"]["dataset_id"]
+
+    first = publish()
+    assert [v["dataset_id"] for v in client.get(P).json()["data"]["items"]] == [first]
+    assert client.get(P + "/" + first + "/image").status_code == 200
+    assert [
+        v["dataset_id"]
+        for v in client.get("/api/iot/admin/v1/screens/" + STATION + "/remote-sensing").json()["data"][
+            "items"
+        ]
+    ] == [first]
+    repo._stations[STATION] = replace(
+        station, remote_monitoring=registry(2)["stations"][0]["remote_monitoring"]
+    )
+    revised = client.get(P).json()["data"]
+    assert revised["items"] == [] and revised["jobs"][0]["status"] == "WAITING_OWNERSHIP"
+    assert "candidate_count" not in revised["jobs"][0] and "bbox_wgs84" not in revised["jobs"][0]
+    second = publish(2, "UNCONFIRMED")
+    for ident in [first, second]:
+        for suffix in ["", "/image"]:
+            assert client.get(P + "/" + ident + suffix).status_code == 404
+    company = current["user"]
+    current["user"] = replace(company, roles=frozenset({SystemRole.PLATFORM_SUPER_ADMIN}))
+    assert second in {v["dataset_id"] for v in client.get(P).json()["data"]["items"]}
+    assert client.get(P + "/" + second + "/image").status_code == 200
+    assert client.get(P + "/" + first + "/image").status_code == 404
+    repo._stations[STATION] = replace(
+        station, remote_monitoring=registry(3, enabled=False)["stations"][0]["remote_monitoring"]
+    )
+    assert client.get(P).json()["data"]["jobs"] == []
+    assert client.get(P + "/" + second + "/image").status_code == 404
+    current["user"] = replace(company, organization_scopes=frozenset())
+    assert client.get(P).json()["data"] == {"items": [], "jobs": []}

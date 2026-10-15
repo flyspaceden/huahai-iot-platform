@@ -76,7 +76,7 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
       {notice && <p role="status">{notice}</p>}
       {!loading && !stations.length && !error && <p>当前没有可管理的授权基地。</p>}
       {station?.status === 'INACTIVE' ? <p className="boundary-note">“{station.name}”尚未启用。请先到<a href="/?workspace=stations">基地管理</a>启用并完成现场设备接入准备，再接入盒子。地址已保存，之后可以按地址找到这个基地。</p> : station && (configure ? <><button className="secondary" onClick={() => setConfigure(false)}>返回网关接入</button><SensorConfigurationWorkspace key={station.id} station={station} gateways={gateways} roles={user.roles} metrics={metrics} /></> : <GatewayOnboardingWorkspace station={station} roles={user.roles} onReady={() => setConfigure(true)} />)}
-      {creating && <GatewayStationCreate preferredOrganization={station?.organizationId} onClose={() => setCreating(false)} onCreated={created => { setStations(rows => [...rows.filter(s => s.id !== created.id), created]); setProvince(''); setCity(''); setDistrict(''); setQuery(''); select(created.id); setCreating(false); setNotice(`基地“${created.name}”已创建并选中。`) }} />}
+      {creating && <GatewayStationCreate roles={user.roles} preferredOrganization={station?.organizationId} onClose={() => setCreating(false)} onCreated={created => { setStations(rows => [...rows.filter(s => s.id !== created.id), created]); setProvince(''); setCity(''); setDistrict(''); setQuery(''); select(created.id); setCreating(false); setNotice(`基地“${created.name}”已创建并选中。`) }} />}
     </>}
   </main>
 }

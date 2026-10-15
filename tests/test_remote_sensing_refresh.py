@@ -362,10 +362,42 @@ def test_a_truncated_band_cannot_be_stretched_into_full_valid_coverage(monkeypat
             job.read_band(scene, "green", (499900, 2000000, 500100, 2000200), (10, 10), crs)
 
 
-def test_known_water_pixels_run_through_analysis_image_and_atomic_install(tmp_path, monkeypatch):
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_known_water_pixels_run_through_analysis_image_and_atomic_install(tmp_path, monkeypatch, dynamic):
     seed_values = store.seeds()
     seed = seed_values["pinggang"]
-    crs = CRS.from_epsg(32649)
+    if dynamic:
+        from huahai_iot import remote_monitoring as monitoring
+
+        station_id = "10000000-0000-0000-0000-000000000001"
+        config = monitoring.configure(
+            {
+                "enabled": True,
+                "bbox_wgs84": monitoring.default_bbox(116.4, 39.9),
+                "ownership_status": "CONFIRMED",
+            },
+            None,
+            116.4,
+            39.9,
+            NOW,
+        )
+        seed_values = store.targets(
+            {
+                "schema_version": 1,
+                "generated_at": store.utc_text(NOW),
+                "stations": [
+                    {
+                        "station_id": station_id,
+                        "name": "北京测试基地",
+                        "longitude": 116.4,
+                        "latitude": 39.9,
+                        "remote_monitoring": config,
+                    }
+                ],
+            }
+        )
+        seed = seed_values[monitoring.job_id(station_id)]
+    crs = CRS.from_epsg(32650 if dynamic else 32649)
     west, south, east, north = transform_bounds("EPSG:4326", crs, *seed["bbox_wgs84"], densify_pts=21)
     west, south = np.floor([west / 20, south / 20]).astype(int) * 20 - 40
     east, north = np.ceil([east / 20, north / 20]).astype(int) * 20 + 40
@@ -401,20 +433,23 @@ def test_known_water_pixels_run_through_analysis_image_and_atomic_install(tmp_pa
             target.scales, target.offsets = (0.0001,), (-0.1,)
         scene["assets"][band] = {"raster:bands": [{"nodata": 0, "scale": 0.0001, "offset": -0.1}]}
     monkeypatch.setattr(job, "asset_url", lambda _, band: str(paths[band]))
-    result = job.analyze(seed, scene)
+    packet = job.build_packet(
+        None, NOW, seed_values, find=lambda current, *_: [scene] if current is seed else []
+    )
+    result = packet["datasets"][0]
     value = result["data"]
     assert value["candidate_count"] == 1
     assert value["water_area_m2"] == 3600 and value["water_area_mu"] == 5.4
     with Image.open(io.BytesIO(base64.b64decode(result["image"]))) as image:
         assert list(image.size) == value["image_size"]
-    state = state_for(seed_values)
-    state["regions"]["pinggang"].update(
-        dataset_id=value["dataset_id"], observed_at=value["observed_at"], status="UPDATED"
-    )
     live = tmp_path / "live"
     live.mkdir()
-    store.install_packet({"state": state, "datasets": [result]}, live, now=NOW)
-    assert store.catalog(live)[0]["water_area_mu"] == 5.4
+    store.install_packet(packet, live, now=NOW, expected_targets=seed_values)
+    loaded = next(item for item in store.catalog(live) if item["dataset_id"] == value["dataset_id"])
+    assert loaded["water_area_mu"] == 5.4
+    if dynamic:
+        assert loaded["job_id"] == monitoring.job_id(station_id)
+        assert loaded["config_revision"] == 1 and loaded["ownership_status"] == "CONFIRMED"
 
 
 def test_unmanaged_existing_catalog_entries_are_preserved(tmp_path, monkeypatch):

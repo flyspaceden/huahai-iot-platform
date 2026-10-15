@@ -1,6 +1,6 @@
 import { channelIdentity } from './channelIdentity'
 import { useRef, useState } from 'react'
-import { remoteDate, remoteNumber, RemoteRefreshStatus, type RemoteSummary } from './RemoteSensing'
+import { remoteDate, remoteNumber, RemoteRefreshStatus, RemoteJobStatus, type RemoteJob, type RemoteSummary } from './RemoteSensing'
 
 type Observation = Record<string, unknown>
 type Metric = { code: number; name: string; unit: string }
@@ -40,9 +40,10 @@ function coverageText(readings: Observation[], emptyStatus: string) {
   return `${recent} 近 1 小时 · ${earlier} 较早${unknown ? ` · ${unknown} 时间待核验` : ''}`
 }
 
-export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false, remote, onOpenRemote, loading = false, refreshError = false, remoteStatus = 'ready' }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string; remote?: RemoteSummary; onOpenRemote?: () => void; loading?: boolean; refreshError?: boolean; remoteStatus?: 'loading' | 'ready' | 'error' }) {
+export default function ScreenCapabilities({ observations, metrics = [], status, unavailableReason, compact = false, remote, onOpenRemote, loading = false, refreshError = false, remoteStatus = 'ready', remoteJob }: { compact?: boolean; observations: Observation[]; metrics?: Metric[]; status?: string; unavailableReason?: string; remote?: RemoteSummary; onOpenRemote?: () => void; loading?: boolean; refreshError?: boolean; remoteStatus?: 'loading' | 'ready' | 'error'; remoteJob?:RemoteJob }) {
   observations = loading ? [] : observations
   remote = loading ? undefined : remote
+  remoteJob = loading ? undefined : remoteJob
   const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
   const availableCount = categoryReadings.filter(category => category.readings.length > 0).length + (remote ? 1 : 0)
   const [manualKey, setManualKey] = useState('soil')
@@ -57,7 +58,7 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
     {refreshError && <p role="status" className="screen-capabilities-intro">状态复核暂不可用，保留本基地上次确认的感知状态。</p>}
     <div className="screen-capability-grid" role="group" aria-label="八类感知能力" aria-busy={loading}>
       {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0 || category.key === 'remote' && Boolean(remote)} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true); if (category.key === 'remote') onOpenRemote?.(); else if (detail.current) detail.current.open = true }}>
-        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : category.key === 'remote' && !loading && remoteStatus !== 'ready' ? remoteStatus === 'loading' ? '读取中' : '读取暂不可用' : coverageText(category.readings, emptyStatus)}</em></span>
+        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : category.key === 'remote' && remoteJob ? remoteJob.status==='WAITING_OWNERSHIP'?'归属待确认':remoteJob.status==='QUEUED'?'已排队获取':'等待合格影像' : category.key === 'remote' && !loading && remoteStatus !== 'ready' ? remoteStatus === 'loading' ? '读取中' : '读取暂不可用' : coverageText(category.readings, emptyStatus)}</em></span>
       </button>)}
     </div>
     <details ref={detail} className="screen-capability-detail" open={compact ? undefined : true}><summary hidden={!compact}>查看{selected.name}观测明细</summary><h3>{selected.name}感知</h3>{selected.key === 'remote' && remote ? <p>影像 {remoteDate(remote.observed_at)} · {remote.candidate_count} 处候选水面 · {remoteNumber(remote.water_area_mu)} 亩。候选待核验，详细结论见遥感弹窗。</p> : selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {
@@ -68,6 +69,7 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
       const detail=[channelIdentity(item),timeText(item)+'（北京）',ageLabel,qualityText(item),sourceText(item)].filter(Boolean).join(' · ')
       return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{detail}</small></li>
     })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</details>
+    {!remote && remoteJob && <div className="rs-capability-summary rs-capability-pending"><RemoteJobStatus job={remoteJob}/><button type="button" onClick={onOpenRemote}>查看遥感任务</button></div>}
     {remote && <div className="rs-capability-summary"><span className="rs-live-dot" aria-hidden="true" /><strong>真实遥感已接入</strong><p>{remote.candidate_count} 处候选 · {remoteNumber(remote.water_area_mu)} 亩可见水面</p><small>影像 {remoteDate(remote.observed_at)} · 候选待核验</small><RemoteRefreshStatus summary={remote}/><button type="button" onClick={onOpenRemote}>查看影像与结论</button></div>}
   </div>
 }

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { adminApi } from './api'
-import RemoteSensingDialog, { useRemoteCatalog, type RemoteSummary } from './RemoteSensing'
+import RemoteSensingDialog, { useRemoteCatalog, type RemoteJob, type RemoteSummary } from './RemoteSensing'
 import ScreenCapabilities from './ScreenCapabilities'
 import ScreenMap from './ScreenMap'
 import { clusterMapPoints } from './MapViewport'
@@ -9,6 +9,24 @@ import { clusterMapPoints } from './MapViewport'
 const summary: RemoteSummary = { dataset_id: 'pinggang', version: 'v1', name: '平冈真实遥感样区', station_id: 'own', association: 'TEMPORARY', ownership_status: 'UNCONFIRMED', observed_at: '2026-10-10T03:11:53Z', source: 'Sentinel-2 L2A', analysis_pixel_m: 20, valid_area_pct: 90.81, candidate_count: 1, water_area_mu: 5.4, water_area_m2: 3600, bbox_wgs84: [111.85,21.68,111.95,21.78], image_size: [100, 100], conclusions: ['影像当日识别有水，候选待核验。'], credit: 'Copernicus Sentinel (2026)' }
 const detail = { ...summary, image_url: '/api/iot/admin/v1/remote-sensing/pinggang/image', features: [{ id: 'water-25', label: 'PG-025', path: 'M10,10 L30,10 L30,30 L10,30 Z', area_m2: 3600, area_mu: 5.4, longitude: 111.9, latitude: 21.73, mndwi: .3, status: 'WATER_OBSERVED', verification: 'UNVERIFIED' }], method: { grid: '20 米分析网格，每像元 400 平方米。' } }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals();vi.useRealTimers() })
+
+const queued:RemoteJob={job_id:'base-10000000000000000000000000000001',station_id:'own',config_revision:1,ownership_status:'UNCONFIRMED',status:'WAITING_OWNERSHIP',message:'范围归属待平台确认，遥感结果仅管理员可见。',last_checked_at:null,next_check_at:null}
+it('shows an enrolled job without lighting data coverage or fetching an absent image',()=>{
+  const read=vi.spyOn(adminApi,'read'),open=vi.fn()
+  render(<><ScreenCapabilities observations={[]} remoteJob={queued} onOpenRemote={open}/><RemoteSensingDialog stationName="新基地" job={queued} onClose={()=>{}}/></>)
+  expect(screen.getByRole('button',{name:/遥感.*归属待确认/})).toHaveAttribute('data-active','false')
+  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 0 类')
+  expect(screen.getByRole('heading',{name:'新基地 塘面识别'})).toBeInTheDocument()
+  expect(document.querySelector('svg image')).toBeNull();expect(read).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'查看遥感任务'}));expect(open).toHaveBeenCalledOnce()
+})
+
+it('removes another base job while loading a changed catalog scope',async()=>{
+  vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[],jobs:[queued]}).mockImplementationOnce(()=>new Promise(()=>{}))
+  function View({scope}:{scope:string}){const result=useRemoteCatalog(true,scope);return <span>{result.jobs.map(job=>job.station_id).join(',')||'no-job'}</span>}
+  const view=render(<View scope="company-a"/>);await screen.findByText('own')
+  view.rerender(<View scope="company-b"/>);expect(screen.queryByText('own')).not.toBeInTheDocument();expect(screen.getByText('no-job')).toBeInTheDocument()
+})
 
 it('keeps coincident and transitive nearby bases individually selectable', () => {
   const points = [{id:'a',x:1,y:1},{id:'b',x:1,y:1},{id:'c',x:15,y:1},{id:'d',x:60,y:1}]

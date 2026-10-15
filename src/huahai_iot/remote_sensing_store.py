@@ -6,8 +6,11 @@ import json
 import math
 import os
 import re
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from . import remote_monitoring as monitoring
 
 SEED_ROOT = Path(__file__).parents[1] / "huahai_iot_admin/data/remote_sensing"
 LIVE_ROOT = Path("/var/lib/huahai-remote-sensing")
@@ -31,11 +34,14 @@ def utc_text(value):
 
 
 def dataset_region(dataset_id):
-    if not isinstance(dataset_id, str) or not re.fullmatch(
-        r"(?:pinggang|maoming)-[a-z0-9-]{8,64}", dataset_id
-    ):
+    match = (
+        re.fullmatch(r"(pinggang|maoming|base-[0-9a-f]{32})-[a-z0-9-]{8,80}", dataset_id)
+        if isinstance(dataset_id, str)
+        else None
+    )
+    if not match:
         raise ValueError("Invalid remote dataset id")
-    return dataset_id.split("-", 1)[0]
+    return match[1]
 
 
 def read_json(path):
@@ -46,7 +52,22 @@ def read_json(path):
 
 def validate_dataset(value, seed):
     ident = value["dataset_id"]
-    dataset_region(ident)
+    region = dataset_region(ident)
+    if region.startswith("base-"):
+        if monitoring.job_id(value["station_id"]) != region or value.get("job_id") != region:
+            raise ValueError("Remote base identity differs")
+        revision = value.get("config_revision")
+        if (
+            type(revision) is not int
+            or revision < 1
+            or not re.fullmatch(region + rf"-r{revision}-[0-9]{{8}}-[0-9a-f]{{8}}", ident)
+        ):
+            raise ValueError("Remote base version differs")
+        confirmed = value["ownership_status"] == "CONFIRMED"
+        if value["association"] != ("BASE_CLIPPED" if confirmed else "TEMPORARY") or value["visibility"] != (
+            "BASE" if confirmed else "PLATFORM_ONLY"
+        ):
+            raise ValueError("Remote base visibility differs")
     if any(
         value[key] != seed[key]
         for key in (
@@ -59,6 +80,10 @@ def validate_dataset(value, seed):
         )
     ):
         raise ValueError("Remote base binding or method scope changed")
+    if value.get("job_id") != seed.get("job_id") or value.get("config_revision") != seed.get(
+        "config_revision"
+    ):
+        raise ValueError("Remote configuration revision changed")
     timestamp(value["observed_at"])
     if value["image_file"] != ident + ".webp":
         raise ValueError("Remote image must match its immutable dataset")
@@ -106,13 +131,79 @@ def seeds(seed_root=SEED_ROOT):
     return {key: read_json(seed_root / (ident + ".json")) for key, ident in SEEDS.items()}
 
 
-def load_dataset(ident, root=LIVE_ROOT, seed_root=SEED_ROOT):
+def targets(registry=None, seed_root=SEED_ROOT):
+    initial = seeds(seed_root)
+    if registry is None:
+        return initial
+    if (
+        registry.get("schema_version") != 1
+        or not isinstance(registry.get("stations"), list)
+        or len(registry["stations"]) > 1000
+    ):
+        raise ValueError("Invalid monitoring registry")
+    timestamp(registry["generated_at"])
+    configured = set()
+    result = dict(initial)
+    for station in registry["stations"]:
+        ident = monitoring.job_id(station["station_id"])
+        if ident in configured:
+            raise ValueError("Duplicate monitoring base")
+        configured.add(ident)
+        config = monitoring.validate_configuration(
+            station["remote_monitoring"], station["longitude"], station["latitude"]
+        )
+        for key, seed in initial.items():
+            if seed["station_id"] == station["station_id"]:
+                result.pop(key, None)
+        if not config["enabled"]:
+            continue
+        confirmed = config["ownership_status"] == "CONFIRMED"
+        value = deepcopy(initial["pinggang"])
+        # 基地名称在页面实时显示，改名不应改变重试中同一影像的不可变内容。
+        value.update(
+            dataset_id=None,
+            job_id=ident,
+            config_revision=config["revision"],
+            station_id=station["station_id"],
+            name="基地遥感监测范围",
+            association="BASE_CLIPPED" if confirmed else "TEMPORARY",
+            ownership_status=config["ownership_status"],
+            visibility="BASE" if confirmed else "PLATFORM_ONLY",
+            bbox_wgs84=config["bbox_wgs84"],
+            observed_at=None,
+            features=[],
+            candidate_count=0,
+            water_area_m2=0,
+            water_area_mu=0,
+            valid_area_pct=0,
+        )
+        value.pop("version", None)
+        value["conclusions"] = [
+            "监测范围内的候选水面尚待影像分析。",
+            "候选塘口用途仍需现场核验。",
+            "该范围来自基地档案配置，归属确认与塘口识别分别记录。",
+        ]
+        result[ident] = value
+    return result
+
+
+def load_dataset(ident, root=LIVE_ROOT, seed_root=SEED_ROOT, expected=None):
     region = dataset_region(ident)
-    directory = seed_root if ident == SEEDS[region] else root / "datasets"
+    directory = seed_root if ident == SEEDS.get(region) else root / "datasets"
     value = read_json(directory / (ident + ".json"))
     if value["dataset_id"] != ident:
         raise ValueError("Remote dataset id differs")
-    validate_dataset(value, seeds(seed_root)[region])
+    if region.startswith("base-"):
+        bbox = value["bbox_wgs84"]
+        monitoring.validate_request(
+            {"bbox_wgs84": bbox, "enabled": True, "ownership_status": value["ownership_status"]},
+            (bbox[0] + bbox[2]) / 2,
+            (bbox[1] + bbox[3]) / 2,
+        )
+        baseline = expected or value
+    else:
+        baseline = seeds(seed_root)[region]
+    validate_dataset(value, baseline)
     image = directory / value["image_file"]
     if image.is_symlink() or not image.is_file():
         raise ValueError("Remote image missing")
@@ -120,13 +211,31 @@ def load_dataset(ident, root=LIVE_ROOT, seed_root=SEED_ROOT):
 
 
 def validate_state(state):
-    if state.get("schema_version") != 1 or set(state["regions"]) != set(SEEDS):
+    if (
+        state.get("schema_version") not in (1, 2)
+        or not isinstance(state.get("regions"), dict)
+        or len(state["regions"]) > 1002
+    ):
         raise ValueError("Invalid remote refresh state")
+    if state["schema_version"] == 1 and set(state["regions"]) != set(SEEDS):
+        raise ValueError("Invalid legacy remote state")
+    if len(json_bytes(state)) > MAX_JSON:
+        raise ValueError("Remote current state exceeds its bound")
     for region, row in state["regions"].items():
-        if dataset_region(row["dataset_id"]) != region or row["status"] not in STATUSES:
+        if not re.fullmatch(r"pinggang|maoming|base-[0-9a-f]{32}", region) or row["status"] not in STATUSES:
             raise ValueError("Invalid remote refresh region")
+        if region.startswith("base-") and (
+            type(row.get("config_revision")) is not int or row["config_revision"] < 1
+        ):
+            raise ValueError("Invalid monitoring revision")
+        if row["dataset_id"] is None:
+            if not region.startswith("base-") or row["observed_at"] is not None or row["status"] == "UPDATED":
+                raise ValueError("Invalid pending monitoring state")
+        elif dataset_region(row["dataset_id"]) != region:
+            raise ValueError("Invalid remote refresh dataset")
         checked, due = timestamp(row["checked_at"]), timestamp(row["next_check_at"])
-        timestamp(row["observed_at"])
+        if row["observed_at"] is not None:
+            timestamp(row["observed_at"])
         if due <= checked or not isinstance(row["message"], str) or len(row["message"]) > 240:
             raise ValueError("Invalid remote refresh cadence")
     return state
@@ -142,9 +251,14 @@ def load_state(root=LIVE_ROOT):
 def catalog(root=LIVE_ROOT, seed_root=SEED_ROOT):
     state = load_state(root)
     result = []
-    for region, initial in SEEDS.items():
-        row = state["regions"][region] if state else None
-        value = load_dataset(row["dataset_id"] if row else initial, root, seed_root)
+    for region in dict.fromkeys([*SEEDS, *(state["regions"] if state else [])]):
+        row = state["regions"].get(region) if state else None
+        if row and row["dataset_id"] is None:
+            continue
+        ident = row["dataset_id"] if row else SEEDS.get(region)
+        if ident is None:
+            continue
+        value = load_dataset(ident, root, seed_root)
         result.append(
             value
             | {
@@ -212,8 +326,8 @@ def immutable_file(path, data):
         sync_directory(path.parent)
 
 
-def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None):
-    """只接受两处既有绑定的完整结果；失败不移动当前指针。"""
+def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None, expected_targets=None):
+    """只接受当前基地配置对应的结果；失败不移动当前指针。"""
     now = now or datetime.now(UTC)
     if (
         not root.is_dir()
@@ -222,15 +336,42 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None):
     ):
         raise ValueError("Remote store must not contain symlink directories")
     state = validate_state(packet["state"])
-    initial = seeds(seed_root)
+    initial = expected_targets if expected_targets is not None else seeds(seed_root)
     previous = load_state(root)
-    if len(packet["datasets"]) > len(SEEDS):
+    if previous and any(
+        key in initial
+        and row.get("config_revision") == initial[key].get("config_revision")
+        and key not in state["regions"]
+        for key, row in previous["regions"].items()
+    ):
+        raise ValueError("Existing remote state cannot be omitted")
+    if len(packet["datasets"]) > len(initial) or not set(state["regions"]).issubset(initial):
         raise ValueError("Too many remote datasets")
     supplied = {}
+    checks = {}
+    if not isinstance(packet.get("checks", []), list) or len(packet.get("checks", [])) > 8:
+        raise ValueError("Too many remote check records")
+    for check in packet.get("checks", []):
+        ident = digest(json_bytes(check))
+        row = state["regions"].get(check["region"])
+        if (
+            not row
+            or ident != row.get("evidence_id")
+            or check["checked_at"] != row["checked_at"]
+            or check["config_revision"] != row.get("config_revision")
+            or not isinstance(check["scenes"], list)
+            or len(check["scenes"]) > 32
+        ):
+            raise ValueError("Remote check evidence differs")
+        checks[ident] = check
+    if len(checks) > 8:
+        raise ValueError("Too many remote check records")
     for entry in packet["datasets"]:
         value = entry["data"]
         ident = value["dataset_id"]
         region = dataset_region(ident)
+        if region not in initial:
+            raise ValueError("Unknown monitoring base")
         if ident != state["regions"][region]["dataset_id"] or ident in supplied:
             raise ValueError("Unexpected remote dataset")
         validate_dataset(value, initial[region])
@@ -246,28 +387,49 @@ def install_packet(packet, root=LIVE_ROOT, seed_root=SEED_ROOT, now=None):
             raise ValueError("Remote source evidence differs")
         supplied[ident] = (value, image, entry["evidence"])
     for region, row in state["regions"].items():
-        old = previous["regions"][region] if previous else None
+        old = previous["regions"].get(region) if previous else None
+        target = initial[region]
+        if row.get("config_revision") != target.get("config_revision"):
+            raise ValueError("Stale monitoring configuration")
+        if old and old.get("config_revision") != target.get("config_revision"):
+            old = None
         if timestamp(row["checked_at"]) > now + timedelta(minutes=5):
             raise ValueError("Remote check is in the future")
         if old and timestamp(row["checked_at"]) < timestamp(old["checked_at"]):
             raise ValueError("Stale remote publication")
+        evidence_id = row.get("evidence_id")
+        if evidence_id is not None and (
+            not isinstance(evidence_id, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", evidence_id)
+            or evidence_id not in checks
+            and not (root / "evidence" / ("attempt-" + evidence_id + ".json")).is_file()
+        ):
+            raise ValueError("Remote check evidence is missing")
+        if row["dataset_id"] is None:
+            if old and old["dataset_id"] is not None:
+                raise ValueError("Existing remote imagery cannot be cleared")
+            continue
         value = (
             supplied[row["dataset_id"]][0]
             if row["dataset_id"] in supplied
-            else load_dataset(row["dataset_id"], root, seed_root)
+            else load_dataset(row["dataset_id"], root, seed_root, target)
         )
-        current = load_dataset(old["dataset_id"], root, seed_root) if old else initial[region]
+        current = (
+            load_dataset(old["dataset_id"], root, seed_root, target) if old and old["dataset_id"] else target
+        )
         if timestamp(row["observed_at"]) != timestamp(value["observed_at"]):
             raise ValueError("Remote state and imagery date differ")
         if (
-            timestamp(value["observed_at"]) < timestamp(current["observed_at"])
-            or timestamp(value["observed_at"]) > now
-        ):
+            current["observed_at"] is not None
+            and timestamp(value["observed_at"]) < timestamp(current["observed_at"])
+        ) or timestamp(value["observed_at"]) > now:
             raise ValueError("Remote imagery date moved backwards or into the future")
     for ident, (value, image, evidence) in supplied.items():
         immutable_file(root / "datasets" / (ident + ".webp"), image)
         immutable_file(root / "datasets" / (ident + ".json"), json_bytes(value))
         immutable_file(root / "evidence" / (ident + ".json"), json_bytes(evidence))
+    for ident, evidence in checks.items():
+        immutable_file(root / "evidence" / ("attempt-" + ident + ".json"), json_bytes(evidence))
     immutable_file(root / "evidence" / ("check-" + digest(json_bytes(state)) + ".json"), json_bytes(state))
     atomic_json(root / "current.json", state)
     return {"status": "PUBLISHED", "state_sha256": digest(json_bytes(state))}

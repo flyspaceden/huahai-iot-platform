@@ -15,6 +15,8 @@ from datetime import datetime
 from typing import Any, TypeVar
 from uuid import uuid4
 
+from huahai_iot.remote_monitoring import configure as configure_remote
+
 from .models import (
     ChangeRequestRecord,
     ChangeRequestReview,
@@ -371,6 +373,7 @@ class Phase2MetadataMixin:
         latitude: float | None,
         longitude: float | None,
         address_detail: str | None = None,
+        remote_monitoring: dict | None = None,
         command: WriteCommand,
     ) -> WriteResult:
         def operation() -> StationRecord:
@@ -398,6 +401,13 @@ class Phase2MetadataMixin:
                 address_detail=address_detail,
                 latitude=latitude,
                 longitude=longitude,
+                remote_monitoring=(
+                    configure_remote(
+                        remote_monitoring, None, longitude, latitude, command.audit_event.occurred_at
+                    )
+                    if remote_monitoring
+                    else None
+                ),
             )
             self._stations[item.station_id] = item
             return item
@@ -417,7 +427,16 @@ class Phase2MetadataMixin:
             if item is None:
                 raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
             self._version_guard(item.version, expected_version)
-            updated = replace(item, version=item.version + 1, **changes)
+            updated_changes = dict(changes)
+            if "remote_monitoring" in updated_changes:
+                updated_changes["remote_monitoring"] = configure_remote(
+                    updated_changes["remote_monitoring"],
+                    item.remote_monitoring,
+                    updated_changes.get("longitude", item.longitude),
+                    updated_changes.get("latitude", item.latitude),
+                    command.audit_event.occurred_at,
+                )
+            updated = replace(item, version=item.version + 1, **updated_changes)
             self._stations[item.station_id] = updated
             return updated
 

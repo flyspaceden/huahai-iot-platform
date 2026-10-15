@@ -49,7 +49,10 @@ it('没有基地也可新建，联动地址保存并选中，保留默认未启�
   fireEvent.click(await screen.findByRole('button', { name: '使用区域定位（待核验）' }))
   fireEvent.click(screen.getByRole('button', { name: '创建基地' }));fireEvent.click(screen.getByRole('button', { name: '正在创建…' }))
   expect(mutate).toHaveBeenCalledTimes(1)
-  expect(mutate.mock.calls[0][2]).toEqual({ organization_id: 'org', name: '新养殖场', station_type: 'AQUACULTURE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘', longitude:Number(gcjToWgs([112.01,21.86])[0].toFixed(6)), latitude:Number(gcjToWgs([112.01,21.86])[1].toFixed(6)) })
+  expect(mutate.mock.calls[0][2]).toEqual({ organization_id: 'org', name: '新养殖场', station_type: 'AQUACULTURE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘', longitude:Number(gcjToWgs([112.01,21.86])[0].toFixed(6)), latitude:Number(gcjToWgs([112.01,21.86])[1].toFixed(6)), remote_monitoring:expect.objectContaining({enabled:true,ownership_status:'UNCONFIRMED',bbox_wgs84:expect.any(Array)}) })
+  const [west,south,east,north]=mutate.mock.calls[0][2].remote_monitoring.bbox_wgs84
+  expect(west).toBeLessThan(mutate.mock.calls[0][2].longitude);expect(east).toBeGreaterThan(mutate.mock.calls[0][2].longitude)
+  expect(south).toBeLessThan(mutate.mock.calls[0][2].latitude);expect(north).toBeGreaterThan(mutate.mock.calls[0][2].latitude)
   await act(async () => finish({ station_id: 'new', station_code: 'NEW', organization_id: 'org', name: '新养殖场', status: 'INACTIVE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘', longitude:Number(gcjToWgs([112.01,21.86])[0].toFixed(6)), latitude:Number(gcjToWgs([112.01,21.86])[1].toFixed(6)) }))
   expect(screen.getByRole('combobox', { name: '所属基地' })).toHaveTextContent('新养殖场')
   expect(screen.getByText(/尚未启用/)).toBeInTheDocument();expect(screen.queryByText('接入基地：新养殖场')).not.toBeInTheDocument()

@@ -3,14 +3,15 @@ import type { ReactNode } from 'react'
 import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
 import './asset-workspace.css'
-import StationAddressFields from './StationAddressFields'
+import StationAddressFields, {type Address} from './StationAddressFields'
 import StationLocationPicker from './StationLocationPicker'
 import StationStatusToggle from './StationStatusToggle'
+import { defaultMonitoring, monitoringRequest, validMonitoring, type RemoteMonitoring } from './remoteMonitoring'
 
 type Kind = 'stations' | 'gateways' | 'sensors' | 'batches'
 type Option = { value: string; label: string }
 type Field = { key: string; label: string; required?: boolean; type?: 'number' | 'datetime-local'; options?: Option[]; hint?: string; min?: number; max?: number; integer?: boolean }
-type Item = { status?: string; key: string; label: string; stationCode: string; version?: number; values: Record<string, string>; cells: string[] }
+type Item = { remote?: RemoteMonitoring; status?: string; key: string; label: string; stationCode: string; version?: number; values: Record<string, string>; cells: string[] }
 const labels: Record<Kind, string> = { stations: '基地', gateways: '网关', sensors: '传感器', batches: '生产批次' }
 const states: Record<string, string> = { ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中', PENDING: '待激活', QUARANTINED: '已隔离', REVOKED: '已撤销', FAULT: '故障', CALIBRATION_DUE: '待标定' }
 const sources: Record<string, string> = { DEVICE: '现场设备', TEST_GENERATOR: '测试生成数据', ADMIN_MANAGED: '管理建档', MANUAL: '人工录入', UNKNOWN: '来源待补充', UNAVAILABLE: '当前不适用', LAB: '实验室', LEGACY_IMPORT: '历史导入' }
@@ -60,7 +61,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const canManage = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
   const canCreate = !historical && canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
-  const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
+  const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ remote:s.remoteMonitoring, key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), address_detail: value(s.addressDetail), latitude: value(s.latitude), longitude: value(s.longitude) },
     cells: [s.organization, [s.province, s.city, s.district, s.addressDetail].filter(Boolean).join(' / ') || '地址未填写', states[s.status] ?? s.status, sources[s.source] ?? '来源待补充'] })) : kind === 'gateways' ? data.gateways.map(g => ({ key: g.code, label: g.name || g.code, stationCode: g.stationCode, version: g.version,
     values: { station_id: value(g.stationId), serial_no: g.serialNo === '—' ? '' : g.serialNo },
@@ -82,7 +83,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     </tbody></table></div>
     {!filtered.length && <p className="boundary-note">当前范围没有匹配的{labels[kind]}。可以调整筛选；有权限的人员可新建档案。</p>}
     <div className="asset-pagination"><button className="secondary" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</button><span>第 {shownPage + 1} / {maxPage + 1} 页</span><button className="secondary" disabled={shownPage === maxPage} onClick={() => setPage(shownPage + 1)}>下一页</button></div>
-    {editing && <AssetEditor kind={kind} item={editing} data={data} currentStationCode={currentStationCode} onClose={() => setEditing(null)} onSaved={message => { setNotice(message); setEditing(null); onRefresh() }} />}
+    {editing && <AssetEditor canConfirm={roles.includes('PLATFORM_SUPER_ADMIN')} kind={kind} item={editing} data={data} currentStationCode={currentStationCode} onClose={() => setEditing(null)} onSaved={message => { setNotice(message); setEditing(null); onRefresh() }} />}
     {advanced && maintenance && <AssetDialog title="状态与高级维护" onClose={() => setAdvanced(null)}><p>以下仅针对当前选中对象。认证、标定及审批规则保持不变。</p>{maintenance(advanced)}</AssetDialog>}
   </section>
 }
@@ -111,10 +112,12 @@ export function AssetDialog({ title, onClose, children }: { title: string; onClo
   return <div className="drawer-layer"><aside ref={ref} tabIndex={-1} className="evidence-drawer asset-editor" role="dialog" aria-modal="true" aria-label={title}><header className="drawer-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label="关闭编辑" onClick={onClose}>×</button></header>{children}</aside></div>
 }
 
-function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved }: { kind: Kind; item: Item | 'new'; data: AdminSnapshot; currentStationCode?: string; onClose: () => void; onSaved: (message: string) => void }) {
+function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, canConfirm = false }: { kind: Kind; item: Item | 'new'; data: AdminSnapshot; currentStationCode?: string; onClose: () => void; onSaved: (message: string) => void; canConfirm?: boolean }) {
   const addressListId = useId()
   const [manualAddress, setManualAddress] = useState(false)
   const creating = item === 'new'
+  const [monitoring,setMonitoring]=useState<RemoteMonitoring|undefined>(creating ? undefined : item.remote)
+  const [monitoringRequested,setMonitoringRequested]=useState(creating || Boolean(item.remote))
   const initial = creating ? { station_id: value(data.stations.find(s => s.code === currentStationCode)?.id), organization_id: data.organizations.length === 1 ? data.organizations[0].id : '' } : item.values
   const [values, setValues] = useState<Record<string, string>>(initial)
   const [dirty, setDirty] = useState(false)
@@ -128,6 +131,14 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved }:
   const stations = data.stations.filter(s => s.id).map(s => ({ value: s.id!, label: s.name }))
   const gatewayOptions = data.gateways.filter(g => g.id && g.stationId === values.station_id).map(g => ({ value: g.id!, label: `${g.code}（${g.serialNo}）` }))
   const selectedMetric = data.protocolMetrics.find(m => m.code === values.metric_code)
+  const changeAddress=(address:Address)=>{
+    setDirty(true)
+    const next={...values,...address},keys=['province','city','district','address_detail'] as const
+    if(keys.every(key=>(next[key]??'').trim()===(values[key]??'').trim())){setValues(next);return}
+    const restored=!creating && keys.every(key=>(next[key]??'').trim()===(item.values[key]??'').trim())
+    setMonitoring(restored?item.remote:undefined)
+    setValues({...next,latitude:restored?item.values.latitude??'':'',longitude:restored?item.values.longitude??'':''})
+  }
   const addressValues = (key: 'province' | 'city' | 'district') => Array.from(new Set(data.stations.filter(s => (key === 'province' || s.province === values.province) && (key !== 'district' || s.city === values.city)).map(s => s[key]).filter((v): v is string => Boolean(v))))
   const fields: Field[] = kind === 'stations' ? [
     ...(creating ? [{ key: 'organization_id', label: '经营主体', required: true, options: data.organizations.map(o => ({ value: o.id, label: o.name })) }] : []),
@@ -167,6 +178,10 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved }:
         const date = new Date(v); if (Number.isNaN(date.getTime())) { setError(`${f.label}格式不正确`); return }; payload[f.key] = date.toISOString()
       } else payload[f.key] = v
     }
+    if (kind === 'stations' && monitoring) {
+      if (!values.latitude?.trim() || !values.longitude?.trim() || !validMonitoring(monitoring,Number(values.longitude),Number(values.latitude))) {setError('请调整监测范围：需包含基地位置，东西和南北跨度均为0.2至20公里。');return}
+      if (creating || !item.remote || JSON.stringify(monitoringRequest(monitoring))!==JSON.stringify(monitoringRequest(item.remote))) payload.remote_monitoring=monitoringRequest(monitoring)
+    }
     if (kind === 'sensors') delete payload.station_id
     if (!creating && !Object.keys(payload).length) { setError('没有需要保存的修改'); return }
     if (!creating && !item.version) { setError('对象版本不可用，请刷新'); return }
@@ -186,7 +201,7 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved }:
     <p className="boundary-note">{creating ? '编号由系统生成；无需填写数据库 ID。' : '已带入当前资料，仅提交你修改的字段。'}{kind === 'gateways' && '固件与在线信息需设备认证后核验；当前不提供一键联网。'}</p>
     {kind === 'stations' && <p>省市区可以逐级选择；选项未包含的现行地区可手动补充。详细地址填写乡镇、村名、道路或门牌；地图选点后由系统记录位置。</p>}
     {uncertain && <p role="status">上次保存结果尚未确认，已暂时锁定内容。请用相同内容重试，或关闭后先核对列表。</p>}
-    <form onSubmit={submit}><fieldset disabled={busy || uncertain} className="asset-fields"><div className="mutation-grid">{fields.filter(f => kind !== 'stations' || !['province','city','district','address_detail','latitude','longitude'].includes(f.key)).map(f => <label key={f.key}>{f.label}{f.required ? ' *' : ''}{f.options ? <select aria-label={f.label} required={f.required} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'station_id' ? { gateway_id: '' } : {}) })) }}><option value="">请选择</option>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input aria-label={f.label} list={['province','city','district'].includes(f.key) ? `${addressListId}-${f.key}` : undefined} required={f.required} type={f.type ?? 'text'} step={f.integer ? 1 : 'any'} min={f.min} max={f.max} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'province' ? { city: '', district: '' } : f.key === 'city' ? { district: '' } : {}) })) }} />}{f.hint && <small>{f.hint}</small>}</label>)}</div>{kind === 'stations' && <StationAddressFields value={values} onChange={address => { setDirty(true); setValues(v => { const next = { ...v, ...address }; const keys = ['province','city','district','address_detail'] as const; if (keys.every(key => (next[key] ?? '').trim() === (v[key] ?? '').trim())) return next; const restored = !creating && keys.every(key => (next[key] ?? '').trim() === (item.values[key] ?? '').trim()); return { ...next, latitude: restored ? item.values.latitude ?? '' : '', longitude: restored ? item.values.longitude ?? '' : '' } }) }} manual={manualAddress} onManualChange={setManualAddress} required={creating} />}{kind === 'stations' && <StationLocationPicker disabled={busy || uncertain} value={values} onChange={position => { setDirty(true); setValues(v => ({ ...v, ...position })) }} />}{kind === 'stations' && (['province','city','district'] as const).map(key => <datalist key={key} id={`${addressListId}-${key}`}>{addressValues(key).map(address => <option key={address} value={address} />)}</datalist>)}</fieldset>
+    <form onSubmit={submit}><fieldset disabled={busy || uncertain} className="asset-fields"><div className="mutation-grid">{fields.filter(f => kind !== 'stations' || !['province','city','district','address_detail','latitude','longitude'].includes(f.key)).map(f => <label key={f.key}>{f.label}{f.required ? ' *' : ''}{f.options ? <select aria-label={f.label} required={f.required} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'station_id' ? { gateway_id: '' } : {}) })) }}><option value="">请选择</option>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input aria-label={f.label} list={['province','city','district'].includes(f.key) ? `${addressListId}-${f.key}` : undefined} required={f.required} type={f.type ?? 'text'} step={f.integer ? 1 : 'any'} min={f.min} max={f.max} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'province' ? { city: '', district: '' } : f.key === 'city' ? { district: '' } : {}) })) }} />}{f.hint && <small>{f.hint}</small>}</label>)}</div>{kind === 'stations' && <StationAddressFields value={values} onChange={changeAddress} manual={manualAddress} onManualChange={setManualAddress} required={creating} />}{kind === 'stations' && <StationLocationPicker disabled={busy || uncertain} value={values} monitoring={monitoring} canConfirm={canConfirm} onMonitoringChange={next=>{setDirty(true);setMonitoringRequested(true);setMonitoring(next)}} onChange={position => { setDirty(true); setValues(v => ({ ...v, ...position }));setMonitoring(previous=>monitoringRequested ? {...defaultMonitoring(Number(position.longitude),Number(position.latitude)),enabled:previous?.enabled??true} : undefined) }} />}{kind === 'stations' && (['province','city','district'] as const).map(key => <datalist key={key} id={`${addressListId}-${key}`}>{addressValues(key).map(address => <option key={address} value={address} />)}</datalist>)}</fieldset>
     {error && <p role="alert" className="form-error">{error}</p>}<div className="drawer-actions"><button type="button" className="secondary" disabled={busy} onClick={dismiss}>取消</button><button className="primary" disabled={busy} type="submit">{busy ? '正在保存…' : creating ? '创建档案' : '保存修改'}</button></div></form>
   </AssetDialog>
 }

@@ -22,7 +22,7 @@ const provinceKey = (name: string) =>
   name.replace(/壮族自治区|维吾尔自治区|回族自治区|特别行政区|自治区|省|市/g, '')
 
 export type RemoteArea = { dataset_id: string; name: string; bbox_wgs84: number[] }
-type MapProps = { stations: MappedStation[]; scope: 'platform' | 'company' | 'base'; selectedStationId?: string; onSelect?: (id: string) => void; onOpenRemote?: (id: string) => void; remoteStationIds?: Set<string>; remoteAreas?: RemoteArea[]; onOpenRemoteArea?: (id: string) => void }
+type MapProps = { stations: MappedStation[]; scope: 'platform' | 'company' | 'base'; selectedStationId?: string; onSelect?: (id: string) => void; onOpenRemote?: (id: string) => void; remoteStationIds?: Set<string>; remotePendingStationIds?: Set<string>; remoteAreas?: RemoteArea[]; onOpenRemoteArea?: (id: string) => void }
 
 export function RegionDirectory({ stations, scope, selectedStationId, onSelect }: MapProps) {
   const [internalId, setInternalId] = useState(stations[0]?.station_id ?? '')
@@ -62,8 +62,8 @@ export function RegionDirectory({ stations, scope, selectedStationId, onSelect }
   </div>
 }
 
-export default function ScreenMap({ stations, scope, selectedStationId, onSelect, onOpenRemote, remoteStationIds, remoteAreas, onOpenRemoteArea }: MapProps) {
+export default function ScreenMap({ stations, scope, selectedStationId, onSelect, onOpenRemote, remoteStationIds, remotePendingStationIds, remoteAreas, onOpenRemoteArea }: MapProps) {
   return GeographicMap
-    ? <Suspense fallback={<p role="status">正在加载授权基地地图…</p>}><GeographicMap stations={stations} scope={scope} selectedStationId={selectedStationId} onSelect={onSelect} onOpenRemote={onOpenRemote} remoteStationIds={remoteStationIds} remoteAreas={remoteAreas} onOpenRemoteArea={onOpenRemoteArea} /></Suspense>
+    ? <Suspense fallback={<p role="status">正在加载授权基地地图…</p>}><GeographicMap stations={stations} scope={scope} selectedStationId={selectedStationId} onSelect={onSelect} onOpenRemote={onOpenRemote} remoteStationIds={remoteStationIds} remotePendingStationIds={remotePendingStationIds} remoteAreas={remoteAreas} onOpenRemoteArea={onOpenRemoteArea} /></Suspense>
     : <RegionDirectory stations={stations} scope={scope} selectedStationId={selectedStationId} onSelect={onSelect} />
 }

@@ -180,11 +180,18 @@ def install_screen_routes(
 
     from .remote_sensing import install_remote_sensing_routes
 
+    def remote_station(user, roles, station_id):
+        station = get_station(station_id)
+        return station if station is not None and visible(user, roles, station) else None
+
+    def remote_stations(user, roles):
+        organizations = {o.organization_id: o for o in call(repo.list_organizations)}
+        return [s for s in call(repo.list_stations) if visible(user, roles, s, organizations=organizations)]
+
     install_remote_sensing_routes(
         app, actor=actor, reply=reply, fail=fail,
-        station_for_dataset=lambda user, roles, station_id: (
-            (station := get_station(station_id)) is not None and visible(user, roles, station)
-        ),
+        station_for_dataset=remote_station,
+        stations_for_jobs=remote_stations,
     )
 
     def station_json(station):

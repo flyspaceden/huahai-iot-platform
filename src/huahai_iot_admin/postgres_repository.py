@@ -163,6 +163,11 @@ _STATUS_BY_REASON: dict[str, int] = {
     "SCOPE_FORBIDDEN": 403,
     "RESOURCE_NOT_FOUND": 404,
     "REQUEST_INVALID": 422,
+    "REMOTE_MONITORING_INVALID": 422,
+    "REMOTE_RANGE_INVALID": 422,
+    "REMOTE_RANGE_SIZE_INVALID": 422,
+    "REMOTE_LOCATION_OUTSIDE_RANGE": 422,
+    "REMOTE_CONFIRMATION_FORBIDDEN": 403,
     "CONFIG_METRIC_STATION_MISMATCH": 422,
     "CONFIG_METRIC_UNAVAILABLE": 422,
     "CONFIG_METRIC_UNIT_MISMATCH": 422,
@@ -712,6 +717,7 @@ class _PostgresAdminCore:
             demo_capabilities=(
                 value["demo_capabilities"] if isinstance(value.get("demo_capabilities"), list) else []
             ),
+            remote_monitoring=value.get("remote_monitoring"),
         )
 
     @staticmethod
@@ -1135,6 +1141,23 @@ class _PostgresAdminCore:
         if values.get("address_detail") is not None:
             params = params[:-1] + (values["address_detail"], params[-1])
             statement = "SELECT admin_rpc.create_station(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+        if values.get("remote_monitoring") is not None:
+            params = (
+                organization_id,
+                values["station_code"],
+                values["name"],
+                values["station_type"],
+                values.get("subtype"),
+                values.get("province"),
+                values.get("city"),
+                values.get("district"),
+                values.get("latitude"),
+                values.get("longitude"),
+                values.get("address_detail"),
+                Jsonb(values["remote_monitoring"]),
+                self._command(command),
+            )
+            statement = "SELECT admin_rpc.create_station(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
         value = self._protected_rpc(
             "station.create",
             statement,

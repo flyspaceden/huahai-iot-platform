@@ -4,6 +4,7 @@ import { adminApi } from './api'
 import { readAuthorizedCollection } from './api/http'
 import StationAddressFields from './StationAddressFields'
 import StationLocationPicker from './StationLocationPicker'
+import { defaultMonitoring, monitoringRequest, validMonitoring, type RemoteMonitoring } from './remoteMonitoring'
 
 export type GatewayStation = { id: string; code: string; name: string; organizationId: string; status?: string; province?: string; city?: string; district?: string; address_detail?: string }
 type Row = Record<string, unknown>
@@ -23,14 +24,15 @@ const message = (error: unknown) => {
   return '基地创建未完成，请核对资料后重试。'
 }
 
-export default function GatewayStationCreate({ preferredOrganization, onCreated, onClose }: {
-  preferredOrganization?: string; onCreated: (station: GatewayStation) => void; onClose: () => void;
+export default function GatewayStationCreate({ preferredOrganization, onCreated, onClose, roles = [] }: {
+  preferredOrganization?: string; onCreated: (station: GatewayStation) => void; onClose: () => void; roles?: string[];
 }) {
   const [organizations, setOrganizations] = useState<Array<{ id: string; name: string }>>([])
   const [values, setValues] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [uncertain, setUncertain] = useState(false)
   const [manualAddress, setManualAddress] = useState(false)
+  const [monitoring,setMonitoring]=useState<RemoteMonitoring>()
   const [loadAttempt, setLoadAttempt] = useState(0)
   const alive = useRef(true), locked = useRef(false), retry = useRef<{ body: string; key: string } | null>(null)
   useEffect(() => {
@@ -60,6 +62,10 @@ export default function GatewayStationCreate({ preferredOrganization, onCreated,
       const value = Number(values[field]), limit = field === 'latitude' ? 90 : 180
       if (!Number.isFinite(value) || Math.abs(value) > limit) { setError('定位结果无效，请重新在地图上选择位置。'); return }
       payload[field] = value
+    }
+    if (monitoring) {
+      if(!validMonitoring(monitoring,Number(values.longitude),Number(values.latitude))){setError('监测范围需包含基地位置，跨度为0.2至20公里。');return}
+      payload.remote_monitoring=monitoringRequest(monitoring)
     }
     const body = JSON.stringify(payload)
     if (!retry.current || retry.current.body !== body) retry.current = { body, key: crypto.randomUUID() }
@@ -91,7 +97,7 @@ export default function GatewayStationCreate({ preferredOrganization, onCreated,
         <label>基地名称 *<input aria-label="基地名称" required maxLength={256} value={values.name ?? ''} onChange={e => setValues(v => ({ ...v, name: e.target.value }))} /></label>
         <label>基地类型 *<select aria-label="基地类型" required value={values.station_type ?? ''} onChange={e => setValues(v => ({ ...v, station_type: e.target.value }))}><option value="">请选择基地类型</option>{stationTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         {input('subtype', '具体用途（选填）', 128)}
-      </div><StationAddressFields value={values} onChange={address => setValues(v => ({ ...v, ...address, latitude: '', longitude: '' }))} required manual={manualAddress} onManualChange={setManualAddress} /><StationLocationPicker disabled={loading || busy || uncertain} value={values} onChange={position => setValues(v => ({ ...v, ...position }))} /></fieldset>
+      </div><StationAddressFields value={values} onChange={address => {setMonitoring(undefined);setValues(v => ({ ...v, ...address, latitude: '', longitude: '' }))}} required manual={manualAddress} onManualChange={setManualAddress} /><StationLocationPicker disabled={loading || busy || uncertain} value={values} monitoring={monitoring} canConfirm={roles.includes('PLATFORM_SUPER_ADMIN')} onMonitoringChange={setMonitoring} onChange={position => {setValues(v => ({ ...v, ...position }));setMonitoring(defaultMonitoring(Number(position.longitude),Number(position.latitude)))}} /></fieldset>
       <p>地图位置由系统记录；区域定位仍需核验，不代表基地真实边界。</p>
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="drawer-actions"><button type="button" className="secondary" disabled={busy || uncertain} onClick={close}>取消</button><button type="submit" disabled={busy || loading || !organizations.length}>{busy ? '正在创建…' : uncertain ? '重试确认创建结果' : '创建基地'}</button></div>

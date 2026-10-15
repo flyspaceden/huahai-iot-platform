@@ -12,8 +12,39 @@ from huahai_iot import remote_sensing_store as store
 
 
 def main():
-    if os.geteuid() != 0 or len(sys.argv) != 1:
+    if os.geteuid() != 0 or sys.argv[1:] not in ([], ["--sync"]):
         raise ValueError("Remote publisher requires its fixed service invocation")
+    if sys.argv[1:] == ["--sync"]:
+        command = "sudo -n /usr/bin/python3 -I -S /usr/local/libexec/huahai-remote-sensing-export.py"
+        result = subprocess.run(
+            ["ssh", "-F", "/etc/huahai-ops-ssh/ssh_config", "huahai-iot-ops", command],
+            capture_output=True,
+            timeout=45,
+            check=True,
+        )
+        if len(result.stdout) > 12_000_000:
+            raise ValueError("Monitoring synchronization exceeds its bound")
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict) or set(value) != {"registry", "state"}:
+            raise ValueError("Invalid monitoring synchronization")
+        store.targets(value["registry"])
+        state = value["state"]
+        if state is not None:
+            store.validate_state(state)
+        store.atomic_json(store.LIVE_ROOT / "registry.json", value["registry"])
+        # 私网已提交但ACK丢失时，从权威端恢复时钟，避免重复排队遗漏已有结果。
+        current = store.LIVE_ROOT / "current.json"
+        store.load_state()
+        if state is None:
+            current.unlink(missing_ok=True)
+            store.sync_directory(store.LIVE_ROOT)
+        else:
+            store.atomic_json(current, state)
+        print(
+            json.dumps({"status": "REGISTRY_SYNCED", "bases": len(value["registry"]["stations"])}),
+            flush=True,
+        )
+        return
     pending = store.LIVE_ROOT / "work/pending.json"
     descriptor = os.open(pending, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as stream:

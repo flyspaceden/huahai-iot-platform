@@ -9,12 +9,15 @@ from fastapi import Request
 from fastapi.responses import FileResponse
 
 from huahai_iot import remote_sensing_store as store
+from huahai_iot.remote_monitoring import job_id
 
 from .models import SystemRole
 
 DATA_ROOT = Path(__file__).with_name("data") / "remote_sensing"
 LIVE_ROOT = store.LIVE_ROOT
 SUMMARY_KEYS = (
+    "job_id",
+    "config_revision",
     "dataset_id",
     "version",
     "name",
@@ -72,7 +75,9 @@ def datasets():
     return _datasets(DATA_ROOT, LIVE_ROOT, version)
 
 
-def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fail):
+def install_remote_sensing_routes(
+    app, *, actor, station_for_dataset, reply, fail, stations_for_jobs=lambda *_: ()
+):
     prefix = "/api/iot/admin/v1/remote-sensing"
 
     def catalog():
@@ -81,9 +86,31 @@ def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fai
         except (OSError, ValueError, KeyError, TypeError):
             fail(503, "REMOTE_DATA_UNAVAILABLE")
 
-    def allowed(principal, roles, value):
+    def allowed(principal, roles, value, stations=None):
         if value["station_id"]:
-            if not station_for_dataset(principal.user, roles, value["station_id"]):
+            station = (
+                stations.get(value["station_id"])
+                if stations is not None
+                else station_for_dataset(principal.user, roles, value["station_id"])
+            )
+            if not station:
+                return False
+            current = getattr(station, "remote_monitoring", None)
+            if value.get("job_id"):
+                if (
+                    not current
+                    or not current["enabled"]
+                    or any(
+                        value[key] != current[config_key]
+                        for key, config_key in (
+                            ("config_revision", "revision"),
+                            ("bbox_wgs84", "bbox_wgs84"),
+                            ("ownership_status", "ownership_status"),
+                        )
+                    )
+                ):
+                    return False
+            elif current is not None:
                 return False
         elif SystemRole.PLATFORM_SUPER_ADMIN not in roles or principal.user.has_station_scope_limit:
             return False
@@ -98,6 +125,41 @@ def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fai
 
     def summary(value):
         return {key: deepcopy(value.get(key)) for key in SUMMARY_KEYS}
+
+    def jobs(principal, roles, stations, station_id=None):
+        try:
+            state = store.load_state(LIVE_ROOT)
+        except (OSError, ValueError, KeyError, TypeError):
+            fail(503, "REMOTE_DATA_UNAVAILABLE")
+        result = []
+        for station in stations.values():
+            config = station.remote_monitoring
+            if not config or not config["enabled"] or station_id and station.station_id != station_id:
+                continue
+            ident = job_id(station.station_id)
+            row = state["regions"].get(ident) if state else None
+            if row and row.get("config_revision") != config["revision"]:
+                row = None
+            pending = (
+                config["ownership_status"] != "CONFIRMED" and SystemRole.PLATFORM_SUPER_ADMIN not in roles
+            )
+            result.append(
+                {
+                    "job_id": ident,
+                    "station_id": station.station_id,
+                    "config_revision": config["revision"],
+                    "ownership_status": config["ownership_status"],
+                    "status": "WAITING_OWNERSHIP" if pending else row["status"] if row else "QUEUED",
+                    "message": "范围归属待平台确认，遥感结果仅管理员可见。"
+                    if pending
+                    else row["message"]
+                    if row
+                    else "监测范围已保存，后台已排队获取影像。",
+                    "last_checked_at": row["checked_at"] if row else None,
+                    "next_check_at": row["next_check_at"] if row else None,
+                }
+            )
+        return result
 
     def resource(request, dataset_id):
         principal, roles = actor(request)
@@ -114,14 +176,20 @@ def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fai
     @app.get(prefix)
     def remote_catalog(request: Request):
         principal, roles = actor(request)
+        stations = {s.station_id: s for s in stations_for_jobs(principal.user, roles)}
         return reply(
-            request, {"items": [summary(item) for item in catalog() if allowed(principal, roles, item)]}
+            request,
+            {
+                "items": [summary(item) for item in catalog() if allowed(principal, roles, item, stations)],
+                "jobs": jobs(principal, roles, stations),
+            },
         )
 
     @app.get("/api/iot/admin/v1/screens/{slug}/remote-sensing")
     def base_remote_catalog(request: Request, slug: str):
         principal, roles = actor(request)
-        if not station_for_dataset(principal.user, roles, slug):
+        stations = {s.station_id: s for s in stations_for_jobs(principal.user, roles)}
+        if slug not in stations:
             fail()
         return reply(
             request,
@@ -129,8 +197,9 @@ def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fai
                 "items": [
                     summary(item)
                     for item in catalog()
-                    if item["station_id"] == slug and allowed(principal, roles, item)
-                ]
+                    if item["station_id"] == slug and allowed(principal, roles, item, stations)
+                ],
+                "jobs": jobs(principal, roles, stations, slug),
             },
         )
 

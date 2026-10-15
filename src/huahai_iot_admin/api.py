@@ -312,6 +312,8 @@ def _station_json(item: StationRecord) -> dict[str, Any]:
     }
     if item.address_detail is not None:
         result["address_detail"] = item.address_detail
+    if item.remote_monitoring is not None:
+        result["remote_monitoring"] = item.remote_monitoring
     return result
 
 

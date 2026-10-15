@@ -14,6 +14,8 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from huahai_iot import remote_monitoring
+
 from .generated_codes import generated_code
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
@@ -60,6 +62,12 @@ class OrganizationTransition(VersionedRequest):
     target_status: OrganizationStatus
 
 
+class RemoteMonitoringRequest(StrictRequest):
+    enabled: bool = True
+    bbox_wgs84: tuple[float, float, float, float]
+    ownership_status: Literal["CONFIRMED", "UNCONFIRMED"] = "UNCONFIRMED"
+
+
 class StationCreate(StrictRequest):
     organization_id: str = Field(min_length=1, max_length=128)
     station_code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
@@ -72,6 +80,7 @@ class StationCreate(StrictRequest):
     address_detail: str | None = Field(default=None, max_length=512)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    remote_monitoring: RemoteMonitoringRequest | None = None
 
 
 class StationPatch(VersionedRequest):
@@ -84,6 +93,7 @@ class StationPatch(VersionedRequest):
     address_detail: str | None = Field(default=None, max_length=512)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    remote_monitoring: RemoteMonitoringRequest | None = None
 
 
 class StationTransition(VersionedRequest):
@@ -218,6 +228,8 @@ def _station_json(item: StationRecord) -> dict[str, object]:
     }
     if item.address_detail is not None:
         result["address_detail"] = item.address_detail
+    if item.remote_monitoring is not None:
+        result["remote_monitoring"] = item.remote_monitoring
     return result
 
 
@@ -336,6 +348,23 @@ def install_phase2_routes(
 
     def stable_body(payload: BaseModel) -> dict[str, object]:
         return payload.model_dump(mode="json", exclude_none=False)
+
+    def monitoring_request(value, principal, longitude, latitude, previous=None):
+        expiry = dict(principal.user.role_valid_until)
+        can_confirm = SystemRole.PLATFORM_SUPER_ADMIN in principal.user.roles and (
+            SystemRole.PLATFORM_SUPER_ADMIN not in expiry or expiry[SystemRole.PLATFORM_SUPER_ADMIN] > clock()
+        )
+        try:
+            remote_monitoring.configure(
+                value, previous, longitude, latitude, clock(), can_confirm=can_confirm
+            )
+            return remote_monitoring.validate_request(value, longitude, latitude)
+        except ValueError as error:
+            raise api_error(
+                403 if str(error) == "REMOTE_CONFIRMATION_FORBIDDEN" else 422,
+                str(error),
+                "请核对监测范围与归属确认权限。",
+            ) from error
 
     def idempotency_key(request: Request) -> str:
         value = request.headers.get("Idempotency-Key", "").strip()
@@ -675,7 +704,20 @@ def install_phase2_routes(
         # 新增可选字段不改变旧建档请求的幂等摘要；显式地址仍参与摘要。
         if payload.address_detail is None:
             body.pop("address_detail", None)
+        if payload.remote_monitoring is None:
+            body.pop("remote_monitoring", None)
         values = payload.model_dump()
+        requested = values["remote_monitoring"]
+        if requested is None and payload.longitude is not None and payload.latitude is not None:
+            requested = {
+                "enabled": True,
+                "bbox_wgs84": remote_monitoring.default_bbox(payload.longitude, payload.latitude),
+                "ownership_status": "UNCONFIRMED",
+            }
+        if requested is not None:
+            values["remote_monitoring"] = monitoring_request(
+                requested, principal, payload.longitude, payload.latitude
+            )
         code = payload.station_code or generated_code(
             actor_id=principal.user.user_id,
             route="station.create",
@@ -729,6 +771,22 @@ def install_phase2_routes(
         )
         require_station_scope(request, principal, station)
         changes = payload.model_dump(exclude_unset=True, exclude={"version"})
+        if "remote_monitoring" in changes:
+            changes["remote_monitoring"] = monitoring_request(
+                changes["remote_monitoring"],
+                principal,
+                changes.get("longitude", station.longitude),
+                changes.get("latitude", station.latitude),
+                station.remote_monitoring,
+            )
+        elif station.remote_monitoring and ("longitude" in changes or "latitude" in changes):
+            monitoring_request(
+                {k: station.remote_monitoring[k] for k in ("enabled", "bbox_wgs84", "ownership_status")},
+                principal,
+                changes.get("longitude", station.longitude),
+                changes.get("latitude", station.latitude),
+                station.remote_monitoring,
+            )
         if not changes:
             raise api_error(422, "PATCH_EMPTY", "At least one mutable field is required.")
         version = expected_version(request, payload.version)
