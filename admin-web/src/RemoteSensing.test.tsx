@@ -42,6 +42,26 @@ it('lights remote sensing with authorized real metadata without inventing sensor
   expect(screen.getByRole('button',{name:/水体/})).toHaveAttribute('data-active','false')
 })
 
+it('keeps the acquisition date while showing the independent server check and its retained-image reason', () => {
+  render(<ScreenCapabilities compact observations={[]} remote={{...summary,automatic_refresh:true,last_checked_at:'2026-10-15T01:30:00Z',next_check_at:'2026-10-20T01:30:00Z',update_status:'NO_USABLE_IMAGE',update_message:'新影像云或覆盖不达标，保留上一期。'}}/>)
+  expect(screen.getByText('服务器自动检查 · 每5天')).toBeInTheDocument()
+  expect(screen.getByText('新影像云或覆盖不达标，保留上一期。')).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:/遥感.*真实影像 2026-10-10/})).toHaveAttribute('data-active','true')
+  expect(screen.getByText(/上次 10\/15 09:30.*下次 10\/20 09:30/)).toBeInTheDocument()
+})
+
+it('refreshes check status in an open popup without fetching the unchanged image or losing the candidate selection', async()=>{
+  const read=vi.spyOn(adminApi,'read').mockResolvedValue(detail)
+  const base={...summary,automatic_refresh:true,last_checked_at:'2026-10-15T01:30:00Z',next_check_at:'2026-10-20T01:30:00Z',update_status:'NO_USABLE_IMAGE',update_message:'保留上一期影像。'}
+  const view=render(<RemoteSensingDialog summary={base} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'查看候选 PG-025，水面 5.4 亩'}))
+  view.rerender(<RemoteSensingDialog summary={{...base,update_status:'FAILED',update_message:'检查失败，保留原影像，稍后自动重试。'}} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  expect(screen.getByText('检查失败，保留原影像，稍后自动重试。')).toBeInTheDocument()
+  expect(screen.getByRole('heading',{name:'候选 PG-025'})).toBeInTheDocument()
+  expect(document.querySelector('svg image')).toHaveAttribute('href',detail.image_url)
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
 it('shows real image date, candidate details and explicit unassessed water quality', async () => {
   vi.spyOn(adminApi,'read').mockResolvedValue(detail)
   const close=vi.fn()

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Huahai satellite refresh due date and recover missed runs
+
+[Timer]
+# 每天只检查到期时间，实际获取分析每五天；失败次日重试。
+OnCalendar=*-*-* 01:30:00 UTC
+Persistent=true
+Unit=huahai-remote-sensing.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,389 @@
+"""服务器独立的五天遥感流水线；无管理账号、数据库或大模型依赖。"""
+
+import base64
+import fcntl
+import io
+import json
+import math
+import os
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+import numpy as np
+import rasterio
+from PIL import Image
+from rasterio.enums import Resampling
+from rasterio.features import geometry_mask, shapes
+from rasterio.warp import transform_bounds, transform_geom
+from rasterio.windows import Window, from_bounds
+from rasterio.windows import bounds as window_bounds
+from scipy import ndimage
+from shapely.geometry import box, mapping, shape
+
+from . import remote_sensing_store as store
+
+CATALOG = "https://earth-search.aws.element84.com/v1/search"
+COLLECTION = "sentinel-2-c1-l2a"
+ASSET_HOST = "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com"
+ENV = {
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+    "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
+    "GDAL_HTTP_TIMEOUT": "45",
+    "GDAL_HTTP_MAX_RETRY": "2",
+    "GDAL_HTTP_RETRY_DELAY": "1",
+    "GDAL_CACHEMAX": 32_000_000,
+}
+
+
+def asset_url(item, band):
+    url = item["assets"][band]["href"]
+    parts = urlsplit(url)
+    if (
+        parts.scheme != "https"
+        or parts.netloc != ASSET_HOST
+        or parts.query
+        or parts.fragment
+        or not parts.path.startswith("/sentinel-2-c1-l2a/")
+        or not parts.path.endswith(".tif")
+        or "/../" in parts.path
+        or "%" in parts.path
+    ):
+        raise ValueError("Unexpected satellite asset origin")
+    return url
+
+
+def search(seed, after, now):
+    query = urlencode(
+        {
+            "collections": COLLECTION,
+            "bbox": ",".join(map(str, seed["bbox_wgs84"])),
+            "datetime": after + "/" + store.utc_text(now),
+            "sortby": "-properties.datetime",
+            "limit": 100,
+        }
+    )
+    request = Request(CATALOG + "?" + query, headers={"User-Agent": "Huahai-RemoteSensing/1.0"})
+    with urlopen(request, timeout=30) as response:
+        data = response.read(12_000_001)
+    if len(data) > 12_000_000:
+        raise ValueError("Satellite catalog exceeds its bound")
+    items = json.loads(data)["features"]
+    if not isinstance(items, list) or len(items) > 100:
+        raise ValueError("Invalid satellite catalog")
+    complete = [
+        item
+        for item in items
+        if item["collection"] == COLLECTION
+        and store.timestamp(after) < store.timestamp(item["properties"]["datetime"]) <= now
+    ]
+    complete.sort(key=lambda item: store.timestamp(item["properties"]["datetime"]), reverse=True)
+    return complete
+
+
+def read_scl(item, bbox):
+    with rasterio.Env(**ENV), rasterio.open(asset_url(item, "scl")) as source:
+        extent = transform_bounds("EPSG:4326", source.crs, *bbox, densify_pts=21)
+        raw = from_bounds(*extent, transform=source.transform)
+        left, top = math.floor(raw.col_off), math.floor(raw.row_off)
+        window = Window(
+            left, top, math.ceil(raw.col_off + raw.width) - left, math.ceil(raw.row_off + raw.height) - top
+        )
+        if left < 0 or top < 0 or left + window.width > source.width or top + window.height > source.height:
+            raise ValueError("Satellite grid does not cover the whole sample")
+        if not 1 <= window.width <= 2000 or not 1 <= window.height <= 2000:
+            raise ValueError("Unexpected satellite window size")
+        scl = source.read(1, window=window)
+        transform, crs = source.window_transform(window), source.crs
+        if (
+            crs.to_epsg() != 32649
+            or abs(transform.a - 20) > 1e-6
+            or abs(transform.e + 20) > 1e-6
+            or transform.b != 0
+            or transform.d != 0
+        ):
+            raise ValueError("Expected a 20 metre projected grid")
+        region = transform_geom("EPSG:4326", crs, mapping(box(*bbox)))
+        aoi = geometry_mask([region], out_shape=scl.shape, transform=transform, invert=True)
+        bad = ndimage.binary_dilation(np.isin(scl, [3, 8, 9, 10, 11]), iterations=1)
+        valid = np.isin(scl, [4, 5, 6]) & ~bad & aoi
+        if not aoi.any():
+            raise ValueError("Empty satellite sample")
+        return scl, transform, crs, window_bounds(window, source.transform), aoi, valid
+
+
+def reflectance(raw, metadata, offset_applied=None, collection=None, embedded=None):
+    scale, offset = metadata["scale"], metadata["offset"]
+    if not math.isfinite(scale) or not 0 < scale <= 0.01 or not math.isfinite(offset) or abs(offset) > 1:
+        raise ValueError("Unexpected reflectance calibration")
+    if offset_applied is not None and type(offset_applied) is not bool:
+        raise ValueError("Invalid reflectance offset flag")
+    if collection == COLLECTION:
+        # C1固定桶按资产raster:bands转换原始DN；旧集合的已偏移COG不进入此流水线。
+        if offset_applied is True and offset != 0:
+            raise ValueError("Conflicting C1 reflectance metadata")
+        if (
+            offset != 0
+            and offset_applied is None
+            and (
+                embedded is None
+                or not math.isclose(embedded[0], scale, abs_tol=1e-12)
+                or not math.isclose(embedded[1], offset, abs_tol=1e-12)
+            )
+        ):
+            raise ValueError("C1 raster and catalog calibration cannot be verified")
+        correction = offset
+    else:
+        if offset != 0 and offset_applied is None:
+            raise ValueError("Reflectance offset cannot be verified")
+        correction = 0 if offset_applied else offset
+    return raw.astype(np.float32) * scale + correction
+
+
+def read_band(item, band, extent, target_shape, crs):
+    metadata = item["assets"][band]["raster:bands"][0]
+    with rasterio.Env(**ENV), rasterio.open(asset_url(item, band)) as source:
+        transform = source.transform
+        if (
+            source.crs != crs
+            or transform.b != 0
+            or transform.d != 0
+            or transform.a not in (10, 20)
+            or transform.e != -transform.a
+            or source.dtypes[0] != "uint16"
+        ):
+            raise ValueError("Satellite band projection or grid differs")
+        window = from_bounds(*extent, transform=transform)
+        coordinates = (window.col_off, window.row_off, window.width, window.height)
+        if (
+            any(abs(value - round(value)) > 1e-6 for value in coordinates)
+            or window.col_off < -1e-6
+            or window.row_off < -1e-6
+            or window.col_off + window.width > source.width + 1e-6
+            or window.row_off + window.height > source.height + 1e-6
+        ):
+            raise ValueError("Satellite band does not cover the aligned sample")
+        window = Window(*(round(value) for value in coordinates))
+        raw = source.read(1, window=window, out_shape=target_shape, resampling=Resampling.average)
+        calibrated = reflectance(
+            raw,
+            metadata,
+            item["properties"].get("earthsearch:boa_offset_applied"),
+            item["collection"],
+            (source.scales[0], source.offsets[0]),
+        )
+    return raw != metadata.get("nodata", 0), calibrated
+
+
+def ratio(a, b):
+    result = np.full(a.shape, np.nan, dtype=np.float32)
+    np.divide(a - b, a + b, out=result, where=np.abs(a + b) > 1e-6)
+    return result
+
+
+def candidate_labels(water, valid):
+    labels, _ = ndimage.label(water)
+    sizes = np.bincount(labels.ravel())
+    unknown = ndimage.binary_dilation(~valid, iterations=1)
+    selected = []
+    for ident, section in enumerate(ndimage.find_objects(labels), 1):
+        if section is None or not 5 <= sizes[ident] * 400 / (2000 / 3) <= 100:
+            continue
+        rows, cols = section
+        height, width = rows.stop - rows.start, cols.stop - cols.start
+        if sizes[ident] / (height * width) < 0.45 or max(height, width) / min(height, width) > 4:
+            continue
+        if rows.start == 0 or cols.start == 0 or rows.stop == water.shape[0] or cols.stop == water.shape[1]:
+            continue
+        if not np.any(unknown[section] & (labels[section] == ident)):
+            selected.append(ident)
+    return labels, sizes, selected
+
+
+def analyze(seed, item, prepared=None):
+    if item["collection"] != COLLECTION:
+        raise ValueError("Unsupported satellite calibration collection")
+    scl, transform, crs, extent, aoi, valid = prepared or read_scl(item, seed["bbox_wgs84"])
+    valid = valid.copy()
+    bands = {}
+    for band in ("blue", "green", "red", "nir", "swir16"):
+        band_valid, bands[band] = read_band(item, band, extent, scl.shape, crs)
+        valid &= band_valid
+    coverage = float(valid.sum() / aoi.sum()) * 100
+    if coverage < 90:
+        return None
+    mndwi = ratio(bands["green"], bands["swir16"])
+    water = (
+        valid
+        & (mndwi > 0.05)
+        & (ratio(bands["green"], bands["nir"]) > 0)
+        & (ratio(bands["nir"], bands["red"]) < 0.25)
+    )
+    labels, sizes, chosen = candidate_labels(water, valid)
+    region = store.dataset_region(seed["dataset_id"])
+    ident = (
+        region
+        + "-"
+        + item["properties"]["datetime"][:10].replace("-", "")
+        + "-"
+        + store.digest(item["id"].encode())[:8]
+    )
+    features = []
+    for geom, number in shapes(labels.astype(np.int32), mask=np.isin(labels, chosen)):
+        number = int(number)
+        pixel_polygon = shape(geom)
+        x, y = transform * (pixel_polygon.centroid.x, pixel_polygon.centroid.y)
+        center = transform_geom(crs, "EPSG:4326", {"type": "Point", "coordinates": [x, y]})["coordinates"]
+        path = " ".join(
+            "M" + " L".join(f"{x:.2f},{y:.2f}" for x, y in ring) + " Z" for ring in geom["coordinates"]
+        )
+        area = float(sizes[number] * 400)
+        features.append(
+            {
+                "id": f"{region}-water-{number}",
+                "label": f"{'PG' if region == 'pinggang' else 'MM'}-{number:03d}",
+                "path": path,
+                "area_m2": area,
+                "area_mu": round(area / (2000 / 3), 2),
+                "longitude": round(center[0], 6),
+                "latitude": round(center[1], 6),
+                "mndwi": round(float(np.nanmedian(mndwi[labels == number])), 3),
+                "status": "WATER_OBSERVED",
+                "verification": "UNVERIFIED",
+            }
+        )
+    rgb = np.clip(np.stack([bands["red"], bands["green"], bands["blue"]], axis=-1) / 0.3, 0, 1) ** (1 / 1.6)
+    rgb[~valid] = [0.85, 0.85, 0.85]
+    buffer = io.BytesIO()
+    Image.fromarray(np.uint8(np.nan_to_num(rgb) * 255)).save(buffer, "WEBP", quality=88)
+    image = buffer.getvalue()
+    area = sum(feature["area_m2"] for feature in features)
+    value = deepcopy(seed)
+    value.update(
+        dataset_id=ident,
+        observed_at=item["properties"]["datetime"],
+        image_file=ident + ".webp",
+        image_size=[scl.shape[1], scl.shape[0]],
+        image_sha256=store.digest(image),
+        features=features,
+        candidate_count=len(features),
+        water_area_m2=area,
+        water_area_mu=round(area / (2000 / 3), 2),
+        valid_area_pct=round(coverage, 2),
+    )
+    value["method"] = {
+        **seed["method"],
+        "source_item": item["id"],
+        "source_collection": COLLECTION,
+        "calibration": "C1产品scale/offset仅应用一次；云/云影膨胀20米；现场精度与归属未核验。",
+    }
+    value["conclusions"] = [
+        f"识别到 {len(features)} 处候选塘状水面，可见水面合计 {value['water_area_mu']} 亩。",
+        "候选在影像当日判定有水；真实塘号、养殖用途与归属待核验。",
+        seed["conclusions"][-1],
+    ]
+    value.pop("version", None)
+    value["version"] = store.digest(store.json_bytes(value))[:16]
+    store.validate_dataset(value, seed)
+    return {
+        "data": value,
+        "image": base64.b64encode(image).decode(),
+        "evidence": {"source": item, "valid_area_pct": coverage},
+    }
+
+
+def next_check(now, days):
+    return now.astimezone(UTC).replace(hour=1, minute=30, second=0, microsecond=0) + timedelta(days=days)
+
+
+def build_packet(previous, now, seed_values, find=search, classify=read_scl, process=analyze):
+    state = deepcopy(previous) if previous else {"schema_version": 1, "regions": {}}
+    results, checked = [], False
+    for region, seed in seed_values.items():
+        old = state["regions"].get(region)
+        if old and store.timestamp(old["next_check_at"]) > now:
+            continue
+        checked = True
+        current = old["dataset_id"] if old else seed["dataset_id"]
+        after = old["observed_at"] if old else seed["observed_at"]
+        row = {
+            "dataset_id": current,
+            "observed_at": after,
+            "checked_at": store.utc_text(now),
+            "next_check_at": store.utc_text(next_check(now, 5)),
+            "diagnostics": [],
+        }
+        try:
+            items = find(seed, after, now)
+            row.update(
+                status="NO_NEW_IMAGE" if not items else "NO_USABLE_IMAGE",
+                message="本次未发现完整覆盖的合格新影像，保留上一期。",
+            )
+            # shortcut: 每期至多分析最近8幅完整场景，长期多云再另行评估多景合成。
+            analyzed = 0
+            for item in items:
+                evidence = {"source_item": item["id"], "source": item}
+                row["diagnostics"].append(evidence)
+                if not shape(item["geometry"]).covers(box(*seed["bbox_wgs84"])):
+                    evidence["reason"] = "INCOMPLETE_FOOTPRINT"
+                    if len(row["diagnostics"]) > 24:
+                        row["diagnostics"].pop()
+                    continue
+                if analyzed == 8:
+                    row["diagnostics"].pop()
+                    break
+                analyzed += 1
+                prepared = classify(item, seed["bbox_wgs84"])
+                coverage = float(prepared[-1].sum() / prepared[-2].sum()) * 100
+                evidence["valid_scl_pct"] = round(coverage, 2)
+                if coverage < 90:
+                    continue
+                result = process(seed, item, prepared)
+                if result is not None:
+                    results.append(result)
+                    row.update(
+                        dataset_id=result["data"]["dataset_id"],
+                        observed_at=result["data"]["observed_at"],
+                        status="UPDATED",
+                        message="已接入质量检查通过的新一期真实影像。",
+                    )
+                    break
+        except Exception as error:
+            row.update(
+                status="FAILED",
+                message="本次检查失败，保留上一期，服务器将自动重试。",
+                error_type=type(error).__name__,
+                next_check_at=store.utc_text(next_check(now, 1)),
+            )
+        state["regions"][region] = row
+    return {"state": state, "datasets": results} if checked else None
+
+
+def main():
+    os.umask(0o027)
+    work = store.LIVE_ROOT / "work"
+    with (work / ".refresh.lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        store.atomic_json(work / "pending.json", {"status": "NOT_DUE"})
+        packet = build_packet(store.load_state(), datetime.now(UTC), store.seeds())
+        if packet is None:
+            print(json.dumps({"status": "NOT_DUE"}), flush=True)
+            return
+        store.validate_state(packet["state"])
+        if len(store.json_bytes(packet)) > 16_000_000:
+            raise ValueError("Remote publication exceeds its bound")
+        store.atomic_json(work / "pending.json", packet)
+        print(
+            json.dumps(
+                {
+                    "status": "PREPARED",
+                    "regions": {k: v["status"] for k, v in packet["state"]["regions"].items()},
+                }
+            ),
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    main()

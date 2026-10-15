@@ -1,0 +1,24 @@
+[Unit]
+Description=Huahai five-day satellite acquisition and pond-surface analysis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=huahai-remote-sensing
+Group=huahai-remote-sensing
+WorkingDirectory=/opt/huahai-remote-sensing
+Environment=PYTHONPATH=/opt/huahai-remote-sensing/src
+ExecStart=/opt/huahai-remote-sensing/.venv/bin/python -m huahai_iot.remote_sensing_refresh
+# root仅负责固定私网结果交付；获取与栅格处理始终使用独立低权限用户。
+ExecStartPost=+/usr/bin/python3.11 -I -S /usr/local/sbin/huahai-remote-sensing-publish
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/huahai-remote-sensing
+UMask=0027
+TimeoutStartSec=1800
+MemoryMax=768M
+CPUQuota=50%
+Nice=10

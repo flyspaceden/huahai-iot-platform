@@ -8,9 +8,12 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import FileResponse
 
+from huahai_iot import remote_sensing_store as store
+
 from .models import SystemRole
 
 DATA_ROOT = Path(__file__).with_name("data") / "remote_sensing"
+LIVE_ROOT = store.LIVE_ROOT
 SUMMARY_KEYS = (
     "dataset_id",
     "version",
@@ -29,23 +32,44 @@ SUMMARY_KEYS = (
     "image_size",
     "conclusions",
     "credit",
+    "automatic_refresh",
+    "last_checked_at",
+    "next_check_at",
+    "update_status",
+    "update_message",
 )
 
 
-@lru_cache(maxsize=1)
-def datasets():
-    # 固定版本数据可缓存；账号、角色和基地授权每次请求重新核验。
-    result = []
-    for path in sorted(DATA_ROOT.glob("*.json")):
+@lru_cache(maxsize=4)
+def _datasets(seed_root, live_root, version):
+    result = list(store.catalog(live_root, seed_root))
+    for path in sorted(seed_root.glob("*.json")):
+        if path.stem in store.SEEDS.values():
+            continue
         value = json.loads(path.read_text(encoding="utf-8"))
-        if value["visibility"] not in {"PLATFORM_ONLY", "BASE"}:
-            raise ValueError("Invalid remote visibility")
-        if value["candidate_count"] != len(value["features"]):
-            raise ValueError("Remote feature count differs")
-        if Path(value["image_file"]).name != value["image_file"]:
-            raise ValueError("Remote image must stay inside its data directory")
-        result.append(value)
+        if (
+            value["visibility"] not in {"PLATFORM_ONLY", "BASE"}
+            or value["candidate_count"] != len(value["features"])
+            or Path(value["image_file"]).name != value["image_file"]
+        ):
+            raise ValueError("Invalid additional remote dataset")
+        result.append(value | {"_image_path": str(seed_root / value["image_file"])})
     return tuple(result)
+
+
+def datasets():
+    # 指针原子替换后自动读新一期；权限仍在每次请求核验。
+    path = LIVE_ROOT / "current.json"
+    if path.is_symlink():
+        raise ValueError("Remote state must not be a symlink")
+    meta = path.stat() if path.exists() else None
+    live_version = (meta.st_ino, meta.st_mtime_ns, meta.st_size) if meta else None
+    seed_version = tuple(
+        (str(p), p.stat().st_ino, p.stat().st_mtime_ns, p.stat().st_size)
+        for p in sorted(DATA_ROOT.glob("*.json"))
+    )
+    version = (live_version, seed_version)
+    return _datasets(DATA_ROOT, LIVE_ROOT, version)
 
 
 def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fail):
@@ -73,11 +97,16 @@ def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fai
         )
 
     def summary(value):
-        return {key: deepcopy(value[key]) for key in SUMMARY_KEYS}
+        return {key: deepcopy(value.get(key)) for key in SUMMARY_KEYS}
 
     def resource(request, dataset_id):
         principal, roles = actor(request)
         value = next((item for item in catalog() if item["dataset_id"] == dataset_id), None)
+        if value is None:
+            try:
+                value = store.load_dataset(dataset_id, LIVE_ROOT, DATA_ROOT)
+            except (OSError, ValueError, KeyError, TypeError):
+                fail()
         if value is None or not allowed(principal, roles, value):
             fail()
         return value
@@ -121,7 +150,7 @@ def install_remote_sensing_routes(app, *, actor, station_for_dataset, reply, fai
     @app.get(prefix + "/{dataset_id}/image")
     def remote_image(request: Request, dataset_id: str):
         value = resource(request, dataset_id)
-        path = DATA_ROOT / value["image_file"]
+        path = Path(value["_image_path"])
         if not path.is_file():
             fail(503, "REMOTE_IMAGE_UNAVAILABLE")
         return FileResponse(

@@ -146,7 +146,7 @@ def test_fixed_base_catalog_never_returns_another_base_or_an_unbound_area(env):
 
 
 def test_real_pinggang_data_keeps_source_and_candidate_area_consistent():
-    remote_sensing.datasets.cache_clear()
+    remote_sensing._datasets.cache_clear()
     value = next(item for item in remote_sensing.datasets() if item["dataset_id"] == "pinggang-20261010")
     assert value["visibility"] == "PLATFORM_ONLY" and value["ownership_status"] == "UNCONFIRMED"
     assert value["station_id"] == "8a8f96a4-ca51-409a-8ac2-418db39b3785"

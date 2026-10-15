@@ -1,6 +1,6 @@
 import { channelIdentity } from './channelIdentity'
 import { useRef, useState } from 'react'
-import { remoteDate, remoteNumber, type RemoteSummary } from './RemoteSensing'
+import { remoteDate, remoteNumber, RemoteRefreshStatus, type RemoteSummary } from './RemoteSensing'
 
 type Observation = Record<string, unknown>
 type Metric = { code: number; name: string; unit: string }
@@ -68,6 +68,6 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
       const detail=[channelIdentity(item),timeText(item)+'（北京）',ageLabel,qualityText(item),sourceText(item)].filter(Boolean).join(' · ')
       return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{detail}</small></li>
     })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</details>
-    {remote && <div className="rs-capability-summary"><span className="rs-live-dot" aria-hidden="true" /><strong>真实遥感已接入</strong><p>{remote.candidate_count} 处候选 · {remoteNumber(remote.water_area_mu)} 亩可见水面</p><small>影像 {remoteDate(remote.observed_at)} · 候选待核验</small><button type="button" onClick={onOpenRemote}>查看影像与结论</button></div>}
+    {remote && <div className="rs-capability-summary"><span className="rs-live-dot" aria-hidden="true" /><strong>真实遥感已接入</strong><p>{remote.candidate_count} 处候选 · {remoteNumber(remote.water_area_mu)} 亩可见水面</p><small>影像 {remoteDate(remote.observed_at)} · 候选待核验</small><RemoteRefreshStatus summary={remote}/><button type="button" onClick={onOpenRemote}>查看影像与结论</button></div>}
   </div>
 }
