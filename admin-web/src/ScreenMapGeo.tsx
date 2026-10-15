@@ -75,7 +75,7 @@ function geography(features: Feature[]) {
 export default function ScreenMap({ stations, scope, selectedStationId, onSelect, onOpenRemote, remoteStationIds, remoteAreas = [], onOpenRemoteArea }: { stations: MappedStation[]; scope: 'platform' | 'company' | 'base'; selectedStationId?: string; onSelect?: (id: string) => void; onOpenRemote?: (id: string) => void; remoteStationIds?: Set<string>; remoteAreas?: RemoteArea[]; onOpenRemoteArea?: (id: string) => void }) {
   const [features, setFeatures] = useState<Feature[]>([])
   const [error, setError] = useState('')
-  const viewport = useMapViewport(WIDTH, HEIGHT)
+  const viewport = useMapViewport(WIDTH, HEIGHT, {allowFullViewPan:true})
   const [pickedIds, setPickedIds] = useState<string[]>([])
   const [internalId, setInternalId] = useState(stations[0]?.station_id ?? '')
   const selectedId = selectedStationId ?? internalId
@@ -125,7 +125,7 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
           })}
         </svg>}
       {picked.length > 0 && <div className="rs-base-picker" role="region" aria-label="重叠基地选择"><header><strong>选择基地 <small>{picked.length} 个授权点位</small></strong><button onClick={() => setPickedIds([])} aria-label="收起重叠基地列表">×</button></header><p>已局部放大；相同坐标仍可逐个选择。</p>{picked.map(station => <button key={station.station_id} onClick={() => select(station.station_id)}><strong>{station.station_name}</strong><small>{[station.province, station.city].filter(Boolean).join(' · ')}{remoteStationIds?.has(station.station_id) ? ' · 真实遥感可查看' : ' · 遥感未接入'}</small></button>)}</div>}
-      {map&&<div className="screen-map-zoom-controls" aria-label="地图缩放"><button type="button" disabled={viewport.zoom<=1} onClick={()=>viewport.zoomBy(.7)} aria-label="缩小地图">−</button><button type="button" disabled={viewport.zoom>=256} onClick={()=>viewport.zoomBy(1.4)} aria-label="放大地图">＋</button><button type="button" disabled={viewport.zoom===1} onClick={()=>{viewport.reset();setPickedIds([])}} aria-label="重置地图缩放">返回全国</button></div>}
+      {map&&<div className="screen-map-zoom-controls" aria-label="地图缩放"><button type="button" disabled={viewport.zoom<=1} onClick={()=>viewport.zoomBy(.7)} aria-label="缩小地图">−</button><button type="button" disabled={viewport.zoom>=256} onClick={()=>viewport.zoomBy(1.4)} aria-label="放大地图">＋</button><button type="button" disabled={viewport.isDefault} onClick={()=>{viewport.reset();setPickedIds([])}} aria-label="重置地图缩放">返回全国</button></div>}
       <div className="screen-map-caption">{selected ? `当前：${selected.station_name} · 黄色${hasCoordinates(selected) ? '点位' : '省份'}高亮` : '请选择基地'}</div>
     </div>
     <div className="screen-map-detail">

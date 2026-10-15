@@ -3,12 +3,16 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react'
 type Point = { x: number; y: number }
 type View = Point & { zoom: number }
 
-export function useMapViewport(width: number, height: number) {
+export function useMapViewport(width: number, height: number, { allowFullViewPan = false } = {}) {
   const svg = useRef<SVGSVGElement>(null)
   const [view, setView] = useState<View>({ x: width / 2, y: height / 2, zoom: 1 })
   const pointers = useRef(new Map<number, Point>())
+  const starts = useRef(new Map<number, Point>())
   const gestured = useRef(false)
-  const constrain = (v: View): View => ({ zoom: v.zoom, x: Math.max(width / v.zoom / 2, Math.min(width - width / v.zoom / 2, v.x)), y: Math.max(height / v.zoom / 2, Math.min(height - height / v.zoom / 2, v.y)) })
+  const constrain = (v: View): View => {
+    const halfWidth = allowFullViewPan ? 0 : width / v.zoom / 2, halfHeight = allowFullViewPan ? 0 : height / v.zoom / 2
+    return {zoom:v.zoom,x:Math.max(halfWidth,Math.min(width-halfWidth,v.x)),y:Math.max(halfHeight,Math.min(height-halfHeight,v.y))}
+  }
   const world = (point: Point): Point => {
     const matrix = svg.current?.getScreenCTM?.()
     if (matrix && typeof DOMPoint !== 'undefined') return new DOMPoint(point.x, point.y).matrixTransform(matrix.inverse())
@@ -38,6 +42,7 @@ export function useMapViewport(width: number, height: number) {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (!pointers.current.size) gestured.current = false
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    starts.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (!(event.target as Element).closest('[role="button"]')) event.currentTarget.setPointerCapture?.(event.pointerId)
   }
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
@@ -49,7 +54,7 @@ export function useMapViewport(width: number, height: number) {
       const previousDistance = Math.hypot(before.x - other.x, before.y - other.y)
       if (previousDistance > 5) zoomBy(Math.hypot(current.x - other.x, current.y - other.y) / previousDistance, world({ x: (current.x + other.x) / 2, y: (current.y + other.y) / 2 }))
       gestured.current = true
-    } else if (Math.hypot(current.x - before.x, current.y - before.y) > 2) {
+    } else if (gestured.current || Math.hypot(current.x - starts.current.get(event.pointerId)!.x, current.y - starts.current.get(event.pointerId)!.y) > 3) {
       const a = world(before), b = world(current)
       setView(old => constrain({ ...old, x: old.x + a.x - b.x, y: old.y + a.y - b.y }))
       gestured.current = true
@@ -57,8 +62,8 @@ export function useMapViewport(width: number, height: number) {
     if (gestured.current) event.currentTarget.setPointerCapture?.(event.pointerId)
     pointers.current.set(event.pointerId, current)
   }
-  const end = (event: PointerEvent<SVGSVGElement>) => pointers.current.delete(event.pointerId)
-  return { svg, zoom: view.zoom, viewBox: `${(view.x - width / view.zoom / 2).toFixed(1)} ${(view.y - height / view.zoom / 2).toFixed(1)} ${(width / view.zoom).toFixed(1)} ${(height / view.zoom).toFixed(1)}`, zoomBy, focus, reset: () => setView({ x: width / 2, y: height / 2, zoom: 1 }), gestured,
+  const end = (event: PointerEvent<SVGSVGElement>) => { pointers.current.delete(event.pointerId); starts.current.delete(event.pointerId) }
+  return { svg, zoom: view.zoom, isDefault: view.zoom===1 && view.x===width/2 && view.y===height/2, viewBox: `${(view.x - width / view.zoom / 2).toFixed(1)} ${(view.y - height / view.zoom / 2).toFixed(1)} ${(width / view.zoom).toFixed(1)} ${(height / view.zoom).toFixed(1)}`, zoomBy, focus, reset: () => setView({ x: width / 2, y: height / 2, zoom: 1 }), gestured,
     pointerEvents: { onPointerDown, onPointerMove, onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end } }
 }
 
