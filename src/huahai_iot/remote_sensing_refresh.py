@@ -22,6 +22,7 @@ from rasterio.windows import bounds as window_bounds
 from scipy import ndimage
 from shapely.geometry import box, mapping, shape
 
+from . import pond_analysis, pond_catalog
 from . import remote_sensing_store as store
 
 CATALOG = "https://earth-search.aws.element84.com/v1/search"
@@ -30,7 +31,8 @@ ASSET_HOST = "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com"
 ENV = {
     "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
     "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
-    "GDAL_HTTP_TIMEOUT": "45",
+    "GDAL_HTTP_TIMEOUT": "300",
+    "GDAL_HTTP_MULTIRANGE": "SERIAL",  # 并发范围在慢链路上曾返回截断的206，逐块读取以便重试。
     "GDAL_HTTP_MAX_RETRY": "2",
     "GDAL_HTTP_RETRY_DELAY": "1",
     "GDAL_CACHEMAX": 32_000_000,
@@ -307,7 +309,8 @@ def analyze(seed, item, prepared=None):
     )
     labels, sizes, chosen = candidate_labels(water, valid)
     quality = {}
-    if chosen:
+    catalog_mode = "_previous_ponds" in seed
+    if chosen or catalog_mode:
         # 获取失败沿原任务失败/重试链路处理，不把网络错误写成水质结论。
         edge_valid, edge = read_band(item, "rededge1", extent, scl.shape, crs)
         native, native_valid = {}, np.ones(tuple(n * 2 for n in scl.shape), dtype=bool)
@@ -319,7 +322,7 @@ def analyze(seed, item, prepared=None):
         quality = screen_water_quality(
             labels, chosen, valid, bands["red"], edge, edge_valid, native, native_valid
         )
-        del native, native_valid, band_valid
+        del band_valid
     region = seed.get("job_id") or store.dataset_region(seed["dataset_id"])
     ident = (
         region
@@ -327,9 +330,27 @@ def analyze(seed, item, prepared=None):
         + (f"r{seed['config_revision']}-" if seed.get("job_id") else "")
         + item["properties"]["datetime"][:10].replace("-", "")
         + "-"
-        + store.digest((item["id"] + "|" + store.WATER_QUALITY_POLICY["version"]).encode())[:8]
+        + store.digest(
+            (
+                item["id"]
+                + "|"
+                + store.WATER_QUALITY_POLICY["version"]
+                + (
+                    "|"
+                    + pond_catalog.VERSION
+                    + "|"
+                    + store.digest(
+                        store.json_bytes(
+                            {"manual": seed.get("manual_ponds", []), "previous": seed["_previous_ponds"]}
+                        )
+                    )
+                    if catalog_mode
+                    else ""
+                )
+            ).encode()
+        )[:8]
     )
-    features = []
+    features, primary = [], []
     for geom, number in shapes(labels.astype(np.int32), mask=np.isin(labels, chosen)):
         number = int(number)
         pixel_polygon = shape(geom)
@@ -354,18 +375,52 @@ def analyze(seed, item, prepared=None):
                 "water_quality": quality[number],
             }
         )
+        primary.append((features[-1], geom))
+    ponds = None
+    if catalog_mode:
+        context = seed | {
+            "_region": region,
+            "_scope_key": region + (f"-r{seed['config_revision']}" if seed.get("job_id") else ""),
+        }
+        ponds = pond_analysis.catalogue(
+            context,
+            item,
+            primary,
+            transform=transform,
+            crs=crs,
+            valid=valid,
+            water=water,
+            native=native,
+            native_valid=native_valid,
+            red=bands["red"],
+            rededge=edge,
+            rededge_valid=edge_valid,
+            ratio=ratio,
+            screen_metric=screen_water_metric,
+        )
+    if chosen or catalog_mode:
+        del native, native_valid
     rgb = np.clip(np.stack([bands["red"], bands["green"], bands["blue"]], axis=-1) / 0.3, 0, 1) ** (1 / 1.6)
     rgb[~valid] = [0.85, 0.85, 0.85]
+    geographic_bbox = None
+    if catalog_mode:
+        rgb, geographic_bbox = pond_analysis.preview(rgb, transform, crs, seed["bbox_wgs84"])
+        for feature in features:
+            if "boundary" not in feature:
+                raise ValueError("Primary candidate cannot be projected for display")
+            feature["path"] = pond_analysis.preview_path(
+                feature["boundary"], geographic_bbox, [rgb.shape[1], rgb.shape[0]]
+            )
     buffer = io.BytesIO()
     Image.fromarray(np.uint8(np.nan_to_num(rgb) * 255)).save(buffer, "WEBP", quality=88)
     image = buffer.getvalue()
     area = sum(feature["area_m2"] for feature in features)
-    value = deepcopy(seed)
+    value = {k: deepcopy(v) for k, v in seed.items() if not k.startswith("_") and k != "manual_ponds"}
     value.update(
         dataset_id=ident,
         observed_at=item["properties"]["datetime"],
         image_file=ident + ".webp",
-        image_size=[scl.shape[1], scl.shape[0]],
+        image_size=[rgb.shape[1], rgb.shape[0]],
         image_sha256=store.digest(image),
         features=features,
         candidate_count=len(features),
@@ -374,6 +429,13 @@ def analyze(seed, item, prepared=None):
         valid_area_pct=round(coverage, 2),
         water_quality=deepcopy(store.WATER_QUALITY_POLICY),
     )
+    if catalog_mode:
+        value.update(
+            pond_catalog_version=pond_catalog.VERSION,
+            ponds=ponds,
+            image_bbox_wgs84=geographic_bbox,
+            pond_inputs_hash=store.digest(store.json_bytes(seed.get("manual_ponds", []))),
+        )
     value["method"] = {
         **seed["method"],
         "source_item": item["id"],
@@ -387,6 +449,12 @@ def analyze(seed, item, prepared=None):
             "遥感估算、未实测校准，不换算浓度或NTU。"
         ),
     }
+    if catalog_mode:
+        value["method"]["pond_catalog"] = (
+            "20米主候选统计保持；原生10米NDWI/NDVI辅助识别，至少9个像元；"
+            "跨期按重叠匹配去重，已确认塘界长期保留。未有效观测不等同无水或晒塘。"
+            "影像预览重投影为WGS84规则网格，面积和水质仍按原生UTM网格计算。"
+        )
     value["conclusions"] = [
         f"识别到 {len(features)} 处候选塘状水面，可见水面合计 {value['water_area_mu']} 亩。",
         "候选在影像当日判定有水；真实塘号、养殖用途与归属待核验。",
@@ -449,7 +517,9 @@ def next_check(now, days):
     return now.astimezone(UTC).replace(hour=1, minute=30, second=0, microsecond=0) + timedelta(days=days)
 
 
-def build_packet(previous, now, seed_values, find=search, classify=read_scl, process=analyze):
+def build_packet(
+    previous, now, seed_values, find=search, classify=read_scl, process=analyze, previous_catalogs=None
+):
     state = deepcopy(previous) if previous else {"schema_version": 1, "regions": {}}
     removed = {
         key
@@ -461,6 +531,8 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
         state["schema_version"] = 2
     results, checks, checked, processed = [], [], bool(removed), 0
     for region, seed in seed_values.items():
+        if seed.get("_ready_for_processing") is False:
+            continue
         old = state["regions"].get(region)
         if old and old.get("config_revision") != seed.get("config_revision"):
             old = None
@@ -480,6 +552,8 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
             "next_check_at": store.utc_text(next_check(now, 5)),
             "diagnostics": [],
         }
+        if old and old.get("history_head"):
+            row["history_head"] = old["history_head"]
         if seed.get("job_id"):
             row["config_revision"] = seed["config_revision"]
         scenes, result = [], None
@@ -511,7 +585,12 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
                 evidence["valid_scl_pct"] = round(coverage, 2)
                 if coverage < 90:
                     continue
-                result = process(seed, item, prepared)
+                old_catalog = (previous_catalogs or {}).get(region) if old and current is not None else None
+                if old_catalog and old_catalog["dataset_id"] != current:
+                    raise ValueError("Previous pond catalogue pointer differs")
+                result = process(
+                    seed | {"_previous_ponds": (old_catalog or {}).get("ponds", [])}, item, prepared
+                )
                 if result is not None:
                     row.update(
                         dataset_id=result["data"]["dataset_id"],
@@ -519,6 +598,8 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
                         status="UPDATED",
                         message="已接入质量检查通过的新一期真实影像。",
                     )
+                    if result["data"].get("pond_catalog_version"):
+                        row["history_head"] = result["data"]["dataset_id"]
                     break
         except Exception as error:
             row.update(
@@ -544,7 +625,7 @@ def build_packet(previous, now, seed_values, find=search, classify=read_scl, pro
                     {"state": candidate, "datasets": next_results, "checks": checks + [evidence]}
                 )
             )
-            > 14_000_000
+            > store.MAX_TRANSFER - 2_000_000
             and checked
         ):
             break
@@ -563,12 +644,16 @@ def main():
         store.atomic_json(work / "pending.json", {"status": "NOT_DUE"})
         registry_path = store.LIVE_ROOT / "registry.json"
         registry = store.read_json(registry_path) if registry_path.exists() else None
-        packet = build_packet(store.load_state(), datetime.now(UTC), store.targets(registry))
+        catalogs_path = store.LIVE_ROOT / "pond-catalogs.json"
+        catalogs = store.read_json(catalogs_path) if catalogs_path.exists() else {}
+        packet = build_packet(
+            store.load_state(), datetime.now(UTC), store.targets(registry), previous_catalogs=catalogs
+        )
         if packet is None:
             print(json.dumps({"status": "NOT_DUE"}), flush=True)
             return
         store.validate_state(packet["state"])
-        if len(store.json_bytes(packet)) > 16_000_000:
+        if len(store.json_bytes(packet)) > store.MAX_TRANSFER:
             raise ValueError("Remote publication exceeds its bound")
         store.atomic_json(work / "pending.json", packet)
         print(

@@ -1,0 +1,15 @@
+[Unit]
+Description=Huahai pond measured-water standard reference checks
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S -B /usr/local/libexec/huahai-pond-standards.py
+User=root
+Group=root
+TimeoutStartSec=90
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077

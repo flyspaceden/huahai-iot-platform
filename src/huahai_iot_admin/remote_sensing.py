@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -76,7 +77,9 @@ def datasets():
 
 
 def install_remote_sensing_routes(
-    app, *, actor, station_for_dataset, reply, fail, stations_for_jobs=lambda *_: ()
+    app, *, actor, station_for_dataset, reply, fail, stations_for_jobs=lambda *_: (),
+    boundary_store=None, can_edit=lambda *_: False, clock=lambda: datetime.now(UTC),
+    channel_reader=None
 ):
     prefix = "/api/iot/admin/v1/remote-sensing"
 
@@ -161,9 +164,10 @@ def install_remote_sensing_routes(
             )
         return result
 
-    def resource(request, dataset_id):
-        principal, roles = actor(request)
+    def resource(request, dataset_id, write=False):
+        principal, roles = actor(request, write)
         value = next((item for item in catalog() if item["dataset_id"] == dataset_id), None)
+        current = value is not None
         if value is None:
             try:
                 value = store.load_dataset(dataset_id, LIVE_ROOT, DATA_ROOT)
@@ -171,7 +175,21 @@ def install_remote_sensing_routes(
                 fail()
         if value is None or not allowed(principal, roles, value):
             fail()
-        return value
+        if write and not current:
+            fail(409, 'REMOTE_DATASET_CHANGED')
+        return value, principal, roles
+
+    from .pond_boundaries import MemoryPondStore
+    from .remote_pond_routes import install_pond_routes
+
+    boundary_store = boundary_store or MemoryPondStore()
+    app.state.pond_boundary_store = boundary_store
+    detail_extra = install_pond_routes(
+        app, resource=resource, can_edit=can_edit, station_for=station_for_dataset,
+        boundary_store=boundary_store, reply=reply, fail=fail,
+        clock=clock, live_root=lambda: LIVE_ROOT,
+        reader=channel_reader,
+    )
 
     @app.get(prefix)
     def remote_catalog(request: Request):
@@ -205,11 +223,11 @@ def install_remote_sensing_routes(
 
     @app.get(prefix + "/{dataset_id}")
     def remote_detail(request: Request, dataset_id: str):
-        value = resource(request, dataset_id)
+        value, principal, roles = resource(request, dataset_id)
         return reply(
             request,
             summary(value)
-            | {
+            | detail_extra(value, principal, roles) | {
                 "image_url": f"{prefix}/{value['dataset_id']}/image",
                 "features": deepcopy(value["features"]),
                 "water_quality": deepcopy(value.get("water_quality")),
@@ -219,7 +237,7 @@ def install_remote_sensing_routes(
 
     @app.get(prefix + "/{dataset_id}/image")
     def remote_image(request: Request, dataset_id: str):
-        value = resource(request, dataset_id)
+        value, _, _ = resource(request, dataset_id)
         path = Path(value["_image_path"])
         if not path.is_file():
             fail(503, "REMOTE_IMAGE_UNAVAILABLE")

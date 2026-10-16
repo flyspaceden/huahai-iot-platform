@@ -22,16 +22,19 @@ def main():
             timeout=45,
             check=True,
         )
-        if len(result.stdout) > 12_000_000:
+        if len(result.stdout) > store.MAX_TRANSFER:
             raise ValueError("Monitoring synchronization exceeds its bound")
         value = json.loads(result.stdout)
-        if not isinstance(value, dict) or set(value) != {"registry", "state"}:
+        if not isinstance(value, dict) or set(value) != {"registry", "state", "pond_catalogs"}:
             raise ValueError("Invalid monitoring synchronization")
         store.targets(value["registry"])
         state = value["state"]
         if state is not None:
             store.validate_state(state)
         store.atomic_json(store.LIVE_ROOT / "registry.json", value["registry"])
+        if not isinstance(value["pond_catalogs"], dict):
+            raise ValueError("Invalid previous pond catalogues")
+        store.atomic_json(store.LIVE_ROOT / "pond-catalogs.json", value["pond_catalogs"])
         # 私网已提交但ACK丢失时，从权威端恢复时钟，避免重复排队遗漏已有结果。
         current = store.LIVE_ROOT / "current.json"
         store.load_state()
@@ -49,10 +52,10 @@ def main():
     descriptor = os.open(pending, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as stream:
         meta = os.fstat(stream.fileno())
-        if not stat.S_ISREG(meta.st_mode) or meta.st_size > 16_000_000:
+        if not stat.S_ISREG(meta.st_mode) or meta.st_size > store.MAX_TRANSFER:
             raise ValueError("Invalid pending remote packet")
-        raw = stream.read(16_000_001)
-    if len(raw) > 16_000_000:
+        raw = stream.read(store.MAX_TRANSFER + 1)
+    if len(raw) > store.MAX_TRANSFER:
         raise ValueError("Remote packet exceeds its bound")
     packet = json.loads(raw)
     if packet == {"status": "NOT_DUE"}:

@@ -33,3 +33,27 @@
 .rs-quality-metric[data-status=DATA_INSUFFICIENT] strong{font-size:13px;color:var(--rs-muted)}
 .rs-water-quality .rs-quality-note{font-size:10px;margin-top:8px}
 .rs-quality-metric[data-status=LOW_CONFIDENCE] strong,.rs-quality-metric .rs-low-confidence{color:var(--rs-amber)}
+
+.rs-pond-boundary.is-confirmed{stroke:var(--rs-cyan);fill:#64dbe510}
+.rs-pond-boundary.is-unobserved{stroke:var(--rs-muted);stroke-dasharray:4 3;fill:transparent}
+.rs-pond-boundary.is-selected{stroke:var(--rs-ink);stroke-width:2.2;fill:#64dbe530}
+.rs-pond-legend span:nth-child(3) i{border-color:var(--rs-muted);border-style:dashed;background:none}
+.rs-pond-draft{stroke:var(--rs-cyan);stroke-width:2;pointer-events:none}
+.rs-draw-crosshair{stroke:var(--rs-ink);stroke-width:1;pointer-events:none}
+.rs-draw-help{padding:10px 16px;background:var(--rs-panel);border-bottom:1px solid var(--rs-line);font-size:12px;flex-shrink:0}
+.rs-draw-help p{font-size:11px;color:var(--rs-muted);margin:4px 0}.rs-draw-help>div{display:flex;gap:7px;flex-wrap:wrap}
+.rs-pond-index,.rs-pond-editor,.rs-pond-standards,.rs-pond-history{padding:12px 0;border-bottom:1px solid var(--rs-line);font-size:12px;line-height:1.65}
+.rs-pond-index p,.rs-pond-index small,.rs-pond-editor p,.rs-pond-standards p,.rs-pond-history>p{color:var(--rs-muted);font-size:11px}
+.rs-pond-index small,.rs-pond-standards small{display:block;font-size:10px}
+.rs-pond-index label,.rs-pond-editor label,.rs-pond-profile label{display:grid;gap:5px;margin:10px 0;font-size:11px}
+.rs-pond-index select,.rs-pond-editor input,.rs-pond-profile select{min-width:0;width:100%;padding:8px;color:var(--rs-ink);background:var(--rs-panel);border:1px solid var(--rs-line);border-radius:4px;font:inherit}
+.rs-dialog :is(input,select):focus-visible{outline:2px solid var(--rs-cyan);outline-offset:2px}
+.rs-pond-error{padding:9px;border-left:2px solid var(--rs-amber);color:var(--rs-amber);font-size:12px}
+.rs-history-plot{margin:14px 0}.rs-history-plot figcaption{font-size:12px}.rs-history-plot svg{width:100%;display:block;color:var(--rs-muted)}
+.rs-history-plot circle:focus-visible{outline:2px solid var(--rs-ink);outline-offset:3px}
+.rs-history-table{overflow:auto;margin:8px 0}.rs-history-table table{border-collapse:collapse;width:100%;font-size:10px}.rs-history-table :is(th,td){padding:6px 4px;text-align:left;border-bottom:1px solid var(--rs-line);white-space:nowrap}
+.rs-risk-notes{padding:10px;border-left:2px solid var(--rs-amber);background:#ffc7770a;font-size:11px;margin-top:10px}.rs-risk-notes strong{color:var(--rs-amber)}.rs-risk-notes p{margin-top:5px}
+.rs-pond-standards a{color:var(--rs-cyan)}.rs-standard-reading{margin:10px 0;padding:9px;border:1px solid var(--rs-line);border-radius:4px}
+.rs-standard-reading[data-status=WARNING]{border-color:#ef8b83}.rs-standard-reading[data-status=WARNING]>strong{color:#ef8b83}
+.rs-standard-reading:is([data-status=ATTENTION],[data-status=INSUFFICIENT]){border-color:#82633d}
+.rs-pond-history summary{color:var(--rs-cyan);cursor:pointer}

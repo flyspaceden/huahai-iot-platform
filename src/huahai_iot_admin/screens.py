@@ -120,7 +120,9 @@ def install_screen_routes(
         return response
 
     def actor(request, write=False):
-        principal = call(lambda: require_session(request, csrf=write and request.method not in ("GET", "HEAD")))
+        principal = call(
+            lambda: require_session(request, csrf=write and request.method not in ("GET", "HEAD"))
+        )
         expiry = dict(principal.user.role_valid_until)
         roles = {r for r in principal.user.roles if r not in expiry or expiry[r] > now()}
         if not roles & (WRITE_ROLES if write else READ_ROLES):
@@ -178,6 +180,7 @@ def install_screen_routes(
             fail()
         return principal, station
 
+    from .pond_boundaries import MemoryPondStore, PostgresPondStore
     from .remote_sensing import install_remote_sensing_routes
 
     def remote_station(user, roles, station_id):
@@ -192,6 +195,15 @@ def install_screen_routes(
         app, actor=actor, reply=reply, fail=fail,
         station_for_dataset=remote_station,
         stations_for_jobs=remote_stations,
+        boundary_store=(
+            PostgresPondStore(repo) if isinstance(store, PostgresScreenStore) else MemoryPondStore()
+        ),
+        can_edit=lambda principal, roles, value: bool(roles & WRITE_ROLES) and bool(
+            (station := remote_station(principal.user, roles, value["station_id"]))
+            and visible(principal.user, roles, station, write=True)
+        ),
+        clock=now,
+        channel_reader=channel_reader,
     )
 
     def station_json(station):

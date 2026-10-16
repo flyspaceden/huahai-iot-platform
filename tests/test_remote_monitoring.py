@@ -286,7 +286,7 @@ def test_sync_recovers_authoritative_heads_after_lost_ack_then_advances_new_jobs
         publisher["subprocess"],
         "run",
         lambda *a, **kw: SimpleNamespace(
-            stdout=store.json_bytes({"registry": value, "state": store.load_state(authoritative)})
+            stdout=store.json_bytes({"registry": value, "state": store.load_state(authoritative), "pond_catalogs": {}})
         ),
     )
     # load_state的默认参数绑定正式常量，显式替换入口来模拟网站侧。

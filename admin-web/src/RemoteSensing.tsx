@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import PondWorkspace from './PondWorkspace'
+import type { Pond } from './ponds'
+import { validPondDetail } from './ponds'
 import { adminApi } from './api'
 import { useMapViewport } from './MapViewport'
 import './remote-sensing.css'
@@ -17,7 +20,7 @@ export type RemoteSummary = {
 }
 export type RemoteJob = {job_id:string;station_id:string;config_revision:number;ownership_status:'CONFIRMED'|'UNCONFIRMED';status:'QUEUED'|'WAITING_OWNERSHIP'|'UPDATED'|'NO_NEW_IMAGE'|'NO_USABLE_IMAGE'|'FAILED';message:string;last_checked_at:string|null;next_check_at:string|null}
 type WaterFeature = { water_quality?:CandidateWaterQuality; id: string; label: string; path: string; area_m2: number; area_mu: number; longitude: number; latitude: number; mndwi: number; status: 'WATER_OBSERVED'; verification: 'UNVERIFIED' }
-type RemoteDetail = RemoteSummary & { water_quality?:WaterQualityPolicy|null; image_url: string; features: WaterFeature[]; method: Record<string, string> }
+export type RemoteDetail = RemoteSummary & { pond_catalog_version?:string;ponds?:Pond[];image_bbox_wgs84?:number[];boundary_version?:number;can_edit_boundaries?:boolean; water_quality?:WaterQualityPolicy|null; image_url: string; features: WaterFeature[]; method: Record<string, string> }
 export const remoteDate = (value: string) => value.slice(0, 10)
 export const remoteNumber = (value: number) => new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)
 const remoteTime = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)) : '待检查'
@@ -88,17 +91,18 @@ export default function RemoteSensingDialog({ summary, stationName, unavailable,
     setResult(null); setError(''); setSelectedId(''); setImageError(false)
     if (summary) void adminApi.read<RemoteDetail>('/remote-sensing/' + encodeURIComponent(summary.dataset_id)).then(value => {
       if (value.dataset_id !== summary.dataset_id || value.version !== summary.version || value.station_id !== summary.station_id || !Array.isArray(value.features) || value.features.length !== value.candidate_count || value.image_url !== '/api/iot/admin/v1/remote-sensing/' + encodeURIComponent(summary.dataset_id) + '/image') throw new Error('REMOTE_RESPONSE_INVALID')
+      if (!validPondDetail(value)) throw new Error('REMOTE_POND_RESPONSE_INVALID')
       if (active) setResult(value)
     }).catch(() => { if (active) setError('遥感数据暂不可用，或当前账号已无查看权限。') })
     return () => { active = false }
   }, [summary?.dataset_id, summary?.version, retry])
   return createPortal(<dialog ref={dialog} className="rs-dialog" aria-labelledby="rs-title" onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>塘面识别</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions"><span className="rs-status">{summary?'候选待核验':job?.status==='WAITING_OWNERSHIP'?'归属待确认':'等待影像'}</span><button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
+    <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>塘面识别</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions"><span className="rs-status">{result?.pond_catalog_version?'档案与逐期观测':summary?'候选待核验':job?.status==='WAITING_OWNERSHIP'?'归属待确认':'等待影像'}</span><button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
     {error ? <div className="rs-empty" role="alert"><h3>暂时无法读取遥感</h3><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新读取</button></div> : !summary && job ? <div className="rs-empty"><RemoteJobStatus job={job}/><p>只有通过质量检查的真实影像才会显示塘面分布和面积，影像日期以实际拍摄时间为准。</p></div> : !summary ? <div className="rs-empty" role="status"><h3>暂无可查看的遥感数据</h3><p>{unavailable || '公司账号仅查看已确认归属的基地数据；待核验区域样区仅平台管理员可见。'}</p></div> : !currentResult ? <div className="rs-empty" role="status">正在读取真实遥感影像与候选水面…</div> : <RemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} selectedId={selectedId} onSelect={setSelectedId} imageError={imageError} onImageError={() => setImageError(true)} />}
   </dialog>, document.body)
 }
 
-function RemoteContent({ result, selectedId, onSelect, imageError, onImageError }: { result: RemoteDetail; selectedId: string; onSelect: (id: string) => void; imageError: boolean; onImageError: () => void }) {
+function LegacyRemoteContent({ result, selectedId, onSelect, imageError, onImageError }: { result: RemoteDetail; selectedId: string; onSelect: (id: string) => void; imageError: boolean; onImageError: () => void }) {
   const [width, height] = result.image_size
   const viewport = useMapViewport(width, height, {allowFullViewPan:true})
   const selected = result.features.find(feature => feature.id === selectedId)
@@ -115,10 +119,17 @@ function RemoteContent({ result, selectedId, onSelect, imageError, onImageError 
   }
   const choose = (feature: WaterFeature) => { if (!viewport.gestured.current) select(feature.id) }
   return <div className="rs-layout"><section className="rs-map-section" aria-label="卫星影像与候选水面"><div className="rs-map-toolbar"><span>{result.source} <small>{result.analysis_pixel_m} 米分析网格</small></span><div><button onClick={() => viewport.zoomBy(.7)} disabled={viewport.zoom === 1} aria-label="缩小遥感地图">−</button><button onClick={() => viewport.zoomBy(1.4)} aria-label="放大遥感地图">＋</button><button onClick={viewport.reset}>全貌</button>{selected&&<button onClick={()=>select(selected.id)}>定位选中</button>}</div></div><div className="rs-map-stage">{imageError ? <p role="alert">影像暂不可用，候选轮廓暂不绘制。</p> : <svg ref={viewport.svg} viewBox={viewport.viewBox} {...viewport.pointerEvents} onDragStart={event=>event.preventDefault()} role="img" aria-label={`${result.name}真实卫星影像及候选塘面，支持拖动缩放`}><image href={result.image_url} width={width} height={height} onError={onImageError} />{result.features.map(feature => <g key={feature.id} role="button" tabIndex={feature.id === (selected?.id || result.features[0]?.id) ? 0 : -1} aria-label={`查看候选 ${feature.label}，水面 ${feature.area_mu} 亩`} onClick={() => choose(feature)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(feature.id) } }}><path d={feature.path} className={'rs-water' + (selectedId === feature.id ? ' is-selected' : '')} vectorEffect="non-scaling-stroke" fillRule="evenodd" /><title>{feature.label} · {feature.area_mu} 亩 · 候选待核验</title></g>)}</svg>}</div><div className="rs-map-legend"><span><i />候选待核验</span><span><i />当前选中</span><small>拖动移动 · 滚轮或双指缩放</small></div><p className="rs-image-caption">影像拍摄于 {remoteDate(result.observed_at)}，呈现影像当日状态。{result.credit}</p></section>
-    <aside className="rs-details"><div className="rs-facts"><div><span>候选塘状水面</span><strong>{result.candidate_count}<small>处</small></strong></div><div><span>可见水面合计</span><strong>{remoteNumber(result.water_area_mu)}<small>亩</small></strong></div><div><span>有效观测覆盖</span><strong>{remoteNumber(result.valid_area_pct)}<small>%</small></strong></div></div>
-      <RemoteRefreshStatus summary={result}/><section className="rs-conclusions"><h3>影像分析结论</h3>{result.conclusions.map(line => <p key={line}>{line}</p>)}{result.association === 'TEMPORARY' && <div className="rs-association">临时关联 · 归属未确认<br /><small>区域样区仅平台管理员可见</small></div>}</section>
-      <section className="rs-water-detail" aria-live="polite"><h3>{selected ? `候选 ${selected.label}` : '点击塘面查看详情'}</h3><select className="rs-water-select" aria-label="选择候选塘面" value={selectedId} onChange={event=>select(event.target.value)}><option value="">选择候选塘面</option>{result.features.map(feature=><option key={feature.id} value={feature.id}>{feature.label} · {feature.area_mu} 亩</option>)}</select>{selected ? <><dl><div><dt>可见水面面积</dt><dd>{remoteNumber(selected.area_mu)} 亩 <small>／ {remoteNumber(selected.area_m2)} m²</small></dd></div><div><dt>塘面状态</dt><dd>有水 <small>／ 影像当日判定</small></dd></div><div><dt>核验状态</dt><dd className="rs-pending">候选待核验</dd></div><div><dt>真实塘号</dt><dd>暂未关联</dd></div><div><dt>晒塘判定</dt><dd>未评估</dd></div></dl><p>晒塘需已核实塘口边界和多期影像，当前未评估。</p><small>轮廓为可见水面，尚未确认养殖用途或权属边界。</small></> : <p>在影像上选择橙色轮廓，可查看该候选的面积与状态。</p>}</section>
+    <aside className="rs-details"><RemoteIntro result={result}/><section className="rs-water-detail" aria-live="polite"><h3>{selected ? `候选 ${selected.label}` : '点击塘面查看详情'}</h3><select className="rs-water-select" aria-label="选择候选塘面" value={selectedId} onChange={event=>select(event.target.value)}><option value="">选择候选塘面</option>{result.features.map(feature=><option key={feature.id} value={feature.id}>{feature.label} · {feature.area_mu} 亩</option>)}</select>{selected ? <><dl><div><dt>可见水面面积</dt><dd>{remoteNumber(selected.area_mu)} 亩 <small>／ {remoteNumber(selected.area_m2)} m²</small></dd></div><div><dt>塘面状态</dt><dd>有水 <small>／ 影像当日判定</small></dd></div><div><dt>核验状态</dt><dd className="rs-pending">候选待核验</dd></div><div><dt>真实塘号</dt><dd>暂未关联</dd></div><div><dt>晒塘判定</dt><dd>未评估</dd></div></dl><p>晒塘需已核实塘口边界和多期影像，当前未评估。</p><small>轮廓为可见水面，尚未确认养殖用途或权属边界。</small></> : <p>在影像上选择橙色轮廓，可查看该候选的面积与状态。</p>}</section>
       <RemoteWaterQuality policy={result.water_quality} feature={selected} candidateCount={result.candidate_count}/>
       <details className="rs-method"><summary>识别方法与依据</summary>{Object.entries(result.method).map(([key, value]) => <p key={key}>{value}</p>)}{selected && <p>该候选 MNDWI 中位数：{selected.mndwi}</p>}</details>
     </aside></div>
+}
+
+function RemoteIntro({result}:{result:RemoteDetail}) { return <><div className="rs-facts"><div><span>候选塘状水面</span><strong>{result.candidate_count}<small>处</small></strong></div><div><span>可见水面合计</span><strong>{remoteNumber(result.water_area_mu)}<small>亩</small></strong></div><div><span>有效观测覆盖</span><strong>{remoteNumber(result.valid_area_pct)}<small>%</small></strong></div></div>
+      <RemoteRefreshStatus summary={result}/><section className="rs-conclusions"><h3>影像分析结论</h3>{result.conclusions.map(line => <p key={line}>{line}</p>)}{result.association === 'TEMPORARY' && <div className="rs-association">临时关联 · 归属未确认<br /><small>区域样区仅平台管理员可见</small></div>}</section></> }
+
+function RemoteContent(props:Parameters<typeof LegacyRemoteContent>[0]) {
+  return props.result.pond_catalog_version==='pond-catalog-v1' && props.result.ponds && props.result.image_bbox_wgs84
+    ? <PondWorkspace result={props.result} intro={<RemoteIntro result={props.result}/>} />
+    : <LegacyRemoteContent {...props}/>
 }

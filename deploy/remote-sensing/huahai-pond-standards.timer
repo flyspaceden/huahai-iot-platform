@@ -1,0 +1,11 @@
+[Unit]
+Description=Check linked pond measurements every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=true
+Unit=huahai-pond-standards.service
+
+[Install]
+WantedBy=timers.target
