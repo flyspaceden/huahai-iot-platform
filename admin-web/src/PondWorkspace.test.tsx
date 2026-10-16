@@ -152,3 +152,17 @@ it('saves an existing timestamped profile repeatedly without sending server-only
   await act(async()=>{await Promise.resolve()})
   expect(mutate.mock.calls[1][2]).toEqual({expected_version:3,pond_id:pond.pond_id,water_type:'FRESH',point_id:null})
 })
+
+
+it('distinguishes same scene-local names from different periods by stable archive suffix',async()=>{
+  mockReads()
+  const repeated={...second,label:first.label}
+  render(<PondWorkspace result={{...detail,ponds:[first,repeated]}} intro={null}/>)
+  const selector=screen.getByRole('combobox',{name:'选择档案塘口'})
+  expect(within(selector).getByRole('option',{name:'甲塘 · 档案00000001 · 待核验'})).toHaveValue(first.pond_id)
+  expect(within(selector).getByRole('option',{name:'甲塘 · 档案00000002 · 待核验 · 本期未有效观测'})).toHaveValue(second.pond_id)
+  fireEvent.change(selector,{target:{value:second.pond_id}})
+  expect(screen.getByRole('heading',{name:'甲塘 · 档案00000002'})).toBeInTheDocument()
+  expect(await screen.findByText('数据不足：本期未有效观测，不显示上期估算值。')).toBeInTheDocument()
+  await act(async()=>{await Promise.resolve()})
+})
