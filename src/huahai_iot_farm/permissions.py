@@ -1,0 +1,250 @@
+"""固定动作目录；角色提供基线，成员显式允许/拒绝覆盖，不包含设备写权限。"""
+
+CATALOG = {
+    "company.directory": ["read", "update"],
+    "structure.station": ["read", "configure"],
+    "structure.group": ["read", "create", "update"],
+    "structure.unit": ["read", "create", "update", "geometry", "point_binding"],
+    "members": ["read", "join_review", "update", "scope_manage", "reviewer_manage", "permission_manage"],
+    "species": ["read", "create", "update"],
+    "templates": ["read", "create", "publish"],
+    "formulas": ["configure"],
+    "production": [
+        "read",
+        "stock",
+        "supplement",
+        "transfer",
+        "harvest",
+        "mortality",
+        "feed",
+        "close_cycle",
+        "observation",
+    ],
+    "inventory": ["read", "purchase", "transfer", "issue", "return"],
+    "allocations": ["create"],
+    "records": ["correct", "void", "review"],
+    "photos": ["read", "submit", "manage_unarchived", "rearchive", "correct", "void"],
+    "iot.telemetry": ["read"],
+    "iot.alerts": ["read"],
+    "iot.advice": ["read"],
+    "iot.knowledge": ["read"],
+    "documents": ["create", "read"],
+    "counting": ["create", "read"],
+}
+LABELS = {
+    "company.directory": "公开申请设置",
+    "structure.station": "基地",
+    "structure.group": "管理组",
+    "structure.unit": "生产单元",
+    "members": "成员权限",
+    "species": "物种",
+    "templates": "模板",
+    "formulas": "参考公式",
+    "production": "生产作业",
+    "inventory": "仓库饲料",
+    "allocations": "组到塘分料",
+    "records": "记录修订与复核",
+    "photos": "农事照片",
+    "iot.telemetry": "物联网数据",
+    "iot.alerts": "预警",
+    "iot.advice": "建议",
+    "iot.knowledge": "知识",
+    "documents": "PDF整理",
+    "counting": "AI点数",
+}
+ACTIONS = {
+    "read": "查看",
+    "create": "新建",
+    "update": "修改",
+    "configure": "配置",
+    "geometry": "维护地理范围",
+    "point_binding": "绑定测点",
+    "join_review": "处理加入申请",
+    "scope_manage": "分配资源范围",
+    "reviewer_manage": "指定复核负责人",
+    "permission_manage": "分配功能权限",
+    "publish": "发布版本",
+    "stock": "放养",
+    "supplement": "补苗",
+    "transfer": "流转",
+    "harvest": "捕捞出栏采收",
+    "mortality": "死亡",
+    "feed": "投喂",
+    "close_cycle": "结束本轮",
+    "observation": "观察",
+    "purchase": "采购入库",
+    "issue": "领料",
+    "return": "退料",
+    "correct": "更正",
+    "void": "撤销",
+    "review": "事后复核",
+    "submit": "拍照上传",
+    "manage_unarchived": "查看未归档照片",
+    "rearchive": "更正归属",
+}
+PERMISSION_CATALOG = [
+    {"code": group + "." + action, "group": group, "label": LABELS[group] + " · " + ACTIONS[action]}
+    for group, actions in CATALOG.items()
+    for action in actions
+]
+OWNER_ONLY = frozenset(
+    {"members.permission_manage", "members.scope_manage", "members.reviewer_manage", "members.update"}
+)
+for item in PERMISSION_CATALOG:
+    item["delegable"] = item["code"] not in OWNER_ONLY
+    if item["code"] == "photos.manage_unarchived":
+        item.update(deprecated=True, delegable=False, label="照片 · 历史未归档读项（已统一照片查看）")
+PERMISSION_CODES = {p["code"] for p in PERMISSION_CATALOG}
+FARMER_BASE = {
+    code
+    for code in PERMISSION_CODES
+    if code.startswith(
+        (
+            "production.",
+            "inventory.",
+            "allocations.",
+            "records.",
+            "photos.",
+            "iot.",
+            "documents.",
+            "counting.",
+        )
+    )
+}
+FARMER_BASE.discard("photos.manage_unarchived")
+FARMER_BASE |= {
+    "structure.station.read",
+    "structure.group.read",
+    "structure.unit.read",
+    "species.read",
+    "templates.read",
+}
+
+
+def baseline(role):
+    if role == "PERMISSION_OWNER":
+        return {"members.join_review", "company.directory.read", "company.directory.update"}
+    if role == "COMPANY_ADMIN":
+        return set(PERMISSION_CODES)
+    if role == "MANAGER":
+        return {p for p in PERMISSION_CODES if not p.startswith(("members.", "company.directory."))}
+    if role == "PHOTO_MANAGER":
+        return FARMER_BASE | {"photos.manage_unarchived"}
+    return set(FARMER_BASE)
+
+
+def business_permission(kind):
+    if kind in {
+        "STOCK",
+        "SUPPLEMENT",
+        "TRANSFER",
+        "HARVEST",
+        "MORTALITY",
+        "FEED",
+        "CLOSE_CYCLE",
+        "OBSERVATION",
+    }:
+        return "production." + kind.lower()
+    if kind in {"PURCHASE", "ISSUE", "RETURN", "WAREHOUSE_TRANSFER"}:
+        return "inventory." + ("transfer" if kind == "WAREHOUSE_TRANSFER" else kind.lower())
+    if kind == "ALLOCATION":
+        return "allocations.create"
+    return "photos.submit"
+
+
+def route_permission(path, method):
+    tail = path.split("/organizations/", 1)[-1].split("/", 1)
+    if len(tail) < 2:
+        return None
+    p = tail[1].split("/")
+    resource = p[0]
+    write = method not in {"GET", "HEAD"}
+    if resource == "bootstrap" or resource == "sync":
+        return None
+    if resource == "permission-resources":
+        return "members.scope_manage"
+    if resource == "permissions":
+        return "members.permission_manage"
+    if resource == "directory-settings":
+        return "company.directory." + ("update" if write else "read")
+    if resource == "join-requests":
+        return "members.join_review"
+    if resource == "reviewers":
+        return "members.reviewer_manage"
+    if resource == "members":
+        if len(p) > 2 and p[2] == "permissions":
+            return "members.permission_manage"
+        if len(p) > 2 and p[2] == "scopes":
+            return "members.scope_manage"
+        return "members." + ("update" if write else "read")
+    if resource == "stations":
+        if p[-1] == "settings" and write:
+            return "structure.station.configure"
+        return "iot.alerts.read" if p[-1] in {"alerts", "water-monitor"} else "structure.station.read"
+    if resource in {"groups", "units"}:
+        kind = "group" if resource == "groups" else "unit"
+        if resource == "units" and len(p) > 2:
+            suffix = "/".join(p[2:])
+            if suffix in {"workspace", "cycles", "daily-totals", "source-intakes"}:
+                return "production.read"
+            if suffix in {"geometry", "geometry-versions"}:
+                return "structure.unit.geometry" if write else "structure.unit.read"
+            if suffix == "point-bindings":
+                return "structure.unit.point_binding" if write else "structure.unit.read"
+            if suffix.startswith("iot/"):
+                return "iot.telemetry.read"
+            if suffix in {"alerts", "advice"}:
+                return "iot." + suffix + ".read"
+            if suffix == "water-monitor":
+                return "iot.alerts.read"
+        return f"structure.{kind}." + ("create" if method == "POST" else "update" if write else "read")
+    if resource == "species":
+        return "species." + ("create" if method == "POST" else "update" if write else "read")
+    if resource == "templates":
+        if p[-1] == "calculate":
+            return "templates.read"
+        return "templates." + ("publish" if len(p) > 2 and write else "create" if write else "read")
+    if resource == "discrepancies":
+        return None
+    if resource in {"batches", "production"}:
+        return "production.read" if not write else None
+    if resource == "review-queue":
+        return "records.review"
+    if resource == "records":
+        return (
+            "records." + ("correct" if p[-1] == "corrections" else "void" if p[-1] == "voids" else "review")
+            if write
+            else None
+        )
+    if resource in {
+        "warehouses",
+        "feed-products",
+        "feed-lots",
+        "inventory",
+        "material-issues",
+        "material-destination-summary",
+    }:
+        return "inventory.read" if not write else None
+    if resource == "material-allocations":
+        return "allocations.create" if write else "inventory.read"
+    if resource == "photos":
+        return "photos." + (
+            "submit"
+            if len(p) == 1 and write
+            else "correct"
+            if p[-1] == "corrections"
+            else "void"
+            if p[-1] == "voids"
+            else "read"
+        )
+    if resource == "media":
+        return None
+    if resource in {"document-jobs", "counting-jobs"}:
+        return (
+            ("documents" if resource == "document-jobs" else "counting")
+            + "."
+            + ("create" if write else "read")
+        )
+    if resource == "knowledge":
+        return "iot.knowledge.read"
+    return None

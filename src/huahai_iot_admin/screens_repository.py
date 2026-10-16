@@ -78,7 +78,8 @@ class PostgresScreenStore:
         for attempt in range(3):
             try:
                 return self.repository._protected_rpc(
-                    "screen.configure" if kind == "station" else "screen.template.manage",
+                    "screen.publish" if action in {"screen.publish", "screen.rollback", "screen.status", "screen.template.publish"}
+                    else "screen.configure" if kind == "station" else "screen.template.manage",
                     "SELECT admin_rpc.screen_save(%s,%s::uuid,%s,%s,%s,%s)",
                     (kind, target, expected, Jsonb(state), action, reason),
                     write=True,

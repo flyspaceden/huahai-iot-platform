@@ -5,6 +5,7 @@ import './remote-sensing.css'
 import type { RemoteArea } from './ScreenMap'
 
 export type MappedStation = {
+  organization_id?: string
   source_type?: string
   station_id: string
   station_name: string

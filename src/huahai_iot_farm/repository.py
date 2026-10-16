@@ -1,0 +1,856 @@
+"""PostgreSQL 是唯一业务事实源；每次命令含回执在同个可重试事务。"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+import secrets
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from . import models as m
+
+
+class FarmError(Exception):
+    def __init__(self, code: str, message: str, status: int = 422):
+        self.code, self.message, self.status = code, message, status
+        super().__init__(message)
+
+
+def fail(code="RESOURCE_NOT_FOUND", message="资源不存在或当前不可访问", status=404):
+    raise FarmError(code, message, status)
+
+
+def serializable(value):
+    if isinstance(value, dict):
+        return {k: serializable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [serializable(v) for v in value]
+    if isinstance(value, (UUID, Decimal)):
+        return str(value)
+    if isinstance(value, (datetime,)) or hasattr(value, "isoformat"):
+        return value.isoformat()
+    return value
+
+
+def digest(value):
+    return hashlib.sha256(
+        json.dumps(serializable(value), sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def items(rows):
+    return {
+        "items": list(rows),
+        "next_cursor": getattr(rows, "next_cursor", None),
+        "has_more": getattr(rows, "has_more", False),
+    }
+
+
+def effective_photo(row):
+    original = {
+        k: row.get(k)
+        for k in ["capture_at", "time_source", "latitude", "longitude", "coordinate_system", "accuracy_m"]
+    }
+    row["original_capture_metadata"] = original
+    row["capture_at"] = row["effective_capture_at"]
+    row["time_source"] = row["time_basis"]
+    if row.get("location_override"):
+        row.update(row["location_override"])
+    return row
+
+
+class Tx:
+    def __init__(self, connection, actor=None, organization_id=None):
+        self.connection, self.actor, self.org = connection, actor, organization_id
+        self.member = None
+
+    def one(self, sql, params=()):
+        return self.connection.execute(sql, params).fetchone()
+
+    def all(self, sql, params=()):
+        return self.connection.execute(sql, params).fetchall()
+
+    def page(self, sql, params=(), *, id_key=None):
+        pagination = getattr(self, "pagination", None)
+        if pagination is None:
+            return self.all(sql, params)
+        query = re.sub(r"\s+LIMIT\s+200\s*$", "", sql.strip(), flags=re.I)
+        columns = [
+            c.name for c in self.execute("SELECT * FROM (" + query + ") q LIMIT 0", params).description
+        ]
+        if id_key is not None and id_key not in columns:
+            fail("VALIDATION_FAILED", "目录分页主键不在允许字段中", 422)
+        id_key = id_key or next(
+            (
+                name
+                for name in [
+                    "entry_id",
+                    "assignment_id",
+                    "membership_id",
+                    "job_id",
+                    "request_id",
+                    "allocation_id",
+                    "line_id",
+                    "revision_id",
+                    "record_id",
+                    "photo_id",
+                    "batch_id",
+                    "scope_id",
+                    "unit_id",
+                    "group_id",
+                    "warehouse_id",
+                    "lot_id",
+                    "product_id",
+                    "species_id",
+                    "template_id",
+                    "station_id",
+                    "organization_id",
+                ]
+                if name in columns
+            ),
+            None,
+        )
+        if id_key is None:
+            return self.all(sql, params)
+        time_key = next(
+            (
+                name
+                for name in ["occurred_at", "created_at", "received_at", "start_date", "joined_at"]
+                if name in columns
+            ),
+            None,
+        )
+        keys = ([(time_key, "date" if time_key == "start_date" else "timestamptz")] if time_key else []) + [
+            (id_key, "uuid")
+        ]
+        if id_key == "warehouse_id" and "lot_id" in columns:
+            keys.append(("lot_id", "uuid"))
+        if id_key == "template_id" and "version" in columns:
+            keys.append(("version", "bigint"))
+        last_order = list(re.finditer(r"\bORDER\s+BY\b", query, flags=re.I))
+        descending = bool(last_order and re.search(r"\bDESC\b", query[last_order[-1].end() :], flags=re.I))
+        key, limit, binding, after = self.pagination_state(query, params)
+        expressions = [
+            f"coalesce(q.{name},'-infinity'::{kind})" if kind in {"date", "timestamptz"} else f"q.{name}"
+            for name, kind in keys
+        ]
+        order = ",".join(expression + (" DESC" if descending else " ASC") for expression in expressions)
+        where = ""
+        bindings = list(params)
+        if after:
+            values = after.get("values")
+            if not isinstance(values, list) or len(values) != len(keys):
+                fail("CURSOR_INVALID", "游标格式已变化，请刷新", 409)
+            placeholders = ",".join("%s::" + kind for name, kind in keys)
+            where = (
+                " WHERE ("
+                + ",".join(expressions)
+                + ")"
+                + ("<" if descending else ">")
+                + "("
+                + placeholders
+                + ")"
+            )
+            bindings.extend(values)
+        rows = self.all(
+            "SELECT * FROM (" + query + ") q" + where + " ORDER BY " + order + " LIMIT %s",
+            [*bindings, limit + 1],
+        )
+        return self.finish_page(rows, keys, key, limit, binding)
+
+    def pagination_state(self, query, params=()):
+        key, raw_cursor, requested_limit, filters = self.pagination
+        try:
+            limit = int(requested_limit or 50)
+        except (ValueError, TypeError):
+            fail("VALIDATION_FAILED", "分页大小无效", 422)
+        if not 1 <= limit <= 200:
+            fail("VALIDATION_FAILED", "分页大小必须在1至200之间", 422)
+        scopes = (
+            self.all(
+                """SELECT scope_id,valid_from,valid_until FROM farm.member_scopes WHERE organization_id=%s AND
+membership_id=%s AND valid_from<=now() AND (valid_until IS NULL OR valid_until>now()) ORDER
+BY scope_id""",
+                (self.org, self.membership()["membership_id"]),
+            )
+            if self.org
+            else []
+        )
+        version = (
+            self.membership()["version"]
+            if self.org
+            else self.one("SELECT version FROM farm.business_users WHERE user_id=%s", (self.actor,))[
+                "version"
+            ]
+        )
+        binding = digest(
+            {
+                "actor": self.actor,
+                "org": self.org,
+                "sql": query,
+                "params": params,
+                "filters": filters,
+                "version": version,
+                "scopes": scopes,
+                "iam_stations": getattr(self, "iam_stations", None),
+            }
+        )
+        after = None
+        if raw_cursor:
+            try:
+                encoded, signature = raw_cursor.split(".")
+                if not hmac.compare_digest(
+                    hmac.new(key, encoded.encode(), hashlib.sha256).hexdigest(), signature
+                ):
+                    raise ValueError()
+                after = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+                if after["binding"] != binding:
+                    raise ValueError()
+            except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+                fail("CURSOR_INVALID", "游标已失效，请重新读取授权快照", 409)
+        return key, limit, binding, after
+
+    def finish_page(self, rows, keys, key, limit, binding):
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        cursor = None
+        if has_more:
+            last = rows[-1]
+            state = {
+                "binding": binding,
+                "values": [
+                    serializable(last[name]) if last[name] is not None else "-infinity" for name, kind in keys
+                ],
+            }
+            encoded = (
+                base64.urlsafe_b64encode(json.dumps(state, separators=(",", ":")).encode())
+                .decode()
+                .rstrip("=")
+            )
+            cursor = encoded + "." + hmac.new(key, encoded.encode(), hashlib.sha256).hexdigest()
+        return PageRows(rows, cursor, has_more)
+
+    def rpc_page(self, sql, params=()):
+        key, limit, binding, after = self.pagination_state(sql, params)
+        values = after.get("values") if after else [None, None]
+        if not isinstance(values, list) or len(values) != 2:
+            fail("CURSOR_INVALID", "游标格式已变化，请刷新", 409)
+        rows = self.all(sql, [*params, *values, limit])
+        return self.finish_page(
+            rows, [("history_at", "timestamptz"), ("history_id", "text")], key, limit, binding
+        )
+
+    def execute(self, sql, params=()):
+        return self.connection.execute(sql, params)
+
+    def insert(self, table, values):
+        # table和列仅由服务端固定调用点提供，客户端不能指定数据库标识符。
+        columns = list(values)
+        query = psycopg.sql.SQL("INSERT INTO farm.{} ({}) VALUES ({}) RETURNING *").format(
+            psycopg.sql.Identifier(table),
+            psycopg.sql.SQL(",").join(map(psycopg.sql.Identifier, columns)),
+            psycopg.sql.SQL(",").join(psycopg.sql.Placeholder() for _ in columns),
+        )
+        return self.one(query, [values[c] for c in columns])
+
+    def membership(self):
+        if self.member is None:
+            self.member = self.one(
+                """SELECT m.*, EXISTS(SELECT 1 FROM farm.company_reviewers r
+                WHERE r.organization_id=m.organization_id AND r.user_id=m.user_id
+                AND r.valid_from<=now() AND (r.valid_until IS NULL OR r.valid_until>now()))
+AS is_reviewer
+                FROM farm.company_memberships m WHERE m.organization_id=%s AND m.user_id=%s
+                AND m.status='ACTIVE'""",
+                (self.org, self.actor),
+            )
+            if not self.member:
+                if getattr(self, "platform_permission_admin", False) or (
+                    getattr(self, "owner_permission_admin", False) and self.is_company_permission_owner()
+                ):
+                    self.member = {
+                        "membership_id": None,
+                        "organization_id": self.org,
+                        "user_id": self.actor,
+                        "role_code": "PERMISSION_OWNER",
+                        "status": "ACTIVE",
+                        "scope_mode": "SCOPED",
+                        "version": 0,
+                        "is_reviewer": False,
+                    }
+                else:
+                    fail("SCOPE_FORBIDDEN", "当前公司成员关系无效", 403)
+        return self.member
+
+    def is_company_permission_owner(self):
+        if getattr(self, "platform_permission_admin", False):
+            return True
+        if not hasattr(self, "_company_owner"):
+            if self.one("SELECT to_regprocedure('farm.current_actor_is_company_permission_owner()') AS fn")[
+                "fn"
+            ]:
+                self._company_owner = bool(
+                    self.one("SELECT farm.current_actor_is_company_permission_owner() AS allowed")["allowed"]
+                )
+            else:
+                self._company_owner = False
+        return self._company_owner
+
+    def permissions(self):
+        from .permissions import OWNER_ONLY, baseline
+
+        allowed = baseline(self.membership()["role_code"])
+        for grant in self.all(
+            "SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
+            (self.org, self.membership()["membership_id"]),
+        ):
+            if grant["permission_code"] in OWNER_ONLY:
+                continue
+            if grant["allowed"]:
+                allowed.add(grant["permission_code"])
+            else:
+                allowed.discard(grant["permission_code"])
+        if self.is_company_permission_owner():
+            allowed.update(OWNER_ONLY | {"members.read"})
+        else:
+            allowed.difference_update(OWNER_ONLY)
+        return allowed
+
+    def require(self, code):
+        if code not in self.permissions():
+            fail("SCOPE_FORBIDDEN", "没有此功能动作权限: " + code, 403)
+
+    def admin(self, structure=False):
+        self.membership()
+
+    def _member_scope_sql(self, kind, alias):
+        if self.membership()["scope_mode"] == "ALL_COMPANY":
+            return "TRUE", []
+        # 每个范围必须尚有效；下级授权不会反向获得整个基地。
+        options = [f"s.{kind}_id={alias}.{kind}_id"]
+        if kind in {"unit", "group", "warehouse"}:
+            options.append(f"s.station_id={alias}.station_id")
+        if kind == "unit":
+            options.append(f"s.group_id={alias}.group_id")
+        return (
+            "EXISTS(SELECT 1 FROM farm.member_scopes s WHERE s.organization_id=%s AND s.membership_id=%s "
+            "AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now()) AND ("
+            + " OR ".join(options)
+            + "))",
+            [self.org, self.membership()["membership_id"]],
+        )
+
+    def scope_sql(self, kind, alias):
+        business, params = self._member_scope_sql(kind, alias)
+        iam = getattr(self, "iam_stations", None)
+        if iam is not None:
+            return f"({business}) AND {alias}.station_id=ANY(%s::uuid[])", [*params, iam]
+        return business, params
+
+    def resource(self, kind, resource_id, lock=False):
+        table = {
+            "unit": "farm.production_units",
+            "group": "farm.management_groups",
+            "station": "iot.stations",
+            "warehouse": "farm.warehouses",
+        }[kind]
+        scope, params = self.scope_sql(kind, "r")
+        row = self.one(
+            f"SELECT r.* FROM {table} r WHERE r.organization_id=%s AND r.{kind}_id=%s AND ({scope})"
+            + (" FOR UPDATE" if lock else ""),
+            [self.org, resource_id, *params],
+        )
+        if not row:
+            fail()
+        iam_stations = getattr(self, "iam_stations", None)
+        if iam_stations is not None:
+            station = row.get("station_id")
+            if station is None or str(station) not in iam_stations:
+                fail("SCOPE_FORBIDDEN", "不在当前后台基地授权范围", 403)
+        return row
+
+    def cycle(self, cycle_id, lock=False):
+        row = self.one(
+            "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=%s"
+            + (" FOR UPDATE" if lock else ""),
+            (self.org, cycle_id),
+        )
+        if not row:
+            fail()
+        self.resource("unit", row["unit_id"])
+        return row
+
+    def station_day(self, station_id, when):
+        setting = self.one(
+            "SELECT business_timezone FROM farm.site_settings WHERE organization_id=%s AND station_id=%s",
+            (self.org, station_id),
+        )
+        if not setting:
+            fail("DEPENDENCY_NOT_READY", "基地尚未配置业务时区", 409)
+        return when.astimezone(ZoneInfo(setting["business_timezone"])).date()
+
+    def command(self, route, payload, callback, identity=False):
+        command_id = payload.client_command_id
+        body_hash = digest({"route": route, "payload": payload.model_dump(mode="json")})
+        self.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+            (f"farm:{self.org}:{self.actor}:{command_id}",),
+        )
+        old = self.one(
+            """SELECT * FROM farm.command_receipts WHERE actor_id=%s AND client_command_id=%s AND
+organization_id IS NOT DISTINCT FROM %s""",
+            (self.actor, command_id, None if identity else self.org),
+        )
+        if old:
+            if not identity:
+                if route.startswith("review:") and not self.membership()["is_reviewer"]:
+                    fail("SCOPE_FORBIDDEN", "复核职责已撤销，不能重放该公司复核操作", 403)
+                linked = self.all(
+                    "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
+                    (old["receipt_id"],),
+                )
+                for record in linked:
+                    self.record(record["record_id"], edit=not route.startswith("review:"))
+            if old["payload_hash"] != body_hash:
+                fail("COMMAND_PAYLOAD_CONFLICT", "相同命令编号包含不同内容", 409)
+            return {**old["response"], "replayed": True}
+        response = callback()
+        receipt = uuid4()
+        response = {**response, "receipt_id": str(receipt), "replayed": False}
+        self.insert(
+            "command_receipts",
+            {
+                "receipt_id": receipt,
+                "scope_kind": "IDENTITY" if identity else "COMPANY",
+                "organization_id": None if identity else self.org,
+                "actor_id": self.actor,
+                "client_command_id": command_id,
+                "route_key": route,
+                "payload_hash": body_hash,
+                "response": Jsonb(serializable(response)),
+            },
+        )
+        records = response.get("records", [response] if response.get("record_id") else [])
+        for position, record in enumerate(records):
+            self.insert(
+                "command_records",
+                {
+                    "receipt_id": receipt,
+                    "organization_id": self.org,
+                    "record_id": record["record_id"],
+                    "position": position,
+                },
+            )
+        return response
+
+    def new_revision(
+        self,
+        kind,
+        when,
+        body,
+        *,
+        record_id=None,
+        old=None,
+        operation="CREATE",
+        reason=None,
+        station_id=None,
+        no_review=False,
+    ):
+        record_id = UUID(str(record_id)) if record_id else uuid4()
+        if old is None:
+            self.insert(
+                "business_records",
+                {
+                    "record_id": record_id,
+                    "organization_id": self.org,
+                    "record_kind": kind,
+                    "original_author_id": self.actor,
+                },
+            )
+        version = old["current_version"] + 1 if old else 1
+        requirement = "NONE" if no_review else "EXEMPT" if self.membership()["is_reviewer"] else "REQUIRED"
+        revision = self.insert(
+            "record_revisions",
+            {
+                "organization_id": self.org,
+                "record_id": record_id,
+                "revision_no": version,
+                "supersedes_revision_id": old["current_revision_id"] if old else None,
+                "operation": operation,
+                "occurred_at": when,
+                "business_date": self.station_day(station_id, when) if station_id else None,
+                "submitted_by": self.actor,
+                "reason": reason,
+                "payload_hash": digest(body),
+                "review_requirement": requirement,
+            },
+        )
+        return record_id, revision
+
+    def finish(self, record_id, revision):
+        self.execute(
+            """UPDATE farm.business_records SET current_revision_id=%s,current_version=%s WHERE
+record_id=%s AND organization_id=%s""",
+            (revision["revision_id"], revision["revision_no"], record_id, self.org),
+        )
+        if revision["supersedes_revision_id"]:
+            self.execute(
+                """UPDATE farm.record_discrepancies SET
+status='RESOLVED',resolved_by=%s,resolution_revision_id=%s WHERE organization_id=%s AND
+record_id=%s AND revision_id<>%s AND status='OPEN'""",
+                (self.actor, revision["revision_id"], self.org, record_id, revision["revision_id"]),
+            )
+        differences = self.all(
+            "SELECT * FROM farm.record_discrepancies WHERE organization_id=%s AND revision_id=%s",
+            (self.org, revision["revision_id"]),
+        )
+        return {
+            "record_id": record_id,
+            "revision": revision["revision_no"],
+            "revision_id": revision["revision_id"],
+            "effect_status": "VOIDED" if revision["operation"] == "VOID" else "POSTED",
+            "review_status": {"REQUIRED": "PENDING", "EXEMPT": "EXEMPT", "NONE": "NONE"}[
+                revision["review_requirement"]
+            ],
+            "discrepancies": differences,
+        }
+
+    def discrepancy(self, revision, kind, resource_id, code, expected=None, actual=None):
+        return self.insert(
+            "record_discrepancies",
+            {
+                "organization_id": self.org,
+                "record_id": revision["record_id"],
+                "revision_id": revision["revision_id"],
+                "resource_kind": kind,
+                "resource_id": resource_id,
+                "reason_code": code,
+                "expected_value": expected,
+                "recorded_value": actual,
+                "difference": actual - expected if actual is not None and expected is not None else None,
+            },
+        )
+
+    def balance(self, cycle_id):
+        return self.one(
+            """WITH totals AS (
+            SELECT sum(count_delta) AS count,sum(weight_delta_kg) AS weight_kg
+            FROM farm.unit_quantity_entries WHERE organization_id=%s AND cycle_id=%s
+        ), missing AS (
+            SELECT count(*) FILTER(WHERE l.count_value IS NULL) AS count_missing,
+             count(*) FILTER(WHERE l.weight_kg IS NULL) AS weight_missing
+            FROM farm.production_event_lines l JOIN farm.record_revisions r
+USING(revision_id)
+            JOIN farm.business_records b ON b.current_revision_id=r.revision_id
+            WHERE l.organization_id=%s AND l.cycle_id=%s AND r.operation<>'VOID' AND
+l.direction<>'OBSERVATION'
+        ) SELECT CASE WHEN count_missing=0 THEN count END AS count,
+            CASE WHEN weight_missing=0 THEN weight_kg END AS weight_kg,
+            count AS known_count_delta,weight_kg AS known_weight_delta_kg,
+            count_missing=0 AND count IS NOT NULL AS count_is_complete,
+            weight_missing=0 AND weight_kg IS NOT NULL AS weight_is_complete
+            FROM totals CROSS JOIN missing""",
+            (self.org, cycle_id, self.org, cycle_id),
+        )
+
+    def visible_record_sql(self, alias="b"):
+        us, up = self.scope_sql("unit", "acl_u")
+        ws, wp = self.scope_sql("warehouse", "acl_w")
+        gs, gp = self.scope_sql("group", "acl_g")
+        # 不返回仅部分目标获授权的多资源记录。VOID以原typed事实判断范围。
+        production = f"EXISTS(SELECT 1 FROM farm.record_revisions acl_r JOIN farm.production_event_lines acl_l USING(revision_id) WHERE acl_r.record_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.record_revisions acl_r JOIN farm.production_event_lines acl_l USING(revision_id) JOIN farm.unit_cycles acl_c USING(cycle_id) JOIN farm.production_units acl_u ON acl_u.unit_id=acl_c.unit_id WHERE acl_r.record_id={alias}.record_id AND NOT coalesce(({us}),false))"
+        inventory = f"EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k WHERE acl_k.record_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k JOIN farm.inventory_line_versions acl_l USING(line_id) JOIN farm.warehouses acl_w ON acl_w.warehouse_id=acl_l.from_warehouse_id OR acl_w.warehouse_id=acl_l.to_warehouse_id WHERE acl_k.record_id={alias}.record_id AND NOT coalesce(({ws}),false)) AND NOT EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k JOIN farm.inventory_line_versions acl_l USING(line_id) JOIN farm.production_units acl_u ON acl_u.unit_id=acl_l.recipient_unit_id WHERE acl_k.record_id={alias}.record_id AND NOT coalesce(({us}),false)) AND NOT EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k JOIN farm.inventory_line_versions acl_l USING(line_id) JOIN farm.management_groups acl_g ON acl_g.group_id=acl_l.recipient_group_id WHERE acl_k.record_id={alias}.record_id AND NOT coalesce(({gs}),false))"
+        allocation = f"EXISTS(SELECT 1 FROM farm.material_allocations acl_a WHERE acl_a.allocation_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.material_allocations acl_a JOIN farm.production_units acl_u ON acl_u.unit_id=acl_a.to_unit_id WHERE acl_a.allocation_id={alias}.record_id AND NOT coalesce(({us}),false))"
+        photo = f"EXISTS(SELECT 1 FROM farm.photo_records acl_p WHERE acl_p.record_id={alias}.record_id AND acl_p.organization_id={alias}.organization_id)"
+        clauses, params = [], []
+        permissions = self.permissions()
+        if "production.read" in permissions:
+            clauses.append(production)
+            params.extend(up)
+        if "inventory.read" in permissions:
+            clauses.extend([inventory, allocation])
+            params.extend([*wp, *up, *gp, *up])
+        if "photos.read" in permissions:
+            clauses.append(photo)
+        return " OR ".join("(" + clause + ")" for clause in clauses) or "FALSE", params
+
+    def record(self, record_id, lock=False, edit=False):
+        row = self.one(
+            """SELECT b.*,r.operation,r.occurred_at,r.review_requirement FROM farm.business_records b JOIN
+farm.record_revisions r ON r.revision_id=b.current_revision_id WHERE b.organization_id=%s
+AND b.record_id=%s"""
+            + (" FOR UPDATE OF b" if lock else ""),
+            (self.org, record_id),
+        )
+        if not row:
+            fail()
+        from .permissions import business_permission
+
+        if edit and row["record_kind"] != "PHOTO":
+            self.require(business_permission(row["record_kind"]))
+        elif row["record_kind"] == "PHOTO":
+            self.require("photos.read")
+        elif row["record_kind"] in {"PURCHASE", "ISSUE", "RETURN", "WAREHOUSE_TRANSFER", "ALLOCATION"}:
+            self.require("inventory.read")
+        else:
+            self.require("production.read")
+        if (
+            edit
+            and str(row["original_author_id"]) != str(self.actor)
+            and not self.membership()["is_reviewer"]
+        ):
+            fail("SCOPE_FORBIDDEN", "仅提交者或本公司复核负责人可更正或撤销", 403)
+        if row["record_kind"] == "PHOTO":
+            self.photo(record_id=record_id)
+        elif row["record_kind"] == "ALLOCATION":
+            a = self.one(
+                "SELECT * FROM farm.material_allocations WHERE allocation_id=%s ORDER BY revision_id LIMIT 1",
+                (record_id,),
+            )
+            if a:
+                self.resource("unit", a["to_unit_id"])
+                if edit:
+                    self.resource("group", a["from_group_id"])
+        else:
+            lines = self.all(
+                """SELECT DISTINCT c.unit_id FROM farm.production_event_lines l JOIN farm.unit_cycles c ON
+c.cycle_id=l.cycle_id WHERE l.revision_id=%s""",
+                (row["current_revision_id"],),
+            )
+            if not lines and row["operation"] == "VOID":
+                lines = self.all(
+                    """SELECT DISTINCT c.unit_id FROM farm.production_event_lines l JOIN farm.unit_cycles c ON
+c.cycle_id=l.cycle_id JOIN farm.record_revisions r ON r.revision_id=l.revision_id WHERE
+r.record_id=%s""",
+                    (record_id,),
+                )
+            for line in lines:
+                self.resource("unit", line["unit_id"])
+            inventory = self.all(
+                "SELECT * FROM farm.inventory_line_versions WHERE revision_id=%s",
+                (row["current_revision_id"],),
+            )
+            if not inventory and row["operation"] == "VOID":
+                inventory = self.all(
+                    """SELECT l.* FROM farm.inventory_line_versions l JOIN farm.record_revisions r
+USING(revision_id) WHERE r.record_id=%s""",
+                    (record_id,),
+                )
+            for line in inventory:
+                for key in ("from_warehouse_id", "to_warehouse_id"):
+                    if line[key]:
+                        self.resource("warehouse", line[key])
+                if line["recipient_group_id"]:
+                    self.resource("group", line["recipient_group_id"])
+                if line["recipient_unit_id"]:
+                    self.resource("unit", line["recipient_unit_id"])
+        return row
+
+    def photo(self, photo_id=None, record_id=None):
+        self.require("photos.read")
+        row = self.one(
+            """SELECT p.*,b.current_version,b.current_revision_id,b.original_author_id,r.operation,
+            a.assignment_version,a.state AS assignment_state,a.method,a.unit_id,a.cycle_id,a.station_id,
+            u.name AS unit_name,ac.state AS cycle_state,a.reason AS assignment_reason,c.category_code,c.note,
+            c.effective_capture_at,c.time_basis,c.location_override,s.content_type,s.upload_state
+            FROM farm.photo_records p JOIN farm.business_records b ON b.record_id=p.record_id
+            JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
+            JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
+            JOIN farm.media_assets s ON s.asset_id=p.asset_id
+            LEFT JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+            LEFT JOIN farm.production_units u ON u.unit_id=a.unit_id
+            LEFT JOIN farm.unit_cycles ac ON ac.cycle_id=a.cycle_id
+            WHERE p.organization_id=%s AND (p.photo_id=%s OR p.record_id=%s)""",
+            (self.org, photo_id, record_id),
+        )
+        if not row:
+            fail()
+        return effective_photo(row)
+
+
+class PostgresFarmRepository:
+    def __init__(self, connect_factory):
+        self.connect_factory = connect_factory
+
+    def run(
+        self,
+        actor,
+        organization_id,
+        operation,
+        *,
+        token_hash=None,
+        admin_id=None,
+        iam_stations=None,
+        verified_wechat=None,
+        platform_permission_admin=False,
+        platform_super_admin=False,
+        trusted_company_permission_owner=False,
+        owner_permission_admin=False,
+    ):
+        for attempt in range(3):
+            try:
+                with self.connect_factory() as connection:
+                    connection.row_factory = dict_row
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                    connection.execute(
+                        """SELECT
+set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true)""",
+                        (
+                            str(actor) if actor else "",
+                            str(organization_id) if organization_id else "",
+                            token_hash or "",
+                            str(admin_id) if admin_id else "",
+                        ),
+                    )
+                    if verified_wechat:
+                        connection.execute(
+                            "SELECT set_config('farm.wechat_appid',%s,true),set_config('farm.wechat_openid',%s,true)",
+                            (verified_wechat["appid"], verified_wechat["openid"]),
+                        )
+                    connection.execute(
+                        "SELECT set_config('farm.platform_super_admin',%s,true)",
+                        ("true" if platform_super_admin else "false",),
+                    )
+                    tx = Tx(connection, actor, organization_id)
+                    tx.platform_permission_admin = platform_permission_admin
+                    tx.trusted_company_permission_owner = trusted_company_permission_owner
+                    tx.owner_permission_admin = owner_permission_admin
+                    tx.iam_stations = iam_stations
+                    result = operation(tx)
+                return serializable(result)
+            except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+                if attempt == 2:
+                    fail("RETRYABLE_UNAVAILABLE", "并发写入繁忙，请使用原命令重试", 503)
+            except psycopg.OperationalError:
+                fail("RETRYABLE_UNAVAILABLE", "数据服务暂时不可用，请使用原命令重试", 503)
+            except psycopg.errors.UniqueViolation:
+                fail("VERSION_CONFLICT", "记录或有效范围已变化，请核对当前内容", 409)
+            except (psycopg.errors.ForeignKeyViolation, psycopg.errors.CheckViolation):
+                fail("VALIDATION_FAILED", "引用归属或字段约束不符合要求", 422)
+
+    def session(self, user_id, organization_id=None, family_id=None):
+        token = secrets.token_urlsafe(40)
+
+        def create(tx):
+            user = tx.one(
+                """SELECT user_id,display_name,version FROM farm.business_users WHERE user_id=%s AND
+status='ACTIVE'""",
+                (user_id,),
+            )
+            if not user:
+                fail("AUTH_REQUIRED", "身份已失效", 401)
+            if organization_id:
+                tx.membership()
+            tx.insert(
+                "app_sessions",
+                {
+                    "user_id": user_id,
+                    "organization_id": organization_id,
+                    "scope_kind": "COMPANY" if organization_id else "IDENTITY",
+                    "token_hash": digest(token),
+                    "family_id": family_id or uuid4(),
+                    "expires_at": datetime.now(UTC) + timedelta(hours=12),
+                },
+            )
+            return {
+                "access_token": token,
+                "token_type": "Bearer",
+                "user": user,
+                "organization_id": organization_id,
+                "scope_kind": "COMPANY" if organization_id else "IDENTITY",
+            }
+
+        return self.run(user_id, organization_id, create)
+
+    def authenticate(self, token):
+        row = self.run(
+            None,
+            None,
+            lambda tx: tx.one(
+                "SELECT * FROM farm.app_sessions WHERE token_hash=%s AND revoked_at IS NULL AND expires_at>now()",
+                (digest(token),),
+            ),
+            token_hash=digest(token),
+        )
+        if not row:
+            fail("AUTH_REQUIRED", "请重新登录", 401)
+        user = self.run(
+            row["user_id"],
+            None,
+            lambda tx: tx.one("SELECT status FROM farm.business_users WHERE user_id=%s", (row["user_id"],)),
+        )
+        if not user or user["status"] != "ACTIVE":
+            fail("AUTH_REQUIRED", "身份已停用", 401)
+        return row
+
+    def linked_actor(self, admin_id):
+        return self.run(
+            None,
+            None,
+            lambda tx: tx.one(
+                "SELECT user_id FROM farm.business_users WHERE linked_admin_user_id=%s AND status='ACTIVE'",
+                (admin_id,),
+            ),
+            admin_id=admin_id,
+        )
+
+    def ensure_admin_actor(self, admin_id, organization_id=None):
+        value = self.run(
+            None,
+            organization_id,
+            lambda tx: tx.one("SELECT farm.ensure_current_admin_actor() AS value")["value"],
+            admin_id=admin_id,
+        )
+        if value.get("error"):
+            fail("SCOPE_FORBIDDEN", "后台账号尚未获本公司农事管理资格或业务身份已停用", 403)
+        return value
+
+    def wechat_user(self, verified_identity):
+        identity = m.WechatIdentity.model_validate(verified_identity)
+        verified = identity.model_dump()
+        existing = self.run(
+            None,
+            None,
+            lambda tx: tx.one(
+                "SELECT user_id FROM farm.wechat_identities WHERE appid=%s AND openid=%s",
+                (identity.appid, identity.openid),
+            ),
+            verified_wechat=verified,
+        )
+        if existing:
+            return existing["user_id"]
+        user_id = uuid4()
+
+        def create(tx):
+            tx.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                (digest([identity.appid, identity.openid]),),
+            )
+            old = tx.one(
+                "SELECT user_id FROM farm.wechat_identities WHERE appid=%s AND openid=%s",
+                (identity.appid, identity.openid),
+            )
+            if old:
+                return old["user_id"]
+            tx.insert("business_users", {"user_id": user_id, "display_name": "新用户"})
+            tx.insert("wechat_identities", {"user_id": user_id, **verified})
+            return str(user_id)
+
+        return self.run(user_id, None, create, verified_wechat=verified)
+
+
+class PageRows(list):
+    def __init__(self, rows, next_cursor=None, has_more=False):
+        super().__init__(rows)
+        self.next_cursor = next_cursor
+        self.has_more = has_more

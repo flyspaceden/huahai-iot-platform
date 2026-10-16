@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from huahai_iot import remote_monitoring
 
 from .generated_codes import generated_code
+from .permission_context import has_function_grant
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     ChangeRequestRecord,
@@ -410,7 +411,7 @@ def install_phase2_routes(
         organization_id: str | None = None,
         station_id: str | None = None,
     ) -> None:
-        if principal.user.roles & roles:
+        if principal.user.roles & roles or has_function_grant(principal.user, organization_id):
             return
         record_event(
             request,

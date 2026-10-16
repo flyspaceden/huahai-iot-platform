@@ -19,14 +19,19 @@ class MqttAdminRepository:
         if not hasattr(self.repository, "_protected_rpc"):
             raise MetadataRepositoryError(503, "MQTT_ADMIN_DISABLED", "MQTT 管理尚未启用。")
         try:
-            station = self.repository.get_station(station_id)
-            if station is None:
-                raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "未找到该基地。")
+            if action in {"gateway.update", "gateway.activate"}:
+                scope = self.station_scope(station_id, action)
+                organization_id = scope["organization_id"]
+            else:
+                station = self.repository.get_station(station_id)
+                if station is None:
+                    raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "未找到该基地。")
+                organization_id = station.organization_id
             return self.repository._protected_rpc(
                 action,
                 statement,
                 params,
-                organization_id=station.organization_id,
+                organization_id=organization_id,
                 station_id=station_id,
                 write=write,
             )
@@ -61,6 +66,28 @@ class MqttAdminRepository:
             item["can_cancel"] = item.get("actions", {}).get("cancel") is True
         return value
 
+    def station_scope(self, station_id: str, action: str = "gateway.update") -> dict:
+        return self._action_scope(action, station_id=station_id)
+
+    def request_scope(self, request_id: str) -> dict:
+        return self._action_scope("gateway.activate", request_id=request_id)
+
+    def _action_scope(self, action, *, station_id=None, request_id=None):
+        if not hasattr(self.repository, "_protected_rpc"):
+            raise MetadataRepositoryError(503, "MQTT_ADMIN_DISABLED", "MQTT 管理尚未启用。")
+        if action not in {"gateway.update", "gateway.activate"}:
+            raise MetadataRepositoryError(403, "SCOPE_FORBIDDEN", "未知 MQTT 管理动作。")
+        try:
+            return self.repository._protected_rpc(
+                action,
+                "SELECT admin_rpc.mqtt_action_scope(%s,%s::uuid,%s::uuid)",
+                (action, station_id, request_id),
+            )
+        except MetadataRepositoryError as exc:
+            if getattr(exc.__cause__, "sqlstate", None) in {"42883", "42P01", "42703"}:
+                raise MetadataRepositoryError(503, "MQTT_ADMIN_DISABLED", "MQTT 管理迁移尚未安装。") from exc
+            raise
+
     def _request_station(self, request_id):
         if not hasattr(self.repository, "_protected_rpc"):
             raise MetadataRepositoryError(503, "MQTT_ADMIN_DISABLED", "MQTT 审批尚未启用。")
@@ -81,7 +108,7 @@ class MqttAdminRepository:
             "gateway.activate",
             "SELECT admin_rpc.mqtt_review(%s::uuid,%s,%s,%s,%s,%s::uuid)",
             (request_id, decision, version, note, key_hash, trace_id),
-            self._request_station(request_id),
+            self.request_scope(request_id)["station_id"],
             write=True,
         )
 
@@ -90,7 +117,7 @@ class MqttAdminRepository:
             "gateway.update",
             "SELECT admin_rpc.mqtt_cancel(%s::uuid,%s,%s,%s::uuid)",
             (request_id, version, key_hash, trace_id),
-            self._request_station(request_id),
+            self._action_scope("gateway.update", request_id=request_id)["station_id"],
             write=True,
         )
 

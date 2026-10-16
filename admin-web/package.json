@@ -10,7 +10,8 @@
     "build:demo": "VITE_ADMIN_MODE=demo node scripts/validate-mode.mjs && VITE_ADMIN_MODE=demo tsc -b && VITE_ADMIN_MODE=demo vite build --outDir dist/demo",
     "build:api": "VITE_ADMIN_MODE=api node scripts/validate-mode.mjs && VITE_ADMIN_MODE=api tsc -b && VITE_ADMIN_MODE=api vite build --outDir dist/api && node scripts/verify-screen-map.mjs",
     "typecheck": "tsc -b --pretty false",
-    "test": "VITE_ADMIN_MODE=demo vitest run"
+    "test": "VITE_ADMIN_MODE=demo vitest run",
+    "dev:farm": "VITE_ADMIN_MODE=api VITE_FARM_LOCAL_TEST=true vite --host 127.0.0.1 --port 4191"
   },
   "dependencies": {
     "lunar-typescript": "1.8.6",

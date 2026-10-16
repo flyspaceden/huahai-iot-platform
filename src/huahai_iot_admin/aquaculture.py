@@ -14,6 +14,7 @@ from huahai_iot.aquaculture import public_unit, replay, update_rule
 
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import SecurityAuditEvent, SystemRole
+from .permission_context import has_function_grant
 from .security import canonical_json_hash, token_hash, user_agent_hash
 
 PREFIX = "/api/iot/admin/v1/aquaculture"
@@ -191,19 +192,16 @@ def install_aquaculture_routes(
         if not matched:
             raise api_error(400, "IF_MATCH_INVALID", "If-Match must contain a resource version.")
         version = int(matched.group(1))
-        if operation != "ack" and not principal.user.roles & {
-            SystemRole.PLATFORM_SUPER_ADMIN,
-            SystemRole.ORG_ADMIN,
-        }:
-            raise api_error(
-                403, "ROLE_FORBIDDEN", "Only administrators may change exhibition rules or scenarios."
-            )
         try:
             require_available()
             current = repo.aquaculture_unit(str(identifier))
             if current is None:
                 raise api_error(404, "RESOURCE_NOT_FOUND", "Unit not found.")
             station = station_scope(principal, current["station_id"])
+            if operation != "ack" and not (principal.user.roles & {
+                SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN,
+            } or has_function_grant(principal.user, station.organization_id)):
+                raise api_error(403, "ROLE_FORBIDDEN", "Administrator or explicit function grant required.")
             command = command_for(request, principal, station, operation, str(identifier), payload, version)
             result = repo.aquaculture_write(str(identifier), operation, payload, version, command, current)
             response = success(request, public_unit(result["value"]), status_code=200)

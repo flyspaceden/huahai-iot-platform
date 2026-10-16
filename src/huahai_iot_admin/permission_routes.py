@@ -1,0 +1,86 @@
+"""Map existing HTTP operations to the fixed IAM permission catalogue."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+PREFIX = "/api/iot/admin/v1"
+
+
+@dataclass(frozen=True)
+class RoutePermission:
+    code: str
+    surface: str = "BACKEND"
+
+
+def route_permission(path: str, method: str) -> RoutePermission | None:
+    """None is reserved for authentication and the caller's own session metadata."""
+    if path.startswith("/api/iot/farm/v1/"):
+        return RoutePermission("surface.backend.access")
+    relative = path.removeprefix(PREFIX)
+    parts = [part for part in relative.split("/") if part and not part.startswith("{")]
+    read = method in {"GET", "HEAD"}
+    head = parts[0] if parts else ""
+    if head == "auth" or relative == "/me":
+        return None
+    if head == "resource-options" and read:
+        return RoutePermission("surface.backend.access")
+    if head == "function-permissions" or any(part in {"function-permissions", "function-users", "permission-owners"} for part in parts):
+        return RoutePermission("iam:permissions:manage")
+    if head in {"screens", "screen-overview", "remote-sensing"} and read:
+        return RoutePermission("screen:read", "SCREEN")
+    if any(part.startswith("screen-") for part in parts):
+        return RoutePermission("screen:read" if read else "screen:publish" if
+                               any(part in {"screen-publish", "screen-rollback", "screen-status", "publish"}
+                                   for part in parts) else "screen:template-manage" if "screen-profile" in parts else "screen:configure")
+    if head in {"users", "roles", "permissions"}:
+        code = ("iam:role:read" if head != "users" else "iam:user:read") if read else (
+            "iam:role:assign" if "roles" in parts else "iam:user:create" if relative == "/users" else "iam:user:update")
+        return RoutePermission(code)
+    if head == "organizations":
+        return RoutePermission("organization:read" if read else "organization:update")
+    if head in {"stations", "overview"}:
+        return RoutePermission("station:read" if read else "station:update")
+    if head in {"gateway-install-bundles", "gateway-onboardings", "gateway-app-releases", "gateway-app-deployments", "gateways", "mqtt"}:
+        if "channel-telemetry" in parts:
+            return RoutePermission("telemetry:read")
+        if read:
+            return RoutePermission("gateway:read")
+        if "credential-versions" in parts:
+            return RoutePermission("gateway:credential:rotate")
+        if "activate" in parts or head == "mqtt" and "review" in parts:
+            return RoutePermission("gateway:activate")
+        if "revoke" in parts:
+            return RoutePermission("gateway:revoke")
+        return RoutePermission("gateway:update")
+    if head.startswith("sensor-") or head in {"sensors", "measurement-points"}:
+        return RoutePermission("sensor:read" if read else "sensor:calibrate" if "calibrations" in parts else "sensor:update")
+    if head == "batches":
+        return RoutePermission("batch:read" if read else "batch:cancel" if "cancel" in parts else "batch:update")
+    if head == "inspections":
+        return RoutePermission("inspection:read" if read else "inspection:finalize" if "finalize" in parts else "inspection:create")
+    if head == "alerts":
+        return RoutePermission("alert:read" if read else "alert:ack" if any(p in {"ack", "acknowledge"} for p in parts) else "alert:dispose")
+    if head in {"aquaculture", "aquaculture-real", "water-monitor", "disease-demo"}:
+        return RoutePermission(("station:read" if head in {"water-monitor", "disease-demo"} else "alert:read")
+                               if read else "alert:ack" if head == "aquaculture" and "ack" in parts else "station:update")
+    if head == "decision-advice":
+        return RoutePermission("advice:read" if read else "advice:review")
+    if head in {"feeding-plans", "feeding-ledgers", "feeding"}:
+        return RoutePermission("feeding:read" if read else "feeding:prepare" if "prepare-command" in parts else
+                               "feeding:safety_release" if any(p in {"release", "release-request"} for p in parts) else
+                               "feeding:safety_lock" if "safety-locks" in parts else "feeding:review")
+    if head == "telemetry":
+        return RoutePermission("telemetry:read")
+    if head == "telemetry-corrections":
+        return RoutePermission("telemetry:read" if read else "telemetry:correct")
+    if head in {"metrics", "metric-change-requests"}:
+        return RoutePermission("metric:read" if read else "metric:change")
+    if head == "change-requests":
+        return RoutePermission("change_request:read" if read else "iam:role:assign")
+    if head in {"audit-logs", "audit-exports"}:
+        return RoutePermission("audit:read" if read else "audit:export")
+    if head == "ingest":
+        return RoutePermission("telemetry:read" if "messages" in parts else "audit:read")
+    if head == "system":
+        return RoutePermission("admin_job:read" if read and "jobs" in parts else "system:read" if read else "admin_job:create")
+    return RoutePermission("UNREGISTERED_OPERATION")

@@ -54,14 +54,14 @@ describe('真实管理 API adapter', () => {
       '/stations': [{ station_id: 'station-internal', organization_id: 'org-internal', station_code: 'SITE-01', name: '基地', station_type: 'AQUACULTURE', subtype: '海水养殖', province: '广东省', city: '阳江市', district: '江城区', latitude: 0, longitude: 111.98, status: 'MAINTENANCE' }],
       '/gateways': [{ gateway_id: 'gateway-internal', station_id: 'station-internal', gateway_code: 'GW-01', node_id: 'node-device', auth_status: 'PENDING' }],
       '/sensors': [{ sensor_id: 'sensor-internal', gateway_id: 'gateway-internal', sensor_code: 'SENSOR-01', metric_code: 41206, modbus_address: 0, install_position: '一号塘', status: 'CALIBRATION_DUE' }],
-      '/batches': [{ batch_id: 'batch-internal', station_id: 'station-internal', batch_code: 'BATCH-01', planned_started_at: '2026-09-04T01:00:00Z' }],
+      '/batches': [{ batch_id: 'batch-internal', farm_managed: true, station_id: 'station-internal', batch_code: 'BATCH-01', planned_started_at: '2026-09-04T01:00:00Z' }],
     }
     vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(response(data[requestPath(input)] ?? []))))
     const snapshot = await httpAdapter.getSnapshot()
     expect(snapshot.stations[0]).toMatchObject({ id: 'station-internal', code: 'SITE-01', organizationId: 'org-internal', stationType: 'AQUACULTURE', subtype: '海水养殖', province: '广东省', city: '阳江市', district: '江城区', latitude: 0, longitude: 111.98, rawStatus: 'MAINTENANCE' })
     expect(snapshot.gateways[0]).toMatchObject({ id: 'gateway-internal', stationId: 'station-internal', nodeId: 'node-device', code: 'GW-01' })
     expect(snapshot.sensors[0]).toMatchObject({ id: 'sensor-internal', gatewayId: 'gateway-internal', metricCode: 41206, modbusAddress: 0, installPosition: '一号塘', rawStatus: 'CALIBRATION_DUE' })
-    expect(snapshot.batches[0]).toMatchObject({ internalId: 'batch-internal', stationId: 'station-internal', plannedStartedAt: '2026-09-04T01:00:00Z', name: 'BATCH-01' })
+    expect(snapshot.batches[0]).toMatchObject({ farmManaged: true, internalId: 'batch-internal', stationId: 'station-internal', plannedStartedAt: '2026-09-04T01:00:00Z', name: 'BATCH-01' })
   })
 
   it('缺失或占位内部 ID 不回退业务编码，空数字不变成零', async () => {

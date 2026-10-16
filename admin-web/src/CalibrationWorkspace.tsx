@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import type { Sensor } from './types'
@@ -36,7 +37,8 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
   const [parameters, setParameters] = useState<Parameter[]>([{ key: '', type: 'number', value: '' }])
   const [error, setError] = useState('')
   const [checked, setChecked] = useState(false)
-  const canPrepare = roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))
+  const permission = usePermissionCheck()
+  const canPrepare = permission(`/sensors/${sensor.code}/calibrations`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
   useEffect(() => {
     let active = true
     setHistory([]); setHistoryError('')

@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
@@ -63,7 +64,8 @@ export default function SensorConfigurationWorkspace({ station, gateways, roles,
   const generation = useRef(0)
   const gateway = choices.find(g => g.id === gatewayId)
   const onboardingModel = models.find(model => templateKey(model.template) === preferredTemplateKey)
-  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const canEdit = adminApi.mode === 'api' && permission('/gateways/object/configuration', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   useEffect(() => { generation.current++; setGatewayId(''); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
     const current = ++generation.current

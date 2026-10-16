@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useMemo, useState } from 'react'
 import { adminApi } from './api'
 import './disease-demo-controls.css'
@@ -48,7 +49,7 @@ function verifiedSnapshot(value: Snapshot, stationId: string): Snapshot {
 export default function DiseaseDemoControls({ stationId, roles = [] }: { stationId?: string; roles?: string[] }) {
   const localMode = !stationId && ['localhost', '127.0.0.1'].includes(window.location.hostname)
   const apiMode = Boolean(stationId) && adminApi.mode === 'api'
-  const canControl = localMode || roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role))
+  const permission = usePermissionCheck()
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [localState, setLocalState] = useState<State | null>(null)
@@ -59,6 +60,7 @@ export default function DiseaseDemoControls({ stationId, roles = [] }: { station
   const selectedScenario = scenarios.find(item => item.id === selected)
   const sector: Sector = localMode ? (localState?.scenario.sector ?? selectedScenario?.sector ?? 'aquaculture')
     : (selectedScenario?.sector ?? 'aquaculture')
+  const canControl = localMode || permission(`/disease-demo/${stationId}/${sector}/reset`, 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)))
   const stored = snapshot?.states[sector]
   const state = localMode ? localState : stored?.snapshot ?? null
   const version = localMode ? 0 : stored?.version ?? 0

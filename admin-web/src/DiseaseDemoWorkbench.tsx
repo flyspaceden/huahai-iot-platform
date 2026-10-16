@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { adminApi } from './api'
+import { PermissionContext } from './PermissionContext'
+import { operationAllowed } from './functionPermissions'
+import type { AuthenticatedUser } from './types'
 import './disease-workbench.css'
 
 export type DemoSector = 'aquaculture' | 'plant'
@@ -140,22 +143,26 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
   const [seed, setSeed] = useState('42')
   const [busy, setBusy] = useState(false)
   const [playing, setPlaying] = useState(false)
-  const [permission, setPermission] = useState<'checking' | 'write' | 'read'>(localPreview ? 'write' : 'checking')
+  const access = useContext(PermissionContext)
+  const [session, setSession] = useState<AuthenticatedUser | null>()
   const [error, setError] = useState('')
   const [notes, setNotes] = useState<Record<string, string>>({})
   const scenarios = current?.scenarios ?? []
   const state = current?.states[sector]?.snapshot
   const available = scenarios.filter(item => item.sector === sector)
   const selectedScenario = available.find(item => item.id === scenarioId)
-  const canControl = permission === 'write'
+  const canPerform = (operation: Operation, targetSector = sector) => localPreview || operationAllowed(access ?? session?.functionAccess, '/disease-demo/' + encodeURIComponent(stationId ?? '') + '/' + targetSector + '/' + operation, 'POST', session?.roles.some(role => role === 'PLATFORM_SUPER_ADMIN' || role === 'ORG_ADMIN') ?? false)
+  const canControl = canPerform('reset'), canAdvance = canPerform('advance')
+  const permission = !localPreview && session === undefined && !access?.route_permissions ? 'checking' : ['reset', 'advance', 'ack', 'complete-task'].some(operation => canPerform(operation as Operation)) ? 'write' : 'read'
   const maxStep = state?.max_step ?? 36
 
   useEffect(() => {
     if (localPreview) return
     let active = true
+    setSession(undefined)
     void adminApi.restoreSession().then(user => {
-      if (active) setPermission(user?.roles.some(role => role === 'PLATFORM_SUPER_ADMIN' || role === 'ORG_ADMIN') ? 'write' : 'read')
-    }).catch(() => { if (active) setPermission('read') })
+      if (active) setSession(user)
+    }).catch(() => { if (active) setSession(null) })
     return () => { active = false }
   }, [localPreview, stationId])
 
@@ -166,7 +173,7 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
   }, [sector, state?.run_id, available.length])
 
   const perform = async (operation: Operation, body: Record<string, unknown>, targetSector = sector) => {
-    if (busy || !canControl) return
+    if (busy || !canPerform(operation, targetSector)) return
     setBusy(true); setError('')
     try {
       if (localPreview) {
@@ -202,10 +209,10 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
   }
 
   useEffect(() => {
-    if (!playing || busy || !canControl || !state || state.step >= maxStep) return
+    if (!playing || busy || !canAdvance || !state || state.step >= maxStep) return
     const timer = setTimeout(() => { void perform('advance', { steps: 1 }) }, 1300)
     return () => clearTimeout(timer)
-  }, [playing, busy, canControl, sector, state?.step, current?.states[sector]?.version])
+  }, [playing, busy, canAdvance, sector, state?.step, current?.states[sector]?.version])
 
   const selectSector = (next: DemoSector) => {
     if (next === sector) return
@@ -279,9 +286,9 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
           <div className="shelf-divider" />
           <p className="field-label">回放时钟</p>
           <div className="time-reading"><strong>第 {state?.step ?? 0} 小时</strong><span>演示时间 {timeLabel(state?.observed_at)}</span></div>
-          <div className="play-controls"><button type="button" disabled={!canControl || busy || !state || state.step >= maxStep} onClick={() => advance(1)}>前进 1 小时</button><button type="button" disabled={!canControl || busy || !state || state.step >= maxStep} onClick={() => advance(8)}>前进 8 小时</button></div>
-          <button className="outline-button" type="button" disabled={!canControl || busy || !state || state.step >= maxStep} onClick={() => setPlaying(value => !value)}>{playing ? '暂停播放' : '自动播放'}</button>
-          {permission === 'read' && <p className="helper-copy">当前账户只读；只有平台或机构管理员可操作 TEST_ONLY 回放。</p>}
+          <div className="play-controls"><button type="button" disabled={!canAdvance || busy || !state || state.step >= maxStep} onClick={() => advance(1)}>前进 1 小时</button><button type="button" disabled={!canAdvance || busy || !state || state.step >= maxStep} onClick={() => advance(8)}>前进 8 小时</button></div>
+          <button className="outline-button" type="button" disabled={!canAdvance || busy || !state || state.step >= maxStep} onClick={() => setPlaying(value => !value)}>{playing ? '暂停播放' : '自动播放'}</button>
+          {permission === 'read' && <p className="helper-copy">当前账户只读；操作 TEST_ONLY 回放需获对应基地操作权限。</p>}
           {permission === 'checking' && <p className="helper-copy">正在核验演示控制权限…</p>}
           <p className="helper-copy">同一场景和随机种子可重复回放。每个模拟读数代表随后一小时的假设状态。</p>
         </aside>
@@ -312,10 +319,10 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
 
         <aside className="incident-rail" aria-label="事件与巡检">
           <div className="rail-heading"><p className="overline">值班工作</p><h2>事件与巡检</h2><span>{openEvents.length} 条待处理 · 共 {state?.events.length ?? 0} 条记录</span></div>
-          <div className="event-list">{state?.events.length ? [...state.events].reverse().map(item => <article className={'event' + (item.status === 'RESOLVED' ? ' resolved' : '')} key={item.id}><header><strong>{item.label ?? item.id}</strong><small>{item.status === 'OPEN' ? '进行中' : '已恢复'}</small></header><p>{item.detail}</p><time>开始 {timeLabel(item.first_seen_at)} · {item.severity}</time>{item.ack ? <p>已确认：{item.ack.note}</p> : item.status === 'OPEN' ? <><label htmlFor={'ack-' + item.id}>巡检说明</label><input id={'ack-' + item.id} maxLength={500} placeholder="例如：已复核仪表读数" value={notes[item.id] ?? ''} onChange={event => setNotes(value => ({ ...value, [item.id]: event.target.value }))} /><button type="button" disabled={!canControl || busy} onClick={() => noteAction('ack', item.id)}>确认事件</button></> : null}</article>) : <p className="empty-copy">当前没有事件。选择异常场景并推进时钟可查看预警流程。</p>}</div>
+          <div className="event-list">{state?.events.length ? [...state.events].reverse().map(item => <article className={'event' + (item.status === 'RESOLVED' ? ' resolved' : '')} key={item.id}><header><strong>{item.label ?? item.id}</strong><small>{item.status === 'OPEN' ? '进行中' : '已恢复'}</small></header><p>{item.detail}</p><time>开始 {timeLabel(item.first_seen_at)} · {item.severity}</time>{item.ack ? <p>已确认：{item.ack.note}</p> : item.status === 'OPEN' ? <><label htmlFor={'ack-' + item.id}>巡检说明</label><input id={'ack-' + item.id} maxLength={500} placeholder="例如：已复核仪表读数" value={notes[item.id] ?? ''} onChange={event => setNotes(value => ({ ...value, [item.id]: event.target.value }))} /><button type="button" disabled={!canPerform('ack') || busy} onClick={() => noteAction('ack', item.id)}>确认事件</button></> : null}</article>) : <p className="empty-copy">当前没有事件。选择异常场景并推进时钟可查看预警流程。</p>}</div>
           <div className="rail-divider" />
           <h3>巡检任务</h3>
-          <div className="task-list">{state?.tasks?.length ? [...state.tasks].reverse().map(item => <article className="task" key={item.id}><strong>{item.text}</strong><p>{item.status === 'DONE' ? '已完成：' + (item.note ?? '') : '待完成 · 关联事件 ' + (item.event_id ?? '—')}</p>{item.status === 'OPEN' && <><label htmlFor={'task-note-' + item.id}>处理结果</label><input id={'task-note-' + item.id} maxLength={500} placeholder="记录复测或采样情况" value={notes[item.id] ?? ''} onChange={event => setNotes(value => ({ ...value, [item.id]: event.target.value }))} /><button type="button" disabled={!canControl || busy} onClick={() => noteAction('complete-task', item.id)}>完成任务</button></>}</article>) : <p className="empty-copy">预警出现时，复核或采样任务会列在这里。</p>}</div>
+          <div className="task-list">{state?.tasks?.length ? [...state.tasks].reverse().map(item => <article className="task" key={item.id}><strong>{item.text}</strong><p>{item.status === 'DONE' ? '已完成：' + (item.note ?? '') : '待完成 · 关联事件 ' + (item.event_id ?? '—')}</p>{item.status === 'OPEN' && <><label htmlFor={'task-note-' + item.id}>处理结果</label><input id={'task-note-' + item.id} maxLength={500} placeholder="记录复测或采样情况" value={notes[item.id] ?? ''} onChange={event => setNotes(value => ({ ...value, [item.id]: event.target.value }))} /><button type="button" disabled={!canPerform('complete-task') || busy} onClick={() => noteAction('complete-task', item.id)}>完成任务</button></>}</article>) : <p className="empty-copy">预警出现时，复核或采样任务会列在这里。</p>}</div>
           <div className="rail-divider" />
           <details className="audit-details"><summary>操作与状态记录</summary><ol>{state?.audit?.length ? [...state.audit].reverse().map((row, index) => <li key={index}>{timeLabel(row.at)} · {row.type} · {row.label ?? row.note ?? row.event_id ?? row.task_id}</li>) : <li>场景尚无事件。</li>}</ol></details>
         </aside>

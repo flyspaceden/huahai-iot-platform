@@ -349,6 +349,7 @@ class ProductionBatchRecord:
     status: BatchStatus = BatchStatus.PLANNED
     source_type: str = "ADMIN_MANAGED"
     version: int = 1
+    farm_managed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

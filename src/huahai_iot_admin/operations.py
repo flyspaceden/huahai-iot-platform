@@ -20,6 +20,7 @@ from fastapi import FastAPI, Query, Request
 
 from .metadata_repository import MetadataRepositoryError
 from .models import SystemRole
+from .permission_context import has_function_grant
 
 API_PREFIX = "/api/iot/admin/v1"
 _GLOBAL_OPERATIONS_ROLES = {
@@ -210,7 +211,9 @@ def install_operations_routes(
             SystemRole.ORG_ADMIN,
             SystemRole.AUDITOR,
         }
-        if not principal.user.roles.intersection(allowed):
+        if not principal.user.roles.intersection(allowed) and not any(
+            has_function_grant(principal.user, org) for org in principal.user.organization_scopes
+        ):
             record_event(
                 request,
                 action="system.read",

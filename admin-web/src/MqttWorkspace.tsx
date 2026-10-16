@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
 import type { Gateway, Station } from './types'
@@ -39,7 +40,8 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
   const available = gateways.filter(g => g.id && g.stationId === station?.id)
   const identity = data?.identities.find(i => i.gateway_id === gatewayId)
   const enrolled = Boolean(identity && identity.credential_version > 0)
-  const allowed = adminApi.mode === 'api' && data?.actions.request === true && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const allowed = adminApi.mode === 'api' && data?.actions.request === true && permission('/mqtt/requests', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   async function load() {
     const request = ++serial.current
     if (!station?.id || adminApi.mode !== 'api') { setLoading(false); return }

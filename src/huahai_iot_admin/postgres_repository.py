@@ -444,7 +444,30 @@ class _PostgresAdminCore:
         station_id: str | None = None,
         write: bool = False,
         statement_timeout_ms: int | None = None,
+        monitor_refresh: bool = False,
     ) -> Any:
+        from .permission_context import SCREEN_READ_ACTIONS, current_function_context
+
+        context = current_function_context.get()
+        if context is not None and context.surface == "SCREEN" and action != "function.permissions.self":
+            # 大屏只可刷新既有联调派生状态；固定RPC不允许修改用户阈值或设备。
+            refresh = (
+                write
+                and monitor_refresh
+                and action == "station.read"
+                and organization_id
+                and station_id
+                and params
+                and str(params[0]) == str(station_id)
+                and statement
+                in {
+                    "SELECT admin_rpc.water_monitor_initialize(%s::uuid)",
+                    "SELECT admin_rpc.water_monitor_state(%s::uuid,%s,%s,%s)",
+                }
+            )
+            if (write and not refresh) or action not in SCREEN_READ_ACTIONS:
+                raise MetadataRepositoryError(403, "SCREEN_ONLY", "大屏请求不能执行后台管理操作。")
+            action = "screen.read"
         token = self._current_token_hash.get()
         if token is None:
             raise MetadataRepositoryError(401, "AUTH_SESSION_REQUIRED", "Authentication is required.")
@@ -1023,6 +1046,17 @@ class _PostgresAdminCore:
         return [self._organization(item) for item in values]
 
     def get_organization(self, organization_id: str) -> OrganizationRecord | None:
+        from .permission_context import MODULE_READ_ACTIONS, current_function_context
+
+        context = current_function_context.get()
+        if context is not None and context.code in MODULE_READ_ACTIONS:
+            value = self._protected_rpc(
+                MODULE_READ_ACTIONS[context.code],
+                "SELECT admin_rpc.function_organization_context(%s,%s)",
+                (MODULE_READ_ACTIONS[context.code], organization_id),
+                organization_id=organization_id,
+            )
+            return self._organization(value) if isinstance(value, dict) else None
         value = self._protected_rpc(
             "organization.read",
             "SELECT admin_rpc.get_organization(%s)",
@@ -1036,6 +1070,16 @@ class _PostgresAdminCore:
         return [self._station(item) for item in values]
 
     def get_station(self, station_id: str) -> StationRecord | None:
+        from .permission_context import MODULE_READ_ACTIONS, current_function_context
+
+        context = current_function_context.get()
+        if context is not None and context.code in MODULE_READ_ACTIONS and context.code != "station:read":
+            value = self._protected_rpc(
+                MODULE_READ_ACTIONS[context.code],
+                "SELECT admin_rpc.function_station_context(%s,%s)",
+                (MODULE_READ_ACTIONS[context.code], station_id),
+            )
+            return self._station(value) if isinstance(value, dict) else None
         value = self._protected_rpc("station.read", "SELECT admin_rpc.get_station(%s)", (station_id,))
         return self._station(value) if isinstance(value, dict) else None
 

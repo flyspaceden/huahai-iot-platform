@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
@@ -17,11 +18,11 @@ function errorText(e: unknown) {
   if (/VALIDATION|EVIDENCE_REQUIRED|INVALID/.test(code)) return '填写内容未通过校验，请检查实际处置结论和证据引用。'
   return '请求未完成，请核对网络后重试。写入结果不确定时请保持原内容。'
 }
-function allowedActions(status: string, roles: string[]): Action[] {
+function allowedActions(status: string, roles: string[], permission: ReturnType<typeof usePermissionCheck>, id: string): Action[] {
   if (adminApi.mode !== 'api' || !['OPEN', 'ACKNOWLEDGED'].includes(status)) return []
   const actions: Action[] = []
-  if (status === 'OPEN' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'CONTROL_OPERATOR'].includes(r))) actions.push('ack')
-  if (roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(r))) actions.push('resolve', 'suppress')
+  if (status === 'OPEN' && permission(`/alerts/${id}/ack`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'CONTROL_OPERATOR'].includes(r)))) actions.push('ack')
+  for (const action of ['resolve', 'suppress'] as const) if (permission(`/alerts/${id}/${action}`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(r)))) actions.push(action)
   return actions
 }
 export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityAlert[]; roles: string[]; onRefresh: () => void }) {
@@ -67,7 +68,8 @@ function AlertDetail({ id, roles, onClose, onSaved }: { id: string; roles: strin
     }).catch(e => { if (active) { setBlocked(true); setError(errorText(e)) } })
     return () => { active = false }
   }, [id, load])
-  const actions = detail ? allowedActions(detail.status, roles) : []
+  const permission = usePermissionCheck()
+  const actions = detail ? allowedActions(detail.status, roles, permission, id) : []
   const selectedAction = actions.includes(action) ? action : actions[0]
   const dismiss = () => { if (lock.current) return; if ((!conclusion && !evidence && !uncertain) || window.confirm('确定关闭？未保存内容将丢弃；结果不确定的写入请先核验。')) onClose() }
   const submit = async (event: React.FormEvent) => {

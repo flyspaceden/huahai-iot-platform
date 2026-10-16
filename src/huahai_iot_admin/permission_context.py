@@ -1,0 +1,75 @@
+"""Verified request context; never populated from client-supplied role flags."""
+
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+
+from .metadata_repository import MetadataRepositoryError
+
+SCREEN_READ_ACTIONS = frozenset(
+    {
+        "organization.read",
+        "station.read",
+        "gateway.read",
+        "sensor.read",
+        "batch.read",
+        "inspection.read",
+        "alert.read",
+        "advice.read",
+        "telemetry.read",
+        "metric.read",
+        "screen.read",
+        "ingest.read",
+    }
+)
+
+# 只用于已验证服务器路由的范围摘要读取，不把模块授权扩成父档案详情权。
+MODULE_READ_ACTIONS = {
+    "station:read": "station.read",
+    "gateway:read": "gateway.read",
+    "sensor:read": "sensor.read",
+    "batch:read": "batch.read",
+    "inspection:read": "inspection.read",
+    "alert:read": "alert.read",
+    "advice:read": "advice.read",
+    "feeding:read": "feeding.read",
+    "telemetry:read": "telemetry.read",
+}
+
+
+@dataclass
+class FunctionContext:
+    user_id: str
+    code: str
+    surface: str
+    service: object
+    cache: dict = field(default_factory=dict)
+
+
+current_function_context: ContextVar[FunctionContext | None] = ContextVar("function_context", default=None)
+
+
+def permits_resource(user, organization_id):
+    context = current_function_context.get()
+    if context is None or context.user_id != user.user_id:
+        return True
+    key = str(organization_id)
+    if key not in context.cache:
+        try:
+            context.service.require(user, context.code, key, surface=context.surface)
+            context.cache[key] = True
+        except MetadataRepositoryError:
+            context.cache[key] = False
+    return context.cache[key]
+
+
+def has_function_grant(user, organization_id=None):
+    context = current_function_context.get()
+    if context is None or context.user_id != user.user_id:
+        return False
+    try:
+        state = context.service.require(user, context.code, organization_id, surface=context.surface)
+    except MetadataRepositoryError:
+        return False
+    return any(
+        item["permission_code"] == context.code and item["allowed"] for item in state.get("grants", [])
+    )

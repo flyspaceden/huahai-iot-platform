@@ -36,6 +36,14 @@ describe('审批工作区', () => {
     fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '提交审核决定' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('申请人与审核人不能是同一人')
   })
+  it('农事批次不能通过旧已批准的取消申请改变状态', async () => {
+    adminApi.read.mockResolvedValue({ ...detail, action: 'batch.cancel', object_id: 'farm-batch', status: 'APPROVED' })
+    renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, batches: [{ id: 'farm-batch', name: '农事草鱼批次', farmManaged: true }], approvals: [{ ...data.approvals[0], action: 'batch.cancel', objectId: 'farm-batch', rawStatus: 'APPROVED' }] } as unknown as AdminSnapshot)
+    await open()
+    expect(screen.queryByRole('button', { name: '应用已批准申请' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '打开批次与作业' })).toHaveAttribute('href', '/?workspace=farm&farm-section=production')
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
   it('重复点击被锁定，网络结果不确定时必须重新读取，核验后重试复用幂等键', async () => {
     let reject!: (reason: unknown) => void
     adminApi.mutate.mockImplementationOnce(() => new Promise((_resolve, failed) => { reject = failed }))

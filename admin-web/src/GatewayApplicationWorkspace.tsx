@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Gateway, Station } from './types'
@@ -21,7 +22,8 @@ export default function GatewayApplicationWorkspace({ station, gateways, roles }
   const generation = useRef(0)
   const locked = useRef(false)
   const nonce = useRef(crypto.randomUUID())
-  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const canEdit = adminApi.mode === 'api' && permission('/gateway-app-deployments', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
   useEffect(() => { generation.current++; setGatewayId(''); setState(null); setConfirmed(false); setSelected(''); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
     const scope = ++generation.current; let active = true

@@ -74,15 +74,18 @@ class PostgresCatalog:
                MAX(gw.last_seen_at) FILTER (WHERE gw.auth_status = 'ACTIVE') AS last_seen_at,
                batch.batch_code, batch.species, batch.growth_stage,
                batch.current_quantity, st.source_type, st.data_truth,
-               st.truth_label, st.field_telemetry_verified
+               st.truth_label, st.field_telemetry_verified,
+               '[]'::jsonb AS demo_capabilities
         FROM iot.stations AS st
         LEFT JOIN iot.gateways AS gw ON gw.station_id = st.station_id
         LEFT JOIN LATERAL (
-            SELECT pb.batch_code, pb.species, pb.growth_stage, pb.current_quantity
+            SELECT CASE WHEN count(*) = 1 THEN min(pb.batch_code) END AS batch_code,
+                   CASE WHEN count(*) = 1 THEN min(pb.species) END AS species,
+                   CASE WHEN count(*) = 1 THEN min(pb.growth_stage) END AS growth_stage,
+                   CASE WHEN count(*) = 1 THEN min(pb.current_quantity) END AS current_quantity
             FROM iot.production_batches AS pb
             WHERE pb.station_id = st.station_id AND pb.status = 'ACTIVE'
-            ORDER BY pb.start_date DESC, pb.batch_code
-            LIMIT 1
+              AND NOT coalesce((to_jsonb(pb)->>'farm_managed')::boolean, false)
         ) AS batch ON TRUE
         GROUP BY st.station_id, batch.batch_code, batch.species,
                  batch.growth_stage, batch.current_quantity
@@ -100,6 +103,7 @@ class PostgresCatalog:
         LEFT JOIN iot.inspection_assets AS asset
           ON asset.inspection_id = inspection.inspection_id
         WHERE st.station_code = %s
+          AND NOT coalesce((to_jsonb(batch)->>'farm_managed')::boolean, false)
         GROUP BY inspection.inspection_id, batch.batch_code
         ORDER BY inspection.sampled_at DESC, inspection.inspection_id
         LIMIT %s
@@ -110,8 +114,8 @@ class PostgresCatalog:
 
     def stations(self) -> list[StationSummary]:
         sql = self._STATIONS_SQL.replace(
-            "st.truth_label, st.field_telemetry_verified",
-            "st.truth_label, st.field_telemetry_verified, iot.demo_capabilities_for_station(st.station_id)",
+            "'[]'::jsonb AS demo_capabilities",
+            "iot.demo_capabilities_for_station(st.station_id) AS demo_capabilities",
         )
         try:
             rows = self._query(sql)
@@ -179,7 +183,7 @@ class PostgresCatalog:
             data_truth=_text(row[16], "data_truth"),
             truth_label=_text(row[17], "truth_label"),
             field_telemetry_verified=bool(row[18]),
-            demo_capabilities=row[19] if len(row) == 20 and isinstance(row[19], list) else [],
+            demo_capabilities=row[19] if len(row) >= 20 and isinstance(row[19], list) else [],
         )
 
     @staticmethod

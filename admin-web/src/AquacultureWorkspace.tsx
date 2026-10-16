@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import DiseaseDemoControls from './DiseaseDemoControls'
@@ -24,36 +25,41 @@ export function AquacultureWorkspace(props: { station?: Station; roles: string[]
   return <ScopedWorkspace key={props.station?.id ?? 'unavailable'} {...props} />
 }
 function ScopedWorkspace({ station, roles }: { station?: Station; roles: string[] }) {
+  const permission = usePermissionCheck()
+  const canReadAquaculture = permission('/aquaculture')
+  const canReadWater = permission('/water-monitor')
+  const canReadDisease = permission('/disease-demo')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState('')
   const [load, setLoad] = useState(0)
   useEffect(() => {
     let active = true
     setSnapshot(null); setError('')
-    if (!station?.id || adminApi.mode !== 'api') return
+    if (!station?.id || adminApi.mode !== 'api' || !canReadAquaculture) return
     adminApi.read<Snapshot>(`/aquaculture?station_id=${encodeURIComponent(station.id)}`).then(data => {
       if (!active) return
       if (data.station_id !== station.id || data.source_type !== 'TEST_GENERATOR' || data.data_truth !== 'TEST_ONLY' || !Array.isArray(data.units) || !Array.isArray(data.scenarios) || data.units.some(unit => unit.station_id !== station.id || !unit.id || !Number.isInteger(unit.version) || unit.version < 1 || !unit.rule || !unit.evaluation || !Array.isArray(unit.metrics) || !Array.isArray(unit.evaluation.transitions))) throw new Error('invalid snapshot')
       setSnapshot(data)
     }).catch(reason => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
-  }, [station?.id, load])
+  }, [station?.id, load, canReadAquaculture])
   return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>真实水体预警按当前基地的物理通道评价；下方模拟回放独立显示。</p></div></header>
-    {adminApi.mode === 'api' && station?.id && station.source === 'DEVICE' && <WaterMonitorAdmin stationId={station.id} roles={roles}/>}
+    {canReadWater && adminApi.mode === 'api' && station?.id && station.source === 'DEVICE' && <WaterMonitorAdmin stationId={station.id} roles={roles}/>}
     <p>{station?.name ?? '未选择基地'} · <a href={station?.id ? `/screens/base/${encodeURIComponent(station.id)}` : '/screens'} target="_blank" rel="noopener noreferrer">查看新版基地大屏</a></p>
-    {!station?.id || adminApi.mode !== 'api' ? <p>当前基地标识或接口不可用，不能读取共享预警。</p> : <>
+    {!station?.id || adminApi.mode !== 'api' ? <p>当前基地标识或接口不可用，不能读取共享预警。</p> : !canReadAquaculture ? <p>当前账户未获共享水产演示读取权限。</p> : <>
       <button className="secondary" onClick={() => setLoad(value => value + 1)}>刷新共享数据</button>
       {error && <p role="alert">{error}</p>}{!snapshot && !error && <p role="status">正在加载水产预警…</p>}
       {snapshot && <><p>最近同步：{snapshot.updated_at} · 演示规则不发布为生产标准。</p>{!snapshot.units.length && <p>当前基地尚未配置水产演示水体。</p>}{snapshot.units.map(unit => <UnitEditor key={`${unit.id}:${unit.version}:${load}`} unit={unit} scenarios={snapshot.scenarios} roles={roles} refresh={() => setLoad(value => value + 1)} />)}</>}
     </>}
-    {adminApi.mode === 'api' && import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1' && station?.id ? <DiseaseDemoControls stationId={station.id} roles={roles} />
+    {adminApi.mode === 'api' && import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1' && station?.id ? canReadDisease && <DiseaseDemoControls stationId={station.id} roles={roles} />
       : import.meta.env.VITE_DISEASE_DEMO_PREVIEW === '1' && ['localhost', '127.0.0.1'].includes(window.location.hostname)
         ? <DiseaseDemoControls /> : null}
   </section>
 }
 function UnitEditor({ unit, scenarios, roles, refresh }: { unit: Unit; scenarios: Snapshot['scenarios']; roles: string[]; refresh: () => void }) {
-  const manager = roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role))
-  const operator = manager || roles.some(role => ['STATION_OPERATOR', 'CONTROL_OPERATOR'].includes(role))
+  const permission = usePermissionCheck()
+  const manager = permission(`/aquaculture/${unit.id}/rule`, 'PATCH', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)))
+  const operator = permission(`/aquaculture/${unit.id}/ack`, 'POST', manager || roles.some(role => ['STATION_OPERATOR', 'CONTROL_OPERATOR'].includes(role)))
   const [editing, setEditing] = useState(false)
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map(([key]) => [key, unit.rule[key] == null ? '' : String(unit.rule[key])])))
   const [basis, setBasis] = useState(unit.rule.basis_note)

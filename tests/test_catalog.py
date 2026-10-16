@@ -119,4 +119,18 @@ def test_inspection_catalog_excludes_private_asset_keys() -> None:
     assert records[0].asset_count == 2
     query, params = database.executions[0]
     assert "asset.oss_key" not in query
+    assert "NOT coalesce((to_jsonb(batch)->>'farm_managed')::boolean, false)" in query
     assert params == ("aquaculture_station_01", 10)
+
+
+def test_public_station_catalog_does_not_select_or_expose_private_farm_batches() -> None:
+    row = ("pond-base", "多塘基地", "AQUACULTURE", None, None, None, None, None,
+           "ACTIVE", 0, None, None, None, None, None, "TEST_GENERATOR", "TEST_ONLY", "测试", False, [])
+    database = _Database([row])
+    station = PostgresCatalog(database.connect).stations()[0]
+    assert station.active_batch_code is None
+    assert station.current_quantity is None
+    assert not hasattr(station, "active_batches")
+    assert "LIMIT 1" not in database.executions[0][0]
+    assert "CASE WHEN count(*) = 1" in database.executions[0][0]
+    assert "NOT coalesce((to_jsonb(pb)->>'farm_managed')::boolean, false)" in database.executions[0][0]

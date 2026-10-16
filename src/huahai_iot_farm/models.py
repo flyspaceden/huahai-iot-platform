@@ -1,0 +1,630 @@
+"""农户业务固定输入契约；数量不接受浮点 JSON。"""
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Command(Input):
+    client_command_id: UUID
+
+
+class TimedCommand(Command):
+    occurred_at: datetime
+    note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("occurred_at")
+    @classmethod
+    def timezone_required(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("发生时间必须含时区")
+        return value
+
+
+Quantity = Annotated[str, Field(pattern=r"^(?:0|[1-9]\d{0,11})(?:\.\d{1,3})?$")]
+
+
+def positive(value: str | None):
+    if value is not None and Decimal(value) <= 0:
+        raise ValueError("数量必须大于零")
+    return value
+
+
+class ProductionLine(Input):
+    cycle_id: UUID | None = None
+    unit_id: UUID | None = None
+    count: Quantity | None = None
+    weight_kg: Quantity | None = None
+    measurement_basis: Literal["REPORTED", "ESTIMATED", "MEASURED"] = "REPORTED"
+
+    @model_validator(mode="after")
+    def valid_line(self):
+        if not self.cycle_id and not self.unit_id:
+            raise ValueError("必须指定塘期或新塘期的单元")
+        positive(self.count)
+        positive(self.weight_kg)
+        return self
+
+
+class FeedUse(Input):
+    issue_line_id: UUID
+    source_binding_revision_id: UUID
+    allocation_id: UUID | None = None
+    allocation_revision_id: UUID | None = None
+    lot_id: UUID
+    quantity_kg: Quantity
+
+    @field_validator("quantity_kg")
+    @classmethod
+    def check_quantity(cls, value):
+        return positive(value)
+
+
+class TemplateRef(Input):
+    template_id: UUID
+    version: int = Field(ge=1)
+
+
+ReferenceNumber = Annotated[str, Field(pattern=r"^-?(?:0|[1-9]\d{0,17})(?:\.\d{1,12})?$", max_length=33)]
+
+
+class CalculationCorrection(Input):
+    field_key: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
+    intake_id: UUID | None = None
+    corrected_value: ReferenceNumber
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ProductionEvent(TimedCommand):
+    template_ref: TemplateRef | None = None
+    record_id: UUID | None = None
+    event_type: Literal[
+        "STOCK", "SUPPLEMENT", "TRANSFER", "HARVEST", "MORTALITY", "FEED", "CLOSE_CYCLE", "OBSERVATION"
+    ]
+    cycle_id: UUID | None = None
+    unit_id: UUID | None = None
+    batch_id: UUID | None = None
+    species_id: UUID | None = None
+    count: Quantity | None = None
+    weight_kg: Quantity | None = None
+    measurement_basis: Literal["REPORTED", "ESTIMATED", "MEASURED"] = "REPORTED"
+    supplier_name: str | None = Field(default=None, max_length=300)
+    source_reference: str | None = Field(default=None, max_length=500)
+    source: ProductionLine | None = None
+    destinations: list[ProductionLine] = Field(default_factory=list, max_length=20)
+    feeds: list[FeedUse] = Field(default_factory=list, max_length=50)
+    attachments: list[UUID] = Field(default_factory=list, max_length=20)
+    extra_values: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    calculation_corrections: list[CalculationCorrection] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def event_shape(self):
+        positive(self.count)
+        positive(self.weight_kg)
+        if self.event_type == "TRANSFER":
+            if not self.source or not self.source.cycle_id or not self.destinations:
+                raise ValueError("转塘必须指定来源塘期及目标")
+            for line in [self.source, *self.destinations]:
+                if line.count is None and line.weight_kg is None:
+                    raise ValueError("流转行至少提供数量或重量")
+        elif not self.cycle_id and not self.unit_id:
+            raise ValueError("必须指定单元或塘期")
+        if (
+            self.event_type in {"STOCK", "SUPPLEMENT", "HARVEST", "MORTALITY"}
+            and self.count is None
+            and self.weight_kg is None
+        ):
+            raise ValueError("至少提供数量或重量")
+        if self.event_type == "STOCK" and not self.species_id:
+            raise ValueError("首次放养必须指定物种")
+        if self.event_type == "SUPPLEMENT" and not self.batch_id:
+            raise ValueError("补苗必须指定原批次")
+        if self.event_type == "FEED" and not self.feeds:
+            raise ValueError("投喂必须指明批号和领用来源")
+        if self.event_type != "TRANSFER" and (self.source or self.destinations):
+            raise ValueError("该类型不接受流转明细")
+        if self.event_type != "FEED" and self.feeds:
+            raise ValueError("该类型不接受投喂明细")
+        return self
+
+
+class InventoryLine(Input):
+    line_id: UUID | None = None
+    lot_id: UUID
+    quantity_kg: Quantity
+    from_warehouse_id: UUID | None = None
+    to_warehouse_id: UUID | None = None
+    recipient_group_id: UUID | None = None
+    recipient_unit_id: UUID | None = None
+    return_issue_line_id: UUID | None = None
+    return_issue_revision_id: UUID | None = None
+    return_allocation_id: UUID | None = None
+    return_allocation_revision_id: UUID | None = None
+
+    @field_validator("quantity_kg")
+    @classmethod
+    def check_quantity(cls, value):
+        return positive(value)
+
+
+class InventoryDocument(TimedCommand):
+    record_id: UUID | None = None
+    document_type: Literal["PURCHASE", "TRANSFER", "ISSUE", "RETURN"]
+    lines: list[InventoryLine] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def document_shape(self):
+        for line in self.lines:
+            if self.document_type == "PURCHASE":
+                valid = line.to_warehouse_id and not line.from_warehouse_id
+            elif self.document_type == "TRANSFER":
+                valid = (
+                    line.from_warehouse_id
+                    and line.to_warehouse_id
+                    and line.from_warehouse_id != line.to_warehouse_id
+                )
+            elif self.document_type == "ISSUE":
+                valid = (
+                    line.from_warehouse_id
+                    and not line.to_warehouse_id
+                    and bool(line.recipient_group_id) != bool(line.recipient_unit_id)
+                )
+            else:
+                valid = (
+                    line.to_warehouse_id
+                    and not line.from_warehouse_id
+                    and line.return_issue_line_id
+                    and line.return_issue_revision_id
+                )
+            if not valid:
+                raise ValueError("仓库单据方向或来源不完整")
+            if self.document_type != "ISSUE" and (line.recipient_group_id or line.recipient_unit_id):
+                raise ValueError("只有领料指定接收组或塘")
+            if self.document_type != "RETURN" and line.return_issue_line_id:
+                raise ValueError("只有退料引用原领料")
+        return self
+
+
+class AllocationLine(Input):
+    unit_id: UUID
+    quantity_kg: Quantity
+
+    @field_validator("quantity_kg")
+    @classmethod
+    def check_quantity(cls, value):
+        return positive(value)
+
+
+class MaterialAllocation(TimedCommand):
+    issue_line_id: UUID
+    source_binding_revision_id: UUID
+    allocations: list[AllocationLine] = Field(min_length=1, max_length=50)
+
+
+class Void(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class Correction(Void):
+    mode: Literal["REPLACE", "ATTACHMENTS_ONLY"] = "REPLACE"
+    production: ProductionEvent | None = None
+    inventory: InventoryDocument | None = None
+    append_asset_ids: list[UUID] = Field(default_factory=list, max_length=20)
+
+
+class Review(Command):
+    revision: int = Field(strict=True, ge=1)
+    decision: Literal["VERIFIED", "NEEDS_CORRECTION"]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class GroupCreate(Command):
+    station_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    code: str | None = Field(default=None, max_length=64)
+
+
+class UnitCreate(Command):
+    group_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    unit_type: Literal["POND", "COOP", "FIELD", "OTHER"] = "POND"
+    code: str | None = Field(default=None, max_length=64)
+    area_value: Quantity | None = None
+    area_unit: str | None = Field(default=None, max_length=20)
+
+
+class MetadataPatch(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    status: Literal["ACTIVE", "INACTIVE"] | None = None
+
+
+class WarehouseCreate(Command):
+    name: str = Field(min_length=1, max_length=200)
+    warehouse_type: Literal["COMPANY", "BASE"]
+    station_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def warehouse_shape(self):
+        if (self.warehouse_type == "BASE") != bool(self.station_id):
+            raise ValueError("公司仓无基地，基地仓必须有基地")
+        return self
+
+
+class FeedProductCreate(Command):
+    name: str = Field(min_length=1, max_length=200)
+    brand: str = Field(min_length=1, max_length=200)
+    specification: str | None = None
+
+
+class FeedLotCreate(Command):
+    product_id: UUID
+    lot_number: str = Field(min_length=1, max_length=200)
+    supplier_name: str | None = None
+    manufactured_on: date | None = None
+    expires_on: date | None = None
+
+    @model_validator(mode="after")
+    def dates(self):
+        if self.manufactured_on and self.expires_on and self.expires_on < self.manufactured_on:
+            raise ValueError("有效期不能早于生产日期")
+        return self
+
+
+class SpeciesCreate(Command):
+    category: Literal["AQUACULTURE", "LIVESTOCK", "POULTRY", "CROP"]
+    name: str = Field(min_length=1, max_length=200)
+    code: str = Field(min_length=1, max_length=64)
+    quantity_unit: str = Field(min_length=1, max_length=20)
+
+
+class GeometryCreate(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    coordinate_system: Literal["WGS84", "GCJ02"]
+    # 多边形仅接受已获授权维护的实测范围；同坐标系和精度包络内唯一匹配才归档。
+    polygon: list[tuple[float, float]] = Field(min_length=4, max_length=200)
+    source: str = Field(min_length=1, max_length=200)
+    valid_from: datetime
+    accuracy_m: Quantity | None = None
+
+    @model_validator(mode="after")
+    def geometry(self):
+        if self.valid_from.tzinfo is None or self.polygon[0] != self.polygon[-1]:
+            raise ValueError("范围必须闭合，生效时间含时区")
+        if any(not (-180 <= x <= 180 and -90 <= y <= 90) for x, y in self.polygon):
+            raise ValueError("经纬度超范围")
+        return self
+
+
+class WechatIdentity(Input):
+    appid: str = Field(min_length=1, max_length=200)
+    openid: str = Field(min_length=1, max_length=200)
+    unionid: str | None = Field(default=None, max_length=200)
+
+
+class UploadTicket(Input):
+    client_asset_id: UUID
+    content_type: Literal["image/jpeg", "image/png", "application/pdf"]
+    byte_size: int = Field(gt=0, le=20_000_000)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    purpose: Literal["PHOTO", "ATTACHMENT", "DOCUMENT"] = "PHOTO"
+
+
+class MediaComplete(Command):
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PhotoCreate(Command):
+    asset_id: UUID
+    capture_kind: Literal["CAMERA", "ALBUM"]
+    capture_at: datetime | None = None
+    time_source: Literal["DEVICE", "EXIF", "USER_REPORTED", "UNKNOWN"] = "UNKNOWN"
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    coordinate_system: Literal["WGS84", "GCJ02"] | None = None
+    accuracy_m: Quantity | None = None
+    category_code: Literal["NORMAL", "ABNORMAL", "FEED", "MORTALITY", "OTHER"] = "NORMAL"
+    note: str | None = Field(default=None, max_length=4000)
+
+    @model_validator(mode="after")
+    def capture_time(self):
+        if self.capture_at and self.capture_at.tzinfo is None:
+            raise ValueError("拍摄时间必须含时区")
+        if bool(self.latitude is not None) != bool(self.longitude is not None):
+            raise ValueError("经纬度必须同时提供")
+        return self
+
+
+class PhotoCorrection(Void):
+    category_code: Literal["NORMAL", "ABNORMAL", "FEED", "MORTALITY", "OTHER"] | None = None
+    note: str | None = Field(default=None, max_length=4000)
+    expected_assignment_version: int | None = Field(default=None, ge=1)
+    unit_id: UUID | None = None
+    cycle_id: UUID | None = None
+    clear_assignment: bool = False
+    capture_at: datetime | None = None
+    time_source: Literal["DEVICE", "EXIF", "USER_REPORTED", "UNKNOWN"] | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    coordinate_system: Literal["WGS84", "GCJ02"] | None = None
+    accuracy_m: Quantity | None = None
+
+    @model_validator(mode="after")
+    def capture_metadata(self):
+        if self.capture_at and self.capture_at.tzinfo is None:
+            raise ValueError("拍摄时间必须含时区")
+        if "capture_at" in self.model_fields_set and not self.time_source:
+            raise ValueError("更正拍摄时间必须说明时间依据")
+        if ("latitude" in self.model_fields_set) != ("longitude" in self.model_fields_set) or (
+            self.latitude is None
+        ) != (self.longitude is None):
+            raise ValueError("经纬度更正必须同时提供")
+        return self
+
+
+class DocumentJob(Input):
+    client_job_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    asset_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+class CountingJob(Input):
+    client_job_id: UUID
+    asset_id: UUID
+
+
+class ProfilePatch(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    display_name: str = Field(min_length=1, max_length=200)
+
+
+class JoinRequest(Command):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class JoinDecision(Void):
+    decision: Literal["APPROVED", "REJECTED"]
+    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"] = "FARMER"
+
+
+class MemberPatch(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"] | None = None
+    status: Literal["ACTIVE", "SUSPENDED", "LEFT"] | None = None
+    scope_mode: Literal["SCOPED", "ALL_COMPANY"] | None = None
+
+
+class MemberFromAdmin(Command):
+    admin_user_id: UUID
+    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"]
+    scope_mode: Literal["SCOPED", "ALL_COMPANY"]
+
+
+class Scope(Input):
+    valid_from: datetime | None = None
+    station_id: UUID | None = None
+    group_id: UUID | None = None
+    unit_id: UUID | None = None
+    warehouse_id: UUID | None = None
+    valid_until: datetime | None = None
+
+    @model_validator(mode="after")
+    def one_resource(self):
+        if sum(v is not None for v in [self.station_id, self.group_id, self.unit_id, self.warehouse_id]) != 1:
+            raise ValueError("每个授权恰好指定一种资源")
+        if self.valid_from and self.valid_from.tzinfo is None:
+            raise ValueError("生效时间必须含时区")
+        if self.valid_until and self.valid_until.tzinfo is None:
+            raise ValueError("时间必须含时区")
+        if self.valid_from and self.valid_until and self.valid_until <= self.valid_from:
+            raise ValueError("授权结束时间必须晚于生效时间")
+        return self
+
+
+class ScopesSet(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    scopes: list[Scope] = Field(max_length=200)
+
+
+class ReviewersSet(Command):
+    user_ids: list[UUID] = Field(max_length=100)
+
+
+class DirectoryPatch(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    public_join_enabled: bool
+    public_summary: str | None = Field(default=None, max_length=2000)
+
+
+class PointBinding(Command):
+    point_id: UUID
+    valid_from: datetime
+
+    @field_validator("valid_from")
+    @classmethod
+    def timezone_required(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("时间必须含时区")
+        return value
+
+
+class FormulaInput(Input):
+    name: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
+    source: Literal["EXTRA_VALUE", "SOURCE_AGE_DAYS", "SOURCE_INITIAL_COUNT", "SOURCE_INITIAL_WEIGHT_KG"]
+    field_key: str | None = Field(default=None, pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
+
+    @model_validator(mode="after")
+    def source_field(self):
+        if (self.source == "EXTRA_VALUE") != (self.field_key is not None):
+            raise ValueError("仅EXTRA_VALUE输入须指定field_key")
+        return self
+
+
+class FormulaCompute(Input):
+    expression: str = Field(min_length=1, max_length=1024)
+    scope: Literal["RECORD", "SOURCE_INTAKE"]
+    inputs: list[FormulaInput] = Field(default_factory=list, max_length=32)
+    precision: int = Field(default=3, strict=True, ge=0, le=6)
+
+
+class TemplateField(Input):
+    key: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
+    label: str = Field(min_length=1, max_length=200)
+    value_type: Literal["STRING", "NUMBER", "BOOLEAN", "DATE"]
+    unit: str | None = Field(default=None, max_length=30)
+    required: bool = False
+    event_types: list[
+        Literal[
+            "STOCK", "SUPPLEMENT", "TRANSFER", "HARVEST", "MORTALITY", "FEED", "CLOSE_CYCLE", "OBSERVATION"
+        ]
+    ] = Field(default_factory=list)
+    compute: FormulaCompute | None = None
+
+    @model_validator(mode="after")
+    def computed_number(self):
+        if self.compute and self.value_type != "NUMBER":
+            raise ValueError("参考计算字段必须是NUMBER类型")
+        return self
+
+
+class TemplateCreate(Command):
+    name: str = Field(min_length=1, max_length=200)
+    category: Literal["AQUACULTURE", "LIVESTOCK", "POULTRY", "CROP"]
+    species_id: UUID | None = None
+
+
+class TemplateVersion(Command):
+    expected_version: int = Field(strict=True, ge=0)
+    fields: list[TemplateField] = Field(max_length=100)
+    required_attachments: int = Field(default=0, ge=0, le=20)
+    sections: list[str] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def unique_fields(self):
+        if len({f.key for f in self.fields}) != len(self.fields):
+            raise ValueError("字段key不可重复")
+        from .formulas import definition_errors
+
+        errors = definition_errors([f.model_dump() for f in self.fields])
+        if errors:
+            raise ValueError(errors[0]["field_key"] + ": " + errors[0]["message"])
+        return self
+
+
+class TemplateValidate(Input):
+    fields: list[TemplateField] = Field(max_length=100)
+    sample_inputs: dict[
+        str, dict[str, ReferenceNumber | Annotated[int, Field(strict=True, ge=-(10**18), le=10**18)] | None]
+    ] = Field(default_factory=dict)
+
+
+class FormulaCalculate(Input):
+    record_id: UUID | None = None
+    version: int = Field(strict=True, ge=1)
+    event_type: Literal[
+        "STOCK", "SUPPLEMENT", "TRANSFER", "HARVEST", "MORTALITY", "FEED", "CLOSE_CYCLE", "OBSERVATION"
+    ]
+    occurred_at: datetime
+    unit_id: UUID | None = None
+    cycle_id: UUID | None = None
+    batch_id: UUID | None = None
+    count: Quantity | None = None
+    weight_kg: Quantity | None = None
+    extra_values: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    calculation_corrections: list[CalculationCorrection] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def context(self):
+        if self.occurred_at.tzinfo is None:
+            raise ValueError("发生时间必须含时区")
+        if not self.unit_id and not self.cycle_id:
+            raise ValueError("须指定单元或塘期")
+        if self.event_type == "SUPPLEMENT" and not self.batch_id:
+            raise ValueError("补苗须明确原来源批次")
+        return self
+
+
+class PermissionGrant(Input):
+    permission_code: str
+    allowed: bool
+
+    @field_validator("permission_code")
+    @classmethod
+    def known_code(cls, value):
+        from .permissions import PERMISSION_CODES
+
+        if value not in PERMISSION_CODES:
+            raise ValueError("未知功能动作权限")
+        return value
+
+
+class PermissionsSet(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    grants: list[PermissionGrant] = Field(max_length=100)
+
+    @model_validator(mode="after")
+    def unique(self):
+        if len({g.permission_code for g in self.grants}) != len(self.grants):
+            raise ValueError("功能权限不可重复")
+        return self
+
+
+class SiteSettingsSet(Command):
+    expected_version: int = Field(strict=True, ge=0)
+    business_timezone: str = Field(min_length=1, max_length=100)
+
+    @field_validator("business_timezone")
+    @classmethod
+    def timezone_valid(cls, value):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("必须使用有效IANA业务时区") from exc
+        return value
+
+
+class StructureGroup(Input):
+    group_id: UUID
+    station_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    code: str | None = Field(default=None, max_length=64)
+
+
+class StructureUnit(Input):
+    unit_id: UUID
+    group_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    code: str | None = Field(default=None, max_length=64)
+    unit_type: Literal["POND", "COOP", "FIELD", "OTHER"] = "POND"
+    area_value: Quantity | None = None
+    area_unit: str | None = Field(default=None, max_length=20)
+
+
+class StructurePreview(Command):
+    groups: list[StructureGroup] = Field(default_factory=list, max_length=100)
+    units: list[StructureUnit] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def unique_ids(self):
+        if not self.groups and not self.units:
+            raise ValueError("至少一项明确新增对象")
+        if len({g.group_id for g in self.groups}) != len(self.groups) or len(
+            {u.unit_id for u in self.units}
+        ) != len(self.units):
+            raise ValueError("草稿对象ID不可重复")
+        return self
+
+
+class StructureApply(Command):
+    preview_id: UUID
+    expected_version: int = Field(strict=True, ge=1)

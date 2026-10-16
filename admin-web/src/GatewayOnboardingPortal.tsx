@@ -1,3 +1,5 @@
+import { PermissionContext } from './PermissionContext'
+import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import { useEffect, useState } from 'react'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
@@ -14,8 +16,6 @@ type Row = Record<string, unknown>
 const text = (v: unknown) => typeof v === 'string' ? v : ''
 
 export default function GatewayOnboardingPortal({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
-  const allowed = user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))
-  const canCreate = user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r))
   const [stations, setStations] = useState<StationContext[]>([]), [selected, setSelected] = useState('')
   const [configure, setConfigure] = useState(false), [gateways, setGateways] = useState<Gateway[]>([]), [metrics, setMetrics] = useState<ProtocolMetric[]>([])
   const [error, setError] = useState(''), [loading, setLoading] = useState(true)
@@ -23,6 +23,9 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
   const [creating, setCreating] = useState(false), [notice, setNotice] = useState('')
   const [province, setProvince] = useState(''), [city, setCity] = useState(''), [district, setDistrict] = useState(''), [query, setQuery] = useState('')
   const station = stations.find(s => s.id === selected)
+  const access = companyFunctionAccess(user.functionAccess, station?.organizationId)
+  const allowed = operationAllowed(access, '/gateway-onboardings', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
+  const canCreate = operationAllowed(access, '/stations', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r)))
   const inProvince = stations.filter(s => !province || provinceKey(s.province) === provinceKey(province))
   const inCity = inProvince.filter(s => !city || normalizeArea(s.city) === normalizeArea(city))
   const visible = inCity.filter(s => (!district || normalizeArea(s.district) === normalizeArea(district)) && (!query.trim() || `${s.name} ${s.code} ${addressText(s)}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
@@ -57,7 +60,7 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
     else if (kind === 'city') { setCity(value); setDistrict('') }
     else setDistrict(value)
   }
-  return <main className="page-section" style={{ maxWidth: 1200, margin: '0 auto' }}>
+  return <PermissionContext.Provider value={access}><main className="page-section" style={{ maxWidth: 1200, margin: '0 auto' }}>
     <header className="page-title"><a href="/screens">返回基地大屏目录</a><span>{user.displayName}</span><button className="secondary" onClick={() => void onLogout()}>退出</button></header>
     {!allowed ? <p role="alert">当前账号没有新增网关权限。</p> : <>
       {loading && <p role="status">正在读取授权基地…</p>}
@@ -78,5 +81,5 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
       {station?.status === 'INACTIVE' ? <p className="boundary-note">“{station.name}”尚未启用。请先到<a href="/?workspace=stations">基地管理</a>启用并完成现场设备接入准备，再接入盒子。地址已保存，之后可以按地址找到这个基地。</p> : station && (configure ? <><button className="secondary" onClick={() => setConfigure(false)}>返回网关接入</button><SensorConfigurationWorkspace key={station.id} station={station} gateways={gateways} roles={user.roles} metrics={metrics} /></> : <GatewayOnboardingWorkspace station={station} roles={user.roles} onReady={() => setConfigure(true)} />)}
       {creating && <GatewayStationCreate roles={user.roles} preferredOrganization={station?.organizationId} onClose={() => setCreating(false)} onCreated={created => { setStations(rows => [...rows.filter(s => s.id !== created.id), created]); setProvince(''); setCity(''); setDistrict(''); setQuery(''); select(created.id); setCreating(false); setNotice(`基地“${created.name}”已创建并选中。`) }} />}
     </>}
-  </main>
+  </main></PermissionContext.Provider>
 }

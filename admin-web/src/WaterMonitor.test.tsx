@@ -54,3 +54,13 @@ it('clears readings and reports errors on a response outside the selected statio
  function Harness(){const s=useWaterMonitor(station);return <p>{s.error||s.snapshot?.metrics[0]?.value||'loading'}</p>}
  render(<Harness/>);expect(await screen.findByText('真实水体数据来源、范围或格式无效')).toBeInTheDocument();expect(screen.queryByText('4.2')).not.toBeInTheDocument()
 })
+it('keeps backend reads on the management URL and screen reads on the screen alias',async()=>{
+ vi.mocked(adminApi.read).mockResolvedValue(fixture())
+ function Harness({surface}:{surface?:'backend'|'screen'}){const s=useWaterMonitor(station,true,surface);return <p>{s.snapshot?'已读取':'loading'}</p>}
+ const view=render(<Harness/>);await screen.findByText('已读取')
+ expect(adminApi.read).toHaveBeenCalledTimes(1)
+ expect(adminApi.read).toHaveBeenLastCalledWith('/water-monitor?station_id='+station)
+ view.rerender(<Harness surface="screen"/>);await waitFor(()=>expect(adminApi.read).toHaveBeenCalledTimes(2))
+ expect(adminApi.read).toHaveBeenLastCalledWith('/screen-overview/water-monitor?station_id='+station)
+ expect(adminApi.mutate).not.toHaveBeenCalled()
+})

@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Station } from './types'
@@ -28,7 +29,8 @@ function Onboarding({ station, roles, onReady }: { station?: Pick<Station, 'id' 
   const [confirmed, setConfirmed] = useState(false)
   const driver = useRef<GatewaySerial | null>(null), alive = useRef(true), running = useRef(false)
   const keys = useRef(new Map<string, string>()), delivery = useRef<{ session: string; token: string } | null>(null)
-  const enabled = adminApi.mode === 'api' && !!station?.id && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const enabled = adminApi.mode === 'api' && !!station?.id && permission('/gateway-onboardings', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   const state = useRef(session); state.current = session
   const request = async <T,>(path: string, body: Record<string, unknown>, version?: number) => {
     const encoded = new TextEncoder().encode(JSON.stringify(body))

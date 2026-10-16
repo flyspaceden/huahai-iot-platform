@@ -123,7 +123,7 @@ def install_screen_routes(
         principal = call(lambda: require_session(request, csrf=write and request.method not in ("GET", "HEAD")))
         expiry = dict(principal.user.role_valid_until)
         roles = {r for r in principal.user.roles if r not in expiry or expiry[r] > now()}
-        if not roles & (WRITE_ROLES if write else READ_ROLES):
+        if not roles & (WRITE_ROLES if write else READ_ROLES) and not getattr(request.state, "function_permission_granted", False):
             fail(403, "SCREEN_PERMISSION_REQUIRED")
         with rate_lock:
             tick = monotonic()
@@ -140,6 +140,10 @@ def install_screen_routes(
         return principal, roles
 
     def visible(user, roles, station, *, write=False, organizations=None):
+        from .permission_context import permits_resource
+
+        if not permits_resource(user, station.organization_id):
+            return False
         if station.status != "ACTIVE":
             return False
         organization = (

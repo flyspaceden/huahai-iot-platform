@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
@@ -11,7 +12,7 @@ import { defaultMonitoring, monitoringRequest, validMonitoring, type RemoteMonit
 type Kind = 'stations' | 'gateways' | 'sensors' | 'batches'
 type Option = { value: string; label: string }
 type Field = { key: string; label: string; required?: boolean; type?: 'number' | 'datetime-local'; options?: Option[]; hint?: string; min?: number; max?: number; integer?: boolean }
-type Item = { remote?: RemoteMonitoring; status?: string; key: string; label: string; stationCode: string; version?: number; values: Record<string, string>; cells: string[] }
+type Item = { farmManaged?: boolean; remote?: RemoteMonitoring; status?: string; key: string; label: string; stationCode: string; version?: number; values: Record<string, string>; cells: string[] }
 const labels: Record<Kind, string> = { stations: '基地', gateways: '网关', sensors: '传感器', batches: '生产批次' }
 const states: Record<string, string> = { ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中', PENDING: '待激活', QUARANTINED: '已隔离', REVOKED: '已撤销', FAULT: '故障', CALIBRATION_DUE: '待标定' }
 const sources: Record<string, string> = { DEVICE: '现场设备', TEST_GENERATOR: '测试生成数据', ADMIN_MANAGED: '管理建档', MANUAL: '人工录入', UNKNOWN: '来源待补充', UNAVAILABLE: '当前不适用', LAB: '实验室', LEGACY_IMPORT: '历史导入' }
@@ -58,8 +59,9 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const [editing, setEditing] = useState<Item | 'new' | null>(null)
   const [advanced, setAdvanced] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
-  const canManage = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
-  const canCreate = !historical && canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
+  const permission = usePermissionCheck()
+  const canManage = adminApi.mode === 'api' && permission(`/${kind}/object`, 'PATCH', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
+  const canCreate = !historical && adminApi.mode === 'api' && permission(`/${kind}`, 'POST', canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))))
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
   const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ remote:s.remoteMonitoring, key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), address_detail: value(s.addressDetail), latitude: value(s.latitude), longitude: value(s.longitude) },
@@ -67,7 +69,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     values: { station_id: value(g.stationId), serial_no: g.serialNo === '—' ? '' : g.serialNo },
     cells: [stationName(g.stationCode), g.serialNo, states[g.rawStatus ?? ''] ?? '状态待核验', sources[g.source] ?? '来源待补充'] })) : kind === 'sensors' ? data.sensors.map(s => ({ key: s.code, label: s.metric, stationCode: s.stationCode, version: s.version,
     values: { gateway_id: value(s.gatewayId), metric_code: value(s.metricCode), modbus_address: value(s.modbusAddress), install_position: value(s.installPosition) },
-    cells: [stationName(s.stationCode), historical ? `${s.value}（最后采样：${s.freshness && !Number.isNaN(Date.parse(s.freshness)) ? new Date(s.freshness).toLocaleString() : s.freshness || '时间未记录'}）` : s.value, historical && s.rawStatus === 'INACTIVE' ? '已停用' : states[s.rawStatus ?? ''] ?? s.status, sources[s.source] ?? '来源待补充'] })) : data.batches.map(b => ({ key: b.id, label: b.name, stationCode: b.stationCode, version: b.version,
+    cells: [stationName(s.stationCode), historical ? `${s.value}（最后采样：${s.freshness && !Number.isNaN(Date.parse(s.freshness)) ? new Date(s.freshness).toLocaleString() : s.freshness || '时间未记录'}）` : s.value, historical && s.rawStatus === 'INACTIVE' ? '已停用' : states[s.rawStatus ?? ''] ?? s.status, sources[s.source] ?? '来源待补充'] })) : data.batches.map(b => ({ farmManaged: b.farmManaged, key: b.id, label: b.name, stationCode: b.stationCode, version: b.version,
     values: { station_id: value(data.stations.find(s => s.code === b.stationCode)?.id), commodity: b.species, planned_started_at: localDate(b.startedAt) }, cells: [stationName(b.stationCode), b.species, b.status, sources[b.source] ?? '来源待补充'] }))
   const filtered = items.filter(i => (allStations || !currentStationCode || i.stationCode === currentStationCode) && `${i.label} ${i.key} ${i.cells.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
@@ -79,7 +81,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     <div className="asset-toolbar"><label>搜索{labels[kind]}<input value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label><label>查看范围<select value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }}><option value="current">当前基地</option><option value="all">全部授权基地</option></select></label><span>当前已加载 {filtered.length} 条</span></div>
     {notice && <p role="status" className="success-copy">{notice}</p>}
     <div className="table-frame"><table><thead><tr><th>{labels[kind]}</th>{headers.map(h => <th key={h}>{h}</th>)}<th>操作</th></tr></thead><tbody>
-      {filtered.slice(shownPage * 15, shownPage * 15 + 15).map(i => <tr key={i.key}><td data-label={labels[kind]}>{i.label}{kind === 'stations' ? <StationCode code={i.key} name={i.label} /> : kind !== 'batches' && <small className="asset-code">{i.key}</small>}</td>{i.cells.map((c, n) => <td key={n} data-label={headers[n]}>{kind === 'stations' && n === 2 ? <StationStatusToggle code={i.key} name={i.label} status={i.status ?? ''} version={i.version} allowed={canManage} onRefresh={onRefresh} /> : c}</td>)}<td data-label="操作"><button className="secondary" disabled={!canManage || !i.version} onClick={() => setEditing(i)}>编辑</button>{maintenance && <button className="text-button" onClick={() => setAdvanced(i.key)}>状态与高级维护</button>}</td></tr>)}
+      {filtered.slice(shownPage * 15, shownPage * 15 + 15).map(i => <tr key={i.key}><td data-label={labels[kind]}>{i.label}{kind === 'stations' ? <StationCode code={i.key} name={i.label} /> : kind !== 'batches' && <small className="asset-code">{i.key}</small>}</td>{i.cells.map((c, n) => <td key={n} data-label={headers[n]}>{kind === 'stations' && n === 2 ? <StationStatusToggle code={i.key} name={i.label} status={i.status ?? ''} version={i.version} allowed={canManage} onRefresh={onRefresh} /> : c}</td>)}<td data-label="操作"><button className="secondary" disabled={!canManage || !i.version || i.farmManaged} onClick={() => { if (!i.farmManaged) setEditing(i) }}>编辑</button>{maintenance && <button className="text-button" disabled={i.farmManaged} onClick={() => { if (!i.farmManaged) setAdvanced(i.key) }}>状态与高级维护</button>}{i.farmManaged && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}</td></tr>)}
     </tbody></table></div>
     {!filtered.length && <p className="boundary-note">当前范围没有匹配的{labels[kind]}。可以调整筛选；有权限的人员可新建档案。</p>}
     <div className="asset-pagination"><button className="secondary" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</button><span>第 {shownPage + 1} / {maxPage + 1} 页</span><button className="secondary" disabled={shownPage === maxPage} onClick={() => setPage(shownPage + 1)}>下一页</button></div>
@@ -156,7 +158,7 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, c
   ] : [ ...(creating ? [{ key: 'station_id', label: '所属基地', required: true, options: stations }] : []), { key: 'commodity', label: '养殖或种植品种', required: true }, { key: 'planned_started_at', label: '计划开始时间', type: 'datetime-local', hint: `使用电脑时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}` } ]
   const dismiss = () => { if (locked.current) return; if (!dirty || window.confirm('还有未保存的内容，确定放弃吗？')) onClose() }
   const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); if (locked.current) return; setError('')
+    event.preventDefault(); if (!creating && item.farmManaged) { setError('由生产工作台的塘期与作业管理。'); return }; if (locked.current) return; setError('')
     const payload: Record<string, unknown> = {}
     if (kind === 'stations') {
       const addressChanged = !creating && ['province','city','district','address_detail'].some(key => (values[key] ?? '').trim() !== (item.values[key] ?? '').trim())

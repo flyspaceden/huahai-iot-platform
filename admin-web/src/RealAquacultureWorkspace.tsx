@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Station } from './types'
@@ -25,7 +26,8 @@ const chinese = (value: string) => display[value] ?? '待核验'
 export function RealAquacultureWorkspace(props: { station?: Station; roles: string[] }) { return <Workspace key={props.station?.id ?? 'none'} {...props} /> }
 function Workspace({ station, roles }: { station?: Station; roles: string[] }) {
   const [data,setData] = useState<Snapshot|null>(null),[error,setError] = useState(''),[load,setLoad] = useState(0),[edit,setEdit] = useState<Config|'new'|null>(null)
-  const manager = roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r))
+  const permission = usePermissionCheck()
+  const manager = permission('/aquaculture-real', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r)))
   useEffect(() => { let active=true;setData(null);setError('');setEdit(null);if (!station?.id || adminApi.mode !== 'api') return
     adminApi.read<Snapshot>(`/aquaculture-real?station_id=${encodeURIComponent(station.id)}`).then(value => { if (!active) return; if (!validSnapshot(value, station.id!)) throw new Error('invalid');setData(value) }).catch(e => { if(active)setError(message(e)) });return()=>{active=false}
   },[station?.id,load])

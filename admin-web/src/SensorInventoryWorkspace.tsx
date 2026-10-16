@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
@@ -35,7 +36,8 @@ export default function SensorInventoryWorkspace({ station, data, roles, onRefre
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<{ pack: Pack; device?: PhysicalSensor } | null>(null)
   const generation = useRef(0)
-  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const canEdit = adminApi.mode === 'api' && permission('/gateways/object/configuration', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   useEffect(() => { setPacks([]); setPoints([]); setModels([]); setView('current'); setQuery(''); setGatewayFilter(''); setEditing(null); setNotice('') }, [station?.id, scope])
   useEffect(() => {
     const current = ++generation.current

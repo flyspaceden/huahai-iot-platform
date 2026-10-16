@@ -131,7 +131,7 @@ def install_onboarding_routes(
             raise api_error(503, "ONBOARDING_UNAVAILABLE", "网关接入服务暂不可用。") from error
 
     def context(request, principal):
-        if not principal.user.roles & ROLES:
+        if not principal.user.roles & ROLES and not getattr(request.state, "function_permission_granted", False):
             raise api_error(403, "ROLE_FORBIDDEN", "当前账号不能接入网关。")
         key = request.headers.get("Idempotency-Key", "")
         if not key or len(key) > 256 or any(ord(c) < 33 or ord(c) > 126 for c in key):

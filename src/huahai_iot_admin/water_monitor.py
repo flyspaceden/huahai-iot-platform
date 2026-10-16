@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import SecurityAuditEvent, SystemRole
+from .permission_context import has_function_grant
 from .screens_channels import ScreenChannelReader, channel_observation
 from .security import canonical_json_hash, token_hash, user_agent_hash
 
@@ -277,7 +278,7 @@ class PostgresMonitorStore:
     def __init__(self, repo):
         self.repo = repo
 
-    def call(self, station, capability, query, args, write=False):
+    def call(self, station, capability, query, args, write=False, monitor_refresh=False):
         for attempt in range(3):
             try:
                 return self.repo._protected_rpc(
@@ -285,6 +286,7 @@ class PostgresMonitorStore:
                     query,
                     args,
                     write=write,
+                    **({"monitor_refresh": True} if monitor_refresh else {}),
                     organization_id=station.organization_id,
                     station_id=station.station_id,
                 )
@@ -313,6 +315,7 @@ class PostgresMonitorStore:
             "SELECT admin_rpc.water_monitor_initialize(%s::uuid)",
             (station.station_id,),
             True,
+            monitor_refresh=True,
         )
 
     def state(self, station, config_version, state_version, state):
@@ -322,6 +325,7 @@ class PostgresMonitorStore:
             "SELECT admin_rpc.water_monitor_state(%s::uuid,%s,%s,%s)",
             (station.station_id, config_version, state_version, Jsonb(state)),
             True,
+            monitor_refresh=True,
         )
 
 
@@ -429,6 +433,7 @@ def install_water_monitor_routes(
         except MetadataRepositoryError as e:
             raise api_error(e.status_code, e.reason_code, e.message) from e
 
+    @app.get("/api/iot/admin/v1/screen-overview/water-monitor")
     @app.get(PREFIX)
     def read(request: Request, station_id: Annotated[UUID, Query()], principal=authenticated_dependency):
         station = scope(principal, str(station_id))
@@ -437,7 +442,7 @@ def install_water_monitor_routes(
     @app.post(PREFIX + "/{station_id}/configure")
     def configure(request: Request, station_id: UUID, body: MonitorConfig, principal=write_dependency):
         station = scope(principal, str(station_id))
-        if not principal.user.roles & MANAGERS:
+        if not (principal.user.roles & MANAGERS or has_function_grant(principal.user, station.organization_id)):
             raise api_error(403, "ROLE_FORBIDDEN", "Manager required")
         raw = request.headers.get("If-Match", "").strip('"')
         if not re.fullmatch(r"0|[1-9][0-9]{0,17}", raw):

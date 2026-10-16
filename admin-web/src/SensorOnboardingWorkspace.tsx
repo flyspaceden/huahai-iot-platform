@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Gateway, ProtocolMetric, Station } from './types'
@@ -36,7 +37,8 @@ export default function SensorOnboardingWorkspace({ station, gateways, metrics, 
   const [loading, setLoading] = useState(false)
   const scope = useRef(0)
   const request = useRef(0)
-  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const canEdit = adminApi.mode === 'api' && permission('/sensor-model-templates/drafts', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
   const published = catalog?.published.filter(m => m.organization_id === station?.organizationId) ?? []
   const selected = published.find(m => modelKey(m) === selectedKey)

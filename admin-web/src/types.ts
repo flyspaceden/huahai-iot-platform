@@ -21,8 +21,8 @@ export interface Station {
   status: 'ACTIVE' | 'MAINTENANCE' | 'INACTIVE'
   source: SourceType
   freshness: string
-  gatewayCount: number
-  sensorCount: number
+  gatewayCount?: number
+  sensorCount?: number
   version?: number
   rawStatus?: string
 }
@@ -148,7 +148,7 @@ export interface AuditEvent {
 }
 
 export interface IdentityUser { id: string; name: string; login: string; stationCode?: string; role: string; session: string; source: SourceType; status?: string; mfaStatus?: string; roles?: string[]; organizationIds?: string[]; stationIds?: string[]; version?: number }
-export interface Batch { id: string; internalId?: string; stationId?: string; plannedStartedAt?: string; stationCode: string; name: string; species: string; status: '进行中' | '计划中' | '待结案' | '已归档' | '已取消'; rawStatus?: string; startedAt: string; source: SourceType; version?: number }
+export interface Batch { farmManaged?: boolean; id: string; internalId?: string; stationId?: string; plannedStartedAt?: string; stationCode: string; name: string; species: string; status: '进行中' | '计划中' | '待结案' | '已归档' | '已取消'; rawStatus?: string; startedAt: string; source: SourceType; version?: number }
 export interface InspectionRecord { id: string; stationCode: string; batchId: string; item: string; status: '待复核' | '已定稿' | '未通过' | '结论不确定' | '已取消' | '已隔离'; rawStatus?: string; attachment: string; quarantine: '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载'; source: SourceType; version?: number; payloadHash?: string }
 export interface TelemetryRecord { id: string; correctionEligible?: boolean; observationEventId?: string; stationCode: string; sensorCode: string; metric: string; metricCode?: number; rawValue?: string; value: string; observedAt: string; kind: '实时' | '历史'; source: SourceType; gatewayId?: string; channelId?: string; assetId?: string; pointId?: string; pointName?: string; gatewayName?: string; busId?: string; modbusAddress?: number }
 export interface IngressMessage { id: string; stationCode: string; gateway: string; receivedAt: string; outcome: '已接收' | '已拒绝' | '处理中' | '需重试'; reasonCode: string; source: SourceType }
@@ -161,7 +161,7 @@ export interface RecoveryIntegration { id: string; type: '备份' | '恢复演�
 export interface AdminJob { id: string; type: string; status: string; createdAt: string; source: SourceType; version?: number }
 export interface MfaEnrollmentStart { secret: string; otpauthUri: string; algorithm: string; digits: number; periodSeconds: number }
 export interface MfaEnrollmentConfirm { recoveryCodes: string[] }
-export interface AuthenticatedUser { displayName: string; roles: string[] }
+export interface AuthenticatedUser { displayName: string; roles: string[]; functionAccess?: import('./functionPermissions').FunctionAccess }
 
 export interface AdminSnapshot {
   collectionWindows?: Partial<Record<'ingress' | 'audit' | 'jobs', { loaded: number; limit: number; hasMore: boolean }>>

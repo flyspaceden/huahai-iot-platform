@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
@@ -28,7 +29,8 @@ export default function ProtocolWorkspace({ data, roles, onRefresh }: { data: Ad
   const [search, setSearch] = useState(''), [page, setPage] = useState(0), [requestPage, setRequestPage] = useState(0)
   const [opened, setOpened] = useState<{ kind: 'editor'; action: Action; code?: string } | { kind: 'request'; id: string } | null>(null)
   const [notice, setNotice] = useState('')
-  const editable = adminApi.mode === 'api' && roles.some(role => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(role)) && data.moduleAvailability.protocol !== false
+  const permission = usePermissionCheck()
+  const editable = adminApi.mode === 'api' && permission('/metric-change-requests', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(role))) && data.moduleAvailability.protocol !== false
   useEffect(() => {
     if (data.moduleAvailability.protocol === false) { setOpened(null); return }
     if (opened?.kind === 'request' && !data.protocolChanges.some(item => item.id === opened.id)) setOpened(null)
@@ -129,8 +131,9 @@ function MetricReview({ id, roles, enabled, onClose, onSaved }: { id: string; ro
     finally { if (alive.current && ticket === serial.current) setLoading(false) }
   }
   useEffect(() => { void load(); return () => { serial.current += 1 } }, [id])
-  const canReview = roles.some(role => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(role))
-  const operation = detail?.status === 'PENDING_REVIEW' && canReview ? 'review' : detail?.status === 'APPROVED' && roles.includes('PLATFORM_SUPER_ADMIN') ? 'apply' : null
+  const permission = usePermissionCheck()
+  const canReview = permission(`/metric-change-requests/${id}/review`, 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(role)))
+  const operation = detail?.status === 'PENDING_REVIEW' && canReview ? 'review' : detail?.status === 'APPROVED' && permission(`/metric-change-requests/${id}/apply`, 'POST', roles.includes('PLATFORM_SUPER_ADMIN')) ? 'apply' : null
   const hashes = detail && [detail.payload_hash, detail.object_hash, detail.scope_hash].every(value => /^[0-9a-f]{64}$/.test(value))
   const allowed = Boolean(enabled && operation && hashes && detail && Object.hasOwn(actionNames, detail.action) && !blocked)
   async function submit() {

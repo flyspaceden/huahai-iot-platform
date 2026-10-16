@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AssetWorkspace } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
 import { StrictMode } from 'react'
+import { PermissionContext } from './PermissionContext'
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', mutate } }))
 afterEach(() => vi.unstubAllGlobals())
@@ -16,6 +17,15 @@ function fixture(): AdminSnapshot {
   }
 }
 const roles = ['PLATFORM_SUPER_ADMIN']
+it('农事批次由塘期管理，即使动作权限已授予也不能从旧编辑或状态入口修改', () => {
+  const data = fixture(); data.batches = [{ id: 'farm-batch', name: '草鱼农事批次', farmManaged: true, stationCode: 'S0', species: '草鱼', status: '进行中', startedAt: '', version: 2, source: 'MANUAL' }, { id: 'legacy-batch', name: '原批次', farmManaged: false, stationCode: 'S0', species: '鲈鱼', status: '计划中', startedAt: '', version: 2, source: 'MANUAL' }]
+  render(<PermissionContext value={{ surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'batch:update'], route_permissions: [{ path: '/api/iot/admin/v1/batches/{id}', method: 'PATCH', permission_code: 'batch:update', surface: 'BACKEND' }] }}><AssetWorkspace kind="batches" data={data} roles={['VIEWER']} onRefresh={vi.fn()} maintenance={() => <p>旧状态维护</p>} /></PermissionContext>)
+  expect(screen.getAllByRole('button', { name: '编辑' })[0]).toBeDisabled()
+  expect(screen.getAllByRole('button', { name: '状态与高级维护' })[0]).toBeDisabled()
+  expect(screen.getAllByRole('button', { name: '编辑' })[1]).toBeEnabled()
+  expect(screen.getByRole('link', { name: '打开批次与作业' })).toHaveAttribute('href', '/?workspace=farm&farm-section=production')
+  expect(mutate).not.toHaveBeenCalled()
+})
 beforeEach(() => { mutate.mockReset(); mutate.mockResolvedValue({ gateway_code: 'generated-gateway' }) })
 it('网关使用基地真实ID，省略系统生成编码，防止重复点击', async () => {
   let resolve!: (v: unknown) => void

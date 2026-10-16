@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from huahai_iot.advice import AdviceStatus
 from huahai_iot.feeding import FeedingPlanStatus
 
+from .permission_context import has_function_grant
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     DecisionAdviceRecord,
@@ -298,7 +299,7 @@ def install_phase4_routes(
     def require_roles(
         request: Request, principal: Any, roles: set[SystemRole], *, action: str, station: StationRecord
     ) -> None:
-        if principal.user.roles & roles:
+        if principal.user.roles & roles or has_function_grant(principal.user, station.organization_id):
             return
         record_event(
             request,

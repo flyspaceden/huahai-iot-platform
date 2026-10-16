@@ -1,0 +1,110 @@
+"""Read existing IoT facts through the private, unit-scoped farm RPCs."""
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from huahai_iot_farm.iot_history import read_history
+from huahai_iot_farm.repository import FarmError
+
+from .farm_water_monitor_read import read_water_monitor
+
+
+def _instant(value: Any, default: datetime) -> datetime:
+    if value is None:
+        return default
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("timezone required")
+        return parsed.astimezone(UTC)
+    except ValueError as exc:
+        raise FarmError("VALIDATION_FAILED", "查询时间必须包含时区", 422) from exc
+
+
+class FarmIotReader:
+    def __init__(self, connect_factory):
+        self.connect_factory = connect_factory
+        self.pagination_key = secrets.token_bytes(32)
+
+    def __call__(self, actor: dict, organization_id: str, unit: dict | None,
+                 kind: str, params: dict) -> dict:
+        if kind == "knowledge":
+            content = json.loads((Path(__file__).parent / "data" / "aquatic_feed_knowledge.json").read_text())
+            sources = {source["id"]: source for source in content["sources"]}
+            return {"items": [{**topic, "content": "\n".join(topic["facts"]),
+                                "version": content["version"], "reviewed_on": content["reviewed_on"],
+                                "source_details": [sources[key] for key in topic["sources"]]}
+                               for topic in content["topics"]],
+                    "version": content["version"], "mode": "KNOWLEDGE_ONLY", "policy": content["policy"],
+                    "read_only": True, "next_cursor": None, "has_more": False}
+        if unit is None and kind not in {"station_alerts", "station_water_monitor"}:
+            raise FarmError("DEPENDENCY_NOT_READY", "此项读取需要已授权的生产单元", 409)
+        if unit is not None and str(unit["organization_id"]) != str(organization_id):
+            raise FarmError("SCOPE_FORBIDDEN", "公司上下文不匹配", 403)
+        station_id = unit["station_id"] if unit else params.get("station_id")
+        scopes = actor.get("iam_stations")
+        if scopes is not None and str(station_id) not in scopes:
+            raise FarmError("SCOPE_FORBIDDEN", "不在后台基地授权范围", 403)
+        if kind in {"water_monitor", "station_water_monitor"}:
+            return read_water_monitor(self.connect_factory, actor, organization_id, unit, params)
+        now = datetime.now(UTC)
+        if kind in {"alerts", "station_alerts", "advice"}:
+            history = read_history(self.connect_factory, self.pagination_key, actor, organization_id, unit, kind, params)
+            return {**history, "unit_id": str(unit["unit_id"]) if unit else None,
+                    "station_id": str(station_id), "as_of": now.isoformat(), "read_only": True,
+                    "sampling": None, "storage_source": "IOT_RECORDS", "tdengine_queried": False}
+        since = until = None
+        gateway = channel = None
+        try:
+            buckets = int(params.get("buckets", 200))
+        except (ValueError, TypeError) as exc:
+            raise FarmError("VALIDATION_FAILED", "趋势分段数量不正确", 422) from exc
+        if not 1 <= buckets <= 500:
+            raise FarmError("VALIDATION_FAILED", "趋势最多500段", 422)
+        if kind == "series":
+            start = _instant(params.get("time_from"), now - timedelta(hours=24))
+            end = _instant(params.get("time_to"), now)
+            if not start < end or end - start > timedelta(days=31):
+                raise FarmError("VALIDATION_FAILED", "趋势时间范围应在31天以内", 422)
+            since, until = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+            channel = params.get("channel_id")
+            try:
+                gateway = str(UUID(params["gateway_id"]))
+            except (ValueError, KeyError, TypeError) as exc:
+                raise FarmError("VALIDATION_FAILED", "请选择有效通道", 422) from exc
+            if not isinstance(channel, str) or not 1 <= len(channel) <= 128:
+                raise FarmError("VALIDATION_FAILED", "请选择有效通道", 422)
+        with self.connect_factory() as connection:
+            connection.execute("SELECT set_config('farm.actor_id',%s,true),"
+                               "set_config('farm.organization_id',%s,true)",
+                               (str(actor["user_id"]), str(organization_id)))
+            if kind in {"snapshot", "series"}:
+                rows = connection.execute(
+                    "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (unit["unit_id"], None, since, until, kind == "snapshot", gateway, channel, buckets),
+                ).fetchone()[0]
+                maximum = 10000 if kind == "snapshot" else 1000
+            else:
+                raise FarmError("DEPENDENCY_NOT_READY", "该物联网读取接口尚未配置", 503)
+        readings = []
+        for row in rows[:maximum]:
+            if kind in {"snapshot", "series"}:
+                original = row["original"]
+                observed = _instant(row["observed_at"], now)
+                readings.append({**row, **original, "value": original["value_text"],
+                                 "freshness_seconds": max(0, int((now - observed).total_seconds())),
+                                 "read_only": True})
+            else:
+                readings.append({**row, "read_only": True})
+        return {"items": readings, "next_cursor": None, "has_more": False,
+                "truncated": len(rows) > maximum,
+                "unit_id": str(unit["unit_id"]) if unit else None, "station_id": str(station_id),
+                "as_of": now.isoformat(), "read_only": True,
+                "sampling": "LAST_OBSERVATION_PER_BUCKET" if kind == "series" else None,
+                "storage_source": "CHANNEL_DURABLE_PROJECTION" if kind in {"snapshot", "series"} else "IOT_RECORDS",
+                "tdengine_queried": False}

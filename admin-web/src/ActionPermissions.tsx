@@ -1,0 +1,16 @@
+import { useRef, useState } from 'react'
+import { farmError } from './api/farm'
+
+export interface ActionPermission { code: string; label: string; group: string; delegable?: boolean; platform_only?: boolean; deprecated?: boolean }
+export interface PermissionGrant { permission_code: string; allowed: boolean }
+export interface PermissionState { version: number; grants: PermissionGrant[]; effective_permissions: string[] }
+export default function ActionPermissions({ catalog, current, onSave, mutationContext = '', disabledCodes = [], canGrantPlatform = false }: { catalog: ActionPermission[]; current: PermissionState; onSave: (grants: PermissionGrant[], commandId: string) => Promise<void>; mutationContext?: string; disabledCodes?: string[]; canGrantPlatform?: boolean }) {
+  const [grants, setGrants] = useState<PermissionGrant[]>(current.grants), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const lock = useRef(false), command = useRef({ body: '', id: crypto.randomUUID() })
+  const visibleCatalog = catalog.filter(item => !item.deprecated)
+  const groups = Array.from(new Set(visibleCatalog.map(item => item.group)))
+  return <section className="farm-permission-editor"><p>功能权限与公司、基地、塘及仓库范围分别校验。修改饲料权限不会增加传感器或设备配置权限。高风险操作仍遵守原有门禁。</p><form onSubmit={async event => { event.preventDefault(); if (lock.current) return; lock.current = true; setBusy(true); setError(''); try { const editableGrants = grants.filter(grant => { const permission = catalog.find(item => item.code === grant.permission_code); return permission?.deprecated === true || permission?.delegable !== false }); const body = JSON.stringify([editableGrants, mutationContext]); if (command.current.body !== body) command.current = { body, id: crypto.randomUUID() }; await onSave(editableGrants, command.current.id) } catch (reason) { setError(farmError(reason)) } finally { lock.current = false; setBusy(false) } }}><fieldset disabled={busy}>{groups.map(group => <section className="farm-section" key={group}><h3>{visibleCatalog.find(item => item.group === group)?.label.split(' · ')[0] ?? group}</h3>{visibleCatalog.filter(item => item.group === group).map(permission => {
+    const grant = grants.find(item => item.permission_code === permission.code)
+    return <label className="farm-permission-row" key={permission.code}><span>{permission.label}</span><small>{permission.delegable === false ? '身份限定；' : permission.platform_only ? '平台限定；' : ''}当前{current.effective_permissions.includes(permission.code) ? '允许' : '不允许'}</small><select aria-label={permission.label} disabled={permission.delegable === false || permission.platform_only === true && !canGrantPlatform || disabledCodes.includes(permission.code)} value={grant ? grant.allowed ? 'allow' : 'deny' : 'baseline'} onChange={event => setGrants(previous => [...previous.filter(item => item.permission_code !== permission.code), ...(event.target.value === 'baseline' ? [] : [{ permission_code: permission.code, allowed: event.target.value === 'allow' }])])}><option value="baseline">沿用职责基线</option><option value="allow">单独允许</option><option value="deny">单独禁止</option></select></label>
+  })}</section>)}</fieldset>{error && <p className="form-error" role="alert">{error}</p>}<button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : '保存功能权限'}</button></form></section>
+}

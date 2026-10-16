@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { AssetDialog } from './AssetWorkspace'
 import { adminApi } from './api'
@@ -51,8 +52,9 @@ function ReviewDetail({ id, kind, roles, onClose, onSaved }: { id: string; kind:
     return () => { current = false }
   }, [id, kind, reload])
   const status = text(detail?.[kind === 'advice' ? 'review_status' : 'status'])
-  const reviewer = roles.some(r => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(r))
-  const stateAction = status === 'PENDING_REVIEW' && reviewer ? 'review' : kind === 'feeding' && status === 'DRAFT' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'AI_ANALYST'].includes(r)) ? 'submit' : kind === 'feeding' && status === 'APPROVED' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'CONTROL_OPERATOR'].includes(r)) ? 'prepare-command' : null
+  const permission = usePermissionCheck()
+  const reviewer = permission(`/${config[kind].path}/${id}/review`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(r)))
+  const stateAction = status === 'PENDING_REVIEW' && reviewer ? 'review' : kind === 'feeding' && status === 'DRAFT' && permission(`/${config[kind].path}/${id}/submit`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'AI_ANALYST'].includes(r))) ? 'submit' : kind === 'feeding' && status === 'APPROVED' && permission(`/${config[kind].path}/${id}/prepare-command`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'CONTROL_OPERATOR'].includes(r))) ? 'prepare-command' : null
   const binding: Row = kind === 'corrections' ? { payload_hash: detail?.payload_hash, object_hash: detail?.target_object_hash, scope_hash: detail?.scope_hash, leaf_hash: detail?.submitted_leaf_hash } : { evidence_set_hash: detail?.evidence_set_hash }
   const bindingsValid = Object.values(binding).every(hash) && (kind !== 'feeding' || stateAction !== 'review' || typeof detail?.review_request_id === 'string' && !!detail.review_request_id)
   const allowed = Boolean(detail && stateAction && bindingsValid && !blocked && adminApi.mode === 'api')

@@ -1,3 +1,5 @@
+import { companyFunctionAccess, operationAllowed } from './functionPermissions'
+import { PermissionContext, usePermissionCheck } from './PermissionContext'
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
@@ -17,10 +19,12 @@ import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
 import SensorInventoryWorkspace from './SensorInventoryWorkspace'
 import SensorOnboardingWorkspace from './SensorOnboardingWorkspace'
 import SensorOnboardingPortal from './SensorOnboardingPortal'
-import AdminSidebar, { adminPageHref, initialAdminPage, type AdminPage } from './AdminSidebar'
+import AdminSidebar, { adminPageHref, adminPageAllowed, initialAdminPage, type AdminPage } from './AdminSidebar'
 import GatewayApplicationWorkspace from './GatewayApplicationWorkspace'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import GatewayOnboardingPortal from './GatewayOnboardingPortal'
+import PermissionWorkspace from './PermissionWorkspace'
+import FarmWorkspace from './FarmWorkspace'
 import { UserWorkspace } from './UserWorkspace'
 import ProtocolWorkspace from './ProtocolWorkspace'
 import { CalibrationWorkspace } from './CalibrationWorkspace'
@@ -387,7 +391,7 @@ function Overview({ data, onPage, onDetail }: { data: AdminSnapshot; onPage: (pa
   const hasObservations = data.moduleAvailability.telemetry && data.telemetry.length > 0
   if (!station) return <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
   return <section className="page-section"><header className="page-title"><div><p>当前事实优先</p><h1>运营总览</h1><span>先判断接入与证据，再进入审批或操作。</span></div><SourceTag source={source} /></header>
-    <div className="fact-strip" aria-label="当前状态"><button onClick={() => onPage('stations')}><span>当前基地</span><strong>{station.name}</strong><em>{uiText(station.status)}</em></button><button onClick={() => onPage('gateways')}><span>网关状态</span><strong>{!data.moduleAvailability.gateways ? '详情模块暂不可用' : data.gateways.length === 0 ? '尚未接入' : `${normalGateways} 正常 / ${isolatedGateways} 已隔离`}</strong><em>{!data.moduleAvailability.gateways ? `站点元数据：${station.gatewayCount} 台，待核验` : `网关 ${data.gateways.length} 台`}</em></button><button onClick={() => onPage('approvals')}><span>待审批</span><strong>{data.moduleAvailability.approvals ? data.approvals.length : '—'}</strong><em>{data.moduleAvailability.approvals ? '需要双人复核' : '审批模块暂不可用'}</em></button><button onClick={() => onPage('telemetry')}><span>数据新鲜度</span><strong>{data.moduleAvailability.telemetry ? station.freshness : '新鲜度不可用'}</strong><em>来源：{sourceLabel(source)}</em></button></div>
+    <div className="fact-strip" aria-label="当前状态"><button onClick={() => onPage('stations')}><span>当前基地</span><strong>{station.name}</strong><em>{uiText(station.status)}</em></button><button onClick={() => onPage('gateways')}><span>网关状态</span><strong>{!data.moduleAvailability.gateways ? '详情模块暂不可用' : data.gateways.length === 0 ? '尚未接入' : `${normalGateways} 正常 / ${isolatedGateways} 已隔离`}</strong><em>{!data.moduleAvailability.gateways ? `站点元数据：${station.gatewayCount ?? '未提供'} 台，待核验` : `网关 ${data.gateways.length} 台`}</em></button><button onClick={() => onPage('approvals')}><span>待审批</span><strong>{data.moduleAvailability.approvals ? data.approvals.length : '—'}</strong><em>{data.moduleAvailability.approvals ? '需要双人复核' : '审批模块暂不可用'}</em></button><button onClick={() => onPage('telemetry')}><span>数据新鲜度</span><strong>{data.moduleAvailability.telemetry ? station.freshness : '新鲜度不可用'}</strong><em>来源：{sourceLabel(source)}</em></button></div>
     <div className="workspace-grid"><section className="workspace-block"><div className="section-heading"><div><p>基地脉络</p><h2>{station.name}</h2></div><button className="text-button" onClick={() => onDetail({ title: station.name, subtitle: station.code, facts: [['组织', station.organization], ['状态', station.status], ['数据来源', sourceLabel(source)], ['最新观测', station.freshness]], note: source === 'TEST_GENERATOR' ? '当前仅为隔离测试数据，不能据此认定为现场设备接入。' : '所有操作仍需服务端权限、范围和状态机校验。' })}>查看基地证据</button></div>
       <ol className="thread"><li><b>基地</b><span>{station.code}</span></li><li><b>网关</b><span>{data.gateways.length === 0 ? '尚未建档或接入' : `${data.gateways.length} 台已建档`}</span></li><li><b>事实</b><span>{data.telemetry.length} 项已读取观测 · {station.freshness} · {sourceLabel(source)}</span></li><li><b>建议</b><span>{data.advice.length} 项建议记录</span></li><li><b>审批</b><span>{data.approvals.filter(item => item.rawStatus === 'PENDING_REVIEW').length} 个申请待审核</span></li></ol>
     </section><section className="workspace-block"><div className="section-heading"><div><p>明确下一步</p><h2>{!data.moduleAvailability.telemetry ? '观测暂不可用' : hasObservations ? '数据已接入' : '等待观测接入'}</h2></div></div>{!data.moduleAvailability.telemetry ? <p className="empty-copy">当前未完整读取采样模块，请核对权限或稍后刷新。</p> : !hasObservations ? <p className="empty-copy">当前尚未读取到本站观测，请在传感器采集配置中核对通道和采样情况。</p> : <><p className="empty-copy">本站已读取 {data.telemetry.length} 项观测，可在传感器或采样数据页面查看测点与质量详情。</p><ul className="next-list">{needsAttention && <li><Status>需关注</Status><span>{needsAttention.name}：{needsAttention.calibration}</span><button className="text-button" onClick={() => onPage('sensors')}>查看</button></li>}{data.approvals.length > 0 && <li><Status>待审批</Status><span>{data.approvals[0].type}需要按审批策略处理</span><button className="text-button" onClick={() => onPage('approvals')}>查看</button></li>}{data.advice.length > 0 && <li><Status>待审批</Status><span>AI 建议证据集尚未审核</span><button className="text-button" onClick={() => onPage('advice')}>核验</button></li>}</ul></>}</section></div>
@@ -406,7 +410,7 @@ function ModuleUnavailable({ name, reason = '模块暂不可用' }: { name: stri
 export function StationPage({ stations, roles, onRefresh, onDetail }: { stations: Station[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
   const contextRoles = useContext(AdminRoleContext)
   const canManage = canRole(roles ?? contextRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])
-  return <><ListPage title="基地" source={stations[0]?.source ?? 'UNAVAILABLE'} intro="基地是设备、事实、建议和审批的范围起点。当前仅展示已建档记录。" headers={['基地', '组织', '状态', '数据来源', '最新事实']} rows={stations.map((item) => [<button className="row-link" onClick={() => onDetail({ title: item.name, subtitle: item.code, facts: [['组织', item.organization], ['状态', item.status], ['版本', String(item.version ?? '待提供')], ['网关 / 传感器', `${item.gatewayCount} / ${item.sensorCount}`], ['数据来源', sourceLabel(item.source)], ['最新事实', item.freshness]], note: '基地对象不能物理删除；状态变更需要服务端状态机与审计。' })}>{item.name}<small>{item.code}</small></button>, item.organization, <Status>{item.status}</Status>, <SourceTag source={item.source} />, item.freshness])} /><section className="mutation-stack"><MutationPanel title="新建基地" path="/stations" fields={[{ name: 'organization_id', label: '组织 ID', required: true }, { name: 'station_code', label: '基地编码', required: true }, { name: 'name', label: '名称', required: true }, { name: 'station_type', label: '类型', kind: 'select', required: true, options: ['CROP', 'LIVESTOCK', 'POULTRY', 'AQUACULTURE', 'LAB', 'MIXED'] }, { name: 'subtype', label: '子类型' }, { name: 'province', label: '省' }, { name: 'city', label: '市' }, { name: 'district', label: '区县' }, { name: 'latitude', label: '纬度', kind: 'number' }, { name: 'longitude', label: '经度', kind: 'number' }]} impact="新增一个基地并进入受控状态机" enabled={canManage} onSuccess={onRefresh} />{stations.map((item) => <div key={`station-${item.code}`} className="mutation-pair"><MutationPanel title={`修改 ${item.name}`} path={`/stations/${item.code}`} method="PATCH" version={item.version} fields={[{ name: 'name', label: '名称' }, { name: 'subtype', label: '子类型' }, { name: 'province', label: '省' }, { name: 'city', label: '市' }, { name: 'district', label: '区县' }, { name: 'latitude', label: '纬度', kind: 'number' }, { name: 'longitude', label: '经度', kind: 'number' }]} impact={`仅修改 ${item.name} 的允许元数据`} enabled={canManage} onSuccess={onRefresh} /><MutationPanel title={`变更 ${item.name} 状态`} path={`/stations/${item.code}/transition`} version={item.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'MAINTENANCE'] }]} highRisk impact={`${item.name} 的生产接入状态`} enabled={canManage} onSuccess={onRefresh} /></div>)}</section></>
+  return <><ListPage title="基地" source={stations[0]?.source ?? 'UNAVAILABLE'} intro="基地是设备、事实、建议和审批的范围起点。当前仅展示已建档记录。" headers={['基地', '组织', '状态', '数据来源', '最新事实']} rows={stations.map((item) => [<button className="row-link" onClick={() => onDetail({ title: item.name, subtitle: item.code, facts: [['组织', item.organization], ['状态', item.status], ['版本', String(item.version ?? '待提供')], ['网关 / 传感器', `${item.gatewayCount ?? '未提供'} / ${item.sensorCount ?? '未提供'}`], ['数据来源', sourceLabel(item.source)], ['最新事实', item.freshness]], note: '基地对象不能物理删除；状态变更需要服务端状态机与审计。' })}>{item.name}<small>{item.code}</small></button>, item.organization, <Status>{item.status}</Status>, <SourceTag source={item.source} />, item.freshness])} /><section className="mutation-stack"><MutationPanel title="新建基地" path="/stations" fields={[{ name: 'organization_id', label: '组织 ID', required: true }, { name: 'station_code', label: '基地编码', required: true }, { name: 'name', label: '名称', required: true }, { name: 'station_type', label: '类型', kind: 'select', required: true, options: ['CROP', 'LIVESTOCK', 'POULTRY', 'AQUACULTURE', 'LAB', 'MIXED'] }, { name: 'subtype', label: '子类型' }, { name: 'province', label: '省' }, { name: 'city', label: '市' }, { name: 'district', label: '区县' }, { name: 'latitude', label: '纬度', kind: 'number' }, { name: 'longitude', label: '经度', kind: 'number' }]} impact="新增一个基地并进入受控状态机" enabled={canManage} onSuccess={onRefresh} />{stations.map((item) => <div key={`station-${item.code}`} className="mutation-pair"><MutationPanel title={`修改 ${item.name}`} path={`/stations/${item.code}`} method="PATCH" version={item.version} fields={[{ name: 'name', label: '名称' }, { name: 'subtype', label: '子类型' }, { name: 'province', label: '省' }, { name: 'city', label: '市' }, { name: 'district', label: '区县' }, { name: 'latitude', label: '纬度', kind: 'number' }, { name: 'longitude', label: '经度', kind: 'number' }]} impact={`仅修改 ${item.name} 的允许元数据`} enabled={canManage} onSuccess={onRefresh} /><MutationPanel title={`变更 ${item.name} 状态`} path={`/stations/${item.code}/transition`} version={item.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'MAINTENANCE'] }]} highRisk impact={`${item.name} 的生产接入状态`} enabled={canManage} onSuccess={onRefresh} /></div>)}</section></>
 }
 
 export function GatewayPage({ gateways, roles, onRefresh, onDetail }: { gateways: Gateway[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
@@ -425,9 +429,10 @@ function ListPage({ title, source, intro, headers, rows }: { title: string; sour
 }
 
 type MutationField = { name: string; label: string; kind?: 'text' | 'password' | 'number' | 'json' | 'select'; required?: boolean; options?: string[]; placeholder?: string }
-type MutationPanelProps = { title: string; path: string | ((values: Record<string, string>) => string); method?: 'POST' | 'PATCH'; fields: MutationField[]; fixedPayload?: Record<string, unknown>; buildPayload?: (values: Record<string, string>) => Record<string, unknown>; version?: number; highRisk?: boolean; impact: string; enabled: boolean; onSuccess?: () => void }
+type MutationPanelProps = { title: string; path: string | ((values: Record<string, string>) => string); method?: 'POST' | 'PATCH'; fields: MutationField[]; fixedPayload?: Record<string, unknown>; buildPayload?: (values: Record<string, string>) => Record<string, unknown>; version?: number; highRisk?: boolean; impact: string; enabled: boolean; stateAllowed?: boolean; onSuccess?: () => void }
 
-function MutationPanel({ title, path, method = 'POST', fields, fixedPayload = {}, buildPayload, version, highRisk = false, impact, enabled, onSuccess }: MutationPanelProps) {
+function MutationPanel({ title, path, method = 'POST', fields, fixedPayload = {}, buildPayload, version, highRisk = false, impact, enabled, stateAllowed = true, onSuccess }: MutationPanelProps) {
+  const permission = usePermissionCheck()
   const relations = useContext(RelationContext)
   const serverBinding = useContext(ServerBindingContext)
   const currentRoles = useContext(AdminRoleContext)
@@ -459,12 +464,12 @@ function MutationPanel({ title, path, method = 'POST', fields, fixedPayload = {}
     if (field.name === 'observation_event_id') return relations.telemetry.filter(t => t.correctionEligible && t.observationEventId).map(t => ({ value: t.observationEventId!, label: `${t.metric} · ${t.value} · ${t.observedAt}` }))
     return undefined
   }
-  if (!enabled || availability[boundPath] === false || !highRiskRoleAllowed || adminApi.mode !== 'api') return null
+  if (!stateAllowed || !permission(boundPath || (typeof path === 'function' ? path(values) : ''), method, enabled && highRiskRoleAllowed) || availability[boundPath] === false || adminApi.mode !== 'api') return null
   if (requiresVersion && typeof version !== 'number') return <div className="boundary-note"><strong>对象版本不可用</strong><p>请刷新列表后重试。</p></div>
   if (fields.some(field => field.required && ['payload_hash', 'object_hash', 'scope_hash', 'leaf_hash'].includes(field.name) && !/^[0-9a-f]{64}$/.test(String(mergedFixedPayload[field.name] ?? '')))) return <div className="boundary-note"><strong>{title}暂不可执行</strong><p>尚未取得完整的审批绑定信息。请先完成申请或刷新详情；无需手动填写校验码。</p></div>
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (submitting.current) return
+    if (submitting.current || !stateAllowed || availability[boundPath] === false || !permission(typeof path === 'function' ? path(values) : path, method, enabled && highRiskRoleAllowed)) return
     setError('')
     setSuccess('')
     for (const field of fields) {
@@ -546,13 +551,13 @@ function OrganizationPage({ organizations, roles, onRefresh, onDetail }: { organ
 export function LegacyApprovals({ approvals, roles, onRefresh, onDetail }: { approvals: AdminSnapshot['approvals']; roles: string[]; onRefresh: () => void; onDetail: (detail: Detail) => void }) {
   const canCreate = canRole(roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'])
   const canReview = canRole(roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'])
-  return <><ListPage title="待审批" source={sourceSummary(approvals)} intro="申请人和审核人必须为不同人员，系统保留完整审批证据。" headers={['申请', '对象', '申请人', '状态', '来源']} rows={approvals.map((item) => [<button className="row-link" onClick={() => onDetail({ title: uiText(item.type), subtitle: item.id, facts: [['对象', item.target], ['申请人', item.applicant], ['状态', item.status], ['审批规则', item.policy]] })}>{uiText(item.type)}<small>{item.id}</small></button>, item.target, item.applicant, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack">{approvals.map((item) => <div className="mutation-pair" key={item.id}><MutationPanel title={'提交申请 ' + item.id} path={'/change-requests/' + item.id + '/submit'} fields={[]} highRisk impact="提交申请并冻结内容" enabled={canCreate && item.rawStatus === 'DRAFT'} onSuccess={onRefresh} /><MutationPanel title={'审核申请 ' + item.id} path={'/change-requests/' + item.id + '/reviews'} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVE', 'REJECT'] }]} highRisk impact="审核该申请" enabled={canReview && item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} /><MutationPanel title={'应用申请 ' + item.id} path={'/change-requests/' + item.id + '/apply'} fields={[]} highRisk impact="应用已批准申请" enabled={canReview && item.rawStatus === 'APPROVED'} onSuccess={onRefresh} /></div>)}</section></>
+  return <><ListPage title="待审批" source={sourceSummary(approvals)} intro="申请人和审核人必须为不同人员，系统保留完整审批证据。" headers={['申请', '对象', '申请人', '状态', '来源']} rows={approvals.map((item) => [<button className="row-link" onClick={() => onDetail({ title: uiText(item.type), subtitle: item.id, facts: [['对象', item.target], ['申请人', item.applicant], ['状态', item.status], ['审批规则', item.policy]] })}>{uiText(item.type)}<small>{item.id}</small></button>, item.target, item.applicant, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack">{approvals.map((item) => <div className="mutation-pair" key={item.id}><MutationPanel title={'提交申请 ' + item.id} path={'/change-requests/' + item.id + '/submit'} fields={[]} highRisk impact="提交申请并冻结内容" enabled={canCreate} stateAllowed={item.rawStatus === 'DRAFT'} onSuccess={onRefresh} /><MutationPanel title={'审核申请 ' + item.id} path={'/change-requests/' + item.id + '/reviews'} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVE', 'REJECT'] }]} highRisk impact="审核该申请" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} /><MutationPanel title={'应用申请 ' + item.id} path={'/change-requests/' + item.id + '/apply'} fields={[]} highRisk impact="应用已批准申请" enabled={canReview} stateAllowed={item.rawStatus === 'APPROVED'} onSuccess={onRefresh} /></div>)}</section></>
 }
 
 function AdvicePage({ advice, roles, onRefresh, onDetail }: { advice: Advice[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
   const currentRoles = roles ?? useContext(AdminRoleContext)
   const canReview = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'REVIEWER'])
-  return <><ListPage title="建议审核" source={sourceSummary(advice)} intro="AI建议必须绑定证据并经人工审核，未经批准不会进入执行流程。" headers={['建议', '基地', '审核状态', '有效期', '来源']} rows={advice.map((item) => [<button className="row-link" onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地', item.stationCode], ['审核状态', item.reviewStatus], ['有效期', item.validUntil], ['来源', sourceLabel(item.source)]] })}>{item.title}<small>{item.id}</small></button>, item.stationCode, <Status>{item.reviewStatus}</Status>, item.validUntil, <SourceTag source={item.source} />])} /><section className="mutation-stack">{advice.map((item) => <MutationPanel key={item.id} title={'审核建议 ' + item.id} path={'/decision-advice/' + item.id + '/review'} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'comment', label: '审核意见' }]} highRisk impact="决定该建议是否生效" enabled={canReview && item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} />)}</section></>
+  return <><ListPage title="建议审核" source={sourceSummary(advice)} intro="AI建议必须绑定证据并经人工审核，未经批准不会进入执行流程。" headers={['建议', '基地', '审核状态', '有效期', '来源']} rows={advice.map((item) => [<button className="row-link" onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地', item.stationCode], ['审核状态', item.reviewStatus], ['有效期', item.validUntil], ['来源', sourceLabel(item.source)]] })}>{item.title}<small>{item.id}</small></button>, item.stationCode, <Status>{item.reviewStatus}</Status>, item.validUntil, <SourceTag source={item.source} />])} /><section className="mutation-stack">{advice.map((item) => <MutationPanel key={item.id} title={'审核建议 ' + item.id} path={'/decision-advice/' + item.id + '/review'} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'comment', label: '审核意见' }]} highRisk impact="决定该建议是否生效" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} />)}</section></>
 }
 
 function FeedingPage({ plans, roles, onRefresh, canPrepare, onRequestPrepare, onDetail }: { plans: FeedingPlan[]; roles: string[]; onRefresh: () => void; canPrepare: boolean; onRequestPrepare: (plan: FeedingPlan) => void; onDetail: (detail: Detail) => void }) {
@@ -632,6 +637,7 @@ function RecoveryPage({ items, jobs, roles, onRefresh, onDetail }: { items: Admi
 }
 
 function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh }: { data: AdminSnapshot; user: AuthenticatedUser; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void; onMfaCompleted: () => void }) {
+  const inheritedAccess = useContext(PermissionContext)
   const [page, setPage] = useState<Page>(() => initialAdminPage(window.location.search))
   const [stationCode, setStationCode] = useState(() => data.stations.find(station => station.id === new URLSearchParams(window.location.search).get('station_id'))?.code ?? data.stations[0]?.code ?? '')
   const [detail, setDetail] = useState<Detail>(null)
@@ -645,7 +651,9 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   const closeDetail = useCallback(() => setDetail(null), [])
   const closeConfirm = useCallback(() => setConfirmPlan(null), [])
   const selectedStation = useMemo(() => data.stations.find((station) => station.code === stationCode) ?? data.stations[0], [data.stations, stationCode])
-  const canPrepare = user.roles.includes('CONTROL_OPERATOR') || user.roles.includes('PLATFORM_SUPER_ADMIN')
+  const access = companyFunctionAccess(inheritedAccess, selectedStation?.organizationId)
+  const permission = (path: string, method: string, legacy: boolean) => operationAllowed(access, path, method, legacy)
+  const canPrepare = permission('/feeding-plans/plan/prepare-command', 'POST', user.roles.includes('CONTROL_OPERATOR') || user.roles.includes('PLATFORM_SUPER_ADMIN'))
   const scopedData = useMemo<AdminSnapshot>(() => selectedStation ? {
     ...data,
     organizations: data.organizations,
@@ -684,10 +692,14 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   }
   const unavailableName = page === 'identity' && !data.moduleAvailability.identity ? '组织与权限' : page === 'gateways' && !data.moduleAvailability.gateways ? '网关' : page === 'sensors' && !data.moduleAvailability.sensors ? '传感器' : page === 'batches' && !data.moduleAvailability.batches ? '生产批次' : page === 'inspections' && !data.moduleAvailability.inspections ? '检测档案与附件隔离' : page === 'telemetry' && !data.moduleAvailability.telemetry ? '实时与历史遥测' : page === 'ingress' && !data.moduleAvailability.ingress ? '接入消息与拒绝' : page === 'security' && !data.moduleAvailability.security ? '安全告警' : page === 'corrections' && !data.moduleAvailability.corrections ? '遥测更正申请' : page === 'protocol' && !data.moduleAvailability.protocol ? '协议指标与变更' : page === 'health' && !data.moduleAvailability.health ? '系统健康' : page === 'recovery' && !data.moduleAvailability.recovery ? '备份恢复与外部对接' : page === 'approvals' && !data.moduleAvailability.approvals ? '待审批' : page === 'advice' && !data.moduleAvailability.advice ? 'AI 建议审核' : page === 'feeding' && !data.moduleAvailability.feeding ? '投喂计划' : page === 'audit' && !data.moduleAvailability.audit ? '系统审计' : null
   const unavailableModule: Partial<Record<Page, keyof AdminSnapshot['moduleAvailability']>> = { identity: 'identity', gateways: 'gateways', sensors: 'sensors', batches: 'batches', inspections: 'inspections', telemetry: 'telemetry', ingress: 'ingress', security: 'security', corrections: 'corrections', protocol: 'protocol', health: 'health', recovery: 'recovery', approvals: 'approvals', advice: 'advice', feeding: 'feeding', audit: 'audit' }
-  const contentBody = unavailableName ? (
+  const contentBody = !adminPageAllowed(page, access) ? <ModuleUnavailable name="当前功能" reason="无权限" /> : unavailableName ? (
     <ModuleUnavailable name={unavailableName} reason={data.moduleReasons?.[unavailableModule[page]!]} />
   ) : page === 'overview' ? (
     <Overview data={scopedData} onPage={setPage} onDetail={setDetail} />
+  ) : page === 'permissions' ? (
+    <PermissionWorkspace />
+  ) : page === 'farm' ? (
+    adminApi.mode === 'api' ? <FarmWorkspace /> : <section className="page-section"><h1>生产管理</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
   ) : page === 'identity' ? (
     <UserWorkspace data={data} roles={user.roles} onRefresh={onRefresh} />
   ) : page === 'organizations' ? (
@@ -745,18 +757,20 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   )
   const previewWindow = data.collectionWindows?.[page === 'ingress' ? 'ingress' : page === 'audit' ? 'audit' : 'jobs']
   const content = <>{adminApi.mode === 'api' && sessionCoordinator.coordinationScope === 'tab' && <p className="boundary-note" role="status">当前浏览器不支持跨标签会话协调，请只保留一个管理后台标签页。</p>}{['ingress','audit','recovery'].includes(page) && previewWindow && <p className="boundary-note" role="status">此页面仅预载最新 {previewWindow.limit} 条以内的记录窗口，当前已加载 {previewWindow.loaded} 条（再按授权基地筛选）。{previewWindow.hasMore ? '还有更早记录未加载；本页搜索和分页不是全历史查询。' : '不会在打开后台时自动扫描全部历史。'}</p>}{contentBody}</>
-  if (!selectedStation) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} /><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
-  const activity = stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow)
-  return <div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} onSelect={key => { if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id)); return }; setPage(key) }} footer={<>{page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}<span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><header className="topbar"><div className="context"><span>华海AI农业</span><span aria-hidden="true">/</span><select aria-label="当前基地" value={stationCode} onChange={(event) => setStationCode(event.target.value)}>{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select>{page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}</div><div className="user-menu"><span>{user.displayName}</span><small>{user.roles.map(uiText).join(' / ')}</small>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${reason instanceof Error ? reason.message : 'AUTH_LOGOUT_FAILED'}`)) }}>退出</button></div></header><div className="status-band"><span className="band-path"><b>基地</b><i /> <b>设备</b><i /> <b>事实</b><i /> <b>建议</b><i /> <b>审批</b></span><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation.name} · {selectedStation.freshness} · {page !== 'aquaculture' && <SourceTag source={selectedStation.source} />}</span></div><main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}{content}</main></div><Drawer detail={detail} onClose={closeDetail} /><PrepareConfirmation plan={confirmPlan} onCancel={closeConfirm} onConfirm={() => { void prepare() }} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div>
+  if (!selectedStation && ['farm', 'permissions'].includes(page)) return <AuthenticatedDataShell initialPage={page} user={user} error="" onRetry={onRefresh} onLogout={onLogout} />
+  if (!selectedStation && !access?.route_permissions) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} /><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
+  const activity = selectedStation ? stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow) : { detail: '当前没有可访问的基地', label: '无可访问基地' }
+  return <PermissionContext.Provider value={access}><div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} onSelect={key => { if (['gateway-onboarding', 'sensor-templates', 'permissions', 'farm'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id)); return }; setPage(key) }} footer={<>{page !== 'aquaculture' && <SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} />}<span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><header className="topbar"><div className="context"><span>华海AI农业</span><span aria-hidden="true">/</span><select aria-label="当前基地" value={stationCode} onChange={(event) => setStationCode(event.target.value)}>{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select>{page !== 'aquaculture' && <SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} />}</div><div className="user-menu"><span>{user.displayName}</span><small>{user.roles.map(uiText).join(' / ')}</small>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${reason instanceof Error ? reason.message : 'AUTH_LOGOUT_FAILED'}`)) }}>退出</button></div></header><div className="status-band"><span className="band-path"><b>基地</b><i /> <b>设备</b><i /> <b>事实</b><i /> <b>建议</b><i /> <b>审批</b></span><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.name ?? '当前无可访问基地'} · {selectedStation?.freshness ?? ''} · {page !== 'aquaculture' && <SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} />}</span></div><main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}{content}</main></div><Drawer detail={detail} onClose={closeDetail} /><PrepareConfirmation plan={confirmPlan} onCancel={closeConfirm} onConfirm={() => { void prepare() }} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div></PermissionContext.Provider>
 }
 
-function AuthenticatedDataShell({ user, error, onRetry, onLogout }: { user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void> }) {
-  const [page, setPage] = useState<AdminPage>(() => initialAdminPage(window.location.search))
+function AuthenticatedDataShell({ user, error, onRetry, onLogout, initialPage }: { initialPage?: AdminPage; user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void> }) {
+  const access = useContext(PermissionContext)
+  const [page, setPage] = useState<AdminPage>(() => initialPage ?? initialAdminPage(window.location.search))
   const [notice, setNotice] = useState('')
   const stationId = new URLSearchParams(window.location.search).get('station_id') ?? undefined
   const selectPage = (next: AdminPage) => {
     const href = adminPageHref(next, stationId)
-    if (['gateway-onboarding', 'sensor-templates'].includes(next) && adminApi.mode === 'api') {
+    if ((['gateway-onboarding', 'sensor-templates', 'permissions', 'farm'].includes(next) || initialPage && ['permissions', 'farm'].includes(initialPage)) && adminApi.mode === 'api') {
       window.location.assign(href)
       return
     }
@@ -770,11 +784,11 @@ function AuthenticatedDataShell({ user, error, onRetry, onLogout }: { user: Auth
     <AdminSidebar page={page} stationId={stationId} onSelect={selectPage} />
     <div className="main-wrap">
       <header className="topbar"><div className="context"><span>华海AI农业</span><strong>已登录</strong></div><div className="user-menu"><span>{user.displayName}</span><button className="text-button" onClick={() => { void onLogout().catch(() => setNotice('退出未完成，请重试。')) }}>退出</button></div></header>
-      <main id="main" tabIndex={-1} className="empty-state" aria-busy={!error}>
-        {notice && <p role="alert">{notice}</p>}
+      <main id="main" tabIndex={-1} className={['farm', 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={!['farm', 'permissions'].includes(page) && !error}>
+        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <PermissionWorkspace /> : page === 'farm' ? <FarmWorkspace /> : <>{notice && <p role="alert">{notice}</p>}
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
-        {error && <button className="primary" onClick={onRetry}>重新加载数据</button>}
+        {error && <button className="primary" onClick={onRetry}>重新加载数据</button>}</>}
       </main>
     </div>
   </div>
@@ -784,7 +798,9 @@ export default function App() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null)
   const gatewayRoute = window.location.pathname === '/gateway-onboarding'
   const sensorOnboardingRoute = window.location.pathname === '/sensor-onboarding'
-  const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
+  const lightweightPage = initialAdminPage(window.location.search)
+  const lightweightRoute = adminApi.mode === 'api' && ['permissions', 'farm'].includes(lightweightPage)
+  const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.functionAccess ? user.functionAccess.surface_mode === 'SCREEN_ONLY' || user.functionAccess.route_permissions && !user.functionAccess.effective_permissions.includes('surface.backend.access') : !gatewayRoute && !sensorOnboardingRoute && user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
   const [data, setData] = useState<AdminSnapshot | null>(null)
   const [loadError, setLoadError] = useState('')
   const [refreshError, setRefreshError] = useState('')
@@ -824,7 +840,7 @@ export default function App() {
     return () => { active = false }
   }, [])
   useEffect(() => {
-    if (!user || screenRoute || gatewayRoute || sensorOnboardingRoute) {
+    if (!user || screenRoute || gatewayRoute || sensorOnboardingRoute || lightweightRoute) {
       hasSnapshot.current = false
       return
     }
@@ -864,7 +880,7 @@ export default function App() {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [clearSessionState, loadAttempt, user])
+  }, [clearSessionState, loadAttempt, user, lightweightRoute])
   useEffect(() => {
     if (!user || adminApi.mode !== 'api') return
     let active = true
@@ -885,10 +901,13 @@ export default function App() {
   const logout = async () => {
     try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }
-  if (gatewayRoute) return <GatewayOnboardingPortal user={user} onLogout={logout} />
-  if (sensorOnboardingRoute) return <SensorOnboardingPortal user={user} onLogout={logout} />
-  if (screenRoute) return <ScreenWorkspace user={user} onLogout={logout} />
-  if (!data) return <AuthenticatedDataShell user={user} error={loadError} onLogout={logout} onRetry={() => { setLoadError(''); setLoadAttempt(value => value + 1) }} />
+  const protectedView = (content: React.ReactNode) => <PermissionContext.Provider value={user.functionAccess}>{content}</PermissionContext.Provider>
+  if (user.functionAccess?.route_permissions && !(user.functionAccess.surface_mode === 'BACKEND_AND_SCREEN' && user.functionAccess.effective_permissions.includes('surface.backend.access')) && !user.functionAccess.effective_permissions.includes('surface.screen.access')) return <main role="alert">当前账号尚未获授权进入后台或大屏，请联系公司最高权限负责人。</main>
+  if (screenRoute) return user.functionAccess?.route_permissions && !user.functionAccess.effective_permissions.includes('surface.screen.access') ? <main role="alert">当前账号没有基地大屏的查看权限。</main> : protectedView(<ScreenWorkspace user={user} onLogout={logout} />)
+  if (gatewayRoute) return protectedView(<GatewayOnboardingPortal user={user} onLogout={logout} />)
+  if (sensorOnboardingRoute) return protectedView(<SensorOnboardingPortal user={user} onLogout={logout} />)
+  if (lightweightRoute) return protectedView(<AuthenticatedDataShell initialPage={lightweightPage} user={user} error="" onLogout={logout} onRetry={() => {}} />)
+  if (!data) return protectedView(<AuthenticatedDataShell user={user} error={loadError} onLogout={logout} onRetry={() => { setLoadError(''); setLoadAttempt(value => value + 1) }} />)
   const mfaCompleted = () => {
     adminApi.clearLocalSession()
     setUser(null)
@@ -897,5 +916,5 @@ export default function App() {
     setRefreshError('')
     hasSnapshot.current = false
   }
-  return <RelationContext.Provider value={data}><AdminRoleContext.Provider value={user.roles}><ServerBindingContext.Provider value={serverBindings(data)}><ActionAvailabilityContext.Provider value={actionAvailability(data)}><Shell data={data} user={user} onLogout={logout} onPasswordChanged={clearSessionState} refreshError={refreshError} onDismissRefreshError={() => setRefreshError('')} onRefresh={() => setLoadAttempt((value) => value + 1)} onMfaCompleted={mfaCompleted} /></ActionAvailabilityContext.Provider></ServerBindingContext.Provider></AdminRoleContext.Provider></RelationContext.Provider>
+  return protectedView(<RelationContext.Provider value={data}><AdminRoleContext.Provider value={user.roles}><ServerBindingContext.Provider value={serverBindings(data)}><ActionAvailabilityContext.Provider value={actionAvailability(data)}><Shell data={data} user={user} onLogout={logout} onPasswordChanged={clearSessionState} refreshError={refreshError} onDismissRefreshError={() => setRefreshError('')} onRefresh={() => setLoadAttempt((value) => value + 1)} onMfaCompleted={mfaCompleted} /></ActionAvailabilityContext.Provider></ServerBindingContext.Provider></AdminRoleContext.Provider></RelationContext.Provider>)
 }

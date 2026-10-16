@@ -1,19 +1,27 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const localAdminTarget = process.env.VITE_ADMIN_LOCAL_API
+if (localAdminTarget && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(localAdminTarget)) throw new Error('VITE_ADMIN_LOCAL_API_MUST_BE_LOOPBACK')
+const adminTarget = localAdminTarget ?? 'http://127.0.0.1:8081'
+
 export default defineConfig({
   plugins: [react()],
   server: {
     // Local API demo only: the browser stays on 127.0.0.1:4174 while Vite
     // forwards its same-origin /api requests to the loopback FastAPI process.
     proxy: {
+      '/api/iot/farm': {
+        target: process.env.VITE_FARM_LOCAL_TEST === 'true' ? 'http://127.0.0.1:8941' : adminTarget,
+        changeOrigin: false,
+      },
       '/disease-preview/api': {
         target: 'http://127.0.0.1:8769',
         changeOrigin: false,
         rewrite: path => path.replace(/^\/disease-preview/, ''),
       },
       '/api/iot/admin': {
-        target: 'http://127.0.0.1:8081',
+        target: adminTarget,
         changeOrigin: false,
       },
     },

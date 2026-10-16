@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from huahai_iot.advice import DataQuality
 from huahai_iot.database import TDengineQueryError
 
+from .permission_context import has_function_grant
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     AdminJobRecord,
@@ -255,7 +256,7 @@ def install_phase5_routes(
         organization_id: str | None = None,
         station_id: str | None = None,
     ) -> None:
-        if principal.user.roles & roles:
+        if principal.user.roles & roles or has_function_grant(principal.user, organization_id):
             return
         record_event(
             request,

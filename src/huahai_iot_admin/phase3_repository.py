@@ -133,6 +133,8 @@ class Phase3QualityMixin:
             if item is None:
                 raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
             self._version_guard(item.version, expected_version)
+            if item.farm_managed:
+                raise MetadataRepositoryError(409, "BATCH_FARM_WORKFLOW_REQUIRED", "农事批次状态由塘期与作业依据管理。")
             if target_status not in allowed[item.status]:
                 raise MetadataRepositoryError(
                     409, "STATE_TRANSITION_INVALID", "The requested state transition is not allowed."
@@ -153,6 +155,7 @@ class Phase3QualityMixin:
                     candidate.batch_id != item.batch_id
                     and candidate.station_id == item.station_id
                     and candidate.status is BatchStatus.ACTIVE
+                    and not candidate.farm_managed
                     for candidate in self._batches.values()
                 ):
                     raise MetadataRepositoryError(
@@ -658,6 +661,10 @@ class Phase3QualityMixin:
             target = self._batch_locked(object_id)
             if target is None:
                 raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
+            if target.farm_managed:
+                raise MetadataRepositoryError(
+                    409, "BATCH_FARM_WORKFLOW_REQUIRED", "农事来源批次应通过生产记录及塘期状态管理。"
+                )
             batch = target
         else:
             raise MetadataRepositoryError(

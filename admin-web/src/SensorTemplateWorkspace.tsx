@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
@@ -41,7 +42,8 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
   const [editor, setEditor] = useState<{ published?: Published; draft?: Draft } | null>(null)
   const scopeGeneration = useRef(0)
   const editorRequest = useRef(0)
-  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const canEdit = adminApi.mode === 'api' && permission('/sensor-model-templates/drafts', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   useEffect(() => {
     let active = true; setError('')
     if (!station?.organizationId || adminApi.mode !== 'api') return

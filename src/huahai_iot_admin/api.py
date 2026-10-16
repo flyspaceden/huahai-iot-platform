@@ -351,6 +351,8 @@ def create_admin_app(
     sensor_extraction_provider: Any = None,
     phone_service: Any = None,
     gateway_delivery_client: Any = None,
+    farm_service: Any = None,
+    function_permission_service: Any = None,
 ) -> FastAPI:
     """Build the isolated administration API.
 
@@ -365,6 +367,20 @@ def create_admin_app(
     def configured_user_json(user: AdminUser) -> dict[str, Any]:
         value = _user_json(user)
         value["mfa_assurance_required"] = current_settings.require_login_mfa and user.requires_mfa
+        if function_permission_service is not None:
+            value["function_access"] = function_permission_service.effective(user)
+            from .permission_routes import route_permission
+
+            routes = []
+            for path, operations in app.openapi()["paths"].items():
+                if not path.startswith(API_PREFIX):
+                    continue
+                for method in operations:
+                    permission = route_permission(path, method.upper())
+                    if permission is not None:
+                        routes.append({"path": path, "method": method.upper(),
+                                       "permission_code": permission.code, "surface": permission.surface})
+            value["function_access"]["route_permissions"] = routes
         return value
 
     clock = now or _utc_now
@@ -556,6 +572,8 @@ def create_admin_app(
     ) -> tuple[AdminSession, str, str]:
         session, raw_token, csrf_token = build_session(request, user, mfa_assurance=mfa_assurance)
         repo.create_session(session)
+        if function_permission_service is not None and hasattr(repo, "bind_session_context"):
+            repo.bind_session_context(token_hash(raw_token))
         record_event(
             request,
             action="auth.session.create",
@@ -659,7 +677,43 @@ def create_admin_app(
         )
         if touched is None:
             raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
-        return Principal(user=resolution.user, session=touched, raw_token=raw_token)
+        principal = Principal(user=resolution.user, session=touched, raw_token=raw_token)
+        if function_permission_service is not None:
+            from .iam_management import effective_user
+            from .permission_routes import route_permission
+
+            bind = getattr(repo, "bind_session_context", None)
+            if bind is not None:
+                bind(hashed)
+            route = request.scope.get("route")
+            permission = route_permission(getattr(route, "path", request.url.path), request.method)
+            if permission is not None:
+                # 私有下载的公司来自验签后的服务端上下文，不能汇总其他公司的后台权限。
+                organization_id = (getattr(request.state, "farm_organization_id", None)
+                                   if request.url.path.startswith("/api/iot/farm/v1/") else None)
+                organization_id = organization_id or request.path_params.get("organization_id") or request.query_params.get("organization_id")
+                state = function_permission_service.require(
+                    effective_user(principal.user, clock()), permission.code, organization_id,
+                    surface=permission.surface,
+                )
+                function_permission_service.require(principal.user,
+                    "surface.screen.access" if permission.surface == "SCREEN" else "surface.backend.access",
+                    organization_id, surface=permission.surface)
+                contexts = [state, *state.get("organization_permissions", [])]
+                request.state.function_permission_granted = any(
+                    permission.code in context.get("effective_permissions", []) and any(
+                        item["permission_code"] == permission.code and item["allowed"]
+                        for item in context.get("grants", [])) for context in contexts
+                )
+                request.state.function_permission_code = permission.code
+                request.state.function_permission_context = (
+                    permission.code, permission.surface,
+                )
+                from .permission_context import FunctionContext, current_function_context
+
+                current_function_context.set(FunctionContext(principal.user.user_id, permission.code,
+                                                             permission.surface, function_permission_service))
+        return principal
 
     async def resolve_principal(request: Request, *, csrf: bool = False) -> Principal:
         # Database session locks must not stop unrelated ASGI requests. Bind the
@@ -672,6 +726,11 @@ def create_admin_app(
         bind = getattr(repo, "bind_session_context", None)
         if bind is not None:
             bind(token_hash(principal.raw_token))
+        if function_permission_service is not None and hasattr(request.state, "function_permission_context"):
+            from .permission_context import FunctionContext, current_function_context
+
+            code, surface = request.state.function_permission_context
+            current_function_context.set(FunctionContext(principal.user.user_id, code, surface, function_permission_service))
         return principal
 
     async def authenticated(request: Request) -> Principal:
@@ -688,7 +747,7 @@ def create_admin_app(
         if not principal.user.roles & {
             SystemRole.PLATFORM_SUPER_ADMIN,
             SystemRole.AUDITOR,
-        }:
+        } and not getattr(request.state, "function_permission_granted", False):
             record_event(
                 request,
                 action="audit.read",
@@ -700,7 +759,9 @@ def create_admin_app(
             raise AdminApiError(403, "ROLE_FORBIDDEN", "The role cannot perform this action.")
 
     def can_access_organization(user: AdminUser, organization_id: str) -> bool:
-        return user.has_global_read_scope or organization_id in user.organization_scopes
+        from .permission_context import permits_resource
+
+        return permits_resource(user, organization_id) and (user.has_global_read_scope or organization_id in user.organization_scopes)
 
     def can_access_station(user: AdminUser, station: StationRecord) -> bool:
         if not can_access_organization(user, station.organization_id):
@@ -1770,6 +1831,11 @@ def create_admin_app(
             for event in repo.list_audit_events()
             if (organization_id is None or event.organization_id == organization_id)
             and (station_id is None or event.station_id == station_id)
+            and (
+                (event.organization_id is None and principal.user.has_global_read_scope)
+                or (event.organization_id is not None and can_access_organization(principal.user, event.organization_id)
+                    and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes))
+            )
         ][:limit]
         return _success(
             request,
@@ -1794,6 +1860,8 @@ def create_admin_app(
         can_access_organization=can_access_organization,
         can_access_station=can_access_station,
     )
+    from .farm_batch_access import visible_farm_batches
+
     install_phase3_routes(
         app,
         repo=repo,
@@ -1804,6 +1872,7 @@ def create_admin_app(
         api_error=AdminApiError,
         record_event=record_event,
         can_access_station=can_access_station,
+        farm_batch_visibility=lambda request, batches, stations: visible_farm_batches(farm_service, request, batches, stations),
     )
     install_phase4_routes(
         app,
@@ -1967,6 +2036,44 @@ def create_admin_app(
 
         install_screen_routes(app, repository=repo, require_session=require_session,
                               success=_success, api_error=AdminApiError, clock=clock)
+    if farm_service is not None:
+        from .iam_management import effective_user
+        from huahai_iot_farm.api import install_farm_routes
+
+        def farm_iam_authenticator(request: Request, write: bool) -> dict[str, Any]:
+            if write and _request_origin(request) not in current_settings.allowed_origins:
+                raise AdminApiError(403, "ORIGIN_DENIED", "A trusted admin origin is required.")
+            try:
+                principal = require_session(request, csrf=write)
+            except MetadataRepositoryError as exc:
+                raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
+            user = effective_user(principal.user, clock())
+            organization_id = getattr(request.state, "farm_organization_id", None) or request.path_params.get("organization_id")
+            if organization_id is None and isinstance(getattr(request, "_json", None), dict):
+                organization_id = request._json.get("organization_id")
+            company_owner = False
+            if function_permission_service is not None and organization_id is not None:
+                try:
+                    company_owner = function_permission_service.effective(user, str(organization_id)).get("is_company_permission_owner", False)
+                except MetadataRepositoryError as exc:
+                    raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
+            return {
+                "admin_user_id": user.user_id,
+                "admin_session_id": principal.session.session_id,
+                "platform_super_admin": SystemRole.PLATFORM_SUPER_ADMIN in user.roles,
+                "company_permission_owner": company_owner,
+                "organization_ids": None if user.has_global_read_scope else sorted(user.organization_scopes),
+                "station_ids": sorted(user.station_scopes) if user.has_station_scope_limit else None,
+            }
+
+        farm_service.iam_authenticator = farm_iam_authenticator
+        install_farm_routes(app, service=farm_service)
+    if function_permission_service is not None:
+        from .function_permissions_api import install_function_permission_routes
+
+        install_function_permission_routes(app, service=function_permission_service,
+            authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+            success=_success, api_error=AdminApiError)
     return app
 
 

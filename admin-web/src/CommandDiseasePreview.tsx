@@ -48,7 +48,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
   const [error, setError] = useState('')
   const [opened, setOpened] = useState(false)
   const [mode, setMode] = useState<'real' | 'demo'>(isLocal || !deviceSource ? 'demo' : 'real')
-  const fallbackWater = useWaterMonitor(stationId, !waterMonitor && remotePreview && deviceSource)
+  const fallbackWater = useWaterMonitor(stationId, !waterMonitor && remotePreview && deviceSource, 'screen')
   const real = waterMonitor ?? fallbackWater
   const dialog = useRef<HTMLDialogElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -64,7 +64,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
         let next: DemoEnvelope
         if (remotePreview && stationId) {
           next = verifyDemoEnvelope(await adminApi.read<DemoEnvelope>(
-            '/disease-demo?station_id=' + encodeURIComponent(stationId)), stationId)
+            '/screen-overview/disease-demo?station_id=' + encodeURIComponent(stationId)), stationId)
         } else {
           const [stateResponse, scenarioResponse] = await Promise.all([
             fetch('/disease-preview/api/state', { cache: 'no-store' }),

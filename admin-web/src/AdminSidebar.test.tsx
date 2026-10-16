@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import AdminSidebar, { adminNavGroups, adminPageHref, initialAdminPage } from './AdminSidebar'
+import { PermissionContext } from './PermissionContext'
+import type { FunctionAccess } from './functionPermissions'
 
 it('独立接入页保留完整菜单顺序、高亮及当前基地跳转', () => {
   render(<AdminSidebar page="sensor-templates" stationId="base-1" />)
@@ -27,4 +29,17 @@ it('链接只使用已知页面，URL恢复页面不丢失菜单目标', () => {
   }
   expect(initialAdminPage('?workspace=made-up')).toBe('overview')
   expect(initialAdminPage('?workspace=https%3A%2F%2Fevil.test')).toBe('overview')
+})
+it('水质基地读取权保留水产入口，明确禁止和仅大屏均隐藏后台入口', () => {
+  const access: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:read'], route_permissions: [
+    { path: '/api/iot/admin/v1/aquaculture', method: 'GET', permission_code: 'alert:read', surface: 'BACKEND' },
+    { path: '/api/iot/admin/v1/water-monitor', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+    { path: '/api/iot/admin/v1/disease-demo', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+  ] }
+  const view = render(<PermissionContext.Provider value={access}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
+  expect(screen.getByRole('link', { name: '水产预警' })).toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{ ...access, effective_permissions: ['surface.backend.access'] }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
+  expect(screen.queryByRole('link', { name: '水产预警' })).not.toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{ ...access, surface_mode: 'SCREEN_ONLY' }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
+  expect(screen.queryByRole('link', { name: '水产预警' })).not.toBeInTheDocument()
 })

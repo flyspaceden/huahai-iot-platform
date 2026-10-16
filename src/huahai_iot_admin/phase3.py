@@ -14,6 +14,7 @@ from fastapi import FastAPI, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .generated_codes import generated_code
+from .permission_context import has_function_grant
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     AlertRecord,
@@ -99,6 +100,7 @@ def _batch_json(item: ProductionBatchRecord) -> dict[str, object]:
         "station_id": item.station_id,
         "batch_code": item.batch_code,
         "commodity": item.commodity,
+        "farm_managed": item.farm_managed,
         "planned_started_at": item.planned_started_at.isoformat() if item.planned_started_at else None,
         "status": _enum(item.status),
         "source_type": item.source_type,
@@ -175,6 +177,7 @@ def install_phase3_routes(
     api_error: type[Exception],
     record_event: Callable[..., None],
     can_access_station: Callable[[Any, StationRecord], bool],
+    farm_batch_visibility: Callable[..., set[str]] | None = None,
 ) -> None:
     """Install Phase 3 without adding an object-store or scan endpoint."""
 
@@ -202,7 +205,7 @@ def install_phase3_routes(
     def require_roles(
         request: Request, principal: Any, roles: set[SystemRole], *, action: str, station: StationRecord
     ) -> None:
-        if principal.user.roles & roles:
+        if principal.user.roles & roles or has_function_grant(principal.user, station.organization_id):
             return
         record_event(
             request,
@@ -325,20 +328,25 @@ def install_phase3_routes(
             )
         return response
 
-    def station_for_batch(identifier: str) -> tuple[ProductionBatchRecord, StationRecord]:
+    def allowed_farm_batches(request, candidates, stations):
+        return farm_batch_visibility(request, candidates, stations) if farm_batch_visibility else set()
+
+    def station_for_batch(identifier: str, request: Request) -> tuple[ProductionBatchRecord, StationRecord]:
         batch = repo.get_batch(identifier)
         if batch is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
         station = repo.get_station(batch.station_id)
         if station is None:
             raise api_error(500, "INTERNAL_ERROR", "The request could not be completed.")
+        if batch.farm_managed and str(batch.batch_id) not in allowed_farm_batches(request, [batch], {station.station_id: station}):
+            raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
         return batch, station
 
-    def station_for_inspection(identifier: str) -> tuple[InspectionRecord, StationRecord]:
+    def station_for_inspection(identifier: str, request: Request) -> tuple[InspectionRecord, StationRecord]:
         item = repo.get_inspection(identifier)
         if item is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
-        _batch, station = station_for_batch(item.batch_id)
+        _batch, station = station_for_batch(item.batch_id, request)
         return item, station
 
     @app.get(f"{API_PREFIX}/batches")
@@ -348,10 +356,14 @@ def install_phase3_routes(
         limit: int = Query(50, ge=1, le=200),
         cursor: str | None = Query(None, max_length=256),
     ):
+        candidates = repo.list_batches()
+        stations = {identifier: repo.get_station(identifier) for identifier in {item.station_id for item in candidates}}
+        allowed = allowed_farm_batches(request, candidates, stations)
         visible = [
             item
-            for item in repo.list_batches()
-            if (station := repo.get_station(item.station_id)) and can_access_station(principal.user, station)
+            for item in candidates
+            if (station := stations[item.station_id]) and can_access_station(principal.user, station)
+            and (not item.farm_managed or str(item.batch_id) in allowed)
         ]
         return page(
             request,
@@ -409,13 +421,13 @@ def install_phase3_routes(
 
     @app.get(f"{API_PREFIX}/batches/{{batch_code}}")
     async def batch_detail(batch_code: str, request: Request, principal=authenticated_dependency):
-        batch, station = station_for_batch(batch_code)
+        batch, station = station_for_batch(batch_code, request)
         require_scope(request, principal, station)
         return resource(request, _batch_json(batch), status_code=200, version=batch.version)
 
     @app.patch(f"{API_PREFIX}/batches/{{batch_code}}")
     async def patch_batch(batch_code: str, request: Request, payload: BatchPatch, principal=write_dependency):
-        batch, station = station_for_batch(batch_code)
+        batch, station = station_for_batch(batch_code, request)
         require_roles(
             request,
             principal,
@@ -424,6 +436,8 @@ def install_phase3_routes(
             station=station,
         )
         require_scope(request, principal, station)
+        if batch.farm_managed:
+            raise api_error(409, "BATCH_FARM_WORKFLOW_REQUIRED", "请通过生产工作台的塘期和作业管理此批次。")
         changes = payload.model_dump(exclude_unset=True, exclude={"version"})
         if not changes:
             raise api_error(422, "PATCH_EMPTY", "At least one mutable field is required.")
@@ -455,7 +469,7 @@ def install_phase3_routes(
     async def transition_batch(
         batch_code: str, request: Request, payload: BatchTransition, principal=write_dependency
     ):
-        batch, station = station_for_batch(batch_code)
+        batch, station = station_for_batch(batch_code, request)
         require_roles(
             request,
             principal,
@@ -464,6 +478,8 @@ def install_phase3_routes(
             station=station,
         )
         require_scope(request, principal, station)
+        if batch.farm_managed:
+            raise api_error(409, "BATCH_FARM_WORKFLOW_REQUIRED", "请通过生产工作台的塘期和作业管理此批次。")
         version = expected_version(request, payload.version)
         result = run_write(
             request,
@@ -492,7 +508,7 @@ def install_phase3_routes(
     async def cancel_active_batch(
         batch_code: str, request: Request, payload: ChangeRequestApply, principal=write_dependency
     ):
-        batch, station = station_for_batch(batch_code)
+        batch, station = station_for_batch(batch_code, request)
         require_roles(
             request,
             principal,
@@ -501,6 +517,8 @@ def install_phase3_routes(
             station=station,
         )
         require_scope(request, principal, station)
+        if batch.farm_managed:
+            raise api_error(409, "BATCH_FARM_WORKFLOW_REQUIRED", "请通过生产工作台的塘期和作业管理此批次。")
         result = run_write(
             request,
             principal,
@@ -540,12 +558,17 @@ def install_phase3_routes(
         limit: int = Query(50, ge=1, le=200),
         cursor: str | None = Query(None, max_length=256),
     ):
+        candidates = repo.list_inspections()
+        batches = {identifier: repo.get_batch(identifier) for identifier in {item.batch_id for item in candidates}}
+        stations = {identifier: repo.get_station(identifier) for identifier in {batch.station_id for batch in batches.values() if batch}}
+        allowed = allowed_farm_batches(request, [batch for batch in batches.values() if batch], stations)
         visible = [
             item
-            for item in repo.list_inspections()
-            if (batch := repo.get_batch(item.batch_id))
-            and (station := repo.get_station(batch.station_id))
+            for item in candidates
+            if (batch := batches[item.batch_id])
+            and (station := stations[batch.station_id])
             and can_access_station(principal.user, station)
+            and (not batch.farm_managed or str(batch.batch_id) in allowed)
         ]
         return page(
             request,
@@ -558,7 +581,7 @@ def install_phase3_routes(
 
     @app.post(f"{API_PREFIX}/inspections")
     async def create_inspection(request: Request, payload: InspectionCreate, principal=write_dependency):
-        batch, station = station_for_batch(payload.batch_id)
+        batch, station = station_for_batch(payload.batch_id, request)
         require_roles(
             request,
             principal,
@@ -597,7 +620,7 @@ def install_phase3_routes(
 
     @app.get(f"{API_PREFIX}/inspections/{{inspection_id}}")
     async def inspection_detail(inspection_id: str, request: Request, principal=authenticated_dependency):
-        item, station = station_for_inspection(inspection_id)
+        item, station = station_for_inspection(inspection_id, request)
         require_scope(request, principal, station)
         return resource(request, _inspection_json(item), status_code=200, version=item.version)
 
@@ -605,7 +628,7 @@ def install_phase3_routes(
     async def revise_inspection(
         inspection_id: str, request: Request, payload: InspectionRevision, principal=write_dependency
     ):
-        item, station = station_for_inspection(inspection_id)
+        item, station = station_for_inspection(inspection_id, request)
         if payload.supersedes_revision_id != inspection_id:
             raise api_error(
                 409,
@@ -653,7 +676,7 @@ def install_phase3_routes(
     async def cancel_pending_inspection(
         inspection_id: str, request: Request, payload: InspectionCancel, principal=write_dependency
     ):
-        item, station = station_for_inspection(inspection_id)
+        item, station = station_for_inspection(inspection_id, request)
         require_roles(
             request,
             principal,
@@ -698,7 +721,7 @@ def install_phase3_routes(
         limit: int = Query(50, ge=1, le=200),
         cursor: str | None = Query(None, max_length=256),
     ):
-        _item, station = station_for_inspection(inspection_id)
+        _item, station = station_for_inspection(inspection_id, request)
         require_scope(request, principal, station)
         return page(
             request,
@@ -713,7 +736,7 @@ def install_phase3_routes(
     async def register_attachment(
         inspection_id: str, request: Request, payload: AttachmentCreate, principal=write_dependency
     ):
-        _item, station = station_for_inspection(inspection_id)
+        _item, station = station_for_inspection(inspection_id, request)
         require_roles(
             request,
             principal,
@@ -754,7 +777,7 @@ def install_phase3_routes(
     async def finalize_inspection(
         inspection_id: str, request: Request, payload: ChangeRequestApply, principal=write_dependency
     ):
-        item, station = station_for_inspection(inspection_id)
+        item, station = station_for_inspection(inspection_id, request)
         require_roles(
             request,
             principal,
@@ -802,10 +825,12 @@ def install_phase3_routes(
         limit: int = Query(50, ge=1, le=200),
         cursor: str | None = Query(None, max_length=256),
     ):
+        candidates = repo.list_alerts()
+        stations = {identifier: repo.get_station(identifier) for identifier in {item.station_id for item in candidates}}
         visible = [
             item
-            for item in repo.list_alerts()
-            if (station := repo.get_station(item.station_id)) and can_access_station(principal.user, station)
+            for item in candidates
+            if (station := stations[item.station_id]) and can_access_station(principal.user, station)
         ]
         return page(
             request,

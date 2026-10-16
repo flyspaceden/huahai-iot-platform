@@ -483,6 +483,7 @@ class TelemetryTags:
     calibration_version: str | None = None
     batch_id: str | None = None
     batch_code: str | None = None
+    batch_context_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

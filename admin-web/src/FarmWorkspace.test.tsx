@@ -1,0 +1,218 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import FarmWorkspace from './FarmWorkspace'
+
+const company = '10000000-0000-4000-8000-000000000001'
+const bootstrap = { organization: { organization_id: company, name: '测试公司' }, member: { user_id: 'member', role_code: 'PHOTO_MANAGER', scope_mode: 'ALL', is_reviewer: false, permissions: ['production.stock', 'production.mortality', 'photos.read', 'documents.read', 'documents.create', 'counting.read'] }, stations: [], groups: [], units: [], species: [], warehouses: [], feed_products: [], feed_lots: [], capabilities: { counting: false, photo_upload: true, iot_read: false }, business_timezones: {} }
+const data = (value: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data: value } : { error: value }), { status, headers: { 'Content-Type': 'application/json' } })
+let calls: Array<{ path: string; body: unknown }>
+beforeEach(() => {
+  calls = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    calls.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined })
+    if (path.endsWith('/auth/session/bootstrap')) return data({ csrf_token: 'csrf' })
+    if (path.endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }], has_more: false, next_cursor: null })
+    if (path.endsWith('/auth/company-context')) return data({ access_token: 'scoped' })
+    if (path.endsWith('/bootstrap')) return data(bootstrap)
+    if (path.endsWith('/photos/photo/assignment-history')) return data({ items: [{ assignment_version: 1, assignment_status: 'UNASSIGNED' }] })
+    if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', revision: 1, assignment_version: 1, allowed_actions: ['VIEW'], note: '仅查看照片', assignment_status: 'UNASSIGNED' })
+    if (path.endsWith('/photos')) return data({ items: [{ photo_id: 'photo', assignment_status: 'UNASSIGNED' }], has_more: false, next_cursor: null })
+    return data({ items: [], next_cursor: null, has_more: false })
+  }))
+})
+afterEach(() => vi.unstubAllGlobals())
+async function selectCompany() {
+  render(<FarmWorkspace />)
+  await screen.findByRole('option', { name: '测试公司' })
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  await screen.findByRole('navigation', { name: '生产管理分区' })
+}
+it('保留真实公司上下文，公开申请设置与生产资料分别授权', async () => {
+  await selectCompany()
+  expect(calls.some(call => call.path.endsWith('/auth/company-context') && (call.body as { organization_id: string }).organization_id === company)).toBe(true)
+  expect(screen.queryByRole('button', { name: '设置复核负责人' })).not.toBeInTheDocument()
+  expect(screen.getByText(/本人作业提交后待事后复核/)).toBeVisible()
+})
+it('照片管理查看身份不能更正或撤销他人的照片', async () => {
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  expect(screen.getByLabelText('选择上传文件')).toBeDisabled()
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  await screen.findByText('仅查看照片')
+  expect(screen.queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '撤销照片' })).not.toBeInTheDocument()
+  expect(calls.filter(call => call.path.includes('/photos')).every(call => call.body === undefined)).toBe(true)
+})
+it('点数服务不可用时不伪造结果，按钮不可提交', async () => {
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '创建AI点数任务' })).toBeDisabled())
+  expect(screen.getByText('推理服务未接入，AI点数当前不可用。')).toBeVisible()
+})
+it('列表读取失败后点击重试重新GET并显示恢复结果', async () => {
+  const original = globalThis.fetch
+  let attempts = 0
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/photos')) {
+      attempts += 1
+      return attempts === 1 ? data({ reason_code: 'SERVICE_UNAVAILABLE', message: '照片列表暂时不可读取' }, 503) : data({ items: [{ photo_id: 'recovered-photo', assignment_status: 'UNASSIGNED', note: '重试恢复的照片' }], has_more: false, next_cursor: null })
+    }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('照片列表暂时不可读取')
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  expect(await screen.findByRole('button', { name: '查看详情' })).toBeVisible()
+  expect(attempts).toBe(2)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+it('超时重试保留原命令和完整内容，成功后显示已生效待复核', async () => {
+  const bodies: unknown[] = []
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, role_code: 'FARMER' }, units: [{ unit_id: 'unit-a', name: '一号塘', version: 1 }], species: [{ species_id: 'species-a', name: '草鱼' }] })
+    if (path.endsWith('/production/events') && init.method === 'POST') {
+      bodies.push(JSON.parse(String(init.body)))
+      if (bodies.length === 1) throw new TypeError('connection lost after send')
+      return data({ record_id: 'record-a', revision: 1, effect_status: 'POSTED', review_status: 'PENDING', discrepancies: [] })
+    }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '记一笔生产作业' }))
+  fireEvent.change(screen.getByLabelText(/作业类型/), { target: { value: 'STOCK' } })
+  fireEvent.change(screen.getByLabelText(/生产单元/), { target: { value: 'unit-a' } })
+  fireEvent.change(screen.getByLabelText(/物种（首次放养必填）/), { target: { value: 'species-a' } })
+  fireEvent.change(screen.getByLabelText('数量'), { target: { value: '1000' } })
+  fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]')!)
+  fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' }))
+  await screen.findByText(/已记录，正式生效/)
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0]).toEqual(bodies[1])
+  expect(bodies[0]).toMatchObject({ event_type: 'STOCK', unit_id: 'unit-a', count: '1000', species_id: 'species-a' })
+})
+it('普通公司成员可读其它塘和未归档照片，查看不会取得更正撤销权限', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, role_code: 'FARMER', permissions: ['photos.read'] } })
+    if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', unit_id: 'other-unit', current_version: 1, assignment_version: 1, allowed_actions: [], note: '同公司其它塘照片', assignment_state: 'UNIT_CYCLE' })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  expect(screen.getByLabelText('选择上传文件')).toBeDisabled()
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  expect(await screen.findByText('同公司其它塘照片')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '撤销照片' })).not.toBeInTheDocument()
+})
+it('作业详情先展示人员数量和时间，完整版本资料折叠保留', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'record', event_type: 'MORTALITY', occurred_at: '2026-10-15T08:00:00Z' }], has_more: false })
+    if (path.endsWith('/records/record')) return data({ record: { record_id: 'record', original_author_id: 'author-id', original_author_name: '王师傅', record_kind: 'MORTALITY' }, current_revision: { submitted_by: 'submitter-id', submitted_by_name: '李负责人', occurred_at: '2026-10-15T08:00:00Z', received_at: '2026-10-15T08:01:00Z', operation: 'CORRECT' }, revision: 2, review_status: 'PENDING', allowed_actions: [], payload: { event_type: 'MORTALITY', count: '23', measurement_basis: 'REPORTED' }, inventory_lines: [], production_lines: [] })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  const major = await screen.findByRole('region', { name: '作业主要信息' })
+  expect(major).toHaveTextContent('王师傅')
+  expect(major).toHaveTextContent('李负责人')
+  expect(major).toHaveTextContent('23')
+  expect(major).toHaveTextContent('发生时间')
+  expect(major).not.toHaveTextContent('submitter-id')
+  const audit = screen.getByText('完整审计信息与版本历史').closest('details')!
+  expect(audit).not.toHaveAttribute('open')
+  fireEvent.click(screen.getByText('完整审计信息与版本历史'))
+  expect(audit).toHaveTextContent('submitter-id')
+})
+it('最高负责人按姓名纳入本公司IAM员工，默认SCOPED且提交真实后台用户ID', async () => {
+  const original = globalThis.fetch, submitted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: ['members.read', 'members.permission_manage', 'members.update'] } })
+    if (path.includes('/function-users?')) return data({ items: [{ user_id: 'real-admin-id', display_name: '张三', login_name: 'zhangsan' }], next_cursor: null, has_more: false })
+    if (path.endsWith('/members/from-admin')) { submitted.push(JSON.parse(String(init.body))); return data({ membership_id: 'new-member', user_id: 'farm-identity', version: 1, identity_kind: 'IAM_SEPARATE' }) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
+  fireEvent.click(await screen.findByRole('button', { name: '纳入现有后台员工' }))
+  const employee = await screen.findByLabelText(/本公司后台员工/)
+  fireEvent.change(employee, { target: { value: 'real-admin-id' } })
+  expect(screen.getByLabelText(/生产资源模式/)).toHaveValue('SCOPED')
+  expect(screen.getByText(/不合并其微信身份/)).toBeVisible()
+  fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]')!)
+  await waitFor(() => expect(submitted).toHaveLength(1))
+  expect(submitted[0]).toEqual({ client_command_id: expect.any(String), admin_user_id: 'real-admin-id', role_code: 'FARMER', scope_mode: 'SCOPED' })
+})
+it('参考计算与人工校正随作业保存，参考值不会替换本次实际数量', async () => {
+  const original = globalThis.fetch, posted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, templates: [{ template_id: 'template', name: '本公司参考模板', current_version: 1 }], units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.includes('/templates/template/versions')) return data({ items: [{ template_id: 'template', version: 1, required_attachments: 0, fields: [{ key: 'manual', label: '人工测量', value_type: 'NUMBER', required: true }, { key: 'reference', label: '参考计算量', value_type: 'NUMBER', compute: { expression: 'm * 10', scope: 'RECORD', precision: 2, inputs: [{ name: 'm', source: 'EXTRA_VALUE', field_key: 'manual' }] } }] }], has_more: false })
+    if (path.endsWith('/calculate')) { const body = JSON.parse(String(init.body)); const correction = body.calculation_corrections[0]; return data({ reference_only: true, source_intakes: [], calculation_snapshots: [{ field_key: 'reference', scope: 'RECORD', intake_id: null, calculated_value: '100', corrected_value: correction?.corrected_value ?? null, correction_reason: correction?.reason ?? null, effective_value: correction?.corrected_value ?? '100', state: correction ? 'CORRECTED' : 'CALCULATED' }] }) }
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'r', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '记一笔生产作业' }))
+  fireEvent.change(screen.getByLabelText('作业类型 *'), { target: { value: 'MORTALITY' } })
+  fireEvent.change(screen.getByLabelText('生产单元 *'), { target: { value: 'pond' } })
+  fireEvent.change(screen.getByLabelText('数量'), { target: { value: '5' } })
+  fireEvent.change(screen.getByLabelText('公司字段模板（选填）'), { target: { value: 'template' } })
+  fireEvent.change(await screen.findByLabelText('人工测量 *'), { target: { value: '10' } })
+  expect(screen.queryByLabelText('参考计算量')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '计算参考值' }))
+  fireEvent.change(await screen.findByLabelText('参考项1校正值'), { target: { value: '90' } })
+  fireEvent.change(screen.getByLabelText('参考项1校正原因'), { target: { value: '参考测量校正' } })
+  const submit = screen.getByRole('dialog').querySelector('button[type=submit]')!
+  expect(submit).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '校验人工校正并重新预览' }))
+  await waitFor(() => expect(submit).toBeEnabled())
+  fireEvent.click(submit)
+  await waitFor(() => expect(posted).toHaveLength(1))
+  expect(posted[0]).toMatchObject({ count: '5', extra_values: { manual: '10' }, calculation_corrections: [{ field_key: 'reference', intake_id: null, corrected_value: '90', reason: '参考测量校正' }] })
+})
+it('超过50个版本时读完分页并准确使用当前发布版本', async () => {
+  const original = globalThis.fetch, pages: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, templates: [{ template_id: 'template', name: '模板', current_version: 51 }], units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.includes('/templates/template/versions')) { pages.push(path); return path.includes('cursor=next') ? data({ items: [{ version: 51, fields: [{ key: 'new', label: '新版人工字段', value_type: 'NUMBER' }] }], has_more: false }) : data({ items: Array.from({ length: 50 }, (_, index) => ({ version: index + 1, fields: [] })), has_more: true, next_cursor: 'next' }) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '记一笔生产作业' }))
+  fireEvent.change(screen.getByLabelText('公司字段模板（选填）'), { target: { value: 'template' } })
+  expect(await screen.findByLabelText('新版人工字段')).toBeVisible()
+  expect(pages).toHaveLength(2)
+})
+it('更正的原模板版本缺失时阻提交，不能静默改用其它版本', async () => {
+  const original = globalThis.fetch, mutations: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'records.correct'] }, templates: [{ template_id: 'template', name: '模板', current_version: 1 }], units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'record', event_type: 'MORTALITY' }], has_more: false })
+    if (path.endsWith('/records/record')) return data({ record: { record_id: 'record', record_kind: 'MORTALITY' }, current_revision: {}, revision: 1, review_status: 'PENDING', allowed_actions: ['CORRECT'], payload: { event_type: 'MORTALITY', occurred_at: '2026-10-15T08:00:00Z', unit_id: 'pond', count: '5', measurement_basis: 'REPORTED', template_ref: { template_id: 'template', version: 99 } } })
+    if (path.includes('/templates/template/versions')) return data({ items: [{ version: 1, fields: [] }], has_more: false })
+    if (path.endsWith('/corrections')) mutations.push(path)
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('不能自动改用其他模板版本')
+  expect(screen.getByRole('dialog').querySelector('button[type=submit]')).toBeDisabled()
+  expect(mutations).toHaveLength(0)
+})
+it('农事预警分区通过新GET显示未保存状态，不调用旧大屏水质推进接口', async () => {
+  const original = globalThis.fetch, monitorCalls: Array<{ path: string; method: string; body: unknown }> = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['iot.alerts.read'] }, units: [{ unit_id: 'pond', station_id: 'base', name: '一号塘' }], stations: [{ station_id: 'base', name: '本基地' }] })
+    if (path.includes('/water-monitor')) { monitorCalls.push({ path, method: init.method ?? 'GET', body: init.body }); return data({ state: 'NOT_CONFIGURED', reason_code: 'MONITOR_NOT_CONFIGURED', unit_id: 'pond', station_id: 'base', source_type: 'DEVICE', data_truth: 'FIELD_UNVERIFIED', purpose: 'COMMISSIONING', evaluation_mode: 'ON_REFRESH', read_only: true, config_version: null, state_version: null, saved_at: null, items: [], retention_limit: 100, history_complete: false, has_more: false, next_cursor: null }) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '物联网与预警' }))
+  fireEvent.change(screen.getByLabelText('水质联调生产单元'), { target: { value: 'pond' } })
+  expect(await screen.findByText(/大屏尚未保存该基地/)).toBeVisible()
+  expect(monitorCalls).toEqual([{ path: `/api/iot/farm/v1/organizations/${company}/units/pond/water-monitor`, method: 'GET', body: undefined }])
+})

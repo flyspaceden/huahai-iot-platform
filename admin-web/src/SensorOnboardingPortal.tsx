@@ -1,3 +1,5 @@
+import { PermissionContext } from './PermissionContext'
+import { companyFunctionAccess } from './functionPermissions'
 import { useEffect, useState } from 'react'
 import { readAuthorizedCollection } from './api/http'
 import SensorOnboardingWorkspace from './SensorOnboardingWorkspace'
@@ -32,7 +34,7 @@ export default function SensorOnboardingPortal({ user, onLogout }: { user: Authe
     return () => { active = false }
   }, [refresh, user.roles.join('|')])
   const station = stations.find(s => s.id === selectedId)
-  return <div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
+  return <PermissionContext.Provider value={companyFunctionAccess(user.functionAccess, station?.organizationId)}><div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
     <header className="onboarding-portal-head"><a href="/">华海AI农业物联网</a><div><span>{user.displayName}</span><a href="/gateway-onboarding">新增网关接入</a><a href="/">返回管理后台</a><button className="text-button" onClick={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }}>退出</button></div></header>
     {error && <p className="form-error" role="alert">{error}<button className="secondary" onClick={() => setRefresh(v => v + 1)}>重新读取接入资料</button></p>}
     {loading ? <p role="status">正在读取接入所需资料…</p> : error ? null : <>
@@ -40,5 +42,5 @@ export default function SensorOnboardingPortal({ user, onLogout }: { user: Authe
       {station && <p className="help">{station.source === 'TEST_GENERATOR' ? '测试生成资料，不代表现场设备接入。' : station.source === 'DEVICE' ? '现场设备资料；接入结果以设备回执和当前新读数为准。' : '基地档案不代表设备已联网，实际状态以设备回执和新读数为准。'}</p>}
       {station ? <SensorOnboardingWorkspace key={station.id} station={station} gateways={gateways} metrics={metrics} roles={user.roles} /> : <p className="boundary-note">{stations.length ? '先选择探头所属基地，再上传说明书或使用已有型号。' : '当前账号没有可见基地。请联系管理员核对基地授权。'}</p>}
     </>}
-  </main></div></div>
+  </main></div></div></PermissionContext.Provider>
 }

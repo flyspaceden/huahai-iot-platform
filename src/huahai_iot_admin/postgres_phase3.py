@@ -87,6 +87,7 @@ class PostgresPhase3Mixin:
             status=BatchStatus(str(value["status"])),
             source_type=str(value.get("source_type") or "ADMIN_MANAGED"),
             version=int(value["version"]),
+            farm_managed=value.get("farm_managed") is True,
         )
 
     @staticmethod

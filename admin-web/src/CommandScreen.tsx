@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useState, type ReactNode } from 'react'
+import { PermissionContext } from './PermissionContext'
+import { companyFunctionAccess } from './functionPermissions'
 import ScreenMap, { type MappedStation } from './ScreenMap'
 import ScreenCapabilities from './ScreenCapabilities'
 import PlatformTelemetry, { type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
@@ -26,6 +28,8 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
   const [now,setNow] = useState(() => new Date())
   useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(timer)},[])
   const selected = stations.find(station=>station.station_id===selectedId)
+  const inheritedAccess = useContext(PermissionContext)
+  const access = selected?.organization_id ? companyFunctionAccess(inheritedAccess, selected.organization_id) : inheritedAccess?.organization_permissions ? { ...inheritedAccess, effective_permissions: [] } : inheritedAccess
   const remotePath = scope === 'base' ? '/screens/' + encodeURIComponent(data?.slug || '') + '/remote-sensing' : '/remote-sensing'
   const remoteCatalog = useRemoteCatalog(!preview && (scope !== 'base' || Boolean(data?.slug)), scope + ':' + stations.map(station => station.station_id).sort().join(','), remotePath)
   const remote = remoteCatalog.items.find(item => item.station_id === selectedId)
@@ -39,14 +43,14 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
   const remoteStationIds = new Set(remoteCatalog.items.flatMap(item => item.station_id ? [item.station_id] : []))
   const companyWebsite = selected?.station_id === '8a8f96a4-ca51-409a-8ac2-418db39b3785'
   const knowledgeDevice = !preview && selected?.source_type === 'DEVICE'
-  const waterMonitor = useWaterMonitor(selected?.station_id, knowledgeDevice)
+  const waterMonitor = useWaterMonitor(selected?.station_id, knowledgeDevice, 'screen')
   const marketEntry = <a className="command-market-link" href="https://market.huahainongke.com/" target="_blank" rel="noopener noreferrer" aria-label="AI农贸市场（新标签打开）">AI农贸市场<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14"/><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg></a>
   const snapshot = data?.snapshot
   const status = snapshot?.module_status ?? {}
   const observations = snapshot?.observations ?? []
   const sensing = capabilitySnapshot === undefined ? snapshot : capabilitySnapshot
   const moduleMessage = (module:string, empty:string) => unavailable || (config?.modules && !config.modules.includes(module) || status[module]==='DISABLED' ? '本基地未启用此栏目' : status[module]==='PARTIAL_UNAVAILABLE' ? '部分观测暂不可用；以下仅展示成功读取的数据。' : status[module]==='UNAVAILABLE' ? '数据暂不可用，请稍后重试' : empty)
-  return <main className={`screens-main platform-command ${preview?'screen-preview':''} command-scope-${scope} appearance-${display.appearance} command-theme-${config?.theme ?? 'forest'} command-font-${config?.font_size ?? 'normal'} command-layout-${config?.layout ?? 'standard'}`}>
+  return <PermissionContext.Provider value={access}><main className={`screens-main platform-command ${preview?'screen-preview':''} command-scope-${scope} appearance-${display.appearance} command-theme-${config?.theme ?? 'forest'} command-font-${config?.font_size ?? 'normal'} command-layout-${config?.layout ?? 'standard'}`}>
     <header className={`command-brandbar${companyWebsite ? ' has-company-website' : ''}`}><div className="command-brand"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14"/></svg><div><p>{config?.company_name || '华海农科'} <span>{scope==='platform'?'平台总屏':scope==='company'?'公司大屏':preview?'草稿预览 · 尚未发布':'独立基地大屏'}</span></p><h1>{title}</h1></div></div>{scope !== 'platform' && <div className="command-context"><span>当前查看</span><strong>{selected?.station_name ?? '授权基地网络'}</strong>{marketEntry}</div>}<div className="command-outbound-links">{scope === 'platform' && marketEntry}{companyWebsite && <a className="command-company-website" href="https://flyspaceden.github.io/nm-ai/" target="_blank" rel="noopener noreferrer">进入公司网站<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14"/><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg></a>}<a className="command-aimai-link" href="https://ai-maimai.com/explore?from=iot-screen" target="_blank" rel="noopener noreferrer" aria-label="爱买买（新标签打开）">爱买买<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14"/><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg></a></div><div className="command-clock"><div className="command-clock-readout"><div className="command-clock-time"><span>北京时间</span><time>{clock(now)}</time></div><Suspense fallback={<span className="screen-lunar-loading">农历加载中…</span>}><ScreenLunarCalendar now={now}/></Suspense></div>{!preview&&<ScreenDisplayControls fullscreen={display.fullscreen} appearance={display.appearance} onFullscreen={()=>{void display.toggleFullscreen()}} onAppearance={display.toggleAppearance}/>}</div></header>
     {navigation && <nav className="command-navigation" aria-label="大屏范围导航">{navigation}</nav>}
     {(remoteStation || remoteArea) && <RemoteSensingDialog key={remoteStation?.station_id || remoteAreaId} summary={remoteArea || remote} job={remoteArea ? undefined : remoteJob} stationName={remoteStation?.station_name || remoteArea?.name || '区域遥感'} unavailable={remoteCatalog.status==='error'?'遥感服务暂不可用，请稍后重试。':undefined} onClose={()=>{setRemoteOpen(false);setRemoteAreaId('')}}/>}
@@ -73,5 +77,5 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
       </div>
 
     <footer className="command-footer">{footer ?? <><span>{config?.footer}</span><span>仅展示当前基地获授权数据</span></>}</footer>
-  </main>
+  </main></PermissionContext.Provider>
 }
