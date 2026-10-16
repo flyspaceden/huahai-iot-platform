@@ -10,6 +10,7 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 from . import models as m
+from . import photo_dates
 from .coordinates import convert_point
 from .production import effective_links
 from .repository import effective_photo, fail, serializable
@@ -265,7 +266,17 @@ def location_matches(photo, geometry):
     )
 
 
-def assign(tx, photo, *, manual=False, unit_id=None, cycle_id=None, revision_id=None, reason=None):
+def assign(
+    tx,
+    photo,
+    *,
+    manual=False,
+    unit_id=None,
+    cycle_id=None,
+    revision_id=None,
+    reason=None,
+    capture_date_cause="AUTO_ASSIGN",
+):
     old = (
         tx.one(
             "SELECT * FROM farm.photo_assignment_revisions WHERE assignment_id=%s",
@@ -367,6 +378,7 @@ def assign(tx, photo, *, manual=False, unit_id=None, cycle_id=None, revision_id=
                     "basis": "CAPTURE_TIME_LINEAGE",
                 },
             )
+    photo_dates.freeze(tx, photo["photo_id"], capture_date_cause)
     return result
 
 
@@ -400,8 +412,8 @@ def create_photo(tx, body: m.PhotoCreate):
                 "time_basis": body.time_source,
             },
         )
-        assignment = assign(tx, photo)
         response = tx.finish(record_id, revision)
+        assignment = assign(tx, photo, capture_date_cause="CREATE")
         response.update(
             photo_id=photo["photo_id"],
             assignment_state=assignment["state"],
@@ -444,6 +456,11 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
             body.model_fields_set
             & {"capture_at", "time_source", "latitude", "longitude", "coordinate_system", "accuracy_m"}
         )
+        capture_date_cause = (
+            "EXPLICIT_CORRECTION"
+            if "capture_at" in body.model_fields_set or changes_assignment
+            else "AUTO_ASSIGN"
+        )
         location = {key: updated[key] for key in ["latitude", "longitude", "coordinate_system", "accuracy_m"]}
         tx.insert(
             "photo_content_revisions",
@@ -458,8 +475,15 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
                 "location_override": Jsonb(serializable(location)),
             },
         )
+        response = tx.finish(record_id, revision)
         if metadata_changed and not changes_assignment:
-            assign(tx, updated, revision_id=revision["revision_id"], reason="采集信息更正后重新匹配")
+            assign(
+                tx,
+                updated,
+                revision_id=revision["revision_id"],
+                reason="采集信息更正后重新匹配",
+                capture_date_cause=capture_date_cause,
+            )
         if changes_assignment:
             assign(
                 tx,
@@ -469,8 +493,10 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
                 cycle_id=body.cycle_id,
                 revision_id=revision["revision_id"],
                 reason=body.reason,
+                capture_date_cause=capture_date_cause,
             )
-        response = tx.finish(record_id, revision)
+        if capture_date_cause == "EXPLICIT_CORRECTION":
+            photo_dates.freeze(tx, photo_id, capture_date_cause)
         response["photo_id"] = photo_id
         return response
 

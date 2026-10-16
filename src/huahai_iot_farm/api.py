@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from . import formulas, media, production, warehouse
+from . import formulas, media, photo_dates, production, warehouse
 from . import models as m
 from .repository import FarmError, digest, fail, items, serializable
 from .service import FarmService
@@ -1550,7 +1550,9 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
         category_code: str | None = None,
         capture_from: datetime | None = None,
         capture_to: datetime | None = None,
+        capture_date: str | None = None,
     ):
+        capture_date = photo_dates.validate_filter(capture_date)
         if category_code and category_code not in {"NORMAL", "ABNORMAL", "FEED", "MORTALITY", "OTHER"}:
             fail("VALIDATION_FAILED", "照片类别无效", 422)
         if any(value and value.tzinfo is None for value in [capture_from, capture_to]):
@@ -1565,10 +1567,13 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 JOIN farm.business_records b USING(record_id)
                 JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
                 JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+                LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
                 WHERE p.organization_id=%s AND (%s::text IS NULL OR a.state=%s)
                 AND (%s::uuid IS NULL OR a.unit_id=%s) AND (%s::text IS NULL OR c.category_code=%s)
                 AND (%s::timestamptz IS NULL OR c.effective_capture_at>=%s)
                 AND (%s::timestamptz IS NULL OR c.effective_capture_at<=%s)
+                AND (%s::text IS NULL OR (%s='UNKNOWN' AND fd.capture_local_date IS NULL)
+                  OR fd.capture_local_date::text=%s)
                 ORDER BY p.capture_at DESC NULLS LAST LIMIT 200""",
                 (
                     tx.org,
@@ -1582,6 +1587,9 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                     capture_from,
                     capture_to,
                     capture_to,
+                    capture_date,
+                    capture_date,
+                    capture_date,
                 ),
             )
             response = items(rows)
@@ -1596,6 +1604,27 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
             if len(options) > 10000:
                 fail("PHOTO_DIRECTORY_TOO_LARGE", "照片归属目录超过上限，请联系管理员", 422)
             response["unit_options"] = options
+            dates = tx.all(
+                """SELECT DISTINCT fd.capture_local_date FROM farm.photo_records p
+                JOIN farm.photo_content_revisions c ON c.revision_id=(SELECT current_revision_id FROM farm.business_records WHERE record_id=p.record_id)
+                JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+                LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
+                WHERE p.organization_id=%s AND (%s::text IS NULL OR a.state=%s)
+                AND (%s::uuid IS NULL OR a.unit_id=%s) AND (%s::text IS NULL OR c.category_code=%s)
+                ORDER BY fd.capture_local_date DESC NULLS LAST LIMIT 10001""",
+                (tx.org, assignment_state, assignment_state, unit_id, unit_id, category_code, category_code),
+            )
+            if len(dates) > 10000:
+                fail("PHOTO_DATE_DIRECTORY_TOO_LARGE", "拍摄日期超过目录上限，请按单元缩小范围", 422)
+            response["date_options"] = [
+                {
+                    "date": day["capture_local_date"].isoformat() if day["capture_local_date"] else "UNKNOWN",
+                    "name": day["capture_local_date"].isoformat()
+                    if day["capture_local_date"]
+                    else "未知拍摄日期",
+                }
+                for day in dates
+            ]
             return response
 
         return run(request, organization_id, get)
@@ -1615,6 +1644,20 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 if can_edit and p["operation"] != "VOID" and "photos." + action.lower() in tx.permissions()
             ]
             return p
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photos/{photo_id}/capture-date-history")
+    def photo_capture_date_history(request: Request, organization_id: UUID, photo_id: UUID):
+        def get(tx):
+            tx.photo(photo_id)
+            return items(
+                tx.page(
+                    "SELECT * FROM farm.photo_capture_date_revisions WHERE organization_id=%s AND photo_id=%s ORDER BY date_version LIMIT 200",
+                    (tx.org, photo_id),
+                    id_key="capture_date_id",
+                )
+            )
 
         return run(request, organization_id, get)
 
