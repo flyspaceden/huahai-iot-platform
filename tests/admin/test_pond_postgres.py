@@ -40,6 +40,7 @@ def pond_db(db, pond_role):
             "sensor_config/009_channel_public_read.sql",
             "remote_sensing/002_pond_boundaries.sql",
             "remote_sensing/003_pond_standard_records.sql",
+            "remote_sensing/004_standard_binding_changes.sql",
         ]:
             text = (ROOT / "sql/postgresql" / name).read_text()
             connection.execute("\n".join(line for line in text.splitlines() if not line.startswith("\\")))
@@ -286,6 +287,48 @@ def test_background_inputs_use_only_current_revision_and_frozen_original_unit(po
         assert result["status"] == "WARNING" and result["evidence"]["event_id"]
         packet["ponds"][0]["readings"] = [result]
         assert c.execute("SELECT iot.pond_standard_record(%s)", (Jsonb(packet),)).fetchone()[0] == 1
+        # 旧DO告警消失、只剩正常pH，必须记配置变更而非恢复。
+        from copy import deepcopy
+
+        old_result = deepcopy(packet["ponds"][0]["readings"][0])
+        ph = deepcopy(old_result)
+        ph.update(metric_code=41202, value=7, unit="—", status="NO_INSTANT_LIMIT_WARNING")
+        ph["channel_id"] = str(uuid4())
+        ph["evidence"]["expected"].update(channel_id=ph["channel_id"], metric_code=41202, unit="—")
+        packet["checked_at"] = (now + timedelta(milliseconds=100)).isoformat()
+        packet["ponds"][0]["readings"] = [ph]
+        c.execute("SELECT iot.pond_standard_record(%s)", (Jsonb(packet),))
+        assert (
+            c.execute(
+                "SELECT kind FROM iot.remote_pond_standard_events ORDER BY checked_at DESC LIMIT 1"
+            ).fetchone()[0]
+            == "PROFILE_CHANGED"
+        )
+        packet["checked_at"] = (now + timedelta(milliseconds=200)).isoformat()
+        packet["ponds"][0]["readings"] = [deepcopy(old_result)]
+        c.execute("SELECT iot.pond_standard_record(%s)", (Jsonb(packet),))
+        # 同channel的绑定修订变化，即使新值正常也不能冒充旧测量恢复。
+        changed = deepcopy(old_result)
+        changed["status"] = "NO_INSTANT_LIMIT_WARNING"
+        changed["evidence"]["expected"]["binding_revision"] = 2
+        packet["checked_at"] = (now + timedelta(milliseconds=250)).isoformat()
+        packet["ponds"][0]["readings"] = [changed]
+        c.execute("SELECT iot.pond_standard_record(%s)", (Jsonb(packet),))
+        assert (
+            c.execute(
+                "SELECT kind FROM iot.remote_pond_standard_events ORDER BY checked_at DESC LIMIT 1"
+            ).fetchone()[0]
+            == "PROFILE_CHANGED"
+        )
+        packet["checked_at"] = (now + timedelta(milliseconds=300)).isoformat()
+        packet["ponds"][0]["readings"] = [deepcopy(old_result)]
+        c.execute("SELECT iot.pond_standard_record(%s)", (Jsonb(packet),))
+        before_count = c.execute("SELECT count(*) FROM iot.remote_pond_standard_events").fetchone()[0]
+        # 仅展示名称变化不算物理绑定变化，也不生成伪配置事件。
+        packet["checked_at"] = (now + timedelta(milliseconds=350)).isoformat()
+        packet["ponds"][0]["readings"][0]["evidence"]["expected"]["point_name"] = "new display name"
+        c.execute("SELECT iot.pond_standard_record(%s)", (Jsonb(packet),))
+        assert c.execute("SELECT count(*) FROM iot.remote_pond_standard_events").fetchone()[0] == before_count
         packet["checked_at"] = (now + timedelta(milliseconds=500)).isoformat()
         packet["ponds"][0]["readings"][0]["status"] = "NO_INSTANT_LIMIT_WARNING"
         packet["ponds"][0]["readings"][0]["value"] = 6
