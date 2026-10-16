@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 
 const company = '10000000-0000-4000-8000-000000000001'
@@ -215,4 +215,128 @@ it('农事预警分区通过新GET显示未保存状态，不调用旧大屏水�
   fireEvent.change(screen.getByLabelText('水质联调生产单元'), { target: { value: 'pond' } })
   expect(await screen.findByText(/大屏尚未保存该基地/)).toBeVisible()
   expect(monitorCalls).toEqual([{ path: `/api/iot/farm/v1/organizations/${company}/units/pond/water-monitor`, method: 'GET', body: undefined }])
+})
+
+it('照片列表采用冻结的基地拍摄日和时区，旧图不从原时间或电脑日期推算', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/photos')) return data({ items: [
+      { photo_id: 'shanghai', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-16', time_zone: 'Asia/Shanghai', capture_date_basis: 'BASE_CAPTURE_TIME', unit_name: '上海塘' },
+      { photo_id: 'new-york', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-15', time_zone: 'America/New_York', capture_date_basis: 'BASE_CAPTURE_TIME', unit_name: '纽约塘' },
+      { photo_id: 'legacy', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: null, time_zone: null, capture_date_basis: 'LEGACY_UNCONFIRMED', unit_name: '旧照片' },
+    ], has_more: false, next_cursor: null })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  expect(await screen.findByText('上海塘')).toBeVisible()
+  const table = within(screen.getByRole('table'))
+  expect(table.getByRole('columnheader', { name: '基地拍摄日' })).toBeVisible()
+  expect(table.getByText('2026-10-16')).toBeVisible()
+  expect(table.getByText('2026-10-15')).toBeVisible()
+  expect(table.getByText('Asia/Shanghai')).toBeVisible()
+  expect(table.getByText('America/New_York')).toBeVisible()
+  expect(table.getByText('未知拍摄日期')).toBeVisible()
+  expect(table.getByText('基地时区未确认')).toBeVisible()
+  expect(table.queryByText('2026-10-15T16:30:00.123456Z')).not.toBeInTheDocument()
+})
+
+it('按日期及未知日期在服务端筛选，分页保留日期与归档筛选且不截取电脑日期', async () => {
+  const original = globalThis.fetch, requested: URL[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (/\/photos(?:\?|$)/.test(path)) {
+      const url = new URL(path, window.location.origin); requested.push(url)
+      return data({ items: [{ photo_id: 'filtered', unit_name: '筛选照片' }], next_cursor: url.searchParams.has('cursor') ? null : 'next-photo', has_more: !url.searchParams.has('cursor') })
+    }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  await screen.findByText('筛选照片')
+  fireEvent.change(screen.getByLabelText('基地拍摄日'), { target: { value: '2026-10-16' } })
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('capture_date')).toBe('2026-10-16'))
+  fireEvent.change(screen.getByLabelText('归档状态'), { target: { value: 'UNASSIGNED' } })
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('assignment_state')).toBe('UNASSIGNED'))
+  const next = await screen.findByRole('button', { name: '下一页' })
+  await waitFor(() => expect(next).toBeEnabled())
+  fireEvent.click(next)
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('cursor')).toBe('next-photo'))
+  expect(requested.at(-1)?.searchParams.get('capture_date')).toBe('2026-10-16')
+  expect(requested.at(-1)?.searchParams.get('assignment_state')).toBe('UNASSIGNED')
+  fireEvent.click(screen.getByLabelText('仅未知拍摄日期'))
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('capture_date')).toBe('UNKNOWN'))
+  expect(requested.at(-1)?.searchParams.has('cursor')).toBe(false)
+  expect(screen.getByLabelText('基地拍摄日')).toBeDisabled()
+  expect(screen.getByLabelText('基地拍摄日')).toHaveValue('')
+  fireEvent.click(screen.getByLabelText('仅未知拍摄日期'))
+  await waitFor(() => expect(requested.at(-1)?.searchParams.has('capture_date')).toBe(false))
+})
+
+it('照片详情同时保留内容、归属和日期依据历史，不增加更正或撤销权限', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', current_version: 2, allowed_actions: [], note: '当前照片说明', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-16', time_zone: 'Asia/Shanghai', capture_date_basis: 'BASE_CAPTURE_TIME' })
+    if (path.endsWith('/assignment-history')) return data({ items: [{ assignment_version: 1, reason: '唯一位置归属依据' }] })
+    if (path.endsWith('/content-history')) return data({ items: [{ revision_no: 2, reason: '原内容修订原因' }] })
+    if (path.endsWith('/capture-date-history')) return data({ items: [{ capture_date_id: 'frozen-date', date_version: 1, captured_at: '2026-10-15T16:30:00.123456Z', time_zone: 'Asia/Shanghai', capture_local_date: '2026-10-16', basis: 'BASE_CAPTURE_TIME', cause: 'CREATE' }], has_more: true, next_cursor: 'date-next' })
+    if (path.endsWith('/capture-date-history?cursor=date-next')) return data({ items: [{ capture_date_id: 'corrected-date', date_version: 2, captured_at: '2026-10-15T16:30:00.123456Z', time_zone: 'America/New_York', capture_local_date: '2026-10-15', basis: 'BASE_CAPTURE_TIME', cause: 'EXPLICIT_CORRECTION' }], has_more: false, next_cursor: null })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16 ／ Asia/Shanghai')
+  expect(dialog.getByText('当前照片说明')).toBeVisible()
+  expect(dialog.getByText('唯一位置归属依据')).toBeVisible()
+  expect(dialog.getByText('原内容修订原因')).toBeVisible()
+  expect(dialog.getByText('拍摄日期依据历史')).toBeVisible()
+  expect(dialog.getAllByText('冻结拍摄时刻')).toHaveLength(2)
+  expect(dialog.getByText('corrected-date')).toBeVisible()
+  expect(dialog.getByText('人工明确更正')).toBeVisible()
+  expect(dialog.getAllByText('2026-10-15T16:30:00.123456Z')).toHaveLength(3)
+  expect(dialog.queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()
+  expect(dialog.queryByRole('button', { name: '撤销照片' })).not.toBeInTheDocument()
+})
+
+it('切换公司清除拍摄日期筛选，旧公司的日期历史迟到响应不能打开详情', async () => {
+  const other = '20000000-0000-4000-8000-000000000002', original = globalThis.fetch, photoRequests: URL[] = []
+  let releaseHistory: ((value: Response) => void) | undefined
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }, { organization_id: other, name: '第二公司' }] })
+    if (path.includes(other) && path.endsWith('/bootstrap')) return data({ ...bootstrap, organization: { organization_id: other, name: '第二公司' } })
+    if (path.endsWith('/capture-date-history')) return new Promise<Response>(resolve => { releaseHistory = resolve })
+    if (/\/photos(?:\?|$)/.test(path)) { photoRequests.push(new URL(path, window.location.origin)); return data({ items: [{ photo_id: 'photo', unit_name: path.includes(other) ? '第二公司照片' : '原公司照片' }], has_more: false }) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  await screen.findByText('原公司照片')
+  fireEvent.change(screen.getByLabelText('基地拍摄日'), { target: { value: '2026-10-16' } })
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  await waitFor(() => expect(releaseHistory).toBeDefined())
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: other } })
+  // 原后台会话写锁等待读取结束；模拟已发出的旧响应在切换开始后才到达。
+  releaseHistory!(data({ items: [{ capture_date_id: 'old-private-date', date_version: 99 }] }))
+  await screen.findByText('第二公司照片')
+  expect(screen.getByLabelText('基地拍摄日')).toHaveValue('')
+  expect(photoRequests.at(-1)?.searchParams.has('capture_date')).toBe(false)
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.queryByText('old-private-date')).not.toBeInTheDocument()
+})
+
+it('日期历史游标重复时明确报错，不把残缺首段当成完整历史', async () => {
+  const original = globalThis.fetch
+  let historyCalls = 0
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/capture-date-history')) { historyCalls += 1; return data({ items: [{ capture_date_id: 'partial-date', date_version: 1 }], has_more: true, next_cursor: 'repeated' }) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('照片日期历史分页未完成')
+  expect(historyCalls).toBe(2)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.queryByText('partial-date')).not.toBeInTheDocument()
 })
