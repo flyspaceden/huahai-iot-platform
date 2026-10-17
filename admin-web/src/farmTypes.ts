@@ -17,6 +17,16 @@ export interface FarmBootstrap {
   capabilities: { iot_read: boolean; photo_upload: boolean; counting: boolean }
 }
 export interface FarmSession { access_token: string; user: { user_id: string; display_name: string } }
+export interface FarmResponsibilities { membership_id: string; version: number; unit_ids: string[] }
+export interface FarmResponsibilityResources {
+  units: Array<{ unit_id: string; station_id: string; group_id: string; name: string; unit_type: string; status: string }>
+  members: Array<{ membership_id: string; user_id: string; display_name: string }>
+}
+export interface FarmOverviewSettings {
+  version: number
+  metric_codes: number[]
+  metric_options: Array<{ code: number; label: string; unit: string }>
+}
 export interface FarmReceipt { record_id?: string; revision?: number; effect_status?: string; review_status?: string; discrepancies?: unknown[]; records?: FarmReceipt[]; [key: string]: unknown }
 export interface FarmRecord extends FarmResource {
   record_id: string

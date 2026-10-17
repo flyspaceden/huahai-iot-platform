@@ -13,6 +13,7 @@ beforeEach(() => {
     if (path.endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }], has_more: false, next_cursor: null })
     if (path.endsWith('/auth/company-context')) return data({ access_token: 'scoped' })
     if (path.endsWith('/bootstrap')) return data(bootstrap)
+    if (path.endsWith('/overview-settings')) return data({ version: 0, metric_codes: [41206], metric_options: [{ code: 41206, label: '溶氧', unit: 'mg/L' }] })
     if (path.endsWith('/photos/photo/assignment-history')) return data({ items: [{ assignment_version: 1, assignment_status: 'UNASSIGNED' }] })
     if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', revision: 1, assignment_version: 1, allowed_actions: ['VIEW'], note: '仅查看照片', assignment_status: 'UNASSIGNED' })
     if (path.endsWith('/photos')) return data({ items: [{ photo_id: 'photo', assignment_status: 'UNASSIGNED' }], has_more: false, next_cursor: null })
@@ -31,6 +32,39 @@ it('保留真实公司上下文，公开申请设置与生产资料分别授权'
   expect(calls.some(call => call.path.endsWith('/auth/company-context') && (call.body as { organization_id: string }).organization_id === company)).toBe(true)
   expect(screen.queryByRole('button', { name: '设置复核负责人' })).not.toBeInTheDocument()
   expect(screen.getByText(/本人作业提交后待事后复核/)).toBeVisible()
+})
+it('成员查看与负责分配分别授权，非最高负责人可分配但不能修改原权限', async () => {
+  const original = globalThis.fetch, assignments: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['members.read', 'members.responsibility_manage'] } })
+    if (path.endsWith('/responsibility-resources')) return data({ units: [{ unit_id: 'pond', station_id: 'base', group_id: 'group', name: '一号塘', unit_type: 'POND', status: 'ACTIVE' }], members: [{ membership_id: 'worker', user_id: 'private-user-id', display_name: '王师傅' }] })
+    if (path.endsWith('/members/worker/responsibilities')) {
+      if (init.method === 'PUT') { assignments.push(JSON.parse(String(init.body))); return data({ membership_id: 'worker', version: 1, unit_ids: ['pond'] }) }
+      return data({ membership_id: 'worker', version: 0, unit_ids: [] })
+    }
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
+  fireEvent.change(await screen.findByLabelText('负责单元的公司成员'), { target: { value: 'worker' } })
+  fireEvent.click(await screen.findByRole('checkbox', { name: '一号塘' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存负责单元' }))
+  expect(await screen.findByText('负责单元已保存。')).toBeVisible()
+  expect(assignments).toEqual([{ client_command_id: expect.any(String), expected_version: 0, unit_ids: ['pond'] }])
+  expect(screen.queryByRole('button', { name: '保存成员职责' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '配置具体功能权限' })).not.toBeInTheDocument()
+  expect(screen.queryByText('private-user-id')).not.toBeInTheDocument()
+})
+it('只有负责分配动作但没有成员查看权限时不读取人员目录', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['members.responsibility_manage'] } })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
+  expect(screen.queryByLabelText('负责单元的公司成员')).not.toBeInTheDocument()
+  expect(calls.some(call => call.path.endsWith('/responsibility-resources'))).toBe(false)
 })
 it('照片管理查看身份不能更正或撤销他人的照片', async () => {
   await selectCompany()
