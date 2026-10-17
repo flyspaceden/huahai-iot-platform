@@ -5,7 +5,16 @@ CATALOG = {
     "structure.station": ["read", "configure"],
     "structure.group": ["read", "create", "update"],
     "structure.unit": ["read", "create", "update", "geometry", "point_binding"],
-    "members": ["read", "join_review", "update", "scope_manage", "reviewer_manage", "permission_manage"],
+    "members": [
+        "read",
+        "join_review",
+        "update",
+        "scope_manage",
+        "reviewer_manage",
+        "permission_manage",
+        "responsibility_manage",
+    ],
+    "overview": ["configure"],
     "species": ["read", "create", "update"],
     "templates": ["read", "create", "publish"],
     "formulas": ["configure"],
@@ -37,6 +46,7 @@ LABELS = {
     "structure.group": "管理组",
     "structure.unit": "生产单元",
     "members": "成员权限",
+    "overview": "首页重点指标",
     "species": "物种",
     "templates": "模板",
     "formulas": "参考公式",
@@ -63,6 +73,7 @@ ACTIONS = {
     "scope_manage": "分配资源范围",
     "reviewer_manage": "指定复核负责人",
     "permission_manage": "分配功能权限",
+    "responsibility_manage": "分配负责单元",
     "publish": "发布版本",
     "stock": "放养",
     "supplement": "补苗",
@@ -163,6 +174,10 @@ def route_permission(path, method):
         return None
     if resource == "permission-resources":
         return "members.scope_manage"
+    if resource == "responsibility-resources":
+        return "members.responsibility_manage"
+    if resource == "overview-settings":
+        return "overview.configure" if write else None
     if resource == "permissions":
         return "members.permission_manage"
     if resource == "directory-settings":
@@ -172,6 +187,8 @@ def route_permission(path, method):
     if resource == "reviewers":
         return "members.reviewer_manage"
     if resource == "members":
+        if len(p) > 2 and p[2] == "responsibilities":
+            return "members.responsibility_manage"
         if len(p) > 2 and p[2] == "permissions":
             return "members.permission_manage"
         if len(p) > 2 and p[2] == "scopes":

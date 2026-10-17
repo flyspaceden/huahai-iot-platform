@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from . import formulas, media, photo_dates, production, warehouse
+from . import formulas, media, overview, photo_dates, production, warehouse
 from . import models as m
 from .repository import FarmError, digest, fail, items, serializable
 from .service import FarmService
@@ -133,6 +133,67 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
         data = service.run(actor, org, operation)
         return result(request, data, status)
+
+    @router.get(ORG_PATH + "/overview")
+    def overview_get(
+        request: Request,
+        organization_id: UUID,
+        scope: str = "COMPANY",
+        unit_id: UUID | None = None,
+        station_id: UUID | None = None,
+        group_id: UUID | None = None,
+    ):
+        if scope not in {"COMPANY", "RESPONSIBLE", "FOLLOWING"}:
+            fail("VALIDATION_FAILED", "首页范围无效", 422)
+        return run(
+            request,
+            organization_id,
+            lambda tx: overview.read(
+                tx,
+                scope=scope,
+                unit_id=unit_id,
+                station_id=station_id,
+                group_id=group_id,
+                iot_enabled=service.iot_reader is not None,
+            ),
+        )
+
+    @router.get(ORG_PATH + "/overview-settings")
+    def overview_settings_get(request: Request, organization_id: UUID):
+        return run(request, organization_id, overview.settings)
+
+    @router.put(ORG_PATH + "/overview-settings")
+    def overview_settings_put(request: Request, organization_id: UUID, body: overview.OverviewSettings):
+        return run(request, organization_id, lambda tx: overview.save_settings(tx, body), True)
+
+    @router.get(ORG_PATH + "/responsibility-resources")
+    def responsibility_resources(request: Request, organization_id: UUID):
+        return run(request, organization_id, overview.responsibility_resources)
+
+    @router.get(ORG_PATH + "/members/{membership_id}/responsibilities")
+    def responsibilities_get(request: Request, organization_id: UUID, membership_id: UUID):
+        return run(
+            request, organization_id, lambda tx: overview.unit_list(tx, "responsibilities", membership_id)
+        )
+
+    @router.put(ORG_PATH + "/members/{membership_id}/responsibilities")
+    def responsibilities_put(
+        request: Request, organization_id: UUID, membership_id: UUID, body: overview.UnitList
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: overview.save_list(tx, "responsibilities", body, membership_id),
+            True,
+        )
+
+    @router.get(ORG_PATH + "/me/follows")
+    def follows_get(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: overview.unit_list(tx, "follows"))
+
+    @router.put(ORG_PATH + "/me/follows")
+    def follows_put(request: Request, organization_id: UUID, body: overview.UnitList):
+        return run(request, organization_id, lambda tx: overview.save_list(tx, "follows", body), True)
 
     @router.post("/auth/local-session")
     def local_session(request: Request, body: LocalSession):
