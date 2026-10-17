@@ -91,6 +91,9 @@ it('照片日期矛盾在列表和详情直接可见，保留归属和普通类�
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText('所属轮次日期待核对', { selector: '[role="status"]' })).toBeVisible()
   expect(within(dialog).getByText('保留原归档')).toBeVisible()
+  const audit = within(dialog).getByText('完整照片资料与版本历史').closest('details')!
+  expect(audit).not.toHaveAttribute('open')
+  expect(within(audit).getByText('所属轮次日期', { exact: true })).not.toBeVisible()
   expect(calls.filter(call => call.path.includes('/photos')).every(call => call.body === undefined)).toBe(true)
 })
 it('点数服务不可用时不伪造结果，按钮不可提交', async () => {
@@ -339,6 +342,10 @@ it('照片详情同时保留内容、归属和日期依据历史，不增加更�
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16 ／ Asia/Shanghai')
   expect(dialog.getByText('当前照片说明')).toBeVisible()
+  const summary = dialog.getByText('完整照片资料与版本历史')
+  expect(summary.closest('details')).not.toHaveAttribute('open')
+  expect(dialog.getByText('唯一位置归属依据')).not.toBeVisible()
+  fireEvent.click(summary)
   expect(dialog.getByText('唯一位置归属依据')).toBeVisible()
   expect(dialog.getByText('原内容修订原因')).toBeVisible()
   expect(dialog.getByText('拍摄日期依据历史')).toBeVisible()
