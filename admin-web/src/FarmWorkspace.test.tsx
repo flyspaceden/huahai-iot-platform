@@ -74,7 +74,7 @@ it('只授权换组也可打开独立表单，正文不展开技术档案', asyn
   }))
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' }))
-  fireEvent.click(screen.getByRole('button', { name: '调整管理组', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: '调整管理组' }))
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('combobox', { name: '目标管理组' })).toBeVisible()
   expect(dialog.queryByText('private-technical-time')).not.toBeInTheDocument()
