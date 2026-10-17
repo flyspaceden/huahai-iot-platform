@@ -5,6 +5,7 @@
 
 import hashlib
 import io
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -170,6 +171,7 @@ def access_scene(request, tmp_path):
                 session_cookie_name="huahai_admin_session",
                 mfa_cookie_name="huahai_admin_mfa",
                 require_login_mfa=False,
+                screens_enabled=True,
             ),
         )
         client = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
@@ -461,9 +463,17 @@ def test_iam_private_urls_check_login_station_surface_and_account_without_hiding
     own_url = signed(own)
     with e.owner() as c:
         c.execute(
-            "UPDATE iam.user_station_scopes SET valid_until=greatest(now(),valid_from) WHERE user_id=%s",
+            "UPDATE iam.user_station_scopes SET valid_until=clock_timestamp()+interval '250 milliseconds'"
+            " WHERE user_id=%s",
             (iam.account,),
         )
+    # 保留授权历史，合法安排未来失效后再验收旧链接的实时撤权。
+    time.sleep(0.3)
+    with e.owner() as c:
+        assert c.execute(
+            "SELECT bool_and(valid_until <= clock_timestamp()) FROM iam.user_station_scopes WHERE user_id=%s",
+            (iam.account,),
+        ).fetchone()[0]
     for url in [fresh, own_url]:
         assert iam.client.get(url).status_code in {403, 404}
     assert iam.client.get(shared_url).status_code == 200
