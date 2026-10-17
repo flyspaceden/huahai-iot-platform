@@ -67,3 +67,17 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 IoT 单元预警、基地预警及已审核建议使用 018 的真实来源 keyset：按发生/生成时间及真实唯一主键翻页，每页重验资源范围，游标绑定当前公司、操作者、成员版本、有效范围和过滤条件。预警支持 status、带时区 time_from/time_to；建议只读取仍有效的 APPROVED 事实。原有读取 RPC 保留兼容。快照和趋势为有界读取，has_more=false，超过读取上限明确 truncated，不返回虚假的下一页能力。
 
 020 另外只读现有大屏水质联调表 `iot.water_monitor_commissioning` 的最后保存事件，路径为单元／基地的 `/water-monitor`。不调用原大屏 GET 的初始化、评估或状态写入，也不合入 TEST_ONLY 模拟病害状态。返回 DEVICE、FIELD_UNVERIFIED、COMMISSIONING、ON_REFRESH、配置／保存版本和保存时间；原源最多保留 100 条事件，明确 `history_complete=false`，不提供完整历史分页。源表缺失或该基地无保存配置时明确 NOT_CONFIGURED，不创建替代状态。只投影事件与必要关联证据，不返回正常通道遥测或配置说明。单元事件须由当前配置时期、精确冻结物理配置及事件发生时的测点绑定共同证明；无法证明点位的旧事件仅在拥有完整基地范围的视图显示。运行角色只能调用窄 RPC，不能直接读取原保存状态表。
+
+## 首页聚合、负责与关注（023＋024）
+
+`overview.py`在既有组织上下文中提供`GET /overview`。`scope`为`COMPANY`、`RESPONSIBLE`或`FOLLOWING`，可带`station_id/group_id/unit_id`及分页参数；各筛选仍经资源校验，职责和关注再与当前授权单元求交，不扩大权限。摘要按完整授权过滤集合计数，单元页通过`units`分页，返回`generated_at`、北京时间`business_date`、`timezone`、`metric_codes`、`coverage`及逐模块`modules`。生产、照片、仓库、复核、遥测和正式预警分别检查功能权限，缺失／失败不造零。
+
+`GET/PUT /overview-settings`读取／保存公司有序指标，默认41206／41201／41202／41207；候选来自真实数值指标注册表，1至12个不重复指标，写入要求独立`overview.configure`。同指标多探头按测点／网关／通道分别返回，不平均，保留采样时间、质量、标定、来源；`freshness_policy=UNCONFIGURED`时不自行设过期阈值。
+
+`GET /responsibility-resources`及`GET/PUT /members/{membership_id}/responsibilities`同时要求`members.read`与独立`members.responsibility_manage`，继续限制原IAM基地范围。`GET/PUT /me/follows`只操作本人清单，候选限当前可见单元。两个清单分表保存，均不能替代`member_scopes`或`bootstrap`授权目录。PUT带`client_command_id`、`expected_version`及`unit_ids`；指标PUT改用`metric_codes`，沿用事务、CAS、幂等回执和不可变前后值审计。
+
+023增加`member_responsibilities`、`member_follows`、`overview_settings`、`overview_configuration_audits`，全部强制公司RLS，关注另有本人限制，审计只追加。其已应用SHA为`f6e553ea1ffa4683421ac44c280c1120e6e11bffa07314ebd61ca63a3624b187`，不得为修复重写；024追加替换`farm.overview_iot`，校验最新指针及事件的基地／网关归属，SHA为`2d16be07b97cc449785e0896a802f2b5099960719cdcc933ee2654e4cadfc523`。正式来源通过窄函数只读，不调用大屏初始化／评估；该联合查询的`psycopg`错误在savepoint内回滚，有对应读权的遥测／预警共同标记ERROR，已计算的其他授权农事模块可继续返回，不泛称任意模块异常均已隔离。
+
+库存和复核／差异按实际过滤资源求交；VOID没有新typed行时仍按保留的原修订证明资源归属。公司照片共享读取与生产单元范围独立；国内首页“今日”使用Asia/Shanghai，照片统计继续读取冻结拍摄日，不改旧照片日期或归档历史。
+
+当前代码已本地提交于核心／SQL `897f967`、后台`b5d4429`，未push或部署；9项overview纯／真实PG专项在精确提交重新通过（12.05秒、1条既有警告）。独立一次性库58迁移首装／重复跳过／业务0及运行权限检查已完成，无seed canonical，库已删除。UI专用公司的界面验收没有新增生产／库存／照片事实，PG专项则明确在独立UUID公司创建合成业务事实；023安装前后2169相等不代表测试后全库仍2169。真实浏览器、小程序`9954722`指定原生闭环及收尾见[首页本地实现与验证](../../../huahai-iot-miniapp/docs/关键数据首页本地实现与验证-20261016.md)。这不是旧`tests/farm`或生产部署重新通过的结论。
