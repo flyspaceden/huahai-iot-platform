@@ -359,8 +359,11 @@ def test_company_filters_limit_inventory_and_review_and_keep_empty_base_warehous
     b = get(admin, base, "/overview", group_id=ids["gb"])
     assert a["modules"]["inventory"]["quantity_kg"] == "100.000"
     assert b["modules"]["inventory"]["quantity_kg"] == "200.000"
-    assert a["modules"]["review"]["pending_count"] == b["modules"]["review"]["pending_count"] == 1
-    assert a["modules"]["review"]["discrepancy_count"] == b["modules"]["review"]["discrepancy_count"] == 1
+    assert a["modules"]["review"]["pending_count"] == 1
+    assert a["modules"]["review"]["discrepancy_count"] == 1
+    # 该fixture的首放发生在可证明组区间之前；单塘保留，组统计不猜归属。
+    assert b["modules"]["review"]["pending_count"] == b["modules"]["review"]["discrepancy_count"] == 0
+    assert b["modules"]["review"]["unproven_group_excluded"]
     empty = get(admin, base, "/overview", station_id=empty_base)
     assert empty["coverage"]["selected_unit_count"] == 0
     assert empty["modules"]["inventory"]["warehouse_count"] == 1

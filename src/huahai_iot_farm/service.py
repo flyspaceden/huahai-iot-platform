@@ -24,6 +24,8 @@ class FarmService:
         iot_reader=None,
         wechat_code_exchange=None,
         counting_provider=None,
+        weather_provider=None,
+        weather_coordinate_proof=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -35,6 +37,8 @@ class FarmService:
         self.iot_reader = iot_reader
         self.wechat_code_exchange = wechat_code_exchange
         self.counting_provider = counting_provider
+        self.weather_provider = weather_provider
+        self.weather_coordinate_proof = weather_coordinate_proof
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")
@@ -606,7 +610,7 @@ USING(cycle_id) WHERE p.revision_id=%s""",
                 production.rebuild_lineage(tx, revision)
             if old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
                 production.recompute(tx, revision, batch_ids, "CLOSE_BASIS_REVOKED")
-            production.reconcile_cycle_dates(
+            dates_changed = production.reconcile_cycle_dates(
                 tx,
                 revision,
                 {
@@ -616,6 +620,10 @@ USING(cycle_id) WHERE p.revision_id=%s""",
                     )
                 },
             )
+            if dates_changed or old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
+                from .media import retry_auto_archive
+
+                retry_auto_archive(tx)
             response["discrepancies"] = tx.all(
                 "SELECT * FROM farm.record_discrepancies WHERE revision_id=%s", (revision["revision_id"],)
             )

@@ -266,6 +266,27 @@ def location_matches(photo, geometry):
     )
 
 
+def cycle_date_context(tx, photo):
+    cycle_id = photo.get("cycle_id")
+    if not cycle_id:
+        return {"cycle_date_state": "UNASSIGNED", "cycle_date_issue_codes": []}
+    cycle = tx.one(
+        "SELECT date_issue_codes,opened_at,closed_at FROM farm.unit_cycles "
+        "WHERE organization_id=%s AND cycle_id=%s",
+        (tx.org, cycle_id),
+    )
+    if cycle is None:
+        return {"cycle_date_state": "UNKNOWN", "cycle_date_issue_codes": []}
+    codes = list(cycle["date_issue_codes"])
+    when = photo.get("capture_at")
+    if when and (when < cycle["opened_at"] or (cycle["closed_at"] and when > cycle["closed_at"])):
+        codes.append("ASSIGNMENT_TIME_OUTSIDE_CURRENT_CYCLE")
+    return {
+        "cycle_date_state": "NEEDS_REVIEW" if codes else "CLEAR" if when else "UNKNOWN",
+        "cycle_date_issue_codes": codes,
+    }
+
+
 def assign(
     tx,
     photo,
@@ -286,6 +307,16 @@ def assign(
         else None
     )
     if old and old["method"] == "MANUAL" and not manual:
+        return old
+    if (
+        old
+        and not manual
+        and revision_id is None
+        and old["state"] == "UNIT_CYCLE"
+        and cycle_date_context(tx, {**photo, "cycle_id": old["cycle_id"]})["cycle_date_state"]
+        == "NEEDS_REVIEW"
+    ):
+        # 首放日期矛盾只提示核对；后台重试不能替用户改写已有照片归属。
         return old
     geometry = None
     target = None
@@ -309,7 +340,8 @@ def assign(
     ):
         # 公司内全部候选决定是否唯一；不可用较窄操作者范围消除真实歧义。
         geometries = tx.all(
-            """SELECT g.* FROM farm.unit_geometry_versions g
+            """SELECT g.*,u.station_id FROM farm.unit_geometry_versions g
+            JOIN farm.production_units u ON u.unit_id=g.unit_id AND u.organization_id=g.organization_id
             WHERE g.organization_id=%s AND g.valid_from<=%s
             AND (g.valid_until IS NULL OR g.valid_until>%s)""",
             (tx.org, when, when),
@@ -352,14 +384,22 @@ def assign(
             "photo_id": photo["photo_id"],
             "revision_id": revision_id,
             "assignment_version": version,
-            "station_id": target["station_id"] if target else None,
-            "unit_id": target["unit_id"] if target else None,
+            "station_id": (
+                target["station_id"] if target else geometry.get("station_id") if geometry else None
+            ),
+            "unit_id": target["unit_id"] if target else geometry["unit_id"] if geometry else None,
             "cycle_id": target["cycle_id"] if target else None,
             "state": state,
             "method": "MANUAL" if manual else "AUTO",
             "geometry_version_id": geometry["geometry_id"] if geometry else None,
             "rule_version": "unique-polygon-precision-coordinates-v2",
-            "reason": reason or ("位置及轮次唯一匹配" if target else "缺少明确的唯一位置或轮次依据"),
+            "reason": reason or (
+                "位置及轮次唯一匹配"
+                if target
+                else "塘已确认，轮次待确定"
+                if geometry
+                else "缺少明确的唯一位置或轮次依据"
+            ),
             "created_by": tx.actor if manual else None,
         },
     )

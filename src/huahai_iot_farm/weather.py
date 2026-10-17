@@ -1,4 +1,4 @@
-"""基地天气读取边界；外部服务未选定前不生成观测或预报。"""
+"""基地天气授权边界；外部读取由事务外current处理。"""
 
 from math import isfinite
 
@@ -8,7 +8,8 @@ from .repository import fail, items
 def _query(tx, station_id=None):
     station_acl, station_params = tx.scope_sql("station", "s")
     unit_acl, unit_params = tx.scope_sql("unit", "u")
-    sql = f"""SELECT s.station_id,s.name,s.latitude,s.longitude,s.source_type,s.data_truth
+    sql = f"""SELECT s.organization_id,s.station_id,s.name,s.latitude,s.longitude,s.source_type,s.data_truth,
+ to_jsonb(s)->>'version' AS version
  FROM iot.stations s WHERE s.organization_id=%s AND s.status='ACTIVE'
  AND (({station_acl}) OR EXISTS(SELECT 1 FROM farm.production_units u
  WHERE u.organization_id=s.organization_id AND u.station_id=s.station_id AND ({unit_acl})))"""
@@ -46,14 +47,18 @@ def stations(tx):
     return result
 
 
-def read(tx, station_id):
+def target(tx, station_id):
     tx.require("iot.weather.read")
     sql, params = _query(tx, station_id)
     station = tx.one(sql, params)
     if not station:
         fail()
+    return {**station, "organization_id": tx.org}
+
+
+def current(station, provider=None, coordinate_proof=None):
     location = location_state(station)
-    return {
+    response = {
         "station_id": station["station_id"],
         "station_name": station["name"],
         "state": "NOT_CONFIGURED",
@@ -69,3 +74,32 @@ def read(tx, station_id):
         "forecast": [],
         "read_only": True,
     }
+    if location != "CONFIGURED" or provider is None or not provider.configured:
+        return response
+    proof = coordinate_proof if isinstance(coordinate_proof, dict) else {}
+    try:
+        matches = (
+            str(proof.get("organization_id")) == str(station["organization_id"])
+            and str(proof.get("station_id")) == str(station["station_id"])
+            and proof.get("coordinate_system") in {"GCJ02", "WGS84"}
+            and not isinstance(proof.get("latitude"), bool)
+            and not isinstance(proof.get("longitude"), bool)
+            and float(proof["latitude"]) == float(station["latitude"])
+            and float(proof["longitude"]) == float(station["longitude"])
+        )
+    except (TypeError, ValueError, KeyError, OverflowError):
+        matches = False
+    if not matches:
+        return {**response, "reason_code": "COORDINATE_SYSTEM_UNCONFIRMED"}
+    weather = provider.get_current(
+        organization_id=station["organization_id"],
+        station_id=station["station_id"],
+        latitude=station["latitude"],
+        longitude=station["longitude"],
+        coordinate_system=proof["coordinate_system"],
+    )
+    return {**response, **weather}
+
+
+def read(tx, station_id):
+    return current(target(tx, station_id))

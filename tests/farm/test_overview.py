@@ -91,7 +91,7 @@ def fake_tx(monkeypatch, permissions, readings=()):
         connection=SimpleNamespace(transaction=lambda: nullcontext()),
     )
     monkeypatch.setattr(
-        o, "visible_units", lambda tx: units if permission_set & o.UNIT_READ_PERMISSIONS else []
+        o, "visible_units", lambda tx, **_options: units if permission_set & o.UNIT_READ_PERMISSIONS else []
     )
     monkeypatch.setattr(o, "settings", lambda tx: {"metric_codes": [41206]})
     monkeypatch.setattr(

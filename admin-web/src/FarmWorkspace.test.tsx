@@ -76,6 +76,23 @@ it('照片管理查看身份不能更正或撤销他人的照片', async () => {
   expect(screen.queryByRole('button', { name: '撤销照片' })).not.toBeInTheDocument()
   expect(calls.filter(call => call.path.includes('/photos')).every(call => call.body === undefined)).toBe(true)
 })
+it('照片日期矛盾在列表和详情直接可见，保留归属和普通类别', async () => {
+  const original = globalThis.fetch
+  const photo = { photo_id: 'photo', unit_name: '一号塘', unit_id: 'pond', assignment_state: 'UNIT_CYCLE', category_code: 'NORMAL', cycle_date_state: 'NEEDS_REVIEW', allowed_actions: [], note: '保留原归档' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/photos')) return data({ items: [photo], has_more: false })
+    if (path.endsWith('/photos/photo')) return data(photo)
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  expect(await screen.findByText('所属轮次日期待核对')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText('所属轮次日期待核对', { selector: '[role="status"]' })).toBeVisible()
+  expect(within(dialog).getByText('保留原归档')).toBeVisible()
+  expect(calls.filter(call => call.path.includes('/photos')).every(call => call.body === undefined)).toBe(true)
+})
 it('点数服务不可用时不伪造结果，按钮不可提交', async () => {
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))

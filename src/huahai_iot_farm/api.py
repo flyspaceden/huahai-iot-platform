@@ -167,7 +167,16 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
     @router.get(ORG_PATH + "/stations/{station_id}/weather")
     def station_weather(request: Request, organization_id: UUID, station_id: UUID):
-        return run(request, organization_id, lambda tx: weather.read(tx, station_id))
+        actor = service.context(request, organization_id)
+        station = service.run(actor, organization_id, lambda tx: weather.target(tx, station_id))
+        proof = service.weather_coordinate_proof(station) if service.weather_coordinate_proof else None
+        value = weather.current(station, service.weather_provider, proof)
+        actor = service.context(request, organization_id)
+        current = service.run(actor, organization_id, lambda tx: weather.target(tx, station_id))
+        position = ("organization_id", "station_id", "latitude", "longitude", "version")
+        if any(current.get(key) != station.get(key) for key in position):
+            fail("VERSION_CONFLICT", "基地资料已变化，请重新读取天气", 409)
+        return result(request, value)
 
     @router.get(ORG_PATH + "/overview")
     def overview_get(

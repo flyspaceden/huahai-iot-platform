@@ -99,14 +99,15 @@ def save_settings(tx, body):
     return tx.command("overview-settings", body, save)
 
 
-def visible_units(tx):
+def visible_units(tx, *, include_inactive=False):
     if not tx.permissions() & UNIT_READ_PERMISSIONS:
         return []
     scope, params = tx.scope_sql("unit", "u")
+    activity = "" if include_inactive else "AND u.status='ACTIVE' AND st.status='ACTIVE'"
     rows = tx.all(
         f"""SELECT u.unit_id,u.station_id,u.group_id,u.name,u.unit_type,u.status
  FROM farm.production_units u JOIN iot.stations st ON st.station_id=u.station_id
- WHERE u.organization_id=%s AND u.status='ACTIVE' AND st.status='ACTIVE' AND ({scope})
+ WHERE u.organization_id=%s {activity} AND ({scope})
  ORDER BY u.unit_id LIMIT 10001""",
         [tx.org, *params],
     )
@@ -227,15 +228,23 @@ def read(
     day = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
     permissions = tx.permissions()
     authorized = visible_units(tx)
+    history_authorized = visible_units(tx, include_inactive=True)
     responsible, followed = _my_ids(tx, "member_responsibilities"), _my_ids(tx, "member_follows")
     selected = authorized
+    historical = history_authorized
     if scope != "COMPANY":
         allowed = responsible if scope == "RESPONSIBLE" else followed
         selected = [u for u in selected if str(u["unit_id"]) in allowed]
-    for kind, identifier in (("unit", unit_id), ("station", station_id), ("group", group_id)):
+        historical = [u for u in historical if str(u["unit_id"]) in allowed]
+    for kind, identifier in (("unit", unit_id), ("station", station_id)):
         if identifier:
             tx.resource(kind, identifier)
             selected = [u for u in selected if str(u[kind + "_id"]) == str(identifier)]
+            historical = [u for u in historical if str(u[kind + "_id"]) == str(identifier)]
+    history_ids = [u["unit_id"] for u in historical]
+    if group_id:
+        tx.resource("group", group_id)
+        selected = [u for u in selected if str(u["group_id"]) == str(group_id)]
     selected_ids = [u["unit_id"] for u in selected]
     whole_company = scope == "COMPANY" and not any((unit_id, station_id, group_id))
     selected_station = station_id if scope == "COMPANY" and not any((unit_id, group_id)) else None
@@ -259,11 +268,14 @@ def read(
     modules = {}
     production = {}
     if "production.read" in permissions:
-        production = _production(tx, selected_ids, day)
+        production = _production(tx, history_ids, day, group_id)
         modules["production"] = {
             "state": "AVAILABLE",
+            "aggregation_basis": "OCCURRENCE_GROUP" if group_id else "SELECTED_UNITS",
+            "active_cycle_basis": "CURRENT_GROUP" if group_id else "CURRENT_SELECTED_UNITS",
+            "unproven_group_excluded": bool(group_id),
             "active_cycle_count": sum(r["active_cycle_count"] for r in production.values()),
-            "today_event_count": _event_count(tx, selected_ids, day),
+            "today_event_count": _event_count(tx, history_ids, day, group_id),
             "today_feed_kg": sum(
                 (r["today_feed_kg"] for r in production.values() if r["today_feed_kg"] is not None),
                 Decimal(0),
@@ -277,14 +289,14 @@ def read(
             active_cycle_count=None, today_event_count=None, today_feed_kg=None
         )
     photos, photo_total = (
-        _photos(tx, selected_ids, day, whole_company)
+        _photos(tx, history_ids, day, whole_company, group_id)
         if "photos.read" in permissions
         else ({}, unavailable(today_count=None, unarchived_count=None))
     )
     modules["photos"] = photo_total
     modules["inventory"] = _inventory(tx, permissions, whole_company, selected, selected_station)
     modules["review"] = _review(
-        tx, permissions, selected_ids, whole_company, [selected_station] if selected_station else []
+        tx, permissions, history_ids, whole_company, [selected_station] if selected_station else [], group_id
     )
     alert_rows, reading_rows, iot_error = [], [], None
     if iot_enabled and permissions & {"iot.telemetry.read", "iot.alerts.read"}:
@@ -393,6 +405,8 @@ def read(
         "metric_codes": codes,
         "coverage": {
             "authorized_unit_count": len(authorized),
+            "history_authorized_unit_count": len(history_authorized),
+            "history_selected_unit_count": len(history_ids),
             "selected_unit_count": len(selected_by_id),
             "returned_unit_count": len(rows),
             "complete": True,
@@ -414,57 +428,102 @@ def _empty_production():
     }
 
 
-def _production(tx, unit_ids, day):
+def _group_expression(alias, unit, when):
+    # 旧NULL仅从有依据的有效区间派生；已冻结UNPROVEN仍不归入任一组。
+    return (
+        f"CASE WHEN {alias}.group_context_basis IS NULL THEN farm.unit_group_at({unit},{when}) "
+        f"ELSE {alias}.frozen_group_id END"
+    )
+
+
+def _production(tx, unit_ids, day, group_id=None):
     acl, acl_params = tx.visible_record_sql("b")
+    event_group = _group_expression("l", "c.unit_id", "r.occurred_at")
+    feed_group = _group_expression("gl", "c.unit_id", "r.occurred_at")
     rows = tx.all(
         f"""WITH units AS (SELECT unnest(%s::uuid[]) unit_id),
- cycles AS (SELECT unit_id,count(*) n FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])
- AND state IN ('OPEN','CONFLICT') GROUP BY unit_id),
+ cycles AS (SELECT c.unit_id,count(*) n FROM farm.unit_cycles c
+ JOIN farm.production_units cu ON cu.unit_id=c.unit_id
+ JOIN iot.stations cs ON cs.station_id=cu.station_id
+ WHERE cu.status='ACTIVE' AND cs.status='ACTIVE' AND c.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND (%s::uuid IS NULL OR cu.group_id=%s)
+ AND c.state IN ('OPEN','CONFLICT') GROUP BY c.unit_id),
  events AS (SELECT DISTINCT c.unit_id,r.revision_id FROM farm.production_event_lines l
  JOIN farm.unit_cycles c USING(cycle_id) JOIN farm.record_revisions r ON r.revision_id=l.revision_id
  JOIN farm.business_records b ON b.current_revision_id=r.revision_id
  WHERE l.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
- AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})),
+ AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
+ AND (%s::uuid IS NULL OR ({event_group})=%s)),
  feeds AS (SELECT c.unit_id,sum(u.quantity_kg) kg,count(DISTINCT e.revision_id) feed_event_count FROM farm.material_uses u
  JOIN farm.production_events e USING(revision_id) JOIN farm.unit_cycles c ON c.cycle_id=e.primary_cycle_id
  JOIN farm.business_records b ON b.current_revision_id=e.revision_id
  JOIN farm.record_revisions r ON r.revision_id=e.revision_id
  WHERE e.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
- AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl}) GROUP BY c.unit_id)
+ AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
+ AND (%s::uuid IS NULL OR EXISTS(SELECT 1 FROM farm.production_event_lines gl
+ WHERE gl.revision_id=e.revision_id AND gl.cycle_id=e.primary_cycle_id AND ({feed_group})=%s)) GROUP BY c.unit_id)
  SELECT u.unit_id,coalesce(c.n,0) active_cycle_count,(SELECT count(*) FROM events e WHERE e.unit_id=u.unit_id) today_event_count,
  f.kg today_feed_kg,coalesce(f.feed_event_count,0) today_feed_event_count FROM units u LEFT JOIN cycles c USING(unit_id) LEFT JOIN feeds f USING(unit_id)""",
-        (unit_ids, tx.org, unit_ids, tx.org, unit_ids, day, *acl_params, tx.org, unit_ids, day, *acl_params),
+        (
+            unit_ids,
+            tx.org,
+            unit_ids,
+            group_id,
+            group_id,
+            tx.org,
+            unit_ids,
+            day,
+            *acl_params,
+            group_id,
+            group_id,
+            tx.org,
+            unit_ids,
+            day,
+            *acl_params,
+            group_id,
+            group_id,
+        ),
     )
     return {str(row["unit_id"]): {k: v for k, v in row.items() if k != "unit_id"} for row in rows}
 
 
-def _event_count(tx, unit_ids, day):
+def _event_count(tx, unit_ids, day, group_id=None):
     acl, params = tx.visible_record_sql("b")
+    group = _group_expression("l", "c.unit_id", "r.occurred_at")
     return tx.one(
         f"""SELECT count(DISTINCT r.revision_id) n FROM farm.record_revisions r
  JOIN farm.business_records b ON b.current_revision_id=r.revision_id JOIN farm.production_event_lines l USING(revision_id)
  JOIN farm.unit_cycles c USING(cycle_id) WHERE r.organization_id=%s AND c.unit_id=ANY(%s::uuid[])
- AND r.operation<>'VOID' AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})""",
-        (tx.org, unit_ids, day, *params),
+ AND r.operation<>'VOID' AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
+ AND (%s::uuid IS NULL OR ({group})=%s)""",
+        (tx.org, unit_ids, day, *params, group_id, group_id),
     )["n"]
 
 
-def _photos(tx, unit_ids, day, company):
+def _photos(tx, unit_ids, day, company, group_id=None):
+    group = _group_expression("a", "a.unit_id", "pc.effective_capture_at")
     rows = tx.all(
-        """SELECT a.unit_id,count(*) FILTER(WHERE fd.capture_local_date=%s) today_count,
+        f"""SELECT a.unit_id,count(*) FILTER(WHERE fd.capture_local_date=%s) today_count,
  count(*) FILTER(WHERE a.state='UNASSIGNED') unarchived_count FROM farm.photo_records p
  JOIN farm.business_records b USING(record_id) JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
  JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+ JOIN farm.photo_content_revisions pc ON pc.revision_id=b.current_revision_id
  LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
  WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.state<>'RETRACTED'
- AND (%s OR a.unit_id=ANY(%s::uuid[])) GROUP BY a.unit_id""",
-        (day, tx.org, company, unit_ids),
+ AND (%s OR a.unit_id=ANY(%s::uuid[])) AND (%s::uuid IS NULL OR ({group})=%s)
+ GROUP BY a.unit_id""",
+        (day, tx.org, company, unit_ids, group_id, group_id),
     )
     return (
         {str(r["unit_id"]): r["today_count"] for r in rows},
         {
             "state": "AVAILABLE",
             "today_count": sum(r["today_count"] for r in rows),
+            "aggregation_basis": "OCCURRENCE_GROUP"
+            if group_id
+            else "COMPANY_PHOTOS"
+            if company
+            else "SELECTED_UNITS",
+            "unproven_group_excluded": bool(group_id),
             "unarchived_count": sum(r["unarchived_count"] for r in rows),
         },
     )
@@ -489,7 +548,7 @@ def _inventory(tx, permissions, whole_company, selected, selected_station):
     }
 
 
-def _review(tx, permissions, unit_ids, whole_company, station_ids):
+def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None):
     if not permissions & {"production.read", "inventory.read", "photos.read"}:
         return unavailable(pending_count=None, discrepancy_count=None)
     acl, params = tx.visible_record_sql("b")
@@ -522,6 +581,53 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids):
         station_ids,
         unit_ids,
     ]
+    if group_id:
+        production_group = _group_expression("sl", "sc.unit_id", "sr.occurred_at")
+        photo_group = _group_expression("sa", "sa.unit_id", "pc.effective_capture_at")
+        inventory_group = _group_expression(
+            "si", "coalesce(ra.to_unit_id,ri.recipient_unit_id,si.recipient_unit_id)", "sr.occurred_at"
+        )
+        allocation_group = _group_expression("sm", "sm.to_unit_id", "sr.occurred_at")
+        effective = "sr.revision_id=CASE WHEN r.operation='VOID' THEN r.supersedes_revision_id ELSE b.current_revision_id END"
+        selection = f"""(EXISTS(SELECT 1 FROM farm.production_event_lines sl
+ JOIN farm.unit_cycles sc USING(cycle_id) JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
+ WHERE sr.record_id=b.record_id AND ({effective}) AND sc.unit_id=ANY(%s::uuid[])
+ AND ({production_group})=%s)
+ OR EXISTS(SELECT 1 FROM farm.photo_records sp JOIN farm.photo_assignment_revisions sa ON sa.photo_id=sp.photo_id
+ JOIN farm.photo_content_revisions pc ON pc.revision_id=b.current_revision_id
+ WHERE sp.record_id=b.record_id AND sa.assignment_id=CASE WHEN r.operation='VOID' THEN
+  (SELECT old.assignment_id FROM farm.photo_assignment_revisions old WHERE old.photo_id=sp.photo_id
+   AND old.state<>'RETRACTED' ORDER BY old.assignment_version DESC LIMIT 1) ELSE sp.current_assignment_id END
+ AND sa.unit_id=ANY(%s::uuid[]) AND ({photo_group})=%s)
+ OR EXISTS(SELECT 1 FROM farm.inventory_line_versions si JOIN farm.record_revisions sr ON sr.revision_id=si.revision_id
+ LEFT JOIN farm.inventory_line_versions ri ON ri.line_id=si.return_issue_line_id
+  AND ri.revision_id=si.return_issue_revision_id AND ri.organization_id=si.organization_id
+ LEFT JOIN farm.material_allocations ra ON ra.allocation_id=si.return_allocation_id
+  AND ra.revision_id=si.return_allocation_revision_id AND ra.organization_id=si.organization_id
+ WHERE sr.record_id=b.record_id AND ({effective})
+ AND (si.recipient_unit_id=ANY(%s::uuid[]) OR si.recipient_group_id=%s
+  OR (si.return_allocation_id IS NOT NULL AND ra.to_unit_id=ANY(%s::uuid[]))
+  OR (si.return_allocation_id IS NULL AND (ri.recipient_unit_id=ANY(%s::uuid[]) OR ri.recipient_group_id=%s)))
+ AND coalesce(si.recipient_group_id,
+  CASE WHEN si.group_context_basis IS NULL AND si.return_allocation_id IS NULL THEN ri.recipient_group_id END,
+  ({inventory_group}))=%s)
+ OR EXISTS(SELECT 1 FROM farm.material_allocations sm JOIN farm.record_revisions sr ON sr.revision_id=sm.revision_id
+ WHERE sr.record_id=b.record_id AND ({effective}) AND sm.to_unit_id=ANY(%s::uuid[])
+ AND ({allocation_group})=%s))"""
+        selection_params = [
+            unit_ids,
+            group_id,
+            unit_ids,
+            group_id,
+            unit_ids,
+            group_id,
+            unit_ids,
+            unit_ids,
+            group_id,
+            group_id,
+            unit_ids,
+            group_id,
+        ]
     pending = None
     if "records.review" in permissions and reviewer:
         pending = tx.one(
@@ -536,4 +642,10 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids):
  WHERE d.organization_id=%s AND d.status='OPEN' AND (b.original_author_id=%s OR %s) AND ({acl}) AND {selection}""",
         [tx.org, tx.actor, reviewer, *params, *selection_params],
     )["n"]
-    return {"state": "AVAILABLE", "pending_count": pending, "discrepancy_count": discrepancy}
+    return {
+        "state": "AVAILABLE",
+        "pending_count": pending,
+        "discrepancy_count": discrepancy,
+        "aggregation_basis": "OCCURRENCE_GROUP" if group_id else "SELECTED_RECORDS",
+        "unproven_group_excluded": bool(group_id),
+    }

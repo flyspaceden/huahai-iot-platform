@@ -680,7 +680,11 @@ USING(revision_id) WHERE r.record_id=%s""",
         )
         if not row:
             fail()
-        return effective_photo(row)
+        from .media import cycle_date_context
+
+        photo = effective_photo(row)
+        photo.update(cycle_date_context(self, photo))
+        return photo
 
 
 class PostgresFarmRepository:

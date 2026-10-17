@@ -137,7 +137,7 @@ def cycle_date_issues(cycles, events):
 
 def reconcile_cycle_dates(tx, revision, cycle_ids):
     if not cycle_ids:
-        return
+        return False
     cycles = tx.all(
         """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id IN
         (SELECT unit_id FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=ANY(%s::uuid[]))
@@ -153,9 +153,11 @@ def reconcile_cycle_dates(tx, revision, cycle_ids):
         (tx.org, related_ids),
     )
     issues = cycle_date_issues(cycles, events)
+    changed = False
     for cycle in cycles:
         codes = issues[cycle["cycle_id"]]
         if codes != list(cycle["date_issue_codes"]):
+            changed = True
             tx.execute(
                 """UPDATE farm.unit_cycles SET date_issue_codes=%s,date_issue_revision_id=%s,version=version+1
                 WHERE organization_id=%s AND cycle_id=%s""",
@@ -175,6 +177,7 @@ def reconcile_cycle_dates(tx, revision, cycle_ids):
                 (tx.org, cycle_id, code),
             ):
                 tx.discrepancy(revision, "CYCLE", cycle_id, code)
+    return changed
 
 
 def link(tx, cycle, batch_id, revision, when, basis):
@@ -510,7 +513,7 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
                 batch_id,
             ),
         )
-    reconcile_cycle_dates(tx, revision, touched_cycles)
+    dates_changed = reconcile_cycle_dates(tx, revision, touched_cycles)
     for cycle_id in old_cycles:
         balance = tx.balance(cycle_id)
         for value in (balance["count"], balance["weight_kg"]):
@@ -534,7 +537,7 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             if body.event_type in {"TRANSFER", "SUPPLEMENT"}
             else "ALL_DESTINATIONS_CLOSED",
         )
-    if body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
+    if dates_changed or body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
         from .media import retry_auto_archive
 
         retry_auto_archive(tx)

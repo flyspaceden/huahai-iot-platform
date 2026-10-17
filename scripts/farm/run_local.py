@@ -34,6 +34,39 @@ def local_dsn(role: str) -> str:
     return value
 
 
+def weather_options() -> dict:
+    import json
+
+    from huahai_iot_farm.tencent_weather import TencentCurrentWeather
+
+    def read(name):
+        path = PRIVATE / name
+        if not path.exists():
+            return None
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise RuntimeError("Weather settings must be private, service-owned regular files")
+        if info.st_size > 1_000_000:
+            raise RuntimeError("Weather settings exceed the local limit")
+        return path.read_text().strip()
+
+    key, raw_proofs = read("tencent-weather-key"), read("weather-location-proofs.json")
+    proofs = json.loads(raw_proofs) if raw_proofs else []
+    if not isinstance(proofs, list) or not all(isinstance(proof, dict) for proof in proofs):
+        raise RuntimeError("Weather location proofs must be a list of base-specific objects")
+    index = {(str(proof.get("organization_id")), str(proof.get("station_id"))): proof for proof in proofs}
+    if len(index) != len(proofs) or any(
+        None in (proof.get("organization_id"), proof.get("station_id")) for proof in proofs
+    ):
+        raise RuntimeError("Weather location proofs require unique company and base IDs")
+    return {
+        "weather_provider": TencentCurrentWeather(key=key),
+        "weather_coordinate_proof": lambda station: index.get(
+            (str(station["organization_id"]), str(station["station_id"]))
+        ),
+    }
+
+
 def prepare() -> None:
     from local_admin_fixture import prepare_local_admin
 
@@ -115,7 +148,7 @@ def main() -> None:
         repository = PostgresAdminRepository(connect_factory=admin_connect,
             totp_decryptor=PostgresPgpTotpDecryptor(admin_connect, {"farm-local": material["totp_key"]}))
         farm = FarmService(PostgresFarmRepository(connect), private_storage_root=PRIVATE / "media",
-                           iot_reader=FarmIotReader(connect))
+                           iot_reader=FarmIotReader(connect), **weather_options())
         app = create_admin_app(repository=repository, farm_service=farm,
             function_permission_service=FunctionPermissionService(repository),
             settings=AdminSettings(allowed_origins=frozenset({"http://127.0.0.1:4191", "http://127.0.0.1:4192"}),
@@ -127,7 +160,7 @@ def main() -> None:
         _disable_unimplemented_routes(app, repository.capabilities)
     else:
         app = create_farm_app(connect, private_storage_root=PRIVATE / "media", local_test_mode=True,
-                              iot_reader=FarmIotReader(connect))
+                              iot_reader=FarmIotReader(connect), **weather_options())
     uvicorn.run(app, host="127.0.0.1", port=8942 if args.admin else 8941, access_log=False)
 
 
