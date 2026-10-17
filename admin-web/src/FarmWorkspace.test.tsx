@@ -66,6 +66,21 @@ it('只有负责分配动作但没有成员查看权限时不读取人员目录'
   expect(screen.queryByLabelText('负责单元的公司成员')).not.toBeInTheDocument()
   expect(calls.some(call => call.path.endsWith('/responsibility-resources'))).toBe(false)
 })
+it('只授权换组也可打开独立表单，正文不展开技术档案', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['structure.unit.read', 'structure.group.read', 'structure.station.read', 'structure.unit.move_group'] }, stations: [{ station_id: 'base', name: '本基地' }], groups: [{ group_id: 'g1', station_id: 'base', name: '一组' }, { group_id: 'g2', station_id: 'base', name: '二组' }], units: [{ unit_id: 'pond', station_id: 'base', group_id: 'g1', name: '一号塘', version: 1, updated_at: 'private-technical-time' }] })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' }))
+  fireEvent.click(screen.getByRole('button', { name: '调整管理组', exact: true }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('combobox', { name: '目标管理组' })).toBeVisible()
+  expect(dialog.queryByText('private-technical-time')).not.toBeInTheDocument()
+  expect(dialog.getByText('当前管理组：一组')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '新增生产单元' })).not.toBeInTheDocument()
+})
 it('照片管理查看身份不能更正或撤销他人的照片', async () => {
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
