@@ -1,5 +1,7 @@
 # 农户小程序与物联网整合：本地开发候选
 
+当前收尾见本文末节“最终本地收尾：f01ada0／aeda9e2／0ddfcfa”。下方早期SHA、计数与未验描述均保留其阶段含义，不能覆盖末节的当前状态，也不能把旧原生页面观察套用到新源。
+
 本轮只在新工作区开发、建本机测试库和联调。没有部署、推送、上传微信版本、修改设备或连接生产数据库。旧微信数据不迁移，也不登记鱼和饲料的期初量。
 
 ## 工作区与设计依据
@@ -206,7 +208,7 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 
 上述前轮结束时，关键数据首页只有三项已确认规则与430×932静态原型检查。用户随后确认第四项职责／关注分离并授权全部本地开发，当前产品实现及验证如下；原型本身仍是示例，旧`3c7740a`的35／35页面覆盖不套用本次新源码。
 
-## 关键数据首页增量：897f967／b5d4429与小程序9954722
+## 历史阶段：关键数据首页897f967／b5d4429与小程序9954722
 
 后端新增`overview.py`及组织内`GET /overview`，支持`COMPANY／RESPONSIBLE／FOLLOWING`和基地／组／单元过滤；返回逐模块状态、完整授权集合摘要及单元分页。公司设置为`GET/PUT /overview-settings`，默认41206／41201／41202／41207并从真实数值指标目录选1至12项排序；`GET /responsibility-resources`、`GET/PUT /members/{membership_id}/responsibilities`用于后台分配，`GET/PUT /me/follows`只改本人关注。新增独立动作`members.responsibility_manage`与`overview.configure`，不将职责或关注当作授权。
 
@@ -223,3 +225,57 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 代码已本地提交，精确SHA重新回归均exit 0：小程序 `.local/page-audit/overview-9954722-tests.log`、`overview-9954722-check.log`；后端 `.local/farm-dev/overview-b5d4429-tests.log`及`overview-b5d4429-admin-tests.log`、`overview-b5d4429-admin-types.log`、`overview-b5d4429-admin-build.log`。旧release测试曾因标题静态断言未同步失败，修正断言后使用995日志作为最终结果。本轮UI专用公司有指标／职责／关注及审计写入，未改权限，未新增生产／库存／照片事实；独立PG测试事实另计，不能全局称0写入。没有push、上线、生产迁移或原系统变更，AppID保持用户指定值。指定原生流程与收尾见[小程序首页实现报告](../../huahai-iot-miniapp/docs/关键数据首页本地实现与验证-20261016.md)。
 
 后端精确提交最新9项通过、1条既有警告、12.05秒；后台5文件41例、类型及API构建exit 0。本轮唯一临时编译条目已移除，condition恢复且其他配置保留，tracked工程配置逐字节HEAD、9436无监听；普通编译再次见FOLLOWING，最后手动切COMPANY，终态工作台截图`overview-9954722-final-home.png`。PG只读收据`.local/farm-dev/overview-ui-readonly.json`确认UI原记录v2／`2026-10-16T07:03:20.445000+00:00`／2修订、照片5、职责v1[A,B]、关注v1[C]、指标v2默认四序；这不是全库没变化的证明。
+
+## 历史阶段：c507458／332b096
+
+该阶段完成58项用途的初次对照，补库存反向不足、来源绑定、摘要权限、照片失权清理、模板分组及平台共享模板，并形成025～028候选。当时四增量仅在一次性库演练，天气仍为未接入框架；这些是历史状态，后续确认和日常本机增量见下一节。
+
+## 最终本地收尾：f01ada0／aeda9e2／0ddfcfa
+
+产品源为后端`f01ada0`、后台界面`aeda9e2`（其后后台源未变）、小程序`0ddfcfa`。本轮文档维护未改业务源码或重跑测试；以下引用精确源日志及主流程收据，完整需求映射见[58项对照](../../huahai-iot-miniapp/docs/已确认需求实现与验收对照-20261016.md)。
+
+已确认并实现：管理组归属按实际发生时冻结，换组后的迟到补传仍归原组；管理组统计保留发生时归属，停用塘的已发生事实仍计入。当前塘权限决定可看哪些事实，历史组名不授予其它塘权限。首放日期更正保留原作业及日期矛盾；旧已归档照片保留原归属、普通／异常类别与历史并提示所属轮次日期待核对，新照片在日期边界不能明确时保持未归档。后台照片正文保留关键信息，完整技术资料与三类历史默认折叠、可展开；换组弹窗只显示当前组和独立表单，未放宽写权限。
+
+### 精确源验证
+
+| 层次 | 结果与证据 |
+|---|---|
+| 后端纯测试 | `audit-f01ada0-pure.log`：130通过、1项明确取消选择、1条既有AnyIO警告；不称131项全跑 |
+| 隔离PostgreSQL | 仅增测试的`7bb099c`精确70通过、1条既有警告、87.70秒；`audit-7bb099c-pg-tests.log`包含原68项和P03/P06两组合。产品源码仍f01ada0；前轮68项/80.86秒另保留，不seed canonical |
+| 全新迁移 | `audit-f01ada0-pg-receipt.json`：62份初装、重复跳过62份；测试前主业务0、runtime非superuser／非BYPASSRLS，测试后一次性库已删除；测试产生的合成事实另计 |
+| 后台界面 | `audit-aeda9e2-admin-tests.log`：8文件56例通过；同源types及build日志通过，保留既有large chunk警告 |
+| 小程序 | `.local/page-audit/audit-0ddfcfa-tests.log`：24脚本通过，7组node:test合计74例，另含其它脚本断言；check70JS／46JSON／35路由／42WXML／44WXSS通过 |
+
+新增两例在`tests/farm/test_lineage_remaining_postgres.py`：两来源混入C后死亡/分批捕捞再转D，保留两来源且不分摊死捕；已结束来源迟到补苗进入另一活动轮次，恢复源批次并保原塘结束、原因和差异，原命令重放不重复。该文件独立只读审查无High/Medium。最新`audit-7bb099c-pg-receipt.json`确认62迁移初装及重复跳过、受限角色、测试前业务0、临时库和DSN清理；新增测试未改变产品或日常数据库。
+
+后端日志和收据位于本工程受忽略保护的`.local/farm-dev/`；小程序日志位于对应小程序工作区。曾出现的测试fixture／命令环境和旧可见性断言失败已经修正，最终结论以这里的精确源日志为准，不抹去阶段证据或把它们称为产品线上失败。
+
+### 日常独立本机库与API
+
+025～028已仅增量应用到本任务`127.0.0.1:55461`的`huahai_farm_local_20261015`；不调用prepare／seed，不导入旧微信记录或登记真实期初。4份SQL哈希核对、已有登记拒覆盖、单事务应用与登记、断言失败回滚已受控；收据`audit-local-migration-receipt.json`为PASS。下表仅证明迁移前后这7类计数一致，不代表后续界面演练后的全库仍无变化或所有旧行逐值相同。
+
+| 主事实表 | 迁移前 | 迁移后 |
+|---|---:|---:|
+| business_records | 2291 | 2291 |
+| record_revisions | 2910 | 2910 |
+| photo_records | 423 | 423 |
+| production_event_lines | 1864 | 1864 |
+| inventory_ledger | 298 | 298 |
+| unit_quantity_entries | 1720 | 1720 |
+| production_units | 1179 | 1179 |
+
+027新增1179条当前目录归属观察，仅证明观察时的组，不回填旧生产、库存或照片事实；不是鱼或饲料期初。单事务提交后如需退回旧schema，不能只做git revert代表数据库回退，应由主流程另行核定本机恢复方案。
+
+两个已核匹配工作区的loopback API8941／8942已安全重启至`f01ada0`。`audit-final-runtime-receipt.json`记录两端OpenAPI200，`prepare_or_seed=false`、`schema_changes=false`、`other_processes_touched=false`；迁移与该次进程重启是不同操作。没有变更生产服务或原系统。
+
+### 天气与指定页面
+
+用户确认沿旧腾讯方式，只首页当前温度、湿度、天气与更新时间，不接7日、不存照片。原`config.weather.qqMapKey`已安全复用到受忽略保护的0600后端文件并登记本地密码本；未把Key写入源码、响应或日志，未改旧Key限制、账号权限或购买套餐。公开北京示例一次有Key查询成功：13℃、湿度96%、雨，腾讯时间`2026-10-17T11:10:00+08:00`；`tencent-weather-public-check.json`同时确认公开示例、未发送真实基地位置、未记录凭据值。该示例不写入基地天气页面。真实基地尚无坐标系与原位置绑定证明，实际基地天气继续待该证据，不把演练／北京冒充现场。[天气接入方案](../../huahai-iot-miniapp/docs/基地天气接入方案-20261016.md)
+
+后台新合成公司“需求复核·本地演练”已进行一组→二组的指定操作：旧照片仍显示原一组、已归档NORMAL及日期待核对；关键正文与可展开技术历史分别核对。该公司有测试生产／照片等事实，不能全局声称0写入。
+
+固定iPhone 15 Pro Max、79%／字体16／普通编译／热重载关，已新公司相册→详情看到原组和日期提示，天气基地AX按钮打开后取消；随后切回原UI公司、当前作业仍一号塘。`0ddfcfa`最后普通编译成功，AX和`audit-final-home.png`都显示“本人记录差异0笔”；tracked工程配置逐字节HEAD、private.condition空、9436无监听。工具仍曾偶发不同步，不因本次操作认定根治或新源35页全部状态完成。
+
+`audit-original-ui-readonly.json`确认原UI公司记录仍v2、`2026-10-16T07:03:20.445000+00:00`、2修订、照片5；负责v1[A,B]、关注v1[C]、指标v2默认顺序保持。它仅证明该UI公司资料，不代表全库未因隔离测试改变。
+
+剩余为真实基地位置证据和天气联调、真实微信／真机相机定位与断网补传、现场传感器／预警／AI提供方、PDF按钮自动唤起及需求对照中列明的组合验收。本轮无push、PR、main合并、部署、微信上传／提审／发布、旧数据迁移或原系统修改。
