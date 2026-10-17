@@ -661,6 +661,7 @@ USING(revision_id) WHERE r.record_id=%s""",
         row = self.one(
             """SELECT p.*,b.current_version,b.current_revision_id,b.original_author_id,r.operation,
             a.assignment_version,a.state AS assignment_state,a.method,a.unit_id,a.cycle_id,a.station_id,
+            a.frozen_group_id,a.group_context_basis,fg.name AS frozen_group_name,
             u.name AS unit_name,ac.state AS cycle_state,a.reason AS assignment_reason,c.category_code,c.note,
             c.effective_capture_at,c.time_basis,c.location_override,s.content_type,s.upload_state,
             fd.time_zone,fd.capture_local_date,fd.date_version,fd.station_id AS capture_date_station_id,
@@ -671,6 +672,7 @@ USING(revision_id) WHERE r.record_id=%s""",
             JOIN farm.media_assets s ON s.asset_id=p.asset_id
             LEFT JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
             LEFT JOIN farm.production_units u ON u.unit_id=a.unit_id
+            LEFT JOIN farm.management_groups fg ON fg.group_id=a.frozen_group_id AND fg.organization_id=p.organization_id
             LEFT JOIN farm.unit_cycles ac ON ac.cycle_id=a.cycle_id
             LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
             WHERE p.organization_id=%s AND (p.photo_id=%s OR p.record_id=%s)""",

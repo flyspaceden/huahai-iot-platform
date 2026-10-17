@@ -29,7 +29,7 @@ def isolated_original_clients(request, monkeypatch):
     assert ids["org"] not in {"10000000-0000-4000-8000-000000000001", "ae0a9b35-28aa-4222-a16a-4f1a12d271e1"}
     profiles = {"admin": ids["user"], "farmer": str(uuid4()), "reviewer": str(uuid4())}
     with psycopg.connect(owner_path.read_text().strip()) as c:
-        assert c.info.dbname == "huahai_farm_local_20261015"
+        assert c.info.dbname == "huahai_farm_local_20261015" or c.info.dbname.startswith("huahai_farm_audit_")
         for profile in ["farmer", "reviewer"]:
             c.execute(
                 "INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,%s)",

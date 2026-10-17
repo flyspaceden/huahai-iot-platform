@@ -481,6 +481,7 @@ class TemplateField(Input):
     value_type: Literal["STRING", "NUMBER", "BOOLEAN", "DATE"]
     unit: str | None = Field(default=None, max_length=30)
     required: bool = False
+    section: str | None = Field(default=None, min_length=1, max_length=100)
     event_types: list[
         Literal[
             "STOCK", "SUPPLEMENT", "TRANSFER", "HARVEST", "MORTALITY", "FEED", "CLOSE_CYCLE", "OBSERVATION"
@@ -511,6 +512,12 @@ class TemplateVersion(Command):
     def unique_fields(self):
         if len({f.key for f in self.fields}) != len(self.fields):
             raise ValueError("字段key不可重复")
+        if any(not name.strip() or len(name) > 100 for name in self.sections) or len(set(self.sections)) != len(
+            self.sections
+        ):
+            raise ValueError("字段分组名称须唯一且为1至100字符")
+        if any(field.section and field.section not in self.sections for field in self.fields):
+            raise ValueError("字段所属分组不存在")
         from .formulas import definition_errors
 
         errors = definition_errors([f.model_dump() for f in self.fields])

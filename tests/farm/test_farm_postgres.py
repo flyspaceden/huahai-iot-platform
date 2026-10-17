@@ -1397,7 +1397,8 @@ def test_upload_ticket_expires_and_can_renew_same_asset(clients):
     content = out.getvalue()
     body = {"client_asset_id": str(uuid4()), "content_type": "image/png", "byte_size": len(content)}
     ticket = post(clients["farmer"], "/media/upload-tickets", body)
-    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+    owner = Path(os.environ.get("HUAI_FARM_REHEARSAL_OWNER_DSN_FILE", ROOT / ".local/farm-dev/owner-dsn"))
+    with psycopg.connect(owner.read_text()) as c:
         c.execute(
             "UPDATE farm.media_assets SET upload_expires_at=now()-interval '1 minute' WHERE asset_id=%s",
             (ticket["asset_id"],),

@@ -2,12 +2,19 @@ export function templateFieldRows(value: string) {
   const rows = value.split('\n').map(line => line.trim()).filter(Boolean), keys = new Set<string>()
   if (rows.length > 100) throw new Error('模板最多100个字段。')
   return rows.map((line, index) => {
-    const cells = line.split(/[,，]/).map(part => part.trim()), [key, label, value_type, unit, required] = cells
-    if (cells.length !== 5 || !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) || !label || label.length > 200 || !['STRING', 'NUMBER', 'BOOLEAN', 'DATE'].includes(value_type) || unit.length > 30 || !['是', '否'].includes(required)) throw new Error(`第${index + 1}行请填写5列：英文编号,标签,STRING／NUMBER／BOOLEAN／DATE,单位,是／否。编号须以字母开头，最多64字符。`)
+    const cells = line.split(/[,，]/).map(part => part.trim()), [key, label, value_type, unit, required, section] = cells
+    if (![5, 6].includes(cells.length) || !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) || !label || label.length > 200 || !['STRING', 'NUMBER', 'BOOLEAN', 'DATE'].includes(value_type) || unit.length > 30 || !['是', '否'].includes(required) || (section?.length ?? 0) > 100) throw new Error(`第${index + 1}行请填写5至6列：英文编号,标签,STRING／NUMBER／BOOLEAN／DATE,单位,是／否,分组（可空）。编号须以字母开头，最多64字符。`)
     if (keys.has(key)) throw new Error(`第${index + 1}行字段编号“${key}”重复。`)
     keys.add(key)
-    return { key, label, value_type, unit: unit || null, required: required === '是' }
+    return { key, label, value_type, unit: unit || null, required: required === '是', ...(cells.length === 6 ? { section: section || null } : {}) }
   })
+}
+
+export function templateSections(value: string, fields: Array<{ section?: unknown }>) {
+  const sections = value.split('\n').map(name => name.trim()).filter(Boolean)
+  if (sections.length > 30 || new Set(sections).size !== sections.length || sections.some(name => name.length > 100)) throw new Error('最多30个分组，名称须唯一且不超过100字符。')
+  if (fields.some(field => field.section && !sections.includes(String(field.section)))) throw new Error('字段所属分组不存在，请先添加该分组或清空字段第6列。')
+  return sections
 }
 
 export function preserveTemplateFormulas(rows: ReturnType<typeof templateFieldRows>, previous: Array<Record<string, unknown>>) {

@@ -393,10 +393,14 @@ reviewed_at DESC""",
             "reviews": reviews,
             "allowed_actions": allowed,
             "production_lines": tx.all(
-                "SELECT * FROM farm.production_event_lines WHERE revision_id=%s", (revision["revision_id"],)
+                """SELECT l.*,g.name AS frozen_group_name FROM farm.production_event_lines l
+                LEFT JOIN farm.management_groups g ON g.group_id=l.frozen_group_id AND g.organization_id=l.organization_id
+                WHERE l.revision_id=%s""", (revision["revision_id"],)
             ),
             "inventory_lines": tx.all(
-                "SELECT * FROM farm.inventory_line_versions WHERE revision_id=%s", (revision["revision_id"],)
+                """SELECT l.*,g.name AS frozen_group_name FROM farm.inventory_line_versions l
+                LEFT JOIN farm.management_groups g ON g.group_id=l.frozen_group_id AND g.organization_id=l.organization_id
+                WHERE l.revision_id=%s""", (revision["revision_id"],)
             ),
             "discrepancies": tx.all(
                 "SELECT * FROM farm.record_discrepancies WHERE organization_id=%s AND record_id=%s",
@@ -511,7 +515,7 @@ reviewed_at DESC""",
             for row in tx.all(
                 "SELECT * FROM farm.inventory_line_versions WHERE revision_id=%s ORDER BY line_id", (rid,)
             ):
-                line = {k: v for k, v in row.items() if k not in {"revision_id", "organization_id"}}
+                line = {k: v for k, v in row.items() if k in m.InventoryLine.model_fields}
                 line["quantity_kg"] = str(line["quantity_kg"])
                 lines.append(line)
             return {**base, "document_type": doc["document_type"], "note": doc["note"], "lines": lines}
@@ -553,6 +557,7 @@ reviewed_at DESC""",
             )
             production.apply_reversals(tx, revision)
             warehouse.reverse(tx, old, revision)
+            warehouse.balance_checks(tx, revision)
             if old["record_kind"] == "PHOTO":
                 from .media import void_photo
 
@@ -601,6 +606,16 @@ USING(cycle_id) WHERE p.revision_id=%s""",
                 production.rebuild_lineage(tx, revision)
             if old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
                 production.recompute(tx, revision, batch_ids, "CLOSE_BASIS_REVOKED")
+            production.reconcile_cycle_dates(
+                tx,
+                revision,
+                {
+                    row["cycle_id"] for row in tx.all(
+                        "SELECT DISTINCT cycle_id FROM farm.production_event_lines WHERE revision_id=%s",
+                        (old["current_revision_id"],),
+                    )
+                },
+            )
             response["discrepancies"] = tx.all(
                 "SELECT * FROM farm.record_discrepancies WHERE revision_id=%s", (revision["revision_id"],)
             )

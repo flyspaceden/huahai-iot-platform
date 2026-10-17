@@ -146,26 +146,13 @@ def post(tx, body: m.InventoryDocument, *, old=None, reason=None):
                     "occurred_at": body.occurred_at,
                 },
             )
-            balance = tx.one(
-                """SELECT sum(quantity_delta_kg) AS balance FROM farm.inventory_ledger WHERE organization_id=%s
- AND warehouse_id=%s AND lot_id=%s""",
-                (tx.org, warehouse["warehouse_id"], line.lot_id),
-            )["balance"]
-            if balance < 0:
-                tx.discrepancy(
-                    revision,
-                    "WAREHOUSE",
-                    warehouse["warehouse_id"],
-                    "WAREHOUSE_BALANCE_NEGATIVE",
-                    Decimal(0),
-                    balance,
-                )
         ids.append(line_id)
+    balance_checks(tx, revision)
     response = tx.finish(record_id, revision)
     for line in body.lines:
         if line.return_issue_line_id:
             destination_checks(tx, revision, line.return_issue_line_id)
-    if old:
+    if old and body.document_type == "ISSUE":
         for line in tx.all("SELECT line_id FROM farm.inventory_line_keys WHERE record_id=%s", (record_id,)):
             destination_checks(tx, revision, line["line_id"])
     response["line_ids"] = ids
@@ -176,10 +163,13 @@ def post(tx, body: m.InventoryDocument, *, old=None, reason=None):
 
 
 def reverse(tx, old, revision):
-    for entry in tx.all(
+    entries = tx.all(
         "SELECT * FROM farm.inventory_ledger WHERE revision_id=%s AND effect='APPLY'",
         (old["current_revision_id"],),
-    ):
+    )
+    if entries:
+        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-warehouse:{tx.org}",))
+    for entry in entries:
         tx.insert(
             "inventory_ledger",
             {
@@ -193,6 +183,21 @@ def reverse(tx, old, revision):
                 "reverses_entry_id": entry["entry_id"],
                 "occurred_at": entry["occurred_at"],
             },
+        )
+
+
+def balance_checks(tx, revision):
+    # 更正的冲销和新入账须一起核对，不能把中间负值当成最终差异。
+    for row in tx.all(
+        """SELECT warehouse_id,lot_id,sum(quantity_delta_kg) AS balance
+        FROM farm.inventory_ledger WHERE organization_id=%s AND (warehouse_id,lot_id) IN
+        (SELECT warehouse_id,lot_id FROM farm.inventory_ledger WHERE revision_id=%s)
+        GROUP BY warehouse_id,lot_id HAVING sum(quantity_delta_kg)<0""",
+        (tx.org, revision["revision_id"]),
+    ):
+        tx.discrepancy(
+            revision, "WAREHOUSE", row["warehouse_id"], "WAREHOUSE_BALANCE_NEGATIVE",
+            Decimal(0), row["balance"],
         )
 
 
@@ -268,19 +273,22 @@ def add_uses(tx, body, cycle, revision):
     tx._use_issue_ids = [use.issue_line_id for use in body.feeds]
 
 
-def summary(tx, issue_line_id):
+def summary(tx, issue_line_id, *, for_read=False):
     issue = tx.one(
-        """SELECT l.* FROM farm.inventory_line_versions l JOIN farm.business_records b ON
+        """SELECT l.* FROM farm.inventory_line_versions l JOIN farm.inventory_documents d USING(revision_id)
+        JOIN farm.business_records b ON
 b.current_revision_id=l.revision_id
         JOIN farm.record_revisions r ON r.revision_id=l.revision_id WHERE l.line_id=%s AND
-l.organization_id=%s AND r.operation<>'VOID'""",
+l.organization_id=%s AND d.document_type='ISSUE' AND r.operation<>'VOID'""",
         (issue_line_id, tx.org),
     )
     effective_issue = issue is not None
     if issue is None:
         issue = tx.one(
-            """SELECT * FROM farm.inventory_line_versions WHERE organization_id=%s AND line_id=%s ORDER BY
-revision_id LIMIT 1""",
+            """SELECT l.* FROM farm.inventory_line_versions l
+            JOIN farm.inventory_documents d USING(revision_id)
+            WHERE l.organization_id=%s AND l.line_id=%s AND d.document_type='ISSUE'
+            ORDER BY l.revision_id LIMIT 1""",
             (tx.org, issue_line_id),
         )
         if issue is None:
@@ -308,6 +316,18 @@ b.current_revision_id=l.revision_id
 l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
         (tx.org, issue_line_id),
     )
+    bindings = {a["source_binding_revision_id"] for a in allocations + uses}
+    bindings.update(r["return_issue_revision_id"] for r in returns)
+    source_versions = tx.all(
+        """SELECT * FROM farm.inventory_line_versions WHERE organization_id=%s AND line_id=%s
+        AND revision_id=ANY(%s)""",
+        (tx.org, issue_line_id, list(bindings)),
+    ) if bindings else []
+    source_keys = ("lot_id", "from_warehouse_id", "recipient_group_id", "recipient_unit_id")
+    binding_changed = bool(bindings) and (
+        not effective_issue
+        or any(any(row[key] != issue[key] for key in source_keys) for row in source_versions)
+    )
     issued = issue["quantity_kg"] if effective_issue else Decimal(0)
     allocated = sum((a["quantity_kg"] for a in allocations), Decimal(0))
     used = sum((u["quantity_kg"] for u in uses), Decimal(0))
@@ -327,6 +347,15 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
     )
     if issue["recipient_unit_id"]:
         unit_ids.add(issue["recipient_unit_id"])
+    if for_read:
+        # 更正可跨领用去向；完整摘要须同时有当前及仍被引用的历史去向权限。
+        for source in [issue, *source_versions]:
+            if source["recipient_group_id"]:
+                tx.resource("group", source["recipient_group_id"])
+            if source["recipient_unit_id"]:
+                tx.resource("unit", source["recipient_unit_id"])
+        for unit_id in unit_ids:
+            tx.resource("unit", unit_id)
     units = []
     for unit_id in unit_ids:
         unit_allocations = [a for a in allocations if a["to_unit_id"] == unit_id]
@@ -358,6 +387,7 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
         "group_id": issue["recipient_group_id"],
         "unit_id": issue["recipient_unit_id"],
         "lot_id": issue["lot_id"],
+        "source_binding_changed": binding_changed,
         "issued_kg": issued,
         "allocated_kg": allocated,
         "used_kg": used,
@@ -370,6 +400,8 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
 
 def destination_checks(tx, revision, issue_line_id):
     state = summary(tx, issue_line_id)
+    if state["source_binding_changed"]:
+        tx.discrepancy(revision, "ISSUE_LINE", issue_line_id, "SOURCE_BINDING_CHANGED")
     if state["unused_kg"] < 0:
         tx.discrepancy(
             revision,

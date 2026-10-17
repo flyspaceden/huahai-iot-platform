@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from . import formulas, media, overview, photo_dates, production, warehouse
+from . import formulas, media, overview, photo_dates, production, structure_move, template_catalog, warehouse, weather
 from . import models as m
 from .repository import FarmError, digest, fail, items, serializable
 from .service import FarmService
@@ -119,8 +119,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             },
         )
 
-    def run(request, org, callback, write=False, status=200):
+    def run(request, org, callback, write=False, status=200, platform=False):
         actor = service.context(request, org, write)
+        if platform and (actor.get("platform_super_admin") is not True or not actor.get("admin_user_id")):
+            fail("SCOPE_FORBIDDEN", "仅平台管理员可维护共享模板", 403)
 
         def operation(tx):
             tx.pagination = (
@@ -133,6 +135,39 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
         data = service.run(actor, org, operation)
         return result(request, data, status)
+
+    @router.get("/platform/template-access")
+    def platform_template_access(request: Request):
+        actor = service.context(request)
+        return result(
+            request, {"allowed": actor.get("platform_super_admin") is True and bool(actor.get("admin_user_id"))}
+        )
+
+    @router.get("/platform/templates")
+    def platform_templates(request: Request):
+        return run(request, None, template_catalog.catalog, platform=True)
+
+    @router.post("/platform/templates")
+    def platform_template_create(request: Request, body: m.TemplateCreate):
+        return run(request, None, lambda tx: template_catalog.create(tx, body), True, 201, platform=True)
+
+    @router.get("/platform/templates/{template_id}/versions")
+    def platform_template_versions(request: Request, template_id: UUID):
+        return run(request, None, lambda tx: template_catalog.versions(tx, template_id), platform=True)
+
+    @router.post("/platform/templates/{template_id}/versions")
+    def platform_template_publish(request: Request, template_id: UUID, body: m.TemplateVersion):
+        return run(
+            request, None, lambda tx: template_catalog.publish(tx, template_id, body), True, 201, platform=True
+        )
+
+    @router.get(ORG_PATH + "/weather/stations")
+    def weather_stations(request: Request, organization_id: UUID):
+        return run(request, organization_id, weather.stations)
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather")
+    def station_weather(request: Request, organization_id: UUID, station_id: UUID):
+        return run(request, organization_id, lambda tx: weather.read(tx, station_id))
 
     @router.get(ORG_PATH + "/overview")
     def overview_get(
@@ -985,6 +1020,16 @@ RETURNING *""",
             request, organization_id, lambda tx: formulas.source_preview(tx, unit_id, occurred_at, cycle_id)
         )
 
+    @router.post(ORG_PATH + "/units/{unit_id}/group-moves")
+    def move_unit_group(
+        request: Request, organization_id: UUID, unit_id: UUID, body: structure_move.UnitGroupMove
+    ):
+        return run(request, organization_id, lambda tx: structure_move.move(tx, unit_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/group-moves")
+    def unit_group_history(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: items(structure_move.history(tx, unit_id)))
+
     @router.get(ORG_PATH + "/units/{unit_id}/workspace")
     def workspace(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: service.workspace(tx, unit_id))
@@ -1302,15 +1347,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
     def destination_summary(request: Request, organization_id: UUID, issue_line_id: UUID | None = None):
         def get(tx):
             if issue_line_id:
-                row = tx.one(
-                    """SELECT revision_id FROM farm.inventory_line_versions WHERE organization_id=%s AND line_id=%s
- ORDER BY revision_id LIMIT 1""",
-                    (tx.org, issue_line_id),
-                )
-                if not row:
-                    fail()
-                warehouse.source_issue(tx, issue_line_id, row["revision_id"])
-                return items([warehouse.summary(tx, issue_line_id)])
+                return items([warehouse.summary(tx, issue_line_id, for_read=True)])
             gs, gp = tx.scope_sql("group", "g")
             us, up = tx.scope_sql("unit", "u")
             lines = tx.all(
@@ -1320,7 +1357,14 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
                 AND ((g.group_id IS NOT NULL AND ({gs})) OR (u.unit_id IS NOT NULL AND ({us})))""",
                 (tx.org, *gp, *up),
             )
-            return items([warehouse.summary(tx, row["line_id"]) for row in lines])
+            visible = []
+            for row in lines:
+                try:
+                    visible.append(warehouse.summary(tx, row["line_id"], for_read=True))
+                except FarmError as error:
+                    if error.status not in {403, 404}:
+                        raise
+            return items(visible)
 
         return run(request, organization_id, get)
 

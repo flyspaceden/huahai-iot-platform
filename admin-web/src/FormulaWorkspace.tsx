@@ -4,7 +4,7 @@ import type { FarmPage, FarmResource } from './farmTypes'
 import FormulaDefinition, { blankFormula, type FormulaCompute } from './FormulaDefinition'
 import FormulaPreview from './FormulaPreview'
 
-interface FormulaField { key: string; label: string; value_type: string; unit?: string | null; required?: boolean; event_types?: string[]; compute?: FormulaCompute | null }
+interface FormulaField { key: string; label: string; value_type: string; unit?: string | null; required?: boolean; section?: string | null; event_types?: string[]; compute?: FormulaCompute | null }
 interface TemplateVersion { version: number; fields: FormulaField[]; sections?: string[]; required_attachments?: number }
 const eventLabels: Record<string, string> = { STOCK: '放养／进栏', SUPPLEMENT: '补苗／补栏', TRANSFER: '分塘／转塘', HARVEST: '捕捞／出栏', MORTALITY: '死亡', FEED: '投喂', CLOSE_CYCLE: '结束本轮', OBSERVATION: '观察' }
 interface Validation { valid: boolean; errors: Array<{ field_key: string; reason_code: string; message: string }>; samples: Array<{ field_key: string; calculated_value: string | null; state: string; error_code?: string }>; engine_version: string }

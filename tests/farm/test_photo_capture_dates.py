@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,14 +21,24 @@ PREFIX = "/api/iot/farm/v1"
 @pytest.fixture
 def scene(tmp_path):
     private = ROOT / ".local/farm-dev"
-    if not (private / "owner-dsn").exists():
+    rehearsal_owner = os.environ.get("HUAI_FARM_REHEARSAL_OWNER_DSN_FILE")
+    rehearsal_runtime = os.environ.get("HUAI_FARM_REHEARSAL_RUNTIME_DSN_FILE")
+    assert bool(rehearsal_owner) == bool(rehearsal_runtime), "一次性演练必须同时指定两种受限连接文件"
+    owner_path = Path(rehearsal_owner) if rehearsal_owner else private / "owner-dsn"
+    runtime_path = Path(rehearsal_runtime) if rehearsal_runtime else private / "runtime-dsn"
+    if not owner_path.exists() or not runtime_path.exists():
         pytest.skip("任务专用数据库未配置")
-    owner = (private / "owner-dsn").read_text().strip()
-    runtime = (private / "runtime-dsn").read_text().strip()
+    owner = owner_path.read_text().strip()
+    runtime = runtime_path.read_text().strip()
     for dsn in [owner, runtime]:
         info = conninfo_to_dict(dsn)
-        assert info["dbname"] == "huahai_farm_local_20261015"
+        if rehearsal_owner:
+            assert info["dbname"].startswith("huahai_farm_audit_")
+        else:
+            assert info["dbname"] == "huahai_farm_local_20261015"
         assert info["host"] == "127.0.0.1" and info["port"] == "55461"
+    assert conninfo_to_dict(owner)["dbname"] == conninfo_to_dict(runtime)["dbname"]
+    assert conninfo_to_dict(runtime)["user"] == "huahai_farm_runtime"
     ids = {key: str(uuid4()) for key in ["org", "user", "peer", "a", "b", "ga", "gb", "ua", "ub", "species"]}
     with psycopg.connect(owner) as c:
         c.execute(
@@ -149,7 +160,7 @@ def scene(tmp_path):
             )
         return created["photo_id"]
 
-    return ids, private / "owner-dsn", connect, clients, base, post, photo
+    return ids, owner_path, connect, clients, base, post, photo
 
 
 def test_capture_day_freezes_and_only_explicit_correction_versions_it(scene):

@@ -108,7 +108,7 @@ def test_auto_unknown_base_does_not_guess_and_legacy_stays_unconfirmed_through_r
     pid = photo(AT, latitude=30.001, longitude=120.001, coordinate_system="WGS84", accuracy_m="1")
     legacy, record, revision, assignment = [str(uuid4()) for _ in range(4)]
     with psycopg.connect(owner_path.read_text().strip()) as c:
-        assert c.info.dbname == "huahai_farm_local_20261015"
+        assert c.info.dbname == "huahai_farm_local_20261015" or c.info.dbname.startswith("huahai_farm_audit_")
         c.execute(
             "INSERT INTO farm.business_records(record_id,organization_id,record_kind,original_author_id,current_revision_id,current_version) VALUES(%s,%s,'PHOTO',%s,%s,1)",
             (record, ids["org"], ids["user"], revision),

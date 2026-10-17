@@ -21,7 +21,9 @@ def effective_links(tx, cycle_id, when=None):
     )
 
 
-def cycle_for(tx, cycle_id, unit_id, when, record_id, create=False, close_correction=False):
+def cycle_for(
+    tx, cycle_id, unit_id, when, record_id, create=False, close_correction=False, opening_correction=False
+):
     if cycle_id:
         found = tx.one(
             "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=%s FOR UPDATE",
@@ -33,9 +35,10 @@ def cycle_for(tx, cycle_id, unit_id, when, record_id, create=False, close_correc
             tx.resource("unit", found["unit_id"])
             if unit_id and str(found["unit_id"]) != str(unit_id):
                 fail("VALIDATION_FAILED", "塘期不属于所选单元", 422)
-            if when < found["opened_at"]:
+            correcting_open = opening_correction and found["open_record_id"] == record_id
+            if when < found["opened_at"] and not correcting_open:
                 fail("VALIDATION_FAILED", "作业早于本轮开始", 422)
-            if found["closed_at"] and when > found["closed_at"] and not close_correction:
+            if found["closed_at"] and when > found["closed_at"] and not (close_correction or correcting_open):
                 fail("VALIDATION_FAILED", "普通作业必须实际发生在结束前", 422)
             return found
         if not create or not unit_id:
@@ -76,6 +79,104 @@ def cycle_for(tx, cycle_id, unit_id, when, record_id, create=False, close_correc
     )
 
 
+def change_cycle_start(tx, cycle, revision, when):
+    if cycle["open_record_id"] != revision["record_id"] or cycle["opened_at"] == when:
+        return
+    tx.insert(
+        "cycle_start_revisions",
+        {
+            "organization_id": tx.org,
+            "station_id": cycle["station_id"],
+            "cycle_id": cycle["cycle_id"],
+            "trigger_revision_id": revision["revision_id"],
+            "previous_opened_at": cycle["opened_at"],
+            "opened_at": when,
+        },
+    )
+    tx.execute(
+        "UPDATE farm.unit_cycles SET opened_at=%s,version=version+1 WHERE organization_id=%s AND cycle_id=%s",
+        (when, tx.org, cycle["cycle_id"]),
+    )
+
+
+DATE_ISSUE_CODES = (
+    "EVENT_BEFORE_CYCLE_START", "EVENT_AFTER_CYCLE_END", "CYCLE_START_AFTER_END", "CYCLE_DATE_OVERLAP"
+)
+
+
+def cycle_date_issues(cycles, events):
+    issues = {row["cycle_id"]: set() for row in cycles}
+    cycles = [row for row in cycles if row["state"] != "VOIDED"]
+    by_id = {row["cycle_id"]: row for row in cycles}
+    for cycle in cycles:
+        if cycle["closed_at"] and cycle["opened_at"] > cycle["closed_at"]:
+            issues[cycle["cycle_id"]].add("CYCLE_START_AFTER_END")
+    for event in events:
+        if event["cycle_id"] not in by_id:
+            continue
+        cycle = by_id[event["cycle_id"]]
+        if event["occurred_at"] < cycle["opened_at"]:
+            issues[cycle["cycle_id"]].add("EVENT_BEFORE_CYCLE_START")
+        if cycle["closed_at"] and event["occurred_at"] > cycle["closed_at"]:
+            issues[cycle["cycle_id"]].add("EVENT_AFTER_CYCLE_END")
+    for index, left in enumerate(cycles):
+        for right in cycles[index + 1 :]:
+            if left["unit_id"] != right["unit_id"]:
+                continue
+            if left["closed_at"] and left["opened_at"] > left["closed_at"]:
+                continue
+            if right["closed_at"] and right["opened_at"] > right["closed_at"]:
+                continue
+            if (not left["closed_at"] or right["opened_at"] <= left["closed_at"]) and (
+                not right["closed_at"] or left["opened_at"] <= right["closed_at"]
+            ):
+                issues[left["cycle_id"]].add("CYCLE_DATE_OVERLAP")
+                issues[right["cycle_id"]].add("CYCLE_DATE_OVERLAP")
+    return {key: sorted(value) for key, value in issues.items()}
+
+
+def reconcile_cycle_dates(tx, revision, cycle_ids):
+    if not cycle_ids:
+        return
+    cycles = tx.all(
+        """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id IN
+        (SELECT unit_id FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=ANY(%s::uuid[]))
+        ORDER BY cycle_id FOR UPDATE""",
+        (tx.org, tx.org, list(cycle_ids)),
+    )
+    related_ids = [row["cycle_id"] for row in cycles]
+    events = tx.all(
+        """SELECT DISTINCT l.cycle_id,r.occurred_at FROM farm.production_event_lines l
+        JOIN farm.record_revisions r USING(revision_id)
+        JOIN farm.business_records b ON b.current_revision_id=r.revision_id
+        WHERE l.organization_id=%s AND l.cycle_id=ANY(%s::uuid[]) AND r.operation<>'VOID'""",
+        (tx.org, related_ids),
+    )
+    issues = cycle_date_issues(cycles, events)
+    for cycle in cycles:
+        codes = issues[cycle["cycle_id"]]
+        if codes != list(cycle["date_issue_codes"]):
+            tx.execute(
+                """UPDATE farm.unit_cycles SET date_issue_codes=%s,date_issue_revision_id=%s,version=version+1
+                WHERE organization_id=%s AND cycle_id=%s""",
+                (codes, revision["revision_id"], tx.org, cycle["cycle_id"]),
+            )
+    for cycle_id, codes in issues.items():
+        tx.execute(
+            """UPDATE farm.record_discrepancies SET status='RESOLVED',resolved_by=%s,resolution_revision_id=%s
+            WHERE organization_id=%s AND resource_kind='CYCLE' AND resource_id=%s
+            AND reason_code=ANY(%s::text[]) AND NOT(reason_code=ANY(%s::text[])) AND status='OPEN'""",
+            (tx.actor, revision["revision_id"], tx.org, cycle_id, list(DATE_ISSUE_CODES), codes),
+        )
+        for code in codes:
+            if not tx.one(
+                """SELECT 1 FROM farm.record_discrepancies WHERE organization_id=%s AND resource_kind='CYCLE'
+                AND resource_id=%s AND reason_code=%s AND status='OPEN' LIMIT 1""",
+                (tx.org, cycle_id, code),
+            ):
+                tx.discrepancy(revision, "CYCLE", cycle_id, code)
+
+
 def link(tx, cycle, batch_id, revision, when, basis):
     tx.execute(
         """INSERT INTO
@@ -110,6 +211,12 @@ def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only
     template = validate_template(tx, body)
     primary_id = body.source.cycle_id if body.source else body.cycle_id
     primary_unit = body.source.unit_id if body.source else body.unit_id
+    if old and body.event_type == "STOCK" and not primary_id:
+        original_event = tx.one(
+            "SELECT primary_cycle_id FROM farm.production_events WHERE revision_id=%s",
+            (old["current_revision_id"],),
+        )
+        primary_id = original_event["primary_cycle_id"] if original_event else None
     primary = cycle_for(
         tx,
         primary_id,
@@ -120,6 +227,7 @@ def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only
         close_correction=bool(
             old and old["record_kind"] == "CLOSE_CYCLE" and body.event_type == "CLOSE_CYCLE"
         ),
+        opening_correction=bool(old and old["record_kind"] == "STOCK" and body.event_type == "STOCK"),
     )
     if old and old["record_kind"] != body.event_type:
         fail("VALIDATION_FAILED", "不能改变记录类型", 422)
@@ -176,8 +284,10 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
         },
     )
     affected = set(previous_batches)
+    touched_cycles = set(old_cycles)
 
     def add_line(cycle, direction, count, weight, basis):
+        touched_cycles.add(cycle["cycle_id"])
         line = tx.insert(
             "production_event_lines",
             {
@@ -389,6 +499,18 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             },
         )
     response = tx.finish(record_id, revision)
+    if body.event_type == "STOCK" and old and previous:
+        change_cycle_start(tx, primary, revision, body.occurred_at)
+        tx.execute(
+            """UPDATE iot.production_batches SET start_date=%s,initial_quantity=%s,updated_at=now()
+            WHERE batch_id=%s""",
+            (
+                revision["business_date"],
+                Decimal(body.count) if body.count is not None else None,
+                batch_id,
+            ),
+        )
+    reconcile_cycle_dates(tx, revision, touched_cycles)
     for cycle_id in old_cycles:
         balance = tx.balance(cycle_id)
         for value in (balance["count"], balance["weight_kg"]):

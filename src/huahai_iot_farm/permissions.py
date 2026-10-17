@@ -4,7 +4,7 @@ CATALOG = {
     "company.directory": ["read", "update"],
     "structure.station": ["read", "configure"],
     "structure.group": ["read", "create", "update"],
-    "structure.unit": ["read", "create", "update", "geometry", "point_binding"],
+    "structure.unit": ["read", "create", "update", "move_group", "geometry", "point_binding"],
     "members": [
         "read",
         "join_review",
@@ -37,6 +37,7 @@ CATALOG = {
     "iot.alerts": ["read"],
     "iot.advice": ["read"],
     "iot.knowledge": ["read"],
+    "iot.weather": ["read"],
     "documents": ["create", "read"],
     "counting": ["create", "read"],
 }
@@ -59,6 +60,7 @@ LABELS = {
     "iot.alerts": "预警",
     "iot.advice": "建议",
     "iot.knowledge": "知识",
+    "iot.weather": "基地天气",
     "documents": "PDF整理",
     "counting": "AI点数",
 }
@@ -66,6 +68,7 @@ ACTIONS = {
     "read": "查看",
     "create": "新建",
     "update": "修改",
+    "move_group": "调整所属管理组",
     "configure": "配置",
     "geometry": "维护地理范围",
     "point_binding": "绑定测点",
@@ -195,6 +198,8 @@ def route_permission(path, method):
             return "members.scope_manage"
         return "members." + ("update" if write else "read")
     if resource == "stations":
+        if p[-1] == "weather":
+            return "iot.weather.read"
         if p[-1] == "settings" and write:
             return "structure.station.configure"
         return "iot.alerts.read" if p[-1] in {"alerts", "water-monitor"} else "structure.station.read"
@@ -202,6 +207,8 @@ def route_permission(path, method):
         kind = "group" if resource == "groups" else "unit"
         if resource == "units" and len(p) > 2:
             suffix = "/".join(p[2:])
+            if suffix == "group-moves":
+                return "structure.unit.move_group" if write else "structure.unit.read"
             if suffix in {"workspace", "cycles", "daily-totals", "source-intakes"}:
                 return "production.read"
             if suffix in {"geometry", "geometry-versions"}:
@@ -264,4 +271,6 @@ def route_permission(path, method):
         )
     if resource == "knowledge":
         return "iot.knowledge.read"
+    if resource == "weather":
+        return "iot.weather.read"
     return None
