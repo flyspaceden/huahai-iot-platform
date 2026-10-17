@@ -646,6 +646,7 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None
         "state": "AVAILABLE",
         "pending_count": pending,
         "discrepancy_count": discrepancy,
+        "visibility_scope": "AUTHORIZED_RECORDS" if reviewer else "OWN_RECORDS",
         "aggregation_basis": "OCCURRENCE_GROUP" if group_id else "SELECTED_RECORDS",
         "unproven_group_excluded": bool(group_id),
     }

@@ -147,3 +147,18 @@ def test_photo_only_company_overview_keeps_company_photo_scope_and_hides_product
     assert response["modules"]["production"]["today_feed_kg"] is None
     assert response["modules"]["telemetry"]["state"] == "FORBIDDEN"
     assert response["units"]["items"] == []
+
+
+@pytest.mark.parametrize("reviewer", [False, True])
+def test_discrepancy_count_explicitly_labels_own_or_authorized_records(reviewer):
+    tx = SimpleNamespace(
+        org=uuid4(),
+        actor=uuid4(),
+        visible_record_sql=lambda *_: ("TRUE", []),
+        membership=lambda: {"is_reviewer": reviewer},
+        one=lambda *_: {"n": 0},
+    )
+    result = o._review(tx, {"production.read", "records.review"}, [uuid4()], False, [])
+    assert result["visibility_scope"] == ("AUTHORIZED_RECORDS" if reviewer else "OWN_RECORDS")
+    assert result["discrepancy_count"] == 0
+    assert result["pending_count"] == (0 if reviewer else None)
