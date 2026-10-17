@@ -1,6 +1,6 @@
 # 农户小程序与物联网整合：本地开发候选
 
-当前收尾见本文末节“最终本地收尾：f01ada0／aeda9e2／0ddfcfa”。下方早期SHA、计数与未验描述均保留其阶段含义，不能覆盖末节的当前状态，也不能把旧原生页面观察套用到新源。
+当前进度见末节“2026-10-17补充验收：f01ada0／1ab3358／62cb20b”，最终普通编译、原公司只读基线与运行恢复已核对；只关闭指定本地流程，真实环境边界另列。下方早期SHA、计数与未验描述均保留其阶段含义，不能覆盖末节状态，也不能把旧原生页面观察套用到新源。
 
 本轮只在新工作区开发、建本机测试库和联调。没有部署、推送、上传微信版本、修改设备或连接生产数据库。旧微信数据不迁移，也不登记鱼和饲料的期初量。
 
@@ -204,7 +204,7 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 
 本轮收尾移除本任务35个临时编译条件，恢复condition并保留其他字段；GUI普通编译／指定机型／79%／字体16／热重载关闭，tracked工程配置与HEAD逐字节一致、9436无监听，先前main／GPU true恢复证据另保留。截图前缀为小程序 `.local/page-audit/resume2-*`；批次页首张错误裁切不作证据，后续完整复核与展开编号图才用于确认。工具仍偶发不对齐，原生居中重绘可推进，不认定根治；没有新增生产／库存／照片记录，没有手工重试旧AI。
 
-上一轮因输入间歇无响应未完成重进，主流程另用独立本地PG只读事务SELECT核实：`transaction_read_only=on`，原记录version 2、`2026-10-16T07:03:20.445000+00:00`、数量`500.000`、修订数2，随后rollback，收据在小程序 `.local/page-audit/final-record-readonly.json`。该数据库证据与本轮新增的原生未保存重进证据分别成立。PDF按钮已下载新临时文件5642字节且SHA同合成测试PDF，默认WPS只见首页，SDK即时回调不证明自动唤起已完成；随后经Preview原有对话框手动选择该单文件，实际呈现完整四象限1页，截图在小程序 `.local/page-audit/resume2-pdf-manual-preview.png`。下载及文件可呈现已核实，按钮自动唤起阅读器端到端仍未闭合，未修改默认处理器或PDF产品代码。没有重跑PG测试、全后端或后台23项，也没有上传、提审、发布、修改生产环境或手工新建生产／库存／照片事实。真实微信／真机、滚轮极值、现场设备及AI提供方继续按环境验收，不因35路由观察一并关闭；详细进度见[小程序本轮报告](../../huahai-iot-miniapp/docs/农业科技界面与照片日相册-20261016.md)。
+上一轮因输入间歇无响应未完成重进，主流程另用独立本地PG只读事务SELECT核实：`transaction_read_only=on`，原记录version 2、`2026-10-16T07:03:20.445000+00:00`、数量`500.000`、修订数2，随后rollback，收据在小程序 `.local/page-audit/final-record-readonly.json`。该数据库证据与本轮新增的原生未保存重进证据分别成立。PDF按钮已下载新临时文件5642字节且SHA同合成测试PDF，默认WPS只见首页，SDK即时回调不证明自动唤起已完成；随后经Preview原有对话框手动选择该单文件，实际呈现完整四象限1页，截图在小程序 `.local/page-audit/resume2-pdf-manual-preview.png`。该阶段下载及文件可呈现已核实、按钮自动唤起未闭合；10月17日前驱阶段已补直接自动打开WPS证据，见末节。两个阶段均未修改默认处理器或PDF产品代码。没有重跑PG测试、全后端或后台23项，也没有上传、提审、发布、修改生产环境或手工新建生产／库存／照片事实。真实微信／真机、滚轮极值、现场设备及AI提供方继续按环境验收，不因35路由观察一并关闭；详细进度见[小程序本轮报告](../../huahai-iot-miniapp/docs/农业科技界面与照片日相册-20261016.md)。
 
 上述前轮结束时，关键数据首页只有三项已确认规则与430×932静态原型检查。用户随后确认第四项职责／关注分离并授权全部本地开发，当前产品实现及验证如下；原型本身仍是示例，旧`3c7740a`的35／35页面覆盖不套用本次新源码。
 
@@ -230,7 +230,7 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 
 该阶段完成58项用途的初次对照，补库存反向不足、来源绑定、摘要权限、照片失权清理、模板分组及平台共享模板，并形成025～028候选。当时四增量仅在一次性库演练，天气仍为未接入框架；这些是历史状态，后续确认和日常本机增量见下一节。
 
-## 最终本地收尾：f01ada0／aeda9e2／0ddfcfa
+## 历史本地收尾：f01ada0／aeda9e2／0ddfcfa
 
 产品源为后端`f01ada0`、后台界面`aeda9e2`（其后后台源未变）、小程序`0ddfcfa`。本轮文档维护未改业务源码或重跑测试；以下引用精确源日志及主流程收据，完整需求映射见[58项对照](../../huahai-iot-miniapp/docs/已确认需求实现与验收对照-20261016.md)。
 
@@ -278,4 +278,25 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 
 `audit-original-ui-readonly.json`确认原UI公司记录仍v2、`2026-10-16T07:03:20.445000+00:00`、2修订、照片5；负责v1[A,B]、关注v1[C]、指标v2默认顺序保持。它仅证明该UI公司资料，不代表全库未因隔离测试改变。
 
-剩余为真实基地位置证据和天气联调、真实微信／真机相机定位与断网补传、现场传感器／预警／AI提供方、PDF按钮自动唤起及需求对照中列明的组合验收。本轮无push、PR、main合并、部署、微信上传／提审／发布、旧数据迁移或原系统修改。
+该阶段剩余曾包括PDF按钮自动唤起与组合验收，其中部分已由10月17日下节补充；真实基地位置证据和天气、真实微信／真机相机定位与断网补传、现场设备／AI仍按相应条件验收。本轮无push、PR、main合并、部署、微信上传／提审／发布、旧数据迁移或原系统修改。
+
+## 2026-10-17补充验收：f01ada0／1ab3358／62cb20b
+
+产品后端f01ada0未改，后台当前1ab3358仅增加摘要时间的电脑时区；新增测试候选764df29在全新一次性库83 passed、1条既有warning、107.15秒。`acceptance17-pg-receipt.json`确认62迁移初装、重复按登记跳过62、测试前业务0、运行角色非superuser/非BYPASSRLS、seed=false和deleted=true，临时DSN已清理；日志`acceptance17-pg-tests.log`。历史31ce643的81通过/2失败属于授权关闭的未来到期约束（valid_until须未来）及screens开关测试准备，独审修正后重跑83，不拿失败候选作通过证明；旧7bb099c的70项及f01的68项各自保留版本。
+
+小程序62cb20b的27测试入口、109 Node用例及其它脚本断言通过；check70JS/46JSON/35route/42WXML/44WXSS通过。对应小程序`.local/page-audit/acceptance17-candidate-tests.log`与`acceptance17-candidate-check.log`。4abbeea已包含共享401/加载锁25例及监测显示/401七例；6463aac仅隐藏可选单位null，62cb20b增加选择作业单元的按钮语义，均经独立审查。不把旧0ddfcfa的74例当新源回归，也旧aeda9e2的56项仍属前轮证据。后台1ab3358已独审并完成79文件574例/TS/build:api；只给RecordSummary有效toLocaleString结果附实际电脑时区，不改输入/ISO/业务日或后端。acceptance17-admin-checks-receipt.json记录的是提交前候选，源码SHA与1ab3358一致，测试/TS完整日志未另保留；构建日志acceptance17-admin-build.log保留，既有act/chunk warning不隐藏。
+
+本任务日常独立库新增“页面验收17·本地合成”公司；脚本只在新UUID目录/网关做状态初始化，既有本地身份只新增该公司成员，未改原公司/身份权限。首次preflight因Docker内外端口映射判断写前中止，核新公司0行、归档收据并修正独审后显式重跑成功；不能将后续测试事实称全程零写入。双溶氧4.2/7.1与正式合成预警标明TEST_GENERATOR/TEST_ONLY、SUSPECT/UNVERIFIED、control_eligible=false，不是设备校准或控制ACK。
+
+原生指定15ProMax、79%、字体16普通编译，分层证据如下：
+
+- 32b2fe1：chooseMedia/saveFile合成PNG2912字节；短暂停止8941时原图可预览，普通编译仍同UUID，恢复后原命令同步。新公司只1photo/1receipt，SHA/bytes吻合，ALBUM/UNKNOWN/UNASSIGNED，不借上传日；不代称手机物理断网/相机/GPS。
+- PDF前驱阶段及最终62cb均从真实按钮自动打开WPS完整四色1/1页，新xPB临时文件5642字节/hash匹配此前只读核实asset；最终未重查DBasset，未手动打开/修改默认处理器。本地阅读器缺口已闭合到最终源，非所有组合/手机验收。
+- 4abbeea阶段：原生监测测点1先列4.2/北京时间12:27，切2趋势标题和7.1可见；使用monitor-final-visible与trend-two截图，旧two-probe-home错位图不作完整证明。
+- 62cb20b：原生新作业页v3倒置分组、空单位隐藏已见，表单未提交；false/0由真实Page→HTTP检查。后台真实发布v3，sections倒置而fields/compute/events与v2相同，旧版不改。
+
+受控真实Page→loopback HTTP仅为新公司死亡记录提交1笔更正：旧模板仍v1，系数3预览6而非v3公式的9，记录v1→v2，计算4→6；原人工0/原因/微秒/实际尾数5、塘账95及false/0保留，原生本机存储未改。随后后台指定复核人实际GUI复核内容v2，待复核列表3→2；原生已重读“已生效/已复核”、存量95，旧记录版本2/模板1、原分组/数5/计算6/人工0及原因可见。保存由Page→HTTP完成，原生仅重读，不能写成鼠标原生点击保存。
+
+本机CGWindow真实bounds/ID辅助和AX焦点守卫已独审，首次phone准确截图成功，rawclick后退可用，Cua语义滚动可见；AX导航后仍偶有旧帧，Quartz rawscroll未证实滚动，不称彻底修复。SDK9436曾wildcard监听，立即关闭并CLI普通重开，未测业务，配置字节未改；未改vendor/系统权限/原helper。
+
+收据及截图索引见[补充验收报告](../../huahai-iot-miniapp/docs/本地补充验收-20261017.md)，包括本工程`acceptance17-template-ui-receipt.json`、`acceptance17-review-saved.png`及小程序照片/PDF/Page→HTTP收据。最终62cb普通编译成功（LaunchTime2392ms、15ProMax71%/font16/热重载关），恢复原UI公司/一号塘/公司总览/本人差异0，旧AI待同步1未处理。acceptance17-final-readonly.json为COMPLETE/transaction_read_only=on/rollback：原UI v2/原微秒/2修订/5照片/负责v1[A,B]/关注v1[C]/指标v2逐项保持，新公司v2/模板1/死亡5/计算6/人工0/VERIFIED/塘账95匹配PageHTTP。1ab后台GUI已看见VERIFIED、5/6/0及发生接收时间America/New_York，使用acceptance17-review-final-timezone-visible.png完整图，浏览器恢复公司管理员/原公司/生产概览。小程序final-runtime COMPLETE确认配置逐字节beforeSDK和trackedHEAD、private.condition空、9436无监听，8941/8942 OpenAPI与4191均200；使用final62-home及AX，不用旧commonfinal-home错裁切图。真实微信、真机物理断网/拍照/GPS、现场设备/预警/AI及真实基地位置与天气仍另验；无push/PR/main合并/部署/微信上传或原系统修改。
