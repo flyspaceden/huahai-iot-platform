@@ -67,6 +67,36 @@ def weather_options() -> dict:
     }
 
 
+def wechat_options() -> dict:
+    import json
+
+    from huahai_iot_farm.wechat_auth import WechatCodeExchange
+
+    path = PRIVATE / "wechat-login.json"
+    if not path.exists() and not path.is_symlink():
+        return {}
+    info = path.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_mode & 0o077
+        or info.st_size > 4096
+    ):
+        raise RuntimeError("WeChat settings must be small, private, service-owned regular files")
+    try:
+        values = json.loads(path.read_text())
+        if (
+            not isinstance(values, dict)
+            or set(values) != {"appid", "app_secret"}
+            or values["appid"] != "wx3532523752fe7543"
+        ):
+            raise ValueError("Invalid settings")
+        exchange = WechatCodeExchange(appid=values["appid"], app_secret=values["app_secret"])
+    except (ValueError, TypeError, UnicodeError):
+        raise RuntimeError("WeChat settings are invalid or do not match this local mini-program") from None
+    return {"wechat_code_exchange": exchange}
+
+
 def prepare() -> None:
     from local_admin_fixture import prepare_local_admin
 
@@ -148,7 +178,7 @@ def main() -> None:
         repository = PostgresAdminRepository(connect_factory=admin_connect,
             totp_decryptor=PostgresPgpTotpDecryptor(admin_connect, {"farm-local": material["totp_key"]}))
         farm = FarmService(PostgresFarmRepository(connect), private_storage_root=PRIVATE / "media",
-                           iot_reader=FarmIotReader(connect), **weather_options())
+                           iot_reader=FarmIotReader(connect), **weather_options(), **wechat_options())
         app = create_admin_app(repository=repository, farm_service=farm,
             function_permission_service=FunctionPermissionService(repository),
             settings=AdminSettings(allowed_origins=frozenset({"http://127.0.0.1:4191", "http://127.0.0.1:4192"}),
@@ -160,7 +190,7 @@ def main() -> None:
         _disable_unimplemented_routes(app, repository.capabilities)
     else:
         app = create_farm_app(connect, private_storage_root=PRIVATE / "media", local_test_mode=True,
-                              iot_reader=FarmIotReader(connect), **weather_options())
+                              iot_reader=FarmIotReader(connect), **weather_options(), **wechat_options())
     uvicorn.run(app, host="127.0.0.1", port=8942 if args.admin else 8941, access_log=False)
 
 
