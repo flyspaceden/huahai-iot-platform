@@ -236,3 +236,15 @@
 - [ ] 真实微信/真机相机GPS与物理断网、现场设备与AI/真实基地位置及天气按环境另验，不沿用旧35路由为当前全状态。
 
 详细分层收据、失败阶段与准确截图见[本地补充验收](../huahai-iot-miniapp/docs/本地补充验收-20261017.md)和[58项对照](../huahai-iot-miniapp/docs/已确认需求实现与验收对照-20261016.md)。只有新合成公司和一次性库写测试事实，未改原UI生产记录，不全局称零写入；仍未push/PR/main合并/部署/微信上传或改原系统。
+
+## 后续微信接入（d53f4c0／18bdf09，本地就绪、待凭据后实登）
+
+- [x] 后端WechatCodeExchange+本地runner只读ignored PRIVATE/wechat-login.json，当前UID/regular/0600/≤4096、仅appid/app_secret键且AppID固定；无配置503零外呼，pending.json不加载，旧测试入口保留，微信身份不绑演练用户/不给公司权限。
+- [x] d53f4c0新60+旧天气配置7合计67 PASS/1 warning/1.39s；mini18bdf09只新增test/pkg，原JS62cb20b，完整28入口113用例及其它断言/check70/46/35/42/44通过，测试未调用真实微信。历史83/109/574不套新。
+- [x] d53精确84新库PG PASS/1 warning/115.18s，62初装+重复登记skip62、受限角色、测试前0/无seed、临时库与新DSN清理；原83+adapter真实ASGI/PG但官方HTTP仅fake1例，不当实登。TLSv1.3/证书验证仅握手PASS，未发HTTP/凭据/code。
+- [x] 受审helper仅重启本任务两API到d53，新PID8941/88928、8942/88978，GET OpenAPI200/PID原子更新；runtime COMPLETE/BOTH_APIS_READY、secret_configured=false/noProbe/noPrepare/noSchemaChange。新SELECT-only/rollback原基线与company17逐项不变。首次C-locale中文路径转义preflight拒绝未调用main/kill/建artifact，局部UTF-8元数据修正后成功，守卫未放宽。
+- [ ] 真正Wx交换/入司权限待AppSecret；仅尝试My导航未退出，未认证/申请，不发fakecode POST、不读窗口私密文件，不称新原生负例/恢复UI，避免抢填写焦点。
+- [ ] 用户在忽略0600 pending文件填现有AppSecret，由主任务校验激活，不聊内发送/不重置；当前pending_secret_filled=false/active_config_exists=false，未启用配置或改密码本，AppID正确不当Secret有效。开发者工具主按钮wx.login可在本机localTest/1278941开始，实际交换待凭据，不必先等物理手机或远程部署。
+- [ ] 真实微信平台code交换及身份/公司边界实际验收，物理相机/GPS/断网与现场设备/AI/基地天气分别另验。无上线/原系统改变。
+
+该接入准备不改此前已闭合本地原生/只读基线的历史证据；新运行事实另收口，见[补充报告](../huahai-iot-miniapp/docs/本地补充验收-20261017.md)末节。
