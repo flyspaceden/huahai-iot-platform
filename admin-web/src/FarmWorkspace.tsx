@@ -67,7 +67,7 @@ function Facts({ value, names, depth = 0 }: { value: unknown; names: Map<string,
 }
 function RecordSummary({ value, names }: { value: Row; names: Map<string, string> }) {
   const record = value.record as Row ?? {}, revision = value.current_revision as Row ?? {}, payload = value.payload as Row ?? {}
-  const time = (input: unknown) => input ? new Date(str(input)).toLocaleString() : '未提供'
+  const time = (input: unknown) => input ? new Date(str(input)).toLocaleString() + (Number.isFinite(new Date(str(input)).getTime()) ? `（电脑时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}）` : '') : '未提供'
   const named = (id: unknown, provided?: unknown) => provided ?? names.get(str(id)) ?? '名称未提供'
   const amount = (row: Row) => ({ ...(row.count !== null && row.count !== undefined ? { 数量: row.count } : {}), ...(row.weight_kg !== null && row.weight_kg !== undefined ? { '人工重量（公斤）': row.weight_kg } : {}), ...(row.quantity_kg !== undefined ? { '公斤': row.quantity_kg } : {}), ...(row.measurement_basis ? { 数量依据: row.measurement_basis } : {}) })
   const lines = [...(value.inventory_lines as Row[] ?? []), ...(value.production_lines as Row[] ?? [])].map(row => ({ ...(row.unit_id ? { 生产单元: named(row.unit_id, row.unit_name) } : {}), ...(row.lot_id ? { 饲料批号: named(row.lot_id, row.lot_number) } : {}), ...amount(row), ...(row.line_role ? { 行用途: row.line_role } : {}) }))
