@@ -2,6 +2,7 @@ import catalog from '../../src/huahai_iot_admin/data/pathogen_knowledge.json'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { KnowledgeWorkspace, type KnowledgeAssessment } from './PathogenKnowledge'
+import { knowledgeDemo } from './KnowledgeDemo'
 const assessment: KnowledgeAssessment = {
  knowledge_version:catalog.version,status:'review',summary:'发现待复核的环境风险线索',mode:'ENVIRONMENT_REFERENCE',evaluation_mode:'ON_REFRESH',checked_at:new Date().toISOString(),gaps:['尚未绑定养殖品种','标定待核验'],actions:['人工复测水样'],findings:[{id:'p1',kind:'pathogen',title:'候选条件命中',point_id:'a',point_name:'测试测点',pathogen_ids:['ich'],review_status:'REVIEW_REQUIRED',sources:['user-water'],detail:'仅供排查，不表示感染',evidence:[{key:'do',label:'溶解氧',value:3,unit:'mg/L',observed_at:new Date().toISOString(),quality:'SUSPECT',calibration_state:'UNVERIFIED',channel_id:'c',point_id:'a'}]}]
 }
@@ -59,4 +60,41 @@ it('shows nitrogen knowledge and draft warning rules without equipment selection
  fireEvent.click(screen.getByRole('button',{name:'来源与纠错'}))
  expect(screen.getAllByText('表格_20261012.csv').length).toBeGreaterThan(0)
  expect(screen.getAllByText('表格_20261012 (1).csv').length).toBeGreaterThan(0)
+})
+
+it('finds marine velvet under parasites without promoting an image or temperature to a diagnosis',()=>{
+ render(<KnowledgeWorkspace stationName="测试海水基地"/>)
+ expect(screen.getByText('21 个病原档案')).toBeInTheDocument()
+ fireEvent.change(screen.getByLabelText('类别'),{target:{value:'parasite'}})
+ expect(screen.getByText('9 个病原档案')).toBeInTheDocument()
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'海水天鹅绒病'}})
+ const title='眼点淀粉卵甲藻（淀粉卵涡鞭虫／海水天鹅绒病）'
+ expect(screen.getByRole('heading',{name:title})).toBeInTheDocument()
+ expect(screen.getByText(/属于寄生性甲藻，不是病毒/)).toBeInTheDocument()
+ expect(screen.getByText(/蓝色、大小或单幅视频截图均不足以定种/)).toBeInTheDocument()
+ expect(screen.getByText(/未建立或启用温区／月份预警/)).toBeInTheDocument()
+ expect(screen.queryByText('原材料候选温区')).not.toBeInTheDocument()
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'amyloodinium ocellatum'}})
+ expect(screen.getByRole('heading',{name:title})).toBeInTheDocument()
+ fireEvent.change(screen.getByLabelText('类别'),{target:{value:'virus'}})
+ expect(screen.queryByRole('heading',{name:title})).not.toBeInTheDocument()
+ expect(screen.getByText(/没有匹配条目/)).toBeInTheDocument()
+})
+
+it('keeps Amyloodinium knowledge traceable and out of automatic rules and freshwater demo findings',()=>{
+ const entry=catalog.entries.find(e=>e.id==='amyloodinium')!
+ expect(entry.category).toBe('parasite')
+ expect(entry.temperature).toBeNull()
+ expect(entry.sources).toHaveLength(7)
+ expect(entry.sources.every(id=>catalog.sources.some(s=>s.id===id))).toBe(true)
+ const user=catalog.sources.find(s=>s.id==='user-amylo-20261017')!
+ expect(user.sha256).toMatch(/^[a-f0-9]{64}$/)
+ expect(user.status).toContain('非病原检出')
+ expect(user.status).toContain('漳州')
+ expect(JSON.stringify(catalog.reference_rules)).not.toContain('amyloodinium')
+ for(const scenario of knowledgeDemo)for(const step of scenario.steps){
+  expect(step.assessment.knowledge_version).toBe(catalog.version)
+  expect(step.assessment.findings.every(f=>!f.pathogen_ids.includes('amyloodinium'))).toBe(true)
+ }
+ expect([entry.caution,...entry.actions].join(' ')).not.toMatch(/\d+(?:\.\d+)?\s*(?:mg\/L|ppm|毫克\/升)/)
 })

@@ -1,7 +1,7 @@
 {
-  "version": "2026.10.11-r2",
+  "version": "2026.10.17-r1",
   "title": "病毒病菌／寄生虫知识库",
-  "review_status": "知识整理候选版；氨氮资料已分项核验，未发布新增生产阈值或自动处置规则",
+  "review_status": "知识整理候选版；新增淀粉卵甲藻档案及截图/用药纠错，未新增现场触发阈值、自动诊断或处置规则",
   "categories": [
     {
       "id": "parasite",
@@ -154,6 +154,70 @@
       "url": "https://ask.ifas.ufl.edu/publication/FA099",
       "locator": "Water quality；nitrification and alkalinity",
       "reviewed_on": "2026-10-11"
+    },
+    {
+      "id": "user-amylo-20261017",
+      "title": "用户提供：金鲳拉网风险视频截图与配套说明（2026-10-17）",
+      "kind": "用户材料",
+      "filename": "codex-clipboard-bbd3388d-9a8d-4ed9-8509-69d1a93b6593.png",
+      "sha256": "f477c3040a306434e9bb955ff6b197df5e7c3a634c97e0e17a5b5e88bcba6147",
+      "locator": "视频截图及本轮配套文字；未提供原始湿片、倍率、比例尺、染色或采样记录",
+      "status": "待核验线索，非病原检出；截图含漳州标记，不证明阳江出处或7月流行规律",
+      "reviewed_on": "2026-10-17"
+    },
+    {
+      "id": "srac-amylo-2011",
+      "title": "SRAC 4705：Amyloodinium ocellatum, an Important Parasite of Cultured Marine Fish",
+      "kind": "大学水产推广技术资料",
+      "url": "https://srac.msstate.edu/pdfs/Fact%20Sheets/4705%20Amyloodinium%20ocellatum,%20an%20Important%20Parasite%20of%20Cultured%20Marine%20Fish.pdf",
+      "locator": "Francis-Floyd与Floyd，2011-07；PDF第1—4页：病原、生活史、环境耐受、诊断及湿片",
+      "status": "已核对分类、临床和鉴别；境外药物许可及剂量不作为中国食用鱼用药依据",
+      "reviewed_on": "2026-10-17"
+    },
+    {
+      "id": "vt-amylo-2024",
+      "title": "Virginia Cooperative Extension：Getting Acquainted with Amyloodinium ocellatum",
+      "kind": "大学专家审核技术资料",
+      "url": "https://www.pubs.ext.vt.edu/content/pubs_ext_vt_edu/en/600/600-200/600-200.html",
+      "locator": "Smith与Schwarz；600-200/CNRE-39P，2009首发、2024-07复审；What is / Life cycle / Why a problem",
+      "status": "已核对寄生性、三阶段生活史与鳃皮肤损伤；境外处方、FDA说明不直接移入本库处置",
+      "reviewed_on": "2026-10-17"
+    },
+    {
+      "id": "beraldo-amylo-2021",
+      "title": "Beraldo等：Amyloodinium ocellatum（Fish Parasites，第4章）",
+      "kind": "学术开放章节",
+      "url": "https://5mbooks.com/wp-content/uploads/2022/03/Fish-Parasites-Chapter-4-Open-Access.pdf",
+      "locator": "2021；DOI 10.52517.9781789181531.004；PDF第1—2页 Background",
+      "status": "已核对温盐条件差异与生活史；不把通用温区或国外暖季记录当粤西月份阈值，不收录培养步骤",
+      "reviewed_on": "2026-10-17"
+    },
+    {
+      "id": "li-amylo-2022",
+      "title": "Li等：Skin transcriptomic analysis and immune-related gene expression of golden pompano after Amyloodinium ocellatum infection",
+      "kind": "原始研究论文（摘要）",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/35870749/",
+      "locator": "Fish & Shellfish Immunology 128:188—195，2022；PMID 35870749；DOI 10.1016/j.fsi.2022.07.052",
+      "status": "摘要支持原文所称金鲳宿主感染；不证明本站鱼种、截图身份、阳江季节统计或特定疗法",
+      "reviewed_on": "2026-10-17"
+    },
+    {
+      "id": "ifas-copper-fa165",
+      "title": "UF/IFAS FA165：Use of Copper in Marine Aquaculture and Aquarium Systems",
+      "kind": "大学水产用药风险技术资料",
+      "url": "https://ask.ifas.ufl.edu/publication/FA165",
+      "locator": "Basic Copper Chemistry；Copper Toxicity；Environmental Factors",
+      "status": "已核对有效铜形态与pH/盐度/底物等影响及非靶生物风险；不将境外剂量作为金鲳首选方案",
+      "reviewed_on": "2026-10-17"
+    },
+    {
+      "id": "cn-aquatic-drugs-2026",
+      "title": "2026年水产养殖用药明白纸发布说明（省农业农村厅）",
+      "kind": "官方规范用药发布信息",
+      "url": "https://nynct.hlj.gov.cn/nynct/yyytzxx/202609/c00_31972169.shtml",
+      "locator": "2026-09-03发布说明；对应农业农村部渔业渔政管理局等修订的2026年1、2、3号",
+      "status": "核对新版已发布与规范用药要求；本轮未逐项核验金鲳/Amyloodinium具体产品说明书，不能据此开处方",
+      "reviewed_on": "2026-10-17"
     }
   ],
   "entries": [
@@ -712,6 +776,41 @@
         "user-water"
       ],
       "rule_status": "实验室检测对象"
+    },
+    {
+      "id": "amyloodinium",
+      "name": "眼点淀粉卵甲藻（淀粉卵涡鞭虫／海水天鹅绒病）",
+      "latin": "Amyloodinium ocellatum",
+      "category": "parasite",
+      "hosts": "金鲳等海水／咸淡水鱼；属于寄生性甲藻，不是病毒。金鲳研究按原文宿主记录，本站鱼种、土塘或网箱模式须另核验。",
+      "temperature": null,
+      "conditions": [
+        "滋养体寄生鳃和皮肤；生活史包括滋养体、包囊体与游动孢子，需鱼宿主完成，并非靠水体有机质独立繁殖",
+        "带虫鱼、受污染水和器具可传播；密度、温度、盐度及水交换影响风险，应按本塘记录核查",
+        "温度耐受因株系和养殖条件而异；“24～30℃、阳江7／8月高发”暂为用户线索，不设温区或月份自动触发",
+        "鳃受损时即使水中溶氧尚可，也不能排除呼吸障碍；拉网、拥挤和搬运可能叠加应激，须现场评估，不能称“虫多拉网必死”"
+      ],
+      "signs": "摄食下降、擦身、鳃盖运动加快、浮头或聚集增氧区；体表可能灰白／褐色绒雾样，单纯鳃部感染可无明显绒层或白点。不能只凭症状确诊。",
+      "confirmation": "由专业人员进行鳃／皮肤湿片镜检并保存原片、倍率／比例尺、制片介质和采样信息。可见附着的卵圆／梨形滋养体；与刺激隐核虫的纤毛及运动等综合鉴别，必要时补充病原检测。蓝色、大小或单幅视频截图均不足以定种；少量鱼一次阴性不能排除低度感染。",
+      "caution": "用户截图无采样、染色与尺度信息，不确认图中虫体就是本病原，也不建立本站病例。临床呼吸异常时暂缓非必要拉网／转运，由专业人员复核。铜铁合剂、有机碘、过氧化氢及“多维＋护肝”均不作为本条默认处方；不能预设抓鱼前7～10天用药或治疗后3～5／3～7天即可起捕。",
+      "actions": [
+        "出现呼吸急促、浮头或异常死亡时优先核对供氧并联系水生动物诊疗人员，暂缓非必要拉网、挤压或搬运；紧急转移另由现场人员评估。",
+        "按专业采样方案检查鳃、皮肤及可能混合感染；记录宿主、养殖模式、症状、病原负荷与复查结果，不固定抽2～3条即判全塘安全。",
+        "对齐本塘本批次和采样时段，复测溶氧、水温、pH、盐度、实际氨氮与亚硝酸盐；水质传感器不能检出本病原或替代镜检。",
+        "调查苗种、进水和工具接触史，分塘管理器具并及时妥善处理死亡鱼；保持水体管理，不能把改底或增氧当作已清除寄生虫。",
+        "由专业人员按中国现行批准产品说明书核对鱼种、适应证、养殖模式和水化学条件。铜制剂须评估有效铜及非靶生物风险；不照搬境外剂量，不把消毒剂一概称为温和替代药。",
+        "复查病原负荷、呼吸、摄食及水质，记录治疗和休药期；结合鳃恢复与专业评估决定起捕，不按固定等待天数自动放行。"
+      ],
+      "sources": [
+        "user-amylo-20261017",
+        "srac-amylo-2011",
+        "vt-amylo-2024",
+        "beraldo-amylo-2021",
+        "li-amylo-2022",
+        "ifas-copper-fa165",
+        "cn-aquatic-drugs-2026"
+      ],
+      "rule_status": "结构化知识参考；未建立或启用温区／月份预警、自动诊断、投药或起捕放行规则"
     }
   ],
   "metrics": [
@@ -1049,6 +1148,22 @@
         "user-ammonia-guide",
         "user-ammonia-monitoring"
       ]
+    },
+    {
+      "claim": "淀粉卵甲藻是病毒，或截图里深蓝色圆体已完全确诊",
+      "resolution": "Amyloodinium ocellatum为寄生性甲藻，归寄生虫目录；截图颜色和轮廓受制片/染色等影响，须有规范镜检与采样记录。当前图片只作线索，未确诊、未写病例。"
+    },
+    {
+      "claim": "阳江金鲳只在24～30℃和7、8月高发，虫多拉网必死",
+      "resolution": "用户提供的地区、温度与月份说法未获本地连续流行数据支持，截图还含漳州标记。鳃损伤与操作应激可叠加，但不设固定温区/月度触发，也不把拉网死亡当必然结果。"
+    },
+    {
+      "claim": "卵甲藻主要靠水体有机质繁殖，清有机质就能控虫",
+      "resolution": "该病原为专性寄生，需鱼宿主完成生活史；水体/器具传播与养殖管理分别核查。降低残饵和维护水质不能代替病原复查或证明虫已清除。"
+    },
+    {
+      "claim": "铜铁首选、碘/过氧化氢都温和，高有机质必然放大铜毒性，处理后等固定天数即可抓鱼",
+      "resolution": "有效铜受pH、盐度、底物/有机物结合和生物敏感性等共同影响，不能单向推断或据此加量。不同药物须核对中国现行产品、对象与适应证，未核验不设首选/替代处方；起捕需复查病情、恢复与休药要求，不套固定天数。"
     }
   ],
   "references": [
