@@ -7,7 +7,7 @@ import json
 import ssl
 import traceback
 from decimal import Decimal
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPSHandler, ProxyHandler
 
 import pytest
@@ -133,15 +133,16 @@ def test_exact_bytes_wire_and_candidate_are_separate_from_database_authority(tmp
     with pytest.raises(ValidationError):
         row.code_text = "35"
     endpoint, token, body, timeout = calls[0]
-    assert endpoint == ENDPOINTS[api] and token == TOKEN and timeout == 30.0
+    assert endpoint == ENDPOINTS[api] and token == TOKEN and timeout == 180.0
     assert TOKEN not in repr(result) and TOKEN not in json.dumps(body)
     assert "tools" not in body
     if api == "responses":
         assert body["store"] is False and body["instructions"] == pm.PROMPT
+        assert body["max_output_tokens"] == 32768
         image_url = body["input"][0]["content"][0]["image_url"]
     else:
         assert body["enable_thinking"] is False and body["stream"] is False
-        assert body["max_completion_tokens"] == 8192
+        assert body["max_completion_tokens"] == 32768
         image_url = body["messages"][0]["content"][1]["image_url"]["url"]
     assert image_url == "data:image/png;base64," + base64.b64encode(PNG).decode()
 
@@ -182,6 +183,10 @@ def test_invalid_image_or_marker_never_reads_key_marks_or_calls(tmp_path, monkey
         {"model": ""},
         {"key_file": "relative-key"},
         {"max_output_tokens": True},
+        {"max_output_tokens": 1023},
+        {"max_output_tokens": 32769},
+        {"max_output_tokens": 32768.0},
+        {"max_output_tokens": "32768"},
         {"max_output_tokens": 100_000},
     ],
 )
@@ -201,7 +206,7 @@ def test_bailian_uses_only_existing_supported_hosts_models_and_token_field(tmp_p
         model="qwen3-vl-plus",
     )
     extract(adapter)
-    assert calls[0][2]["max_tokens"] == 8192 and "max_completion_tokens" not in calls[0][2]
+    assert calls[0][2]["max_tokens"] == 32768 and "max_completion_tokens" not in calls[0][2]
     with pytest.raises(ValueError):
         provider(tmp_path, api="bailian", model="unreviewed-model")
     with pytest.raises(ValueError):
@@ -211,6 +216,74 @@ def test_bailian_uses_only_existing_supported_hosts_models_and_token_field(tmp_p
             endpoint="https://dashscope-intl.aliyuncs.com" + "/compatible-mode/v1/chat/completions",
             allowed_origin="https://dashscope-intl.aliyuncs.com",
         )
+
+
+@pytest.mark.parametrize("model,field", [
+    ("qwen3.8-flash", "max_completion_tokens"),
+    ("qwen3-vl-plus", "max_tokens"),
+])
+@pytest.mark.parametrize("budget", [1024, 8192, 32768])
+def test_bailian_budget_boundaries_keep_each_supported_models_wire_field(tmp_path, model, field, budget):
+    adapter, calls, _ = provider(tmp_path, api="bailian", model=model, max_output_tokens=budget)
+    extract(adapter)
+    body = calls[0][2]
+    assert body[field] == budget and calls[0][3] == 180.0
+    assert len({"max_output_tokens", "max_completion_tokens", "max_tokens"} & body.keys()) == 1
+
+
+def test_dense_map_result_keeps_all_candidates_within_existing_item_and_response_limits(tmp_path):
+    rows = [item(code_text=f"{number:04d}", source_text=f"{number:04d} 24.500亩") for number in range(1, 201)]
+    response = envelope("bailian", {"items": rows, "uncertainties": []})
+    assert len(json.dumps(response).encode()) < pm.MAX_RESPONSE_BYTES
+    adapter, calls, _ = provider(tmp_path, api="bailian", response=response)
+    result = extract(adapter)
+    assert [row.code_text for row in result.items] == [f"{number:04d}" for number in range(1, 201)]
+    assert len(calls) == 1 and calls[0][2]["max_completion_tokens"] == 32768
+
+
+def test_valid_jpeg_with_trailing_metadata_preserves_original_bytes_and_hash(tmp_path):
+    from PIL import Image
+
+    output = io.BytesIO()
+    Image.new("RGB", (32, 24), "green").save(output, format="JPEG")
+    content = output.getvalue() + bytes(range(24))
+    checksum = hashlib.sha256(content).hexdigest()
+    adapter, calls, _ = provider(tmp_path, api="bailian")
+    marks = []
+    result = adapter.extract(content=content, content_type="image/jpeg", sha256=checksum,
+                             on_attempt_started=lambda: marks.append(1))
+    assert result.image_sha256 == checksum and len(calls) == len(marks) == 1
+    url = calls[0][2]["messages"][0]["content"][1]["image_url"]["url"]
+    assert base64.b64decode(url.split(",", 1)[1]) == content
+
+
+@pytest.mark.parametrize("content", [
+    b"\xff\xd8\xffnot-an-image\xff\xd9metadata",
+    b"\xff\xd8\xfftruncated-image-with-no-end-marker",
+])
+def test_invalid_jpeg_trailer_never_reads_key_or_records_attempt(tmp_path, monkeypatch, content):
+    adapter, calls, _ = provider(tmp_path, api="bailian")
+    monkeypatch.setattr(pm, "protected_model_key", lambda *_: pytest.fail("invalid image must not read key"))
+    marks = []
+    error(lambda: adapter.extract(content=content, content_type="image/jpeg",
+                                   sha256=hashlib.sha256(content).hexdigest(),
+                                   on_attempt_started=lambda: marks.append(1)),
+          "POND_MAP_IMAGE_INVALID", False)
+    assert not calls and not marks
+
+
+def test_jpeg_trailer_oversize_is_rejected_before_decode_or_key(tmp_path, monkeypatch):
+    from PIL import Image
+
+    content = b"\xff\xd8\xff" + b"x" * pm.MAX_IMAGE_BYTES + b"\xff\xd9metadata"
+    adapter, calls, _ = provider(tmp_path, api="bailian")
+    monkeypatch.setattr(Image, "open", lambda *_a, **_k: pytest.fail("oversize image must not decode"))
+    monkeypatch.setattr(pm, "protected_model_key", lambda *_: pytest.fail("oversize image must not read key"))
+    error(lambda: adapter.extract(content=content, content_type="image/jpeg",
+                                   sha256=hashlib.sha256(content).hexdigest(),
+                                   on_attempt_started=lambda: None),
+          "POND_MAP_IMAGE_INVALID", False)
+    assert not calls
 
 
 def test_missing_or_unprotected_key_is_not_started_and_does_not_mark(tmp_path):
@@ -236,16 +309,24 @@ def test_persisted_attempt_marker_must_succeed_before_transport(tmp_path, raises
     assert calls == [] and TOKEN not in "".join(traceback.format_exception(failure))
 
 
-def test_timeout_is_one_started_attempt_with_no_secret_exception_chaining_or_retry(tmp_path):
+@pytest.mark.parametrize("failure_factory,code", [
+    (TimeoutError, "POND_MAP_PROVIDER_TIMEOUT"),
+    (lambda message: URLError(TimeoutError(message)), "POND_MAP_PROVIDER_TIMEOUT"),
+    (URLError, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
+    (OSError, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
+])
+def test_transport_failure_is_one_started_attempt_with_no_secret_exception_chaining_or_retry(
+    tmp_path, failure_factory, code
+):
     calls, marks = [], []
 
     def timeout(*args):
         calls.append(1)
-        raise TimeoutError(TOKEN + base64.b64encode(PNG).decode())
+        raise failure_factory(TOKEN + base64.b64encode(PNG).decode())
 
     adapter, _, _ = provider(tmp_path, transport=timeout)
     failure = error(
-        lambda: extract(adapter, lambda: marks.append(1)), "POND_MAP_PROVIDER_RESULT_UNKNOWN", True
+        lambda: extract(adapter, lambda: marks.append(1)), code, True
     )
     assert len(calls) == len(marks) == 1 and failure.__cause__ is None
     trace = "".join(traceback.format_exception(failure))
@@ -363,7 +444,10 @@ def test_incomplete_refusal_and_unexpected_outputs_fail_safely(tmp_path, respons
 
 
 @pytest.mark.parametrize("kind", ["incomplete", "multiple", "tool-call"])
-def test_bailian_requires_one_complete_plain_assistant_result(tmp_path, kind):
+@pytest.mark.parametrize("model", ["qwen3.8-flash", "qwen3-vl-plus"])
+def test_bailian_requires_one_complete_plain_assistant_result_without_repeating_attempt(
+    tmp_path, kind, model
+):
     response = envelope("bailian")
     if kind == "incomplete":
         response["choices"][0]["finish_reason"] = "length"
@@ -371,8 +455,10 @@ def test_bailian_requires_one_complete_plain_assistant_result(tmp_path, kind):
         response["choices"].append(dict(response["choices"][0]))
     else:
         response["choices"][0]["message"]["tool_calls"] = [{"name": "not permitted"}]
-    adapter, _, _ = provider(tmp_path, api="bailian", response=response)
-    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    adapter, calls, _ = provider(tmp_path, api="bailian", model=model, response=response)
+    marks = []
+    error(lambda: extract(adapter, lambda: marks.append(1)), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == len(marks) == 1
 
 
 @pytest.mark.parametrize("api", ["responses", "bailian"])
@@ -428,14 +514,39 @@ def test_default_transport_disables_proxies_redirects_and_enforces_tls_timeout(m
         return Opener()
 
     monkeypatch.setattr(pm, "build_opener", build)
-    assert pm.bounded_https(ENDPOINTS["responses"], TOKEN, b"{}", 30.0) == b"{}"
-    assert captured[0][1] == 30.0 and captured[0][0].method == "POST"
+    assert pm.bounded_https(ENDPOINTS["responses"], TOKEN, b"{}", pm.TIMEOUT_SECONDS) == b"{}"
+    assert captured[0][1] == 180.0 and captured[0][0].method == "POST"
+
+
+@pytest.mark.parametrize("failure_factory,code", [
+    (TimeoutError, "POND_MAP_PROVIDER_TIMEOUT"),
+    (lambda message: URLError(TimeoutError(message)), "POND_MAP_PROVIDER_TIMEOUT"),
+    (URLError, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
+    (OSError, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
+])
+def test_default_transport_classifies_only_typed_timeouts_without_leaking_or_retrying(
+    monkeypatch, failure_factory, code
+):
+    calls = []
+
+    class Opener:
+        def open(self, *_args, **_kwargs):
+            calls.append(1)
+            raise failure_factory("timed out " + TOKEN)
+
+    monkeypatch.setattr(pm, "build_opener", lambda *_: Opener())
+    failure = error(
+        lambda: pm.bounded_https(ENDPOINTS["responses"], TOKEN, b"{}", pm.TIMEOUT_SECONDS), code, True
+    )
+    assert calls == [1] and failure.__cause__ is None
+    assert TOKEN not in "".join(traceback.format_exception(failure))
 
 
 @pytest.mark.parametrize(
     "status,code",
     [
         (401, "POND_MAP_PROVIDER_AUTH_FAILED"),
+        (403, "POND_MAP_PROVIDER_AUTH_FAILED"),
         (429, "POND_MAP_PROVIDER_RATE_LIMITED"),
         (503, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
     ],

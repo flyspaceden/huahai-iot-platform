@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import math
 import os
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal, Protocol
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
@@ -26,7 +27,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_ITEMS = 500
 PROCESSING_VERSION = "pond-map-v1"
-TIMEOUT_SECONDS = 30.0
+TIMEOUT_SECONDS = 180.0
 _AREA = r"(?:0|[1-9]\d{0,11})(?:\.\d{1,3})?"
 _UNITS = {"亩": "亩", "平方米": "平方米", "㎡": "平方米", "m²": "平方米", "公顷": "公顷"}
 _SHORT = Annotated[str, Field(min_length=1, max_length=256)]
@@ -35,6 +36,7 @@ _TRANSPORT_CODES = frozenset(
         "POND_MAP_PROVIDER_AUTH_FAILED",
         "POND_MAP_PROVIDER_RATE_LIMITED",
         "POND_MAP_PROVIDER_RESULT_UNKNOWN",
+        "POND_MAP_PROVIDER_TIMEOUT",
         "POND_MAP_RESPONSE_TOO_LARGE",
     }
 )
@@ -189,6 +191,13 @@ def bounded_https(endpoint: str, token: str, body: bytes, timeout: float) -> byt
             429: "POND_MAP_PROVIDER_RATE_LIMITED",
         }.get(error.code, "POND_MAP_PROVIDER_RESULT_UNKNOWN")
         raise PondMapProviderError(code, attempt_started=True) from None
+    except (TimeoutError, URLError) as error:
+        code = (
+            "POND_MAP_PROVIDER_TIMEOUT"
+            if isinstance(error, TimeoutError) or isinstance(error.reason, TimeoutError)
+            else "POND_MAP_PROVIDER_RESULT_UNKNOWN"
+        )
+        raise PondMapProviderError(code, attempt_started=True) from None
     except Exception:
         raise PondMapProviderError("POND_MAP_PROVIDER_RESULT_UNKNOWN", attempt_started=True) from None
 
@@ -240,7 +249,7 @@ class PondMapVisionProvider:
         key_file: str | Path,
         approved: bool = False,
         transport: Callable[[str, str, bytes, float], bytes] = bounded_https,
-        max_output_tokens: int = 8192,
+        max_output_tokens: int = 32768,
     ):
         try:
             parsed, origin = urlsplit(endpoint), urlsplit(allowed_origin)
@@ -281,7 +290,7 @@ class PondMapVisionProvider:
                 and Path(key_file).is_absolute()
                 and callable(transport)
                 and type(max_output_tokens) is int
-                and 1024 <= max_output_tokens <= 8192
+                and 1024 <= max_output_tokens <= 32768
             )
         except (KeyError, TypeError, ValueError):
             valid = False
@@ -396,6 +405,27 @@ class PondMapVisionProvider:
         is_jpeg = (
             type(content) is bytes and content.startswith(b"\xff\xd8\xff") and content.endswith(b"\xff\xd9")
         )
+        # 部分正常JPEG在结束标记后带附加信息；严格解码确认，原始字节保持不变。
+        if (
+            not is_jpeg
+            and type(content) is bytes
+            and content_type == "image/jpeg"
+            and len(content) <= MAX_IMAGE_BYTES
+            and content.startswith(b"\xff\xd8\xff")
+            and b"\xff\xd9" in content
+        ):
+            try:
+                from PIL import Image, ImageFile
+
+                if ImageFile.LOAD_TRUNCATED_IMAGES:
+                    raise ValueError("strict JPEG decoding required")
+                with Image.open(io.BytesIO(content), formats=["JPEG"]) as image:
+                    if not 0 < image.width * image.height <= 40_000_000:
+                        raise ValueError("image pixel limit exceeded")
+                    image.load()
+                is_jpeg = True
+            except Exception:
+                is_jpeg = False
         if (
             type(content) is not bytes
             or not 1 <= len(content) <= MAX_IMAGE_BYTES
@@ -420,6 +450,13 @@ class PondMapVisionProvider:
             raw = self.transport(self.endpoint, token, body, TIMEOUT_SECONDS)
         except PondMapProviderError as error:
             code = error.code if error.code in _TRANSPORT_CODES else "POND_MAP_PROVIDER_RESULT_UNKNOWN"
+            raise PondMapProviderError(code, attempt_started=True) from None
+        except (TimeoutError, URLError) as error:
+            code = (
+                "POND_MAP_PROVIDER_TIMEOUT"
+                if isinstance(error, TimeoutError) or isinstance(error.reason, TimeoutError)
+                else "POND_MAP_PROVIDER_RESULT_UNKNOWN"
+            )
             raise PondMapProviderError(code, attempt_started=True) from None
         except Exception:
             raise PondMapProviderError("POND_MAP_PROVIDER_RESULT_UNKNOWN", attempt_started=True) from None

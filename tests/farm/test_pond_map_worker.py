@@ -122,6 +122,7 @@ class ScriptRepository:
         self.runs, self.events, self.payloads, self.committed = [], [], [], []
         self.claimed = None
         self.claim_arguments = []
+        self.claim_parameters = []
 
     def run(self, actor, organization_id, operation, **kwargs):
         self.runs.append((actor, organization_id, kwargs))
@@ -129,8 +130,9 @@ class ScriptRepository:
 
         def one(sql, params=()):
             if "pond_map_claim(" in sql:
-                assert len(params) == 1 and type(params[0]) is bool
+                assert len(params) in {1, 2} and type(params[0]) is bool
                 self.claim_arguments.append(params[0])
+                self.claim_parameters.append(params)
                 name, body = "CLAIM", None
             else:
                 assert "pond_map_transition(" in sql, "unexpected SQL outside scripted protocol"
@@ -378,12 +380,14 @@ def test_durable_attempt_then_save_then_each_apply_reenters_original_auth_chain(
         Reply("CLAIM", h.job),
         Reply("STARTED", started(h.job)),
         Reply("EXTRACTION", saved(h.job)),
+        Reply("CLAIM", None),
         Reply("FINISH", saved(h.job)),
     )
     assert worker.run_once(h.service) is True
     assert h.repo.events.index("commit:STARTED") < h.repo.events.index("outbound")
     assert h.repo.events.index("commit:EXTRACTION") < h.repo.events.index("apply:one")
     assert h.applied == ["one", "two"] and h.repo.events.count("outbound") == 1
+    assert h.repo.claim_parameters == [(True,), (False, h.job["job_id"])]
     creator_runs = [entry for entry in h.repo.runs if entry[0] is not None]
     assert (
         len(creator_runs) == 5
@@ -398,6 +402,38 @@ def test_durable_attempt_then_save_then_each_apply_reenters_original_auth_chain(
     result = next(body for op, body in h.repo.payloads if op == "EXTRACTION")
     assert result["image_sha256"] == SHA and result["processing_version"] == PROCESSING_VERSION
     assert result["items"][0]["code_text"] == "0034" and result["items"][0]["area_value"] == "24"
+    h.repo.assert_complete()
+
+
+@pytest.mark.parametrize("targeted", [False, True])
+def test_long_call_reclaims_only_its_saved_result_and_applies_with_new_lease_without_recharging(
+    tmp_path, monkeypatch, targeted
+):
+    h = setup(tmp_path, monkeypatch)
+    persisted = {**saved(h.job), "apply_state": "PENDING", "lease_until": "2026-10-18T00:00:00+00:00"}
+    resumed = {**persisted, "lease_token": str(uuid4()), "lease_until": "2099-01-01T00:00:00+00:00"}
+
+    def authorize(tx, job):
+        if "EXTRACTION" in h.repo.committed:
+            assert job["lease_token"] == resumed["lease_token"]
+        return h.authorize(tx, job)
+
+    monkeypatch.setattr(worker, "_authorize", authorize)
+    plan(
+        h,
+        Reply("CLAIM", h.job),
+        Reply("STARTED", started(h.job)),
+        Reply("EXTRACTION", persisted),
+        Reply("CLAIM", resumed),
+        Reply("FINISH", resumed),
+    )
+    assert worker.run_once(h.service, job_id=h.job["job_id"] if targeted else None) is True
+    first_claim = (True, h.job["job_id"]) if targeted else (True,)
+    assert h.repo.claim_parameters == [first_claim, (False, h.job["job_id"])]
+    assert h.repo.claim_arguments == [True, False]
+    assert h.repo.events.count("outbound") == 1 and h.repo.committed.count("STARTED") == 1
+    assert h.applied == ["one", "two"]
+    assert h.repo.events.index("commit:EXTRACTION") < h.repo.events.index("apply:one")
     h.repo.assert_complete()
 
 
@@ -439,6 +475,8 @@ def test_started_failure_is_unknown_and_next_empty_claim_does_not_recharge(tmp_p
     assert h.repo.events.count("outbound") == 1 and h.applied == []
     assert all(operation not in {"EXTRACTION", "FINISH"} for operation, _ in h.repo.payloads)
     assert h.repo.payloads[-2][0] == "UNKNOWN"
+    expected_code = "POND_MAP_PROVIDER_TIMEOUT" if kind == "timeout" else "POND_MAP_RESULT_INVALID"
+    assert h.repo.payloads[-2][1] == {"error_code": expected_code}
     h.repo.assert_complete()
 
 
@@ -476,6 +514,7 @@ def test_result_saved_before_revocation_is_held_without_any_apply(tmp_path, monk
         Reply("CLAIM", h.job),
         Reply("STARTED", started(h.job)),
         Reply("EXTRACTION", saved(h.job)),
+        Reply("CLAIM", None),
         Reply("HELD_PERMISSION", saved(h.job)),
     )
     assert worker.run_once(h.service) is True

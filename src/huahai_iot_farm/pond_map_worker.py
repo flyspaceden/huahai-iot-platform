@@ -252,7 +252,15 @@ def run_once(service, *, job_id=None):
         )
         _rpc(service, job, "UNKNOWN" if began else "FAILED_BEFORE_ATTEMPT", {"error_code": code})
         return True
-    return _apply_saved(service, job)
+    # 长调用可能已耗尽租约；只重新领取当前已保存结果，绝不领取新的付费任务。
+    resumed = service.repository.run(
+        None,
+        None,
+        lambda tx: tx.one(
+            "SELECT farm.pond_map_claim(%s,%s) AS value", (False, job["job_id"])
+        )["value"],
+    )
+    return _apply_saved(service, resumed or job)
 
 
 def _apply_saved(service, job):
