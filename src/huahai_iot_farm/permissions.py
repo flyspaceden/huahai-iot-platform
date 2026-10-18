@@ -40,6 +40,7 @@ CATALOG = {
     "iot.weather": ["read"],
     "documents": ["create", "read"],
     "counting": ["create", "read"],
+    "pond_maps": ["upload", "analyze", "resolve", "correct_code"],
 }
 LABELS = {
     "company.directory": "公开申请设置",
@@ -63,6 +64,7 @@ LABELS = {
     "iot.weather": "基地天气",
     "documents": "PDF整理",
     "counting": "AI点数",
+    "pond_maps": "塘图资料与识别",
 }
 ACTIONS = {
     "read": "查看",
@@ -95,6 +97,10 @@ ACTIONS = {
     "submit": "拍照上传",
     "manage_unarchived": "查看未归档照片",
     "rearchive": "更正归属",
+    "upload": "上传图件",
+    "analyze": "识别图件",
+    "resolve": "核对识别结果",
+    "correct_code": "更正已建塘号",
 }
 PERMISSION_CATALOG = [
     {"code": group + "." + action, "group": group, "label": LABELS[group] + " · " + ACTIONS[action]}
@@ -179,6 +185,16 @@ def route_permission(path, method):
     p = tail[1].split("/")
     resource = p[0]
     write = method not in {"GET", "HEAD"}
+    if resource == "pond-maps":
+        if not write:
+            return None
+        return "pond_maps.analyze" if p[-1] == "analysis-jobs" else "pond_maps.upload"
+    if resource == "pond-map-items":
+        # Body-dependent decisions independently require resolve or correct_code
+        # inside the same write transaction.
+        return None
+    if resource == "pond-map-jobs":
+        return None
     if resource == "bootstrap" or resource == "sync":
         return None
     if resource == "permission-resources":

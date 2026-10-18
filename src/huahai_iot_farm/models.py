@@ -310,12 +310,23 @@ class WechatIdentity(Input):
     unionid: str | None = Field(default=None, max_length=200)
 
 
+POND_MAP_MAX_BYTES = 8 * 1024 * 1024
+
+
 class UploadTicket(Input):
     client_asset_id: UUID
     content_type: Literal["image/jpeg", "image/png", "application/pdf"]
     byte_size: int = Field(gt=0, le=20_000_000)
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    purpose: Literal["PHOTO", "ATTACHMENT", "DOCUMENT"] = "PHOTO"
+    purpose: Literal["PHOTO", "ATTACHMENT", "DOCUMENT", "POND_MAP"] = "PHOTO"
+
+    @model_validator(mode="after")
+    def pond_map_image(self):
+        if self.purpose == "POND_MAP" and (
+            self.content_type not in {"image/jpeg", "image/png"} or self.byte_size > POND_MAP_MAX_BYTES
+        ):
+            raise ValueError("塘图仅接受JPEG/PNG，最多8MiB")
+        return self
 
 
 class MediaComplete(Command):

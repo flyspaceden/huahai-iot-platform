@@ -275,11 +275,39 @@ def test_settings_refuse_unsafe_private_files(tmp_path, monkeypatch, kind):
 
 def test_runner_wires_wechat_to_both_real_app_constructors_without_running_main():
     tree = ast.parse((Path(__file__).parents[2] / "scripts/farm/run_local.py").read_text())
+    main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    worker_branches = [
+        node
+        for node in ast.walk(main)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Attribute)
+        and isinstance(node.test.value, ast.Name)
+        and node.test.value.id == "args"
+        and node.test.attr == "pond_map_worker_once"
+    ]
+    assert len(worker_branches) == 1
+    worker = ast.Module(body=worker_branches[0].body, type_ignores=[])
+    worker_calls = [
+        node for node in ast.walk(worker) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    worker_services = [node for node in worker_calls if node.func.id == "FarmService"]
+    assert len(worker_services) == 1
+    unpacked = [key.value for key in worker_services[0].keywords if key.arg is None]
+    assert len(unpacked) == 1
+    assert (
+        isinstance(unpacked[0], ast.Call)
+        and isinstance(unpacked[0].func, ast.Name)
+        and unpacked[0].func.id == "pond_map_options"
+    )
+    assert not {"wechat_options", "weather_options", "prepare"} & {node.func.id for node in worker_calls}
     for name in ["FarmService", "create_farm_app"]:
         calls = [
             node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+            for node in ast.walk(main)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == name
+            and node not in worker_services
         ]
         assert len(calls) == 1
         assert any(

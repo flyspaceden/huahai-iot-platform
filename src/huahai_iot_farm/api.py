@@ -1578,22 +1578,7 @@ AND template_id=%s AND current_version=%s RETURNING *""",
         allowed = service.run(
             actor,
             organization_id,
-            lambda tx: bool(
-                tx.permissions()
-                & {
-                    "photos.submit",
-                    "documents.create",
-                    "counting.create",
-                    "production.stock",
-                    "production.supplement",
-                    "production.transfer",
-                    "production.harvest",
-                    "production.mortality",
-                    "production.feed",
-                    "production.close_cycle",
-                    "production.observation",
-                }
-            ),
+            media.may_upload,
         )
         if not allowed:
             fail("SCOPE_FORBIDDEN", "上传对应功能权限已撤销", 403)
@@ -1608,6 +1593,7 @@ AND upload_state IN ('PENDING','UPLOADED') AND upload_expires_at>now()""",
         )
         if not asset:
             fail("VERSION_CONFLICT", "上传票据不存在、已完成或不可访问", 409)
+        service.run(actor, organization_id, lambda tx: media.require_upload(tx, asset=asset))
         if request.headers.get("content-type", "").split(";")[0] != asset["content_type"]:
             fail("VALIDATION_FAILED", "上传类型与票据不同", 422)
         temporary = service.private_storage_root / (str(asset_id) + "." + secrets.token_hex(8) + ".tmp")
@@ -1617,7 +1603,8 @@ AND upload_state IN ('PENDING','UPLOADED') AND upload_expires_at>now()""",
                 temporary.chmod(0o600)
                 async for chunk in request.stream():
                     size += len(chunk)
-                    if size > asset["byte_size"] or size > media.MAX_BYTES:
+                    limit = m.POND_MAP_MAX_BYTES if asset.get("upload_purpose") == "POND_MAP" else media.MAX_BYTES
+                    if size > asset["byte_size"] or size > limit:
                         fail("VALIDATION_FAILED", "文件超出声明大小", 422)
                     file.write(chunk)
             if size != asset["byte_size"]:
@@ -2037,6 +2024,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
             service.iot_reader(actor, str(organization_id), None, "knowledge", dict(request.query_params)),
         )
 
+    from .pond_map_api import install as install_pond_maps
+
+    install_pond_maps(router, run, service)
     app.include_router(router)
     app.state.farm_service = service
     return app

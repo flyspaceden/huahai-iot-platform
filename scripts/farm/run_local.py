@@ -97,6 +97,28 @@ def wechat_options() -> dict:
     return {"wechat_code_exchange": exchange}
 
 
+def pond_map_options() -> dict:
+    import json
+
+    from huahai_iot_farm.pond_map_provider import PondMapVisionProvider
+
+    path = PRIVATE / "pond-map-provider.json"
+    if not path.exists() and not path.is_symlink():
+        return {}
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077 or info.st_size > 8192):
+        raise RuntimeError("Pond-map settings must be small, private, service-owned regular files")
+    try:
+        values = json.loads(path.read_text())
+        if not isinstance(values, dict) or set(values) != {"api", "endpoint", "allowed_origin", "model", "approved"}:
+            raise ValueError("Invalid settings")
+        provider = PondMapVisionProvider(**values, key_file=PRIVATE / "pond-map-provider-key")
+    except (ValueError, TypeError, UnicodeError):
+        raise RuntimeError("Pond-map provider settings are invalid or unapproved") from None
+    return {"pond_map_provider": provider}
+
+
 def prepare() -> None:
     from local_admin_fixture import prepare_local_admin
 
@@ -152,7 +174,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true", help="Explicitly install schema and test-only directory fixtures")
     parser.add_argument("--admin", action="store_true", help="Run combined local IAM and farm APIs on port 8942")
+    parser.add_argument("--pond-map-worker-once", action="store_true", help="Explicit one-step map worker; never starts a daemon")
     args = parser.parse_args()
+    if args.pond_map_worker_once and (args.prepare or args.admin):
+        parser.error("Map worker cannot be combined with --prepare or --admin")
     if args.prepare:
         prepare()
         return
@@ -164,6 +189,15 @@ def main() -> None:
         role = connection.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
         if role != (False, False):
             raise RuntimeError("Local API role must not bypass row security")
+    if args.pond_map_worker_once:
+        from huahai_iot_farm import FarmService, PostgresFarmRepository
+        from huahai_iot_farm.pond_map_worker import run_once
+
+        service = FarmService(PostgresFarmRepository(connect), private_storage_root=PRIVATE / "media",
+                              **pond_map_options())
+        processed = run_once(service)
+        print("Pond-map worker explicit single step complete; processed:", processed)
+        return
     if args.admin:
         import json
 
@@ -178,7 +212,7 @@ def main() -> None:
         repository = PostgresAdminRepository(connect_factory=admin_connect,
             totp_decryptor=PostgresPgpTotpDecryptor(admin_connect, {"farm-local": material["totp_key"]}))
         farm = FarmService(PostgresFarmRepository(connect), private_storage_root=PRIVATE / "media",
-                           iot_reader=FarmIotReader(connect), **weather_options(), **wechat_options())
+                           iot_reader=FarmIotReader(connect), **weather_options(), **wechat_options(), **pond_map_options())
         app = create_admin_app(repository=repository, farm_service=farm,
             function_permission_service=FunctionPermissionService(repository),
             settings=AdminSettings(allowed_origins=frozenset({"http://127.0.0.1:4191", "http://127.0.0.1:4192"}),
@@ -190,7 +224,7 @@ def main() -> None:
         _disable_unimplemented_routes(app, repository.capabilities)
     else:
         app = create_farm_app(connect, private_storage_root=PRIVATE / "media", local_test_mode=True,
-                              iot_reader=FarmIotReader(connect), **weather_options(), **wechat_options())
+                              iot_reader=FarmIotReader(connect), **weather_options(), **wechat_options(), **pond_map_options())
     uvicorn.run(app, host="127.0.0.1", port=8942 if args.admin else 8941, access_log=False)
 
 

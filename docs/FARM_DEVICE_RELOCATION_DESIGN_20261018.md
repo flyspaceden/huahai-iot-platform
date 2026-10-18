@@ -38,6 +38,27 @@
 
 另外，当前网关绑定变更受[MQTT 请求冻结保护](../sql/postgresql/mqtt/006_request_approval.sql)约束，存在 APPROVED/APPLYING 请求时会拒绝 station/node 变更。投喂控制在 [phase4_repository.py](../src/huahai_iot_admin/phase4_repository.py) 校验真实来源、GOOD、有效标定、基地/批次、活动网关/node 与安全锁。新移动模块必须并入这些已有约束，不能越过它们直接更新目录。
 
+### 2.1 既有塘档案与分布图
+
+用户已补充确认：**塘编号在基地内唯一，不同基地可以重复**，与现有 `UNIQUE(station_id,code)` 一致，不需为此修改唯一约束。本次分布图按一个公司、一个基地理解，图本身已有塘编号和面积；没有确认另有表格，后续整理不能以提供 Excel 为前提。图上的色块或“农场队”等文字不直接认定为管理组或新增组织层级。
+
+用户进一步明确，要由**平台后台原生读取各公司/基地上传的分布图并识别建档**，不是每次把图交给人工或本次助手处理。目标流程是“选择公司/基地→上传原图→自动识别塘号、面积及原图位置→展示识别清单并匹配/新建正式塘档案”；下表保留当时尚未实现的基线调查。用户已确认：清晰无冲突的直接建档，模糊或冲突项待核对；同基地同编号面积不同则保留原档案，由有权限的人确认更正。实现与分层验证见[基地分布图专项](FARM_POND_MAP_RECOGNITION_20261018.md)。
+
+识别结果须保留原图证据和待核问题，模糊编号、面积及未知管理组不猜值。主任务记录的可辨示例为34号24亩、35号28亩、基地总3768亩；这里只说明资料口径，不代表已导入或逐塘合计已校验。基地总面积不拆摊到塘，也不当作某一塘面积；自动识别的图上位置只用于图内证据定位，不是经纬度。编号保留字符串含义，实际关联始终使用稳定 `unit_id`，不以名称、图上位置或编号单独替代身份。
+
+本节差异检查基于后端 `cde040d`、小程序 `606c069` 的只读源码，不是新增功能验收：
+
+| 项目 | 现状及需补齐的范围 |
+|---|---|
+| 正式塘档案 | [001_farm.sql](../sql/postgresql/farm/001_farm.sql) 的 `farm.production_units` 已有公司/基地/管理组、`name/code/area_value/area_unit`；面积为三位小数，没有专用 `area_mu` 字段，现单位为自由文本。`iot.aquaculture_units` 是 `TEST_GENERATOR/TEST_ONLY` 展演域，不能拿来承载本次正式塘册。 |
+| 字段维护 | [UnitCreate/MetadataPatch](../src/huahai_iot_farm/models.py)、[create_catalog](../src/huahai_iot_farm/service.py) 支持创建时传编号/面积，但 [metadata_patch](../src/huahai_iot_farm/api.py) 现只改名称/状态。[后台结构页](../admin-web/src/FarmWorkspace.tsx) 新建表单无 `code`，编辑表单无编号/面积，需要补齐；本稿未修改接口或表单。 |
+| 按基地塘号选择 | [小程序单元目录](../../huahai-iot-miniapp/miniprogram/pages/daily/context/index.js) 已按授权目录分页读取、按基地/管理组筛选及名称/编号搜索，[目录行](../../huahai-iot-miniapp/miniprogram/pages/daily/context/index.wxml) 已显示编号；主要塘卡/单塘标题及后台选择器仍主要显示名称，缺编号/面积。移动目标应先明确基地，再以“塘号、名称、面积”辨认并提交 `target_unit_id`，服务端派生公司/基地并继续验证目标权限；不能因跨基地同号选错塘。 |
+| 现有批量能力 | [StructurePreview](../src/huahai_iot_farm/models.py) 与 [structure.py](../src/huahai_iot_farm/structure.py) 已有最多100组/500单元的 JSON 新增预览/应用，可接编号及面积，只新增不覆盖/删除；后台仅逐行名称批增。它不是已实现的 Excel、CSV、OCR 或分布图导入，逐行编号/面积核对及冲突提示仍需补齐。 |
+| 分布图资料与识别 | [FarmFiles](../admin-web/src/FarmFiles.tsx) 和现有私有 media 可上传/校验 JPEG、PNG、PDF，但尚无公司/基地分布图资料关系、图上区域到 `unit_id` 的映射，或塘号/面积自动识别及建档任务。候选方向是复用私有文件存储，新增塘图识别结果契约/任务与后台入口，并按待确认入库规则接正式档案；不能把普通农事照片、已有说明书视觉识别或 JSON 批增当作这项能力已实现。 |
+| 地理边界 | [GeometryCreate](../src/huahai_iot_farm/models.py) 及 `unit_geometry_versions` 保存带坐标系/来源/精度/有效时间的真实闭合边界；普通分布图片不是 GPS 围栏，不能自动写入 geometry，也不能据此开启照片地理归档、天气位置证明或控制资格。 |
+
+用户已确认：本公司所有有效成员均可查看分布图、塘号和面积；上传、识别及更正按独立功能权限控制。点选塘后的生产/遥测仍逐塘执行现有权限，不因图上可见而授权。本节保存原只读差异调查，新地图模块的实现和验收以分布图专项为准；本轮未导入用户真实图片或回填既有塘档案。
+
 ## 3. 候选模型：盒子部署决定塘，探头接入决定继承哪个盒子
 
 最小整合方向是保留现有采集、配置版本和农事主体，新增移动关系及审计；统一解析归属后让小程序、后台、大屏和预警使用同一依据。

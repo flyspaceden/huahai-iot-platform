@@ -105,7 +105,7 @@ def visible_units(tx, *, include_inactive=False):
     scope, params = tx.scope_sql("unit", "u")
     activity = "" if include_inactive else "AND u.status='ACTIVE' AND st.status='ACTIVE'"
     rows = tx.all(
-        f"""SELECT u.unit_id,u.station_id,u.group_id,u.name,u.unit_type,u.status
+        f"""SELECT u.unit_id,u.station_id,u.group_id,u.name,u.code,u.area_value,u.area_unit,u.unit_type,u.status
  FROM farm.production_units u JOIN iot.stations st ON st.station_id=u.station_id
  WHERE u.organization_id=%s {activity} AND ({scope})
  ORDER BY u.unit_id LIMIT 10001""",
@@ -121,7 +121,7 @@ def responsibility_resources(tx):
     tx.require("members.responsibility_manage")
     iam = getattr(tx, "iam_stations", None)
     units = tx.all(
-        """SELECT unit_id,station_id,group_id,name,unit_type,status FROM farm.production_units
+        """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
  WHERE organization_id=%s AND (%s::uuid[] IS NULL OR station_id=ANY(%s::uuid[])) ORDER BY name,unit_id LIMIT 10001""",
         (tx.org, iam, iam),
     )
@@ -252,7 +252,7 @@ def read(
     configuration = settings(tx)
     codes = configuration["metric_codes"]
     page = tx.page(
-        """SELECT unit_id,station_id,group_id,name,unit_type,status FROM farm.production_units
+        """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
  WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
         (tx.org, selected_ids),
         id_key="unit_id",

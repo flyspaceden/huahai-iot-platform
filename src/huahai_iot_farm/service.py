@@ -26,6 +26,7 @@ class FarmService:
         counting_provider=None,
         weather_provider=None,
         weather_coordinate_proof=None,
+        pond_map_provider=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -39,6 +40,7 @@ class FarmService:
         self.counting_provider = counting_provider
         self.weather_provider = weather_provider
         self.weather_coordinate_proof = weather_coordinate_proof
+        self.pond_map_provider = pond_map_provider
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")
@@ -191,6 +193,7 @@ class FarmService:
                 "photo_upload": True,
                 "counting": self.counting_provider is not None,
                 "document_jobs": True,
+                "pond_maps": True,
             },
             "business_timezones": {
                 str(r["station_id"]): r["business_timezone"]

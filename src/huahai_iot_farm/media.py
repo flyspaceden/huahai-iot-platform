@@ -16,6 +16,25 @@ from .production import effective_links
 from .repository import effective_photo, fail, serializable
 
 MAX_BYTES = 20_000_000
+UPLOAD_ACTIONS = {
+    "photos.submit", "documents.create", "counting.create", "production.stock", "production.supplement",
+    "production.transfer", "production.harvest", "production.mortality", "production.feed",
+    "production.close_cycle", "production.observation",
+}
+
+
+def may_upload(tx):
+    return bool(tx.permissions() & (UPLOAD_ACTIONS | {"pond_maps.upload"}))
+
+
+def require_upload(tx, *, asset=None, purpose=None):
+    if purpose == "POND_MAP" or (asset and asset.get("upload_purpose") == "POND_MAP"):
+        from .pond_map_service import write_member
+
+        write_member(tx)
+        tx.require("pond_maps.upload")
+    elif not tx.permissions() & UPLOAD_ACTIONS:
+        fail("SCOPE_FORBIDDEN", "没有文件上传对应的业务权限", 403)
 
 
 def asset_access(tx, asset_id, *, include_void=False):
@@ -43,6 +62,19 @@ upload_state='VERIFIED'""",
     )
     if not row:
         fail()
+    if row.get("upload_purpose") == "POND_MAP":
+        from .pond_map_service import member
+
+        member(tx)
+        linked = tx.one(
+            "SELECT map_id FROM farm.pond_map_documents WHERE organization_id=%s AND asset_id=%s",
+            (tx.org, asset_id),
+        )
+        if linked:
+            return row
+        if str(row["uploaded_by"]) == str(tx.actor) and "pond_maps.upload" in tx.permissions():
+            return row
+        fail("SCOPE_FORBIDDEN", "未登记塘图只对有上传权限的本人可见", 403)
     photo_state = tx.one(
         """SELECT r.operation FROM farm.photo_records p JOIN farm.business_records b USING(record_id)
 JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id WHERE
@@ -125,23 +157,7 @@ r.operation<>'VOID'""",
 
 
 def ticket(tx, body, service):
-    if not (
-        tx.permissions()
-        & {
-            "photos.submit",
-            "documents.create",
-            "counting.create",
-            "production.stock",
-            "production.supplement",
-            "production.transfer",
-            "production.harvest",
-            "production.mortality",
-            "production.feed",
-            "production.close_cycle",
-            "production.observation",
-        }
-    ):
-        fail("SCOPE_FORBIDDEN", "没有文件上传对应的业务权限", 403)
+    require_upload(tx, purpose=body.purpose)
     old = tx.one(
         """SELECT * FROM farm.media_assets WHERE organization_id=%s AND uploaded_by=%s AND
 client_asset_id=%s""",
@@ -152,6 +168,7 @@ client_asset_id=%s""",
             old["content_type"] != body.content_type
             or old["byte_size"] != body.byte_size
             or (body.sha256 and old["sha256"] not in {None, body.sha256})
+            or (old.get("upload_purpose") == "POND_MAP") != (body.purpose == "POND_MAP")
         ):
             fail("COMMAND_PAYLOAD_CONFLICT", "相同文件编号的元数据不同", 409)
         asset = old
@@ -165,6 +182,7 @@ client_asset_id=%s""",
                 "content_type": body.content_type,
                 "byte_size": body.byte_size,
                 "sha256": body.sha256,
+                **({"upload_purpose": "POND_MAP"} if body.purpose == "POND_MAP" else {}),
             },
         )
     expiry = datetime.now(UTC) + timedelta(minutes=15)
@@ -183,6 +201,14 @@ client_asset_id=%s""",
 
 
 def complete(tx, asset_id, body, service):
+    initial = tx.one(
+        """SELECT upload_purpose FROM farm.media_assets
+        WHERE organization_id=%s AND asset_id=%s AND uploaded_by=%s""",
+        (tx.org, asset_id, tx.actor),
+    )
+    if initial and initial.get("upload_purpose") == "POND_MAP":
+        require_upload(tx, asset=initial)
+
     def apply():
         asset = tx.one(
             """SELECT * FROM farm.media_assets WHERE organization_id=%s AND asset_id=%s AND uploaded_by=%s
@@ -205,6 +231,16 @@ FOR UPDATE""",
         )
         if not valid:
             fail("VALIDATION_FAILED", "文件内容与类型不一致", 422)
+        if asset.get("upload_purpose") == "POND_MAP":
+            from PIL import Image
+
+            try:
+                with Image.open(io.BytesIO(content)) as image:
+                    if image.format not in {"JPEG", "PNG"} or image.width * image.height > 40_000_000:
+                        raise ValueError("Unsupported map image")
+                    image.verify()
+            except Exception:
+                fail("VALIDATION_FAILED", "塘图不是可验证的JPEG/PNG图片或像素过大", 422)
         tx.execute(
             "UPDATE farm.media_assets SET upload_state='VERIFIED',sha256=%s,object_key=%s WHERE asset_id=%s",
             (sha, str(asset_id), asset_id),
