@@ -27,6 +27,56 @@ async function selectCompany() {
   fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
+it('成员和物种状态使用中文，真实名称中的字母与提交枚举不变', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: ['members.read', 'members.permission_manage', 'members.update'] } })
+    if (path.endsWith('/members')) return data({ items: [{ membership_id: 'worker', display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 }], has_more: false })
+    if (path.endsWith('/species')) return data({ items: [{ species_id: 'species', name: 'A型草鱼', category: 'AQUACULTURE', quantity_unit: '尾', status: 'INACTIVE' }], has_more: false })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
+  expect(await screen.findByText('已暂停')).toBeVisible()
+  expect(screen.getByText('A组张师傅')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
+  fireEvent.click(await screen.findByRole('button', { name: '保存成员职责' }))
+  expect(screen.getByRole('option', { name: '已暂停' })).toHaveValue('SUSPENDED')
+  expect(screen.getByRole('option', { name: '已离开' })).toHaveValue('LEFT')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+  fireEvent.click(screen.getByRole('button', { name: '物种与模板' }))
+  expect(await screen.findByRole('cell', { name: 'A型草鱼' })).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: '类别' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '水产' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '已停用' })).toBeVisible()
+  expect(screen.queryByText('AQUACULTURE')).not.toBeInTheDocument()
+})
+it.each(['POND', 'BASE', 'AQUACULTURE', 'ACTIVE'])('真实名称和编号%s与枚举同名时保留原文，原文和中文状态都能搜索', async text => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/species')) return data({ items: [{ species_id: 'registered-species', name: text, code: text, note: text, display_name: text, category: 'AQUACULTURE', status: 'ACTIVE', unit_type: 'POND', warehouse_type: 'BASE', date_issue_codes: ['CYCLE_DATE_OVERLAP'], extra_values: { status: text } }], has_more: false })
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, species: [{ species_id: 'registered-species', name: '已登记品种' }] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '物种与模板' }))
+  const section = within(screen.getByRole('heading', { name: '物种目录' }).closest('section')!)
+  expect(await section.findByRole('cell', { name: text })).toBeVisible()
+  const search = section.getByRole('searchbox')
+  for (const query of [text, '水产', '进行中']) {
+    fireEvent.change(search, { target: { value: query } })
+    expect(section.getByRole('cell', { name: text })).toBeVisible()
+  }
+  fireEvent.click(section.getByRole('button', { name: '查看详情' }))
+  const dialog = await screen.findByRole('dialog')
+  const fact = (label: string) => Array.from(dialog.querySelectorAll('dt')).find(item => item.textContent === label)?.nextElementSibling
+  for (const label of ['名称', '编号', '备注', '姓名']) expect(fact(label)).toHaveTextContent(new RegExp(`^${text}$`))
+  expect(fact('物种')).toHaveTextContent('已登记品种')
+  expect(fact('类别')).toHaveTextContent('水产')
+  expect(fact('状态')).toHaveTextContent('进行中')
+  expect(fact('单元类型')).toHaveTextContent('塘')
+  expect(fact('仓库类型')).toHaveTextContent('基地仓')
+  expect(fact('日期矛盾')).toHaveTextContent('养殖轮次重叠')
+  expect(fact('extra_values')).toHaveTextContent(text)
+})
 it('保留真实公司上下文，公开申请设置与生产资料分别授权', async () => {
   await selectCompany()
   expect(calls.some(call => call.path.endsWith('/auth/company-context') && (call.body as { organization_id: string }).organization_id === company)).toBe(true)

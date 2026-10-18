@@ -29,6 +29,8 @@ it('公式默认空，服务端校验后新版本保存完整原字段、分组�
   fireEvent.change(screen.getByLabelText('变量1样例值'), { target: { value: '2' } })
   fireEvent.click(screen.getByRole('button', { name: '校验公式并预览样例' }))
   await screen.findByText(/公式定义校验通过/)
+  expect(screen.getByText('样例 reference：6 · 已计算')).toBeVisible()
+  expect(screen.queryByText(/CALCULATED/)).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '保存公司公式新版本' }))
   await waitFor(() => expect(request.mock.calls.some(call => call[0] === '/organizations/A/templates/template/versions')).toBe(true))
   expect(request.mock.calls.find(call => call[0].endsWith('/validate'))?.[2]).toMatchObject({ sample_inputs: { reference: { base: '2' } } })

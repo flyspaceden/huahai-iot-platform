@@ -1,4 +1,14 @@
-import { preserveTemplateFormulas, templateFieldRows, templateSections } from './farmFormValues'
+import { preserveTemplateFormulas, templateFieldRows, templateSections, templateFieldTypeText } from './farmFormValues'
+it.each([['文本', 'STRING'], ['数字', 'NUMBER'], ['是或否', 'BOOLEAN'], ['日期', 'DATE']])('模板类型显示%s，兼容旧英文输入但提交值仍为%s', (label, type) => {
+  const expected = [{ key: 'custom_key', label: '公司自定义字段', value_type: type, unit: null, required: false }]
+  expect(templateFieldRows(`custom_key,公司自定义字段,${label},,否`)).toEqual(expected)
+  expect(templateFieldRows(`custom_key,公司自定义字段,${type},,否`)).toEqual(expected)
+  expect(templateFieldTypeText(type)).toBe(label)
+})
+it('模板类型不接受对象原型名，也不向用户暴露未知类型代码', () => {
+  expect(() => templateFieldRows('custom_key,字段,constructor,,否')).toThrow('第1行')
+  expect(templateFieldTypeText('NEW_TYPE')).toBe('类型待核对')
+})
 it('高级字段表完整验证列数、必填值、编号和重复项，空单位仍有效', () => {
   expect(templateFieldRows('ph,酸碱度,NUMBER,,是')).toEqual([{ key: 'ph', label: '酸碱度', value_type: 'NUMBER', unit: null, required: true }])
   expect(() => templateFieldRows('ph,酸碱度,NUMBER,,true')).toThrow('第1行')

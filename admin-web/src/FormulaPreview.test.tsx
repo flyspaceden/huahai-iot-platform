@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FormulaPreview, { CalculationResults, type CalculationCorrection } from './FormulaPreview'
 import type { FarmClient } from './api/farm'
 
@@ -29,4 +29,13 @@ it('部分来源断链必须显示未计算提示，不能把已知来源当作�
   expect(screen.getByRole('status')).toHaveTextContent('未知部分未计算，不表示数量为零')
   expect(screen.getByText('来源完整性与依据').closest('details')).toHaveTextContent('missing-source-proof')
   expect(screen.getByText(/不分摊，各来源不合计/)).toBeVisible()
+})
+
+it.each([['NOT_COMPUTABLE', 'FORMULA_INPUT_INVALID', '暂不能计算', '输入格式不正确'], ['NEW_STATE', 'NEW_ERROR', '计算状态待核对', '计算异常待核对']])('状态%s和错误显示中文，技术审计及实际字段编号保持原样', (state, error, stateText, errorText) => {
+  render(<CalculationResults result={{ reference_only: true, source_intakes: [], calculation_snapshots: [{ field_key: 'custom_reference', scope: 'RECORD', intake_id: null, calculated_value: null, corrected_value: null, correction_reason: null, effective_value: null, state, error_code: error }] }} />)
+  const row = within(screen.getByRole('cell', { name: 'custom_reference' }).closest('tr')!)
+  expect(row.getByRole('cell', { name: new RegExp(stateText) })).toHaveTextContent(errorText)
+  expect(row.queryByText(state, { exact: true })).not.toBeInTheDocument()
+  expect(row.queryByText(error, { exact: true })).not.toBeInTheDocument()
+  expect(screen.getByText('计算版本与来源审计信息').closest('details')).toHaveTextContent(error)
 })

@@ -21,6 +21,16 @@ function fixture(custom?: (url: string, method?: string, body?: unknown) => unkn
 }
 async function selectMap() { fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ })); await screen.findByAltText('青山基地塘图原图') }
 
+it('未知识别和档案状态显示中文，用户塘号中的字母保持原样', async () => {
+  const job = { job_id: 'job', map_id: 'map', state: 'NEW_JOB_STATE', version: 1 }
+  const h = fixture(url => url.endsWith('/pond-maps') ? { items: [{ ...map, latest_job: job }], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map, latest_job: job, items: [{ ...item, state: 'NEW_ITEM_STATE', matched_unit: { ...item.matched_unit, code: 'A-0034' } }] } : undefined)
+  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  fireEvent.click(screen.getByRole('button', { name: /A-0034 22 亩 档案状态待核对/ }))
+  expect(screen.getByText('当前档案：A-0034 · 22 亩')).toBeVisible()
+  expect(screen.getAllByText(/识别状态待核对/).length).toBeGreaterThan(0)
+  expect(screen.queryByText(/NEW_JOB_STATE|NEW_ITEM_STATE/)).not.toBeInTheDocument()
+})
+
 it('同公司只读成员可看原图、塘号面积，完全不读取生产或传感器', async () => {
   const h = fixture(url => url.endsWith('/options') ? { ...options, capabilities: { upload: false, analyze: false, resolve: false, create_unit: false, provider_configured: false } } : url.endsWith('/pond-maps/map') ? { map, items: [{ ...item, allowed_actions: [] }], latest_job: null } : undefined)
   render(<FarmPondMaps client={h.client} company="A" />); await selectMap()

@@ -1,9 +1,13 @@
+const fieldTypes: Record<string, string> = { STRING: '文本', NUMBER: '数字', BOOLEAN: '是或否', DATE: '日期' }
+const fieldTypeValues = Object.fromEntries(Object.entries(fieldTypes).flatMap(([code, label]) => [[code, code], [label, code]]))
+export const templateFieldTypeText = (value: unknown) => Object.prototype.hasOwnProperty.call(fieldTypes, String(value)) ? fieldTypes[String(value)] : '类型待核对'
+
 export function templateFieldRows(value: string) {
   const rows = value.split('\n').map(line => line.trim()).filter(Boolean), keys = new Set<string>()
   if (rows.length > 100) throw new Error('模板最多100个字段。')
   return rows.map((line, index) => {
-    const cells = line.split(/[,，]/).map(part => part.trim()), [key, label, value_type, unit, required, section] = cells
-    if (![5, 6].includes(cells.length) || !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) || !label || label.length > 200 || !['STRING', 'NUMBER', 'BOOLEAN', 'DATE'].includes(value_type) || unit.length > 30 || !['是', '否'].includes(required) || (section?.length ?? 0) > 100) throw new Error(`第${index + 1}行请填写5至6列：英文编号,标签,STRING／NUMBER／BOOLEAN／DATE,单位,是／否,分组（可空）。编号须以字母开头，最多64字符。`)
+    const cells = line.split(/[,，]/).map(part => part.trim()), [key, label, type, unit, required, section] = cells, value_type = Object.prototype.hasOwnProperty.call(fieldTypeValues, type) ? fieldTypeValues[type] : undefined
+    if (![5, 6].includes(cells.length) || !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) || !label || label.length > 200 || !value_type || unit.length > 30 || !['是', '否'].includes(required) || (section?.length ?? 0) > 100) throw new Error(`第${index + 1}行请填写5至6列：字段编号,标签,文本／数字／是或否／日期,单位,是／否,分组（可空）。编号须以字母开头，最多64字符。`)
     if (keys.has(key)) throw new Error(`第${index + 1}行字段编号“${key}”重复。`)
     keys.add(key)
     return { key, label, value_type, unit: unit || null, required: required === '是', ...(cells.length === 6 ? { section: section || null } : {}) }
