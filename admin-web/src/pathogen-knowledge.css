@@ -6,6 +6,8 @@
 .kb-report article{padding:13px 0;border-bottom:1px solid var(--kb-line)}.kb-report-panel label{display:flex;flex-direction:column;gap:8px}.kb-report-panel select{width:100%;max-width:500px;padding:12px;background:var(--kb-paper);color:var(--kb-ink);border:1px solid var(--kb-line);border-radius:6px}.kb-tabs{flex-wrap:wrap;column-gap:20px;row-gap:0}
 /* 弹窗独立于大屏容器，明确覆盖全局 nav 的纵向排列。 */
 .kb-dialog .kb-tabs{flex-direction:row;align-items:center}.kb-dialog .kb-tabs button{width:auto;flex:none}.kb-dialog .kb-index{display:block}.kb-dialog .kb-search input{color:var(--kb-ink);background:var(--kb-paper)}
+/* 保留知识库色板，覆盖全局 nav 的深色悬停背景。 */
+.kb-dialog .kb-index button:hover,.kb-dialog .kb-index button:focus-visible{background:var(--kb-soft);color:var(--kb-ink)}
 @media(max-width:850px){.kb-evidence{order:0}}
 /* 大屏入口使用现有大屏色板，演示数据在独立区块中标识。 */
 .screens-shell .platform-command .kb-entry{margin:0;padding:0;border:0;background:transparent;color:var(--pc-ink)}
