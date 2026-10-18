@@ -67,4 +67,6 @@
 
 从已部署知识版本的收尾提交`177354c`建立干净分支；本地浏览器确认浅/深色未选中悬停、选中和键盘焦点。浅色标题/分类对比度10.07/4.80，深色8.46/5.44；14项病原/饲料知识库测试、TypeScript/API构建和独立只读审查通过。饲料库现未使用`.kb-index`，本规则无直接影响；未新增低影响CSS实现镜像测试。证据位于忽略的`outputs/knowledge-hover/`。
 
-仅准备静态样式同步；知识JSON、真实传感器、DEMO、后台与设备均不改变。正式安装、公网与登录态结果另记，不将本地检查当作已发布。
+静态样式已限定同步：源码`a83a2396e9a2167d56f95b3cee5d4634e7295244`经预检后`APPLIED`，新入口SHA256为`d68d690a57d682ca2c09cecab1611163ff8d2cd4f94c3cb40b4914c536f59875`，manifest为`21554fde8854a72fcc9465310cff1bfe5a765d7b72844804687a064e527f0129`。公网8资源全量GET的状态/大小/指纹均匹配，匿名大屏与遥感API逐URL均401，vhost未变。正式页面确认未选中的WSSV条目仍处于`:hover`且背景浅绿、标题与分类深色，同时IPNV选中/键盘轮廓保持；发布前后统计13/2/15/130/0相同。
+
+知识JSON、真实传感器、DEMO、后台与设备均未修改。备份`/data/backups/huahai-knowledge-hover-20261018/edge`；仅当前入口仍为本候选时，用备份内`install_edge.py --rollback`恢复`eb3cde2bec4460e8c3f360194a03b8f3da367ac0aee23b5fc31a57df94d2275c`，无数据库回退。收据与正式截图为忽略的`outputs/knowledge-hover/PRODUCTION_ACCEPTANCE.json`、`production-hover.png`；两处忽略运维记录已同步。无Git远端/PR/远端CI；本轮未扩大至其他页面或完整设备验收。
