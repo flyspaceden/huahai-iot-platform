@@ -1,6 +1,6 @@
 # 农户小程序与物联网整合：本地开发候选
 
-当前接入见末节“后续真实微信登录：d53f4c0／18bdf09（本地就绪，待凭据后实登）”；后台UI仍1ab3358、小程序产品JS仍62cb20b。此前f01ada0阶段最终普通编译、原公司只读基线与运行恢复已核对，保留为历史，不覆盖本次新源码运行状态。下方早期SHA、计数与未验描述均保留其阶段含义，不能覆盖末节状态，也不能把旧原生页面观察套用到新源。
+当前接入见末节：后端及两本地API3fae、71纯/87PG通过；后台分页ec25b48经27项定向/tsc/独审，4192可选测试公司。真实微信新身份已原生申请、后台批准FARMER/SCOPED并选择公司；AX读到无scope时0授权塘、只授A后刷新仅A/双DO/1条TEST_ONLY预警，截图仅作可见汇总。照片/功能拒绝/撤权仍在验；mini产品JS62cb20b/测试18bdf09。旧f01/d53、67/84及1ab574等均保留历史，不套用旧原生观察为新源全验收。
 
 本轮只在新工作区开发、建本机测试库和联调。没有部署、推送、上传微信版本、修改设备或连接生产数据库。旧微信数据不迁移，也不登记鱼和饲料的期初量。
 
@@ -301,7 +301,9 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
 
 收据及截图索引见[补充验收报告](../../huahai-iot-miniapp/docs/本地补充验收-20261017.md)，包括本工程`acceptance17-template-ui-receipt.json`、`acceptance17-review-saved.png`及小程序照片/PDF/Page→HTTP收据。最终62cb普通编译成功（LaunchTime2392ms、15ProMax71%/font16/热重载关），恢复原UI公司/一号塘/公司总览/本人差异0，旧AI待同步1未处理。acceptance17-final-readonly.json为COMPLETE/transaction_read_only=on/rollback：原UI v2/原微秒/2修订/5照片/负责v1[A,B]/关注v1[C]/指标v2逐项保持，新公司v2/模板1/死亡5/计算6/人工0/VERIFIED/塘账95匹配PageHTTP。1ab后台GUI已看见VERIFIED、5/6/0及发生接收时间America/New_York，使用acceptance17-review-final-timezone-visible.png完整图，浏览器恢复公司管理员/原公司/生产概览。小程序final-runtime COMPLETE确认配置逐字节beforeSDK和trackedHEAD、private.condition空、9436无监听，8941/8942 OpenAPI与4191均200；使用final62-home及AX，不用旧commonfinal-home错裁切图。真实微信、真机物理断网/拍照/GPS、现场设备/预警/AI及真实基地位置与天气仍另验；无push/PR/main合并/部署/微信上传或原系统修改。
 
-## 后续真实微信登录：d53f4c0／18bdf09（本地就绪，待凭据后实登）
+## 历史准备阶段：d53f4c0／18bdf09（当时待凭据）
+
+本节仅记录激活前阶段，不是当前凭据、登录或进程状态；后续事实见下一节。
 
 用户已同意补真实微信登录。后端d53f4c0新增WechatCodeExchange及run_local注入，后台UI仍1ab3358；小程序产品JS仍62cb20b，测试候选18bdf09仅新增4例入口与package test链，不变原27入口。主微信按钮本来已有wx.login，本机localTest可用127.0.0.1:8941；不要求先有物理手机或远程部署，但实际官方交换必须有匹配AppSecret，非本机HTTPS/域名规则仍适用。
 
@@ -309,4 +311,18 @@ loader仅读取PRIVATE/wechat-login.json（PRIVATE为本工程.local/farm-dev）
 
 精确定向：d53新Wechat60+原weather config7=67 PASS/1 warning/1.39s，日志.local/farm-dev/wechat-auth-config-regression.log。mini18完整28入口113 Node及旧自执行断言、check70/46/35/42/44 PASS；收据在小程序.local/page-audit/wechat-auth-regression-receipt.json，full-tests/check日志同前缀，real_wechat_called=false。4个入口测试仅mock wx.login/HTTP回调边界，真实f.api/session，不作为真实微信平台成功证据。
 
-d53新84项一次性PG（原83+生产adapter真实ASGI/PG、fake官方HTTP边界1）已PASS/1既有warning/115.18s。wechat-auth-pg-receipt.json确认62初装/重复登记跳过62、受限角色、测试前业务0/seed=false/deleted=true，临时库和新DSN已删；log为wechat-auth-pg-tests.log，不将fake官方HTTP当实登。wechat-auth-network.json确认TLSv1.3/证书验证PASS，仅握手、未发HTTP/凭据/code。当前pending_secret_filled=false、active_config_exists=false，无实际凭据新增，尚未启用配置或改密码本。主任务已显式运行受审helper一次，只替换核对PID/UID/cwd/exactargv/127监听后的本任务旧64074/24419；新8941/88928、8942/88978已加载d53，GET OpenAPI200/PID原子更新，wechat-auth-runtime.json为COMPLETE/BOTH_APIS_READY且secret_configured=false/noProbe/noPrepare/noSchemaChange/noOtherProcess。新SELECT-only/rollback收据wechat-auth-original-readonly.json逐项确认原UI及company17与前次只读结果相同。为免与用户填私密文件抢焦点，仅尝试导航My、未退出/认证/申请，不发fakecode POST、不读取窗口私密文件，不称新原生负例通过/恢复UI；真实登录/入司权限仍待凭据。preflight首次因C-locale转义中文路径写前拒绝，未调用main/kill/建artifact；局部元数据命令UTF-8修正后通过，原守卫未放宽。上一阶段83/109/574及本地原生/只读基线结果保留历史层次；详细分层见[本地补充报告](../../huahai-iot-miniapp/docs/本地补充验收-20261017.md)末节。无push/部署/微信上传/原系统变更，真机相机GPS与物理断网、现场设备/AI、真实基地天气另验。
+d53新84项一次性PG（原83+生产adapter真实ASGI/PG、fake官方HTTP边界1）已PASS/1既有warning/115.18s。wechat-auth-pg-receipt.json确认62初装/重复登记跳过62、受限角色、测试前业务0/seed=false/deleted=true，临时库和新DSN已删；log为wechat-auth-pg-tests.log，不将fake官方HTTP当实登。wechat-auth-network.json确认TLSv1.3/证书验证PASS，仅握手、未发HTTP/凭据/code。当时pending_secret_filled=false、active_config_exists=false，尚未启用配置。主任务曾运行受审helper一次，只替换核对PID/UID/cwd/exactargv/127监听后的本任务旧64074/24419；8941/88928、8942/88978加载d53，GET OpenAPI200/PID原子更新，wechat-auth-runtime.json为COMPLETE/BOTH_APIS_READY且secret_configured=false/noProbe/noPrepare/noSchemaChange/noOtherProcess。该时点SELECT-only/rollback收据wechat-auth-original-readonly.json确认原UI及company17与前次只读结果相同；当时仅尝试My导航、未退出/认证/申请。C-locale路径转义preflight曾写前拒绝，局部UTF-8元数据修正后通过、守卫未放宽。这些是激活前历史；当前配置、登录和目录接线见下一节，不再作为待用户填凭据的现状。
+
+## 本阶段：3fae65f目录权限与真实微信登录
+
+用户确认公司申请目录只能由本公司最高负责人或平台admin修改。`3fae65f`的GET缺行时返回关闭/version1，不创建目录；首次PATCH在原命令事务内懒初始化后CAS更新，写事务先重核`company.directory.update`。该动作列OWNER_ONLY，普通COMPANY_ADMIN即使有allow覆盖仍被拒，独立读动作不收紧；3个真实ASGI/PG目录测试另覆盖重放、过时版本、跨公司、读grant及context后撤任。后台可信主体由测试注入，不称真实人员后台端到端；未实测并发首次保存。
+
+精确71定向纯测试PASS/1 warning/1.82s（微信60+天气7+目录4），见[日志](../.local/farm-dev/wechat-directory-pure.log)；全新87PG PASS/1 warning/163.97s，原84例保留再加3目录例，见[PG日志](../.local/farm-dev/wechat-directory-pg-tests.log)及[收据](../.local/farm-dev/wechat-directory-pg-receipt.json)。确认62初装/重复跳过62、运行角色非super/BYPASS、测试前业务0/无seed、临时库与新DSN已删。PG官方微信边界仍fake，不能当真实平台认证证据。
+
+用户现有AppSecret已安全激活至ignored0600 active文件；[激活收据](../.local/farm-dev/wechat-credentials-activation.json)COMPLETE，pending保持、格式/AppID匹配，收据不记凭据值或哈希、激活不外呼；密码本只登记存储路径/用途，没有复制Secret。本次文档只读取安全收据字段，未读active/pending内容。激活后先受控加载d53，再由主任务从开发者工具原生主按钮完成真实wx code交换；[原生画面](../../huahai-iot-miniapp/.local/page-audit/wechat-live-authenticated-cua.png)及[安全身份收据](../.local/farm-dev/wechat-live-identity.json)核对VERIFIED_REAL_IDENTITY、目标AppID匹配、激活后新身份、IDENTITY会话1/有效公司成员0、未复用demo，收据无openid/code/token，核验事务rollback。成员0只指该核验时点，不能预断随后申请结果。
+
+87PG通过后，主任务显式运行新受审helper；[目录运行收据](../.local/farm-dev/wechat-directory-runtime.json)为COMPLETE/BOTH_APIS_READY、3fae/secret_configured=true，固定旧55602/55643替换为8941/52656、8942/52724；UID/cwd/exactargv/loopback及PID原子更新核对、GET OpenAPI200。不发认证探针、不prepare/seed/迁移、不碰其他进程。此前只读基线仍绑定先前查询时点，未以此冒称本阶段重新回读原UI。
+
+后续后台分页修复已本地提交ec25b48，27项FarmWorkspace定向/tsc/独审无H/M，4192实际选择合成公司17；不是旧1ab79文件574例的新源复跑。GUI平台admin将目录closedv1保存为公开truev2；[搜索结果/申请入口图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-join-pending.png)不显示提交后状态，PENDING依据AX及[只读收据](../.local/farm-dev/wechat-live-pending-readonly.json)的pending1/member0、公开v2、read_only/rollback。批准FARMER/SCOPED后，AX读到已批准/可选公司和“塘与生产单元0个”，后台成员资源为空；[批准后汇总图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-approved-no-units.png)仅可见0轮/无警，不以0轮推断0塘。随后只授A塘scope，memberv2、无base/group/B；原会话刷新后AX读到仅A、独立DO4.2/7.1及1条TEST_ONLY预警、B未出现；[授权后汇总图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-scoped-a-home.png)仅见1轮/1合成警，不作为A名称/双DO/B隐藏的截图证据；只操作新合成公司。
+
+照片/功能拒绝/撤权仍在验，不把上述正向单塘读取扩大为权限全链通过。AX可读、语义按钮可用、用户可手动输入，绘制仍有延迟、坐标激活noWindowsAvailable/控制台输入无效，不称全面视觉验收。mini18测试/62cb产品证据仍按原版本，原UI旧基线未冒称本阶段新查询；新增真实认证及合成公司目录/会员/范围写入另记，不称零写入。未上线/迁旧数据/改原系统，真机相机GPS/物理断网、现场设备/AI及真实基地天气仍另验。更多分层见[补充报告](../../huahai-iot-miniapp/docs/本地补充验收-20261017.md)末节。
