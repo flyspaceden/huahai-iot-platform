@@ -43,6 +43,24 @@ def test_code_is_text_and_only_outer_space_is_removed(value, expected):
     assert maps.normalized_code(value) == expected
 
 
+@pytest.mark.parametrize("raw,expected", [
+    (" 0034# ", "0034"), ("0034 #", "0034"), ("0034＃", "0034"),
+    ("A-0034#", "A-0034"), ("1#2", "1#2"), ("0034", "0034"),
+    ("#", None), ("0034##", None), (None, None),
+])
+def test_recognized_hash_is_number_marker_without_changing_authoritative_code_parser(raw, expected):
+    assert maps.recognition_code(raw) == expected
+    assert maps.normalized_code("0034#") == "0034#"
+
+
+def test_marker_alias_duplicates_share_normalized_identity_but_keep_literal_ocr():
+    rows = maps.extraction_items(extracted(candidate("0034#"), candidate("0034")))
+    assert [row["code_text"] for row in rows] == ["0034#", "0034"]
+    assert [row["normalized_code"] for row in rows] == ["0034", "0034"]
+    assert all("DUPLICATE_CODE_IN_IMAGE" in row["reason_codes"] for row in rows)
+    assert all("DUPLICATE_IMAGE_LOCATION" not in row["reason_codes"] for row in rows)
+
+
 def test_extraction_preserves_nullable_raw_evidence_and_whole_batch_duplicates():
     result = maps.extraction_items(
         extracted(
@@ -68,6 +86,28 @@ def test_global_uncertainty_never_becomes_clean_autoapply_candidate():
     )
     assert "BLURRED" in result[0]["reason_codes"]
     assert result[0]["area_value"] == "3.123"
+
+
+def test_different_pond_codes_at_same_exact_image_box_require_review_without_losing_evidence():
+    rows = maps.extraction_items(extracted(candidate("001"), candidate("002"), uncertainties=("GLOBAL",)))
+    assert all("DUPLICATE_IMAGE_LOCATION" in row["reason_codes"] for row in rows)
+    assert all("GLOBAL" in row["reason_codes"] for row in rows)
+    assert [row["code_text"] for row in rows] == ["001", "002"]
+    assert all(row["bbox"] == [0.1, 0.1, 0.4, 0.4] for row in rows)
+    assert all(row["source_text"] == "001 3.5亩" for row in rows)
+
+
+def test_same_normalized_code_does_not_invent_a_different_location_conflict():
+    rows = maps.extraction_items(extracted(candidate(" 001 "), candidate("001"), candidate(None)))
+    assert all("DUPLICATE_CODE_IN_IMAGE" in row["reason_codes"] for row in rows[:2])
+    assert all("DUPLICATE_IMAGE_LOCATION" not in row["reason_codes"] for row in rows)
+
+
+def test_distinct_and_unavailable_boxes_do_not_gain_duplicate_location_reason():
+    rows = maps.extraction_items(extracted(candidate("001"), candidate("002", bbox=(0.2, 0.1, 0.4, 0.4)),
+                                          candidate("003", bbox=None)))
+    assert all("DUPLICATE_IMAGE_LOCATION" not in row["reason_codes"] for row in rows)
+    assert "IMAGE_LOCATION_UNAVAILABLE" in rows[-1]["reason_codes"]
 
 
 @pytest.mark.parametrize(
@@ -158,7 +198,8 @@ def test_item_static_read_stays_separate_from_iot_scope_and_actual_write_actions
             "version",
         )
     }
-    row.update(state="NEEDS_REVIEW", map_id="map-b", matched_unit_id="pond-b")
+    row.update(state="NEEDS_REVIEW", map_id="map-b", matched_unit_id="pond-b",
+               code_text="001#", normalized_code="001")
     existing = {
         "unit_id": "pond-b",
         "code": "001",
@@ -182,6 +223,7 @@ def test_item_static_read_stays_separate_from_iot_scope_and_actual_write_actions
         resource=denied,
     )
     result = maps.item_view(tx, row)
+    assert result["normalized_code"] == "001" and result["code_text"] == "001#"
     assert result["matched_unit"]["code"] == "001"
     assert "quantity" not in result["matched_unit"] and "unit_type" not in result["matched_unit"]
     assert result["can_open_unit"] is False and result["allowed_actions"] == []

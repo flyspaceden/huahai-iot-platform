@@ -6,16 +6,20 @@ import './farm-pond-maps.css'
 
 type Job = { job_id: string; map_id: string; state: string; error_code?: string | null; apply_state?: string; version: number }
 type PondMap = { map_id: string; station_id: string; title: string; asset_id: string; version: number; default_group_id?: string | null; latest_job: Job | null }
-type MapItem = { item_id: string; job_id: string; code_text: string | null; area_text: string | null; area_value: string | null; area_unit: string | null; bbox: number[] | null; uncertainties: string[]; source_text?: string; state: string; reason_codes: string[]; version: number; allowed_actions: string[]; can_open_unit?: boolean; matched_unit: { unit_id: string; code: string; area_value: string | null; area_unit: string | null; version: number } | null }
+type MapItem = { item_id: string; job_id: string; code_text: string | null; normalized_code?: string | null; area_text: string | null; area_value: string | null; area_unit: string | null; bbox: number[] | null; uncertainties: string[]; source_text?: string; state: string; reason_codes: string[]; version: number; allowed_actions: string[]; can_open_unit?: boolean; matched_unit: { unit_id: string; code: string; area_value: string | null; area_unit: string | null; version: number } | null }
 type Detail = { map: PondMap; items: MapItem[]; latest_job: Job | null }
 type Options = { stations: { station_id: string; name: string }[]; groups: { group_id: string; station_id: string; name: string }[]; capabilities: { upload: boolean; analyze: boolean; resolve: boolean; correct_code?: boolean; create_unit: boolean; provider_configured: boolean } }
 type Command = { kind: 'create' | 'analyze' | 'resolve'; path: string; body: Record<string, unknown> }
 const statuses: Record<string, string> = { QUEUED: '等待识别', RUNNING: '正在识别', SUCCEEDED: '识别完成', FAILED_BEFORE_ATTEMPT: '尚未调用识别服务', UNKNOWN: '识别结果待核对', HELD_PERMISSION: '权限已变更，等待核对', AUTO_CREATED: '已建档', MATCHED: '已匹配', NEEDS_REVIEW: '待核对', CORRECTED: '已更正', KEPT_EXISTING: '保留原档案', IGNORED: '已忽略', CREATED: '已建档' }
 const reasons: Record<string, string> = { GROUP_REQUIRED: '请选择管理组', CODE_DUPLICATE: '图内塘号重复', DUPLICATE_CODE: '图内塘号重复', AREA_CONFLICT: '面积与原档案不同', AREA_MISSING: '面积不完整', CODE_MISSING: '塘号不完整', NOT_READABLE: '原图不清晰', PERMISSION_REQUIRED: '需要建档权限', UNIT_CREATE_FORBIDDEN: '缺少该管理组的建档权限', GROUP_UNKNOWN: '所属管理组未确定' }
 Object.assign(reasons, { DEFAULT_GROUP_REQUIRED: '所属管理组未确定', CREATE_AUTHORITY_REQUIRED: '需要该管理组的建档权限', STRUCTURE_TYPE_CONFLICT: '该编号已有其他类型的生产单元', UNREADABLE_CODE: '塘号不清晰', CODE_UNREADABLE: '塘号不清晰', DUPLICATE_CODE_IN_IMAGE: '同图中塘号重复', UNREADABLE_AREA: '面积不清晰', AREA_UNREADABLE: '面积不清晰', AREA_UNIT_UNREADABLE: '面积单位不清晰', AREA_REQUIRES_CONFIRMATION: '面积需要核对', IMAGE_LOCATION_UNAVAILABLE: '原图位置未确定', SOURCE_EVIDENCE_MISSING: '缺少原图文字依据', MODEL_REPORTED_UNREADABLE: '原图信息不清晰', AREA_TEXT_REQUIRES_REVIEW: '面积与原图文字不一致', AREA_UNIT_TEXT_MISMATCH: '面积单位与原图不一致' })
-const issueText = (value: string) => reasons[value] ?? (/^[A-Z][A-Z0-9_]*$/.test(value) ? '识别信息待核对' : value)
+reasons.DUPLICATE_IMAGE_LOCATION = '不同塘号的原图位置重复'
+reasons.RESULT_FORMAT_REQUIRES_REVIEW = '识别信息不完整，需核对'
+reasons.PROVIDER_QUALITY_REQUIRES_REVIEW = '识别质量待核对'
+reasons.CROP_LOCATION_INVALID = '原图位置需核对'
+const issueText = (value: string) => Object.prototype.hasOwnProperty.call(reasons, value) ? reasons[value] : (/[\u3400-\u9fff]/.test(value) ? value : '识别信息待核对')
 const validBox = (box: number[] | null): box is number[] => Array.isArray(box) && box.length === 4 && box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && box[2] > box[0] && box[3] > box[1]
-const pondCode = (item: MapItem) => item.matched_unit?.code || item.code_text || '塘号待核对'
+const pondCode = (item: MapItem) => item.matched_unit?.code || item.normalized_code || item.code_text || '塘号待核对'
 const registeredArea = (item: MapItem) => item.matched_unit?.area_value?.trim() && item.matched_unit.area_unit?.trim() ? `${item.matched_unit.area_value} ${item.matched_unit.area_unit}` : ''
 const pondArea = (item: MapItem) => registeredArea(item) || (item.area_text ? `原识别 ${item.area_text}` : '面积待核对')
 const failureCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
@@ -96,7 +100,7 @@ export default function FarmPondMaps({ client, company, onOpenUnit }: { client: 
       if (!unknown) pending.current = null
     } finally { if (active(ticket)) { lock.current = false; setBusy(false) } }
   }
-  function editItem(item: MapItem) { setSelected(item.item_id); setCode(item.matched_unit?.code ?? item.code_text ?? ''); setArea(item.area_value ?? ''); setUnit(item.area_unit ?? ''); setResolveGroup(''); setReason(''); setConflict(false) }
+  function editItem(item: MapItem) { setSelected(item.item_id); setCode(item.matched_unit?.code ?? item.normalized_code ?? item.code_text ?? ''); setArea(item.area_value ?? ''); setUnit(item.area_unit ?? ''); setResolveGroup(''); setReason(''); setConflict(false) }
   function create(event: FormEvent) {
     event.preventDefault(); if (!file || !station || !options?.capabilities.upload || uncertain) return
     void submit({ kind: 'create', path: path('/pond-maps'), body: { client_command_id: crypto.randomUUID(), station_id: station, asset_id: file.asset_id, title: title.trim() || file.name, ...(group ? { default_group_id: group } : {}) } })

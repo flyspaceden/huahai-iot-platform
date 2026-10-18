@@ -21,6 +21,21 @@ function fixture(custom?: (url: string, method?: string, body?: unknown) => unkn
 }
 async function selectMap() { fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ })); await screen.findByAltText('青山基地塘图原图') }
 
+it('号标记保留在原文，未建档的编号展示和新建表单采用服务端规范编号', async () => {
+  const row = { ...item, code_text: '0034#', normalized_code: '0034', source_text: '0034# 24亩', matched_unit: null, allowed_actions: ['CREATE'], reason_codes: ['RESULT_FORMAT_REQUIRES_REVIEW'] }
+  const h = fixture((url, method) => url.endsWith('/pond-maps/map') ? { map, items: [row], latest_job: null } : url.endsWith('/resolve') && method === 'POST' ? { item: { ...row, state: 'CREATED' } } : undefined)
+  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  fireEvent.click(screen.getByRole('button', { name: /^0034 原识别 24亩 待核对$/ }))
+  expect(screen.getByLabelText('核对塘号')).toHaveValue('0034')
+  expect(screen.getByText('原识别文字：0034# 24亩')).toBeVisible()
+  expect(screen.getByText('识别信息不完整，需核对')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('核对所属管理组'), { target: { value: 'group' } })
+  fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '核对原图编号与面积' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认新建塘档案' }))
+  await waitFor(() => expect(h.request).toHaveBeenCalledWith('/organizations/A/pond-map-items/item/resolve', 'POST', expect.objectContaining({ code: '0034', decision: 'CREATE' }), expect.any(AbortSignal)))
+  expect(row.code_text).toBe('0034#')
+})
+
 it('未知识别和档案状态显示中文，用户塘号中的字母保持原样', async () => {
   const job = { job_id: 'job', map_id: 'map', state: 'NEW_JOB_STATE', version: 1 }
   const h = fixture(url => url.endsWith('/pond-maps') ? { items: [{ ...map, latest_job: job }], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map, latest_job: job, items: [{ ...item, state: 'NEW_ITEM_STATE', matched_unit: { ...item.matched_unit, code: 'A-0034' } }] } : undefined)
@@ -152,6 +167,23 @@ it('待核对原因使用现场可理解的文字，不展示内部代码',async
  render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}))
  expect(screen.getByText(/所属管理组未确定/)).toHaveTextContent('该编号已有其他类型的生产单元');expect(screen.getByText(/识别疑点/)).toHaveTextContent('面积单位不清晰')
  expect(screen.queryByText(/DEFAULT_GROUP_REQUIRED/)).not.toBeInTheDocument()
+})
+it('风险字段隐藏未知英文并保留中文，真实英文图名塘号和识别原文不翻译', async () => {
+  const englishMap = { ...map, title: 'Green Farm Map' }, englishRisk = 'Many pond labels are small and may contain OCR errors.'
+  const row = { ...item, code_text: 'A-0034', source_text: 'Original pond A-0034 24mu', matched_unit: { ...item.matched_unit, code: 'A-0034' }, reason_codes: ['DUPLICATE_IMAGE_LOCATION', 'PROVIDER_QUALITY_REQUIRES_REVIEW', 'UNKNOWN_INTERNAL_CODE', englishRisk, '局部文字偏小，请核对'], uncertainties: ['some lower-case risk', 'constructor', '此处单位模糊，请核对'] }
+  const before = JSON.stringify(row)
+  const h = fixture(url => url.endsWith('/pond-maps') ? { items: [englishMap], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map: englishMap, items: [row], latest_job: null } : undefined)
+  render(<FarmPondMaps client={h.client} company="A" />)
+  fireEvent.click(await screen.findByRole('button', { name: /Green Farm Map/ })); await screen.findByAltText('Green Farm Map原图')
+  fireEvent.click(screen.getByRole('button', { name: /A-0034 22 亩 待核对/ }))
+  expect(screen.getByRole('heading', { name: 'Green Farm Map' })).toBeVisible()
+  expect(screen.getByText('当前档案：A-0034 · 22 亩')).toBeVisible()
+  expect(screen.getByText('原识别文字：Original pond A-0034 24mu')).toBeVisible()
+  expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('局部文字偏小，请核对')
+  expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('识别质量待核对')
+  expect(screen.getByText(/识别疑点/)).toHaveTextContent('识别信息待核对 · 识别信息待核对 · 此处单位模糊，请核对')
+  expect(screen.queryByText(/Many pond labels|PROVIDER_QUALITY_REQUIRES_REVIEW|UNKNOWN_INTERNAL_CODE|some lower-case risk|constructor/)).not.toBeInTheDocument()
+  expect(JSON.stringify(row)).toBe(before)
 })
 it('更正塘号独立授权，不要求面积核对权限，不发送面积或管理组字段',async()=>{
  const h=fixture((url,method)=>url.endsWith('/options')?{...options,capabilities:{...options.capabilities,resolve:false,correct_code:true}}:url.endsWith('/pond-maps/map')?{map,items:[{...item,state:'AUTO_CREATED',allowed_actions:['CORRECT_CODE']}],latest_job:null}:url.endsWith('/resolve')&&method==='POST'?{item:{...item,state:'CORRECTED'}}:undefined)

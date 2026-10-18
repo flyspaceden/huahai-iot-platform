@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from huahai_iot_farm import pond_map_provider as pm
 
 PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZQAAAABJRU5ErkJggg=="
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGT6DwABCwED3mXKHwAAAABJRU5ErkJggg=="
 )
 SHA = hashlib.sha256(PNG).hexdigest()
 TOKEN = "synthetic-pond-map-token-not-a-real-key"
@@ -41,7 +41,9 @@ def item(**changes):
 
 
 def envelope(api, payload=None):
-    text = json.dumps(payload if payload is not None else {"items": [item()], "uncertainties": []})
+    text = json.dumps(payload if payload is not None else {
+        "items": [item(**({"crop_id": 1} if api == "bailian" else {}))], "uncertainties": []
+    })
     if api == "responses":
         return {
             "status": "completed",
@@ -133,7 +135,8 @@ def test_exact_bytes_wire_and_candidate_are_separate_from_database_authority(tmp
     with pytest.raises(ValidationError):
         row.code_text = "35"
     endpoint, token, body, timeout = calls[0]
-    assert endpoint == ENDPOINTS[api] and token == TOKEN and timeout == 180.0
+    assert endpoint == ENDPOINTS[api] and token == TOKEN
+    assert timeout == (600.0 if api == "bailian" else 180.0)
     assert TOKEN not in repr(result) and TOKEN not in json.dumps(body)
     assert "tools" not in body
     if api == "responses":
@@ -143,7 +146,9 @@ def test_exact_bytes_wire_and_candidate_are_separate_from_database_authority(tmp
     else:
         assert body["enable_thinking"] is False and body["stream"] is False
         assert body["max_completion_tokens"] == 32768
-        image_url = body["messages"][0]["content"][1]["image_url"]["url"]
+        assert body["messages"][0]["role"] == "system" and body["vl_high_resolution_images"] is True
+        user = next(message for message in body["messages"] if message["role"] == "user")
+        image_url = user["content"][1]["image_url"]["url"]
     assert image_url == "data:image/png;base64," + base64.b64encode(PNG).decode()
 
 
@@ -227,7 +232,7 @@ def test_bailian_budget_boundaries_keep_each_supported_models_wire_field(tmp_pat
     adapter, calls, _ = provider(tmp_path, api="bailian", model=model, max_output_tokens=budget)
     extract(adapter)
     body = calls[0][2]
-    assert body[field] == budget and calls[0][3] == 180.0
+    assert body[field] == budget and calls[0][3] == 600.0
     assert len({"max_output_tokens", "max_completion_tokens", "max_tokens"} & body.keys()) == 1
 
 
@@ -239,6 +244,45 @@ def test_dense_map_result_keeps_all_candidates_within_existing_item_and_response
     result = extract(adapter)
     assert [row.code_text for row in result.items] == [f"{number:04d}" for number in range(1, 201)]
     assert len(calls) == 1 and calls[0][2]["max_completion_tokens"] == 32768
+
+
+@pytest.mark.parametrize("api", ["responses", "bailian"])
+def test_bare_item_array_is_review_only_and_preserves_evidence(tmp_path, api):
+    row = item(uncertainties=["LOCAL_BLUR"], **({"crop_id": 1} if api == "bailian" else {}))
+    adapter, calls, _ = provider(tmp_path, api=api, response=envelope(api, [row]))
+    result = extract(adapter)
+    assert len(calls) == 1
+    assert result.uncertainties == (("RESULT_FORMAT_REQUIRES_REVIEW", pm.QUALITY_REVIEW_REQUIRED)
+                                    if api == "bailian" else ("RESULT_FORMAT_REQUIRES_REVIEW",))
+    assert result.items[0].code_text == row["code_text"]
+    assert result.items[0].area_value == Decimal(row["area_value"])
+    assert result.items[0].source_text == row["source_text"]
+    assert result.items[0].uncertainties == ("LOCAL_BLUR",)
+    from huahai_iot_farm.pond_map_service import extraction_items
+
+    saved = extraction_items(result)
+    assert "RESULT_FORMAT_REQUIRES_REVIEW" in saved[0]["reason_codes"]
+    assert "LOCAL_BLUR" in saved[0]["reason_codes"]
+
+
+def test_bailian_self_reported_clear_result_cannot_qualify_for_automatic_creation(tmp_path):
+    adapter, calls, _ = provider(tmp_path, api="bailian")
+    result = extract(adapter)
+    assert len(calls) == 1 and result.items[0].readable is True
+    assert result.items[0].uncertainties == ()
+    assert result.uncertainties == (pm.QUALITY_REVIEW_REQUIRED,)
+    from huahai_iot_farm.pond_map_service import extraction_items
+
+    saved = extraction_items(result)
+    assert saved[0]["code_text"] == "0034" and saved[0]["area_value"] == "24.500"
+    assert saved[0]["reason_codes"] == [pm.QUALITY_REVIEW_REQUIRED]
+
+
+@pytest.mark.parametrize("payload", [[], ["not an item"], [item(area_value=24)], [item(extra="data")]])
+def test_bare_array_recovery_never_accepts_empty_or_invalid_items(tmp_path, payload):
+    adapter, calls, _ = provider(tmp_path, api="bailian", response=envelope("bailian", payload))
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
 
 
 def test_valid_jpeg_with_trailing_metadata_preserves_original_bytes_and_hash(tmp_path):
@@ -253,8 +297,59 @@ def test_valid_jpeg_with_trailing_metadata_preserves_original_bytes_and_hash(tmp
     result = adapter.extract(content=content, content_type="image/jpeg", sha256=checksum,
                              on_attempt_started=lambda: marks.append(1))
     assert result.image_sha256 == checksum and len(calls) == len(marks) == 1
-    url = calls[0][2]["messages"][0]["content"][1]["image_url"]["url"]
+    message = next(message for message in calls[0][2]["messages"] if message["role"] == "user")
+    url = message["content"][1]["image_url"]["url"]
     assert base64.b64decode(url.split(",", 1)[1]) == content
+
+
+@pytest.mark.parametrize("crop_id,valid", [(2, True), (None, False)])
+def test_regional_request_uses_per_call_geometry_and_never_guesses_missing_crop(tmp_path, crop_id, valid):
+    from PIL import Image
+
+    image = io.BytesIO()
+    Image.new("RGB", (512, 400), "green").save(image, format="PNG")
+    source = image.getvalue()
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "items": [item(code_text="0034#", crop_id=crop_id)], "uncertainties": []
+    })
+    result = adapter.extract(content=source, content_type="image/png",
+                             sha256=hashlib.sha256(source).hexdigest(), on_attempt_started=lambda: None)
+    assert len(calls) == 1 and result.image_views["image_sha256"] == hashlib.sha256(source).hexdigest()
+    assert result.image_views["original_size"] == [512, 400]
+    assert result.image_views["views"][1]["bounds"] == [235, 0, 512, 217]
+    assert "content" not in json.dumps(result.image_views) and "base64" not in json.dumps(result.image_views)
+    message = next(message for message in calls[0][2]["messages"] if message["role"] == "user")
+    assert sum(part["type"] == "image_url" for part in message["content"]) == 5
+    if valid:
+        assert result.items[0].bbox == pytest.approx(((235 + .1 * 277) / 512, .2 * 217 / 400,
+                                                    (235 + .3 * 277) / 512, .4 * 217 / 400))
+        assert not result.items[0].uncertainties
+    else:
+        assert result.items[0].bbox is None
+        assert "CROP_LOCATION_INVALID" in result.items[0].uncertainties
+    assert result.items[0].code_text == "0034#"
+
+
+def test_corrupt_png_is_rejected_before_key_attempt_or_transport(tmp_path, monkeypatch):
+    corrupt = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZQAAAABJRU5ErkJggg=="
+    )
+    adapter, calls, _ = provider(tmp_path, api="bailian")
+    monkeypatch.setattr(pm, "protected_model_key", lambda *_: pytest.fail("corrupt image must not read key"))
+    error(lambda: adapter.extract(content=corrupt, content_type="image/png",
+                                   sha256=hashlib.sha256(corrupt).hexdigest(),
+                                   on_attempt_started=lambda: pytest.fail("must not start attempt")),
+          "POND_MAP_IMAGE_INVALID", False)
+    assert not calls
+
+
+def test_even_single_view_missing_crop_stays_uncertain_in_autoapply_input(tmp_path):
+    from huahai_iot_farm.pond_map_service import extraction_items
+
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={"items": [item()], "uncertainties": []})
+    result = extract(adapter)
+    assert len(calls) == 1 and result.items[0].bbox is None
+    assert "CROP_LOCATION_INVALID" in extraction_items(result)[0]["reason_codes"]
 
 
 @pytest.mark.parametrize("content", [
@@ -315,16 +410,18 @@ def test_persisted_attempt_marker_must_succeed_before_transport(tmp_path, raises
     (URLError, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
     (OSError, "POND_MAP_PROVIDER_RESULT_UNKNOWN"),
 ])
+@pytest.mark.parametrize("api", ["responses", "bailian"])
 def test_transport_failure_is_one_started_attempt_with_no_secret_exception_chaining_or_retry(
-    tmp_path, failure_factory, code
+    tmp_path, failure_factory, code, api
 ):
     calls, marks = [], []
 
     def timeout(*args):
+        assert args[3] == (600.0 if api == "bailian" else 180.0)
         calls.append(1)
         raise failure_factory(TOKEN + base64.b64encode(PNG).decode())
 
-    adapter, _, _ = provider(tmp_path, transport=timeout)
+    adapter, _, _ = provider(tmp_path, api=api, transport=timeout)
     failure = error(
         lambda: extract(adapter, lambda: marks.append(1)), code, True
     )

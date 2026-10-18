@@ -407,6 +407,7 @@ def item_view(tx, row):
     )
     return {
         **{key: row[key] for key in keys},
+        "normalized_code": row.get("normalized_code"),
         "matched_unit": unit_projection(existing),
         "can_open_unit": can_open_unit,
         "allowed_actions": actions,
@@ -455,6 +456,14 @@ def normalized_code(value):
     )
 
 
+def recognition_code(value):
+    code = normalized_code(value)
+    if code and code[-1] in {"#", "＃"}:
+        code = code[:-1].rstrip()
+        return normalized_code(code) if code and code[-1] not in {"#", "＃"} else None
+    return code
+
+
 def area(value, unit):
     try:
         number = Decimal(value)
@@ -474,15 +483,22 @@ def area(value, unit):
 def extraction_items(extraction):
     if not isinstance(extraction, PondMapExtraction):
         fail("POND_MAP_RESULT_INVALID", "识别结果不符合冻结契约", 503)
-    counts = Counter(normalized_code(item.code_text) for item in extraction.items)
+    counts = Counter(recognition_code(item.code_text) for item in extraction.items)
+    box_codes = {}
+    for item in extraction.items:
+        code = recognition_code(item.code_text)
+        if code and item.bbox is not None:
+            box_codes.setdefault(item.bbox, set()).add(code)
     result = []
     for position, item in enumerate(extraction.items):
-        code = normalized_code(item.code_text)
+        code = recognition_code(item.code_text)
         reasons = list(extraction.uncertainties) + list(item.uncertainties)
         if not item.readable or code is None:
             reasons.append("UNREADABLE_CODE")
         if code and counts[code] > 1:
             reasons.append("DUPLICATE_CODE_IN_IMAGE")
+        if code and item.bbox is not None and len(box_codes[item.bbox]) > 1:
+            reasons.append("DUPLICATE_IMAGE_LOCATION")
         if item.area_text and item.area_value is None:
             reasons.append("UNREADABLE_AREA")
         try:
@@ -577,7 +593,8 @@ def resolve(tx, item_id, body):
         selected = None
         before_unit = matched_unit(tx, item)
         if body.decision == "CREATE":
-            code = normalized_code(body.code if body.code is not None else item["code_text"])
+            code = (recognition_code(body.code) if body.code is not None
+                    else item["normalized_code"] or recognition_code(item["code_text"]))
             group_id = body.group_id or source["default_group_id"]
             if not code or not group_id:
                 fail("VALIDATION_FAILED", "须明确编码和已有管理组", 422)
@@ -620,7 +637,7 @@ def resolve(tx, item_id, body):
                     fail("VERSION_CONFLICT", "塘档案已有新版本", 409)
                 _area_history(tx, current, selected, item_id, body.reason)
             elif body.decision == "CORRECT_CODE":
-                code = normalized_code(body.code)
+                code = recognition_code(body.code)
                 if (
                     not code
                     or current["unit_type"] != "POND"

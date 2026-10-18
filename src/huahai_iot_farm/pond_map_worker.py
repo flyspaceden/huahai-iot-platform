@@ -12,7 +12,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from . import pond_map_service as maps
-from .pond_map_provider import PROCESSING_VERSION, PondMapProviderError
+from .pond_map_provider import PROCESSING_VERSION, QUALITY_REVIEW_REQUIRED, PondMapProviderError
 from .repository import FarmError, fail, serializable
 
 
@@ -123,6 +123,9 @@ def _auto_item(tx, job, item_id):
         )
     existing = maps.matched_unit(tx, item)
     reasons = list(item["reason_codes"])
+    # 实图已发现自报清晰但数值错误；旧保存结果同样不能绕过当前质量门。
+    if job["provider_code"] == "POND_MAP_BAILIAN_V1":
+        reasons.append(QUALITY_REVIEW_REQUIRED)
     selected, state = existing, "NEEDS_REVIEW"
     if existing:
         if existing["unit_type"] != "POND":
@@ -237,6 +240,8 @@ def run_once(service, *, job_id=None):
             "items": maps.extraction_items(result),
             "uncertainties": list(result.uncertainties),
         }
+        if result.image_views is not None:
+            payload["image_views"] = result.image_views
         _rpc(service, job, "EXTRACTION", payload)
     except Exception as error:
         # The durable marker wins over an unreliable transport exception. A lost

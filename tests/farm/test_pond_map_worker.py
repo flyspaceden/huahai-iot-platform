@@ -10,7 +10,7 @@ import hashlib
 import json
 from collections import deque
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -19,6 +19,35 @@ import pytest
 from huahai_iot_farm import pond_map_worker as worker
 from huahai_iot_farm.pond_map_provider import PROCESSING_VERSION, PondMapVisionProvider
 from huahai_iot_farm.repository import FarmError, serializable
+
+
+@pytest.mark.parametrize("existing_area", [None, "18", "16"])
+def test_saved_bailian_result_without_quality_flag_cannot_auto_create_or_match(monkeypatch, existing_area):
+    item = {"state": "NEEDS_REVIEW", "normalized_code": "143", "reason_codes": [],
+            "area_value": "18", "area_unit": "亩", "version": 1}
+    existing = ({"unit_id": "existing", "unit_type": "POND", "area_value": existing_area,
+                 "area_unit": "亩"} if existing_area else None)
+    updates, decisions = [], []
+
+    def one(sql, parameters):
+        if sql.startswith("SELECT * FROM farm.pond_map_items"):
+            return item
+        assert sql.startswith("UPDATE farm.pond_map_items")
+        updates.append(parameters)
+        return {**item, "state": parameters[0]}
+
+    tx = SimpleNamespace(org="company", actor="actor", one=one, execute=lambda *_: None,
+                         insert=lambda table, row: decisions.append((table, row)))
+    monkeypatch.setattr(worker, "_authorize", lambda *_: {"station_id": "base", "default_group_id": "group"})
+    monkeypatch.setattr(worker.maps, "matched_unit", lambda *_: existing)
+    monkeypatch.setattr(worker.maps, "groups", lambda *_: pytest.fail("quality gate must precede create"))
+    monkeypatch.setattr(worker.maps, "_new_unit", lambda *_: pytest.fail("must not create a unit"))
+    worker._auto_item(tx, {"job_id": "job", "provider_code": "POND_MAP_BAILIAN_V1"}, "item")
+    assert len(updates) == len(decisions) == 1
+    assert updates[0][0] == "NEEDS_REVIEW"
+    assert worker.QUALITY_REVIEW_REQUIRED in updates[0][2].obj
+    assert ("AREA_CONFLICT" in updates[0][2].obj) is (existing_area == "16")
+
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZQAAAABJRU5ErkJggg=="
@@ -402,6 +431,26 @@ def test_durable_attempt_then_save_then_each_apply_reenters_original_auth_chain(
     result = next(body for op, body in h.repo.payloads if op == "EXTRACTION")
     assert result["image_sha256"] == SHA and result["processing_version"] == PROCESSING_VERSION
     assert result["items"][0]["code_text"] == "0034" and result["items"][0]["area_value"] == "24"
+    h.repo.assert_complete()
+
+
+def test_worker_persists_region_geometry_without_image_bytes(tmp_path, monkeypatch):
+    h = setup(tmp_path, monkeypatch)
+    manifest = {"original_size": [512, 400], "image_sha256": SHA,
+                "views": [{"crop_id": 2, "bounds": [235, 0, 512, 217], "size": [3072, 2407],
+                           "sha256": "b" * 64}]}
+    original = h.service.pond_map_provider.extract
+
+    def extract_with_manifest(**kwargs):
+        return replace(original(**kwargs), image_views=deepcopy(manifest))
+
+    monkeypatch.setattr(h.service.pond_map_provider, "extract", extract_with_manifest)
+    plan(h, Reply("CLAIM", h.job), Reply("STARTED", started(h.job)),
+         Reply("EXTRACTION", saved(h.job)), Reply("CLAIM", None), Reply("FINISH", saved(h.job)))
+    assert worker.run_once(h.service) is True
+    body = next(body for op, body in h.repo.payloads if op == "EXTRACTION")
+    assert body["image_views"] == manifest and h.repo.events.count("outbound") == 1
+    assert "content" not in json.dumps(body["image_views"])
     h.repo.assert_complete()
 
 
