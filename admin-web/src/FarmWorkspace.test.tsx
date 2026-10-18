@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 
 const company = '10000000-0000-4000-8000-000000000001'
@@ -10,7 +10,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     calls.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined })
     if (path.endsWith('/auth/session/bootstrap')) return data({ csrf_token: 'csrf' })
-    if (path.endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }], has_more: false, next_cursor: null })
+    if (path.split('?')[0].endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }], has_more: false, next_cursor: null })
     if (path.endsWith('/auth/company-context')) return data({ access_token: 'scoped' })
     if (path.endsWith('/bootstrap')) return data(bootstrap)
     if (path.endsWith('/overview-settings')) return data({ version: 0, metric_codes: [41206], metric_options: [{ code: 41206, label: '溶氧', unit: 'mg/L' }] })
@@ -376,7 +376,7 @@ it('切换公司清除拍摄日期筛选，旧公司的日期历史迟到响应�
   const other = '20000000-0000-4000-8000-000000000002', original = globalThis.fetch, photoRequests: URL[] = []
   let releaseHistory: ((value: Response) => void) | undefined
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }, { organization_id: other, name: '第二公司' }] })
+    if (path.split('?')[0].endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }, { organization_id: other, name: '第二公司' }], has_more: false, next_cursor: null })
     if (path.includes(other) && path.endsWith('/bootstrap')) return data({ ...bootstrap, organization: { organization_id: other, name: '第二公司' } })
     if (path.endsWith('/capture-date-history')) return new Promise<Response>(resolve => { releaseHistory = resolve })
     if (/\/photos(?:\?|$)/.test(path)) { photoRequests.push(new URL(path, window.location.origin)); return data({ items: [{ photo_id: 'photo', unit_name: path.includes(other) ? '第二公司照片' : '原公司照片' }], has_more: false }) }
@@ -412,4 +412,71 @@ it('日期历史游标重复时明确报错，不把残缺首段当成完整历�
   expect(historyCalls).toBe(2)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.queryByText('partial-date')).not.toBeInTheDocument()
+})
+
+it('公司目录读完后续页才显示全部公司并去重，第二页公司可正常选择', async () => {
+  const original = globalThis.fetch, pages: URL[] = []
+  const other = '995c6e76-73fa-46e4-a143-53759566b21a'
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    const url = new URL(path, window.location.origin)
+    if (url.pathname.endsWith('/me/companies')) {
+      pages.push(url)
+      return data(url.searchParams.has('cursor') ? { items: [{ organization_id: company, name: '测试公司' }, { organization_id: other, name: '第二页演练公司' }], has_more: false, next_cursor: null } : { items: [{ organization_id: company, name: '测试公司' }], has_more: true, next_cursor: 'next+company/=' })
+    }
+    if (path.includes(other) && path.endsWith('/bootstrap')) return data({ ...bootstrap, organization: { organization_id: other, name: '第二页演练公司' } })
+    return original(path, init)
+  }))
+  render(<FarmWorkspace />)
+  await screen.findByRole('option', { name: '第二页演练公司' })
+  expect(pages).toHaveLength(2)
+  expect(pages.map(url => url.searchParams.get('limit'))).toEqual(['200', '200'])
+  expect(pages[1].searchParams.get('cursor')).toBe('next+company/=')
+  expect(screen.getAllByRole('option', { name: '测试公司' })).toHaveLength(1)
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: other } })
+  await screen.findByRole('navigation', { name: '生产管理分区' })
+  expect(calls.some(call => call.path.endsWith('/auth/company-context') && (call.body as { organization_id: string }).organization_id === other)).toBe(true)
+})
+
+it.each(['缺失游标', '重复游标', '后续页失败', '列表格式错误'])('公司目录%s时明确失败且不把首段公司当完整清单', async mode => {
+  const original = globalThis.fetch
+  let pages = 0
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.split('?')[0].endsWith('/me/companies')) {
+      pages++
+      if (mode === '列表格式错误') return data({ items: null, has_more: false, next_cursor: null })
+      if (mode === '后续页失败' && pages === 2) return data({ reason_code: 'SERVICE_UNAVAILABLE', message: '公司目录后续页暂不可用' }, 503)
+      return data({ items: [{ organization_id: company, name: '首段公司不应显示' }], has_more: true, next_cursor: mode === '缺失游标' ? null : 'same-cursor' })
+    }
+    return original(path, init)
+  }))
+  render(<FarmWorkspace />)
+  expect(await screen.findByRole('alert')).toHaveTextContent(/公司目录/)
+  expect(screen.getByLabelText('当前公司')).toBeDisabled()
+  expect(screen.queryByRole('option', { name: '首段公司不应显示' })).not.toBeInTheDocument()
+  expect(pages).toBe(['缺失游标', '列表格式错误'].includes(mode) ? 1 : 2)
+})
+
+it('公司目录在身份重登录重挂载后丢弃旧分页，不覆盖新身份或继续请求旧页', async () => {
+  const original = globalThis.fetch, pageRequests: URL[] = []
+  let identity = 'old', releaseOld: ((response: Response) => void) | undefined
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    const url = new URL(path, window.location.origin)
+    if (url.pathname.endsWith('/me/companies')) {
+      pageRequests.push(url)
+      if (identity === 'new') return data({ items: [{ organization_id: company, name: '新身份公司' }], has_more: false, next_cursor: null })
+      if (url.searchParams.get('cursor') === 'old-page-2') return new Promise<Response>(resolve => { releaseOld = resolve })
+      return data({ items: [{ organization_id: company, name: '旧身份公司' }], has_more: true, next_cursor: 'old-page-2' })
+    }
+    return original(path, init)
+  }))
+  const old = render(<FarmWorkspace />)
+  await waitFor(() => expect(releaseOld).toBeDefined())
+  expect(screen.queryByRole('option', { name: '旧身份公司' })).not.toBeInTheDocument()
+  old.unmount(); identity = 'new'
+  render(<FarmWorkspace />)
+  await screen.findByRole('option', { name: '新身份公司' })
+  await act(async () => { releaseOld!(data({ items: [{ organization_id: 'old-only', name: '迟到旧公司' }], has_more: true, next_cursor: 'old-page-3' })) })
+  expect(screen.getByRole('option', { name: '新身份公司' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: '迟到旧公司' })).not.toBeInTheDocument()
+  expect(pageRequests.some(url => url.searchParams.get('cursor') === 'old-page-3')).toBe(false)
 })

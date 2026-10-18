@@ -167,9 +167,19 @@ export default function FarmWorkspace({ local = false, permissionMode = false }:
     const ticket = ++sequence.current; detailAbort.current?.abort(); setBusy(true); setError(''); setBootstrap(null); setCompany(''); setPhotoDate(''); setAction(null); setDetail(null); setScopeMember(null); setOrganizations([])
     try {
       if (local && selectedProfile) { const session = await client.localSession(selectedProfile); setSessionName(session.user.display_name) }
-      const result = await client.request<FarmPage<FarmOrganization>>('/me/companies')
-      if (ticket !== sequence.current) return
-      setOrganizations(result.items)
+      const companies = new Map<string, FarmOrganization>(), cursors = new Set<string>(); let cursor = ''
+      for (let page = 0; page < 100; page += 1) {
+        const query = new URLSearchParams({ limit: '200' }); if (cursor) query.set('cursor', cursor)
+        const result = await client.request<FarmPage<FarmOrganization>>('/me/companies?' + query)
+        if (ticket !== sequence.current) return
+        if (!Array.isArray(result?.items) || typeof result.has_more !== 'boolean' || result.items.some(item => !item || typeof item.organization_id !== 'string' || !item.organization_id || typeof item.name !== 'string')) throw new Error('公司目录响应不完整，请刷新页面重试。')
+        for (const item of result.items) companies.set(item.organization_id, item)
+        if (companies.size > 10000) throw new Error('公司目录过多，无法完整载入，请联系平台管理员。')
+        if (!result.has_more) { setOrganizations([...companies.values()]); return }
+        if (typeof result.next_cursor !== 'string' || !result.next_cursor || cursors.has(result.next_cursor)) throw new Error('公司目录分页未完成，请刷新页面重试。')
+        cursors.add(result.next_cursor); cursor = result.next_cursor
+      }
+      throw new Error('公司目录分页过多，无法完整载入，请联系平台管理员。')
     } catch (reason) { if (ticket === sequence.current) setError(farmError(reason)) }
     finally { if (ticket === sequence.current) setBusy(false) }
   }, [client, local])
