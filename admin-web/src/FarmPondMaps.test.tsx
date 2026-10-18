@@ -82,7 +82,7 @@ it('真实后台409保留输入、阻止以旧版本再次更正，重新读取�
   const h = fixture((url, method) => { if (url.endsWith('/resolve') && method === 'POST') throw new AdminRequestError('VERSION_CONFLICT', undefined, '版本冲突') })
   render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
   fireEvent.change(screen.getByLabelText('核对面积'), { target: { value: '25' } }); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '现场确认' } }); fireEvent.click(screen.getByRole('button', { name: '确认更正面积' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('已被更正'); expect(screen.getByLabelText('核对面积')).toHaveValue('25'); expect(screen.getByRole('button', { name: '确认更正面积' })).toBeDisabled()
+  expect(await screen.findByRole('alert')).toHaveTextContent('塘号已占用，或资料有更新'); expect(screen.getByLabelText('核对面积')).toHaveValue('25'); expect(screen.getByRole('button', { name: '确认更正面积' })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: '重新读取结果' })); await waitFor(() => expect(screen.getByLabelText('核对面积')).toHaveValue('25'))
   expect(screen.getByLabelText('核对原因')).toHaveValue('现场确认')
   await waitFor(() => expect(screen.getByRole('button', { name: '确认更正面积' })).toBeEnabled())

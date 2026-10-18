@@ -88,7 +88,8 @@ export default function FarmPondMaps({ client, company, onOpenUnit }: { client: 
       await readMap(mapId, frozen.kind === 'resolve')
     } catch (failure) {
       if (!active(ticket)) return
-      setError(farmError(failure)); const code = failureCode(failure)
+      const code = failureCode(failure)
+      setError(code === 'VERSION_CONFLICT' ? '塘号已占用，或资料有更新。填写内容已保留，请重新读取后核对。' : farmError(failure))
       if (['AUTH_REQUIRED', 'SCOPE_FORBIDDEN'].includes(code)) clearReads()
       const unknown = !code || /NETWORK|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(code)
       setUncertain(unknown); setConflict(code === 'VERSION_CONFLICT')
