@@ -258,15 +258,26 @@
 - [x] GUI平台admin目录closedv1→公开truev2已保存；搜索结果图只含申请入口，提交后PENDING由AX与wechat-live-pending-readonly.json的pending1/member0/公开v2/read_only/rollback确认。批准FARMER/SCOPED后，AX读到已批准/可选公司和“塘与生产单元0个”、后台成员资源为空；批准后截图仅见0轮/无警，不从轮数推断塘数。
 - [x] 只授该新用户A塘scope，memberv2、无base/group/B；原会话刷新后AX读到仅A塘、两独立DO4.2/7.1及1条TEST_ONLY预警、B未出现。授权后截图只可见1轮/1合成警，不作为名称/双DO/B隐藏的截图证据；相关写入只在新合成公司17。
 - [x] AX读取/CUA语义按钮/用户手动输入可用，绘制仍延迟，坐标点击激活noWindowsAvailable/控制台输入无效，不称全面视觉验收。
-- [ ] 照片访问、功能拒绝及撤权仍在验，不把正向单塘读取当成权限全链完成；等后续准确证据再关闭。
+- [ ] 照片访问、单功能UI拒绝和新版单塘撤权空态仍待验；后台撤空/恢复A已只读核，但不把数据库状态当原生操作通过。
 - [ ] 真机相机/GPS/物理断网、现场设备/AI及真实基地位置/天气另验，不把原生登录成功扩大为全部功能验收。
 
 具体安全收据和操作分层见[补充报告](../huahai-iot-miniapp/docs/本地补充验收-20261017.md)末节。真实认证新增身份/会话与合成测试事实另记，不称全库零写入；没有push、部署、微信上传/发布、旧数据迁移或原系统修改。
 
+## 20db04a撤权页面修复与最终只读核验
+
+- [x] 实际撤空新用户scope，只读wechat-live-scope-revoked.json证memberv4 ACTIVE/SCOPED/有效范围0/OBSdeny/rollback；旧原生同会话404时数量/DO消失、塘名/作业按钮残留，作为真实Bug修复，不记旧UI负例通过。
+- [x] 本地提交20db04a，只有unit JS/WXML及overview测试：精确404+RESOURCE_NOT_FOUND清该塘旧内容/权限/匹配的当前选择，账号公司隔离的单塘标记防离线复活；网络缓存/其他公司/原件/队列/草稿/公司照片不清。空态仅读取状态或提示/重新读取/返回生产列表，未加全局导航。
+- [x] 新6例先复现4失败再绿；JS/测试阶段完整28入口119 Node及旧断言通过，两个源hash与20db精确一致。WXML追加后46相关/check70/46/35/42/44再过，未称最终WXML全119再跑；两次production独审无H/M。unit404-20db-exact-source.json为PASS_LOCAL_TESTS_ONLY，三源hash绑定20db、nativefalse/AXpixelsdisagree；旧precommit字段不当现在未提交。
+- [x] 恢复A后一次显式postflight COMPLETE/READ ONLY/rollback：最终memberv5 APPROVED/FARMER/ACTIVE/SCOPED，仅A当前有效/OBS显式DENY/photos.read无override；原UI v2/微秒/2修订/5照片/职责关注指标保持，合成17死亡v2/模板1/5/6/0/VERIFIED/95及原原因/false0保持。不查openid/code/token/session材料，不全库扫描。
+- [ ] 普通编译尝试后AX显示Home而截图仍旧Unit，无法确认工具实际加载20db；新空态/返回按钮原生尚未验，已请用户手动编译。错名图片不作导航证据，119/check不当微信工具compiler验收；照片与单功能UI负例继续待验。
+
+精确[源码分层收据](../huahai-iot-miniapp/.local/page-audit/unit404-20db-exact-source.json)、[最终只读收据](.local/farm-dev/wechat-live-postflight.json)及[报告](../huahai-iot-miniapp/docs/本地补充验收-20261017.md)分别说明本地测试、固定事实核验和原生缺口；没有发布或原系统修改。
+
 ## 2026-10-18 盒子换塘与探头换盒设计
 
 - [x] 九条业务已确认并经主任务一致性审查：整盒/探头移动、实际时间与事后补登、双端入口、同公司跨基地不跨公司、探头换盒、一盒一塘、断电无数据、提交立生/事后复核/本人免复核，以及随迁控制暂停并重确认。
-- [ ] 模型/API/UI与采集兼容技术方案独立审查中，尚未实现；已列DEVICE来源准入先于config校验、跨基地迟到包、跨盒channel身份、[开始,结束)及历史更正不回退当前投影等约束，不把地点登记当设备准入或APPLIED。
+- [x] 模型/API/UI与采集兼容设计已通过独立只读技术审查，efd261c仅本地设计提交；DEVICE准入、跨基地迟到包、跨盒channel身份、[开始,结束)及历史更正不回退投影等为待实现约束，不把地点登记当APPLIED。
+- [ ] 设备移动业务代码/SQL/协议与设备实现尚未开始，不将设计审查当功能或现场验收。
 - [ ] 下一步按文件分工做本地实现，再做隔离数据、协议/迟到采样、权限/并发及控制暂停重确认测试；不自动回填旧数据，不以数据库提交或配置保存代替现场设备ACK和真实执行验收。
 
 设计与源码依据见[设备移动整合建议](docs/FARM_DEVICE_RELOCATION_DESIGN_20261018.md)。本阶段仅新增设计及索引，无SQL、业务代码、数据库/设备操作、部署或上线。

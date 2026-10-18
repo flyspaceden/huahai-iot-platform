@@ -1,6 +1,6 @@
 # 农户小程序与物联网整合：本地开发候选
 
-当前接入见末节：后端及两本地API3fae、71纯/87PG通过；后台分页ec25b48经27项定向/tsc/独审，4192可选测试公司。真实微信新身份已原生申请、后台批准FARMER/SCOPED并选择公司；AX读到无scope时0授权塘、只授A后刷新仅A/双DO/1条TEST_ONLY预警，截图仅作可见汇总。照片/功能拒绝/撤权仍在验；mini产品JS62cb20b/测试18bdf09。旧f01/d53、67/84及1ab574等均保留历史，不套用旧原生观察为新源全验收。
+当前后端两API3fae、后台ec25；mini已本地提交20db04a修复撤范围404后塘名/按钮残留。新JS/测试阶段28入口119、追加WXML后46相关/check及两次独审通过；工具AX/像素不同步，新空态/返回按钮原生尚未验，不把本机check当微信工具新源已加载。最终只读rollback确认恢复A后成员v5/A唯一范围/OBSdeny、原UI及合成指定事实未变；照片/单功能UI拒绝仍待验。旧62cb/113、d53等均保留历史，细节见末节。
 
 本轮只在新工作区开发、建本机测试库和联调。没有部署、推送、上传微信版本、修改设备或连接生产数据库。旧微信数据不迁移，也不登记鱼和饲料的期初量。
 
@@ -325,4 +325,14 @@ d53新84项一次性PG（原83+生产adapter真实ASGI/PG、fake官方HTTP边界
 
 后续后台分页修复已本地提交ec25b48，27项FarmWorkspace定向/tsc/独审无H/M，4192实际选择合成公司17；不是旧1ab79文件574例的新源复跑。GUI平台admin将目录closedv1保存为公开truev2；[搜索结果/申请入口图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-join-pending.png)不显示提交后状态，PENDING依据AX及[只读收据](../.local/farm-dev/wechat-live-pending-readonly.json)的pending1/member0、公开v2、read_only/rollback。批准FARMER/SCOPED后，AX读到已批准/可选公司和“塘与生产单元0个”，后台成员资源为空；[批准后汇总图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-approved-no-units.png)仅可见0轮/无警，不以0轮推断0塘。随后只授A塘scope，memberv2、无base/group/B；原会话刷新后AX读到仅A、独立DO4.2/7.1及1条TEST_ONLY预警、B未出现；[授权后汇总图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-scoped-a-home.png)仅见1轮/1合成警，不作为A名称/双DO/B隐藏的截图证据；只操作新合成公司。
 
-照片/功能拒绝/撤权仍在验，不把上述正向单塘读取扩大为权限全链通过。AX可读、语义按钮可用、用户可手动输入，绘制仍有延迟、坐标激活noWindowsAvailable/控制台输入无效，不称全面视觉验收。mini18测试/62cb产品证据仍按原版本，原UI旧基线未冒称本阶段新查询；新增真实认证及合成公司目录/会员/范围写入另记，不称零写入。未上线/迁旧数据/改原系统，真机相机GPS/物理断网、现场设备/AI及真实基地天气仍另验。更多分层见[补充报告](../../huahai-iot-miniapp/docs/本地补充验收-20261017.md)末节。
+该单A阶段未关闭照片/功能拒绝/撤权UI，也未重新查询原UI；后续问题与最终postflight见下一节，不能以此旧句覆盖最新核验。
+
+## 收尾：20db本地修复与最终只读状态
+
+范围撤空已实际执行，[只读收据](../.local/farm-dev/wechat-live-scope-revoked.json)确认新成员v4 ACTIVE/SCOPED、active_scopes0、observation_allowed=false、READ ONLY/rollback。旧版原生原会话unit页刷新后workspace/overview返回404/RESOURCE_NOT_FOUND，数量/DO消失但塘名/按钮残留，属于确定缺陷而非已通过的UI负例。
+
+小程序20db04a仅unit JS/WXML和overview测试，精确该404清单塘内容/权限/匹配的当前选择，并按用户公司隔离标记该塘不可访问，防离线复活；不把任意404/网络失败当整公司撤权，不清队列/草稿/原件/公司照片。空态有加载提示或不可访问+重新读取/返回生产列表，不为详情虚构Tab。新6例先红4再绿；JS/测试阶段完整28入口119 Node及旧断言通过，两个源hash与20db相同；追加WXML后只再跑46相关/check70/46/35/42/44，未称新WXML全119重跑。两次production独审无H/M，[精确元数据收据](../../huahai-iot-miniapp/.local/page-audit/unit404-20db-exact-source.json)仅PASS_LOCAL_TESTS_ONLY。尝试普通编译时AX在Home、截图仍旧Unit，新20db加载和空态/返回按钮原生未确认，已请用户手动编译；不用错名图片当导航证明，也不把119当微信工具compiler验收。
+
+主任务恢复A后，受审postflight已显式执行一次；[最终只读收据](../.local/farm-dev/wechat-live-postflight.json)COMPLETE/READ ONLY/on/rollback确认memberv5 APPROVED/FARMER/ACTIVE/SCOPED，仅A当前有效，production.observation显式DENY、photos.read无覆盖沿FARMER基线，未查询openid/code/token/session材料。[后台最终范围图](../../huahai-iot-miniapp/.local/page-audit/wechat-live-final-a-scope-browser.png)仅A勾选、基地/两组/B未选，截图后关闭且未再次保存。原UI记录v2/原微秒/2修订/5照片/职责关注指标逐项未变；合成17死亡v2/模板1/实际5/计算6/人工0及原因/VERIFIED/存量95与既有回执保持。只核固定对象，不泛称全库逐行审计，不代替照片/单功能UI拒绝或20db原生页操作。
+
+照片访问、单功能UI负例和新版撤权空态仍待验；工具绘制/坐标局限保留，未称全部完成。[设备移动九条方案](FARM_DEVICE_RELOCATION_DESIGN_20261018.md)已业务确认及独审，efd261c仅本地设计提交，尚无业务/SQL/设备实现或现场验收。新认证及合成目录/会员/范围写入另记，不称零写入；未上线、未迁旧数据或修改原系统，真机相机GPS/物理断网、现场设备/AI及真实基地天气仍另验。详见[补充报告](../../huahai-iot-miniapp/docs/本地补充验收-20261017.md)末节。
