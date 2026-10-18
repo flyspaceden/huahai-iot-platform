@@ -100,11 +100,15 @@ def wechat_options() -> dict:
 def pond_map_options() -> dict:
     import json
 
-    from huahai_iot_farm.pond_map_provider import PondMapVisionProvider
+    from huahai_iot_farm.pond_map_provider import PondMapVisionProvider, build_pond_map_provider_from_env
 
     path = PRIVATE / "pond-map-provider.json"
     if not path.exists() and not path.is_symlink():
-        return {}
+        try:
+            provider = build_pond_map_provider_from_env()
+        except (ValueError, TypeError, UnicodeError):
+            raise RuntimeError("Pond-map shared provider settings are invalid or unapproved") from None
+        return {"pond_map_provider": provider} if provider is not None else {}
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o077 or info.st_size > 8192):
@@ -172,15 +176,28 @@ def prepare() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare", action="store_true", help="Explicitly install schema and test-only directory fixtures")
-    parser.add_argument("--admin", action="store_true", help="Run combined local IAM and farm APIs on port 8942")
-    parser.add_argument("--pond-map-worker-once", action="store_true", help="Explicit one-step map worker; never starts a daemon")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--prepare", action="store_true", help="Explicitly install schema and test-only directory fixtures"
+    )
+    mode.add_argument(
+        "--admin", action="store_true", help="Run combined local IAM and farm APIs on port 8942"
+    )
+    mode.add_argument(
+        "--pond-map-worker-once", action="store_true", help="Explicit single worker step; no daemon"
+    )
+    mode.add_argument(
+        "--pond-map-worker", action="store_true", help="Explicit continuous map worker; no API server"
+    )
     args = parser.parse_args()
-    if args.pond_map_worker_once and (args.prepare or args.admin):
-        parser.error("Map worker cannot be combined with --prepare or --admin")
     if args.prepare:
         prepare()
         return
+    worker_options = None
+    if args.pond_map_worker:
+        worker_options = pond_map_options()
+        if worker_options.get("pond_map_provider") is None:
+            parser.error("塘图识别服务未配置，常驻任务未启动")
     dsn = local_dsn("runtime")
     def connect():
         return psycopg.connect(dsn)
@@ -189,14 +206,17 @@ def main() -> None:
         role = connection.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
         if role != (False, False):
             raise RuntimeError("Local API role must not bypass row security")
-    if args.pond_map_worker_once:
+    if args.pond_map_worker_once or args.pond_map_worker:
         from huahai_iot_farm import FarmService, PostgresFarmRepository
-        from huahai_iot_farm.pond_map_worker import run_once
+        from huahai_iot_farm.pond_map_worker import run_forever, run_once
 
         service = FarmService(PostgresFarmRepository(connect), private_storage_root=PRIVATE / "media",
-                              **pond_map_options())
+                              **(worker_options if worker_options is not None else pond_map_options()))
+        if args.pond_map_worker:
+            run_forever(service)
+            return
         processed = run_once(service)
-        print("Pond-map worker explicit single step complete; processed:", processed)
+        print("塘图任务单步已结束；是否处理任务：", processed)
         return
     if args.admin:
         import json

@@ -26,6 +26,86 @@ PNG = base64.b64decode(
 SHA = hashlib.sha256(PNG).hexdigest()
 
 
+class StopAfterWait:
+    def __init__(self):
+        self.stopped = False
+        self.waits = []
+
+    def is_set(self):
+        return self.stopped
+
+    def set(self):
+        self.stopped = True
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.set()
+        return True
+
+
+def test_continuous_empty_queue_waits_and_stops_without_touching_signal_handlers(monkeypatch):
+    stopping, calls = StopAfterWait(), []
+    monkeypatch.setattr(worker, "run_once", lambda service: calls.append(service) or False)
+    monkeypatch.setattr(worker.signal, "signal", lambda *_: pytest.fail("caller owns injected stop event"))
+    service = SimpleNamespace(pond_map_provider=object())
+    worker.run_forever(service, stop_event=stopping)
+    assert calls == [service] and stopping.waits == [5]
+
+
+def test_continuous_processed_task_continues_then_empty_queue_waits(monkeypatch, caplog):
+    stopping, outcomes, calls = StopAfterWait(), deque([True, False]), []
+    monkeypatch.setattr(worker, "run_once", lambda service: calls.append(service) or outcomes.popleft())
+    service = SimpleNamespace(pond_map_provider=object())
+    with caplog.at_level("INFO", logger=worker.__name__):
+        worker.run_forever(service, stop_event=stopping)
+    assert calls == [service, service] and stopping.waits == [5]
+    assert "已处理" in caplog.text and "识别成功" not in caplog.text
+
+
+def test_continuous_exception_is_redacted_and_wait_can_stop(monkeypatch, caplog):
+    stopping, calls = StopAfterWait(), []
+
+    def fail(_service):
+        calls.append(1)
+        raise RuntimeError("synthetic-secret-dsn-and-provider-key")
+
+    monkeypatch.setattr(worker, "run_once", fail)
+    worker.run_forever(SimpleNamespace(pond_map_provider=object()), stop_event=stopping)
+    assert calls == [1] and stopping.waits == [5]
+    assert "请检查任务状态" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None and record.stack_info is None for record in caplog.records)
+
+
+def test_continuous_without_provider_never_claims_a_job_or_installs_signals(monkeypatch):
+    monkeypatch.setattr(worker, "run_once", lambda *_: pytest.fail("must not touch repository"))
+    monkeypatch.setattr(worker.signal, "signal", lambda *_: pytest.fail("must not install handlers"))
+    with pytest.raises(RuntimeError, match="塘图识别服务未配置"):
+        worker.run_forever(SimpleNamespace(pond_map_provider=None))
+
+
+@pytest.mark.parametrize("stop_signal", [worker.signal.SIGTERM, worker.signal.SIGINT])
+def test_continuous_signals_stop_after_current_step_and_restore_original_handlers(monkeypatch, stop_signal):
+    previous = {sig: object() for sig in (worker.signal.SIGTERM, worker.signal.SIGINT)}
+    current, installed, calls = dict(previous), [], []
+
+    def install(sig, handler):
+        installed.append((sig, handler))
+        current[sig] = handler
+
+    def step(_service):
+        calls.append(1)
+        current[stop_signal](stop_signal, None)
+        return True
+
+    monkeypatch.setattr(worker.signal, "getsignal", lambda sig: current[sig])
+    monkeypatch.setattr(worker.signal, "signal", install)
+    monkeypatch.setattr(worker, "run_once", step)
+    worker.run_forever(SimpleNamespace(pond_map_provider=object()))
+    assert calls == [1] and current == previous
+    assert [sig for sig, _ in installed] == [worker.signal.SIGTERM, worker.signal.SIGINT] * 2
+
+
 @dataclass
 class Reply:
     operation: str

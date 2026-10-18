@@ -117,3 +117,30 @@
 仅原本地夹具的两口塘通过正常CORRECT_CODE及名称PATCH更正：编号字符串0036/0035，名称0036号塘/0035号塘，仍原ID、24/28亩。新中文基地塘图使用脚本内一次TEST_ONLY提取、未指定默认管理组，只MATCHED原两ID，没有新增塘。旧图和OCR历史保留，不在渲染层硬编码翻译LOCALMAP前缀。`chinese-pond-map-fixture.json`为COMPLETE/CHINESE_MAP_READY，原两公司事实、目录与权限及组/面积历史前后相等，只有声明的名称编号/版本/审计及新图资料变化；末检只读ROLLBACK。正常名称PATCH没有专门的名称历史表，旧名同时留在本机前后审计收据，不虚称新增该能力。运行API供应商配置未动、无外呼或服务重启；本地运维记录已追加。
 
 小程序实际通过8941读取到新中文图、0036/0035和面积，定位0036及隐藏未授权生产入口已见。当前30测试入口和最终check36路由通过，具体截图和未验范围见[小程序记录](../../huahai-iot-miniapp/docs/基地塘图本地实现与验证-20261018.md#界面语言与塘名补充)。没有把本次中文化当作搜索/完整导航/正向生产下钻或真实模型验收，也没有上线。
+
+### 复用传感器的阿里云识图配置与持续任务入口
+
+用户指定沿用新增传感器时的阿里云识图。当前源码链路为`SensorOnboardingWorkspace`中的`SensorDocumentUploader`上传资料并创建提取任务，由`sensor_document_worker`调用`BailianVisionProvider`。塘图复用同一阿里云百炼端点、模型名称和受保护密钥文件路径，塘图提示词及输出仍独立提取塘号、面积与图内证据位置，不把传感器Modbus提取结果套用于塘图。
+
+新增`build_pond_map_provider_from_env`沿用以下配置名称，不保存配置值：
+
+- `HUAI_SENSOR_VISION_ENABLED`、`HUAI_SENSOR_VISION_API=bailian`；
+- `HUAI_SENSOR_VISION_ENDPOINT`、`HUAI_SENSOR_VISION_ALLOWED_ORIGIN`；
+- `HUAI_SENSOR_VISION_MODEL`、`HUAI_SENSOR_VISION_KEY_FILE`；
+- 塘图单独启用外发的`HUAI_POND_MAP_EXTERNAL_PROCESSING_APPROVED=true`。旧的传感器说明书外发开关不能自动开启塘图外发。
+
+仅传递同一个密钥文件路径，不读取或复制密钥。既有文件所有者、权限、符号/硬链接、模型和HTTPS来源限制保持。专用本机`pond-map-provider.json`继续优先；只有文件确实不存在时才读取共享环境配置，损坏或权限错误不得静默回退。未配置时返回不可用，不创建假识别结果。本机当前没有加载这套共享配置；没有据此推断线上账号或模型状态，也没有读取线上密钥。
+
+新增显式的本机常驻入口：
+
+```sh
+PYTHONPATH=src .venv/bin/python scripts/farm/run_local.py --pond-map-worker
+```
+
+仅在配置齐全且明确启动时处理队列；未配置会在读取DSN或连接数据库前拒绝启动。`--pond-map-worker-once`继续提供单步处理，普通API或admin启动不自动运行worker；prepare、admin、单步、常驻四种模式互斥。常驻空队列或异常后等待5秒，日志不输出异常文本或凭据；SIGINT/SIGTERM在当前步骤结束后退出并恢复处理器。
+
+原`run_once`及已持久化的领取、尝试标记、UNKNOWN防重发和即时授权逻辑保持。常驻循环再次领取不代表重试一次结果不明的收费调用；任务已处理也不代表识别成功或全部候选已建档。
+
+当前本地验证：worker、配置、provider、共享配置、服务五个明确纯测试文件共171项通过（1条既有依赖弃用warning），独立审查无High/Medium。日志为忽略目录`pond-map-aliyun-reuse-pure-tests.log`。新增测试未连接数据库、读取真实凭据、外呼或启动真实worker，不套用旧PG/后台全量结果作为新常驻运行证明。
+
+正常使用目标是公司在后台选基地、上传图并点击识别，后端自行完成任务、匹配或建档，小程序直接读取结果，不需把每张图交给Codex。当前仍需在获准环境加载现有阿里云配置、启动任务进程，再以真实基地图检验识别准确性、遗漏和冲突流程。现有画面使用合成测试资料；真实图识别、常驻进程运行、生产admin装配和部署尚未验收。本轮无数据库或运行配置变更、无服务重启、无上线。

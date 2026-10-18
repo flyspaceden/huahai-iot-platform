@@ -6,9 +6,10 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -436,3 +437,30 @@ class PondMapVisionProvider:
             tuple(candidate.items),
             tuple(candidate.uncertainties),
         )
+
+
+def build_pond_map_provider_from_env(*, environ: Mapping[str, str] | None = None, transport=bounded_https):
+    """Reuse Aliyun connection settings, with independent approval for pond-map processing.
+
+    Only pass the protected key path through; constructing an adapter never reads
+    credentials or contacts the provider. Sensor-document approval cannot enable maps.
+    """
+    env = os.environ if environ is None else environ
+    if (
+        env.get("HUAI_SENSOR_VISION_ENABLED", "").strip().casefold() != "true"
+        or env.get("HUAI_POND_MAP_EXTERNAL_PROCESSING_APPROVED", "").strip().casefold() != "true"
+        or env.get("HUAI_SENSOR_VISION_API", "").strip().casefold() != "bailian"
+    ):
+        return None
+    settings = {
+        name: env.get(key, "").strip()
+        for name, key in {
+            "endpoint": "HUAI_SENSOR_VISION_ENDPOINT",
+            "allowed_origin": "HUAI_SENSOR_VISION_ALLOWED_ORIGIN",
+            "model": "HUAI_SENSOR_VISION_MODEL",
+            "key_file": "HUAI_SENSOR_VISION_KEY_FILE",
+        }.items()
+    }
+    if not all(settings.values()):
+        return None
+    return PondMapVisionProvider(api="bailian", **settings, approved=True, transport=transport)

@@ -1,9 +1,12 @@
-"""One explicit worker step. No scheduler starts merely by importing or installing routes."""
+"""Explicit worker entry points; importing or installing routes never starts a scheduler."""
 
 from __future__ import annotations
 
 import hashlib
+import logging
+import signal
 import stat
+import threading
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -11,6 +14,37 @@ from psycopg.types.json import Jsonb
 from . import pond_map_service as maps
 from .pond_map_provider import PROCESSING_VERSION, PondMapProviderError
 from .repository import FarmError, fail, serializable
+
+
+def run_forever(service, *, stop_event=None):
+    """Consume queued work only when explicitly invoked; saved job state remains authoritative."""
+    if service.pond_map_provider is None:
+        raise RuntimeError("塘图识别服务未配置，常驻任务未启动")
+    stopping = stop_event if stop_event is not None else threading.Event()
+    previous_handlers = {}
+
+    def stop(*_):
+        stopping.set()
+
+    try:
+        if stop_event is None:
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                previous_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, stop)
+        while not stopping.is_set():
+            try:
+                processed = run_once(service)
+            except Exception:
+                logging.getLogger(__name__).error("塘图任务暂未处理完成，请检查任务状态")
+                stopping.wait(5)
+            else:
+                if processed:
+                    logging.getLogger(__name__).info("塘图任务已处理，请核对任务结果")
+                else:
+                    stopping.wait(5)
+    finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
 
 
 def _rpc(service, job, operation, body=None):
