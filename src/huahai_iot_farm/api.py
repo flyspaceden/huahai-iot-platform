@@ -930,16 +930,29 @@ status='ACTIVE'""",
     def directory(request: Request, organization_id: UUID):
         def get(tx):
             tx.admin()
-            return tx.one("SELECT * FROM farm.company_directory_settings WHERE organization_id=%s", (tx.org,))
+            return tx.one(
+                "SELECT * FROM farm.company_directory_settings WHERE organization_id=%s", (tx.org,)
+            ) or {
+                "organization_id": tx.org,
+                "public_join_enabled": False,
+                "public_summary": None,
+                "version": 1,
+            }
 
         return run(request, organization_id, get)
 
     @router.patch(ORG_PATH + "/directory-settings")
     def set_directory(request: Request, organization_id: UUID, body: m.DirectoryPatch):
         def apply(tx):
+            tx.require("company.directory.update")
             tx.admin()
 
             def update():
+                tx.execute(
+                    """INSERT INTO farm.company_directory_settings(organization_id,public_join_enabled)
+VALUES(%s,false) ON CONFLICT(organization_id) DO NOTHING""",
+                    (tx.org,),
+                )
                 row = tx.one(
                     """UPDATE farm.company_directory_settings SET
 public_join_enabled=%s,public_summary=%s,updated_by=%s,version=version+1 WHERE

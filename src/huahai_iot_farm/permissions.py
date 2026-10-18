@@ -102,7 +102,13 @@ PERMISSION_CATALOG = [
     for action in actions
 ]
 OWNER_ONLY = frozenset(
-    {"members.permission_manage", "members.scope_manage", "members.reviewer_manage", "members.update"}
+    {
+        "members.permission_manage",
+        "members.scope_manage",
+        "members.reviewer_manage",
+        "members.update",
+        "company.directory.update",
+    }
 )
 for item in PERMISSION_CATALOG:
     item["delegable"] = item["code"] not in OWNER_ONLY
