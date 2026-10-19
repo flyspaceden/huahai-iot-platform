@@ -1,0 +1,143 @@
+"""设备归属专用接口；复用农事认证、公司事务和错误包装。"""
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+
+from . import collection_configuration, collection_pending
+from . import collection_models as m
+from . import collection_service as collection
+from .collection_configuration import ConfigurationImport
+from .repository import fail
+
+ORG = "/organizations/{organization_id}/collection"
+Action = Literal[
+    "REGISTER",
+    "DEPLOY",
+    "TRANSFER",
+    "CORRECT",
+    "VOID",
+    "REVIEW",
+    "CONTROL_PAUSE",
+    "CONTROL_RECONFIRM",
+]
+
+
+def install(router: APIRouter, run, service=None):
+    def adapter(request):
+        factory = getattr(service, "collection_configuration_factory", None)
+        if not callable(factory):
+            fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置导入", 503)
+        return factory(request)
+
+    @router.get(ORG + "/equipment")
+    def equipment(request: Request, organization_id: UUID, kind: Literal["GATEWAY", "SENSOR"] = "GATEWAY"):
+        return run(request, organization_id, lambda tx: collection.equipment(tx, kind))
+
+    @router.get(ORG + "/equipment/gateways/{gateway_id}")
+    def gateway(request: Request, organization_id: UUID, gateway_id: UUID):
+        return run(request, organization_id, lambda tx: collection.gateway_detail(tx, gateway_id))
+
+    @router.get(ORG + "/equipment/sensors/{asset_id}")
+    def sensor(request: Request, organization_id: UUID, asset_id: UUID):
+        return run(request, organization_id, lambda tx: collection.sensor_detail(tx, asset_id))
+
+    @router.get(ORG + "/equipment/sensors/{asset_id}/pending-readings")
+    def pending_readings(
+        request: Request,
+        organization_id: UUID,
+        asset_id: UUID,
+        time_from: datetime | None = None,
+        time_to: datetime | None = None,
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: collection_pending.read(tx, asset_id, time_from, time_to),
+        )
+
+    @router.get(ORG + "/options")
+    def options(
+        request: Request,
+        organization_id: UUID,
+        kind: Action,
+        source_id: UUID | None = None,
+        occurred_at: datetime | None = None,
+        change_id: UUID | None = None,
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: collection.options(tx, kind, source_id, occurred_at, change_id),
+        )
+
+    @router.get(ORG + "/changes")
+    def changes(request: Request, organization_id: UUID):
+        return run(request, organization_id, collection.changes)
+
+    @router.get(ORG + "/changes/{change_id}")
+    def change(request: Request, organization_id: UUID, change_id: UUID):
+        return run(request, organization_id, lambda tx: collection.change_detail(tx, change_id))
+
+    @router.get(ORG + "/changes/{change_id}/configuration-plan")
+    def configuration_plan(request: Request, organization_id: UUID, change_id: UUID):
+        return run(
+            request,
+            organization_id,
+            lambda tx: collection_configuration.plan(tx, change_id, adapter(request)),
+        )
+
+    @router.post(ORG + "/changes/{change_id}/configuration-plan/imports", status_code=201)
+    def configuration_import(
+        request: Request,
+        organization_id: UUID,
+        change_id: UUID,
+        body: ConfigurationImport,
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: collection_configuration.import_plan(
+                tx,
+                change_id,
+                body,
+                adapter(request),
+                trace_id=getattr(request.state, "trace_id", None),
+            ),
+            True,
+            201,
+        )
+
+    @router.post(ORG + "/gateways/{gateway_id}/deployment-moves", status_code=201)
+    def deploy(request: Request, organization_id: UUID, gateway_id: UUID, body: m.DeploymentMove):
+        return run(request, organization_id, lambda tx: collection.deploy(tx, gateway_id, body), True, 201)
+
+    @router.post(ORG + "/sensor-assets/registrations", status_code=201)
+    def register(request: Request, organization_id: UUID, body: m.SensorRegistration):
+        return run(request, organization_id, lambda tx: collection.register(tx, body), True, 201)
+
+    @router.post(ORG + "/sensor-assets/{asset_id}/transfers", status_code=201)
+    def transfer(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorTransfer):
+        return run(request, organization_id, lambda tx: collection.transfer(tx, asset_id, body), True, 201)
+
+    @router.post(ORG + "/changes/{change_id}/corrections", status_code=201)
+    def correct(request: Request, organization_id: UUID, change_id: UUID, body: m.ChangeCorrection):
+        return run(request, organization_id, lambda tx: collection.correct(tx, change_id, body), True, 201)
+
+    @router.post(ORG + "/changes/{change_id}/voids", status_code=201)
+    def void(request: Request, organization_id: UUID, change_id: UUID, body: m.ChangeVoid):
+        return run(request, organization_id, lambda tx: collection.void(tx, change_id, body), True, 201)
+
+    @router.post(ORG + "/changes/{change_id}/reviews", status_code=201)
+    def review(request: Request, organization_id: UUID, change_id: UUID, body: m.ChangeReview):
+        return run(request, organization_id, lambda tx: collection.review(tx, change_id, body), True, 201)
+
+    @router.post(ORG + "/gateways/{gateway_id}/control-pauses", status_code=201)
+    def pause(request: Request, organization_id: UUID, gateway_id: UUID, body: m.ControlPause):
+        return run(request, organization_id, lambda tx: collection.pause(tx, gateway_id, body), True, 201)
+
+    @router.post(ORG + "/gateways/{gateway_id}/control-reconfirmations", status_code=201)
+    def reconfirm(request: Request, organization_id: UUID, gateway_id: UUID, body: m.ControlReconfirmation):
+        return run(request, organization_id, lambda tx: collection.reconfirm(tx, gateway_id, body), True, 201)

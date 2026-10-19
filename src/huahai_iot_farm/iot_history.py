@@ -34,11 +34,15 @@ def read_history(connect_factory, signing_key, actor, organization_id, unit, kin
     def get(tx):
         tx.require("iot.advice.read" if kind == "advice" else "iot.alerts.read")
         tx.resource("unit", unit_id) if unit_id else tx.resource("station", station_id)
+        revision = tx.one("SELECT farm.collection_attribution_revision() AS revision")["revision"]
         tx.pagination = (
             signing_key,
             params.get("cursor"),
             params.get("limit"),
-            {key: value for key, value in params.items() if key not in {"cursor", "limit"}},
+            {
+                **{key: value for key, value in params.items() if key not in {"cursor", "limit"}},
+                "collection_attribution_revision": revision,
+            },
         )
         rows = tx.rpc_page(
             "SELECT * FROM farm.iot_history_page(%s,%s,%s,%s,%s,%s,%s,%s,%s)",

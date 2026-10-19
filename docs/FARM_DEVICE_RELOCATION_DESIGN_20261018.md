@@ -1,6 +1,6 @@
 # 盒子换塘与探头换盒：整合设计建议
 
-状态：**业务九条已确认，主任务业务一致性审查与独立技术审查通过；尚未实现。** 用户已有持续本地开发授权，无须为已授权的本地开发重复确认。
+状态：**业务九条已确认，主任务业务一致性审查与独立技术审查通过；隔离本地实现中。** 用户已有持续本地开发授权，无须为已授权的本地开发重复确认。后文历史调查中的“尚未实现”描述调查时点；本轮候选不代表已安装或设备已应用。
 
 本稿基于本地 `ec25b48` 工作区只读源码调查。没有连接数据库、访问设备/生产服务、操作界面、写 SQL、迁移或回填。现有点位桥接不等于已经支持跨基地移动与探头换盒。本稿补充[农事整合记录](FARM_MINIAPP_LOCAL_20261015.md)和既有传感器配置设计，不改变它们已经成立的版本/验收证据。
 
@@ -156,4 +156,90 @@
 - 固定数据证明：断电前A采样迟到仍归A；新塘/新盒样本归新部署；补登记不改原始包；无电空档不补0；同一物理探头旧/新通道可追溯。
 - 原生/后台分别证明：选择当前作业塘不改采集归属，旧身份/公司晚回包不盖新状态，隐藏按钮与后端拒绝分别成立；被移出塘的用户不因此取得新塘数据。
 - 控制专项证明：旧部署命令无法在新塘执行，新关系未确认前保持暂停，重新确认后仍执行原资格/范围校验；数据库/单元测试不替代设备断电重启及实际执行验证。
-- 业务及技术设计审查已完成，尚未实现；本稿不代表数据库变更、现场操作、配置下发、设备迁移、旧数据回填或上线已经完成。
+- 业务及技术设计审查已完成，本轮进入隔离本地实现；本稿不代表数据库变更、现场操作、配置下发、设备迁移、旧数据回填或上线已经完成。
+
+## 8. 本轮本地实现合同（2026-10-19）
+
+本节细化已批准规则，供数据库、采集接入和双端并行实现；当前是本地候选，不连接现用库，不发设备命令。后端新增 `065_collection_relocation.sql` 及 `collection_models.py`、`collection_repository.py`、`collection_service.py`、`collection_timeline.py`；采集／控制集成独立使用后续迁移。现有原始采样、配置、资格及旧审批不回填或覆盖。
+
+### 8.1 身份、时段和版本
+
+- `physical_sensor_assets` 保存明确确认的稳定实物 UUID；初次注册引用服务器已保存的 `gateway_id + config_revision + technical_asset_id`，不凭字符串同名跨盒合并实物。
+- `collection_resources` 保存每个 `GATEWAY/SENSOR` 的当前版本、显式timeline_version及网关控制 generation。空时间线也发布新head，撤销唯一登记不得回退取period表旧max；纯控制/技术CI版本变化不移动timeline head。部署／安装表保存每一资源版本的完整、不可变时段快照；旧快照不删除。`collection_changes` 追加原操作、更正、撤销及前后依据，`collection_reviews` 按准确变更版本事后复核；`sensor_channel_instances` 记录换盒后的新通道与前驱；`collection_control_confirmations` 只记录当前关系重新确认，不代表现场执行。
+- 区间统一 `[valid_from, valid_until)`。版本0表示从未显式纳管；首次登记前不推断历史位置。每次更正／撤销重新构造受影响资源的有效时间线，当前关系按服务器当前时间取段，不按提交顺序取旧目标。业务归属立即生效；技术目录同步、DEVICE准入、配置APPLIED和控制资格分别处理。
+- 所有写请求有 `client_command_id`、`reason`。CAS统一为 `expected:[{kind:"GATEWAY"|"SENSOR",id:UUID,version:integer>=0}]`；options给出实际必需的资源集合，转接须包含实物及两盒，不能漏项。重放仍先核当前动作、原源／目标范围；更正／撤销还需原提交人或公司指定复核负责人。
+- 权限为独立9项：`collection.read/register/deploy/transfer/correct/void/review/control_pause/control_reconfirm`。后台沿当前IAM公司、基地、功能、使用面与农事资源交集；普通塘读范围不向上推成基地管理。只有动作而无read的人员可取该动作最小options，不返回历史或其他生产事实。
+
+### 8.2 HTTP和模块函数
+
+公司前缀下统一 `/collection`；响应继续使用 `data/trace_id` 包装，分页继续 `items/has_more/next_cursor`。`collection_service` 暴露下表同名函数，均接收当次 `tx`，不保存token或后台授权快照。
+
+| HTTP | 函数 / data形状 |
+|---|---|
+| GET `/equipment?kind=GATEWAY\|SENSOR` | `equipment(tx,kind)`；有界分页。行 `{kind,equipment_id,name,version,managed,gateway_id,physical_asset_id,current_deployment,current_installation,technical_sync,control,allowed_actions}`，不适用字段为null。 |
+| GET `/equipment/gateways/{id}`、`/equipment/sensors/{id}` | `gateway_detail(tx,id)` / `sensor_detail(tx,id)`；上述当前字段，加 `deployments/installations/channels/expected`；read才可取历史。 |
+| GET `/options?kind=REGISTER\|DEPLOY\|TRANSFER\|CORRECT\|VOID\|REVIEW\|CONTROL_PAUSE\|CONTROL_RECONFIRM&source_id?&change_id?&occurred_at?` | `options(tx,kind,source_id=None,occurred_at=None,change_id=None)`；`{kind,source_id,occurred_at,sources,expected,gateways,units,sensors,source,change}`，候选数组有界，超过1000明确返回COLLECTION_OPTIONS_LIMIT而不静默截断；每项以稳定ID提交。未选source时仅返回该动作可用sources；选source后提供最小当前依据和control.confirmation_snapshot，不能借此读历史。equipment/detail/changes均需collection.read。REGISTER的source是gateway；DEPLOY是gateway；TRANSFER是实物UUID；CORRECT/VOID/REVIEW以change_id确定原操作；选中后source_id须与该操作一致。sources行包含source_id/name/expected，变更来源另含change_id/change_kind/revision。gateways和source的registration_candidates包含technical_asset_id/name/bus_id/modbus_address/point_id/channel_count/physical_asset_id/registration_state/expected，其中registration_state为NEW/ASSIGNED/RESTORABLE；候选不授予资源权限。change的target_gateway_id/target_bus_id/target_modbus_address/target_technical_asset_id为flat字段，纯时间更正保原目标与通道。 |
+| GET `/changes`、`/changes/{id}` | `changes(tx)` / `change_detail(tx,id)`；详情 `{change_id,record_id,revision,operation,change_kind,occurred_at,received_at,submitted_by,reason,payload,before,after,review_requirement,review_status,reviews,allowed_actions}`，列表不暴露全payload。 |
+| POST `/gateways/{id}/deployment-moves` | `deploy(tx,id,DeploymentMove)`；基础命令加 `target_unit_id,occurred_at`。初次登记expected网关0。目标基地／公司由塘派生。 |
+| POST `/sensor-assets/registrations` | `register(tx,SensorRegistration)`；基础命令加 `gateway_id,config_revision,technical_asset_id,occurred_at,name?,physical_asset_id?`。配置hash、点位、总线、输出由服务器归档取证。原登记撤销后，仅明确选择RESTORABLE候选的同一physical_asset_id才可恢复；不得把仍安装在其它盒子的实物从原盒接管。 |
+| POST `/sensor-assets/{id}/transfers` | `transfer(tx,id,SensorTransfer)`；基础命令加 `target_gateway_id,target_bus_id,target_modbus_address,source_config_revision,target_config_revision,occurred_at,target_technical_asset_id?`。目标塘只由目标盒部署推导；未配置目标由服务端生成新channel；已配置目标须操作者明确选择target_technical_asset_id，验证真实归档、已发布模板和全部选中输出，且未绑定其它实物。不得按同名或地址自动合并。一支探头所有输出共同转接，不自动修改硬件地址。 |
+| POST `/changes/{id}/corrections` | `correct(tx,id,ChangeCorrection)`；基础命令加 `occurred_at,target_unit_id? / target_gateway_id?,target_bus_id?,target_modbus_address?,source_config_revision?,target_config_revision?,target_technical_asset_id?`，只允许原操作所需字段，不变更稳定实物身份或原注册技术证据。 |
+| POST `/changes/{id}/voids` | `void(tx,id,ChangeVoid)`；基础命令，追加撤销依据，不删原记录或后续事实。 |
+| POST `/changes/{id}/reviews` | `review(tx,id,ChangeReview)`；基础命令加 `decision:VERIFIED\|NEEDS_CORRECTION`。复核当前准确变更版本；公司指定负责人本人提交EXEMPT，其余REQUIRED/PENDING。 |
+| POST `/gateways/{id}/control-pauses`、`/control-reconfirmations` | `pause(tx,id,ControlPause)` / `reconfirm(tx,id,ControlReconfirmation)`；基础命令。确认另加 `generation,deployment_version,unit_id,equipment_set_hash`，由detail的control.confirmation_snapshot取得。原设备资格和执行入口仍检查，不发MQTT或声称停机。 |
+
+写响应统一 `{change_id,record_id,revision,business_effect:POSTED|VOIDED,review_status,attribution_revision,resources:[{kind,id,version}],technical_sync,control,configuration_plan,receipt_id,replayed}`。technical_sync/control按gateway_id为键分别给出每盒状态；TRANSFER的configuration_plan只含already_configured/target_gateway_id/target_technical_asset_id，其它动作null。technical_sync只陈述可证明状态（`PENDING_CONFIGURATION/REQUIRES_ADMISSION/WAITING_DEVICE/APPLIED/NOT_CONFIGURED`），不能由业务登记伪造APPLIED。控制是 `PAUSED/RECONFIRMED`，confirmation_snapshot与所有相关版本绑定；更改后旧generation不可继续授权旧命令。
+
+### 8.3 采集／查询集成边界
+
+`collection_repository.resolve_collection(tx, gateway_id, config_revision, config_hash, technical_asset_id, channel_id, binding_revision, observed_at, *, config_epoch=None, technical_station_id=None, node_id=None, metric_code=None, point_id=None, at_change_id=None)` 返回：
+
+```json
+{"managed":true,"resolution_state":"RESOLVED|UNPROVEN|CONFLICT","reason_code":"受控原因码",
+ "organization_id":"UUID","technical_station_id":"UUID","business_station_id":"UUID或null","unit_id":"UUID或null",
+ "physical_asset_id":"UUID或null","deployment_period_id":"UUID或null","deployment_version":1,
+ "installation_period_id":"UUID或null","installation_version":1,"channel_instance_id":"UUID或null",
+ "effective_from":"ISO或null","effective_until":"ISO或null","is_current":false,
+ "control_generation":1,"attribution_revision":1}
+```
+
+归档配置、offer、认证／撤销等技术证据先由原采集链验证；resolver再次交叉核对归档channel、asset、metric、point及binding。技术station保原值，不覆盖frozen。未纳管才允许旧查询路径；有真实部署/已登记实物/通道证据即managed，单独暂停控制的资源头不把采集变为纳管。网关或实物任一已纳管即managed，缺依据不得退回point映射。latest必须同当前时段／generation，不能因A→B→A又是同塘就把旧A读数当实时。公司attribution_revision由不可变业务变更与CI新增共同单调推进，使用collection_revision_for(company)；正常配置新增可信CI同样使历史查询游标／缓存失效，无关配置不虚增。CONFIG同步与执行控制分线：prepare与dispatch的真实SQL都要检查暂停及generation；旧发布命令不能靠DB声称已撤回，原nonce/epoch/TTL/ACK仍保留。
+
+### 8.4 换盒计划的受控配置导入
+
+换盒登记不等于已经改好两盒配置。新增 `collection_configuration.py` 只从仍有效的服务器移接记录构造“源盒移除此实物全部输出／目标盒加入新channel”两个草稿；其余设备与总线保留。旧配置仍为不可变归档。`sensor_channel_instances.config_revision` 是证据锚点下限，不把下一号配置猜成该计划；resolver以真实归档的asset、point、bus/address、模板版本、输出解码、channel/binding语义核对。无关配置升级保持同语义时仍可追溯；计划预期版本被其它保存占用时，后续实际归档也须按同一语义证明，缺证据保持UNPROVEN。
+
+- GET `/collection/changes/{id}/configuration-plan`：`plan(tx,id,adapter)`；返回 `{change_id,physical_asset_id,source,target,device_applied:false}`。每侧为 `{gateway_id,expected_config_revision,desired,plan_hash,sync_status,requires_point_creation,requires_target_authorization,already_configured}`。already_configured表示该侧草稿与当前归档相同，不需重复保存；源侧仍可能需要卸载配置。GET不创建点位、不保存配置。
+- POST `/collection/changes/{id}/configuration-plan/imports`：`import_plan(tx,id,ConfigurationImport,adapter,trace_id=None)`。输入仅 `{client_command_id,reason,side:SOURCE|TARGET,expected_change_id,expected_config_revision,plan_hash}`，不接受任意desired或凭据。每次只保存一侧，分别幂等/CAS；返回原配置保存结果及side/gateway_id/change_id、farm receipt_id/replayed、`device_applied:false/application_status:PENDING_NOT_APPLIED`，不能把保存成功说成设备APPLIED。
+- 授权为 `collection.read` 与当次后台IAM `gateway:update`、源／目标设备及基地范围的交集；TARGET另检查原测点创建动作，其事务权限沿现有 `sensor.create→sensor:update` 映射，不新增角色或隐式授权。小程序登记权限不能代替后台配置权限。
+- 使用原 `SensorConfigurationRepository` 的preview/save、已发布模板、点位、设备profile、metric admission校验。新适配器仅在原回执／保存SQL外加计划仍当前及相关资源共享锁；原配置历史、校验与请求缓存仍保留。预留目标点仅能通过绑定当前计划、固定UUID、真实目标技术基地的受控RPC创建，不产生GPS。
+- farm事务不先占collection资源写锁跨连接调用配置适配器，避免自锁；真正保存和normal cache重放在同一SQL事务复核最新移接／安装依据。旧farm回执读取也调用 `authorize_import_receipt(tx,response,route_key,adapter)`，当前权限已失效则拒绝；已持久成功回执读取按原源/目标当前范围及原IAM功能核验，不要求原计划仍可执行，读副本附historical/current_plan_active。实际POST及无farm回执的normal缓存恢复仍要求当前计划有效，旧计划不得再次保存。保存后响应丢失保留原命令和旧归档输入重试，不以新配置快照重新拼成另一次操作。
+
+本节是本地候选合同；真实配置集成、隔离迁移与双端验收分别记录，不能由纯构造测试推定已连接设备或已执行现场移动。
+
+#### 8.5 正常配置更正和历史边界
+
+- 原受控normal-save的可信归档可为已确认实物追加CONFIG_SAVE通道实例：保同gateway/technical_asset、全局不可跨盒channel身份及真实binding语义，记录technical_created_by，不伪造业务提交人、不造会员。新CI以predecessor及同逻辑record的安装依据相连，登记日期合法更正不切断该链；旧CI/raw/原配置不改。新增输出也须原发布模板/设备能力与原save校验。
+- 新技术CI使相关资源版本和控制generation增加并暂停，要求重新确认；无关配置保存而binding语义不变不重复追加CI或重开控制。实际reported/原采集证明仍独立，不能由保存新配置提升质量、标定或控制资格。
+- 业务时间线只解析受影响资源及其依赖的逻辑记录当前版本，完整审计历史保留；不以全公司累计1000次变更作为永久写入上限。equipment有界原始页过滤授权后仍保留next_cursor/has_more，空授权页也须沿游标继续。
+- 已确认历史来源矛盾口径：先登记4日A→B、后补2日A→C却无C→A依据，保留两项事实，4日起无法证明的读数列待核对；不强归B、不退回旧point。安装期resolution_state=UNPROVEN和COLLECTION_SOURCE_TIMELINE_CONFLICT，设备/变更/options给discrepancy(state/reason_codes/change_ids)，不显示猜测塘为当前已证实地点。相关自动控制保持暂停且不能重确认；原提交人/指定负责人沿既有更正权限修正后重新解析归属。
+- 待核对数值读取仍需collection.read与iot.telemetry.read及相关原记录全部源/目标当前和历史范围；只collection.read仅见冲突状态。独立pending-readings入口不把值塞任一塘生产/历史，仅给安全数值、采样时间、metric/quality和关联原因；不返回wire/private帧。负责人更正后待核对归空、正常历史恢复，原样本与旧记录不改。
+
+### 8.6 待核对读数与统一读取版本（最终候选合同）
+
+公司前缀下第17个设备接口为 GET `/collection/equipment/sensors/{asset_id}/pending-readings?time_from&time_to&cursor&limit`，调用 `collection_pending.read(tx,sensor_id,time_from=None,time_to=None)`。它要求 `collection.read ∩ iot.telemetry.read`；只获前者可见安装冲突状态及按权限核对记录，不能读取数值。进入RPC前，`collection_repository.pending_scope` 核实物当前及当前关联范围；每条候选值返回前再核其关联原记录全部源／目标当前及历史范围。不能以原技术站点、猜测的塘或仅一个目标范围替代；无权行过滤后仍保留授权页的游标，不把空页当作读完。
+
+066候选RPC为 `farm.collection_pending_readings_page(sensor UUID,since timestamptz,until timestamptz,after_at timestamptz,after_id text,limit integer)`，返回 `history_at/history_id/item` 供 `tx.rpc_page`。item只给事件ID、实物／盒子／channel、采样与接收时间、metric名称／编号／单位、`value_text`、原来源／事实类型、quality/calibration、待核原因及关联记录ID；API白名单强制 `read_only:true`、`quality_flags.control_eligible:false`，不返回wire/raw私有帧、签名地址、凭据或猜测塘ID。归属不明的数据保留并单列待核；更正后该项退出待核列表、正常历史恢复，不能以丢弃样本完成“修复”。
+
+首次缺省窗口为截至当前UTC的7天；显式窗口须含时区、最大31天，边界统一 `[time_from,time_to)`。响应固定返回UTC规范化 `time_from/time_to`，下一页复用该窗口；签名游标绑定公司、实物、当前权限／范围及统一归属版本，补登、更正或可信CI改变后旧游标失效并要求刷新。
+
+时间线使用资源的显式 `timeline_version` 作为权威快照头：撤销唯一登记也发布空快照，不能从period表的旧max恢复已撤归属；纯控制及技术CI更新只增资源版本，不改变业务时间线头。统一 `farm.collection_revision_for(company)` 为本公司最大不可变业务序号加本公司不可变CI数量；业务更正和正常配置新增CI都单调推进，单纯采样频率／无关配置保存不虚增。resolver、控制上下文和066读取游标使用同一版本依据。上述内容仍是本地候选实现和验收合同，不代表迁移已安装、API已重载、设备已应用或真实现场移动已验。
+
+
+### 8.7 一次性数据库演练与本地加载边界（2026-10-19）
+
+完整 V7 演练实际通过195项、24个测试文件；83项迁移首装及83项重复登记一致。使用新建一次性本机库，初始生产／照片事实为0，无prepare、seed、期初或旧数据迁入。受限运行角色没有超级用户／BYPASSRLS；原角色属性保持，新增角色不带登录或宽权，测试源码首尾哈希一致，临时库已删除。私密原始收据为 `.local/farm-dev/collection-pg-v7-receipt.json`，SHA256为 `68247790802834b3668a1c0633087e8f5a306286f047a73e5a5564ee94c6f2b0`；V1～V6失败记录均保留，未改报通过。
+
+实测修复包括目标配置使用独立规范化副本、公开投影通过精确配置归档取得旧节点，以及功能拒绝正确返回403。正常模板语义升级仍要求显式增加绑定版本；测试按channel_key对应真实metric校验两个输出，不能依赖随机UUID的数组顺序。纯接口／待核读数34项及独立审查、双端定向测试／类型检查的证据分别保留，不将它们等同于原生触控或现场采样。
+
+截至本节记录，新迁移尚未加载到任务库，原两项API仍为旧运行版本。后续只允许在同一已核源码提交下增量安装缺少的19项迁移、核对原表原字段摘要，再重载本任务8941／8942两个API；不重置库、不运行worker或外部模型、不改变真实设备。独立新TEST_ONLY公司、真实本机HTTP、后台／小程序操作及只读末检仍分别待记录；配置保存不等于设备APPLIED、ACK或控制执行。

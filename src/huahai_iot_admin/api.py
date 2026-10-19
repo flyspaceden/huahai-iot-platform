@@ -2002,15 +2002,33 @@ def create_admin_app(
         )
         install_sensor_catalog_routes(app, repository=catalog, **common)
         install_app_release_routes(app, repository=AppReleaseRepository(repo), **common)
+        configurations = SensorConfigurationRepository(
+            repo, CapabilityProfile(max_buses=1), require_device_profile=True,
+            require_metric_admission=True,
+        )
         install_sensor_config_routes(
             app,
-            repository=SensorConfigurationRepository(
-                repo, CapabilityProfile(max_buses=1), require_device_profile=True,
-                require_metric_admission=True,
-            ),
+            repository=configurations,
             published_template_validator=validate_templates,
             **common,
         )
+        if farm_service is not None and function_permission_service is not None:
+            from .collection_config_adapter import CollectionConfigurationAdapter
+            from huahai_iot_farm.repository import fail as farm_fail
+
+            def collection_configuration_factory(request):
+                def current_principal():
+                    return getattr(request.state, "farm_current_admin_user", None)
+
+                if current_principal() is None:
+                    farm_fail("SCOPE_FORBIDDEN", "配置导入须使用当前后台设备配置身份", 403)
+                return CollectionConfigurationAdapter(
+                    repo, configurations, validate_templates,
+                    function_permission_service=function_permission_service,
+                    current_principal=current_principal,
+                )
+
+            farm_service.collection_configuration_factory = collection_configuration_factory
         install_sensor_workspace_routes(app, repository=workspace, **common)
         if current_settings.sensor_diagnostic_enabled:
             install_sensor_diagnostic_routes(app, repository=AdminDiagnosticRepository(repo), **common)
@@ -2048,6 +2066,7 @@ def create_admin_app(
             except MetadataRepositoryError as exc:
                 raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
             user = effective_user(principal.user, clock())
+            request.state.farm_current_admin_user = user
             organization_id = getattr(request.state, "farm_organization_id", None) or request.path_params.get("organization_id")
             if organization_id is None and isinstance(getattr(request, "_json", None), dict):
                 organization_id = request._json.get("organization_id")

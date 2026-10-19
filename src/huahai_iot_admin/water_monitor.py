@@ -45,7 +45,8 @@ class MonitorRule(BaseModel):
 
     @model_validator(mode="after")
     def validate_rule(self):
-        UUID(self.channel_id)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}", self.channel_id):
+            raise ValueError("Invalid channel identity")
         if self.metric_code not in METRICS:
             raise ValueError("Unsupported water metric")
         if (
@@ -79,6 +80,58 @@ def _time(value):
         return None
 
 
+def _collection_window(row, binding, station_id):
+    """移动后的窗口独立；不借新塘正常样本关闭旧塘事件。"""
+    context = (row or {}).get("collection_provenance")
+    if context is None and binding.get("collection_provenance") is not None:
+        # 保存的规则不是当前归属证据；移出后的空观测不能复用旧窗口。
+        return ":collection-unproven", None, False
+    if context is None:
+        return "", None, True
+    if not isinstance(context, dict) or type(context.get("managed")) is not bool:
+        return ":collection-unproven", None, False
+    if not context["managed"]:
+        return "", None, True
+    keys = ("deployment_period_id", "installation_period_id", "control_generation")
+    valid = (
+        context.get("resolution_state") == "RESOLVED"
+        and context.get("is_current") is True
+        and all(context.get(key) for key in keys)
+        and type(context.get("control_generation")) is int
+        and context["control_generation"] > 0
+        and (station_id is None or str(context.get("business_station_id")) == str(station_id))
+    )
+    if not valid:
+        return ":collection-unproven", None, False
+    evidence = {
+        key: context[key]
+        for key in (
+            "managed",
+            "resolution_state",
+            "business_station_id",
+            "unit_id",
+            "physical_asset_id",
+            "deployment_period_id",
+            "deployment_version",
+            "installation_period_id",
+            "installation_version",
+            "channel_instance_id",
+            "control_generation",
+            "attribution_revision",
+        )
+        if key in context
+    }
+    evidence["source"] = {
+        key: row[key]
+        for key in (
+            "gateway_id", "asset_id", "channel_id", "config_epoch", "config_revision",
+            "binding_revision", "metric_code", "observed_at",
+        )
+        if key in row
+    }
+    return ":collection:" + ":".join(str(context[key]) for key in keys), evidence, True
+
+
 def evaluate(config, previous, readings, now):
     """Deduplicate samples, preserve gaps and quality, and require timed recovery."""
     state = deepcopy(previous or {"channels": {}, "events": []})
@@ -90,12 +143,17 @@ def evaluate(config, previous, readings, now):
         binding = rule["binding"]
         code = rule["metric_code"]
         metric_key, label, unit = METRICS[code]
-        key = f"{binding['gateway_id']}:{binding['channel_id']}"
+        row = readings.get(binding["channel_id"])
+        suffix, collection, collection_usable = _collection_window(row, binding, config.get("station_id"))
+        key = f"{binding['gateway_id']}:{binding['channel_id']}" + suffix
         # 旧配置唯一指标的状态继续沿用；保存新规则后自然使用通道身份，不回填历史事件。
-        if metric_key in state["channels"] and sum(r["metric_code"] == code for r in config["rules"]) == 1:
+        if (
+            not suffix
+            and metric_key in state["channels"]
+            and sum(r["metric_code"] == code for r in config["rules"]) == 1
+        ):
             key = metric_key
         track = state["channels"].setdefault(key, {"history": []})
-        row = readings.get(binding["channel_id"])
         at = _time(row.get("observed_at")) if row else None
         value = row.get("value") if row else None
         last = _time(track.get("last_at"))
@@ -103,8 +161,17 @@ def evaluate(config, previous, readings, now):
             row.get(k) == binding[k]
             for k in ("gateway_id", "channel_id", "metric_code", "config_revision", "binding_revision")
         )
+        source_keys = (
+            "gateway_id", "asset_id", "channel_id", "config_epoch", "config_revision",
+            "binding_revision", "metric_code", "observed_at",
+        )
+        source = (
+            {key: row[key] for key in source_keys}
+            if match and all(key in row for key in source_keys) else None
+        )
         usable = bool(
             match
+            and collection_usable
             and row.get("source_type") == "DEVICE"
             and at
             and (started is None or at >= started)
@@ -124,7 +191,10 @@ def evaluate(config, previous, readings, now):
             f"联调阈值 {rule['minimum']}～{rule['maximum']} {unit}；配置说明：{config.get('note', '')}"
         )
 
-        def event(kind, message, key=key, label=label, context=context_note, binding=binding):
+        def event(
+            kind, message, key=key, label=label, context=context_note, binding=binding,
+            collection=collection, source=source,
+        ):
             existing = next(
                 (
                     e
@@ -152,6 +222,8 @@ def evaluate(config, previous, readings, now):
                         "status": "OPEN",
                         "first_seen_at": now.isoformat(),
                         "context": context,
+                        **({"collection_provenance": collection} if collection is not None else {}),
+                        **({"collection_source": source} if source is not None else {}),
                     }
                 )
 
@@ -299,6 +371,12 @@ class PostgresMonitorStore:
             station, "station.read", "SELECT admin_rpc.water_monitor_read(%s::uuid)", (station.station_id,)
         )
 
+    def history(self, station):
+        return self.call(
+            station, "station.read", "SELECT admin_rpc.collection_monitor_history(%s::uuid)",
+            (station.station_id,),
+        )
+
     def save(self, station, expected, config, command):
         return self.call(
             station,
@@ -387,12 +465,24 @@ def install_water_monitor_routes(
                     binding = rule["binding"]
                     channel = next((c for c in candidates if c["channel_id"] == binding["channel_id"]), None)
                     if channel:
-                        rows = reader.observations(channel["gateway_id"], channel["channel_id"], limit=1)
+                        context = {"station": station} if channel.get("collection_provenance") else {}
+                        rows = reader.observations(
+                            channel["gateway_id"], channel["channel_id"], limit=1, **context
+                        )
                         if rows:
                             value = channel_observation(rows[0], channel, station)
                             if value:
                                 readings[channel["channel_id"]] = value
-                state, metrics = evaluate(current["config"], current["state"], readings, clock())
+                        elif channel.get("collection_provenance"):
+                            readings[channel["channel_id"]] = {
+                                **channel, "observed_at": None, "value": None, "quality": "MISSING",
+                            }
+                state, metrics = evaluate(
+                    {**current["config"], "station_id": str(station.station_id)},
+                    current["state"],
+                    readings,
+                    clock(),
+                )
                 for metric in metrics:
                     channel = next(
                         (c for c in candidates if c["channel_id"] == metric["rule"]["channel_id"]), None
@@ -412,8 +502,22 @@ def install_water_monitor_routes(
                         continue
                     current["state"] = state
                     current["state_version"] += 1
+            available = {
+                (c["gateway_id"], c["channel_id"], c["config_revision"], c["binding_revision"])
+                for c in candidates
+            }
+            metrics = [m if (
+                m["rule"]["binding"]["gateway_id"], m["rule"]["binding"]["channel_id"],
+                m["rule"]["binding"]["config_revision"], m["rule"]["binding"]["binding_revision"],
+            ) in available else {
+                **m, "value": None, "observed_at": None, "history": [], "quality": "MISSING",
+                "status": "quality", "detail": "当前归属或通道配置已变化，请重新核对规则",
+            } for m in metrics]
+            history = store.history(station) if callable(getattr(store, "history", None)) else {
+                "items": current["state"].get("events", []), "has_more": False,
+            }
             return {
-                **current,
+                **{key: value for key, value in current.items() if key != "state"},
                 "station_id": str(station.station_id),
                 "source_type": "DEVICE",
                 "data_truth": "FIELD_UNVERIFIED",
@@ -421,7 +525,8 @@ def install_water_monitor_routes(
                 "candidates": candidates,
                 "metrics": metrics,
                 "checked_at": clock().isoformat(),
-                "events": current["state"].get("events", []),
+                "events": history["items"],
+                "history_has_more": history["has_more"],
                 "evaluation_mode": "ON_REFRESH",
                 "poll_seconds": 15,
             }
@@ -442,7 +547,9 @@ def install_water_monitor_routes(
     @app.post(PREFIX + "/{station_id}/configure")
     def configure(request: Request, station_id: UUID, body: MonitorConfig, principal=write_dependency):
         station = scope(principal, str(station_id))
-        if not (principal.user.roles & MANAGERS or has_function_grant(principal.user, station.organization_id)):
+        if not (
+            principal.user.roles & MANAGERS or has_function_grant(principal.user, station.organization_id)
+        ):
             raise api_error(403, "ROLE_FORBIDDEN", "Manager required")
         raw = request.headers.get("If-Match", "").strip('"')
         if not re.fullmatch(r"0|[1-9][0-9]{0,17}", raw):

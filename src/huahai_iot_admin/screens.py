@@ -523,7 +523,10 @@ def install_screen_routes(
             values = []
             selected = selected_channels(station, rev["config"])
             for gateway_id in sorted({c["gateway_id"] for c in selected}):
-                rows = channel_reader.observations(gateway_id, limit=1000)
+                context = {"station": station} if any(
+                    c.get("collection_provenance") for c in selected if c["gateway_id"] == gateway_id
+                ) else {}
+                rows = channel_reader.observations(gateway_id, limit=1000, **context)
                 for channel in (c for c in selected if c["gateway_id"] == gateway_id):
                     for row in rows:
                         item = channel_observation(row, channel, station)
@@ -682,6 +685,7 @@ def install_screen_routes(
                         since_ms=int(time_from.timestamp() * 1000),
                         until_ms=int(time_to.timestamp() * 1000),
                         limit=1000,
+                        **({"station": station} if channel.get("collection_provenance") else {}),
                     )
                 )
             finally:

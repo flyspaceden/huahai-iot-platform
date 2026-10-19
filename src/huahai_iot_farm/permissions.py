@@ -1,4 +1,4 @@
-"""固定动作目录；角色提供基线，成员显式允许/拒绝覆盖，不包含设备写权限。"""
+"""固定动作目录；设备归属登记独立授权，不授予任意采集配置或控制派发。"""
 
 CATALOG = {
     "company.directory": ["read", "update"],
@@ -41,6 +41,17 @@ CATALOG = {
     "documents": ["create", "read"],
     "counting": ["create", "read"],
     "pond_maps": ["upload", "analyze", "resolve", "correct_code"],
+    "collection": [
+        "read",
+        "register",
+        "deploy",
+        "transfer",
+        "correct",
+        "void",
+        "review",
+        "control_pause",
+        "control_reconfirm",
+    ],
 }
 LABELS = {
     "company.directory": "公开申请设置",
@@ -65,6 +76,7 @@ LABELS = {
     "documents": "PDF整理",
     "counting": "AI点数",
     "pond_maps": "塘图资料与识别",
+    "collection": "设备换塘与探头换盒",
 }
 ACTIONS = {
     "read": "查看",
@@ -101,6 +113,10 @@ ACTIONS = {
     "analyze": "识别图件",
     "resolve": "核对识别结果",
     "correct_code": "更正已建塘号",
+    "register": "确认实物探头",
+    "deploy": "登记盒子换塘",
+    "control_pause": "暂停原控制关系",
+    "control_reconfirm": "重新确认控制关系",
 }
 PERMISSION_CATALOG = [
     {"code": group + "." + action, "group": group, "label": LABELS[group] + " · " + ACTIONS[action]}
@@ -118,6 +134,8 @@ OWNER_ONLY = frozenset(
 )
 for item in PERMISSION_CATALOG:
     item["delegable"] = item["code"] not in OWNER_ONLY
+    if item["code"] == "collection.transfer":
+        item["label"] = LABELS["collection"] + " · 登记探头换盒"
     if item["code"] == "photos.manage_unarchived":
         item.update(deprecated=True, delegable=False, label="照片 · 历史未归档读项（已统一照片查看）")
 PERMISSION_CODES = {p["code"] for p in PERMISSION_CATALOG}
@@ -153,7 +171,10 @@ def baseline(role):
     if role == "COMPANY_ADMIN":
         return set(PERMISSION_CODES)
     if role == "MANAGER":
-        return {p for p in PERMISSION_CODES if not p.startswith(("members.", "company.directory."))}
+        # 新的设备移动能力由公司逐项分配，不从既有农事管理角色推定。
+        return {
+            p for p in PERMISSION_CODES if not p.startswith(("members.", "company.directory.", "collection."))
+        }
     if role == "PHOTO_MANAGER":
         return FARMER_BASE | {"photos.manage_unarchived"}
     return set(FARMER_BASE)
@@ -185,6 +206,21 @@ def route_permission(path, method):
     p = tail[1].split("/")
     resource = p[0]
     write = method not in {"GET", "HEAD"}
+    if resource == "collection":
+        if not write:
+            # 动作准备页单独核对该动作及源/目标范围，不要求同时拥有历史读取权。
+            return None if p[1:] == ["options"] else "collection.read"
+        action = {
+            "registrations": "register",
+            "deployment-moves": "deploy",
+            "transfers": "transfer",
+            "corrections": "correct",
+            "voids": "void",
+            "reviews": "review",
+            "control-pauses": "control_pause",
+            "control-reconfirmations": "control_reconfirm",
+        }.get(p[-1])
+        return "collection." + action if action else "collection.read"
     if resource == "pond-maps":
         if not write:
             return None

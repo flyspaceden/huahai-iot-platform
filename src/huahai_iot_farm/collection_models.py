@@ -1,0 +1,100 @@
+"""采集归属登记固定契约；不接受设备凭据、独立探头塘或前端授权结论。"""
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field, field_validator, model_validator
+
+from . import models as m
+
+MAX_VERSION = (1 << 63) - 1
+
+
+class Expected(m.Input):
+    kind: Literal["GATEWAY", "SENSOR"]
+    id: UUID
+    version: int = Field(strict=True, ge=0, le=MAX_VERSION)
+
+
+class CollectionCommand(m.Command):
+    reason: str = Field(min_length=1, max_length=2000)
+    expected: list[Expected] = Field(min_length=1, max_length=8)
+
+    @field_validator("expected")
+    @classmethod
+    def unique_resources(cls, values):
+        if len({(v.kind, v.id) for v in values}) != len(values):
+            raise ValueError("预期资源不能重复")
+        return values
+
+
+class Timed(CollectionCommand):
+    occurred_at: datetime
+
+    @field_validator("occurred_at")
+    @classmethod
+    def aware(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("实际时间必须含时区")
+        return value
+
+
+class DeploymentMove(Timed):
+    target_unit_id: UUID
+
+
+class SensorRegistration(Timed):
+    physical_asset_id: UUID | None = None
+    gateway_id: UUID
+    config_revision: int = Field(strict=True, ge=1, le=MAX_VERSION)
+    technical_asset_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SensorTransfer(Timed):
+    target_technical_asset_id: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    )
+    target_gateway_id: UUID
+    target_bus_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+    target_modbus_address: int = Field(strict=True, ge=1, le=247)
+    source_config_revision: int = Field(strict=True, ge=1, le=MAX_VERSION)
+    target_config_revision: int = Field(strict=True, ge=1, le=MAX_VERSION)
+
+
+class ChangeCorrection(Timed):
+    target_technical_asset_id: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    )
+    target_unit_id: UUID | None = None
+    target_gateway_id: UUID | None = None
+    target_bus_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+    target_modbus_address: int | None = Field(default=None, strict=True, ge=1, le=247)
+    source_config_revision: int | None = Field(default=None, strict=True, ge=1, le=MAX_VERSION)
+    target_config_revision: int | None = Field(default=None, strict=True, ge=1, le=MAX_VERSION)
+
+
+class ChangeVoid(CollectionCommand):
+    pass
+
+
+class ChangeReview(CollectionCommand):
+    decision: Literal["VERIFIED", "NEEDS_CORRECTION"]
+
+
+class ControlPause(CollectionCommand):
+    pass
+
+
+class ControlReconfirmation(CollectionCommand):
+    generation: int = Field(strict=True, ge=1, le=MAX_VERSION)
+    deployment_version: int = Field(strict=True, ge=1, le=MAX_VERSION)
+    unit_id: UUID
+    equipment_set_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def gateway_only(self):
+        if any(e.kind != "GATEWAY" for e in self.expected):
+            raise ValueError("控制确认仅指定该盒子版本")
+        return self

@@ -145,6 +145,17 @@ def prepare() -> None:
     farm_migrations = sorted((base / "farm").glob("*.sql"))
     files += [path for path in farm_migrations if int(path.name[:3]) < 17]
     files += sorted((base / "permissions").glob("*.sql"))
+    # 设备移动的配置导入沿原严格配置/准入链；不以关闭资格校验替代依赖安装。
+    files += [base / name for name in [
+        "mqtt/003_identity_lifecycle.sql", "mqtt/004_receipt_delivery.sql",
+        "mqtt/005_admin_requests.sql", "mqtt/006_request_approval.sql", "mqtt/007_device_admission_records.sql",
+        "sensor_config/003_control_dispatch.sql", "sensor_config/006_sensor_documents.sql",
+        "sensor_config/007_app_releases.sql", "sensor_config/008_runtime_reports.sql",
+        "sensor_config/011_app_commissioning.sql", "sensor_config/012_sensor_document_batches.sql",
+        "sensor_config/019_configuration_metric_preflight.sql", "sensor_config/020_category_independent_collection.sql",
+        "screens/005_unified_channel_telemetry.sql", "screens/006_channel_query_generic_plan.sql",
+        "screens/007_channel_query_no_jit.sql", "screens/008_channel_summary_stream_index.sql",
+    ]]
     files += [path for path in farm_migrations if int(path.name[:3]) >= 17]
     with psycopg.connect(local_dsn("owner")) as connection:
         connection.execute("""DO $$ BEGIN
@@ -238,7 +249,7 @@ def main() -> None:
             settings=AdminSettings(allowed_origins=frozenset({"http://127.0.0.1:4191", "http://127.0.0.1:4192"}),
                 cookie_secure=False, allow_insecure_loopback=True, session_cookie_name="huahai_admin_session",
                 mfa_cookie_name="huahai_admin_mfa", require_login_mfa=False, screens_enabled=True,
-                disease_demo_enabled=True))
+                disease_demo_enabled=True, sensor_config_enabled=True))
         from huahai_iot_admin.production import _disable_unimplemented_routes
 
         _disable_unimplemented_routes(app, repository.capabilities)

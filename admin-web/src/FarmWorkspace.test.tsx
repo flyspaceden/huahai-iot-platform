@@ -103,7 +103,7 @@ it('非塘单元保留旧新增入口及前导零编号，塘使用专门档案�
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' })); fireEvent.click(screen.getByRole('button', { name: '新增生产单元' }))
   fireEvent.change(screen.getByLabelText('管理组'), { target: { value: 'group' } }); fireEvent.change(screen.getByLabelText('单元名称'), { target: { value: '东侧鸡舍' } }); fireEvent.change(screen.getByLabelText('单元编号（基地内唯一）'), { target: { value: '0034' } }); fireEvent.change(screen.getByLabelText('单元类型'), { target: { value: 'COOP' } })
-  expect(within(screen.getByLabelText('单元类型')).queryByRole('option', { name: '塘', exact: true })).not.toBeInTheDocument()
+  expect(within(screen.getByLabelText('单元类型')).queryByRole('option', { name: '塘' })).not.toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('dialog', { name: '新增生产单元' })).getByRole('button', { name: '新增生产单元' }))
   await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toEqual(expect.objectContaining({ code: '0034', name: '东侧鸡舍', group_id: 'group', unit_type: 'COOP' }))
 })

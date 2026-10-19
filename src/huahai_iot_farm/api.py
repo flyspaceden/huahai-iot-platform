@@ -1959,12 +1959,23 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
     def receipt(request: Request, organization_id: UUID, command_id: UUID):
         def get(tx):
             row = tx.one(
-                """SELECT receipt_id,response,committed_at FROM farm.command_receipts WHERE organization_id=%s
+                """SELECT receipt_id,response,committed_at,route_key FROM farm.command_receipts WHERE organization_id=%s
 AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
                 (tx.org, tx.actor, command_id),
             )
             if not row:
                 fail()
+            if row.get("route_key", "").startswith("collection:configuration_import:"):
+                from .collection_configuration import authorize_import_receipt
+
+                factory = service.collection_configuration_factory
+                authorize_import_receipt(
+                    tx, row["response"], row["route_key"], factory(request) if callable(factory) else None,
+                )
+            elif row.get("route_key", "").startswith("collection:"):
+                from .collection_service import authorize_receipt
+
+                authorize_receipt(tx, row["response"], row["route_key"])
             for record in tx.all(
                 "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                 (row["receipt_id"],),
@@ -2051,6 +2062,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .pond_map_api import install as install_pond_maps
 
     install_pond_maps(router, run, service)
+    from .collection_api import install as install_collection
+
+    install_collection(router, run, service)
     app.include_router(router)
     app.state.farm_service = service
     return app

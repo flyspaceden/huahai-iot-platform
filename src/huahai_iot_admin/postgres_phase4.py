@@ -61,6 +61,23 @@ class PostgresPhase4Mixin:
         try:
             with self._connect() as connection:
                 phase4 = connection.execute("SELECT admin_rpc.phase4_contract_status()").fetchone()[0]
+                collection = connection.execute(
+                    "SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    "WHERE n.nspname='farm' AND c.relname='collection_resources'),"
+                    "EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "
+                    "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='iot' "
+                    "AND c.relname='feeding_plans' AND t.tgname='collection_freeze_plan_target' "
+                    "AND t.tgenabled IN ('O','A')),"
+                    "EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "
+                    "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='iot' "
+                    "AND c.relname='feeding_commands' AND t.tgname='collection_command_current_generation' "
+                    "AND t.tgenabled IN ('O','A')),"
+                    "EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+                    "WHERE n.nspname='admin_rpc' AND p.proname='prepare_feeding_command' "
+                    "AND position('farm.collection_assert_control_plan(identifier)' IN p.prosrc)>0 "
+                    "AND position('farm.collection_assert_control_plan(identifier)' IN p.prosrc)"
+                    "<position('admin_rpc.prepare_feeding_command_pre_collection_066' IN p.prosrc))"
+                ).fetchone()
         except psycopg.Error as exc:
             raise RuntimeError("POSTGRES_ADMIN_PHASE4_RPC_CONTRACT_UNAVAILABLE") from exc
         if (
@@ -84,7 +101,9 @@ class PostgresPhase4Mixin:
             or phase4.get("unbounded_phase4_list_rpc_present") is not False
         ):
             raise RuntimeError("POSTGRES_ADMIN_PHASE4_RPC_CONTRACT_INVALID")
-        return {**base, **phase4}
+        if collection[0] and not all(collection[1:]):
+            raise RuntimeError("COLLECTION_CONTROL_SCHEMA_NOT_READY")
+        return {**base, **phase4, "collection_control_fence": bool(collection[0])}
 
     @staticmethod
     def _phase4_evidence(value: dict[str, object]) -> Phase4EvidenceRecord:

@@ -6,12 +6,120 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from uuid import UUID
 
 from .database import TDengineRestWriter, TDengineWriteError, _sql_literal
 from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
 from .mqtt_storage import MQTTStoreRejected, PostgresMQTTStore
 from .mqtt_v2 import parse_v2, resolve_sample
 from .sensor_configuration import ConfigurationError, GatewayConfiguration
+
+_COLLECTION_ARGUMENT_TYPES = "2950 20 20 25 25 25 20 1184 23"  # PostgreSQL 内建类型 OID。
+_COLLECTION_KEYS = (
+    "managed",
+    "resolution_state",
+    "reason_code",
+    "organization_id",
+    "technical_station_id",
+    "node_id",
+    "business_station_id",
+    "unit_id",
+    "physical_asset_id",
+    "deployment_period_id",
+    "deployment_version",
+    "installation_period_id",
+    "installation_version",
+    "channel_instance_id",
+    "effective_from",
+    "effective_until",
+    "is_current",
+    "control_generation",
+    "attribution_revision",
+)
+
+
+def collection_provenance(cursor, *, gateway, station, packet, frozen, config_hash):
+    """技术准入已经通过；业务归属只另附证据，不改原技术标签或资格。"""
+    # 未安装 farm 扩展的旧采集角色不需要该 schema 的 USAGE，先只查公开系统目录。
+    cursor.execute(
+        "SELECT (SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n "
+        "ON n.oid=p.pronamespace WHERE n.nspname='farm' AND p.proname='resolve_collection_source' "
+        "AND p.proargtypes=%s::oidvector),(SELECT c.oid FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname='farm' AND c.relname='collection_resources')",
+        (_COLLECTION_ARGUMENT_TYPES,),
+    )
+    available, resources = cursor.fetchone()
+    if not available:
+        if resources:
+            raise MQTTStoreRejected("COLLECTION_RESOLVER_UNAVAILABLE")
+        return None
+    sample = packet.envelope.payload
+    observed = datetime.fromtimestamp(sample.observed_at_ms / 1000, UTC)
+    cursor.execute(
+        "SELECT farm.resolve_collection_source(%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s)",
+        (
+            gateway,
+            sample.config_epoch,
+            sample.config_revision,
+            config_hash,
+            frozen["asset_id"],
+            sample.channel_id,
+            sample.binding_revision,
+            observed,
+            sample.metric_code,
+        ),
+    )
+    value = cursor.fetchone()[0]
+    if not isinstance(value, dict) or type(value.get("managed")) is not bool:
+        raise MQTTStoreRejected("COLLECTION_PROVENANCE_INVALID")
+    if not value["managed"]:
+        return None
+    try:
+        if (
+            value["resolution_state"] not in {"RESOLVED", "UNPROVEN", "CONFLICT"}
+            or str(value["technical_station_id"]) != str(station)
+            or value["node_id"] != sample.node_id
+            or type(value["is_current"]) is not bool
+            or any(
+                key in value for key in ("quality", "source_type", "control_eligible", "calibration_state")
+            )
+        ):
+            raise ValueError()
+        UUID(value["organization_id"])
+        if value["resolution_state"] == "RESOLVED":
+            for key in (
+                "business_station_id",
+                "unit_id",
+                "physical_asset_id",
+                "deployment_period_id",
+                "installation_period_id",
+                "channel_instance_id",
+            ):
+                UUID(value[key])
+            for key in (
+                "deployment_version",
+                "installation_version",
+                "control_generation",
+                "attribution_revision",
+            ):
+                if type(value[key]) is not int or value[key] < 1:
+                    raise ValueError()
+            start = datetime.fromisoformat(value["effective_from"].replace("Z", "+00:00"))
+            end = (
+                datetime.fromisoformat(value["effective_until"].replace("Z", "+00:00"))
+                if value["effective_until"] is not None
+                else None
+            )
+            if (
+                start.tzinfo is None
+                or start > observed
+                or (end is not None and (end.tzinfo is None or observed >= end))
+            ):
+                raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise MQTTStoreRejected("COLLECTION_PROVENANCE_INVALID") from error
+    return {key: value[key] for key in _COLLECTION_KEYS if key in value}
 
 
 def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
@@ -168,6 +276,11 @@ class ChannelMQTTStore(PostgresMQTTStore):
                 raw_frame_hex=sample.raw_frame_hex,
                 message_id=packet.envelope.message_id,
             )
+            attribution = collection_provenance(
+                cursor, gateway=gateway, station=station, packet=packet, frozen=frozen, config_hash=version[1]
+            )
+            if attribution is not None:
+                frozen["collection_provenance"] = attribution
             stream = hashlib.sha256(
                 f"{gateway}:{sample.channel_id}:{sample.binding_revision}".encode()
             ).hexdigest()

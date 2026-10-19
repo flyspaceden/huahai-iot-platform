@@ -14,7 +14,7 @@ export interface FarmBootstrap {
   feed_products: FarmResource[]
   feed_lots: FarmResource[]
   business_timezones: Record<string, string>
-  capabilities: { iot_read: boolean; photo_upload: boolean; counting: boolean; pond_maps?: boolean }
+  capabilities: { iot_read: boolean; photo_upload: boolean; counting: boolean; pond_maps?: boolean; collection?: boolean }
 }
 export interface FarmSession { access_token: string; user: { user_id: string; display_name: string } }
 export interface FarmResponsibilities { membership_id: string; version: number; unit_ids: string[] }

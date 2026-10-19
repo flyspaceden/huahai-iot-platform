@@ -68,8 +68,10 @@ def monitor():
             return True
 
     class Reader:
+        channels = [binding]
+
         def catalog(self, station):
-            return [binding]
+            return self.channels
 
         def observations(self, *args, **kwargs):
             return [
@@ -96,12 +98,13 @@ def monitor():
 
     app = FastAPI()
     store = Store()
+    store.reader = Reader()
     install_water_monitor_routes(
         app,
         repo=Repo(),
         clock=lambda: now,
         store=store,
-        reader=Reader(),
+        reader=store.reader,
         authenticated_dependency=Depends(auth),
         write_dependency=Depends(write),
         success=lambda request, value, status_code: JSONResponse(value, status_code=status_code),
@@ -114,6 +117,51 @@ def monitor():
 
 def payload(channel):
     return {"rules": [{"metric_code": 41206, "channel_id": channel, "minimum": 5.0}]}
+
+
+def test_scoped_history_response_never_returns_unfiltered_internal_windows(monitor):
+    c, station, channel, _, store, _ = monitor
+    response = c.post(
+        "/api/iot/admin/v1/water-monitor/"+station+"/configure",
+        json=payload(channel), headers={**headers(),"If-Match":"0"},
+    )
+    assert response.status_code == 200
+    store.current["state"]["events"] = [{
+        "id":"outside-scope","key":"private-window","kind":"range","status":"OPEN",
+        "detail":"PRIVATE_OTHER_UNIT",
+    }]
+    store.current["state"]["channels"]["private"] = {"history":[{"value":"PRIVATE_WINDOW"}]}
+    store.history = lambda _: {"items":[{"id":"scoped","status":"OPEN"}],"has_more":False}
+    result = c.get(
+        "/api/iot/admin/v1/water-monitor",params={"station_id":station},headers=headers(),
+    ).json()
+    assert result["events"] == [{"id":"scoped","status":"OPEN"}]
+    assert "state" not in result and "PRIVATE_" not in str(result)
+    assert store.current["state"]["events"][0]["detail"] == "PRIVATE_OTHER_UNIT"
+    assert store.current["state"]["channels"]["private"]["history"][0]["value"] == "PRIVATE_WINDOW"
+
+
+def test_moved_out_channel_with_old_managed_binding_and_empty_catalog_is_missing(monitor):
+    c, station, channel, _, store, binding = monitor
+    binding["collection_provenance"] = {
+        "managed": True, "resolution_state": "RESOLVED", "is_current": True,
+        "business_station_id": station, "deployment_period_id": str(uuid4()),
+        "installation_period_id": str(uuid4()), "control_generation": 1,
+    }
+    response = c.post(
+        "/api/iot/admin/v1/water-monitor/" + station + "/configure",
+        json=payload(channel), headers=headers(),
+    )
+    assert response.status_code == 200
+    store.reader.channels = []
+    store.history = lambda _: {"items": [], "has_more": False}
+    result = c.get(
+        "/api/iot/admin/v1/water-monitor", params={"station_id": station}, headers=headers(),
+    )
+    assert result.status_code == 200
+    metric = result.json()["metrics"][0]
+    assert metric["quality"] == "MISSING" and metric["value"] is None
+    assert metric["history"] == [] and "state" not in result.json()
 
 
 def headers():

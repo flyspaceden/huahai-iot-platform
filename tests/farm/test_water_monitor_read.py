@@ -1,28 +1,22 @@
-"""专用PG的已保存水质预警投影；不调用旧大屏评估器，不修改共享fixture状态。"""
+"""仅严格一次性PG的水质预警投影；无日常联调库连接回退。"""
 
 import json
-from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
+from test_pond_maps_postgres import guarded_connections
 
 from huahai_iot_admin.farm_read import FarmIotReader
 from huahai_iot_farm import create_farm_app
 from huahai_iot_farm.repository import FarmError
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 @pytest.fixture(scope="module")
 def saved_monitor():
-    owner_file = ROOT / ".local/farm-dev/owner-dsn"
-    runtime_file = ROOT / ".local/farm-dev/runtime-dsn"
-    if not owner_file.exists() or not runtime_file.exists():
-        pytest.skip("专用本地PG未配置")
-    owner_dsn, runtime_dsn = owner_file.read_text().strip(), runtime_file.read_text().strip()
+    owner, runtime = guarded_connections()
     ids = {
         key: str(uuid4())
         for key in (
@@ -40,11 +34,16 @@ def saved_monitor():
             "scoped_member",
         )
     }
-    with psycopg.connect(owner_dsn) as c:
-        assert c.info.dbname == "huahai_farm_local_20261015"
+    with owner() as c:
+        assert c.info.dbname.startswith("huahai_farm_audit_")
         if c.execute("SELECT to_regclass('iot.water_monitor_commissioning')").fetchone()[0] is None:
             pytest.skip("原024水质源尚未安装")
-        admin = c.execute("SELECT user_id FROM iam.admin_users ORDER BY user_id LIMIT 1").fetchone()[0]
+        admin = str(uuid4())
+        c.execute(
+            "INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash,status,mfa_status) "
+            "VALUES(%s,%s,'一次性水质测试作者','$argon2id$synthetic-only','ACTIVE','NOT_ENROLLED')",
+            (admin, "monitor-" + admin),
+        )
         c.execute(
             "INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'独立水质只读测试公司')",
             (ids["org"],),
@@ -163,11 +162,11 @@ def saved_monitor():
         )
 
     def connect():
-        c = psycopg.connect(runtime_dsn)
-        assert c.info.dbname == "huahai_farm_local_20261015" and c.info.user == "huahai_farm_runtime"
+        c = runtime()
+        assert c.info.dbname.startswith("huahai_farm_audit_") and c.info.user == "huahai_farm_runtime"
         return c
 
-    return ids, owner_dsn, connect, FarmIotReader(connect)
+    return ids, owner, connect, FarmIotReader(connect)
 
 
 def read(fixture, *, unit=None, user="user", params=None, iam_stations=None):
@@ -185,8 +184,8 @@ def read(fixture, *, unit=None, user="user", params=None, iam_stations=None):
 
 
 def test_saved_projection_has_no_normal_telemetry_or_config_and_does_not_write(saved_monitor):
-    ids, owner_dsn, _, _ = saved_monitor
-    with psycopg.connect(owner_dsn) as c:
+    ids, owner, _, _ = saved_monitor
+    with owner() as c:
         before = c.execute(
             "SELECT version,state_version,updated_at,state FROM iot.water_monitor_commissioning WHERE station_id=%s",
             (ids["station"],),
@@ -201,7 +200,7 @@ def test_saved_projection_has_no_normal_telemetry_or_config_and_does_not_write(s
         read(saved_monitor, params={"station_id": ids["empty_station"]})["reason_code"]
         == "MONITOR_NOT_CONFIGURED"
     )
-    with psycopg.connect(owner_dsn) as c:
+    with owner() as c:
         after = c.execute(
             "SELECT version,state_version,updated_at,state FROM iot.water_monitor_commissioning WHERE station_id=%s",
             (ids["station"],),
@@ -218,7 +217,7 @@ def test_unit_projection_uses_frozen_point_and_event_time_not_untrusted_point(sa
 
 
 def test_scope_and_current_permission_are_rechecked_and_runtime_has_no_source_select(saved_monitor):
-    ids, owner_dsn, connect, _ = saved_monitor
+    ids, owner, connect, _ = saved_monitor
     assert read(saved_monitor, unit="a", user="scoped")["items"]
     for arguments in ({"unit": "b", "user": "scoped"}, {"user": "scoped"}, {"unit": "a", "iam_stations": []}):
         with pytest.raises(FarmError):
@@ -231,7 +230,7 @@ def test_scope_and_current_permission_are_rechecked_and_runtime_has_no_source_se
             (ids["user"], str(uuid4())),
         )
         c.execute("SELECT farm.water_monitor_saved(%s,%s)", (ids["a"], ids["station"]))
-    with psycopg.connect(owner_dsn) as c:
+    with owner() as c:
         c.execute(
             "UPDATE farm.member_scopes SET valid_until=now() WHERE membership_id=%s", (ids["scoped_member"],)
         )
@@ -239,7 +238,7 @@ def test_scope_and_current_permission_are_rechecked_and_runtime_has_no_source_se
         with pytest.raises(FarmError):
             read(saved_monitor, unit="a", user="scoped")
     finally:
-        with psycopg.connect(owner_dsn) as c:
+        with owner() as c:
             c.execute(
                 "UPDATE farm.member_scopes SET valid_until=NULL WHERE membership_id=%s",
                 (ids["scoped_member"],),
@@ -247,8 +246,8 @@ def test_scope_and_current_permission_are_rechecked_and_runtime_has_no_source_se
 
 
 def test_action_deny_and_business_user_disable_apply_to_saved_state(saved_monitor):
-    ids, owner_dsn, _, _ = saved_monitor
-    with psycopg.connect(owner_dsn) as c:
+    ids, owner, _, _ = saved_monitor
+    with owner() as c:
         c.execute(
             "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by) "
             "VALUES(%s,%s,'iot.alerts.read',false,%s)",
@@ -259,15 +258,15 @@ def test_action_deny_and_business_user_disable_apply_to_saved_state(saved_monito
             read(saved_monitor, unit="a")
         assert denied.value.status == 403
     finally:
-        with psycopg.connect(owner_dsn) as c:
+        with owner() as c:
             c.execute("DELETE FROM farm.member_permission_overrides WHERE membership_id=%s", (ids["member"],))
-    with psycopg.connect(owner_dsn) as c:
+    with owner() as c:
         c.execute("UPDATE farm.business_users SET status='DISABLED' WHERE user_id=%s", (ids["user"],))
     try:
         with pytest.raises(FarmError):
             read(saved_monitor, unit="a")
     finally:
-        with psycopg.connect(owner_dsn) as c:
+        with owner() as c:
             c.execute("UPDATE farm.business_users SET status='ACTIVE' WHERE user_id=%s", (ids["user"],))
 
 

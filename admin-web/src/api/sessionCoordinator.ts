@@ -15,7 +15,7 @@ export interface SessionTaskContext {
 }
 export class SessionEpochChangedError extends Error {
   readonly reasonCode = 'ADMIN_SESSION_EPOCH_CHANGED'
-  constructor() { super('The local authentication generation changed.'); this.name = 'SessionEpochChangedError' }
+  constructor() { super('登录状态已更新，请重新读取当前账号的数据。'); this.name = 'SessionEpochChangedError' }
 }
 
 type Waiter = { mode: SessionLockMode; enter: () => void }
