@@ -234,6 +234,10 @@ station_id=ANY(%s::uuid[])""",
         return rows
 
     def create_catalog(self, tx, kind, body):
+        if kind == "units":
+            from .pond_map_service import write_member
+
+            write_member(tx)
         tx.require(
             {
                 "groups": "structure.group.create",

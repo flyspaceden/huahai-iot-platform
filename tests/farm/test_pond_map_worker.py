@@ -21,8 +21,13 @@ from huahai_iot_farm.pond_map_provider import PROCESSING_VERSION, PondMapVisionP
 from huahai_iot_farm.repository import FarmError, serializable
 
 
+@pytest.mark.parametrize(
+    "provider_code", ["POND_MAP_BAILIAN_V1", "POND_MAP_RESPONSES_V1", "SYNTHETIC_POND_ONLY"]
+)
 @pytest.mark.parametrize("existing_area", [None, "18", "16"])
-def test_saved_bailian_result_without_quality_flag_cannot_auto_create_or_match(monkeypatch, existing_area):
+def test_every_provider_requires_human_confirmation_even_for_clear_saved_result(
+    monkeypatch, existing_area, provider_code
+):
     item = {"state": "NEEDS_REVIEW", "normalized_code": "143", "reason_codes": [],
             "area_value": "18", "area_unit": "亩", "version": 1}
     existing = ({"unit_id": "existing", "unit_type": "POND", "area_value": existing_area,
@@ -36,17 +41,35 @@ def test_saved_bailian_result_without_quality_flag_cannot_auto_create_or_match(m
         updates.append(parameters)
         return {**item, "state": parameters[0]}
 
-    tx = SimpleNamespace(org="company", actor="actor", one=one, execute=lambda *_: None,
+    def execute(sql, _parameters):
+        assert sql.startswith("SELECT pg_advisory_xact_lock"), "formal data writes are forbidden"
+
+    tx = SimpleNamespace(org="company", actor="actor", one=one, execute=execute,
                          insert=lambda table, row: decisions.append((table, row)))
     monkeypatch.setattr(worker, "_authorize", lambda *_: {"station_id": "base", "default_group_id": "group"})
     monkeypatch.setattr(worker.maps, "matched_unit", lambda *_: existing)
     monkeypatch.setattr(worker.maps, "groups", lambda *_: pytest.fail("quality gate must precede create"))
     monkeypatch.setattr(worker.maps, "_new_unit", lambda *_: pytest.fail("must not create a unit"))
-    worker._auto_item(tx, {"job_id": "job", "provider_code": "POND_MAP_BAILIAN_V1"}, "item")
+    worker._auto_item(tx, {"job_id": "job", "provider_code": provider_code}, "item")
     assert len(updates) == len(decisions) == 1
     assert updates[0][0] == "NEEDS_REVIEW"
-    assert worker.QUALITY_REVIEW_REQUIRED in updates[0][2].obj
+    assert "USER_CONFIRMATION_REQUIRED" in updates[0][2].obj
+    assert updates[0][1] == ("existing" if existing_area else None)
     assert ("AREA_CONFLICT" in updates[0][2].obj) is (existing_area == "16")
+    assert decisions[0][1]["decision"] == "AUTO_EVALUATE"
+    assert decisions[0][0] == "pond_map_decisions"
+
+
+@pytest.mark.parametrize(
+    "state", ["AUTO_CREATED", "MATCHED", "CREATED", "CORRECTED", "KEPT_EXISTING", "IGNORED"]
+)
+def test_saved_historical_decisions_are_not_rewritten_by_new_manual_policy(monkeypatch, state):
+    tx = SimpleNamespace(org="company", one=lambda *_: {"state": state})
+    monkeypatch.setattr(worker, "_authorize", lambda *_: {"station_id": "base"})
+    monkeypatch.setattr(
+        worker.maps, "matched_unit", lambda *_: pytest.fail("historical item must stay unchanged")
+    )
+    worker._auto_item(tx, {"job_id": "job", "provider_code": "POND_MAP_RESPONSES_V1"}, "item")
 
 
 PNG = base64.b64decode(

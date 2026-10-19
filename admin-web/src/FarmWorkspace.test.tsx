@@ -94,7 +94,7 @@ it.each([false, true])('服务端塘图能力%s控制新入口，兼容未升级
   if (enabled) { fireEvent.click(screen.getByRole('button', { name: '基地分布图' })); expect(await screen.findByText('还没有基地图')).toBeVisible() }
   else { expect(screen.queryByRole('button', { name: '基地分布图' })).not.toBeInTheDocument(); expect(calls.some(call => call.path.includes('/pond-maps'))).toBe(false) }
 })
-it('人工新增单元也能填写基地内编号，并按字符串保留前导零', async () => {
+it('非塘单元保留旧新增入口及前导零编号，塘使用专门档案表单', async () => {
   const original = globalThis.fetch, posted: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['structure.unit.create'] }, groups: [{ group_id: 'group', station_id: 'base', name: '第一组' }] })
@@ -102,9 +102,10 @@ it('人工新增单元也能填写基地内编号，并按字符串保留前导�
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' })); fireEvent.click(screen.getByRole('button', { name: '新增生产单元' }))
-  fireEvent.change(screen.getByLabelText('管理组'), { target: { value: 'group' } }); fireEvent.change(screen.getByLabelText('单元名称'), { target: { value: '东侧小塘' } }); fireEvent.change(screen.getByLabelText('单元编号（基地内唯一）'), { target: { value: '0034' } }); fireEvent.change(screen.getByLabelText('单元类型'), { target: { value: 'POND' } })
+  fireEvent.change(screen.getByLabelText('管理组'), { target: { value: 'group' } }); fireEvent.change(screen.getByLabelText('单元名称'), { target: { value: '东侧鸡舍' } }); fireEvent.change(screen.getByLabelText('单元编号（基地内唯一）'), { target: { value: '0034' } }); fireEvent.change(screen.getByLabelText('单元类型'), { target: { value: 'COOP' } })
+  expect(within(screen.getByLabelText('单元类型')).queryByRole('option', { name: '塘', exact: true })).not.toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('dialog', { name: '新增生产单元' })).getByRole('button', { name: '新增生产单元' }))
-  await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toEqual(expect.objectContaining({ code: '0034', name: '东侧小塘', group_id: 'group', unit_type: 'POND' }))
+  await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toEqual(expect.objectContaining({ code: '0034', name: '东侧鸡舍', group_id: 'group', unit_type: 'COOP' }))
 })
 it('成员查看与负责分配分别授权，非最高负责人可分配但不能修改原权限', async () => {
   const original = globalThis.fetch, assignments: unknown[] = []

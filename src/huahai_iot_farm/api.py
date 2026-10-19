@@ -16,7 +16,18 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from . import formulas, media, overview, photo_dates, production, structure_move, template_catalog, warehouse, weather
+from . import (
+    formulas,
+    media,
+    overview,
+    photo_dates,
+    production,
+    structure_move,
+    template_catalog,
+    unit_profiles,
+    warehouse,
+    weather,
+)
 from . import models as m
 from .repository import FarmError, digest, fail, items, serializable
 from .service import FarmService
@@ -488,6 +499,20 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         )
     router.add_api_route(ORG_PATH + "/stations", catalog_get("stations"), methods=["GET"])
 
+    @router.get(ORG_PATH + "/units/{unit_id}")
+    def unit_profile(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: unit_profiles.detail(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
+    def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: unit_profiles.history(tx, unit_id))
+
+    @router.patch(ORG_PATH + "/units/{unit_id}")
+    def unit_profile_patch(
+        request: Request, organization_id: UUID, unit_id: UUID, body: unit_profiles.UnitPatch
+    ):
+        return run(request, organization_id, lambda tx: unit_profiles.patch(tx, unit_id, body), True)
+
     def metadata_patch(kind, table, id_column):
         def endpoint(request: Request, organization_id: UUID, resource_id: UUID, body: m.MetadataPatch):
             def apply(tx):
@@ -520,7 +545,6 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
 
     for path, kind, table, col in [
         ("groups", "group", "management_groups", "group_id"),
-        ("units", "unit", "production_units", "unit_id"),
         ("warehouses", "warehouse", "warehouses", "warehouse_id"),
         ("species", None, "species", "species_id"),
         ("feed-products", None, "feed_products", "product_id"),

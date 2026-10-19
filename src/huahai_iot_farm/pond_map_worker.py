@@ -123,7 +123,7 @@ def _auto_item(tx, job, item_id):
             (f"pond-map-code:{tx.org}:{source['station_id']}:{code}",),
         )
     existing = maps.matched_unit(tx, item)
-    reasons = list(item["reason_codes"])
+    reasons = [*item["reason_codes"], "USER_CONFIRMATION_REQUIRED"]
     # 实图已发现自报清晰但数值错误；旧保存结果同样不能绕过当前质量门。
     if job["provider_code"] == "POND_MAP_BAILIAN_V1":
         reasons.append(QUALITY_REVIEW_REQUIRED)
@@ -133,21 +133,6 @@ def _auto_item(tx, job, item_id):
             reasons.append("STRUCTURE_TYPE_CONFLICT")
         elif existing["area_value"] != item["area_value"] or existing["area_unit"] != item["area_unit"]:
             reasons.append("AREA_CONFLICT")
-        elif not reasons:
-            state = "MATCHED"
-    elif not reasons:
-        group_id = source["default_group_id"]
-        if not group_id:
-            reasons.append("DEFAULT_GROUP_REQUIRED")
-        elif not any(
-            str(group["group_id"]) == str(group_id) for group in maps.groups(tx, source["station_id"])
-        ):
-            reasons.append("CREATE_AUTHORITY_REQUIRED")
-        else:
-            value, unit = maps.area(item["area_value"], item["area_unit"])
-            selected = maps._new_unit(tx, source, group_id, code, value, unit)
-            maps._area_history(tx, {}, selected, item_id, "清晰无冲突塘图自动新建")
-            state = "AUTO_CREATED"
     updated = tx.one(
         """UPDATE farm.pond_map_items SET state=%s,matched_unit_id=%s,reason_codes=%s,version=version+1
         WHERE organization_id=%s AND item_id=%s AND version=%s RETURNING *""",

@@ -69,6 +69,18 @@ def data(response, status=200):
     return response.json()["data"]
 
 
+def confirm_new_pond(s, item, group, http=None):
+    """Explicit user confirmation through the real route, never a fixture insert."""
+    result = data((http or s.admin).post(
+        s.base + "/pond-map-items/" + item["item_id"] + "/resolve",
+        json=cmd(expected_version=item["version"], decision="CREATE", group_id=group,
+                 code=item["normalized_code"], area_value=item["area_value"], area_unit=item["area_unit"],
+                 reason="synthetic user checked the pond code and area"),
+    ))
+    assert result["item"]["state"] == "CREATED"
+    return result["item"]
+
+
 class SyntheticProvider:
     provider_code = "SYNTHETIC_POND_ONLY"
     model = "synthetic-map-model"
@@ -272,20 +284,24 @@ def test_map_only_default_none_company_read_and_no_ordinary_asset_escalation(map
         )
 
 
-def test_auto_codes_are_base_unique_preserve_zero_and_do_not_infer_group_or_production(maps_scene):
+def test_clear_codes_need_user_confirmation_then_preserve_base_uniqueness_and_no_production(maps_scene):
     s = maps_scene
     before = {name: s.count(name) for name in ["management_groups", "unit_cycles", "photo_records"]}
-    for base, group in [("a", "ga"), ("b", "gb")]:
+    for index, (base, group) in enumerate([("a", "ga"), ("b", "gb")]):
         source = s.upload(station=s.ids[base], group=s.ids[group])
         job = s.analyze(source)
         assert run_once(s.service, job_id=job["job_id"]) is True
-        assert s.job(job["job_id"])["items"][0]["state"] == "AUTO_CREATED"
+        item = s.job(job["job_id"])["items"][0]
+        assert item["state"] == "NEEDS_REVIEW" and "USER_CONFIRMATION_REQUIRED" in item["reason_codes"]
+        assert item["matched_unit"] is None and s.count("production_units", "AND code='001'") == index
+        created = confirm_new_pond(s, item, s.ids[group])
+        assert created["code_text"] == "001" and created["matched_unit"]["code"] == "001"
     assert s.count("production_units", "AND code='001'") == 2
     source = s.upload()
     s.provider.values = [("007", "3.5")]
     job = s.analyze(source)
     run_once(s.service, job_id=job["job_id"])
-    assert s.job(job["job_id"])["items"][0]["reason_codes"] == ["DEFAULT_GROUP_REQUIRED"]
+    assert s.job(job["job_id"])["items"][0]["reason_codes"] == ["USER_CONFIRMATION_REQUIRED"]
     source = s.upload(group=s.ids["ga"])
     s.provider.values = [("009", "3.5"), ("009", "3.5")]
     job = s.analyze(source)
@@ -302,7 +318,8 @@ def test_static_a_b_read_can_open_scope_production_deny_and_company_rls(maps_sce
         source = s.upload(station=s.ids[base], group=s.ids[group])
         job = s.analyze(source)
         run_once(s.service, job_id=job["job_id"])
-        views.append((source, s.job(job["job_id"])["items"][0]))
+        item = confirm_new_pond(s, s.job(job["job_id"])["items"][0], s.ids[group])
+        views.append((source, item))
     a = views[0][1]["matched_unit"]["unit_id"]
     b = views[1][1]["matched_unit"]["unit_id"]
     with s.owner() as connection:
@@ -580,6 +597,10 @@ def test_saved_paid_result_resumes_apply_without_provider_or_second_outbound(map
     monkeypatch.setattr(pond_map_worker, "_apply_saved", original)
     s.service.pond_map_provider = None
     assert run_once(s.service, job_id=job["job_id"]) is True
+    assert s.provider.calls == 1 and s.count("production_units", "AND code='001'") == 0
+    item = s.job(job["job_id"])["items"][0]
+    assert item["state"] == "NEEDS_REVIEW" and "USER_CONFIRMATION_REQUIRED" in item["reason_codes"]
+    confirm_new_pond(s, item, s.ids["ga"])
     assert s.provider.calls == 1 and s.count("production_units", "AND code='001'") == 1
 
 
@@ -615,9 +636,30 @@ def test_concurrent_same_base_code_never_overwrites_or_creates_twice(maps_scene)
     jobs = [s.analyze(s.upload(group=s.ids["ga"])) for _ in range(2)]
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert all(pool.map(lambda job: run_once(s.service, job_id=job["job_id"]), jobs))
-    states = {s.job(job["job_id"])["items"][0]["state"] for job in jobs}
-    assert states == {"AUTO_CREATED", "MATCHED"} and s.provider.calls == 2
+    items = [s.job(job["job_id"])["items"][0] for job in jobs]
+    assert {item["state"] for item in items} == {"NEEDS_REVIEW"} and s.provider.calls == 2
+    assert all("USER_CONFIRMATION_REQUIRED" in item["reason_codes"] for item in items)
+    assert s.count("production_units", "AND code='001'") == s.count("unit_area_revisions") == 0
+
+    def confirm(item):
+        with s.client() as http:
+            return item, http.post(s.base + "/pond-map-items/" + item["item_id"] + "/resolve", json=cmd(
+                expected_version=item["version"], decision="CREATE", group_id=s.ids["ga"],
+                code="001", area_value="3.5", area_unit="亩", reason="explicit concurrent user confirmation"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(confirm, items))
+    assert sorted(response.status_code for _, response in responses) == [200, 409]
     assert s.count("production_units", "AND code='001'") == 1 and s.count("unit_area_revisions") == 1
+    loser = next(item for item, response in responses if response.status_code == 409)
+    loser_job = next(job for job in jobs if s.job(job["job_id"])["items"][0]["item_id"] == loser["item_id"])
+    fresh = s.job(loser_job["job_id"])["items"][0]
+    assert fresh["state"] == "NEEDS_REVIEW" and fresh["matched_unit"]["code"] == "001"
+    kept = data(s.admin.post(s.base + "/pond-map-items/" + fresh["item_id"] + "/resolve", json=cmd(
+        expected_version=fresh["version"], decision="KEEP_EXISTING", expected_unit_version=1,
+        reason="user confirms the already existing pond instead of merging or duplicating")))
+    assert kept["item"]["state"] == "KEPT_EXISTING" and s.provider.calls == 2
+    assert s.count("production_units", "AND code='001'") == s.count("unit_area_revisions") == 1
 
 
 def iam_client(s, role="VIEWER", company=True, stations=("a",)):
@@ -719,7 +761,10 @@ def test_business_origin_does_not_inherit_linked_iam_scope_or_persisted_privileg
     business = s.client("linked-business")
     job = s.analyze(source, http=business)
     run_once(s.service, job_id=job["job_id"])
-    assert s.job(job["job_id"])["items"][0]["state"] == "AUTO_CREATED" and s.provider.calls == 1
+    item = s.job(job["job_id"])["items"][0]
+    assert item["state"] == "NEEDS_REVIEW" and "USER_CONFIRMATION_REQUIRED" in item["reason_codes"]
+    assert s.count("production_units", "AND code='001'") == 0 and s.provider.calls == 1
+    confirm_new_pond(s, item, s.ids["ga"], http=business)
     with s.owner() as connection:
         assert connection.execute(
             "SELECT auth_origin,admin_user_id,created_by FROM farm.pond_map_jobs WHERE job_id=%s",
@@ -784,7 +829,7 @@ def test_correct_code_keeps_unit_identity_production_photo_point_and_append_only
     source = s.upload(group=s.ids["ga"])
     job = s.analyze(source)
     run_once(s.service, job_id=job["job_id"])
-    item = s.job(job["job_id"])["items"][0]
+    item = confirm_new_pond(s, s.job(job["job_id"])["items"][0], s.ids["ga"])
     unit = item["matched_unit"]["unit_id"]
     stock = data(
         s.admin.post(
@@ -920,7 +965,7 @@ def test_correct_code_is_independent_scoped_double_cas_and_never_merges_occupied
     source = s.upload(group=s.ids["ga"])
     job = s.analyze(source)
     run_once(s.service, job_id=job["job_id"])
-    item = s.job(job["job_id"])["items"][0]
+    item = confirm_new_pond(s, s.job(job["job_id"])["items"][0], s.ids["ga"])
     unit = item["matched_unit"]["unit_id"]
     url = s.base + "/pond-map-items/" + item["item_id"] + "/resolve"
     s.grant(s.ids["peer"], "pond_maps.correct_code", True)
@@ -995,7 +1040,7 @@ def test_correct_code_rechecks_current_iam_company_and_base_write_scope(maps_sce
     source = s.upload(group=s.ids["ga"])
     job = s.analyze(source)
     run_once(s.service, job_id=job["job_id"])
-    item = s.job(job["job_id"])["items"][0]
+    item = confirm_new_pond(s, s.job(job["job_id"])["items"][0], s.ids["ga"])
     http, admin, user = iam_client(s, role="AUDITOR", company=True, stations=("b",))
     s.grant(user, "pond_maps.resolve", False)
     command = cmd(
