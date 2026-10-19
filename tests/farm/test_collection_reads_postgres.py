@@ -11,8 +11,12 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
-from test_collection_postgres import collection_scene, strict_configuration_scene  # noqa: F401
-from test_pond_maps_postgres import guarded_connections, isolated_scene, maps_scene  # noqa: F401
+from test_collection_postgres import (
+    activate_synthetic_gateway,
+    collection_scene,  # noqa: F401
+    strict_configuration_scene,  # noqa: F401
+)
+from test_pond_maps_postgres import guarded_connections, iam_client, isolated_scene, maps_scene  # noqa: F401
 
 from huahai_iot_farm import collection_models as models
 from huahai_iot_farm import collection_repository as repository
@@ -200,27 +204,229 @@ def test_unproven_binding_is_not_recovered_by_legacy_point_binding(reads_scene):
 
 
 def test_public_projection_uses_current_business_station_and_keeps_quality(reads_scene):
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+    from huahai_iot_admin.models import AdminSession
+    from huahai_iot_admin.postgres_repository import PostgresPhase2Repository
+
     scene, now = reads_scene, datetime.now(UTC)
     node = scene.payloads[scene.gateways[0]]["config"]["node_id"]
+
+    def public_read(station):
+        with scene.s.owner() as connection:
+            connection.execute("SET SESSION AUTHORIZATION huahai_runtime")
+            assert connection.execute(
+                "SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user"
+            ).fetchone() == ("huahai_runtime", False, False)
+            assert not connection.execute(
+                "SELECT current_setting('farm.organization_id',true)"
+            ).fetchone()[0]
+            return connection.execute(
+                "SELECT service_rpc.sensor_channel_public_read(%s::text,120)", (station,)
+            ).fetchone()[0]
+
     store(scene, now - timedelta(days=4), 5.1)
-    legacy = scene.sql(
-        "SELECT service_rpc.sensor_channel_public_read(%s::text,120) AS value", (scene.s.ids["a"],)
-    )[0]["value"]
+    legacy = public_read(scene.s.ids["a"])
     assert node in legacy["active_v2_nodes"]  # 009旧latest无node_id，仍从其准确配置归档保留节点。
     register(scene, now - timedelta(days=3))
     scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=2))
     store(scene, now - timedelta(minutes=30), 6.2)
-    a = scene.sql(
-        "SELECT service_rpc.sensor_channel_public_read(%s::text,120) AS value", (scene.s.ids["a"],)
-    )[0]["value"]
-    b = scene.sql(
-        "SELECT service_rpc.sensor_channel_public_read(%s::text,120) AS value", (scene.s.ids["b"],)
-    )[0]["value"]
+    a, b = (public_read(scene.s.ids[key]) for key in ("a", "b"))
     assert not any(r["gateway_id"] == scene.gateways[0] for r in a["latest"])
     current = [r for r in b["latest"] if r["gateway_id"] == scene.gateways[0]]
     assert len(current) == 1 and current[0]["value"] == 6.2 and current[0]["quality"] == "SUSPECT"
     assert current[0]["calibration_state"] == "UNVERIFIED" and current[0]["control_eligible"] is False
     assert node not in a["active_v2_nodes"] and node in b["active_v2_nodes"]
+
+    # IAM后台同样没有farm公司上下文；原scope RPC仍须动态授权，不能被新scope CTE误清空。
+    _, admin_id, _ = iam_client(scene.s, role="VIEWER", stations=("a", "b"))
+
+    def restricted_admin():
+        connection = scene.s.owner()
+        try:
+            connection.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+            assert connection.execute(
+                "SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user"
+            ).fetchone() == ("huahai_admin_login", False, False)
+            assert not connection.execute(
+                "SELECT current_setting('farm.organization_id',true)"
+            ).fetchone()[0]
+            connection.commit()  # 原repository自行开始事务，不能夹带预检事务。
+            return connection
+        except Exception:
+            connection.close()
+            raise
+
+    metadata = PostgresPhase2Repository(connect_factory=restricted_admin)
+    with scene.s.owner() as connection:
+        version = connection.execute(
+            "SELECT version FROM iam.admin_users WHERE user_id=%s", (admin_id,)
+        ).fetchone()[0]
+    session = AdminSession(
+        session_id=str(uuid4()), family_id=str(uuid4()), user_id=admin_id, user_version=version,
+        token_hash=uuid4().hex * 2, csrf_hash=uuid4().hex * 2, issued_at=now, last_seen_at=now,
+        idle_expires_at=now + timedelta(minutes=15), absolute_expires_at=now + timedelta(hours=1),
+        auth_time=now, mfa_assurance=False,
+    )
+    metadata.create_session(session)
+    assert metadata.resolve_session(session.token_hash, now).state.value == "ACTIVE"
+
+    def catalog():
+        return metadata._protected_rpc(
+            "station.read", "SELECT admin_rpc.screen_channels(%s::uuid)", (scene.s.ids["b"],),
+            organization_id=scene.s.ids["org"], station_id=scene.s.ids["b"],
+        )
+
+    moved = [row for row in catalog() if row["gateway_id"] == scene.gateways[0]]
+    assert len(moved) == 2 and all(
+        row["collection_provenance"]["business_station_id"] == scene.s.ids["b"] for row in moved
+    )
+    with scene.s.owner() as connection:
+        connection.execute(
+            "UPDATE iam.user_station_scopes SET valid_until=clock_timestamp() "
+            "WHERE user_id=%s AND station_id=%s AND valid_until IS NULL",
+            (admin_id, scene.s.ids["b"]),
+        )
+    with pytest.raises(MetadataRepositoryError) as denied:
+        catalog()
+    assert denied.value.status_code in {403, 404}
+    with scene.s.owner() as connection:
+        connection.execute("SET SESSION AUTHORIZATION huahai_farm_runtime")
+        with pytest.raises(psycopg.Error, match="RESOURCE_NOT_FOUND"):
+            connection.execute(
+                "SELECT farm.resolve_collection_source(%s,1,1,%s,%s,%s,1,%s,41206)",
+                (scene.gateways[0], scene.payloads[scene.gateways[0]]["hash"],
+                 scene.payloads[scene.gateways[0]]["config"]["devices"][0]["asset_id"],
+                 scene.payloads[scene.gateways[0]]["config"]["devices"][0]["channels"][0]["channel_id"], now),
+            )  # runtime缺公司仍硬拒，不能借内部NULL分支读来源。
+
+
+def test_pending_company_with_foreign_active_configuration_never_resolves_foreign_sources(
+    strict_configuration_scene,
+):
+    """多租户真实SQL：foreign完整合成来源可触发严格404，但不应参与本公司空监测查询。"""
+    from copy import deepcopy
+
+    from huahai_iot.sensor_configuration import (
+        CapabilityProfile,
+        GatewayConfiguration,
+        compile_configuration,
+    )
+
+    scene, now = strict_configuration_scene, datetime.now(UTC)
+    foreign_org, foreign_station, foreign_gateway, foreign_point = [str(uuid4()) for _ in range(4)]
+    source = deepcopy(json.loads(scene.before[scene.gateways[0]]))
+    source.pop("schema")
+    source.pop("revision")
+    source["node_id"] = "foreign-" + foreign_gateway
+    source["devices"][0].update(asset_id="foreign-" + foreign_gateway, point_id=foreign_point)
+    for channel in source["devices"][0]["channels"]:
+        channel["channel_id"] = "foreign-" + uuid4().hex
+    compiled = compile_configuration(
+        GatewayConfiguration.model_validate(source), 1, CapabilityProfile(max_buses=1)
+    )
+    config = json.loads(compiled.payload)
+    device = config["devices"][0]
+    output = next(value for value in device["template"]["outputs"] if value["metric_code"] == 41302)
+    channel = next(value for value in device["channels"] if value["channel_key"] == output["channel_key"])
+    observed = int(now.timestamp() * 1000)
+    event_id = str(uuid4())
+    frozen = {
+        "gateway_id": foreign_gateway, "station_id": foreign_station, "node_id": config["node_id"],
+        "asset_id": device["asset_id"], "point_id": foreign_point, "channel_id": channel["channel_id"],
+        "config_epoch": 1, "config_revision": 1, "binding_revision": channel["binding_revision"],
+        "metric_code": output["metric_code"], "unit": output["unit"], "value": 20.0,
+        "quality": "SUSPECT", "calibration_state": "UNVERIFIED", "control_eligible": False,
+        "source_type": "TEST_GENERATOR", "interval_seconds": 30,
+    }
+    with scene.s.owner() as connection:
+        connection.execute(
+            "INSERT INTO iot.organizations(organization_id,name,source_type,data_truth) "
+            "VALUES(%s,'foreign-isolation','TEST_GENERATOR','TEST_ONLY')", (foreign_org,),
+        )
+        connection.execute(
+            "UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (foreign_org,)
+        )
+        connection.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type,"
+            "source_type,data_truth) "
+            "VALUES(%s,%s,%s,'foreign-isolation','AQUACULTURE','TEST_GENERATOR','TEST_ONLY')",
+            (foreign_station, foreign_org, "FOREIGN-" + foreign_station),
+        )
+        connection.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (foreign_station,))
+        connection.execute(
+            "INSERT INTO iot.gateways(gateway_id,station_id,gateway_code,node_id,auth_status) "
+            "VALUES(%s,%s,%s,%s,'PENDING')",
+            (foreign_gateway, foreign_station, "FOREIGN-" + foreign_gateway, config["node_id"]),
+        )
+        activate_synthetic_gateway(connection, foreign_gateway, scene.admin_id)
+        connection.execute(
+            "INSERT INTO iot.measurement_points(point_id,station_id,name,created_by) "
+            "VALUES(%s,%s,'foreign-synthetic-point',%s)", (foreign_point, foreign_station, scene.admin_id),
+        )
+        connection.execute(
+            "INSERT INTO iot.sensor_configuration_versions(gateway_id,revision,node_id,station_id,"
+            "canonical_payload,payload_hash,created_by) VALUES(%s,1,%s,%s,%s,%s,%s)",
+            (foreign_gateway, config["node_id"], foreign_station, compiled.payload.decode(), compiled.sha256,
+             scene.admin_id),
+        )
+        connection.execute(
+            "INSERT INTO iot.sensor_configuration_state(gateway_id,desired_revision,reported_revision,"
+            "reported_hash,sync_status) VALUES(%s,1,1,%s,'APPLIED')", (foreign_gateway, compiled.sha256),
+        )  # 仅TEST_ONLY夹具的reported快照；不冒硬件ACK。
+        connection.execute(
+            "INSERT INTO iot.channel_ingest(event_id,gateway_id,station_id,message_id,payload_hash,"
+            "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state,stored_at) "
+            "VALUES(%s,%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED',now())",
+            (event_id, foreign_gateway, foreign_station, event_id, "a" * 64, Jsonb(frozen),
+             hashlib.sha256(event_id.encode()).hexdigest(), observed, observed),
+        )
+        evidence = {**frozen, "observed_at": now.isoformat()}
+        connection.execute(
+            "INSERT INTO iot.alerts(station_id,metric_code,alert_type,severity,title,message,"
+            "evidence,triggered_at) "
+            "VALUES(%s,41302,'SYNTHETIC','INFO','foreign-isolation','do not project across company',%s,%s)",
+            (foreign_station, Jsonb({"collection_provenance": {"source": evidence}}), now),
+        )
+        before = connection.execute(
+            "SELECT canonical_payload,frozen,state FROM iot.channel_ingest WHERE event_id=%s", (event_id,)
+        ).fetchone()
+        own = connection.execute(
+            "SELECT g.auth_status,s.reported_revision FROM iot.gateways g "
+            "JOIN iot.sensor_configuration_state s USING(gateway_id) WHERE g.gateway_id=ANY(%s::uuid[])",
+            (scene.gateways,),
+        ).fetchall()
+        assert own == [("PENDING", None), ("PENDING", None)]
+
+    def read(tx):
+        assert tx.one(
+            "SELECT current_user AS actor,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user"
+        ) == {"actor": "huahai_farm_runtime", "rolsuper": False, "rolbypassrls": False}
+        assert tx.one(
+            "SELECT has_table_privilege(current_user,'iot.gateways','SELECT') AS allowed"
+        )["allowed"] is False
+        return tx.one(
+            "SELECT farm.overview_iot(%s::uuid[],ARRAY[]::uuid[],ARRAY[41302]) AS value",
+            ([scene.s.ids["ua"]],),
+        )["value"]
+
+    assert scene.run(read) == {"readings": [], "alerts": []}
+    assert scene.run(
+        lambda tx: tx.one(
+            "SELECT farm.iot_unit_telemetry(%s,41302,NULL,NULL,true,NULL,NULL,200) AS value",
+            (scene.s.ids["ua"],),
+        )["value"]
+    ) == []
+    with pytest.raises(psycopg.Error, match="RESOURCE_NOT_FOUND"):
+        scene.run(
+            lambda tx: repository.resolve_collection(
+                tx, foreign_gateway, 1, compiled.sha256, device["asset_id"], channel["channel_id"],
+                channel["binding_revision"], now, config_epoch=1, metric_code=41302,
+            )
+        )
+    with scene.s.owner() as connection:
+        assert connection.execute(
+            "SELECT canonical_payload,frozen,state FROM iot.channel_ingest WHERE event_id=%s", (event_id,)
+        ).fetchone() == before
 
 
 def test_mqtt_role_can_resolve_but_login_cannot_execute_private_all_tenant_reader(reads_scene):
