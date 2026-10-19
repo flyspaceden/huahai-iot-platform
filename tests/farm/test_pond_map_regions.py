@@ -9,7 +9,7 @@ import zlib
 from dataclasses import FrozenInstanceError
 
 import pytest
-from PIL import Image, ImageFile
+from PIL import Image, ImageFile, JpegImagePlugin
 
 from huahai_iot_farm import pond_map_regions as regions
 
@@ -42,7 +42,7 @@ def test_three_strip_geometry_bytes_hashes_and_immutable_context(context):
     assert context.image_sha256 == hashlib.sha256(raw).hexdigest()
     cores = [(0, 0, 170, 384), (170, 0, 341, 384), (341, 0, 512, 384)]
     crops = [(0, 0, 187, 384), (152, 0, 359, 384), (323, 0, 512, 384)]
-    sizes = [(1995, 4096), (2208, 4096), (2016, 4096)]
+    sizes = [(187, 384), (207, 384), (189, 384)]
     if width < height:
         cores = [(y, x, bottom, right) for x, y, right, bottom in cores]
         crops = [(y, x, bottom, right) for x, y, right, bottom in crops]
@@ -55,8 +55,11 @@ def test_three_strip_geometry_bytes_hashes_and_immutable_context(context):
         assert 0 < view.size[0] * view.size[1] <= regions.MAX_IMAGE_PIXELS
         assert len(view.content) <= regions.MAX_IMAGE_BYTES
         assert hashlib.sha256(view.content).hexdigest() == view.sha256
+        assert view.content_type == "image/jpeg"
         with Image.open(io.BytesIO(view.content)) as image:
-            assert image.format == "PNG" and image.size == view.size
+            assert image.format == "JPEG" and image.size == view.size and image.mode == "RGB"
+            assert JpegImagePlugin.get_sampling(image) == 0
+            assert image.quantization[0][:8] == [2, 1, 1, 2, 2, 4, 5, 6]
             image.verify()
     with pytest.raises(FrozenInstanceError):
         context.views[0].crop_id = 10
@@ -64,7 +67,7 @@ def test_three_strip_geometry_bytes_hashes_and_immutable_context(context):
 
 
 @pytest.mark.parametrize("size", [(1, 1), (255, 400)])
-def test_small_image_keeps_single_original_size_png_and_identity_mapping(size):
+def test_small_opaque_image_keeps_single_original_size_jpeg_and_identity_mapping(size):
     raw = picture(size, format="JPEG")
     context = regions.build_regions(raw)
     view, = context.views
@@ -73,7 +76,8 @@ def test_small_image_keeps_single_original_size_png_and_identity_mapping(size):
     result = regions.project_candidate(item, context)
     assert result["bbox"] == pytest.approx(item["bbox"])
     assert result["uncertainties"] == item["uncertainties"] and "crop_id" not in result
-    assert raw.startswith(b"\xff\xd8") and view.content.startswith(b"\x89PNG")
+    assert raw.startswith(b"\xff\xd8") and view.content.startswith(b"\xff\xd8")
+    assert view.content_type == "image/jpeg"
     assert regions.project_candidate(candidate(crop_id=None), context)["bbox"] is None
     missing = dict(item)
     missing.pop("crop_id")
@@ -87,7 +91,7 @@ def test_256_pixel_boundary_starts_three_vertical_strips_for_square():
     assert [view.core_bounds for view in context.views] == [
         (0, 0, 85, 256), (85, 0, 170, 256), (170, 0, 256, 256),
     ]
-    assert all(max(view.size) == 4096 and min(view.size) > 0 for view in context.views)
+    assert [view.size for view in context.views] == [(94, 256), (103, 256), (95, 256)]
 
 
 @pytest.mark.parametrize("crop_id", [1, 2, 3])
@@ -145,8 +149,11 @@ def test_other_invalid_fields_are_not_repaired_or_swallowed(context):
 def test_manifest_has_only_geometry_and_hashes_and_cannot_mutate_context(context):
     manifest = context.manifest()
     assert manifest["image_sha256"] == context.image_sha256
-    assert set(manifest["views"][0]) == {"crop_id", "bounds", "core_bounds", "size", "sha256"}
-    assert "content" not in json.dumps(manifest) and "base64" not in json.dumps(manifest)
+    assert manifest["profile"] == "native-jpeg95-444-alpha-png-v1"
+    assert set(manifest["views"][0]) == {"crop_id", "bounds", "core_bounds", "size", "sha256", "content_type"}
+    assert all(view["content_type"] == "image/jpeg" for view in manifest["views"])
+    assert "content" not in manifest and all("content" not in view for view in manifest["views"])
+    assert "base64" not in json.dumps(manifest)
     manifest["views"][0]["bounds"][0] = 99
     assert context.views[0].bounds[0] == 0
 
@@ -198,6 +205,71 @@ def test_exact_core_boundary_belongs_only_to_the_next_region(context):
         result = regions.project_candidate(candidate(crop_id=view.crop_id, bbox=box), context)
         assert result["bbox"] is not None
         assert (regions.OWNERSHIP_CONFLICT in result["uncertainties"]) is (view.crop_id == 1)
+
+
+@pytest.mark.parametrize("kind", ["RGBA", "LA", "PALETTE", "RGB_TRNS"])
+def test_actual_transparency_keeps_native_png_alpha_without_compositing(kind):
+    if kind == "RGBA":
+        source = Image.new("RGBA", (8, 4), (21, 43, 65, 255))
+        source.putpixel((0, 0), (200, 100, 50, 0))
+        source.putpixel((1, 1), (40, 70, 90, 128))
+    elif kind == "LA":
+        source = Image.new("LA", (8, 4), (80, 255))
+        source.putpixel((0, 0), (30, 0))
+    elif kind == "PALETTE":
+        source = Image.new("P", (8, 4), 0)
+        source.putpalette([21, 43, 65, 200, 100, 50] + [0] * (768 - 6))
+        source.putpixel((0, 0), 1)
+        source.info["transparency"] = 1
+    else:
+        source = Image.new("RGB", (8, 4), (21, 43, 65))
+        source.putpixel((0, 0), (200, 100, 50))
+        source.info["transparency"] = (200, 100, 50)
+    output = io.BytesIO()
+    source.save(output, format="PNG")
+    raw = output.getvalue()
+    context = regions.build_regions(raw)
+    view, = context.views
+    assert view.size == source.size and view.content_type == "image/png"
+    with Image.open(io.BytesIO(raw)) as original, Image.open(io.BytesIO(view.content)) as encoded:
+        assert encoded.format == "PNG" and encoded.mode == "RGBA"
+        assert encoded.tobytes() == original.convert("RGBA").tobytes()
+    assert context.image_sha256 == hashlib.sha256(raw).hexdigest()
+    assert context.manifest()["views"][0]["content_type"] == "image/png"
+
+
+def test_nominal_alpha_without_transparent_pixels_uses_rgb_jpeg():
+    source = Image.new("RGBA", (8, 4), (21, 43, 65, 255))
+    output = io.BytesIO()
+    source.save(output, format="PNG")
+    view, = regions.build_regions(output.getvalue()).views
+    assert view.content_type == "image/jpeg"
+    with Image.open(io.BytesIO(view.content)) as encoded:
+        assert encoded.format == "JPEG" and encoded.mode == "RGB" and encoded.size == (8, 4)
+
+
+def test_each_crop_reports_its_actual_native_format_when_only_one_contains_alpha():
+    source = Image.new("RGBA", (512, 384), (21, 43, 65, 255))
+    source.putpixel((0, 0), (200, 100, 50, 0))
+    output = io.BytesIO()
+    source.save(output, format="PNG")
+    context = regions.build_regions(output.getvalue())
+    assert [view.content_type for view in context.views] == ["image/png", "image/jpeg", "image/jpeg"]
+    for view in context.views:
+        left, top, right, bottom = view.bounds
+        assert view.size == (right - left, bottom - top)
+        with Image.open(io.BytesIO(view.content)) as encoded:
+            assert encoded.size == view.size
+
+
+def test_encoding_failure_is_a_fixed_safe_error(monkeypatch):
+    raw = picture((8, 4))
+    def fail(*args, **kwargs):
+        raise OSError("codec-specific internal metadata")
+    monkeypatch.setattr(Image.Image, "save", fail)
+    with pytest.raises(ValueError) as caught:
+        regions.build_regions(raw)
+    assert str(caught.value) == "POND_MAP_REGION_VIEW_ENCODING_FAILED"
 
 
 @pytest.mark.parametrize("raw", [b"", b"not an image", picture((1, 1), format="BMP"),

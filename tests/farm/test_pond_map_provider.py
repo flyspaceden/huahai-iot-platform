@@ -326,9 +326,19 @@ def test_regional_request_uses_per_call_geometry_and_never_guesses_missing_crop(
     assert result.image_views["original_size"] == [512, 400]
     assert result.image_views["views"][1]["bounds"] == [152, 0, 359, 400]
     assert result.image_views["views"][1]["core_bounds"] == [170, 0, 341, 400]
-    assert "content" not in json.dumps(result.image_views) and "base64" not in json.dumps(result.image_views)
+    assert '"content":' not in json.dumps(result.image_views)
+    assert "base64" not in json.dumps(result.image_views)
     message = next(message for message in calls[0][2]["messages"] if message["role"] == "user")
     assert sum(part["type"] == "image_url" for part in message["content"]) == 4
+    images = [part["image_url"]["url"] for part in message["content"] if part["type"] == "image_url"]
+    assert images[0] == "data:image/png;base64," + base64.b64encode(source).decode()
+    for url, view in zip(images[1:], result.image_views["views"], strict=True):
+        assert url.startswith("data:image/jpeg;base64,")
+        assert view["content_type"] == "image/jpeg"
+        with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as crop:
+            assert crop.format == "JPEG" and list(crop.size) == view["size"]
+            x0, y0, x1, y1 = view["bounds"]
+            assert crop.size == (x1 - x0, y1 - y0)
     assert "core_local_bbox=" in json.dumps(message, ensure_ascii=False)
     if valid:
         assert result.items[0].bbox == pytest.approx(((152 + .1 * 207) / 512, .2,

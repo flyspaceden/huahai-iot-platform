@@ -28,7 +28,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_STREAM_BYTES = 8 * 1024 * 1024
 MAX_ITEMS = 500
-PROCESSING_VERSION = "pond-map-v4"
+PROCESSING_VERSION = "pond-map-v5"
 TIMEOUT_SECONDS = 180.0
 BAILIAN_TIMEOUT_SECONDS = 600.0
 QUALITY_REVIEW_REQUIRED = "PROVIDER_QUALITY_REQUIRES_REVIEW"
@@ -598,7 +598,8 @@ class PondMapVisionProvider:
                         {"type": "text", "text": f"局部图crop_id={view.crop_id}; "
                          f"core_local_bbox={json.dumps(core)}; bbox只用本图局部坐标。"},
                         {"type": "image_url", "image_url": {
-                            "url": "data:image/png;base64," + base64.b64encode(view.content).decode("ascii")
+                            "url": "data:" + view.content_type + ";base64,"
+                            + base64.b64encode(view.content).decode("ascii")
                         }},
                     ])
                 parts.append({

@@ -11,6 +11,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 LOCATION_INVALID = "CROP_LOCATION_INVALID"
 OWNERSHIP_CONFLICT = "CROP_OWNERSHIP_CONFLICT"
+REGION_PROFILE = "native-jpeg95-444-alpha-png-v1"
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class PondMapRegion:
     content: bytes
     sha256: str
     core_bounds: tuple[int, int, int, int]
+    content_type: str = "image/png"
 
 
 @dataclass(frozen=True)
@@ -32,9 +34,10 @@ class PondMapRegions:
     def manifest(self):
         return {
             "original_size": list(self.original_size), "image_sha256": self.image_sha256,
+            "profile": REGION_PROFILE,
             "views": [{"crop_id": view.crop_id, "bounds": list(view.bounds),
                        "core_bounds": list(view.core_bounds), "size": list(view.size),
-                       "sha256": view.sha256} for view in self.views],
+                       "sha256": view.sha256, "content_type": view.content_type} for view in self.views],
         }
 
 
@@ -92,18 +95,22 @@ def build_regions(content: bytes) -> PondMapRegions:
     views = []
     for crop_id, (core, rectangle) in enumerate(bounds, 1):
         tile = image.crop(rectangle)
-        if len(bounds) > 1:
-            scale = 4096 / max(tile.size)
-            size = tuple(max(1, round(side * scale)) for side in tile.size)
-            if size[0] * size[1] > MAX_IMAGE_PIXELS:
-                raise ValueError("POND_MAP_REGION_PIXEL_LIMIT")
-            tile = tile.resize(size, Image.Resampling.LANCZOS)
+        transparent = tile.mode == "RGBA" and tile.getchannel("A").getextrema()[0] < 255
+        content_type = "image/png" if transparent else "image/jpeg"
         output = io.BytesIO()
-        tile.save(output, format="PNG", optimize=True)
+        try:
+            if transparent:
+                tile.save(output, format="PNG", optimize=True)
+            else:
+                tile = tile.convert("RGB")
+                tile.save(output, format="JPEG", quality=95, subsampling=0, optimize=True)
+        except (OSError, ValueError):
+            raise ValueError("POND_MAP_REGION_VIEW_ENCODING_FAILED") from None
         raw = output.getvalue()
         if len(raw) > MAX_IMAGE_BYTES:
             raise ValueError("POND_MAP_REGION_VIEW_TOO_LARGE")
-        views.append(PondMapRegion(crop_id, rectangle, tile.size, raw, hashlib.sha256(raw).hexdigest(), core))
+        views.append(PondMapRegion(crop_id, rectangle, tile.size, raw, hashlib.sha256(raw).hexdigest(),
+                                   core, content_type))
     return PondMapRegions((width, height), hashlib.sha256(content).hexdigest(), tuple(views))
 
 
