@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import signal
 import stat
@@ -242,6 +243,11 @@ def run_once(service, *, job_id=None):
         }
         if result.image_views is not None:
             payload["image_views"] = result.image_views
+        if result.scan_report is not None:
+            payload["scan_report"] = result.scan_report
+        # 派生风险和观察报告可能放大响应，先守住SQL的2MB保存限额。
+        if len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()) > 1_000_000:
+            fail("POND_MAP_RESULT_TOO_LARGE", "识别结果超出保存限额，需核对原图", 503)
         _rpc(service, job, "EXTRACTION", payload)
     except Exception as error:
         # The durable marker wins over an unreliable transport exception. A lost

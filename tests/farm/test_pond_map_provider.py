@@ -7,6 +7,7 @@ import json
 import ssl
 import traceback
 from decimal import Decimal
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPSHandler, ProxyHandler
 
@@ -41,9 +42,10 @@ def item(**changes):
 
 
 def envelope(api, payload=None):
-    text = json.dumps(payload if payload is not None else {
-        "items": [item(**({"crop_id": 1} if api == "bailian" else {}))], "uncertainties": []
-    })
+    default = ({"regions": [{"crop_id": 1, "scan_status": "COMPLETE", "items": [item()],
+                             "uncertainties": []}], "uncertainties": []}
+               if api == "bailian" else {"items": [item()], "uncertainties": []})
+    text = json.dumps(payload if payload is not None else default)
     if api == "responses":
         return {
             "status": "completed",
@@ -144,7 +146,9 @@ def test_exact_bytes_wire_and_candidate_are_separate_from_database_authority(tmp
         assert body["max_output_tokens"] == 32768
         image_url = body["input"][0]["content"][0]["image_url"]
     else:
-        assert body["enable_thinking"] is False and body["stream"] is False
+        assert body["enable_thinking"] is False and body["stream"] is True
+        assert body["stream_options"] == {"include_usage": True}
+        assert body["temperature"] == 0 and "top_p" not in body
         assert body["max_completion_tokens"] == 32768
         assert body["messages"][0]["role"] == "system" and body["vl_high_resolution_images"] is True
         user = next(message for message in body["messages"] if message["role"] == "user")
@@ -252,8 +256,9 @@ def test_bare_item_array_is_review_only_and_preserves_evidence(tmp_path, api):
     adapter, calls, _ = provider(tmp_path, api=api, response=envelope(api, [row]))
     result = extract(adapter)
     assert len(calls) == 1
-    assert result.uncertainties == (("RESULT_FORMAT_REQUIRES_REVIEW", pm.QUALITY_REVIEW_REQUIRED)
-                                    if api == "bailian" else ("RESULT_FORMAT_REQUIRES_REVIEW",))
+    expected = ("GLOBAL_UNCERTAINTY_REQUIRES_REVIEW", "RESULT_FORMAT_REQUIRES_REVIEW",
+                "CROP_COVERAGE_REQUIRES_REVIEW", pm.QUALITY_REVIEW_REQUIRED)
+    assert result.uncertainties == (expected if api == "bailian" else ("RESULT_FORMAT_REQUIRES_REVIEW",))
     assert result.items[0].code_text == row["code_text"]
     assert result.items[0].area_value == Decimal(row["area_value"])
     assert result.items[0].source_text == row["source_text"]
@@ -263,6 +268,9 @@ def test_bare_item_array_is_review_only_and_preserves_evidence(tmp_path, api):
     saved = extraction_items(result)
     assert "RESULT_FORMAT_REQUIRES_REVIEW" in saved[0]["reason_codes"]
     assert "LOCAL_BLUR" in saved[0]["reason_codes"]
+    if api == "bailian":
+        assert result.scan_report["observations"][0]["local_bbox"] == row["bbox"]
+        assert result.scan_report["observations"][0]["code_text"] == row["code_text"]
 
 
 def test_bailian_self_reported_clear_result_cannot_qualify_for_automatic_creation(tmp_path):
@@ -316,13 +324,15 @@ def test_regional_request_uses_per_call_geometry_and_never_guesses_missing_crop(
                              sha256=hashlib.sha256(source).hexdigest(), on_attempt_started=lambda: None)
     assert len(calls) == 1 and result.image_views["image_sha256"] == hashlib.sha256(source).hexdigest()
     assert result.image_views["original_size"] == [512, 400]
-    assert result.image_views["views"][1]["bounds"] == [235, 0, 512, 217]
+    assert result.image_views["views"][1]["bounds"] == [152, 0, 359, 400]
+    assert result.image_views["views"][1]["core_bounds"] == [170, 0, 341, 400]
     assert "content" not in json.dumps(result.image_views) and "base64" not in json.dumps(result.image_views)
     message = next(message for message in calls[0][2]["messages"] if message["role"] == "user")
-    assert sum(part["type"] == "image_url" for part in message["content"]) == 5
+    assert sum(part["type"] == "image_url" for part in message["content"]) == 4
+    assert "core_local_bbox=" in json.dumps(message, ensure_ascii=False)
     if valid:
-        assert result.items[0].bbox == pytest.approx(((235 + .1 * 277) / 512, .2 * 217 / 400,
-                                                    (235 + .3 * 277) / 512, .4 * 217 / 400))
+        assert result.items[0].bbox == pytest.approx(((152 + .1 * 207) / 512, .2,
+                                                    (152 + .3 * 207) / 512, .4))
         assert not result.items[0].uncertainties
     else:
         assert result.items[0].bbox is None
@@ -674,3 +684,243 @@ def test_default_transport_reads_only_response_limit_and_refuses_oversize(monkey
         "POND_MAP_RESPONSE_TOO_LARGE",
         True,
     )
+
+
+def scan(crop_id=1, *, status="COMPLETE", rows=None, issues=None):
+    return {"crop_id": crop_id, "scan_status": status,
+            "items": [item()] if rows is None else rows,
+            "uncertainties": [] if issues is None else issues}
+
+
+def test_region_contract_records_observations_and_never_claims_accuracy(tmp_path):
+    row = item(code_text="0034#", source_text="0034# 24.500亩", uncertainties=["局部疑点"])
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [scan(rows=[row], issues=["本区文字较淡"])], "uncertainties": ["原图较淡"]})
+    result = extract(adapter)
+    assert len(calls) == 1
+    assert result.uncertainties == ("GLOBAL_UNCERTAINTY_REQUIRES_REVIEW", pm.QUALITY_REVIEW_REQUIRED)
+    report = result.scan_report
+    assert report["all_regions_returned"] is report["all_scans_complete"] is True
+    assert report["expected_crop_ids"] == report["returned_crop_ids"] == [1]
+    assert report["observations"] == [{"position": 0, "crop_id": 1,
+            "local_bbox": row["bbox"], "projected_bbox": row["bbox"],
+            "code_text": row["code_text"], "area_text": row["area_text"], "source_text": row["source_text"]}]
+    assert report["global_uncertainties"] == ["原图较淡"]
+    assert report["scans"][0]["uncertainties"] == ["本区文字较淡"]
+    assert result.items[0].uncertainties == ("局部疑点", "REGION_UNCERTAINTY_REQUIRES_REVIEW")
+    assert "coverage_verified" not in report and TOKEN not in json.dumps(report)
+    assert "base64" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("scans", [
+    [scan(1), scan(1, rows=[item(area_value="25", area_text="25亩")])],
+    [scan(2)], [scan(1, status="PARTIAL")], [scan(1, status="UNREADABLE", rows=[])],
+])
+def test_missing_duplicate_unknown_or_unfinished_scan_stays_review_only(tmp_path, scans):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={"regions": scans, "uncertainties": []})
+    result = extract(adapter)
+    assert len(calls) == 1 and "CROP_COVERAGE_REQUIRES_REVIEW" in result.uncertainties
+    assert pm.QUALITY_REVIEW_REQUIRED in result.uncertainties
+    assert result.scan_report["all_scans_complete"] is False
+    assert len(result.items) == sum(len(row["items"]) for row in scans)
+    assert [x["position"] for x in result.scan_report["observations"]] == list(range(len(result.items)))
+    if scans[0]["crop_id"] == 2:
+        assert result.items[0].bbox is None and "CROP_LOCATION_INVALID" in result.items[0].uncertainties
+
+
+@pytest.mark.parametrize("changes", [
+    {"crop_id": True}, {"crop_id": "1"}, {"scan_status": "SCANNED"},
+    {"items": "not observations"}, {"uncertainties": "not issues"}, {"execute": "forbidden"},
+])
+def test_region_schema_is_strict_and_does_not_repair_untrusted_structure(tmp_path, changes):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [{**scan(), **changes}], "uncertainties": []})
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
+
+
+def test_total_region_observation_limit_is_checked_before_flattening(tmp_path):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [scan(1, rows=[item()] * 251), scan(2, rows=[item()] * 250)], "uncertainties": []})
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
+
+
+def test_empty_complete_region_without_explanation_is_not_success(tmp_path):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [scan(1, rows=[])], "uncertainties": []})
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
+
+
+def test_legacy_flat_result_with_invalid_global_issue_type_is_not_coerced(tmp_path):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "items": [item(crop_id=1)], "uncertainties": "bad"})
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
+
+
+def test_one_unexplained_empty_region_is_not_completed_when_other_region_has_rows(tmp_path):
+    from PIL import Image
+    output = io.BytesIO()
+    Image.new("RGB", (512, 400), "green").save(output, "PNG")
+    content = output.getvalue()
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [scan(1), scan(2, rows=[]), scan(3)], "uncertainties": []})
+    result = adapter.extract(content=content, content_type="image/png",
+                             sha256=hashlib.sha256(content).hexdigest(),
+                             on_attempt_started=lambda: None)
+    assert len(calls) == 1 and len(result.items) == 2
+    assert result.scan_report["all_regions_returned"] is True
+    assert result.scan_report["all_scans_complete"] is False
+    assert "CROP_COVERAGE_REQUIRES_REVIEW" in result.uncertainties
+
+
+def test_derived_risks_do_not_consume_valid_raw_issue_budgets_or_copy_scope_text_per_row(tmp_path):
+    local = [f"local-{i}" for i in range(32)]
+    regional = [f"region-{i}" for i in range(32)]
+    global_issues = [f"global-{i}" for i in range(64)]
+    payload = {"regions": [scan(1, rows=[item(uncertainties=local)], issues=regional), scan(1)],
+               "uncertainties": global_issues}
+    before = json.dumps(payload)
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload=payload)
+    result = extract(adapter)
+    assert len(calls) == 1 and json.dumps(payload) == before
+    assert set(local) <= set(result.items[0].uncertainties)
+    assert "REGION_UNCERTAINTY_REQUIRES_REVIEW" in result.items[0].uncertainties
+    assert not set(regional) & set(result.items[0].uncertainties)
+    assert result.scan_report["global_uncertainties"] == global_issues
+    assert result.scan_report["scans"][0]["uncertainties"] == regional
+    assert "CROP_COVERAGE_REQUIRES_REVIEW" in result.uncertainties
+
+
+def test_legacy_derived_risks_preserve_64_global_and_32_item_issues(tmp_path):
+    source = [f"local-{i}" for i in range(32)]
+    global_issues = [f"global-{i}" for i in range(64)]
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "items": [item(crop_id=None, uncertainties=source)], "uncertainties": global_issues})
+    result = extract(adapter)
+    assert len(calls) == 1 and set(source) <= set(result.items[0].uncertainties)
+    assert "CROP_LOCATION_INVALID" in result.items[0].uncertainties
+    assert result.scan_report["global_uncertainties"] == global_issues
+
+
+@pytest.mark.parametrize("payload", [
+    {"regions": [scan(rows=[item(uncertainties=["x"] * 33)])], "uncertainties": []},
+    {"regions": [scan()], "uncertainties": ["x"] * 65},
+    {"regions": [scan(rows=[item(crop_id=1)])], "uncertainties": []},
+])
+def test_external_issue_limits_and_item_extra_fields_are_still_strict(tmp_path, payload):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload=payload)
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
+
+
+def test_invalid_regional_coordinates_keep_literal_evidence_for_review(tmp_path):
+    raw = item(bbox=[-.01, 0, .1, .2], code_text="0034#", source_text="0034# 24.500亩")
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [scan(rows=[raw])], "uncertainties": []})
+    result = extract(adapter)
+    assert len(calls) == 1 and result.items[0].bbox is None
+    assert result.items[0].code_text == raw["code_text"] and result.items[0].source_text == raw["source_text"]
+    assert "CROP_LOCATION_INVALID" in result.items[0].uncertainties
+    assert result.scan_report["observations"][0]["local_bbox"] == raw["bbox"]
+
+
+def test_large_region_issue_list_is_stored_once_not_fanned_out_into_every_item(tmp_path):
+    from huahai_iot_farm.pond_map_service import extraction_items
+    region_issues = [str(i).zfill(3) + "x" * 253 for i in range(32)]
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload={
+        "regions": [scan(rows=[item()] * 500, issues=region_issues)], "uncertainties": []})
+    result = extract(adapter)
+    payload = {"items": extraction_items(result), "uncertainties": result.uncertainties,
+               "image_views": result.image_views, "scan_report": result.scan_report}
+    assert len(calls) == 1 and len(result.items) == 500
+    assert len(json.dumps(payload).encode()) < 1_000_000
+    assert result.scan_report["scans"][0]["uncertainties"] == region_issues
+
+
+def streamed_response(*, done=True, finish="stop"):
+    content = envelope("bailian")["choices"][0]["message"]["content"]
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"role": "assistant", "content": content[:17]},
+                      "finish_reason": None}]},
+        {"choices": [{"index": 0, "delta": {"content": content[17:]}, "finish_reason": None}]},
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+        {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}},
+    ]
+    raw = b"".join(b"data: " + json.dumps(c, ensure_ascii=False).encode() + b"\n\n" for c in chunks)
+    return raw + (b"data: [DONE]\n\n" if done else b"")
+
+
+def test_streamed_transport_uses_one_attempt_and_existing_region_and_quality_validation(tmp_path):
+    calls, markers = [], []
+
+    def transport(*args):
+        calls.append(args)
+        return streamed_response()
+
+    adapter, _, _ = provider(tmp_path, api="bailian", transport=transport)
+    result = extract(adapter, lambda: markers.append(1))
+    assert len(calls) == len(markers) == 1
+    assert json.loads(calls[0][2])["stream"] is True
+    assert result.items[0].code_text == "0034" and result.items[0].area_value == Decimal("24.500")
+    assert result.scan_report["all_regions_returned"] is True
+    assert result.uncertainties == (pm.QUALITY_REVIEW_REQUIRED,)
+
+
+@pytest.mark.parametrize("options", [{"done": False}, {"finish": "length"}])
+def test_incomplete_stream_never_becomes_a_result_or_second_request(tmp_path, options):
+    calls, markers = [], []
+
+    def transport(*args):
+        calls.append(1)
+        return streamed_response(**options)
+
+    adapter, _, _ = provider(tmp_path, api="bailian", transport=transport)
+    error(lambda: extract(adapter, lambda: markers.append(1)), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == len(markers) == 1
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_native_stream_reader_uses_one_connection_with_bounded_idle_and_no_read_all(monkeypatch, complete):
+    raw = streamed_response(done=complete)
+    calls = []
+
+    class Response(io.BytesIO):
+        headers = {"Content-Type": "text/event-stream; charset=utf-8"}
+
+        def read(self, *_):
+            pytest.fail("stream path must not wait for whole-response EOF")
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append((request, timeout))
+            return Response(raw)
+
+    monkeypatch.setattr(pm, "build_opener", lambda *_: Opener())
+    if complete:
+        assert pm.bounded_https(ENDPOINTS["bailian"], TOKEN, b'{"stream":true}', 600) == raw
+    else:
+        error(lambda: pm.bounded_https(ENDPOINTS["bailian"], TOKEN, b'{"stream":true}', 600),
+              "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1 and calls[0][1] == 120.0
+
+
+def test_header_wait_consumes_stream_total_budget_without_resetting_deadline(monkeypatch):
+    times = iter([0.0, 601.0])
+
+    class Response(io.BytesIO):
+        headers = {"Content-Type": "text/event-stream"}
+
+        def readline(self, *_):
+            pytest.fail("expired total budget must not start reading stream")
+
+    class Opener:
+        def open(self, *_args, **_kwargs):
+            return Response(b"")
+
+    monkeypatch.setattr(pm, "time", SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(pm, "build_opener", lambda *_: Opener())
+    error(lambda: pm.bounded_https(ENDPOINTS["bailian"], TOKEN, b'{"stream":true}', 600),
+          "POND_MAP_PROVIDER_TIMEOUT", True)

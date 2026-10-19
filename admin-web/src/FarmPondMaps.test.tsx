@@ -170,7 +170,7 @@ it('待核对原因使用现场可理解的文字，不展示内部代码',async
 })
 it('风险字段隐藏未知英文并保留中文，真实英文图名塘号和识别原文不翻译', async () => {
   const englishMap = { ...map, title: 'Green Farm Map' }, englishRisk = 'Many pond labels are small and may contain OCR errors.'
-  const row = { ...item, code_text: 'A-0034', source_text: 'Original pond A-0034 24mu', matched_unit: { ...item.matched_unit, code: 'A-0034' }, reason_codes: ['DUPLICATE_IMAGE_LOCATION', 'PROVIDER_QUALITY_REQUIRES_REVIEW', 'UNKNOWN_INTERNAL_CODE', englishRisk, '局部文字偏小，请核对'], uncertainties: ['some lower-case risk', 'constructor', '此处单位模糊，请核对'] }
+  const row = { ...item, code_text: 'A-0034', source_text: 'Original pond A-0034 24mu', matched_unit: { ...item.matched_unit, code: 'A-0034' }, reason_codes: ['DUPLICATE_IMAGE_LOCATION', 'PROVIDER_QUALITY_REQUIRES_REVIEW', 'CROP_COVERAGE_REQUIRES_REVIEW', 'CROP_OWNERSHIP_CONFLICT', 'GLOBAL_UNCERTAINTY_REQUIRES_REVIEW', 'REGION_UNCERTAINTY_REQUIRES_REVIEW', 'UNKNOWN_INTERNAL_CODE', englishRisk, '局部文字偏小，请核对'], uncertainties: ['some lower-case risk', 'constructor', '此处单位模糊，请核对'] }
   const before = JSON.stringify(row)
   const h = fixture(url => url.endsWith('/pond-maps') ? { items: [englishMap], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map: englishMap, items: [row], latest_job: null } : undefined)
   render(<FarmPondMaps client={h.client} company="A" />)
@@ -181,8 +181,12 @@ it('风险字段隐藏未知英文并保留中文，真实英文图名塘号和�
   expect(screen.getByText('原识别文字：Original pond A-0034 24mu')).toBeVisible()
   expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('局部文字偏小，请核对')
   expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('识别质量待核对')
-  expect(screen.getByText(/识别疑点/)).toHaveTextContent('识别信息待核对 · 识别信息待核对 · 此处单位模糊，请核对')
-  expect(screen.queryByText(/Many pond labels|PROVIDER_QUALITY_REQUIRES_REVIEW|UNKNOWN_INTERNAL_CODE|some lower-case risk|constructor/)).not.toBeInTheDocument()
+  expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('部分分区未完整识别')
+  expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('分区边界标签需核对')
+  expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('整张原图存在识别疑点')
+  expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('该分区存在识别疑点')
+  expect(screen.getByText(/^识别疑点：/)).toHaveTextContent('识别信息待核对 · 识别信息待核对 · 此处单位模糊，请核对')
+  expect(screen.queryByText(/Many pond labels|PROVIDER_QUALITY_REQUIRES_REVIEW|CROP_COVERAGE_REQUIRES_REVIEW|CROP_OWNERSHIP_CONFLICT|GLOBAL_UNCERTAINTY_REQUIRES_REVIEW|REGION_UNCERTAINTY_REQUIRES_REVIEW|UNKNOWN_INTERNAL_CODE|some lower-case risk|constructor/)).not.toBeInTheDocument()
   expect(JSON.stringify(row)).toBe(before)
 })
 it('更正塘号独立授权，不要求面积核对权限，不发送面积或管理组字段',async()=>{

@@ -26,9 +26,9 @@ def picture(size=(512, 384), *, format="PNG", orientation=None):
     return output.getvalue()
 
 
-@pytest.fixture(scope="module")
-def context():
-    return regions.build_regions(picture())
+@pytest.fixture(scope="module", params=[(512, 384), (384, 512)])
+def context(request):
+    return regions.build_regions(picture(request.param))
 
 
 def candidate(**changes):
@@ -36,16 +36,23 @@ def candidate(**changes):
             "source_text": "0034 24亩", "uncertainties": ["原图局部模糊"], **changes}
 
 
-def test_four_regions_geometry_bytes_hashes_and_immutable_context(context):
-    raw = picture()
-    assert context.original_size == (512, 384)
+def test_three_strip_geometry_bytes_hashes_and_immutable_context(context):
+    width, height = context.original_size
+    raw = picture((width, height))
     assert context.image_sha256 == hashlib.sha256(raw).hexdigest()
-    assert [view.bounds for view in context.views] == [
-        (0, 0, 277, 208), (235, 0, 512, 208), (0, 176, 277, 384), (235, 176, 512, 384),
-    ]
+    cores = [(0, 0, 170, 384), (170, 0, 341, 384), (341, 0, 512, 384)]
+    crops = [(0, 0, 187, 384), (152, 0, 359, 384), (323, 0, 512, 384)]
+    sizes = [(1995, 4096), (2208, 4096), (2016, 4096)]
+    if width < height:
+        cores = [(y, x, bottom, right) for x, y, right, bottom in cores]
+        crops = [(y, x, bottom, right) for x, y, right, bottom in crops]
+        sizes = [(y, x) for x, y in sizes]
+    assert [view.bounds for view in context.views] == crops
+    assert [view.core_bounds for view in context.views] == cores
     assert isinstance(context.views, tuple)
     for index, view in enumerate(context.views, 1):
-        assert view.crop_id == index and view.size == (3072, 2307)
+        assert view.crop_id == index and view.size == sizes[index - 1]
+        assert 0 < view.size[0] * view.size[1] <= regions.MAX_IMAGE_PIXELS
         assert len(view.content) <= regions.MAX_IMAGE_BYTES
         assert hashlib.sha256(view.content).hexdigest() == view.sha256
         with Image.open(io.BytesIO(view.content)) as image:
@@ -53,7 +60,7 @@ def test_four_regions_geometry_bytes_hashes_and_immutable_context(context):
             image.verify()
     with pytest.raises(FrozenInstanceError):
         context.views[0].crop_id = 10
-    assert raw == picture()
+    assert raw == picture((width, height))
 
 
 @pytest.mark.parametrize("size", [(1, 1), (255, 400)])
@@ -61,7 +68,7 @@ def test_small_image_keeps_single_original_size_png_and_identity_mapping(size):
     raw = picture(size, format="JPEG")
     context = regions.build_regions(raw)
     view, = context.views
-    assert view.bounds == (0, 0, *size) and view.size == size
+    assert view.bounds == view.core_bounds == (0, 0, *size) and view.size == size
     item = candidate(crop_id=1, bbox=[0.1, 0.2, 0.8, 0.9])
     result = regions.project_candidate(item, context)
     assert result["bbox"] == pytest.approx(item["bbox"])
@@ -74,30 +81,36 @@ def test_small_image_keeps_single_original_size_png_and_identity_mapping(size):
     assert uncertain["bbox"] is None and regions.LOCATION_INVALID in uncertain["uncertainties"]
 
 
-def test_256_pixel_boundary_starts_four_regions():
+def test_256_pixel_boundary_starts_three_vertical_strips_for_square():
     context = regions.build_regions(picture((256, 256)))
-    assert len(context.views) == 4 and context.views[0].bounds == (0, 0, 139, 139)
-    assert all(view.size == (3072, 3072) for view in context.views)
+    assert len(context.views) == 3 and context.views[0].bounds == (0, 0, 94, 256)
+    assert [view.core_bounds for view in context.views] == [
+        (0, 0, 85, 256), (85, 0, 170, 256), (170, 0, 256, 256),
+    ]
+    assert all(max(view.size) == 4096 and min(view.size) > 0 for view in context.views)
 
 
-@pytest.mark.parametrize("crop_id", [1, 2, 3, 4])
+@pytest.mark.parametrize("crop_id", [1, 2, 3])
 def test_each_crop_endpoints_and_asymmetric_local_box_map_to_original(context, crop_id):
     view = context.views[crop_id - 1]
     left, top, right, bottom = view.bounds
+    width, height = context.original_size
     full = regions.project_candidate(candidate(crop_id=crop_id), context)
-    assert full["bbox"] == [left / 512, top / 384, right / 512, bottom / 384]
+    assert full["bbox"] == [left / width, top / height, right / width, bottom / height]
     item = candidate(crop_id=crop_id, bbox=[0.2, 0.3, 0.8, 0.9])
     original = json.dumps(item, ensure_ascii=False)
     result = regions.project_candidate(item, context)
-    assert result["bbox"] == pytest.approx([(left + 0.2 * 277) / 512, (top + 0.3 * 208) / 384,
-                                           (left + 0.8 * 277) / 512, (top + 0.9 * 208) / 384])
+    assert result["bbox"] == pytest.approx([
+        (left + 0.2 * (right - left)) / width, (top + 0.3 * (bottom - top)) / height,
+        (left + 0.8 * (right - left)) / width, (top + 0.9 * (bottom - top)) / height,
+    ])
     assert {key: value for key, value in result.items() if key != "bbox"} == {
         key: value for key, value in item.items() if key not in ("bbox", "crop_id")
     }
     assert json.dumps(item, ensure_ascii=False) == original
 
 
-@pytest.mark.parametrize("crop_id", [None, True, False, 0, 5, -1, "1", 1.0])
+@pytest.mark.parametrize("crop_id", [None, True, False, 0, 4, 5, -1, "1", 1.0])
 def test_invalid_id_never_guesses_a_crop_and_keeps_other_evidence(context, crop_id):
     item = candidate(crop_id=crop_id)
     result = regions.project_candidate(item, context)
@@ -132,10 +145,59 @@ def test_other_invalid_fields_are_not_repaired_or_swallowed(context):
 def test_manifest_has_only_geometry_and_hashes_and_cannot_mutate_context(context):
     manifest = context.manifest()
     assert manifest["image_sha256"] == context.image_sha256
-    assert set(manifest["views"][0]) == {"crop_id", "bounds", "size", "sha256"}
+    assert set(manifest["views"][0]) == {"crop_id", "bounds", "core_bounds", "size", "sha256"}
     assert "content" not in json.dumps(manifest) and "base64" not in json.dumps(manifest)
     manifest["views"][0]["bounds"][0] = 99
     assert context.views[0].bounds[0] == 0
+
+
+def test_random_dimensions_cores_cover_without_gaps_and_half_open_boundaries():
+    rng = random.Random(0)
+    sizes = [(1, 40000), (255, 1000), (256, 256), (257, 771), (771, 257)]
+    sizes += [(rng.randrange(256, 6000), rng.randrange(256, 6000)) for _ in range(100)]
+    for width, height in sizes:
+        boxes = regions._region_bounds(width, height)
+        assert len(boxes) == (1 if min(width, height) < 256 else 3)
+        assert sum((core[2] - core[0]) * (core[3] - core[1]) for core, _ in boxes) == width * height
+        for index, (core, crop) in enumerate(boxes):
+            assert 0 <= crop[0] <= core[0] < core[2] <= crop[2] <= width
+            assert 0 <= crop[1] <= core[1] < core[3] <= crop[3] <= height
+            axis = 0 if width >= height else 1
+            if index:
+                assert boxes[index - 1][0][axis + 2] == core[axis]
+            point = (core[axis], (height if axis == 0 else width) / 2)
+            point = point if axis == 0 else point[::-1]
+            owners = [i for i, (other, _) in enumerate(boxes)
+                      if regions._owns_point(point, other, (width, height))]
+            assert owners == [index]
+        assert regions._owns_point((width, height), boxes[-1][0], (width, height))
+
+
+def test_overlap_observation_keeps_text_and_projected_box_but_requires_review(context):
+    view = context.views[0]
+    width, height = context.original_size
+    horizontal = width >= height
+    box = [175 / 187, 0.1, 181 / 187, 0.2] if horizontal else [0.1, 175 / 187, 0.2, 181 / 187]
+    item = candidate(bbox=box)
+    original = json.dumps(item, ensure_ascii=False)
+    result = regions.project_candidate(item, context)
+    assert result["bbox"] is not None
+    assert result["source_text"] == item["source_text"] and result["code_text"] == item["code_text"]
+    assert result["uncertainties"] == ["原图局部模糊", regions.OWNERSHIP_CONFLICT]
+    assert result["bbox"] == pytest.approx([box[0] * view.bounds[2] / width, box[1] * view.bounds[3] / height,
+                                           box[2] * view.bounds[2] / width, box[3] * view.bounds[3] / height])
+    assert json.dumps(item, ensure_ascii=False) == original
+
+
+def test_exact_core_boundary_belongs_only_to_the_next_region(context):
+    horizontal = context.original_size[0] >= context.original_size[1]
+    for view in context.views[:2]:
+        left, top, right, bottom = view.bounds
+        box = ([(169 - left) / (right - left), 0.1, (171 - left) / (right - left), 0.2]
+               if horizontal else [0.1, (169 - top) / (bottom - top), 0.2, (171 - top) / (bottom - top)])
+        result = regions.project_candidate(candidate(crop_id=view.crop_id, bbox=box), context)
+        assert result["bbox"] is not None
+        assert (regions.OWNERSHIP_CONFLICT in result["uncertainties"]) is (view.crop_id == 1)
 
 
 @pytest.mark.parametrize("raw", [b"", b"not an image", picture((1, 1), format="BMP"),

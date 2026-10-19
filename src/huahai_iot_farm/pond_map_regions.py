@@ -10,6 +10,7 @@ from dataclasses import dataclass
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 LOCATION_INVALID = "CROP_LOCATION_INVALID"
+OWNERSHIP_CONFLICT = "CROP_OWNERSHIP_CONFLICT"
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class PondMapRegion:
     size: tuple[int, int]
     content: bytes
     sha256: str
+    core_bounds: tuple[int, int, int, int]
 
 
 @dataclass(frozen=True)
@@ -30,9 +32,38 @@ class PondMapRegions:
     def manifest(self):
         return {
             "original_size": list(self.original_size), "image_sha256": self.image_sha256,
-            "views": [{"crop_id": view.crop_id, "bounds": list(view.bounds), "size": list(view.size),
+            "views": [{"crop_id": view.crop_id, "bounds": list(view.bounds),
+                       "core_bounds": list(view.core_bounds), "size": list(view.size),
                        "sha256": view.sha256} for view in self.views],
         }
+
+
+def _region_bounds(width, height):
+    if min(width, height) < 256:
+        return (((0, 0, width, height), (0, 0, width, height)),)
+    length = max(width, height)
+    edges = (0, length // 3, 2 * length // 3, length)
+    result = []
+    for start, end in zip(edges[:-1], edges[1:], strict=True):
+        padding = (end - start + 9) // 10
+        low, high = max(0, start - padding), min(length, end + padding)
+        core = (start, 0, end, height) if width >= height else (0, start, width, end)
+        crop = (low, 0, high, height) if width >= height else (0, low, width, high)
+        result.append((core, crop))
+    return tuple(result)
+
+
+def _owns_point(point, core, size):
+    x, y = point
+    return (core[0] <= x and core[1] <= y and (x < core[2] or core[2] == size[0] == x)
+            and (y < core[3] or core[3] == size[1] == y))
+
+
+def _add_uncertainty(item, code):
+    issues = item["uncertainties"]
+    if type(issues) not in (list, tuple):
+        raise ValueError("POND_MAP_REGION_CANDIDATE_INVALID")
+    item["uncertainties"] = list(issues) + ([] if code in issues else [code])
 
 
 def build_regions(content: bytes) -> PondMapRegions:
@@ -57,25 +88,22 @@ def build_regions(content: bytes) -> PondMapRegions:
         raise ValueError("POND_MAP_REGION_PIXEL_LIMIT") from None
     except (UnidentifiedImageError, OSError, SyntaxError):
         raise ValueError("POND_MAP_REGION_IMAGE_INVALID") from None
-    bounds = [(0, 0, width, height)]
-    if min(width, height) >= 256:
-        tile_width, tile_height = math.ceil(width / 1.85), math.ceil(height / 1.85)
-        bounds = [(x, y, x + tile_width, y + tile_height) for x, y in (
-            (0, 0), (width - tile_width, 0), (0, height - tile_height),
-            (width - tile_width, height - tile_height),
-        )]
+    bounds = _region_bounds(width, height)
     views = []
-    for crop_id, rectangle in enumerate(bounds, 1):
+    for crop_id, (core, rectangle) in enumerate(bounds, 1):
         tile = image.crop(rectangle)
         if len(bounds) > 1:
-            scale = 3072 / max(tile.size)
-            tile = tile.resize(tuple(round(side * scale) for side in tile.size), Image.Resampling.LANCZOS)
+            scale = 4096 / max(tile.size)
+            size = tuple(max(1, round(side * scale)) for side in tile.size)
+            if size[0] * size[1] > MAX_IMAGE_PIXELS:
+                raise ValueError("POND_MAP_REGION_PIXEL_LIMIT")
+            tile = tile.resize(size, Image.Resampling.LANCZOS)
         output = io.BytesIO()
         tile.save(output, format="PNG", optimize=True)
         raw = output.getvalue()
         if len(raw) > MAX_IMAGE_BYTES:
             raise ValueError("POND_MAP_REGION_VIEW_TOO_LARGE")
-        views.append(PondMapRegion(crop_id, rectangle, tile.size, raw, hashlib.sha256(raw).hexdigest()))
+        views.append(PondMapRegion(crop_id, rectangle, tile.size, raw, hashlib.sha256(raw).hexdigest(), core))
     return PondMapRegions((width, height), hashlib.sha256(content).hexdigest(), tuple(views))
 
 
@@ -91,13 +119,15 @@ def project_candidate(item: dict, context: PondMapRegions) -> dict:
     )
     if not valid:
         result["bbox"] = None
-        issues = result["uncertainties"]
-        if type(issues) not in (list, tuple):
-            raise ValueError("POND_MAP_REGION_CANDIDATE_INVALID")
-        result["uncertainties"] = list(issues) + ([] if LOCATION_INVALID in issues else [LOCATION_INVALID])
+        _add_uncertainty(result, LOCATION_INVALID)
         return result
-    left, top, right, bottom = context.views[crop_id - 1].bounds
+    view = context.views[crop_id - 1]
+    left, top, right, bottom = view.bounds
     width, height = context.original_size
-    result["bbox"] = [(left + box[0] * (right - left)) / width, (top + box[1] * (bottom - top)) / height,
-                      (left + box[2] * (right - left)) / width, (top + box[3] * (bottom - top)) / height]
+    pixels = [left + box[0] * (right - left), top + box[1] * (bottom - top),
+              left + box[2] * (right - left), top + box[3] * (bottom - top)]
+    result["bbox"] = [pixels[0] / width, pixels[1] / height, pixels[2] / width, pixels[3] / height]
+    center = ((pixels[0] + pixels[2]) / 2, (pixels[1] + pixels[3]) / 2)
+    if not _owns_point(center, view.core_bounds, context.original_size):
+        _add_uncertainty(result, OWNERSHIP_CONFLICT)
     return result

@@ -439,10 +439,14 @@ def test_worker_persists_region_geometry_without_image_bytes(tmp_path, monkeypat
     manifest = {"original_size": [512, 400], "image_sha256": SHA,
                 "views": [{"crop_id": 2, "bounds": [235, 0, 512, 217], "size": [3072, 2407],
                            "sha256": "b" * 64}]}
+    report = {"expected_crop_ids": [1], "returned_crop_ids": [1], "all_regions_returned": True,
+              "all_scans_complete": True, "scans": [{"crop_id": 1, "scan_status": "COMPLETE"}],
+              "observations": [{"position": 0, "crop_id": 1, "local_bbox": [.1, .2, .3, .4],
+                                "code_text": "0034#", "source_text": "0034# 24亩"}]}
     original = h.service.pond_map_provider.extract
 
     def extract_with_manifest(**kwargs):
-        return replace(original(**kwargs), image_views=deepcopy(manifest))
+        return replace(original(**kwargs), image_views=deepcopy(manifest), scan_report=deepcopy(report))
 
     monkeypatch.setattr(h.service.pond_map_provider, "extract", extract_with_manifest)
     plan(h, Reply("CLAIM", h.job), Reply("STARTED", started(h.job)),
@@ -450,6 +454,7 @@ def test_worker_persists_region_geometry_without_image_bytes(tmp_path, monkeypat
     assert worker.run_once(h.service) is True
     body = next(body for op, body in h.repo.payloads if op == "EXTRACTION")
     assert body["image_views"] == manifest and h.repo.events.count("outbound") == 1
+    assert body["scan_report"] == report
     assert "content" not in json.dumps(body["image_views"])
     h.repo.assert_complete()
 
@@ -621,4 +626,21 @@ def test_current_per_item_apply_denial_preserves_paid_result_without_unit_write(
     assert worker.run_once(h.service) is True
     assert h.applied == [] and "outbound" not in h.repo.events and h.job["result_json"] is not None
     assert h.repo.payloads[-1] == ("HELD_PERMISSION", {})
+    h.repo.assert_complete()
+
+
+def test_derived_payload_budget_is_checked_before_sql_without_retry_or_truncation(tmp_path, monkeypatch):
+    h = setup(tmp_path, monkeypatch)
+    original = h.service.pond_map_provider.extract
+
+    def huge_result(**kwargs):
+        return replace(original(**kwargs), scan_report={"retained_source": "x" * 1_000_001})
+
+    monkeypatch.setattr(h.service.pond_map_provider, "extract", huge_result)
+    plan(h, Reply("CLAIM", h.job), Reply("STARTED", started(h.job)),
+         Reply("READ", started(h.job)), Reply("UNKNOWN", started(h.job)), Reply("CLAIM", None))
+    assert worker.run_once(h.service) is True and worker.run_once(h.service) is False
+    assert h.repo.events.count("outbound") == 1 and h.applied == []
+    assert h.repo.payloads[-2] == ("UNKNOWN", {"error_code": "POND_MAP_RESULT_TOO_LARGE"})
+    assert not any(op == "EXTRACTION" for op, _ in h.repo.payloads)
     h.repo.assert_complete()
