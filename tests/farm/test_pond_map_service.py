@@ -181,6 +181,22 @@ def test_job_dto_does_not_leak_worker_capabilities_or_authentication_context():
     assert result["attempt_started"] is False
 
 
+@pytest.mark.parametrize("code,label", [
+    ("POND_MAP_RESULT_INVALID", "识别输出未通过校验"),
+    ("POND_MAP_PROVIDER_TIMEOUT", "识别超时"),
+    ("POND_MAP_PROVIDER_RESULT_UNKNOWN", "未取得可用识别结果"),
+])
+def test_unknown_job_without_usable_result_does_not_claim_manual_candidates_exist(code, label):
+    keys = ("job_id", "map_id", "version", "created_at", "apply_state", "provider_code", "model",
+            "processing_version", "image_sha256", "attempt_started_at")
+    row = {**dict.fromkeys(keys), "state": "UNKNOWN", "error_code": code}
+    result = maps.job_view(row)
+    assert result["status_label"] == label
+    assert result["status_message"] == "原图已保存，本次没有可用结果。"
+    assert "待核对" not in result["status_label"]
+    assert result["state"] == "UNKNOWN" and result["error_code"] == code
+
+
 def test_item_static_read_stays_separate_from_iot_scope_and_actual_write_actions(monkeypatch):
     row = {
         key: None

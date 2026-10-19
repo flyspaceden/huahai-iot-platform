@@ -4,13 +4,13 @@ import FarmFiles, { type FarmUploadedFile } from './FarmFiles'
 import type { FarmPage } from './farmTypes'
 import './farm-pond-maps.css'
 
-type Job = { job_id: string; map_id: string; state: string; error_code?: string | null; apply_state?: string; version: number }
+type Job = { job_id: string; map_id: string; state: string; error_code?: string | null; apply_state?: string; status_label?: string; status_message?: string; version: number }
 type PondMap = { map_id: string; station_id: string; title: string; asset_id: string; version: number; default_group_id?: string | null; latest_job: Job | null }
 type MapItem = { item_id: string; job_id: string; code_text: string | null; normalized_code?: string | null; area_text: string | null; area_value: string | null; area_unit: string | null; bbox: number[] | null; uncertainties: string[]; source_text?: string; state: string; reason_codes: string[]; version: number; allowed_actions: string[]; can_open_unit?: boolean; matched_unit: { unit_id: string; code: string; area_value: string | null; area_unit: string | null; version: number } | null }
 type Detail = { map: PondMap; items: MapItem[]; latest_job: Job | null }
 type Options = { stations: { station_id: string; name: string }[]; groups: { group_id: string; station_id: string; name: string }[]; capabilities: { upload: boolean; analyze: boolean; resolve: boolean; correct_code?: boolean; create_unit: boolean; provider_configured: boolean } }
 type Command = { kind: 'create' | 'analyze' | 'resolve'; path: string; body: Record<string, unknown> }
-const statuses: Record<string, string> = { QUEUED: '等待识别', RUNNING: '正在识别', SUCCEEDED: '识别完成', FAILED_BEFORE_ATTEMPT: '尚未调用识别服务', UNKNOWN: '识别结果待核对', HELD_PERMISSION: '权限已变更，等待核对', AUTO_CREATED: '已建档', MATCHED: '已匹配', NEEDS_REVIEW: '待核对', CORRECTED: '已更正', KEPT_EXISTING: '保留原档案', IGNORED: '已忽略', CREATED: '已建档' }
+const statuses: Record<string, string> = { QUEUED: '等待识别', RUNNING: '正在识别', SUCCEEDED: '识别完成', FAILED_BEFORE_ATTEMPT: '尚未调用识别服务', UNKNOWN: '未取得可用识别结果', HELD_PERMISSION: '权限已变更，等待核对', AUTO_CREATED: '已建档', MATCHED: '已匹配', NEEDS_REVIEW: '待核对', CORRECTED: '已更正', KEPT_EXISTING: '保留原档案', IGNORED: '已忽略', CREATED: '已建档' }
 const reasons: Record<string, string> = { GROUP_REQUIRED: '请选择管理组', CODE_DUPLICATE: '图内塘号重复', DUPLICATE_CODE: '图内塘号重复', AREA_CONFLICT: '面积与原档案不同', AREA_MISSING: '面积不完整', CODE_MISSING: '塘号不完整', NOT_READABLE: '原图不清晰', PERMISSION_REQUIRED: '需要建档权限', UNIT_CREATE_FORBIDDEN: '缺少该管理组的建档权限', GROUP_UNKNOWN: '所属管理组未确定' }
 Object.assign(reasons, { DEFAULT_GROUP_REQUIRED: '所属管理组未确定', CREATE_AUTHORITY_REQUIRED: '需要该管理组的建档权限', STRUCTURE_TYPE_CONFLICT: '该编号已有其他类型的生产单元', UNREADABLE_CODE: '塘号不清晰', CODE_UNREADABLE: '塘号不清晰', DUPLICATE_CODE_IN_IMAGE: '同图中塘号重复', UNREADABLE_AREA: '面积不清晰', AREA_UNREADABLE: '面积不清晰', AREA_UNIT_UNREADABLE: '面积单位不清晰', AREA_REQUIRES_CONFIRMATION: '面积需要核对', IMAGE_LOCATION_UNAVAILABLE: '原图位置未确定', SOURCE_EVIDENCE_MISSING: '缺少原图文字依据', MODEL_REPORTED_UNREADABLE: '原图信息不清晰', AREA_TEXT_REQUIRES_REVIEW: '面积与原图文字不一致', AREA_UNIT_TEXT_MISMATCH: '面积单位与原图不一致' })
 reasons.DUPLICATE_IMAGE_LOCATION = '不同塘号的原图位置重复'
@@ -26,6 +26,9 @@ const validBox = (box: number[] | null): box is number[] => Array.isArray(box) &
 const pondCode = (item: MapItem) => item.matched_unit?.code || item.normalized_code || item.code_text || '塘号待核对'
 const registeredArea = (item: MapItem) => item.matched_unit?.area_value?.trim() && item.matched_unit.area_unit?.trim() ? `${item.matched_unit.area_value} ${item.matched_unit.area_unit}` : ''
 const pondArea = (item: MapItem) => registeredArea(item) || (item.area_text ? `原识别 ${item.area_text}` : '面积待核对')
+const jobLabel = (job: Job) => job.state === 'SUCCEEDED' && job.apply_state === 'PENDING' ? '正在整理识别结果' : job.status_label || statuses[job.state] || '识别状态待核对'
+const waitingJob = (job: Job) => ['QUEUED', 'RUNNING'].includes(job.state) || (job.state === 'SUCCEEDED' && job.apply_state === 'PENDING')
+const emptyJob = (job: Job | null | undefined) => !job ? '点击“识别塘号与面积”开始' : job.state === 'SUCCEEDED' && !waitingJob(job) ? '本次没有识别到塘号和面积。' : job.status_message || (waitingJob(job) ? '正在读取塘号和面积…' : '原图已保存，本次没有可用结果。')
 const failureCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
 
 export default function FarmPondMaps({ client, company, onOpenUnit }: { client: FarmClient; company: string; onOpenUnit?: (unitId: string) => void }) {
@@ -34,12 +37,14 @@ export default function FarmPondMaps({ client, company, onOpenUnit }: { client: 
   const [selected, setSelected] = useState(''), [code, setCode] = useState(''), [area, setArea] = useState(''), [unit, setUnit] = useState(''), [resolveGroup, setResolveGroup] = useState(''), [reason, setReason] = useState('')
   const [image, setImage] = useState(''), [imageError, setImageError] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [uploadBusy, setUploadBusy] = useState(false), [uncertain, setUncertain] = useState(false), [conflict, setConflict] = useState(false), [cursor, setCursor] = useState<string | null>(null)
   const activeCompany = useRef(company), epoch = useRef(0), detailEpoch = useRef(0), controller = useRef(new AbortController()), detailAbort = useRef<AbortController | null>(null), lock = useRef(false), pending = useRef<Command | null>(null), seenCursors = useRef(new Set<string>())
+  const pollProgress = useRef({ jobId: '', count: 0 })
   activeCompany.current = company
   const path = (value: string) => client.organizationPath(company, value)
   const clearReads = () => { setMaps([]); setOptions(null); setBoundCompany(''); setDetail(null); setSelected(''); setImage(''); setCursor(null) }
   const active = (ticket: number) => ticket === epoch.current && activeCompany.current === company && !controller.current.signal.aborted
 
   useEffect(() => {
+    pollProgress.current = { jobId: '', count: 0 }
     const ticket = ++epoch.current, abort = new AbortController(); controller.current = abort; lock.current = false; pending.current = null; seenCursors.current.clear()
     setBoundCompany(''); setOptions(null); setMaps([]); setDetail(null); setImage(''); setError(''); setNotice(''); setStation(''); setGroup(''); setTitle(''); setFile(null); setBusy(false); setUncertain(false); setConflict(false); setSelected(''); setCursor(null); setLoading(true)
     void Promise.all([client.request<Options>(path('/pond-maps/options'), 'GET', undefined, abort.signal), client.request<FarmPage<PondMap>>(path('/pond-maps'), 'GET', undefined, abort.signal)]).then(([nextOptions, page]) => {
@@ -52,7 +57,34 @@ export default function FarmPondMaps({ client, company, onOpenUnit }: { client: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company, client, reload])
 
+  useEffect(() => {
+    const current = boundCompany === company ? detail : null, job = current?.latest_job ?? current?.map.latest_job
+    if (!current || !job || !waitingJob(job) || busy || uncertain) return
+    if (pollProgress.current.jobId !== job.job_id) pollProgress.current = { jobId: job.job_id, count: 0 }
+    if (pollProgress.current.count >= 180) { setError('识别进度尚未完成，已暂停自动刷新。请点击“重新读取结果”。'); return }
+    const ticket = epoch.current, selection = detailEpoch.current, abort = new AbortController()
+    const valid = () => active(ticket) && selection === detailEpoch.current && !abort.signal.aborted
+    const timer = setTimeout(() => {
+      if (!valid()) return
+      pollProgress.current.count++
+      void client.request<Job & { items: MapItem[] }>(path(`/pond-map-jobs/${encodeURIComponent(job.job_id)}`), 'GET', undefined, abort.signal).then(next => {
+        if (!valid()) return
+        if (next.job_id !== job.job_id || next.map_id !== current.map.map_id || !Array.isArray(next.items)) throw new Error('识别状态未完整读取，请重新读取结果。')
+        setDetail(previous => previous?.map.map_id === current.map.map_id ? { ...previous, latest_job: next, items: next.items, map: { ...previous.map, latest_job: next } } : previous)
+        setMaps(previous => previous.map(row => row.map_id === current.map.map_id ? { ...row, latest_job: next } : row))
+      }).catch(failure => {
+        if (!valid()) return
+        setError(farmError(failure))
+        if (['AUTH_REQUIRED', 'SCOPE_FORBIDDEN'].includes(failureCode(failure))) clearReads()
+      })
+    }, 4000)
+    return () => { clearTimeout(timer); abort.abort() }
+    // 只读刷新当前任务，不重签原图，不创建新识别请求；公司或图切换立即停止。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company, client, boundCompany, detail, busy, uncertain])
+
   async function readMap(id: string, keepSelection = false) {
+    pollProgress.current = { jobId: '', count: 0 }
     detailAbort.current?.abort(); const abort = new AbortController(); detailAbort.current = abort
     const ticket = epoch.current, selection = ++detailEpoch.current; setError(''); setImage(''); setImageError(false)
     if (!keepSelection) { setDetail(null); setSelected('') }
@@ -118,12 +150,12 @@ export default function FarmPondMaps({ client, company, onOpenUnit }: { client: 
   return <section className="pond-maps" aria-label="基地分布图"><header className="pond-map-heading"><div><span className="pond-map-kicker">基地档案</span><h2>基地分布图</h2></div><span className="pond-map-member">公司成员可查看</span></header>
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="farm-notice">{notice}</p>}{loading && <p role="status">正在读取基地图…</p>}{!visible && !loading && error && <button className="secondary" disabled={busy || uncertain} onClick={() => setReload(value => value + 1)}>重新读取基地图目录</button>}
     {uncertain && <div className="pond-map-notice"><span>操作结果尚未确认</span><button className="secondary" disabled={busy} onClick={() => { if (pending.current) void submit(pending.current) }}>用原操作重试</button></div>}
-    {visible && options && <><div className="pond-map-layout"><aside className="farm-section pond-map-library"><h3>基地分布图</h3>{!maps.length && <p>还没有基地图</p>}{maps.map(map => <button key={map.map_id} className={`pond-map-link ${current?.map.map_id === map.map_id ? 'active' : ''}`} disabled={busy || uncertain} onClick={() => { void readMap(map.map_id) }}><strong>{map.title || '基地图'}</strong><span>{options.stations.find(base => base.station_id === map.station_id)?.name ?? '所属基地'} · {map.latest_job ? statuses[map.latest_job.state] ?? '识别状态待核对' : '尚未识别'}</span></button>)}{cursor && <button className="secondary" disabled={loading || busy} onClick={() => { void more() }}>更多基地图</button>}</aside>
+    {visible && options && <><div className="pond-map-layout"><aside className="farm-section pond-map-library"><h3>基地分布图</h3>{!maps.length && <p>还没有基地图</p>}{maps.map(map => <button key={map.map_id} className={`pond-map-link ${current?.map.map_id === map.map_id ? 'active' : ''}`} disabled={busy || uncertain} onClick={() => { void readMap(map.map_id) }}><strong>{map.title || '基地图'}</strong><span>{options.stations.find(base => base.station_id === map.station_id)?.name ?? '所属基地'} · {map.latest_job ? jobLabel(map.latest_job) : '尚未识别'}</span></button>)}{cursor && <button className="secondary" disabled={loading || busy} onClick={() => { void more() }}>更多基地图</button>}</aside>
       <div className="pond-map-main">{current ? <><section className="farm-section"><div className="pond-map-title"><div><h3>{current.map.title}</h3><span>{options.stations.find(base => base.station_id === current.map.station_id)?.name}</span></div><div className="farm-actions"><button className="secondary" disabled={busy || uncertain} onClick={() => { void readMap(current.map.map_id, true) }}>重新读取结果</button>{image && !imageError && <a className="secondary" href={image} target="_blank" rel="noreferrer">放大原图</a>}{caps?.analyze && (!job || job.state === 'FAILED_BEFORE_ATTEMPT') && <button className="primary" disabled={frozen || !caps.provider_configured} onClick={() => { void submit({ kind: 'analyze', path: path(`/pond-maps/${current.map.map_id}/analysis-jobs`), body: { client_command_id: crypto.randomUUID(), expected_version: current.map.version } }) }}>识别塘号与面积</button>}</div></div>
-        {!caps?.provider_configured && <p className="pond-map-notice">识别服务尚未配置，原图可以正常保存和查看。</p>}{job && <p role="status" className="pond-map-job">{statuses[job.state] ?? '识别状态待核对'}</p>}
+        {!caps?.provider_configured && <p className="pond-map-notice">识别服务尚未配置，原图可以正常保存和查看。</p>}{job && <p role="status" className="pond-map-job">{jobLabel(job)}</p>}
         <div className="pond-map-summary"><span><b>{new Set(current.items.flatMap(row => row.matched_unit ? [row.matched_unit.unit_id] : [])).size}</b> 已关联塘</span><span><b>{current.items.filter(row => row.state === 'NEEDS_REVIEW').length}</b> 待核对</span></div>
         {image && !imageError ? <div className="pond-map-image"><img src={image} alt={`${current.map.title}原图`} onError={() => setImageError(true)} />{item && validBox(item.bbox) && <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"><rect x={item.bbox[0] * 100} y={item.bbox[1] * 100} width={(item.bbox[2] - item.bbox[0]) * 100} height={(item.bbox[3] - item.bbox[1]) * 100} /></svg>}</div> : <p>{imageError ? '原图加载失败，请重新读取。' : '原图尚未读取'}</p>}
-      </section><section className="farm-section"><h3>塘号与面积</h3>{!current.items.length && <p>{job ? '识别结果尚未生成' : '点击“识别塘号与面积”开始'}</p>}<div className="pond-map-rows">{current.items.map(row => <button key={row.item_id} className={`pond-map-row ${selected === row.item_id ? 'active' : ''}`} disabled={frozen} aria-pressed={selected === row.item_id} onClick={() => editItem(row)}><strong>{pondCode(row)}</strong><span>{pondArea(row)}</span><em className={row.state === 'NEEDS_REVIEW' ? 'review' : ''}>{statuses[row.state] ?? '档案状态待核对'}</em></button>)}</div></section></> : <section className="farm-section pond-map-empty"><h3>选择一张基地图</h3><p>查看塘号、面积和识别结果</p></section>}</div></div>
+      </section><section className="farm-section"><h3>塘号与面积</h3>{!current.items.length && <p>{emptyJob(job)}</p>}<div className="pond-map-rows">{current.items.map(row => <button key={row.item_id} className={`pond-map-row ${selected === row.item_id ? 'active' : ''}`} disabled={frozen} aria-pressed={selected === row.item_id} onClick={() => editItem(row)}><strong>{pondCode(row)}</strong><span>{pondArea(row)}</span><em className={row.state === 'NEEDS_REVIEW' ? 'review' : ''}>{statuses[row.state] ?? '档案状态待核对'}</em></button>)}</div></section></> : <section className="farm-section pond-map-empty"><h3>选择一张基地图</h3><p>查看塘号、面积和识别结果</p></section>}</div></div>
       {item && current && <section className="farm-section pond-map-review" aria-label="核对塘档案"><div><h3>{pondCode(item)} · {statuses[item.state] ?? '档案状态待核对'}</h3>{item.source_text && <p>原识别文字：{item.source_text}</p>}{item.code_text && item.matched_unit?.code && item.code_text !== item.matched_unit.code && <p>原识别编号：{item.code_text} · 当前档案编号：{item.matched_unit.code}</p>}{item.area_text && (!registeredArea(item) || item.area_text.replace(/\s/g, '') !== registeredArea(item).replace(/\s/g, '')) && <p>原识别面积：{item.area_text}</p>}{item.reason_codes.length > 0 && <p>{item.reason_codes.map(issueText).join(' · ')}</p>}{item.uncertainties.length > 0 && <p>识别疑点：{item.uncertainties.map(issueText).join(' · ')}</p>}{item.matched_unit && <p className="pond-map-original">当前档案：{item.matched_unit.code} · {item.matched_unit.area_value ?? '未填'} {item.matched_unit.area_unit ?? ''}</p>}{item.can_open_unit === true && item.matched_unit && onOpenUnit && <button className="secondary" disabled={busy || uncertain} onClick={() => onOpenUnit(item.matched_unit!.unit_id)}>查看生产详情</button>}</div>
         {item.allowed_actions.length > 0 ? <form onSubmit={event => event.preventDefault()}><fieldset disabled={frozen}><legend>核对内容</legend>{item.allowed_actions.some(value => ['CREATE', 'CORRECT_AREA', 'CORRECT_CODE'].includes(value)) && <label>塘号<input aria-label="核对塘号" readOnly={!item.allowed_actions.some(value => ['CREATE', 'CORRECT_CODE'].includes(value))} value={code} maxLength={64} onChange={event => setCode(event.target.value)} /></label>}{item.allowed_actions.some(value => ['CREATE', 'CORRECT_AREA'].includes(value)) && <><label>面积<input aria-label="核对面积" inputMode="decimal" value={area} onChange={event => setArea(event.target.value)} /></label><label>面积单位<select aria-label="面积单位" value={unit} onChange={event => setUnit(event.target.value)}><option value="">请选择</option>{['亩', '平方米', '公顷'].map(value => <option key={value}>{value}</option>)}</select></label></>}{item.allowed_actions.includes('CREATE') && <label>所属管理组<select aria-label="核对所属管理组" value={resolveGroup} onChange={event => setResolveGroup(event.target.value)}><option value="">请选择</option>{options.groups.filter(value => value.station_id === current.map.station_id).map(value => <option value={value.group_id} key={value.group_id}>{value.name}</option>)}</select></label>}<label>核对原因<textarea aria-label="核对原因" required maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label></fieldset><div className="farm-actions">{item.allowed_actions.includes('CREATE') && <button className="primary" type="button" disabled={frozen || !reason.trim() || !resolveGroup || !code.trim() || !area || !unit} onClick={() => resolve('CREATE')}>确认新建塘档案</button>}{item.allowed_actions.includes('CORRECT_CODE') && <button className="primary" type="button" disabled={frozen || !reason.trim() || !code.trim() || code.trim() === item.matched_unit?.code} onClick={() => resolve('CORRECT_CODE')}>确认更正塘号</button>}{item.allowed_actions.includes('CORRECT_AREA') && <button className="primary" type="button" disabled={frozen || !reason.trim() || !area || !unit} onClick={() => resolve('CORRECT_AREA')}>确认更正面积</button>}{item.allowed_actions.includes('KEEP_EXISTING') && <button className="secondary" type="button" disabled={frozen || !reason.trim()} onClick={() => resolve('KEEP_EXISTING')}>保留原档案</button>}{item.allowed_actions.includes('IGNORE') && <button className="secondary" type="button" disabled={frozen || !reason.trim()} onClick={() => resolve('IGNORE')}>忽略此项</button>}</div></form> : <p>当前仅可查看</p>}
       </section>}

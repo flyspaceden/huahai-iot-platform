@@ -11,7 +11,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 LOCATION_INVALID = "CROP_LOCATION_INVALID"
 OWNERSHIP_CONFLICT = "CROP_OWNERSHIP_CONFLICT"
-REGION_PROFILE = "native-jpeg95-444-alpha-png-v1"
+REGION_PROFILE = "native-grid6-jpeg95-444-alpha-png-v2"
 
 
 @dataclass(frozen=True)
@@ -44,15 +44,17 @@ class PondMapRegions:
 def _region_bounds(width, height):
     if min(width, height) < 256:
         return (((0, 0, width, height), (0, 0, width, height)),)
-    length = max(width, height)
-    edges = (0, length // 3, 2 * length // 3, length)
+    columns, rows = (3, 2) if width >= height else (2, 3)
+    xs = tuple(width * index // columns for index in range(columns + 1))
+    ys = tuple(height * index // rows for index in range(rows + 1))
     result = []
-    for start, end in zip(edges[:-1], edges[1:], strict=True):
-        padding = (end - start + 9) // 10
-        low, high = max(0, start - padding), min(length, end + padding)
-        core = (start, 0, end, height) if width >= height else (0, start, width, end)
-        crop = (low, 0, high, height) if width >= height else (0, low, width, high)
-        result.append((core, crop))
+    for top, bottom in zip(ys[:-1], ys[1:], strict=True):
+        for left, right in zip(xs[:-1], xs[1:], strict=True):
+            pad_x, pad_y = (right - left + 9) // 10, (bottom - top + 9) // 10
+            core = (left, top, right, bottom)
+            crop = (max(0, left - pad_x), max(0, top - pad_y),
+                    min(width, right + pad_x), min(height, bottom + pad_y))
+            result.append((core, crop))
     return tuple(result)
 
 

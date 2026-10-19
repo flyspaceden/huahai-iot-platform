@@ -84,7 +84,7 @@ it('不确定的分析请求只能用相同command及payload重试，不能重�
 it('未知供应商结果不提供重新调用按钮；目录分页能够载入后续图', async () => {
   const h = fixture(url => url.endsWith('/pond-maps') ? { items: [map], has_more: true, next_cursor: 'next' } : url.includes('?cursor=next') ? { items: [{ ...map, map_id: 'second', title: '后页基地图' }], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map, items: [item], latest_job: { job_id: 'job', map_id: 'map', state: 'UNKNOWN', version: 2 } } : undefined)
   render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
-  expect(screen.getByText('识别结果待核对')).toBeVisible(); expect(screen.queryByRole('button', { name: '识别塘号与面积' })).not.toBeInTheDocument()
+  expect(screen.getByText('未取得可用识别结果')).toBeVisible(); expect(screen.queryByRole('button', { name: '识别塘号与面积' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '更多基地图' })); expect(await screen.findByRole('button', { name: /后页基地图/ })).toBeVisible()
 })
 it('切公司后不展示旧图及迟到签链，拒绝外站媒体地址', async () => {
@@ -205,4 +205,69 @@ it.each(['25.500', '0.000'])('面积更正后清单优先当前档案%s，原识
  const h=fixture(url=>url.endsWith('/pond-maps/map')?{map,items:[{...item,state:'CORRECTED',matched_unit:{...item.matched_unit,area_value:value,version:8},allowed_actions:[]}],latest_job:null}:undefined)
  render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:new RegExp('0034 '+value+' 亩 已更正')}))
  expect(screen.getByText('当前档案：0034 · '+value+' 亩')).toBeVisible();expect(screen.getByText('原识别面积：24亩')).toBeVisible()
+})
+
+it('格式失败明确显示没有可用结果，不把无条目误写成待核对', async () => {
+  const job = { job_id: 'job', map_id: 'map', state: 'UNKNOWN', version: 4, error_code: 'POND_MAP_RESULT_INVALID', status_label: '识别输出未通过校验', status_message: '原图已保存，本次没有可用结果。' }
+  const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: job } : undefined)
+  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  expect(screen.getByText('识别输出未通过校验')).toBeVisible()
+  expect(screen.getByText('原图已保存，本次没有可用结果。')).toBeVisible()
+  expect(screen.queryByText('识别结果尚未生成')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '识别塘号与面积' })).not.toBeInTheDocument()
+})
+
+it('只读轮询等到候选应用完成，保留原图且不再次发起识别', async () => {
+  let polls = 0
+  const running = { job_id: 'job', map_id: 'map', state: 'RUNNING', version: 2, apply_state: 'PENDING' }
+  const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: running } : url.endsWith('/pond-map-jobs/job') ? { ...running, state: 'SUCCEEDED', version: ++polls + 2, apply_state: polls === 1 ? 'PENDING' : 'REVIEW_REQUIRED', items: polls === 1 ? [] : [item] } : undefined)
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(polls).toBe(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(polls).toBe(2)
+    expect(screen.getByRole('button', { name: /0034 22 亩 待核对/ })).toBeVisible()
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000) })
+    expect(polls).toBe(2)
+    expect(h.request.mock.calls.filter(([url]) => url.endsWith('/access-url'))).toHaveLength(1)
+    expect(h.request.mock.calls.some(([url]) => url.endsWith('/analysis-jobs'))).toBe(false)
+  } finally { vi.useRealTimers() }
+})
+
+it('旧公司轮询的迟到结果不恢复旧图、条目或写入口', async () => {
+  let finish!: (value: unknown) => void
+  const running = { job_id: 'job', map_id: 'map', state: 'RUNNING', version: 2 }
+  const h = fixture(url => url === '/organizations/A/pond-maps/map' ? { map, items: [], latest_job: running } : url === '/organizations/A/pond-map-jobs/job' ? new Promise(resolve => { finish = resolve }) : url === '/organizations/B/pond-maps' ? { items: [], has_more: false, next_cursor: null } : undefined)
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const view = render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(finish).toBeTypeOf('function')
+    await act(async () => { view.rerender(<FarmPondMaps client={h.client} company="B" />) })
+    await act(async () => finish({ ...running, state: 'SUCCEEDED', items: [item] }))
+    expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument()
+    expect(screen.queryByText('0034')).not.toBeInTheDocument()
+  } finally { vi.useRealTimers() }
+})
+
+
+it.each([['QUEUED', 'PENDING'], ['SUCCEEDED', 'PENDING']])('持续%s/%s只读进度达到上限后停止，手动读取才重新观察', async (state, apply_state) => {
+  let polls = 0
+  const pending = { job_id: 'job', map_id: 'map', state, apply_state, version: 2 }
+  const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: pending } : url.endsWith('/pond-map-jobs/job') ? (++polls, { ...pending, items: [] }) : undefined)
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+    for (let i = 0; i < 180; i++) await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(polls).toBe(180)
+    expect(screen.getByRole('alert')).toHaveTextContent('已暂停自动刷新')
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000) })
+    expect(polls).toBe(180)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新读取结果' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(polls).toBe(181)
+    expect(h.request.mock.calls.some(([url]) => url.endsWith('/analysis-jobs'))).toBe(false)
+  } finally { vi.useRealTimers() }
 })

@@ -36,17 +36,21 @@ def candidate(**changes):
             "source_text": "0034 24亩", "uncertainties": ["原图局部模糊"], **changes}
 
 
-def test_three_strip_geometry_bytes_hashes_and_immutable_context(context):
+def test_six_cell_geometry_bytes_hashes_and_immutable_context(context):
     width, height = context.original_size
     raw = picture((width, height))
     assert context.image_sha256 == hashlib.sha256(raw).hexdigest()
-    cores = [(0, 0, 170, 384), (170, 0, 341, 384), (341, 0, 512, 384)]
-    crops = [(0, 0, 187, 384), (152, 0, 359, 384), (323, 0, 512, 384)]
-    sizes = [(187, 384), (207, 384), (189, 384)]
+    cores = [(0, 0, 170, 192), (170, 0, 341, 192), (341, 0, 512, 192),
+             (0, 192, 170, 384), (170, 192, 341, 384), (341, 192, 512, 384)]
+    crops = [(0, 0, 187, 212), (152, 0, 359, 212), (323, 0, 512, 212),
+             (0, 172, 187, 384), (152, 172, 359, 384), (323, 172, 512, 384)]
+    sizes = [(187, 212), (207, 212), (189, 212)] * 2
     if width < height:
-        cores = [(y, x, bottom, right) for x, y, right, bottom in cores]
-        crops = [(y, x, bottom, right) for x, y, right, bottom in crops]
-        sizes = [(y, x) for x, y in sizes]
+        cores = [(0, 0, 192, 170), (192, 0, 384, 170), (0, 170, 192, 341),
+                 (192, 170, 384, 341), (0, 341, 192, 512), (192, 341, 384, 512)]
+        crops = [(0, 0, 212, 187), (172, 0, 384, 187), (0, 152, 212, 359),
+                 (172, 152, 384, 359), (0, 323, 212, 512), (172, 323, 384, 512)]
+        sizes = [(212, 187)] * 2 + [(212, 207)] * 2 + [(212, 189)] * 2
     assert [view.bounds for view in context.views] == crops
     assert [view.core_bounds for view in context.views] == cores
     assert isinstance(context.views, tuple)
@@ -85,16 +89,17 @@ def test_small_opaque_image_keeps_single_original_size_jpeg_and_identity_mapping
     assert uncertain["bbox"] is None and regions.LOCATION_INVALID in uncertain["uncertainties"]
 
 
-def test_256_pixel_boundary_starts_three_vertical_strips_for_square():
+def test_256_pixel_boundary_starts_three_columns_two_rows_for_square():
     context = regions.build_regions(picture((256, 256)))
-    assert len(context.views) == 3 and context.views[0].bounds == (0, 0, 94, 256)
+    assert len(context.views) == 6 and context.views[0].bounds == (0, 0, 94, 141)
     assert [view.core_bounds for view in context.views] == [
-        (0, 0, 85, 256), (85, 0, 170, 256), (170, 0, 256, 256),
+        (0, 0, 85, 128), (85, 0, 170, 128), (170, 0, 256, 128),
+        (0, 128, 85, 256), (85, 128, 170, 256), (170, 128, 256, 256),
     ]
-    assert [view.size for view in context.views] == [(94, 256), (103, 256), (95, 256)]
+    assert [view.size for view in context.views] == [(94, 141), (103, 141), (95, 141)] * 2
 
 
-@pytest.mark.parametrize("crop_id", [1, 2, 3])
+@pytest.mark.parametrize("crop_id", [1, 2, 3, 4, 5, 6])
 def test_each_crop_endpoints_and_asymmetric_local_box_map_to_original(context, crop_id):
     view = context.views[crop_id - 1]
     left, top, right, bottom = view.bounds
@@ -114,7 +119,7 @@ def test_each_crop_endpoints_and_asymmetric_local_box_map_to_original(context, c
     assert json.dumps(item, ensure_ascii=False) == original
 
 
-@pytest.mark.parametrize("crop_id", [None, True, False, 0, 4, 5, -1, "1", 1.0])
+@pytest.mark.parametrize("crop_id", [None, True, False, 0, 7, 8, -1, "1", 1.0])
 def test_invalid_id_never_guesses_a_crop_and_keeps_other_evidence(context, crop_id):
     item = candidate(crop_id=crop_id)
     result = regions.project_candidate(item, context)
@@ -149,7 +154,7 @@ def test_other_invalid_fields_are_not_repaired_or_swallowed(context):
 def test_manifest_has_only_geometry_and_hashes_and_cannot_mutate_context(context):
     manifest = context.manifest()
     assert manifest["image_sha256"] == context.image_sha256
-    assert manifest["profile"] == "native-jpeg95-444-alpha-png-v1"
+    assert manifest["profile"] == "native-grid6-jpeg95-444-alpha-png-v2"
     assert set(manifest["views"][0]) == {"crop_id", "bounds", "core_bounds", "size", "sha256", "content_type"}
     assert all(view["content_type"] == "image/jpeg" for view in manifest["views"])
     assert "content" not in manifest and all("content" not in view for view in manifest["views"])
@@ -164,19 +169,25 @@ def test_random_dimensions_cores_cover_without_gaps_and_half_open_boundaries():
     sizes += [(rng.randrange(256, 6000), rng.randrange(256, 6000)) for _ in range(100)]
     for width, height in sizes:
         boxes = regions._region_bounds(width, height)
-        assert len(boxes) == (1 if min(width, height) < 256 else 3)
+        assert len(boxes) == (1 if min(width, height) < 256 else 6)
         assert sum((core[2] - core[0]) * (core[3] - core[1]) for core, _ in boxes) == width * height
         for index, (core, crop) in enumerate(boxes):
             assert 0 <= crop[0] <= core[0] < core[2] <= crop[2] <= width
             assert 0 <= crop[1] <= core[1] < core[3] <= crop[3] <= height
-            axis = 0 if width >= height else 1
-            if index:
-                assert boxes[index - 1][0][axis + 2] == core[axis]
-            point = (core[axis], (height if axis == 0 else width) / 2)
-            point = point if axis == 0 else point[::-1]
+            point = (core[0], core[1])
             owners = [i for i, (other, _) in enumerate(boxes)
                       if regions._owns_point(point, other, (width, height))]
             assert owners == [index]
+            for other, _ in boxes[index + 1:]:
+                assert (min(core[2], other[2]) <= max(core[0], other[0])
+                        or min(core[3], other[3]) <= max(core[1], other[1]))
+        xs = sorted({v for core, _ in boxes for v in (core[0], core[2])})
+        ys = sorted({v for core, _ in boxes for v in (core[1], core[3])})
+        xs += [(a + b) / 2 for a, b in zip(xs[:-1], xs[1:], strict=True)]
+        ys += [(a + b) / 2 for a, b in zip(ys[:-1], ys[1:], strict=True)]
+        for x in xs:
+            for y in ys:
+                assert sum(regions._owns_point((x, y), core, (width, height)) for core, _ in boxes) == 1
         assert regions._owns_point((width, height), boxes[-1][0], (width, height))
 
 
@@ -196,15 +207,37 @@ def test_overlap_observation_keeps_text_and_projected_box_but_requires_review(co
     assert json.dumps(item, ensure_ascii=False) == original
 
 
-def test_exact_core_boundary_belongs_only_to_the_next_region(context):
-    horizontal = context.original_size[0] >= context.original_size[1]
-    for view in context.views[:2]:
-        left, top, right, bottom = view.bounds
-        box = ([(169 - left) / (right - left), 0.1, (171 - left) / (right - left), 0.2]
-               if horizontal else [0.1, (169 - top) / (bottom - top), 0.2, (171 - top) / (bottom - top)])
-        result = regions.project_candidate(candidate(crop_id=view.crop_id, bbox=box), context)
-        assert result["bbox"] is not None
-        assert (regions.OWNERSHIP_CONFLICT in result["uncertainties"]) is (view.crop_id == 1)
+def test_exact_core_boundaries_in_both_axes_and_intersection_have_one_owner(context):
+    cases = [((170, 96), (1, 2), 2), ((85, 192), (1, 4), 4), ((170, 192), (1, 2, 4, 5), 5)]
+    if context.original_size[0] < context.original_size[1]:
+        cases = [((192, 85), (1, 2), 2), ((96, 170), (1, 3), 3), ((192, 170), (1, 2, 3, 4), 4)]
+    for (x, y), ids, owner in cases:
+        for crop_id in ids:
+            view = context.views[crop_id - 1]
+            left, top, right, bottom = view.bounds
+            box = [(x - 1 - left) / (right - left), (y - 1 - top) / (bottom - top),
+                   (x + 1 - left) / (right - left), (y + 1 - top) / (bottom - top)]
+            result = regions.project_candidate(candidate(crop_id=view.crop_id, bbox=box), context)
+            assert result["bbox"] is not None
+            assert (regions.OWNERSHIP_CONFLICT in result["uncertainties"]) is (crop_id != owner)
+
+
+def test_saved_three_strip_geometry_is_used_as_frozen_evidence_without_repartition():
+    saved = {"profile": "native-jpeg95-444-alpha-png-v1", "original_size": [512, 384],
+             "views": [{"crop_id": 1, "bounds": [0, 0, 187, 384],
+                        "core_bounds": [0, 0, 170, 384], "size": [187, 384]},
+                       {"crop_id": 2, "bounds": [152, 0, 359, 384],
+                        "core_bounds": [170, 0, 341, 384], "size": [207, 384]},
+                       {"crop_id": 3, "bounds": [323, 0, 512, 384],
+                        "core_bounds": [341, 0, 512, 384], "size": [189, 384]}]}
+    original = json.dumps(saved, sort_keys=True)
+    views = tuple(regions.PondMapRegion(v["crop_id"], tuple(v["bounds"]), tuple(v["size"]), b"", "frozen",
+                                       tuple(v["core_bounds"])) for v in saved["views"])
+    context = regions.PondMapRegions((512, 384), "frozen", views)
+    result = regions.project_candidate(candidate(crop_id=2, bbox=[0.2, 0.25, 0.8, 0.75]), context)
+    assert result["bbox"] == pytest.approx([193.4 / 512, 0.25, 317.6 / 512, 0.75])
+    assert result["uncertainties"] == ["原图局部模糊"]
+    assert json.dumps(saved, sort_keys=True) == original
 
 
 @pytest.mark.parametrize("kind", ["RGBA", "LA", "PALETTE", "RGB_TRNS"])
@@ -254,12 +287,28 @@ def test_each_crop_reports_its_actual_native_format_when_only_one_contains_alpha
     output = io.BytesIO()
     source.save(output, format="PNG")
     context = regions.build_regions(output.getvalue())
-    assert [view.content_type for view in context.views] == ["image/png", "image/jpeg", "image/jpeg"]
+    assert [view.content_type for view in context.views] == ["image/png"] + ["image/jpeg"] * 5
     for view in context.views:
         left, top, right, bottom = view.bounds
         assert view.size == (right - left, bottom - top)
         with Image.open(io.BytesIO(view.content)) as encoded:
             assert encoded.size == view.size
+
+
+@pytest.mark.parametrize("size", [(512, 384), (384, 512)])
+def test_grid_crops_preserve_every_native_transparent_pixel_without_resize(size):
+    width, height = size
+    source = Image.frombytes("RGBA", size, random.Random(8).randbytes(width * height * 4))
+    output = io.BytesIO()
+    source.save(output, format="PNG")
+    raw = output.getvalue()
+    context = regions.build_regions(raw)
+    for view in context.views:
+        assert view.content_type == "image/png"
+        with Image.open(io.BytesIO(view.content)) as encoded:
+            assert encoded.size == source.crop(view.bounds).size
+            assert encoded.tobytes() == source.crop(view.bounds).tobytes()
+    assert context.image_sha256 == hashlib.sha256(raw).hexdigest()
 
 
 def test_encoding_failure_is_a_fixed_safe_error(monkeypatch):

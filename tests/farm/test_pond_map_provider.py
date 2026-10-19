@@ -152,6 +152,8 @@ def test_exact_bytes_wire_and_candidate_are_separate_from_database_authority(tmp
         assert body["max_completion_tokens"] == 32768
         assert body["messages"][0]["role"] == "system" and body["vl_high_resolution_images"] is True
         user = next(message for message in body["messages"] if message["role"] == "user")
+        assert pm.PROMPT not in user["content"][0]["text"]
+        assert "regions/uncertainties" in user["content"][0]["text"]
         image_url = user["content"][1]["image_url"]["url"]
     assert image_url == "data:image/png;base64," + base64.b64encode(PNG).decode()
 
@@ -324,12 +326,12 @@ def test_regional_request_uses_per_call_geometry_and_never_guesses_missing_crop(
                              sha256=hashlib.sha256(source).hexdigest(), on_attempt_started=lambda: None)
     assert len(calls) == 1 and result.image_views["image_sha256"] == hashlib.sha256(source).hexdigest()
     assert result.image_views["original_size"] == [512, 400]
-    assert result.image_views["views"][1]["bounds"] == [152, 0, 359, 400]
-    assert result.image_views["views"][1]["core_bounds"] == [170, 0, 341, 400]
+    assert result.image_views["views"][1]["bounds"] == [152, 0, 359, 220]
+    assert result.image_views["views"][1]["core_bounds"] == [170, 0, 341, 200]
     assert '"content":' not in json.dumps(result.image_views)
     assert "base64" not in json.dumps(result.image_views)
     message = next(message for message in calls[0][2]["messages"] if message["role"] == "user")
-    assert sum(part["type"] == "image_url" for part in message["content"]) == 4
+    assert sum(part["type"] == "image_url" for part in message["content"]) == 7
     images = [part["image_url"]["url"] for part in message["content"] if part["type"] == "image_url"]
     assert images[0] == "data:image/png;base64," + base64.b64encode(source).decode()
     for url, view in zip(images[1:], result.image_views["views"], strict=True):
@@ -341,8 +343,8 @@ def test_regional_request_uses_per_call_geometry_and_never_guesses_missing_crop(
             assert crop.size == (x1 - x0, y1 - y0)
     assert "core_local_bbox=" in json.dumps(message, ensure_ascii=False)
     if valid:
-        assert result.items[0].bbox == pytest.approx(((152 + .1 * 207) / 512, .2,
-                                                    (152 + .3 * 207) / 512, .4))
+        assert result.items[0].bbox == pytest.approx(((152 + .1 * 207) / 512, .2 * 220 / 400,
+                                                    (152 + .3 * 207) / 512, .4 * 220 / 400))
         assert not result.items[0].uncertainties
     else:
         assert result.items[0].bbox is None
@@ -702,6 +704,17 @@ def scan(crop_id=1, *, status="COMPLETE", rows=None, issues=None):
             "uncertainties": [] if issues is None else issues}
 
 
+@pytest.mark.parametrize("payload", [
+    {"regions": [scan(), "uncertainties"]},
+    {"regions": [scan(), "uncertainties"], "uncertainties": []},
+    {"regions": [scan()]},
+])
+def test_complete_json_with_bad_region_member_or_missing_global_issues_is_never_repaired(tmp_path, payload):
+    adapter, calls, _ = provider(tmp_path, api="bailian", payload=payload)
+    error(lambda: extract(adapter), "POND_MAP_RESULT_INVALID", True)
+    assert len(calls) == 1
+
+
 def test_region_contract_records_observations_and_never_claims_accuracy(tmp_path):
     row = item(code_text="0034#", source_text="0034# 24.500亩", uncertainties=["局部疑点"])
     adapter, calls, _ = provider(tmp_path, api="bailian", payload={
@@ -776,11 +789,11 @@ def test_one_unexplained_empty_region_is_not_completed_when_other_region_has_row
     Image.new("RGB", (512, 400), "green").save(output, "PNG")
     content = output.getvalue()
     adapter, calls, _ = provider(tmp_path, api="bailian", payload={
-        "regions": [scan(1), scan(2, rows=[]), scan(3)], "uncertainties": []})
+        "regions": [scan(i, rows=[] if i == 2 else None) for i in range(1, 7)], "uncertainties": []})
     result = adapter.extract(content=content, content_type="image/png",
                              sha256=hashlib.sha256(content).hexdigest(),
                              on_attempt_started=lambda: None)
-    assert len(calls) == 1 and len(result.items) == 2
+    assert len(calls) == 1 and len(result.items) == 5
     assert result.scan_report["all_regions_returned"] is True
     assert result.scan_report["all_scans_complete"] is False
     assert "CROP_COVERAGE_REQUIRES_REVIEW" in result.uncertainties

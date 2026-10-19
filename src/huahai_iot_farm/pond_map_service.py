@@ -173,7 +173,26 @@ def job_view(row):
         "processing_version",
         "image_sha256",
     )
-    return {**{key: row[key] for key in keys}, "attempt_started": row["attempt_started_at"] is not None}
+    label, message = {
+        "QUEUED": ("等待识别", "已加入识别队列。"),
+        "RUNNING": ("正在识别", "正在读取塘号和面积。"),
+        "SUCCEEDED": ("识别完成", "请查看识别结果并核对塘号和面积。"),
+        "FAILED_BEFORE_ATTEMPT": ("暂未开始识别", "原图已保存，尚未调用识别服务。"),
+        "HELD_PERMISSION": ("等待权限核对", "权限已变化，原图已保存，请由有权限的人员核对。"),
+    }.get(row["state"], ("未取得可用识别结果", "原图已保存，本次没有可用结果。"))
+    if row["state"] == "UNKNOWN":
+        label = {
+            "POND_MAP_RESULT_INVALID": "识别输出未通过校验",
+            "POND_MAP_PROVIDER_TIMEOUT": "识别超时",
+            "POND_MAP_RESPONSE_TOO_LARGE": "识别输出超过处理上限",
+            "POND_MAP_RESULT_TOO_LARGE": "识别输出超过处理上限",
+        }.get(row["error_code"], label)
+    return {
+        **{key: row[key] for key in keys},
+        "attempt_started": row["attempt_started_at"] is not None,
+        "status_label": label,
+        "status_message": message,
+    }
 
 
 def map_view(tx, row):
