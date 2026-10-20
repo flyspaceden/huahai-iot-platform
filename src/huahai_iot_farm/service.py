@@ -353,11 +353,11 @@ farm.material_uses u JOIN farm.record_revisions ur USING(revision_id)
              JOIN farm.unit_cycles uc ON uc.cycle_id=ue.primary_cycle_id
              WHERE uc.unit_id=%s AND ur.business_date=r.business_date AND
 ur.operation<>'VOID') END AS feed_kg
-            FROM farm.production_event_lines l JOIN farm.unit_cycles c USING(cycle_id)
+            FROM farm.production_record_locations l
             JOIN farm.production_events e ON e.revision_id=l.revision_id JOIN
 farm.record_revisions r ON r.revision_id=e.revision_id
             JOIN farm.business_records b ON b.current_revision_id=r.revision_id
-            WHERE l.organization_id=%s AND c.unit_id=%s AND r.operation<>'VOID'
+            WHERE l.organization_id=%s AND l.unit_id=%s AND r.operation<>'VOID'
             GROUP BY r.business_date,e.event_type,l.direction ORDER BY r.business_date
 DESC,e.event_type""",
             (unit_id, tx.org, unit_id),
@@ -415,7 +415,7 @@ reviewed_at DESC""",
             "reviews": reviews,
             "allowed_actions": allowed,
             "production_lines": tx.all(
-                """SELECT l.*,g.name AS frozen_group_name FROM farm.production_event_lines l
+                """SELECT l.*,g.name AS frozen_group_name FROM farm.production_record_locations l
                 LEFT JOIN farm.management_groups g ON g.group_id=l.frozen_group_id AND g.organization_id=l.organization_id
                 WHERE l.revision_id=%s""", (revision["revision_id"],)
             ),
@@ -448,13 +448,14 @@ reviewed_at DESC""",
         }
         if event:
             lines = tx.all(
-                "SELECT * FROM farm.production_event_lines WHERE revision_id=%s ORDER BY direction,line_id",
+                "SELECT * FROM farm.production_record_locations WHERE revision_id=%s ORDER BY direction,line_id",
                 (rid,),
             )
             result = {
                 **base,
                 "event_type": event["event_type"],
                 "cycle_id": event["primary_cycle_id"],
+                **({"unit_id": event["observation_unit_id"]} if event.get("observation_unit_id") else {}),
                 "note": event["note"],
                 "extra_values": event["extra_values"],
             }

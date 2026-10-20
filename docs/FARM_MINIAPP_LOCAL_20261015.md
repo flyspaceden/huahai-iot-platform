@@ -510,3 +510,15 @@ ROOT仅执行一次独立私密订阅接入诊断：消费选定授权、持久�
 - `.local/live-alert-acceptance/self-test-mobile-received-confirmation.json`：用户本人对本次手机收件的明确确认，不由供应商成功码推断。
 
 本次没有上传小程序代码或临时预览包，没有部署、提审或发布；原后端／小程序工作区、原业务库及设备保持不变，实际操作仅限新本地测试公司、指定本人授权及获准的微信模板配置。仍未验收锁屏声音、手机点击通知后的深链、现场探头／真实指标采集至正式outbox的端到端链路、现场阈值与延迟，以及重复通知和长期／设备订阅资格。普通一次授权不能据此解释为持续无限提醒，本次手机收件也不替代小程序各页面的真机验收。
+
+### 2026-10-20 空塘观察与更正时空归属
+
+用户确认空塘可记录现场观察，不创建养殖轮次；更正塘口或实际发生时间后，按新塘及新时点重新关联当时轮次。只改备注、后补附件，或之后新增／回填放养，不会把原塘级观察倒绑到新轮次。该规则同样适用于参考计算：原无轮次事实不能借用后来放养的来源。仅有新cycle、未传unit的输入也先解析并授权目标塘，再执行原时空判断，不能绕过仅改备注时的保护。
+
+`farm/072_cycleless_observations.sql` 只为无轮次OBSERVATION保存塘、实际发生时管理组及数量依据；严格CHECK限制其他作业仍须有轮次，真实数量行的cycle非空约束保持。新增只读 `farm.production_record_locations` 以security_invoker沿用底表公司RLS，供列表、详情、日统计及复核定位。原提交立即生效、事后复核、CAS、原命令回执及更正历史保留；读取完整修订历史仍按涉及塘口的当前授权求交，不能靠已知记录ID读到另一塘历史。
+
+最终8项新增ASGI HTTP／真实PostgreSQL测试及9项相关回归串行通过，共17项、23.58秒，无跳过或Serializable失败；独立只读审查发现的省略unit绕口已修复并复核，无剩余High／Medium。测试与文件hash收据为 `.local/empty-observation/final-reviewed-regression-receipt.json`，对应日志与可重放命令同目录。没有运行旧canonical农事全组，不把本项通过扩大为全系统验收。
+
+另一个全新审查库完成90份迁移首装，072的SHA256为 `71cddeab83b8a3d2f494f2e606c30d60db7bb69206fa05513b848a33692b803a`。之后仅给本轮UI新审计库增量安装072：原表owner／ACL／RLS、角色属性及核心事实行数均未变，数量行仍强制轮次，新view为security_invoker；未创建旧run_local迁移账本、未prepare／seed或回填旧记录。仅重启本轮loopback8955，正常认证bootstrap与两塘workspace三次GET均200，没有自动发件器。证据为 `.local/live-alert-acceptance/migration072-receipt.json`、`api-restart072-receipt.json`；原数据库和原服务未改。
+
+回退必须保留新记录的读取和权限兼容；已有无轮次观察后，不能直接退回旧读取链或删列、删历史，应保留结构并前向修正。小程序原记录模板预览同步使用原塘ID，迟到旧塘参考回包不能覆盖新归属；具体客户端测试及原生操作证据分列在小程序文档。

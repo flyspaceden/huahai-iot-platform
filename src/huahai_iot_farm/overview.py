@@ -438,7 +438,7 @@ def _group_expression(alias, unit, when):
 
 def _production(tx, unit_ids, day, group_id=None):
     acl, acl_params = tx.visible_record_sql("b")
-    event_group = _group_expression("l", "c.unit_id", "r.occurred_at")
+    event_group = _group_expression("l", "l.unit_id", "r.occurred_at")
     feed_group = _group_expression("gl", "c.unit_id", "r.occurred_at")
     rows = tx.all(
         f"""WITH units AS (SELECT unnest(%s::uuid[]) unit_id),
@@ -447,10 +447,10 @@ def _production(tx, unit_ids, day, group_id=None):
  JOIN iot.stations cs ON cs.station_id=cu.station_id
  WHERE cu.status='ACTIVE' AND cs.status='ACTIVE' AND c.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND (%s::uuid IS NULL OR cu.group_id=%s)
  AND c.state IN ('OPEN','CONFLICT') GROUP BY c.unit_id),
- events AS (SELECT DISTINCT c.unit_id,r.revision_id FROM farm.production_event_lines l
- JOIN farm.unit_cycles c USING(cycle_id) JOIN farm.record_revisions r ON r.revision_id=l.revision_id
+ events AS (SELECT DISTINCT l.unit_id,r.revision_id FROM farm.production_record_locations l
+ JOIN farm.record_revisions r ON r.revision_id=l.revision_id
  JOIN farm.business_records b ON b.current_revision_id=r.revision_id
- WHERE l.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
+ WHERE l.organization_id=%s AND l.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
  AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
  AND (%s::uuid IS NULL OR ({event_group})=%s)),
  feeds AS (SELECT c.unit_id,sum(u.quantity_kg) kg,count(DISTINCT e.revision_id) feed_event_count FROM farm.material_uses u
@@ -488,11 +488,11 @@ def _production(tx, unit_ids, day, group_id=None):
 
 def _event_count(tx, unit_ids, day, group_id=None):
     acl, params = tx.visible_record_sql("b")
-    group = _group_expression("l", "c.unit_id", "r.occurred_at")
+    group = _group_expression("l", "l.unit_id", "r.occurred_at")
     return tx.one(
         f"""SELECT count(DISTINCT r.revision_id) n FROM farm.record_revisions r
- JOIN farm.business_records b ON b.current_revision_id=r.revision_id JOIN farm.production_event_lines l USING(revision_id)
- JOIN farm.unit_cycles c USING(cycle_id) WHERE r.organization_id=%s AND c.unit_id=ANY(%s::uuid[])
+ JOIN farm.business_records b ON b.current_revision_id=r.revision_id JOIN farm.production_record_locations l USING(revision_id)
+ WHERE r.organization_id=%s AND l.unit_id=ANY(%s::uuid[])
  AND r.operation<>'VOID' AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
  AND (%s::uuid IS NULL OR ({group})=%s)""",
         (tx.org, unit_ids, day, *params, group_id, group_id),
@@ -554,10 +554,10 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None
     acl, params = tx.visible_record_sql("b")
     reviewer = tx.membership()["is_reviewer"]
     # VOID没有新的typed行，按保留的原修订关联原塘/仓，仍复验整条记录的现授权。
-    selection = """(%s OR EXISTS(SELECT 1 FROM farm.production_event_lines sl
- JOIN farm.unit_cycles sc USING(cycle_id) JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
+    selection = """(%s OR EXISTS(SELECT 1 FROM farm.production_record_locations sl
+ JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
  WHERE sr.record_id=b.record_id AND (sr.revision_id=b.current_revision_id OR r.operation='VOID')
- AND sc.unit_id=ANY(%s::uuid[]))
+ AND sl.unit_id=ANY(%s::uuid[]))
  OR EXISTS(SELECT 1 FROM farm.photo_records sp JOIN farm.photo_assignment_revisions sa ON sa.photo_id=sp.photo_id
  WHERE sp.record_id=b.record_id AND (sa.assignment_id=sp.current_assignment_id OR r.operation='VOID')
  AND (sa.unit_id=ANY(%s::uuid[]) OR sa.station_id=ANY(%s::uuid[])))
@@ -582,16 +582,16 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None
         unit_ids,
     ]
     if group_id:
-        production_group = _group_expression("sl", "sc.unit_id", "sr.occurred_at")
+        production_group = _group_expression("sl", "sl.unit_id", "sr.occurred_at")
         photo_group = _group_expression("sa", "sa.unit_id", "pc.effective_capture_at")
         inventory_group = _group_expression(
             "si", "coalesce(ra.to_unit_id,ri.recipient_unit_id,si.recipient_unit_id)", "sr.occurred_at"
         )
         allocation_group = _group_expression("sm", "sm.to_unit_id", "sr.occurred_at")
         effective = "sr.revision_id=CASE WHEN r.operation='VOID' THEN r.supersedes_revision_id ELSE b.current_revision_id END"
-        selection = f"""(EXISTS(SELECT 1 FROM farm.production_event_lines sl
- JOIN farm.unit_cycles sc USING(cycle_id) JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
- WHERE sr.record_id=b.record_id AND ({effective}) AND sc.unit_id=ANY(%s::uuid[])
+        selection = f"""(EXISTS(SELECT 1 FROM farm.production_record_locations sl
+ JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
+ WHERE sr.record_id=b.record_id AND ({effective}) AND sl.unit_id=ANY(%s::uuid[])
  AND ({production_group})=%s)
  OR EXISTS(SELECT 1 FROM farm.photo_records sp JOIN farm.photo_assignment_revisions sa ON sa.photo_id=sp.photo_id
  JOIN farm.photo_content_revisions pc ON pc.revision_id=b.current_revision_id

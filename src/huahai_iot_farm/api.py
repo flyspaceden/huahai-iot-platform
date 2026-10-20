@@ -1186,10 +1186,10 @@ RETURNING *""",
             scope, params = tx.scope_sql("unit", "u")
             return items(
                 tx.page(
-                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,(SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id) AS unit_id,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
+                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AS unit_id,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
                 FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=r.revision_id
-                JOIN farm.production_event_lines l ON l.revision_id=r.revision_id JOIN farm.unit_cycles c USING(cycle_id)
-                JOIN farm.production_units u ON u.unit_id=c.unit_id WHERE b.organization_id=%s AND ({scope})
+                JOIN farm.production_record_locations l ON l.revision_id=r.revision_id
+                JOIN farm.production_units u ON u.unit_id=l.unit_id WHERE b.organization_id=%s AND ({scope})
                 AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::text IS NULL OR e.event_type=%s) ORDER BY r.occurred_at DESC LIMIT 200""",
                     (tx.org, *params, unit_id, unit_id, event_type, event_type),
                 )

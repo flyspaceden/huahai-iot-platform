@@ -796,6 +796,8 @@ def preview(tx, template_id, body):
 
     tx.require("production.read")
     template = template_for(tx, template_id, body.version)
+    pinned_cycleless = False
+    unit_id, cycle_id = body.unit_id, body.cycle_id
     if body.record_id:
         prior = tx.one(
             "SELECT * FROM farm.business_records WHERE organization_id=%s AND record_id=%s",
@@ -804,37 +806,52 @@ def preview(tx, template_id, body):
         if prior:
             tx.record(body.record_id)
             existing = tx.one(
-                "SELECT event_type FROM farm.production_events WHERE revision_id=%s",
+                "SELECT e.event_type,e.primary_cycle_id,e.observation_unit_id,r.occurred_at "
+                "FROM farm.production_events e "
+                "JOIN farm.record_revisions r USING(revision_id) WHERE e.revision_id=%s",
                 (prior["current_revision_id"],),
             )
             if not existing or existing["event_type"] != body.event_type:
                 fail("VALIDATION_FAILED", "参考预览不能改变原作业类型", 422)
+            if existing["event_type"] == "OBSERVATION":
+                from .production import observation_reference
+
+                previous_unit = existing.get("observation_unit_id")
+                if not previous_unit:
+                    previous_unit = tx.one("SELECT unit_id FROM farm.unit_cycles WHERE organization_id=%s "
+                                           "AND cycle_id=%s", (tx.org, existing["primary_cycle_id"]))["unit_id"]
+                if cycle_id and not unit_id and str(cycle_id) != str(existing["primary_cycle_id"]):
+                    unit_id = tx.cycle(cycle_id)["unit_id"]
+                unit_id, cycle_id, pinned_cycleless = observation_reference(
+                    previous_unit, existing["primary_cycle_id"], existing["occurred_at"],
+                    unit_id, cycle_id, body.occurred_at,
+                )
     cycle = (
         tx.one(
-            "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=%s", (tx.org, body.cycle_id)
+            "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=%s", (tx.org, cycle_id)
         )
-        if body.cycle_id
+        if cycle_id
         else None
     )
     if cycle:
         unit = tx.resource("unit", cycle["unit_id"])
-        if body.unit_id and str(body.unit_id) != str(unit["unit_id"]):
+        if unit_id and str(unit_id) != str(unit["unit_id"]):
             fail("VALIDATION_FAILED", "塘期不属于所选单元", 422)
     else:
-        if not body.unit_id:
+        if not unit_id:
             fail("DEPENDENCY_NOT_READY", "塘期尚未建立", 409)
-        unit = tx.resource("unit", body.unit_id)
-        candidates = tx.all(
+        unit = tx.resource("unit", unit_id)
+        candidates = [] if pinned_cycleless else tx.all(
             """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
 AND state<>'VOIDED' AND opened_at<=%s AND (closed_at IS NULL OR closed_at>=%s)""",
-            (tx.org, body.unit_id, body.occurred_at, body.occurred_at),
+            (tx.org, unit_id, body.occurred_at, body.occurred_at),
         )
         if len(candidates) > 1:
             fail("VERSION_CONFLICT", "该时间存在多个轮次，请明确选择", 409)
         cycle = candidates[0] if candidates else None
-        if cycle and body.cycle_id and str(cycle["cycle_id"]) != str(body.cycle_id):
+        if cycle and cycle_id and str(cycle["cycle_id"]) != str(cycle_id):
             fail("VERSION_CONFLICT", "所选单元已存在其他轮次", 409)
-        if not cycle and body.event_type != "STOCK":
+        if not cycle and body.event_type not in {"STOCK", "OBSERVATION"}:
             fail("DEPENDENCY_NOT_READY", "请先建立本轮放养", 409)
     if cycle and (
         cycle["state"] == "VOIDED"
@@ -850,7 +867,7 @@ AND state<>'VOIDED' AND opened_at<=%s AND (closed_at IS NULL OR closed_at>=%s)""
             fail("CROSS_STATION_TRANSFER_NOT_SUPPORTED", "补苗来源须在同一基地", 422)
     bundle = load_sources(
         tx,
-        cycle["cycle_id"] if cycle else body.cycle_id or "PENDING",
+        cycle["cycle_id"] if cycle else cycle_id or "PENDING",
         unit["station_id"],
         body.occurred_at,
         pending=body,

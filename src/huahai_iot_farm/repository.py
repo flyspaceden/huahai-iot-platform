@@ -569,7 +569,7 @@ l.direction<>'OBSERVATION'
         ws, wp = self.scope_sql("warehouse", "acl_w")
         gs, gp = self.scope_sql("group", "acl_g")
         # 不返回仅部分目标获授权的多资源记录。VOID以原typed事实判断范围。
-        production = f"EXISTS(SELECT 1 FROM farm.record_revisions acl_r JOIN farm.production_event_lines acl_l USING(revision_id) WHERE acl_r.record_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.record_revisions acl_r JOIN farm.production_event_lines acl_l USING(revision_id) JOIN farm.unit_cycles acl_c USING(cycle_id) JOIN farm.production_units acl_u ON acl_u.unit_id=acl_c.unit_id WHERE acl_r.record_id={alias}.record_id AND NOT coalesce(({us}),false))"
+        production = f"EXISTS(SELECT 1 FROM farm.record_revisions acl_r JOIN farm.production_record_locations acl_l USING(revision_id) WHERE acl_r.record_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.record_revisions acl_r JOIN farm.production_record_locations acl_l USING(revision_id) JOIN farm.production_units acl_u ON acl_u.unit_id=acl_l.unit_id WHERE acl_r.record_id={alias}.record_id AND NOT coalesce(({us}),false))"
         inventory = f"EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k WHERE acl_k.record_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k JOIN farm.inventory_line_versions acl_l USING(line_id) JOIN farm.warehouses acl_w ON acl_w.warehouse_id=acl_l.from_warehouse_id OR acl_w.warehouse_id=acl_l.to_warehouse_id WHERE acl_k.record_id={alias}.record_id AND NOT coalesce(({ws}),false)) AND NOT EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k JOIN farm.inventory_line_versions acl_l USING(line_id) JOIN farm.production_units acl_u ON acl_u.unit_id=acl_l.recipient_unit_id WHERE acl_k.record_id={alias}.record_id AND NOT coalesce(({us}),false)) AND NOT EXISTS(SELECT 1 FROM farm.inventory_line_keys acl_k JOIN farm.inventory_line_versions acl_l USING(line_id) JOIN farm.management_groups acl_g ON acl_g.group_id=acl_l.recipient_group_id WHERE acl_k.record_id={alias}.record_id AND NOT coalesce(({gs}),false))"
         allocation = f"EXISTS(SELECT 1 FROM farm.material_allocations acl_a WHERE acl_a.allocation_id={alias}.record_id) AND NOT EXISTS(SELECT 1 FROM farm.material_allocations acl_a JOIN farm.production_units acl_u ON acl_u.unit_id=acl_a.to_unit_id WHERE acl_a.allocation_id={alias}.record_id AND NOT coalesce(({us}),false))"
         photo = f"EXISTS(SELECT 1 FROM farm.photo_records acl_p WHERE acl_p.record_id={alias}.record_id AND acl_p.organization_id={alias}.organization_id)"
@@ -645,15 +645,22 @@ AND b.record_id=%s"""
                 if edit:
                     self.resource("group", a["from_group_id"])
         else:
-            lines = self.all(
-                """SELECT DISTINCT c.unit_id FROM farm.production_event_lines l JOIN farm.unit_cycles c ON
-c.cycle_id=l.cycle_id WHERE l.revision_id=%s""",
-                (row["current_revision_id"],),
-            )
+            if row["record_kind"] == "OBSERVATION":
+                # 观察可更正塘；详情/历史也按列表相同的完整历史塘范围核验。
+                lines = self.all(
+                    """SELECT DISTINCT l.unit_id FROM farm.production_record_locations l
+ JOIN farm.record_revisions r USING(revision_id) WHERE r.organization_id=%s AND r.record_id=%s""",
+                    (self.org, record_id),
+                )
+            else:
+                lines = self.all(
+                    "SELECT DISTINCT unit_id FROM farm.production_record_locations WHERE revision_id=%s",
+                    (row["current_revision_id"],),
+                )
             if not lines and row["operation"] == "VOID":
                 lines = self.all(
-                    """SELECT DISTINCT c.unit_id FROM farm.production_event_lines l JOIN farm.unit_cycles c ON
-c.cycle_id=l.cycle_id JOIN farm.record_revisions r ON r.revision_id=l.revision_id WHERE
+                    """SELECT DISTINCT l.unit_id FROM farm.production_record_locations l
+JOIN farm.record_revisions r ON r.revision_id=l.revision_id WHERE
 r.record_id=%s""",
                     (record_id,),
                 )

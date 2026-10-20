@@ -99,6 +99,53 @@ def change_cycle_start(tx, cycle, revision, when):
     )
 
 
+def observation_reference(previous_unit, previous_cycle, previous_when, unit_id, cycle_id, when):
+    """更正时沿用未改的定位；明确改塘/时间后不被原payload里的旧cycle钉住。"""
+    original_cycle = cycle_id is None or str(cycle_id) == str(previous_cycle)
+    selected_unit = unit_id or (previous_unit if original_cycle else None)
+    if str(selected_unit) == str(previous_unit) and when == previous_when:
+        if not original_cycle:
+            fail("VALIDATION_FAILED", "仅修改备注不能补绑或替换观察的养殖轮次", 422)
+        return selected_unit, previous_cycle, previous_cycle is None
+    return selected_unit, None if original_cycle else cycle_id, False
+
+
+def observation_context(tx, cycle_id, unit_id, when, record_id, old=None):
+    """仅现场观察可没有轮次；原无轮次事实不因后来放苗或仅改备注而倒绑。"""
+    if old:
+        previous = tx.one("SELECT * FROM farm.production_events WHERE revision_id=%s",
+                          (old["current_revision_id"],))
+        previous_unit = previous.get("observation_unit_id") if previous else None
+        if previous and not previous_unit:
+            previous_unit = tx.one("SELECT unit_id FROM farm.unit_cycles WHERE organization_id=%s "
+                                   "AND cycle_id=%s", (tx.org, previous["primary_cycle_id"]))["unit_id"]
+        if previous:
+            if cycle_id and not unit_id and str(cycle_id) != str(previous["primary_cycle_id"]):
+                # cycle-only输入也必须先解析真实目标塘，不能绕过同塘/同时间的不倒绑规则。
+                unit_id = tx.cycle(cycle_id)["unit_id"]
+            unit_id, cycle_id, pinned = observation_reference(
+                previous_unit, previous["primary_cycle_id"], old["occurred_at"], unit_id, cycle_id, when,
+            )
+        else:
+            pinned = False
+        if pinned:
+            unit = tx.resource("unit", unit_id, True)
+            return {"cycle_id": None, "unit_id": unit["unit_id"], "station_id": unit["station_id"]}
+    if cycle_id:
+        return cycle_for(tx, cycle_id, unit_id, when, record_id)
+    unit = tx.resource("unit", unit_id, True)
+    candidates = tx.all(
+        """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
+ AND state<>'VOIDED' AND opened_at<=%s AND (closed_at IS NULL OR closed_at>=%s)
+ ORDER BY opened_at FOR UPDATE""", (tx.org, unit_id, when, when),
+    )
+    if len(candidates) > 1 or (candidates and candidates[0]["state"] == "CONFLICT"):
+        fail("VERSION_CONFLICT", "本单元历史轮次存在冲突，请指定并核对塘期", 409)
+    if candidates:
+        return candidates[0]
+    return {"cycle_id": None, "unit_id": unit["unit_id"], "station_id": unit["station_id"]}
+
+
 DATE_ISSUE_CODES = (
     "EVENT_BEFORE_CYCLE_START", "EVENT_AFTER_CYCLE_END", "CYCLE_START_AFTER_END", "CYCLE_DATE_OVERLAP"
 )
@@ -220,18 +267,21 @@ def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only
             (old["current_revision_id"],),
         )
         primary_id = original_event["primary_cycle_id"] if original_event else None
-    primary = cycle_for(
-        tx,
-        primary_id,
-        primary_unit,
-        body.occurred_at,
-        record_id,
-        body.event_type == "STOCK",
-        close_correction=bool(
-            old and old["record_kind"] == "CLOSE_CYCLE" and body.event_type == "CLOSE_CYCLE"
-        ),
-        opening_correction=bool(old and old["record_kind"] == "STOCK" and body.event_type == "STOCK"),
-    )
+    if body.event_type == "OBSERVATION":
+        primary = observation_context(tx, primary_id, primary_unit, body.occurred_at, record_id, old)
+    else:
+        primary = cycle_for(
+            tx,
+            primary_id,
+            primary_unit,
+            body.occurred_at,
+            record_id,
+            body.event_type == "STOCK",
+            close_correction=bool(
+                old and old["record_kind"] == "CLOSE_CYCLE" and body.event_type == "CLOSE_CYCLE"
+            ),
+            opening_correction=bool(old and old["record_kind"] == "STOCK" and body.event_type == "STOCK"),
+        )
     if old and old["record_kind"] != body.event_type:
         fail("VALIDATION_FAILED", "不能改变记录类型", 422)
     previous_batches = (
@@ -259,7 +309,8 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
     )
     if old:
         reverse(tx, old, body.occurred_at)
-        primary = tx.cycle(primary["cycle_id"], True)
+        if primary["cycle_id"]:
+            primary = tx.cycle(primary["cycle_id"], True)
     record_id, revision = tx.new_revision(
         body.event_type,
         body.occurred_at,
@@ -285,6 +336,8 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
             "extra_values": Jsonb(body.extra_values),
             "note": body.note,
             "alert_standard_id": body.alert_standard_id,
+            "observation_unit_id": primary["unit_id"] if primary["cycle_id"] is None else None,
+            "observation_measurement_basis": body.measurement_basis if primary["cycle_id"] is None else None,
         },
     )
     affected = set(previous_batches)
@@ -468,7 +521,8 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
     elif body.event_type in {"MORTALITY", "HARVEST"}:
         add_line(primary, "OUT", body.count, body.weight_kg, body.measurement_basis)
     else:
-        add_line(primary, "OBSERVATION", None, None, body.measurement_basis)
+        if primary["cycle_id"] is not None:
+            add_line(primary, "OBSERVATION", None, None, body.measurement_basis)
         if body.event_type == "CLOSE_CYCLE":
             if primary["state"] != "OPEN":
                 fail("VERSION_CONFLICT", "本轮已结束或存在关闭冲突", 409)
@@ -491,7 +545,7 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             from .warehouse import add_uses
 
             add_uses(tx, body, primary, revision)
-    for b in effective_links(tx, primary["cycle_id"]):
+    for b in effective_links(tx, primary["cycle_id"]) if primary["cycle_id"] else []:
         affected.add(b["batch_id"])
     for position, asset in enumerate(body.attachments):
         assert_asset(tx, asset)
