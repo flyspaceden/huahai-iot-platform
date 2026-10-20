@@ -9,9 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "38966af"
-OUTPUT = ROOT / "output/water-probe-auto-20261020-r1"
-REMOTE = "/data/releases/huahai-water-probe-auto-20261020-r1"
-BACKUP = "/data/backups/huahai-water-probe-auto-20261020-r1"
+OUTPUT = ROOT / "output/water-probe-auto-20261020-r2"
+REMOTE = "/data/releases/huahai-water-probe-auto-20261020-r2"
+BACKUP = "/data/backups/huahai-water-probe-auto-20261020-r2"
 MAPPER_SHA = "61e9e2dfdb960068961a4b7d4b5a7f92a7378d66b849d42aa5c1c506cb843821"
 BEFORE = {
     "src/huahai_iot_admin/local_template_mapper.py": MAPPER_SHA,
@@ -27,6 +27,26 @@ def sha(raw):
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def runtime_wrapper(manifest_sha):
+    return f"""import json,sys
+from pathlib import Path
+import install_sensor_runtime_release as installer
+installer.SERVICES=('huahai-iot.service','huahai-iot-admin.service')
+installer.TIMERS=()
+installer.ONESHOTS=()
+if '--apply' in sys.argv:
+ Path({BACKUP!r}).mkdir(mode=0o700,exist_ok=True)
+config=installer.ReleaseConfig(stage_src=Path({REMOTE!r}+'/backend/src'),
+ backup_dir=Path({BACKUP!r}+'/runtime'),manifest=Path({REMOTE!r}+'/backend-manifest.json'),
+ manifest_sha256={manifest_sha!r},required_paths=frozenset({list(BEFORE)!r}),wait_seconds=30)
+try:
+ print(json.dumps(installer.install(config,apply='--apply' in sys.argv),sort_keys=True))
+except installer.ReleaseError as error:
+ print(json.dumps({{'status':error.status,'reason':error.code}},sort_keys=True))
+ raise SystemExit(2)
+"""
 
 
 def build():
@@ -54,18 +74,7 @@ def build():
     shutil.copyfile(
         ROOT / "scripts/install_sensor_runtime_release.py", OUTPUT / "install_sensor_runtime_release.py"
     )
-    wrapper = f"""import json,sys
-from pathlib import Path
-import install_sensor_runtime_release as installer
-installer.SERVICES=('huahai-iot-admin.service',)
-installer.TIMERS=()
-installer.ONESHOTS=()
-config=installer.ReleaseConfig(stage_src=Path({REMOTE!r}+'/backend/src'),
- backup_dir=Path({BACKUP!r}+'/runtime'),manifest=Path({REMOTE!r}+'/backend-manifest.json'),
- manifest_sha256={sha(manifest)!r},required_paths=frozenset({list(BEFORE)!r}),wait_seconds=30)
-print(json.dumps(installer.install(config,apply='--apply' in sys.argv),sort_keys=True))
-"""
-    (OUTPUT / "apply_runtime.py").write_text(wrapper)
+    (OUTPUT / "apply_runtime.py").write_text(runtime_wrapper(sha(manifest)))
     dist = ROOT / "admin-web/dist/api"
     files = sorted(path for path in dist.rglob("*") if path.is_file())
     assert len(files) == 8 and 'content="api"' in (dist / "index.html").read_text()
