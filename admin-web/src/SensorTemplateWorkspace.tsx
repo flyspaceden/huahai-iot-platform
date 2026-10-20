@@ -6,6 +6,7 @@ import type { Gateway, ProtocolMetric, Station } from './types'
 import type { SensorOutput, SensorTemplate } from './SensorConfigurationWorkspace'
 import SensorDocumentUploader from './SensorDocumentUploader'
 import SensorReadProbe, { type ProbeSelection } from './SensorReadProbe'
+import type { Connection } from './sensorOnboardingTask'
 import './sensor-configuration.css'
 
 type Evidence = { evidence_id: string; kind: string; source_ref: string; sha256: string; locator: string; excerpt: string }
@@ -33,8 +34,17 @@ const id = () => crypto.randomUUID()
 const hashText = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map(n => n.toString(16).padStart(2, '0')).join('')
 const describeError = (error: unknown) => {
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
+  if (/DRAFT_SAMPLE_REQUIRED|DRAFT_SAMPLE_BLOCK_MISSING/.test(code)) return '每个读取块都需要样例。请只读试采、采用样例并保存草稿后再发布。'
+  if (/SAMPLE_FRAME|TEMPLATE_INVALID/.test(code)) return '样例或候选规则未通过校验。请核对原始报文 CRC、读取块、字节顺序与倍率，再试采并保存。'
   return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : `操作未完成，请核对来源、指标定义及样例报文。${code ? `（${code}）` : ''}`
 }
+// Only these exact, known parser reminders have a guided acknowledgment.
+// Unknown issues (CRC, units, missing definitions, etc.) remain hard blockers.
+const reviewReminders = new Set([
+  '本地已预填候选读取规则，未调用模型；发布前须核对原文并用现场回复验证。',
+  '只生成03/04读取候选；补偿设定值不作为实测指标，不执行改址、调零或标定。',
+  '型号名称按上传文件名预填，须核对传感器实物铭牌。',
+])
 export function usableTemplate(value: unknown): SensorTemplate | undefined {
   if (!value || typeof value !== 'object') return undefined
   const item = value as SensorTemplate
@@ -81,7 +91,7 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
 
 function InlineReview({ children, onClose }: { children: ReactNode; title: string; onClose: () => void }) { return <div className="onboarding-review"><button className="text-button" onClick={onClose}>返回说明书与型号选择</button>{children}</div> }
 
-export function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone, onPublished, inline = false }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void; onPublished: (templateKey: string) => void; inline?: boolean }) {
+export function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone, onPublished, inline = false, connection, onSavedDraft }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void; onPublished: (templateKey: string) => void; inline?: boolean; connection?: Connection; onSavedDraft?: (draft: Draft) => void }) {
   const base = usableTemplate(draft?.candidate) ?? published?.template
   const templateId = useRef(base?.template_id ?? draft?.template_id ?? id())
   const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
@@ -89,6 +99,13 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
   const [source, setSource] = useState(draft?.source_ref ?? base?.source_ref ?? '')
   const [evidence, setEvidence] = useState(draft?.evidence.find(item => item.kind === 'MANUAL' && 'locator' in item && item.locator === '操作人核对记录')?.excerpt ?? '')
   const [issues, setIssues] = useState(draft?.unresolved_issues.join('\n') ?? '')
+  const reminders = useRef((draft?.unresolved_issues ?? []).filter(issue => reviewReminders.has(issue))).current
+  const acknowledge = (issue: string, checked: boolean) => {
+    edit()
+    setIssues(current => [...new Set([...current.split('\n').filter(v => v !== issue), ...(checked ? [] : [issue])])].filter(Boolean).join('\n'))
+    const record = `已人工核对：${issue}`
+    setEvidence(current => [...current.split('\n').filter(v => v !== record), ...(checked ? [record] : [])].filter(Boolean).join('\n'))
+  }
   const [blocks, setBlocks] = useState<Block[]>(base?.blocks ?? [{ block_id: 'read-1', function: 3, start: 0, count: 2 }])
   const [outputs, setOutputs] = useState<SensorOutput[]>(base?.outputs ?? [])
   const ranges = rangeOptions(draft?.candidate).filter(range => outputs.some(output => output.channel_key === range.channel_key))
@@ -126,14 +143,18 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
   const edit = () => { setDirty(true); setConfirmed(false); nonce.current = id(); evidenceId.current = id() }
   const version = draft?.candidate?.version ?? (published ? published.template.version + 1 : 1)
   const captureProbe = async (probe: ProbeSelection, blockId: string) => {
-    const evidence_id = id()
-    const digest = await hashText(probe.raw)
-    const observed = probe.observedAtMs === null ? '采样时间待核对' : new Date(probe.observedAtMs).toISOString()
-    const locator = `盒子 ${probe.gatewayId} · 总线 ${probe.busId} · 地址 ${probe.address} · ${observed}`.slice(0, 256)
-    edit()
-    setProbeEvidence(current => [...current, { evidence_id, kind: 'RAW_FRAME', source_ref: `diagnostic-read:${probe.requestId}`, sha256: digest, locator, excerpt: probe.raw }])
-    setSampleSources(current => ({ ...current, [blockId]: evidence_id }))
-    setSamples(current => ({ ...current, [blockId]: probe.raw }))
+    if (locked.current) throw new Error('REVIEW_BUSY')
+    locked.current = true; setBusy(true)
+    try {
+      const evidence_id = id()
+      const digest = await hashText(probe.raw)
+      const observed = probe.observedAtMs === null ? '采样时间待核对' : new Date(probe.observedAtMs).toISOString()
+      const locator = `盒子 ${probe.gatewayId} · 总线 ${probe.busId} · 地址 ${probe.address} · ${observed}`.slice(0, 256)
+      edit()
+      setProbeEvidence(current => [...current, { evidence_id, kind: 'RAW_FRAME', source_ref: `diagnostic-read:${probe.requestId}`, sha256: digest, locator, excerpt: probe.raw }])
+      setSampleSources(current => ({ ...current, [blockId]: evidence_id }))
+      setSamples(current => ({ ...current, [blockId]: probe.raw }))
+    } finally { locked.current = false; setBusy(false) }
   }
   const saveDraft = async () => {
     if (locked.current) return
@@ -151,11 +172,11 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
       const result = saved
         ? await adminApi.mutate<Draft>(`/sensor-model-templates/drafts/${saved.draft_id}`, 'PATCH', { ...payload, expected_revision: saved.revision }, { idempotencyKey: nonce.current })
         : await adminApi.mutate<Draft>('/sensor-model-templates/drafts', 'POST', payload, { idempotencyKey: nonce.current })
-      setSaved(result); setProbeEvidence([]); setDirty(false); setConfirmed(false)
+      setSaved(result); setProbeEvidence([]); setDirty(false); setConfirmed(false); onSavedDraft?.(result)
     } catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
   }
   const publish = async () => {
-    if (!saved || dirty || !confirmed || pendingRanges.length || locked.current) return
+    if (!saved || dirty || !confirmed || pendingRanges.length || !samplesReady || locked.current) return
     locked.current = true; setBusy(true); setError('')
     try { const result = await adminApi.mutate<{ template_id: string; version: number }>(`/sensor-model-templates/drafts/${saved.draft_id}/publish`, 'POST', { expected_revision: saved.revision, confirmed: true }, { idempotencyKey: nonce.current + '-publish' }); onPublished(`${result.template_id}:${result.version}`) }
     catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
@@ -194,9 +215,13 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
     }
     return `指标 ${output.metric_code}`
   }
-  const publishBlocker = busy ? '正在处理，请等待结果。' : pendingRanges.length ? '先确认实物量程；不知道时请保存草稿并向厂家核实，不会猜测倍率。' : dirty && (!manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()) ? '展开“核对和修改协议字段”，补齐厂家、型号、来源和操作人核对依据，再保存草稿。' : dirty ? '先保存修改，再核对样例解码结果。' : !saved ? '先保存草稿。' : issues.trim() ? '仍有待解决问题；核对原文后逐项处理，不能直接发布。' : !confirmed ? '确认已核对协议、倍率和样例后才可发布。' : ''
+  const samplesReady = !!saved && blocks.every(block => saved.sample_frames.some(frame => frame.block_id === block.block_id && saved.sample_preview?.some(preview => preview.sample_id === frame.sample_id && preview.status === 'DECODED')))
+  const hardIssues = issues.split('\n').filter(issue => issue.trim() && !reviewReminders.has(issue) && !ranges.some(range => range.issue === issue))
+  const publishBlocker = busy ? '正在处理，请等待结果。' : pendingRanges.length ? '先确认实物量程；不知道时请保存草稿并向厂家核实，不会猜测倍率。' : issues.trim() ? '仍有待解决问题；请完成上面的人工核对，实际协议错误需在协议字段中修正。' : dirty && (!manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()) ? '补齐厂家、型号、来源和操作人核对依据，再保存草稿。' : dirty ? '先保存修改，再核对样例解码结果。' : !saved ? '先保存草稿。' : !samplesReady ? '尚无通过校验的完整样例。请为每个读取块只读试采、采用样例并保存草稿。' : !confirmed ? '确认已核对协议、倍率和样例后才可发布。' : ''
   return <Wrapper title="核对传感器读取模板" onClose={() => { if (!busy && (!inline || !dirty || window.confirm('有未保存的核对修改。返回会放弃这些修改，已保存的草稿和原文仍保留。确定返回？'))) onClose() }}>
-    {inline ? <section className="onboarding-result" aria-label="当前识别结果"><h2>{modelName || '型号待确认'}</h2><p>{outputs.length ? `已整理 ${outputs.length} 个测量指标，请先核对以下指标。` : '尚未生成完整指标规则。请对照原文补齐，不会自动发布。'}</p>{outputs.length > 0 && <ul>{outputs.map(output => <li key={output.channel_key}>{outputLabel(output)}{output.unit && `（${output.unit}）`}</li>)}</ul>}{issues.trim() && <details open><summary>待解决 {issues.split('\n').filter(v => v.trim()).length} 项问题</summary><ul>{issues.split('\n').filter(v => v.trim()).map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}</section> : <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>}
+    {inline ? <section className="onboarding-result" aria-label="当前识别结果"><h2>{modelName || '型号待确认'}</h2><p>{outputs.length ? `已整理 ${outputs.length} 个测量指标，请先核对以下指标。` : '尚未生成完整指标规则。请对照原文补齐，不会自动发布。'}</p>{outputs.length > 0 && <ul>{outputs.map(output => <li key={output.channel_key}>{outputLabel(output)}{output.unit && `（${output.unit}）`}</li>)}</ul>}{hardIssues.length > 0 && <div role="alert"><strong>需修正 {hardIssues.length} 项协议问题</strong><ul>{hardIssues.map((issue, index) => <li key={index}>{issue}</li>)}</ul><button className="secondary" onClick={() => setProtocolOpen(true)}>查看需修正字段</button></div>}</section> : <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>}
+    {inline && <fieldset className="collection-fields" disabled={busy} onChange={edit}><legend>核对实物信息</legend><label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label><label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label><label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} placeholder="可填写核对依据；下方勾选项也会自动保留人工确认记录" /></label></fieldset>}
+    {reminders.length > 0 && <section className="onboarding-review-checks" aria-label="人工核对清单"><h2>请逐项确认</h2><p>这些是人工核对项，不需要进入协议详情删除文字。勾选会保留核对记录；量程与样例校验仍须通过。</p>{reminders.map(issue => <label className="confirm-line" key={issue}><input type="checkbox" disabled={busy} checked={!issues.split('\n').includes(issue)} onChange={e => acknowledge(issue, e.target.checked)} />{issue}</label>)}</section>}
     {ranges.length > 0 && <section className="boundary-note" aria-label="实物量程核对"><h2>先确认这只探头的量程</h2><p>同一份说明书包含多个量程。按铭牌或厂家确认选择，系统自动填写倍率；这里不会修改探头硬件量程、地址或标定。</p>{ranges.map(range => {
       const selected = range.options.find(option => option.value === rangeSelections[range.channel_key] && outputs.find(output => output.channel_key === range.channel_key)?.scale === option.scale)
       return <div key={range.channel_key}><label>{range.label}<select disabled={busy} value={selected?.value ?? ''} onChange={event => selectRange(range, event.target.value)}><option value="">尚未确认，请选择</option>{range.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>{selected ? <p role="status">已选择 {selected.label}，解码倍率为 {selected.scale}；请继续核对现场试采结果。</p> : <p role="status">量程待确认，暂停试采解码和发布。可先保存草稿，不要按当前读数反推量程。</p>}<small>依据：说明书第 {range.page} 页寄存器说明。</small></div>
@@ -220,10 +245,10 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
     {recognized.length > 0 && <section aria-label="本地识别信息"><h2>从说明书整理的信息</h2><p>以下是原文候选信息，不是已发布配置。请对照来源，在下面的采集规则中修改、增加或移除指标。</p><div className="table-frame"><table><thead><tr><th>信息项</th><th>识别内容</th><th>来源</th></tr></thead><tbody>{recognized.map((field, index) => <tr key={index}><td>{field.label}</td><td>{field.value}</td><td><details><summary>来源位置 {field.page}</summary>{field.source}</details>{sourceDocuments.length === 1 && sourceTypes[sourceDocuments[0]] === 'application/pdf' && <button className="text-button" onClick={() => { setSourcePages(current => ({ ...current, [sourceDocuments[0]]: field.page })); setOpenSource(sourceDocuments[0]) }}>查看 PDF 第 {field.page} 页</button>}</td></tr>)}</tbody></table></div></section>}
     {!!draft?.evidence.length && <details><summary>查看保留的原文摘录</summary>{draft.evidence.map((item, index) => <p key={item.evidence_id ?? index}>{item.excerpt}</p>)}</details>}
     <details open={protocolOpen} onToggle={event => setProtocolOpen(event.currentTarget.open)}><summary>核对和修改协议字段</summary><p>寄存器起始地址为零基地址；它不是探头的 RS485 通信地址。</p><fieldset className="collection-fields" disabled={busy} onChange={edit}>
-      <label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label>
-      <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label>
+      {!inline && <><label>厂家<input value={manufacturer} maxLength={128} onChange={e => setManufacturer(e.target.value)} /></label>
+      <label>型号<input value={modelName} maxLength={128} onChange={e => setModelName(e.target.value)} /></label></>}
       <label>说明书来源与页码<input value={source} maxLength={512} onChange={e => setSource(e.target.value)} placeholder="例如：USR-SS010-TH 说明书第2页" /></label>
-      <label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} /></label>
+      {!inline && <label>原文摘录与核对依据<textarea value={evidence} maxLength={2048} onChange={e => setEvidence(e.target.value)} /></label>}
       {blocks.map((block, index) => <fieldset key={block.block_id}><legend>读取块 {index + 1}</legend><label>功能码<select value={block.function} onChange={e => blockChange(index, 'function', Number(e.target.value))}><option value={3}>03 读取保持寄存器</option><option value={4}>04 读取输入寄存器</option></select></label><label>报文起始地址（零基）<input type="number" min={0} max={65535} value={block.start} onChange={e => blockChange(index, 'start', Number(e.target.value))} /></label><label>寄存器数量<input type="number" min={1} max={125} value={block.count} onChange={e => blockChange(index, 'count', Number(e.target.value))} /></label><label>完整原始回复（含地址与CRC）<input value={samples[block.block_id] ?? ''} maxLength={512} onChange={e => { edit(); setSamples(current => ({ ...current, [block.block_id]: e.target.value })); setSampleSources(current => { const next = { ...current }; delete next[block.block_id]; return next }) }} placeholder="01 03 04 …" /></label>{!inline && <SensorReadProbe block={block} gateways={gateways} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} metrics={metrics} disabledReason={pendingRanges.length ? '先确认实物量程，再检测连接与解码。' : undefined} onFrame={probe => { void captureProbe(probe, block.block_id) }} />}</fieldset>)}
       <button className="secondary" type="button" disabled={blocks.length >= 32} onClick={() => { edit(); setBlocks(current => [...current, { block_id: `read-${current.length + 1}`, function: 3, start: 0, count: 1 }]) }}>增加读取块</button>
       {outputs.map((output, index) => <fieldset key={output.channel_key}><legend>测量指标 {index + 1} · {outputLabel(output)}</legend><label>平台指标<select value={output.metric_code} onChange={e => { const metric = metrics.find(m => m.code === e.target.value); outputChange(index, { metric_code: Number(e.target.value), unit: metric?.unit ?? '' }) }}><option value={0}>请选择指标</option>{metrics.map(metric => <option key={metric.code} value={metric.code}>{metric.name}（{metric.unit}）</option>)}</select></label>
@@ -235,11 +260,11 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
       <button className="secondary" type="button" disabled={outputs.length >= 64} onClick={() => { edit(); setOutputs(current => [...current, { channel_key: `channel-${id()}`, metric_code: 0, unit: '', block_id: blocks[0].block_id, register_offset: 0, data_type: 'u16', byte_order: 'AB', scale: 1, offset: 0, reject_negative: false }]) }}>增加测量指标</button>
       <label>尚未解决的问题（一行一项）<textarea value={issues} maxLength={4000} onChange={e => setIssues(e.target.value)} placeholder="例如：说明书的湿度单位有两种写法，待确认" /></label>
     </fieldset></details>
-    {inline && <section className="onboarding-detection"><h2>检测连接，核对实际读数</h2><p>只读试采不会改探头地址，也不会开始正式采集。协议字段正确后，获取样例并保存草稿。</p>{blocks.map(block => <SensorReadProbe key={block.block_id} block={block} gateways={gateways} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} metrics={metrics} disabledReason={pendingRanges.length ? '先确认实物量程，再检测连接与解码。' : undefined} onFrame={probe => { void captureProbe(probe, block.block_id) }} />)}</section>}
+    {inline && <section className="onboarding-detection"><h2>检测连接，核对实际读数</h2><p>只读试采不会改探头地址，也不会开始正式采集。协议字段正确后，获取样例并保存草稿。</p>{blocks.map(block => <SensorReadProbe key={block.block_id} block={block} gateways={gateways} connection={connection} candidate={{ template_id: templateId.current, version, source_ref: source, blocks, outputs }} metrics={metrics} disabledReason={pendingRanges.length ? '先确认实物量程，再检测连接与解码。' : undefined} onFrame={probe => captureProbe(probe, block.block_id)} />)}</section>}
     {saved && !dirty && <><p role="status">草稿已保存，尚未发布。版本 {saved.revision}。</p>{saved.sample_preview && <section className="boundary-note"><strong>样例报文解码预览（不是实时采样）</strong>{saved.sample_preview.map((sample, index) => <p key={sample.sample_id ?? index}>{sample.status === 'DECODED' ? Object.entries(sample.values ?? {}).map(([channel, value]) => { const output = outputs.find(item => item.channel_key === channel); return `${metrics.find(metric => Number(metric.code) === output?.metric_code)?.name ?? channel}：${value} ${output?.unit ?? ''}` }).join('；') : `样例未通过校验：${sample.reason_code ?? '待补齐'}`}</p>)}</section>}</>}{error && <p role="alert" className="form-error">{error}</p>}
-    <label className="confirm-line"><input type="checkbox" disabled={busy || dirty || !saved || pendingRanges.length > 0 || !!issues.trim()} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对原文、地址、单位、倍率和样例；知道发布不代表完成现场标定。</label>
+    <label className="confirm-line"><input type="checkbox" disabled={busy || dirty || !saved || !samplesReady || pendingRanges.length > 0 || !!issues.trim()} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对原文、地址、单位、倍率和样例；知道发布不代表完成现场标定。</label>
     {saved?.status === 'DRAFT' && <details><summary>不再使用这份草稿</summary><p>作废后不能继续编辑或发布；原文、证据与历史记录保留，不影响已经发布的设备配置。</p><label><input type="checkbox" disabled={busy} checked={discardConfirmed} onChange={e => setDiscardConfirmed(e.target.checked)} />确认作废当前草稿，放弃未保存的修改</label><button className="secondary" disabled={busy || !discardConfirmed} onClick={() => { void discard() }}>作废草稿</button></details>}
-    <div className="mutation-footer"><button className="secondary" disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>{busy ? '正在处理…' : '保存草稿'}</button><button className="primary" disabled={busy || dirty || !saved || !confirmed || pendingRanges.length > 0 || !!issues.trim()} onClick={() => { void publish() }}>确认并发布模板</button></div>
+    <div className="mutation-footer"><button className="secondary" disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>{busy ? '正在处理…' : '保存草稿'}</button><button className="primary" disabled={busy || dirty || !saved || !samplesReady || !confirmed || pendingRanges.length > 0 || !!issues.trim()} onClick={() => { void publish() }}>确认并发布模板</button></div>
     {publishBlocker && <p className="help" role="status">下一步：{publishBlocker}</p>}
   </Wrapper>
 }

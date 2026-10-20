@@ -17,7 +17,9 @@ export type Point = { point_id: string; name: string }
 export type PublishedModel = { organization_id: string; model_name: string; template: SensorTemplate }
 export type Reading = { channel_id: string; point_id: string; asset_id: string; value: number; unit: string; observed_at_ms: number; quality: string; calibration_state: string; config_revision: number; binding_revision: number }
 export type RuntimeStatus = { app_version: string | null; queue_pending: number | null; clock_valid: boolean | null; reported_at: string | null; channels: Array<{ channel_id: string; status: string; error_code?: string; reported_at?: string }> }
-type Edit = { configuration: CollectionConfig; revision: number; device?: PhysicalSensor; initialAddress?: number }
+type Edit = { configuration: CollectionConfig; revision: number; device?: PhysicalSensor; initialAddress?: number; initialPointId?: string; initialBusId?: string }
+type InstallationPreview = { target: CollectionConfig; added: string[]; changed: string[]; removed: string[] }
+export type InstallationCheckpoint = { assetId: string; requestKey: string; revision: number; pointId: string; newPoint: string; busId: string; address: number; interval: number; enabled: boolean; selected: string[]; preview: InstallationPreview | null }
 const key = () => crypto.randomUUID()
 const templateKey = (template: SensorTemplate) => `${template.template_id}:${template.version}`
 const statusText: Record<string, string> = { NOT_CONFIGURED: '尚未配置', WAITING_DEVICE: '等待设备同步', OFFERED: '已发送配置', APPLIED: '设备已生效', FAILED: '同步失败', APPLIED_WITH_WARNINGS: '已生效，部分采集异常' }
@@ -169,26 +171,30 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
 
 function InlineInstallation({ children }: { children: ReactNode; title: string; onClose: () => void }) { return <div className="onboarding-installation">{children}</div> }
 
-export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved, inline = false }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: (assetId: string) => void; inline?: boolean }) {
+export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved, inline = false, checkpoint, onCheckpoint, fixedContext = false }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: (assetId: string) => void; inline?: boolean; checkpoint?: InstallationCheckpoint; onCheckpoint?: (value: InstallationCheckpoint) => void; fixedContext?: boolean }) {
   const original = edit.device
   const preferred = models.find(model => templateKey(model.template) === preferredTemplateKey)
   const [modelKey, setModelKey] = useState(original ? templateKey(original.template) : preferred ? preferredTemplateKey : '')
-  const [pointId, setPointId] = useState(original?.point_id ?? '')
-  const [newPoint, setNewPoint] = useState('')
+  const [pointId, setPointId] = useState(checkpoint?.pointId ?? original?.point_id ?? edit.initialPointId ?? '')
+  const [newPoint, setNewPoint] = useState(checkpoint?.newPoint ?? '')
   const [createdPoints, setCreatedPoints] = useState<Point[]>([])
-  const [address, setAddress] = useState(original?.modbus_address ?? edit.initialAddress ?? 1)
-  const [interval, setInterval] = useState(original?.interval_seconds ?? 30)
-  const [enabled, setEnabled] = useState(original?.enabled ?? true)
-  const [selected, setSelected] = useState<string[]>(original?.channels.filter(c => c.enabled).map(c => c.channel_key) ?? preferred?.template.outputs.map(o => o.channel_key) ?? [])
-  const [busId, setBusId] = useState(original?.bus_id ?? edit.configuration.buses[0].bus_id)
+  const [address, setAddress] = useState(checkpoint?.address ?? original?.modbus_address ?? edit.initialAddress ?? 1)
+  const [interval, setInterval] = useState(checkpoint?.interval ?? original?.interval_seconds ?? 30)
+  const [enabled, setEnabled] = useState(checkpoint?.enabled ?? original?.enabled ?? true)
+  const [selected, setSelected] = useState<string[]>(checkpoint?.selected ?? original?.channels.filter(c => c.enabled).map(c => c.channel_key) ?? preferred?.template.outputs.map(o => o.channel_key) ?? [])
+  const [busId, setBusId] = useState(checkpoint?.busId ?? original?.bus_id ?? edit.initialBusId ?? edit.configuration.buses[0].bus_id)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [preview, setPreview] = useState<{ target: CollectionConfig; added: string[]; changed: string[]; removed: string[] } | null>(null)
-  const stableAsset = useRef(original?.asset_id ?? key())
-  const requestKey = useRef(key())
+  const [preview, setPreview] = useState<InstallationPreview | null>(checkpoint?.preview ?? null)
+  const stableAsset = useRef(checkpoint?.assetId ?? original?.asset_id ?? key())
+  const requestKey = useRef(checkpoint?.requestKey ?? key())
+  const baseRevision = useRef(checkpoint?.preview ? checkpoint.revision : edit.revision)
   const lock = useRef(false)
   const template = models.find(m => templateKey(m.template) === modelKey)?.template ?? (original && templateKey(original.template) === modelKey ? original.template : undefined)
   const invalidated = () => { setPreview(null); setError(''); requestKey.current = key() }
+  const checkpointCallback = useRef(onCheckpoint)
+  checkpointCallback.current = onCheckpoint
+  useEffect(() => { checkpointCallback.current?.({ assetId: stableAsset.current, requestKey: requestKey.current, revision: baseRevision.current, pointId, newPoint, busId, address, interval, enabled, selected, preview }) }, [pointId, newPoint, busId, address, interval, enabled, selected, preview])
   const createPoint = async () => {
     if (lock.current || !newPoint.trim()) return
     lock.current = true; setBusy(true); setError('')
@@ -198,7 +204,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     } catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
   }
   const buildPreview = async () => {
-    if (lock.current || !template) return
+    if (lock.current || !template || preview) return
     lock.current = true; setBusy(true); setError('')
     try {
       const targetPoint = pointId
@@ -210,14 +216,15 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
       })
       const device: PhysicalSensor = { asset_id: stableAsset.current, point_id: targetPoint, bus_id: busId, modbus_address: address, interval_seconds: interval, enabled, template, channels }
       const target = { ...edit.configuration, devices: original ? edit.configuration.devices.map(d => d.asset_id === original.asset_id ? device : d) : [...edit.configuration.devices, device] }
-      const result = await adminApi.mutate<{ added: string[]; changed: string[]; removed: string[] }>(`/gateways/${gatewayId}/configuration/preview`, 'POST', { desired: target, expected_revision: edit.revision }, { idempotencyKey: requestKey.current + '-preview' })
+      baseRevision.current = edit.revision
+      const result = await adminApi.mutate<{ added: string[]; changed: string[]; removed: string[] }>(`/gateways/${gatewayId}/configuration/preview`, 'POST', { desired: target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current + '-preview' })
       setPreview({ target, ...result })
     } catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
   }
   const save = async () => {
     if (!preview || lock.current) return
     lock.current = true; setBusy(true); setError('')
-    try { await adminApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: preview.target, expected_revision: edit.revision }, { idempotencyKey: requestKey.current }); onSaved(stableAsset.current) }
+    try { await adminApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: preview.target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current }); onSaved(stableAsset.current) }
     catch (reason) {
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
       const admissionRejected = ['CONFIG_METRIC_STATION_MISMATCH', 'CONFIG_METRIC_UNAVAILABLE', 'CONFIG_METRIC_UNIT_MISMATCH'].includes(code)
@@ -227,15 +234,15 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
   }
   const Wrapper = inline ? InlineInstallation : AssetDialog
   const addressConflict = enabled && edit.configuration.devices.some(d => d.enabled && d.asset_id !== original?.asset_id && d.bus_id === busId && d.modbus_address === address)
-  const blocker = !template ? '先选择已发布型号。' : !pointId || pointId === 'new' ? '先选择安装测点，或填写名称并创建测点档案。' : !selected.length ? '至少选择一个采集指标。' : !Number.isInteger(address) || address < 1 || address > 247 ? '填写 1–247 的实际通信地址。' : addressConflict ? '该总线地址已被另一只探头配置占用；请核对实际地址，必要时使用单探头改地址工具。' : !Number.isInteger(interval) || interval < 10 || interval > 86400 ? '采样周期应为 10–86400 秒。' : ''
+  const blocker = !template ? '先选择已发布型号。' : !pointId || pointId === 'new' || (fixedContext && !points.some(p => p.point_id === pointId)) ? '先选择安装测点，或填写名称并创建测点档案。' : !edit.configuration.buses.some(b => b.bus_id === busId) ? '总线配置已变化，请重新核对安装信息。' : !selected.length ? '至少选择一个采集指标。' : !Number.isInteger(address) || address < 1 || address > 247 ? '填写 1–247 的实际通信地址。' : addressConflict ? '该总线地址已被另一只探头配置占用；请核对实际地址，必要时使用单探头改地址工具。' : !Number.isInteger(interval) || interval < 10 || interval > 86400 ? '采样周期应为 10–86400 秒。' : ''
   return <Wrapper title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
     <p className="boundary-note">一个探头可以有多个指标。这里只改变盒子的读取配置，不修改传感器内部地址。</p>
     <fieldset disabled={busy} className="collection-fields" onChange={invalidated}>
-      <label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · v{m.template.version}</option>)}</select></label>
-      <label>安装测点<select value={pointId} onChange={e => setPointId(e.target.value)}><option value="">请选择测点</option>{[...points, ...createdPoints.filter(p => !points.some(old => old.point_id === p.point_id))].map(p => <option key={p.point_id} value={p.point_id}>{p.name}</option>)}{original && !points.some(p => p.point_id === original.point_id) && <option value={original.point_id}>原测点（{original.point_id}）</option>}<option value="new">新建测点</option></select></label>
+      {!fixedContext && <><label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · v{m.template.version}</option>)}</select></label>
+      <label>安装测点<select value={pointId} onChange={e => setPointId(e.target.value)}><option value="">请选择测点</option>{[...points, ...createdPoints.filter(p => !points.some(old => old.point_id === p.point_id))].map(p => <option key={p.point_id} value={p.point_id}>{p.name}</option>)}{original && !points.some(p => p.point_id === original.point_id) && <option value={original.point_id}>原测点（{original.point_id}）</option>}<option value="new">新建测点</option></select></label></>}
       {pointId === 'new' && <><label>新测点名称<input maxLength={120} value={newPoint} onChange={e => setNewPoint(e.target.value)} placeholder="例如：一号棚东侧" /></label><p className="help">测点是独立档案，创建后可以重复使用；不会开始采集。</p><button className="secondary" type="button" disabled={busy || !newPoint.trim()} onClick={() => { void createPoint() }}>创建测点档案</button></>}
-      <label>RS485 总线<select value={busId} onChange={e => setBusId(e.target.value)}>{edit.configuration.buses.map(bus => <option key={bus.bus_id} value={bus.bus_id}>{bus.bus_id} · {bus.baudrate} / 8{bus.parity}{bus.stop_bits}</option>)}</select></label>
-      <label>传感器实际地址<input type="number" min={1} max={247} value={address} onChange={e => setAddress(Number(e.target.value))} /></label>
+      {!fixedContext && <><label>RS485 总线<select value={busId} onChange={e => setBusId(e.target.value)}>{edit.configuration.buses.map(bus => <option key={bus.bus_id} value={bus.bus_id}>{bus.bus_id} · {bus.baudrate} / 8{bus.parity}{bus.stop_bits}</option>)}</select></label>
+      <label>传感器实际地址<input type="number" min={1} max={247} value={address} onChange={e => setAddress(Number(e.target.value))} /></label></>}
       <label>采样周期（秒）<input type="number" min={10} max={86400} value={interval} onChange={e => setInterval(Number(e.target.value))} /></label>
       <label className="confirm-line"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />启用此实体的采集</label>
       <fieldset><legend>采集指标</legend>{template?.outputs.map(output => <label key={output.channel_key} className="confirm-line"><input type="checkbox" checked={selected.includes(output.channel_key)} onChange={e => setSelected(current => e.target.checked ? [...current, output.channel_key] : current.filter(v => v !== output.channel_key))} />{metrics.find(m => Number(m.code) === output.metric_code)?.name ?? `指标 ${output.metric_code}`}（{output.unit}）</label>)}</fieldset>
@@ -243,6 +250,6 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     {error && <p role="alert" className="form-error">{error}</p>}
     {preview && <div className="boundary-note"><strong>变更核对</strong><p>新增 {preview.added.length} 台，修改 {preview.changed.length} 台，移除 {preview.removed.length} 台。</p><p>目标基于版本 {edit.revision}。设备离线时会等待联网；配置保存不代表探头已读取成功。</p></div>}
     {blocker && <p className="help" role="status">下一步：{blocker}</p>}
-    <div className="mutation-footer"><button className="secondary" disabled={busy} onClick={onClose}>{inline ? '返回型号选择' : '取消'}</button><button className={inline ? 'primary' : 'secondary'} disabled={busy || !!blocker} onClick={() => { void buildPreview() }}>{busy ? '检查变更中…' : '检查变更'}</button><button className="primary" disabled={busy || !preview || !!blocker} onClick={() => { void save() }}>{busy ? '保存并同步中…' : '保存并同步'}</button></div>
+    <div className="mutation-footer"><button className="secondary" disabled={busy} onClick={onClose}>{inline ? '返回型号选择' : '取消'}</button><button className={inline ? 'primary' : 'secondary'} disabled={busy || !!blocker || !!preview} onClick={() => { void buildPreview() }}>{busy ? '检查变更中…' : '检查变更'}</button><button className="primary" disabled={busy || !preview || !!blocker} onClick={() => { void save() }}>{busy ? '保存并同步中…' : '保存并同步'}</button></div>
   </Wrapper>
 }

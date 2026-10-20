@@ -61,6 +61,26 @@ it('超过单次试读上限的读取块不会提交', () => {
   expect(mutate).not.toHaveBeenCalled()
 })
 
+it('uses the task gateway, bus and address without asking again; adoption feedback waits for evidence', async () => {
+  vi.useFakeTimers()
+  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/configuration')
+    ? { desired_revision: 1, reported_revision: 1, payload: JSON.stringify({ buses: [{ bus_id: 'other' }, { bus_id: 'rs485-1' }] }) }
+    : { request_id: 'r7', status: 'OK', raw_frame_hex: '070306007b02bc00faaec0', observed_at_ms: 1800000000000 }))
+  mutate.mockResolvedValue({ request_id: 'r7', values: { temperature: 25 } })
+  let adopt!: () => void
+  const onFrame = vi.fn(() => new Promise<void>(resolve => { adopt = resolve }))
+  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={{ gatewayId: 'gateway-1', busId: 'rs485-1', address: 7 }} onFrame={onFrame} />)
+  expect(screen.queryByLabelText('采集盒子')).not.toBeInTheDocument()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '只读试采一次' })); await Promise.resolve() })
+  expect(mutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-1', address: 7 })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  fireEvent.click(screen.getByRole('button', { name: '核对后填入样例' }))
+  expect(screen.getByRole('button', { name: '正在保留样例证据…' })).toBeDisabled()
+  await act(async () => adopt())
+  expect(screen.getByRole('button', { name: '已采用此样例，请保存草稿' })).toBeDisabled()
+  expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ address: 7, gatewayId: 'gateway-1' }))
+})
+
 it('协议字段变化后不接受旧请求回复作为新规则样例', async () => {
   vi.useFakeTimers()
   read.mockResolvedValue({ desired_revision: 1, reported_revision: 1, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) })

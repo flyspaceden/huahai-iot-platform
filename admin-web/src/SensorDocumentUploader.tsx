@@ -6,6 +6,7 @@ type BatchRow = { batch_id: string; revision: number; item_count: number; latest
 type Job = { job_id: string; document_id?: string; batch_id?: string; status: string; draft_id?: string | null; draft_payload?: Record<string, unknown> | null; error_code?: string | null; reused?: boolean }
 type LocalParseSummary = { source_kind: 'PDF' | 'DOCX'; page_count: number; table_count: number; unreadable_pages: number[]; truncated: boolean; mapped_output_count?: number; recognized_field_count?: number }
 export type LocalParseResult = { draft_id: string; revision: number; processing_mode: 'LOCAL_TEXT'; parse_summary: LocalParseSummary }
+export type DocumentCheckpoint = { organizationId: string; ids: string[]; parseKeys: Array<[string, string]>; extractionKeys: Array<[string, string]> }
 type Page = { file: File; key: string }
 const fileBase64 = (file: File) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(new Error('file read failed')); reader.readAsDataURL(file) })
 const jobText: Record<string, string> = { PENDING: '等待识别', RUNNING: '正在识别', SUCCEEDED: '候选草稿已生成，待人工核对', FAILED: '识别失败', UNSUPPORTED: '此格式尚未支持安全解析', CANCELLED: '已取消' }
@@ -35,7 +36,7 @@ const canParseLocally = (document: DocumentRow) => isLocalDocument(document) && 
   (document.state === 'QUARANTINED' && (document.quarantine_reason === 'PARSER_UNSUPPORTED' || document.validation_label === 'QUARANTINED_PARSER_UNSUPPORTED'))
 )
 
-export default function SensorDocumentUploader({ organizationId, canEdit, onDraft, onParsed, taskMode = false }: { organizationId: string; canEdit: boolean; onDraft: (draftId: string) => void; onParsed?: (result: LocalParseResult) => void; taskMode?: boolean }) {
+export default function SensorDocumentUploader({ organizationId, canEdit, onDraft, onParsed, taskMode = false, checkpoint, onCheckpoint }: { organizationId: string; canEdit: boolean; onDraft: (draftId: string) => void; onParsed?: (result: LocalParseResult) => void; taskMode?: boolean; checkpoint?: DocumentCheckpoint; onCheckpoint?: (value: DocumentCheckpoint) => void }) {
   const [sourceDocuments, setDocuments] = useState<DocumentRow[]>([])
   const [batches, setBatches] = useState<BatchRow[]>([])
   const [pages, setPages] = useState<Page[]>([])
@@ -66,7 +67,9 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
     setJob(null)
     setLocalResult(null)
     setError('')
-    setCurrentIds([]); setPages([]); uploaded.current.clear(); templateId.current = crypto.randomUUID()
+    const restored = checkpoint?.organizationId === organizationId ? checkpoint : undefined
+    setCurrentIds(restored?.ids ?? []); setPages([]); uploaded.current.clear(); templateId.current = crypto.randomUUID()
+    localParseKeys.current = new Map(restored?.parseKeys ?? []); extractionKeys.current = new Map(restored?.extractionKeys ?? [])
   }, [organizationId])
   useEffect(() => {
     let active = true
@@ -84,7 +87,9 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
   }, [job?.job_id, job?.status])
   const choose = (files: FileList | null) => {
     uploaded.current.clear(); templateId.current = crypto.randomUUID(); progressRequest.current++; setJob(null); setCurrentIds([]); setError(''); setLocalResult(null)
+    localParseKeys.current.clear(); extractionKeys.current.clear()
     setPages(Array.from(files ?? []).map(file => ({ file, key: crypto.randomUUID() })))
+    onCheckpoint?.({ organizationId, ids: [], parseKeys: [], extractionKeys: [] })
   }
   const upload = async () => {
     if (!pages.length || lock.current || !canEdit) return
@@ -106,6 +111,8 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
       const batch = sources.length > 1 ? await adminApi.mutate<BatchRow>('/sensor-document-batches', 'POST', { organization_id: organizationId, template_id: templateId.current, document_ids: sources.map(source => source.document_id) }, { idempotencyKey: `pages-${pages.map(page => page.key.slice(0, 20)).join('-')}` }) : null
       if (!mounted.current || organizationScope.current !== requestScope) return
       setCurrentIds([...sources.map(source => source.document_id), ...(batch ? [batch.batch_id] : [])])
+      const ids = [...sources.map(source => source.document_id), ...(batch ? [batch.batch_id] : [])]
+      onCheckpoint?.({ organizationId, ids, parseKeys: [...localParseKeys.current], extractionKeys: [...extractionKeys.current] })
       // Readable PDF/DOCX extraction is local and cost-free.  Make that the
       // default next step; image/model extraction remains an explicit choice.
       let parsed: LocalParseResult | null = null
@@ -113,6 +120,7 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
       if (single && canParseLocally(single)) {
         const parseKey = `${single.document_id}-v${single.revision}`
         if (!localParseKeys.current.has(parseKey)) localParseKeys.current.set(parseKey, crypto.randomUUID())
+        onCheckpoint?.({ organizationId, ids, parseKeys: [...localParseKeys.current], extractionKeys: [...extractionKeys.current] })
         try {
           parsed = await adminApi.mutate<LocalParseResult>(`/sensor-documents/${single.document_id}/parse`, 'POST', { expected_document_revision: single.revision }, { idempotencyKey: localParseKeys.current.get(parseKey)! })
         } catch (reason) {
@@ -133,6 +141,7 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
     lock.current = true; setBusy(true); setActiveAction(id); setError(''); setLocalResult(null)
     if ((job?.batch_id === id || job?.document_id === id) && ['FAILED', 'CANCELLED'].includes(job.status)) { extractionKeys.current.delete(key); setJob(null) }
     if (!extractionKeys.current.has(key)) extractionKeys.current.set(key, crypto.randomUUID())
+    onCheckpoint?.({ organizationId, ids: currentIds, parseKeys: [...localParseKeys.current], extractionKeys: [...extractionKeys.current] })
     try {
       const value = await adminApi.mutate<Job>(`/${batch ? 'sensor-document-batches' : 'sensor-documents'}/${id}/extract`, 'POST', batch ? { expected_batch_revision: source.revision } : { expected_document_revision: source.revision }, { idempotencyKey: extractionKeys.current.get(key)! })
       if (mounted.current && organizationScope.current === requestScope) { if (!batch) requestedJobs.current.set(id, value.job_id); setJob(value); setRefresh(v => v + 1) }
@@ -144,6 +153,7 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
     const requestScope = organizationId
     const key = `${document.document_id}-v${document.revision}`
     if (!localParseKeys.current.has(key)) localParseKeys.current.set(key, crypto.randomUUID())
+    onCheckpoint?.({ organizationId, ids: currentIds, parseKeys: [...localParseKeys.current], extractionKeys: [...extractionKeys.current] })
     progressRequest.current++
     lock.current = true; setBusy(true); setActiveAction(document.document_id); setError(''); setJob(null); setLocalResult(null)
     try {

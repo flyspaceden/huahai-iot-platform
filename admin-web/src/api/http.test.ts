@@ -207,6 +207,13 @@ describe('真实管理 API adapter', () => {
     await expect(httpAdapter.prepareFeedingCommand({ id: 'plan-1', stationCode: 'S-1', batch: 'B-1', status: '已批准', dailyLimit: '10 kg', evidence: '缺少绑定', source: 'UNKNOWN' })).rejects.toMatchObject({ reasonCode: 'FEEDING_PLAN_BINDING_UNAVAILABLE' } satisfies Partial<AdminRequestError>)
   })
 
+  it('retains the server account identifier across login and bootstrap for scoped onboarding progress', async () => {
+    const user = { user_id: 'account-123', display_name: '同名操作员', roles: ['STATION_OPERATOR'] }
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(response({ status: 'AUTHENTICATED', csrf_token: 'test-csrf', user }))))
+    expect((await httpAdapter.login({ loginName: 'test', password: 'local-only' })).user).toEqual({ userId: 'account-123', displayName: '同名操作员', roles: ['STATION_OPERATOR'] })
+    expect(await httpAdapter.restoreSession()).toEqual({ userId: 'account-123', displayName: '同名操作员', roles: ['STATION_OPERATOR'] })
+  })
+
   it('修改密码使用当前CSRF并在成功后清理本地会话', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ status: 'AUTHENTICATED', csrf_token: 'csrf-password', user: { display_name: 'admin', roles: ['PLATFORM_SUPER_ADMIN'] } }))

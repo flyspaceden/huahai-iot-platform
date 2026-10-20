@@ -136,9 +136,9 @@ async function optionalCollection<T>(path: string, fallback: T[]): Promise<Modul
     throw error
   }
 }
-type ApiUser = { display_name: string; roles: string[] }
+type ApiUser = { user_id?: string; display_name: string; roles: string[] }
 type LoginResult = { status: string; csrf_token?: string; user?: ApiUser }
-const userView = (user: ApiUser) => ({ displayName: user.display_name, roles: user.roles })
+const userView = (user: ApiUser) => ({ ...(user.user_id ? { userId: user.user_id } : {}), displayName: user.display_name, roles: user.roles })
 
 export const httpAdapter: AdminAdapter = {
   mode: 'api',

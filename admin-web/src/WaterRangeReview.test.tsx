@@ -89,3 +89,35 @@ it('rejects malformed/unbounded range metadata', () => {
   }
   expect(rangeOptions({ range_options: [{ ...ranges[0], page: 1000 }] })).toEqual([])
 })
+
+it('known reminders become explicit audited checks, not arbitrary issue deletion', async () => {
+  const notes = [
+    '本地已预填候选读取规则，未调用模型；发布前须核对原文并用现场回复验证。',
+    '只生成03/04读取候选；补偿设定值不作为实测指标，不执行改址、调零或标定。',
+    '型号名称按上传文件名预填，须核对传感器实物铭牌。',
+  ]
+  render(<TemplateEditor {...props} draft={{ ...draft, unresolved_issues: [issue, ...notes, 'CRC冲突待解决'] }} />)
+  fireEvent.change(screen.getByLabelText('氨氮实物量程'), { target: { value: '100' } })
+  for (const note of notes) fireEvent.click(screen.getByLabelText(note))
+  expect(screen.getByLabelText('尚未解决的问题（一行一项）')).toHaveValue('CRC冲突待解决')
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  expect(mutate.mock.calls[0][2].unresolved_issues).toEqual(['CRC冲突待解决'])
+  for (const note of notes) expect(mutate.mock.calls[0][2].evidence.at(-1).excerpt).toContain(`已人工核对：${note}`)
+  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+})
+
+it('no sample or an invalid sample cannot enable publication even after all issues were cleared', async () => {
+  render(<TemplateEditor {...props} draft={{ ...draft, unresolved_issues: [], sample_frames: [], candidate: { ...draft.candidate!, ...{ range_options: [] } } }} />)
+  expect(screen.getByText(/尚无通过校验的完整样例/)).toBeInTheDocument()
+  expect(screen.getByLabelText(/我已核对原文、地址/)).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(mutate).not.toHaveBeenCalled()
+})
+
+it('requires successful saved decoding for every block, not just one sample', () => {
+  const candidate = { ...draft.candidate!, blocks: [...draft.candidate!.blocks, { block_id: 'second', function: 3, start: 10, count: 1 }], ...{ range_options: [] } }
+  render(<TemplateEditor {...props} draft={{ ...draft, candidate, unresolved_issues: [], sample_preview: [{ sample_id: 'old-frame', status: 'DECODED', values: { ammonia: 1 } }] }} />)
+  expect(screen.getByLabelText(/我已核对原文、地址/)).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+})

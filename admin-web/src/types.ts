@@ -162,7 +162,7 @@ export interface RecoveryIntegration { id: string; type: '备份' | '恢复演�
 export interface AdminJob { id: string; type: string; status: string; createdAt: string; source: SourceType; version?: number }
 export interface MfaEnrollmentStart { secret: string; otpauthUri: string; algorithm: string; digits: number; periodSeconds: number }
 export interface MfaEnrollmentConfirm { recoveryCodes: string[] }
-export interface AuthenticatedUser { displayName: string; roles: string[] }
+export interface AuthenticatedUser { userId?: string; displayName: string; roles: string[] }
 
 export interface AdminSnapshot {
   collectionWindows?: Partial<Record<'ingress' | 'audit' | 'jobs', { loaded: number; limit: number; hasMore: boolean }>>

@@ -12,8 +12,15 @@ const template = { template_id: 'air', version: 1, source_ref: 'manual', blocks:
 const model = { organization_id: 'org1', manufacturer: '厂家', model_name: '空气温湿度探头', template }
 const config: CollectionConfig = { node_id: 'node1', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }
 const snapshot: Snapshot = { desired_revision: 0, reported_revision: null, sync_status: 'NOT_CONFIGURED', payload: JSON.stringify(config), node_id: 'node1', binding_current: true }
-const props = { station, gateways: [gateway], metrics: [], roles: ['PLATFORM_SUPER_ADMIN'] }
+const props = { station, gateways: [gateway], metrics: [], roles: ['PLATFORM_SUPER_ADMIN'], accountId: 'operator-1' }
+async function chooseContext(address = 4) {
+  fireEvent.change(await screen.findByLabelText('安装测点'), { target: { value: 'p1' } })
+  fireEvent.change(screen.getByLabelText('传感器实际地址'), { target: { value: String(address) } })
+  fireEvent.click(screen.getByRole('button', { name: '下一步：选择型号或说明书' }))
+  await screen.findByLabelText('选择已发布型号')
+}
 beforeEach(() => {
+  sessionStorage.clear()
   vi.stubGlobal('crypto', webcrypto)
   read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('sensor-model-templates') ? { published: [model], drafts: [] } : path.endsWith('/configuration') ? snapshot : path.includes('measurement-points') ? [{ point_id: 'p1', name: '一号棚' }] : path.endsWith('runtime-status') ? { channels: [] } : []))
   mutate.mockReset()
@@ -21,8 +28,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 it('默认只显示当前接入任务，不将历史文件和重复草稿混在操作区', async () => {
-  read.mockImplementation((path: string) => Promise.resolve(path.includes('sensor-model-templates') ? { published: [model], drafts: [] } : [{ document_id: 'old', original_filename: '很长的旧说明书.pdf', media_type: 'application/pdf', revision: 1, state: 'READY' }]))
   render(<SensorOnboardingWorkspace {...props} />)
+  expect(await screen.findByRole('heading', { name: '这只探头装在哪里？' })).toBeInTheDocument()
+  await chooseContext()
   await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
   expect(screen.queryByText('很长的旧说明书.pdf')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '上传并解析说明书' })).toBeDisabled()
@@ -36,6 +44,7 @@ it('上传和本地解析后立即打开本次草稿，展示指标及阻塞，�
   read.mockImplementation((path: string) => path.endsWith('/drafts/draft1') ? Promise.resolve(draft) : original(path))
   mutate.mockImplementation(async (path: string) => path === '/sensor-documents' ? { document_id: 'newdoc', original_filename: 'air.docx', media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', revision: 1, state: 'READY' } : { draft_id: 'draft1', revision: 1, processing_mode: 'LOCAL_TEXT', parse_summary: { source_kind: 'DOCX', table_count: 1, page_count: 1, unreadable_pages: [], truncated: false } })
   render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext()
   fireEvent.change(screen.getByLabelText('选择说明书文件'), { target: { files: [new File(['test'], 'air.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })] } })
   fireEvent.click(screen.getByRole('button', { name: '上传并解析说明书' }))
   expect(await screen.findByRole('region', { name: '当前识别结果' })).toHaveTextContent('新空气探头')
@@ -48,6 +57,7 @@ it('上传和本地解析后立即打开本次草稿，展示指标及阻塞，�
 it('保护PDF给出明确失败原因，不要求无效重复解析或声称已生成草稿', async () => {
   mutate.mockImplementation(async (path: string) => { if (path === '/sensor-documents') return { document_id: 'protected', original_filename: 'air.pdf', media_type: 'application/pdf', revision: 1, state: 'READY' }; throw { reasonCode: 'LOCAL_DOCUMENT_ENCRYPTED' } })
   render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext()
   fireEvent.change(screen.getByLabelText('选择说明书文件'), { target: { files: [new File(['pdf'], 'air.pdf', { type: 'application/pdf' })] } })
   fireEvent.click(screen.getByRole('button', { name: '上传并解析说明书' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('未生成草稿')
@@ -65,13 +75,13 @@ it('已有型号跳过说明书，从保存目标到ACK和所有指标新入库�
     current = { ...snapshot, desired_revision: 1, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(body.desired) }; return current
   })
   render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext()
   await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
   fireEvent.change(screen.getByLabelText('选择已发布型号'), { target: { value: 'air:1' } })
   fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' }))
-  fireEvent.change(await screen.findByLabelText('安装测点'), { target: { value: 'p1' } })
-  fireEvent.change(screen.getByLabelText('传感器实际地址'), { target: { value: '4' } })
-  fireEvent.click(screen.getByRole('button', { name: '检查变更' }))
-  fireEvent.click(await screen.findByRole('button', { name: '保存并同步' }))
+  fireEvent.click(await screen.findByRole('button', { name: '检查变更' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存并同步' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
   expect(await screen.findByText('配置已保存，正在核对设备和数据')).toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '查看基地大屏' })).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByText(/等待设备确认：目标 1/)).toBeInTheDocument())
@@ -90,6 +100,7 @@ it('切换基地后忽略迟到的草稿，不展示或配置另一基地资料'
   const original = read.getMockImplementation()!
   read.mockImplementation((path: string) => path.endsWith('/drafts/draft1') ? new Promise(resolve => { resolveDraft = resolve }) : path.includes('sensor-model-templates') ? Promise.resolve({ published: [model], drafts: [{ organization_id: 'org1', status: 'DRAFT', draft_id: 'draft1', model_name: '待打开草稿', unresolved_issues: [] }] }) : original(path))
   const { rerender } = render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext()
   const details = await screen.findByText('继续一份未完成的草稿'); fireEvent.click(details)
   fireEvent.click(await screen.findByRole('button', { name: '继续核对', hidden: true }))
   rerender(<SensorOnboardingWorkspace {...props} station={{ ...station, id: 's2', code: 'S2', organizationId: 'org2' }} />)
@@ -100,9 +111,9 @@ it('切换基地后忽略迟到的草稿，不展示或配置另一基地资料'
 
 it('权限不足没有上传、发布或修改设备的可执行入口', async () => {
   render(<SensorOnboardingWorkspace {...props} roles={['VIEWER']} />)
-  await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
+  await screen.findByLabelText('安装测点')
   expect(screen.queryByLabelText('选择说明书文件')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '使用这个型号接入' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '下一步：选择型号或说明书' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
 
@@ -123,12 +134,75 @@ it.each([true, false])('地址冲突提示仅匹配已启用配置，保留原�
   read.mockImplementation((path: string) => path.endsWith('/configuration') ? Promise.resolve({ ...snapshot, payload: JSON.stringify({ ...config, devices: [existing] }) }) : original(path))
   mutate.mockResolvedValue({ added: ['new'], changed: [], removed: [] })
   render(<SensorOnboardingWorkspace {...props} />)
-  await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
-  fireEvent.change(screen.getByLabelText('选择已发布型号'), { target: { value: 'air:1' } })
-  fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' }))
   fireEvent.change(await screen.findByLabelText('安装测点'), { target: { value: 'p1' } })
   fireEvent.change(screen.getByLabelText('传感器实际地址'), { target: { value: '4' } })
-  const button = screen.getByRole('button', { name: '检查变更' })
-  if (existingEnabled) { expect(button).toBeDisabled(); expect(screen.getByText(/该总线地址已被另一只探头配置占用/)).toBeInTheDocument(); expect(mutate).not.toHaveBeenCalled() }
-  else { expect(button).toBeEnabled(); fireEvent.click(button); await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1)); expect(mutate.mock.calls[0][2].desired.devices[0]).toEqual(existing); expect(mutate.mock.calls[0][2].desired.devices).toHaveLength(2) }
+  const button = screen.getByRole('button', { name: '下一步：选择型号或说明书' })
+  if (existingEnabled) { expect(button).toBeDisabled(); expect(screen.getByText(/此地址已有启用的探头/)).toBeInTheDocument(); expect(mutate).not.toHaveBeenCalled() }
+  else { expect(button).toBeEnabled(); fireEvent.click(button); fireEvent.change(await screen.findByLabelText('选择已发布型号'), { target: { value: 'air:1' } }); fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' })); fireEvent.click(await screen.findByRole('button', { name: '检查变更' })); await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1)); expect(mutate.mock.calls[0][2].desired.devices[0]).toEqual(existing); expect(mutate.mock.calls[0][2].desired.devices).toHaveLength(2) }
+})
+
+it('遥测和运行查询失败不阻挡安装，也不宣称无数据或成功', async () => {
+  const original = read.getMockImplementation()!
+  read.mockImplementation((path: string) => /channel-telemetry|runtime-status/.test(path) ? Promise.reject(new Error('timeout')) : original(path))
+  render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext(7)
+  fireEvent.change(screen.getByLabelText('选择已发布型号'), { target: { value: 'air:1' } })
+  fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' }))
+  expect(await screen.findByRole('button', { name: '检查变更' })).toBeEnabled()
+  expect(await screen.findByText(/读数或运行状态暂时无法读取/)).toBeInTheDocument()
+  expect(screen.queryByText('已收到这只探头的新数据')).not.toBeInTheDocument()
+})
+
+it('刷新后恢复安装信息，不重复填写；另一账号不会恢复本账号任务', async () => {
+  const view = render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext(7)
+  view.unmount()
+  const next = render(<SensorOnboardingWorkspace {...props} />)
+  expect(await screen.findByLabelText('选择已发布型号')).toBeInTheDocument()
+  expect(screen.getByLabelText('本次安装信息')).toHaveTextContent('地址 7')
+  expect(mutate).not.toHaveBeenCalled()
+  next.rerender(<SensorOnboardingWorkspace {...props} accountId="another-user" />)
+  expect(await screen.findByRole('heading', { name: '这只探头装在哪里？' })).toBeInTheDocument()
+  expect(screen.queryByLabelText('选择已发布型号')).not.toBeInTheDocument()
+})
+
+it('保存回包丢失后刷新核对既有实体，不自动再写一份配置', async () => {
+  let current = snapshot
+  const original = read.getMockImplementation()!
+  read.mockImplementation((path: string) => path.endsWith('/configuration') ? Promise.resolve(current) : original(path))
+  mutate.mockImplementation(async (path: string, _method: string, body: { desired: CollectionConfig }) => {
+    if (path.endsWith('/preview')) return { added: ['new'], changed: [], removed: [] }
+    current = { ...snapshot, desired_revision: 1, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(body.desired) }
+    throw new Error('reply lost')
+  })
+  const view = render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext(7)
+  fireEvent.change(screen.getByLabelText('选择已发布型号'), { target: { value: 'air:1' } })
+  fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' }))
+  fireEvent.click(await screen.findByRole('button', { name: '检查变更' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存并同步' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('同一保存按钮重试')
+  const target = JSON.parse(current.payload!)
+  expect(target.devices[0].modbus_address).toBe(7)
+  view.unmount()
+  render(<SensorOnboardingWorkspace {...props} />)
+  expect(await screen.findByText(/等待设备确认：目标 1/)).toBeInTheDocument()
+  expect(mutate).toHaveBeenCalledTimes(2)
+})
+
+it('刷新后的显式重试保留完全相同的目标、实体、通道和幂等键', async () => {
+  mutate.mockImplementation(async (path: string) => { if (path.endsWith('/preview')) return { added: ['new'], changed: [], removed: [] }; throw new Error('unknown') })
+  const view = render(<SensorOnboardingWorkspace {...props} />)
+  await chooseContext(7)
+  fireEvent.change(screen.getByLabelText('选择已发布型号'), { target: { value: 'air:1' } })
+  fireEvent.click(screen.getByRole('button', { name: '使用这个型号接入' }))
+  fireEvent.click(await screen.findByRole('button', { name: '检查变更' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存并同步' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' })); await screen.findByRole('alert')
+  const first = mutate.mock.calls[1]
+  view.unmount(); render(<SensorOnboardingWorkspace {...props} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存并同步' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '保存并同步' })); await screen.findByRole('alert')
+  expect(mutate.mock.calls[2]).toEqual(first)
 })

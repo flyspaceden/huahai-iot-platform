@@ -30,7 +30,7 @@ export default function SensorOnboardingPortal({ user, onLogout }: { user: Authe
       setMetrics(m.map(row => ({ code: text(row.code), name: text(row.name), unit: text(row.unit), version: text(row.protocol_version), status: row.registry_status === 'ACTIVE' ? '生效' : '待变更', source: 'UNKNOWN' })))
     }).catch(() => { if (active) setError('接入所需的授权基地、盒子或指标暂时无法读取。请重试；没有修改现有采集配置。') }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [refresh, user.roles.join('|')])
+  }, [refresh, user.userId, user.roles.join('|')])
   const station = stations.find(s => s.id === selectedId)
   return <div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
     <header className="onboarding-portal-head"><a href="/">华海AI农业物联网</a><div><span>{user.displayName}</span><a href="/gateway-onboarding">新增网关接入</a><a href="/">返回管理后台</a><button className="text-button" onClick={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }}>退出</button></div></header>
@@ -38,7 +38,7 @@ export default function SensorOnboardingPortal({ user, onLogout }: { user: Authe
     {loading ? <p role="status">正在读取接入所需资料…</p> : error ? null : <>
       <label className="onboarding-portal-station">探头所属基地<select value={selectedId} onChange={event => { setSelectedId(event.target.value); window.history.replaceState(null, '', '/sensor-onboarding' + (event.target.value ? '?station_id=' + encodeURIComponent(event.target.value) : '')) }}><option value="">请选择基地</option>{stations.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       {station && <p className="help">{station.source === 'TEST_GENERATOR' ? '测试生成资料，不代表现场设备接入。' : station.source === 'DEVICE' ? '现场设备资料；接入结果以设备回执和当前新读数为准。' : '基地档案不代表设备已联网，实际状态以设备回执和新读数为准。'}</p>}
-      {station ? <SensorOnboardingWorkspace key={station.id} station={station} gateways={gateways} metrics={metrics} roles={user.roles} /> : <p className="boundary-note">{stations.length ? '先选择探头所属基地，再上传说明书或使用已有型号。' : '当前账号没有可见基地。请联系管理员核对基地授权。'}</p>}
+      {station ? <SensorOnboardingWorkspace key={`${user.userId}:${station.id}`} accountId={user.userId} station={station} gateways={gateways} metrics={metrics} roles={user.roles} /> : <p className="boundary-note">{stations.length ? '先选择探头所属基地，再上传说明书或使用已有型号。' : '当前账号没有可见基地。请联系管理员核对基地授权。'}</p>}
     </>}
   </main></div></div>
 }
