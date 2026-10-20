@@ -37,3 +37,15 @@
 发布前正式 API 只读核对：六只探头、17 通道，目标/实际版本 11/11，APPLIED，payload SHA256 `3413fcca4ae2c06781f6686d06b0e1de51f56fbdb04607e9a03555d0e926a817`。
 
 本次只发静态资源，不修改后端、数据库、IAM权限、网关身份/固件、探头地址或现场配置；不会代表管理员选择氨氮/浊度实物量程或发布两份实际草稿。页面测试通过不等同新传感器真实入库或现场标定通过。正式发布与哈希验收在完成后追加。
+
+## 正式发布结果
+
+- 冻结功能源码：`51e48da7bfda20a0dfb5309d9a1edf475a218bcb`。仅 8 项静态资产，构建未包含本地 QA 入口/模拟数据；后端、SQL、固件、部署配置差异为空。
+- 包 SHA256：`c290f75a193d168d187cae490caf1c75baf5edfade4d1e447d3d8ac02beb344e`；清单 SHA256：`093516ddece2e896283c3fc012fa77e5ce653f6acd9876cef1a2edd8ef46a664`。
+- 2026-10-20 SSH 预检 `DRY_RUN_READY`，安装 `APPLIED`。入口 SHA256：`4571fd847a06b09e0c3544c8b945f7a88df94e004b61723e432b44c65a4ab793`；8 项公网 HTTP200、大小及 SHA 匹配，`/sensor-onboarding` 返回同一入口；匿名管理 API 401，Nginx vhost 原样。
+- 备份及回退脚本：`/data/backups/huahai-sensor-flow-20261020-r1/edge`；发布目录 `/data/releases/huahai-sensor-flow-20261020-r1/edge`。保留旧资源，只原子切换入口。回退只允许当前入口仍为本次 SHA 时运行该安装器 `--rollback`，不会覆盖其他发布。
+- 正式正常管理员 API 只读复核：现有六只/17通道、11/11 APPLIED、payload SHA 与发布前完全相同。氨氮和浊度仍分别为原 `DRAFT/revision 1`；没有试采、改址、选量程或采集配置写入。
+- 最后独立复核两个未改动大屏测试文件：56 项通过、1 项原 `ScreenOverview` viewer 失败，`ScreenWorkspace` 34 项全部通过；其余65文件454项通过。TypeScript/API构建/地图检查通过，后端17通过/13环境跳过；没有声称全仓回归全绿。
+- 浏览器完成本地真实组件三段流程与390px初始布局检查，截图在 `output/ui-qa/`。测试用“另起接入任务”原生确认框被浏览器自动化阻塞，未声称验证了该取消分支；新开隔离预览可正常读取，未影响正式站。正式管理员登录态独立接入和真机触屏仍需用户验收。
+
+Ponytail 让本次沿用已有审核/幂等/CAS/ACK接口，Frontend Design 仅调整绿白主流程及信息层级；没有另建协议执行器或削弱后台校验。
