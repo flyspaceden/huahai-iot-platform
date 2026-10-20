@@ -2,8 +2,8 @@
 # ruff: noqa: F811  -- pytest跨文件fixture必须导入，不是测试函数的普通形参覆盖。
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 import psycopg
 from fastapi.testclient import TestClient
@@ -12,6 +12,7 @@ from test_pond_alerts_postgres import ROOT, alerts_scene, configure  # noqa: F40
 
 from huahai_iot_farm import alert_notifications as n
 from huahai_iot_farm import create_farm_app
+from huahai_iot_farm import pond_alerts as p
 from huahai_iot_farm.repository import serializable
 
 
@@ -113,6 +114,120 @@ def test_personal_mute_does_not_resolve_event_or_mute_colleague(alerts_scene, tm
     assert result["sent"] == 1 and provider.calls[0][0] == str(ids["owner"])
     assert provider.calls[0][1]["location_label"] == "34号塘"
     assert n.dispatch_once(service, {"user_id": ids["owner"]}, ids["org"])["attempted"] == 0
+
+
+def test_worsening_critical_rule_creates_new_event_after_personal_warning_mute(alerts_scene, tmp_path):
+    ids, repo = alerts_scene
+    # 全新合成公司、模拟读数和内存供应商；5/3只检验分级流程，不是实际鱼种标准。
+    rules = [
+        {"rule_id": str(uuid4()), "metric_code": 41206, "lower": lower,
+         "severity": severity, "sustain_seconds": 0, "recovery_seconds": 0,
+         "stale_after_seconds": 120}
+        for lower, severity in [("5", "WARNING"), ("3", "CRITICAL")]
+    ]
+    command = p.AlertRulesSave(
+        client_command_id=uuid4(), expected_version=0, rules=rules,
+        notification_policy={"mode": "ALL_AUTHORIZED", "repeat_seconds": 60},
+    )
+    setting = repo.run(ids["owner"], ids["org"], lambda tx: p.save_rules(tx, ids["a"], command))
+    assert setting["protection_summary"]["state"] == "INCOMPLETE"
+    assert any(row["code"] == "NO_PROTECTED_SPECIES" for row in setting["protection_summary"]["missing"])
+    provider = Provider()
+    app = create_farm_app(
+        repo.connect_factory, private_storage_root=tmp_path, local_test_mode=True,
+        alert_notification_provider=provider,
+    )
+    service = app.state.farm_service
+    clients = {}
+    with owner_connection() as connection:
+        start = connection.execute("SELECT clock_timestamp()").fetchone()[0]
+        for key in ["owner", "peer"]:
+            connection.execute(
+                "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,%s,%s)",
+                (ids[key], provider.appid, str(ids[key])),
+            )
+    for key in ["owner", "peer"]:
+        clients[key] = TestClient(app)
+        clients[key].headers["Authorization"] = "Bearer " + repo.session(ids[key], ids["org"])["access_token"]
+    gateway, point = uuid4(), uuid4()
+
+    def evaluate(seconds, value):
+        at = start + timedelta(seconds=seconds)
+        sample = {"observed_at": at.isoformat(), "value_text": value, "quality": "GOOD",
+                  "calibration_state": "VERIFIED", "source_type": "DEVICE",
+                  "gateway_id": str(gateway), "point_id": str(point), "channel_id": "do",
+                  "metric_code": 41206, "unit_id": str(ids["a"])}
+
+        def execute(tx):
+            original = tx.one
+
+            def one(sql, params=()):
+                if isinstance(sql, str) and "SELECT farm.overview_iot(" in sql:
+                    return {"facts": {"readings": [sample], "alerts": []}}
+                return original(sql, params)
+
+            tx.one = one
+            return p.evaluate(tx, now=at)
+
+        repo.run(ids["owner"], ids["org"], execute)
+        return at
+
+    def events():
+        return repo.run(ids["owner"], ids["org"], lambda tx: tx.all(
+            "SELECT event_id,severity,status,notification_generation FROM farm.pond_alert_events "
+            "WHERE organization_id=%s ORDER BY severity", (ids["org"],),
+        ))
+
+    subscribe(clients, ids)
+    at = evaluate(0, "4")
+    warning = events()[0]
+    assert warning["severity"] == "WARNING" and warning["status"] == "ACTIVE"
+    assert n.dispatch_once(service, {"user_id": ids["owner"]}, ids["org"], now=at)["sent"] == 2
+    response = clients["peer"].post(
+        f"/api/iot/farm/v1/organizations/{ids['org']}/alert-center/{warning['event_id']}/mute",
+        json={"client_command_id": str(uuid4()),
+              "notification_generation": warning["notification_generation"]},
+    )
+    assert response.status_code == 200
+    subscribe(clients, ids)  # 首次两份授权已消费，后续必须有新的有效一次授权。
+    available = repo.run(ids["peer"], ids["org"], lambda tx: tx.all(
+        "SELECT grant_id FROM farm.pond_alert_subscriptions WHERE organization_id=%s AND available",
+        (ids["org"],),
+    ))
+    assert len(available) == 1
+    peer_grant = available[0]["grant_id"]
+    at = evaluate(61, "4")
+    assert n.dispatch_once(service, {"user_id": ids["owner"]}, ids["org"], now=at)["sent"] == 1
+    assert provider.calls[-1][0] == str(ids["owner"])  # 本人静音不影响同事的持续提醒。
+    subscribe({"owner": clients["owner"]}, ids)
+    at = evaluate(62, "2")
+    current = events()
+    assert len(current) == 2 and all(row["status"] == "ACTIVE" for row in current)
+    critical = next(row for row in current if row["severity"] == "CRITICAL")
+    assert critical["event_id"] != warning["event_id"]
+    assert critical["notification_generation"] == warning["notification_generation"] == 1
+    assert n.dispatch_once(service, {"user_id": ids["owner"]}, ids["org"], now=at)["sent"] == 2
+    assert {(who, event["severity"]) for who, event in provider.calls[-2:]} == {
+        (str(ids["owner"]), "CRITICAL"), (str(ids["peer"]), "CRITICAL"),
+    }
+    assert len(provider.calls) == 5
+    with owner_connection() as connection:
+        mute = connection.execute(
+            "SELECT event_id,user_id,notification_generation FROM farm.pond_alert_mutes "
+            "WHERE organization_id=%s",
+            (ids["org"],),
+        ).fetchall()
+        assert mute == [(UUID(warning["event_id"]), ids["peer"], 1)]
+        assert connection.execute(
+            "SELECT available FROM farm.pond_alert_subscriptions "
+            "WHERE organization_id=%s AND user_id=%s AND grant_id=%s",
+            (ids["org"], ids["peer"], UUID(peer_grant)),
+        ).fetchone() == (False,)
+        assert connection.execute(
+            "SELECT count(*) FROM farm.pond_alert_deliveries "
+            "WHERE organization_id=%s AND event_id=%s AND status='SENT'",
+            (ids["org"], UUID(critical["event_id"])),
+        ).fetchone()[0] == 2
 
 
 def test_recovered_short_alert_still_notifies_and_discloses_recovery(alerts_scene, tmp_path):

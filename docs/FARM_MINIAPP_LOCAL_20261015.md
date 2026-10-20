@@ -483,3 +483,14 @@ d53新84项一次性PG（原83+生产adapter真实ASGI/PG、fake官方HTTP边界
 - 独立只读审查及收据复核无High／Medium；新增测试Ruff和diff检查通过。没有改动设备控制、配置保存、回执幂等或撤权业务路径。
 
 本节关闭指定的查询超时及相关29项回归，不代表扩大的农事全组已完整通过，也不将此前Serializable冲突概括为已全部解决。没有外部通知、模型调用、实际设备指令、push或发布；真实微信收件、手机界面与锁屏声音、现场探头及设备执行回执仍按各自条件另验。
+
+### 2026-10-20 通知链当前候选定向回归
+
+本次只补通知验收及一条缺失的恶化再提醒测试，不修改产品实现。执行前只读核验species／pond的owner与runtime四个DSN文件，均指向 `127.0.0.1:55461` 的 `huahai_farm_audit_pond_alerts_species_ea215640e6`；runtime仍为无superuser／BYPASSRLS的受限角色。等待加入申请／授权验收写入结束后串行运行，测试各建全新UUID公司和人员，不覆盖真实微信验收成员的公司关系或塘范围；不运行旧canonical `test_farm_postgres.py`。
+
+- `test_alert_notifications.py` 20项纯测试通过，0.47秒，全部使用fake transport。覆盖官方地址及深链、测试／不明来源阻断、超时未知不自动重试、供应商拒绝与令牌错误的区分、模板校验及已恢复异常文案。日志 `.local/live-alert-acceptance/notification-regression-pure-20261020T064238Z.log`。
+- 最终 `test_alert_notifications_postgres.py` 9项和 `test_species_alert_flow_http.py` 2项串行通过，共11项、7.99秒，只有既有Starlette弃用提示，没有Serializable失败。覆盖个人停止本次提醒而不解除塘异常、不影响同事、短异常已恢复仍提示、并发防重、拒绝／策略撤销与未知结果不重发，以及混养边界、阶段发布和越权。日志 `.local/live-alert-acceptance/notification-regression-postgres-http-final-20261020T065003Z.log`。
+- 新增恶化链从真实 `evaluate → 持久outbox → dispatch` 验证：先触发WARNING，两人各收到一次假通知；一人停止该预警提醒后，两人补充新的一次accept授权，持续WARNING只通知同事；同事该份授权消费后，再为同事补充一次accept。再次变差触发CRITICAL规则后，两人均再次投递成功。严重规则产生新的事件，旧事件的个人mute不适用于新事件；两事件的 `notification_generation` 均为1，未手工更改事件、未声称同事件升级到第2代。共5次调用均为内存FakeProvider，合成阈值5／3只检验流程；保护状态明确为 `INCOMPLETE / NO_PROTECTED_SPECIES`，不是实际鱼种安全标准。新一次授权消费、旧warning仍ACTIVE、原个人mute保留及新critical两条SENT均有数据库断言。
+- 双端源码可为同指标添加不同等级规则：后台每条可选指标与WARNING／CRITICAL，小程序“添加指标预警参数”也按独立规则ID追加，再逐条选择等级；不限制同指标只能一条。本项为只读源码核对，没有据此宣称双端本轮GUI操作已全部验收。
+
+上述为31个不同的定向用例（20＋9＋2），与前节29项采集／查询回归分开报告。新增测试经独立只读审查无High／Medium，Ruff及diff检查通过；私密汇总为 `.local/live-alert-acceptance/notification-regression-summary-20261020T065035Z.json`。本次没有读取真实openid／token配置或发送真实微信，没有设备指令、push或发布，原工作区／原业务库未改。真实微信额度与收件、锁屏声音、现场探头及端到端时延仍待单独验收，不以本次测试替代，也不宣称扩大的农事全组或正在进行的GUI验收已全部通过。
