@@ -340,6 +340,47 @@ it('作业详情先展示人员数量和时间，完整版本资料折叠保留'
   fireEvent.click(screen.getByText('完整审计信息与版本历史'))
   expect(audit).toHaveTextContent('submitter-id')
 })
+it('转塘作业摘要读取真实count_value，按34转出和35转入逐行显示原精确数量', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'structure.unit.read'] }, units: [{ unit_id: 'pond-a', name: '34号塘' }, { unit_id: 'pond-b', name: '35号塘' }] })
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'transfer', event_type: 'TRANSFER' }], has_more: false })
+    if (path.endsWith('/records/transfer')) return data({ record: { record_id: 'transfer', record_kind: 'TRANSFER' }, current_revision: { operation: 'CREATE' }, revision: 1, review_status: 'EXEMPT', allowed_actions: [], payload: { event_type: 'TRANSFER', source: { count: '10.125' }, destinations: [{ count: '10.125' }] }, inventory_lines: [], production_lines: [{ unit_id: 'pond-a', cycle_id: 'source-cycle', direction: 'OUT', count_value: '10.125', weight_kg: null, measurement_basis: 'ESTIMATED' }, { unit_id: 'pond-b', cycle_id: 'target-cycle', direction: 'IN', count_value: '10.125', weight_kg: null, measurement_basis: 'ESTIMATED' }] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  const rows = within(await screen.findByRole('region', { name: '作业主要信息' })).getAllByRole('listitem')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]).toHaveTextContent('34号塘'); expect(rows[0]).toHaveTextContent('转出'); expect(rows[0]).toHaveTextContent('数量10.125'); expect(rows[0]).toHaveTextContent('估数')
+  expect(rows[1]).toHaveTextContent('35号塘'); expect(rows[1]).toHaveTextContent('转入'); expect(rows[1]).toHaveTextContent('数量10.125'); expect(rows[1]).toHaveTextContent('估数')
+  expect(rows[0]).not.toHaveTextContent('source-cycle'); expect(rows[1]).not.toHaveTextContent('target-cycle')
+})
+it.each([null, '0'])('数量明细count_value=%s时保留未知与零的区别，不做零值填充', async quantity => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'observation', event_type: 'OBSERVATION' }], has_more: false })
+    if (path.endsWith('/records/observation')) return data({ record: { record_id: 'observation', record_kind: 'OBSERVATION' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { event_type: 'OBSERVATION' }, inventory_lines: [], production_lines: [{ unit_id: 'pond-a', unit_name: '34号塘', direction: 'OBSERVATION', count_value: quantity, weight_kg: null, measurement_basis: 'REPORTED' }] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  const row = within(await screen.findByRole('region', { name: '作业主要信息' })).getByRole('listitem')
+  expect(row).toHaveTextContent(quantity === null ? '数量未报数量' : '数量0'); expect(row).toHaveTextContent('观察')
+  if (quantity === null) expect(row).not.toHaveTextContent('数量0')
+  else expect(row).not.toHaveTextContent('未报数量')
+})
+it('库存摘要继续按原quantity_kg显示公斤和饲料批号，不新增生产数量或方向', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['inventory.read'] }, feed_lots: [{ lot_id: 'feed-lot', lot_number: '饲料2026' }] })
+    if (path.endsWith('/inventory/documents')) return data({ items: [{ record_id: 'issue', document_type: 'ISSUE' }], has_more: false })
+    if (path.endsWith('/records/issue')) return data({ record: { record_id: 'issue', record_kind: 'ISSUE' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { document_type: 'ISSUE' }, production_lines: [], inventory_lines: [{ lot_id: 'feed-lot', quantity_kg: '12.500', line_role: 'ISSUE' }] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  const row = within(await screen.findByRole('region', { name: '作业主要信息' })).getByRole('listitem')
+  expect(row).toHaveTextContent('饲料2026'); expect(row).toHaveTextContent('公斤12.500'); expect(row).toHaveTextContent('行用途领料')
+  expect(within(row).queryByText('数量', { exact: true })).not.toBeInTheDocument(); expect(within(row).queryByText('方向', { exact: true })).not.toBeInTheDocument()
+})
 it('最高负责人按姓名纳入本公司IAM员工，默认SCOPED且提交真实后台用户ID', async () => {
   const original = globalThis.fetch, submitted: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
