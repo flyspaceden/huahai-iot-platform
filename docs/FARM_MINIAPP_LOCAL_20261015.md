@@ -468,3 +468,18 @@ d53新84项一次性PG（原83+生产adapter真实ASGI/PG、fake官方HTTP边界
 标题移除重复说明，本地身份区收紧为状态与操作两组，公司选择与角色信息紧凑排列。鱼种／阶段首行改为两列，统一间距并避免长字段撑宽；关键表单字号16px保持。窄屏恢复单列表单，身份标签不折行。仅调整静态文案、局部标记和CSS，不修改权限、身份切换处理、接口或数据规则。
 
 98项受影响后台测试通过，日志 `admin-web/.local/farm-ui-polish-tests.log`；TypeScript／API构建及地图资源检查见 `farm-ui-polish-build-final.log`。独立只读审查无High／Medium。实际浏览器验证默认763px视图导航完整两行、主按钮白字；430px及1280px均无整页水平溢出或导航裁切，1280px鱼种首行两等列。临时窗口覆盖已重置，非真机测试；最终截图保存在 `.local/farm-ui-polish/workspace-final.png`。
+
+### 2026-10-20 设备配置回执超时：独立本地查询修复
+
+用户后续授权继续定位前述设备配置回执用例超时；本节补充其当前结论，不改写此前失败、超时及旧源码／新空库对照记录。只在本轮新专库诊断和增量执行，没有修改原工作区或原业务库。
+
+`pg_stat_activity` 观察到多次执行中的 `get_station`／`get_gateway` 读取累计耗时，采样时没有阻塞者。相同合法IAM能力及受限RLS身份下的EXPLAIN确认，原查询将UUID列转为text再与code作OR比较，走顺序扫描并逐行检查权限；改为原生UUID等值OR原code后，使用现有索引，只检查候选行。该次对照基地查找约558毫秒降至3.7毫秒，网关约301毫秒降至3.7毫秒。单独关闭JIT或强制通用计划未解决该次慢查，未将这些设置带入修复。证据为 `.local/receipt-timeout/current-diagnostic.json`、`explain-scoped-variants.json` 和 `explain-native-identifier.json`。
+
+新增 `permissions/007_indexed_resource_lookup.sql` 仅替换 `admin_rpc.get_station(text)` 与 `admin_rpc.get_gateway(text)` 的标识查找。只有严格小写、带连字符的规范UUID输入先解析为uuid，其余输入仍按原始code匹配；UUID形code和大写code别名语义保留。原 `require_capability`、SECURITY DEFINER、owner／ACL、search_path、RLS、JSON返回结构及超时不变，未引入读取结果缓存或省略权限核验。既有 `scripts/farm/run_local.py` 的permissions目录扫描会纳入007，不改旧005或Python业务代码。
+
+- 新查找语义测试及原故障单例5项通过，见 `.local/receipt-timeout/lookup-and-original-case.log`。随后 `test_collection_postgres.py` 全文件与新增查找测试共29项通过，66.76秒；指定的保存后响应丢失／原命令恢复／撤权阻止旧回执用例调用阶段5.92秒，不包含夹具准备时间。原业务断言未放宽，见 `collection-lookup-regression.log`。
+- 007仅增量安装到 `huahai_farm_audit_pond_alerts_species_ea215640e6`；安装前后两函数的安全配置、owner／ACL、原角色属性与基地／网关RLS策略一致，见 `.local/receipt-timeout/migration-receipt.json`。
+- 另建临时空库完成89份迁移首装和007重复执行验证；管理登录仍只有RPC执行权、没有基地／网关直接表读取权，强制RLS及原角色属性保持，业务记录为0。仅本次临时空库已清理，见 `fresh-lookup-schema-receipt.json`；本轮新专库继续保留。
+- 独立只读审查及收据复核无High／Medium；新增测试Ruff和diff检查通过。没有改动设备控制、配置保存、回执幂等或撤权业务路径。
+
+本节关闭指定的查询超时及相关29项回归，不代表扩大的农事全组已完整通过，也不将此前Serializable冲突概括为已全部解决。没有外部通知、模型调用、实际设备指令、push或发布；真实微信收件、手机界面与锁屏声音、现场探头及设备执行回执仍按各自条件另验。
