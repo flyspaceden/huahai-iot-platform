@@ -1,6 +1,6 @@
 # 用户开通简化与按当前权限着陆
 
-状态：用户已确认目标流程；本地候选完成，尚未发布新程序、代理配置或027/028迁移。既有永兴账号的单独开通及凭据处理已经按用户授权执行，记录于本地忽略的运维日志和密码本，不包含在新代码部署中。
+状态：用户明确授权“部署”后，4026859于2026-10-20（America/New_York）正式应用，027/028、管理API、双机精确POST白名单及8项静态资源已发布；账号密码开通、永兴登录与权限着陆已验收，真实手机号本人收码及确认待验收。既有永兴账号的单独开通及凭据处理记录于本地忽略的运维日志和密码本，不包含在新代码部署中。
 
 ## 用户确认的流程
 
@@ -42,7 +42,7 @@
 
 本仓库没有Git remote，因此无GitHub PR/CI。自动化、本地浏览器、生产部署和真实用户验收分别报告，不互相替代。
 
-## 待授权的限定发布及回退
+## 限定发布及回退
 
 静态源码起点为现网 `a83a2396e9a2167d56f95b3cee5d4634e7295244`。发布前读取7个受影响运行文件：5个与该基线相同，api.py及repository.py有既有差异。忽略目录 `runtime-candidate` 使用实读现网源码叠加本次精确IAM差异，保留现场探头准入默认及内存会话实现；发布只能使用该目录与 `runtime-manifest.json` 的逐文件指纹，不能用整个源码树覆盖现网。
 
@@ -50,4 +50,20 @@
 
 迁移自带旧函数摘要漂移守卫。回退先恢复旧前端、移除本次精确POST，再恢复备份运行文件并重启管理API，最后顺序执行028、027 rollback。回退保留已经创建的用户、已授角色及审计，不通过删数据撤销合法事实；若需撤销特定权限须单独明确授权。已单独处理的既有账号凭据不随代码回退。
 
-发布后另验：公网资源指纹及匿名门禁；既有永兴账号登录、唯一基地/其他基地拒绝；admin新建账号立即可用；真实手机号本人确认及必要MFA；旧URL和跨标签登录。没有发布回执前，本记录始终为本地候选。
+发布后检查包括公网资源指纹及匿名门禁、既有永兴账号登录与基地隔离、admin新建账号立即可用，以及旧URL登录/刷新。真实手机号本人确认及必要MFA、其他浏览器跨标签使用另验；已完成结果见下节。
+
+## 正式发布与用户流程验收
+
+发布源码固定为 `40268596b3516c9ac60c5ee4723c3e2308d1e7e3`；运行文件使用已审查的现网overlay，manifest SHA `81a723d9a1034a9992e881b20950dba48c8150837b4d69e0466f7f5d52fb317a`。本节属于发布证据补记，不改变已测试的程序SHA。
+
+- 迁移前备份：`/data/backups/huahai-iam-4026859-20261020/database/` 保存IAM/admin_rpc自定义格式备份及全库schema-only，SHA和 `pg_restore --list` 验证通过，root私有权限。
+- 027、028独立事务COMMIT，状态均APPLIED；4个内部helper的非super/NOLOGIN所有者及PUBLIC、LOGIN执行拒绝已在生产库核验。
+- 7个运行文件APPLIED；安装器仅重启管理API，readyz通过。双机map各追加一个onboard POST并通过nginx检查/reload；两个vhost逐字节不变。
+- 8项静态资源APPLIED，公网HTTP200、长度和SHA逐项匹配。正式入口SHA `fd9d24c4bb496c5cc830b5719b89b71b6c45e97d44242e40c378a60257579106`；screens/me及新开户POST匿名401，未开放的PUT仍403。
+- 正常admin通过新HTTP入口创建10分钟、单基地VIEWER临时验收账号，保存即ACTIVE、角色APPLIED；幂等重放不重复建账号，独立会话立即登录且恰好一基地。验收后用原版本CAS接口将该临时账号DISABLED，退出其会话，保留审计；未删除记录或修改既有永兴账号。
+- 既有永兴账号API登录通过，角色VIEWER、恰好一基地；本站bootstrap200，其他基地404，用户管理403。正式浏览器从旧 `/screens/overview` 地址登录后直接进入永兴本站；已登录再打开旧平台地址也自动归位。本站显示15观测、0异常、1登记网关、6采集探头、0待处置提醒，未更改统计口径。
+- 发布后11个常驻服务均active，采集/MQTT/配置/资料worker等保持运行。本地生命周期演练验证runtime dry-run/apply/rollback仅触及指定7文件及管理API；独立部署包审查无High/Medium。
+
+两机发布与回退包位于 `/data/releases/huahai-iam-4026859-20261020/`，备份位于同名 `/data/backups/`；runtime、edge、edge-routes、relay-routes分别保留精确指纹和回执。回退沿用上节顺序并保留用户/授权/审计。
+
+本地忽略证据：`outputs/admin-direct-role/deploy/DEPLOYMENT_FINAL.json`、`backend-receipt.json`、`frontend-receipt.json`、`public-verification.json`、`onboard-live-acceptance.json` 和 `yongxing-production-landing.png`。凭据仅登记本地忽略密码本；无Git remote、无GitHub CI。真实手机号收码、本人接受与高角色MFA仍待持有人完成，不以PG证明模拟或发布回执代替该验收。
