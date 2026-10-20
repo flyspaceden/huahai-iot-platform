@@ -494,3 +494,19 @@ d53新84项一次性PG（原83+生产adapter真实ASGI/PG、fake官方HTTP边界
 - 双端源码可为同指标添加不同等级规则：后台每条可选指标与WARNING／CRITICAL，小程序“添加指标预警参数”也按独立规则ID追加，再逐条选择等级；不限制同指标只能一条。本项为只读源码核对，没有据此宣称双端本轮GUI操作已全部验收。
 
 上述为31个不同的定向用例（20＋9＋2），与前节29项采集／查询回归分开报告。新增测试经独立只读审查无High／Medium，Ruff及diff检查通过；私密汇总为 `.local/live-alert-acceptance/notification-regression-summary-20261020T065035Z.json`。本次没有读取真实openid／token配置或发送真实微信，没有设备指令、push或发布，原工作区／原业务库未改。真实微信额度与收件、锁屏声音、现场探头及端到端时延仍待单独验收，不以本次测试替代，也不宣称扩大的农事全组或正在进行的GUI验收已全部通过。
+
+### 2026-10-20 本人一次真实微信订阅测试与手机收件
+
+本节补充最新通知验收，先前“模板为0／尚未真实发送或收件”的记录保留为当时阶段证据。本次仅确认当前AppID、当前开发者工具模拟器环境下，本人通过小程序取得的这一次普通订阅授权，经真实测试发送和手机收件完成闭合；不推广为所有模拟器、所有账号均能取得真实额度，更不代表长期或无限重复提醒资格。
+
+按用户授权，仅添加一次“设备监测数据通知”，账户私有模板由0增至1，选择区域和描述两个字段；添加后只读核对字段，原类目没有变更，没有删除模板。实际模板及字段映射、`approved=true`、`miniprogram_state=developer` 保存于新工作区忽略的0600私密文件，不在文档记录私有模板ID、openid、令牌或AppSecret。证据为 `.local/live-alert-acceptance/wechat-template-add-receipt.json` 和 `provider-local-preflight.json`。
+
+本人先真实微信登录，在本轮新审计库通过正常后台HTTP完成公司成员批准及仅A塘的只读权限。随后ROOT明确选定本人的这一份可用accept授权；指定目标的真实只读dry-run通过，当前脚本SHA绑定的独立只读审查无High／Medium。客户端accept记录仍是 `CLIENT_REPORTED`，本身不作为微信实际额度证明。
+
+ROOT仅执行一次独立私密订阅接入诊断：消费选定授权、持久化单次发送意图，再经官方供应商接口发送正文明确“本地测试／非预警”的一条消息。它没有伪造DEVICE事实，没有将 `test_only` 改为false，没有创建或消费真实传感器预警的正式事件／outbox，也没有启动自动sender或重试。供应商收据为 `PROVIDER_ACCEPTED_NOT_READ`、`errcode=0`、`send_attempts=1`；该收据只说明微信接受。用户随后明确回复“已收到”，另存手机收件确认，才确认这一条消息已到达本人手机。证据为：
+
+- `.local/live-alert-acceptance/self-test-current-sha-readonly-review.json`、`self-test-dryrun-receipt.json`：脚本版本与固定本人、公司、塘及授权检查。
+- `.local/live-alert-acceptance/self-test-send-intent.json`、`self-test-send-receipt.json`：单次诊断意图、一次授权消费和微信结果；与正式生产发件箱分开记录。
+- `.local/live-alert-acceptance/self-test-mobile-received-confirmation.json`：用户本人对本次手机收件的明确确认，不由供应商成功码推断。
+
+本次没有上传小程序代码或临时预览包，没有部署、提审或发布；原后端／小程序工作区、原业务库及设备保持不变，实际操作仅限新本地测试公司、指定本人授权及获准的微信模板配置。仍未验收锁屏声音、手机点击通知后的深链、现场探头／真实指标采集至正式outbox的端到端链路、现场阈值与延迟，以及重复通知和长期／设备订阅资格。普通一次授权不能据此解释为持续无限提醒，本次手机收件也不替代小程序各页面的真机验收。
