@@ -69,9 +69,20 @@ class NotificationPolicy(m.Input):
         return values
 
 
+class BaseAlertRule(AlertRule):
+    @model_validator(mode="after")
+    def validate_rule(self):
+        # 本塘可完全继承鱼种范围；只有正式编译产物要求至少一个实际界限。
+        if self.metric_code not in {r.code for r in iter_metrics() if r.value_type == ValueType.NUMBER}:
+            raise ValueError("只能配置已登记数值指标")
+        if self.lower is not None and self.upper is not None and Decimal(self.lower) >= Decimal(self.upper):
+            raise ValueError("本塘下限必须小于上限；混养交集冲突由系统分别保护")
+        return self
+
+
 class AlertRulesSave(m.Command):
     expected_version: int = Field(strict=True, ge=0)
-    rules: list[AlertRule] = Field(max_length=24)
+    rules: list[BaseAlertRule] = Field(max_length=24)
     notification_policy: NotificationPolicy
 
     @model_validator(mode="after")
@@ -147,11 +158,14 @@ def rules(tx, unit_id):
         "unit_id": unit_id,
         "version": row["version"] if row else 0,
         "rules": row["rules"] if row else [],
+        "base_rules": ((row["base_rules"] if row.get("base_rules") is not None else row["rules"])
+                       if row else []),
         "notification_policy": row["notification_policy"]
         if row
         else NotificationPolicy(mode="ALL_AUTHORIZED").model_dump(),
         "metric_options": metric_options(),
         "channels": {"screen": "AVAILABLE", "miniapp": "CONFIGURATION_REQUIRED"},
+        "protection_summary": _protection_summary(tx, unit_id, row),
     }
 
 
@@ -161,6 +175,9 @@ def save_rules(tx, unit_id, body):
     tx.resource("unit", unit_id)
 
     def save():
+        from . import species_alerts
+
+        species_alerts._lock(tx)
         tx.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"pond-alert-rules:{tx.org}:{unit_id}",)
         )
@@ -170,6 +187,18 @@ def save_rules(tx, unit_id, body):
         )
         if (before["version"] if before else 0) != body.expected_version:
             fail("VERSION_CONFLICT", "预警规则已有新版，请刷新", 409)
+        base_rules = [r.model_dump(mode="json") for r in body.rules]
+        protection = species_alerts.summary(tx, unit_id, base_rules)
+        known = {r["metric_code"] for r in protection["effective_ranges"]
+                 if r.get("lower") is not None or r.get("upper") is not None}
+        if any(r["enabled"] and r["lower"] is None and r["upper"] is None
+               and r["metric_code"] not in known for r in base_rules):
+            fail("PARAMETERS_MISSING", "继承预警范围前请先设置该指标的鱼种标准", 422)
+        old_base = ((before["base_rules"] if before.get("base_rules") is not None else before["rules"])
+                    if before else [])
+        species_alerts.validate_tightening(base_rules, old_base, protection)
+        compiled = species_alerts.stabilize_rules(species_alerts.compose_rules(base_rules, protection),
+                                                 before["rules"] if before else [])
         policy = body.notification_policy.model_dump(mode="json")
         if policy["recipient_user_ids"]:
             found = tx.all(
@@ -181,14 +210,15 @@ def save_rules(tx, unit_id, body):
                 fail("VALIDATION_FAILED", "接收人必须是本公司有效成员", 422)
         row = tx.one(
             """INSERT INTO farm.pond_alert_settings
- (organization_id,unit_id,version,rules,notification_policy,updated_by)
- VALUES(%s,%s,1,%s,%s,%s) ON CONFLICT(organization_id,unit_id) DO UPDATE SET
+ (organization_id,unit_id,version,rules,base_rules,notification_policy,updated_by)
+ VALUES(%s,%s,1,%s,%s,%s,%s) ON CONFLICT(organization_id,unit_id) DO UPDATE SET
  version=farm.pond_alert_settings.version+1,rules=excluded.rules,notification_policy=excluded.notification_policy,
- updated_by=excluded.updated_by,updated_at=now() RETURNING *""",
+ base_rules=excluded.base_rules,updated_by=excluded.updated_by,updated_at=now() RETURNING *""",
             (
                 tx.org,
                 unit_id,
-                Jsonb([r.model_dump(mode="json") for r in body.rules]),
+                Jsonb(compiled),
+                Jsonb(base_rules),
                 Jsonb(policy),
                 tx.actor,
             ),
@@ -215,6 +245,8 @@ def save_rules(tx, unit_id, body):
             "unit_id": unit_id,
             "version": row["version"],
             "rules": row["rules"],
+            "base_rules": row["base_rules"],
+            "protection_summary": protection,
             "notification_policy": row["notification_policy"],
             "metric_options": metric_options(),
             "channels": {"screen": "AVAILABLE", "miniapp": "CONFIGURATION_REQUIRED"},
@@ -222,6 +254,14 @@ def save_rules(tx, unit_id, body):
 
     # 权限和资源范围在回执重放之前重新核验。
     return tx.command(f"pond-alert-rules:{unit_id}", body, save)
+
+
+def _protection_summary(tx, unit_id, setting):
+    from . import species_alerts
+
+    base = ((setting["base_rules"] if setting.get("base_rules") is not None else setting["rules"])
+            if setting else [])
+    return species_alerts.summary(tx, unit_id, base)
 
 
 def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limit=200):
@@ -232,7 +272,8 @@ def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limi
         tx.resource("unit", unit_id)
     scope, params = tx.scope_sql("unit", "u")
     authorized = tx.all(
-        f"""SELECT u.unit_id,u.station_id,u.status,s.status AS station_status FROM farm.production_units u
+        f"""SELECT u.unit_id,u.station_id,u.status,u.unit_type,s.status AS station_status
+ FROM farm.production_units u
  JOIN iot.stations s USING(organization_id,station_id)
  WHERE u.organization_id=%s AND ({scope}) AND (%s::uuid IS NULL OR u.unit_id=%s)
  AND (%s::uuid IS NULL OR u.station_id=%s)""",
@@ -267,6 +308,10 @@ def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limi
     configured_ids = {str(r["unit_id"]) for r in configured}
     evaluations = [r for r in evaluations if str(r["unit_id"]) in configured_ids]
     fresh = [r for r in evaluations if 0 <= (now - r["evaluated_at"]).total_seconds() <= 60]
+    from . import species_alerts
+
+    standard_coverage = species_alerts.coverage(tx, [r["unit_id"] for r in authorized
+        if r.get("unit_type") == "POND" and r["status"] == "ACTIVE" and r["station_status"] == "ACTIVE"])
     return {
         "items": found[:limit],
         "has_more": len(found) > limit,
@@ -284,6 +329,7 @@ def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limi
             "unconfigured_units": len(health_ids) - len(configured),
             "stale_units": sum(r["stale_count"] > 0 for r in evaluations),
             "rule_count": sum(r["rule_count"] for r in evaluations),
+            **standard_coverage,
         },
         "as_of": now,
         "policy": {
@@ -442,6 +488,8 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
         )
         if action == "RECOVER":
             if old:
+                evidence["_species_protection_at_trigger"] = old.get("evidence", {}).get(
+                    "_species_protection_at_trigger", old.get("evidence", {}).get("species_protection"))
                 tx.execute(
                     """UPDATE farm.pond_alert_events SET status='RECOVERED',recovered_at=%s,updated_at=%s,
  revision=revision+1,evidence=%s WHERE organization_id=%s AND event_id=%s""",
@@ -464,6 +512,8 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
         pond = str(unit["code"]) + "号塘" if unit.get("code") else unit["name"]
         title = f"{unit['base_name']} · {pond} · {definition.name}{TYPE_LABELS[kind]}"
         if old:
+            evidence["_species_protection_at_trigger"] = old.get("evidence", {}).get(
+                "_species_protection_at_trigger", old.get("evidence", {}).get("species_protection"))
             old = tx.one(
                 """UPDATE farm.pond_alert_events SET value=%s,observed_at=%s,evidence=%s,updated_at=%s,
  revision=revision+1 WHERE organization_id=%s AND event_id=%s RETURNING *""",
@@ -477,6 +527,7 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
                 ),
             )
         else:
+            evidence["_species_protection_at_trigger"] = reading.get("species_protection")
             old = tx.insert(
                 "pond_alert_events",
                 {
@@ -519,7 +570,7 @@ def evaluate(tx, *, now=None, test_only=False):
     scope, params = tx.scope_sql("unit", "u")
     selected = tx.all(
         f"""SELECT u.*,s.name AS base_name,c.version,c.rules,c.notification_policy,
- c.updated_at AS configured_at,c.created_at AS first_configured_at
+ c.base_rules,c.updated_at AS configured_at,c.created_at AS first_configured_at
  FROM farm.production_units u JOIN iot.stations s USING(station_id)
  JOIN farm.pond_alert_settings c ON c.organization_id=u.organization_id AND c.unit_id=u.unit_id
  WHERE u.organization_id=%s AND u.status='ACTIVE' AND s.status='ACTIVE' AND ({scope}) ORDER BY u.unit_id""",
@@ -533,6 +584,10 @@ def evaluate(tx, *, now=None, test_only=False):
             (f"pond-alert-evaluate:{tx.org}:{unit['unit_id']}",),
         )
         selected_rules = [AlertRule.model_validate(r) for r in unit["rules"] if r.get("enabled")]
+        from . import species_alerts
+
+        base_rules = unit["base_rules"] if unit.get("base_rules") is not None else unit["rules"]
+        protection = species_alerts.evidence(tx, unit["unit_id"], base_rules)
         codes = sorted({r.metric_code for r in selected_rules})
         if not codes:
             if test_only:
@@ -569,7 +624,7 @@ def evaluate(tx, *, now=None, test_only=False):
             if not test_only
             else [r for r in readings if r.get("source_type") in {"TEST_ONLY", "TEST_GENERATOR"}]
         )
-        eligible = [{**r, "current_source": True} for r in eligible]
+        eligible = [{**r, "current_source": True, "species_protection": protection} for r in eligible]
         stale_keys = set()
         for rule in selected_rules:
             states = tx.all(
@@ -597,6 +652,7 @@ def evaluate(tx, *, now=None, test_only=False):
             # 每条新入库的已证明归属事实均消费；先低后恢复即使发生在同一扫描间隔内也保留事件。
             # 迟到、旧配置/旧塘来源和规则启用前历史不能新通知或解除当前风险。
             for reading in stream["items"]:
+                reading = {**reading, "species_protection": protection}
                 observed = instant(reading.get("observed_at"))
                 if (
                     reading.get("metric_code") != rule.metric_code

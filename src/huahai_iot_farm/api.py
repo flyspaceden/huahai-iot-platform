@@ -25,6 +25,7 @@ from . import (
     photo_dates,
     pond_alerts,
     production,
+    species_alerts,
     structure_move,
     template_catalog,
     unit_profiles,
@@ -236,6 +237,31 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def alert_mute(request: Request, organization_id: UUID, alert_id: UUID,
                    body: alert_notifications.AlertMute):
         return run(request, organization_id, lambda tx: alert_notifications.mute(tx, alert_id, body), True)
+
+    @router.get(ORG_PATH + "/species-alert-standards")
+    def species_standards(request: Request, organization_id: UUID):
+        return run(request, organization_id, species_alerts.catalog)
+
+    @router.put(ORG_PATH + "/species-alert-standards")
+    def species_standards_save(request: Request, organization_id: UUID, body: species_alerts.StandardsSave):
+        return run(request, organization_id, lambda tx: species_alerts.save_catalog(tx, body), True)
+
+    @router.get(ORG_PATH + "/species-alert-standards/history")
+    def species_standards_history(request: Request, organization_id: UUID):
+        return run(request, organization_id, species_alerts.history)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/species-alerts")
+    def species_protection(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: species_alerts.read(tx, unit_id))
+
+    @router.put(ORG_PATH + "/units/{unit_id}/species-alerts")
+    def species_protection_save(request: Request, organization_id: UUID, unit_id: UUID,
+                                body: species_alerts.ProtectionSave):
+        return run(request, organization_id, lambda tx: species_alerts.save(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/species-alerts/history")
+    def species_protection_history(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: species_alerts.history(tx, unit_id))
 
     @router.get(ORG_PATH + "/units/{unit_id}/alert-rules")
     def alert_rules(request: Request, organization_id: UUID, unit_id: UUID):

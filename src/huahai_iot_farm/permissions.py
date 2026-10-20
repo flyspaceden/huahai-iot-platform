@@ -34,7 +34,7 @@ CATALOG = {
     "records": ["correct", "void", "review"],
     "photos": ["read", "submit", "manage_unarchived", "rearchive", "correct", "void"],
     "iot.telemetry": ["read"],
-    "iot.alerts": ["read", "configure"],
+    "iot.alerts": ["read", "configure", "standard_configure", "species_configure"],
     "iot.advice": ["read"],
     "iot.knowledge": ["read"],
     "iot.weather": ["read"],
@@ -117,6 +117,8 @@ ACTIONS = {
     "deploy": "登记盒子换塘",
     "control_pause": "暂停原控制关系",
     "control_reconfirm": "重新确认控制关系",
+    "standard_configure": "管理公司鱼种阶段标准",
+    "species_configure": "管理塘内保护鱼种及阶段",
 }
 PERMISSION_CATALOG = [
     {"code": group + "." + action, "group": group, "label": LABELS[group] + " · " + ACTIONS[action]}
@@ -157,6 +159,7 @@ FARMER_BASE = {
 }
 FARMER_BASE.discard("photos.manage_unarchived")
 FARMER_BASE.discard("iot.alerts.configure")
+FARMER_BASE.difference_update({"iot.alerts.standard_configure", "iot.alerts.species_configure"})
 FARMER_BASE |= {
     "structure.station.read",
     "structure.group.read",
@@ -171,14 +174,18 @@ def baseline(role):
         return {"members.join_review", "company.directory.read", "company.directory.update"}
     if role == "COMPANY_ADMIN":
         # 新增预警配置不从旧角色通配继承；真实最高负责人由Tx.permissions明确授予。
-        return set(PERMISSION_CODES) - {"iot.alerts.configure"}
+        return set(PERMISSION_CODES) - {
+            "iot.alerts.configure", "iot.alerts.standard_configure", "iot.alerts.species_configure"
+        }
     if role == "MANAGER":
         # 新的设备移动能力由公司逐项分配，不从既有农事管理角色推定。
         return {
             p
             for p in PERMISSION_CODES
             if not p.startswith(("members.", "company.directory.", "collection."))
-            and p != "iot.alerts.configure"
+            and p not in {
+                "iot.alerts.configure", "iot.alerts.standard_configure", "iot.alerts.species_configure"
+            }
         }
     if role == "PHOTO_MANAGER":
         return FARMER_BASE | {"photos.manage_unarchived"}
@@ -186,6 +193,10 @@ def baseline(role):
 
 
 def business_permission(kind):
+    if kind == "SPECIES_ALERT_STANDARDS":
+        return "iot.alerts.standard_configure"
+    if kind == "POND_SPECIES_ALERTS":
+        return "iot.alerts.species_configure"
     if kind in {
         "STOCK",
         "SUPPLEMENT",
@@ -211,6 +222,9 @@ def route_permission(path, method):
     p = tail[1].split("/")
     resource = p[0]
     write = method not in {"GET", "HEAD"}
+    if resource == "species-alert-standards":
+        # 目录还供仅有放养/补苗权的成员选阶段，事务内按动作单独校验。
+        return None
     if resource == "collection":
         if not write:
             # 动作准备页单独核对该动作及源/目标范围，不要求同时拥有历史读取权。
@@ -272,6 +286,8 @@ def route_permission(path, method):
         kind = "group" if resource == "groups" else "unit"
         if resource == "units" and len(p) > 2:
             suffix = "/".join(p[2:])
+            if suffix in {"species-alerts", "species-alerts/history"}:
+                return None
             if suffix == "alert-rules":
                 # 独立动作/最高负责人以及塘范围在写事务内重新核验。
                 return None

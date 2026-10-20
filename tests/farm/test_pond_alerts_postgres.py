@@ -371,8 +371,9 @@ def test_device_rebinding_does_not_send_old_pond_observation_to_new_pond(alerts_
     configure(repo, ids, "b")
     now = datetime.now(UTC)
     events = legacy_source(ids, [(now, "3")])
-    moved_at = datetime.now(UTC)
     with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+        # 当前归属RPC使用数据库时钟，夹具也据此证明换塘已经生效。
+        moved_at = c.execute("SELECT clock_timestamp()").fetchone()[0]
         point = c.execute(
             "SELECT frozen->>'point_id' FROM iot.channel_ingest WHERE event_id=%s", (events[0],)
         ).fetchone()[0]
@@ -386,6 +387,12 @@ def test_device_rebinding_does_not_send_old_pond_observation_to_new_pond(alerts_
  (organization_id,station_id,unit_id,point_id,valid_from) VALUES(%s,%s,%s,%s,%s)""",
             (ids["org"], ids["station"], ids["b"], point, moved_at),
         )
+    current = repo.run(ids["owner"], ids["org"], lambda tx: tx.one(
+        """SELECT now() AS checked_at,array_agg(unit_id ORDER BY unit_id) AS units
+ FROM farm.unit_point_bindings WHERE organization_id=%s AND point_id=%s
+ AND valid_from<=now() AND (valid_until IS NULL OR valid_until>now())""", (ids["org"], point)))
+    assert datetime.fromisoformat(current["checked_at"]) >= moved_at
+    assert current["units"] == [str(ids["b"])]
     # 历史读数在换塘前；当前归属已变化，A和B都不应把它当成当前低氧。
     repo.run(ids["owner"], ids["org"], lambda tx: p.evaluate(tx, now=now + timedelta(seconds=3)))
     assert repo.run(ids["owner"], ids["org"], lambda tx: p.center(tx, status="ALL"))["items"] == []
@@ -488,8 +495,9 @@ def test_previously_monitored_source_moved_out_does_not_open_old_pond_offline(al
         ids["org"],
         lambda tx: tx.all("SELECT * FROM farm.pond_alert_outbox WHERE organization_id=%s", (ids["org"],)),
     )
-    moved_at = datetime.now(UTC)
     with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+        # 以RPC使用的数据库时钟登记已完成迁出，避免宿主机时钟的毫秒偏差。
+        moved_at = c.execute("SELECT clock_timestamp()").fetchone()[0]
         point = c.execute(
             "SELECT frozen->>'point_id' FROM iot.channel_ingest WHERE event_id=%s", (events[0],)
         ).fetchone()[0]
@@ -503,6 +511,12 @@ def test_previously_monitored_source_moved_out_does_not_open_old_pond_offline(al
  (organization_id,station_id,unit_id,point_id,valid_from) VALUES(%s,%s,%s,%s,%s)""",
             (ids["org"], ids["station"], ids["b"], point, moved_at),
         )
+    current = repo.run(ids["owner"], ids["org"], lambda tx: tx.one(
+        """SELECT now() AS checked_at,array_agg(unit_id ORDER BY unit_id) AS units
+ FROM farm.unit_point_bindings WHERE organization_id=%s AND point_id=%s
+ AND valid_from<=now() AND (valid_until IS NULL OR valid_until>now())""", (ids["org"], point)))
+    assert datetime.fromisoformat(current["checked_at"]) >= moved_at
+    assert current["units"] == [str(ids["b"])]
     repo.run(ids["owner"], ids["org"], lambda tx: p.evaluate(tx, now=now + timedelta(seconds=121)))
     history = repo.run(ids["owner"], ids["org"], lambda tx: p.center(tx, unit_id=ids["a"], status="ALL"))[
         "items"

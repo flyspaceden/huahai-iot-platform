@@ -126,6 +126,16 @@ it('后台运行不代表全塘覆盖，200塘仅1塘配置时醒目显示未配
   expect(screen.getByText('探头接入尚未核实 199 塘')).toBeVisible()
   expect(screen.getByText('后台监测运行中')).toBeVisible()
 })
+it.each([false, true])('鱼种标准未齐与混养冲突在后台/大屏compact=%s可见，不生成额外声音', async compact => {
+  const request = vi.fn().mockResolvedValue({ ...sample, items: [], health: { ...sample.health, standard_incomplete_units: 3, standard_conflict_units: 1 } })
+  render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed compact={compact} />)
+  expect(await screen.findByText('鱼种标准未齐 3塘')).toBeVisible(); expect(screen.getByText('混养标准冲突 1塘')).toBeVisible()
+})
+it('旧后端未提供鱼种标准覆盖数量时不能默认为零', async () => {
+  const request = vi.fn().mockResolvedValue(sample)
+  render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)
+  expect(await screen.findByText('鱼种标准覆盖尚未核实')).toBeVisible(); expect(screen.queryByText('鱼种标准未齐 0塘')).not.toBeInTheDocument()
+})
 it('旧接口缺少覆盖字段时显示尚未核实，不补成0塘', async () => {
   const request = vi.fn().mockResolvedValue(sample)
   render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)

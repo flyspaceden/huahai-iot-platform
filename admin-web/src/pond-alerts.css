@@ -44,15 +44,40 @@
 .pond-rule-heading button { margin-left:auto; }
 .pond-rule-enabled { display:flex; align-items:center; gap:9px; font-size:15px; }
 .pond-rule-enabled input[type=checkbox] { width:20px; min-height:20px; height:20px; margin:0; flex-shrink:0; }
+.species-standard-center { font-size:16px; }
+.species-standard-center label { font-size:16px; }
+.species-limit-row { display:grid; grid-template-columns:minmax(180px,1.4fr) repeat(2,minmax(130px,1fr)) auto; align-items:end; gap:14px; margin-bottom:14px; }
+.species-limit-row label { display:grid; gap:7px; }
+.species-standard-actions,.species-protection-status { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; margin:16px 0; }
+.species-protection-status { padding:14px 0; border-top:1px solid var(--pond-line); border-bottom:1px solid var(--pond-line); }
+.species-protection-status strong { font-size:20px; }
+.species-standard-warning { color:#83550d; font-weight:650; }
+.species-standard-danger { color:#aa3024; font-weight:700; }
+.species-range-scroll { overflow-x:auto; }
+.species-range-table { width:100%; border-collapse:collapse; text-align:left; font-size:16px; }
+.species-range-table caption { text-align:left; font-weight:700; font-size:19px; padding:14px 0; }
+.species-range-table th,.species-range-table td { min-width:110px; padding:13px 12px; border-bottom:1px solid var(--pond-line); vertical-align:top; }
+.species-range-table thead { background:#edf5ef; }
+.species-range-table .species-range-incomplete { background:#fff7e5; }
+.species-range-table .species-range-conflict { background:#fff0eb; color:#9b3024; }
+.species-entry-inactive { background:#f3f5f3; }
+.species-standard-history { margin-top:24px; border-top:1px solid var(--pond-line); padding-top:16px; }
+.species-standard-history summary { cursor:pointer; font-size:16px; font-weight:650; }
+.species-standard-history article { padding:8px 0; border-bottom:1px solid var(--pond-line); }
+.species-standard-history h4 { margin:12px 0 8px; }
+.species-standard-history li { margin:8px 0; }
 .pond-alert-center--screen { margin:0; padding:0; border:0; background:transparent; color:var(--command-ink,#ddf3e7); }
 .pond-alert-center--screen .pond-alert-toolbar h2 { display:none; }
 .pond-alert-center--screen .pond-alert-toolbar p { font-size:13px; }
 .pond-alert-center--screen .pond-alert-audio { gap:6px; }
 .pond-alert-center--screen .pond-alert-audio button { min-height:34px; padding:6px 9px; font-size:13px; }
 .pond-alert-center--screen .pond-alert-health { font-size:12px; }
+.pond-alert-center--screen .pond-alert-coverage { padding:10px 12px; font-size:14px; }
+.pond-alert-center--screen .pond-alert-coverage strong { font-size:16px; }
 .pond-alert-center--screen .pond-alert-item { color:#173f32; padding:12px; }
 .pond-alert-center--screen .pond-alert-location { font-size:17px; gap:5px 10px; }
 .pond-alert-center--screen .pond-alert-location .pond-alert-pond-name,.pond-alert-center--screen .pond-alert-item h3 { font-size:21px; }
 .pond-alert-center--screen .pond-alert-times { font-size:12px; gap:6px; }
 @media(max-width:900px) { .pond-alert-filters,.pond-rule-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:760px) { .species-limit-row { grid-template-columns:repeat(2,minmax(0,1fr)); }.species-limit-row > label:first-child { grid-column:1 / -1; } }
 @media(max-width:520px) { .pond-alert-center { padding:14px; }.pond-alert-filters,.pond-rule-grid { grid-template-columns:1fr; }.pond-alert-location .pond-alert-pond-name { font-size:24px; }.pond-alert-center--screen { padding:0; } }

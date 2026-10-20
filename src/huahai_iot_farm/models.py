@@ -92,6 +92,7 @@ class ProductionEvent(TimedCommand):
     unit_id: UUID | None = None
     batch_id: UUID | None = None
     species_id: UUID | None = None
+    alert_standard_id: UUID | None = None
     count: Quantity | None = None
     weight_kg: Quantity | None = None
     measurement_basis: Literal["REPORTED", "ESTIMATED", "MEASURED"] = "REPORTED"
@@ -124,6 +125,8 @@ class ProductionEvent(TimedCommand):
             raise ValueError("至少提供数量或重量")
         if self.event_type == "STOCK" and not self.species_id:
             raise ValueError("首次放养必须指定物种")
+        if self.alert_standard_id and self.event_type not in {"STOCK", "SUPPLEMENT"}:
+            raise ValueError("只有放养和补苗可选择鱼种阶段标准")
         if self.event_type == "SUPPLEMENT" and not self.batch_id:
             raise ValueError("补苗必须指定原批次")
         if self.event_type == "FEED" and not self.feeds:

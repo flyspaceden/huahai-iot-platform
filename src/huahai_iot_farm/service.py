@@ -401,6 +401,8 @@ reviewed_at DESC""",
             and "records.review" in permissions
         ):
             allowed.append("REVIEW")
+        if record["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+            allowed = [action for action in allowed if action == "REVIEW"]
         detail = {
             "record": record,
             "current_revision": revision,
@@ -475,6 +477,7 @@ reviewed_at DESC""",
                     "template_id": event["template_id"],
                     "version": event["template_version"],
                 }
+            result["alert_standard_id"] = event.get("alert_standard_id")
             if event["event_type"] == "TRANSFER":
 
                 def shape(line):
@@ -545,6 +548,8 @@ reviewed_at DESC""",
         def apply():
             tx.require("records.correct")
             old = tx.record(record_id, True, True)
+            if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+                fail("VALIDATION_FAILED", "请在鱼种标准或塘内保护设置页更正，原版本会保留", 422)
             if old["current_version"] != body.expected_version:
                 fail("VERSION_CONFLICT", "记录已有新版本", 409)
             if old["operation"] == "VOID":
@@ -562,6 +567,8 @@ reviewed_at DESC""",
     def void(self, tx, record_id, body: m.Void):
         def apply():
             old = tx.record(record_id, True, True)
+            if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+                fail("VALIDATION_FAILED", "请在鱼种设置页停用保护项或更正标准，不永久删除配置历史", 422)
             tx.require("photos.void" if old["record_kind"] == "PHOTO" else "records.void")
             if old["current_version"] != body.expected_version or old["operation"] == "VOID":
                 fail("VERSION_CONFLICT", "记录版本已变化", 409)
@@ -624,6 +631,10 @@ USING(cycle_id) WHERE p.revision_id=%s""",
             }
             if old["record_kind"] in {"STOCK", "SUPPLEMENT", "TRANSFER"}:
                 production.rebuild_lineage(tx, revision)
+            if old["record_kind"] in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
+                from . import species_alerts
+
+                species_alerts.sync_production(tx, revision)
             if old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
                 production.recompute(tx, revision, batch_ids, "CLOSE_BASIS_REVOKED")
             dates_changed = production.reconcile_cycle_dates(

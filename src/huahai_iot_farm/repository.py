@@ -321,7 +321,8 @@ AS is_reviewer
             else:
                 allowed.discard(grant["permission_code"])
         if self.is_company_permission_owner():
-            allowed.update(OWNER_ONLY | {"members.read", "iot.alerts.configure"})
+            allowed.update(OWNER_ONLY | {"members.read", "iot.alerts.configure",
+                                        "iot.alerts.standard_configure", "iot.alerts.species_configure"})
         else:
             allowed.difference_update(OWNER_ONLY)
         return allowed
@@ -582,6 +583,14 @@ l.direction<>'OBSERVATION'
             params.extend([*wp, *up, *gp, *up])
         if "photos.read" in permissions:
             clauses.append(photo)
+        if "iot.alerts.standard_configure" in permissions:
+            clauses.append(f"{alias}.record_kind='SPECIES_ALERT_STANDARDS'")
+        if "iot.alerts.species_configure" in permissions:
+            clauses.append(f"""{alias}.record_kind='POND_SPECIES_ALERTS' AND EXISTS(
+ SELECT 1 FROM farm.pond_species_alerts acl_ps
+ JOIN farm.production_units acl_u ON acl_u.unit_id=acl_ps.unit_id
+ WHERE acl_ps.organization_id={alias}.organization_id AND acl_ps.record_id={alias}.record_id AND ({us}))""")
+            params.extend(up)
         return " OR ".join("(" + clause + ")" for clause in clauses) or "FALSE", params
 
     def record(self, record_id, lock=False, edit=False):
@@ -595,6 +604,20 @@ AND b.record_id=%s"""
         if not row:
             fail()
         from .permissions import business_permission
+
+        if row["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+            self.require(business_permission(row["record_kind"]))
+            if (edit and str(row["original_author_id"]) != str(self.actor)
+                    and not self.membership()["is_reviewer"] and not self.is_company_permission_owner()):
+                fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
+            if row["record_kind"] == "POND_SPECIES_ALERTS":
+                resource = self.one("SELECT unit_id FROM farm.pond_species_alerts "
+                                    "WHERE organization_id=%s AND record_id=%s",
+                                    (self.org, record_id))
+                if not resource:
+                    fail()
+                self.resource("unit", resource["unit_id"])
+            return row
 
         if edit and row["record_kind"] != "PHOTO":
             self.require(business_permission(row["record_kind"]))

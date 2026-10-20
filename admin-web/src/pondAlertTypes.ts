@@ -33,6 +33,8 @@ export interface PondAlertHealth {
   rule_count: number
   unconfigured_units?: number
   unknown_sensor_units?: number
+  standard_incomplete_units?: number
+  standard_conflict_units?: number
 }
 export interface PondAlertPage { items: PondAlert[]; health: PondAlertHealth; has_more: boolean; location_context?: { single_base: boolean; base_name: string | null } }
 export interface PondAlertRule {
@@ -52,6 +54,8 @@ export interface PondAlertSettings {
   unit_id: string
   version: number
   rules: PondAlertRule[]
+  base_rules?: PondAlertRule[]
+  protection_summary?: import('./speciesAlertTypes').SpeciesProtectionSummary
   notification_policy: { mode: 'DISABLED' | 'RESPONSIBLE_AND_DESIGNATED' | 'ALL_AUTHORIZED'; recipient_user_ids: string[]; repeat_seconds: number | null }
   metric_options: Array<{ code: number; label: string; unit: string }>
   channels: { screen: string; miniapp: string }

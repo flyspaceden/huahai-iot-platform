@@ -284,6 +284,7 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
             "template_version": body.template_ref.version if body.template_ref else None,
             "extra_values": Jsonb(body.extra_values),
             "note": body.note,
+            "alert_standard_id": body.alert_standard_id,
         },
     )
     affected = set(previous_batches)
@@ -398,6 +399,9 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             if species is None:
                 species = tx.one("SELECT * FROM farm.species WHERE species_id=%s", (profile["species_id"],))
         line = add_line(primary, "IN", body.count, body.weight_kg, body.measurement_basis)
+        from . import species_alerts
+
+        species_alerts.validate_intake_standard(tx, body, species["species_id"])
         tx.insert(
             "batch_intakes",
             {
@@ -528,6 +532,10 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             destination_checks(tx, revision, issue_id)
     if body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER"}:
         rebuild_lineage(tx, revision)
+    if body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
+        from . import species_alerts
+
+        species_alerts.sync_production(tx, revision)
     if body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
         recompute(
             tx,
@@ -946,6 +954,9 @@ def append_attachments(tx, old, asset_ids, reason):
         response.update(formulas.protect_snapshot(tx, original_reference))
     if event["event_type"] in {"STOCK", "SUPPLEMENT", "TRANSFER"}:
         rebuild_lineage(tx, revision)
+        from . import species_alerts
+
+        species_alerts.sync_production(tx, revision)
     return response
 
 

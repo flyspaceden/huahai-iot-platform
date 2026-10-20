@@ -38,6 +38,66 @@ it('仅有预警配置权限也能进入规则页，不同时开放预警读取�
   fireEvent.click(screen.getByRole('button', { name: '预警规则' }))
   expect(screen.getByRole('combobox', { name: '规则塘口' })).toBeVisible()
 })
+const speciesAlertCatalog = { version: 1, standards: [{ standard_id: 'fish-stage', species_id: 'fish', species_name: '草鱼', stage_name: '鱼苗', version: 1, limits: [{ metric_code: 41206, lower: '5', upper: null }] }], species_options: [{ species_id: 'fish', name: '草鱼' }], metric_options: [{ code: 41206, label: '溶氧', unit: 'mg/L' }], permissions: { can_manage_standards: true, can_manage_species: false } }
+it('独立鱼种标准设置权限只开放公司标准写入口，不增加塘预警或原规则设置权限', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['iot.alerts.standard_configure'] } })
+    if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警规则' }))
+  expect(await screen.findByRole('button', { name: '保存公司鱼种标准' })).toBeVisible(); expect(screen.queryByRole('button', { name: '塘口预警' })).not.toBeInTheDocument(); expect(screen.queryByRole('combobox', { name: '规则塘口' })).not.toBeInTheDocument()
+})
+it('放苗时按公司鱼种阶段选择并提交，不按日龄自动选择阶段', async () => {
+  const original = globalThis.fetch, posted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '34号塘' }] })
+    if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1 }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
+  fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } })
+  await screen.findByRole('option', { name: '草鱼 / 鱼苗' }); expect(screen.getByLabelText('鱼种生长阶段')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('鱼种生长阶段'), { target: { value: 'fish-stage' } }); fireEvent.change(screen.getByLabelText('数量'), { target: { value: '100' } }); fireEvent.click(within(screen.getByRole('dialog', { name: '记录生产作业' })).getByRole('button', { name: '记录生产作业' }))
+  await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toMatchObject({ event_type: 'STOCK', species_id: 'fish', alert_standard_id: 'fish-stage', unit_id: 'pond' })
+})
+it('仅有放苗权限且无物种读取权限时，使用已授权标准目录补足本表单鱼种，不开放物种目录读取', async () => {
+  const original = globalThis.fetch, posted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.stock'] }, species: [], units: [{ unit_id: 'pond', name: '34号塘' }] })
+    if (path.endsWith('/species-alert-standards')) return data({ ...speciesAlertCatalog, permissions: { can_manage_standards: false, can_manage_species: false } })
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1 }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' })); fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
+  expect(await screen.findByRole('option', { name: '草鱼' })).toBeVisible(); fireEvent.change(screen.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } }); fireEvent.change(screen.getByLabelText('鱼种生长阶段'), { target: { value: 'fish-stage' } }); fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('数量'), { target: { value: '100' } }); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '记录生产作业' }))
+  await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toMatchObject({ species_id: 'fish', alert_standard_id: 'fish-stage' }); expect(calls.some(call => call.path.endsWith('/species'))).toBe(false)
+})
+it('鸡舍进场保留原作业流程，不显示鱼种阶段选择', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, species: [{ species_id: 'chicken', name: '鸡' }], units: [{ unit_id: 'coop', name: '第一鸡舍', unit_type: 'COOP' }] })
+    if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' })); fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'coop' } })
+  expect(screen.queryByLabelText('鱼种生长阶段')).not.toBeInTheDocument(); expect(within(screen.getByLabelText('物种（首次放养必填）')).getByRole('option', { name: '鸡' })).toBeVisible()
+})
+it('阶段目录失败不阻止现场放苗，明确标准未齐；切换其他作业不提交旧阶段', async () => {
+  const original = globalThis.fetch, posted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '34号塘' }] })
+    if (path.endsWith('/species-alert-standards')) return data({ reason_code: 'HTTP_503', message: '稍后重试' }, 503)
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1 }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
+  fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); expect(await screen.findByText('阶段标准暂未读取，可先记录作业，之后补齐。')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } }); fireEvent.change(screen.getByLabelText('数量'), { target: { value: '100' } }); fireEvent.click(within(screen.getByRole('dialog', { name: '记录生产作业' })).getByRole('button', { name: '记录生产作业' }))
+  await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toMatchObject({ event_type: 'STOCK', alert_standard_id: null })
+})
 it('成员和物种状态使用中文，真实名称中的字母与提交枚举不变', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
