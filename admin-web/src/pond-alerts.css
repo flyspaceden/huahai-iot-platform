@@ -46,6 +46,12 @@
 .pond-rule-enabled input[type=checkbox] { width:20px; min-height:20px; height:20px; margin:0; flex-shrink:0; }
 .species-standard-center { font-size:16px; }
 .species-standard-center label { font-size:16px; }
+.species-standard-center .pond-rule-fieldset { margin:0; }
+.species-standard-center .pond-rule { padding:14px; margin-bottom:14px; background:#fbfdfb; }
+.species-standard-center .pond-rule-grid { grid-template-columns:repeat(2,minmax(0,1fr)); margin:0 0 14px; gap:14px; }
+.species-standard-center label,.species-limit-row > * { min-width:0; }
+.species-standard-center .pond-alert-toolbar { margin-bottom:16px; }
+.species-standard-center form > button.primary { justify-self:start; min-width:180px; }
 .species-limit-row { display:grid; grid-template-columns:minmax(180px,1.4fr) repeat(2,minmax(130px,1fr)) auto; align-items:end; gap:14px; margin-bottom:14px; }
 .species-limit-row label { display:grid; gap:7px; }
 .species-standard-actions,.species-protection-status { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; margin:16px 0; }
@@ -81,3 +87,4 @@
 @media(max-width:900px) { .pond-alert-filters,.pond-rule-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:760px) { .species-limit-row { grid-template-columns:repeat(2,minmax(0,1fr)); }.species-limit-row > label:first-child { grid-column:1 / -1; } }
 @media(max-width:520px) { .pond-alert-center { padding:14px; }.pond-alert-filters,.pond-rule-grid { grid-template-columns:1fr; }.pond-alert-location .pond-alert-pond-name { font-size:24px; }.pond-alert-center--screen { padding:0; } }
+@media(max-width:520px) { .species-standard-center .pond-rule-grid { grid-template-columns:1fr; }.species-standard-center form > button.primary { justify-self:stretch; min-width:0; width:100%; }.species-standard-center .pond-alert-toolbar { align-items:flex-start; gap:10px; } }
