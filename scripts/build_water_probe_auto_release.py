@@ -9,13 +9,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "38966af"
-OUTPUT = ROOT / "output/water-probe-auto-20261020-r2"
-REMOTE = "/data/releases/huahai-water-probe-auto-20261020-r2"
-BACKUP = "/data/backups/huahai-water-probe-auto-20261020-r2"
+OUTPUT = ROOT / "output/water-probe-auto-20261020-r3"
+REMOTE = "/data/releases/huahai-water-probe-auto-20261020-r3"
+BACKUP = "/data/backups/huahai-water-probe-auto-20261020-r3"
 MAPPER_SHA = "61e9e2dfdb960068961a4b7d4b5a7f92a7378d66b849d42aa5c1c506cb843821"
+WATER_SHA = "6242d40ffb3aa8ce88ee09a2804331763dea827493da199794a444d7cd204419"
 BEFORE = {
     "src/huahai_iot_admin/local_template_mapper.py": MAPPER_SHA,
-    "src/huahai_iot_admin/local_water_register_mapper.py": None,
+    # r1 left this exact, unreferenced candidate on the separate /opt volume.
+    "src/huahai_iot_admin/local_water_register_mapper.py": WATER_SHA,
 }
 INDEX = "fd9d24c4bb496c5cc830b5719b89b71b6c45e97d44242e40c378a60257579106"
 VHOST = "16630a0079957b796b1ec1a30b37409f79409a1eba3c5732b705bd745c9e9af8"

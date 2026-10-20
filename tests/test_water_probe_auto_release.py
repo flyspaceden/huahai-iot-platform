@@ -45,11 +45,12 @@ def test_actual_installer_two_file_two_service_apply_and_failure_restore(monkeyp
     monkeypatch.setattr(release, "SERVICES", ("huahai-iot.service", "huahai-iot-admin.service"))
     monkeypatch.setattr(release, "TIMERS", ())
     monkeypatch.setattr(release, "ONESHOTS", ())
-    missing = "src/huahai_iot_admin/local_water_register_mapper.py"
-    config, _, _ = runtime._fixture(tmp_path, missing=missing)
+    water = "src/huahai_iot_admin/local_water_register_mapper.py"
+    config, _, _ = runtime._fixture(tmp_path)
     config.required_paths = paths
     old = config.runtime_root / "src/huahai_iot_admin/local_template_mapper.py"
     original = old.read_bytes()
+    original_water = (config.runtime_root / water).read_bytes()
     systemd = runtime.FakeSystemd()
     attempts = []
 
@@ -65,11 +66,11 @@ def test_actual_installer_two_file_two_service_apply_and_failure_restore(monkeyp
             release.install(config, **arguments)
         assert raised.value.status == "ROLLED_BACK"
         assert old.read_bytes() == original
-        assert not (config.runtime_root / missing).exists()
-        assert (config.backup_dir / "quarantine" / missing).is_file()
+        assert (config.runtime_root / water).read_bytes() == original_water
+        assert not (config.backup_dir / "quarantine").exists()
     else:
         assert release.install(config, **arguments)["status"] == "APPLIED"
         assert old.read_bytes() != original
-        assert (config.runtime_root / missing).is_file()
+        assert (config.runtime_root / water).is_file()
     assert all(systemd.active[unit] for unit in release.SERVICES)
     assert attempts and not any("mqtt" in unit for action, unit in systemd.calls if action == "stop")
