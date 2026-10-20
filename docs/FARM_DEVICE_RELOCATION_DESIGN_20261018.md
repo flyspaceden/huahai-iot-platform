@@ -1,6 +1,6 @@
 # 盒子换塘与探头换盒：整合设计建议
 
-状态：**业务九条已确认，主任务业务一致性审查与独立技术审查通过；隔离本地实现中。** 用户已有持续本地开发授权，无须为已授权的本地开发重复确认。后文历史调查中的“尚未实现”描述调查时点；本轮候选不代表已安装或设备已应用。
+状态：**业务九条已确认，指定本地实现与验收已完成；未发布，真机及现场设备另验。** 最新安装、接口、指定界面与旧资料保护证据见§8.8。后文历史调查及候选描述保留各自时点；本地配置保存不等于设备已应用。
 
 本稿基于本地 `ec25b48` 工作区只读源码调查。没有连接数据库、访问设备/生产服务、操作界面、写 SQL、迁移或回填。现有点位桥接不等于已经支持跨基地移动与探头换盒。本稿补充[农事整合记录](FARM_MINIAPP_LOCAL_20261015.md)和既有传感器配置设计，不改变它们已经成立的版本/验收证据。
 
@@ -243,3 +243,17 @@
 实测修复包括目标配置使用独立规范化副本、公开投影通过精确配置归档取得旧节点，以及功能拒绝正确返回403。正常模板语义升级仍要求显式增加绑定版本；测试按channel_key对应真实metric校验两个输出，不能依赖随机UUID的数组顺序。纯接口／待核读数34项及独立审查、双端定向测试／类型检查的证据分别保留，不将它们等同于原生触控或现场采样。
 
 截至本节记录，新迁移尚未加载到任务库，原两项API仍为旧运行版本。后续只允许在同一已核源码提交下增量安装缺少的19项迁移、核对原表原字段摘要，再重载本任务8941／8942两个API；不重置库、不运行worker或外部模型、不改变真实设备。独立新TEST_ONLY公司、真实本机HTTP、后台／小程序操作及只读末检仍分别待记录；配置保存不等于设备APPLIED、ACK或控制执行。
+
+
+### 8.8 租户读取执行边界与当前本地证据（2026-10-19）
+
+本节更新本任务库与指定本地流程的实际状态；前节调查、候选和V1～V8原证据按各自时点保留，不据新通过改写旧失败。
+
+067只修正严格归属解析前的执行顺序：先以MATERIALIZED筛选本公司、同公司技术站及完整归档／hash／frozen证据，再调用原resolver；overview先原范围验证，再物化获授权单元／本公司预警。跨基地仍按公司和实际时间归属，不硬等技术基地。原NULL内部／IAM／public调用分支保留，farm runtime缺公司仍拒；没有新表权限、认证绕过、异常吞掉或原始数据回填。
+
+- 代码与临时库：SQL／测试提交304d4c43…，后台指标提交11105b20…，mini99c8a69；[V9收据](../.local/farm-dev/collection-pg-v9-receipt.json)为199通过、1警告、517.31秒，84首装／repeat84、24文件／594字节绑定，旧角色属性相等，临时库与临时DSN均已删除。当前594字节与提交一致，不能以旧起点HEAD名称代新源。V8实际198／1失败仅测试误调内部RPC，改走生产screen_channels包装及原scope后新跑V9，原FAILED保留。
+- 本任务库：[067收据](../.local/farm-dev/collection067-local-migration-v1.json)SHA `6ca5b516ebebbcb37dba83334aec8dd807e61449cb4e43dab9f409238bfb7f02`，COMPLETE／committed／无未知提交，83→84。当前169公司／195表所有原列count／digest、角色前后相等；仅3个指定函数体变，OID／owner／ACL／GUC相同。没有业务回填或API重启，主Python进程仍为9890；此当前安装基线不代替原168公司／179安全表的历史末检。
+- 正常读取：[8941收据](../.local/farm-dev/collection067-home-http-v1.json)为2认证＋3GET、0业务写入；生产／照片／库存／复核／预警AVAILABLE，遥测NO_DATA，三塘无ERROR，换盒VERIFIED／0201／PENDING_CONFIGURATION／PAUSED。mini99c8a69普通编译后的[首页像素](../../huahai-iot-miniapp/.local/page-audit/collection-native-home067-final-phone-02.png)可见暂无进行中预警／监测暂无数据、轮次1／投喂20／仓10／照片0／差异0与底四导航。无数据不是伪造零值或设备采样通过。
+- 指定业务链：设备Page原v2六次201及六组保存检查点齐全，但最终旧4CI摘要断言STOPPED，原件不改、不重跑写；正常GET与源码／原生只读取当前2项登记指标，历史4CI保留。跨模块HTTP v2另完成21唯一命令／54请求／3检查点，员工复核403、负责人七条复核；后台reviewer002正常表单201／AX及GET证明换盒复核无误，[实际详情像素](../.local/farm-dev/collection-admin-review-visible-detail-v2-20261019.png)显示地址7原因、左列表及右详情复核无误；另外五条设备登记待复核。旧顶页图不作成功图证。配置仍待更新、控制仍暂停；界面与日志详见[小程序专项](../../huahai-iot-miniapp/docs/设备换塘本地实现与验证-20261019.md)。
+
+[隔离IAM最终收据](../.local/farm-dev/collection-iam-http-v7-receipt.json)（SHA `bad81b7a77b4538641a5827cc5bd77cf93c09419b557d90993f5e8dfc3014c05`）实际PASS_REAL_LOCAL_HTTP_DISPOSABLE_REMOVED，46次真实本地HTTP／27条commands记录／5检查点。两个生成测试账户完成TOTP，不作为真实人员MFA证明；独立测试checker审批且自审403。新VIEWER经明确功能／双基地范围及farmread授权后，正常SOURCE／TARGET各保存revision2、PENDING_NOT_APPLIED；撤sensor功能后旧TARGET回执403。动作单项readDENY／deployALLOW的设备目录403、options200仅两盒无history、未POST移动；仅大屏me为screen真／backend假，stations403、screenoverview200为空目录、farmoptions403，不称发布大屏。unknown=false，临时DB／API／自建secret文件均已清理，原角色属性相同，主业务／IAM行未读写，provider／worker／device／MQTT为0。先前失败原件保持，未执行稿不计尝试；不逐版本改写失败为通过。[最终主库只读收据](../.local/farm-dev/collection-final-readonly-v3.json)（SHA `332ba0e506bc7d406ef78d1b1e4f9e257c22a55ba2197fd9c3ea52a26b14062d`）已exit0／COMPLETE_ORIGINAL_FACTS_UNCHANGED：原168公司／179安全表before==after、changed为空，按原组织过滤与安全列口径的13项IAM授权／业务用户摘要相同。事务为REPEATABLE READ READ ONLY且SHOW确认on，显式ROLLBACK；代码11105下745份绑定产品文件字节前后相同，应用认证调用／业务写入／provider调用均0，收据已独审。该结果不证明所有认证／会话／凭据列均不变。原生lostfocus capture01失败保留，02才是本轮可读首页，不称工具完全修复。没有push、部署、微信发布、现场设备APPLIED／ACK、MQTT命令或真机全流程结论。
