@@ -321,7 +321,7 @@ AS is_reviewer
             else:
                 allowed.discard(grant["permission_code"])
         if self.is_company_permission_owner():
-            allowed.update(OWNER_ONLY | {"members.read"})
+            allowed.update(OWNER_ONLY | {"members.read", "iot.alerts.configure"})
         else:
             allowed.difference_update(OWNER_ONLY)
         return allowed

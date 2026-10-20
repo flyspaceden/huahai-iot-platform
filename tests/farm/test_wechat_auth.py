@@ -280,10 +280,13 @@ def test_runner_wires_wechat_to_both_real_app_constructors_without_running_main(
         node
         for node in ast.walk(main)
         if isinstance(node, ast.If)
-        and isinstance(node.test, ast.Attribute)
-        and isinstance(node.test.value, ast.Name)
-        and node.test.value.id == "args"
-        and node.test.attr == "pond_map_worker_once"
+        and any(
+            isinstance(test, ast.Attribute)
+            and isinstance(test.value, ast.Name)
+            and test.value.id == "args"
+            and test.attr == "pond_map_worker_once"
+            for test in ast.walk(node.test)
+        )
     ]
     assert len(worker_branches) == 1
     worker = ast.Module(body=worker_branches[0].body, type_ignores=[])
@@ -294,11 +297,12 @@ def test_runner_wires_wechat_to_both_real_app_constructors_without_running_main(
     assert len(worker_services) == 1
     unpacked = [key.value for key in worker_services[0].keywords if key.arg is None]
     assert len(unpacked) == 1
-    assert (
-        isinstance(unpacked[0], ast.Call)
-        and isinstance(unpacked[0].func, ast.Name)
-        and unpacked[0].func.id == "pond_map_options"
-    )
+    # 单步与常驻共用worker分支，配置可来自预先核验值或同一个配置加载器。
+    assert {
+        node.func.id
+        for node in ast.walk(unpacked[0])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    } == {"pond_map_options"}
     assert not {"wechat_options", "weather_options", "prepare"} & {node.func.id for node in worker_calls}
     for name in ["FarmService", "create_farm_app"]:
         calls = [

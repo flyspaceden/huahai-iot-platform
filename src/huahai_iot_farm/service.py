@@ -28,6 +28,7 @@ class FarmService:
         weather_coordinate_proof=None,
         pond_map_provider=None,
         collection_configuration_factory=None,
+        alert_notification_provider=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -43,6 +44,11 @@ class FarmService:
         self.weather_coordinate_proof = weather_coordinate_proof
         self.pond_map_provider = pond_map_provider
         self.collection_configuration_factory = collection_configuration_factory
+        if alert_notification_provider is None:
+            from .alert_notifications import build_from_environment
+
+            alert_notification_provider = build_from_environment()
+        self.alert_notification_provider = alert_notification_provider
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")

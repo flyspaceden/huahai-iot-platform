@@ -27,6 +27,17 @@ async function selectCompany() {
   fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
+it('仅有预警配置权限也能进入规则页，不同时开放预警读取入口', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['iot.alerts.configure'] } })
+    return original(path, init)
+  }))
+  await selectCompany()
+  expect(screen.queryByRole('button', { name: '塘口预警' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '预警规则' }))
+  expect(screen.getByRole('combobox', { name: '规则塘口' })).toBeVisible()
+})
 it('成员和物种状态使用中文，真实名称中的字母与提交枚举不变', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {

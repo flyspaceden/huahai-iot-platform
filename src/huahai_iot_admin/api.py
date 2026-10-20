@@ -2053,7 +2053,7 @@ def create_admin_app(
         from .screens import install_screen_routes
 
         install_screen_routes(app, repository=repo, require_session=require_session,
-                              success=_success, api_error=AdminApiError, clock=clock)
+                              success=_success, api_error=AdminApiError, clock=clock, farm_service=farm_service)
     if farm_service is not None:
         from .iam_management import effective_user
         from huahai_iot_farm.api import install_farm_routes

@@ -33,3 +33,6 @@ outputs/
 /firmware/ed1_v1/device_config.py
 /.local/
 /.vite/
+
+# 独立本地预览配置及缓存，不进入交付源码。
+/admin-web/.local/

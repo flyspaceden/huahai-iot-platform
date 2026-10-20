@@ -34,7 +34,7 @@ CATALOG = {
     "records": ["correct", "void", "review"],
     "photos": ["read", "submit", "manage_unarchived", "rearchive", "correct", "void"],
     "iot.telemetry": ["read"],
-    "iot.alerts": ["read"],
+    "iot.alerts": ["read", "configure"],
     "iot.advice": ["read"],
     "iot.knowledge": ["read"],
     "iot.weather": ["read"],
@@ -156,6 +156,7 @@ FARMER_BASE = {
     )
 }
 FARMER_BASE.discard("photos.manage_unarchived")
+FARMER_BASE.discard("iot.alerts.configure")
 FARMER_BASE |= {
     "structure.station.read",
     "structure.group.read",
@@ -169,11 +170,15 @@ def baseline(role):
     if role == "PERMISSION_OWNER":
         return {"members.join_review", "company.directory.read", "company.directory.update"}
     if role == "COMPANY_ADMIN":
-        return set(PERMISSION_CODES)
+        # 新增预警配置不从旧角色通配继承；真实最高负责人由Tx.permissions明确授予。
+        return set(PERMISSION_CODES) - {"iot.alerts.configure"}
     if role == "MANAGER":
         # 新的设备移动能力由公司逐项分配，不从既有农事管理角色推定。
         return {
-            p for p in PERMISSION_CODES if not p.startswith(("members.", "company.directory.", "collection."))
+            p
+            for p in PERMISSION_CODES
+            if not p.startswith(("members.", "company.directory.", "collection."))
+            and p != "iot.alerts.configure"
         }
     if role == "PHOTO_MANAGER":
         return FARMER_BASE | {"photos.manage_unarchived"}
@@ -239,6 +244,8 @@ def route_permission(path, method):
         return "members.responsibility_manage"
     if resource == "overview-settings":
         return "overview.configure" if write else None
+    if resource == "alert-center":
+        return "iot.alerts.read"
     if resource == "permissions":
         return "members.permission_manage"
     if resource == "directory-settings":
@@ -265,6 +272,9 @@ def route_permission(path, method):
         kind = "group" if resource == "groups" else "unit"
         if resource == "units" and len(p) > 2:
             suffix = "/".join(p[2:])
+            if suffix == "alert-rules":
+                # 独立动作/最高负责人以及塘范围在写事务内重新核验。
+                return None
             if suffix == "group-moves":
                 return "structure.unit.move_group" if write else "structure.unit.read"
             if suffix in {"workspace", "cycles", "daily-totals", "source-intakes"}:

@@ -89,7 +89,8 @@ WRITE_ROLES = {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}
 
 
 def install_screen_routes(
-    app, *, repository, require_session, success, api_error, clock=None, store=None, channel_reader=None
+    app, *, repository, require_session, success, api_error, clock=None, store=None, channel_reader=None,
+    farm_service=None,
 ):
     repo = repository
     now = clock or (lambda: datetime.now(UTC))
@@ -789,6 +790,33 @@ def install_screen_routes(
                 "sensor_count": sum(s.sensor_count for s in page),
             },
         )
+
+    if farm_service is not None:
+        @app.get(prefix + "/screen-overview/pond-alerts")
+        def pond_alert_center(request: Request, organization_id: UUID | None = None,
+                              station_id: UUID | None = None):
+            from .screen_pond_alerts import read as read_pond_alerts
+
+            principal, roles = actor(request)
+            organizations = {o.organization_id: o for o in call(repo.list_organizations)}
+            stations = []
+            for station in call(repo.list_stations):
+                if organization_id and str(station.organization_id) != str(organization_id):
+                    continue
+                if station_id and str(station.station_id) != str(station_id):
+                    continue
+                if not visible(principal.user, roles, station, organizations=organizations):
+                    continue
+                if roles & WRITE_ROLES and visible(principal.user, roles, station, write=True,
+                                                   organizations=organizations):
+                    stations.append(station)
+                    continue
+                state = directory_state(station)
+                if state and state["screen"]["status"] == "ACTIVE" and state["screen"]["published_revision_id"]:
+                    stations.append(station)
+            if (organization_id or station_id) and not stations:
+                fail()
+            return reply(request, read_pond_alerts(farm_service, principal.user, stations))
 
     @app.get(prefix + "/stations/{station_id}/screen-draft")
     def get_draft(station_id: str, request: Request):

@@ -17,10 +17,13 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    alert_notifications,
+    alert_presentation,
     formulas,
     media,
     overview,
     photo_dates,
+    pond_alerts,
     production,
     structure_move,
     template_catalog,
@@ -124,6 +127,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def result(request, data, status=200):
         return JSONResponse(
             status_code=status,
+            headers={"Cache-Control": "private, no-store"},
             content={
                 "data": serializable(data),
                 "trace_id": getattr(request.state, "trace_id", str(uuid4())),
@@ -212,6 +216,47 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
                 iot_enabled=service.iot_reader is not None,
             ),
         )
+
+    @router.get(ORG_PATH + "/alert-center")
+    def alert_center(request: Request, organization_id: UUID, unit_id: UUID | None = None,
+                     station_id: UUID | None = None, status: str = "ACTIVE"):
+        return run(request, organization_id, lambda tx: alert_presentation.present(
+            tx, alert_notifications.decorate_center(
+                tx, pond_alerts.center(tx, unit_id=unit_id, station_id=station_id, status=status))))
+
+    @router.get(ORG_PATH + "/alert-center/demo")
+    def alert_demo(request: Request, organization_id: UUID):
+        if not service.local_test_mode or not request.client or request.client.host not in {
+            "127.0.0.1", "::1", "localhost", "testclient"
+        }:
+            fail()
+        return run(request, organization_id, alert_presentation.demo)
+
+    @router.post(ORG_PATH + "/alert-center/{alert_id}/mute")
+    def alert_mute(request: Request, organization_id: UUID, alert_id: UUID,
+                   body: alert_notifications.AlertMute):
+        return run(request, organization_id, lambda tx: alert_notifications.mute(tx, alert_id, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-rules")
+    def alert_rules(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: {
+            **pond_alerts.rules(tx, unit_id), "channels": {"screen": "AVAILABLE", "miniapp":
+                "AVAILABLE" if service.alert_notification_provider else "CONFIGURATION_REQUIRED"}})
+
+    @router.put(ORG_PATH + "/units/{unit_id}/alert-rules")
+    def alert_rules_save(request: Request, organization_id: UUID, unit_id: UUID,
+                         body: pond_alerts.AlertRulesSave):
+        return run(request, organization_id, lambda tx: pond_alerts.save_rules(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/alert-notifications/config")
+    def alert_notification_config(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: alert_notifications.read_config(
+            tx, service.alert_notification_provider))
+
+    @router.post(ORG_PATH + "/alert-notifications/subscriptions")
+    def alert_subscription(request: Request, organization_id: UUID, body: alert_notifications.SubscriptionSave):
+        return run(request, organization_id, lambda tx: alert_notifications.save_subscription(
+            tx, body, service.alert_notification_provider), True, 201)
 
     @router.get(ORG_PATH + "/overview-settings")
     def overview_settings_get(request: Request, organization_id: UUID):
