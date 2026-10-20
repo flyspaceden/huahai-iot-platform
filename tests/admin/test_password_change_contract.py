@@ -16,16 +16,10 @@ ROLLBACK = (
 ).read_text(encoding="utf-8")
 
 
-def test_password_policy_requires_length_categories_and_no_whitespace() -> None:
+def test_password_policy_accepts_six_characters_and_rejects_short_or_invisible_input() -> None:
+    validate_new_admin_password("123456")
     validate_new_admin_password("Fresh-Admin-Password-2026!")
-    for invalid in (
-        "123456",
-        "all-lowercase-password-1!",
-        "ALL-UPPERCASE-PASSWORD-1!",
-        "NoDigitsInThisPassword!",
-        "NoSymbolInThisPassword1",
-        "Has Space Password1!",
-    ):
+    for invalid in ("12345", "Has Space Password1!", "x" * 1025):
         with pytest.raises(ValueError):
             validate_new_admin_password(invalid)
 

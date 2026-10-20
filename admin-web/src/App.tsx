@@ -5,6 +5,7 @@ import { stationActivity } from './stationActivity'
 import ScreenWorkspace from './ScreenWorkspace'
 import PhoneLogin from './PhoneLogin'
 import PhoneChange from './PhoneChange'
+import PasswordInput from './PasswordInput'
 import { AssetWorkspace } from './AssetWorkspace'
 import TelemetryExplorer from './TelemetryExplorer'
 import { cellSearchText, dateFieldNames, isoToLocalInput, localInputToIso } from './formValues'
@@ -126,7 +127,9 @@ const ERROR_TEXT: Record<string, string> = {
   ADMIN_RESPONSE_INVALID: '管理服务返回内容异常，请稍后重试',
   ADMIN_CAPABILITY_DISABLED: '该功能尚未启用',
   ROLE_FORBIDDEN: '当前账号没有执行此操作的权限',
-  AUTH_INVALID_CREDENTIALS: '登录名或密码不正确',
+  AUTH_INVALID_CREDENTIALS: '登录名或密码不正确，请核对后重新输入',
+  AUTH_LOGIN_TEMPORARILY_LOCKED: '登录尝试过多，已临时锁定。请稍后重试或联系管理员解除锁定',
+  AUTH_MFA_TEMPORARILY_LOCKED: '验证码尝试过多，已临时锁定。请稍后重试',
   AUTH_SESSION_REQUIRED: '管理会话已结束，请重新登录',
   AUTH_SESSION_EXPIRED: '管理会话已过期，请重新登录',
   AUTH_SESSION_REVOKED: '管理会话已失效，请重新登录',
@@ -318,7 +321,7 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
         return
       }
       onDone(phase === 'recovery' ? await adminApi.verifyMfaRecovery(code) : await adminApi.verifyMfa(code))
-    } catch { setError('验证失败，请检查凭据或验证码后重试') }
+    } catch (reason) { setError(errorText(reason, '验证失败，请检查凭据或验证码后重试')) }
   }
   if (phoneMode) return <PhoneLogin onDone={onDone} onPassword={() => setPhoneMode(false)} />
   return <main className="login-page"><section className="login-panel" aria-labelledby="login-title">
@@ -327,7 +330,7 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
     <p>独立管理入口。请使用已授权的管理账户登录。</p>
     {adminApi.mode === 'demo' ? <div className="source-banner"><SourceTag source="TEST_GENERATOR" /> <span>本演示仅使用隔离测试数据。</span></div> : <div className="source-banner"><strong>在线管理模式</strong><span>登录后只显示当前账户获授权的组织与基地。</span></div>}
     <form onSubmit={submit} noValidate>
-      {phase === 'password' ? <><label>登录名<input autoFocus value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" /></label><label>密码<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>{adminApi.mode === 'demo' && <p className="help">隔离演示账号：reviewer（审核）或 controller（控制）；演示密码 demo-only。</p>}</> : phase === 'mfa' ? <><label>6 位验证代码<input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-describedby="mfa-help" /></label><p id="mfa-help" className="help">请输入身份验证器当前显示的六位代码；同一时间片代码不能重复使用。</p>{adminApi.mode === 'api' && <button className="text-button" type="button" onClick={() => { setCode(''); setError(''); setPhase('recovery') }}>改用恢复码</button>}</> : <><label>一次性恢复码<input autoFocus value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" aria-describedby="mfa-help" /></label><p id="mfa-help" className="help">请输入尚未使用的一次性恢复码。</p><button className="text-button" type="button" onClick={() => { setCode(''); setError(''); setPhase('mfa') }}>改用身份验证器</button></>}
+      {phase === 'password' ? <><label>登录名<input autoFocus value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" /></label><label>密码<PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>{adminApi.mode === 'demo' && <p className="help">隔离演示账号：reviewer（审核）或 controller（控制）；演示密码 demo-only。</p>}</> : phase === 'mfa' ? <><label>6 位验证代码<input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-describedby="mfa-help" /></label><p id="mfa-help" className="help">请输入身份验证器当前显示的六位代码；同一时间片代码不能重复使用。</p>{adminApi.mode === 'api' && <button className="text-button" type="button" onClick={() => { setCode(''); setError(''); setPhase('recovery') }}>改用恢复码</button>}</> : <><label>一次性恢复码<input autoFocus value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" aria-describedby="mfa-help" /></label><p id="mfa-help" className="help">请输入尚未使用的一次性恢复码。</p><button className="text-button" type="button" onClick={() => { setCode(''); setError(''); setPhase('mfa') }}>改用身份验证器</button></>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="primary" type="submit">{phase === 'password' ? (adminApi.mode === 'api' ? '登录并进入' : '继续验证') : '验证并进入'}</button>
     </form>
@@ -349,8 +352,8 @@ function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onC
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     setError('')
-    if (newPassword.length < 12 || !/[a-z]/.test(newPassword) || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword) || !/[^A-Za-z0-9]/.test(newPassword) || /\s/.test(newPassword)) {
-      setError('新密码至少12位，并同时包含大写字母、小写字母、数字和符号，且不能含空格')
+    if (newPassword.length < 6 || newPassword.length > 1024 || /\s/.test(newPassword)) {
+      setError('新密码至少6位，最多1024位，不能含空格')
       return
     }
     if (newPassword === currentPassword) { setError('新密码不能与当前密码相同'); return }
@@ -367,10 +370,10 @@ function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onC
     <aside className="evidence-drawer password-dialog" role="dialog" aria-modal="true" aria-labelledby="password-dialog-title" onMouseDown={(event) => event.stopPropagation()}>
       <div className="drawer-head"><div><p>账号安全</p><h2 id="password-dialog-title">修改密码</h2><span>修改成功后，所有设备上的管理会话都会退出。</span></div><button className="icon-button" onClick={onClose} aria-label="关闭修改密码">×</button></div>
       <form onSubmit={submit} noValidate>
-        <label>当前密码<input autoFocus type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>
-        <label>新密码<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" aria-describedby="new-password-help" /></label>
-        <p className="help" id="new-password-help">至少12位，包含大小写字母、数字和符号，不能含空格。</p>
-        <label>再次输入新密码<input type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" /></label>
+        <label>当前密码<PasswordInput autoFocus value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>
+        <label>新密码<PasswordInput value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" aria-describedby="new-password-help" /></label>
+        <p className="help" id="new-password-help">至少6位，最多1024位，不能含空格。</p>
+        <label>再次输入新密码<PasswordInput value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" /></label>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="drawer-actions"><button className="secondary" type="button" onClick={onClose}>取消</button><button className="primary" type="submit" disabled={busy}>{busy ? '正在修改…' : '修改密码'}</button></div>
       </form>
@@ -567,7 +570,7 @@ function AuditPage({ audit }: { audit: AdminSnapshot['audit'] }) {
 export function LegacyIdentityPage({ users, roles, onRefresh }: { users: AdminSnapshot['identityUsers']; roles: string[]; onRefresh: () => void; onDetail: (detail: Detail) => void; onMfaCompleted: () => void }) {
   const canManage = canRole(roles, ['PLATFORM_SUPER_ADMIN'])
   const parseIds = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean)
-  return <section className="page-section"><header className="page-title"><div><p>固定权限体系</p><h1>用户、角色与会话</h1><span>角色、账户状态和授权范围均由服务器控制并记录审计。</span></div><SourceTag source="UNAVAILABLE" /></header><div className="table-frame"><table><thead><tr><th>姓名</th><th>登录名</th><th>角色</th><th>账户状态</th></tr></thead><tbody>{users.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.login}</td><td>{(item.roles ?? []).map(uiText).join(' / ') || '尚未分配'}</td><td><Status>{item.status ?? '状态待补充'}</Status></td></tr>)}</tbody></table></div><section className="mutation-stack"><MutationPanel title="创建管理用户" path="/users" fields={[{ name: 'login_name', label: '登录名', required: true }, { name: 'display_name', label: '姓名', required: true }, { name: 'password', label: '初始密码（至少12位）', kind: 'password', required: true }, { name: 'organization_ids', label: '机构编号（多个用逗号分隔）' }, { name: 'station_ids', label: '基地编号（多个用逗号分隔）' }]} buildPayload={(values) => ({ login_name: values.login_name, display_name: values.display_name, password: values.password, organization_ids: parseIds(values.organization_ids ?? ''), station_ids: parseIds(values.station_ids ?? '') })} highRisk impact="创建待授权管理用户" enabled={canManage} onSuccess={onRefresh} /></section></section>
+  return <section className="page-section"><header className="page-title"><div><p>固定权限体系</p><h1>用户、角色与会话</h1><span>角色、账户状态和授权范围均由服务器控制并记录审计。</span></div><SourceTag source="UNAVAILABLE" /></header><div className="table-frame"><table><thead><tr><th>姓名</th><th>登录名</th><th>角色</th><th>账户状态</th></tr></thead><tbody>{users.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.login}</td><td>{(item.roles ?? []).map(uiText).join(' / ') || '尚未分配'}</td><td><Status>{item.status ?? '状态待补充'}</Status></td></tr>)}</tbody></table></div><section className="mutation-stack"><MutationPanel title="创建管理用户" path="/users" fields={[{ name: 'login_name', label: '登录名', required: true }, { name: 'display_name', label: '姓名', required: true }, { name: 'password', label: '初始密码（至少6位）', kind: 'password', required: true }, { name: 'organization_ids', label: '机构编号（多个用逗号分隔）' }, { name: 'station_ids', label: '基地编号（多个用逗号分隔）' }]} buildPayload={(values) => ({ login_name: values.login_name, display_name: values.display_name, password: values.password, organization_ids: parseIds(values.organization_ids ?? ''), station_ids: parseIds(values.station_ids ?? '') })} highRisk impact="创建待授权管理用户" enabled={canManage} onSuccess={onRefresh} /></section></section>
 }
 
 export function BatchPage({ batches, roles, onRefresh, onDetail }: { batches: AdminSnapshot['batches']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
@@ -652,7 +655,7 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
     stations: [selectedStation],
     gateways: data.gateways.filter((item) => item.stationCode === selectedStation.code),
     sensors: data.sensors.filter((item) => item.stationCode === selectedStation.code),
-    approvals: data.approvals.filter((item) => item.stationCode === selectedStation.code),
+    approvals: data.approvals.filter(item => item.stationCode === selectedStation.code || (!item.stationCode && item.action === 'iam.role.assign' && (!item.organizationId || item.organizationId === selectedStation.organizationId))),
     advice: data.advice.filter((item) => item.stationCode === selectedStation.code),
     feedingPlans: plans.filter((item) => item.stationCode === selectedStation.code),
     audit: data.audit.filter((item) => !item.stationCode || item.stationCode === selectedStation.code),
@@ -729,7 +732,7 @@ function Shell({ data, user, onLogout, onPasswordChanged, refreshError, onDismis
   ) : page === 'recovery' ? (
     <RecoveryPage items={scopedData.recoveryIntegrations} jobs={scopedData.adminJobs} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'approvals' ? (
-    <ApprovalWorkspace data={scopedData} roles={user.roles} onRefresh={onRefresh} />
+    <ApprovalWorkspace data={{ ...scopedData, identityUsers: data.identityUsers }} roles={user.roles} onRefresh={onRefresh} />
   ) : page === 'aquacultureReal' ? (
     <Suspense fallback={<p role="status">正在加载真实养殖配置…</p>}>
       <RealAquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
@@ -785,6 +788,10 @@ export default function App() {
   const gatewayRoute = window.location.pathname === '/gateway-onboarding'
   const sensorOnboardingRoute = window.location.pathname === '/sensor-onboarding'
   const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
+  const forbiddenEntry = Boolean(user && (
+    ((gatewayRoute || sensorOnboardingRoute) && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))
+    || (/^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) && user.roles.length > 0 && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'AUDITOR', 'ORG_ADMIN', 'STATION_OPERATOR', 'VIEWER'].includes(role)))
+  ))
   const [data, setData] = useState<AdminSnapshot | null>(null)
   const [loadError, setLoadError] = useState('')
   const [refreshError, setRefreshError] = useState('')
@@ -800,6 +807,12 @@ export default function App() {
     setRefreshError('')
     hasSnapshot.current = false
   }, [])
+  const acceptNewUser = useCallback((next: AuthenticatedUser) => {
+    window.history.replaceState(null, '', '/')
+    setData(null); setLoadError(''); setRefreshError(''); hasSnapshot.current = false
+    setUser({ ...next, roles: [...next.roles] })
+  }, [])
+  useEffect(() => { if (forbiddenEntry && user) acceptNewUser(user) }, [forbiddenEntry, user, acceptNewUser])
   useEffect(() => {
     const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('huahai-session-state') : null
     let active = true
@@ -807,12 +820,12 @@ export default function App() {
       if (event.data === 'logout') clearSessionState()
       if (event.data?.type === 'auth-changed' && event.data.tabId !== sessionTabId) {
         clearSessionState()
-        void adminApi.restoreSession().then(restored => { if(active) setUser(restored) }).catch(() => { /* Authentication stays cleared when restore fails. */ })
+        void adminApi.restoreSession().then(restored => { if(active && restored) acceptNewUser(restored) }).catch(() => { /* Authentication stays cleared when restore fails. */ })
       }
     }
     window.addEventListener(SESSION_ENDED_EVENT, clearSessionState)
     return () => { active = false; window.removeEventListener(SESSION_ENDED_EVENT, clearSessionState); channel?.close() }
-  }, [clearSessionState])
+  }, [clearSessionState, acceptNewUser])
   useEffect(() => {
     if (adminApi.mode === 'demo') return
     let active = true
@@ -881,7 +894,8 @@ export default function App() {
     return () => { active = false; window.clearInterval(timer) }
   }, [clearSessionState, user])
   if (!sessionChecked) return <main className="loading">正在核验管理会话…</main>
-  if (!user) return <Login onDone={setUser} />
+  if (!user) return <Login onDone={acceptNewUser} />
+  if (forbiddenEntry) return <main className="loading">正在打开当前账号有权限的页面…</main>
   const logout = async () => {
     try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }

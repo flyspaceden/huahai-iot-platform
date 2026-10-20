@@ -270,7 +270,7 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'short' } })
     fireEvent.change(screen.getByLabelText('再次输入新密码'), { target: { value: 'short' } })
     fireEvent.click(within(passwordDialog).getByRole('button', { name: '修改密码' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('至少12位')
+    expect(await screen.findByRole('alert')).toHaveTextContent('至少6位')
     expect(adminApi.changePassword).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'Huahai-Admin-2026!' } })
@@ -338,4 +338,76 @@ it('刷新失败保留的旧采样会自行变旧，不持续显示在线',async
   expect(screen.getByText('数据较早',{selector:'.status'})).toBeInTheDocument()
   expect(screen.queryByText('在线',{selector:'.status'})).not.toBeInTheDocument()
  } finally {clock.mockRestore();vi.useRealTimers()}
+})
+
+it.each(['/screens/overview', '/screen-settings/stations/old-base', '/gateway-onboarding', '/sensor-onboarding'])('从旧入口 %s 登录新只读账号时按新账号范围着陆', async oldPath => {
+ window.history.replaceState(null, '', oldPath)
+ adminApi.getSnapshot.mockClear()
+ adminApi.read.mockClear()
+ adminApi.restoreSession.mockResolvedValue(null)
+ adminApi.login.mockResolvedValue({ mfaRequired: false, user: { displayName: '新基地用户', roles: ['VIEWER'] } })
+ adminApi.getSnapshot.mockResolvedValue(snapshot('旧基地'))
+ adminApi.read.mockImplementation((path: string) => Promise.resolve(path === '/screens?limit=2&offset=0'
+  ? { total: 1, items: [{ station_id: 'new-base', slug: 'new-base', status: 'ACTIVE', published_revision_id: 'r' }] }
+  : path.endsWith('/bootstrap') ? { screen: { station_name: '新基地' }, station: { station_id: 'new-base' }, revision: { revision_id: 'r', config: { title: '新基地', modules: [], theme: 'forest', font_size: 'normal', layout: 'standard', refresh_seconds: 30, trend_hours: 6 } } }
+  : { revision_id: 'r', observations: [], alerts: [], module_status: {} }))
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+ fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'new-viewer' } })
+ fireEvent.change(screen.getByLabelText('密码'), { target: { value: '123456' } })
+ fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+ await waitFor(() => expect(window.location.pathname).toBe('/screens/base/new-base'))
+ expect(await screen.findByRole('link', { name: '爱买买（新标签打开）' })).toBeInTheDocument()
+ expect(adminApi.read.mock.calls.every(([path]) => !String(path).includes('old-base'))).toBe(true)
+ expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+})
+
+it('另一个标签页切换账号时，旧网关页也转到新账号的授权基地', async () => {
+ const channels: Array<{ onmessage: ((event: { data: unknown }) => void) | null }> = []
+ vi.stubGlobal('BroadcastChannel', class {
+  onmessage: ((event: { data: unknown }) => void) | null = null
+  constructor() { channels.push(this) }
+  postMessage() {}
+  close() {}
+ })
+ try {
+  window.history.replaceState(null, '', '/gateway-onboarding')
+  adminApi.restoreSession.mockReset()
+  adminApi.restoreSession.mockResolvedValueOnce({ displayName: '旧管理员', roles: ['PLATFORM_SUPER_ADMIN'] }).mockResolvedValue({ displayName: '新只读账号', roles: ['VIEWER'] })
+  adminApi.read.mockImplementation((path: string) => Promise.resolve(path === '/screens?limit=2&offset=0'
+    ? { total: 1, items: [{ station_id: 'new-base', slug: 'new-base', status: 'ACTIVE', published_revision_id: 'r' }] }
+    : path.endsWith('/bootstrap') ? { screen: { station_name: '新基地' }, station: { station_id: 'new-base' }, revision: { revision_id: 'r', config: { title: '新基地', modules: [], theme: 'forest', font_size: 'normal', layout: 'standard', refresh_seconds: 30, trend_hours: 6 } } }
+    : path.endsWith('/snapshot') ? { revision_id: 'r', observations: [], alerts: [], module_status: {} } : []))
+  render(<App />)
+  await waitFor(() => expect(adminApi.restoreSession).toHaveBeenCalledTimes(1))
+  await screen.findByRole('button', { name: '退出' })
+  await act(async () => { channels.find(channel => channel.onmessage)?.onmessage?.({ data: { type: 'auth-changed', tabId: 'other-tab' } }) })
+  await waitFor(() => expect(window.location.pathname).toBe('/screens/base/new-base'))
+  expect(await screen.findByText('新只读账号')).toBeInTheDocument()
+  expect(screen.queryByText('没有新增网关权限')).not.toBeInTheDocument()
+ } finally { vi.unstubAllGlobals() }
+})
+it('密码错误和临时锁定显示各自原因，不继续用同一句泛化错误', async () => {
+ window.history.replaceState(null, '', '/')
+ adminApi.restoreSession.mockResolvedValue(null)
+ adminApi.login.mockRejectedValueOnce(new Error('AUTH_LOGIN_TEMPORARILY_LOCKED'))
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+ fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'test-viewer' } })
+ fireEvent.change(screen.getByLabelText('密码'), { target: { value: '123456' } })
+ fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+ expect(await screen.findByRole('alert')).toHaveTextContent('已临时锁定')
+})
+
+it.each(['/gateway-onboarding', '/sensor-onboarding'])('已有只读会话刷新旧入口 %s 时也自动返回授权基地', async oldPath => {
+ window.history.replaceState(null, '', oldPath)
+ adminApi.restoreSession.mockResolvedValue({ displayName: '当前只读账号', roles: ['VIEWER'] })
+ adminApi.read.mockImplementation((path: string) => Promise.resolve(path === '/screens?limit=2&offset=0'
+  ? { total: 1, items: [{ station_id: 'new-base', slug: 'new-base', status: 'ACTIVE', published_revision_id: 'r' }] }
+  : path.endsWith('/bootstrap') ? { screen: { station_name: '新基地' }, station: { station_id: 'new-base' }, revision: { revision_id: 'r', config: { title: '新基地', modules: [], theme: 'forest', font_size: 'normal', layout: 'standard', refresh_seconds: 30, trend_hours: 6 } } }
+  : { revision_id: 'r', observations: [], alerts: [], module_status: {} }))
+ render(<App />)
+ await waitFor(() => expect(window.location.pathname).toBe('/screens/base/new-base'))
+ expect(await screen.findByRole('link', { name: '爱买买（新标签打开）' })).toBeInTheDocument()
+ expect(screen.queryByText('当前账号没有新增网关权限。')).not.toBeInTheDocument()
 })

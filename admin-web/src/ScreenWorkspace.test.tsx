@@ -270,3 +270,35 @@ it('renders a fixed base with the shared command layout and never loads a multi-
  expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)
  expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
 })
+
+const configFixtureForLanding = { title: '自己的基地', modules: [], theme: 'forest', font_size: 'normal', layout: 'standard', refresh_seconds: 30, trend_hours: 6 }
+it.each(['/', '/screens/overview'])('旧账号停留在 %s 时只读用户自动进入自己唯一已发布的大屏', async path => {
+ window.history.replaceState({}, '', path)
+ api.read.mockImplementation((route: string) => Promise.resolve(route === '/screens?limit=2&offset=0'
+  ? { total: 1, items: [{ station_id: 'own', organization_id: 'org', station_name: '自己的基地', slug: 'own', status: 'ACTIVE', published_revision_id: 'r' }] }
+  : route.endsWith('/bootstrap') ? { screen: { station_name: '自己的基地' }, station: { station_id: 'own' }, revision: { revision_id: 'r', config: configFixtureForLanding } }
+  : { revision_id: 'r', observations: [], alerts: [], module_status: {} }))
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()} />)
+ await waitFor(() => expect(window.location.pathname).toBe('/screens/base/own'))
+ expect(await screen.findByRole('link', { name: '爱买买（新标签打开）' })).toBeInTheDocument()
+ expect(screen.queryByText('当前账号无权查看平台总屏。')).not.toBeInTheDocument()
+ expect(api.read.mock.calls.some(([route]) => String(route).includes('/screen-overview'))).toBe(false)
+})
+it('没有已发布基地时落到授权目录，不继续保留平台总屏错误页', async () => {
+ window.history.replaceState({}, '', '/screens/overview')
+ api.read.mockResolvedValue({ total: 0, items: [] })
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()} />)
+ await waitFor(() => expect(window.location.pathname).toBe('/screens'))
+ expect(await screen.findByRole('heading', { name: '本公司基地目录' })).toBeInTheDocument()
+ expect(screen.queryByText('当前账号无权查看平台总屏。')).not.toBeInTheDocument()
+})
+it('账号离开后忽略迟到的授权目录结果，不能跳入上一账号基地', async () => {
+ let finish!: (value: unknown) => void
+ window.history.replaceState({}, '', '/screens/overview')
+ api.read.mockImplementationOnce(() => new Promise(done => { finish = done }))
+ const view = render(<ScreenWorkspace user={user} onLogout={vi.fn()} />)
+ view.unmount(); window.history.replaceState({}, '', '/')
+ const { act } = await import('@testing-library/react')
+ await act(async () => finish({ total: 1, items: [{ slug: 'old', status: 'ACTIVE', published_revision_id: 'r' }] }))
+ expect(window.location.pathname).toBe('/')
+})

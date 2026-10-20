@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 from urllib.parse import quote
 
@@ -47,6 +47,7 @@ class PhoneInvitationRequest(BaseModel):
     station_ids: list[str] = Field(default_factory=list, max_length=200)
     role_code: Literal["VIEWER", "STATION_OPERATOR", "ORG_ADMIN"] = "VIEWER"
     reason: str = Field(min_length=1, max_length=500)
+    valid_until: datetime | None = None
 
 
 def install_phone_routes(
@@ -248,7 +249,7 @@ def install_phone_routes(
                 request,
                 principal,
                 route_key=route_key,
-                safe_body={**payload.model_dump(exclude={"phone"}), **safe_body},
+                safe_body={**payload.model_dump(mode="json", exclude={"phone"}), **safe_body},
                 target_hint=target_hint,
                 reason_code="PHONE_INVITATION",
                 organization_id=payload.organization_id,
@@ -264,6 +265,7 @@ def install_phone_routes(
             station_ids=payload.station_ids,
             role=payload.role_code,
             reason=payload.reason,
+            valid_until=payload.valid_until,
             command_factory=command,
         )
         return success(request, result, status_code=201)

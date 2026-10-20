@@ -24,13 +24,32 @@ const message = (e: unknown) => e instanceof Error ? e.message : '读取失败�
 export default function ScreenWorkspace({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
   const [blocked,setBlocked]=useState(false)
   useEffect(()=>{const clear=()=>setBlocked(true);window.addEventListener('huahai-screen-access-ended',clear);return()=>window.removeEventListener('huahai-screen-access-ended',clear)},[])
-  const path = window.location.pathname
+  const [path,setPath] = useState(window.location.pathname)
   const base = path.match(/^\/screens\/base\/([^/]+)\/?$/)
   const company = path.match(/^\/screens\/company\/([^/]+)\/?$/)
   const settings = path.match(/^\/screen-settings\/(stations|organizations)\/([^/]+)\/?$/)
   const hasManagementAccess=user.roles.some(role=>role!=='VIEWER'&&role!=='STATION_OPERATOR')
   const globalRead=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')
-  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏目录</a><span>{user.displayName}</span><PhoneChange />{globalRead&&<a href="/screens/overview">平台总屏</a>}{hasManagementAccess&&<a href="/">管理后台</a>}{user.roles.some(r=>["PLATFORM_SUPER_ADMIN","ORG_ADMIN","STATION_OPERATOR"].includes(r))&&<a href="/gateway-onboarding">新增网关接入</a>}<button onClick={() => { void onLogout() }}>退出</button></header>{blocked ? <main className="screens-main" role="alert">访问权限已变化或资源不可用，展示内容已清除。<a href="/screens">重新进入授权目录</a></main> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : path === '/screens/overview' ? (globalRead ? <ScreenOverview/> : <main className="screens-main" role="alert">当前账号无权查看平台总屏。</main>) : company ? <ScreenOverview key={company[1]} organizationId={decodeURIComponent(company[1])}/> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
+  const needsHome = blocked || (path === '/' && !hasManagementAccess) || (path === '/screens/overview' && !globalRead)
+    || Boolean(settings && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)))
+  const openHome = (target: string) => { window.history.replaceState(null, '', target); setPath(target); setBlocked(false) }
+  return <div className="screens-shell"><header className="screens-nav"><a href="/screens">华海农业 · 基地大屏目录</a><span>{user.displayName}</span><PhoneChange />{globalRead&&<a href="/screens/overview">平台总屏</a>}{hasManagementAccess&&<a href="/">管理后台</a>}{user.roles.some(r=>["PLATFORM_SUPER_ADMIN","ORG_ADMIN","STATION_OPERATOR"].includes(r))&&<a href="/gateway-onboarding">新增网关接入</a>}<button onClick={() => { void onLogout() }}>退出</button></header>{needsHome ? <AuthorizedScreenHome onOpen={openHome} /> : adminApi.mode !== 'api' ? <p role="alert">独立基地大屏需要在线管理服务。此演示环境不提供现场数据。</p> : path === '/screens/overview' ? (globalRead ? <ScreenOverview/> : <main className="screens-main" role="alert">当前账号无权查看平台总屏。</main>) : company ? <ScreenOverview key={company[1]} organizationId={decodeURIComponent(company[1])}/> : base ? <BaseScreen key={base[1]} slug={decodeURIComponent(base[1])} /> : settings ? <ScreenSettings kind={settings[1]} id={decodeURIComponent(settings[2])} /> : path === '/' || path === '/screens' || path === '/screens/' ? <Directory user={user} /> : <p role="alert">页面不存在</p>}</div>
+}
+function AuthorizedScreenHome({ onOpen }: { onOpen: (path: string) => void }) {
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    adminApi.read<{items: Screen[]; total: number}>('/screens?limit=2&offset=0').then(result => {
+      if (!active) return
+      const only = result.total === 1 ? result.items[0] : null
+      onOpen(only?.status === 'ACTIVE' && only.published_revision_id
+        ? '/screens/base/' + encodeURIComponent(only.slug) : '/screens')
+    }).catch(reason => { if (active) setError(message(reason)) })
+    return () => { active = false }
+  }, [])
+  return <main className="screens-main" role={error ? 'alert' : 'status'}>{error
+    ? <>无法读取当前账号的授权基地，请稍后重试或重新登录。</>
+    : '正在打开当前账号有权限的页面…'}</main>
 }
 function Directory({ user }: { user: AuthenticatedUser }) {
   type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}

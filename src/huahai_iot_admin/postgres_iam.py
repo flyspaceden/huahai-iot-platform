@@ -231,6 +231,20 @@ class PostgresIamManagementMixin:
         )
         return self._write_result(value, self._managed_user)
 
+    def create_user_with_role(self, *, actor_id, login_name, display_name, password_hash,
+                              role, organization_ids, station_ids, reason, valid_until, command):
+        value = self._protected_rpc(
+            "iam.user.create",
+            "WITH role_authorization AS MATERIALIZED ("
+            "SELECT iam.authorize_request(%s,'iam.role.assign',NULL,NULL)) "
+            "SELECT admin_rpc.onboard_admin_user(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "FROM role_authorization",
+            (self._current_token_hash.get(), login_name, display_name, password_hash, role.value,
+             sorted(organization_ids), sorted(station_ids), reason, valid_until, self._command(command)),
+            write=True,
+        )
+        return self._write_result(value, lambda result: result)
+
     def update_managed_user(
         self,
         user_id: str,

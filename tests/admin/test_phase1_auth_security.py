@@ -250,7 +250,7 @@ def test_optional_password_change_requires_current_strong_new_and_revokes_every_
         weak = first.post(
             f"{API_PREFIX}/auth/password/change",
             headers={"Origin": ORIGIN, "X-CSRF-Token": str(first_data["csrf_token"])},
-            json={"current_password": PASSWORD, "new_password": "123456"},
+            json={"current_password": PASSWORD, "new_password": "12345"},
         )
         assert weak.status_code == 422
         assert weak.json()["error"]["reason_code"] == "AUTH_PASSWORD_POLICY"

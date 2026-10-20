@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi.testclient import TestClient
@@ -117,6 +119,14 @@ def test_user_crud_catalog_and_role_change_request_are_safe_and_interactive() ->
     )
     paths = app.openapi()["paths"]
     assert set(paths[f"{API_PREFIX}/users"]) == {"get", "post"}
+    assert set(paths[f"{API_PREFIX}/users/onboard"]) == {"post"}
+    route_map = (Path(__file__).resolve().parents[2] / 'deploy/nginx-admin-route-map.conf.example').read_text()
+    matching = [line.strip() for line in route_map.splitlines() if '/users/onboard' in line]
+    assert matching == ['"~^POST:/api/iot/admin/v1/users/onboard$" 1;']
+    pattern = matching[0].split('"')[1][1:]
+    assert re.fullmatch(pattern, f'POST:{API_PREFIX}/users/onboard')
+    assert not re.fullmatch(pattern, f'PATCH:{API_PREFIX}/users/onboard')
+    assert not re.fullmatch(pattern, f'POST:{API_PREFIX}/users/onboard/extra')
     assert set(paths[f"{API_PREFIX}/users/{{user_id}}"]) == {"get", "patch"}
     assert set(paths[f"{API_PREFIX}/users/{{user_id}}/roles"]) == {"post"}
     assert set(paths[f"{API_PREFIX}/users/{{user_id}}/revoke-sessions"]) == {"post"}
@@ -444,3 +454,32 @@ def test_low_privilege_user_can_enroll_totp_with_password_reauth_and_one_time_co
         )
         assert cross_user.status_code == 401
         assert all(code not in repr(repository.list_audit_events()) for code in codes)
+
+
+def test_unified_creation_by_named_admin_is_active_and_rolls_back_bad_scope():
+    from dataclasses import replace
+    from huahai_iot_admin.models import StationRecord
+    repository = _repo()
+    repository._users['platform-one'] = replace(repository._users['platform-one'], login_name='admin')
+    repository._login_index['admin'] = 'platform-one'
+    repository._stations['test-base'] = StationRecord('test-base','org-one','BASE-1','Synthetic','ACTIVE','ADMIN_MANAGED',DataTruth.FIELD_UNVERIFIED,'unverified',False)
+    app = create_admin_app(repository=repository,settings=AdminSettings(allowed_origins=frozenset({ORIGIN})),now=lambda: NOW)
+    with TestClient(app,base_url=ORIGIN) as client:
+        csrf = _login(client,'admin')
+        payload = dict(login_name='new-viewer',display_name='New viewer',password='123456',organization_ids=['org-one'],station_ids=['test-base'],role_code='VIEWER',reason='Test access')
+        headers = {'Origin':ORIGIN,'X-CSRF-Token':csrf,'Idempotency-Key':'unified-create-1'}
+        response = client.post(API_PREFIX+'/users/onboard',json=payload,headers=headers)
+        assert response.status_code == 201,response.text
+        data = response.json()['data']
+        assert data['user']['status']=='ACTIVE' and data['user']['roles']==['VIEWER']
+        assert data['user']['station_scopes']==['test-base']
+        assert data['role_assignment']['status']=='APPLIED'
+        replay = client.post(API_PREFIX+'/users/onboard',json=payload,headers=headers)
+        assert replay.json()['data']==data
+        assert replay.headers['Idempotency-Replayed']=='true'
+        bad = client.post(API_PREFIX+'/users/onboard',json=dict(payload,login_name='bad-scope-user',station_ids=['missing-base']),headers=dict(headers,**{'Idempotency-Key':'unified-bad-scope'}))
+        assert bad.status_code in (403,422)
+        assert repository.find_user_by_login('bad-scope-user') is None
+        invalid_password = client.post(API_PREFIX+'/users/onboard',json=dict(payload,login_name='invalid-password',password='      '),headers=dict(headers,**{'Idempotency-Key':'unified-bad-password'}))
+        assert invalid_password.status_code == 422
+        assert repository.find_user_by_login('invalid-password') is None

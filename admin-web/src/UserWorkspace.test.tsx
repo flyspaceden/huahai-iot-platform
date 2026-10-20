@@ -17,9 +17,8 @@ afterEach(() => vi.restoreAllMocks())
 async function open() { fireEvent.click(screen.getAllByRole('button', { name: '查看与维护' })[0]); await screen.findByDisplayValue('服务器最新姓名') }
 function confirm() { fireEvent.click(screen.getByLabelText('我已核对目标用户、操作影响与授权范围')) }
 function roleForm() {
-  fireEvent.click(screen.getByRole('button', { name: '申请新增角色' }))
-  fireEvent.change(screen.getByLabelText('申请角色'), { target: { value: 'INSPECTOR' } })
-  fireEvent.click(screen.getByLabelText('华海机构')); fireEvent.click(screen.getByLabelText('阳江基地'))
+  fireEvent.click(screen.getByRole('button', { name: '分配角色' }))
+  fireEvent.change(screen.getByLabelText('角色'), { target: { value: 'INSPECTOR' } })
   fireEvent.change(screen.getByLabelText('授权原因'), { target: { value: '负责现场检测' } }); confirm()
 }
 it('读取最新详情与角色目录，姓名更新只提交真实版本和变化字段', async () => {
@@ -43,25 +42,25 @@ it('普通用户没有维护权限，列表搜索分页不渲染每人的表单'
 it('角色只创建受控申请，提交中文选择对应ID且禁用目录失效角色', async () => {
   render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open(); roleForm()
   expect(screen.queryByRole('option', { name: '机构管理员' })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '提交角色变更申请' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
   await waitFor(() => expect(mutate).toHaveBeenCalledWith('/users/user-1/roles', 'POST', { role_code: 'INSPECTOR', organization_ids: ['org-1'], station_ids: ['site-1'], reason: '负责现场检测', base_version: 8 }, expect.objectContaining({ idempotencyKey: expect.any(String) })))
   expect(await screen.findByRole('status')).toHaveTextContent('角色尚未生效')
 })
 it('拒绝空基地和更新后失效scope，不隐式授权机构全部基地', async () => {
   const { rerender } = render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open(); roleForm()
   fireEvent.click(screen.getByLabelText('阳江基地')); confirm()
-  fireEvent.click(screen.getByRole('button', { name: '提交角色变更申请' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('明确选择机构与基地')
   fireEvent.click(screen.getByLabelText('阳江基地')); confirm()
   rerender(<UserWorkspace data={{ ...fixture(), stations: [] }} roles={roles} onRefresh={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: '提交角色变更申请' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('授权范围已变化'); expect(mutate).not.toHaveBeenCalled()
 })
 it('自身状态和自我提权被禁止，自身撤销需确认且结束会话', async () => {
   read.mockImplementation((path: string) => Promise.resolve(path === '/roles' ? catalog : path === '/me' ? { user_id: 'user-1' } : user))
   const ended = vi.fn(); window.addEventListener('huahai-admin-session-ended', ended)
   render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open()
-  expect(screen.getByLabelText('账户状态')).toBeDisabled(); expect(screen.getByRole('button', { name: '申请新增角色' })).toBeDisabled()
+  expect(screen.getByLabelText('账户状态')).toBeDisabled(); expect(screen.getByRole('button', { name: '分配角色' })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: '撤销登录会话' }))
   fireEvent.click(screen.getByRole('button', { name: '确认撤销会话' })); expect(mutate).not.toHaveBeenCalled()
   confirm(); fireEvent.click(screen.getByRole('button', { name: '确认撤销会话' }))
@@ -70,8 +69,8 @@ it('自身状态和自我提权被禁止，自身撤销需确认且结束会话'
 it('不确定角色请求锁住内容并同键重试，请求中不能重复提交', async () => {
   mutate.mockRejectedValueOnce({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' })
   render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open(); roleForm()
-  fireEvent.click(screen.getByRole('button', { name: '提交角色变更申请' })); await screen.findByRole('alert')
-  expect(screen.getByLabelText('申请角色')).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' })); await screen.findByRole('alert')
+  expect(screen.getByLabelText('角色')).toBeDisabled()
   let resolve!: (value: unknown) => void; mutate.mockImplementationOnce(() => new Promise(r => { resolve = r }))
   fireEvent.click(screen.getByRole('button', { name: '确认原角色申请结果' })); fireEvent.click(screen.getByRole('button', { name: '正在提交…' }))
   expect(mutate).toHaveBeenCalledTimes(2); expect(mutate.mock.calls[0]).toEqual(mutate.mock.calls[1])
@@ -87,13 +86,13 @@ it('非幂等会话撤销结果未知后阻止自动重放', async () => {
 })
 it('全局角色必须另外确认全局范围，并仅创建申请', async () => {
   render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open()
-  fireEvent.click(screen.getByRole('button', { name: '申请新增角色' }))
-  fireEvent.change(screen.getByLabelText('申请角色'), { target: { value: 'AUDITOR' } })
+  fireEvent.click(screen.getByRole('button', { name: '分配角色' }))
+  fireEvent.change(screen.getByLabelText('角色'), { target: { value: 'AUDITOR' } })
   fireEvent.change(screen.getByLabelText('授权原因'), { target: { value: '全局审计工作' } }); confirm()
-  fireEvent.click(screen.getByRole('button', { name: '提交角色变更申请' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('必须明确确认全局授权')
   fireEvent.click(screen.getByLabelText('明确申请全局权限；该角色不能按普通基地人员理解')); confirm()
-  fireEvent.click(screen.getByRole('button', { name: '提交角色变更申请' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
   await waitFor(() => expect(mutate.mock.calls[0][2]).toMatchObject({ role_code: 'AUDITOR', organization_ids: [], station_ids: [] }))
 })
 it('详情身份不匹配时禁止维护，授权撤回后关闭抽屉', async () => {
@@ -103,4 +102,10 @@ it('详情身份不匹配时禁止维护，授权撤回后关闭抽屉', async (
   expect(screen.queryByRole('button', { name: '保存账户修改' })).not.toBeInTheDocument()
   rerender(<UserWorkspace data={fixture()} roles={['VIEWER']} onRefresh={vi.fn()} />)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+it('服务端已应用时直接确认角色生效，不引导重复审批', async () => {
+  mutate.mockResolvedValue({ request_id: 'request-direct', status: 'APPLIED' })
+  render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open(); roleForm()
+  fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('角色授权已生效，无需再审批')
 })

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
@@ -16,6 +16,7 @@ from .models import (
     ChangeRequestReview,
     ChangeRequestStatus,
     ManagedUserRecord,
+    MFA_REQUIRED_ROLES,
     SystemRole,
     UserStatus,
 )
@@ -77,6 +78,55 @@ def permission_catalog() -> list[dict[str, object]]:
 
 class IamManagementMemoryMixin:
     """Minimal complete IAM management slice for local interaction tests."""
+
+    def _named_admin_direct(self, actor_id: str, at: datetime) -> bool:
+        actor = self._users.get(actor_id)
+        return bool(actor and actor.login_name.casefold() == "admin"
+                    and actor.status is UserStatus.ACTIVE and actor.mfa_enabled and actor.totp_secret
+                    and SystemRole.PLATFORM_SUPER_ADMIN in effective_user(actor, at).roles)
+
+    def _complete_named_admin_role(self, item: ChangeRequestRecord, at: datetime, command: WriteCommand):
+        if not self._named_admin_direct(item.created_by, at):
+            raise MetadataRepositoryError(403, "ROLE_FORBIDDEN", "Direct assignment is unavailable.")
+        def step(name):
+            return replace(command, route_key=command.route_key + "." + name, idempotency_key_hash=None)
+        self.submit_user_role_change_request(item.request_id, actor_id=item.created_by, at=at, command=step("submit"))
+        self.review_user_role_change_request(item.request_id, reviewer_id=item.created_by, decision="APPROVE",
+                                            supplied_payload_hash=item.payload_hash, at=at, command=step("review"))
+        return self.apply_user_role_change_request(item.request_id, actor_id=item.created_by,
+                                                  supplied_payload_hash=item.payload_hash, at=at, command=step("apply"))
+
+    def create_user_with_role(self, *, actor_id, login_name, display_name, password_hash,
+                              role, organization_ids, station_ids, reason, valid_until, command):
+        def operation():
+            state = deepcopy((self._users, self._login_index, self._change_requests,
+                              self._idempotency, self._audit_events))
+            try:
+                if not organization_ids or not station_ids:
+                    raise MetadataRepositoryError(422, "USER_SCOPE_INVALID", "Explicit scopes are required.")
+                if role in MFA_REQUIRED_ROLES or role is SystemRole.AUDITOR:
+                    raise MetadataRepositoryError(409, "USER_MFA_REQUIRED", "Use verified phone onboarding.")
+                account = self.create_managed_user(actor_id=actor_id, login_name=login_name,
+                    display_name=display_name, password_hash=password_hash,
+                    organization_ids=frozenset(), station_ids=frozenset(),
+                    command=replace(command, route_key=command.route_key + ".account")).value
+                assignment = self.create_user_role_change_request(account.user_id, actor_id=actor_id,
+                    role=role, organization_ids=organization_ids, station_ids=station_ids,
+                    valid_until=valid_until, reason=reason, base_version=account.version,
+                    expires_at=command.audit_event.occurred_at + timedelta(hours=1),
+                    command=replace(command, route_key="iam.role.assign|onboard:" + account.user_id)).value
+                if assignment.status is ChangeRequestStatus.APPLIED:
+                    current = self._users[account.user_id]
+                    self._users[account.user_id] = replace(current, status=UserStatus.ACTIVE, version=current.version + 1)
+                from .api import _managed_user_json
+                from .phase2 import _change_request_json
+                return {"user": _managed_user_json(managed_user(self._users[account.user_id])),
+                        "role_assignment": _change_request_json(assignment)}
+            except Exception:
+                (self._users, self._login_index, self._change_requests,
+                 self._idempotency, self._audit_events) = state
+                raise
+        return self._write(command, operation)
 
     @staticmethod
     def _user_snapshot(user: AdminUser) -> dict[str, object]:
@@ -472,6 +522,8 @@ class IamManagementMemoryMixin:
                 ),
                 None,
             )
+            if self._named_admin_direct(actor_id, command.audit_event.occurred_at):
+                checker = maker
             if checker is None:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_CHECKER_REQUIRED", "An independent eligible checker is required."
@@ -502,7 +554,14 @@ class IamManagementMemoryMixin:
                 expires_at=expires_at,
                 intended_applier_id=checker.user_id,
             )
+            direct = (self._named_admin_direct(actor_id, command.audit_event.occurred_at)
+                      and command.route_key.split("|", 1)[0] == "iam.role.assign"
+                      and not target.login_name.startswith("sms_"))
+            if direct and role in MFA_REQUIRED_ROLES and not target.mfa_enabled:
+                raise MetadataRepositoryError(409, "USER_MFA_REQUIRED", "MFA is required.")
             self._change_requests[item.request_id] = item
+            if direct:
+                return self._complete_named_admin_role(item, command.audit_event.occurred_at, command).value[0]
             return item
 
         return self._write(command, operation)
@@ -583,7 +642,7 @@ class IamManagementMemoryMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_STATE_CONFLICT", "The request is not pending review."
                 )
-            if reviewer_id == item.created_by:
+            if reviewer_id == item.created_by and not self._named_admin_direct(reviewer_id, at):
                 raise MetadataRepositoryError(
                     403, "CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN", "The maker cannot review."
                 )
@@ -652,7 +711,7 @@ class IamManagementMemoryMixin:
                 )
             if (
                 actor_id != item.intended_applier_id
-                or actor_id == item.created_by
+                or (actor_id == item.created_by and not self._named_admin_direct(actor_id, at))
                 or supplied_payload_hash != item.payload_hash
             ):
                 raise MetadataRepositoryError(

@@ -86,6 +86,7 @@ export interface Sensor {
 
 export interface Approval {
   id: string
+  organizationId?: string
   stationCode?: string
   type: string
   target: string

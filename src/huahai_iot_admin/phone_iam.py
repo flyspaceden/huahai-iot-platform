@@ -26,15 +26,20 @@ class PhoneIamService:
         return result
 
     def invite(
-        self, *, actor_id, phone, display_name, organization_id, station_ids, role, reason, command_factory
+        self, *, actor_id, phone, display_name, organization_id, station_ids, role, reason, command_factory,
+        valid_until=None,
     ):
         role = SystemRole(role)
+        if valid_until is not None and (valid_until.tzinfo is None or valid_until <= self.clock()):
+            raise PhoneAuthError("CHANGE_REQUEST_EXPIRY_INVALID")
         actor = self.repo.get_user(actor_id)
         if actor:
             actor = effective_user(actor, self.clock())
         if not actor or actor.status is not UserStatus.ACTIVE:
             raise PhoneAuthError("ROLE_FORBIDDEN")
         platform = SystemRole.PLATFORM_SUPER_ADMIN in actor.roles
+        if valid_until is not None and not platform:
+            raise PhoneAuthError("SCOPE_FORBIDDEN")
         if not platform and (
             SystemRole.ORG_ADMIN not in actor.roles
             or role not in {SystemRole.VIEWER, SystemRole.STATION_OPERATOR}
@@ -50,6 +55,8 @@ class PhoneIamService:
         identity = self._call(
             "lookup", phone_hash=phone_hash, organization_id=organization_id, actor_id=actor_id
         )
+        if identity.get("organization_id") not in (None, organization_id):
+            raise PhoneAuthError("PHONE_PLATFORM_REVIEW_REQUIRED")
         user = self.repo.get_user(identity["user_id"]) if identity.get("user_id") else None
         user = user or self.repo.find_user_by_login(login)
         if user is None:
@@ -58,12 +65,15 @@ class PhoneIamService:
                 login_name=login,
                 display_name=display_name,
                 password_hash=hash_admin_password(secrets.token_urlsafe(64)),
-                organization_ids=frozenset({organization_id}),
-                station_ids=frozenset(station_ids),
+                organization_ids=frozenset() if platform else frozenset({organization_id}),
+                station_ids=frozenset() if platform else frozenset(station_ids),
                 command=command_factory("iam.phone.user.create", {"phone_hash": phone_hash}, login),
             ).value
             user = self.repo.get_user(user.user_id)
-        if user.organization_scopes != frozenset({organization_id}):
+        pending_identity = (platform and not user.roles and not user.organization_scopes
+                            and (user.status is UserStatus.PENDING or (
+                                user.status is UserStatus.ACTIVE and identity.get("organization_id") == organization_id)))
+        if user.organization_scopes != frozenset({organization_id}) and not pending_identity:
             raise PhoneAuthError("PHONE_PLATFORM_REVIEW_REQUIRED")
         change = self.repo.create_user_role_change_request(
             user.user_id,
@@ -71,7 +81,7 @@ class PhoneIamService:
             role=role,
             organization_ids=frozenset({organization_id}),
             station_ids=frozenset(station_ids),
-            valid_until=None,
+            valid_until=valid_until,
             reason=reason,
             base_version=user.version,
             expires_at=self.clock() + timedelta(days=7),
@@ -130,7 +140,9 @@ class PhoneIamService:
         return dict(
             result,
             status="READY" if ready else "ONBOARDING_REQUIRED",
-            mfa_enrollment_required=bool(user.requires_mfa and not user.mfa_enabled),
+            mfa_enrollment_required=bool(
+                (user.requires_mfa or result.get("pending_mfa_required")) and not user.mfa_enabled
+            ),
         )
 
     def accept(self, token, browser_binding, invitation_id):
@@ -160,7 +172,7 @@ class PhoneIamService:
 
     def mfa_start(self, token, browser_binding):
         status = self.status(token, browser_binding)
-        if not status.get("authorized") or not status["mfa_enrollment_required"]:
+        if not (status.get("authorized") or status.get("mfa_enrollment_authorized")) or not status["mfa_enrollment_required"]:
             raise PhoneAuthError("MFA_ENROLLMENT_NOT_ALLOWED")
         secret = base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
         self.store.enroll(self._credential(token, browser_binding), secret)
@@ -180,6 +192,8 @@ class PostgresPhoneIdentityStore:
         self.connect, self.envelope, self.repo = connect_factory, envelope, repo
 
     def identity(self, operation: str, payload: dict[str, Any]):
+        import psycopg
+        from psycopg.errors import SerializationFailure
         from psycopg.types.json import Jsonb
 
         if operation in {"invite", "lookup"}:
@@ -190,9 +204,17 @@ class PostgresPhoneIdentityStore:
                 organization_id=payload["organization_id"],
                 write=True,
             )
-        with self.connect() as conn, conn.transaction(), conn.cursor() as cursor:
-            cursor.execute("SELECT admin_rpc.phone_identity(%s,%s)", (operation, Jsonb(payload)))
-            return cursor.fetchone()[0]
+        for attempt in range(3):
+            try:
+                with self.connect() as conn, conn.transaction(), conn.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                    cursor.execute("SELECT admin_rpc.phone_identity(%s,%s)", (operation, Jsonb(payload)))
+                    return cursor.fetchone()[0]
+            except SerializationFailure as exc:
+                if attempt == 2:
+                    self.repo._raise_database_error(exc)
+            except psycopg.Error as exc:
+                self.repo._raise_database_error(exc)
 
     def enroll(self, credential, secret):
         if self.envelope is None:

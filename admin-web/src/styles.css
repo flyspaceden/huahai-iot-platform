@@ -103,3 +103,13 @@ main { padding: clamp(22px, 4vw, 46px); }.page-section { max-width: 1440px; marg
   .sidebar nav .screen-directory-link { flex: 0 0 auto; height: 64px; margin: 0; padding: 0 14px; }
 }
 .evidence-drawer { overscroll-behavior: contain; }
+
+/* 密码显隐按钮保留标签、键盘焦点与表单提交行为。 */
+.password-input { position: relative; display: flex; align-items: center; width: 100%; }
+.password-input input { width: 100%; padding-right: 48px; }
+.password-input .password-toggle { position: absolute; right: 4px; display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; border: 0; background: transparent; color: #1d8588; }
+
+.user-onboarding label:has(> input[type="radio"]), .user-onboarding label:has(> input[type="checkbox"]) { display: flex !important; align-items: center; gap: 8px; min-height: 36px; }
+.user-onboarding input[type="radio"], .user-onboarding input[type="checkbox"] { width: auto; flex: 0 0 auto; margin: 0; }
+.user-onboarding fieldset > label { margin: 6px 0; }
+.user-onboarding details { margin: 16px 0; }

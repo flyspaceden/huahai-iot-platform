@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
-import { UserCreator } from './UserCreator'
-import PhoneInvitation from './PhoneInvitation'
+import UserOnboarding from './UserOnboarding'
 import type { AdminSnapshot } from './types'
 
 type UserDetail = { user_id: string; login_name: string; display_name: string; status: string; version: number; roles: string[]; organization_scopes: string[]; station_scopes: string[] }
@@ -37,9 +36,8 @@ export function UserWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot;
   const users = data.identityUsers.filter(user => `${user.name} ${user.login} ${(user.roles ?? []).map(role => roleNames[role] ?? role).join(' ')} ${statusNames[user.status ?? ''] ?? ''}`.toLowerCase().includes(query.toLowerCase()))
   const last = Math.max(0, Math.ceil(users.length / 15) - 1), current = Math.min(page, last)
   return <section className="page-section">
-    <header className="page-title"><div><h1>用户、角色与会话</h1><p>账户维护与角色审批分开办理。授权范围以服务端核验结果为准。</p></div>{manage && <button className="primary" onClick={() => setCreating(value => !value)}>{creating ? '收起新建账号' : '新建管理账号'}</button>}</header>
-    <PhoneInvitation data={data} roles={roles} />
-    {creating && manage && <UserCreator data={data} onRefresh={onRefresh} />}
+    <header className="page-title"><div><h1>用户、角色与会话</h1><p>admin 分配角色保存后直接生效；其他账号按审批规则办理。授权范围以服务端核验结果为准。</p></div>{manage && <button className="primary" onClick={() => setCreating(value => !value)}>{creating ? '收起新增用户' : '新增用户'}</button>}</header>
+    {creating && manage && <UserOnboarding data={data} onRefresh={onRefresh} />}
     <div className="asset-toolbar"><label>搜索用户<input value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="姓名、登录名、角色或状态" /></label><span>已加载范围内 {users.length} 个用户</span></div>
     {notice && <p role="status">{notice}</p>}
     <div className="table-frame"><table><thead><tr><th>显示名称</th><th>登录名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>{users.slice(current * 15, current * 15 + 15).map(user => <tr key={user.id}><td>{user.name}</td><td>{user.login}</td><td>{(user.roles ?? []).map(role => roleNames[role] ?? '未识别角色').join(' / ') || '尚未授予角色'}</td><td>{statusNames[user.status ?? ''] ?? '状态待核验'}</td><td><button className="secondary" disabled={!manage || !validId(user.id)} onClick={() => setSelected(user.id)}>查看与维护</button></td></tr>)}</tbody></table></div>
@@ -77,7 +75,7 @@ function UserEditor({ id, data, onClose, onSaved }: { id: string; data: AdminSna
     Promise.all([adminApi.read<UserDetail>(`/users/${encodeURIComponent(id)}`), adminApi.read<Role[]>('/roles'), adminApi.read<{ user_id: string }>('/me')]).then(([user, available, me]) => {
       if (!active) return
       if (user.user_id !== id || !Number.isInteger(user.version) || user.version < 1 || !transitions[user.status] || typeof user.display_name !== 'string' || !Array.isArray(user.roles) || !Array.isArray(user.organization_scopes) || !Array.isArray(user.station_scopes) || !validId(me.user_id) || !Array.isArray(available)) throw new Error('Invalid user detail')
-      setDetail(user); setName(user.display_name); setStatus(''); setSelf(me.user_id === id)
+      setDetail(user); setName(user.display_name); setStatus(''); setSelf(me.user_id === id); setOrgs([...user.organization_scopes]); setSites([...user.station_scopes])
       setCatalog(available.filter(item => item.status === 'ACTIVE' && item.is_system === true && Boolean(roleNames[item.role_code])))
     }).catch(e => { if (active) { setBlocked(true); setError(message(e)) } })
     return () => { active = false }
@@ -120,7 +118,7 @@ function UserEditor({ id, data, onClose, onSaved }: { id: string; data: AdminSna
       const result = await adminApi.mutate<Record<string, unknown>>(path, method, payload, { version: action === 'profile' ? detail.version : undefined, idempotencyKey: action === 'role' ? retry.current!.key : undefined })
       if (!alive.current) return
       if (self && action !== 'role') { window.dispatchEvent(new Event('huahai-admin-session-ended')); return }
-      onSaved(action === 'role' ? `角色变更申请已创建${typeof result.request_id === 'string' ? `（${result.request_id}）` : ''}，角色尚未生效；请由另一位合格人员在待审批中复核、应用。` : action === 'sessions' ? '已执行会话撤销。该操作不等于停用账户。' : '账户资料已更新，服务端已撤销该用户原有会话。')
+      onSaved(action === 'role' ? result.status === 'APPLIED' ? '角色授权已生效，无需再审批。账号需处于已启用状态才能登录。' : `角色变更申请已创建${typeof result.request_id === 'string' ? `（${result.request_id}）` : ''}，角色尚未生效，请在待审批中继续办理。` : action === 'sessions' ? '已执行会话撤销。该操作不等于停用账户。' : '账户资料已更新，服务端已撤销该用户原有会话。')
     } catch (e) {
       if (!alive.current) return
       setError(message(e))
@@ -135,17 +133,17 @@ function UserEditor({ id, data, onClose, onSaved }: { id: string; data: AdminSna
     {detail && <><dl><dt>登录名</dt><dd>{detail.login_name}{self ? '（当前账户）' : ''}</dd><dt>账户状态</dt><dd>{statusNames[detail.status]}</dd><dt>现有角色</dt><dd>{detail.roles.map(item => roleNames[item] ?? '未识别角色').join(' / ') || '尚未授予角色'}</dd><dt>机构范围</dt><dd>{detail.organization_scopes.map(id => data.organizations.find(item => item.id === id)?.name ?? '范围详情不可用').join('、') || '未限定机构；是否全局读取由角色决定'}</dd><dt>基地范围</dt><dd>{detail.station_scopes.map(id => data.stations.find(item => item.id === id)?.name ?? '范围详情不可用').join('、') || '未单独限制基地，不能解释为无基地权限'}</dd></dl>
       <form onSubmit={submit}>
         <fieldset disabled={busy || blocked || uncertain} className="asset-fields">
-          <div role="group" aria-label="办理事项" className="asset-toolbar">{(['profile', 'role', 'sessions'] as const).map(choice => <button key={choice} type="button" className={action === choice ? 'primary' : 'secondary'} aria-pressed={action === choice} disabled={choice === 'role' && self} onClick={() => { setAction(choice); setConfirmed(false) }}>{choice === 'profile' ? '修改姓名与账户状态' : choice === 'role' ? '申请新增角色' : '撤销登录会话'}</button>)}</div>
+          <div role="group" aria-label="办理事项" className="asset-toolbar">{(['profile', 'role', 'sessions'] as const).map(choice => <button key={choice} type="button" className={action === choice ? 'primary' : 'secondary'} aria-pressed={action === choice} disabled={choice === 'role' && self} onClick={() => { setAction(choice); setConfirmed(false) }}>{choice === 'profile' ? '修改姓名与账户状态' : choice === 'role' ? '分配角色' : '撤销登录会话'}</button>)}</div>
           {action === 'profile' && <><label>显示名称<input value={name} maxLength={128} onChange={e => { setName(e.target.value); setConfirmed(false) }} /></label><label>账户状态<select value={status} disabled={self} onChange={e => { setStatus(e.target.value); setConfirmed(false) }}><option value="">保持现状</option>{transitions[detail.status].map(item => <option key={item} value={item}>{statusNames[item]}</option>)}</select></label><p>{self ? '不能修改自身状态。修改自己的显示名称也会结束当前登录。' : '修改资料或状态会结束该用户已有会话；启用不等于已授予角色。'}</p></>}
           {action === 'sessions' && <p>{self ? '撤销自己的会话后，本页面会立即退出登录。' : '将结束该用户已有登录会话，但不会停用账号，也不会撤销业务角色。'}</p>}
-          {action === 'role' && <><label>申请角色<select value={role} onChange={e => { setRole(e.target.value); setGlobalScope(false); setConfirmed(false) }}><option value="">请选择</option>{catalog.filter(item => !detail.roles.includes(item.role_code)).map(item => <option key={item.role_code} value={item.role_code}>{roleNames[item.role_code]}</option>)}</select></label>
+          {action === 'role' && <><label>角色<select value={role} onChange={e => { setRole(e.target.value); setGlobalScope(false); setConfirmed(false) }}><option value="">请选择</option>{catalog.filter(item => !detail.roles.includes(item.role_code)).map(item => <option key={item.role_code} value={item.role_code}>{roleNames[item.role_code]}</option>)}</select></label>
             {globalRole ? <label><input type="checkbox" style={{ width: 'auto' }} checked={globalScope} onChange={e => { setGlobalScope(e.target.checked); setConfirmed(false) }} />明确申请全局权限；该角色不能按普通基地人员理解</label> : <><fieldset><legend>机构范围</legend>{organizations.map(item => <label key={item.id} style={{ display: 'block' }}><input type="checkbox" style={{ width: 'auto' }} checked={orgs.includes(item.id)} onChange={() => { const next = sortedToggle(orgs, item.id); setOrgs(next); setSites(current => current.filter(site => data.stations.some(s => s.id === site && s.organizationId && next.includes(s.organizationId)))); setConfirmed(false) }} />{item.name}</label>)}</fieldset><fieldset><legend>明确选择基地</legend>{stations.map(item => <label key={item.id} style={{ display: 'block' }}><input type="checkbox" style={{ width: 'auto' }} checked={sites.includes(item.id!)} onChange={() => { setSites(current => sortedToggle(current, item.id!)); setConfirmed(false) }} />{item.name}</label>)}</fieldset><p>机构与基地需要同时选择；不自动勾选全部基地。空基地范围在后端意味着未限制基地，不代表零权限。</p></>}
-            <label>授权截止时间（选填）<input type="datetime-local" value={until} onChange={e => { setUntil(e.target.value); setConfirmed(false) }} /></label><small>电脑时区：{Intl.DateTimeFormat().resolvedOptions().timeZone}。留空为无固定截止时间，申请仍有独立审批有效期。</small><label>授权原因<textarea maxLength={1024} value={reason} onChange={e => { setReason(e.target.value); setConfirmed(false) }} /></label><p>只创建角色变更申请，不直接授权。不同人员复核与应用规则由服务端执行；既有账户范围不会在这里被直接清除。</p>
+            <label>授权截止时间（选填）<input type="datetime-local" value={until} onChange={e => { setUntil(e.target.value); setConfirmed(false) }} /></label><small>电脑时区：{Intl.DateTimeFormat().resolvedOptions().timeZone}。留空为无固定截止时间，申请仍有独立审批有效期。</small><label>授权原因<textarea maxLength={1024} value={reason} onChange={e => { setReason(e.target.value); setConfirmed(false) }} /></label><p>admin 保存后直接生效；其他账号需完成审批。既有账户范围会保留，请核对该用户原有授权。</p>
           </>}
           <label><input type="checkbox" style={{ width: 'auto' }} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对目标用户、操作影响与授权范围</label>
         </fieldset>
         {uncertain && <p>上次结果尚未确认。{action === 'role' ? '只能按原内容、原请求标识重试，不能更改后重复创建申请。' : '请重新读取详情并核验账户或会话现状；不会自动重放操作。'}</p>}
-        <button className="primary" disabled={busy || blocked} type="submit">{busy ? '正在提交…' : uncertain ? action === 'role' ? '确认原角色申请结果' : '请先核验上次操作' : action === 'role' ? '提交角色变更申请' : action === 'sessions' ? '确认撤销会话' : '保存账户修改'}</button>
+        <button className="primary" disabled={busy || blocked} type="submit">{busy ? '正在提交…' : uncertain ? action === 'role' ? '确认原角色申请结果' : '请先核验上次操作' : action === 'role' ? '保存角色授权' : action === 'sessions' ? '确认撤销会话' : '保存账户修改'}</button>
       </form></>}
   </AssetDialog>
 }

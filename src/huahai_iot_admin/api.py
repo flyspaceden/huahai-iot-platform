@@ -169,9 +169,15 @@ class PasswordChangeRequest(StrictRequest):
 class UserCreateRequest(StrictRequest):
     login_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@-]{2,127}$")
     display_name: str = Field(min_length=1, max_length=128)
-    password: str = Field(min_length=12, max_length=1024)
+    password: str = Field(min_length=6, max_length=1024)
     organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
     station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+
+
+class UserOnboardRequest(UserCreateRequest):
+    role_code: SystemRole = SystemRole.VIEWER
+    reason: str = Field(min_length=1, max_length=500)
+    valid_until: datetime | None = None
 
 
 class UserPatchRequest(StrictRequest):
@@ -1495,6 +1501,35 @@ def create_admin_app(
         )
         response = _success(request, _managed_user_json(result.value), status_code=201)
         response.headers["ETag"] = f'"{result.value.version}"'
+        if result.replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+        return response
+
+    @app.post(f"{API_PREFIX}/users/onboard")
+    async def onboard_user(request: Request, payload: UserOnboardRequest, principal=write_dependency):
+        require_iam_admin(request, principal, action="iam.user.create")
+        try:
+            validate_new_admin_password(payload.password)
+        except ValueError as exc:
+            raise AdminApiError(422, "AUTH_PASSWORD_POLICY", "The password does not meet policy.") from exc
+        if not payload.organization_ids or not payload.station_ids:
+            raise AdminApiError(422, "USER_SCOPE_INVALID", "Explicit company and station scopes are required.")
+        if payload.valid_until is not None and (
+            payload.valid_until.tzinfo is None or payload.valid_until <= clock()
+        ):
+            raise AdminApiError(422, "CHANGE_REQUEST_EXPIRY_INVALID", "A future authorization expiry is required.")
+        safe_body = payload.model_dump(mode="json", exclude={"password"})
+        safe_body["password_fingerprint"] = canonical_json_hash(payload.password)
+        result = run_iam(lambda: repo.create_user_with_role(
+            actor_id=principal.user.user_id, login_name=payload.login_name,
+            display_name=payload.display_name, password_hash=hash_admin_password(payload.password),
+            role=payload.role_code, organization_ids=payload.organization_ids,
+            station_ids=payload.station_ids, reason=payload.reason, valid_until=payload.valid_until,
+            command=iam_command(request, principal, route_key="iam.user.onboard", safe_body=safe_body,
+                                reason_code="IAM_USER_ONBOARDED", target_hint=payload.login_name,
+                                idempotent=True),
+        ))
+        response = _success(request, result.value, status_code=201)
         if result.replayed:
             response.headers["Idempotency-Replayed"] = "true"
         return response

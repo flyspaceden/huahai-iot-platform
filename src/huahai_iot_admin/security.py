@@ -27,26 +27,18 @@ _PASSWORD_HASHER = PasswordHasher(
 def hash_admin_password(password: str) -> str:
     """Return an Argon2id hash; plaintext is never retained by the repository."""
 
-    if not isinstance(password, str) or len(password) < 12:
-        raise ValueError("admin passwords must contain at least 12 characters")
+    if not isinstance(password, str) or not 6 <= len(password) <= 1024:
+        raise ValueError("passwords must contain between 6 and 1024 characters")
     return _PASSWORD_HASHER.hash(password)
 
 
 def validate_new_admin_password(password: str) -> None:
     """Apply the production password policy without ever returning the secret."""
 
-    if not isinstance(password, str) or not 12 <= len(password) <= 1024:
-        raise ValueError("admin passwords must contain between 12 and 1024 characters")
+    if not isinstance(password, str) or not 6 <= len(password) <= 1024:
+        raise ValueError("passwords must contain between 6 and 1024 characters")
     if any(character.isspace() for character in password):
         raise ValueError("admin passwords cannot contain whitespace")
-    required = (
-        any(character.islower() for character in password),
-        any(character.isupper() for character in password),
-        any(character.isdigit() for character in password),
-        any(not character.isalnum() for character in password),
-    )
-    if not all(required):
-        raise ValueError("admin passwords require lowercase, uppercase, digit, and symbol")
 
 
 def verify_admin_password(password_hash: str, password: str) -> bool:

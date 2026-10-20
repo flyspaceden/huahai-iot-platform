@@ -68,6 +68,9 @@ class AdminRepository(Protocol):
 
     mode: str
 
+    def create_user_with_role(self, *, actor_id, login_name, display_name, password_hash,
+                              role, organization_ids, station_ids, reason, valid_until, command) -> object: ...
+
     def find_user_by_login(self, login_name: str) -> AdminUser | None: ...
 
     def get_user(self, user_id: str) -> AdminUser | None: ...
