@@ -71,6 +71,13 @@ def test_registry_covers_every_appendix_a_metric() -> None:
     assert len(APPENDIX_A_CODES) == 47
 
 
+def test_phec5_extensions_are_distinct_from_nitrite_and_reported_in_ppm():
+    for code in (41210, 41211):
+        assert require_metric(code).unit == "ppm"
+        assert physical_sanity_range(code) == (0, 65535)
+    assert require_metric(41208).name == "亚硝酸盐"
+
+
 def test_registry_entries_preserve_protocol_metadata() -> None:
     dissolved_oxygen = require_metric(41206)
     assert dissolved_oxygen.name == "溶解氧"

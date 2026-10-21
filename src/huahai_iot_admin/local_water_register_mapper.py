@@ -79,6 +79,23 @@ def _range_options(row, text, unit):
     return options
 
 
+def _conductivity_ranges(description):
+    """Read conditional factors from the measurement row, never its bias row."""
+    options = []
+    pattern = r"量程(\d+)[~～\-](\d+)时为实际值(?:的(\d+)倍)?(?=[；;，,）)]|$)"
+    for match in re.finditer(pattern, description):
+        minimum, maximum = int(match[1]), int(match[2])
+        divisor = int(match[3] or 1)
+        if not 0 <= minimum < maximum or divisor not in (1, 10, 100) or maximum * divisor > 65535:
+            return []
+        options.append(
+            {"value": f"{minimum}-{maximum}", "label": f"{minimum}–{maximum} μS/cm", "scale": 1 / divisor}
+        )
+    if len(options) < 2 or len({option["value"] for option in options}) != len(options):
+        return []
+    return options
+
+
 def map_water_register_template(parsed, *, template_id, source_ref):
     pages = parsed.get("pages", [])[:64]
     text = _compact("\n".join(str(page.get("text", ""))[:32000] for page in pages))
@@ -99,7 +116,21 @@ def map_water_register_template(parsed, *, template_id, source_ref):
             metric, name, unit, encoding = 41203, "浊度", "NTU", "u16"
         elif description.startswith("温度（"):
             metric, name, unit, encoding = 41201, "水温", "℃", "s16"
+        elif description.startswith("ph值（"):
+            metric, name, unit, encoding = 41202, "水体pH", "—", "u16"
+        elif description.startswith("电导率值（") and "μs/cm" in text:
+            metric, name, unit, encoding = 41204, "水体电导率", "μS/cm", "u16"
+        elif (
+            description.startswith("盐度（")
+            and re.search(r"盐度.{0,80}ppm", text)
+            and not re.search(r"盐度.{0,40}(?:‰|psu|ppt)", text)
+        ):
+            metric, name, unit, encoding = 41210, "水体盐度", "ppm", "u16"
+        elif description.startswith("tds（") and re.search(r"tds.{0,80}ppm", text):
+            metric, name, unit, encoding = 41211, "总溶解固体（TDS）", "ppm", "u16"
         else:
+            continue
+        if metric in (41202, 41204, 41210, 41211) and ("土壤" in text or "soil" in text):
             continue
         declared = row["type"] + description
         expected = "16位无符号整数" if encoding == "u16" else "16位有符号整数"
@@ -110,18 +141,28 @@ def map_water_register_template(parsed, *, template_id, source_ref):
         if row["address"] in seen:
             return {**empty, "issues": ["测量寄存器存在重复或冲突定义，未自动生成规则。"]}
         seen.add(row["address"])
-        options = _range_options(row, text, unit) if "量程" in description else []
+        options = (
+            (_conductivity_ranges(description) if metric == 41204 else _range_options(row, text, unit))
+            if "量程" in description
+            else []
+        )
         factors = _divisors(description)
         scale = (
             1 / int(factors[0])
             if "量程" not in description and len(factors) == 1 and int(factors[0]) in (10, 100)
             else 0.0
         )
+        if "量程" not in description and "实际值" in description and "倍" not in description:
+            scale = 1.0
         if scale == 0 and not options:
             issues.append(f"来源位置 {row['page']} 的{name}量程或倍率未确定，请对照原文补齐。")
         selected.append((row, metric, name, unit, encoding, scale, options))
-    if not any(item[1] in (41203, 41207) for item in selected):
+    if not any(item[1] in (41203, 41207, 41210, 41211) for item in selected):
         return empty
+    if any(item[1] == 41211 for item in selected) and "手动补偿温度" in text:
+        issues.append(
+            "温度来源须现场核对：手动补偿时温度可能是设定值；确认自动补偿与实测来源后才接入为水温。"
+        )
     if len(selected) > 16:
         return {**empty, "issues": ["水质测量定义超过自动整理上限，请分开核对。"]}
     selected.sort(key=lambda item: item[0]["address"])

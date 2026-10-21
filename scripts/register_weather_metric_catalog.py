@@ -15,6 +15,7 @@ from pathlib import Path
 from huahai_iot.metrics import physical_sanity_range, require_metric
 
 WEATHER_CODES = (41103, 41104, 41111, 41112, 41115, 41116, 41117, 41118, 41119, 41120)
+PHEC5_CODES = (41210, 41211)
 SOURCE = "docs/WEATHER_SENSOR_ONBOARDING_20261011.md; manufacturer register table pages12-13"
 DEFAULT_HELPER = Path(
     "/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-hk-air-address-20261009"
@@ -38,16 +39,31 @@ def metric_payload(code):
         "valid_max": maximum,
         "allowed_station_types": [],
         "registry_status": "ACTIVE",
-        "protocol_version": "v2.1+water" if code == 41209 else "v2.1+weather",
+        "protocol_version": "v2.1+water" if 41200 <= code < 41300 else "v2.1+weather",
         "metadata": {
             "storage": ["tdengine"],
-            "capability_group": "water" if code == 41209 else "weather",
-            "governed_extension": "2026-10-12" if code == 41209 else "2026-10-11",
+            "capability_group": "water" if 41200 <= code < 41300 else "weather",
+            "governed_extension": "2026-10-21"
+            if code in PHEC5_CODES
+            else "2026-10-12"
+            if code == 41209
+            else "2026-10-11",
             "calibration_verified": False,
             "automatic_control_enabled": False,
+            **(
+                {
+                    "unit_basis": "manufacturer_reported_ppm",
+                    "not_equivalent_to": ["PSU", "‰"],
+                    "wire_range_not_water_quality_threshold": True,
+                }
+                if code in PHEC5_CODES
+                else {}
+            ),
             **({"rainfall_period": "UNCONFIRMED"} if code == 41117 else {}),
         },
-        "source_document_ref": "docs/WATER_SENSOR_CHANNELS_20261012.md; RS-BA-N01-2 V1.2 pp4,9"
+        "source_document_ref": "docs/PHEC5_AUTO_ONBOARDING_20261021.md; RS-PHEC5-N01-3 V1.2 pp4,9-10"
+        if code in PHEC5_CODES
+        else "docs/WATER_SENSOR_CHANNELS_20261012.md; RS-BA-N01-2 V1.2 pp4,9"
         if code == 41209
         else SOURCE,
         "compatibility_plan": "Additive catalog; preserve existing codes, facts, bindings and quality. "
@@ -62,7 +78,7 @@ def _binding(item):
 
 
 def register(client, *, apply=False, codes=WEATHER_CODES):
-    if codes not in (WEATHER_CODES, (41209,)):
+    if codes not in (WEATHER_CODES, (41209,), PHEC5_CODES):
         raise ValueError("UNREVIEWED_CATALOG")
     principal = client.call("/me")
     if "PLATFORM_SUPER_ADMIN" not in principal.get("roles", []) or principal.get("mfa_assurance") is not True:
@@ -91,9 +107,14 @@ def register(client, *, apply=False, codes=WEATHER_CODES):
         digest = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()[:16]
-        prefix = (
-            f"{'water-catalog-20261012' if code == 41209 else 'weather-catalog-20261011'}-{code}-{digest}"
+        catalog_prefix = (
+            "water-phec5-20261021"
+            if code in PHEC5_CODES
+            else "water-catalog-20261012"
+            if code == 41209
+            else "weather-catalog-20261011"
         )
+        prefix = f"{catalog_prefix}-{code}-{digest}"
         request = client.call("/metric-change-requests", payload, key=prefix + "-create")
         identifier = request["request_id"]
         request = client.call(f"/metric-change-requests/{identifier}")
@@ -133,7 +154,7 @@ def register(client, *, apply=False, codes=WEATHER_CODES):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--catalog", choices=("weather", "water"), default="weather")
+    parser.add_argument("--catalog", choices=("weather", "water", "phec5"), default="weather")
     parser.add_argument("--client-helper", type=Path, default=DEFAULT_HELPER)
     args = parser.parse_args()
     if not args.client_helper.is_file() or args.client_helper.is_symlink():
@@ -147,7 +168,13 @@ def main():
         print(
             json.dumps(
                 register(
-                    client, apply=args.apply, codes=(41209,) if args.catalog == "water" else WEATHER_CODES
+                    client,
+                    apply=args.apply,
+                    codes=PHEC5_CODES
+                    if args.catalog == "phec5"
+                    else (41209,)
+                    if args.catalog == "water"
+                    else WEATHER_CODES,
                 ),
                 sort_keys=True,
             )

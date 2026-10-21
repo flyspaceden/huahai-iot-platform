@@ -248,8 +248,26 @@ _METRICS: tuple[MetricDefinition, ...] = (
     ),
     # 荧光法蓝绿藻浓度；单位口径独立，不表示毒素或人工计数结果。
     _metric(
-        41209, "蓝绿藻浓度", "cells/mL", display="30s", recommended="30s",
-        display_seconds=30, recommended_seconds=30,
+        41209,
+        "蓝绿藻浓度",
+        "cells/mL",
+        display="30s",
+        recommended="30s",
+        display_seconds=30,
+        recommended_seconds=30,
+    ),
+    # Manufacturer-reported ppm, not seawater PSU/‰ or inferred from platform EC.
+    _metric(
+        41210, "水体盐度", "ppm", display="30s", recommended="30s", display_seconds=30, recommended_seconds=30
+    ),
+    _metric(
+        41211,
+        "总溶解固体（TDS）",
+        "ppm",
+        display="30s",
+        recommended="30s",
+        display_seconds=30,
+        recommended_seconds=30,
     ),
     # 413xx 土壤环境
     _metric(
@@ -648,6 +666,8 @@ PHYSICAL_SANITY_RANGES: Final[Mapping[int, tuple[float | None, float | None]]] =
         41207: (0.0, 100_000.0),
         41208: (0.0, 100_000.0),
         41209: (0.0, 300_000.0),
+        41210: (0.0, 65_535.0),
+        41211: (0.0, 65_535.0),
         41301: (-100.0, 200.0),
         41302: (0.0, 100.0),
         41303: (0.0, 100_000.0),

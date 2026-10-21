@@ -44,6 +44,7 @@ const reviewReminders = new Set([
   '本地已预填候选读取规则，未调用模型；发布前须核对原文并用现场回复验证。',
   '只生成03/04读取候选；补偿设定值不作为实测指标，不执行改址、调零或标定。',
   '型号名称按上传文件名预填，须核对传感器实物铭牌。',
+  '温度来源须现场核对：手动补偿时温度可能是设定值；确认自动补偿与实测来源后才接入为水温。',
 ])
 export function usableTemplate(value: unknown): SensorTemplate | undefined {
   if (!value || typeof value !== 'object') return undefined

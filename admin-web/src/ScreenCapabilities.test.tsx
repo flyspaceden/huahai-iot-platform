@@ -20,6 +20,24 @@ it('lights only categories backed by authorized station observations', () => {
   expect(screen.queryByText('尾/m³')).not.toBeInTheDocument()
 })
 
+it('shows device-reported salinity and TDS as water ppm without substituting EC or lighting missing values', () => {
+  const recent = new Date().toISOString()
+  const metrics = [{ code: 41210, name: '水体盐度', unit: 'ppm' }, { code: 41211, name: '总溶解固体（TDS）', unit: 'ppm' }]
+  const { rerender } = render(<ScreenCapabilities metrics={metrics} observations={[]} />)
+  expect(screen.getByRole('button', { name: /水体/ })).toHaveTextContent('TDS')
+  expect(screen.getByRole('button', { name: /水体/ })).toHaveAttribute('data-active', 'false')
+  rerender(<ScreenCapabilities metrics={metrics} observations={[
+    { metric_code: 41210, value: 223, unit: 'ppm', observed_at: recent, source_type: 'TEST_GENERATOR', quality: 'SUSPECT' },
+    { metric_code: 41211, value: 245, unit: 'ppm', observed_at: recent, source_type: 'TEST_GENERATOR', quality: 'SUSPECT' },
+  ]} />)
+  fireEvent.click(screen.getByRole('button', { name: /水体/ }))
+  expect(screen.getByText('223 ppm')).toBeInTheDocument()
+  expect(screen.getByText('245 ppm')).toBeInTheDocument()
+  expect(screen.getByText('总溶解固体（TDS）')).toBeInTheDocument()
+  expect(screen.queryByText('244 ppm')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /水体/ })).toHaveTextContent('仅测试观测')
+})
+
 it('distinguishes old and test-only readings from recent device coverage', () => {
   const old = new Date(Date.now() - 3 * 3600000).toISOString()
   render(<ScreenCapabilities observations={[

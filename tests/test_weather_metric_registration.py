@@ -94,7 +94,25 @@ def test_water_catalog_uses_same_approval_flow_without_changing_existing_weather
     assert REGISTRATION.register(client, apply=True, codes=(41209,))["existing_preserved"] == 1
 
 
-@pytest.mark.parametrize("code", [*REGISTRATION.WEATHER_CODES, 41209])
+def test_phec5_adds_two_separate_ppm_metrics_without_ec_conversion_or_control():
+    client = Client()
+    assert REGISTRATION.register(client, codes=REGISTRATION.PHEC5_CODES)["missing_codes"] == [41210, 41211]
+    assert not client.writes
+    result = REGISTRATION.register(client, apply=True, codes=REGISTRATION.PHEC5_CODES)
+    assert result["status"] == "APPLIED" and len(client.writes) == 6
+    for row in client.metrics:
+        assert row["unit"] == "ppm" and row["valid_max"] == 65535
+        assert row["metadata"]["capability_group"] == "water"
+        assert row["metadata"]["unit_basis"] == "manufacturer_reported_ppm"
+        assert row["metadata"]["automatic_control_enabled"] is False
+        assert row["allowed_station_types"] == []
+    assert (
+        REGISTRATION.register(client, apply=True, codes=REGISTRATION.PHEC5_CODES)["existing_preserved"] == 2
+    )
+    assert len(client.writes) == 6
+
+
+@pytest.mark.parametrize("code", [*REGISTRATION.WEATHER_CODES, 41209, *REGISTRATION.PHEC5_CODES])
 def test_generated_payload_conforms_to_real_admin_request_schema(code):
     from huahai_iot_admin.phase5 import MetricChangeCreate
 
