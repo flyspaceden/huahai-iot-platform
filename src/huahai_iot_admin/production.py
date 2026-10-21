@@ -90,6 +90,136 @@ def _load_connection_material() -> tuple[str, str, dict[str, str]]:
     return dsn, password, keys_value
 
 
+def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provider_from_environment=True):
+    """显式启用同库农事；业务连接与后台会话RPC连接保持独立。"""
+    enabled = os.getenv("HUAI_FARM_ENABLED", "false")
+    if enabled not in {"true", "false"}:
+        raise RuntimeError("HUAI_FARM_ENABLED must be true or false")
+    if enabled != "true":
+        return None, None
+
+    from huahai_iot_farm.repository import PostgresFarmRepository
+    from huahai_iot_farm.service import FarmService
+
+    from .farm_read import FarmIotReader
+    from .function_permissions import FunctionPermissionService
+
+    dsn = _protected_file("HUAI_FARM_POSTGRES_DSN_FILE", maximum_bytes=4096).decode().strip()
+    password = _protected_file("HUAI_FARM_POSTGRES_PASSWORD_FILE", maximum_bytes=4096).decode().rstrip("\r\n")
+    if not password or "\n" in password or "\r" in password:
+        raise RuntimeError("HUAI_FARM_POSTGRES_PASSWORD_FILE must contain one value")
+    try:
+        farm_database = psycopg.conninfo.conninfo_to_dict(dsn)
+        admin_database = psycopg.conninfo.conninfo_to_dict(admin_database_dsn)
+    except psycopg.ProgrammingError as exc:
+        raise RuntimeError("Farm PostgreSQL DSN is invalid") from exc
+    if farm_database.get("user") != "huahai_farm_runtime":
+        raise RuntimeError("Farm PostgreSQL DSN must use huahai_farm_runtime")
+    routing_overrides = ("hostaddr", "service", "servicefile", "options")
+    if any(admin_database.get(key) for key in routing_overrides):
+        raise RuntimeError("Admin PostgreSQL DSN cannot override the shared farm database target")
+    if any(farm_database.get(key) for key in ("password", "passfile", *routing_overrides)):
+        raise RuntimeError("Farm PostgreSQL DSN cannot override credentials, routing or runtime settings")
+    if any(os.getenv(key) for key in ("PGSERVICE", "PGHOSTADDR", "PGOPTIONS")):
+        raise RuntimeError("Farm PostgreSQL runtime cannot inherit routing or role overrides")
+    if any(not farm_database.get(key) for key in ("host", "port", "dbname")):
+        raise RuntimeError("Farm PostgreSQL DSN must specify host, port and dbname")
+    if any(
+        "," in config.get("host", "") or "," in config.get("port", "")
+        or config.get("dbname", "").startswith(("postgres://", "postgresql://"))
+        for config in (farm_database, admin_database)
+    ):
+        raise RuntimeError("Farm and admin PostgreSQL DSNs must specify one explicit database target")
+    if any(farm_database[key] != admin_database.get(key) for key in ("host", "port", "dbname")):
+        raise RuntimeError("Farm and admin PostgreSQL connections must use the same database target")
+    host = farm_database["host"]
+    if host not in {"127.0.0.1", "localhost", "::1"} and (
+        os.getenv("HUAI_FARM_ALLOW_REMOTE") != "true" or farm_database.get("sslmode") != "verify-full"
+    ):
+        raise RuntimeError(
+            "Remote farm PostgreSQL requires HUAI_FARM_ALLOW_REMOTE=true and sslmode=verify-full"
+        )
+
+    raw_storage = os.getenv("HUAI_FARM_PRIVATE_STORAGE_ROOT", "")
+    storage = Path(raw_storage)
+    if not raw_storage or not storage.is_absolute():
+        raise RuntimeError("HUAI_FARM_PRIVATE_STORAGE_ROOT must be an absolute private directory")
+    metadata = storage.lstat()
+    if (not stat.S_ISDIR(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
+            or metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o700
+            or storage.resolve() != storage):
+        raise RuntimeError("Farm private storage must be an owned, non-symlink directory with mode 0700")
+
+    def connect():
+        return psycopg.connect(dsn, password=password, autocommit=False, connect_timeout=3)
+
+    with connect() as connection:
+        connection.execute("SET TRANSACTION READ ONLY")
+        identity = connection.execute(
+            "SELECT current_user,session_user,current_database(),rolsuper,rolbypassrls,rolcreaterole,"
+            "rolcreatedb,rolreplication,current_setting('row_security'),"
+            "pg_has_role(current_user,'huahai_admin_login','MEMBER'),EXISTS(SELECT 1 FROM pg_roles elevated "
+            "WHERE elevated.rolname<>current_user AND (elevated.rolsuper OR elevated.rolbypassrls "
+            "OR elevated.rolcreaterole OR elevated.rolcreatedb OR elevated.rolreplication "
+            "OR elevated.rolname IN('pg_read_all_data','pg_write_all_data','pg_read_server_files',"
+            "'pg_write_server_files','pg_execute_server_program')) "
+            "AND pg_has_role(current_user,elevated.oid,'MEMBER')) "
+            "FROM pg_roles WHERE rolname=current_user"
+        ).fetchone()
+        if (
+            not identity
+            or identity[:3] != ("huahai_farm_runtime", "huahai_farm_runtime", farm_database["dbname"])
+            or any(identity[3:8]) or identity[8] != "on" or identity[9] or identity[10]
+        ):
+            raise RuntimeError(
+                "Farm runtime role must be independent, restricted and subject to row security"
+            )
+        tables = [
+            "farm.company_memberships", "farm.member_scopes", "farm.member_permission_overrides",
+            "farm.production_units", "farm.business_records", "farm.command_receipts",
+            "farm.pond_alert_settings", "farm.pond_alert_events", "farm.pond_alert_mutes",
+            "farm.species_alert_standards", "farm.pond_species_alerts", "farm.production_record_locations",
+        ]
+        if connection.execute(
+            "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
+            "has_table_privilege(current_user,to_regclass(name),'SELECT') AND EXISTS(SELECT 1 FROM pg_class "
+            "WHERE oid=to_regclass(name) AND "
+            "((relkind IN('r','p') AND relrowsecurity AND relforcerowsecurity) "
+            "OR (relkind='v' AND 'security_invoker=true'=ANY(reloptions))))),false) "
+            "FROM unnest(%s::text[]) AS required(name)", (tables,),
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_MIGRATION_CONTRACT_REQUIRED")
+        functions = [
+            "farm.iot_unit_telemetry(uuid,integer,bigint,bigint,boolean,uuid,text,integer)",
+            "farm.pond_alert_observations(uuid,timestamp with time zone,integer)",
+        ]
+        if connection.execute(
+            "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
+            "has_function_privilege(current_user,to_regprocedure(name),'EXECUTE')),false) "
+            "FROM unnest(%s::text[]) AS required(name)", (functions,),
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
+    permission_functions = [
+        "admin_rpc.get_function_permissions(uuid,uuid)",
+        "admin_rpc.set_function_permissions(uuid,uuid,bigint,jsonb,text,text,uuid)",
+        "admin_rpc.is_company_permission_owner(uuid,uuid)",
+        "admin_rpc.list_function_users(uuid,uuid,integer)",
+        "admin_rpc.list_company_permission_owners(uuid)",
+        "admin_rpc.set_company_permission_owner(uuid,uuid,bigint,text,text,uuid)",
+    ]
+    if repository._rpc(
+        "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
+        "has_function_privilege(current_user,to_regprocedure(name),'EXECUTE')),false) "
+        "FROM unnest(%s::text[]) AS required(name)", (permission_functions,),
+    ) is not True:
+        raise RuntimeError("FARM_FUNCTION_PERMISSION_CONTRACT_REQUIRED")
+    farm = FarmService(
+        PostgresFarmRepository(connect), private_storage_root=storage, iot_reader=FarmIotReader(connect),
+        load_alert_provider_from_environment=load_alert_provider_from_environment,
+    )
+    return farm, FunctionPermissionService(repository)
+
+
 def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -> None:
     disabled_paths = {
         f"{API_PREFIX}/telemetry/latest": "phase5.tdengine_read",
@@ -245,6 +375,7 @@ def create_production_admin_app() -> FastAPI:
         if not socket_path.startswith("/"):
             raise RuntimeError("GATEWAY_DELIVERY_SOCKET_REQUIRED")
         delivery_client = GatewayDeliveryClient(socket_path)
+    farm_service, function_permission_service = build_farm_runtime(repository, admin_database_dsn=dsn)
     app = create_admin_app(
         repository=repository,
         settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
@@ -255,6 +386,8 @@ def create_production_admin_app() -> FastAPI:
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,
         gateway_delivery_client=delivery_client,
+        farm_service=farm_service,
+        function_permission_service=function_permission_service,
     )
     if screens_enabled:
         app.state.screen_store.validate_contract()
@@ -268,4 +401,4 @@ def create_production_admin_app() -> FastAPI:
     return app
 
 
-__all__ = ["create_production_admin_app"]
+__all__ = ["build_farm_runtime", "create_production_admin_app"]

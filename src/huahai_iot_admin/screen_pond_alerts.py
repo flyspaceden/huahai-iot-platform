@@ -14,8 +14,10 @@ def read(service, user, stations):
         "units_without_sensors": 0,
         "stale_units": 0,
         "rule_count": 0,
-        "unknown_sensor_units": 0,
-        "unconfigured_units": 0,
+        "unknown_sensor_units": None,
+        "unconfigured_units": None,
+        "standard_incomplete_units": None,
+        "standard_conflict_units": None,
     }
     linked = service.repository.linked_actor(user.user_id)
     if not linked:
@@ -68,10 +70,17 @@ def read(service, user, stations):
             "units_without_sensors",
             "stale_units",
             "rule_count",
-            "unknown_sensor_units",
-            "unconfigured_units",
         ):
             result_health[key] = sum(row.get(key, 0) for row in health)
+        for key in (
+            "unknown_sensor_units",
+            "unconfigured_units",
+            "standard_incomplete_units",
+            "standard_conflict_units",
+        ):
+            counts = [row.get(key) for row in health]
+            if all(type(count) is int and count >= 0 for count in counts):
+                result_health[key] = sum(counts)
     return serializable(
         {
             "items": values[:200],

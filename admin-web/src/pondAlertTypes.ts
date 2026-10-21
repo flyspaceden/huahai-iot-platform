@@ -31,10 +31,10 @@ export interface PondAlertHealth {
   units_without_sensors: number
   stale_units: number
   rule_count: number
-  unconfigured_units?: number
-  unknown_sensor_units?: number
-  standard_incomplete_units?: number
-  standard_conflict_units?: number
+  unconfigured_units?: number | null
+  unknown_sensor_units?: number | null
+  standard_incomplete_units?: number | null
+  standard_conflict_units?: number | null
 }
 export interface PondAlertPage { items: PondAlert[]; health: PondAlertHealth; has_more: boolean; location_context?: { single_base: boolean; base_name: string | null } }
 export interface PondAlertRule {
