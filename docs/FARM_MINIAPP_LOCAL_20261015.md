@@ -560,3 +560,19 @@ iPhone 15 Pro Max模拟器通过原生“相册选图”选取同一2183字节�
 私密证据为 `.local/live-alert-acceptance/cache-cleanup/filesystem-clear-receipt.json`、`.local/live-alert-acceptance/native-photo-a205-sync-and-download-readonly-verification.json`、`.local/live-alert-acceptance/native-photo-a205-preserved-production-readonly-verification.json`；小程序证据为 `.local/cache-photo-same-command-after-reopen.json`、`cache-photo-native-synced.png`、`cache-photo-native-detail.png`。旧适配器集成与本次原生测试分开保留，不改写旧执行的模块版本或请求次数。403项小程序及54项后台／17项后端测试仍是此前相应源码的检查，本次仅清理、原生补验和文档更新，未无故重复全套测试。
 
 当前完成的是本地模拟器相册选图→本机保存→工程重开→原命令补传→相册详情／原图→独立下载完整性这条链。相机／真实GPS、实体手机断网、锁屏声音、手机通知深链和现场探头链路仍不由此代替。本次停留在既有合成负责人测试身份，真实微信成员的服务器权限未变；原后端／小程序工作区保持原SHA且干净，无新增真实通知、设备命令、push、上传或上线。
+
+### 2026-10-20至21 小程序标准、转塘及本地预警演练
+
+本轮继续使用同一本地新审计库、合成负责人和iPhone 15 Pro Max模拟器，通过实际页面操作保存；独立Agent使用正常认证GET核验，不代提交。公司乙鱼苗溶氧下限8.7→8.8→8.7，生成v10、v11；随后保持原值确认一次至v12，实际公司页不用重进即显示最新历史。引用塘立即读到新版保护标准，原34塘执行加严下限9保持。35塘仅甲来源的业务阶段从鱼苗改为成鱼，再恢复鱼苗，产生v2、v3；保持甲乙鱼苗确认至v4，实际塘页也即时显示最新历史。34塘的阶段、两塘来源身份、放养日期及数量保持。全表单保存按原服务契约将35塘两行manual_override设为true并保留；乙阶段没有改变，不据此宣称全部元数据字节级恢复。
+
+34塘规则实际填写8.6后，小程序提示“单塘只能调严，不能放宽鱼种保护边界”，GET核对仍v8／下限9。随后合法保存9.1至v9，再恢复9至v10。除版本及审计外，最终规则业务配置与本轮基线相同：CRITICAL、异常和恢复持续均0秒、失联120秒、上限及恢复线为空，手机通知DISABLED。当前API未开访问日志，拒绝证据限定为实际UI、前端校验回归及后台状态不变，不把GET扩大为网络层零PUT证明。
+
+实际验收发现公司页和塘页保存成功后仍显示旧修改历史。小程序 `199d1c5` 在确认原保存回执后重读历史，普通历史读取失败明确提示已保存，不把已成功命令重PUT；历史401／403清空并关闭写入口，隐藏或切公司后忽略迟到结果。塘页历史普通失败后仍独立刷新执行规则。11项新增回归和原用例共42项定向通过，两个修点各经独立只读审查无High／Medium。最终完整npm test为414项Node、0失败，既有assert脚本正常退出；76JS／50JSON／39路由／46WXML／50WXSS检查通过。随后 `ed37471` 仅移除作业页固定复核小字，保留真实回执的免复核／待复核状态；独审及最终原生检查通过，JS未变，不重复414项。日志及退出码见小程序 `.local/native-forms-alerts-20261020/final-code-checks.json`、`final-footer-native-check.log`。
+
+原生小程序还实际选择34塘、分塘／转塘、估算依据和唯一同基地目标35塘，录入转出1／转入1及唯一验收说明后单次保存。回执显示已记录／免复核；同步页核对原命令 `4791ae68-926d-43d8-a182-041fc7351d25`，正常GET回执对应唯一新记录revision1。公司TRANSFER从1条增至2条，旧转10保留，当前34=189、35=11；两个来源及鱼苗阶段、放养日期、原始来源100＋100均保持，当前存量仍按整塘，不分摊各来源。详情接口payload中的client_command_id是新生成的更正草稿ID，不能当作原提交命令；本轮收据已改用原生命令及sync receipt核对，没有重放POST或另造转塘来处理这一差异。证据为 `.local/native-forms-alerts-20261020/transfer1-native-independent-get.json`、`transfer1-native-command-mismatch-receipts-get.json`，原生截图为小程序同目录 `native-transfer1-saved.png`、`native-transfer1-command.ax.txt`。
+
+预警可见演练单独在 `127.0.0.1:4196` 的忽略目录运行，直接复用当前PondAlertCenter普通及compact组件，假API只读内存，始终TEST_GENERATOR／test_only=true，CSP禁止网络API。实际浏览器依次验证异常卡、员工个人停止提醒而负责人不变、恶化新增紧急事件、恢复后历史仍可查看、再次异常不继承旧静音。手动试听启动3个Web Audio音调；开启员工声音并新增测试事件后总数仍3，测试源自动声音保护保持。已有后台组件18项、小程序预警21项和私有演练1项通过，TypeScript／构建有明确exit_code=0；小程序21项与414项有重合，不相加成独立总数。
+
+这份演练不是正式大屏认证／权限／screen REST联通：compact仅复用预警组件，当前农事独立API没有完整screen管理路由。个人停止提醒是纯内存替身，恶化是新事件且generation仍1；不将其写成同事件升级、服务端持久化静音、微信或真实设备自动响铃全链验收。音调启动也不证明实体扬声器或手机锁屏出声。演练源、定向检查、完整DOM及截图见本工作区 `.local/native-forms-alerts-20261020/`，与以前31项通知链测试及已确认的单条手机收件分别保留。
+
+本轮只补上述本地原生表单和可见演练，不重复宣称全部页面、全部账号或现场系统已验收。原代码工作区、原业务库和真实微信成员权限保持；没有新增微信发送、设备命令、模型调用、push、代码／预览包上传或上线。相机／GPS、实体手机离线、锁屏声音、通知深链及现场探头端到端继续按各自条件单独验收。
