@@ -41,7 +41,25 @@
 - [x] 现有MicroPython解码器离线读5项；09地址测试帧使用独立计算CRC，不写固件。
 - [x] 前端定向17项：五项显示、量程与温度确认留痕、无样例禁止发布、盐度/TDS的ppm及无数据不点亮。
 - [x] 扩展后端167通过/1旧清单缺失跳过；前端排除两个既有大屏测试文件后66文件456通过；TS/API构建/地图引用、Ruff检查及桌面实际组件量程0.1/1切换通过。
-- [ ] 冻结部署、正常目录审批、后台真实PDF生成草稿。
+- [x] 2bb141d 两运行文件/8静态资产APPLIED，正常目录审批、后台原件生成完整五项DRAFT1，原6探头配置不变。
 - [ ] 实物K值、实际9600/09与供电接线、现场样例、人工发布、设备ACK、重复STORED及大屏真实读数。不得用软件测试代替。
 
 最终发布证据另追加。没有Git远端，不存在本轮GitHub PR/CI证明。
+
+## 正式发布与真实后台证明
+
+- 功能源码 `2bb141d5bb3d21b3948517e19cfc46fb6985a558`。冻结包SHA `52920b3d73ce98f2ac950cc6830da94c4dbfcfdecf074cb0b58dcbad2721b075`，两机暂存均回读一致。根目录 `/data/releases/huahai-phec5-20261021-r1`；没有把本地QA页面/测试数据编入正式包。
+- 第一次后端dry-run因tar保留Mac UID501而在清单文件读取阶段返回FILE_TRUST_FAILED；实读UID/mode确认，只将本次专属暂存目录归属恢复root:root，没有更改安装器信任条件、活动文件权限或包内容。此时未停服/替换文件。第二次dry-run为DRY_RUN_READY，随后apply成功；没有用试错代码绕过门禁。
+- 仅运行时 `huahai_iot/metrics.py`、`huahai_iot_admin/local_water_register_mapper.py` 两已存在文件增量APPLIED；manifest SHA `7668589585b845cc0d24a3af5a5a5794cc67e875c9af4f5d0b2444e1451e28e9`。候选回读分别 `1e60c06600bb12b4f72b63453eea0639e87bc6b87d52b013e3ff25d66f28ff6d`、`840a99f162b092be3255f3261914d7a1e18c2a7e17128d668ecb1191667d04bb`。7相关服务active，8080/8081 readyz正常；备份 `/data/backups/huahai-phec5-20261021-r1/runtime`。
+- 前端8资产APPLIED，manifest SHA `7f9a140be4a5545e656c311960839f1e1e0ac38a98941f58aee20211fb45d0f4`，入口SHA `d6c28037645fbe46bc3f226b2452e0e1dab269e222b7cbfa9ac61b25a8bf1bb0`。公网8项HTTP200/大小/SHA逐项相同；vhost原样、匿名API401；备份 `/data/backups/huahai-phec5-20261021-r1/edge`。回退只恢复当前SHA匹配的入口/运行旧字节；新指标/历史审批/原文/草稿不删除。若后续已存在41210/41211设备绑定，不得直接恢复不认识新指标的旧代码，须先取得兼容处理方案。
+- 两新目录走正常平台管理员MFA会话及ADD→review→apply：41210请求 `aaa9e9f9-b772-45a8-8b5d-e3e593fb7b3a`，41211请求 `f75f7df6-689f-4e28-96dd-0ccd171ecba1`，均APPLIED。正式GET返回ACTIVE/NUMBER/ppm；未直接SQL登记，也未变更旧EC/P​​H目录、IAM或阈值。
+- 用户原件SHA `ef75f0598186e9d70dbc36319e28219ee5368e3052c3c6f57a3453895ddd6867`；正常API document `07fb10d8-b584-465f-9551-99aab740d4ed`。原文QUARANTINED/PARSER_UNSUPPORTED按既有安全流程允许本地提取，不代表恶意软件扫描已通过。解析15页/19表/43原文信息，5输出，无不可读页/截断，未调用模型。
+- 正式草稿 `6527cc08-7efc-4436-9952-ed793523e1ac`，DRAFT/revision1；FC03/0/5，EC仍为0待选量程，温度来源待核对，sample_frames为空。既有3条通用提醒及原件证据保留。没有发布、采样配置新增或伪造实物帧；用户不需重复上传，可从接入页面“继续一份未完成的草稿”搜索PHEC5。
+- 原网关仍为11/11 APPLIED、6探头/17通道，payload SHA `3413fcca4ae2c06781f6686d06b0e1de51f56fbdb04607e9a03555d0e926a817`，地址3/5/2/1/6/4保持。未改固件、MQTT身份、校准、地址或实际波特率。
+- 本地桌面浏览器验证5项可见、两EC选项切换为0.1/1且确认门槛保留。截图 `output/ui-qa/phec5-five-values.png` 为TEST_ONLY，不是现场观测。既有Chrome正式页自动化连接超时，未冒称操作员已登录点完整流程。
+
+## 地址09只读现场检查
+
+请求 `274f8a23-99b0-479c-b429-fcfb988d777d` 在永兴V2现有rs485-1/9600/8N1，只发一次FC03、地址9、起始0、5寄存器；结果FAILED/SENSOR_RESPONSE_TIMEOUT，无原始帧。没有重发猜测地址、扫描总线、改址、补偿或标定写操作。
+
+因此软件支持已上线，但实物09尚未读通，不能称已ACK新配置、STORED五项或大屏已看到新探头真实读数。请现场确认已连接、供电与实际9600/09，并提供完整型号尾号/铭牌确定K值；温度来源也需核对后，才从后台采用现场样例、人工发布并同步。
