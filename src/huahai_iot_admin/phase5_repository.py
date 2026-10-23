@@ -18,6 +18,7 @@ from uuid import uuid4
 from huahai_iot.advice import DataQuality
 
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
+from .metric_governance import validate_metric_semantics
 from .models import (
     AdminJobRecord,
     AdminJobStatus,
@@ -668,6 +669,9 @@ class Phase5GovernanceMixin:
                         404, "RESOURCE_NOT_FOUND", "The metric is not in the frozen registry."
                     )
                 self._version_guard(current.version_no, base_version)
+            validate_metric_semantics(
+                code=code, unit=unit, value_type=normalized_type, metadata=metadata, current=current
+            )
             if action is MetricChangeAction.DEPRECATE:
                 normalized_status = "DEPRECATED"
             if _debug_reserved(code) and normalized_status not in {"TEST_ONLY", "DEPRECATED"}:
@@ -870,6 +874,12 @@ class Phase5GovernanceMixin:
                     422, "METRIC_DIRECTION_DOMAIN_MISMATCH", "The code direction changed."
                 )
             proposed = item.proposed_version
+            current = next((version for version in self._metric_versions.get(item.code, ())
+                            if version.effective and version.version_no == current_no), None)
+            validate_metric_semantics(
+                code=item.code, unit=proposed.unit, value_type=proposed.value_type,
+                metadata=proposed.metadata, current=current,
+            )
             if _debug_reserved(item.code) and proposed.registry_status not in {
                 "TEST_ONLY",
                 "DEPRECATED",

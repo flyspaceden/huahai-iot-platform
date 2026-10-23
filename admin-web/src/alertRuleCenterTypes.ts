@@ -44,14 +44,14 @@ export interface AlertLibraryRule {
   updated_at?: string | null
   permissions: { can_edit: boolean; can_activate: boolean }
 }
-export interface RuleMetricOption { code: number; label: string; unit: string; sources?: string[] }
+export interface RuleMetricOption { code: number; label: string; unit: string; sources?: string[]; rule_sources?: string[]; execution_state?: string; version_id?: string | null; version_no?: number | null; catalog_hash?: string }
 export const sourceLabels: Record<string, string> = { WATER: '塘水实测', WEATHER_OBSERVED: '气象实测', WEATHER_FORECAST: '天气预报' }
 export const statisticLabels: Record<string, string> = { LATEST: '最新值', MIN: '窗口最低值', MAX: '窗口最高值', DAY_RANGE: '当日振幅', RANGE: '滚动窗口振幅', CHANGE: '窗口首末变化', PERCENT_CHANGE: '窗口首末变化率', RATE_PER_HOUR: '每小时变化量', DEVIATION_PERCENT: '相对已确认基线偏差率' }
 export const comparisonLabels: Record<string, string> = { LT: '低于', LTE: '不高于', GT: '高于', GTE: '不低于' }
 export const newCondition = (): RuleCondition => ({ op: 'compare', source: '', statistic: '', comparison: '', value: '' })
 export const newRuleDefinition = (): AlertRuleDefinition => ({ title: '', condition: newCondition(), severity: 'WARNING', unit_ids: [] })
 export const ruleValueUnit = (unit: string, statistic = '') => ['PERCENT_CHANGE', 'DEVIATION_PERCENT'].includes(statistic) ? '%' : statistic === 'RATE_PER_HOUR' ? unit + '/小时' : unit
-export const ruleMetricsForSource = (metrics: RuleMetricOption[], source: AlertInputSource | undefined) => metrics.filter(metric => source === 'WATER' ? metric.code >= 41200 && metric.code < 41300 : source === 'WEATHER_FORECAST' ? metric.code === 41101 : source === 'WEATHER_OBSERVED' ? [41101, 41102, 41103, 41104, 41105, 41115, 41116, 41117, 41120].includes(metric.code) : false)
+export const ruleMetricsForSource = (metrics: RuleMetricOption[], source: AlertInputSource | undefined) => metrics.filter(metric => metric.rule_sources ? Boolean(source && metric.rule_sources.includes(source) && metric.execution_state === 'READY') : source === 'WATER' ? metric.code >= 41200 && metric.code < 41300 : source === 'WEATHER_FORECAST' ? metric.code === 41101 : source === 'WEATHER_OBSERVED' ? [41101, 41102, 41103, 41104, 41105, 41115, 41116, 41117, 41120].includes(metric.code) : false)
 export const conditionPreview = (condition: RuleCondition, metrics: RuleMetricOption[], depth = 0): string => {
   if (!condition || typeof condition !== 'object' || !['compare', 'all', 'any'].includes(condition.op)) return '判断条件待补充'
   if (depth > 6) return '条件层级超出支持范围，请修改草稿'

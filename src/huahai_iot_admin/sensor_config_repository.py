@@ -107,7 +107,7 @@ class SensorConfigurationRepository:
         if body.pop("schema") != "HH-CONFIG-v1":
             raise ConfigurationError("STORED_CONFIG_INVALID")
         revision = body.pop("revision")
-        spec = GatewayConfiguration.model_validate(body)
+        spec = GatewayConfiguration.model_validate(body, context={"catalog_archive": True})
         # A tightened capability profile must not prevent reading an older
         # target in order to edit it into compliance. Validate its frozen bytes
         # and schema here; apply current capacity limits to the NEW target.

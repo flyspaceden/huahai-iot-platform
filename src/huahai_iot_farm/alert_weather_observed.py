@@ -2,13 +2,13 @@
 
 from datetime import timedelta
 
+from huahai_iot.metric_catalog import current_snapshot
+
 from .repository import fail
 from .rule_engine import instant
 
-WEATHER_METRICS = frozenset({41101, 41102, 41103, 41104, 41105, 41115, 41116, 41117, 41120})
 
-
-def observed_inputs(tx, station_id, unit_id, start_at, end_at):
+def observed_inputs(tx, station_id, unit_id, start_at, end_at, *, source_version=None):
     tx.require("iot.weather.read")
     unit = tx.resource("unit", unit_id)
     if str(unit["station_id"]) != str(station_id):
@@ -19,10 +19,18 @@ def observed_inputs(tx, station_id, unit_id, start_at, end_at):
         fail("VALIDATION_FAILED", "气象查询时间须明确时区", 422)
     if not start <= end or end - start > timedelta(days=7):
         fail("VALIDATION_FAILED", "气象查询窗口超出范围", 422)
-    row = tx.one(
-        "SELECT farm.alert_weather_observations(%s,%s,%s,%s,%s) AS observations",
-        (station_id, unit_id, start, end, 2000),
-    )
+    if source_version is not None:
+        if type(source_version) is not int or source_version < 1:
+            fail('VALIDATION_FAILED', '气象来源历史版本无效', 422)
+        row = tx.one(
+            'SELECT farm.alert_weather_history_observations(%s,%s,%s,%s,%s,%s) AS observations',
+            (station_id, unit_id, source_version, start, end, 2000),
+        )
+    else:
+        row = tx.one(
+            "SELECT farm.alert_weather_observations(%s,%s,%s,%s,%s) AS observations",
+            (station_id, unit_id, start, end, 2000),
+        )
     result = row.get("observations") if isinstance(row, dict) else None
     if (
         not isinstance(result, dict)
@@ -36,7 +44,8 @@ def observed_inputs(tx, station_id, unit_id, start_at, end_at):
         if (
             not isinstance(item, dict)
             or type(item.get("metric_code")) is not int
-            or item["metric_code"] not in WEATHER_METRICS
+            or not (current_snapshot().get(item["metric_code"])
+                    and "WEATHER_OBSERVED" in current_snapshot().get(item["metric_code"]).rule_sources)
             or str(item.get("unit_id")) != str(unit_id)
             or str(item.get("station_id")) != str(station_id)
         ):

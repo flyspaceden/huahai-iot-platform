@@ -76,6 +76,115 @@ def _ids(values, name, *, required=False):
     return result
 
 
+def validate_draft_shape(value, *, allow_rule_id=True):
+    """草稿可未填完，但必须是有界且可安全渲染的规则结构。"""
+    fields = {
+        "title",
+        "condition",
+        "severity",
+        "sustain_seconds",
+        "recovery_seconds",
+        "stale_after_seconds",
+        "unit_ids",
+        "species_ids",
+        "standard_ids",
+        "time_window",
+    }
+    if allow_rule_id:
+        fields.add("rule_id")
+    if not isinstance(value, dict) or set(value) - fields:
+        raise ValueError("草稿包含不支持的字段")
+
+    def text(item, limit):
+        if not isinstance(item, str) or len(item) > limit:
+            raise ValueError("草稿文字字段格式不正确")
+
+    def numeric(item):
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValueError("草稿数值字段格式不正确")
+        number(item)
+
+    for key in ("unit_ids", "species_ids", "standard_ids"):
+        if key in value:
+            _ids(value[key], "草稿对象")
+    for key, limit in (("title", 200), ("severity", 64), ("rule_id", 128)):
+        if key in value:
+            text(value[key], limit)
+    for key in ("sustain_seconds", "recovery_seconds", "stale_after_seconds"):
+        if key in value and value[key] is not None:
+            numeric(value[key])
+    if value.get("time_window") is not None:
+        schedule = value["time_window"]
+        if not isinstance(schedule, dict) or set(schedule) - {"start", "end", "timezone"}:
+            raise ValueError("草稿时段字段格式不正确")
+        for item in schedule.values():
+            text(item, 128)
+    nodes = 0
+
+    def visit(node, depth):
+        nonlocal nodes
+        nodes += 1
+        if not isinstance(node, dict) or nodes > MAX_NODES or depth > MAX_DEPTH:
+            raise ValueError("草稿条件数量或层级超出支持范围")
+        op = node.get("op")
+        if not isinstance(op, str):
+            raise ValueError("草稿条件类型格式不正确")
+        if op in {"all", "any"}:
+            children = node.get("conditions", [])
+            if (
+                set(node) - {"op", "conditions", "alignment_seconds"}
+                or not isinstance(children, list)
+                or len(children) > 16
+            ):
+                raise ValueError("草稿条件组格式不正确")
+            if node.get("alignment_seconds") is not None:
+                numeric(node["alignment_seconds"])
+            for child in children:
+                visit(child, depth + 1)
+            return
+        strings = {
+            "source",
+            "statistic",
+            "comparison",
+            "value",
+            "point_id",
+            "channel_id",
+            "measurement_role",
+            "reference_point_id",
+            "reference_channel_id",
+            "reference_role",
+            "baseline_id",
+            "timezone",
+        }
+        numbers = {
+            "metric_code",
+            "window_seconds",
+            "minimum_samples",
+            "max_gap_seconds",
+            "alignment_seconds",
+            "baseline_version",
+            "forecast_hours",
+        }
+        if node.get("op") != "compare" or set(node) - (
+            {"op", "minimum_coverage_percent"} | strings | numbers
+        ):
+            raise ValueError("草稿比较条件格式不正确")
+        for key in strings & node.keys():
+            if node[key] is not None:
+                text(node[key], 128)
+        for key in numbers & node.keys():
+            if node[key] is not None:
+                numeric(node[key])
+        if node.get("minimum_coverage_percent") is not None:
+            number(node["minimum_coverage_percent"])
+
+    if "condition" in value:
+        visit(value["condition"], 0)
+    if len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode()) > 65536:
+        raise ValueError("草稿内容过大")
+    return value
+
+
 def validate_condition(condition, *, metric_codes=None):
     count = 0
 
@@ -85,6 +194,8 @@ def validate_condition(condition, *, metric_codes=None):
         if count > MAX_NODES or depth > MAX_DEPTH or not isinstance(node, dict):
             raise ValueError("条件数量或嵌套超出范围")
         op = node.get("op")
+        if not isinstance(op, str):
+            raise ValueError("条件类型格式不正确")
         if op in {"all", "any"}:
             if set(node) - {"op", "conditions", "alignment_seconds"}:
                 raise ValueError("条件组包含不支持的字段")

@@ -30,6 +30,49 @@ def fail(code="RESOURCE_NOT_FOUND", message="资源不存在或当前不可访�
     raise FarmError(code, message, status)
 
 
+def authorize_command_receipt(tx, route, response):
+    if route.startswith("alert-rule-import-"):
+        tx.membership()
+        if not tx.permissions() & {"iot.alert_imports.read", "iot.alert_imports.edit"}:
+            tx.require("iot.alert_imports.read")
+    if route == "alert-simulation-create":
+        if not tx.is_company_permission_owner() and not tx.permissions() & {
+            "iot.alert_simulations.read",
+            "iot.alert_simulations.run",
+        }:
+            tx.require("iot.alert_simulations.read")
+        for identity in set(response.get("unit_ids") or []) | set(
+            (response.get("definition") or {}).get("unit_ids") or []
+        ):
+            tx.resource("unit", identity)
+    actions = {
+        "alert-rule-create": "iot.alert_rules.edit",
+        "alert-rule-import-create-draft:": "iot.alert_rules.edit",
+        "alert-rule-save:": "iot.alert_rules.edit",
+        "alert-rule-activate:": "iot.alert_rules.activate",
+        "alert-rule-disable:": "iot.alert_rules.activate",
+        "alert-baseline-candidate": "iot.alert_baselines.edit",
+        "alert-baseline-confirm:": "iot.alert_baselines.confirm",
+        "alert-weather-source:": "iot.weather.configure",
+        "alert-weather-refresh:": "iot.weather.configure",
+        "species-alert-standards": "iot.alerts.standard_configure",
+    }
+    action = next((code for prefix, code in actions.items() if route.startswith(prefix)), None)
+    if action:
+        if not tx.is_company_permission_owner():
+            tx.require(action)
+        for key in ("draft_definition", "active_definition"):
+            for unit_id in (response.get(key) or {}).get("unit_ids", []):
+                tx.resource("unit", unit_id)
+        if route.startswith("alert-baseline-") and response.get("unit_id"):
+            tx.resource("unit", response["unit_id"])
+        if route.startswith(("alert-weather-source:", "alert-weather-refresh:")) and response.get(
+            "station_id"
+        ):
+            tx.resource("station", response["station_id"])
+    return action
+
+
 def serializable(value):
     if isinstance(value, dict):
         return {k: serializable(v) for k, v in value.items()}
@@ -135,7 +178,7 @@ class Tx:
         ]
         if id_key == "warehouse_id" and "lot_id" in columns:
             keys.append(("lot_id", "uuid"))
-        if id_key == "template_id" and "version" in columns:
+        if id_key in {"template_id", "candidate_id"} and "version" in columns:
             keys.append(("version", "bigint"))
         last_order = list(re.finditer(r"\bORDER\s+BY\b", query, flags=re.I))
         descending = bool(last_order and re.search(r"\bDESC\b", query[last_order[-1].end() :], flags=re.I))
@@ -420,27 +463,7 @@ organization_id IS NOT DISTINCT FROM %s""",
                     "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                     (old["receipt_id"],),
                 )
-                action_permissions = {"alert-rule-create": "iot.alert_rules.edit",
-                                      "alert-rule-save:": "iot.alert_rules.edit",
-                                      "alert-rule-activate:": "iot.alert_rules.activate",
-                                      "alert-rule-disable:": "iot.alert_rules.activate",
-                                      "alert-baseline-candidate": "iot.alert_baselines.edit",
-                                      "alert-baseline-confirm:": "iot.alert_baselines.confirm",
-                                      "alert-weather-source:": "iot.weather.configure",
-                                      "species-alert-standards": "iot.alerts.standard_configure"}
-                action = next((code for prefix, code in action_permissions.items() if route.startswith(prefix)), None)
-                if action:
-                    if not self.is_company_permission_owner():
-                        self.require(action)
-                    # 历史回执的引用范围可能比当前配置广，撤权后也不能借重放读回旧目标。
-                    response = old["response"]
-                    for key in ("draft_definition", "active_definition"):
-                        for unit_id in (response.get(key) or {}).get("unit_ids", []):
-                            self.resource("unit", unit_id)
-                    if route.startswith("alert-baseline-") and response.get("unit_id"):
-                        self.resource("unit", response["unit_id"])
-                    if route.startswith("alert-weather-source:") and response.get("station_id"):
-                        self.resource("station", response["station_id"])
+                action = authorize_command_receipt(self, route, old['response'])
                 for record in linked:
                     self.record(record["record_id"], edit=not route.startswith("review:") and action is None)
             if old["payload_hash"] != body_hash:
@@ -785,8 +808,18 @@ USING(revision_id) WHERE r.record_id=%s""",
 
 
 class PostgresFarmRepository:
-    def __init__(self, connect_factory):
+    def __init__(self, connect_factory, *, metric_catalog_loader=None):
         self.connect_factory = connect_factory
+        self.metric_catalog_loader = metric_catalog_loader
+
+    def runtime_metric_catalog(self):
+        from huahai_iot.metric_catalog import legacy_snapshot
+
+        if self.metric_catalog_loader is None:
+            return legacy_snapshot()
+        with self.connect_factory() as connection:
+            connection.execute("SET TRANSACTION READ ONLY")
+            return self.metric_catalog_loader(connection)
 
     def run(
         self,

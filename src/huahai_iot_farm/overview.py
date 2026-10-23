@@ -10,10 +10,17 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import Field, field_validator
 
-from huahai_iot.metrics import ValueType, get_metric, iter_metrics
+from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
 from .repository import fail, items, serializable
+
+
+def get_metric(code):
+    binding = current_snapshot().get(code)
+    return binding.definition if binding else None
+
+
 
 DEFAULT_METRICS = [41206, 41201, 41202, 41207]
 UNIT_READ_PERMISSIONS = {"production.read", "iot.telemetry.read", "iot.alerts.read", "structure.unit.read"}
@@ -45,12 +52,7 @@ class OverviewSettings(m.Command):
 
 
 def metric_options():
-    return [
-        {"code": row.code, "label": row.name, "unit": row.unit}
-        for row in iter_metrics()
-        if row.value_type == ValueType.NUMBER
-    ]
-
+    return current_snapshot().metric_options()
 
 def settings(tx):
     row = tx.one(
@@ -203,7 +205,11 @@ def unavailable(state="FORBIDDEN", **values):
 def reading_view(row, now):
     row = dict(row)
     definition = get_metric(row["metric_code"])
-    row["metric_label"] = definition.name if definition else str(row["metric_code"])
+    frozen = row.get('metric_binding') or {}
+    if not isinstance(frozen, dict) or frozen.get('metric_code') != row['metric_code']:
+        frozen = {}
+    row['metric_label'] = (frozen.get('metric_name') or row.get('metric_label')
+                           or (definition.name if definition else '指标未登记'))
     when = row.get("observed_at")
     if when and not isinstance(when, datetime):
         when = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
@@ -375,8 +381,8 @@ def read(
                     selected_readings.append(
                         {
                             "metric_code": code,
-                            "metric_label": definition.name,
-                            "unit": definition.unit,
+                            "metric_label": definition.name if definition else "指标未登记",
+                            "unit": definition.unit if definition else None,
                             "state": "NOT_CONFIGURED",
                             "value_text": None,
                             "observed_at": None,

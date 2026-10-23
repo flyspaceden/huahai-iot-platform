@@ -17,6 +17,20 @@ class SimulationTx(Tx):
     def __init__(self, codes=("iot.telemetry.read", "iot.weather.read"), owner=True):
         super().__init__(codes, owner)
 
+    def all(self, sql, params=()):
+        if "FROM farm.alert_weather_source_versions" in sql:
+            return [
+                {
+                    "station_id": STATION,
+                    "version": 1,
+                    "provider": "TENCENT_LOCATION",
+                    "observed_point_ids": ["water"],
+                    "station_snapshot": {},
+                    "updated_at": datetime(2020, 1, 1, tzinfo=UTC),
+                }
+            ]
+        return super().all(sql, params)
+
     def resource(self, kind, value):
         return {**super().resource(kind, value), "station_id": STATION}
 
@@ -46,6 +60,7 @@ def forecast_rows(*, issued=None, expires=None, value="30"):
             "source": "WEATHER_FORECAST",
             "input_source": "WEATHER_FORECAST",
             "source_type": "WEATHER_FORECAST",
+            "source_version": 1,
             "quality": "GOOD",
             "calibration_state": "NOT_APPLICABLE",
             "point_id": str(STATION),
@@ -69,7 +84,7 @@ def simulate(monkeypatch, *, condition=None, rows=(), forecasts=(), start=NOW, e
         ),
     )
     monkeypatch.setattr(
-        alert_weather, "replay_inputs", lambda *args: {"items": list(forecasts), "has_more": False}
+        alert_weather, "replay_inputs", lambda *args, **kwargs: {"items": list(forecasts), "has_more": False}
     )
     tx = SimulationTx()
     report = center.create_simulation(
@@ -375,7 +390,7 @@ def test_source_lookback_is_per_condition_and_observed_reads_stay_bounded(monkey
         water_calls.append((first, last))
         return [actual(NOW)], False
 
-    def read_weather(tx, station, unit, first, last):
+    def read_weather(tx, station, unit, first, last, **kwargs):
         tx.require("iot.weather.read")
         weather_calls.append((first, last))
         return {
@@ -384,6 +399,7 @@ def test_source_lookback_is_per_condition_and_observed_reads_stay_bounded(monkey
                     **actual(at, "30"),
                     "source": "WEATHER_OBSERVED",
                     "input_source": "WEATHER_OBSERVED",
+                    "source_version": 1,
                     "metric_code": 41101,
                     "calibration_state": "NOT_APPLICABLE",
                 }

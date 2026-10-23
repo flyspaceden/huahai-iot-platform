@@ -16,6 +16,11 @@ from fastapi.routing import APIRoute
 
 from .api import AdminSettings, create_admin_app
 from .postgres_repository import PostgresAdminRepository, PostgresPgpTotpDecryptor
+from .runtime_metric_catalog import (
+    install_runtime_metric_catalog,
+    load_admin_metric_catalog,
+    load_farm_metric_catalog,
+)
 from .tdengine_read_proxy import AdminTDengineProxyQuery
 from .tdengine_repository import PostgresTdengineAdminRepository
 
@@ -183,6 +188,10 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
             "farm.alert_baselines", "farm.alert_baseline_versions", "farm.alert_simulations",
             "farm.alert_weather_sources", "farm.alert_weather_source_versions", "farm.alert_weather_batches",
             "farm.alert_weather_refreshes",
+            "farm.alert_rule_imports", "farm.alert_rule_import_segments",
+            "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
+            "farm.alert_rule_source_references",
+            "farm.pond_source_stage_changes", "farm.pond_source_stage_versions",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -197,13 +206,21 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
             "farm.iot_unit_telemetry(uuid,integer,bigint,bigint,boolean,uuid,text,integer)",
             "farm.pond_alert_observations(uuid,timestamp with time zone,integer)",
             "farm.alert_rule_observations(uuid,timestamp with time zone,timestamp with time zone,integer)",
-            "farm.alert_weather_observations(uuid,uuid,timestamp with time zone,timestamp with time zone,integer)",
+            "farm.alert_weather_observations(uuid,uuid,timestamp with time zone,"
+            "timestamp with time zone,integer)",
             "farm.alert_weather_point_options(uuid)",
+            "farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,"
+            "timestamp with time zone,integer)",
+            "iot.runtime_metric_catalog()",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
             "has_function_privilege(current_user,to_regprocedure(name),'EXECUTE')),false) "
             "FROM unnest(%s::text[]) AS required(name)", (functions,),
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
+        if connection.execute(
+            "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
     permission_functions = [
@@ -221,7 +238,8 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
     ) is not True:
         raise RuntimeError("FARM_FUNCTION_PERMISSION_CONTRACT_REQUIRED")
     farm = FarmService(
-        PostgresFarmRepository(connect), private_storage_root=storage, iot_reader=FarmIotReader(connect),
+        PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
+        private_storage_root=storage, iot_reader=FarmIotReader(connect),
         load_alert_provider_from_environment=load_alert_provider_from_environment,
     )
     return farm, FunctionPermissionService(repository)
@@ -315,6 +333,11 @@ def create_production_admin_app() -> FastAPI:
     else:
         repository = PostgresAdminRepository(**repository_kwargs)
     contract = repository.validate_contract()
+    if repository._rpc(
+        "SELECT to_regprocedure('admin_rpc.runtime_metric_catalog()') IS NOT NULL AND "
+        "has_function_privilege(current_user,'admin_rpc.runtime_metric_catalog()','EXECUTE')"
+    ) is not True:
+        raise RuntimeError("RUNTIME_METRIC_CATALOG_CONTRACT_REQUIRED")
     aquaculture_enabled = repository.aquaculture_available()
     if aquaculture_enabled:
         repository.validate_aquaculture_contract()
@@ -375,7 +398,9 @@ def create_production_admin_app() -> FastAPI:
     onboarding_enabled = os.getenv("HUAI_GATEWAY_ONBOARDING_ENABLED") == "true"
     delivery_client = None
     if onboarding_enabled:
-        if not sensor_enabled or not repository._rpc("SELECT to_regprocedure('admin_rpc.gateway_onboarding_get(uuid)') IS NOT NULL"):
+        if not sensor_enabled or not repository._rpc(
+            "SELECT to_regprocedure('admin_rpc.gateway_onboarding_get(uuid)') IS NOT NULL"
+        ):
             raise RuntimeError("GATEWAY_ONBOARDING_CONTRACT_REQUIRED")
         from .gateway_delivery_client import GatewayDeliveryClient
         socket_path = os.getenv("HUAI_GATEWAY_DELIVERY_SOCKET", "")
@@ -385,7 +410,8 @@ def create_production_admin_app() -> FastAPI:
     farm_service, function_permission_service = build_farm_runtime(repository, admin_database_dsn=dsn)
     app = create_admin_app(
         repository=repository,
-        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
+        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled,
+                               sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
                                sensor_address_enabled=address_enabled,
                                screens_enabled=screens_enabled,
@@ -405,6 +431,10 @@ def create_production_admin_app() -> FastAPI:
     }
     app.state.admin_database_contract = contract
     _disable_unimplemented_routes(app, repository.capabilities)
+    install_runtime_metric_catalog(
+        app, admin_loader=lambda: load_admin_metric_catalog(repository),
+        farm_loader=farm_service.repository.runtime_metric_catalog if farm_service is not None else None,
+    )
     return app
 
 

@@ -7,7 +7,7 @@ import { comparisonLabels, conditionPreview, invalidateAlertAccess, newCondition
 const str = (value: unknown) => typeof value === 'string' ? value : ''
 interface BaselineOption { baseline_id: string; version: number; status: string; unit_id: string; metric_code: number; value: string; unit: string }
 const number = (value: string) => value === '' ? undefined : Number(value)
-function ConditionFields({ value, onChange, metrics, disabled, baselines, depth = 0 }: { value: RuleCondition; onChange: (next: RuleCondition) => void; metrics: RuleMetricOption[]; disabled: boolean; baselines: BaselineOption[]; depth?: number }) {
+export function ConditionFields({ value, onChange, metrics, disabled, baselines, depth = 0 }: { value: RuleCondition; onChange: (next: RuleCondition) => void; metrics: RuleMetricOption[]; disabled: boolean; baselines: BaselineOption[]; depth?: number }) {
   const availableMetrics = ruleMetricsForSource(metrics, value.source)
   const availableStatistics = Object.entries(statisticLabels).filter(([key]) => value.source !== 'WEATHER_FORECAST' || ['MIN', 'MAX', 'RANGE'].includes(key))
   const update = (patch: Partial<RuleCondition>) => onChange({ ...value, ...patch })

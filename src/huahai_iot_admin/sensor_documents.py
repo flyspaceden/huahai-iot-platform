@@ -40,6 +40,7 @@ from pydantic import (
     model_validator,
 )
 
+from huahai_iot.metric_catalog import MetricCatalogSnapshot, catalog_scope, legacy_snapshot
 from huahai_iot.sensor_configuration import MAX_BIGINT, encoded
 
 from .metadata_repository import MetadataRepositoryError
@@ -920,12 +921,16 @@ class ExtractionWorker:
         content_reader: Callable[[UUID], bytes] | None = None,
         draft_sink: Callable[[TemplateDraftInput, UUID], object] | None = None,
         worker_id: str = "sensor-document-worker",
+        metric_catalog_loader: Callable[[], MetricCatalogSnapshot] | None = None,
     ) -> None:
+        if metric_catalog_loader is None and getattr(repository, "requires_metric_catalog", False) is True:
+            raise ValueError("METRIC_CATALOG_LOADER_REQUIRED")
         self.repository = repository
         self.provider = provider
         self.content_reader = content_reader
         self.draft_sink = draft_sink
         self.worker_id = worker_id
+        self.metric_catalog_loader = metric_catalog_loader
 
     def _mark_provider_context(self, job: ExtractionJob) -> None:
         marker = getattr(self.repository, "mark_provider_context", None)
@@ -1034,6 +1039,25 @@ class ExtractionWorker:
         if claimed is None:
             return None
         job = ExtractionJob.model_validate(claimed)
+        try:
+            snapshot = self.metric_catalog_loader() if self.metric_catalog_loader else legacy_snapshot()
+            if not isinstance(snapshot, MetricCatalogSnapshot):
+                raise ValueError("METRIC_CATALOG_SNAPSHOT_REQUIRED")
+        except Exception as error:
+            # 目录不可读是可重试依赖故障；不调用provider，也不沿用旧HTTP快照。
+            if hasattr(self.repository, "fail_claimed_extraction"):
+                self.repository.fail_claimed_extraction(
+                    job.job_id, job.attempts, job.lease_token, "METRIC_CATALOG_UNAVAILABLE", retryable=True
+                )
+            else:
+                self.repository.fail_extraction_job(job.job_id, "METRIC_CATALOG_UNAVAILABLE", retryable=True)
+            raise MetadataRepositoryError(
+                503, "METRIC_CATALOG_UNAVAILABLE", "指标目录暂时不可用。"
+            ) from error
+        with catalog_scope(snapshot):
+            return self._run_claimed(job)
+
+    def _run_claimed(self, job: ExtractionJob) -> object:
         if job.batch_id is not None:
             return self._run_batch(job)
         if self.provider is None:

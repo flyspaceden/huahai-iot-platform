@@ -6,10 +6,10 @@
 
 既有`GET /species-alert-standards`仍按原公司目录读取权限返回标准、鱼种／指标选项与`permissions.can_manage_standards`；该写入标志仅取iot.alerts.standard_configure或公司权限负责人，不再受原作者限制。`PUT /species-alert-standards`沿用`{client_command_id,expected_version,standards:[{standard_id,species_id,stage_name,limits:[{metric_code,lower?,upper?}]}],reason}`与公司主数据作用范围；保存即按原逻辑发布新目录版本、同步引用塘，不引入新规则草稿／生效流程。返回配置version、原record_id及新审计revision／review_state／review_status=NONE。`GET /species-alert-standards/history`仍需该标准设置权，旧版本／已有复核事实保持；同命令重放重验当前公司与标准设置权，不再次写版本。客户端review_requirement／no_review字段均拒绝。
 
-- `GET /alert-rules` → `{items:Rule[],unit_options:[{unit_id,station_id,code,name,base_name}],metric_options:[{code,label,unit}],permissions:{can_read,can_edit,can_activate,can_simulate,can_read_simulations,can_read_baselines,can_edit_baselines,can_confirm_baselines},capabilities:{imports:false,baseline_confirmation:true,weather_observed:true,weather_forecast:true,forecast_horizon_hours:[24]}}`
+- `GET /alert-rules` → `{items:Rule[],unit_options:[{unit_id,station_id,code,name,base_name}],metric_options:[{code,label,unit}],permissions:{can_read,can_edit,can_activate,can_simulate,can_read_simulations,can_read_baselines,can_edit_baselines,can_confirm_baselines},capabilities:{imports:true,baseline_confirmation:true,weather_observed:true,weather_forecast:true,forecast_horizon_hours:[24]}}`
 - `POST /alert-rules`、`PUT /alert-rules/{rule_id}` body `{client_command_id,expected_version,definition,reason}`；POST expected_version=0。草稿最少需有效title及有权的非空unit_ids，未完成条件可保留，不能绕过check/activate。返回 Rule 字段加 receipt_id/replayed/record_id/revision/review_status。
 - `GET /alert-rules/{rule_id}` → Rule；`GET /alert-rules/{rule_id}/versions` → `{items:[{version,status,definition,active_version,effective_at,changed_at,reason,revision_id}]}`。
-- `POST /alert-rules/{rule_id}/check`（edit或activate任一动作权）body `{definition}` → `{valid:true,definition,dependencies:[{source,metric_code,metric_label,unit,statistic}],issues:[],impact:{unit_count,unit_ids},can_activate:true}`；无效422，错误有reason_code/message。check不写记录。
+- `POST /alert-rules/{rule_id}/check`（edit或activate任一动作权）body `{definition}` → `{valid:true,definition,dependencies:[{source,metric_code,metric_label,unit,statistic}],issues:Issue[],impact:{unit_count,unit_ids},can_activate:boolean}`；结构／参数无效422，错误有reason_code/message；结构合法但依赖未齐200返回issues且can_activate:false，仅编辑权也不能因此启用。check不写记录。
 - `POST /alert-rules/{rule_id}/activate`、`/disable` body `{client_command_id,expected_version,reason}`。只启用当前草稿；修改已启用规则保存草稿仍保留旧active；明确activate后原子更新active。
 
 Rule：`{rule_id,title,version,status:'DRAFT'|'ENABLED'|'DISABLED',draft_definition,active_definition:null|Definition,active_version:null|number,effective_at:null|ISO,updated_at,permissions:{can_edit,can_activate}}`。version是配置CAS；active_version为启用那次配置版本。两端显示“有未生效草稿”可比较 draft_definition/active_definition。
@@ -18,7 +18,7 @@ Definition：`{rule_id?:UUID,title,condition,severity:'WARNING'|'CRITICAL',susta
 
 Condition：
 - `{op:'compare',source:'WATER'|'WEATHER_OBSERVED'|'WEATHER_FORECAST',metric_code:number,statistic:'LATEST'|'MAX'|'MIN'|'RANGE'|'CHANGE'|'PERCENT_CHANGE'|'RATE_PER_HOUR'|'DEVIATION_PERCENT'|'DAY_RANGE'|'SPATIAL_DIFFERENCE',comparison:'LT'|'LTE'|'GT'|'GTE',value:'十进制字符串',point_id?:string,measurement_role?:string,...}`。
-- MAX/MIN/RANGE/CHANGE/PERCENT_CHANGE/RATE_PER_HOUR须明确 `window_seconds,minimum_samples,max_gap_seconds,minimum_coverage_percent`。DAY_RANGE（当日振幅）须明确timezone及minimum_samples/max_gap_seconds/minimum_coverage_percent，不填window_seconds；RANGE是滚动窗口振幅，CHANGE是窗口首末变化，不混称日变。DEVIATION_PERCENT不使用时间窗口，另需 `baseline_id` UUID与`baseline_version`正整数，引用已人工确认固定版本。SPATIAL_DIFFERENCE须明确主测点point_id或measurement_role、对照reference_point_id或reference_role及alignment_seconds，可按channel_id/reference_channel_id消歧。WEATHER_FORECAST须forecast_hours:24（本期仅24）且statistic仅MIN/MAX/RANGE、window_seconds:86400；当前腾讯结构化数值仅41101空气温度，其他预报参数明确缺数据。WATER仅412xx水体指标；WEATHER_OBSERVED仅已支持气象白名单，不用预报气温代替塘水温。
+- MAX/MIN/RANGE/CHANGE/PERCENT_CHANGE/RATE_PER_HOUR须明确 `window_seconds,minimum_samples,max_gap_seconds,minimum_coverage_percent`。DAY_RANGE（当日振幅）须明确timezone及minimum_samples/max_gap_seconds/minimum_coverage_percent，不填window_seconds；RANGE是滚动窗口振幅，CHANGE是窗口首末变化，不混称日变。DEVIATION_PERCENT不使用时间窗口，另需 `baseline_id` UUID与`baseline_version`正整数，引用已人工确认固定版本。SPATIAL_DIFFERENCE当前可执行合同要求两个不同的明确测点point_id、reference_point_id及alignment_seconds，计算主值减参考值；可按channel_id/reference_channel_id消歧。角色、水层、深度及角色选点创建流程尚未完成，不能仅凭点名或角色猜测。WEATHER_FORECAST须forecast_hours:24（本期仅24）且statistic仅MIN/MAX/RANGE、window_seconds:86400；当前腾讯结构化数值仅41101空气温度，其他预报参数明确缺数据。WATER使用规范指标目录中可执行的WATER指标，不再按412xx前缀推断；WEATHER_OBSERVED仅使用目录中可执行且受支持的气象指标，不用预报气温代替塘水温。
 - `{op:'all'|'any',conditions:[Condition...],alignment_seconds:number}`；多条件需alignment_seconds，最多64节点/6层，每组1至16子项（最终以引擎校验为准）。
 
 `GET /alert-overview?station_id=&unit_id=` → `{permissions,summary:{enabled_units:null|number,incomplete_units:null|number,abnormal_units:null|number,forecast_risk_units:null|number},units:[{unit_id,station_id,base_name,code,name,enabled_rule_count,unknown_rule_count,last_evaluated_at,issues:[]}],rules:[{rule_id,title,active_version,applicable_units,judgeable_units,unknown_units}],evaluated_at:null|ISO,active_alerts:null|事件列表,active_alerts_has_more:null|boolean}`。无该域权限返回null，不能补0。units只显示授权塘；执行覆盖按授权交集返回，活动定义去除无权塘ID及未生效草稿。active_alerts与summary使用同事务快照，最多200条。完整方案卡片将旧基础界限和新规则按塘去重，未启用有效方案的塘保留配置缺口；两配置读取域缺一时完整方案数字为null。逐规则适用分母按当前来源品种/阶段匹配，未决阶段不擅自匹配。
@@ -27,12 +27,22 @@ Condition：
 
 `GET /alert-center/{alert_id}/explanation` → `{alert_id,unit_id,title,severity,status,rule_version,triggered_at,observed_at,recovered_at,summary:{current_value,threshold,metric_label,unit},alert_type,source_type,condition_result:null|object,matched_sources:[{entry_id,species_id,species_name,stage_name,standard_id,standard_version,source_label,arrival_at,source_issue,protection_version}],metric_options:[{code,label,unit}],evidence:object,read_only:true}`；事件冻结证据，不套最新规则或当前品种阶段；旧事件没有matched_sources快照时返回[]。 condition_result中的requires_forecast、supporting_paths和supporting_input_indices由服务端引擎产生；事件按选定兼容证明分类，FORECAST的observed_at表示forecast_issued_at，RULE在OBSERVATION模式使用选定clock_at，原始采样及证据observed_at不覆盖。索引以实际available_rows为基准，非法证明显式失败；旧无这些字段的结果保留兼容。OR里实测已独立成立时归RULE；只有成立依据必须依赖预报时归FORECAST，不因树中出现预测叶就混入未来风险。
 
-`POST /alert-simulations` body `{client_command_id,definition,unit_ids:[UUID...],start_at:ISO,end_at:ISO,mode:'CURRENT_HYPOTHESIS',reason}` → `{simulation_id,status:'COMPLETED',mode,start_at,end_at,created_at,definition,report:{test_only:true,formal_events_written:0,outbox_written:0,units:[{unit_id,result,sample_count,evaluation_count,context_start_at,segments:[{action,at}],truncated,historical_attribution}],warnings:[]},receipt_id,replayed}`。所选时间上限7天、最多20塘，每塘每来源合计最多2000输入事实；不足/截断的来源明确UNKNOWN。只支持当前规则假设回放，未实现当时配置模式。采集时归属由窄RPC证明；隔离回放保留historical_attribution标记，可使用其后已换绑的历史有效事实，质量/校准门仍严格保留，实时worker仍拒绝非当前源。气象实测窗口和已持久化历史预报批次分别回放，未有批次不造数据；缺数来源按三值条件保留，不能使独立成立的可靠OR分支消失。
+`GET /alert-simulation-options` 需试算运行权及规则必要读取权，返回 `{items:[{rule_id,title,unit_ids}],unit_options,permissions:{can_run:true}}`。规则的塘范围为历史关联范围与当前授权交集，不能由当前草稿覆盖历史范围，也不能显示从未关联该规则的其他授权塘。
 
-启动前文按各实际来源所需的最大窗口、stale有效期或当日本地午夜有界读取；单次RPC仍不超过7天，每来源最多两段、合计2000条，交界相同事实去重。`context_start_at`记录实际来源最早前文读取起点，纯预报时为所选start_at；仍有效的早发预报批次沿既有批次查询纳入。`sample_count`包含有界读取的前文输入，不是预警次数。持续／恢复从所选start_at开始，报告segments仅在所选范围内，不回填或重算旧试算报告。
+`POST /alert-simulations` 接受互斥的两类命令，均含 `client_command_id,unit_ids,start_at,end_at,reason`：
 
-评价用确定性边界堆：开始／结束、真实采样／预报发布、有效期、滚动／预测窗口、自然日覆盖／时区／适用时段、固定基线有效期及必要的预报持续／恢复到期。有效纯预报可按墙钟推进；实测及必须依赖实测的组合仍仅由真实新采样时钟推进，不按秒伪造采样或到达历史。`evaluation_count`为该塘实际评价次数；全请求最多20000次实际评价、最多2000条变化时段，超限422明确拒绝，不保存貌似完整的部分报告。此调度不写正式评价state、事件、outbox、mute或设备指令，也不外呼天气／模型。
-`GET /alert-simulations` → `{items:[...同上...]}`，`GET /alert-simulations/{simulation_id}` → 同上。读回仍重验全部塘范围。
+- `mode:'CURRENT_HYPOTHESIS',definition`：把当前明确提交的方案假设用于历史；允许引用后来确认、但有效期覆盖评价时点的固定基线。报告明确标记实际使用过的后确认基线，不能冒充当时配置。
+- `mode:'AS_WAS',rule_id`：只引用服务端已存在规则，不接受客户端definition（包括null）；按历史启用／停用、公司标准、已确认基线、气象来源版本回放。实际来源阶段采用后来核实／更正的事实并标明后补依据；不拿后来确认的基线充当当时已确认版本。
+
+返回 `{simulation_id,status:'COMPLETED',mode,start_at,end_at,created_at,definition,report:{test_only:true,formal_events_written:0,outbox_written:0,units:[{unit_id,result,sample_count,evaluation_count?,context_start_at?,segments,truncated?,historical_attribution?,history_snapshot,input_snapshot,history_snapshot_hash,input_snapshot_hash}],warnings:[]},receipt_id,replayed}`。每塘保存不可变配置与输入快照和摘要，即使终点已停用也保留前段依据。result保留history_context；有可执行回放时还含 `context_segments,interval_initial_state,late_confirmed_baselines`。无执行定义／历史截断的保守分支不承诺这些可选字段，客户端缺少初态证明仍显示UNKNOWN；新报告的累计后确认基线只统计显示区间内有输入证据的真实评价，空清单不能被可用配置候选替代。
+
+时间上限7天、最多20塘，每塘每来源合计最多2000输入事实；配置历史每类最多2000、总6000行，完整报告最多16,000,000字节；总原始上下文不超过14天、每塘最多32个天气来源版本。缺数／截断明确无法判断；采集时归属由受限RPC证明，质量／校准门保持。气象规则另需天气读取权；无权403，不因公司身份绕过。历史输入来自持久化实测／预报，不触发供应商请求。
+
+启动前文按实际来源所需窗口、有效期、自然日和已启用历史方案的持续／恢复时间有界读取；单次RPC不超过7天，每来源最多两段且事实去重。仅有可靠前文输入和配置证明时承接区间前异常，否则初态UNKNOWN。当前假设从所选起点开始，不虚构之前已使用该方案。仅知阶段日期时，该日实际变化时刻至服务端记录前的未确定区间保留不确定；当日提交时上界不晚于记录时间，记录后可确认已发生，完整自然日边界仍冻结，不暗填零点。只允许已经发生的阶段变化。
+
+评价以确定性边界堆处理真实采样／预报发布、有效期、窗口、时区／时段和必要的持续／恢复到期。有效预报可推进墙钟；实测仍须新采样，不伪造采样。全请求最多20000次评价、2000条变化／配置分段，超限422，不保存部分完成报告。试算不写正式状态、事件、outbox、mute或设备指令，也不改旧报告。
+
+`GET /alert-simulations` → `{items:[{simulation_id,mode,status,start_at,end_at,created_at,unit_ids,definition:{title,unit_ids,rule_id?}}],has_more}`，只返回最近100条授权摘要，授权在SQL LIMIT之前过滤；列表不带report、condition或全量输入。`GET /alert-simulations/{simulation_id}` 按需返回完整冻结报告。两者都重验试算塘及完整原定义涉及的塘，撤权后不回显旧事实；双端不把摘要当详情，也不通过POST重新计算来查看历史。
 
 `GET /alert-baselines`（read／edit／confirm任一新基线动作可读必要配置，仍按塘范围）→ `{items:[Baseline...],metric_options:[{code,label,unit}],unit_options:[{unit_id,station_id,code,name,base_name}],permissions,confirmation_state:'MANUAL_FIXED_VERSION'}`。
 Baseline：`{baseline_id,unit_id,metric_code,point_id,value,unit,status:'CANDIDATE'|'CONFIRMED',version,provenance,valid_from,valid_until,created_at,confirmed_by,confirmed_at}`。
@@ -46,4 +56,23 @@ Baseline：`{baseline_id,unit_id,metric_code,point_id,value,unit,status:'CANDIDA
 `GET /stations/{station_id}/weather-forecast?horizon_hours=24` 只读已持久化当前源版本的最新批次，不触发transport。AVAILABLE/PARTIAL时返回 `{station_id,batch_id,source_version,state,provider:{code:'TENCENT_LOCATION',name:'腾讯位置服务'},resolution:'HOURLY',horizon_hours:24,issued_at,valid_from,valid_until,items:[{valid_at,temperature_c,condition_text,issued_at,wind_direction_text?,wind_power_text?}],coverage:{available_points,requested_hours,has_gaps,complete},missing_fields:['pressure_hpa','rainfall_mm','wind_speed_ms','humidity_pct']}`。无配置/批次/过期明确CONFIGURATION_REQUIRED/NO_DATA/STALE；不填假数据，48返回422。
 `POST /stations/{station_id}/weather-forecast/refresh` body `{client_command_id,expected_version:source.version,reason}` → `{request_id,status:'COMPLETED'|'FAILED'|'FETCHING'|'STALE',forecast:null|上述结构,replayed}`。由具备配置权的人明确读取；transport在事务外，之后重新验证身份、源版本及坐标再保存不可变批次。重复命令通过PENDING→FETCHING的原子claim防重；FETCHING/未知结果不会自动重发收费调用。仅有configure但无weather.read时，刷新回执也只回批次／状态元数据，items=[]且data_access=METADATA_ONLY；真实provider、账号与现场数据仍需另行验收。
 
-资料导入本轮仅通过capabilities.imports=false表示，UI不展示可执行上传/AI按钮；正式实现需另行人工核对与外部费用边界，不提供虚假API。
+## 资料导入与实际阶段
+
+预警资料使用独立 `iot.alert_imports.read/edit`；本公司任一读／编辑者可看原文及候选，编辑者可跨创建人协作且免复核，保留版本／原作者。上传为 `purpose:ALERT_RULE_IMPORT` 的PDF资产，不能借照片用途或原回执绕过权限。
+
+- `GET /alert-rule-import-options`：返回按独立权限过滤的必要目录与动作，不增加生产数据权。
+- `GET/POST /alert-rule-imports`：列表／创建；创建含 `{client_command_id,asset_id,title}`，202返回可持久化的解析任务。
+- `GET /alert-rule-imports/{id}`、`GET .../{id}/pages?page_no=1`：资料、候选及分页原文；`POST .../{id}/extract|cancel` 用 `{client_command_id,expected_version,reason}` 明确重试或取消。
+- `POST .../{id}/candidates` 含 `{client_command_id,segment_ids}`；原文引用、页码与摘要由服务端固定，不接客户端伪造出处。
+- `GET/PUT /alert-rule-import-candidates/{id}`、`GET .../{id}/versions`、`GET .../{id}/versions/{version}`；PUT含 `{client_command_id,expected_version,definition,unresolved,reason}`，允许保留未完成条件，不补隐含阈值。
+- `POST .../{id}/skip|create-draft` 用原版本和原因；生成草稿另验规则编辑及全部塘范围，只生成DRAFT。明确检查与启用沿用独立规则动作，候选不自动变成正式监测。
+
+本地解析仅支持PDF文字层：20,000,000字节、50页、50万字符、2000片段、30秒子进程上限；每份资料最多100个候选，每个候选选择1至16片段；解析最多3次。扫描件／图片没有OCR或大模型自动抽取，不能称已完成AI识别。任务有租约、次数上限和失败状态，不执行文档里的指令。上传、候选、规则来源及命令回执均重验当前权限。
+
+`GET/POST /units/{unit_id}/species-stage-changes`：GET返回授权塘的来源、变化历史、时区版本和仅含standard_id/species_id/stage_name的必要标准目录。POST `{client_command_id,expected_version,changes,reason}`，changes最多200项；CREATE含operation/entry_id/standard_id可空/active及时间字段，CORRECT另含change_id/expected_change_version，VOID只含operation/entry_id/change_id/expected_change_version。来源entry_id稳定，更正与撤销还需change_id/expected_change_version。INSTANT填带时区effective_at；DATE_ONLY填actual_date与expected_timezone_version，不能同时传effective_at。拒绝未来日期／时间；同一来源一次仅一项变化，历史不可覆盖。现场阶段仍按原权限／作者或负责人、更正及事后复核执行，普通员工提交PENDING立即生效，复核负责人本人EXEMPT，不套用配置NONE政策。
+
+## 规范指标目录
+
+受限服务从规范目录读取指标类别、单位、解码能力和不可变语义版本；接入、采集、旧基础预警、新规则、公司标准、资料候选及历史证据使用同一目录。新指标按既有平台变更申请／异人审核／授权应用流程生效；公司规则配置不能绕过平台语义治理。单位／类型等语义不允许以同码重定义，停用后旧事实与历史名称保留，新执行保持不可判断。
+
+采样、配置与规则保留冻结的metric_binding。历史只用服务器保存且可验证的完整语义版本，不从客户端信任任意目录；缺失旧证明不能静默套最新值。仅有名称重命名不会改写旧采样显示。协议适配、硬件支持与真实设备应用仍分别验证，不承诺任意新探头无代码接入。

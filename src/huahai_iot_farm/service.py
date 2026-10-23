@@ -30,6 +30,7 @@ class FarmService:
         collection_configuration_factory=None,
         alert_notification_provider=None,
         load_alert_provider_from_environment=True,
+        admin_session_cookie_names=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -38,6 +39,11 @@ class FarmService:
         self.local_test_mode = local_test_mode
         self.local_profiles = local_profiles or LOCAL_PROFILES
         self.iam_authenticator = iam_authenticator
+        self.admin_session_cookie_names = frozenset(
+            admin_session_cookie_names
+            if admin_session_cookie_names is not None
+            else ("__Host-huai_admin_session", "huahai_admin_session", "admin_session")
+        )
         self.iot_reader = iot_reader
         self.wechat_code_exchange = wechat_code_exchange
         self.counting_provider = counting_provider
@@ -53,11 +59,7 @@ class FarmService:
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")
-        has_cookie = bool(
-            request.cookies.get("__Host-huai_admin_session")
-            or request.cookies.get("huahai_admin_session")
-            or request.cookies.get("admin_session")
-        )
+        has_cookie = any(request.cookies.get(name) for name in self.admin_session_cookie_names)
         if auth:
             if has_cookie:
                 fail("AUTH_REQUIRED", "不可混用后台与农户身份", 401)

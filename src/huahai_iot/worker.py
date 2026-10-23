@@ -21,6 +21,7 @@ from .database import (
     TelemetryTags,
     message_fingerprint,
 )
+from .metric_catalog import MetricCatalogSnapshot, legacy_snapshot
 from .metrics import StorageTarget
 from .protocol import ProtocolMessage, ProtocolValidationError, parse_jsonl_line
 
@@ -167,7 +168,9 @@ class TelemetryWorker:
 
         for claimed in claimed_items:
             try:
-                message = self._restore_and_verify(claimed)
+                restore_catalog = getattr(self._tag_resolver, "metric_catalog_for", None)
+                catalog = restore_catalog(claimed) if callable(restore_catalog) else None
+                message = self._restore_and_verify(claimed, metric_catalog=catalog)
                 if (
                     StorageTarget.OSS in message.metric.storage
                     and StorageTarget.POSTGRESQL not in message.metric.storage
@@ -279,13 +282,15 @@ class TelemetryWorker:
         )
 
     @staticmethod
-    def _restore_and_verify(claimed: ClaimedInboxMessage) -> ProtocolMessage:
+    def _restore_and_verify(claimed: ClaimedInboxMessage, *,
+                            metric_catalog: MetricCatalogSnapshot | None = None) -> ProtocolMessage:
         message = parse_jsonl_line(
             claimed.raw_json + "\n",
             source_type=claimed.source_type,
             quality=claimed.quality,
             time_source=claimed.time_source,
             received_at=int(claimed.received_at.timestamp()),
+            metric_catalog=metric_catalog or legacy_snapshot(),
         )
         if message.node_id != claimed.node_id:
             raise InboxPayloadMismatch("raw node_id differs from durable inbox metadata")

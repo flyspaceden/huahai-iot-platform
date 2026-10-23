@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .metric_catalog import MetricCatalogSnapshot
 from .protocol import ProtocolMessage, ProtocolValidationError, SourceType, parse_jsonl_line
 
 MAX_MQTT_PAYLOAD_BYTES = 4096
@@ -50,6 +51,7 @@ def parse_mqtt_payload(
     *,
     source_type: SourceType,
     received_at: int | None = None,
+    metric_catalog: MetricCatalogSnapshot | None = None,
 ) -> MQTTPayload:
     """Validate one MQTT PUBLISH; never infer a legacy schema or trust wire source.
 
@@ -102,6 +104,7 @@ def parse_mqtt_payload(
         source_type=source_type,
         received_at=received_at,
         max_line_bytes=MAX_MQTT_PAYLOAD_BYTES + 1,
+        metric_catalog=metric_catalog,
     )
     node_id = match.group(1)
     # Compare the actual wire node too: the base parser trims whitespace for

@@ -128,8 +128,11 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
         )
         pond_alerts._outbox(tx, old, policy, now)
         return
-    first = center.leaves(definition["condition"])[0]
-    metric = next(item for item in pond_alerts.metric_options() if item["code"] == first["metric_code"])
+    supporting = [item.get('condition') for item in center.supporting_results(result) if item.get('condition')]
+    first = next((leaf for leaf in supporting + center.leaves(definition['condition'])
+                  if pond_alerts.get_metric(leaf.get('metric_code')) is not None))
+    bound = pond_alerts.get_metric(first['metric_code'])
+    metric = {'label': bound.name, 'unit': bound.unit}
     title = f"{unit['base_name']} · {unit.get('code') or unit['name']}号塘 · {definition['title']}"
     evidence = {
         "condition_result": serializable(result),
@@ -137,6 +140,8 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
         "_company_rule": {**definition, "unit_ids": [str(unit_id)]},
         "_company_rule_hash": digest(definition),
         "company_rule_version": rule["active_version"],
+        "rule_metric_bindings": rule.get("active_metric_bindings"),
+        "evaluated_metric_bindings": result.get("metric_bindings"),
         "source_versions": result.get("source_versions", []),
         "matched_sources": _matched_sources(tx, unit_id, definition),
         "current_source": True,

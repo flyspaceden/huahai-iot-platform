@@ -27,13 +27,22 @@ beforeEach(() => {
     if (path.endsWith('/alert-rules') && method === 'POST' || path.endsWith('/alert-rules/rule-a') && method === 'PUT') { savedBodies.push(body); const next = { ...rule, version: Number(body.expected_version) + 1, title: (body.definition as AlertRuleDefinition).title, draft_definition: body.definition as AlertRuleDefinition }; stored = [next]; return next }
     if (path.includes('/weather-sources')) return { station_id: 'station-a', station_name: '东海基地', version: 0, state: 'CONFIGURATION_REQUIRED', observed: { state: 'NOT_CONFIGURED', point_ids: [] }, forecast: { state: 'NOT_CONFIGURED', provider: null }, permissions: { can_configure: false }, point_options: [], issues: [{ message: '气象来源尚未配置' }] }
     if (path.includes('/weather-forecast')) return { station_id: 'station-a', state: 'CONFIGURATION_REQUIRED', horizon_hours: 24, items: [], issued_at: null, valid_from: null, issues: [{ message: '天气预报来源尚未配置' }] }
+    if (path.endsWith('/alert-simulation-options')) return { items: stored.map(row => ({ rule_id: row.rule_id, title: row.title, unit_ids: row.draft_definition.unit_ids })), unit_options: [unit], permissions: { can_run: true } }
     if (path.endsWith('/alert-simulations') && method === 'GET') return { items: [] }
-    if (path.endsWith('/alert-simulations') && method === 'POST') return { simulation_id: 'sim-a', ...body, created_at: '2026-10-20T00:00:00Z', report: { test_only: true, formal_events_written: 0, outbox_written: 0, warnings: [], units: [{ unit_id: 'pond-a', sample_count: 0, result: { truth: 'UNKNOWN', missing: ['样本不足'] } }] } }
+    if (path.endsWith('/alert-simulations') && method === 'POST') return { simulation_id: 'sim-a', status: 'COMPLETED', ...body, created_at: '2026-10-20T00:00:00Z', report: { test_only: true, formal_events_written: 0, outbox_written: 0, warnings: [], units: [{ unit_id: 'pond-a', sample_count: 0, result: { truth: 'UNKNOWN', missing: ['样本不足'] } }] } }
     if (path.includes('/alert-plan')) return { unit_id: 'pond-a', legacy: { rules: [], metric_options: metrics }, rules: [], issues: [], dependencies: [] }
     return { items: [] }
   })
 })
 function mount(granted = permissions, selectedCompany = company) { return render(<AlertRuleWorkspace key={selectedCompany} client={client} company={selectedCompany} stations={[station]} units={[unit]} species={[]} permissions={granted} local={false} onDevices={vi.fn()} />) }
+function historicalReport(detail: Record<string, unknown>) {
+  const base = request.getMockImplementation()!, { report: _report, ...summary } = detail
+  request.mockImplementation(async (path, method, body, signal) => {
+    if (path.endsWith('/alert-simulations') && (!method || method === 'GET')) return { items: [summary] }
+    if (path.endsWith('/alert-simulations/' + detail.simulation_id)) return detail
+    return base(path, method, body, signal)
+  })
+}
 async function newDraft() {
   fireEvent.click(screen.getByRole('button', { name: '规则库' })); fireEvent.click(await screen.findByRole('button', { name: '新建规则' })); await act(async () => { await Promise.resolve() })
   fireEvent.change(screen.getByLabelText('规则名称'), { target: { value: '试验规则' } }); fireEvent.click(screen.getByLabelText('34号塘')); fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '核对试用' } })
@@ -152,4 +161,106 @@ it('证据与版本时间用既有北京时间格式，冻结原值和版本数�
   const history = { items: [{ version: 4, status: 'DISABLED', effective_at: effective, changed_at: changed, definition: { ...definition, title: 'ISO时间展示核对' }, evidence: { issued_at: issued, valid_at: valid, arrival_at: '2026-10-01', value: 1100 } }] }, frozen = structuredClone(history)
   request.mockImplementation(async (path, method, body, signal) => path.endsWith('/versions') ? history : base(path, method, body, signal))
   mount(); fireEvent.click(screen.getByRole('button', { name: '规则库' })); fireEvent.click(await screen.findByRole('button', { name: '查看版本' })); const dialog = within(await screen.findByRole('dialog')); expect(await dialog.findByText('10/23 09:14:03')).toBeVisible(); expect(dialog.getByText('10/23 09:15:04')).toBeVisible(); expect(dialog.getByText('10/23 09:16:05')).toBeVisible(); expect(dialog.getByText('10/23 11:17:06')).toBeVisible(); expect(dialog.getByText('2026-10-01')).toBeVisible(); expect(dialog.getByText('4', { exact: true })).toBeVisible(); expect(dialog.getByText('1100', { exact: true })).toBeVisible(); expect(dialog.queryByText(effective)).not.toBeInTheDocument(); expect(history).toEqual(frozen)
+})
+
+it('AS_WAS从专用历史元数据选择规则，历史引用塘可选且body不带definition', async () => {
+  const base = request.getMockImplementation()!
+  const historicalUnit = { unit_id: 'pond-old', name: '历史引用塘', base_name: '西湾基地' }
+  request.mockImplementation(async (path, method, body, signal) => {
+    if (path.endsWith('/alert-simulation-options')) return { items: [{ rule_id: 'rule-historical', title: '已停用历史规则', unit_ids: ['pond-old'] }], unit_options: [unit, historicalUnit], permissions: { can_run: true } }
+    if (path.endsWith('/alert-simulations') && method === 'POST') return { simulation_id: 'aswas', status: 'COMPLETED', ...(body as object), report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-old', result: { truth: 'UNKNOWN', missing: ['当时阶段证据不足'] }, interval_initial_state: { state: 'UNKNOWN', started_before_interval: false } }], warnings: ['UNKNOWN_INTERNAL_WARNING'] } }
+    return base(path, method, body, signal)
+  })
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' })); fireEvent.change(screen.getByLabelText('回放方式'), { target: { value: 'AS_WAS' } }); await screen.findByRole('option', { name: '已停用历史规则' }); fireEvent.change(screen.getByLabelText('已保存规则'), { target: { value: 'rule-historical' } }); fireEvent.click(screen.getByLabelText('西湾基地 · 历史引用塘')); fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-10-19T01:00' } }); fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:00' } }); fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '核对当时配置' } }); fireEvent.click(screen.getByRole('button', { name: '开始试算' })); expect(await screen.findByText('当时阶段证据不足')).toBeVisible(); const body = request.mock.calls.find(call => call[1] === 'POST')?.[2] as Record<string, unknown>; expect(Object.keys(body).sort()).toEqual(['client_command_id', 'end_at', 'mode', 'reason', 'rule_id', 'start_at', 'unit_ids']); expect(body).toMatchObject({ mode: 'AS_WAS', rule_id: 'rule-historical', unit_ids: ['pond-old'] }); expect(body).not.toHaveProperty('definition'); expect(screen.getByText('区间初始状态无法判断')).toBeVisible(); expect(screen.queryByText('UNKNOWN_INTERNAL_WARNING')).not.toBeInTheDocument(); expect(screen.queryByText(/安全|无异常/)).not.toBeInTheDocument()
+})
+it('切换回放方式清结果和选择，UNKNOWN锁模式且沿同一原键重试', async () => {
+  let first = true; const bodies: unknown[] = [], base = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body, signal) => { if (path.endsWith('/alert-simulations') && method === 'POST') { bodies.push(body); if (first) { first = false; throw new FarmRequestError('NETWORK_UNAVAILABLE', '断网') } }; return base(path, method, body, signal) })
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' })); await screen.findByRole('option', { name: '已核对溶氧规则 · 第1版' }); fireEvent.change(screen.getByLabelText('规则草稿'), { target: { value: 'rule-a' } }); fireEvent.click(screen.getByLabelText('34号塘')); fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-10-19T01:00' } }); fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:00' } }); fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '保留原命令' } }); fireEvent.click(screen.getByRole('button', { name: '开始试算' })); expect(await screen.findByRole('dialog')).toBeVisible(); expect(screen.getByLabelText('回放方式')).toBeDisabled(); fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await screen.findByText('样本不足'); expect(bodies[1]).toEqual(bodies[0]); fireEvent.change(screen.getByLabelText('回放方式'), { target: { value: 'AS_WAS' } }); await screen.findByRole('option', { name: definition.title }); expect(screen.queryByRole('region', { name: '试算结果' })).not.toBeInTheDocument(); expect(screen.getByLabelText('已保存规则')).toHaveValue('')
+})
+it('试算仅run权限不读取规则或历史规则目录，保持已有UI规则门禁', async () => {
+  mount(['iot.alert_simulations.run']); expect(screen.getByLabelText('回放方式')).toBeEnabled(); fireEvent.change(screen.getByLabelText('回放方式'), { target: { value: 'AS_WAS' } }); await act(async () => { await Promise.resolve() }); expect(request.mock.calls.some(call => /alert-rules|alert-simulation-options/.test(String(call[0])))).toBe(false); expect(screen.getByRole('button', { name: '开始试算' })).toBeDisabled()
+})
+it('历史报告按模式标识，前置异常仅依显式证明显示，事后确认基线不冒充当时已确认', async () => {
+  historicalReport({ simulation_id: 'old', status: 'COMPLETED', mode: 'AS_WAS', start_at: '2026-10-19T00:00:00Z', end_at: '2026-10-19T01:00:00Z', definition: { title: '历史版本规则' }, report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', sample_count: 2, interval_initial_state: { state: 'ACTIVE', started_before_interval: true }, result: { truth: 'TRUE', history_context: { late_confirmed_baselines: ['fixed-v2'] } } }], warnings: [] } })
+  mount(['iot.alert_simulations.read']); expect(await screen.findByText(/按当时配置回放 · 历史版本规则/)).toBeVisible(); fireEvent.click(screen.getByRole('button', { name: '查看结果' })); expect(await screen.findByText('区间开始前已处于异常')).toBeVisible(); expect(screen.getByText('使用了事后确认且有效期覆盖该时段的基线。')).toBeVisible()
+})
+
+it('真实result嵌套初态和历史分段按冻结依据展开，UNKNOWN代码译中文', async () => {
+  historicalReport({ simulation_id: 'nested', status: 'COMPLETED', mode: 'AS_WAS', start_at: '2026-10-19T00:00:00Z', end_at: '2026-10-19T01:00:00Z', report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'UNKNOWN', missing: [{ code: 'INITIAL_STATE_UNPROVEN' }], interval_initial_state: { state: 'UNKNOWN', started_before_interval: true }, history_context: { rule_version: 7, baseline_versions: { 'private-key': { version: 2 } } }, context_segments: [{ start_at: '2026-10-19T00:00:00Z', end_at: '2026-10-19T01:00:00Z', rule_version: 6, missing: [{ code: 'RULE_HISTORY_MISSING' }] }] } }], warnings: [] } })
+  mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' })); expect(await screen.findByText('区间初始状态无法判断')).toBeVisible(); expect(screen.getByText('区间前证据不足，初始状态无法证明。')).toBeVisible(); expect(screen.queryByText('区间开始前已处于异常')).not.toBeInTheDocument(); fireEvent.click(screen.getByText('查看版本与判断依据')); expect(await screen.findByText('该时段缺少规则历史版本。')).toBeVisible(); expect(screen.getByText('基线版本')).toBeVisible(); expect(screen.queryByText('private-key')).not.toBeInTheDocument()
+})
+
+it('切公司卸载原试算上下文，旧POST迟到不复活报告或未知对话框', async () => {
+  let finish!: (value: unknown) => void
+  const held = new Promise(resolve => { finish = resolve }), base = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith('/alert-simulations') && method === 'POST' ? held : path.includes('/company-b/') && path.endsWith('/alert-rules') ? { items: [], metric_options: metrics, unit_options: [], permissions: {}, capabilities: {} } : base(path, method, body, signal))
+  const view = render(<AlertRuleWorkspace client={client} company={company} stations={[station]} units={[unit]} species={[]} permissions={permissions} local={false} onDevices={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '方案试算' })); await screen.findByRole('option', { name: '已核对溶氧规则 · 第1版' }); fireEvent.change(screen.getByLabelText('规则草稿'), { target: { value: 'rule-a' } }); fireEvent.click(screen.getByLabelText('34号塘')); fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-10-19T01:00' } }); fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:00' } }); fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '旧公司试算' } }); fireEvent.click(screen.getByRole('button', { name: '开始试算' })); await screen.findByRole('dialog')
+  view.rerender(<AlertRuleWorkspace client={client} company="company-b" stations={[]} units={[]} species={[]} permissions={permissions} local={false} onDevices={vi.fn()} />)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); const body = request.mock.calls.find(call => call[1] === 'POST')?.[2] as object
+  await act(async () => { finish({ simulation_id: 'old', status: 'COMPLETED', ...body, report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'UNKNOWN', missing: ['旧公司报告'] } }] } }) }); expect(screen.queryByText('旧公司报告')).not.toBeInTheDocument(); expect(screen.queryByRole('region', { name: '试算结果' })).not.toBeInTheDocument()
+})
+it('可靠条件TRUE保持成立，局部历史配置UNKNOWN及初态UNKNOWN分别呈现', async () => {
+  historicalReport({ simulation_id: 'or-proof', status: 'COMPLETED', mode: 'AS_WAS', report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'TRUE', history_context: { state: 'UNKNOWN', missing: [{ code: 'WEATHER_SOURCE_HISTORY_MISSING' }] }, interval_initial_state: { state: 'UNKNOWN', started_before_interval: false, requires_input_proof: true } } }], warnings: [] } })
+  mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' })); expect(await screen.findByText('条件成立')).toBeVisible(); expect(await screen.findByText('区间初始状态无法判断')).toBeVisible(); expect(screen.queryByText('区间开始前已处于异常')).not.toBeInTheDocument()
+})
+it.each([
+  ['CURRENT_HYPOTHESIS', { items: [null], unit_options: [unit], permissions: {} }],
+  ['AS_WAS', { items: [null], unit_options: [unit], permissions: { can_run: true } }],
+  ['AS_WAS', { items: [{ rule_id: 'bad', title: '损坏目录', unit_ids: ['outside'] }], unit_options: [unit], permissions: { can_run: true } }],
+  ['AS_WAS', { items: [], unit_options: [unit], permissions: { can_run: 'true' } }],
+])('试算%s损坏2xx选项进入中文读取失败，不展开null或越界目录', async (mode, payload) => {
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith(mode === 'AS_WAS' ? '/alert-simulation-options' : '/alert-rules') ? payload : base(path, method, body, signal))
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' })); if (mode === 'AS_WAS') fireEvent.change(screen.getByLabelText('回放方式'), { target: { value: mode } }); expect(await screen.findByRole('alert')).toHaveTextContent('资料未完整读取'); expect(screen.getByRole('button', { name: '开始试算' })).toBeDisabled(); expect(screen.queryByText(/TypeError|Cannot read/)).not.toBeInTheDocument()
+})
+it('损坏2xx报告units含null保留原命令，并以同一键确认，不显示英文TypeError', async () => {
+  const base = request.getMockImplementation()!; let first = true; const bodies: unknown[] = []
+  request.mockImplementation(async (path, method, body, signal) => { if (path.endsWith('/alert-simulations') && method === 'POST') { bodies.push(body); if (first) { first = false; return { simulation_id: 'bad', status: 'COMPLETED', ...(body as object), report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [null] } } } }; return base(path, method, body, signal) })
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' })); await screen.findByRole('option', { name: '已核对溶氧规则 · 第1版' }); fireEvent.change(screen.getByLabelText('规则草稿'), { target: { value: 'rule-a' } }); fireEvent.click(screen.getByLabelText('34号塘')); fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-10-19T01:00' } }); fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:00' } }); fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '核对损坏回执' } }); fireEvent.click(screen.getByRole('button', { name: '开始试算' })); await screen.findByRole('dialog'); expect(screen.getByLabelText('回放方式')).toBeDisabled(); expect(screen.getByRole('alert')).toHaveTextContent('试算回执未确认'); fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await screen.findByText('样本不足'); expect(bodies[1]).toEqual(bodies[0])
+})
+
+it('ASWAS actor有A与B但规则历史仅A时不显示从未关联B，旧当前请求不受影响', async () => {
+  const base = request.getMockImplementation()!, other = { unit_id: 'pond-b', name: '未关联B塘' }
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith('/alert-simulation-options') ? { items: [{ rule_id: 'history-a', title: '仅关联A的历史规则', unit_ids: ['pond-a'] }], unit_options: [unit, other], permissions: { can_run: true } } : base(path, method, body, signal))
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' })); fireEvent.change(screen.getByLabelText('回放方式'), { target: { value: 'AS_WAS' } }); await screen.findByRole('option', { name: '仅关联A的历史规则' }); fireEvent.change(screen.getByLabelText('已保存规则'), { target: { value: 'history-a' } }); expect(screen.getByLabelText('34号塘')).toBeVisible(); expect(screen.queryByLabelText('未关联B塘')).not.toBeInTheDocument()
+})
+
+it('历史列表只读摘要，点击才读取冻结详情，拒绝损坏详情且不发写请求', async () => {
+  historicalReport({ simulation_id: 'summary-only', status: 'COMPLETED', mode: 'AS_WAS', definition: { title: '摘要报告' }, report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [null] } })
+  mount(['iot.alert_simulations.read']); const button = await screen.findByRole('button', { name: '查看结果' })
+  expect(request.mock.calls.some(call => String(call[0]).endsWith('/summary-only'))).toBe(false)
+  expect(screen.queryByRole('region', { name: '试算结果' })).not.toBeInTheDocument()
+  fireEvent.click(button); expect(await screen.findByRole('alert')).toHaveTextContent('资料未完整读取')
+  expect(screen.queryByRole('region', { name: '试算结果' })).not.toBeInTheDocument()
+  expect(request.mock.calls.filter(call => String(call[0]).endsWith('/summary-only'))).toHaveLength(1)
+  expect(request.mock.calls.every(call => !call[1] || call[1] === 'GET')).toBe(true)
+})
+it('切公司后晚到的历史报告不重新显示', async () => {
+  historicalReport({ simulation_id: 'held', status: 'COMPLETED', mode: 'AS_WAS' })
+  const base = request.getMockImplementation()!; let finish!: (value: unknown) => void
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith('/held') ? new Promise(resolve => { finish = resolve }) : base(path, method, body, signal))
+  const view = mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' }))
+  view.rerender(<AlertRuleWorkspace key="company-b" client={client} company="company-b" stations={[]} units={[]} species={[]} permissions={['iot.alert_simulations.read']} local={false} onDevices={vi.fn()} />)
+  await act(async () => { finish({ simulation_id: 'held', status: 'COMPLETED', mode: 'AS_WAS', report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'UNKNOWN', missing: ['旧公司冻结报告'] } }] } }) })
+  expect(screen.queryByText('旧公司冻结报告')).not.toBeInTheDocument(); expect(screen.queryByRole('region', { name: '试算结果' })).not.toBeInTheDocument()
+})
+it('历史详情读取撤权后清空报告及当前工作区', async () => {
+  historicalReport({ simulation_id: 'denied', status: 'COMPLETED', mode: 'AS_WAS' })
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body, signal) => { if (path.endsWith('/denied')) throw new FarmRequestError('SCOPE_FORBIDDEN', '权限已撤销', 403); return base(path, method, body, signal) })
+  mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' }))
+  expect(await screen.findByText('访问权限已变化，请重新读取公司资料。')).toBeVisible(); expect(screen.queryByRole('region', { name: '试算结果' })).not.toBeInTheDocument()
+})
+
+it('历史报告使用冻结指标名及中文基线状态，区间累计后确认提示保留', async () => {
+  historicalReport({ simulation_id: 'frozen', status: 'COMPLETED', mode: 'CURRENT_HYPOTHESIS', report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'UNKNOWN', condition: { ...definition.condition, metric_code: 49355 }, metric_bindings: [{ metric_code: 49355, metric_name: '冻结指标名称', metric_unit: 'mg/L', metric_version: 3 }], late_confirmed_baselines: [{ version: 2 }], history_context: { baseline_versions: { key: { version: 2, status: 'CONFIRMED' } } } } }] } })
+  mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' })); expect(await screen.findByText('使用了事后确认且有效期覆盖该时段的基线。')).toBeVisible()
+  fireEvent.click(screen.getByText('查看版本与判断依据')); expect(await screen.findByText(/塘水实测 冻结指标名称/)).toBeVisible(); expect(screen.getByText('已确认')).toBeVisible(); expect(screen.queryByText('CONFIRMED')).not.toBeInTheDocument(); expect(screen.queryByText('指标待选')).not.toBeInTheDocument()
+})
+
+it('新报告明确未实际用过后确认基线时，不把配置候选当作使用证明', async () => {
+  historicalReport({ simulation_id: 'unused', status: 'COMPLETED', mode: 'CURRENT_HYPOTHESIS', report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'UNKNOWN', late_confirmed_baselines: [], history_context: { late_confirmed_baselines: [{ version: 2 }] } } }] } })
+  mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' })); expect(await screen.findByText('无法判断')).toBeVisible(); expect(screen.queryByText('使用了事后确认且有效期覆盖该时段的基线。')).not.toBeInTheDocument()
 })

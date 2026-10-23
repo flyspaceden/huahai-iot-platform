@@ -13,10 +13,32 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 from pydantic import Field, field_validator, model_validator
 
-from huahai_iot.metrics import ValueType, get_metric, iter_metrics
+from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
 from .repository import digest, fail, serializable
+
+
+def get_metric(code):
+    return current_snapshot().get_metric(code)
+
+
+def metric_reference_valid(reading, metric_code=None):
+    code = reading.get('metric_code', metric_code)
+    if metric_code is not None and code != metric_code:
+        return False
+    binding = current_snapshot().get(code)
+    if binding is None or get_metric(code) is None:
+        return False
+    if binding.legacy:
+        return True
+    frozen = reading.get('metric_binding')
+    return (isinstance(frozen, dict) and frozen.get('metric_code') == binding.definition.code
+            and frozen.get('metric_semantic_hash') == binding.semantic_hash
+            and frozen.get('metric_unit') == binding.definition.unit
+            and isinstance(frozen.get('metric_version_id'), str))
+
+
 
 TYPE_LABELS = {"LOW": "数值偏低", "HIGH": "数值偏高", "OFFLINE": "数据中断", "DATA_QUALITY": "数据待核验", "RULE": "组合条件预警", "FORECAST": "预测风险"}
 
@@ -36,8 +58,8 @@ class AlertRule(m.Input):
 
     @model_validator(mode="after")
     def validate_rule(self):
-        options = {r.code for r in iter_metrics() if r.value_type == ValueType.NUMBER}
-        if self.metric_code not in options:
+        binding = current_snapshot().get(self.metric_code)
+        if binding is None or not binding.definition.is_numeric:
             raise ValueError("只能配置已登记数值指标")
         if self.lower is None and self.upper is None:
             raise ValueError("请至少设置一个上限或下限")
@@ -73,7 +95,8 @@ class BaseAlertRule(AlertRule):
     @model_validator(mode="after")
     def validate_rule(self):
         # 本塘可完全继承鱼种范围；只有正式编译产物要求至少一个实际界限。
-        if self.metric_code not in {r.code for r in iter_metrics() if r.value_type == ValueType.NUMBER}:
+        binding = current_snapshot().get(self.metric_code)
+        if binding is None or not binding.definition.is_numeric:
             raise ValueError("只能配置已登记数值指标")
         if self.lower is not None and self.upper is not None and Decimal(self.lower) >= Decimal(self.upper):
             raise ValueError("本塘下限必须小于上限；混养交集冲突由系统分别保护")
@@ -113,12 +136,7 @@ def instant(value):
 
 
 def metric_options():
-    return [
-        {"code": r.code, "label": r.name, "unit": r.unit}
-        for r in iter_metrics()
-        if r.value_type == ValueType.NUMBER
-    ]
-
+    return current_snapshot().metric_options()
 
 def changed_rule_ids(before, after):
     """设置版本不是规则语义；仅原有规则被改、停用或移除时退役对应风险。"""
@@ -196,6 +214,10 @@ def save_rules(tx, unit_id, body):
             fail("PARAMETERS_MISSING", "继承预警范围前请先设置该指标的鱼种标准", 422)
         old_base = ((before["base_rules"] if before.get("base_rules") is not None else before["rules"])
                     if before else [])
+        previous_by_id = {str(rule['rule_id']): rule for rule in old_base}
+        for rule in base_rules:
+            if get_metric(rule['metric_code']) is None and rule != previous_by_id.get(str(rule['rule_id'])):
+                fail('DEPENDENCY_NOT_READY', '新增或修改的规则须使用当前可执行指标', 409)
         species_alerts.validate_tightening(base_rules, old_base, protection)
         compiled = species_alerts.stabilize_rules(species_alerts.compose_rules(base_rules, protection),
                                                  before["rules"] if before else [])
@@ -395,6 +417,7 @@ def transition(rule, previous, reading, now, *, effective_since=None, current_la
         and reading.get("calibration_state") == "VERIFIED"
         and value is not None
         and not future
+        and metric_reference_valid(reading, rule.metric_code)
     )
     provenance = reading.get("collection_provenance") or {}
     if provenance and provenance.get("resolution_state") != "RESOLVED":
@@ -583,7 +606,9 @@ def evaluate(tx, *, now=None, test_only=False):
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
             (f"pond-alert-evaluate:{tx.org}:{unit['unit_id']}",),
         )
-        selected_rules = [AlertRule.model_validate(r) for r in unit["rules"] if r.get("enabled")]
+        unavailable_rules = [r for r in unit['rules'] if r.get('enabled') and get_metric(r.get('metric_code')) is None]
+        selected_rules = [AlertRule.model_validate(r) for r in unit['rules']
+                          if r.get('enabled') and get_metric(r.get('metric_code')) is not None]
         from . import species_alerts
 
         base_rules = unit["base_rules"] if unit.get("base_rules") is not None else unit["rules"]
@@ -595,10 +620,10 @@ def evaluate(tx, *, now=None, test_only=False):
             tx.execute(
                 """INSERT INTO farm.pond_alert_evaluations
  (organization_id,unit_id,actor_id,evaluated_at,sensor_count,stale_count,rule_count,evaluation_state)
- VALUES(%s,%s,%s,%s,0,0,0,'DISABLED') ON CONFLICT(organization_id,unit_id)
+ VALUES(%s,%s,%s,%s,0,0,0,%s) ON CONFLICT(organization_id,unit_id)
  DO UPDATE SET actor_id=excluded.actor_id,evaluated_at=excluded.evaluated_at,
- sensor_count=0,stale_count=0,rule_count=0,evaluation_state='DISABLED'""",
-                (tx.org, unit["unit_id"], tx.actor, now),
+ sensor_count=0,stale_count=0,rule_count=0,evaluation_state=excluded.evaluation_state""",
+                (tx.org, unit["unit_id"], tx.actor, now, "UNKNOWN" if unavailable_rules else "DISABLED"),
             )
             continue
         stream = (
@@ -791,7 +816,7 @@ def evaluate(tx, *, now=None, test_only=False):
                 len({_sensor_key(r) for r in eligible}),
                 len(stale_keys),
                 len(selected_rules),
-                "NO_SENSORS" if not eligible else "EVALUATED",
+                "UNKNOWN" if unavailable_rules else "NO_SENSORS" if not eligible else "EVALUATED",
             ),
         )
     return {

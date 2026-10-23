@@ -2086,6 +2086,7 @@ def create_admin_app(
             }
 
         farm_service.iam_authenticator = farm_iam_authenticator
+        farm_service.admin_session_cookie_names = frozenset({current_settings.session_cookie_name})
         install_farm_routes(app, service=farm_service)
     if function_permission_service is not None:
         from .function_permissions_api import install_function_permission_routes

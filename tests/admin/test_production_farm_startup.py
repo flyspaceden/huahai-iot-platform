@@ -7,6 +7,7 @@ import pytest
 from huahai_iot_admin import production
 from huahai_iot_admin.function_permissions import PostgresFunctionPermissionStore
 from huahai_iot_admin.repository import InMemoryAdminRepository
+from huahai_iot_admin.runtime_metric_catalog import load_farm_metric_catalog
 from huahai_iot_farm import alert_notifications
 from huahai_iot_farm.service import FarmService
 
@@ -106,6 +107,7 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
     )
     farm, permissions = build(runtime)
     assert farm.repository.connect_factory is farm.iot_reader.connect_factory
+    assert farm.repository.metric_catalog_loader is load_farm_metric_catalog
     assert farm.private_storage_root == runtime.storage
     assert farm.alert_notification_provider is None
     assert farm.local_test_mode is False
@@ -116,7 +118,15 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
         "password": "fixture-password", "autocommit": False, "connect_timeout": 3
     }
     assert runtime.queries[0][0] == "SET TRANSACTION READ ONLY"
-    assert len(runtime.queries) == 4 and len(runtime.rpc) == 1
+    assert len(runtime.queries) == 5 and len(runtime.rpc) == 1
+    tables, functions = runtime.queries[2][1][0], runtime.queries[3][1][0]
+    assert {"farm.alert_rule_imports", "farm.alert_rule_import_segments",
+            "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
+            "farm.alert_rule_source_references"} <= set(tables)
+    assert "iot.runtime_metric_catalog()" in functions
+    assert {'farm.pond_source_stage_changes', 'farm.pond_source_stage_versions'} <= set(tables)
+    assert 'farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,timestamp with time zone,integer)' in functions
+    assert 'iot.runtime_metric_reference(jsonb)' in runtime.queries[4][0]
 
 
 @pytest.mark.parametrize("key", ["HUAI_FARM_POSTGRES_DSN_FILE", "HUAI_FARM_POSTGRES_PASSWORD_FILE",
@@ -270,3 +280,5 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     assert settings.cookie_secure and not settings.allow_insecure_loopback
     assert settings.allowed_origins == frozenset({"https://iot-admin.huahainongke.com"})
     assert not settings.sensor_config_enabled and not settings.gateway_onboarding_enabled
+    assert app.state.runtime_metric_catalog_installed
+    assert any("admin_rpc.runtime_metric_catalog()" in sql for sql, _ in runtime.rpc)

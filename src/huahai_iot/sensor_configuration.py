@@ -21,10 +21,11 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    ValidationInfo,
     model_validator,
 )
 
-from .metrics import get_metric, physical_sanity_range
+from .metric_catalog import MetricCatalogSnapshot, current_snapshot
 
 Identifier = Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")]
 # Configuration/template/binding revisions are persisted in PostgreSQL BIGINT
@@ -98,8 +99,13 @@ class Output(FrozenModel):
     reject_negative: StrictBool = False
 
     @model_validator(mode="after")
-    def compatible(self):
-        metric = get_metric(self.metric_code)
+    def compatible(self, info: ValidationInfo):
+        catalog = (info.context or {}).get("metric_catalog", current_snapshot())
+        if not isinstance(catalog, MetricCatalogSnapshot):
+            raise ValueError("METRIC_CATALOG_SNAPSHOT_REQUIRED")
+        binding = catalog.get(self.metric_code)
+        metric = (binding.definition if binding and (info.context or {}).get("catalog_archive") is True
+                  else catalog.get_metric(self.metric_code))
         if metric is None or not metric.is_numeric:
             raise ValueError("UNREGISTERED_OR_NONNUMERIC_METRIC")
         if metric.unit != self.unit:
@@ -431,7 +437,8 @@ def plan_configuration(
     )
 
 
-def decode_block(template: Template, block_id: str, register_bytes: bytes) -> dict[str, float]:
+def decode_block(template: Template, block_id: str, register_bytes: bytes,
+                 *, metric_catalog: MetricCatalogSnapshot | None = None) -> dict[str, float]:
     """Offline decoding preview; caller checks Modbus framing/CRC separately."""
     block = next((b for b in template.blocks if b.block_id == block_id), None)
     if block is None or not isinstance(register_bytes, bytes) or len(register_bytes) != block.count * 2:
@@ -451,7 +458,8 @@ def decode_block(template: Template, block_id: str, register_bytes: bytes) -> di
         # as 282 * 0.1 == 28.200000000000003 while retaining ample precision
         # for supported sensor data.
         value = round(raw * output.scale + output.offset, 12)
-        lower, upper = physical_sanity_range(output.metric_code) or (None, None)
+        limits = (metric_catalog or current_snapshot()).physical_sanity_range(output.metric_code)
+        lower, upper = limits or (None, None)
         if (
             not math.isfinite(value)
             or (output.reject_negative and value < 0)

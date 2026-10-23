@@ -30,6 +30,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from huahai_iot.metric_catalog import MetricCatalogError, load_snapshot
+
 from .metadata_repository import MetadataRepositoryError
 from .sensor_catalog import draft_payload
 from .sensor_documents import (
@@ -77,6 +79,7 @@ class SensorDocumentWorkerRepository:
     """Fixed service-RPC adapter for job claim/content/CAS completion."""
 
     service_role = SERVICE_ROLE
+    requires_metric_catalog = True
 
     def __init__(self, connect_factory: Callable[[], Any]) -> None:
         if not callable(connect_factory):
@@ -132,6 +135,15 @@ class SensorDocumentWorkerRepository:
             "SELECT service_rpc.sensor_document_extraction_claim(%s::text)",
             (worker_id,),
         )
+
+    def runtime_metric_catalog(self):
+        def read():
+            value = self._rpc("SELECT service_rpc.runtime_metric_catalog()")
+            if not isinstance(value, list):
+                raise MetricCatalogError("METRIC_CATALOG_UNAVAILABLE")
+            return value
+
+        return load_snapshot(read, supported_source_families=("WATER", "WEATHER_OBSERVED"))
 
     def get_claimed_document(
         self,
@@ -482,7 +494,10 @@ def build_document_worker(
     if provider is None:
         provider = build_provider_from_environment(environ=environ, transport=transport)
     repository = SensorDocumentWorkerRepository(connect_factory)
-    return ExtractionWorker(repository, provider=provider, worker_id=worker_id)
+    return ExtractionWorker(
+        repository, provider=provider, worker_id=worker_id,
+        metric_catalog_loader=repository.runtime_metric_catalog,
+    )
 
 
 def main():

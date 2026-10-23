@@ -24,11 +24,14 @@ UPLOAD_ACTIONS = {
 
 
 def may_upload(tx):
-    return bool(tx.permissions() & (UPLOAD_ACTIONS | {"pond_maps.upload"}))
+    return bool(tx.permissions() & (UPLOAD_ACTIONS | {"pond_maps.upload", "iot.alert_imports.edit"}))
 
 
 def require_upload(tx, *, asset=None, purpose=None):
-    if purpose == "POND_MAP" or (asset and asset.get("upload_purpose") == "POND_MAP"):
+    if purpose == "ALERT_RULE_IMPORT" or (asset and asset.get("upload_purpose") == "ALERT_RULE_IMPORT"):
+        tx.membership()
+        tx.require("iot.alert_imports.edit")
+    elif purpose == "POND_MAP" or (asset and asset.get("upload_purpose") == "POND_MAP"):
         from .pond_map_service import write_member
 
         write_member(tx)
@@ -62,6 +65,11 @@ upload_state='VERIFIED'""",
     )
     if not row:
         fail()
+    if row.get("upload_purpose") == "ALERT_RULE_IMPORT":
+        tx.membership()
+        if not tx.permissions() & {"iot.alert_imports.read", "iot.alert_imports.edit"}:
+            fail("SCOPE_FORBIDDEN", "没有预警资料查看权限", 403)
+        return row
     if row.get("upload_purpose") == "POND_MAP":
         from .pond_map_service import member
 
@@ -168,7 +176,7 @@ client_asset_id=%s""",
             old["content_type"] != body.content_type
             or old["byte_size"] != body.byte_size
             or (body.sha256 and old["sha256"] not in {None, body.sha256})
-            or (old.get("upload_purpose") == "POND_MAP") != (body.purpose == "POND_MAP")
+            or old.get("upload_purpose") != (body.purpose if body.purpose in {"POND_MAP", "ALERT_RULE_IMPORT"} else None)
         ):
             fail("COMMAND_PAYLOAD_CONFLICT", "相同文件编号的元数据不同", 409)
         asset = old
@@ -182,7 +190,7 @@ client_asset_id=%s""",
                 "content_type": body.content_type,
                 "byte_size": body.byte_size,
                 "sha256": body.sha256,
-                **({"upload_purpose": "POND_MAP"} if body.purpose == "POND_MAP" else {}),
+                **({"upload_purpose": body.purpose} if body.purpose in {"POND_MAP", "ALERT_RULE_IMPORT"} else {}),
             },
         )
     expiry = datetime.now(UTC) + timedelta(minutes=15)
@@ -206,7 +214,7 @@ def complete(tx, asset_id, body, service):
         WHERE organization_id=%s AND asset_id=%s AND uploaded_by=%s""",
         (tx.org, asset_id, tx.actor),
     )
-    if initial and initial.get("upload_purpose") == "POND_MAP":
+    if initial and initial.get("upload_purpose") in {"POND_MAP", "ALERT_RULE_IMPORT"}:
         require_upload(tx, asset=initial)
 
     def apply():

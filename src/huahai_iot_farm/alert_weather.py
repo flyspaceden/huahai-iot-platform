@@ -392,15 +392,25 @@ def inputs(tx, station_id, unit_id, now):
     ]
 
 
-def replay_inputs(tx, station_id, unit_id, start_at, end_at):
+def replay_inputs(tx, station_id, unit_id, start_at, end_at, *, source_versions=None):
+    tx.require('iot.weather.read')
     station = weather.target(tx, station_id)
-    source = _source(tx, station_id)
-    if not source or not source.get("provider") or source["station_snapshot"] != _position(station):
-        return {"items": [], "has_more": False}
+    if source_versions is None:
+        source = _source(tx, station_id)
+        if not source or not source.get('provider') or source['station_snapshot'] != _position(station):
+            return {'items': [], 'has_more': False}
+        versions = [source['version']]
+    else:
+        if (not isinstance(source_versions, list) or len(source_versions) > 32
+                or any(type(value) is not int or value < 1 for value in source_versions)):
+            fail('VALIDATION_FAILED', '气象来源版本超出回放范围', 422)
+        versions = source_versions
     batches = tx.all(
-        "SELECT * FROM farm.alert_weather_batches WHERE organization_id=%s AND station_id=%s "
-        "AND source_version=%s AND issued_at<=%s AND valid_until>=%s ORDER BY issued_at,batch_id LIMIT 101",
-        (tx.org, station_id, source["version"], end_at, start_at),
+        'SELECT b.* FROM farm.alert_weather_batches b JOIN farm.alert_weather_source_versions v '
+        'ON v.organization_id=b.organization_id AND v.station_id=b.station_id AND v.version=b.source_version '
+        'WHERE b.organization_id=%s AND b.station_id=%s AND b.source_version=ANY(%s::bigint[]) '
+        'AND b.issued_at<=%s AND b.valid_until>=%s ORDER BY b.issued_at,b.batch_id LIMIT 101',
+        (tx.org, station_id, versions, end_at, start_at),
     )
     rows = []
     for batch in batches[:100]:
@@ -423,7 +433,7 @@ def replay_inputs(tx, station_id, unit_id, start_at, end_at):
                     "point_id": str(station_id),
                     "channel_id": "FORECAST_AIR_TEMPERATURE",
                     "forecast_batch_id": str(batch["batch_id"]),
-                    "source_version": source["version"],
+                    "source_version": batch["source_version"],
                     "event_id": str(batch["batch_id"]) + ":" + item["valid_at"],
                 }
             )

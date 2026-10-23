@@ -189,7 +189,7 @@ def _metric_payload(**changes: object) -> dict[str, object]:
         "code": 41206,
         "direction_domain": "STATION_REPORT",
         "name": "溶解氧",
-        "unit": "mmol/L",
+        "unit": "mg/L",
         "value_type": "NUMBER",
         "recommended_interval_seconds": 300,
         "display_interval_seconds": 300,
@@ -200,7 +200,7 @@ def _metric_payload(**changes: object) -> dict[str, object]:
         "protocol_version": "v2.2-candidate",
         "metadata": {"semantic_revision": "candidate-only"},
         "source_document_ref": "protocol-change-41206-v2",
-        "compatibility_plan": "Keep v1 facts in mg/L and convert only new v2 facts.",
+        "compatibility_plan": "Keep unit and measurement identity; revise future interval and sanity only.",
         "schema_change_required": False,
         "base_version": 1,
     }
@@ -373,7 +373,7 @@ def test_metric_change_is_versioned_exactly_bound_registry_only_and_not_reusable
     assert applied["metric_version"]["version_no"] == 2
 
     after = repo.get_current_metric_version(41206)
-    assert after is not None and after.version_no == 2 and after.unit == "mmol/L"
+    assert after is not None and after.version_no == 2 and after.unit == "mg/L"
     history = repo.list_metric_versions(41206)
     assert len(history) == 2
     assert history[0].unit == "mg/L"

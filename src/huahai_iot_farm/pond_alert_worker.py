@@ -8,6 +8,7 @@ import os
 import signal
 import stat
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import UUID
 
@@ -21,9 +22,15 @@ from .repository import PostgresFarmRepository
 def run_once(service, actor, organization_id, *, now=None):
     if service.iot_reader is None:
         raise RuntimeError("物联网事实读取未配置，持续预警未启动")
-    base = service.run(actor, organization_id, lambda tx: pond_alerts.evaluate(tx, now=now))
-    # 基础界限先提交，复杂规则缺数据或失败不回滚严重低氧事实。
-    extended = service.run(actor, organization_id, lambda tx: alert_rule_worker.evaluate(tx, now=now))
+    from huahai_iot.metric_catalog import catalog_scope
+
+    repository = getattr(service, 'repository', None)
+    scope = (catalog_scope(repository.runtime_metric_catalog())
+             if getattr(repository, 'metric_catalog_loader', None) else nullcontext())
+    with scope:
+        base = service.run(actor, organization_id, lambda tx: pond_alerts.evaluate(tx, now=now))
+        # 基础界限先提交，复杂规则缺数据或失败不回滚严重低氧事实。
+        extended = service.run(actor, organization_id, lambda tx: alert_rule_worker.evaluate(tx, now=now))
     return {**base, "company_rules": extended}
 
 
@@ -85,12 +92,13 @@ def main(argv=None):
     ):
         parser.error("本地验收仅允许预警审计专库和受限运行账号，不允许原系统或远端数据库")
     from huahai_iot_admin.farm_read import FarmIotReader
+    from huahai_iot_admin.runtime_metric_catalog import load_farm_metric_catalog
 
     from .service import FarmService
 
     factory = lambda: psycopg.connect(dsn, hostaddr="127.0.0.1")  # noqa: E731
     service = FarmService(
-        PostgresFarmRepository(factory),
+        PostgresFarmRepository(factory, metric_catalog_loader=load_farm_metric_catalog),
         private_storage_root=args.private_storage_root,
         iot_reader=FarmIotReader(factory),
     )

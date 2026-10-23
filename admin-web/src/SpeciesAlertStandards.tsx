@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { AssetDialog } from './AssetWorkspace'
 import { FarmClient, FarmRequestError, farmError } from './api/farm'
 import type { FarmResource } from './farmTypes'
 import { pondAlertTime } from './pondAlertTypes'
@@ -6,8 +7,8 @@ import { announceSpeciesAlertChange, matchingSpeciesAlertChange, speciesAlertCha
 import { boundText, compareAlertBounds, validAlertBound, validPondSpecies, validSpeciesCatalog, validSpeciesHistory, type PondSpeciesEntry, type PondSpeciesProtection, type SpeciesAlertCatalog, type SpeciesAlertHistory, type SpeciesAlertMetric, type SpeciesAlertRange, type SpeciesAlertStandard } from './speciesAlertTypes'
 import './pond-alerts.css'
 
-type Versioned = SpeciesAlertCatalog | PondSpeciesProtection
-function useSpeciesSettings<T extends Versioned>(client: FarmClient, path: string, validate: (value: unknown) => value is T, company: string, unitId?: string) {
+type Versioned = { version: number }
+function useSpeciesSettings<T extends Versioned>(client: FarmClient, path: string, validate: (value: unknown) => value is T, company: string, unitId?: string, method: 'PUT' | 'POST' = 'PUT') {
   const [data, setData] = useState<T | null>(null), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [conflict, setConflict] = useState(false), [blocked, setBlocked] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [stale, setStale] = useState(false)
   const sequence = useRef(0), lock = useRef(false), command = useRef(crypto.randomUUID()), pending = useRef<Record<string, unknown> | null>(null), dirty = useRef(false), staleRef = useRef(false), blockedRef = useRef(false), source = useRef(crypto.randomUUID())
@@ -42,7 +43,7 @@ function useSpeciesSettings<T extends Versioned>(client: FarmClient, path: strin
     const ticket = sequence.current; lock.current = true; setBusy(true); setError(''); setNotice('')
     const body = pending.current ?? { client_command_id: command.current, expected_version: data.version, ...fields }; pending.current = body
     try {
-      const result = await client.request<unknown>(path, 'PUT', body)
+      const result = await client.request<unknown>(path, method, body)
       if (ticket !== sequence.current) return false
       if (!validate(result) || unitId && (!('unit_id' in result) || result.unit_id !== unitId) || result.version !== Number(body.expected_version) + 1 || !matches(result, body)) throw new FarmRequestError('RESPONSE_INVALID', '保存回执未确认，请用原操作重试。')
       dirty.current = false; setUncertain(false); pending.current = null; command.current = crypto.randomUUID()
@@ -52,7 +53,7 @@ function useSpeciesSettings<T extends Versioned>(client: FarmClient, path: strin
       if (ticket !== sequence.current) return false
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : '', status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0
       if ([401, 403].includes(status) || /AUTH|FORBIDDEN|SCOPE/.test(code)) invalidate()
-      else { setUncertain(/NETWORK|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(code)); setConflict(code === 'VERSION_CONFLICT') }
+      else { setUncertain(/NETWORK|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(code)); setConflict(/VERSION_CONFLICT$/.test(code)) }
       setError(farmError(reason))
       return false
     } finally { if (ticket === sequence.current) { lock.current = false; setBusy(false) } }
@@ -124,6 +125,7 @@ export function ProtectionRangeTable({ ranges }: { ranges: SpeciesAlertRange[] }
 }
 export function PondSpeciesAlertStandards({ client, company, units, canManage }: { client: FarmClient; company: string; units: FarmResource[]; canManage: boolean }) {
   const [unitId, setUnitId] = useState(''), [draft, setDraft] = useState<PondSpeciesEntry[]>([]), [draftFor, setDraftFor] = useState<PondSpeciesProtection | null>(null), [reason, setReason] = useState('')
+  const [stagesOpen, setStagesOpen] = useState(false)
   const path = unitId ? client.organizationPath(company, '/units/' + encodeURIComponent(unitId) + '/species-alerts') : '', state = useSpeciesSettings(client, path, validPondSpecies, company, unitId)
   useEffect(() => { setDraft(state.data?.current_protection ?? []); setDraftFor(state.data); setReason('') }, [state.data])
   const allowed = canManage && state.data?.permissions.can_manage_species === true, disabled = !allowed || state.disabled
@@ -141,5 +143,52 @@ export function PondSpeciesAlertStandards({ client, company, units, canManage }:
     {state.data && draftFor === state.data && <><div className="species-protection-status" role="status">{state.stale ? <strong className="species-standard-warning">标准已更新，请重新读取核对</strong> : <>{hasConflict ? <strong className="species-standard-danger">混养标准冲突</strong> : incomplete ? <strong className="species-standard-warning">标准未齐</strong> : <strong>当前保护标准已齐</strong>}</>}<span>{reviewLabel(state.data.review_state)}</span></div>{[...state.data.conflicts, ...state.data.missing].map((issue, index) => <p className={index < state.data!.conflicts.length ? 'species-standard-danger' : 'species-standard-warning'} key={issue.code + index}>{issue.message}</p>)}{!state.stale && <ProtectionRangeTable ranges={state.data.effective_ranges} />}
       <form onSubmit={event => { void save(event) }}><fieldset className="pond-rule-fieldset" disabled={disabled}><legend>塘内来源与阶段</legend>{draft.length === 0 && <p>暂无塘内鱼种来源，放养后会自动带入，也可手动添加。</p>}{draft.map((item, index) => <section className={'pond-rule' + (!item.active ? ' species-entry-inactive' : '')} key={item.entry_id} aria-label={'塘内来源' + (index + 1)}><div className="pond-rule-heading"><strong>{item.source_label || '手动登记'}</strong><span>{item.arrival_at ? pondAlertTime(item.arrival_at) : '来源日期未填写'}</span><label className="pond-rule-enabled"><input type="checkbox" aria-label={'来源' + (index + 1) + '仍在塘内'} checked={item.active} onChange={event => change(item.entry_id, { active: event.target.checked })} />仍在塘内</label></div><div className="pond-rule-grid"><label>鱼种<select aria-label={'来源' + (index + 1) + '鱼种'} value={item.species_id} disabled={disabled || item.origin === 'PRODUCTION'} required onChange={event => change(item.entry_id, { species_id: event.target.value, standard_id: null })}><option value="">选择鱼种</option>{state.data!.species_options.map(option => <option key={option.species_id} value={option.species_id}>{option.name}</option>)}</select></label><label>生长阶段<select aria-label={'来源' + (index + 1) + '生长阶段'} value={item.standard_id ?? ''} onChange={event => change(item.entry_id, { standard_id: event.target.value || null })}><option value="">未设置阶段</option>{item.standard_id && !state.data!.standard_catalog.some(standard => standard.standard_id === item.standard_id) && <option value={item.standard_id}>原阶段（标准待核对）</option>}{state.data!.standard_catalog.filter(standard => standard.species_id === item.species_id).map(standard => <option key={standard.standard_id} value={standard.standard_id}>{standard.stage_name}</option>)}</select></label></div></section>)}<button type="button" onClick={() => edit([...draft, { entry_id: crypto.randomUUID(), species_id: '', species_name: '', source_record_id: null, source_label: '手动登记', arrival_at: null, standard_id: null, stage_name: null, standard_version: null, active: true, origin: 'MANUAL' }])}>手动添加塘内鱼种</button><label className="pond-alert-unit">维护原因<input aria-label="塘内鱼种维护原因" value={reason} required maxLength={500} onChange={event => { setReason(event.target.value); state.edited() }} /></label></fieldset>{allowed ? <button type="submit" className="primary" disabled={state.busy || state.conflict || state.blocked || state.stale && !state.uncertain}>{state.busy ? '正在保存…' : state.uncertain ? '用原操作重试塘内鱼种' : '保存塘内鱼种与阶段'}</button> : <p>当前账号只能查看塘内鱼种与标准。</p>}</form>{allowed && <SpeciesHistory key={state.data.version} client={client} path={path + '/history'} kind="entries" metrics={state.data.metric_options} onAuthorizationLost={state.historyFailed} />}</>}
     <Result state={state} />
+    {unitId && state.data && !state.disabled && <details onToggle={event => setStagesOpen(event.currentTarget.open)}><summary>查看或补记实际阶段变化</summary>{stagesOpen && <SourceStageChanges key={company + unitId} client={client} company={company} unitId={unitId} standards={state.data.standard_catalog} canManage={canManage} />}</details>}
+  </section>
+}
+
+interface SourceStageChange { change_id: string; version: number; entry_id: string; standard_id: string | null; active: boolean; operation: string; precision: 'INSTANT' | 'DATE_ONLY'; effective_at: string | null; actual_date: string | null; reason: string; recorded_at: string }
+interface SourceStages { unit_id: string; version: number; business_timezone: string | null; timezone_version: number | null; sources: Array<PondSpeciesEntry & { actual_stage: { resolution: string; late_recorded?: boolean; unreviewed?: boolean }; changes: SourceStageChange[] }>; permissions: { can_manage_species: boolean } }
+const validStages = (value: unknown): value is SourceStages => {
+  if (!value || typeof value !== 'object') return false
+  const data = value as SourceStages
+  return typeof data.unit_id === 'string' && Number.isInteger(data.version) && Array.isArray(data.sources) && data.sources.every(source => typeof source.entry_id === 'string' && source.actual_stage && typeof source.actual_stage.resolution === 'string' && Array.isArray(source.changes) && source.changes.every(change => typeof change.change_id === 'string' && Number.isInteger(change.version) && ['INSTANT', 'DATE_ONLY'].includes(change.precision))) && typeof data.permissions?.can_manage_species === 'boolean'
+}
+const localInput = (at: string) => {
+  const date = new Date(at)
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, -1)
+}
+export function SourceStageChanges({ client, company, unitId, standards, canManage }: { client: FarmClient; company: string; unitId: string; standards: SpeciesAlertStandard[]; canManage: boolean }) {
+  const path = client.organizationPath(company, '/units/' + encodeURIComponent(unitId) + '/species-stage-changes')
+  const state = useSpeciesSettings(client, path, validStages, company, unitId, 'POST')
+  const [entryId, setEntryId] = useState(''), [selected, setSelected] = useState<SourceStageChange | null>(null), [operation, setOperation] = useState<'CREATE' | 'CORRECT' | 'VOID'>('CREATE'), [standardId, setStandardId] = useState(''), [active, setActive] = useState(true), [precision, setPrecision] = useState<'INSTANT' | 'DATE_ONLY'>('INSTANT'), [when, setWhen] = useState(''), [reason, setReason] = useState('')
+  const allowed = canManage && state.data?.permissions.can_manage_species === true
+  const source = state.data?.sources.find(item => item.entry_id === entryId)
+  useEffect(() => { setEntryId(''); setSelected(null); setWhen(''); setReason('') }, [state.data])
+  function begin(id: string, change: SourceStageChange | null = null, voiding = false) {
+    state.edited(); setEntryId(id); setSelected(change); setOperation(voiding ? 'VOID' : change ? 'CORRECT' : 'CREATE'); setStandardId(change?.standard_id ?? ''); setActive(change?.active ?? true); setPrecision(change?.precision ?? 'INSTANT'); setWhen(change ? change.precision === 'DATE_ONLY' ? change.actual_date ?? '' : change.effective_at ? localInput(change.effective_at) : '' : ''); setReason('')
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault(); if (!allowed || !source || !state.data) return
+    if (!reason.trim()) { state.setError('请填写变更原因。'); return }
+    const change: Record<string, unknown> = { entry_id: entryId, operation }
+    if (selected) Object.assign(change, { change_id: selected.change_id, expected_change_version: selected.version })
+    if (operation !== 'VOID') {
+      if (!when || precision === 'INSTANT' && (!Number.isFinite(Date.parse(when)) || Date.parse(when) > Date.now())) { state.setError('请填写已经发生的实际时间。'); return }
+      Object.assign(change, { standard_id: standardId || null, active, precision })
+      if (precision === 'DATE_ONLY') {
+        if (!state.data.timezone_version || !state.data.business_timezone) { state.setError('基地业务时区未配置。'); return }
+        Object.assign(change, { actual_date: when, expected_timezone_version: state.data.timezone_version })
+      } else change.effective_at = selected?.effective_at && when === localInput(selected.effective_at) ? selected.effective_at : new Date(when).toISOString()
+    }
+    const saved = await state.save({ changes: [change], reason: reason.trim() }, (result, body) => {
+      const sent = (body.changes as Array<Record<string, unknown>>)[0]
+      return result.sources.some(item => item.entry_id === sent.entry_id && item.changes.some(actual => actual.operation === sent.operation && (sent.change_id ? actual.change_id === sent.change_id && actual.version === Number(sent.expected_change_version) + 1 : actual.version === 1) && (sent.operation === 'VOID' || actual.standard_id === sent.standard_id && actual.active === sent.active && actual.precision === sent.precision && (sent.precision === 'DATE_ONLY' ? actual.actual_date === sent.actual_date : Date.parse(actual.effective_at ?? '') === Date.parse(String(sent.effective_at))))))
+    }, '实际阶段变化已保存。')
+    if (saved) announceSpeciesAlertChange({ company, unitId, kind: 'PROTECTION', source: state.source })
+  }
+  return <section className="alert-content-section" aria-label="实际阶段变化"><div className="pond-alert-toolbar"><h3>实际阶段变化</h3><button type="button" disabled={state.busy || state.uncertain || state.blocked} onClick={state.reload}>{entryId ? '放弃输入并重新读取阶段' : '重新读取阶段'}</button></div><Result state={state} />
+    {state.data?.sources.map(item => <article className="pond-rule" key={item.entry_id}><div className="pond-rule-heading"><strong>{item.species_name} · {item.source_label}</strong><span>{item.stage_name ?? '阶段未设置'}</span></div>{!['KNOWN', 'INACTIVE'].includes(item.actual_stage.resolution) && <p className="species-standard-warning">{item.actual_stage.resolution === 'ACTUAL_TIME_REQUIRED' ? '实际阶段时间待补记' : item.actual_stage.resolution === 'DATE_UNCERTAIN' ? '阶段变化时间不确定' : '阶段依据待核对'}</p>}{item.actual_stage.unreviewed && <span>待事后复核</span>}{item.actual_stage.late_recorded && <span>已补录实际阶段</span>}{allowed && <button type="button" disabled={state.disabled || Boolean(entryId)} onClick={() => begin(item.entry_id)}>记录阶段变化</button>}<details><summary>阶段记录（{item.changes.length}）</summary>{item.changes.map(change => <div key={change.change_id}><strong>{standards.find(standard => standard.standard_id === change.standard_id)?.stage_name ?? '阶段未设置'}</strong> · {change.precision === 'DATE_ONLY' ? change.actual_date + '（时间不确定）' : pondAlertTime(change.effective_at)} · {change.operation === 'VOID' ? '已撤销' : '第' + change.version + '版'}<p>{change.reason}</p>{allowed && change.operation !== 'VOID' && <div className="alert-row-actions"><button type="button" disabled={state.disabled || Boolean(entryId)} onClick={() => begin(item.entry_id, change)}>更正阶段变化</button><button type="button" disabled={state.disabled || Boolean(entryId)} onClick={() => begin(item.entry_id, change, true)}>撤销阶段变化</button></div>}</div>)}</details></article>)}
+    {source && <AssetDialog title="实际阶段变化" closeDisabled={state.busy || state.uncertain} onClose={() => { if (!state.busy && !state.uncertain) setEntryId('') }}><form onSubmit={event => { void save(event) }}><fieldset disabled={state.disabled || !allowed} className="pond-rule-fieldset"><legend>{operation === 'VOID' ? '撤销阶段变化' : operation === 'CORRECT' ? '更正阶段变化' : '记录阶段变化'} · {source.source_label}</legend>{operation !== 'VOID' && <><label>变化后阶段<select value={standardId} onChange={event => { setStandardId(event.target.value); state.edited() }}><option value="">未确定阶段</option>{standards.filter(standard => standard.species_id === source.species_id).map(standard => <option key={standard.standard_id} value={standard.standard_id}>{standard.stage_name}</option>)}</select></label><label><input type="checkbox" checked={active} onChange={event => { setActive(event.target.checked); state.edited() }} />仍在塘</label><div className="pond-rule-grid"><label>时间精度<select value={precision} onChange={event => { setPrecision(event.target.value as typeof precision); setWhen(''); state.edited() }}><option value="INSTANT">知道准确时间</option><option value="DATE_ONLY">只知道日期</option></select></label><label>{precision === 'DATE_ONLY' ? '实际日期' : '实际时间'}<input type={precision === 'DATE_ONLY' ? 'date' : 'datetime-local'} step={precision === 'INSTANT' ? '0.001' : undefined} value={when} required onChange={event => { setWhen(event.target.value); state.edited() }} /></label></div><p>{precision === 'DATE_ONLY' ? '基地时区：' + (state.data?.business_timezone ?? '未配置') : '电脑时区：' + Intl.DateTimeFormat().resolvedOptions().timeZone}</p></>}<label>变更原因<input value={reason} required maxLength={2000} onChange={event => { setReason(event.target.value); state.edited() }} /></label></fieldset><div className="alert-row-actions"><button type="button" disabled={state.busy || state.uncertain} onClick={() => setEntryId('')}>返回阶段列表</button><button type="submit" className="primary" disabled={state.busy || state.conflict || state.blocked || state.stale && !state.uncertain}>{state.uncertain ? '用原操作重试阶段变化' : '保存实际阶段变化'}</button></div></form></AssetDialog>}
   </section>
 }

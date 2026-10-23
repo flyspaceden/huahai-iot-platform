@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
 
+from .metric_catalog import MetricCatalogError, MetricCatalogSnapshot, current_snapshot
 from .mqtt_payload_adapter import _finite_float, _reject_constant, _unique_object
 from .protocol import ProtocolValidationError
 from .sensor_configuration import MAX_BIGINT, ConfigurationError, GatewayConfiguration, decode_block
@@ -79,7 +80,8 @@ def crc16(raw: bytes) -> bytes:
 
 
 def resolve_sample(
-    packet: V2Packet, spec: GatewayConfiguration, *, now_ms: int, history_window_ms: int = 7 * 86400000
+    packet: V2Packet, spec: GatewayConfiguration, *, now_ms: int, history_window_ms: int = 7 * 86400000,
+    metric_catalog: MetricCatalogSnapshot | None = None,
 ) -> dict:
     """Caller must authenticate gateway and prove this revision was offered.
 
@@ -115,7 +117,12 @@ def resolve_sample(
         or crc16(frame[:-2]) != frame[-2:]
     ):
         raise ConfigurationError("V2_SENSOR_FRAME_INVALID")
-    values = decode_block(device.template, block.block_id, frame[3:-2])
+    catalog = metric_catalog or current_snapshot()
+    try:
+        binding = catalog.require_binding(sample.metric_code)
+    except MetricCatalogError as error:
+        raise ConfigurationError(error.reason_code) from error
+    values = decode_block(device.template, block.block_id, frame[3:-2], metric_catalog=catalog)
     value = values[channel.channel_key]
     if not math.isclose(value, sample.value, rel_tol=1e-6, abs_tol=1e-6):
         raise ConfigurationError("V2_VALUE_MISMATCH")
@@ -134,4 +141,5 @@ def resolve_sample(
         "quality": "SUSPECT",
         "calibration_state": "UNVERIFIED",
         "control_eligible": False,
+        **binding.freeze(),
     }

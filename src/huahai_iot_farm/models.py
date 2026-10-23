@@ -321,10 +321,12 @@ class UploadTicket(Input):
     content_type: Literal["image/jpeg", "image/png", "application/pdf"]
     byte_size: int = Field(gt=0, le=20_000_000)
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    purpose: Literal["PHOTO", "ATTACHMENT", "DOCUMENT", "POND_MAP"] = "PHOTO"
+    purpose: Literal["PHOTO", "ATTACHMENT", "DOCUMENT", "POND_MAP", "ALERT_RULE_IMPORT"] = "PHOTO"
 
     @model_validator(mode="after")
     def pond_map_image(self):
+        if self.purpose == "ALERT_RULE_IMPORT" and self.content_type != "application/pdf":
+            raise ValueError("预警资料仅接受PDF")
         if self.purpose == "POND_MAP" and (
             self.content_type not in {"image/jpeg", "image/png"} or self.byte_size > POND_MAP_MAX_BYTES
         ):

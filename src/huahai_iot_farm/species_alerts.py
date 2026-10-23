@@ -4,15 +4,26 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
 
-from huahai_iot.metrics import ValueType, get_metric, iter_metrics
+from huahai_iot.metric_catalog import current_snapshot
+from huahai_iot.metrics import ValueType
 
 from . import models as m
 from .repository import digest, fail, serializable
+from .stage_timeline import (
+    StageTimelineError,
+    StageTimingInput,
+    StageVoidInput,
+    normalize_timing,
+    resolve_stage_at,
+)
+from .stage_timeline import (
+    instant as stage_instant,
+)
 
 STANDARD_PERMISSION = "iot.alerts.standard_configure"
 SPECIES_PERMISSION = "iot.alerts.species_configure"
@@ -36,7 +47,8 @@ class SpeciesLimit(m.Input):
 
     @model_validator(mode="after")
     def valid(self):
-        if self.metric_code not in {r.code for r in iter_metrics() if r.value_type == ValueType.NUMBER}:
+        binding = current_snapshot().get(self.metric_code)
+        if binding is None or binding.definition.value_type != ValueType.NUMBER:
             raise ValueError("只能设置已登记数值指标")
         if self.lower is None and self.upper is None:
             raise ValueError("请至少填写一项上下限")
@@ -131,7 +143,7 @@ def options(tx):
 def metric_options():
     return [
         {"code": r.code, "label": r.name, "unit": r.unit}
-        for r in iter_metrics()
+        for r in current_snapshot().iter_metrics()
         if r.value_type == ValueType.NUMBER
     ]
 
@@ -229,6 +241,15 @@ def save_catalog(tx, body):
         for item in body.standards:
             value = item.model_dump(mode="json")
             prior = old.get(value["standard_id"])
+            prior_limits = {limit["metric_code"]: limit for limit in prior["limits"]} if prior else {}
+            for limit in value["limits"]:
+                previous = prior_limits.get(limit["metric_code"])
+                unchanged = previous is not None and all(
+                    equal_number(previous.get(side), limit.get(side)) for side in ("lower", "upper")
+                )
+                metric = current_snapshot().get_metric(limit["metric_code"])
+                if not unchanged and (metric is None or metric.value_type != ValueType.NUMBER):
+                    fail("DEPENDENCY_NOT_READY", "新增或修改的标准须使用当前可执行的数值指标", 409)
             historical = tx.one(
                 """SELECT item AS standard FROM farm.species_alert_standard_versions v
  CROSS JOIN LATERAL jsonb_array_elements(v.standards) item WHERE v.organization_id=%s
@@ -487,24 +508,34 @@ def ranges(entries, standards, base_rules=(), source_missing=False):
         by_metric.setdefault(rule["metric_code"], {"lower": [], "upper": [], "present": set()})
     outputs = []
     for code, values in sorted(by_metric.items()):
+        snapshot = current_snapshot()
+        definition = snapshot.get_metric(code)
+        binding = snapshot.get(code)
+        historical_definition = definition or (binding.definition if binding else None)
+        label = historical_definition.name if historical_definition else "指标目录待核对"
+        unit = historical_definition.unit if historical_definition else None
+        available = definition is not None and definition.value_type == ValueType.NUMBER
         lower = max((Decimal(v["value"]) for v in values["lower"]), default=None)
         upper = min((Decimal(v["value"]) for v in values["upper"]), default=None)
-        partial = bool(missing) or len(values["present"]) < len(active)
-        if len(values["present"]) < len(active):
-            definition = get_metric(code)
+        partial = bool(missing) or len(values["present"]) < len(active) or not available
+        if not available:
             missing.append(
-                {"code": "METRIC_STANDARD_MISSING", "message": definition.name + "部分鱼种未设置标准"}
+                {"code": "METRIC_CATALOG_UNAVAILABLE", "message": label + "当前指标目录不可用于执行"}
             )
+        if len(values["present"]) < len(active):
+            missing.append({"code": "METRIC_STANDARD_MISSING", "message": label + "部分鱼种未设置标准"})
         conflict = lower is not None and upper is not None and lower >= upper
         if conflict:
-            conflicts.append(
-                {"code": "EMPTY_SAFE_RANGE", "message": get_metric(code).name + "混养标准没有共同安全范围"}
-            )
+            conflicts.append({"code": "EMPTY_SAFE_RANGE", "message": label + "混养标准没有共同安全范围"})
         outputs.append(
             {
                 "metric_code": code,
-                "label": get_metric(code).name,
-                "unit": get_metric(code).unit,
+                "label": label,
+                "unit": unit,
+                "metric_available": available,
+                "metric_issue": (binding.reason_code if binding else "METRIC_NOT_REGISTERED")
+                if not available
+                else None,
                 "lower": number_text(lower) if lower is not None else None,
                 "upper": number_text(upper) if upper is not None else None,
                 "state": "CONFLICT" if conflict else "INCOMPLETE" if partial else "COMPLETE",
@@ -606,6 +637,12 @@ def save(tx, unit_id, body):
                 "species_name": species[data["species_id"]]["name"],
                 "manual_override": True,
             }
+            if previous is None or any(
+                previous.get(key) != data.get(key) for key in ("standard_id", "active")
+            ):
+                # 旧客户端没有实际时间字段，不能沿用已知时间线冒充这次变更的依据。
+                value.pop("stage_change_ids", None)
+                value["stage_timing_state"] = "ACTUAL_TIME_REQUIRED"
             value.pop("inherited_standard_ids", None)
             if value["origin"] == "MANUAL":
                 value.setdefault("manual_source_id", value["entry_id"])
@@ -621,6 +658,315 @@ def save(tx, unit_id, body):
         return {**read(tx, unit_id), **receipt, "review_state": receipt["review_status"]}
 
     return tx.command(f"pond-species-alerts:{unit_id}", body, apply)
+
+
+_TIMING_FIELDS = (
+    "precision",
+    "effective_at",
+    "actual_date",
+    "business_timezone_snapshot",
+    "timezone_version",
+    "lower_bound",
+    "upper_bound",
+)
+
+
+def _stage_rows(tx, unit_id):
+    rows = tx.all(
+        """SELECT v.*,c.origin,c.source_record_id,
+ coalesce((SELECT decision FROM farm.record_reviews WHERE revision_id=v.record_revision_id
+ ORDER BY reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING'
+ ELSE r.review_requirement END) AS review_state
+ FROM farm.pond_source_stage_changes c JOIN farm.pond_source_stage_versions v
+ ON v.organization_id=c.organization_id AND v.change_id=c.change_id AND v.version=c.current_version
+ JOIN farm.record_revisions r ON r.organization_id=v.organization_id AND r.revision_id=v.record_revision_id
+ WHERE c.organization_id=%s AND c.unit_id=%s ORDER BY c.entry_id,c.change_id LIMIT 2001""",
+        (tx.org, unit_id),
+    )
+    if len(rows) > 2000:
+        fail("DEPENDENCY_NOT_READY", "来源阶段历史超过本次核对上限，不能使用截断结果", 409)
+    return rows
+
+
+def _stage_projection(entries, rows, at, unit_id):
+    result = []
+    for original in entries:
+        value = dict(original)
+        relevant = [row for row in rows if str(row["entry_id"]) == str(value["entry_id"])]
+        proof = resolve_stage_at(relevant, at, unit_id=unit_id, entry_id=value["entry_id"])
+        value["stage_timing_state"] = proof["resolution"]
+        value["stage_change_ids"] = proof["versions"]
+        if proof["resolution"] in {"KNOWN", "INACTIVE", "STAGE_UNSET"}:
+            value.update(standard_id=proof["standard_id"], active=proof["active"])
+            value.pop("inherited_standard_ids", None)
+            if (
+                value.get("source_issue", "").startswith("STAGE_")
+                or value.get("source_issue") == "SOURCE_STAGE_CONFLICT"
+            ):
+                value.pop("source_issue")
+        elif relevant:
+            value.update(standard_id=None, source_issue="STAGE_" + proof["resolution"])
+        result.append(value)
+    return result
+
+
+def stage_read(tx, unit_id):
+    """必要来源元数据沿用逐塘读范围；未记实际时间的旧阶段明确待补，不能猜日期。"""
+    _read(tx)
+    unit = tx.resource("unit", unit_id)
+    row = _row(tx, unit_id)
+    rows = _stage_rows(tx, unit_id)
+    _, standards = _catalog(tx)
+    now = datetime.now(UTC)
+    sources = []
+    for entry in _enrich(row["entries"] if row else [], standards):
+        relevant = [value for value in rows if str(value["entry_id"]) == str(entry["entry_id"])]
+        proof = resolve_stage_at(relevant, now, unit_id=unit_id, entry_id=entry["entry_id"])
+        if not entry.get("stage_change_ids"):
+            proof = {**proof, "resolution": "ACTUAL_TIME_REQUIRED", "standard_id": None}
+        if entry.get("source_issue"):
+            proof = {**proof, "resolution": "SOURCE_UNAVAILABLE", "standard_id": None}
+        sources.append({**entry, "actual_stage": proof, "changes": relevant})
+    setting = tx.one(
+        "SELECT business_timezone,version FROM farm.site_settings WHERE organization_id=%s AND station_id=%s",
+        (tx.org, unit["station_id"]),
+    )
+    return {
+        "unit_id": unit_id,
+        "version": row["version"] if row else 0,
+        "sources": sources,
+        "standard_options": [
+            {key: standard[key] for key in ("standard_id", "species_id", "stage_name")}
+            for standard in standards
+        ],
+        "business_timezone": setting["business_timezone"] if setting else None,
+        "timezone_version": setting["version"] if setting else None,
+        "permissions": permissions(tx, unit=row),
+    }
+
+
+def save_stage_changes(tx, unit_id, body):
+    """独立新命令保留旧ProtectionSave散列；POND仍按原作者和事后复核处理。"""
+    require(tx, SPECIES_PERMISSION)
+    unit = tx.resource("unit", unit_id)
+
+    def apply():
+        _lock(tx)
+        before = _row(tx, unit_id)
+        if not before or before["version"] != body.expected_version:
+            fail("VERSION_CONFLICT", "保护来源已有新版本，请保留输入后重新读取", 409)
+        if not _may_edit(tx, before):
+            fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
+        entries = {str(entry["entry_id"]): entry for entry in before["entries"]}
+        existing = _stage_rows(tx, unit_id)
+        by_change = {str(row["change_id"]): row for row in existing}
+        _, standards = _catalog(tx)
+        setting = tx.one(
+            "SELECT business_timezone,version FROM farm.site_settings "
+            "WHERE organization_id=%s AND station_id=%s",
+            (tx.org, unit["station_id"]),
+        )
+        now = datetime.now(UTC)
+        pending = []
+        for item in body.changes:
+            entry = entries.get(str(item.entry_id))
+            if entry is None:
+                fail("RESOURCE_NOT_FOUND", "该保护来源不在当前塘", 404)
+            prior = by_change.get(str(item.change_id)) if item.change_id else None
+            if item.operation != "CREATE" and (
+                prior is None
+                or str(prior["entry_id"]) != str(item.entry_id)
+                or prior["version"] != item.expected_change_version
+            ):
+                fail("VERSION_CONFLICT", "实际阶段变化已有新版本，请重新读取", 409)
+            if isinstance(item, StageVoidInput):
+                timing = {key: prior[key] for key in _TIMING_FIELDS}
+                standard_id, active = prior["standard_id"], prior["active"]
+            else:
+                try:
+                    timing = normalize_timing(
+                        item,
+                        business_timezone=setting["business_timezone"] if setting else None,
+                        timezone_version=setting["version"] if setting else None,
+                        server_now=now,
+                    ).payload()
+                except StageTimelineError as error:
+                    status = 409 if error.reason_code == "STAGE_TIMEZONE_VERSION_CONFLICT" else 422
+                    fail(error.reason_code, "请核对已发生的实际时间与基地业务时区版本", status)
+                validate_standard_reference(tx, item.standard_id, entry["species_id"], standards)
+                if (
+                    str(item.standard_id) != str(entry.get("standard_id"))
+                    or item.active
+                    and not entry.get("active")
+                ):
+                    selected = next((s for s in standards if s["standard_id"] == str(item.standard_id)), None)
+                    if item.standard_id and (
+                        not selected
+                        or any(
+                            current_snapshot().get_metric(limit["metric_code"]) is None
+                            for limit in selected["limits"]
+                        )
+                    ):
+                        fail("DEPENDENCY_NOT_READY", "新选阶段标准的指标当前不可执行", 409)
+                standard_id, active = item.standard_id, item.active
+            provenance = {
+                key: prior["provenance"][key]
+                for key in ("production_basis", "resolves_untimed")
+                if prior and key in prior.get("provenance", {})
+            }
+            if (
+                not entry.get("stage_change_ids")
+                and str(standard_id) == str(entry.get("standard_id"))
+                and active == entry.get("active")
+            ):
+                provenance["resolves_untimed"] = {
+                    "through_protection_version": before["version"],
+                    "standard_id": str(standard_id) if standard_id else None,
+                    "active": active,
+                }
+            pending.append(
+                {
+                    "organization_id": tx.org,
+                    "unit_id": unit_id,
+                    "entry_id": item.entry_id,
+                    "change_id": prior["change_id"] if prior else uuid4(),
+                    "version": prior["version"] + 1 if prior else 1,
+                    "operation": item.operation,
+                    "standard_id": standard_id,
+                    "active": active,
+                    **timing,
+                    "origin": prior["origin"] if prior else "MANUAL",
+                    "source_record_id": entry.get("source_record_id"),
+                    "recorded_at": now,
+                    "review_state": "EXEMPT" if tx.membership()["is_reviewer"] else "PENDING",
+                    "provenance": provenance,
+                }
+            )
+        replaced = {str(row["change_id"]) for row in pending}
+        combined = [row for row in existing if str(row["change_id"]) not in replaced] + pending
+        changed_entries = {str(item.entry_id) for item in body.changes}
+        projected = _stage_projection(
+            [entry for key, entry in entries.items() if key in changed_entries],
+            combined,
+            now,
+            unit_id,
+        )
+        updated = {str(entry["entry_id"]): entry for entry in projected}
+        values = [updated.get(key, entry) for key, entry in entries.items()]
+        record_id, revision, receipt = _revision(
+            tx, "POND_SPECIES_ALERTS", before, body, station_id=unit["station_id"]
+        )
+        protection_version = _store(tx, unit_id, before["cycle_id"], values, revision, body.reason, record_id)
+        _write_stage_changes(
+            tx, pending, revision, protection_version, record_id, body.reason, "MANUAL_ACTUAL_STAGE"
+        )
+        compile_settings(tx, unit_id)
+        return {**stage_read(tx, unit_id), **receipt, "review_state": receipt["review_status"]}
+
+    return tx.command(f"pond-species-stage:{unit_id}", body, apply)
+
+
+def _write_stage_changes(tx, pending, revision, protection_version, record_id, reason, kind):
+    for row in pending:
+        if row["version"] == 1:
+            tx.insert(
+                "pond_source_stage_changes",
+                {
+                    key: row[key]
+                    for key in (
+                        "organization_id",
+                        "change_id",
+                        "unit_id",
+                        "entry_id",
+                        "origin",
+                        "source_record_id",
+                    )
+                }
+                | {"current_version": 1, "created_by": tx.actor},
+            )
+        else:
+            tx.execute(
+                "UPDATE farm.pond_source_stage_changes SET current_version=%s "
+                "WHERE organization_id=%s AND change_id=%s",
+                (row["version"], tx.org, row["change_id"]),
+            )
+        tx.insert(
+            "pond_source_stage_versions",
+            {
+                key: value
+                for key, value in row.items()
+                if key not in {"origin", "source_record_id", "review_state", "provenance"}
+            }
+            | {
+                "record_id": record_id,
+                "record_revision_id": revision["revision_id"],
+                "protection_version": protection_version,
+                "changed_by": tx.actor,
+                "reason": reason,
+                "provenance": Jsonb({**row.get("provenance", {}), "kind": kind}),
+            },
+        )
+
+
+def _production_stage_changes(tx, unit_id, sources, revision):
+    """只记录本次生产修订触达的来源；不从旧arrival/changed_at回填阶段日期。"""
+    record_id, at = revision.get("record_id"), revision.get("occurred_at")
+    if not record_id or not at or revision.get("operation") == "VOID":
+        return []
+    touched = [
+        entry
+        for entry in sources
+        if str(record_id)
+        in {
+            str(entry.get("source_record_id")),
+            str(entry.get("last_transfer_record_id")),
+        }
+    ]
+    if not touched:
+        return []
+    existing = {str(row["change_id"]): row for row in _stage_rows(tx, unit_id)}
+    now = datetime.now(UTC)
+    try:
+        timing = normalize_timing(
+            # 放养/转入已由正式生产记录提供实际occurred_at，不使用接收时间。
+            StageTimingInput(precision="INSTANT", effective_at=at),
+            server_now=now,
+        ).payload()
+    except StageTimelineError as error:
+        fail(error.reason_code, "来源实际发生时间不能在未来", 422)
+    pending = []
+    for entry in touched:
+        key = str(uuid5(UUID(str(entry["entry_id"])), "production-stage:" + str(record_id)))
+        prior = existing.get(key)
+        standard_id, active = entry.get("standard_id"), entry.get("active", True)
+        basis = {
+            "record_id": str(record_id),
+            "occurred_at": stage_instant(at).isoformat(),
+            "standard_id": str(standard_id) if standard_id else None,
+            "active": active,
+        }
+        if prior and prior.get("provenance", {}).get("production_basis") == basis:
+            continue
+        pending.append(
+            {
+                "organization_id": tx.org,
+                "unit_id": unit_id,
+                "entry_id": entry["entry_id"],
+                "change_id": key,
+                "version": prior["version"] + 1 if prior else 1,
+                "operation": "CORRECT" if prior else "CREATE",
+                "standard_id": standard_id,
+                "active": active,
+                **timing,
+                "origin": "TRANSFER"
+                if str(entry.get("last_transfer_record_id")) == str(record_id)
+                else "PRODUCTION",
+                "source_record_id": record_id,
+                "recorded_at": now,
+                "provenance": {"production_basis": basis},
+            }
+        )
+    return pending
 
 
 def _store(tx, unit_id, cycle_id, entries, revision, reason, record_id=None):
@@ -649,6 +995,7 @@ def _store(tx, unit_id, cycle_id, entries, revision, reason, record_id=None):
             "reason": reason,
         },
     )
+    return version
 
 
 def sync_production(tx, revision):
@@ -722,15 +1069,38 @@ def sync_production(tx, revision):
         entries.sort(key=lambda e: e["entry_id"])
         _, standards = _catalog(tx)
         entries = _enrich(entries, standards)
+        stage_changes = _production_stage_changes(tx, unit_id, sources, revision)
+        for entry in entries:
+            created = next(
+                (row for row in stage_changes if str(row["entry_id"]) == str(entry["entry_id"])), None
+            )
+            if created and not entry.get("manual_override"):
+                entry["stage_change_ids"] = [
+                    {"change_id": str(created["change_id"]), "version": created["version"]}
+                ]
+                entry["stage_timing_state"] = "KNOWN" if entry.get("standard_id") else "STAGE_UNSET"
         if (
             before
             and (str(before["cycle_id"]) if before["cycle_id"] else None) == cycle_id
             and before["entries"] == entries
+            and not stage_changes
         ):
             continue
         if not entries and not before:
             continue
-        _store(tx, unit_id, cycle["cycle_id"] if cycle else None, entries, revision, "生产记录同步保护来源")
+        version = _store(
+            tx, unit_id, cycle["cycle_id"] if cycle else None, entries, revision, "生产记录同步保护来源"
+        )
+        if stage_changes:
+            _write_stage_changes(
+                tx,
+                stage_changes,
+                revision,
+                version,
+                revision["record_id"],
+                "生产记录同步实际阶段",
+                "PRODUCTION_OCCURRED_AT",
+            )
         compile_settings(tx, unit_id)
 
 
@@ -826,6 +1196,10 @@ def compose_rules(base_rules, protection):
     result = []
     for original in base_rules:
         rule = dict(original)
+        metric = current_snapshot().get_metric(rule["metric_code"])
+        if metric is None or metric.value_type != ValueType.NUMBER:
+            # 旧界限仍由ranges返回；不可执行目录不能阻断其他指标编译。
+            continue
         standard = indexed.get(rule["metric_code"], {})
         for side, aggregate in (("lower", max), ("upper", min)):
             candidates = [Decimal(v) for v in (rule.get(side), standard.get(side)) if v is not None]

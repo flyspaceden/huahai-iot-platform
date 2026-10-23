@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from .database import TDengineRestWriter, TDengineWriteError, _sql_literal
+from .metric_catalog import MetricCatalogError
 from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
 from .mqtt_storage import MQTTStoreRejected, PostgresMQTTStore
 from .mqtt_v2 import parse_v2, resolve_sample
@@ -130,9 +131,9 @@ def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
     still gate ingress; raw decoding always forces SUSPECT/UNVERIFIED and
     disables control. Other pending protocol metrics remain unavailable.
     """
-    if metric is None or len(metric) != 3 or metric[0] != frozen["unit"]:
+    if metric is None or len(metric) not in (3, 4) or metric[0] != frozen["unit"]:
         return False
-    _, registry_status, station_truth = metric
+    _, registry_status, station_truth = metric[:3]
     if registry_status == "ACTIVE":
         return True
     if registry_status == "TEST_ONLY" and source == "TEST_GENERATOR":
@@ -149,8 +150,11 @@ def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
 
 
 class ChannelMQTTStore(PostgresMQTTStore):
-    def __init__(self, factory, *, authorize_offer, allow_device=False, allow_test=True):
-        super().__init__(factory, allow_device=allow_device, allow_test=allow_test)
+    def __init__(
+        self, factory, *, authorize_offer, allow_device=False, allow_test=True, metric_catalog_loader=None
+    ):
+        super().__init__(factory, allow_device=allow_device, allow_test=allow_test,
+                         metric_catalog_loader=metric_catalog_loader)
         if not callable(authorize_offer):
             raise ValueError("trusted offered-configuration validator required")
         self.authorize_offer = authorize_offer
@@ -246,24 +250,34 @@ class ChannelMQTTStore(PostgresMQTTStore):
             body = json.loads(version[0])
             body.pop("schema")
             body.pop("revision")
+            catalog = self._catalog(cursor)
             try:
                 frozen = resolve_sample(
                     packet,
-                    GatewayConfiguration.model_validate(body),
+                    GatewayConfiguration.model_validate(body, context={"metric_catalog": catalog,
+                                                                      "catalog_archive": True}),
                     now_ms=int(datetime.now(UTC).timestamp() * 1000),
+                    metric_catalog=catalog,
                 )
+                binding = catalog.require_binding(sample.metric_code, source_type=source)
             except ConfigurationError as error:
                 raise MQTTStoreRejected(error.reason_code) from error
+            except (MetricCatalogError, ValueError) as error:
+                raise MQTTStoreRejected(getattr(error, "reason_code", "V2_METRIC_UNAVAILABLE")) from error
             # Registry availability and units remain server decisions. Station
             # category describes the business, not which sensors it can collect.
             cursor.execute(
-                """SELECT d.unit,d.registry_status,s.data_truth FROM iot.metric_definitions d
+                """SELECT d.unit,d.registry_status,s.data_truth,d.current_version_id::text
+              FROM iot.metric_definitions d
               JOIN iot.stations s ON s.station_id=%s
               WHERE d.code=%s
               FOR SHARE OF d""",
                 (station, sample.metric_code),
             )
             metric = cursor.fetchone()
+            if (self._metric_catalog_loader is not None and metric and len(metric) == 4
+                    and metric[3] != binding.version_id):
+                raise MetricCatalogError("V2_METRIC_CATALOG_CHANGED")
             if not metric_admitted_for_frozen_sample(
                 metric, source=source, metric_code=sample.metric_code, frozen=frozen
             ):

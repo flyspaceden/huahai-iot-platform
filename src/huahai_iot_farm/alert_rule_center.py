@@ -12,9 +12,11 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
 
+from huahai_iot.metric_catalog import current_snapshot
+
 from . import models as m
 from . import pond_alerts, species_alerts
-from .repository import fail, serializable
+from .repository import digest, fail, serializable
 
 RULE_READ = "iot.alert_rules.read"
 RULE_EDIT = "iot.alert_rules.edit"
@@ -32,7 +34,7 @@ NEW_PERMISSIONS = frozenset(
     }
 )
 CAPABILITIES = {
-    "imports": False,
+    "imports": True,
     "baseline_confirmation": True,
     "weather_observed": True,
     "weather_forecast": True,
@@ -169,27 +171,20 @@ def normalized(tx, value, rule_id=None):
             fail("VALIDATION_FAILED", "路径与规则编号不一致", 422)
         definition["rule_id"] = str(rule_id)
     for leaf in leaves(definition["condition"]):
-        if leaf["source"] == "WATER" and not 41200 <= leaf["metric_code"] < 41300:
-            fail("VALIDATION_FAILED", "水质来源须选择水体指标，气象指标请明确选择气象来源", 422)
-        if leaf["source"] == "WEATHER_OBSERVED" and leaf["metric_code"] not in {
-            41101,
-            41102,
-            41103,
-            41104,
-            41105,
-            41115,
-            41116,
-            41117,
-            41120,
-        }:
-            fail("VALIDATION_FAILED", "气象实测不支持所选指标", 422)
-        if leaf["source"] == "WEATHER_FORECAST" and not 41100 <= leaf["metric_code"] < 41200:
-            fail("VALIDATION_FAILED", "天气预报不能作为水温或水质观测", 422)
+        binding = current_snapshot().get(leaf["metric_code"])
+        if binding is None or leaf["source"] not in binding.rule_sources:
+            fail("VALIDATION_FAILED", "所选指标不支持该数据来源", 422)
     _scope_definition(tx, definition)
     return definition
 
 
 def draft(tx, value, rule_id):
+    from .rule_engine import validate_draft_shape
+
+    try:
+        validate_draft_shape(value)
+    except (ValueError, TypeError, RecursionError) as exc:
+        fail("VALIDATION_FAILED", str(exc), 422)
     # 草稿只要求可识别且有权的名称与适用塘；未完成条件留给check定位，不可执行。
     allowed = {
         "rule_id",
@@ -307,6 +302,8 @@ def _public(tx, row):
             "active_version",
             "effective_at",
             "updated_at",
+            "draft_metric_bindings",
+            "active_metric_bindings",
         )
     } | {"permissions": {k: permissions(tx)[k] for k in ("can_edit", "can_activate")}}
 
@@ -366,7 +363,8 @@ def versions(tx, rule_id):
     _read_rule_permission(tx)
     _get(tx, rule_id)
     rows = tx.all(
-        "SELECT version,status,definition,active_version,effective_at,changed_at,reason,revision_id "
+        "SELECT version,status,definition,metric_bindings,active_version,effective_at,"
+        "changed_at,reason,revision_id "
         "FROM farm.company_alert_rule_versions WHERE organization_id=%s AND rule_id=%s ORDER BY version DESC",
         (tx.org, rule_id),
     )
@@ -383,6 +381,16 @@ def _dependency_issues(tx, definition):
 
     issues = []
     for leaf in leaves(definition["condition"]):
+        binding = current_snapshot().get(leaf["metric_code"])
+        if (
+            current_snapshot().get_metric(leaf["metric_code"]) is None
+            or binding is None
+            or leaf["source"] not in binding.rule_sources
+        ):
+            issues.append(
+                {"reason_code": "METRIC_NOT_EXECUTABLE", "message": "指标未登记、已停用或缺少可执行适配"}
+            )
+            continue
         if leaf["statistic"] == "DEVIATION_PERCENT":
             try:
                 _baseline_for_rule(tx, leaf, definition)
@@ -485,7 +493,49 @@ def _action_audit(tx, kind, before, body):
     return _audit(tx, kind, before, body, action=True)
 
 
+def metric_bindings(definition):
+    try:
+        selected = leaves(definition.get("condition", {}))
+    except (KeyError, TypeError):
+        return []
+    codes = sorted({leaf.get("metric_code") for leaf in selected if type(leaf.get("metric_code")) is int})
+    return [binding.freeze() for code in codes if (binding := current_snapshot().get(code))]
+
+
+def rule_sources(tx, rule_id, version):
+    _read_rule_permission(tx)
+    _get(tx, rule_id)
+    if not tx.is_company_permission_owner() and not tx.permissions() & {
+        "iot.alert_imports.read",
+        "iot.alert_imports.edit",
+    }:
+        tx.require("iot.alert_imports.read")
+    history = tx.one(
+        "SELECT version,definition FROM farm.company_alert_rule_versions "
+        "WHERE organization_id=%s AND rule_id=%s AND version=%s",
+        (tx.org, rule_id, version),
+    )
+    if not history:
+        fail()
+    for unit_id in history["definition"].get("unit_ids", []):
+        tx.resource("unit", unit_id)
+    selected = tx.all(
+        "SELECT source_refs,rule_definition_hash,derived_from_rule_version "
+        "FROM farm.alert_rule_source_references WHERE organization_id=%s AND rule_id=%s AND rule_version=%s",
+        (tx.org, rule_id, version),
+    )
+    return {
+        "items": [
+            {**row, "definition_differs": row["rule_definition_hash"] != digest(history["definition"])}
+            for row in selected
+        ]
+    }
+
+
 def _history(tx, row, body, revision):
+    active = row["status"] == "ENABLED" and row["active_version"] == row["version"]
+    definition = row["active_definition"] if active else row["draft_definition"]
+    bindings = row.get("active_metric_bindings" if active else "draft_metric_bindings")
     tx.insert(
         "company_alert_rule_versions",
         {
@@ -493,7 +543,8 @@ def _history(tx, row, body, revision):
             "rule_id": row["rule_id"],
             "version": row["version"],
             "status": row["status"],
-            "definition": Jsonb(row["draft_definition"]),
+            "definition": Jsonb(definition),
+            "metric_bindings": Jsonb(bindings if bindings is not None else metric_bindings(definition)),
             "active_version": row["active_version"],
             "effective_at": row["effective_at"],
             "revision_id": revision["revision_id"],
@@ -501,6 +552,63 @@ def _history(tx, row, body, revision):
             "reason": body.reason,
         },
     )
+    # 导入来源随规则版本继承，原文和最初草稿摘要始终保持不变。
+    previous_sources = tx.all(
+        "SELECT * FROM farm.alert_rule_source_references WHERE organization_id=%s AND rule_id=%s "
+        "AND rule_version=(SELECT max(rule_version) FROM farm.alert_rule_source_references "
+        "WHERE organization_id=%s AND rule_id=%s AND rule_version<%s)",
+        (tx.org, row["rule_id"], tx.org, row["rule_id"], row["version"]),
+    )
+    for source in previous_sources:
+        tx.insert(
+            "alert_rule_source_references",
+            {
+                "organization_id": tx.org,
+                "rule_id": row["rule_id"],
+                "rule_version": row["version"],
+                "candidate_id": source["candidate_id"],
+                "candidate_version": source["candidate_version"],
+                "source_refs": Jsonb(source["source_refs"]),
+                "rule_definition_hash": source["rule_definition_hash"],
+                "derived_from_rule_version": source["derived_from_rule_version"],
+            },
+        )
+
+
+def _save_draft_version(tx, body, definition, selected_id, *, update):
+    _lock(tx)
+    before = _get(tx, selected_id, True) if update else None
+    if (before["version"] if before else 0) != body.expected_version:
+        fail("VERSION_CONFLICT", "规则已有新版本，请保留草稿并重新读取", 409)
+    record_id, revision, receipt = _audit(tx, "COMPANY_ALERT_RULE", before, body)
+    version = body.expected_version + 1
+    row = tx.one(
+        "INSERT INTO farm.company_alert_rules(organization_id,rule_id,title,version,status,"
+        "draft_definition,record_id,updated_by) VALUES(%s,%s,%s,%s,'DRAFT',%s,%s,%s) "
+        "ON CONFLICT(organization_id,rule_id) DO UPDATE SET "
+        "title=excluded.title,version=excluded.version,"
+        "draft_definition=excluded.draft_definition,updated_by=excluded.updated_by,"
+        "updated_at=now() RETURNING *",
+        (tx.org, selected_id, definition["title"], version, Jsonb(definition), record_id, tx.actor),
+    )
+    row["draft_metric_bindings"] = metric_bindings(definition)
+    tx.execute(
+        "UPDATE farm.company_alert_rules SET draft_metric_bindings=%s "
+        "WHERE organization_id=%s AND rule_id=%s AND version=%s",
+        (Jsonb(row["draft_metric_bindings"]), tx.org, selected_id, version),
+    )
+    _history(tx, row, body, revision)
+    return {**_public(tx, row), **receipt}
+
+
+def save_import_draft(tx, definition, reason, *, client_command_id):
+    """由导入命令在同一事务内调用，不创建第二份幂等回执。"""
+    require(tx, RULE_EDIT)
+    selected_id = uuid4()
+    body = RuleSave(
+        client_command_id=client_command_id, expected_version=0, definition=definition, reason=reason
+    )
+    return _save_draft_version(tx, body, draft(tx, definition, selected_id), selected_id, update=False)
 
 
 def save(tx, body, rule_id=None):
@@ -508,26 +616,11 @@ def save(tx, body, rule_id=None):
     selected_id = rule_id or uuid4()
     definition = draft(tx, body.definition, selected_id)
 
-    def apply():
-        _lock(tx)
-        before = _get(tx, selected_id, True) if rule_id else None
-        if (before["version"] if before else 0) != body.expected_version:
-            fail("VERSION_CONFLICT", "规则已有新版本，请保留草稿并重新读取", 409)
-        record_id, revision, receipt = _audit(tx, "COMPANY_ALERT_RULE", before, body)
-        version = body.expected_version + 1
-        row = tx.one(
-            "INSERT INTO farm.company_alert_rules(organization_id,rule_id,title,version,status,"
-            "draft_definition,record_id,updated_by) VALUES(%s,%s,%s,%s,'DRAFT',%s,%s,%s) "
-            "ON CONFLICT(organization_id,rule_id) DO UPDATE SET "
-            "title=excluded.title,version=excluded.version,"
-            "draft_definition=excluded.draft_definition,updated_by=excluded.updated_by,"
-            "updated_at=now() RETURNING *",
-            (tx.org, selected_id, definition["title"], version, Jsonb(definition), record_id, tx.actor),
-        )
-        _history(tx, row, body, revision)
-        return {**_public(tx, row), **receipt}
-
-    return tx.command(f"alert-rule-save:{selected_id}" if rule_id else "alert-rule-create", body, apply)
+    return tx.command(
+        f"alert-rule-save:{selected_id}" if rule_id else "alert-rule-create",
+        body,
+        lambda: _save_draft_version(tx, body, definition, selected_id, update=rule_id is not None),
+    )
 
 
 def action(tx, rule_id, body, *, enabled):
@@ -571,6 +664,12 @@ def action(tx, rule_id, body, *, enabled):
         )
         if not row:
             fail("VERSION_CONFLICT", "规则已有新版本", 409)
+        row["active_metric_bindings"] = metric_bindings(definition) if enabled else None
+        tx.execute(
+            "UPDATE farm.company_alert_rules SET active_metric_bindings=%s "
+            "WHERE organization_id=%s AND rule_id=%s AND version=%s",
+            (Jsonb(row["active_metric_bindings"]) if enabled else None, tx.org, rule_id, version),
+        )
         _history(tx, row, body, revision)
         # 停用/改版不伪造恢复；旧风险保留为退役历史。
         tx.execute(
@@ -656,9 +755,18 @@ def _result(
             "observed_at": None,
             "input_fingerprint": None,
         }
+    unavailable_codes = {
+        leaf["metric_code"]
+        for leaf in leaves(definition["condition"])
+        if current_snapshot().get_metric(leaf["metric_code"]) is None
+    }
     unavailable = set(unavailable_sources or ()) | ({"WATER"} if truncated else set())
+
     available_rows = [
-        row for row in rows if row.get("input_source", row.get("source", "WATER")) not in unavailable
+        row
+        for row in rows
+        if row.get("input_source", row.get("source", "WATER")) not in unavailable
+        and pond_alerts.metric_reference_valid(row)
     ]
     result = evaluate_condition(
         definition["condition"],
@@ -669,6 +777,10 @@ def _result(
         baselines=baselines or {},
         test_only=test_only,
     )
+    if unavailable_codes:
+        result.setdefault("missing", []).append("部分指标未登记、已停用或暂不可执行")
+    if len(available_rows) < len(rows) and not unavailable:
+        result.setdefault("missing", []).append("部分采样的指标版本或语义待核对")
     if unavailable:
         result.setdefault("missing", []).append("部分来源样本超过上限，未使用不完整窗口")
     if "supporting_input_indices" in result:
@@ -711,6 +823,7 @@ def _result(
             str(value.get("point_id")),
         )
         versions[key] = value
+    result["metric_bindings"] = metric_bindings(definition)
     result["source_versions"] = list(versions.values())
     return result
 
@@ -754,15 +867,41 @@ def _simulation_inputs(read, start_at, end_at):
 
 
 def _simulation_replay(
-    definition, rows, *, start_at, end_at, unit_id, truncated, baselines, unavailable_sources, budget
+    definition,
+    rows,
+    *,
+    start_at,
+    end_at,
+    unit_id,
+    truncated,
+    baselines,
+    unavailable_sources,
+    budget,
+    history_bundle=None,
+    replay_start_at=None,
 ):
     """仅调度真实输入边界及可证明的墙钟到期，不生成实测样本。"""
     from .rule_engine import instant, transition
 
-    start_at, end_at = instant(start_at), instant(end_at)
+    display_start, end_at = instant(start_at), instant(end_at)
+    start_at = instant(replay_start_at) if replay_start_at is not None else display_start
+    if (
+        not start_at <= display_start < end_at
+        or end_at - start_at > timedelta(days=14)
+        or replay_start_at is not None
+        and history_bundle is None
+    ):
+        fail("VALIDATION_FAILED", "试算预热起点或历史依据不正确", 422)
+    history = None
+    if history_bundle is not None:
+        from .alert_rule_replay import ReplayHistory
+
+        history = ReplayHistory(history_bundle, unit_id)
+    definitions = history.definitions(start_at, end_at) if history else [definition]
     epsilon = timedelta(microseconds=1)
     pending, scheduled = [], set()
-    conditions = leaves(definition["condition"])
+    conditions = [leaf for selected in definitions for leaf in leaves(selected["condition"])]
+    stale_seconds = {selected["stale_after_seconds"] for selected in definitions}
     initial_count = budget["evaluations"]
     unavailable = set(unavailable_sources) | ({"WATER"} if truncated else set())
 
@@ -786,7 +925,11 @@ def _simulation_replay(
         )
 
     add(start_at)
+    add(display_start)
     add(end_at)
+    if history:
+        for edge in history.edges():
+            add(edge)
     for row in rows:
         source = row.get("input_source", row.get("source", "WATER"))
         if source in unavailable:
@@ -795,7 +938,9 @@ def _simulation_replay(
         if at is None:
             continue
         add(at)
-        add(at + timedelta(seconds=definition["stale_after_seconds"]), edge=True)
+        for duration in stale_seconds:
+            if timedelta(seconds=duration) <= end_at - at:
+                add(at + timedelta(seconds=duration), edge=True)
         for leaf in conditions:
             if source != leaf["source"] or row.get("metric_code") != leaf["metric_code"]:
                 continue
@@ -804,36 +949,42 @@ def _simulation_replay(
                 add(pond_alerts.instant(row.get("expires_at")), edge=True)
                 if valid:
                     add(valid, edge=True)
-                    add(valid - timedelta(hours=leaf["forecast_hours"]), edge=True)
+                    if valid - start_at >= timedelta(hours=leaf["forecast_hours"]):
+                        add(valid - timedelta(hours=leaf["forecast_hours"]), edge=True)
             elif leaf.get("window_seconds"):
-                add(at + timedelta(seconds=leaf["window_seconds"]), edge=True)
-    for baseline in baselines.values():
+                if timedelta(seconds=leaf["window_seconds"]) <= end_at - at:
+                    add(at + timedelta(seconds=leaf["window_seconds"]), edge=True)
+    for baseline in history.baseline_rows() if history else baselines.values():
         add(baseline.get("valid_from"), edge=True)
         add(baseline.get("valid_until"), edge=True)
 
     zones = {leaf["timezone"] for leaf in conditions if leaf["statistic"] == "DAY_RANGE"}
-    schedule = definition.get("time_window")
-    if schedule:
-        zones.add(schedule["timezone"])
+    schedules = [selected["time_window"] for selected in definitions if selected.get("time_window")]
+    zones.update(schedule["timezone"] for schedule in schedules)
     for name in zones:
         zone = ZoneInfo(name)
-        day = start_at.astimezone(zone).date() - timedelta(days=1)
-        last_day = end_at.astimezone(zone).date() + timedelta(days=1)
+        day = start_at.astimezone(zone).date()
+        last_day = end_at.astimezone(zone).date()
+        day = day - timedelta(days=1) if day > datetime.min.date() else day
+        last_day = last_day + timedelta(days=1) if last_day < datetime.max.date() else last_day
         while day <= last_day:
             labels = {"00:00"}
-            if schedule and schedule["timezone"] == name:
-                labels.update((schedule["start"], schedule["end"]))
+            for schedule in schedules:
+                if schedule["timezone"] == name:
+                    labels.update((schedule["start"], schedule["end"]))
             for label in labels:
                 local = datetime.fromisoformat(str(day) + "T" + label)
                 for fold in (0, 1):
                     at = local.replace(tzinfo=zone, fold=fold).astimezone(UTC)
                     if at.astimezone(zone).replace(tzinfo=None) == local:
                         add(at, edge=True)
+            if day == last_day:
+                break
             day += timedelta(days=1)
         # 时区跳变也可能越过不存在的时段边界；只入堆跳变点，不按小时评价。
         previous = start_at
         while previous < end_at:
-            last = min(previous + timedelta(hours=1), end_at)
+            last = previous + min(timedelta(hours=1), end_at - previous)
             offset = previous.astimezone(zone).utcoffset()
             if last.astimezone(zone).utcoffset() != offset:
                 left, right = previous, last
@@ -867,6 +1018,9 @@ def _simulation_replay(
             day_coverage_edges(child, at)
 
     state, segments = {}, []
+    context_segments, context_key, current_signature = [], None, None
+    late_baselines_used = {}
+    proven_state, proof_since, initial_state = None, None, None
     final = {"truth": "UNKNOWN", "missing": ["NO_OBSERVATIONS"], "evidence": []}
     while pending:
         at = heappop(pending)
@@ -874,179 +1028,164 @@ def _simulation_replay(
         if budget["evaluations"] > MAX_SIMULATION_EVALUATIONS:
             fail("VALIDATION_FAILED", "试算评价次数超过上限，请缩短时间或减少塘口", 422)
         subset = [row for row in rows if (observed := entry_time(row)) is not None and observed <= at]
-        final = _result(
-            definition,
-            subset,
-            now=at,
-            unit_id=unit_id,
-            truncated=truncated,
-            baselines=baselines,
-            unavailable_sources=unavailable_sources,
+        context = history.context(at) if history else None
+        selected = context.get("definition") if context else definition
+        signature = context.get("version_signature") if context else None
+        if history and signature != current_signature:
+            state, proven_state, proof_since = {}, None, None
+            current_signature = signature
+        blocked = bool(
+            context
+            and (not selected or context["state"] == "DISABLED" or context.get("applicability") != "TRUE")
         )
-        state, changes = transition(
-            state,
-            final,
-            now=at,
-            effective_at=start_at,
-            sustain_seconds=definition["sustain_seconds"],
-            recovery_seconds=definition["recovery_seconds"],
-            stale_after_seconds=definition["stale_after_seconds"],
-        )
+        if blocked:
+            final = {
+                "truth": "UNKNOWN",
+                "missing": context.get("missing") or [context.get("reason_code", "RULE_NOT_APPLICABLE")],
+                "evidence": [],
+                "observed_at": None,
+                "input_fingerprint": None,
+            }
+            state, changes, proven_state, proof_since = {}, [], None, None
+        else:
+            from contextlib import nullcontext
+
+            from huahai_iot.metric_catalog import catalog_scope
+
+            archive, binding_issues = (
+                history.metric_snapshot(context) if history and history.as_was else (None, [])
+            )
+            with catalog_scope(archive) if archive is not None else nullcontext():
+                final = _result(
+                    selected,
+                    history.inputs(subset, context) if history else subset,
+                    now=at,
+                    unit_id=unit_id,
+                    truncated=truncated,
+                    baselines=history.baselines(context) if history else baselines,
+                    unavailable_sources=unavailable_sources,
+                )
+            if binding_issues:
+                final["metric_binding_issues"] = binding_issues
+            effective = max(start_at, instant(context["effective_since"])) if context else start_at
+            state, changes = transition(
+                state,
+                final,
+                now=at,
+                effective_at=effective,
+                sustain_seconds=selected["sustain_seconds"],
+                recovery_seconds=selected["recovery_seconds"],
+                stale_after_seconds=selected["stale_after_seconds"],
+            )
+            if history:
+                if final["truth"] == "UNKNOWN":
+                    proven_state, proof_since = None, None
+                else:
+                    side = "bad_since" if final["truth"] == "TRUE" else "good_since"
+                    duration = selected["sustain_seconds" if final["truth"] == "TRUE" else "recovery_seconds"]
+                    clock = instant(final.get("clock_at", final["observed_at"]))
+                    if (
+                        state.get(side)
+                        and max(0, (max(clock, effective) - instant(state[side])).total_seconds()) >= duration
+                    ):
+                        proof = "ACTIVE" if final["truth"] == "TRUE" else "INACTIVE"
+                        if proven_state != proof:
+                            proven_state, proof_since = proof, at
+        if history:
+            final["history_context"] = context
+            evaluated_baselines = {
+                (str(entry.get("baseline_id")), entry.get("baseline_version"))
+                for entry in final.get("evidence", [])
+                if entry.get("baseline_id") is not None
+            }
+            late = [
+                dict(row)
+                for row in context.get("late_confirmed_baselines", [])
+                if (str(row["baseline_id"]), row["version"]) in evaluated_baselines
+            ] if at >= display_start else []
+            for row in late:
+                late_baselines_used[(row["baseline_id"], row["version"], row["confirmed_at"])] = row
+            if at == display_start:
+                initial_state = {
+                    "state": proven_state or "UNKNOWN",
+                    "requires_input_proof": proven_state is None,
+                    "started_before_interval": proven_state == "ACTIVE" and proof_since < display_start,
+                    "proof_at": proof_since.isoformat() if proof_since else None,
+                    "reason_code": None if proven_state else "INITIAL_STATE_UNPROVEN",
+                }
+            if at >= display_start:
+                key = digest(
+                    {
+                        "signature": signature,
+                        "state": context["state"],
+                        "truth": final["truth"],
+                        "applicability": context.get("applicability"),
+                        "missing": context.get("missing"),
+                        "late_confirmed_baselines": late,
+                    }
+                )
+                if context_segments:
+                    context_segments[-1]["end_at"] = at.isoformat()
+                if key != context_key:
+                    context_segments.append(
+                        {
+                            "start_at": at.isoformat(),
+                            "end_at": at.isoformat(),
+                            "state": context["state"],
+                            "truth": final["truth"],
+                            "applicability": context.get("applicability"),
+                            "rule_version": context.get("rule_version"),
+                            "version_signature": signature,
+                            "missing": context.get("missing", []),
+                            "result_missing": final.get("missing", [])[:64],
+                            "late_confirmed_baselines": late,
+                        }
+                    )
+                    context_key = key
+                    budget["segments"] += 1
         budget["segments"] += len(changes)
         if budget["segments"] > MAX_SIMULATION_SEGMENTS:
             fail("VALIDATION_FAILED", "试算变化时段过多，请缩短时间或减少塘口", 422)
-        segments.extend({"action": action, "at": at} for action in changes)
+        if at >= display_start:
+            segments.extend({"action": action, "at": at} for action in changes)
         if final.get("clock_mode") == "FORECAST_VALIDITY":
             if final["truth"] == "TRUE" and not state.get("active") and state.get("bad_since"):
-                due = instant(state["bad_since"]) + timedelta(seconds=definition["sustain_seconds"])
+                due = instant(state["bad_since"]) + timedelta(seconds=selected["sustain_seconds"])
                 if due > at:
                     add(due)
             elif final["truth"] == "FALSE" and state.get("active") and state.get("good_since"):
-                due = instant(state["good_since"]) + timedelta(seconds=definition["recovery_seconds"])
+                due = instant(state["good_since"]) + timedelta(seconds=selected["recovery_seconds"])
                 if due > at:
                     add(due)
         day_coverage_edges(final, at)
+    if history:
+        final["context_segments"] = context_segments
+        final["interval_initial_state"] = initial_state
+        final["late_confirmed_baselines"] = list(late_baselines_used.values())
     return final, segments, budget["evaluations"] - initial_count
 
 
 def create_simulation(tx, body):
-    require(tx, "iot.alert_simulations.run")
-    tx.require("iot.telemetry.read")
-    definition = normalized(tx, body.definition)
-    if not set(map(str, body.unit_ids)) <= set(map(str, definition["unit_ids"])):
-        fail("VALIDATION_FAILED", "试算塘口必须属于规则适用范围", 422)
-    for unit_id in body.unit_ids:
-        tx.resource("unit", unit_id)
+    from .alert_simulations import create
 
-    def apply():
-        baseline_rows = rule_baselines(tx, definition)
-        unit_results = []
-        sources = {leaf["source"] for leaf in leaves(definition["condition"])}
-        context_starts = {
-            source: _simulation_context_start(definition, body.start_at, source)
-            for source in sources - {"WEATHER_FORECAST"}
-        }
-        context_start = min(context_starts.values(), default=body.start_at)
-        budget = {"evaluations": 0, "segments": 0}
-        for unit_id in body.unit_ids:
-            from .alert_rule_worker import _applicability
-
-            applies, _ = _applicability(tx, unit_id, definition)
-            if not applies:
-                unit_results.append(
-                    {
-                        "unit_id": unit_id,
-                        "sample_count": 0,
-                        "segments": [],
-                        "truncated": False,
-                        "result": {
-                            "truth": "UNKNOWN",
-                            "missing": ["当前保护来源不匹配该试算假设"],
-                            "evidence": [],
-                        },
-                    }
-                )
-                continue
-            rows, truncated = (
-                _simulation_inputs(
-                    lambda first, last, target=unit_id: observations(tx, target, first, last),
-                    context_starts["WATER"],
-                    body.end_at,
-                )
-                if "WATER" in sources
-                else ([], False)
-            )
-            unavailable = set()
-            station_id = tx.resource("unit", unit_id)["station_id"] if sources - {"WATER"} else None
-            if "WEATHER_OBSERVED" in sources:
-                from .alert_weather_observed import observed_inputs
-
-                def read_observed(first, last, station=station_id, target=unit_id):
-                    value = observed_inputs(tx, station, target, first, last)
-                    return value["items"], value["has_more"]
-
-                observed, observed_truncated = _simulation_inputs(
-                    read_observed, context_starts["WEATHER_OBSERVED"], body.end_at
-                )
-                rows.extend(observed)
-                if observed_truncated:
-                    unavailable.add("WEATHER_OBSERVED")
-            if "WEATHER_FORECAST" in sources:
-                from .alert_weather import replay_inputs
-
-                forecasts = replay_inputs(tx, station_id, unit_id, body.start_at, body.end_at)
-                rows.extend(forecasts["items"][:2000])
-                if forecasts["has_more"] or len(forecasts["items"]) > 2000:
-                    unavailable.add("WEATHER_FORECAST")
-            # 窄RPC已证明采样时归属；历史换绑不应抹掉当时有效事实，质量/校准门仍保留。
-            rows = [
-                {
-                    **row,
-                    "source_current_at_query": row.get("current_source"),
-                    "current_source": True,
-                    "historical_attribution": True,
-                }
-                for row in rows
-            ]
-            final, segments, evaluation_count = _simulation_replay(
-                definition,
-                rows,
-                start_at=body.start_at,
-                end_at=body.end_at,
-                unit_id=unit_id,
-                truncated=truncated,
-                baselines=baseline_rows,
-                unavailable_sources=unavailable,
-                budget=budget,
-            )
-            unit_results.append(
-                {
-                    "unit_id": unit_id,
-                    "result": final,
-                    "sample_count": len(rows),
-                    "evaluation_count": evaluation_count,
-                    "context_start_at": context_start,
-                    "segments": segments,
-                    "truncated": truncated or bool(unavailable),
-                    "historical_attribution": True,
-                }
-            )
-        report = {
-            "test_only": True,
-            "formal_events_written": 0,
-            "outbox_written": 0,
-            "units": unit_results,
-            "warnings": ["CURRENT_HYPOTHESIS_ONLY", "HISTORICAL_ATTRIBUTION_FROM_CANONICAL_RPC"],
-        }
-        row = tx.insert(
-            "alert_simulations",
-            {
-                "organization_id": tx.org,
-                "simulation_id": uuid4(),
-                "definition": Jsonb(definition),
-                "unit_ids": body.unit_ids,
-                "start_at": body.start_at,
-                "end_at": body.end_at,
-                "mode": body.mode,
-                "status": "COMPLETED",
-                "report": Jsonb(serializable(report)),
-                "created_by": tx.actor,
-                "reason": body.reason,
-            },
-        )
-        return row
-
-    return tx.command("alert-simulation-create", body, apply)
+    return create(tx, body)
 
 
 def simulations(tx, simulation_id=None):
     require(tx, "iot.alert_simulations.read")
-    rows = tx.all(
-        "SELECT * FROM farm.alert_simulations WHERE organization_id=%s "
-        "AND (%s::uuid IS NULL OR simulation_id=%s) ORDER BY created_at DESC LIMIT 100",
-        (tx.org, simulation_id, simulation_id),
-    )
     visible = {str(row["unit_id"]) for row in _units(tx)}
+    # 列表不搬运冻结输入；授权过滤必须在LIMIT之前，明细再按需读取。
+    projection = ("*" if simulation_id else
+                  "simulation_id,mode,status,start_at,end_at,created_at,unit_ids,"
+                  "jsonb_build_object('title',definition->'title','unit_ids',definition->'unit_ids',"
+                  "'rule_id',definition->'rule_id') AS definition")
+    rows = tx.all(
+        f"SELECT {projection} FROM farm.alert_simulations WHERE organization_id=%s "
+        "AND (%s::uuid IS NULL OR simulation_id=%s) AND unit_ids <@ %s::uuid[] "
+        "AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(definition->'unit_ids') ref "
+        "WHERE NOT ref=ANY(%s::text[])) ORDER BY created_at DESC,simulation_id DESC LIMIT 101",
+        (tx.org, simulation_id, simulation_id, sorted(visible), sorted(visible)),
+    )
     rows = [
         row
         for row in rows
@@ -1056,7 +1195,7 @@ def simulations(tx, simulation_id=None):
         if not rows:
             fail()
         return rows[0]
-    return {"items": rows}
+    return {"items": rows[:100], "has_more": len(rows) > 100}
 
 
 def _read_baselines(tx):

@@ -12,7 +12,7 @@ from huahai_iot_farm.permissions import NEW_ALERT_PERMISSIONS, baseline, route_p
 from huahai_iot_farm.repository import FarmError
 
 NOW = datetime(2026, 10, 21, 12, tzinfo=UTC)
-UNIT, ORG, ACTOR = uuid4(), uuid4(), uuid4()
+UNIT, ORG, ACTOR, STATION = uuid4(), uuid4(), uuid4(), uuid4()
 
 
 def definition(**changes):
@@ -41,6 +41,9 @@ class Tx:
     def __init__(self, codes=(), owner=True):
         self.codes, self.owner, self.writes, self.row = set(codes), owner, [], None
 
+    def membership(self):
+        return {"status": "ACTIVE"}
+
     def permissions(self):
         return self.codes
 
@@ -54,7 +57,7 @@ class Tx:
     def resource(self, kind, value):
         if str(value) != str(UNIT):
             raise FarmError("RESOURCE_NOT_FOUND", "not found", 404)
-        return {"unit_id": UNIT, "unit_type": "POND"}
+        return {"unit_id": UNIT, "unit_type": "POND", "station_id": STATION}
 
     def all(self, sql, params=()):
         return []

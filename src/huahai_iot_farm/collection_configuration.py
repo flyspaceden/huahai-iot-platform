@@ -188,7 +188,8 @@ def _side(tx, row, side, snapshot, *, revision=None):
         "already_configured": canonical_spec(desired)
         == canonical_spec(
             GatewayConfiguration.model_validate(
-                {key: value for key, value in proof["config"].items() if key not in {"schema", "revision"}}
+                {key: value for key, value in proof["config"].items() if key not in {"schema", "revision"}},
+                context={"catalog_archive": True},
             )
         ),
     }, desired

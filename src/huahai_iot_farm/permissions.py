@@ -38,6 +38,7 @@ CATALOG = {
     "iot.alert_rules": ["read", "edit", "activate"],
     "iot.alert_simulations": ["read", "run"],
     "iot.alert_baselines": ["read", "edit", "confirm"],
+    "iot.alert_imports": ["read", "edit"],
     "iot.advice": ["read"],
     "iot.knowledge": ["read"],
     "iot.weather": ["read", "configure"],
@@ -76,6 +77,7 @@ LABELS = {
     "iot.alert_rules": "公司预警规则",
     "iot.alert_simulations": "预警方案试算",
     "iot.alert_baselines": "塘口固定基线",
+    "iot.alert_imports": "预警资料",
     "iot.advice": "建议",
     "iot.knowledge": "知识",
     "iot.weather": "基地天气",
@@ -167,7 +169,7 @@ FARMER_BASE = {
         )
     )
 }
-NEW_ALERT_PERMISSIONS = {p for p in PERMISSION_CODES if p.startswith(("iot.alert_rules.", "iot.alert_simulations.", "iot.alert_baselines."))} | {"iot.weather.configure"}
+NEW_ALERT_PERMISSIONS = {p for p in PERMISSION_CODES if p.startswith(("iot.alert_rules.", "iot.alert_simulations.", "iot.alert_baselines.", "iot.alert_imports."))} | {"iot.weather.configure"}
 FARMER_BASE.difference_update(NEW_ALERT_PERMISSIONS)
 FARMER_BASE.discard("photos.manage_unarchived")
 FARMER_BASE.discard("iot.alerts.configure")
@@ -312,6 +314,8 @@ def route_permission(path, method):
         kind = "group" if resource == "groups" else "unit"
         if resource == "units" and len(p) > 2:
             suffix = "/".join(p[2:])
+            if suffix == "species-stage-changes":
+                return "iot.alerts.species_configure" if write else None
             if suffix in {"species-alerts", "species-alerts/history"}:
                 return None
             if suffix in {"alert-rules", "alert-plan"}:

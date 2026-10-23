@@ -7,6 +7,7 @@ import hmac
 import json
 import secrets
 import time
+from contextvars import Context
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -20,6 +21,8 @@ from . import (
     alert_notifications,
     alert_presentation,
     alert_rule_center,
+    alert_rule_imports,
+    alert_simulations,
     alert_weather,
     formulas,
     media,
@@ -28,6 +31,7 @@ from . import (
     pond_alerts,
     production,
     species_alerts,
+    stage_timeline,
     structure_move,
     template_catalog,
     unit_profiles,
@@ -35,7 +39,7 @@ from . import (
     weather,
 )
 from . import models as m
-from .repository import FarmError, digest, fail, items, serializable
+from .repository import FarmError, authorize_command_receipt, digest, fail, items, serializable
 from .service import FarmService
 
 PREFIX = "/api/iot/farm/v1"
@@ -154,6 +158,125 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         data = service.run(actor, org, operation)
         return result(request, data, status)
 
+    @router.get(ORG_PATH + "/alert-rule-import-options")
+    def import_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_imports.options)
+
+    @router.get(ORG_PATH + "/alert-rule-imports")
+    def imports_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_imports.list_imports)
+
+    @router.post(ORG_PATH + "/alert-rule-imports")
+    def import_create(
+        request: Request,
+        organization_id: UUID,
+        body: alert_rule_imports.ImportCreate,
+        background_tasks: BackgroundTasks,
+    ):
+        actor = service.context(request, organization_id, True)
+        job = service.run(actor, organization_id, lambda tx: alert_rule_imports.create_import(tx, body))
+        if job["state"] == "QUEUED":
+            background_tasks.add_task(
+                Context().run,
+                alert_rule_imports.execute_import,
+                service,
+                actor,
+                str(organization_id),
+                job["import_id"],
+            )
+        return result(request, job, 202)
+
+    @router.get(ORG_PATH + "/alert-rule-imports/{import_id}")
+    def import_detail(request: Request, organization_id: UUID, import_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_imports.get_import(tx, import_id))
+
+    @router.get(ORG_PATH + "/alert-rule-imports/{import_id}/pages")
+    def import_page(request: Request, organization_id: UUID, import_id: UUID, page_no: int = 1):
+        return run(request, organization_id, lambda tx: alert_rule_imports.get_page(tx, import_id, page_no))
+
+    @router.post(ORG_PATH + "/alert-rule-imports/{import_id}/extract")
+    def import_extract(
+        request: Request,
+        organization_id: UUID,
+        import_id: UUID,
+        body: alert_rule_imports.ImportAction,
+        background_tasks: BackgroundTasks,
+    ):
+        actor = service.context(request, organization_id, True)
+        job = service.run(
+            actor, organization_id, lambda tx: alert_rule_imports.queue_extract(tx, import_id, body)
+        )
+        if job["state"] == "QUEUED":
+            background_tasks.add_task(
+                Context().run,
+                alert_rule_imports.execute_import,
+                service,
+                actor,
+                str(organization_id),
+                job["import_id"],
+            )
+        return result(request, job, 202)
+
+    @router.post(ORG_PATH + "/alert-rule-imports/{import_id}/cancel")
+    def import_cancel(
+        request: Request, organization_id: UUID, import_id: UUID, body: alert_rule_imports.ImportAction
+    ):
+        return run(request, organization_id, lambda tx: alert_rule_imports.cancel(tx, import_id, body), True)
+
+    @router.post(ORG_PATH + "/alert-rule-imports/{import_id}/candidates")
+    def candidate_create(
+        request: Request, organization_id: UUID, import_id: UUID, body: alert_rule_imports.CandidateCreate
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: alert_rule_imports.create_candidate(tx, import_id, body),
+            True,
+            201,
+        )
+
+    @router.get(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}")
+    def candidate_detail(request: Request, organization_id: UUID, candidate_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_imports.get_candidate(tx, candidate_id))
+
+    @router.get(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/versions")
+    def candidate_history(request: Request, organization_id: UUID, candidate_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_imports.candidate_history(tx, candidate_id))
+
+    @router.get(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/versions/{version}")
+    def candidate_version(request: Request, organization_id: UUID, candidate_id: UUID, version: int):
+        return run(
+            request, organization_id, lambda tx: alert_rule_imports.candidate_version(tx, candidate_id, version)
+        )
+
+    @router.put(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}")
+    def candidate_update(
+        request: Request, organization_id: UUID, candidate_id: UUID, body: alert_rule_imports.CandidateSave
+    ):
+        return run(
+            request, organization_id, lambda tx: alert_rule_imports.update_candidate(tx, candidate_id, body), True
+        )
+
+    @router.post(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/skip")
+    def candidate_skip(
+        request: Request, organization_id: UUID, candidate_id: UUID, body: alert_rule_imports.ImportAction
+    ):
+        return run(
+            request, organization_id, lambda tx: alert_rule_imports.skip_candidate(tx, candidate_id, body), True
+        )
+
+    @router.post(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/create-draft")
+    def candidate_draft(
+        request: Request, organization_id: UUID, candidate_id: UUID, body: alert_rule_imports.ImportAction
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: alert_rule_imports.create_draft(tx, candidate_id, body),
+            True,
+            201,
+        )
+
     @router.get("/platform/template-access")
     def platform_template_access(request: Request):
         actor = service.context(request)
@@ -265,6 +388,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def company_rule_versions(request: Request, organization_id: UUID, rule_id: UUID):
         return run(request, organization_id, lambda tx: alert_rule_center.versions(tx, rule_id))
 
+    @router.get(ORG_PATH + "/alert-rules/{rule_id}/versions/{version}/sources")
+    def company_rule_sources(request: Request, organization_id: UUID, rule_id: UUID, version: int):
+        return run(request, organization_id, lambda tx: alert_rule_center.rule_sources(tx, rule_id, version))
+
     @router.post(ORG_PATH + "/alert-rules/{rule_id}/check")
     def company_rule_check(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleCheck):
         return run(request, organization_id, lambda tx: alert_rule_center.check(tx, rule_id, body), True)
@@ -285,8 +412,12 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def alert_explanation(request: Request, organization_id: UUID, alert_id: UUID):
         return run(request, organization_id, lambda tx: alert_rule_center.explanation(tx, alert_id))
 
+    @router.get(ORG_PATH + "/alert-simulation-options")
+    def historical_simulation_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_simulations.options)
+
     @router.post(ORG_PATH + "/alert-simulations")
-    def simulation_create(request: Request, organization_id: UUID, body: alert_rule_center.SimulationCreate):
+    def simulation_create(request: Request, organization_id: UUID, body: alert_rule_center.SimulationCreate | alert_simulations.HistoricalSimulationCreate):
         return run(request, organization_id, lambda tx: alert_rule_center.create_simulation(tx, body), True, 201)
 
     @router.get(ORG_PATH + "/alert-simulations")
@@ -362,6 +493,18 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     @router.put(ORG_PATH + "/species-alert-standards")
     def species_standards_save(request: Request, organization_id: UUID, body: species_alerts.StandardsSave):
         return run(request, organization_id, lambda tx: species_alerts.save_catalog(tx, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/species-stage-changes")
+    def species_stage_read(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: species_alerts.stage_read(tx, unit_id))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/species-stage-changes")
+    def species_stage_save(
+        request: Request, organization_id: UUID, unit_id: UUID, body: stage_timeline.StageChangesSave
+    ):
+        return run(
+            request, organization_id, lambda tx: species_alerts.save_stage_changes(tx, unit_id, body), True
+        )
 
     @router.get(ORG_PATH + "/species-alert-standards/history")
     def species_standards_history(request: Request, organization_id: UUID):
@@ -2153,6 +2296,7 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
             )
             if not row:
                 fail()
+            authorize_command_receipt(tx, row.get('route_key', ''), row['response'])
             if row.get("route_key", "").startswith("collection:configuration_import:"):
                 from .collection_configuration import authorize_import_receipt
 
