@@ -4,11 +4,21 @@
 
 - [x] 独立工作区实现规则草稿／明确生效／版本、固定人工基线、总览与原因、当前方案假设试算，以及PC／小程序分类入口；原标准、来源阶段、监测／提醒等功能保留。
 - [x] 按最新确认仅做24小时逐小时预报：气象来源绑定、版本化批次和手动刷新接口；缺字段／缺数明确未知，不用气温代替塘水温。
-- [x] 后端143项定向、PC140项及TypeScript／API构建通过；mini此前434例全量与最新23专项／静态check分层记录，root另跑规则中心＋namespace39项通过，未冒称全量重跑。
+- [x] 第一轮后端143项定向、PC140项及TypeScript／API构建通过；mini此前434例全量与该轮23专项／静态check分层记录，root另跑规则中心＋namespace39项通过；以上保留历史层，不冒称最新全量重跑。
 - [x] 三份独立只读审查与修复复核回执闭合；新专库93迁移、075原hash保留、真实HTTP73项和最后范围／SQL14项通过。受限worker无真实探头时评价6规则／2塘且无外呼；最后只保4个TEST_ONLY合同事件，正式事件／outbox为0，4条残留active合成规则已停用且留历史。
-- [ ] 继续PC与微信开发者工具触控核验并补截图／回读证据：PC已候选基线→确认v2、低氧草稿→检查生效v3→版本详情（定义／单位／持续已核）；独立微信项目／iPhone 15 Pro Max模拟器／namespace已打开，负责人已登录选公司，peer仅见34塘，设置核验中。
-- [ ] 后续定点整理版本／证据日期的ISO展示；本轮仅记录UX余项，不改已审产品代码。
-- [ ] 等待“有配置功能权但非创建人能否更正规则／基线／气象”答复，暂保现存更正限制；生效／确认独立动作不等于通用编辑授权。
+- [ ] 继续未覆盖的PC与微信开发者工具触控核验并补截图／回读证据：PC已候选基线→确认v2、低氧草稿→检查生效v3→版本详情（定义／单位／持续已核）；独立微信项目／iPhone 15 Pro Max模拟器／namespace已打开，负责人已登录选公司，peer仅见34塘；这些较早指定流程保留历史，最新配置员GUI与未完成的mini交互范围见下项。
+- [x] PC白名单时间字段已完成可读展示并保留原冻结值，独立只读复核及第二轮UI27项／TypeScript／构建通过；主任务已在当前基线v6截图观察MM/DD HH:mm:ss，其他日期字段另验，不称全量日期GUI通过。
+- [x] 用户明确新规则／基线／气象配置“只要有权限就可以修改，不用复核”；当前源码已按对应动作与完整范围跨创建人更改，并由服务端固定NONE，原作者／审计／CAS／幂等及普通业务更正／复核保持。
+- [x] 新授权核心及选定证明／事件时间集成已由PC作者分别只读独审通过（H/M/L=0）；作者最终12文件233项定向与此前root143项分别记录，测试前后源码hash一致。
+- [x] 第二轮作者后端12文件233项通过（root引擎44项为子集，不相加）、PC35项及TypeScript／API构建通过；mini最终43项定向与native90JS／61JSON／49路由／57WXML／62WXSS通过，均有最终作者回执，未重跑此前PC140／mini434全量。
+- [x] PC首屏与空草稿窄修：缺production.read且有对应配置动作的默认overview账号，bootstrap回包同批转有权预警分区，保留普通生产读用户／其他既有入口；空all／any摘要显示“待完善条件”。[作者回执](.local/rule-center-dev/pc-initial-alert-entry-tests.json)分层记录79项通过、公司标准动作追加后仅新增1项通过（50项未选、79未重跑）、最终TypeScript／API构建及独审H/M/L=0，4个最终hash一致。
+- [x] 第二轮新服务／专库48项PASS：跨作者规则v7、基线v6新版本NONE，编辑／生效／停用／确认分权与幂等保持；仅气象配置权可读必要目录／源元数据而不可读天气事实。前43项HTTP及合同检查后脚本夹具键误写，修正后仅补5项只读DB检查，没有重放写入。缺真实坐标证明返回409，未做正向气象绑定、无外呼；见[回执](.local/rule-center-dev/configuration-http-acceptance.json)。此前73／14保留历史层。
+- [ ] 最新mini大字selector／WeatherEdit尚未原生交互验收；开发者工具新窗口offscreen，CLI重开成功仍无可点击窗口，不把缓存画面当触控。较早PC基线v2／低氧生效v3／版本详情和旧mini停用v4／owner基线v4仍只对应旧界面及旧复核政策历史。
+- [x] 后续SPECIES_ALERT_STANDARDS窄项源码已按用户确认落实：标准设置权可跨作者改配置，服务端NONE，原作者／版本／CAS／幂等和重放设置权保留；3个相关纯／假事务测试文件85项通过（新增11项），不扩POND_SPECIES_ALERTS来源／现场阶段或普通生产，上述233／48不覆盖后续代码。
+- [x] SPECIES_ALERT_STANDARDS窄项[独立只读审查](.local/rule-center-dev/species-standard-readonly-review.json)H/M/L=0；主任务仅重启新8960后[25项HTTP／DB验收](.local/rule-center-dev/species-configuration-http-acceptance.json)PASS：非作者v2／原作者保留／NONE、旧值保留、CAS／客户端字段／无设置权／跨公司／现场来源与生产越权拒绝、撤权原键重放拒绝；finally恢复新增合成员权限，目录v2、塘现场来源0、正式事件／outbox0，无外呼。85／25／233／48分层不相加，已应用迁移和旧服务未改。
+- [x] 主任务最终PC配置编辑员GUI：正常密码会话重新选公司，无需点击预警直接进入规则库，没有最近作业403；空草稿“待完善条件”，仅编辑／版本，无生效／停用，见[截图](.local/rule-center-dev/pc-config-editor-initial-rule-library.png)。
+- [x] 主任务最终PC公司标准设置员GUI：仅standard_configure、生产读取被拒，密码登录／选公司即品种与阶段；可改owner创建标准、塘来源仍无权。填写原因并保存成功，正常DB回读catalog v3／NONE／原作者owner保留／合成lower4.2保持，正式事件／outbox0，见[回执](.local/rule-center-dev/pc-species-standard-save-receipt.json)及[截图](.local/rule-center-dev/pc-species-standard-only-saved.png)。不等于全页面／真机或真实鱼种安全值验收。
+- [x] 主任务已完成默认落点窄修前的PC仅气象配置权指定GUI：正常密码登录／选公司，仅baseA元数据目录，保存真实409坐标证明提示且输入保留、来源仍v0，无天气事实／正向绑定／外呼，见[截图](.local/rule-center-dev/pc-weather-config-only-dependency.png)。
 - [ ] 完整动态目录、资料导入（capabilities=false）、as-was回放、角色管理及空间配对创建UI另列后续；两端均不能据底层算子存在称已能创建空间配对。
 - [ ] 真实天气、微信／真机、现场探头／异常恢复和端到端时延分别验收；未部署、未上传微信或正式发布。
 
