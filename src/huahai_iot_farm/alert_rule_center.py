@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from heapq import heappop, heappush
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
@@ -35,6 +38,8 @@ CAPABILITIES = {
     "weather_forecast": True,
     "forecast_horizon_hours": [24],
 }
+MAX_SIMULATION_EVALUATIONS = 20000
+MAX_SIMULATION_SEGMENTS = 2000
 
 
 class RuleCheck(m.Input):
@@ -710,6 +715,200 @@ def _result(
     return result
 
 
+def _simulation_context_start(definition, start_at, source=None):
+    start_at = pond_alerts.instant(start_at)
+    first = start_at
+    for leaf in leaves(definition["condition"]):
+        if leaf["source"] == "WEATHER_FORECAST" or source and leaf["source"] != source:
+            continue
+        duration = max(definition["stale_after_seconds"], leaf.get("window_seconds", 0))
+        first = min(first, start_at - timedelta(seconds=duration))
+        if leaf["statistic"] == "DAY_RANGE":
+            first = min(
+                first,
+                start_at.astimezone(ZoneInfo(leaf["timezone"]))
+                .replace(hour=0, minute=0, second=0, microsecond=0)
+                .astimezone(UTC),
+            )
+    return first
+
+
+def _simulation_inputs(read, start_at, end_at):
+    """最多两段窄读取；区间端点重复不当成新事实。"""
+    rows, seen = [], set()
+    first, end_at = pond_alerts.instant(start_at), pond_alerts.instant(end_at)
+    for _ in range(2):
+        last = min(first + timedelta(days=7), end_at)
+        items, truncated = read(first, last)
+        for row in items:
+            key = json.dumps(serializable(row), sort_keys=True, separators=(",", ":"))
+            if key not in seen:
+                seen.add(key)
+                rows.append(row)
+                if len(rows) > 2000:
+                    return rows[:2000], True
+        if truncated or last == end_at:
+            return rows, truncated
+        first = last
+    fail("VALIDATION_FAILED", "试算上下文读取超过支持范围，请缩短时间范围", 422)
+
+
+def _simulation_replay(
+    definition, rows, *, start_at, end_at, unit_id, truncated, baselines, unavailable_sources, budget
+):
+    """仅调度真实输入边界及可证明的墙钟到期，不生成实测样本。"""
+    from .rule_engine import instant, transition
+
+    start_at, end_at = instant(start_at), instant(end_at)
+    epsilon = timedelta(microseconds=1)
+    pending, scheduled = [], set()
+    conditions = leaves(definition["condition"])
+    initial_count = budget["evaluations"]
+    unavailable = set(unavailable_sources) | ({"WATER"} if truncated else set())
+
+    def add(at, *, edge=False):
+        if at is None:
+            return
+        at = instant(at)
+        if not start_at <= at <= end_at:
+            return
+        for value in (at, at + epsilon) if edge and at < end_at else (at,):
+            if value not in scheduled:
+                if len(scheduled) >= MAX_SIMULATION_EVALUATIONS:
+                    fail("VALIDATION_FAILED", "试算评价时点过多，请缩短时间或减少条件", 422)
+                scheduled.add(value)
+                heappush(pending, value)
+
+    def entry_time(row):
+        source = row.get("input_source", row.get("source", "WATER"))
+        return pond_alerts.instant(
+            row.get("issued_at") if source == "WEATHER_FORECAST" else row.get("observed_at")
+        )
+
+    add(start_at)
+    add(end_at)
+    for row in rows:
+        source = row.get("input_source", row.get("source", "WATER"))
+        if source in unavailable:
+            continue
+        at = entry_time(row)
+        if at is None:
+            continue
+        add(at)
+        add(at + timedelta(seconds=definition["stale_after_seconds"]), edge=True)
+        for leaf in conditions:
+            if source != leaf["source"] or row.get("metric_code") != leaf["metric_code"]:
+                continue
+            if source == "WEATHER_FORECAST":
+                valid = pond_alerts.instant(row.get("valid_at"))
+                add(pond_alerts.instant(row.get("expires_at")), edge=True)
+                if valid:
+                    add(valid, edge=True)
+                    add(valid - timedelta(hours=leaf["forecast_hours"]), edge=True)
+            elif leaf.get("window_seconds"):
+                add(at + timedelta(seconds=leaf["window_seconds"]), edge=True)
+    for baseline in baselines.values():
+        add(baseline.get("valid_from"), edge=True)
+        add(baseline.get("valid_until"), edge=True)
+
+    zones = {leaf["timezone"] for leaf in conditions if leaf["statistic"] == "DAY_RANGE"}
+    schedule = definition.get("time_window")
+    if schedule:
+        zones.add(schedule["timezone"])
+    for name in zones:
+        zone = ZoneInfo(name)
+        day = start_at.astimezone(zone).date() - timedelta(days=1)
+        last_day = end_at.astimezone(zone).date() + timedelta(days=1)
+        while day <= last_day:
+            labels = {"00:00"}
+            if schedule and schedule["timezone"] == name:
+                labels.update((schedule["start"], schedule["end"]))
+            for label in labels:
+                local = datetime.fromisoformat(str(day) + "T" + label)
+                for fold in (0, 1):
+                    at = local.replace(tzinfo=zone, fold=fold).astimezone(UTC)
+                    if at.astimezone(zone).replace(tzinfo=None) == local:
+                        add(at, edge=True)
+            day += timedelta(days=1)
+        # 时区跳变也可能越过不存在的时段边界；只入堆跳变点，不按小时评价。
+        previous = start_at
+        while previous < end_at:
+            last = min(previous + timedelta(hours=1), end_at)
+            offset = previous.astimezone(zone).utcoffset()
+            if last.astimezone(zone).utcoffset() != offset:
+                left, right = previous, last
+                while right - left > epsilon:
+                    middle = left + (right - left) // 2
+                    if middle.astimezone(zone).utcoffset() == offset:
+                        left = middle
+                    else:
+                        right = middle
+                add(right, edge=True)
+            previous = last
+
+    def day_coverage_edges(result, at):
+        condition = result.get("condition", {})
+        if condition.get("statistic") == "DAY_RANGE":
+            midnight = (
+                at.astimezone(ZoneInfo(condition["timezone"]))
+                .replace(hour=0, minute=0, second=0, microsecond=0)
+                .astimezone(UTC)
+            )
+            for value in result.get("values", []):
+                times = [instant(item["observed_at"]) for item in value["inputs"]]
+                if times:
+                    span = Decimal(str((max(times) - min(times)).total_seconds()))
+                    duration_us = int(span * 100000000 / Decimal(condition["minimum_coverage_percent"]))
+                    if duration_us < (end_at - midnight) // epsilon:
+                        due = midnight + timedelta(microseconds=duration_us + 1)
+                        if due > at:
+                            add(due)
+        for child in result.get("children", []):
+            day_coverage_edges(child, at)
+
+    state, segments = {}, []
+    final = {"truth": "UNKNOWN", "missing": ["NO_OBSERVATIONS"], "evidence": []}
+    while pending:
+        at = heappop(pending)
+        budget["evaluations"] += 1
+        if budget["evaluations"] > MAX_SIMULATION_EVALUATIONS:
+            fail("VALIDATION_FAILED", "试算评价次数超过上限，请缩短时间或减少塘口", 422)
+        subset = [row for row in rows if (observed := entry_time(row)) is not None and observed <= at]
+        final = _result(
+            definition,
+            subset,
+            now=at,
+            unit_id=unit_id,
+            truncated=truncated,
+            baselines=baselines,
+            unavailable_sources=unavailable_sources,
+        )
+        state, changes = transition(
+            state,
+            final,
+            now=at,
+            effective_at=start_at,
+            sustain_seconds=definition["sustain_seconds"],
+            recovery_seconds=definition["recovery_seconds"],
+            stale_after_seconds=definition["stale_after_seconds"],
+        )
+        budget["segments"] += len(changes)
+        if budget["segments"] > MAX_SIMULATION_SEGMENTS:
+            fail("VALIDATION_FAILED", "试算变化时段过多，请缩短时间或减少塘口", 422)
+        segments.extend({"action": action, "at": at} for action in changes)
+        if final.get("clock_mode") == "FORECAST_VALIDITY":
+            if final["truth"] == "TRUE" and not state.get("active") and state.get("bad_since"):
+                due = instant(state["bad_since"]) + timedelta(seconds=definition["sustain_seconds"])
+                if due > at:
+                    add(due)
+            elif final["truth"] == "FALSE" and state.get("active") and state.get("good_since"):
+                due = instant(state["good_since"]) + timedelta(seconds=definition["recovery_seconds"])
+                if due > at:
+                    add(due)
+        day_coverage_edges(final, at)
+    return final, segments, budget["evaluations"] - initial_count
+
+
 def create_simulation(tx, body):
     require(tx, "iot.alert_simulations.run")
     tx.require("iot.telemetry.read")
@@ -722,6 +921,13 @@ def create_simulation(tx, body):
     def apply():
         baseline_rows = rule_baselines(tx, definition)
         unit_results = []
+        sources = {leaf["source"] for leaf in leaves(definition["condition"])}
+        context_starts = {
+            source: _simulation_context_start(definition, body.start_at, source)
+            for source in sources - {"WEATHER_FORECAST"}
+        }
+        context_start = min(context_starts.values(), default=body.start_at)
+        budget = {"evaluations": 0, "segments": 0}
         for unit_id in body.unit_ids:
             from .alert_rule_worker import _applicability
 
@@ -741,23 +947,36 @@ def create_simulation(tx, body):
                     }
                 )
                 continue
-            rows, truncated = observations(tx, unit_id, body.start_at, body.end_at)
+            rows, truncated = (
+                _simulation_inputs(
+                    lambda first, last, target=unit_id: observations(tx, target, first, last),
+                    context_starts["WATER"],
+                    body.end_at,
+                )
+                if "WATER" in sources
+                else ([], False)
+            )
             unavailable = set()
-            sources = {leaf["source"] for leaf in leaves(definition["condition"])}
             station_id = tx.resource("unit", unit_id)["station_id"] if sources - {"WATER"} else None
             if "WEATHER_OBSERVED" in sources:
                 from .alert_weather_observed import observed_inputs
 
-                observed = observed_inputs(tx, station_id, unit_id, body.start_at, body.end_at)
-                rows.extend(observed["items"])
-                if observed["has_more"]:
+                def read_observed(first, last, station=station_id, target=unit_id):
+                    value = observed_inputs(tx, station, target, first, last)
+                    return value["items"], value["has_more"]
+
+                observed, observed_truncated = _simulation_inputs(
+                    read_observed, context_starts["WEATHER_OBSERVED"], body.end_at
+                )
+                rows.extend(observed)
+                if observed_truncated:
                     unavailable.add("WEATHER_OBSERVED")
             if "WEATHER_FORECAST" in sources:
                 from .alert_weather import replay_inputs
 
                 forecasts = replay_inputs(tx, station_id, unit_id, body.start_at, body.end_at)
-                rows.extend(forecasts["items"])
-                if forecasts["has_more"]:
+                rows.extend(forecasts["items"][:2000])
+                if forecasts["has_more"] or len(forecasts["items"]) > 2000:
                     unavailable.add("WEATHER_FORECAST")
             # 窄RPC已证明采样时归属；历史换绑不应抹掉当时有效事实，质量/校准门仍保留。
             rows = [
@@ -769,71 +988,24 @@ def create_simulation(tx, body):
                 }
                 for row in rows
             ]
-            # 每个实际采样时点重放；评价不写正式state/events/outbox。
-            from .rule_engine import transition
-
-            state, segments = {}, []
-            final = {"truth": "UNKNOWN", "missing": ["NO_OBSERVATIONS"], "evidence": {}}
-            times = sorted(
-                {
-                    pond_alerts.instant(
-                        row.get("issued_at")
-                        if row.get("source") == "WEATHER_FORECAST"
-                        else row.get("observed_at")
-                    )
-                    for row in rows
-                    if pond_alerts.instant(
-                        row.get("issued_at")
-                        if row.get("source") == "WEATHER_FORECAST"
-                        else row.get("observed_at")
-                    )
-                    is not None
-                }
-            )
-            for at in times:
-                subset = [
-                    row
-                    for row in rows
-                    if pond_alerts.instant(
-                        row.get("issued_at")
-                        if row.get("source") == "WEATHER_FORECAST"
-                        else row.get("observed_at")
-                    )
-                    <= at
-                ]
-                final = _result(
-                    definition,
-                    subset,
-                    now=at,
-                    unit_id=unit_id,
-                    truncated=truncated,
-                    baselines=baseline_rows,
-                    unavailable_sources=unavailable,
-                )
-                state, changes = transition(
-                    state,
-                    final,
-                    now=at,
-                    effective_at=body.start_at,
-                    sustain_seconds=definition["sustain_seconds"],
-                    recovery_seconds=definition["recovery_seconds"],
-                    stale_after_seconds=definition["stale_after_seconds"],
-                )
-                segments.extend({"action": item, "at": at} for item in changes)
-            final = _result(
+            final, segments, evaluation_count = _simulation_replay(
                 definition,
                 rows,
-                now=body.end_at,
+                start_at=body.start_at,
+                end_at=body.end_at,
                 unit_id=unit_id,
                 truncated=truncated,
                 baselines=baseline_rows,
                 unavailable_sources=unavailable,
+                budget=budget,
             )
             unit_results.append(
                 {
                     "unit_id": unit_id,
                     "result": final,
                     "sample_count": len(rows),
+                    "evaluation_count": evaluation_count,
+                    "context_start_at": context_start,
                     "segments": segments,
                     "truncated": truncated or bool(unavailable),
                     "historical_attribution": True,

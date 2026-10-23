@@ -19,6 +19,7 @@
 - [x] 主任务最终PC配置编辑员GUI：正常密码会话重新选公司，无需点击预警直接进入规则库，没有最近作业403；空草稿“待完善条件”，仅编辑／版本，无生效／停用，见[截图](.local/rule-center-dev/pc-config-editor-initial-rule-library.png)。
 - [x] 主任务最终PC公司标准设置员GUI：仅standard_configure、生产读取被拒，密码登录／选公司即品种与阶段；可改owner创建标准、塘来源仍无权。填写原因并保存成功，正常DB回读catalog v3／NONE／原作者owner保留／合成lower4.2保持，正式事件／outbox0，见[回执](.local/rule-center-dev/pc-species-standard-save-receipt.json)及[截图](.local/rule-center-dev/pc-species-standard-only-saved.png)。不等于全页面／真机或真实鱼种安全值验收。
 - [x] 主任务已完成默认落点窄修前的PC仅气象配置权指定GUI：正常密码登录／选公司，仅baseA元数据目录，保存真实409坐标证明提示且输入保留、来源仍v0，无天气事实／正向绑定／外呼，见[截图](.local/rule-center-dev/pc-weather-config-only-dependency.png)。
+- [x] 当前假设试算时钟窄修：已复现有效旧预报持续不推进，现由有界边界堆处理起止／有效期／窗口／时段及纯预报持续／恢复，实测仍需新采样；各来源启动前文最多两段7天、总2000，新增evaluation_count／context_start_at，实际评价20000及总时段2000超限422。作者21新＋2既有试算=23项通过、74未选，ruff／diff-check通过；root极值溢出Medium已修，独立两边界窄复核H/M=0，最终独审／共享模块接入hash待主任务汇总。仅源码与合成测试，未跑PG／服务／HTTP／GUI，不回填旧报告；见[作者回执](.local/rule-center-dev/simulation-clock-author-tests.json)。
 - [ ] 完整动态目录、资料导入（capabilities=false）、as-was回放、角色管理及空间配对创建UI另列后续；两端均不能据底层算子存在称已能创建空间配对。
 - [ ] 真实天气、微信／真机、现场探头／异常恢复和端到端时延分别验收；未部署、未上传微信或正式发布。
 
