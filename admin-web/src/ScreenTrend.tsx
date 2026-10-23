@@ -10,13 +10,14 @@ const message=(e:unknown)=>e instanceof Error?e.message:'读取失败，请重�
 const sourceText=(v:unknown)=>({TEST_GENERATOR:'DEMO 演示数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
 const qualityText=(v:unknown)=>String(v)==='SUSPECT'?'':({GOOD:'质量标记良好',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
 const shortIdentifier=(value:unknown)=>{const id=display(value);return /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)?`${id.slice(0,8)}…${id.slice(-4)}`:id}
-const localTime=(v:unknown)=>{
+const localTime=(v:unknown,seconds=false)=>{
   if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return '时间待核验'
-  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v))
+  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:seconds?'2-digit':undefined,hour12:false}).format(new Date(v))
 }
 export default function Trend({demoStationId,slug,hours,observations,revision,metrics=[],channels=[],selectedKey,onSelectionChange,compact=false}:{demoStationId?:string;slug:string;hours:number;observations:Record<string,unknown>[];revision?:string;metrics?:Metric[];channels?:Channel[];selectedKey?:string;onSelectionChange?:(key:string)=>void;compact?:boolean}) {
   const [selection,setSelection]=useState(''),[rows,setRows]=useState<Record<string,unknown>[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[windowHours,setWindowHours]=useState(hours),[tooLarge,setTooLarge]=useState(false),[aggregated,setAggregated]=useState(false),[sampleCount,setSampleCount]=useState(0)
   const [page,setPage]=useState(1),[hoveredIndex,setHoveredIndex]=useState<number|null>(null)
+  const [valueMode,setValueMode]=useState<'mean'|'latest'>('mean')
   const generation=useRef(0)
   const lastIdentity=useRef('')
   const [updatedAt,setUpdatedAt]=useState('')
@@ -44,10 +45,18 @@ export default function Trend({demoStationId,slug,hours,observations,revision,me
   useEffect(()=>{if(selectedKey&&options.some(([id])=>id===selectedKey)){setSelection(selectedKey);void load(windowHours,selectedKey)}},[selectedKey,slug,revision])
   const loader=useRef(load);loader.current=load
   useEffect(()=>{if(!selection)return;const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void loader.current()},60000);return()=>clearInterval(timer)},[selection])
+  const instant=aggregated&&valueMode==='latest'
+  const latestAvailable=rows.length>0&&rows.every(row=>'latest_value' in row)
+  const rowValue=(row:Record<string,unknown>)=>instant?row.latest_value:row.value
+  const rowQuality=(row:Record<string,unknown>)=>instant?row.latest_quality??'MISSING':row.quality
+  const rowSources=(row:Record<string,unknown>)=>instant?(row.latest_source_type?sourceText(row.latest_source_type):'无有效观测'):Array.isArray(row.source_types)?row.source_types.map(sourceText).join('、')||'无有效观测':sourceText(row.source_type)
+  const sampleTime=(row:Record<string,unknown>)=>typeof row.latest_observed_at_ms==='number'?localTime(new Date(row.latest_observed_at_ms).toISOString(),true):'—'
+  const bucketMinutes=rows.length?(Number(rows[0].time_to_ms)-Number(rows[0].time_from_ms))/60000:0
+  const bucketLabel=Number.isFinite(bucketMinutes)&&bucketMinutes>=0.01?`${Number(bucketMinutes.toFixed(2))}分钟`:'段'
   const plotted=(selectedValid?rows:[]).map(r=>({
-    t:aggregated?(Number(r.time_from_ms)+Number(r.time_to_ms))/2:Date.parse(String(r.observed_at)),
-    v:r.invalidated===true||['BAD','MISSING'].includes(String(r.quality))||r.value==null||r.value===''?NaN:Number(r.value),
-    quality:String(r.quality??'UNKNOWN'),
+    t:aggregated?(instant&&typeof r.latest_observed_at_ms==='number'?r.latest_observed_at_ms:(Number(r.time_from_ms)+Number(r.time_to_ms))/2):Date.parse(String(r.observed_at)),
+    v:r.invalidated===true||['BAD','MISSING'].includes(String(rowQuality(r)))||rowValue(r)==null||rowValue(r)===''?NaN:Number(rowValue(r)),
+    quality:String(rowQuality(r)??'UNKNOWN'),
     row:r,
   })).filter(p=>Number.isFinite(p.t)).sort((a,b)=>a.t-b.t)
   const numeric=plotted.filter(p=>Number.isFinite(p.v))
@@ -66,7 +75,7 @@ export default function Trend({demoStationId,slug,hours,observations,revision,me
   const newestFirst=[...rows].sort((a,b)=>rowTime(b)-rowTime(a))
   const pageSize=10,pageCount=Math.max(1,Math.ceil(newestFirst.length/pageSize))
   const visibleRows=newestFirst.slice((page-1)*pageSize,page*pageSize)
-  const showQualityColumn=newestFirst.some(row=>qualityText(row.quality)!=='')
+  const showQualityColumn=newestFirst.some(row=>qualityText(rowQuality(row))!=='')
   const segments:string[][]=[]
   for(const point of plotted){if(!Number.isFinite(point.v)){segments.push([]);continue}if(!segments.length)segments.push([]);segments[segments.length-1].push(`${chartX(point.t)},${chartY(point.v)}`)}
   return <div className={`trend-content ${compact?'trend-compact':''}`}>
@@ -75,17 +84,18 @@ export default function Trend({demoStationId,slug,hours,observations,revision,me
       <label>趋势时间范围<select disabled={busy} value={windowHours} onChange={e=>{generation.current+=1;setRows([]);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value));setPage(1);setHoveredIndex(null)}}>{[1,6,24].map(value=><option key={value} value={value}>最近 {value} 小时</option>)}</select></label>
       <button disabled={busy||!selectedValid} onClick={()=>{void load()}}>查询历史</button>
     </div>
+    {aggregated&&rows.length>0&&<><div className="trend-value-mode" role="group" aria-label="历史数值显示方式"><span>显示方式</span><button type="button" aria-pressed={!instant} onClick={()=>{setValueMode('mean');setHoveredIndex(null)}}>均值</button><button type="button" aria-pressed={instant} disabled={!latestAvailable} onClick={()=>{setValueMode('latest');setHoveredIndex(null)}}>瞬时值</button></div><p className="trend-note" aria-live="polite">{instant?`每${bucketLabel}取最后一条有效采样，不做平均；图表和明细显示实际采样时间。`:`每${bucketLabel}内有效采样的平均值，不是某一次采样的瞬时值。`}{!latestAvailable&&' 当前历史接口尚未提供瞬时值。'}</p></>}
     {busy&&rows.length>0&&<p role="status">正在更新趋势 · 保留上次结果（{updatedAt}）</p>}{error&&<p role="alert">{error}{rows.length>0&&` · 当前显示上次结果（${updatedAt}）`}</p>}
     {tooLarge&&windowHours>1&&<button disabled={busy} onClick={()=>{void load(1)}}>改查最近 1 小时</button>}
-    {aggregated&&rows.length>0&&<details className="trend-method" open={!compact}><summary hidden={!compact}>数据说明 · {sampleCount} 条有效观测</summary><p className="trend-note">完整时间窗内 {sampleCount} 条有效观测，按 {rows.length} 个时间桶取均值；排除 {excludedCount} 条异常或非数值记录，缺口断线。</p></details>}
-    {numeric.length>0?<><div className="trend-stats" aria-label="所选通道趋势统计"><span>最新 <strong>{numeric.at(-1)!.v.toFixed(2)} {unit}</strong></span><span>最低 <strong>{minV.toFixed(2)} {unit}</strong></span><span>最高 <strong>{maxV.toFixed(2)} {unit}</strong></span><span>{aggregated?'有效样本':'可绘制观测'} <strong>{aggregated?sampleCount:numeric.length}</strong></span></div><div className="trend-chart-wrap" onMouseLeave={()=>setHoveredIndex(null)}><svg className="trend-chart" viewBox="0 0 620 240" role="img" aria-label="所选物理通道历史趋势">
+    {aggregated&&rows.length>0&&<details className="trend-method" open={!compact}><summary hidden={!compact}>数据说明 · {sampleCount} 条有效观测</summary><p className="trend-note">完整时间窗内 {sampleCount} 条有效观测，按 {rows.length} 个时间段{instant?'各取最后一条有效采样':'取均值'}；排除 {excludedCount} 条异常或非数值记录，缺口断线。</p></details>}
+    {numeric.length>0?<><div className="trend-stats" aria-label="所选通道趋势统计"><span>{aggregated&&!instant?'最近一段均值':'最新瞬时值'} <strong>{numeric.at(-1)!.v.toFixed(2)} {unit}</strong></span><span>{aggregated&&!instant?'最低均值':'最低瞬时值'} <strong>{minV.toFixed(2)} {unit}</strong></span><span>{aggregated&&!instant?'最高均值':'最高瞬时值'} <strong>{maxV.toFixed(2)} {unit}</strong></span><span>{aggregated?'有效样本':'可绘制观测'} <strong>{aggregated?sampleCount:numeric.length}</strong></span></div><div className="trend-chart-wrap" onMouseLeave={()=>setHoveredIndex(null)}><svg className="trend-chart" viewBox="0 0 620 240" role="img" aria-label="所选物理通道历史趋势">
       {[axisMax,(axisMax+axisMin)/2,axisMin].map((tick,index)=><g key={index}><line className="trend-chart-grid" x1="62" x2="592" y1={28+index*80} y2={28+index*80}/><text x="4" y={32+index*80} fill="currentColor" fontSize="11">{tick.toFixed(2)}</text></g>)}
       <path d="M62 28 V188 H592" stroke="currentColor" fill="none" opacity=".35"/>
       {segments.filter(segment=>segment.length>1).map((segment,index)=><polyline className="trend-chart-line" key={index} points={segment.join(' ')}/>)}
       {hovered&&<><line className="trend-crosshair" x1={chartX(hovered.t)} x2={chartX(hovered.t)} y1="28" y2="188"/><line className="trend-crosshair" x1="62" x2={chartX(hovered.t)} y1={chartY(hovered.v)} y2={chartY(hovered.v)}/></>}
-      {numeric.map((point,index)=><circle className="trend-point" data-quality={point.quality==='SUSPECT'?undefined:point.quality} key={`${point.t}-${index}`} cx={chartX(point.t)} cy={chartY(point.v)} r={hoveredIndex===index?7:4.5} tabIndex={0} aria-label={[aggregated?localTime(new Date(Number(point.row.time_from_ms)).toISOString()):localTime(new Date(point.t).toISOString()),point.v.toFixed(2)+' '+unit,qualityText(point.quality)].filter(Boolean).join('，')} onMouseEnter={()=>setHoveredIndex(index)} onFocus={()=>setHoveredIndex(index)} onBlur={()=>setHoveredIndex(null)}/>)}
+      {numeric.map((point,index)=><circle className="trend-point" data-quality={point.quality==='SUSPECT'?undefined:point.quality} key={`${point.t}-${index}`} cx={chartX(point.t)} cy={chartY(point.v)} r={hoveredIndex===index?7:4.5} tabIndex={0} aria-label={[aggregated&&!instant?localTime(new Date(Number(point.row.time_from_ms)).toISOString()):localTime(new Date(point.t).toISOString(),true),point.v.toFixed(2)+' '+unit,qualityText(point.quality)].filter(Boolean).join('，')} onMouseEnter={()=>setHoveredIndex(index)} onFocus={()=>setHoveredIndex(index)} onBlur={()=>setHoveredIndex(null)}/>)}
       <text x="62" y="222" fill="currentColor" fontSize="11">{localTime(new Date(first).toISOString())}</text><text x="490" y="222" fill="currentColor" fontSize="11">{localTime(new Date(last).toISOString())}</text>
-    </svg>{hovered&&<div className="trend-tooltip" style={chartX(hovered.t)>365?{left:12}:{right:12}}><strong>{aggregated?`时间桶 ${localTime(new Date(Number(hovered.row.time_from_ms)).toISOString())}–${localTime(new Date(Number(hovered.row.time_to_ms)).toISOString())}`:`采样 ${localTime(new Date(hovered.t).toISOString())}`}</strong><strong>{hovered.v.toFixed(2)} {unit}</strong><span>{[qualityText(hovered.quality),Array.isArray(hovered.row.source_types)?hovered.row.source_types.map(sourceText).join('、'):sourceText(hovered.row.source_type)].filter(Boolean).join(' · ')}</span>{aggregated&&<span>样本 {display(hovered.row.sample_count)} · 区间 {display(hovered.row.minimum)}–{display(hovered.row.maximum)} {unit}</span>}</div>}</div></>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>异常或作废观测不会绘入曲线；缺失值不补造</small></div>}
-    {selectedValid&&rows.length>0&&<details className="trend-details"><summary>查看观测明细（{rows.length} 条，最新在前）</summary><table><thead><tr><th>采样或桶起始（北京时间）</th><th>数值 / 均值</th><th>桶内最小 / 最大</th><th>样本数</th>{showQualityColumn&&<th>质量</th>}<th>来源</th></tr></thead><tbody>{visibleRows.map((r,i)=><tr key={`${rowTime(r)}-${i}`}><td>{typeof r.time_from_ms==='number'?localTime(new Date(r.time_from_ms).toISOString()):localTime(r.observed_at)}</td><td>{display(r.value)}</td><td>{r.minimum!=null||r.maximum!=null?`${display(r.minimum)} / ${display(r.maximum)}`:'—'}</td><td>{display(r.sample_count??1)}</td>{showQualityColumn&&<td>{qualityText(r.quality)}</td>}<td>{Array.isArray(r.source_types)?r.source_types.map(sourceText).join('、')||'无有效观测':sourceText(r.source_type)}</td></tr>)}</tbody></table><div className="trend-pagination"><span>第 {page} / {pageCount} 页 · 每页 {pageSize} 条</span><button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><button type="button" disabled={page===pageCount} onClick={()=>setPage(p=>p+1)}>下一页</button></div></details>}
+    </svg>{hovered&&<div className="trend-tooltip" style={chartX(hovered.t)>365?{left:12}:{right:12}}><strong>{aggregated&&!instant?`时间段 ${localTime(new Date(Number(hovered.row.time_from_ms)).toISOString())}–${localTime(new Date(Number(hovered.row.time_to_ms)).toISOString())}`:`采样 ${localTime(new Date(hovered.t).toISOString(),true)}`}</strong><strong>{aggregated&&!instant?'均值':'瞬时值'} {hovered.v.toFixed(2)} {unit}</strong><span>{[qualityText(hovered.quality),rowSources(hovered.row)].filter(Boolean).join(' · ')}</span>{aggregated&&<span>段内样本 {display(hovered.row.sample_count)} · 区间 {display(hovered.row.minimum)}–{display(hovered.row.maximum)} {unit}</span>}</div>}</div></>:<div className="trend-empty">{busy?'正在读取历史…':selection?'尚无可绘制历史观测':'选择一个本站通道查看趋势'}<small>异常或作废观测不会绘入曲线；缺失值不补造</small></div>}
+    {selectedValid&&rows.length>0&&<details className="trend-details"><summary>查看观测明细（{rows.length} 条，最新在前）</summary><table><thead><tr><th>{aggregated&&!instant?'时间段（北京时间）':'采样时间（北京时间）'}</th><th>{aggregated&&!instant?'均值':'瞬时值'}</th><th>段内最小 / 最大</th><th>{aggregated?'段内有效样本':'样本数'}</th>{showQualityColumn&&<th>质量</th>}<th>来源</th></tr></thead><tbody>{visibleRows.map((r,i)=><tr key={`${rowTime(r)}-${i}`}><td>{aggregated?instant?sampleTime(r):`${localTime(new Date(Number(r.time_from_ms)).toISOString())}–${localTime(new Date(Number(r.time_to_ms)).toISOString())}`:localTime(r.observed_at,true)}</td><td>{display(rowValue(r))}</td><td>{r.minimum!=null||r.maximum!=null?`${display(r.minimum)} / ${display(r.maximum)}`:'—'}</td><td>{display(r.sample_count??1)}</td>{showQualityColumn&&<td>{qualityText(rowQuality(r))}</td>}<td>{rowSources(r)}</td></tr>)}</tbody></table><div className="trend-pagination"><span>第 {page} / {pageCount} 页 · 每页 {pageSize} 条</span><button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><button type="button" disabled={page===pageCount} onClick={()=>setPage(p=>p+1)}>下一页</button></div></details>}
   </div>
 }

@@ -185,7 +185,15 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         )
     assert isinstance(deadline.value.__cause__, QueryCanceled)
     channel = next(c for c in reader.catalog(station_record) if c["channel_id"] == "temperature-1")
-    result = reader.summary(station_record, channel, start_ms, end_ms, 48)
+    # The pre-008 reference intentionally scans other streams; runtime reads still use 5 seconds.
+    result = config_repo.repository._protected_rpc(
+        "station.read",
+        "SELECT admin_rpc.screen_channel_summary(%s::uuid,%s::uuid,%s,%s,%s,%s)",
+        (station, gateway, channel["channel_id"], start_ms, end_ms, 48),
+        organization_id=station_record.organization_id,
+        station_id=station,
+        statement_timeout_ms=30_000,
+    )
     assert len(result) == 48
     assert sum(item["sample_count"] for item in result) == 1202
     assert sum(item["excluded_count"] for item in result) == 1
@@ -224,6 +232,76 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
             == indexes
         )
     assert reader.summary(station_record, channel, start_ms, end_ms, 48) == result
+    with psycopg.connect(db[0]) as owner:
+        _migration(owner, "sql/postgresql/screens/009_channel_summary_latest.sql")
+        _migration(owner, "sql/postgresql/screens/009_channel_summary_latest.sql")
+        assert (
+            owner.execute(
+                "SELECT proowner,proacl,prosecdef,proconfig FROM pg_proc "
+                "WHERE oid='admin_rpc.screen_channel_summary("
+                "uuid,uuid,text,bigint,bigint,integer)'::regprocedure"
+            ).fetchone()
+            == before
+        )
+        assert (
+            owner.execute(
+                "SELECT indexname,indexdef FROM pg_indexes "
+                "WHERE schemaname='iot' AND tablename='channel_ingest' ORDER BY indexname"
+            ).fetchall()
+            == indexes
+        )
+    extended = reader.summary(station_record, channel, start_ms, end_ms, 48)
+    latest_fields = {"latest_value", "latest_observed_at_ms", "latest_quality", "latest_source_type"}
+    assert [{k: v for k, v in bucket.items() if k not in latest_fields} for bucket in extended] == result
+    assert extended[0]["latest_value"] == 20
+    assert extended[0]["latest_observed_at_ms"] == start_ms + 29 * 15_000
+    assert extended[36]["maximum"] == 30 and extended[36]["latest_value"] == 20
+    # Storage order must not promote the older late-arrival sample.
+    assert extended[37]["latest_observed_at_ms"] == start_ms + 1139 * 15_000
+    assert all(extended[-1][field] is None for field in latest_fields)
+    with psycopg.connect(db[0]) as owner:
+        for index, (offset, value, quality, source) in enumerate(
+            (
+                (-700_000, 0, "GOOD", "DEVICE"),
+                (-400_000, 9, "GOOD", "DEVICE"),
+                (-300_000, 0, "GOOD", "MANUAL"),
+                (-300_000, 1.25, "SUSPECT", "DEVICE"),
+                (-200_000, 999, "BAD", "DEVICE"),
+                (-100_000, "not numeric", "GOOD", "DEVICE"),
+            )
+        ):
+            observed_ms = end_ms + offset
+            # Earlier observed time has later storage time; equal observed times use storage order.
+            storage_ms = end_ms + (600_000 if index == 1 else 500_000 + index * 1_000)
+            frozen = late | {
+                "observed_at_ms": observed_ms,
+                "value": value,
+                "quality": quality,
+                "source_type": source,
+            }
+            owner.execute(
+                "INSERT INTO iot.channel_ingest(gateway_id,station_id,message_id,payload_hash,"
+                "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state) "
+                "VALUES(%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED')",
+                (
+                    gateway,
+                    station,
+                    f"latest-{index}",
+                    "a" * 64,
+                    Jsonb(frozen),
+                    hashlib.sha256(f"{gateway}:temperature-1:1".encode()).hexdigest(),
+                    storage_ms,
+                    observed_ms,
+                ),
+            )
+    extended = reader.summary(station_record, channel, start_ms, end_ms, 48)
+    assert extended[-2]["latest_value"] == 0
+    assert extended[-1]["latest_value"] == 1.25
+    assert extended[-1]["latest_observed_at_ms"] == end_ms - 300_000
+    assert extended[-1]["latest_quality"] == "SUSPECT"
+    assert extended[-1]["latest_source_type"] == "DEVICE"
+    assert extended[-1]["sample_count"] == 3 and extended[-1]["excluded_count"] == 2
+    assert extended[-1]["value"] == 3.4167
     with psycopg.connect(db[0]) as owner:
         owner.execute("SET LOCAL SESSION AUTHORIZATION huahai_admin_login")
         owner.execute(

@@ -42,8 +42,14 @@ def db(request):
     paths += [
         p
         for p in sorted((root / "sql/postgresql/migrations").glob("*.sql"))
-        # 026依赖模板和大屏目录，由对应功能夹具在装好依赖后执行。
-        if not p.name.endswith("_rollback.sql") and p.name != "026_water_sensor_channels.sql"
+        # Feature fixtures load 026/027/028 after their template/screen/phone prerequisites.
+        if not p.name.endswith("_rollback.sql")
+        and p.name
+        not in {
+            "026_water_sensor_channels.sql",
+            "027_admin_direct_role_assignment.sql",
+            "028_unified_user_onboarding.sql",
+        }
     ]
     paths += sorted((root / "sql/postgresql/mqtt").glob("*.sql"))
     with psycopg.connect(owner_dsn) as c:

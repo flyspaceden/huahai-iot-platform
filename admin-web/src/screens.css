@@ -190,6 +190,10 @@
 .trend-toolbar label{min-width:0;flex:1 1 180px;color:var(--screen-ink);font-size:13px;font-weight:600}
 .trend-toolbar select{width:100%;min-width:0}
 .trend-toolbar span{font-size:11px;color:var(--screen-muted)}
+.trend-value-mode{display:flex;align-items:center;gap:6px;margin:10px 0;flex-wrap:wrap;font-size:12px;color:var(--screen-muted)}
+.trend-value-mode button{min-height:36px;padding:6px 14px;border:1px solid var(--screen-line);border-radius:5px;background:var(--screen-field);color:var(--screen-ink)}
+.trend-value-mode button[aria-pressed=true]{background:var(--screen-accent);color:var(--screen-panel);border-color:var(--screen-accent);font-weight:650}
+.trend-value-mode button:focus-visible{outline:2px solid var(--screen-accent);outline-offset:3px}
 .screen-view input,.screen-view select{background:var(--screen-field);color:var(--screen-ink);border-color:var(--screen-line);font-size:12px}
 .screen-view button{background:var(--screen-chip);color:var(--screen-ink);border-color:var(--screen-line)}
 .trend-chart-wrap{position:relative;margin:12px 0 4px;padding:10px 12px 4px;border:1px solid var(--screen-line);border-radius:7px;background:var(--screen-field)}

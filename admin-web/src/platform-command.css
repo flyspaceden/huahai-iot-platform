@@ -60,6 +60,7 @@
 .screens-shell .platform-command .trend-toolbar{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto;align-items:end;gap:8px}
 .screens-shell .platform-command .trend-toolbar label{min-width:0;font-size:11px;display:grid;gap:5px}
 .screens-shell .platform-command .trend-toolbar select{font-size:12px}
+.screens-shell .platform-command .trend-value-mode button[aria-pressed=true]{background:var(--pc-green);color:var(--pc-panel);border-color:var(--pc-green);font-weight:650}
 .screens-shell .platform-command .trend-note{color:var(--pc-muted);font-size:11px;line-height:1.6;margin:10px 0}
 .screens-shell .platform-command .trend-content>p[role]{font-size:12px;color:var(--pc-amber);margin:10px 0}
 .screens-shell .platform-command .trend-details{overflow:auto;color:var(--pc-muted);font-size:12px}

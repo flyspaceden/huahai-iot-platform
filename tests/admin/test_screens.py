@@ -255,8 +255,7 @@ def test_resource_and_config_injection_rejected(env):
         c.patch(
             P + "/stations/a1/screen-draft",
             json={"expected_version": 0, "config": config | {"logo_url": "https://evil"}},
-        ).status_code
-        == 422
+        ).status_code == 422
     )
     assert (
         c.patch(
@@ -396,7 +395,8 @@ def test_actual_tdengine_raw_projection_is_rendered(env):
                 "time_to": NOW.isoformat(),
                 "buckets": 48,
             },
-        ).status_code == 422
+        ).status_code
+        == 422
     )
     assert (
         c.post(P + "/stations/a1/screen-preview").json()["data"]["snapshot"]["observations"][0]["value"]
@@ -492,8 +492,15 @@ def test_v2_channel_identity_and_reported_revision_filter(env):
     assert [r["value"] for r in series.json()["data"]["items"]] == [20]
     assert c.get(P + "/screens/a1/series", params=params | {"gateway_id": "other"}).status_code == 404
     reader.summary_items = [
-        {"bucket_index": index, "value": 20 if index == 0 else None,
-         "sample_count": 1200 if index == 0 else 0}
+        {
+            "bucket_index": index,
+            "value": 20 if index == 0 else None,
+            "latest_value": 21 if index == 0 else None,
+            "latest_observed_at_ms": int(NOW.timestamp() * 1000) - 1 if index == 0 else None,
+            "latest_quality": "GOOD" if index == 0 else None,
+            "latest_source_type": "DEVICE" if index == 0 else None,
+            "sample_count": 1200 if index == 0 else 0,
+        }
         for index in range(48)
     ]
     summary = c.get(P + "/screens/a1/series", params=params | {"buckets": 48})
@@ -501,6 +508,8 @@ def test_v2_channel_identity_and_reported_revision_filter(env):
     assert summary.json()["data"]["aggregated"] is True
     assert summary.json()["data"]["sample_count"] == 1200
     assert len(summary.json()["data"]["items"]) == 48
+    assert summary.json()["data"]["items"][0]["latest_value"] == 21
+    assert summary.json()["data"]["items"][0]["value"] == 20
     assert reader.summary_requests == [("a1", "g", "one", 48)]
     assert (
         c.get(P + "/screens/a1/series", params=params | {"gateway_id": "other", "buckets": 48})
