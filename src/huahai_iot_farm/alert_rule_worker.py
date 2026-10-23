@@ -59,6 +59,8 @@ def _matched_sources(tx, unit_id, definition):
 
 
 def _requires_forecast(result):
+    if type(result.get("requires_forecast")) is bool:
+        return result["requires_forecast"]
     return any(
         row.get("condition", {}).get("source") == "WEATHER_FORECAST"
         for row in center.supporting_results(result)
@@ -83,6 +85,12 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
             )
         return
     kind = "FORECAST" if _requires_forecast(result) else "RULE"
+    observed_at = pond_alerts.instant(
+        (result.get("forecast_issued_at") or result.get("observed_at"))
+        if kind == "FORECAST"
+        else (result.get("clock_at") if result.get("clock_mode") == "OBSERVATION" else None)
+        or result.get("observed_at")
+    )
     previous_event_id = None
     if old and old["alert_type"] != kind:
         previous_event_id = old["event_id"]
@@ -100,7 +108,8 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
         old = None
     if old:
         old = tx.one(
-            "UPDATE farm.pond_alert_events SET evidence=evidence||%s,updated_at=%s,revision=revision+1 "
+            "UPDATE farm.pond_alert_events SET evidence=evidence||%s,"
+            "observed_at=%s,updated_at=%s,revision=revision+1 "
             "WHERE organization_id=%s AND event_id=%s RETURNING *",
             (
                 Jsonb(
@@ -111,6 +120,7 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
                         }
                     )
                 ),
+                observed_at,
                 now,
                 tx.org,
                 old["event_id"],
@@ -163,7 +173,7 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
             "test_only": False,
             "evidence": Jsonb(evidence),
             "triggered_at": now,
-            "observed_at": pond_alerts.instant(result.get("observed_at")),
+            "observed_at": observed_at,
             "updated_at": now,
         },
     )

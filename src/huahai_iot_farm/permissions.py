@@ -277,7 +277,7 @@ def route_permission(path, method):
         return "members.responsibility_manage"
     if resource == "overview-settings":
         return "overview.configure" if write else None
-    if resource in {"alert-overview", "alert-rules", "alert-baselines", "alert-simulations"}:
+    if resource in {"alert-overview", "alert-rules", "alert-baselines", "alert-simulations", "weather-source-options"}:
         # 各域动作独立，在业务事务内重验，不能由旧read路由放大。
         return None
     if resource == "alert-center":
@@ -299,7 +299,11 @@ def route_permission(path, method):
             return "members.scope_manage"
         return "members." + ("update" if write else "read")
     if resource == "stations":
-        if p[-1] in {"weather", "weather-sources", "weather-forecast"}:
+        if p[-1] == "weather-sources":
+            return None
+        if len(p) > 2 and p[-2:] == ["weather-forecast", "refresh"] and write:
+            return None
+        if p[-1] in {"weather", "weather-forecast"}:
             return "iot.weather.read"
         if p[-1] == "settings" and write:
             return "structure.station.configure"

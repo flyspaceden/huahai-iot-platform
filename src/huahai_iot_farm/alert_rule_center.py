@@ -441,30 +441,43 @@ def check(tx, rule_id, body):
     }
 
 
-def _audit(tx, kind, before, body):
-    # 审计仍进入现有事后复核记录，配置更正只允许作者、负责人或指定复核人。
-    return species_alerts._revision(tx, kind, before, body)
-
-
-def _action_audit(tx, kind, before, body):
-    # 生效/确认依显式动作授权，仍写原事后复核记录；不改变草稿或通用记录更正权限。
-    require(tx, {"COMPANY_ALERT_RULE": RULE_ACTIVATE, "ALERT_BASELINE": "iot.alert_baselines.confirm"}[kind])
-    old = tx.one(
-        "SELECT * FROM farm.business_records WHERE organization_id=%s AND record_id=%s FOR UPDATE",
-        (tx.org, before["record_id"]),
+def _audit(tx, kind, before, body, *, action=False):
+    # 仅三类新配置按已授权动作跨作者修改，服务端固定免复核；普通业务审计不走此入口。
+    edit_permissions = {
+        "COMPANY_ALERT_RULE": RULE_EDIT,
+        "ALERT_BASELINE": "iot.alert_baselines.edit",
+        "ALERT_WEATHER_SOURCE": "iot.weather.configure",
+    }
+    action_permissions = {
+        "COMPANY_ALERT_RULE": RULE_ACTIVATE,
+        "ALERT_BASELINE": "iot.alert_baselines.confirm",
+    }
+    require(tx, (action_permissions if action else edit_permissions)[kind])
+    old = (
+        tx.one(
+            "SELECT * FROM farm.business_records WHERE organization_id=%s AND record_id=%s FOR UPDATE",
+            (tx.org, before["record_id"]),
+        )
+        if before and before.get("record_id")
+        else None
     )
-    if not old or old["record_kind"] != kind:
+    if before and (not old or old["record_kind"] != kind):
         fail("DEPENDENCY_NOT_READY", "配置审计记录不完整，请重新读取", 409)
     record_id, revision = tx.new_revision(
         kind,
         datetime.now(UTC),
         body.model_dump(mode="json"),
         old=old,
-        record_id=old["record_id"],
-        operation="CORRECT",
+        record_id=old["record_id"] if old else None,
+        operation="CORRECT" if old else "CREATE",
         reason=body.reason,
+        no_review=True,
     )
     return record_id, revision, tx.finish(record_id, revision)
+
+
+def _action_audit(tx, kind, before, body):
+    return _audit(tx, kind, before, body, action=True)
 
 
 def _history(tx, row, body, revision):
@@ -579,6 +592,26 @@ def observations(tx, unit_id, start_at, end_at):
 def supporting_results(result):
     if result.get("truth") != "TRUE":
         return []
+    if "supporting_paths" in result:
+        paths = result["supporting_paths"]
+        if not isinstance(paths, list) or not paths:
+            fail("DEPENDENCY_NOT_READY", "成立条件缺少可核对的判断证明路径", 503)
+        leaves = []
+        for path in paths:
+            node = result
+            if not isinstance(path, list):
+                fail("DEPENDENCY_NOT_READY", "判断证明路径不符合合同", 503)
+            for index in path:
+                children = node.get("children")
+                if type(index) is not int or not isinstance(children, list) or not 0 <= index < len(children):
+                    fail("DEPENDENCY_NOT_READY", "判断证明路径无法对应原条件", 503)
+                node = children[index]
+                if not isinstance(node, dict) or node.get("truth") != "TRUE":
+                    fail("DEPENDENCY_NOT_READY", "判断证明路径引用了未成立的条件", 503)
+            if node.get("condition", {}).get("op") != "compare" or node.get("truth") != "TRUE":
+                fail("DEPENDENCY_NOT_READY", "判断证明路径未对应成立的比较条件", 503)
+            leaves.append(node)
+        return leaves
     condition = result.get("condition", {})
     if condition.get("op") == "compare":
         return [result]
@@ -633,15 +666,32 @@ def _result(
     )
     if unavailable:
         result.setdefault("missing", []).append("部分来源样本超过上限，未使用不完整窗口")
-    used = {
-        str(item.get("event_id"))
-        for leaf in supporting_results(result)
-        for group in leaf.get("evidence", [])
-        for item in group.get("inputs", [])
-    }
+    if "supporting_input_indices" in result:
+        indices = result["supporting_input_indices"]
+        if not isinstance(indices, list) or (result.get("truth") in {"TRUE", "FALSE"} and not indices):
+            fail("DEPENDENCY_NOT_READY", "判断证明缺少可核对的输入索引", 503)
+        if any(type(index) is not int or not 0 <= index < len(available_rows) for index in indices):
+            fail("DEPENDENCY_NOT_READY", "判断证明输入索引超出实际输入范围", 503)
+        if result.get("truth") == "TRUE" and "supporting_paths" in result:
+            supporting_results(result)
+        selected_rows = [available_rows[index] for index in indices]
+    else:
+        used = set()
+        for leaf in supporting_results(result):
+            if isinstance(leaf.get("values"), list):
+                inputs = [
+                    item
+                    for value in leaf["values"]
+                    if value.get("truth") == "TRUE"
+                    for item in value.get("inputs", [])
+                ]
+            else:
+                inputs = leaf.get("evidence", [])
+            used.update(str(item["event_id"]) for item in inputs if item.get("event_id") is not None)
+        selected_rows = [row for row in available_rows if str(row.get("event_id")) in used]
     versions = {}
-    for row in rows:
-        if str(row.get("event_id")) not in used or row.get("source_version") is None:
+    for row in selected_rows:
+        if row.get("source_version") is None:
             continue
         value = {
             key: row[key]
@@ -837,8 +887,17 @@ def simulations(tx, simulation_id=None):
     return {"items": rows}
 
 
+def _read_baselines(tx):
+    if not tx.is_company_permission_owner() and not tx.permissions() & {
+        "iot.alert_baselines.read",
+        "iot.alert_baselines.edit",
+        "iot.alert_baselines.confirm",
+    }:
+        tx.require("iot.alert_baselines.read")
+
+
 def baselines(tx):
-    require(tx, "iot.alert_baselines.read")
+    _read_baselines(tx)
     available_units = _units(tx)
     units = [row["unit_id"] for row in available_units]
     return {
@@ -952,7 +1011,7 @@ def _baseline_history(tx, row, revision, reason):
 
 
 def baseline_versions(tx, baseline_id):
-    require(tx, "iot.alert_baselines.read")
+    _read_baselines(tx)
     _baseline(tx, baseline_id)
     return {
         "items": tx.all(

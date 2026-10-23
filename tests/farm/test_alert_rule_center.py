@@ -101,10 +101,17 @@ class Tx:
 
     def new_revision(self, kind, when, payload, **kwargs):
         self.last_revision = {"kind": kind, "payload": payload, **kwargs}
-        return kwargs["record_id"], {"revision_id": uuid4(), "revision_no": 2}
+        return kwargs.get("record_id") or uuid4(), {
+            "revision_id": uuid4(),
+            "revision_no": 2 if kwargs.get("old") else 1,
+        }
 
     def finish(self, record_id, revision):
-        return {"record_id": record_id, "revision": revision["revision_no"], "review_status": "PENDING"}
+        return {
+            "record_id": record_id,
+            "revision": revision["revision_no"],
+            "review_status": "NONE" if self.last_revision.get("no_review") else "PENDING",
+        }
 
     def execute(self, sql, params=()):
         self.writes.append((str(sql), params))
@@ -121,12 +128,8 @@ class Tx:
 
 
 @pytest.fixture
-def tx(monkeypatch):
-    result = Tx()
-    monkeypatch.setattr(
-        c, "_audit", lambda *args: (uuid4(), {"revision_id": uuid4()}, {"record_id": uuid4(), "revision": 1})
-    )
-    return result
+def tx():
+    return Tx()
 
 
 def test_new_actions_do_not_silently_inherit_legacy_role_permissions():
@@ -564,9 +567,9 @@ def test_activate_permission_can_publish_another_authors_scoped_draft_and_keeps_
         c.RuleAction(client_command_id=uuid4(), expected_version=1, reason="独立生效权"),
         enabled=True,
     )
-    assert active["status"] == "ENABLED" and active["review_status"] == "PENDING"
+    assert active["status"] == "ENABLED" and active["review_status"] == "NONE"
     assert tx.last_revision["operation"] == "CORRECT"
-    assert "no_review" not in tx.last_revision
+    assert tx.last_revision["no_review"] is True
     with pytest.raises(FarmError):
         c.save(
             tx,
@@ -589,6 +592,6 @@ def test_explicit_confirm_permission_uses_existing_revision_chain_without_author
         before,
         c.RuleAction(client_command_id=uuid4(), expected_version=1, reason="人工确认"),
     )[2]
-    assert receipt["review_status"] == "PENDING"
+    assert receipt["review_status"] == "NONE"
     with pytest.raises(FarmError):
         c.require(tx, "iot.alert_baselines.edit")

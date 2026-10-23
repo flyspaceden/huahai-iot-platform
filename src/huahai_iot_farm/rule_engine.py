@@ -26,6 +26,7 @@ STATISTICS = frozenset(
 )
 COMPARISONS = frozenset({"LT", "LTE", "GT", "GTE"})
 MAX_NODES, MAX_DEPTH, MAX_OBSERVATIONS = 64, 6, 10000
+MAX_CLOCK_PROOFS = 64
 
 
 def number(value):
@@ -289,10 +290,95 @@ def evaluate_condition(
     if not isinstance(observations, (list, tuple)) or len(observations) > MAX_OBSERVATIONS:
         return _unknown("输入数量超出支持范围", node)
     baselines = baselines or {}
+    row_indices = {id(row): index for index, row in enumerate(observations) if isinstance(row, dict)}
 
-    def visit(item):
+    def merge_proofs(parts):
+        times = sorted({value for part in parts for value in part["measurement_times"]})
+        deadlines = [instant(part["clock_valid_until"]) for part in parts if part["clock_valid_until"]]
+        publications = [instant(part["forecast_issued_at"]) for part in parts if part["forecast_issued_at"]]
+        return {
+            "measurement_times": times,
+            "clock_valid_until": min(deadlines).isoformat() if deadlines else None,
+            "forecast_issued_at": max(publications).isoformat() if publications else None,
+            "supporting_paths": [
+                list(path)
+                for path in sorted(
+                    {tuple(path) for part in parts for path in part.get("supporting_paths", [])}
+                )
+            ],
+            "supporting_input_indices": sorted(
+                {index for part in parts for index in part.get("supporting_input_indices", [])}
+            ),
+        }
+
+    def proofs_for(children, *, require_all, alignment=None):
+        proofs = (
+            [
+                {
+                    "measurement_times": [],
+                    "clock_valid_until": None,
+                    "forecast_issued_at": None,
+                    "supporting_paths": [],
+                    "supporting_input_indices": [],
+                }
+            ]
+            if require_all
+            else []
+        )
+        for child in children:
+            candidates = (
+                (merge_proofs([left, right]) for left in proofs for right in child["clock_certificates"])
+                if require_all
+                else iter([*proofs, *child["clock_certificates"]])
+            )
+            distinct = {}
+            for proof in candidates:
+                times = [instant(value) for value in proof["measurement_times"]]
+                if alignment is not None and times and (max(times) - min(times)).total_seconds() > alignment:
+                    continue
+                distinct[_fingerprint(proof)] = proof
+                if len(distinct) > MAX_CLOCK_PROOFS:
+                    return None
+            proofs = list(distinct.values())
+        return proofs
+
+    def proof_clock(proofs):
+        if not proofs:
+            return {
+                "clock_mode": "OBSERVATION",
+                "clock_at": None,
+                "clock_valid_until": None,
+                "measurement_times": [],
+                "forecast_issued_at": None,
+                "requires_forecast": False,
+                "clock_certificates": [],
+                "supporting_paths": [],
+                "supporting_input_indices": [],
+            }
+
+        def preference(proof):
+            measured = [instant(value) for value in proof["measurement_times"]]
+            return (
+                bool(measured),
+                min(measured) if measured else now,
+                instant(proof["clock_valid_until"])
+                if proof["clock_valid_until"]
+                else datetime.max.replace(tzinfo=UTC),
+            )
+
+        chosen = max(proofs, key=preference)
+        measured = [instant(value) for value in chosen["measurement_times"]]
+        return {
+            **chosen,
+            "clock_certificates": proofs,
+            "clock_mode": "OBSERVATION" if measured else "FORECAST_VALIDITY",
+            "clock_at": (min(measured) if measured else now).isoformat(),
+            "requires_forecast": chosen["forecast_issued_at"] is not None,
+        }
+
+    def visit(item, path=()):
         if item["op"] in {"all", "any"}:
-            children = [visit(child) for child in item["conditions"]]
+            children = [visit(child, (*path, index)) for index, child in enumerate(item["conditions"])]
             states = [child["truth"] for child in children]
             truth = (
                 ("FALSE" if "FALSE" in states else "TRUE" if all(s == "TRUE" for s in states) else "UNKNOWN")
@@ -307,13 +393,22 @@ def evaluate_condition(
             )
             deciding = [c for c in children if c["truth"] == ("TRUE" if truth == "TRUE" else "FALSE")]
             times = [instant(c["observed_at"]) for c in deciding if c.get("observed_at")]
+            require_all = (item["op"] == "all") == (truth == "TRUE")
             missing = [message for c in children for message in c.get("missing", [])]
-            if (
-                item["op"] == "all"
-                and truth == "TRUE"
-                and times
-                and (max(times) - min(times)).total_seconds() > item["alignment_seconds"]
-            ):
+            # OR的可选依据留给外层组合，不能把所有真分支强算成同时必需。
+            proofs = (
+                proofs_for(
+                    deciding,
+                    require_all=require_all,
+                    alignment=item["alignment_seconds"] if item["op"] == "all" and truth == "TRUE" else None,
+                )
+                if truth != "UNKNOWN"
+                else []
+            )
+            if proofs is None:
+                truth = "UNKNOWN"
+                missing.append("组合条件的可选依据过多，请拆分规则")
+            elif not proofs and truth != "UNKNOWN":
                 truth = "UNKNOWN"
                 missing.append("组合条件采样时间不匹配")
             evidence = [entry for c in children for entry in c.get("evidence", [])]
@@ -328,8 +423,9 @@ def evaluate_condition(
                 "evidence": evidence,
                 "observed_at": basis.isoformat() if basis and truth != "UNKNOWN" else None,
                 "input_fingerprint": _fingerprint([c.get("input_fingerprint") for c in children]),
+                **proof_clock(proofs),
             }
-        return leaf(item)
+        return leaf(item, path)
 
     def matching(item, *, reference=False):
         point = item.get("reference_point_id" if reference else "point_id")
@@ -381,7 +477,7 @@ def evaluate_condition(
             rows.append((at, value, row))
         return sorted(rows, key=lambda row: row[0])
 
-    def leaf(item):
+    def leaf(item, path):
         rows = matching(item)
         if not rows:
             return _unknown("缺少有效且归属明确的所选指标数据", item)
@@ -419,7 +515,12 @@ def evaluate_condition(
             if value is None:
                 failures.append("最新读数的质量、校准或数值待核")
                 continue
-            if (now - basis_at).total_seconds() > stale_after_seconds:
+            age = (now - basis_at).total_seconds()
+            if (
+                age > stale_after_seconds
+                or item["source"] == "WEATHER_FORECAST"
+                and age == stale_after_seconds
+            ):
                 failures.append("所选测点数据已过期")
                 continue
             stat = item["statistic"]
@@ -537,11 +638,16 @@ def evaluate_condition(
                     "event_id": r[2].get("event_id"),
                     "unit_id": r[2].get("unit_id"),
                     "metric_code": item["metric_code"],
+                    "input_index": row_indices[id(r[2])],
                     "source_type": r[2].get("source_type"),
                     "input_source": item["source"],
                     "test_only": r[2].get("test_only", False),
                     **(
-                        {"valid_at": r[0].isoformat(), "issued_at": r[2]["issued_at"]}
+                        {
+                            "valid_at": r[0].isoformat(),
+                            "issued_at": r[2]["issued_at"],
+                            "expires_at": r[2]["expires_at"],
+                        }
                         if item["source"] == "WEATHER_FORECAST"
                         else {}
                     ),
@@ -572,6 +678,34 @@ def evaluate_condition(
         relevant = [r for r in evaluated if r["truth"] == "TRUE"] if truth == "TRUE" else evaluated
         at = min(instant(r["observed_at"]) for r in relevant)
         evidence = [entry for r in evaluated for entry in r["inputs"]]
+        forecast = item["source"] == "WEATHER_FORECAST"
+        parts = []
+        for value in relevant:
+            inputs = value["inputs"] if forecast else []
+            deadline = min(
+                (
+                    min(
+                        instant(entry["expires_at"]),
+                        instant(entry["issued_at"]) + timedelta(seconds=stale_after_seconds),
+                    )
+                    for entry in inputs
+                ),
+                default=None,
+            )
+            parts.append(
+                {
+                    "measurement_times": [] if forecast else [value["observed_at"]],
+                    "clock_valid_until": deadline.isoformat() if deadline else None,
+                    "forecast_issued_at": max(instant(entry["issued_at"]) for entry in inputs).isoformat()
+                    if inputs
+                    else None,
+                    "supporting_paths": [list(path)],
+                    "supporting_input_indices": sorted({entry["input_index"] for entry in value["inputs"]}),
+                }
+            )
+        proofs = parts if truth == "TRUE" else [merge_proofs(parts)] if truth == "FALSE" else []
+        if len(proofs) > MAX_CLOCK_PROOFS:
+            return _unknown("组合条件的可选依据过多，请拆分规则", item)
         return {
             "truth": truth,
             "condition": item,
@@ -580,6 +714,7 @@ def evaluate_condition(
             "evidence": evidence,
             "observed_at": at.isoformat(),
             "input_fingerprint": _fingerprint(evidence),
+            **proof_clock(proofs),
         }
 
     return visit(node)
@@ -599,28 +734,64 @@ def transition(state, result, *, now, effective_at, sustain_seconds, recovery_se
         current.pop("bad_since", None)
         current.pop("good_since", None)
         return current, []
-    at = instant(result["observed_at"])
+    mode = result.get("clock_mode", "OBSERVATION")
+    deadline = result.get("clock_valid_until")
+    if (
+        mode not in {"OBSERVATION", "FORECAST_VALIDITY"}
+        or (mode == "FORECAST_VALIDITY" and not deadline)
+        or (deadline and instant(deadline) <= now)
+    ):
+        current.update(decision="UNKNOWN")
+        current.pop("bad_since", None)
+        current.pop("good_since", None)
+        return current, []
+    mode_changed = current.get("clock_mode", "OBSERVATION") != mode
+    previous_deadline = current.get("clock_valid_until")
+    continuity_broken = bool(previous_deadline and instant(previous_deadline) <= now)
+    restart_at = now if mode_changed or continuity_broken else effective
+    if mode_changed or continuity_broken:
+        current.pop("bad_since", None)
+        current.pop("good_since", None)
+    if mode_changed:
+        current.pop("last_clock_at", None)
+    current["clock_mode"] = mode
+    at = instant(result.get("clock_at", result["observed_at"]))
     if at > now:
         return current, []
-    prior_at = instant(current["last_observed_at"]) if current.get("last_observed_at") else None
+    previous = current.get("last_clock_at") or (
+        current.get("last_observed_at") if mode == "OBSERVATION" and not mode_changed else None
+    )
+    prior_at = instant(previous) if previous else None
     if prior_at is not None and (
-        at <= prior_at or result.get("input_fingerprint") == current.get("input_fingerprint")
+        at <= prior_at
+        or mode == "OBSERVATION"
+        and result.get("input_fingerprint") == current.get("input_fingerprint")
     ):
         return current, []
     if prior_at is not None and (at - prior_at).total_seconds() > stale_after_seconds:
         current.pop("bad_since", None)
         current.pop("good_since", None)
-    current.update(last_observed_at=at.isoformat(), input_fingerprint=result.get("input_fingerprint"))
+        restart_at = now
+    current.update(
+        last_observed_at=result["observed_at"],
+        last_clock_at=at.isoformat(),
+        input_fingerprint=result.get("input_fingerprint"),
+        clock_valid_until=deadline,
+        last_forecast_issued_at=result.get("forecast_issued_at"),
+    )
     if result["truth"] == "TRUE":
         current.pop("good_since", None)
-        since = instant(current.setdefault("bad_since", max(at, effective).isoformat()))
-        if not current.get("active") and (max(at, effective) - since).total_seconds() >= sustain_seconds:
+        since = instant(current.setdefault("bad_since", max(at, effective, restart_at).isoformat()))
+        if (
+            not current.get("active")
+            and max(0, (max(at, effective) - since).total_seconds()) >= sustain_seconds
+        ):
             current["active"] = True
             return current, ["OPEN"]
     else:
         current.pop("bad_since", None)
-        since = instant(current.setdefault("good_since", max(at, effective).isoformat()))
-        if current.get("active") and (max(at, effective) - since).total_seconds() >= recovery_seconds:
+        since = instant(current.setdefault("good_since", max(at, effective, restart_at).isoformat()))
+        if current.get("active") and max(0, (max(at, effective) - since).total_seconds()) >= recovery_seconds:
             current["active"] = False
             return current, ["RECOVER"]
     return current, []

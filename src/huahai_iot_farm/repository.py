@@ -420,12 +420,27 @@ organization_id IS NOT DISTINCT FROM %s""",
                     "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                     (old["receipt_id"],),
                 )
-                action_permissions = {"alert-rule-activate:": "iot.alert_rules.activate",
+                action_permissions = {"alert-rule-create": "iot.alert_rules.edit",
+                                      "alert-rule-save:": "iot.alert_rules.edit",
+                                      "alert-rule-activate:": "iot.alert_rules.activate",
                                       "alert-rule-disable:": "iot.alert_rules.activate",
-                                      "alert-baseline-confirm:": "iot.alert_baselines.confirm"}
+                                      "alert-baseline-candidate": "iot.alert_baselines.edit",
+                                      "alert-baseline-confirm:": "iot.alert_baselines.confirm",
+                                      "alert-weather-source:": "iot.weather.configure",
+                                      "species-alert-standards": "iot.alerts.standard_configure"}
                 action = next((code for prefix, code in action_permissions.items() if route.startswith(prefix)), None)
-                if action and not self.is_company_permission_owner():
-                    self.require(action)
+                if action:
+                    if not self.is_company_permission_owner():
+                        self.require(action)
+                    # 历史回执的引用范围可能比当前配置广，撤权后也不能借重放读回旧目标。
+                    response = old["response"]
+                    for key in ("draft_definition", "active_definition"):
+                        for unit_id in (response.get(key) or {}).get("unit_ids", []):
+                            self.resource("unit", unit_id)
+                    if route.startswith("alert-baseline-") and response.get("unit_id"):
+                        self.resource("unit", response["unit_id"])
+                    if route.startswith("alert-weather-source:") and response.get("station_id"):
+                        self.resource("station", response["station_id"])
                 for record in linked:
                     self.record(record["record_id"], edit=not route.startswith("review:") and action is None)
             if old["payload_hash"] != body_hash:
@@ -652,13 +667,14 @@ AND b.record_id=%s"""
                 if not setting:
                     fail()
                 self.resource("unit", setting["unit_id"])
-            if edit and str(row["original_author_id"]) != str(self.actor) and not self.membership()["is_reviewer"] and not self.is_company_permission_owner():
-                fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
+            if edit and not self.is_company_permission_owner():
+                self.require(business_permission(row["record_kind"]))
             return row
 
         if row["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
             self.require(business_permission(row["record_kind"]))
-            if (edit and str(row["original_author_id"]) != str(self.actor)
+            if (edit and row["record_kind"] == "POND_SPECIES_ALERTS"
+                    and str(row["original_author_id"]) != str(self.actor)
                     and not self.membership()["is_reviewer"] and not self.is_company_permission_owner()):
                 fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
             if row["record_kind"] == "POND_SPECIES_ALERTS":

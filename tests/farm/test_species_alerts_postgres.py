@@ -121,7 +121,7 @@ def test_company_catalog_cas_idempotency_history_read_scope_and_direct_http(scen
     ids, repo = scene
     assert repo.run(ids["peer"], ids["org"], s.catalog)["version"] == 0
     saved, command = save_profiles(ids, repo)
-    assert saved["version"] == 1 and saved["review_state"] == "PENDING"
+    assert saved["version"] == 1 and saved["review_state"] == "NONE"
     assert repo.run(ids["owner"], ids["org"], lambda tx: s.save_catalog(tx, command))["replayed"]
     with pytest.raises(FarmError) as stale:
         repo.run(
@@ -134,7 +134,7 @@ def test_company_catalog_cas_idempotency_history_read_scope_and_direct_http(scen
         repo.run(ids["peer"], ids["org"], lambda tx: s.save_catalog(tx, command))
     assert denied.value.status == 403
     history = repo.run(ids["owner"], ids["org"], s.history)
-    assert history["items"][0]["review_state"] == "PENDING"
+    assert history["items"][0]["review_state"] == "NONE"
     app = create_farm_app(repo.connect_factory, private_storage_root=tmp_path, local_test_mode=True)
     client = TestClient(app)
     client.headers["Authorization"] = "Bearer " + repo.session(ids["owner"], ids["org"])["access_token"]
@@ -552,7 +552,7 @@ def test_equivalent_template_decimal_input_does_not_reset_formal_rule_version(sc
     assert setting["version"] == 1 and setting["rules"][0]["lower"] == "4"
 
 
-def test_explicit_writer_without_authorship_has_accurate_readonly_permission_flags(scene):
+def test_explicit_standard_writer_without_authorship_can_manage_company_catalog(scene):
     ids, repo = scene
     save_profiles(ids, repo)
     with owner() as c:
@@ -563,7 +563,7 @@ def test_explicit_writer_without_authorship_has_accurate_readonly_permission_fla
  WHERE organization_id=%s AND user_id=%s""",
             (ids["org"], s.STANDARD_PERMISSION, ids["owner"], ids["org"], ids["peer"]),
         )
-    assert not repo.run(ids["peer"], ids["org"], s.catalog)["permissions"]["can_manage_standards"]
+    assert repo.run(ids["peer"], ids["org"], s.catalog)["permissions"]["can_manage_standards"]
 
 
 def test_manual_entry_species_can_be_corrected_but_production_source_identity_cannot(scene):

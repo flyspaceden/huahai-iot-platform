@@ -39,6 +39,20 @@ def require(tx):
         tx.require(PERMISSION)
 
 
+def configuration_target(tx, station_id):
+    require(tx)
+    row = tx.resource("station", station_id)
+    if row.get("status", "ACTIVE") != "ACTIVE":
+        fail()
+    return {
+        key: row.get(key)
+        for key in ("station_id", "name", "latitude", "longitude", "source_type", "data_truth")
+    } | {
+        "organization_id": tx.org,
+        "version": str(row["version"]) if row.get("version") is not None else None,
+    }
+
+
 def _source(tx, station_id, lock=False):
     return tx.one(
         "SELECT * FROM farm.alert_weather_sources WHERE organization_id=%s AND station_id=%s"
@@ -55,11 +69,9 @@ def _position(station):
 
 
 def save(tx, station_id, body, proof):
-    from . import species_alerts
+    from .alert_rule_center import _audit
 
-    require(tx)
-    tx.resource("station", station_id)
-    station = weather.target(tx, station_id)
+    station = configuration_target(tx, station_id)
     proof = proof if isinstance(proof, dict) else {}
     try:
         matches = (
@@ -95,7 +107,7 @@ def save(tx, station_id, body, proof):
         before = _source(tx, station_id, True)
         if (before["version"] if before else 0) != body.expected_version:
             fail("VERSION_CONFLICT", "天气来源已有新版本，请重新读取", 409)
-        record_id, revision, receipt = species_alerts._revision(tx, "ALERT_WEATHER_SOURCE", before, body)
+        record_id, revision, receipt = _audit(tx, "ALERT_WEATHER_SOURCE", before, body)
         row = tx.one(
             "INSERT INTO farm.alert_weather_sources(organization_id,station_id,version,provider,"
             "location_proof,station_snapshot,record_id,updated_by,observed_point_ids) "
@@ -139,8 +151,21 @@ def _can_configure(tx, station_id):
     return True
 
 
+def source_options(tx):
+    require(tx)
+    scope, params = tx.scope_sql("station", "s")
+    rows = tx.all(
+        "SELECT s.station_id,s.name,coalesce(w.version,0) AS source_version FROM iot.stations s "
+        "LEFT JOIN farm.alert_weather_sources w USING(organization_id,station_id) "
+        f"WHERE s.organization_id=%s AND s.status='ACTIVE' AND ({scope}) ORDER BY s.name,s.station_id",
+        [tx.org, *params],
+    )
+    return {"items": [{key: row[key] for key in ("station_id", "name", "source_version")} for row in rows]}
+
+
 def sources(tx, station_id):
-    station = weather.target(tx, station_id)
+    can_read = "iot.weather.read" in tx.permissions()
+    station = weather.target(tx, station_id) if can_read else configuration_target(tx, station_id)
     row = _source(tx, station_id)
     valid = bool(row and row["station_snapshot"] == _position(station))
     return {
@@ -162,7 +187,7 @@ def sources(tx, station_id):
             "horizon_hours": 24,
             "batches": [],
         },
-        "permissions": {"can_configure": _can_configure(tx, station_id)},
+        "permissions": {"can_configure": _can_configure(tx, station_id), "can_read_weather": can_read},
         "issues": []
         if valid or (row and row["observed_point_ids"] and not row["provider"])
         else [{"reason_code": "WEATHER_SOURCE_NOT_CONFIGURED", "message": "天气来源或基地位置证明尚未配置"}],
@@ -208,9 +233,7 @@ def forecast(tx, station_id, horizon_hours=24):
 
 
 def prepare_refresh(tx, station_id, body):
-    require(tx)
-    tx.resource("station", station_id)
-    station = weather.target(tx, station_id)
+    station = configuration_target(tx, station_id)
     source = _source(tx, station_id)
 
     def apply():
@@ -236,6 +259,29 @@ def prepare_refresh(tx, station_id, body):
     return {"request": request, "station": station, "proof": source["location_proof"] if source else {}}
 
 
+def _refresh_value(tx, value):
+    if value is None or "iot.weather.read" in tx.permissions():
+        return value
+    # 配置回执只给就绪/批次元数据，独立配置权不读取预报事实。
+    return {
+        key: value[key]
+        for key in (
+            "state",
+            "reason_code",
+            "provider",
+            "horizon_hours",
+            "resolution",
+            "issued_at",
+            "valid_from",
+            "valid_until",
+            "batch_id",
+            "coverage",
+            "missing_fields",
+        )
+        if key in value
+    } | {"items": [], "data_access": "METADATA_ONLY"}
+
+
 def claim_refresh(tx, request_id):
     require(tx)
     row = tx.one(
@@ -244,11 +290,10 @@ def claim_refresh(tx, request_id):
     )
     if not row:
         fail()
-    tx.resource("station", row["station_id"])
+    station = configuration_target(tx, row["station_id"])
     if row["status"] != "PENDING":
-        return {**row, "claimed": False}
+        return {**row, "response": _refresh_value(tx, row.get("response")), "claimed": False}
     source = _source(tx, row["station_id"])
-    station = weather.target(tx, row["station_id"])
     if (
         not source
         or source["version"] != row["source_version"]
@@ -276,11 +321,14 @@ def finish_refresh(tx, request_id, value):
     )
     if not request:
         fail()
-    tx.resource("station", request["station_id"])
-    station = weather.target(tx, request["station_id"])
+    station = configuration_target(tx, request["station_id"])
     source = _source(tx, request["station_id"], True)
     if request["status"] != "FETCHING":
-        return request
+        return {
+            "request_id": request_id,
+            "status": request["status"],
+            "forecast": _refresh_value(tx, request.get("response")),
+        }
     if (
         not source
         or source["version"] != request["source_version"]
@@ -312,7 +360,7 @@ def finish_refresh(tx, request_id, value):
         "WHERE organization_id=%s AND request_id=%s",
         (status, Jsonb(serializable(value)), tx.org, request_id),
     )
-    return {"request_id": request_id, "status": status, "forecast": value}
+    return {"request_id": request_id, "status": status, "forecast": _refresh_value(tx, value)}
 
 
 def inputs(tx, station_id, unit_id, now):

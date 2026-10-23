@@ -153,7 +153,7 @@ def _may_edit(tx, row):
 
 def permissions(tx, company=None, unit=None):
     return {
-        "can_manage_standards": permitted(tx, STANDARD_PERMISSION) and _may_edit(tx, company),
+        "can_manage_standards": permitted(tx, STANDARD_PERMISSION),
         "can_manage_species": permitted(tx, SPECIES_PERMISSION) and _may_edit(tx, unit),
     }
 
@@ -183,6 +183,8 @@ def _review(tx, revision_id):
 
 
 def _revision(tx, kind, before, body, *, station_id=None):
+    if kind == "SPECIES_ALERT_STANDARDS":
+        require(tx, STANDARD_PERMISSION)
     old = (
         tx.one(
             "SELECT * FROM farm.business_records WHERE organization_id=%s AND record_id=%s",
@@ -192,7 +194,8 @@ def _revision(tx, kind, before, body, *, station_id=None):
         else None
     )
     if (
-        old
+        kind != "SPECIES_ALERT_STANDARDS"
+        and old
         and str(old["original_author_id"]) != str(tx.actor)
         and not tx.membership()["is_reviewer"]
         and not tx.is_company_permission_owner()
@@ -207,6 +210,7 @@ def _revision(tx, kind, before, body, *, station_id=None):
         operation="CORRECT" if old else "CREATE",
         reason=body.reason,
         station_id=station_id,
+        no_review=kind == "SPECIES_ALERT_STANDARDS",
     )
     return record_id, revision, tx.finish(record_id, revision)
 

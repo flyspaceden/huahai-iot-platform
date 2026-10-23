@@ -317,6 +317,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def baseline_confirm(request: Request, organization_id: UUID, baseline_id: UUID, body: alert_rule_center.RuleAction):
         return run(request, organization_id, lambda tx: alert_rule_center.confirm_baseline(tx, baseline_id, body), True)
 
+    @router.get(ORG_PATH + "/weather-source-options")
+    def rule_weather_source_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_weather.source_options)
+
     @router.get(ORG_PATH + "/stations/{station_id}/weather-sources")
     def rule_weather_sources(request: Request, organization_id: UUID, station_id: UUID):
         return run(request, organization_id, lambda tx: alert_rule_center.weather_sources(tx, station_id))
@@ -324,7 +328,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     @router.put(ORG_PATH + "/stations/{station_id}/weather-sources")
     def rule_weather_sources_save(request: Request, organization_id: UUID, station_id: UUID, body: alert_weather.SourceSave):
         actor = service.context(request, organization_id, True)
-        station = service.run(actor, organization_id, lambda tx: weather.target(tx, station_id))
+        station = service.run(actor, organization_id, lambda tx: alert_weather.configuration_target(tx, station_id))
         proof = service.weather_coordinate_proof(station) if service.weather_coordinate_proof else None
         return run(request, organization_id, lambda tx: alert_weather.save(tx, station_id, body, proof), True)
 
