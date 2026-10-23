@@ -329,7 +329,7 @@ class HistoryTx:
     def resource(self, kind, value):
         if str(value) != self.allowed:
             raise FarmError("RESOURCE_NOT_FOUND", "not found", 404)
-        return {"station_id": STATION}
+        return {"station_id": STATION, "unit_type": "POND"}
 
     def one(self, sql, params=()):
         self.calls.append((sql, params))
@@ -337,6 +337,9 @@ class HistoryTx:
 
     def all(self, sql, params=()):
         self.calls.append((sql, params))
+        for table, family in {"alert_point_profile_changes": "point_profiles", "unit_point_bindings": "point_bindings"}.items():
+            if table in sql:
+                return deepcopy(self.data["rows"].get(family, []))
         for table, family in {
             "company_alert_rule_versions": "rules",
             "pond_species_alert_versions": "protection",
@@ -561,3 +564,17 @@ def test_all_known_sources_outside_requested_species_are_definitely_not_applicab
     data = bundle()
     data["rows"]["rules"][0]["definition"]["species_ids"] = [str(uuid4())]
     assert h.context_at(data, at(10))["applicability"] == "FALSE"
+
+
+def test_report_point_history_keeps_position_proof_without_internal_control_or_actor_details():
+    data = bundle()
+    data["rows"]["point_profiles"] = [{"unit_id": UNIT, "point_id": "point", "change_id": "move", "version": 1,
+        "operation": "CREATE", "actual_at": at(9), "recorded_at": at(15), "position_action": "MOVE", "position_epoch": "epoch",
+        "measurement_role": "底层", "layer": "底层", "depth_m": "2", "changed_by": "private-actor", "reason": "private-note",
+        "attribution_snapshot": {"managed": True, "resolution_state": "RESOLVED", "physical_asset_id": "physical", "effective_from": at(8),
+                                 "node_id": "private-node", "control_generation": 99}}]
+    value = h.load_history(HistoryTx(data), UNIT, at(10), at(11), rule_id=RULE)
+    projected = value["rows"]["point_profiles"][0]
+    assert projected["position_epoch"] == "epoch" and projected["attribution_snapshot"]["physical_asset_id"] == "physical"
+    assert "changed_by" not in projected and "reason" not in projected
+    assert "node_id" not in projected["attribution_snapshot"] and "control_generation" not in projected["attribution_snapshot"]

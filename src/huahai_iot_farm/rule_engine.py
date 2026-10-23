@@ -392,6 +392,31 @@ def _compare(left, op, right):
     return {"LT": left < right, "LTE": left <= right, "GT": left > right, "GTE": left >= right}[op]
 
 
+def _baseline_position_issue(baseline, row):
+    profile, snapshot = row.get("point_profile"), baseline.get("position_snapshot")
+    if profile is None and snapshot is None:
+        return None
+    if not isinstance(profile, dict) or profile.get("state") not in {"RESOLVED", "NOT_CONFIGURED"}:
+        return "测点位置尚未核实，不能套用基线"
+    if type(profile.get("has_moved")) is not bool:
+        return "测点位置依据不完整，不能套用基线"
+    if snapshot is None:
+        return "测点已移动，请人工重新确认该位置的基线" if profile["has_moved"] else None
+    if not isinstance(snapshot, dict) or type(snapshot.get("schema_version")) is not int or snapshot["schema_version"] != 1:
+        return "基线位置确认依据不完整"
+    points = snapshot.get("points")
+    confirmed = points.get(str(row.get("point_id"))) if isinstance(points, dict) else None
+    if (
+        not isinstance(confirmed, dict)
+        or confirmed.get("state") not in {"RESOLVED", "NOT_CONFIGURED"}
+        or not isinstance(profile.get("position_epoch"), str)
+        or not profile["position_epoch"]
+        or confirmed.get("position_epoch") != profile["position_epoch"]
+    ):
+        return "该测点位置未获此版本基线确认，请重新确认"
+    return None
+
+
 def evaluate_condition(
     condition, observations, *, now, stale_after_seconds, unit_id=None, baselines=None, test_only=False
 ):
@@ -553,6 +578,24 @@ def evaluate_condition(
                 continue
             if row.get("current_source") is False:
                 continue
+            profile = row.get("point_profile")
+            if source == "WATER" and isinstance(profile, dict):
+                try:
+                    deadlines = [profile.get("position_valid_until")]
+                    if role:
+                        deadlines.append(profile.get("valid_until"))
+                    if any(instant(deadline) <= now for deadline in deadlines if deadline is not None):
+                        continue
+                except ValueError:
+                    continue
+                if profile.get("has_moved") is True and profile.get("state") == "RESOLVED":
+                    try:
+                        if instant(profile.get("actual_at")) > min(now, instant(row.get("observed_at"))):
+                            continue
+                    except ValueError:
+                        continue
+                if (role or item["statistic"] == "SPATIAL_DIFFERENCE") and profile.get("state") in {"UNPROVEN", "CONFLICT"}:
+                    continue
             if role and row.get("measurement_role") != role:
                 continue
             if channel and row.get("channel_id") != channel:
@@ -664,6 +707,10 @@ def evaluate_condition(
                 except ValueError:
                     failures.append("基线有效期不正确")
                     continue
+                position_issue = _baseline_position_issue(baseline, original)
+                if position_issue:
+                    failures.append(position_issue)
+                    continue
                 try:
                     base = number(baseline.get("value"))
                 except ValueError:
@@ -753,6 +800,12 @@ def evaluate_condition(
                     "source_type": r[2].get("source_type"),
                     "input_source": item["source"],
                     "test_only": r[2].get("test_only", False),
+                    **({"point_profile": {
+                        key: value for key, value in r[2]["point_profile"].items()
+                        if key in {"state", "position_epoch", "profile_epoch", "change_id", "profile_version",
+                                   "position_action", "has_moved", "attribution_epoch", "actual_at", "valid_until",
+                                   "measurement_role", "layer", "depth_m", "recorded_at", "movement_actual_at", "position_valid_until"}
+                    }} if isinstance(r[2].get("point_profile"), dict) else {}),
                     **(
                         {
                             "valid_at": r[0].isoformat(),
@@ -828,11 +881,29 @@ def evaluate_condition(
             **proof_clock(proofs),
         }
 
-    return visit(node)
+    result = visit(node)
+    movement_times = []
+    for index in result.get("supporting_input_indices", []):
+        profile = observations[index].get("point_profile")
+        if not isinstance(profile, dict) or profile.get("has_moved") is not True:
+            continue
+        value = profile.get("movement_actual_at") or (profile.get("actual_at") if profile.get("position_action") == "MOVE" else None)
+        if value:
+            try:
+                at = instant(value)
+                if at <= min(now, instant(observations[index].get("observed_at"))):
+                    movement_times.append(at)
+            except ValueError:
+                continue
+    if movement_times:
+        result["position_context_at"] = max(movement_times).isoformat()
+    return result
 
 
 def transition(state, result, *, now, effective_at, sustain_seconds, recovery_seconds, stale_after_seconds):
     now, effective = instant(now), instant(effective_at)
+    if result.get("position_context_at"):
+        effective = max(effective, instant(result["position_context_at"]))
     _integer(sustain_seconds, 0, 86400, "异常持续")
     _integer(recovery_seconds, 0, 86400, "恢复持续")
     _integer(stale_after_seconds, 1, 604800, "连续采样有效间隔")

@@ -264,3 +264,17 @@ it('新报告明确未实际用过后确认基线时，不把配置候选当作�
   historicalReport({ simulation_id: 'unused', status: 'COMPLETED', mode: 'CURRENT_HYPOTHESIS', report: { test_only: true, formal_events_written: 0, outbox_written: 0, units: [{ unit_id: 'pond-a', result: { truth: 'UNKNOWN', late_confirmed_baselines: [], history_context: { late_confirmed_baselines: [{ version: 2 }] } } }] } })
   mount(['iot.alert_simulations.read']); fireEvent.click(await screen.findByRole('button', { name: '查看结果' })); expect(await screen.findByText('无法判断')).toBeVisible(); expect(screen.queryByText('使用了事后确认且有效期覆盖该时段的基线。')).not.toBeInTheDocument()
 })
+
+it('仅测点配置权限直接进入独立目录，不索取生产或遥测', async () => {
+  request.mockImplementation(async path => path.endsWith('/alert-point-options') ? { unit_options: [], permissions: { can_read: true, can_configure: true } } : { items: [] })
+  mount(['iot.alert_points.configure']); expect(await screen.findByRole('heading', { name: '测点档案' })).toBeVisible(); expect(screen.getByRole('button', { name: '测点与水层' })).toHaveAttribute('aria-current', 'page')
+  expect(request.mock.calls.every(call => String(call[0]).endsWith('/alert-point-options'))).toBe(true)
+})
+it('移位基线显示暂停提示，确认权可对原值重新确认而不获编辑权', async () => {
+  const base = request.getMockImplementation()!, record = { baseline_id: 'position-base', version: 3, unit_id: unit.unit_id, metric_code: 41206, value: '4', unit: 'mg/L', status: 'CONFIRMED', provenance: '人工值保持', valid_from: '2026-10-20T00:00:00Z', valid_until: '2026-11-20T00:00:00Z', position_status: { state: 'PARTIAL' } }
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith('/alert-baselines') ? { items: [record], metric_options: metrics, unit_options: [unit], permissions: {} } : path.endsWith('/confirm') ? { ...record, version: 4, position_status: { state: 'READY' } } : base(path, method, body, signal))
+  mount(['iot.alert_baselines.confirm']); expect(await screen.findByText('部分测点已移位，旧基线对这些测点暂停使用。')).toBeVisible(); expect(screen.queryByRole('button', { name: '建立新候选版本' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '重新确认当前位置' })); fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '已核对新位置适用此人工值' } }); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认此基线' })); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(request.mock.calls.find(call => String(call[0]).endsWith('/confirm'))?.[2]).toMatchObject({ expected_version: 3, reason: '已核对新位置适用此人工值' })
+  expect(Object.keys(request.mock.calls.find(call => String(call[0]).endsWith('/confirm'))?.[2] as object).sort()).toEqual(['client_command_id', 'expected_version', 'reason'])
+})

@@ -39,6 +39,7 @@ CATALOG = {
     "iot.alert_simulations": ["read", "run"],
     "iot.alert_baselines": ["read", "edit", "confirm"],
     "iot.alert_imports": ["read", "edit"],
+    "iot.alert_points": ["read", "configure"],
     "iot.advice": ["read"],
     "iot.knowledge": ["read"],
     "iot.weather": ["read", "configure"],
@@ -78,6 +79,7 @@ LABELS = {
     "iot.alert_simulations": "预警方案试算",
     "iot.alert_baselines": "塘口固定基线",
     "iot.alert_imports": "预警资料",
+    "iot.alert_points": "测点水层与深度",
     "iot.advice": "建议",
     "iot.knowledge": "知识",
     "iot.weather": "基地天气",
@@ -169,7 +171,7 @@ FARMER_BASE = {
         )
     )
 }
-NEW_ALERT_PERMISSIONS = {p for p in PERMISSION_CODES if p.startswith(("iot.alert_rules.", "iot.alert_simulations.", "iot.alert_baselines.", "iot.alert_imports."))} | {"iot.weather.configure"}
+NEW_ALERT_PERMISSIONS = {p for p in PERMISSION_CODES if p.startswith(("iot.alert_rules.", "iot.alert_simulations.", "iot.alert_baselines.", "iot.alert_imports.", "iot.alert_points."))} | {"iot.weather.configure"}
 FARMER_BASE.difference_update(NEW_ALERT_PERMISSIONS)
 FARMER_BASE.discard("photos.manage_unarchived")
 FARMER_BASE.discard("iot.alerts.configure")
@@ -279,7 +281,7 @@ def route_permission(path, method):
         return "members.responsibility_manage"
     if resource == "overview-settings":
         return "overview.configure" if write else None
-    if resource in {"alert-overview", "alert-rules", "alert-baselines", "alert-simulations", "weather-source-options"}:
+    if resource in {"alert-overview", "alert-rules", "alert-baselines", "alert-simulations", "weather-source-options", "alert-point-options"}:
         # 各域动作独立，在业务事务内重验，不能由旧read路由放大。
         return None
     if resource == "alert-center":
@@ -314,6 +316,8 @@ def route_permission(path, method):
         kind = "group" if resource == "groups" else "unit"
         if resource == "units" and len(p) > 2:
             suffix = "/".join(p[2:])
+            if p[2] == "alert-points":
+                return None
             if suffix == "species-stage-changes":
                 return "iot.alerts.species_configure" if write else None
             if suffix in {"species-alerts", "species-alerts/history"}:

@@ -268,6 +268,18 @@ def _load_history(tx, unit_id, start_at, end_at, *, rule_id=None, hypothesis=Non
         if source_ids
         else []
     )
+    if any(leaf.get("source") == "WATER" for definition in definitions for leaf in _leaves(definition.get("condition"))):
+        from .point_profiles import load_context
+
+        point_context = load_context(tx, unit_id)
+        profile_fields = {"unit_id", "point_id", "change_id", "version", "operation", "position_action", "position_epoch", "actual_at", "recorded_at", "measurement_role", "layer", "depth_m"}
+        proof_fields = {"managed", "resolution_state", "physical_asset_id", "effective_from", "effective_until", "binding_id", "valid_from", "valid_until", "unit_id", "business_station_id"}
+        rows["point_profiles"] = [
+            {**{key: value for key, value in row.items() if key in profile_fields},
+             "attribution_snapshot": {key: value for key, value in (row.get("attribution_snapshot") or {}).items() if key in proof_fields}}
+            for row in point_context["changes"]
+        ]
+        rows["point_bindings"] = point_context["legacy_bindings"]
     truncated = [name for name, values in rows.items() if len(values) > MAX_ROWS]
     if sum(map(len, rows.values())) > MAX_TOTAL_ROWS:
         truncated.append("TOTAL_HISTORY")
@@ -690,6 +702,8 @@ def version_edges(bundle):
         "baselines": ("confirmed_at", "valid_from", "valid_until"),
         "cycles": ("opened_at", "closed_at"),
         "production": ("occurred_at",),
+        "point_profiles": ("actual_at",),
+        "point_bindings": ("valid_from", "valid_until"),
     }.items():
         for row in rows.get(family, []):
             edges.update(instant(row[name]) for name in names if row.get(name))

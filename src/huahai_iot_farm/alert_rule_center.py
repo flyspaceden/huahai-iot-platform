@@ -684,13 +684,15 @@ def action(tx, rule_id, body, *, enabled):
 
 
 def observations(tx, unit_id, start_at, end_at):
+    from .point_profiles import project_inputs
+
     tx.require("iot.telemetry.read")
     tx.resource("unit", unit_id)
     result = tx.one(
         "SELECT farm.alert_rule_observations(%s,%s,%s,%s) AS observations", (unit_id, start_at, end_at, 2000)
     )["observations"]
     rows = [{**row, "source": "WATER", "value": row.get("value_text")} for row in result["items"]]
-    return rows, result.get("has_more", False)
+    return project_inputs(tx, unit_id, rows), result.get("has_more", False)
 
 
 def supporting_results(result):
@@ -938,6 +940,15 @@ def _simulation_replay(
         if at is None:
             continue
         add(at)
+        profile = row.get("point_profile")
+        if isinstance(profile, dict):
+            for field in ("valid_until", "position_valid_until"):
+                if profile.get(field) is not None:
+                    try:
+                        profile_end = instant(profile[field])
+                    except ValueError:
+                        profile_end = None
+                    add(profile_end)
         for duration in stale_seconds:
             if timedelta(seconds=duration) <= end_at - at:
                 add(at + timedelta(seconds=duration), edge=True)
@@ -1208,19 +1219,26 @@ def _read_baselines(tx):
 
 
 def baselines(tx):
+    from .point_profiles import baseline_snapshot, baseline_status
+
     _read_baselines(tx)
     available_units = _units(tx)
     units = [row["unit_id"] for row in available_units]
+    rows = tx.all(
+        "SELECT * FROM farm.alert_baselines WHERE organization_id=%s "
+        "AND unit_id=ANY(%s::uuid[]) ORDER BY created_at DESC LIMIT 200", (tx.org, units))
+    positions = {}
+    for row in rows:
+        key = str(row["unit_id"])
+        if row["status"] == "CONFIRMED" and key not in positions:
+            positions[key] = baseline_snapshot(tx, row["unit_id"])
+        row["position_status"] = baseline_status(row, positions.get(key, {}))
     return {
         "unit_options": [
             {k: row[k] for k in ("unit_id", "station_id", "code", "name", "base_name")}
             for row in available_units
         ],
-        "items": tx.all(
-            "SELECT * FROM farm.alert_baselines WHERE organization_id=%s "
-            "AND unit_id=ANY(%s::uuid[]) ORDER BY created_at DESC LIMIT 200",
-            (tx.org, units),
-        ),
+        "items": rows,
         "permissions": permissions(tx),
         "metric_options": pond_alerts.metric_options(),
         "confirmation_state": "MANUAL_FIXED_VERSION",
@@ -1228,6 +1246,8 @@ def baselines(tx):
 
 
 def create_baseline(tx, body, baseline_id=None):
+    from .point_profiles import validate_baseline_point
+
     require(tx, "iot.alert_baselines.edit")
     unit = tx.resource("unit", body.unit_id)
     if baseline_id:
@@ -1237,12 +1257,8 @@ def create_baseline(tx, body, baseline_id=None):
     options = {row["code"]: row for row in pond_alerts.metric_options()}
     if body.metric_code not in options or options[body.metric_code]["unit"] != body.unit:
         fail("VALIDATION_FAILED", "基线指标或单位与指标目录不一致", 422)
-    if body.point_id and not tx.one(
-        "SELECT 1 FROM farm.unit_point_bindings WHERE organization_id=%s AND unit_id=%s "
-        "AND point_id=%s AND valid_from<=%s AND (valid_until IS NULL OR valid_until>=%s)",
-        (tx.org, body.unit_id, body.point_id, body.valid_from, body.valid_until),
-    ):
-        fail("VALIDATION_FAILED", "基线测点在有效时段内不属于该塘", 422)
+    if body.point_id:
+        validate_baseline_point(tx, body.unit_id, body.point_id, body.valid_from, body.valid_until)
 
     def apply():
         _lock(tx)
@@ -1273,12 +1289,13 @@ def create_baseline(tx, body, baseline_id=None):
             "version": body.expected_version + 1,
             "confirmed_by": None,
             "confirmed_at": None,
+            "position_snapshot": None,
         }
         if before:
             row = tx.one(
                 "UPDATE farm.alert_baselines SET "
                 "version=%s,value=%s,unit=%s,status='CANDIDATE',provenance=%s,"
-                "valid_from=%s,valid_until=%s,confirmed_by=NULL,confirmed_at=NULL WHERE "
+                "valid_from=%s,valid_until=%s,confirmed_by=NULL,confirmed_at=NULL,position_snapshot=NULL WHERE "
                 "organization_id=%s AND baseline_id=%s RETURNING *",
                 (
                     values["version"],
@@ -1314,9 +1331,12 @@ def _baseline(tx, baseline_id, lock=False):
 
 
 def _baseline_history(tx, row, revision, reason):
+    values = {key: value for key, value in row.items() if key != "created_at"}
+    if values.get("position_snapshot") is not None:
+        values["position_snapshot"] = Jsonb(serializable(values["position_snapshot"]))
     tx.insert(
         "alert_baseline_versions",
-        {key: value for key, value in row.items() if key != "created_at"}
+        values
         | {"created_at": datetime.now(UTC), "revision_id": revision["revision_id"], "reason": reason},
     )
 
@@ -1334,6 +1354,8 @@ def baseline_versions(tx, baseline_id):
 
 
 def confirm_baseline(tx, baseline_id, body):
+    from .point_profiles import baseline_snapshot
+
     require(tx, "iot.alert_baselines.confirm")
     _baseline(tx, baseline_id)
 
@@ -1342,14 +1364,15 @@ def confirm_baseline(tx, baseline_id, body):
         before = _baseline(tx, baseline_id, lock=True)
         if before["version"] != body.expected_version:
             fail("VERSION_CONFLICT", "基线已有新版本，请重新读取", 409)
-        if before["status"] != "CANDIDATE":
-            fail("VALIDATION_FAILED", "只有候选基线可确认", 422)
+        if before["status"] not in {"CANDIDATE", "CONFIRMED"}:
+            fail("VALIDATION_FAILED", "只有候选或已确认的固定基线可人工确认", 422)
+        position = baseline_snapshot(tx, before["unit_id"], before.get("point_id"))
         record_id, revision, receipt = _action_audit(tx, "ALERT_BASELINE", before, body)
         row = tx.one(
             "UPDATE farm.alert_baselines SET "
-            "version=version+1,status='CONFIRMED',confirmed_by=%s,confirmed_at=now() "
+            "version=version+1,status='CONFIRMED',confirmed_by=%s,confirmed_at=now(),position_snapshot=%s "
             "WHERE organization_id=%s AND baseline_id=%s AND version=%s RETURNING *",
-            (tx.actor, tx.org, baseline_id, body.expected_version),
+            (tx.actor, Jsonb(serializable(position)), tx.org, baseline_id, body.expected_version),
         )
         _baseline_history(tx, row, revision, body.reason)
         return {**row, **receipt}

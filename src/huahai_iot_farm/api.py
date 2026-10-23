@@ -28,6 +28,7 @@ from . import (
     media,
     overview,
     photo_dates,
+    point_profiles,
     pond_alerts,
     production,
     species_alerts,
@@ -451,6 +452,22 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     @router.get(ORG_PATH + "/weather-source-options")
     def rule_weather_source_options(request: Request, organization_id: UUID):
         return run(request, organization_id, alert_weather.source_options)
+
+    @router.get(ORG_PATH + "/alert-point-options")
+    def alert_point_options(request: Request, organization_id: UUID, unit_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: point_profiles.options(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-points")
+    def alert_points_read(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: point_profiles.read(tx, unit_id))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/alert-points")
+    def alert_points_save(request: Request, organization_id: UUID, unit_id: UUID, body: point_profiles.ProfileSave):
+        return run(request, organization_id, lambda tx: point_profiles.save(tx, unit_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-points/{point_id}/versions")
+    def alert_points_versions(request: Request, organization_id: UUID, unit_id: UUID, point_id: UUID):
+        return run(request, organization_id, lambda tx: point_profiles.versions(tx, unit_id, point_id))
 
     @router.get(ORG_PATH + "/stations/{station_id}/weather-sources")
     def rule_weather_sources(request: Request, organization_id: UUID, station_id: UUID):

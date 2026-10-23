@@ -360,7 +360,7 @@ def test_baseline_setting_actions_can_read_required_metadata_without_sensor_perm
 ):
     tx = Tx({permission}, owner=False)
     baseline_id = uuid4()
-    row = {"baseline_id": baseline_id, "unit_id": UNIT, "version": 2, "value": "4"}
+    row = {"baseline_id": baseline_id, "unit_id": UNIT, "version": 2, "value": "4", "status": "CANDIDATE"}
     monkeypatch.setattr(
         c,
         "_units",
@@ -706,9 +706,10 @@ def test_selected_input_indices_use_filtered_available_rows_without_timestamp_or
     from huahai_iot_farm import rule_engine
 
     rows = [
-        {"source": "WEATHER_OBSERVED", "source_version": 11, "point_id": "unavailable"},
+        {"source": "WEATHER_OBSERVED", "metric_code": 41101, "source_version": 11, "point_id": "unavailable"},
         {
             "source": "WEATHER_FORECAST",
+            "metric_code": 41101,
             "source_version": 22,
             "forecast_batch_id": "selected-batch",
             "point_id": "forecast",
@@ -761,6 +762,7 @@ def test_old_flat_evidence_without_input_indices_still_freezes_its_source_versio
         [
             {
                 "source": "WEATHER_FORECAST",
+                "metric_code": 41101,
                 "event_id": "legacy",
                 "source_version": 2,
                 "forecast_batch_id": "old-contract",

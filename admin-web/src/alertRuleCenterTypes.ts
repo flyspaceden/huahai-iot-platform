@@ -16,6 +16,9 @@ export interface RuleCondition {
   forecast_hours?: number
   point_id?: string
   channel_id?: string
+  reference_point_id?: string
+  reference_channel_id?: string
+  reference_role?: string
   measurement_role?: string
   alignment_seconds?: number
   conditions?: RuleCondition[]
@@ -44,9 +47,10 @@ export interface AlertLibraryRule {
   updated_at?: string | null
   permissions: { can_edit: boolean; can_activate: boolean }
 }
+export interface RulePointOption { unit_id: string; point_id: string; name: string; metric_codes: number[]; attribution_state: string; channel_options?: Array<{ channel_id: string; name: string; metric_code: number }> }
 export interface RuleMetricOption { code: number; label: string; unit: string; sources?: string[]; rule_sources?: string[]; execution_state?: string; version_id?: string | null; version_no?: number | null; catalog_hash?: string }
 export const sourceLabels: Record<string, string> = { WATER: '塘水实测', WEATHER_OBSERVED: '气象实测', WEATHER_FORECAST: '天气预报' }
-export const statisticLabels: Record<string, string> = { LATEST: '最新值', MIN: '窗口最低值', MAX: '窗口最高值', DAY_RANGE: '当日振幅', RANGE: '滚动窗口振幅', CHANGE: '窗口首末变化', PERCENT_CHANGE: '窗口首末变化率', RATE_PER_HOUR: '每小时变化量', DEVIATION_PERCENT: '相对已确认基线偏差率' }
+export const statisticLabels: Record<string, string> = { LATEST: '最新值', MIN: '窗口最低值', MAX: '窗口最高值', DAY_RANGE: '当日振幅', RANGE: '滚动窗口振幅', CHANGE: '窗口首末变化', PERCENT_CHANGE: '窗口首末变化率', RATE_PER_HOUR: '每小时变化量', DEVIATION_PERCENT: '相对已确认基线偏差率', SPATIAL_DIFFERENCE: '两测点差值' }
 export const comparisonLabels: Record<string, string> = { LT: '低于', LTE: '不高于', GT: '高于', GTE: '不低于' }
 export const newCondition = (): RuleCondition => ({ op: 'compare', source: '', statistic: '', comparison: '', value: '' })
 export const newRuleDefinition = (): AlertRuleDefinition => ({ title: '', condition: newCondition(), severity: 'WARNING', unit_ids: [] })

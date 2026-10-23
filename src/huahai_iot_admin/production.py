@@ -192,6 +192,7 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
             "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
             "farm.alert_rule_source_references",
             "farm.pond_source_stage_changes", "farm.pond_source_stage_versions",
+            "farm.alert_point_profiles", "farm.alert_point_profile_changes", "farm.alert_point_profile_versions",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -212,6 +213,7 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
             "farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,"
             "timestamp with time zone,integer)",
             "iot.runtime_metric_catalog()",
+            "farm.alert_point_metadata(uuid,timestamp with time zone)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

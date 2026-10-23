@@ -53,6 +53,15 @@ class ReplayHistory:
         weather = context.get("weather_source") or {}
         points = set(map(str, weather.get("observed_point_ids", [])))
         selected = []
+        frozen = self.bundle.get("rows", {})
+        if "point_profiles" in frozen or "point_bindings" in frozen:
+            from .point_profiles import project_rows
+
+            water = [row for row in rows if row.get("input_source", row.get("source", "WATER")) == "WATER"]
+            other = [row for row in rows if row.get("input_source", row.get("source", "WATER")) != "WATER"]
+            rows = [*project_rows(self.bundle["unit_id"], water, {
+                "changes": frozen.get("point_profiles", []), "legacy_bindings": frozen.get("point_bindings", []),
+            }), *other]
         for row in rows:
             source = row.get("input_source", row.get("source", "WATER"))
             if source == "WATER":

@@ -56,6 +56,7 @@ def authorize_command_receipt(tx, route, response):
         "alert-weather-source:": "iot.weather.configure",
         "alert-weather-refresh:": "iot.weather.configure",
         "species-alert-standards": "iot.alerts.standard_configure",
+        "alert-point-profile:": "iot.alert_points.configure",
     }
     action = next((code for prefix, code in actions.items() if route.startswith(prefix)), None)
     if action:
@@ -66,6 +67,12 @@ def authorize_command_receipt(tx, route, response):
                 tx.resource("unit", unit_id)
         if route.startswith("alert-baseline-") and response.get("unit_id"):
             tx.resource("unit", response["unit_id"])
+        if route.startswith("alert-point-profile:") and response.get("unit_id"):
+            tx.resource("unit", response["unit_id"])
+            from .point_profiles import public_change
+
+            if isinstance(response.get("change"), dict):
+                response["change"] = public_change(response["change"])
         if route.startswith(("alert-weather-source:", "alert-weather-refresh:")) and response.get(
             "station_id"
         ):

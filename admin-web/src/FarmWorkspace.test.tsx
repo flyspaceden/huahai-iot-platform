@@ -27,17 +27,19 @@ async function selectCompany() {
   fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
-it.each(['iot.alert_rules.edit', 'iot.weather.configure'])('仅配置账号%s选公司后直接进入有权预警分区，不先请求生产概览', async permission => {
+it.each(['iot.alert_rules.edit', 'iot.weather.configure', 'iot.alert_points.configure'])('仅配置账号%s选公司后直接进入有权预警分区，不先请求生产概览', async permission => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: [permission] } })
     if (path.endsWith('/alert-rules')) return data({ items: [], metric_options: [], unit_options: [], permissions: { can_edit: true }, capabilities: {} })
     if (path.endsWith('/weather-source-options')) return data({ items: [{ station_id: 'base-a', name: '授权气象基地' }] })
+    if (path.endsWith('/alert-point-options')) return data({ unit_options: [], permissions: { can_read: true, can_configure: true } })
     return original(path, init)
   }))
   await selectCompany(); expect(screen.getByRole('button', { name: '预警' })).toHaveAttribute('aria-current', 'page')
   if (permission === 'iot.alert_rules.edit') expect(await screen.findByRole('heading', { name: '规则库' })).toBeVisible()
-  else expect(await screen.findByRole('option', { name: '授权气象基地' })).toBeVisible()
+  else if (permission === 'iot.weather.configure') expect(await screen.findByRole('option', { name: '授权气象基地' })).toBeVisible()
+  else expect(await screen.findByRole('heading', { name: '测点档案' })).toBeVisible()
   expect(screen.queryByRole('heading', { name: '小程序首页重点指标' })).not.toBeInTheDocument(); expect(calls.some(call => /\/production\/events|\/overview-settings|\/weather-forecast/.test(call.path))).toBe(false); expect(screen.getByRole('button', { name: '生产概览' })).toBeVisible()
 })
 it('有生产读取权的普通用户即使具配置权，也保留原生产概览落点', async () => {

@@ -125,6 +125,8 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
             "farm.alert_rule_source_references"} <= set(tables)
     assert "iot.runtime_metric_catalog()" in functions
     assert {'farm.pond_source_stage_changes', 'farm.pond_source_stage_versions'} <= set(tables)
+    assert {'farm.alert_point_profiles', 'farm.alert_point_profile_changes', 'farm.alert_point_profile_versions'} <= set(tables)
+    assert 'farm.alert_point_metadata(uuid,timestamp with time zone)' in functions
     assert 'farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,timestamp with time zone,integer)' in functions
     assert 'iot.runtime_metric_reference(jsonb)' in runtime.queries[4][0]
 
