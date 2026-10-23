@@ -9,6 +9,21 @@ it('24小时逐小时表显示覆盖和缺字段，部分预报不写成未配�
   const client = new FarmClient(); vi.spyOn(client, 'request').mockImplementation(async path => path.includes('weather-sources') ? sources : forecast)
   mount(client); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); expect(await screen.findByText('预报覆盖不完整')).toBeVisible(); expect(screen.getByText('26.5 ℃')).toBeVisible(); expect(screen.getByText('缺少 气压、降雨量，相应规则无法判断。')).toBeVisible(); expect(screen.queryByText('未来24小时预报尚未配置。')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '未来48小时' })).not.toBeInTheDocument()
 })
+it('天气读取权撤去后立即隐藏旧预报，配置模式重选授权基地且不再请求事实', async () => {
+  const client = new FarmClient(), stations = [{ station_id: 'base-a', name: '海湾基地' }]
+  const request = vi.spyOn(client, 'request').mockImplementation(async path => path.endsWith('/weather-source-options') ? { items: stations } : path.includes('weather-sources') ? sources : forecast)
+  const view = render(<AlertWeatherSources client={client} company="company-a" stations={stations} canReadWeather />)
+  fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'base-a' } }); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); await screen.findByText('26.5 ℃')
+  const previousForecastRequests = request.mock.calls.filter(call => String(call[0]).includes('/weather-forecast')).length
+  view.rerender(<AlertWeatherSources client={client} company="company-a" stations={stations} canReadWeather={false} />)
+  expect(screen.queryByText('26.5 ℃')).not.toBeInTheDocument(); expect(screen.getByLabelText('气象基地')).toHaveValue(''); expect(screen.queryByRole('button', { name: '未来24小时' })).not.toBeInTheDocument(); await screen.findByRole('option', { name: '海湾基地' }); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'base-a' } }); await screen.findByRole('button', { name: '设置气象来源' }); expect(request.mock.calls.filter(call => String(call[0]).includes('/weather-forecast'))).toHaveLength(previousForecastRequests); expect(screen.queryByText('26.5 ℃')).not.toBeInTheDocument()
+})
+it('配置目录重读移除旧基地时，旧来源和选择立即失效，不以旧基地请求资料', async () => {
+  const client = new FarmClient(); let stationId = 'base-a'
+  const request = vi.spyOn(client, 'request').mockImplementation(async path => path.endsWith('/weather-source-options') ? { items: [{ station_id: stationId, name: stationId === 'base-a' ? '海湾基地' : '河口基地' }] } : sources)
+  render(<AlertWeatherSources client={client} company="company-a" stations={[]} canReadWeather={false} />); await screen.findByRole('option', { name: '海湾基地' }); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'base-a' } }); await screen.findByRole('button', { name: '设置气象来源' }); const previousSourceRequests = request.mock.calls.filter(call => String(call[0]).endsWith('/weather-sources')).length
+  stationId = 'base-b'; fireEvent.click(screen.getByRole('button', { name: '重新读取' })); expect(screen.getByLabelText('气象基地')).toHaveValue(''); expect(screen.queryByRole('button', { name: '设置气象来源' })).not.toBeInTheDocument(); await screen.findByRole('option', { name: '河口基地' }); expect(screen.getByLabelText('气象基地')).toHaveValue(''); expect(screen.queryByRole('option', { name: '海湾基地' })).not.toBeInTheDocument(); expect(request.mock.calls.filter(call => String(call[0]).endsWith('/weather-sources'))).toHaveLength(previousSourceRequests)
+})
 it('来源绑定只在显式保存时PUT，沿用CAS和原操作重试', async () => {
   const client = new FarmClient(); let writes = 0; const bodies: unknown[] = []
   const request = vi.spyOn(client, 'request').mockImplementation(async (path, method, body) => { if (method === 'PUT') { writes += 1; bodies.push(body); if (writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '断线'); return { station_id: 'base-a', version: 4 } }; return path.includes('weather-sources') ? sources : forecast })

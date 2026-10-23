@@ -44,6 +44,23 @@ it('总览分开配置、可判断和真实异常，缺口及无权限数量不�
 it('仅编辑规则权限进入规则库，不把它当成预警读取权限', async () => {
   mount(['iot.alert_rules.edit']); expect(await screen.findByRole('heading', { name: '规则库' })).toBeVisible(); expect(screen.queryByRole('button', { name: '预警记录' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '总览' })).not.toBeInTheDocument()
 })
+it('空条件草稿摘要标为待完善，全部与任一空组都不显示可执行语义', async () => {
+  stored = [{ ...rule, title: '手机验收·待完善规则', draft_definition: { ...definition, condition: { op: 'all', conditions: [] } } }]
+  mount(['iot.alert_rules.edit']); expect(await screen.findByText('待完善条件')).toBeVisible(); expect(screen.queryByText('全部满足（）')).not.toBeInTheDocument(); expect(conditionPreview({ op: 'any', conditions: [] }, metrics)).toBe('待完善条件'); expect(conditionPreview({ op: 'all', conditions: [definition.condition, { op: 'any' }] }, metrics)).toContain('待完善条件')
+})
+it.each(['iot.alert_baselines.edit', 'iot.alert_baselines.confirm'])('仅有基线动作权限%s时可读取必要配置，不开放预警和气象读取', async permission => {
+  mount([permission]); expect(await screen.findByRole('heading', { name: '人工基线' })).toBeVisible(); await screen.findByText('当前没有可见基线。规则引用确认后的固定版本。'); expect(Boolean(screen.queryByRole('button', { name: '新增基线候选' }))).toBe(permission.endsWith('.edit')); expect(screen.queryByRole('button', { name: '气象与预报' })).not.toBeInTheDocument(); expect(request.mock.calls.map(call => String(call[0]).split('/').at(-1))).toEqual(['alert-baselines'])
+})
+it('仅气象配置权读取可配置基地和来源元数据，可保存来源但不请求预报或实况', async () => {
+  request.mockImplementation(async (path, method) => {
+    if (path.endsWith('/weather-source-options')) return { items: [{ station_id: 'config-base', name: '可配置基地', source_version: 3 }] }
+    if (path.endsWith('/stations/config-base/weather-sources')) return method === 'PUT' ? { station_id: 'config-base', version: 4 } : { station_id: 'config-base', station_name: '可配置基地', version: 3, state: 'CONFIGURED', observed: { state: 'NOT_CONFIGURED', point_ids: [], items: [] }, forecast: { state: 'CONFIGURED', provider: 'TENCENT_LOCATION', batches: [] }, permissions: { can_configure: true, can_read_weather: false }, point_options: [], issues: [] }
+    throw new FarmRequestError('SCOPE_FORBIDDEN', '天气事实无读取权', 403)
+  })
+  render(<AlertRuleWorkspace client={client} company={company} stations={[]} units={[]} species={[]} permissions={['iot.weather.configure']} local={false} onDevices={vi.fn()} />)
+  expect(screen.getByRole('button', { name: '气象与预报' })).toBeVisible(); await screen.findByRole('option', { name: '可配置基地' }); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'config-base' } }); fireEvent.click(await screen.findByRole('button', { name: '设置气象来源' })); fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '核对基地天气配置' } }); fireEvent.click(screen.getByRole('button', { name: '保存气象来源' })); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(request.mock.calls.find(call => call[1] === 'PUT')?.[2]).toMatchObject({ expected_version: 3, provider: 'TENCENT_LOCATION', reason: '核对基地天气配置' }); expect(screen.queryByRole('button', { name: '未来24小时' })).not.toBeInTheDocument(); expect(screen.queryByRole('heading', { name: '气象实测' })).not.toBeInTheDocument(); expect(screen.queryByRole('alert')).not.toBeInTheDocument(); expect(request.mock.calls.every(call => /\/(?:weather-source-options|weather-sources)$/.test(String(call[0])))).toBe(true)
+})
 it('未完成条件可保存草稿，不填隐含窗口或阈值且不自动生效', async () => {
   mount(); await newDraft(); expect(screen.getByLabelText('阈值')).toHaveValue(''); expect(screen.getByLabelText('异常持续（秒）')).toHaveValue(null); fireEvent.click(screen.getByRole('button', { name: '保存草稿' })); expect(await screen.findByText('草稿已保存。')).toBeVisible(); expect(savedBodies[0]).toMatchObject({ expected_version: 0, definition: { title: '试验规则', unit_ids: ['pond-a'], condition: { source: '', statistic: '', comparison: '', value: '' } } }); expect(request.mock.calls.some(call => String(call[0]).endsWith('/activate'))).toBe(false)
 })
@@ -125,4 +142,14 @@ it('来源指标仅列本期支持值，旧不支持指标保留并明确不可�
 })
 it('比例与每小时变化预览使用对应单位，不把百分比显示成浓度', () => {
   expect(conditionPreview({ ...definition.condition, statistic: 'PERCENT_CHANGE', value: '10' }, metrics)).toContain('10 %'); expect(conditionPreview({ ...definition.condition, statistic: 'DEVIATION_PERCENT', value: '10' }, metrics)).not.toContain('mg/L'); expect(conditionPreview({ ...definition.condition, statistic: 'RATE_PER_HOUR', value: '2' }, metrics)).toContain('2 mg/L/小时')
+})
+it('曾经生效后停用的规则显示当前未启用，保留配置版本与停用事实', async () => {
+  stored = [{ ...rule, version: 4, status: 'DISABLED', active_version: null, active_definition: null }]
+  mount(); fireEvent.click(screen.getByRole('button', { name: '规则库' })); expect(await screen.findByText('当前未启用')).toBeVisible(); expect(screen.getByText('配置第 4 版')).toBeVisible(); expect(within(screen.getByText('当前未启用').closest('li')!).getByText('已禁用')).toBeVisible(); expect(screen.queryByText('尚未生效')).not.toBeInTheDocument()
+})
+it('证据与版本时间用既有北京时间格式，冻结原值和版本数字保持不变', async () => {
+  const base = request.getMockImplementation()!, effective = '2026-10-23T01:14:03+00:00', changed = '2026-10-23T01:15:04+00:00', issued = '2026-10-23T01:16:05+00:00', valid = '2026-10-23T03:17:06+00:00'
+  const history = { items: [{ version: 4, status: 'DISABLED', effective_at: effective, changed_at: changed, definition: { ...definition, title: 'ISO时间展示核对' }, evidence: { issued_at: issued, valid_at: valid, arrival_at: '2026-10-01', value: 1100 } }] }, frozen = structuredClone(history)
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith('/versions') ? history : base(path, method, body, signal))
+  mount(); fireEvent.click(screen.getByRole('button', { name: '规则库' })); fireEvent.click(await screen.findByRole('button', { name: '查看版本' })); const dialog = within(await screen.findByRole('dialog')); expect(await dialog.findByText('10/23 09:14:03')).toBeVisible(); expect(dialog.getByText('10/23 09:15:04')).toBeVisible(); expect(dialog.getByText('10/23 09:16:05')).toBeVisible(); expect(dialog.getByText('10/23 11:17:06')).toBeVisible(); expect(dialog.getByText('2026-10-01')).toBeVisible(); expect(dialog.getByText('4', { exact: true })).toBeVisible(); expect(dialog.getByText('1100', { exact: true })).toBeVisible(); expect(dialog.queryByText(effective)).not.toBeInTheDocument(); expect(history).toEqual(frozen)
 })

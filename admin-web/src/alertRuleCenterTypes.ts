@@ -55,7 +55,10 @@ export const ruleMetricsForSource = (metrics: RuleMetricOption[], source: AlertI
 export const conditionPreview = (condition: RuleCondition, metrics: RuleMetricOption[], depth = 0): string => {
   if (!condition || typeof condition !== 'object' || !['compare', 'all', 'any'].includes(condition.op)) return '判断条件待补充'
   if (depth > 6) return '条件层级超出支持范围，请修改草稿'
-  if (condition.op !== 'compare') return `${condition.op === 'all' ? '全部满足' : '任一满足'}（${(Array.isArray(condition.conditions) ? condition.conditions : []).map(row => conditionPreview(row, metrics, depth + 1)).join('；')}）`
+  if (condition.op !== 'compare') {
+    const conditions = Array.isArray(condition.conditions) ? condition.conditions : []
+    return conditions.length ? `${condition.op === 'all' ? '全部满足' : '任一满足'}（${conditions.map(row => conditionPreview(row, metrics, depth + 1)).join('；')}）` : '待完善条件'
+  }
   const metric = metrics.find(row => row.code === condition.metric_code)
   return [sourceLabels[condition.source ?? ''] ?? '来源待选', metric?.label ?? '指标待选', statisticLabels[condition.statistic ?? ''] ?? '统计方式待选', comparisonLabels[condition.comparison ?? ''] ?? '比较待选', condition.value || '阈值待填', ruleValueUnit(metric?.unit ?? '', condition.statistic)].filter(Boolean).join(' ')
 }

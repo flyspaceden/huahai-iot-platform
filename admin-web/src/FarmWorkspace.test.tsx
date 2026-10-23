@@ -27,6 +27,52 @@ async function selectCompany() {
   fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
+it.each(['iot.alert_rules.edit', 'iot.weather.configure'])('仅配置账号%s选公司后直接进入有权预警分区，不先请求生产概览', async permission => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: [permission] } })
+    if (path.endsWith('/alert-rules')) return data({ items: [], metric_options: [], unit_options: [], permissions: { can_edit: true }, capabilities: {} })
+    if (path.endsWith('/weather-source-options')) return data({ items: [{ station_id: 'base-a', name: '授权气象基地' }] })
+    return original(path, init)
+  }))
+  await selectCompany(); expect(screen.getByRole('button', { name: '预警' })).toHaveAttribute('aria-current', 'page')
+  if (permission === 'iot.alert_rules.edit') expect(await screen.findByRole('heading', { name: '规则库' })).toBeVisible()
+  else expect(await screen.findByRole('option', { name: '授权气象基地' })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '小程序首页重点指标' })).not.toBeInTheDocument(); expect(calls.some(call => /\/production\/events|\/overview-settings|\/weather-forecast/.test(call.path))).toBe(false); expect(screen.getByRole('button', { name: '生产概览' })).toBeVisible()
+})
+it('有生产读取权的普通用户即使具配置权，也保留原生产概览落点', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'iot.alert_rules.edit'] } }) : original(path, init)))
+  await selectCompany(); expect(screen.getByRole('button', { name: '生产概览' })).toHaveAttribute('aria-current', 'page'); expect(await screen.findByRole('heading', { name: '小程序首页重点指标' })).toBeVisible(); await waitFor(() => expect(calls.some(call => call.path.includes('/production/events'))).toBe(true)); expect(calls.some(call => /\/alert-rules|\/weather-source-options/.test(call.path))).toBe(false)
+})
+it('仅公司鱼种标准设置权且无生产读取权时，首次选公司直接进入品种与阶段', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['iot.alerts.standard_configure'] } })
+    if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
+    return original(path, init)
+  }))
+  await selectCompany(); expect(screen.getByRole('button', { name: '预警' })).toHaveAttribute('aria-current', 'page'); expect(await screen.findByRole('heading', { name: '品种与阶段' })).toBeVisible(); expect(await screen.findByRole('button', { name: '保存公司鱼种标准' })).toBeVisible(); expect(screen.queryByRole('heading', { name: '小程序首页重点指标' })).not.toBeInTheDocument(); expect(calls.some(call => /\/production\/events|\/overview-settings/.test(call.path))).toBe(false)
+})
+it('只有气象配置权时保留预警入口，并从必要配置目录读取基地', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['iot.weather.configure'] } })
+    if (path.endsWith('/weather-source-options')) return data({ items: [{ station_id: 'base', name: '可配置基地', source_version: 0 }] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警' })); expect(await screen.findByRole('option', { name: '可配置基地' })).toBeVisible(); expect(screen.queryByRole('button', { name: '未来24小时' })).not.toBeInTheDocument(); expect(calls.some(call => call.path.includes('/weather-forecast'))).toBe(false)
+})
+it('天气专用账号同权限与空塘目录刷新基地A到B后，移除旧基地事实和选择', async () => {
+  const original = globalThis.fetch; let stationId = 'base-a'
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['structure.station.read', 'iot.weather.read'] }, stations: [{ station_id: stationId, name: stationId === 'base-a' ? '海湾基地' : '河口基地' }], units: [] })
+    if (path.endsWith('/weather-sources')) return data({ station_id: 'base-a', station_name: '海湾基地', version: 1, observed: { state: 'NOT_CONFIGURED', items: [] }, forecast: { state: 'CONFIGURED', provider: 'TENCENT_LOCATION' }, permissions: { can_configure: false, can_read_weather: true }, issues: [] })
+    if (path.endsWith('/weather-forecast?horizon_hours=24')) return data({ station_id: 'base-a', horizon_hours: 24, state: 'AVAILABLE', resolution: 'HOURLY', items: [{ valid_at: '2026-10-22T13:00:00Z', temperature_c: '26.5', condition_text: '多云', issued_at: '2026-10-22T12:00:00Z' }] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警' })); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'base-a' } }); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); await screen.findByText('26.5 ℃'); stationId = 'base-b'; fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await screen.findByRole('option', { name: '河口基地' }); expect(screen.queryByText('26.5 ℃')).not.toBeInTheDocument(); expect(screen.getByLabelText('气象基地')).toHaveValue(''); expect(screen.queryByRole('option', { name: '海湾基地' })).not.toBeInTheDocument()
+})
 it('仅有预警配置权限也能进入规则页，不同时开放预警读取入口', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
