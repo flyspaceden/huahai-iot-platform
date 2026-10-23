@@ -21,6 +21,10 @@ class StandardsTx(Tx):
     def membership(self):
         return {"is_reviewer": False}
 
+    def scope_sql(self, kind, alias):
+        assert (kind, alias) == ("unit", "u")
+        return "u.unit_id=%s", [UNIT]
+
     def one(self, sql, params=()):
         if "FROM farm.species_alert_standards " in sql:
             return self.row
@@ -37,6 +41,10 @@ class StandardsTx(Tx):
         raise AssertionError(sql)
 
     def all(self, sql, params=()):
+        if "FROM farm.production_units u" in sql:
+            assert "u.organization_id=%s" in sql and "u.unit_type='POND'" in sql
+            assert "u.unit_id=%s" in sql and list(params) == [ORG, UNIT]
+            return [{"unit_id": UNIT, "station_id": uuid4(), "code": "34", "name": "34号塘", "base_name": "合成基地"}]
         if "FROM farm.species " in sql:
             return [{"species_id": self.fish, "name": "合成鱼"}]
         if "FROM farm.pond_species_alerts" in sql:
@@ -86,6 +94,30 @@ def test_standard_read_or_pond_setting_permission_does_not_grant_company_standar
     with pytest.raises(FarmError) as denied:
         s.save_catalog(tx, tx.body())
     assert denied.value.code == "SCOPE_FORBIDDEN" and tx.writes == []
+
+
+def test_species_configurer_gets_only_scoped_pond_metadata_without_structure_or_production_read():
+    tx = StandardsTx({s.SPECIES_PERMISSION})
+    result = s.catalog(tx)
+    assert tx.permissions() == {s.SPECIES_PERMISSION}
+    assert len(result["unit_options"]) == 1 and result["unit_options"][0]["unit_id"] == UNIT
+    assert set(result["unit_options"][0]) == {"unit_id", "station_id", "code", "name", "base_name"}
+    assert tx.writes == []
+
+
+def test_species_pond_options_use_current_scope_including_iam_base_restriction():
+    tx = StandardsTx({s.SPECIES_PERMISSION})
+    tx.scope_sql = lambda kind, alias: ("u.unit_id=%s AND u.station_id=ANY(%s::uuid[])", [UNIT, []])
+    original = tx.all
+
+    def scoped(sql, params=()):
+        if "FROM farm.production_units u" in sql:
+            assert "u.station_id=ANY(%s::uuid[])" in sql and params == [ORG, UNIT, []]
+            return []
+        return original(sql, params)
+
+    tx.all = scoped
+    assert s.catalog(tx)["unit_options"] == []
 
 
 def test_non_author_standard_replay_rechecks_setting_permission():

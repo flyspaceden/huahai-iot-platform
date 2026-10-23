@@ -173,11 +173,19 @@ def permissions(tx, company=None, unit=None):
 def catalog(tx):
     _read(tx, company=True)
     row, standards = _catalog(tx)
+    scope, params = tx.scope_sql("unit", "u")
     return {
         "version": row["version"] if row else 0,
         "standards": standards,
         "species_options": options(tx),
         "metric_options": metric_options(),
+        "unit_options": tx.all(
+            "SELECT u.unit_id,u.station_id,u.code,u.name,s.name AS base_name "
+            "FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id) "
+            f"WHERE u.organization_id=%s AND ({scope}) AND u.unit_type='POND' "
+            "ORDER BY u.station_id,u.code,u.unit_id",
+            [tx.org, *params],
+        ),
         "permissions": permissions(tx, company=row),
     }
 
