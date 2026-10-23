@@ -155,12 +155,43 @@ PC入口为“预警→测点与水层”，手机入口为“我的→预警设
 
 | 层面 | 本轮结果 |
 | --- | --- |
-| 定向代码验证 | 后端288项Python、PC145项及TypeScript／API构建通过；按本轮集合记录，不与此前185、233或各作者子集累加。小程序最新134项定向及99JS／66JSON／54路由／62WXML／67WXSS原生静态检查通过；26份业务变更摘要由作者外审查覆盖且H/M为0。各集合按回执分列，不称全系统全量或触控通过。 |
+| 定向代码验证 | 后端288项Python、PC145项及TypeScript／API构建通过；按本轮集合记录，不与此前185、233或各作者子集累加。小程序测点阶段134项定向及99JS／66JSON／54路由／62WXML／67WXSS原生静态检查通过；最新完整执行见第8节，26份业务变更摘要由作者外审查覆盖且H/M为0。各集合按回执分列，不称全系统全量或触控通过。 |
 | 新专库 | [083专库演练](../.local/rule-center-dev/point-profile-migration-dryrun.json)与[应用回执](../.local/rule-center-dev/point-profile-migration-applied.json)记录累计101个组合迁移，前100份hash未变；未修改原库、原工程或实际设备。 |
 | 真实本地HTTP | [29项HTTP回执](../.local/rule-center-dev/point-profile-http-acceptance.json)通过，使用合成的元数据测点而非现场探头，读回6个历史版本；正式事件0、通知／outbox 0，没有外部调用。证明配置、权限、版本及回执流程，不证明现场采样或告警效果。 |
 | 新位置上下文历史试算 | [两模式真实HTTP回执](../.local/rule-center-dev/simulation-point-context-http-acceptance.json)：AS_WAS／CURRENT_HYPOTHESIS各用新命令POST一次并GET详情，24个检查组通过；每份冻结4条逻辑测点变化与2条归属绑定，报告／输入hash与自身数据库快照一致，额外技术／审计字段未泄露。零采样仍UNKNOWN，正式事件／outbox／遥测／天气批次均0，规则版本39未变；不代表实物触发验收。 |
 | 气象历史窄修 | 两处JSONB驱动绑定修复另有56项气象历史／权限相关定向通过，与288项交叠，不求和；没有真实天气来源正向绑定或新天气服务调用，不能写“真实气象联动已验”。 |
 | PC指定界面及回读 | [指定PC回执](../.local/rule-center-dev/point-profile-pc-gui-acceptance.json)：实际CUA更正合成测点乙角色为“表层监测”成功；HTTP回读证实actual_at精确时刻和0.5米深度未变，未移动对象的塘级基线保持READY。新增一次CORRECT后专库profile_versions共7行，旧29项HTTP／6行是前一时点证据，分别保留；双向跨公司点目录读取另有2次拒绝核验。随后[PC移层与重确认回执](../.local/rule-center-dev/point-baseline-reconfirm-pc-gui-acceptance.json)完成合成测点乙MOVE网页保存及仅confirm权限账号重新确认：基线第3版到第4版，固定值、有效期和原依据不变，旧快照保留，新位置READY；专库测点历史现8行。不扩大成全部PC流程或实物已验。 |
-| 微信开发者工具 | CLI重开及关闭GPU加速后首次重编译可同步，但切页标题／AX路径变化时正文仍冻结工作台；0Errors及基础库3.17.5不代表新页面可视渲染成功。新增测点／配对流程尚未原生验收，PC显式配对的真实采样正向流程和真实手机另验。 |
+| 微信开发者工具（早先阻塞状态） | CLI重开及关闭GPU加速后曾仅首次重编译同步，切页正文冻结；后续同调用激活窗口后一度恢复指定测点更正子流程，见第8节。恢复并不持续稳定，完整新页／配对及真实手机验收仍未完成。 |
 
 未执行新真实手机、现场硬件、真实天气服务、通知发件、服务器部署、微信上传或上线。下一步补齐可靠原生GUI及真实输入的配对流程，再分别安排真实天气、手机及现场采样至预警时延验收；同角色多点自动配对仍待明确业务口径，不由系统猜定。
+
+
+## 8. 2026-10-23继续验收：原生指定流程、完整小程序检查与预警证据分层
+
+### 原生恢复、已验子流程与再次阻塞
+
+主任务一度通过同一次CUA调用内激活窗口，再点击／滚动并核对下一帧截图恢复正文同步；工作台、我的、登录、预警设置、测点、基线与气象、基线详情等页面曾可见。窗口曾处于屏外（CG位置X=-1312），随后移回当前桌面；这不构成画面冻结根因已完全查明。没有清开发者工具缓存、修改系统权限或基础库。
+
+[原生测点与HTTP回读](../.local/rule-center-dev/mini-point-native-http-acceptance.json)和[保存截图](../.local/rule-center-dev/native-20261023/point-saved.png)只证明一个明确子流程：本地测试负责人登录、选甲公司34号塘与测点乙→查看历史→更正→原生粘贴中文角色与理由→保存。正常HTTP回读该点总版本head4、历史4版／CORRECT，中文角色精确一致，原实际瞬间及2米深度未变，基线第4版仍READY。不是新MOVE、日期滚轮、整页全状态或实体手机验收。
+
+基线详情曾实际读到第2版，并确认空依据会阻断提交；此后输入不可靠，未在小程序完成确认／重新确认保存。最新字段内提示尚未原生复核；最后正常GET已确认该未提交目标仍为第2版，没有因失败输入产生确认写入。它与已READY的第4版测点基线是不同验收对象，不互相套用。
+
+随后CUA setValue出现30秒超时，多次getApp重连15秒超时；getState能列应用，但按清单displayName连接返回Invalid app。AppleScript／Quartz仍可捕获指定窗口，鼠标和输入不可靠；仅图标点击、AX路由／标题变化或旧正文截图不算通过。完整新页面、日期／时间选择、未知回执与返回流程继续保留原生验收缺口，不把曾恢复一次写成工具问题已根治。
+
+### 两处界面窄修与完整执行
+
+- 公共large-selector将两处不受支持的`[disabled]`样式选择器改为条件class；原生disabled、aria、当前项、取消及JS过期事件门保持。[作者定向](../.local/rule-center-dev/large-selector-disabled-class-author-tests.json)与[独立只读审查](../.local/rule-center-dev/large-selector-disabled-class-independent-review.json)均无High／Medium／Low；实际禁用外观及控制台警告仍按可用原生窗口核验。
+- 基线确认／重确认缺原因改为输入框旁`confirmReasonError`，输入后清局部提示；不再把缺字段引导为“重新读取”。网络、403、CAS及未知回执的原键／原内容恢复保持，API载荷、权限和实际值不变。[作者定向](../.local/rule-center-dev/baseline-confirm-feedback-author-tests.json)与[独审](../.local/rule-center-dev/baseline-confirm-feedback-independent-review.json)无High／Medium／Low；最新原生反馈和完整确认保存未据此算通过。
+- 首两次完整npm执行分别发现清单漏六个已注册页面、塘图旧总页数仍为48。只补现有验收清单及48→54静态计数，原严格true能力、导航、DOM及动态全路由集合断言保留；没有删测试或放宽业务检查。[清单独审](../.local/rule-center-dev/mini-acceptance-checklist-independent-review.json)无High／Medium／Low，两次失败日志保留。
+- [最后一次完整npm及原生静态检查](../.local/rule-center-dev/mini-full-selector-baseline-final-20261023T204655Z/receipt.json)：44段脚本中27个node:test分组共535项全部PASS，另17个自定义assert脚本完成。17不是额外测试用例数，不与535相加；其18条PASS输出也不另计用例。`check`为99JS／66JSON／54路由／62WXML／67WXSS通过。仅该次完整执行为最终全量代码证据，不拼接较早失败与定向计数，不代替原生或真机验收。
+
+### 两层预警测试不能合并为智能worker真实全链
+
+| 层面 | 已验证与限制 |
+| --- | --- |
+| 基础`pond_alerts`专库TEST_ONLY链 | [实际25检查收据](../.local/rule-center-dev/testonly-alert-chain-acceptance.json)与[独审](../.local/rule-center-dev/testonly-alert-chain-independent-review.json)：9个虚拟时阶段通过正常配置／个人mute HTTP和受限事务TEST_ONLY输入，得到4个测试事件、2个`test:`状态；peer仅见本人2条mute，owner本人0条，个人静音不消除风险或影响他人，恢复后新异常不沿用旧静音。正式事件／outbox／原始遥测／天气批次／网关均0且与before相同；正式列表过滤测试事件。它不是现场采集HTTP、真实探头或实测时延。 |
+| 两个QA停止点 | 首次新夹具继承INACTIVE默认值，系统正确未评价；仅精确新TEST_ONLY公司／基地显式激活后恢复，成功配置未重发。第二次脚本误以为owner能列peer的个人静音，正确RLS实际owner0／peer2；保留停止记录，仅只读收尾核对，没有改业务／权限或重跑成功评价、配置、静音。这两项是验收脚本修正，不记为业务故障。 |
+| 智能规则内存集成 | 新`tests/farm/test_alert_center_lifecycle.py`两项及另选既有四项定向分列；[作者回执](../.local/rule-center-dev/alert-center-lifecycle-engine-author-tests.json)与[独审](../.local/rule-center-dev/alert-center-lifecycle-engine-independent-review.json)无High／Medium／Low。真实DSL校验→测点纯投影→`test_only=True`条件引擎→状态转换，覆盖生效后计时、新鲜采样才累计、开启／恢复／再开启、移层旧基线UNKNOWN而原风险保持、绝对界限继续保护及明确新基线版本后恢复适用。没有调用智能worker、数据库或供应商。 |
+| 智能worker安全门 | 既有`alert_rule_worker(test_only=True)`返回0且不写正式状态／事件／outbox的保护保留；这项保护测试不能当作智能worker已完成真实评价全链。上行基础worker专库链与本行智能引擎内存层分别记录，不能拼成一次端到端通过。 |
+
+本轮没有真实手机声音／微信收件、现场采样至预警时延、真实天气服务调用或上线证据；未发外部通知、未改设备。下一步继续可靠窗口下的剩余原生流程与真实输入配对，现场、手机、天气与发布另验；[最后只读核对](../.local/rule-center-dev/local-acceptance-continuation-postflight.json)另以正常GET确认测点乙head4／中文／2米及原测点基线v4 READY、未提交手机目标仍v2；专库正式事件／outbox／原始遥测／天气批次／网关均0。四个原工作区的精确HEAD与tracked clean保持，已应用083摘要`64104b62da80386c46b8122de4338da8759fe49fc5b5f0a6fdee3bb59bccd8d6`未变；不把本地分逻辑提交扩大为push、PR或部署。
