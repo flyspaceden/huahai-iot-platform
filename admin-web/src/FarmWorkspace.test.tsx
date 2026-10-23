@@ -35,7 +35,8 @@ it('仅有预警配置权限也能进入规则页，不同时开放预警读取�
   }))
   await selectCompany()
   expect(screen.queryByRole('button', { name: '塘口预警' })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '预警规则' }))
+  fireEvent.click(screen.getByRole('button', { name: '预警' }))
+  fireEvent.click(screen.getByRole('button', { name: '基础界限与提醒' }))
   expect(screen.getByRole('combobox', { name: '规则塘口' })).toBeVisible()
 })
 const speciesAlertCatalog = { version: 1, standards: [{ standard_id: 'fish-stage', species_id: 'fish', species_name: '草鱼', stage_name: '鱼苗', version: 1, limits: [{ metric_code: 41206, lower: '5', upper: null }] }], species_options: [{ species_id: 'fish', name: '草鱼' }], metric_options: [{ code: 41206, label: '溶氧', unit: 'mg/L' }], permissions: { can_manage_standards: true, can_manage_species: false } }
@@ -46,7 +47,7 @@ it('独立鱼种标准设置权限只开放公司标准写入口，不增加塘�
     if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警规则' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警' }))
   expect(await screen.findByRole('button', { name: '保存公司鱼种标准' })).toBeVisible(); expect(screen.queryByRole('button', { name: '塘口预警' })).not.toBeInTheDocument(); expect(screen.queryByRole('combobox', { name: '规则塘口' })).not.toBeInTheDocument()
 })
 it('放苗时按公司鱼种阶段选择并提交，不按日龄自动选择阶段', async () => {

@@ -18,7 +18,7 @@ from huahai_iot.metrics import ValueType, get_metric, iter_metrics
 from . import models as m
 from .repository import digest, fail, serializable
 
-TYPE_LABELS = {"LOW": "数值偏低", "HIGH": "数值偏高", "OFFLINE": "数据中断", "DATA_QUALITY": "数据待核验"}
+TYPE_LABELS = {"LOW": "数值偏低", "HIGH": "数值偏高", "OFFLINE": "数据中断", "DATA_QUALITY": "数据待核验", "RULE": "组合条件预警", "FORECAST": "预测风险"}
 
 
 class AlertRule(m.Input):

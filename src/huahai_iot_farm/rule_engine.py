@@ -1,0 +1,626 @@
+"""有界规则计算；只解释已明确参数，不读数据库或产生通知。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+SOURCES = frozenset({"WATER", "WEATHER_OBSERVED", "WEATHER_FORECAST"})
+STATISTICS = frozenset(
+    {
+        "LATEST",
+        "MAX",
+        "MIN",
+        "RANGE",
+        "CHANGE",
+        "PERCENT_CHANGE",
+        "RATE_PER_HOUR",
+        "DEVIATION_PERCENT",
+        "SPATIAL_DIFFERENCE",
+        "DAY_RANGE",
+    }
+)
+COMPARISONS = frozenset({"LT", "LTE", "GT", "GTE"})
+MAX_NODES, MAX_DEPTH, MAX_OBSERVATIONS = 64, 6, 10000
+
+
+def number(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
+        raise ValueError("数值格式不正确")
+    text = str(value)
+    if len(text) > 64:
+        raise ValueError("数值过长")
+    try:
+        result = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError("数值格式不正确") from exc
+    if not result.is_finite() or abs(result.adjusted()) > 18:
+        raise ValueError("数值必须有限且在支持精度内")
+    return result
+
+
+def _integer(value, low, high, name):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{name}须为{low}至{high}的整数")
+    return value
+
+
+def instant(value):
+    try:
+        result = (
+            value
+            if isinstance(value, datetime)
+            else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        )
+    except (ValueError, TypeError) as exc:
+        raise ValueError("时间须包含有效时区") from exc
+    if result.tzinfo is None:
+        raise ValueError("时间须包含有效时区")
+    return result.astimezone(UTC)
+
+
+def _ids(values, name, *, required=False):
+    if not isinstance(values, list) or len(values) > 500 or required and not values:
+        raise ValueError(f"{name}须为不重复的明确对象清单")
+    try:
+        result = [str(UUID(value)) for value in values if isinstance(value, str)]
+    except ValueError as exc:
+        raise ValueError(f"{name}包含无效对象") from exc
+    if len(result) != len(values) or len(set(result)) != len(result):
+        raise ValueError(f"{name}包含无效或重复对象")
+    return result
+
+
+def validate_condition(condition, *, metric_codes=None):
+    count = 0
+
+    def visit(node, depth):
+        nonlocal count
+        count += 1
+        if count > MAX_NODES or depth > MAX_DEPTH or not isinstance(node, dict):
+            raise ValueError("条件数量或嵌套超出范围")
+        op = node.get("op")
+        if op in {"all", "any"}:
+            if set(node) - {"op", "conditions", "alignment_seconds"}:
+                raise ValueError("条件组包含不支持的字段")
+            children = node.get("conditions")
+            if not isinstance(children, list) or not 1 <= len(children) <= 16:
+                raise ValueError("条件组须包含1至16项")
+            alignment = _integer(
+                node.get("alignment_seconds", 0 if op == "any" or len(children) == 1 else None),
+                0,
+                86400,
+                "采样时间容差",
+            )
+            return {
+                "op": op,
+                "alignment_seconds": alignment,
+                "conditions": [visit(child, depth + 1) for child in children],
+            }
+        allowed = {
+            "op",
+            "source",
+            "metric_code",
+            "statistic",
+            "comparison",
+            "value",
+            "point_id",
+            "measurement_role",
+            "window_seconds",
+            "minimum_samples",
+            "max_gap_seconds",
+            "minimum_coverage_percent",
+            "baseline_id",
+            "reference_point_id",
+            "reference_role",
+            "alignment_seconds",
+            "baseline_version",
+            "timezone",
+            "forecast_hours",
+            "channel_id",
+            "reference_channel_id",
+        }
+        if op != "compare" or set(node) - allowed:
+            raise ValueError("条件包含不支持的判断或字段")
+        code = _integer(node.get("metric_code"), 1, 2147483647, "指标编码")
+        if metric_codes is not None and code not in metric_codes:
+            raise ValueError("指标尚未登记或不在可用范围")
+        if node.get("source") not in SOURCES or node.get("statistic") not in STATISTICS:
+            raise ValueError("须明确数据来源和计算方式")
+        if node.get("comparison") not in COMPARISONS or not isinstance(node.get("value"), str):
+            raise ValueError("须明确比较方式和数值文本")
+        result = {key: node[key] for key in ("op", "source", "metric_code", "statistic", "comparison")}
+        result["value"] = str(number(node["value"]))
+        for key in (
+            "point_id",
+            "measurement_role",
+            "reference_point_id",
+            "reference_role",
+            "baseline_id",
+            "channel_id",
+            "reference_channel_id",
+        ):
+            if key in node:
+                if not isinstance(node[key], str) or not node[key].strip() or len(node[key]) > 128:
+                    raise ValueError("测点、角色或基线标识不正确")
+                result[key] = node[key]
+        stat = node["statistic"]
+        if stat not in {"LATEST", "DEVIATION_PERCENT", "SPATIAL_DIFFERENCE"}:
+            if stat == "DAY_RANGE":
+                try:
+                    ZoneInfo(node.get("timezone"))
+                except (ValueError, TypeError, ZoneInfoNotFoundError) as exc:
+                    raise ValueError("当日振幅须明确基地时区") from exc
+                if "window_seconds" in node:
+                    raise ValueError("当日振幅不能同时设置滚动窗口")
+                result["timezone"] = node["timezone"]
+            else:
+                result["window_seconds"] = _integer(node.get("window_seconds"), 1, 604800, "统计窗口")
+            result["minimum_samples"] = _integer(node.get("minimum_samples"), 2, MAX_OBSERVATIONS, "最少样本")
+            result["max_gap_seconds"] = _integer(node.get("max_gap_seconds"), 1, 604800, "最大采样间隔")
+            coverage = number(node.get("minimum_coverage_percent"))
+            if not 0 < coverage <= 100:
+                raise ValueError("窗口最低覆盖须大于0且不超过100")
+            result["minimum_coverage_percent"] = str(coverage)
+        elif set(node) & {"window_seconds", "minimum_samples", "max_gap_seconds", "minimum_coverage_percent"}:
+            raise ValueError("当前计算方式不接受时间窗口参数")
+        if stat == "DEVIATION_PERCENT" and not node.get("baseline_id"):
+            raise ValueError("须选择已确认的本塘基线")
+        if stat == "DEVIATION_PERCENT":
+            result["baseline_version"] = _integer(node.get("baseline_version"), 1, 2147483647, "基线版本")
+        elif "baseline_id" in node or "baseline_version" in node:
+            raise ValueError("当前计算方式不需要基线")
+        if node.get("source") == "WEATHER_FORECAST":
+            if stat not in {"MIN", "MAX", "RANGE"} or node.get("forecast_hours") not in {24, 48}:
+                raise ValueError("预报须选择明确的未来窗口及最大、最小或极差")
+            if result.get("window_seconds") != node["forecast_hours"] * 3600:
+                raise ValueError("预报窗口与小时数不一致")
+            result["forecast_hours"] = node["forecast_hours"]
+        elif "forecast_hours" in node:
+            raise ValueError("实测条件不接受预报时段")
+        if stat == "SPATIAL_DIFFERENCE":
+            if not node.get("point_id") or not node.get("reference_point_id"):
+                raise ValueError("空间差值须明确配对的两个测点")
+            if node["point_id"] == node["reference_point_id"]:
+                raise ValueError("主测点和对照测点不能相同")
+            result["alignment_seconds"] = _integer(node.get("alignment_seconds"), 0, 86400, "采样时间容差")
+        elif "alignment_seconds" in node:
+            raise ValueError("单项判断不需要采样配对容差")
+        return result
+
+    return visit(condition, 0)
+
+
+def validate_definition(value, metric_codes=None):
+    allowed = {
+        "rule_id",
+        "title",
+        "condition",
+        "severity",
+        "sustain_seconds",
+        "recovery_seconds",
+        "stale_after_seconds",
+        "unit_ids",
+        "species_ids",
+        "standard_ids",
+        "time_window",
+    }
+    if not isinstance(value, dict) or set(value) - allowed:
+        raise ValueError("规则包含不支持的字段")
+    title = value.get("title")
+    if not isinstance(title, str) or not title.strip() or len(title) > 120:
+        raise ValueError("请填写120字以内的规则名称")
+    if value.get("severity") not in {"WARNING", "CRITICAL"}:
+        raise ValueError("请选择明确的预警等级")
+    result = {
+        "title": title.strip(),
+        "severity": value["severity"],
+        "condition": validate_condition(value.get("condition"), metric_codes=metric_codes),
+        "unit_ids": _ids(value.get("unit_ids"), "适用塘", required=True),
+        "species_ids": _ids(value.get("species_ids", []), "适用品种"),
+        "standard_ids": _ids(value.get("standard_ids", []), "适用阶段"),
+    }
+    for key, low, high in (
+        ("sustain_seconds", 0, 86400),
+        ("recovery_seconds", 0, 86400),
+        ("stale_after_seconds", 1, 604800),
+    ):
+        result[key] = _integer(value.get(key), low, high, key)
+    if "rule_id" in value:
+        result["rule_id"] = _ids([value["rule_id"]], "规则标识")[0]
+    if value.get("time_window") is not None:
+        schedule = value["time_window"]
+        if not isinstance(schedule, dict) or set(schedule) != {"start", "end", "timezone"}:
+            raise ValueError("时段须明确开始、结束和基地时区")
+        try:
+            for field in ("start", "end"):
+                if not isinstance(schedule[field], str) or len(schedule[field]) != 5:
+                    raise ValueError("时段格式须为HH:MM")
+                time.fromisoformat(schedule[field])
+            ZoneInfo(schedule["timezone"])
+        except (ValueError, TypeError, ZoneInfoNotFoundError) as exc:
+            raise ValueError("时段或时区不正确") from exc
+        if schedule["start"] == schedule["end"]:
+            raise ValueError("全天请不设置时段，开始与结束不能相同")
+        result["time_window"] = dict(schedule)
+    return result
+
+
+def in_time_window(schedule, now):
+    if not schedule:
+        return True
+    current = instant(now).astimezone(ZoneInfo(schedule["timezone"])).strftime("%H:%M")
+    start, end = schedule["start"], schedule["end"]
+    return start <= current < end if start < end else current >= start or current < end
+
+
+def _fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _unknown(message, node, **extra):
+    return {
+        "truth": "UNKNOWN",
+        "condition": node,
+        "missing": [message],
+        "evidence": [],
+        "observed_at": None,
+        "input_fingerprint": None,
+        **extra,
+    }
+
+
+def _compare(left, op, right):
+    return {"LT": left < right, "LTE": left <= right, "GT": left > right, "GTE": left >= right}[op]
+
+
+def evaluate_condition(
+    condition, observations, *, now, stale_after_seconds, unit_id=None, baselines=None, test_only=False
+):
+    node = validate_condition(condition)
+    now = instant(now)
+    _integer(stale_after_seconds, 1, 604800, "数据有效期")
+    if not isinstance(observations, (list, tuple)) or len(observations) > MAX_OBSERVATIONS:
+        return _unknown("输入数量超出支持范围", node)
+    baselines = baselines or {}
+
+    def visit(item):
+        if item["op"] in {"all", "any"}:
+            children = [visit(child) for child in item["conditions"]]
+            states = [child["truth"] for child in children]
+            truth = (
+                ("FALSE" if "FALSE" in states else "TRUE" if all(s == "TRUE" for s in states) else "UNKNOWN")
+                if item["op"] == "all"
+                else (
+                    "TRUE"
+                    if "TRUE" in states
+                    else "FALSE"
+                    if all(s == "FALSE" for s in states)
+                    else "UNKNOWN"
+                )
+            )
+            deciding = [c for c in children if c["truth"] == ("TRUE" if truth == "TRUE" else "FALSE")]
+            times = [instant(c["observed_at"]) for c in deciding if c.get("observed_at")]
+            missing = [message for c in children for message in c.get("missing", [])]
+            if (
+                item["op"] == "all"
+                and truth == "TRUE"
+                and times
+                and (max(times) - min(times)).total_seconds() > item["alignment_seconds"]
+            ):
+                truth = "UNKNOWN"
+                missing.append("组合条件采样时间不匹配")
+            evidence = [entry for c in children for entry in c.get("evidence", [])]
+            basis = (
+                (min(times) if (item["op"] == "all") == (truth == "TRUE") else max(times)) if times else None
+            )
+            return {
+                "truth": truth,
+                "condition": item,
+                "children": children,
+                "missing": missing,
+                "evidence": evidence,
+                "observed_at": basis.isoformat() if basis and truth != "UNKNOWN" else None,
+                "input_fingerprint": _fingerprint([c.get("input_fingerprint") for c in children]),
+            }
+        return leaf(item)
+
+    def matching(item, *, reference=False):
+        point = item.get("reference_point_id" if reference else "point_id")
+        role = item.get("reference_role" if reference else "measurement_role")
+        channel = item.get("reference_channel_id" if reference else "channel_id")
+        rows = []
+        for row in observations:
+            if not isinstance(row, dict) or row.get("metric_code") != item["metric_code"]:
+                continue
+            if unit_id is not None and str(row.get("unit_id")) != str(unit_id):
+                continue
+            source = row.get("input_source", row.get("source", "WATER"))
+            if source != item["source"] or point and str(row.get("point_id")) != point:
+                continue
+            if row.get("current_source") is False:
+                continue
+            if role and row.get("measurement_role") != role:
+                continue
+            if channel and row.get("channel_id") != channel:
+                continue
+            truth_source = row.get("source_type")
+            if test_only:
+                if truth_source not in {"TEST_ONLY", "TEST_GENERATOR"} or row.get("test_only") is not True:
+                    continue
+            elif row.get("test_only") or truth_source not in {
+                "DEVICE",
+                "WEATHER_OBSERVED",
+                "WEATHER_FORECAST",
+            }:
+                continue
+            try:
+                at = instant(row.get("valid_at") if source == "WEATHER_FORECAST" else row.get("observed_at"))
+            except ValueError:
+                continue
+            if source == "WEATHER_FORECAST":
+                try:
+                    if instant(row.get("issued_at")) > now or instant(row.get("expires_at")) <= now:
+                        continue
+                except ValueError:
+                    continue
+            calibration = row.get("calibration_state")
+            valid = row.get("quality") == "GOOD" and (
+                calibration == "VERIFIED" or (source != "WATER" and calibration == "NOT_APPLICABLE")
+            )
+            try:
+                value = number(row.get("value_text", row.get("value"))) if valid else None
+            except ValueError:
+                value = None
+            rows.append((at, value, row))
+        return sorted(rows, key=lambda row: row[0])
+
+    def leaf(item):
+        rows = matching(item)
+        if not rows:
+            return _unknown("缺少有效且归属明确的所选指标数据", item)
+        groups = {}
+        for row in rows:
+            raw = row[2]
+            key = (str(raw.get("point_id")), str(raw.get("gateway_id")), str(raw.get("channel_id")))
+            channel = groups.setdefault(key, {})
+            old = channel.get(row[0])
+            if old and item["source"] == "WEATHER_FORECAST":
+                if instant(raw["issued_at"]) < instant(old[2]["issued_at"]):
+                    continue
+            elif old and old[1] != row[1]:
+                row = (row[0], None, row[2])
+            channel[row[0]] = row
+        evaluated, failures = [], []
+        for key, by_time in groups.items():
+            values = [by_time[t] for t in sorted(by_time)]
+            if item["source"] == "WEATHER_FORECAST":
+                issued = max(instant(r[2]["issued_at"]) for r in values)
+                values = [
+                    r
+                    for r in values
+                    if instant(r[2]["issued_at"]) == issued
+                    and now <= r[0] <= now + timedelta(hours=item["forecast_hours"])
+                ]
+                if not values:
+                    failures.append("所选预报窗口没有有效数据")
+                    continue
+            at, value, original = values[-1]
+            basis_at = instant(original["issued_at"]) if item["source"] == "WEATHER_FORECAST" else at
+            if item["source"] != "WEATHER_FORECAST" and at > now:
+                failures.append("最新采样时间在未来，须核对设备时钟")
+                continue
+            if value is None:
+                failures.append("最新读数的质量、校准或数值待核")
+                continue
+            if (now - basis_at).total_seconds() > stale_after_seconds:
+                failures.append("所选测点数据已过期")
+                continue
+            stat = item["statistic"]
+            used = [values[-1]]
+            if stat == "DEVIATION_PERCENT":
+                baseline = baselines.get(
+                    (item["baseline_id"], item["baseline_version"]), baselines.get(item["baseline_id"])
+                )
+                if not isinstance(baseline, dict) or baseline.get("status") != "CONFIRMED":
+                    failures.append("本塘基线尚未确认")
+                    continue
+                if (
+                    str(baseline.get("unit_id")) != str(unit_id)
+                    or baseline.get("metric_code") != item["metric_code"]
+                    or baseline.get("version") != item["baseline_version"]
+                    or baseline.get("point_id")
+                    and str(baseline["point_id"]) != str(original.get("point_id"))
+                ):
+                    failures.append("基线不属于当前塘和指标")
+                    continue
+                try:
+                    if (
+                        baseline.get("valid_from")
+                        and instant(baseline["valid_from"]) > now
+                        or baseline.get("valid_until")
+                        and instant(baseline["valid_until"]) <= now
+                    ):
+                        failures.append("基线不在有效期内")
+                        continue
+                except ValueError:
+                    failures.append("基线有效期不正确")
+                    continue
+                try:
+                    base = number(baseline.get("value"))
+                except ValueError:
+                    failures.append("基线值不正确")
+                    continue
+                if base == 0:
+                    failures.append("零基线无法计算百分比")
+                    continue
+                value = (value - base) / abs(base) * 100
+            elif stat == "SPATIAL_DIFFERENCE":
+                peers = matching(item, reference=True)
+                identities = {(r[2].get("gateway_id"), r[2].get("channel_id")) for r in peers}
+                if len(identities) > 1:
+                    failures.append("对照测点有多个通道，须明确选择")
+                    continue
+                peer = peers[-1] if peers else None
+                if (
+                    peer is None
+                    or peer[1] is None
+                    or peer[0] > now
+                    or (now - peer[0]).total_seconds() > stale_after_seconds
+                    or abs((at - peer[0]).total_seconds()) > item["alignment_seconds"]
+                ):
+                    failures.append("缺少时间匹配的对照测点数据")
+                    continue
+                value -= peer[1]
+                used.append(peer)
+            elif stat != "LATEST":
+                if stat == "DAY_RANGE":
+                    start = (
+                        now.astimezone(ZoneInfo(item["timezone"]))
+                        .replace(hour=0, minute=0, second=0, microsecond=0)
+                        .astimezone(UTC)
+                    )
+                    duration = (now - start).total_seconds()
+                    end = now
+                elif item["source"] == "WEATHER_FORECAST":
+                    start, end = now, now + timedelta(hours=item["forecast_hours"])
+                    duration = item["window_seconds"]
+                else:
+                    start, end = now - timedelta(seconds=item["window_seconds"]), now
+                    duration = item["window_seconds"]
+                used = [r for r in values if start <= r[0] <= end and r[1] is not None]
+                if len(used) < item["minimum_samples"]:
+                    failures.append("统计窗口样本不足")
+                    continue
+                span = (used[-1][0] - used[0][0]).total_seconds()
+                coverage = Decimal(str(span)) / Decimal(str(duration)) * 100 if duration else Decimal(0)
+                if coverage < number(item["minimum_coverage_percent"]):
+                    failures.append("统计窗口覆盖不足")
+                    continue
+                if any(
+                    (b[0] - a[0]).total_seconds() > item["max_gap_seconds"]
+                    for a, b in zip(used, used[1:], strict=False)
+                ):
+                    failures.append("统计窗口存在采样中断")
+                    continue
+                first, last = used[0][1], used[-1][1]
+                if stat == "PERCENT_CHANGE" and first == 0:
+                    failures.append("零起点无法计算百分比")
+                    continue
+                value = (
+                    max(r[1] for r in used)
+                    if stat == "MAX"
+                    else min(r[1] for r in used)
+                    if stat == "MIN"
+                    else max(r[1] for r in used) - min(r[1] for r in used)
+                    if stat in {"RANGE", "DAY_RANGE"}
+                    else last - first
+                    if stat == "CHANGE"
+                    else (last - first) / abs(first) * 100
+                    if stat == "PERCENT_CHANGE"
+                    else (last - first) / Decimal(str(span)) * 3600
+                )
+            hit = _compare(value, item["comparison"], number(item["value"]))
+            inputs = [
+                {
+                    "observed_at": r[0].isoformat(),
+                    "value": str(r[1]),
+                    "point_id": r[2].get("point_id"),
+                    "channel_id": r[2].get("channel_id"),
+                    "gateway_id": r[2].get("gateway_id"),
+                    "event_id": r[2].get("event_id"),
+                    "unit_id": r[2].get("unit_id"),
+                    "metric_code": item["metric_code"],
+                    "source_type": r[2].get("source_type"),
+                    "input_source": item["source"],
+                    "test_only": r[2].get("test_only", False),
+                    **(
+                        {"valid_at": r[0].isoformat(), "issued_at": r[2]["issued_at"]}
+                        if item["source"] == "WEATHER_FORECAST"
+                        else {}
+                    ),
+                    **(
+                        {
+                            "baseline_id": item["baseline_id"],
+                            "baseline_version": item["baseline_version"],
+                            "baseline_value": str(base),
+                        }
+                        if stat == "DEVIATION_PERCENT"
+                        else {}
+                    ),
+                }
+                for r in used
+            ]
+            evaluated.append(
+                {
+                    "truth": "TRUE" if hit else "FALSE",
+                    "value": str(value),
+                    "observed_at": basis_at.isoformat(),
+                    "inputs": inputs,
+                    "sensor_key": key,
+                }
+            )
+        if not evaluated:
+            return _unknown("；".join(dict.fromkeys(failures)), item)
+        truth = "TRUE" if any(r["truth"] == "TRUE" for r in evaluated) else "UNKNOWN" if failures else "FALSE"
+        relevant = [r for r in evaluated if r["truth"] == "TRUE"] if truth == "TRUE" else evaluated
+        at = min(instant(r["observed_at"]) for r in relevant)
+        evidence = [entry for r in evaluated for entry in r["inputs"]]
+        return {
+            "truth": truth,
+            "condition": item,
+            "values": evaluated,
+            "missing": list(dict.fromkeys(failures)),
+            "evidence": evidence,
+            "observed_at": at.isoformat(),
+            "input_fingerprint": _fingerprint(evidence),
+        }
+
+    return visit(node)
+
+
+def transition(state, result, *, now, effective_at, sustain_seconds, recovery_seconds, stale_after_seconds):
+    now, effective = instant(now), instant(effective_at)
+    _integer(sustain_seconds, 0, 86400, "异常持续")
+    _integer(recovery_seconds, 0, 86400, "恢复持续")
+    _integer(stale_after_seconds, 1, 604800, "连续采样有效间隔")
+    current = dict(state or {})
+    if current.get("effective_at") != effective.isoformat():
+        current = {"active": bool(current.get("active")), "effective_at": effective.isoformat()}
+    current["decision"] = result["truth"]
+    current["last_checked_at"] = now.isoformat()
+    if result["truth"] == "UNKNOWN" or not result.get("observed_at"):
+        current.pop("bad_since", None)
+        current.pop("good_since", None)
+        return current, []
+    at = instant(result["observed_at"])
+    if at > now:
+        return current, []
+    prior_at = instant(current["last_observed_at"]) if current.get("last_observed_at") else None
+    if prior_at is not None and (
+        at <= prior_at or result.get("input_fingerprint") == current.get("input_fingerprint")
+    ):
+        return current, []
+    if prior_at is not None and (at - prior_at).total_seconds() > stale_after_seconds:
+        current.pop("bad_since", None)
+        current.pop("good_since", None)
+    current.update(last_observed_at=at.isoformat(), input_fingerprint=result.get("input_fingerprint"))
+    if result["truth"] == "TRUE":
+        current.pop("good_since", None)
+        since = instant(current.setdefault("bad_since", max(at, effective).isoformat()))
+        if not current.get("active") and (max(at, effective) - since).total_seconds() >= sustain_seconds:
+            current["active"] = True
+            return current, ["OPEN"]
+    else:
+        current.pop("bad_since", None)
+        since = instant(current.setdefault("good_since", max(at, effective).isoformat()))
+        if current.get("active") and (max(at, effective) - since).total_seconds() >= recovery_seconds:
+            current["active"] = False
+            return current, ["RECOVER"]
+    return current, []

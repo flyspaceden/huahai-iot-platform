@@ -402,7 +402,7 @@ reviewed_at DESC""",
             and "records.review" in permissions
         ):
             allowed.append("REVIEW")
-        if record["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+        if record["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS", "COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
             allowed = [action for action in allowed if action == "REVIEW"]
         detail = {
             "record": record,
@@ -550,7 +550,7 @@ reviewed_at DESC""",
         def apply():
             tx.require("records.correct")
             old = tx.record(record_id, True, True)
-            if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+            if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS", "COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
                 fail("VALIDATION_FAILED", "请在鱼种标准或塘内保护设置页更正，原版本会保留", 422)
             if old["current_version"] != body.expected_version:
                 fail("VERSION_CONFLICT", "记录已有新版本", 409)
@@ -569,7 +569,7 @@ reviewed_at DESC""",
     def void(self, tx, record_id, body: m.Void):
         def apply():
             old = tx.record(record_id, True, True)
-            if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
+            if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS", "COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
                 fail("VALIDATION_FAILED", "请在鱼种设置页停用保护项或更正标准，不永久删除配置历史", 422)
             tx.require("photos.void" if old["record_kind"] == "PHOTO" else "records.void")
             if old["current_version"] != body.expected_version or old["operation"] == "VOID":

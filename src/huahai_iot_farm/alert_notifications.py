@@ -21,7 +21,8 @@ from pydantic import Field, field_validator
 
 from .alert_presentation import authorized_units, location_label
 from .models import Command
-from .repository import FarmError, fail
+from .pond_alerts import instant
+from .repository import FarmError, digest, fail
 from .wechat_auth import _NoRedirect, _text
 
 
@@ -229,7 +230,10 @@ class WechatAlertProvider:
             return token
 
     def send(self, *, openid, event):
-        if event.get("test_only") is not False or event.get("source_type") != "DEVICE":
+        forecast = (event.get("source_type") == "WEATHER_FORECAST" and event.get("alert_type") == "FORECAST"
+                    and bool(event.get("evidence", {}).get("source_versions"))
+                    and bool(event.get("evidence", {}).get("_company_rule_hash")))
+        if event.get("test_only") is not False or not (event.get("source_type") == "DEVICE" or forecast):
             raise WechatDeliveryError("TEST_OR_UNVERIFIED_SOURCE_BLOCKED")
         if not _text(openid, 200):
             raise WechatDeliveryError("IDENTITY_UNAVAILABLE")
@@ -468,18 +472,39 @@ def _reserve(tx, box, provider, generation, at):
         "WHERE organization_id=%s AND unit_id=%s",
         (tx.org, box["unit_id"]),
     )
-    if (
-        not settings
-        or settings["notification_policy"].get("mode") != "ALL_AUTHORIZED"
-        or event["evidence"].get("current_source") is False
-        or not any(
-            str(rule.get("rule_id")) == str(event["rule_id"])
-            and rule.get("enabled", True)
-            and rule == event["evidence"].get("_alert_rule")
-            for rule in settings["rules"]
-        )
-    ):
+    company_definition = event["evidence"].get("_company_rule")
+    if company_definition:
+        rule = tx.one("SELECT active_version,active_definition,status FROM farm.company_alert_rules "
+                      "WHERE organization_id=%s AND rule_id=%s FOR SHARE", (tx.org, event["rule_id"]))
+        allowed = bool(rule and rule["status"] == "ENABLED"
+                       and rule["active_version"] == event["rule_version"]
+                       and digest(rule["active_definition"]) == event["evidence"].get("_company_rule_hash")
+                       and (not settings or settings["notification_policy"].get("mode") == "ALL_AUTHORIZED"))
+    else:
+        allowed = bool(settings and settings["notification_policy"].get("mode") == "ALL_AUTHORIZED" and any(
+            str(rule.get("rule_id")) == str(event["rule_id"]) and rule.get("enabled", True)
+            and rule == event["evidence"].get("_alert_rule") for rule in settings["rules"]))
+    if not allowed or event["evidence"].get("current_source") is False:
         return None
+    versions = event["evidence"].get("latest_source_versions", event["evidence"].get("source_versions", []))
+    for source in versions:
+        current = tx.one("SELECT w.version AS source_version,w.provider,w.observed_point_ids,w.station_snapshot,"
+            "s.organization_id,s.station_id,s.latitude,s.longitude,to_jsonb(s)->>'version' AS station_version "
+            "FROM farm.production_units u JOIN farm.alert_weather_sources w USING(organization_id,station_id) "
+            "JOIN iot.stations s USING(organization_id,station_id) WHERE u.organization_id=%s AND u.unit_id=%s FOR SHARE OF w",
+            (tx.org, box["unit_id"]))
+        if not current or current["source_version"] != source.get("source_version"):
+            return None
+        position = {key: str(current.get(key)) for key in ("organization_id", "station_id", "latitude", "longitude")}
+        position["version"] = str(current.get("station_version"))
+        if source.get("forecast_batch_id"):
+            if current["station_snapshot"] != position:
+                return None
+            expires = instant(source.get("expires_at"))
+            if not current.get("provider") or expires is None or expires <= at:
+                return None
+        elif str(source.get("point_id")) not in set(map(str, current.get("observed_point_ids", []))):
+            return None
     if tx.one(
         "SELECT 1 FROM farm.pond_alert_mutes WHERE organization_id=%s AND event_id=%s AND user_id=%s "
         "AND notification_generation=%s",

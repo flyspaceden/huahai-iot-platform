@@ -1,0 +1,1287 @@
+"""公司规则的草稿、不可变版本、明确生效和隔离试算；复用既有事实及事件链。"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+from psycopg.types.json import Jsonb
+from pydantic import Field, model_validator
+
+from . import models as m
+from . import pond_alerts, species_alerts
+from .repository import fail, serializable
+
+RULE_READ = "iot.alert_rules.read"
+RULE_EDIT = "iot.alert_rules.edit"
+RULE_ACTIVATE = "iot.alert_rules.activate"
+NEW_PERMISSIONS = frozenset(
+    {
+        RULE_READ,
+        RULE_EDIT,
+        RULE_ACTIVATE,
+        "iot.alert_simulations.read",
+        "iot.alert_simulations.run",
+        "iot.alert_baselines.read",
+        "iot.alert_baselines.edit",
+        "iot.alert_baselines.confirm",
+    }
+)
+CAPABILITIES = {
+    "imports": False,
+    "baseline_confirmation": True,
+    "weather_observed": True,
+    "weather_forecast": True,
+    "forecast_horizon_hours": [24],
+}
+
+
+class RuleCheck(m.Input):
+    definition: dict
+
+
+class RuleSave(m.Command):
+    expected_version: int = Field(strict=True, ge=0)
+    definition: dict
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class RuleAction(m.Command):
+    expected_version: int = Field(strict=True, ge=1)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class SimulationCreate(m.Command):
+    definition: dict
+    unit_ids: list[UUID] = Field(min_length=1, max_length=20)
+    start_at: datetime
+    end_at: datetime
+    mode: str
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def valid(self):
+        if self.mode != "CURRENT_HYPOTHESIS":
+            raise ValueError("本期仅支持当前规则假设回放")
+        if self.start_at.tzinfo is None or self.end_at.tzinfo is None:
+            raise ValueError("试算时间必须含时区")
+        if not timedelta(0) < self.end_at - self.start_at <= timedelta(days=7):
+            raise ValueError("试算时间范围必须大于0且不超过7天")
+        if self.end_at > datetime.now(UTC):
+            raise ValueError("历史试算结束时间不能晚于当前时间")
+        if len(set(self.unit_ids)) != len(self.unit_ids):
+            raise ValueError("试算塘口不能重复")
+        return self
+
+
+class BaselineCreate(m.Command):
+    expected_version: int = Field(default=0, strict=True, ge=0)
+    unit_id: UUID
+    metric_code: int = Field(strict=True)
+    point_id: UUID | None = None
+    value: m.ReferenceNumber
+    unit: str = Field(min_length=1, max_length=50)
+    provenance: str = Field(min_length=1, max_length=4000)
+    valid_from: datetime
+    valid_until: datetime
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def valid(self):
+        if self.valid_from.tzinfo is None or self.valid_until.tzinfo is None:
+            raise ValueError("基线有效时间必须含时区")
+        if self.valid_until <= self.valid_from:
+            raise ValueError("基线有效截止必须晚于起点")
+        return self
+
+
+def permissions(tx):
+    permitted = tx.permissions()
+    owner = tx.is_company_permission_owner()
+    return {
+        "can_read": owner or RULE_READ in permitted,
+        "can_edit": owner or RULE_EDIT in permitted,
+        "can_activate": owner or RULE_ACTIVATE in permitted,
+        "can_simulate": owner or "iot.alert_simulations.run" in permitted,
+        "can_read_simulations": owner or "iot.alert_simulations.read" in permitted,
+        "can_read_baselines": owner or "iot.alert_baselines.read" in permitted,
+        "can_edit_baselines": owner or "iot.alert_baselines.edit" in permitted,
+        "can_confirm_baselines": owner or "iot.alert_baselines.confirm" in permitted,
+    }
+
+
+def require(tx, code):
+    if not tx.is_company_permission_owner():
+        tx.require(code)
+
+
+def _lock(tx):
+    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-rule-center:{tx.org}",))
+
+
+def _units(tx, *, unit_id=None, station_id=None):
+    if unit_id:
+        tx.resource("unit", unit_id)
+    scope, params = tx.scope_sql("unit", "u")
+    return tx.all(
+        "SELECT u.*,s.name AS base_name,s.status AS station_status FROM farm.production_units u "
+        "JOIN iot.stations s USING(organization_id,station_id) "
+        f"WHERE u.organization_id=%s AND ({scope}) AND u.unit_type='POND' "
+        "AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::uuid IS NULL OR u.station_id=%s) "
+        "ORDER BY u.station_id,u.code,u.unit_id",
+        [tx.org, *params, unit_id, unit_id, station_id, station_id],
+    )
+
+
+def _scope_definition(tx, definition):
+    for unit_id in definition["unit_ids"]:
+        unit = tx.resource("unit", UUID(str(unit_id)))
+        if unit["unit_type"] != "POND":
+            fail("VALIDATION_FAILED", "预警方案仅适用塘口", 422)
+    options = {str(row["species_id"]) for row in species_alerts.options(tx)}
+    if any(str(value) not in options for value in definition.get("species_ids", [])):
+        fail("VALIDATION_FAILED", "请选择本公司可用物种", 422)
+    _, standards = species_alerts._catalog(tx)
+    if any(
+        str(value) not in {str(row["standard_id"]) for row in standards}
+        for value in definition.get("standard_ids", [])
+    ):
+        fail("VALIDATION_FAILED", "请选择本公司已核对阶段标准", 422)
+
+
+def normalized(tx, value, rule_id=None):
+    from .rule_engine import validate_definition
+
+    try:
+        definition = validate_definition(
+            value, metric_codes={r["code"] for r in pond_alerts.metric_options()}
+        )
+    except (ValueError, TypeError) as exc:
+        fail("VALIDATION_FAILED", str(exc), 422)
+    if rule_id:
+        if definition.get("rule_id") and str(definition["rule_id"]) != str(rule_id):
+            fail("VALIDATION_FAILED", "路径与规则编号不一致", 422)
+        definition["rule_id"] = str(rule_id)
+    for leaf in leaves(definition["condition"]):
+        if leaf["source"] == "WATER" and not 41200 <= leaf["metric_code"] < 41300:
+            fail("VALIDATION_FAILED", "水质来源须选择水体指标，气象指标请明确选择气象来源", 422)
+        if leaf["source"] == "WEATHER_OBSERVED" and leaf["metric_code"] not in {
+            41101,
+            41102,
+            41103,
+            41104,
+            41105,
+            41115,
+            41116,
+            41117,
+            41120,
+        }:
+            fail("VALIDATION_FAILED", "气象实测不支持所选指标", 422)
+        if leaf["source"] == "WEATHER_FORECAST" and not 41100 <= leaf["metric_code"] < 41200:
+            fail("VALIDATION_FAILED", "天气预报不能作为水温或水质观测", 422)
+    _scope_definition(tx, definition)
+    return definition
+
+
+def draft(tx, value, rule_id):
+    # 草稿只要求可识别且有权的名称与适用塘；未完成条件留给check定位，不可执行。
+    allowed = {
+        "rule_id",
+        "title",
+        "condition",
+        "severity",
+        "sustain_seconds",
+        "recovery_seconds",
+        "stale_after_seconds",
+        "unit_ids",
+        "species_ids",
+        "standard_ids",
+        "time_window",
+    }
+    if not isinstance(value, dict) or set(value) - allowed or len(json.dumps(value)) > 65536:
+        fail("VALIDATION_FAILED", "草稿字段或大小不符合契约", 422)
+    if not isinstance(value.get("title"), str) or not 1 <= len(value["title"].strip()) <= 200:
+        fail("VALIDATION_FAILED", "请填写规则名称", 422)
+    ids = value.get("unit_ids")
+    try:
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 500:
+            raise ValueError()
+        ids = [str(UUID(str(item))) for item in ids]
+        if len(set(ids)) != len(ids):
+            raise ValueError()
+        if value.get("rule_id") and str(UUID(str(value["rule_id"]))) != str(rule_id):
+            raise ValueError()
+    except (ValueError, TypeError):
+        fail("VALIDATION_FAILED", "规则适用塘或编号无效", 422)
+    result = {**value, "title": value["title"].strip(), "unit_ids": ids, "rule_id": str(rule_id)}
+    for key in ("species_ids", "standard_ids"):
+        try:
+            result[key] = [str(UUID(str(item))) for item in result.get(key, [])]
+        except (ValueError, TypeError):
+            fail("VALIDATION_FAILED", "物种或标准编号无效", 422)
+    _scope_definition(tx, result)
+    return result
+
+
+def _read_rule_permission(tx):
+    if not tx.is_company_permission_owner() and not tx.permissions() & {RULE_READ, RULE_EDIT, RULE_ACTIVATE}:
+        tx.require(RULE_READ)
+
+
+def leaves(condition):
+    if condition["op"] == "compare":
+        return [condition]
+    return [leaf for child in condition["conditions"] for leaf in leaves(child)]
+
+
+def matching_entries(entries, definition):
+    return [
+        entry
+        for entry in entries
+        if entry.get("active", True)
+        and (not definition.get("species_ids") or str(entry.get("species_id")) in definition["species_ids"])
+        and (
+            not definition.get("standard_ids") or str(entry.get("standard_id")) in definition["standard_ids"]
+        )
+        and (not definition.get("standard_ids") or not entry.get("source_issue"))
+    ]
+
+
+def dependencies(definition):
+    options = {row["code"]: row for row in pond_alerts.metric_options()}
+    if not isinstance(definition.get("condition"), dict):
+        return []
+    try:
+        selected = leaves(definition["condition"])
+    except (KeyError, TypeError):
+        return []
+    return [
+        {
+            "source": row.get("source"),
+            "metric_code": row["metric_code"],
+            "metric_label": options[row["metric_code"]]["label"],
+            "unit": options[row["metric_code"]]["unit"],
+            "statistic": row["statistic"],
+        }
+        for row in selected
+        if row.get("metric_code") in options and row.get("statistic")
+    ]
+
+
+def _visible(tx, row):
+    # 多塘配置整体授权，不能通过一个塘的权限读到其他塘或草稿的适用范围。
+    for definition in (row.get("draft_definition"), row.get("active_definition")):
+        if definition:
+            for unit_id in definition["unit_ids"]:
+                tx.resource("unit", unit_id)
+    return row
+
+
+def _get(tx, rule_id, lock=False):
+    row = tx.one(
+        "SELECT * FROM farm.company_alert_rules WHERE organization_id=%s AND rule_id=%s"
+        + (" FOR UPDATE" if lock else ""),
+        (tx.org, rule_id),
+    )
+    if not row:
+        fail()
+    return _visible(tx, row)
+
+
+def _public(tx, row):
+    return {
+        key: row.get(key)
+        for key in (
+            "rule_id",
+            "title",
+            "version",
+            "status",
+            "draft_definition",
+            "active_definition",
+            "active_version",
+            "effective_at",
+            "updated_at",
+        )
+    } | {"permissions": {k: permissions(tx)[k] for k in ("can_edit", "can_activate")}}
+
+
+def _list(tx, *, execution_view=False):
+    visible = {str(row["unit_id"]) for row in _units(tx)}
+    rows = tx.all(
+        "SELECT * FROM farm.company_alert_rules WHERE organization_id=%s ORDER BY updated_at DESC,rule_id",
+        (tx.org,),
+    )
+    if execution_view:
+        selected = []
+        for row in rows:
+            active = row.get("active_definition")
+            if not active or not (set(map(str, active["unit_ids"])) & visible):
+                continue
+            targets = [value for value in active["unit_ids"] if str(value) in visible]
+            selected.append(
+                {
+                    **row,
+                    "title": active["title"],
+                    "active_definition": {**active, "unit_ids": targets},
+                    "draft_definition": {**active, "unit_ids": targets},
+                }
+            )
+        return selected
+    return [
+        row
+        for row in rows
+        if all(
+            set(map(str, definition["unit_ids"])) <= visible
+            for definition in (row.get("draft_definition"), row.get("active_definition"))
+            if definition
+        )
+    ]
+
+
+def catalog(tx):
+    _read_rule_permission(tx)
+    return {
+        "items": [_public(tx, row) for row in _list(tx)],
+        "metric_options": pond_alerts.metric_options(),
+        "unit_options": [
+            {k: row[k] for k in ("unit_id", "station_id", "code", "name", "base_name")} for row in _units(tx)
+        ],
+        "permissions": permissions(tx),
+        "capabilities": CAPABILITIES,
+    }
+
+
+def read(tx, rule_id):
+    _read_rule_permission(tx)
+    return _public(tx, _get(tx, rule_id))
+
+
+def versions(tx, rule_id):
+    _read_rule_permission(tx)
+    _get(tx, rule_id)
+    rows = tx.all(
+        "SELECT version,status,definition,active_version,effective_at,changed_at,reason,revision_id "
+        "FROM farm.company_alert_rule_versions WHERE organization_id=%s AND rule_id=%s ORDER BY version DESC",
+        (tx.org, rule_id),
+    )
+    # 历史版本也可能曾引用现在无权查看的塘。
+    for row in rows:
+        for unit_id in row["definition"]["unit_ids"]:
+            tx.resource("unit", unit_id)
+    return {"items": rows}
+
+
+def _dependency_issues(tx, definition):
+    from .alert_weather import sources
+    from .repository import FarmError
+
+    issues = []
+    for leaf in leaves(definition["condition"]):
+        if leaf["statistic"] == "DEVIATION_PERCENT":
+            try:
+                _baseline_for_rule(tx, leaf, definition)
+            except FarmError as exc:
+                if exc.code != "DEPENDENCY_NOT_READY":
+                    raise
+                issues.append({"reason_code": exc.code, "message": exc.message})
+        if leaf["source"] == "WATER":
+            continue
+        if leaf["source"] == "WEATHER_FORECAST" and (
+            leaf["metric_code"] != 41101 or leaf.get("forecast_hours") != 24
+        ):
+            issues.append(
+                {"reason_code": "FORECAST_PARAMETER_UNAVAILABLE", "message": "当前预报只支持24小时空气温度"}
+            )
+            continue
+        for unit_id in definition["unit_ids"]:
+            source = sources(tx, tx.resource("unit", unit_id)["station_id"])
+            if leaf["source"] == "WEATHER_FORECAST":
+                if source["forecast"]["state"] != "CONFIGURED":
+                    issues.append(
+                        {
+                            "reason_code": "FORECAST_SOURCE_NOT_CONFIGURED",
+                            "message": "请先明确绑定该塘基地的天气来源",
+                        }
+                    )
+            else:
+                ids = set(map(str, source["observed"]["point_ids"]))
+                codes = {
+                    code
+                    for point in source["point_options"]
+                    if str(point["point_id"]) in ids
+                    for code in point["metric_codes"]
+                }
+                if (
+                    source["observed"]["state"] != "CONFIGURED"
+                    or leaf["metric_code"] not in codes
+                    or (leaf.get("point_id") and leaf["point_id"] not in ids)
+                ):
+                    issues.append(
+                        {
+                            "reason_code": "WEATHER_OBSERVED_NOT_CONFIGURED",
+                            "message": "基地选定气象测点尚未提供该指标",
+                        }
+                    )
+    return list({(item["reason_code"], item["message"]): item for item in issues}.values())
+
+
+def check(tx, rule_id, body):
+    if not tx.is_company_permission_owner() and not tx.permissions() & {RULE_EDIT, RULE_ACTIVATE}:
+        tx.require(RULE_EDIT)
+    definition = normalized(tx, body.definition, rule_id)
+    issues = _dependency_issues(tx, definition)
+    return {
+        "valid": True,
+        "definition": definition,
+        "dependencies": dependencies(definition),
+        "issues": issues,
+        "impact": {"unit_count": len(definition["unit_ids"]), "unit_ids": definition["unit_ids"]},
+        "can_activate": permissions(tx)["can_activate"] and not issues,
+    }
+
+
+def _audit(tx, kind, before, body):
+    # 审计仍进入现有事后复核记录，配置更正只允许作者、负责人或指定复核人。
+    return species_alerts._revision(tx, kind, before, body)
+
+
+def _action_audit(tx, kind, before, body):
+    # 生效/确认依显式动作授权，仍写原事后复核记录；不改变草稿或通用记录更正权限。
+    require(tx, {"COMPANY_ALERT_RULE": RULE_ACTIVATE, "ALERT_BASELINE": "iot.alert_baselines.confirm"}[kind])
+    old = tx.one(
+        "SELECT * FROM farm.business_records WHERE organization_id=%s AND record_id=%s FOR UPDATE",
+        (tx.org, before["record_id"]),
+    )
+    if not old or old["record_kind"] != kind:
+        fail("DEPENDENCY_NOT_READY", "配置审计记录不完整，请重新读取", 409)
+    record_id, revision = tx.new_revision(
+        kind,
+        datetime.now(UTC),
+        body.model_dump(mode="json"),
+        old=old,
+        record_id=old["record_id"],
+        operation="CORRECT",
+        reason=body.reason,
+    )
+    return record_id, revision, tx.finish(record_id, revision)
+
+
+def _history(tx, row, body, revision):
+    tx.insert(
+        "company_alert_rule_versions",
+        {
+            "organization_id": tx.org,
+            "rule_id": row["rule_id"],
+            "version": row["version"],
+            "status": row["status"],
+            "definition": Jsonb(row["draft_definition"]),
+            "active_version": row["active_version"],
+            "effective_at": row["effective_at"],
+            "revision_id": revision["revision_id"],
+            "changed_by": tx.actor,
+            "reason": body.reason,
+        },
+    )
+
+
+def save(tx, body, rule_id=None):
+    require(tx, RULE_EDIT)
+    selected_id = rule_id or uuid4()
+    definition = draft(tx, body.definition, selected_id)
+
+    def apply():
+        _lock(tx)
+        before = _get(tx, selected_id, True) if rule_id else None
+        if (before["version"] if before else 0) != body.expected_version:
+            fail("VERSION_CONFLICT", "规则已有新版本，请保留草稿并重新读取", 409)
+        record_id, revision, receipt = _audit(tx, "COMPANY_ALERT_RULE", before, body)
+        version = body.expected_version + 1
+        row = tx.one(
+            "INSERT INTO farm.company_alert_rules(organization_id,rule_id,title,version,status,"
+            "draft_definition,record_id,updated_by) VALUES(%s,%s,%s,%s,'DRAFT',%s,%s,%s) "
+            "ON CONFLICT(organization_id,rule_id) DO UPDATE SET "
+            "title=excluded.title,version=excluded.version,"
+            "draft_definition=excluded.draft_definition,updated_by=excluded.updated_by,"
+            "updated_at=now() RETURNING *",
+            (tx.org, selected_id, definition["title"], version, Jsonb(definition), record_id, tx.actor),
+        )
+        _history(tx, row, body, revision)
+        return {**_public(tx, row), **receipt}
+
+    return tx.command(f"alert-rule-save:{selected_id}" if rule_id else "alert-rule-create", body, apply)
+
+
+def action(tx, rule_id, body, *, enabled):
+    require(tx, RULE_ACTIVATE)
+    # 权限与资源校验在重放命令前执行。
+    _get(tx, rule_id)
+
+    def apply():
+        _lock(tx)
+        before = _get(tx, rule_id, True)
+        if before["version"] != body.expected_version:
+            fail("VERSION_CONFLICT", "规则已有新版本，请重新读取", 409)
+        definition = (
+            normalized(tx, before["draft_definition"], rule_id)
+            if enabled
+            else before.get("active_definition") or before["draft_definition"]
+        )
+        if enabled:
+            issues = _dependency_issues(tx, definition)
+            if issues:
+                fail("DEPENDENCY_NOT_READY", "；".join(item["message"] for item in issues), 409)
+        record_id, revision, receipt = _action_audit(tx, "COMPANY_ALERT_RULE", before, body)
+        now = datetime.now(UTC)
+        version = before["version"] + 1
+        row = tx.one(
+            "UPDATE farm.company_alert_rules SET version=%s,status=%s,active_definition=%s,"
+            "active_version=%s,effective_at=%s,updated_at=%s,updated_by=%s WHERE organization_id=%s "
+            "AND rule_id=%s AND version=%s RETURNING *",
+            (
+                version,
+                "ENABLED" if enabled else "DISABLED",
+                Jsonb(definition) if enabled else None,
+                version if enabled else None,
+                now if enabled else None,
+                now,
+                tx.actor,
+                tx.org,
+                rule_id,
+                before["version"],
+            ),
+        )
+        if not row:
+            fail("VERSION_CONFLICT", "规则已有新版本", 409)
+        _history(tx, row, body, revision)
+        # 停用/改版不伪造恢复；旧风险保留为退役历史。
+        tx.execute(
+            "UPDATE farm.pond_alert_events SET status='RETIRED',updated_at=%s,revision=revision+1 "
+            "WHERE organization_id=%s AND rule_id=%s AND status='ACTIVE' AND alert_type "
+            "IN('RULE','FORECAST')",
+            (now, tx.org, rule_id),
+        )
+        return {**_public(tx, row), **receipt}
+
+    return tx.command(f"alert-rule-{'activate' if enabled else 'disable'}:{rule_id}", body, apply)
+
+
+def observations(tx, unit_id, start_at, end_at):
+    tx.require("iot.telemetry.read")
+    tx.resource("unit", unit_id)
+    result = tx.one(
+        "SELECT farm.alert_rule_observations(%s,%s,%s,%s) AS observations", (unit_id, start_at, end_at, 2000)
+    )["observations"]
+    rows = [{**row, "source": "WATER", "value": row.get("value_text")} for row in result["items"]]
+    return rows, result.get("has_more", False)
+
+
+def supporting_results(result):
+    if result.get("truth") != "TRUE":
+        return []
+    condition = result.get("condition", {})
+    if condition.get("op") == "compare":
+        return [result]
+    children = [
+        supporting_results(child) for child in result.get("children", []) if child.get("truth") == "TRUE"
+    ]
+    if condition.get("op") == "any":
+        # 任一实测分支已独立成立时，用它证明当前异常，预报不改写为未来风险。
+        return min(
+            children,
+            key=lambda rows: any(
+                row.get("condition", {}).get("source") == "WEATHER_FORECAST" for row in rows
+            ),
+            default=[],
+        )
+    return [row for child in children for row in child]
+
+
+def _result(
+    definition,
+    rows,
+    *,
+    now,
+    unit_id,
+    truncated=False,
+    test_only=False,
+    baselines=None,
+    unavailable_sources=None,
+):
+    from .rule_engine import evaluate_condition, in_time_window
+
+    if not in_time_window(definition.get("time_window"), now):
+        return {
+            "truth": "UNKNOWN",
+            "missing": ["当前不在规则适用时段"],
+            "evidence": [],
+            "observed_at": None,
+            "input_fingerprint": None,
+        }
+    unavailable = set(unavailable_sources or ()) | ({"WATER"} if truncated else set())
+    available_rows = [
+        row for row in rows if row.get("input_source", row.get("source", "WATER")) not in unavailable
+    ]
+    result = evaluate_condition(
+        definition["condition"],
+        available_rows,
+        now=now,
+        unit_id=unit_id,
+        stale_after_seconds=definition["stale_after_seconds"],
+        baselines=baselines or {},
+        test_only=test_only,
+    )
+    if unavailable:
+        result.setdefault("missing", []).append("部分来源样本超过上限，未使用不完整窗口")
+    used = {
+        str(item.get("event_id"))
+        for leaf in supporting_results(result)
+        for group in leaf.get("evidence", [])
+        for item in group.get("inputs", [])
+    }
+    versions = {}
+    for row in rows:
+        if str(row.get("event_id")) not in used or row.get("source_version") is None:
+            continue
+        value = {
+            key: row[key]
+            for key in ("forecast_batch_id", "source_version", "expires_at", "station_id", "point_id")
+            if key in row
+        }
+        value["input_source"] = row.get("input_source", row.get("source"))
+        key = (
+            value["input_source"],
+            str(value["source_version"]),
+            str(value.get("forecast_batch_id")),
+            str(value.get("point_id")),
+        )
+        versions[key] = value
+    result["source_versions"] = list(versions.values())
+    return result
+
+
+def create_simulation(tx, body):
+    require(tx, "iot.alert_simulations.run")
+    tx.require("iot.telemetry.read")
+    definition = normalized(tx, body.definition)
+    if not set(map(str, body.unit_ids)) <= set(map(str, definition["unit_ids"])):
+        fail("VALIDATION_FAILED", "试算塘口必须属于规则适用范围", 422)
+    for unit_id in body.unit_ids:
+        tx.resource("unit", unit_id)
+
+    def apply():
+        baseline_rows = rule_baselines(tx, definition)
+        unit_results = []
+        for unit_id in body.unit_ids:
+            from .alert_rule_worker import _applicability
+
+            applies, _ = _applicability(tx, unit_id, definition)
+            if not applies:
+                unit_results.append(
+                    {
+                        "unit_id": unit_id,
+                        "sample_count": 0,
+                        "segments": [],
+                        "truncated": False,
+                        "result": {
+                            "truth": "UNKNOWN",
+                            "missing": ["当前保护来源不匹配该试算假设"],
+                            "evidence": [],
+                        },
+                    }
+                )
+                continue
+            rows, truncated = observations(tx, unit_id, body.start_at, body.end_at)
+            unavailable = set()
+            sources = {leaf["source"] for leaf in leaves(definition["condition"])}
+            station_id = tx.resource("unit", unit_id)["station_id"] if sources - {"WATER"} else None
+            if "WEATHER_OBSERVED" in sources:
+                from .alert_weather_observed import observed_inputs
+
+                observed = observed_inputs(tx, station_id, unit_id, body.start_at, body.end_at)
+                rows.extend(observed["items"])
+                if observed["has_more"]:
+                    unavailable.add("WEATHER_OBSERVED")
+            if "WEATHER_FORECAST" in sources:
+                from .alert_weather import replay_inputs
+
+                forecasts = replay_inputs(tx, station_id, unit_id, body.start_at, body.end_at)
+                rows.extend(forecasts["items"])
+                if forecasts["has_more"]:
+                    unavailable.add("WEATHER_FORECAST")
+            # 窄RPC已证明采样时归属；历史换绑不应抹掉当时有效事实，质量/校准门仍保留。
+            rows = [
+                {
+                    **row,
+                    "source_current_at_query": row.get("current_source"),
+                    "current_source": True,
+                    "historical_attribution": True,
+                }
+                for row in rows
+            ]
+            # 每个实际采样时点重放；评价不写正式state/events/outbox。
+            from .rule_engine import transition
+
+            state, segments = {}, []
+            final = {"truth": "UNKNOWN", "missing": ["NO_OBSERVATIONS"], "evidence": {}}
+            times = sorted(
+                {
+                    pond_alerts.instant(
+                        row.get("issued_at")
+                        if row.get("source") == "WEATHER_FORECAST"
+                        else row.get("observed_at")
+                    )
+                    for row in rows
+                    if pond_alerts.instant(
+                        row.get("issued_at")
+                        if row.get("source") == "WEATHER_FORECAST"
+                        else row.get("observed_at")
+                    )
+                    is not None
+                }
+            )
+            for at in times:
+                subset = [
+                    row
+                    for row in rows
+                    if pond_alerts.instant(
+                        row.get("issued_at")
+                        if row.get("source") == "WEATHER_FORECAST"
+                        else row.get("observed_at")
+                    )
+                    <= at
+                ]
+                final = _result(
+                    definition,
+                    subset,
+                    now=at,
+                    unit_id=unit_id,
+                    truncated=truncated,
+                    baselines=baseline_rows,
+                    unavailable_sources=unavailable,
+                )
+                state, changes = transition(
+                    state,
+                    final,
+                    now=at,
+                    effective_at=body.start_at,
+                    sustain_seconds=definition["sustain_seconds"],
+                    recovery_seconds=definition["recovery_seconds"],
+                    stale_after_seconds=definition["stale_after_seconds"],
+                )
+                segments.extend({"action": item, "at": at} for item in changes)
+            final = _result(
+                definition,
+                rows,
+                now=body.end_at,
+                unit_id=unit_id,
+                truncated=truncated,
+                baselines=baseline_rows,
+                unavailable_sources=unavailable,
+            )
+            unit_results.append(
+                {
+                    "unit_id": unit_id,
+                    "result": final,
+                    "sample_count": len(rows),
+                    "segments": segments,
+                    "truncated": truncated or bool(unavailable),
+                    "historical_attribution": True,
+                }
+            )
+        report = {
+            "test_only": True,
+            "formal_events_written": 0,
+            "outbox_written": 0,
+            "units": unit_results,
+            "warnings": ["CURRENT_HYPOTHESIS_ONLY", "HISTORICAL_ATTRIBUTION_FROM_CANONICAL_RPC"],
+        }
+        row = tx.insert(
+            "alert_simulations",
+            {
+                "organization_id": tx.org,
+                "simulation_id": uuid4(),
+                "definition": Jsonb(definition),
+                "unit_ids": body.unit_ids,
+                "start_at": body.start_at,
+                "end_at": body.end_at,
+                "mode": body.mode,
+                "status": "COMPLETED",
+                "report": Jsonb(serializable(report)),
+                "created_by": tx.actor,
+                "reason": body.reason,
+            },
+        )
+        return row
+
+    return tx.command("alert-simulation-create", body, apply)
+
+
+def simulations(tx, simulation_id=None):
+    require(tx, "iot.alert_simulations.read")
+    rows = tx.all(
+        "SELECT * FROM farm.alert_simulations WHERE organization_id=%s "
+        "AND (%s::uuid IS NULL OR simulation_id=%s) ORDER BY created_at DESC LIMIT 100",
+        (tx.org, simulation_id, simulation_id),
+    )
+    visible = {str(row["unit_id"]) for row in _units(tx)}
+    rows = [
+        row
+        for row in rows
+        if (set(map(str, row["unit_ids"])) | set(map(str, row["definition"].get("unit_ids", [])))) <= visible
+    ]
+    if simulation_id:
+        if not rows:
+            fail()
+        return rows[0]
+    return {"items": rows}
+
+
+def baselines(tx):
+    require(tx, "iot.alert_baselines.read")
+    available_units = _units(tx)
+    units = [row["unit_id"] for row in available_units]
+    return {
+        "unit_options": [
+            {k: row[k] for k in ("unit_id", "station_id", "code", "name", "base_name")}
+            for row in available_units
+        ],
+        "items": tx.all(
+            "SELECT * FROM farm.alert_baselines WHERE organization_id=%s "
+            "AND unit_id=ANY(%s::uuid[]) ORDER BY created_at DESC LIMIT 200",
+            (tx.org, units),
+        ),
+        "permissions": permissions(tx),
+        "metric_options": pond_alerts.metric_options(),
+        "confirmation_state": "MANUAL_FIXED_VERSION",
+    }
+
+
+def create_baseline(tx, body, baseline_id=None):
+    require(tx, "iot.alert_baselines.edit")
+    unit = tx.resource("unit", body.unit_id)
+    if baseline_id:
+        _baseline(tx, baseline_id)
+    if unit["unit_type"] != "POND":
+        fail("VALIDATION_FAILED", "基线仅适用塘口", 422)
+    options = {row["code"]: row for row in pond_alerts.metric_options()}
+    if body.metric_code not in options or options[body.metric_code]["unit"] != body.unit:
+        fail("VALIDATION_FAILED", "基线指标或单位与指标目录不一致", 422)
+    if body.point_id and not tx.one(
+        "SELECT 1 FROM farm.unit_point_bindings WHERE organization_id=%s AND unit_id=%s "
+        "AND point_id=%s AND valid_from<=%s AND (valid_until IS NULL OR valid_until>=%s)",
+        (tx.org, body.unit_id, body.point_id, body.valid_from, body.valid_until),
+    ):
+        fail("VALIDATION_FAILED", "基线测点在有效时段内不属于该塘", 422)
+
+    def apply():
+        _lock(tx)
+        before = _baseline(tx, baseline_id, lock=True) if baseline_id else None
+        if (before["version"] if before else 0) != body.expected_version:
+            fail("VERSION_CONFLICT", "基线已有新版本，请重新读取", 409)
+        if before and (
+            str(before["unit_id"]) != str(body.unit_id)
+            or before["metric_code"] != body.metric_code
+            or str(before.get("point_id")) != str(body.point_id)
+        ):
+            fail("VALIDATION_FAILED", "基线塘口、指标和测点不可更换，请另建基线", 422)
+        record_id, revision, receipt = _audit(tx, "ALERT_BASELINE", before, body)
+        values = {
+            "organization_id": tx.org,
+            "baseline_id": baseline_id or uuid4(),
+            "unit_id": body.unit_id,
+            "metric_code": body.metric_code,
+            "point_id": body.point_id,
+            "value": body.value,
+            "unit": body.unit,
+            "status": "CANDIDATE",
+            "provenance": body.provenance,
+            "valid_from": body.valid_from,
+            "valid_until": body.valid_until,
+            "record_id": record_id,
+            "created_by": tx.actor,
+            "version": body.expected_version + 1,
+            "confirmed_by": None,
+            "confirmed_at": None,
+        }
+        if before:
+            row = tx.one(
+                "UPDATE farm.alert_baselines SET "
+                "version=%s,value=%s,unit=%s,status='CANDIDATE',provenance=%s,"
+                "valid_from=%s,valid_until=%s,confirmed_by=NULL,confirmed_at=NULL WHERE "
+                "organization_id=%s AND baseline_id=%s RETURNING *",
+                (
+                    values["version"],
+                    body.value,
+                    body.unit,
+                    body.provenance,
+                    body.valid_from,
+                    body.valid_until,
+                    tx.org,
+                    baseline_id,
+                ),
+            )
+        else:
+            row = tx.insert("alert_baselines", values)
+        _baseline_history(tx, row, revision, body.reason)
+        return {**row, **receipt}
+
+    return tx.command(
+        f"alert-baseline-candidate:{baseline_id}" if baseline_id else "alert-baseline-candidate", body, apply
+    )
+
+
+def _baseline(tx, baseline_id, lock=False):
+    row = tx.one(
+        "SELECT * FROM farm.alert_baselines WHERE organization_id=%s AND baseline_id=%s"
+        + (" FOR UPDATE" if lock else ""),
+        (tx.org, baseline_id),
+    )
+    if not row:
+        fail()
+    tx.resource("unit", row["unit_id"])
+    return row
+
+
+def _baseline_history(tx, row, revision, reason):
+    tx.insert(
+        "alert_baseline_versions",
+        {key: value for key, value in row.items() if key != "created_at"}
+        | {"created_at": datetime.now(UTC), "revision_id": revision["revision_id"], "reason": reason},
+    )
+
+
+def baseline_versions(tx, baseline_id):
+    require(tx, "iot.alert_baselines.read")
+    _baseline(tx, baseline_id)
+    return {
+        "items": tx.all(
+            "SELECT * FROM farm.alert_baseline_versions WHERE organization_id=%s AND "
+            "baseline_id=%s ORDER BY version DESC",
+            (tx.org, baseline_id),
+        )
+    }
+
+
+def confirm_baseline(tx, baseline_id, body):
+    require(tx, "iot.alert_baselines.confirm")
+    _baseline(tx, baseline_id)
+
+    def apply():
+        _lock(tx)
+        before = _baseline(tx, baseline_id, lock=True)
+        if before["version"] != body.expected_version:
+            fail("VERSION_CONFLICT", "基线已有新版本，请重新读取", 409)
+        if before["status"] != "CANDIDATE":
+            fail("VALIDATION_FAILED", "只有候选基线可确认", 422)
+        record_id, revision, receipt = _action_audit(tx, "ALERT_BASELINE", before, body)
+        row = tx.one(
+            "UPDATE farm.alert_baselines SET "
+            "version=version+1,status='CONFIRMED',confirmed_by=%s,confirmed_at=now() "
+            "WHERE organization_id=%s AND baseline_id=%s AND version=%s RETURNING *",
+            (tx.actor, tx.org, baseline_id, body.expected_version),
+        )
+        _baseline_history(tx, row, revision, body.reason)
+        return {**row, **receipt}
+
+    return tx.command(f"alert-baseline-confirm:{baseline_id}", body, apply)
+
+
+def _baseline_for_rule(tx, leaf, definition):
+    row = tx.one(
+        "SELECT * FROM farm.alert_baseline_versions WHERE organization_id=%s AND baseline_id=%s "
+        "AND version=%s AND status='CONFIRMED'",
+        (tx.org, leaf.get("baseline_id"), leaf.get("baseline_version")),
+    )
+    if (
+        not row
+        or str(row["unit_id"]) not in set(map(str, definition["unit_ids"]))
+        or len(definition["unit_ids"]) != 1
+        or row["metric_code"] != leaf["metric_code"]
+        or (leaf.get("point_id") and str(row.get("point_id")) != str(leaf["point_id"]))
+    ):
+        fail("DEPENDENCY_NOT_READY", "基线必须为该塘、指标和测点已人工确认的固定版本", 409)
+    tx.resource("unit", row["unit_id"])
+    return row
+
+
+def rule_baselines(tx, definition):
+    return {
+        (str(leaf["baseline_id"]), leaf["baseline_version"]): _baseline_for_rule(tx, leaf, definition)
+        for leaf in leaves(definition["condition"])
+        if leaf["statistic"] == "DEVIATION_PERCENT"
+    }
+
+
+def weather_sources(tx, station_id):
+    from .alert_weather import sources
+
+    return sources(tx, station_id)
+
+
+def forecast(tx, station_id, horizon_hours):
+    from .alert_weather import forecast as read_forecast
+
+    return read_forecast(tx, station_id, horizon_hours)
+
+
+def explanation(tx, event_id):
+    tx.require("iot.alerts.read")
+    row = tx.one(
+        "SELECT * FROM farm.pond_alert_events WHERE organization_id=%s AND event_id=%s AND NOT test_only",
+        (tx.org, event_id),
+    )
+    if not row:
+        fail()
+    tx.resource("unit", row["unit_id"])
+    evidence = row.get("evidence", {})
+    return {
+        "alert_id": row["event_id"],
+        **{
+            key: row.get(key)
+            for key in (
+                "unit_id",
+                "title",
+                "severity",
+                "status",
+                "alert_type",
+                "source_type",
+                "rule_version",
+                "triggered_at",
+                "observed_at",
+                "recovered_at",
+            )
+        },
+        "summary": {
+            "current_value": row.get("value"),
+            "threshold": row["threshold_text"],
+            "metric_label": row["metric_label"],
+            "unit": row["unit"],
+        },
+        "condition_result": evidence.get("condition_result"),
+        "matched_sources": evidence.get("matched_sources", []),
+        "metric_options": pond_alerts.metric_options(),
+        "evidence": evidence,
+        "read_only": True,
+    }
+
+
+def plan(tx, unit_id):
+    tx.resource("unit", unit_id)
+    caps = permissions(tx)
+    legacy = None
+    if tx.is_company_permission_owner() or tx.permissions() & {"iot.alerts.read", "iot.alerts.configure"}:
+        legacy = pond_alerts.rules(tx, unit_id)
+    if not caps["can_read"] and legacy is None:
+        require(tx, RULE_READ)
+    selected = (
+        [
+            {**_public(tx, row), "read_only": True, "permissions": {"can_edit": False, "can_activate": False}}
+            for row in _list(tx, execution_view=True)
+            if str(unit_id)
+            in set(map(str, (row.get("active_definition") or row["draft_definition"])["unit_ids"]))
+        ]
+        if caps["can_read"]
+        else []
+    )
+    return {
+        "unit_id": unit_id,
+        "legacy": legacy,
+        "rules": selected,
+        "dependencies": [
+            dep
+            for row in selected
+            for dep in dependencies(row["active_definition"] or row["draft_definition"])
+        ],
+        "issues": [],
+        "permissions": caps,
+    }
+
+
+def overview(tx, *, unit_id=None, station_id=None):
+    caps = permissions(tx)
+    alerts_read = tx.is_company_permission_owner() or "iot.alerts.read" in tx.permissions()
+    if not caps["can_read"] and not alerts_read:
+        require(tx, RULE_READ)
+    units = [
+        row
+        for row in _units(tx, unit_id=unit_id, station_id=station_id)
+        if row["status"] == "ACTIVE" and row.get("station_status", "ACTIVE") == "ACTIVE"
+    ]
+    ids = [row["unit_id"] for row in units]
+    states = (
+        tx.all(
+            "SELECT * FROM farm.company_alert_rule_states WHERE organization_id=%s "
+            "AND unit_id=ANY(%s::uuid[]) AND NOT test_only",
+            (tx.org, ids),
+        )
+        if caps["can_read"]
+        else []
+    )
+    rule_rows = (
+        [row for row in _list(tx, execution_view=True) if row["status"] == "ENABLED"]
+        if caps["can_read"]
+        else []
+    )
+    enabled = set()
+    legacy_settings = (
+        tx.all(
+            "SELECT * FROM farm.pond_alert_settings WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
+            (tx.org, ids),
+        )
+        if alerts_read
+        else []
+    )
+    legacy = {str(row["unit_id"]): row for row in legacy_settings}
+    legacy_evaluations = (
+        tx.all(
+            "SELECT * FROM farm.pond_alert_evaluations WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
+            (tx.org, ids),
+        )
+        if alerts_read
+        else []
+    )
+    legacy_checked = {str(row["unit_id"]): row for row in legacy_evaluations}
+    protection = (
+        tx.all(
+            "SELECT * FROM farm.pond_species_alerts WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
+            (tx.org, ids),
+        )
+        if alerts_read
+        else []
+    )
+    protection_by_unit = {str(row["unit_id"]): row for row in protection}
+    _, standards = species_alerts._catalog(tx) if alerts_read else (None, [])
+    for row in legacy_settings:
+        if any(rule.get("enabled", True) for rule in row["rules"]):
+            enabled.add(str(row["unit_id"]))
+    summaries = []
+    for row in rule_rows:
+        applicable = {str(value) for value in row["active_definition"]["unit_ids"]} & {
+            str(value) for value in ids
+        }
+        enabled |= applicable
+        definition = row["active_definition"]
+        if definition.get("species_ids") or definition.get("standard_ids"):
+            applicable = {
+                value
+                for value in applicable
+                if matching_entries(protection_by_unit.get(value, {}).get("entries", []), definition)
+            }
+        checked = [
+            s
+            for s in states
+            if str(s["rule_id"]) == str(row["rule_id"])
+            and s["rule_version"] == row["active_version"]
+            and str(s["unit_id"]) in applicable
+            and 0 <= (datetime.now(UTC) - s["evaluated_at"]).total_seconds() <= 60
+        ]
+        judged = {str(s["unit_id"]) for s in checked if s["result"].get("truth") in {"TRUE", "FALSE"}}
+        summaries.append(
+            {
+                "rule_id": row["rule_id"],
+                "title": row["title"],
+                "active_version": row["active_version"],
+                "applicable_units": len(applicable),
+                "judgeable_units": len(judged),
+                "unknown_units": len(applicable - judged),
+            }
+        )
+    events = (
+        tx.all(
+            "SELECT e.*,e.event_id AS alert_id FROM farm.pond_alert_events e WHERE organization_id=%s "
+            "AND unit_id=ANY(%s::uuid[]) AND status='ACTIVE' AND NOT test_only",
+            (tx.org, ids),
+        )
+        if alerts_read
+        else []
+    )
+    for event in events:
+        event["type_label"] = pond_alerts.TYPE_LABELS[event["alert_type"]]
+    by_unit = []
+    for row in units:
+        active = [
+            r for r in rule_rows if str(row["unit_id"]) in set(map(str, r["active_definition"]["unit_ids"]))
+        ]
+        assigned = active
+        active = [
+            rule
+            for rule in assigned
+            if not (
+                rule["active_definition"].get("species_ids") or rule["active_definition"].get("standard_ids")
+            )
+            or matching_entries(
+                protection_by_unit.get(str(row["unit_id"]), {}).get("entries", []), rule["active_definition"]
+            )
+        ]
+        checked = [
+            s
+            for s in states
+            if str(s["unit_id"]) == str(row["unit_id"])
+            and any(
+                str(r["rule_id"]) == str(s["rule_id"]) and r["active_version"] == s["rule_version"]
+                for r in active
+            )
+            and 0 <= (datetime.now(UTC) - s["evaluated_at"]).total_seconds() <= 60
+        ]
+        known = {str(s["rule_id"]) for s in checked if s["result"].get("truth") in {"TRUE", "FALSE"}}
+        setting = legacy.get(str(row["unit_id"]))
+        basic = [rule for rule in setting["rules"] if rule.get("enabled", True)] if setting else []
+        old_check = legacy_checked.get(str(row["unit_id"]))
+        basic_unknown = bool(basic) and (
+            not old_check
+            or old_check["sensor_count"] == 0
+            or not 0 <= (datetime.now(UTC) - old_check["evaluated_at"]).total_seconds() <= 60
+        )
+        issues = [issue for state in checked for issue in state["result"].get("missing", [])]
+        protected = protection_by_unit.get(str(row["unit_id"]))
+        if setting:
+            coverage = species_alerts.ranges(
+                protected["entries"] if protected else [],
+                standards,
+                setting.get("base_rules") or setting["rules"],
+                bool(protected and any(entry.get("source_issue") for entry in protected["entries"])),
+            )
+            issues.extend(coverage["missing"] + coverage["conflicts"])
+        if basic_unknown:
+            issues.append({"reason_code": "BASIC_EVALUATION_MISSING", "message": "基础界限尚无当前有效评价"})
+        elif basic and old_check and old_check["stale_count"]:
+            issues.append({"reason_code": "BASIC_SENSOR_STALE", "message": "部分基础探头数据已过期"})
+        if caps["can_read"] and alerts_read and not assigned and not basic:
+            issues.append({"reason_code": "NO_ACTIVE_PLAN", "message": "该塘尚未启用有效方案"})
+        evaluated_times = [
+            state["evaluated_at"] for state in states if str(state["unit_id"]) == str(row["unit_id"])
+        ]
+        if old_check:
+            evaluated_times.append(old_check["evaluated_at"])
+        by_unit.append(
+            {
+                **{k: row[k] for k in ("unit_id", "station_id", "base_name", "code", "name")},
+                "enabled_rule_count": len(active) + len(basic) if caps["can_read"] and alerts_read else None,
+                "unknown_rule_count": len(active) - len(known) + (len(basic) if basic_unknown else 0)
+                if caps["can_read"] and alerts_read
+                else None,
+                "last_evaluated_at": max(evaluated_times, default=None),
+                "issues": issues,
+            }
+        )
+    return {
+        "permissions": caps,
+        "summary": {
+            "enabled_units": len(enabled) if caps["can_read"] and alerts_read else None,
+            "incomplete_units": sum(bool(row["unknown_rule_count"]) or bool(row["issues"]) for row in by_unit)
+            if caps["can_read"] and alerts_read
+            else None,
+            "abnormal_units": len({str(e["unit_id"]) for e in events if e["alert_type"] != "FORECAST"})
+            if alerts_read
+            else None,
+            "forecast_risk_units": len({str(e["unit_id"]) for e in events if e["alert_type"] == "FORECAST"})
+            if alerts_read
+            else None,
+        },
+        "units": by_unit,
+        "rules": summaries,
+        "active_alerts": events[:200] if alerts_read else None,
+        "active_alerts_has_more": len(events) > 200 if alerts_read else None,
+        "evaluated_at": max((s["evaluated_at"] for s in states), default=None),
+    }

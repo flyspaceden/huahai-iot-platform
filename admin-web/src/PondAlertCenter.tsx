@@ -12,14 +12,15 @@ const knownCount = (value: unknown): value is number => typeof value === 'number
 function valid(page: PondAlertPage) {
   return page && Array.isArray(page.items) && page.items.length <= 200 && typeof page.has_more === 'boolean' && page.health && Object.hasOwn(healthNames, page.health.evaluation_state) && [page.health.monitored_units, page.health.units_without_sensors, page.health.stale_units, page.health.rule_count].every(value => Number.isInteger(value) && value >= 0) && page.items.every(item => item && typeof item.alert_id === 'string' && typeof item.unit_id === 'string' && typeof item.base_name === 'string' && typeof item.pond_code === 'string' && typeof item.alert_type === 'string' && typeof item.type_label === 'string' && ['WARNING', 'CRITICAL'].includes(item.severity) && ['ACTIVE', 'RECOVERED', 'RETIRED'].includes(item.status) && typeof item.test_only === 'boolean')
 }
-export default function PondAlertCenter({ client, company, stations = [], units = [], allowed, compact = false, fixedStation = '', scopeVersion = '', readPage }: { client: FarmClient; company: string; stations?: FarmResource[]; units?: FarmResource[]; allowed: boolean; compact?: boolean; fixedStation?: string; scopeVersion?: string; readPage?: (query: URLSearchParams, signal: AbortSignal) => Promise<PondAlertPage> }) {
-  const [stationId, setStationId] = useState(''), [unitId, setUnitId] = useState(''), [status, setStatus] = useState('ACTIVE'), [refresh, setRefresh] = useState(0)
+export default function PondAlertCenter({ client, company, stations = [], units = [], allowed, compact = false, fixedStation = '', scopeVersion = '', readPage, onExplanation, fixedUnit = '', initialStation = '', initialUnit = '', eventKind }: { client: FarmClient; company: string; stations?: FarmResource[]; units?: FarmResource[]; allowed: boolean; compact?: boolean; fixedStation?: string; scopeVersion?: string; fixedUnit?: string; initialStation?: string; initialUnit?: string; eventKind?: 'MEASURED' | 'FORECAST'; onExplanation?: (alertId: string) => void; readPage?: (query: URLSearchParams, signal: AbortSignal) => Promise<PondAlertPage> }) {
+  const [stationId, setStationId] = useState(initialStation), [unitId, setUnitId] = useState(initialUnit), [status, setStatus] = useState('ACTIVE'), [refresh, setRefresh] = useState(0)
   const [result, setResult] = useState<{ scope: string; page: PondAlertPage } | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false), [blocked, setBlocked] = useState(false)
   const [soundOn, setSoundOn] = useState(false), [soundError, setSoundError] = useState('')
   const [silenced, setSilenced] = useState<Set<string>>(() => new Set())
   const [sound] = useState(() => new PondAlarmSound()), seen = useRef(new Map<string, string>()), sequence = useRef(0), soundSequence = useRef(0)
-  const scope = [company, fixedStation || stationId, unitId, status, allowed, scopeVersion].join(':')
+  const scope = [company, fixedStation || stationId, fixedUnit || unitId, status, allowed, scopeVersion, eventKind].join(':')
   const page = result?.scope === scope && allowed && !blocked ? result.page : null
+  const items = page?.items.filter(item => !eventKind || (item.alert_type === 'FORECAST' || item.source_type === 'WEATHER_FORECAST') === (eventKind === 'FORECAST')) ?? []
   useEffect(() => { sound.stop() }, [scope, sound])
   useEffect(() => {
     const clear = () => { sequence.current += 1; soundSequence.current += 1; setBlocked(true); setResult(null); setSoundOn(false); sound.close(); seen.current.clear() }
@@ -36,7 +37,7 @@ export default function PondAlertCenter({ client, company, stations = [], units 
     if (!allowed || (!company && !readPage) || blocked) { setLoading(false); return () => controller.abort() }
     async function poll() {
       setLoading(true)
-      const query = new URLSearchParams({ status }); if (fixedStation || stationId) query.set('station_id', fixedStation || stationId); if (unitId) query.set('unit_id', unitId)
+      const query = new URLSearchParams({ status }); if (fixedStation || stationId) query.set('station_id', fixedStation || stationId); if (fixedUnit || unitId) query.set('unit_id', fixedUnit || unitId)
       try {
         const next = readPage ? await readPage(query, controller.signal) : await client.request<PondAlertPage>(client.organizationPath(company, '/alert-center?' + query), 'GET', undefined, controller.signal)
         if (controller.signal.aborted || ticket !== sequence.current) return
@@ -50,14 +51,14 @@ export default function PondAlertCenter({ client, company, stations = [], units 
     }
     void poll()
     return () => { controller.abort(); if (timer) clearTimeout(timer); sequence.current += 1 }
-  }, [client, company, fixedStation, stationId, unitId, status, allowed, blocked, refresh, scope, sound, readPage])
+  }, [client, company, fixedStation, fixedUnit, stationId, unitId, status, allowed, blocked, refresh, scope, sound, readPage])
   useEffect(() => {
     if (!page || !soundOn) return
-    const active = page.items.filter(item => item.status === 'ACTIVE' && !item.test_only && !item.muted && !silenced.has(item.alert_id + ':' + (item.notification_generation ?? item.severity)))
+    const active = page.items.filter(item => (!eventKind || (item.alert_type === 'FORECAST' || item.source_type === 'WEATHER_FORECAST') === (eventKind === 'FORECAST')) && item.status === 'ACTIVE' && !item.test_only && !item.muted && !silenced.has(item.alert_id + ':' + (item.notification_generation ?? item.severity)))
     const changed = active.some(item => seen.current.get(item.alert_id) !== String(item.notification_generation ?? item.severity))
     for (const item of active) seen.current.set(item.alert_id, String(item.notification_generation ?? item.severity))
     if (changed && !sound.play()) { setSoundOn(false); setSoundError('声音被浏览器暂停，请重新开启') }
-  }, [page, soundOn, sound, silenced])
+  }, [page, soundOn, sound, silenced, eventKind])
   async function enable() { const ticket = ++soundSequence.current; try { await sound.enable(); if (ticket !== soundSequence.current) return; setSoundError(''); setSoundOn(true) } catch (reason) { if (ticket !== soundSequence.current) return; setSoundError(reason instanceof Error ? reason.message : '声音暂不可用'); setSoundOn(false) } }
   async function testSound() { const ticket = ++soundSequence.current; try { await sound.enable(); if (ticket !== soundSequence.current) return; if (!sound.play()) throw new Error('声音试听未播放'); setSoundError('') } catch (reason) { if (ticket !== soundSequence.current) return; setSoundError(reason instanceof Error ? reason.message : '声音暂不可用') } }
   if (!allowed) return <section className="pond-alert-center"><p>当前账号没有预警查看权限。</p></section>
@@ -68,14 +69,14 @@ export default function PondAlertCenter({ client, company, stations = [], units 
     {error && <p className="pond-alert-error" role="alert">{error}</p>}
     {page && (!knownCount(page.health.standard_incomplete_units) || !knownCount(page.health.standard_conflict_units) || page.health.standard_incomplete_units > 0 || page.health.standard_conflict_units > 0) && <div className="pond-alert-coverage" role="status" aria-label="鱼种保护标准覆盖"><strong>鱼种保护标准待完善</strong>{knownCount(page.health.standard_incomplete_units) ? page.health.standard_incomplete_units > 0 && <span>鱼种标准未齐 {page.health.standard_incomplete_units}塘</span> : <span>鱼种标准覆盖尚未核实</span>}{knownCount(page.health.standard_conflict_units) ? page.health.standard_conflict_units > 0 && <span className="species-standard-danger">混养标准冲突 {page.health.standard_conflict_units}塘</span> : <span>混养标准冲突塘数尚未核实</span>}</div>}
     {page && <>{(!knownCount(page.health.unconfigured_units) || !knownCount(page.health.unknown_sensor_units) || page.health.unconfigured_units > 0 || page.health.unknown_sensor_units > 0) && <div className="pond-alert-coverage" role="status"><strong>监测覆盖待完善</strong><span>{knownCount(page.health.unconfigured_units) ? '未配置预警规则 ' + page.health.unconfigured_units + ' 塘' : '未配置规则塘数尚未核实'}</span><span>{knownCount(page.health.unknown_sensor_units) ? '探头接入尚未核实 ' + page.health.unknown_sensor_units + ' 塘' : '探头接入覆盖尚未核实'}</span></div>}<div className="pond-alert-health"><span>监测中 {page.health.monitored_units} 塘</span><span className={page.health.units_without_sensors ? 'attention' : ''}>未接入探头 {page.health.units_without_sensors} 塘</span><span className={page.health.stale_units ? 'attention' : ''}>数据中断 {page.health.stale_units} 塘</span><span>更新于 {pondAlertTime(page.health.last_evaluated_at)}（北京时间）</span></div>
-    {!page.items.length && <p className="pond-alert-empty">{page.health.evaluation_state === 'RUNNING' ? '当前范围暂无预警记录' : '尚不能确认当前塘口状态'}</p>}
-    <div className="pond-alert-list">{page.items.map(item => <article key={item.alert_id} className={'pond-alert-item severity-' + item.severity.toLowerCase() + (item.status !== 'ACTIVE' ? ' is-recovered' : '')}>
+    {!items.length && <p className="pond-alert-empty">{page.health.evaluation_state === 'RUNNING' ? '当前范围暂无预警记录' : '尚不能确认当前塘口状态'}</p>}
+    <div className="pond-alert-list">{items.map(item => <article key={item.alert_id} className={'pond-alert-item severity-' + item.severity.toLowerCase() + (item.status !== 'ACTIVE' ? ' is-recovered' : '')}>
       <div className="pond-alert-location" aria-label={item.location_label}>{item.show_base_name !== false && <strong className="pond-alert-base-name">{item.base_name || '基地待核对'}</strong>}<strong className="pond-alert-pond-name">{item.pond_code ? item.pond_code + '号塘' : item.pond_name || '塘口待核对'}</strong><span>{item.status === 'RETIRED' ? '已停止监测此规则' : item.status === 'RECOVERED' ? '已恢复' : item.severity === 'CRITICAL' ? '紧急' : '预警'}</span>{item.test_only && <span>本地测试</span>}</div>
       <h3>{alertLabel(item.type_label || '预警类型待核对', item.metric_label)}</h3>
       {item.alert_type.includes('PATHOGEN') && <p>风险提示，非感染确诊</p>}
       <div className="pond-alert-value">{item.value !== null && item.value !== undefined ? <><strong>{item.value}</strong><span>{item.unit}</span></> : <strong>当前读数不可用</strong>}{item.threshold_text && <span>{item.threshold_text}</span>}</div>
-      <div className="pond-alert-times"><span>触发 {pondAlertTime(item.triggered_at)}</span><span>采集 {pondAlertTime(item.observed_at)}</span>{item.recovered_at && <span>恢复 {pondAlertTime(item.recovered_at)}</span>}</div>
-      {item.status === 'ACTIVE' && <div className="pond-alert-local-mute">{silenced.has(item.alert_id + ':' + (item.notification_generation ?? item.severity)) ? <span>本浏览器本次声音已关闭</span> : <button type="button" onClick={() => { sound.stop(); setSilenced(previous => new Set(previous).add(item.alert_id + ':' + (item.notification_generation ?? item.severity))) }}>关闭本次声音</button>}</div>}
+      <div className="pond-alert-times"><span>触发 {pondAlertTime(item.triggered_at)}</span><span>{item.alert_type === 'FORECAST' || item.source_type === 'WEATHER_FORECAST' ? '预报发布' : '采集'} {pondAlertTime(item.observed_at)}</span>{item.recovered_at && <span>恢复 {pondAlertTime(item.recovered_at)}</span>}</div>
+      {onExplanation && <button type="button" onClick={() => onExplanation(item.alert_id)}>查看原因</button>}{item.status === 'ACTIVE' && <div className="pond-alert-local-mute">{silenced.has(item.alert_id + ':' + (item.notification_generation ?? item.severity)) ? <span>本浏览器本次声音已关闭</span> : <button type="button" onClick={() => { sound.stop(); setSilenced(previous => new Set(previous).add(item.alert_id + ':' + (item.notification_generation ?? item.severity))) }}>关闭本次声音</button>}</div>}
     </article>)}</div>{page.has_more && <p role="status">仅显示最近记录，请选择基地或塘口缩小范围。</p>}</>}
   </section>
 }

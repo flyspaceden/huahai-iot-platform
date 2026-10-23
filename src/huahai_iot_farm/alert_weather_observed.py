@@ -1,0 +1,58 @@
+"""基地共享气象实测的窄读取；不共享其他塘水质或生产数据。"""
+
+from datetime import timedelta
+
+from .repository import fail
+from .rule_engine import instant
+
+WEATHER_METRICS = frozenset({41101, 41102, 41103, 41104, 41105, 41115, 41116, 41117, 41120})
+
+
+def observed_inputs(tx, station_id, unit_id, start_at, end_at):
+    tx.require("iot.weather.read")
+    unit = tx.resource("unit", unit_id)
+    if str(unit["station_id"]) != str(station_id):
+        fail("SCOPE_FORBIDDEN", "气象来源不属于当前塘的基地", 403)
+    try:
+        start, end = instant(start_at), instant(end_at)
+    except ValueError:
+        fail("VALIDATION_FAILED", "气象查询时间须明确时区", 422)
+    if not start <= end or end - start > timedelta(days=7):
+        fail("VALIDATION_FAILED", "气象查询窗口超出范围", 422)
+    row = tx.one(
+        "SELECT farm.alert_weather_observations(%s,%s,%s,%s,%s) AS observations",
+        (station_id, unit_id, start, end, 2000),
+    )
+    result = row.get("observations") if isinstance(row, dict) else None
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("items"), list)
+        or type(result.get("has_more")) is not bool
+        or len(result["items"]) > 2000
+    ):
+        fail("DEPENDENCY_NOT_READY", "气象实测读取合同不完整", 503)
+    items = []
+    for item in result["items"]:
+        if (
+            not isinstance(item, dict)
+            or type(item.get("metric_code")) is not int
+            or item["metric_code"] not in WEATHER_METRICS
+            or str(item.get("unit_id")) != str(unit_id)
+            or str(item.get("station_id")) != str(station_id)
+        ):
+            fail("DEPENDENCY_NOT_READY", "气象实测包含不匹配的来源，不能用于预警", 503)
+        original = item.get("collection_provenance")
+        provenance = {
+            key: original[key]
+            for key in ("managed", "resolution_state", "business_station_id", "is_current")
+            if isinstance(original, dict) and key in original
+        }
+        items.append(
+            {
+                **item,
+                "collection_provenance": provenance or None,
+                "input_source": "WEATHER_OBSERVED",
+                "source_version": result.get("source_version"),
+            }
+        )
+    return {"items": items, "has_more": result["has_more"], "source_version": result.get("source_version")}

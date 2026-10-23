@@ -35,9 +35,12 @@ CATALOG = {
     "photos": ["read", "submit", "manage_unarchived", "rearchive", "correct", "void"],
     "iot.telemetry": ["read"],
     "iot.alerts": ["read", "configure", "standard_configure", "species_configure"],
+    "iot.alert_rules": ["read", "edit", "activate"],
+    "iot.alert_simulations": ["read", "run"],
+    "iot.alert_baselines": ["read", "edit", "confirm"],
     "iot.advice": ["read"],
     "iot.knowledge": ["read"],
-    "iot.weather": ["read"],
+    "iot.weather": ["read", "configure"],
     "documents": ["create", "read"],
     "counting": ["create", "read"],
     "pond_maps": ["upload", "analyze", "resolve", "correct_code"],
@@ -70,6 +73,9 @@ LABELS = {
     "photos": "农事照片",
     "iot.telemetry": "物联网数据",
     "iot.alerts": "预警",
+    "iot.alert_rules": "公司预警规则",
+    "iot.alert_simulations": "预警方案试算",
+    "iot.alert_baselines": "塘口固定基线",
     "iot.advice": "建议",
     "iot.knowledge": "知识",
     "iot.weather": "基地天气",
@@ -80,6 +86,10 @@ LABELS = {
 }
 ACTIONS = {
     "read": "查看",
+    "edit": "保存草稿",
+    "activate": "规则生效及停用",
+    "run": "执行隔离试算",
+    "confirm": "人工确认固定基线",
     "create": "新建",
     "update": "修改",
     "move_group": "调整所属管理组",
@@ -157,6 +167,8 @@ FARMER_BASE = {
         )
     )
 }
+NEW_ALERT_PERMISSIONS = {p for p in PERMISSION_CODES if p.startswith(("iot.alert_rules.", "iot.alert_simulations.", "iot.alert_baselines."))} | {"iot.weather.configure"}
+FARMER_BASE.difference_update(NEW_ALERT_PERMISSIONS)
 FARMER_BASE.discard("photos.manage_unarchived")
 FARMER_BASE.discard("iot.alerts.configure")
 FARMER_BASE.difference_update({"iot.alerts.standard_configure", "iot.alerts.species_configure"})
@@ -174,7 +186,7 @@ def baseline(role):
         return {"members.join_review", "company.directory.read", "company.directory.update"}
     if role == "COMPANY_ADMIN":
         # 新增预警配置不从旧角色通配继承；真实最高负责人由Tx.permissions明确授予。
-        return set(PERMISSION_CODES) - {
+        return set(PERMISSION_CODES) - NEW_ALERT_PERMISSIONS - {
             "iot.alerts.configure", "iot.alerts.standard_configure", "iot.alerts.species_configure"
         }
     if role == "MANAGER":
@@ -183,6 +195,7 @@ def baseline(role):
             p
             for p in PERMISSION_CODES
             if not p.startswith(("members.", "company.directory.", "collection."))
+            and p not in NEW_ALERT_PERMISSIONS
             and p not in {
                 "iot.alerts.configure", "iot.alerts.standard_configure", "iot.alerts.species_configure"
             }
@@ -193,6 +206,12 @@ def baseline(role):
 
 
 def business_permission(kind):
+    if kind == "ALERT_WEATHER_SOURCE":
+        return "iot.weather.configure"
+    if kind == "COMPANY_ALERT_RULE":
+        return "iot.alert_rules.edit"
+    if kind == "ALERT_BASELINE":
+        return "iot.alert_baselines.edit"
     if kind == "SPECIES_ALERT_STANDARDS":
         return "iot.alerts.standard_configure"
     if kind == "POND_SPECIES_ALERTS":
@@ -258,6 +277,9 @@ def route_permission(path, method):
         return "members.responsibility_manage"
     if resource == "overview-settings":
         return "overview.configure" if write else None
+    if resource in {"alert-overview", "alert-rules", "alert-baselines", "alert-simulations"}:
+        # 各域动作独立，在业务事务内重验，不能由旧read路由放大。
+        return None
     if resource == "alert-center":
         return "iot.alerts.read"
     if resource == "permissions":
@@ -277,7 +299,7 @@ def route_permission(path, method):
             return "members.scope_manage"
         return "members." + ("update" if write else "read")
     if resource == "stations":
-        if p[-1] == "weather":
+        if p[-1] in {"weather", "weather-sources", "weather-forecast"}:
             return "iot.weather.read"
         if p[-1] == "settings" and write:
             return "structure.station.configure"
@@ -288,7 +310,7 @@ def route_permission(path, method):
             suffix = "/".join(p[2:])
             if suffix in {"species-alerts", "species-alerts/history"}:
                 return None
-            if suffix == "alert-rules":
+            if suffix in {"alert-rules", "alert-plan"}:
                 # 独立动作/最高负责人以及塘范围在写事务内重新核验。
                 return None
             if suffix == "group-moves":

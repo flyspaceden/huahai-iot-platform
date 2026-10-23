@@ -307,7 +307,7 @@ AS is_reviewer
         return self._company_owner
 
     def permissions(self):
-        from .permissions import OWNER_ONLY, baseline
+        from .permissions import NEW_ALERT_PERMISSIONS, OWNER_ONLY, baseline
 
         allowed = baseline(self.membership()["role_code"])
         for grant in self.all(
@@ -321,7 +321,7 @@ AS is_reviewer
             else:
                 allowed.discard(grant["permission_code"])
         if self.is_company_permission_owner():
-            allowed.update(OWNER_ONLY | {"members.read", "iot.alerts.configure",
+            allowed.update(OWNER_ONLY | NEW_ALERT_PERMISSIONS | {"members.read", "iot.alerts.configure",
                                         "iot.alerts.standard_configure", "iot.alerts.species_configure"})
         else:
             allowed.difference_update(OWNER_ONLY)
@@ -420,8 +420,14 @@ organization_id IS NOT DISTINCT FROM %s""",
                     "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                     (old["receipt_id"],),
                 )
+                action_permissions = {"alert-rule-activate:": "iot.alert_rules.activate",
+                                      "alert-rule-disable:": "iot.alert_rules.activate",
+                                      "alert-baseline-confirm:": "iot.alert_baselines.confirm"}
+                action = next((code for prefix, code in action_permissions.items() if route.startswith(prefix)), None)
+                if action and not self.is_company_permission_owner():
+                    self.require(action)
                 for record in linked:
-                    self.record(record["record_id"], edit=not route.startswith("review:"))
+                    self.record(record["record_id"], edit=not route.startswith("review:") and action is None)
             if old["payload_hash"] != body_hash:
                 fail("COMMAND_PAYLOAD_CONFLICT", "相同命令编号包含不同内容", 409)
             return {**old["response"], "replayed": True}
@@ -583,6 +589,25 @@ l.direction<>'OBSERVATION'
             params.extend([*wp, *up, *gp, *up])
         if "photos.read" in permissions:
             clauses.append(photo)
+        if permissions & {"iot.alert_rules.read", "iot.alert_rules.edit", "iot.alert_rules.activate"}:
+            clauses.append(f"""{alias}.record_kind='COMPANY_ALERT_RULE' AND EXISTS(
+ SELECT 1 FROM farm.company_alert_rules acl_cr WHERE acl_cr.organization_id={alias}.organization_id
+ AND acl_cr.record_id={alias}.record_id AND NOT EXISTS(
+ SELECT 1 FROM jsonb_array_elements_text(acl_cr.draft_definition->'unit_ids') id
+ JOIN farm.production_units acl_u ON acl_u.unit_id=id::uuid AND acl_u.organization_id=acl_cr.organization_id
+ WHERE NOT coalesce(({us}),false)))""")
+            params.extend(up)
+        if permissions & {"iot.alert_baselines.read", "iot.alert_baselines.edit", "iot.alert_baselines.confirm"}:
+            clauses.append(f"""{alias}.record_kind='ALERT_BASELINE' AND EXISTS(
+ SELECT 1 FROM farm.alert_baselines acl_bl JOIN farm.production_units acl_u USING(organization_id,unit_id)
+ WHERE acl_bl.organization_id={alias}.organization_id AND acl_bl.record_id={alias}.record_id AND ({us}))""")
+            params.extend(up)
+        if permissions & {"iot.weather.read", "iot.weather.configure"}:
+            ss, sp = self.scope_sql("station", "acl_s")
+            clauses.append(f"""{alias}.record_kind='ALERT_WEATHER_SOURCE' AND EXISTS(
+ SELECT 1 FROM farm.alert_weather_sources acl_src JOIN iot.stations acl_s USING(organization_id,station_id)
+ WHERE acl_src.organization_id={alias}.organization_id AND acl_src.record_id={alias}.record_id AND ({ss}))""")
+            params.extend(sp)
         if "iot.alerts.standard_configure" in permissions:
             clauses.append(f"{alias}.record_kind='SPECIES_ALERT_STANDARDS'")
         if "iot.alerts.species_configure" in permissions:
@@ -604,6 +629,32 @@ AND b.record_id=%s"""
         if not row:
             fail()
         from .permissions import business_permission
+
+        if row["record_kind"] in {"COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
+            from . import alert_rule_center as arc
+            allowed = ({arc.RULE_READ, arc.RULE_EDIT, arc.RULE_ACTIVATE} if row["record_kind"] == "COMPANY_ALERT_RULE"
+                       else {"iot.weather.read", "iot.weather.configure"} if row["record_kind"] == "ALERT_WEATHER_SOURCE"
+                       else {"iot.alert_baselines.read", "iot.alert_baselines.edit", "iot.alert_baselines.confirm"})
+            if not self.is_company_permission_owner() and not self.permissions() & allowed:
+                self.require(business_permission(row["record_kind"]))
+            if row["record_kind"] == "COMPANY_ALERT_RULE":
+                setting = self.one("SELECT * FROM farm.company_alert_rules WHERE organization_id=%s AND record_id=%s", (self.org, record_id))
+                if not setting:
+                    fail()
+                arc._visible(self, setting)
+            elif row["record_kind"] == "ALERT_WEATHER_SOURCE":
+                setting = self.one("SELECT station_id FROM farm.alert_weather_sources WHERE organization_id=%s AND record_id=%s", (self.org, record_id))
+                if not setting:
+                    fail()
+                self.resource("station", setting["station_id"])
+            else:
+                setting = self.one("SELECT unit_id FROM farm.alert_baselines WHERE organization_id=%s AND record_id=%s", (self.org, record_id))
+                if not setting:
+                    fail()
+                self.resource("unit", setting["unit_id"])
+            if edit and str(row["original_author_id"]) != str(self.actor) and not self.membership()["is_reviewer"] and not self.is_company_permission_owner():
+                fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
+            return row
 
         if row["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
             self.require(business_permission(row["record_kind"]))

@@ -14,14 +14,17 @@ from uuid import UUID
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from . import pond_alerts
+from . import alert_rule_worker, pond_alerts
 from .repository import PostgresFarmRepository
 
 
 def run_once(service, actor, organization_id, *, now=None):
     if service.iot_reader is None:
         raise RuntimeError("物联网事实读取未配置，持续预警未启动")
-    return service.run(actor, organization_id, lambda tx: pond_alerts.evaluate(tx, now=now))
+    base = service.run(actor, organization_id, lambda tx: pond_alerts.evaluate(tx, now=now))
+    # 基础界限先提交，复杂规则缺数据或失败不回滚严重低氧事实。
+    extended = service.run(actor, organization_id, lambda tx: alert_rule_worker.evaluate(tx, now=now))
+    return {**base, "company_rules": extended}
 
 
 def run_forever(service, actor, organization_id, *, interval_seconds=5, stop_event=None):
@@ -73,7 +76,7 @@ def main(argv=None):
     if (
         cfg.get("host") != "127.0.0.1"
         or cfg.get("port") != "55461"
-        or not cfg.get("dbname", "").startswith("huahai_farm_audit_pond_alerts_")
+        or not cfg.get("dbname", "").startswith(("huahai_farm_audit_pond_alerts_", "huahai_farm_audit_rulecenter_"))
         or cfg.get("user") != "huahai_farm_runtime"
         or cfg.get("service")
         or cfg.get("hostaddr") not in {None, "127.0.0.1"}

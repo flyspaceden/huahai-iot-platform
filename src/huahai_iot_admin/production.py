@@ -179,6 +179,10 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
             "farm.production_units", "farm.business_records", "farm.command_receipts",
             "farm.pond_alert_settings", "farm.pond_alert_events", "farm.pond_alert_mutes",
             "farm.species_alert_standards", "farm.pond_species_alerts", "farm.production_record_locations",
+            "farm.company_alert_rules", "farm.company_alert_rule_versions", "farm.company_alert_rule_states",
+            "farm.alert_baselines", "farm.alert_baseline_versions", "farm.alert_simulations",
+            "farm.alert_weather_sources", "farm.alert_weather_source_versions", "farm.alert_weather_batches",
+            "farm.alert_weather_refreshes",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -192,6 +196,9 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
         functions = [
             "farm.iot_unit_telemetry(uuid,integer,bigint,bigint,boolean,uuid,text,integer)",
             "farm.pond_alert_observations(uuid,timestamp with time zone,integer)",
+            "farm.alert_rule_observations(uuid,timestamp with time zone,timestamp with time zone,integer)",
+            "farm.alert_weather_observations(uuid,uuid,timestamp with time zone,timestamp with time zone,integer)",
+            "farm.alert_weather_point_options(uuid)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

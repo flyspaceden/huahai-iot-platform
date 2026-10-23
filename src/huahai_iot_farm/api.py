@@ -19,6 +19,8 @@ from pydantic import Field
 from . import (
     alert_notifications,
     alert_presentation,
+    alert_rule_center,
+    alert_weather,
     formulas,
     media,
     overview,
@@ -237,6 +239,117 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def alert_mute(request: Request, organization_id: UUID, alert_id: UUID,
                    body: alert_notifications.AlertMute):
         return run(request, organization_id, lambda tx: alert_notifications.mute(tx, alert_id, body), True)
+
+    @router.get(ORG_PATH + "/alert-overview")
+    def rule_center_overview(request: Request, organization_id: UUID, unit_id: UUID | None = None,
+                             station_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: alert_rule_center.overview(tx, unit_id=unit_id, station_id=station_id))
+
+    @router.get(ORG_PATH + "/alert-rules")
+    def company_rules(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_center.catalog)
+
+    @router.post(ORG_PATH + "/alert-rules")
+    def company_rule_create(request: Request, organization_id: UUID, body: alert_rule_center.RuleSave):
+        return run(request, organization_id, lambda tx: alert_rule_center.save(tx, body), True, 201)
+
+    @router.get(ORG_PATH + "/alert-rules/{rule_id}")
+    def company_rule_read(request: Request, organization_id: UUID, rule_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.read(tx, rule_id))
+
+    @router.put(ORG_PATH + "/alert-rules/{rule_id}")
+    def company_rule_save(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleSave):
+        return run(request, organization_id, lambda tx: alert_rule_center.save(tx, body, rule_id), True)
+
+    @router.get(ORG_PATH + "/alert-rules/{rule_id}/versions")
+    def company_rule_versions(request: Request, organization_id: UUID, rule_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.versions(tx, rule_id))
+
+    @router.post(ORG_PATH + "/alert-rules/{rule_id}/check")
+    def company_rule_check(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleCheck):
+        return run(request, organization_id, lambda tx: alert_rule_center.check(tx, rule_id, body), True)
+
+    @router.post(ORG_PATH + "/alert-rules/{rule_id}/activate")
+    def company_rule_activate(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleAction):
+        return run(request, organization_id, lambda tx: alert_rule_center.action(tx, rule_id, body, enabled=True), True)
+
+    @router.post(ORG_PATH + "/alert-rules/{rule_id}/disable")
+    def company_rule_disable(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleAction):
+        return run(request, organization_id, lambda tx: alert_rule_center.action(tx, rule_id, body, enabled=False), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-plan")
+    def company_alert_plan(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.plan(tx, unit_id))
+
+    @router.get(ORG_PATH + "/alert-center/{alert_id}/explanation")
+    def alert_explanation(request: Request, organization_id: UUID, alert_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.explanation(tx, alert_id))
+
+    @router.post(ORG_PATH + "/alert-simulations")
+    def simulation_create(request: Request, organization_id: UUID, body: alert_rule_center.SimulationCreate):
+        return run(request, organization_id, lambda tx: alert_rule_center.create_simulation(tx, body), True, 201)
+
+    @router.get(ORG_PATH + "/alert-simulations")
+    def simulation_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_center.simulations)
+
+    @router.get(ORG_PATH + "/alert-simulations/{simulation_id}")
+    def simulation_read(request: Request, organization_id: UUID, simulation_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.simulations(tx, simulation_id))
+
+    @router.get(ORG_PATH + "/alert-baselines")
+    def baseline_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_center.baselines)
+
+    @router.post(ORG_PATH + "/alert-baselines")
+    def baseline_create(request: Request, organization_id: UUID, body: alert_rule_center.BaselineCreate):
+        return run(request, organization_id, lambda tx: alert_rule_center.create_baseline(tx, body), True, 201)
+
+    @router.put(ORG_PATH + "/alert-baselines/{baseline_id}")
+    def baseline_version_save(request: Request, organization_id: UUID, baseline_id: UUID, body: alert_rule_center.BaselineCreate):
+        return run(request, organization_id, lambda tx: alert_rule_center.create_baseline(tx, body, baseline_id), True)
+
+    @router.get(ORG_PATH + "/alert-baselines/{baseline_id}/versions")
+    def baseline_versions(request: Request, organization_id: UUID, baseline_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.baseline_versions(tx, baseline_id))
+
+    @router.post(ORG_PATH + "/alert-baselines/{baseline_id}/confirm")
+    def baseline_confirm(request: Request, organization_id: UUID, baseline_id: UUID, body: alert_rule_center.RuleAction):
+        return run(request, organization_id, lambda tx: alert_rule_center.confirm_baseline(tx, baseline_id, body), True)
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather-sources")
+    def rule_weather_sources(request: Request, organization_id: UUID, station_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.weather_sources(tx, station_id))
+
+    @router.put(ORG_PATH + "/stations/{station_id}/weather-sources")
+    def rule_weather_sources_save(request: Request, organization_id: UUID, station_id: UUID, body: alert_weather.SourceSave):
+        actor = service.context(request, organization_id, True)
+        station = service.run(actor, organization_id, lambda tx: weather.target(tx, station_id))
+        proof = service.weather_coordinate_proof(station) if service.weather_coordinate_proof else None
+        return run(request, organization_id, lambda tx: alert_weather.save(tx, station_id, body, proof), True)
+
+    @router.post(ORG_PATH + "/stations/{station_id}/weather-forecast/refresh")
+    def rule_weather_refresh(request: Request, organization_id: UUID, station_id: UUID, body: alert_weather.Refresh):
+        from .weather_forecast import for_station
+        actor = service.context(request, organization_id, True)
+        prepared = service.run(actor, organization_id, lambda tx: alert_weather.prepare_refresh(tx, station_id, body))
+        request_id = prepared["request"]["request_id"]
+        claim = service.run(actor, organization_id, lambda tx: alert_weather.claim_refresh(tx, request_id))
+        if not claim["claimed"]:
+            return result(request, {"request_id": request_id, "status": claim["status"], "forecast": claim.get("response"),
+                                    "replayed": True})
+        try:
+            value = for_station(prepared["station"], service.weather_provider, prepared["proof"], horizon_hours=24)
+        except Exception:
+            value = {"state": "ERROR", "reason_code": "WEATHER_PROVIDER_ERROR", "items": []}
+        # 身份、范围、绑定版本及坐标必须在transport之后重验，网络不占数据库事务锁。
+        actor = service.context(request, organization_id, True)
+        data = service.run(actor, organization_id, lambda tx: alert_weather.finish_refresh(tx, request_id, value))
+        return result(request, {**data, "replayed": False})
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather-forecast")
+    def rule_weather_forecast(request: Request, organization_id: UUID, station_id: UUID, horizon_hours: int = 24):
+        return run(request, organization_id, lambda tx: alert_rule_center.forecast(tx, station_id, horizon_hours))
 
     @router.get(ORG_PATH + "/species-alert-standards")
     def species_standards(request: Request, organization_id: UUID):

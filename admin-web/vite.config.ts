@@ -6,6 +6,7 @@ if (localAdminTarget && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(localAdm
 const adminTarget = localAdminTarget ?? 'http://127.0.0.1:8081'
 
 export default defineConfig({
+  cacheDir: '.cache/vite',
   plugins: [react()],
   server: {
     // Local API demo only: the browser stays on 127.0.0.1:4174 while Vite

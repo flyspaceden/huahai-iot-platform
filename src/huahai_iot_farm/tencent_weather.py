@@ -116,6 +116,32 @@ class TencentCurrentWeather:
         return self._key is not None
 
     def get_current(self, *, organization_id, station_id, latitude, longitude, coordinate_system):
+        return self._get_weather(
+            kind="now",
+            parser=_current,
+            organization_id=organization_id,
+            station_id=station_id,
+            latitude=latitude,
+            longitude=longitude,
+            coordinate_system=coordinate_system,
+        )
+
+    def get_forecast(self, *, horizon_hours=24, **position):
+        from .weather_forecast import empty_forecast, parse_hourly
+
+        if type(horizon_hours) is not int or horizon_hours != 24:
+            return empty_forecast("FORECAST_HORIZON_NOT_SUPPORTED", state="NOT_CONFIGURED")
+        value = self._get_weather(kind="hours", parser=parse_hourly, **position)
+        if "items" not in value:
+            return {
+                **empty_forecast(value.get("reason_code", "WEATHER_PROVIDER_ERROR"), state=value["state"]),
+                "cache_state": value.get("cache_state"),
+            }
+        return value
+
+    def _get_weather(
+        self, *, kind, parser, organization_id, station_id, latitude, longitude, coordinate_system
+    ):
         if not self.configured:
             return _failure("WEATHER_PROVIDER_NOT_CONFIGURED", "NOT_CONFIGURED")
         if coordinate_system not in {"GCJ02", "WGS84"}:
@@ -127,7 +153,7 @@ class TencentCurrentWeather:
             converted, _ = convert_point((lon, lat), coordinate_system, "GCJ02")
         except (ValueError, TypeError, OverflowError):
             return _failure("BASE_LOCATION_MISSING", "NOT_CONFIGURED")
-        cache_key = str(organization_id), str(station_id), lat, lon, coordinate_system
+        cache_key = str(organization_id), str(station_id), lat, lon, coordinate_system, kind
         with self._lock:
             cached = self._cache.get(cache_key)
             now = self._clock()
@@ -146,12 +172,12 @@ class TencentCurrentWeather:
                 {
                     "key": self._key,
                     "location": f"{converted[1]:.6f},{converted[0]:.6f}",
-                    "type": "now",
+                    "type": kind,
                     "output": "json",
                 }
             )
             payload = self._transport(ENDPOINT + "?" + query, timeout=8)
-            value = _current(payload, self._clock())
+            value = parser(payload, self._clock())
         except HTTPError as error:
             value = _failure(
                 "WEATHER_AUTH_UNAVAILABLE"
