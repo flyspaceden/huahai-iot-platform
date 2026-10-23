@@ -131,7 +131,12 @@ def save(tx, station_id, body, proof):
         )
         tx.insert(
             "alert_weather_source_versions",
-            {key: value for key, value in row.items()}
+            {
+                key: Jsonb(serializable(value))
+                if key in {"location_proof", "station_snapshot"} and value is not None
+                else value
+                for key, value in row.items()
+            }
             | {"revision_id": revision["revision_id"], "reason": body.reason},
         )
         return {**row, **receipt}
