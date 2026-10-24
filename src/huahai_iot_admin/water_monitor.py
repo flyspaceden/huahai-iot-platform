@@ -11,6 +11,7 @@ from fastapi import Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .aeration_advice import predict_from_reported_channels
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import SecurityAuditEvent, SystemRole
 from .screens_channels import ScreenChannelReader, channel_observation
@@ -377,6 +378,7 @@ def install_water_monitor_routes(
             if current["config"] is None and candidates:
                 current = store.initialize(station)
             metrics = []
+            prediction_readings = {}
             if current["config"]:
                 readings = {}
                 for rule in current["config"]["rules"]:
@@ -385,6 +387,7 @@ def install_water_monitor_routes(
                     if channel:
                         rows = reader.observations(channel["gateway_id"], channel["channel_id"], limit=1)
                         if rows:
+                            prediction_readings[channel["channel_id"]] = rows[0]
                             value = channel_observation(rows[0], channel, station)
                             if value:
                                 readings[channel["channel_id"]] = value
@@ -416,6 +419,9 @@ def install_water_monitor_routes(
                 "purpose": "COMMISSIONING",
                 "candidates": candidates,
                 "metrics": metrics,
+                "aeration_advice": predict_from_reported_channels(
+                    station, candidates, prediction_readings, reader, clock()
+                ),
                 "checked_at": clock().isoformat(),
                 "events": current["state"].get("events", []),
                 "evaluation_mode": "ON_REFRESH",

@@ -3,12 +3,13 @@ import { adminApi } from './api'
 import './disease-workbench.css'
 import type { KnowledgeAssessment } from './PathogenKnowledge'
 import { channelIdentity, type ChannelIdentity } from './channelIdentity'
+import type { AerationAdvice } from './AerationAdviceCard'
 
 type Binding = ChannelIdentity & { gateway_id: string; channel_id: string; metric_code: number; unit: string; point_name?: string; config_revision: number; binding_revision: number }
 export type WaterRule = {metric_code:number;channel_id:string;minimum:number|null;maximum:number|null;duration_seconds:number;recovery_seconds:number;freshness_seconds:number;max_gap_seconds:number;min_samples:number;hysteresis:number;binding?:Binding}
 type Config = {enabled:boolean;unit_name:string;note:string;rules:WaterRule[]}
 type Metric = ChannelIdentity & {key:string;label:string;unit:string;value:number|null;observed_at:string|null;quality:string;calibration_state:string;status:string;detail:string;rule:WaterRule;point_name?:string;history:{at:string;value:number;quality:string;gap_before:boolean}[]}
-export type WaterSnapshot = {knowledge_assessment?:KnowledgeAssessment;station_id:string;source_type:'DEVICE';data_truth:'FIELD_UNVERIFIED';purpose:'COMMISSIONING';version:number;state_version:number;config:Config|null;candidates:Binding[];metrics:Metric[];events:(ChannelIdentity & {id:string;key:string;kind:string;label:string;detail:string;context?:string;status:string;first_seen_at:string;resolved_at?:string})[];checked_at:string;evaluation_mode:'ON_REFRESH';poll_seconds:number}
+export type WaterSnapshot = {aeration_advice?:AerationAdvice|null;knowledge_assessment?:KnowledgeAssessment;station_id:string;source_type:'DEVICE';data_truth:'FIELD_UNVERIFIED';purpose:'COMMISSIONING';version:number;state_version:number;config:Config|null;candidates:Binding[];metrics:Metric[];events:(ChannelIdentity & {id:string;key:string;kind:string;label:string;detail:string;context?:string;status:string;first_seen_at:string;resolved_at?:string})[];checked_at:string;evaluation_mode:'ON_REFRESH';poll_seconds:number}
 const names:Record<number,string>={41201:'水温',41206:'溶解氧',41202:'水体pH',41204:'水体EC',41207:'氨氮',41208:'亚硝酸盐',41209:'蓝绿藻浓度'}
 const statuses:Record<string,string>={normal:'未触发联调阈值',pending:'越界待确认',breach:'持续越界',recovering:'恢复观察',quality:'数据待核对',stale:'数据过期',unconfigured:'未配置阈值',disabled:'已暂停',waiting:'等待新样本'}
 const time=(at?:string|null)=>at?new Date(at).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'—'
