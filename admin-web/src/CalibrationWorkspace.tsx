@@ -1,3 +1,4 @@
+import {useAdminPond,usePondApi} from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
@@ -20,9 +21,10 @@ const dateText = (value: string | null) => {
 }
 const displayValue = (value: unknown) => typeof value === 'boolean' ? value ? '是' : '否' : ['string', 'number'].includes(typeof value) ? String(value) : '复合参数，请由技术人员核对原始记录'
 export function CalibrationWorkspace(props: { sensor: Sensor; roles: string[]; onRefresh: () => void }) {
-  return <CalibrationContent key={props.sensor.code} {...props} />
+  const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p>请先选择塘口</p>;return <CalibrationContent key={(pond?.scopeKey??'')+props.sensor.code} {...props} />
 }
 function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; roles: string[]; onRefresh: () => void }) {
+  const pondApi=usePondApi()
   const [history, setHistory] = useState<Calibration[]>([])
   const [historyError, setHistoryError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -38,13 +40,13 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
   const [error, setError] = useState('')
   const [checked, setChecked] = useState(false)
   const permission = usePermissionCheck()
-  const canPrepare = permission(`/sensors/${sensor.code}/calibrations`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
+  const canPrepare = pondApi.context?.canWrite===true && permission(`/sensors/${sensor.code}/calibrations`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
   useEffect(() => {
     let active = true
     setHistory([]); setHistoryError('')
     if (adminApi.mode !== 'api') { setHistoryError('当前不是实际管理接口模式，不能读取真实标定档案。'); return }
     setLoading(true)
-    adminApi.read<Calibration[]>(`/sensors/${encodeURIComponent(sensor.code)}/calibrations?limit=50`).then(rows => {
+    pondApi.read<Calibration[]>(`/sensors/${encodeURIComponent(sensor.code)}/calibrations?limit=50`).then(rows => {
       if (!active) return
       if (!Array.isArray(rows)) throw new Error('invalid history')
       setHistory(rows)

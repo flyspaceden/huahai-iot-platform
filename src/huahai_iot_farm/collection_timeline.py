@@ -25,7 +25,7 @@ def active_revisions(rows):
     return [row for row in latest.values() if row["operation"] != "VOID"]
 
 
-def periods(rows, kind, identifier):
+def periods(rows, kind, identifier, *, initial=None):
     selected = []
     for row in active_revisions(rows):
         payload = row["payload"]
@@ -49,8 +49,11 @@ def periods(rows, kind, identifier):
         value = payload["deployment"] if kind == "GATEWAY" else payload["installation"]
         extra = {}
         if kind == "SENSOR":
-            previous = result[-1] if result else None
             source = payload.get("source_installation", {})
+            declared = source if source.get("assignment_basis") in {"REGISTERED_PLAN", "LEGACY_CONFIRMED"} and source.get("target_id") else None
+            previous = result[-1] if result else initial or declared
+            if previous and not result and instant(previous["valid_from"]) > start:
+                previous = None
             conflict = row["change_kind"] == "TRANSFER" and (
                 previous is None
                 or previous.get("resolution_state") != "RESOLVED"
@@ -63,7 +66,7 @@ def periods(rows, kind, identifier):
                     dict.fromkeys(
                         [
                             *(str(value) for value in (previous or {}).get("related_change_ids", [])),
-                            *([str(previous["basis_change_id"])] if previous else []),
+                            *([str(previous["basis_change_id"])] if previous and previous.get("basis_change_id") else []),
                             str(row["change_id"]),
                         ]
                     )

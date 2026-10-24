@@ -1,36 +1,23 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act,fireEvent,render,screen,waitFor,within } from '@testing-library/react'
 import CommandScreen from './CommandScreen'
 import { PermissionContext } from './PermissionContext'
 import type { FunctionAccess } from './functionPermissions'
-
-const { request } = vi.hoisted(() => ({ request: vi.fn().mockResolvedValue({}) }))
-vi.mock('./api/http', () => ({ request }))
-vi.mock('./PondAlertCenter', () => ({ default: ({ readPage }: { readPage: (query: URLSearchParams, signal: AbortSignal) => Promise<unknown> }) => <button onClick={() => { void readPage(new URLSearchParams({ status: 'ACTIVE' }), new AbortController().signal) }}>读取塘口预警</button> }))
-vi.mock('./WaterMonitor', () => ({ useWaterMonitor: () => ({ snapshot: null, error: '', refresh: vi.fn() }) }))
-vi.mock('./CommandDiseasePreview', () => ({ default: () => null }))
-vi.mock('./RemoteSensing', () => ({ default: () => null, useRemoteCatalog: () => ({ items: [], jobs: [], status: 'ready' }) }))
-vi.mock('./ScreenMap', () => ({ default: () => null }))
-vi.mock('./ScreenCapabilities', () => ({ default: () => null }))
-vi.mock('./PlatformTelemetry', () => ({ default: () => null }))
-vi.mock('./PathogenKnowledge', () => ({ default: () => null }))
-vi.mock('./AquaticFeedKnowledge', () => ({ default: () => null }))
-vi.mock('./ScreenLunarCalendar', () => ({ default: () => null }))
-const access: FunctionAccess = { surface_mode: 'SCREEN_ONLY', effective_permissions: ['surface.screen.access', 'screen:read'], organization_permissions: [{ organization_id: 'company-a', surface_mode: 'SCREEN_ONLY', effective_permissions: ['surface.screen.access', 'screen:read'], version: 1, is_company_permission_owner: false }] }
-const stations = [{ station_id: 'base-a', station_name: '滨海基地', organization_id: 'company-a', source_type: 'DEVICE' }]
-afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks() })
-it('真实大屏接授权只读screen REST；只看大屏账号无需后台权限或公司切换写入', async () => {
-  vi.stubEnv('VITE_ADMIN_MODE', 'api')
-  render(<PermissionContext.Provider value={access}><CommandScreen scope="base" title="塘口监测" stations={stations} selectedId="base-a" data={null} /></PermissionContext.Provider>)
-  await act(async () => {})
-  expect(screen.getByText('塘口实时预警')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '读取塘口预警' }))
-  expect(request).toHaveBeenCalledWith('/screen-overview/pond-alerts?status=ACTIVE&organization_id=company-a&station_id=base-a', { signal: expect.any(AbortSignal) })
-})
-it('草稿预览和演示构建不启动现场报警读取', () => {
-  vi.stubEnv('VITE_ADMIN_MODE', 'api')
-  const view = render(<PermissionContext.Provider value={access}><CommandScreen scope="base" title="塘口监测" stations={stations} selectedId="base-a" data={null} preview /></PermissionContext.Provider>)
-  expect(screen.queryByText('塘口实时预警')).not.toBeInTheDocument()
-  vi.stubEnv('VITE_ADMIN_MODE', 'demo')
-  view.rerender(<PermissionContext.Provider value={access}><CommandScreen scope="base" title="塘口监测" stations={stations} selectedId="base-a" data={null} /></PermissionContext.Provider>)
-  expect(screen.queryByText('塘口实时预警')).not.toBeInTheDocument(); expect(request).not.toHaveBeenCalled()
-})
+import { pondCatalog,pondCritical,pondIds,pondSnapshot } from './screenPond.fixtures'
+const api=vi.hoisted(()=>({mode:'api',request:vi.fn()}))
+vi.mock('./api',()=>({adminApi:{get mode(){return api.mode}}}))
+vi.mock('./api/http',()=>({request:api.request}))
+vi.mock('./WaterMonitor',()=>({useWaterMonitor:()=>({snapshot:null,error:'',refresh:vi.fn()})}))
+vi.mock('./CommandDiseasePreview',()=>({default:()=>null}))
+vi.mock('./RemoteSensing',()=>({default:()=>null,useRemoteCatalog:()=>({items:[],jobs:[],status:'ready'})}))
+vi.mock('./ScreenMap',()=>({default:()=>null}))
+vi.mock('./ScreenCapabilities',()=>({default:()=>null}))
+vi.mock('./PlatformTelemetry',()=>({default:()=>null}))
+vi.mock('./PathogenKnowledge',()=>({default:()=>null}))
+vi.mock('./AquaticFeedKnowledge',()=>({default:()=>null}))
+vi.mock('./ScreenLunarCalendar',()=>({default:()=>null}))
+const access:FunctionAccess={surface_mode:'SCREEN_ONLY',effective_permissions:['surface.screen.access','screen:read'],organization_permissions:[{organization_id:pondIds.organization,surface_mode:'SCREEN_ONLY',effective_permissions:['surface.screen.access','screen:read'],version:1,is_company_permission_owner:false}]}
+const stations=[{station_id:pondIds.base,station_name:'滨海基地',organization_id:pondIds.organization,source_type:'DEVICE',published_revision_id:pondIds.revision}]
+beforeEach(()=>{api.mode='api';window.localStorage.clear();api.request.mockReset();api.request.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/ponds')?pondCatalog():path.includes('/snapshot')?pondSnapshot():pondCritical(new URLSearchParams(path.split('?')[1]).get('exclude_unit_id')??'')))})
+afterEach(()=>{vi.unstubAllEnvs()})
+it('只看大屏账号通过screen专用授权目录手选塘与受控预警，不调用Farm/旧忽略unit路由',async()=>{vi.stubEnv('VITE_ADMIN_MODE','api');render(<PermissionContext.Provider value={access}><CommandScreen scope="base" title="塘口监测" stations={stations} selectedId={pondIds.base} data={null}/></PermissionContext.Provider>);await screen.findByRole('option',{name:'34号塘'});expect(screen.getByLabelText('选择塘口')).toHaveValue('');expect(screen.getByRole('region',{name:'本基地紧急预警'})).toBeInTheDocument();fireEvent.change(screen.getByLabelText('选择塘口'),{target:{value:pondIds.a}});await waitFor(()=>expect(screen.getByRole('region',{name:'本基地其他塘紧急预警'})).toHaveTextContent('35号塘'));expect(within(screen.getByRole('region',{name:'塘口预警中心'})).getByText('34号塘')).toBeVisible();expect(api.request.mock.calls.some(([path])=>path==='/screens/'+pondIds.base+'/ponds/'+pondIds.a+'/snapshot')).toBe(true);expect(api.request.mock.calls.every(([path])=>String(path).startsWith('/screens/'+pondIds.base+'/'))).toBe(true);expect(api.request.mock.calls.every(([,options])=>!options?.method||options.method==='GET')).toBe(true);expect(screen.getByText('声音未开启')).toBeVisible()})
+it('显式草稿预览和demo构建不启动现场塘目录或报警读取',async()=>{vi.stubEnv('VITE_ADMIN_MODE','api');const view=render(<PermissionContext.Provider value={access}><CommandScreen scope="base" title="塘口监测" stations={stations} selectedId={pondIds.base} data={null} preview/></PermissionContext.Provider>);expect(screen.queryByText('塘口实时预警')).not.toBeInTheDocument();api.mode='demo';vi.stubEnv('VITE_ADMIN_MODE','demo');view.rerender(<PermissionContext.Provider value={access}><CommandScreen scope="base" title="塘口监测" stations={stations} selectedId={pondIds.base} data={null}/></PermissionContext.Provider>);await act(async()=>{});expect(screen.queryByText('塘口实时预警')).not.toBeInTheDocument();expect(api.request).not.toHaveBeenCalled()})

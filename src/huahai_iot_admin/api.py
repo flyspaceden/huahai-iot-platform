@@ -423,6 +423,15 @@ def create_admin_app(
         remote_hint = request.client.host if request.client else "unknown"
         return f"mfa:{user_id}:{remote_hint}"
 
+    async def pond_request_boundary(request: Request, call_next):
+        from .pond_request_context import current_pond_request
+
+        marker = current_pond_request.set(None)
+        try:
+            return await call_next(request)
+        finally:
+            current_pond_request.reset(marker)
+
     @app.middleware("http")
     async def trace_and_origin_boundary(request: Request, call_next):
         request.state.trace_id = uuid.uuid4().hex
@@ -678,6 +687,9 @@ def create_admin_app(
         if touched is None:
             raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
         principal = Principal(user=resolution.user, session=touched, raw_token=raw_token)
+        from .pond_request_context import current_pond_request, parse_pond_request
+        request.state.pond_request_context = parse_pond_request(request, principal.user.user_id) if farm_service is not None else None
+        current_pond_request.set(request.state.pond_request_context)
         if function_permission_service is not None:
             from .iam_management import effective_user
             from .permission_routes import route_permission
@@ -686,7 +698,8 @@ def create_admin_app(
             if bind is not None:
                 bind(hashed)
             route = request.scope.get("route")
-            permission = route_permission(getattr(route, "path", request.url.path), request.method)
+            permission = route_permission(getattr(route, "path", request.url.path), request.method,
+                                          body=getattr(request, "_json", None), query=dict(request.query_params))
             if permission is not None:
                 # 私有下载的公司来自验签后的服务端上下文，不能汇总其他公司的后台权限。
                 organization_id = (getattr(request.state, "farm_organization_id", None)
@@ -722,7 +735,11 @@ def create_admin_app(
         try:
             principal = await run_in_threadpool(require_session, request, csrf=csrf)
         except MetadataRepositoryError as exc:
+            from .pond_request_context import current_pond_request
+            current_pond_request.set(None)
             raise AdminApiError(exc.status_code, exc.reason_code, exc.message) from exc
+        from .pond_request_context import current_pond_request
+        current_pond_request.set(getattr(request.state, "pond_request_context", None))
         bind = getattr(repo, "bind_session_context", None)
         if bind is not None:
             bind(token_hash(principal.raw_token))
@@ -1859,6 +1876,7 @@ def create_admin_app(
         record_event=record_event,
         can_access_organization=can_access_organization,
         can_access_station=can_access_station,
+        require_pond_context=farm_service is not None,
     )
     from .farm_batch_access import visible_farm_batches
 
@@ -1896,6 +1914,7 @@ def create_admin_app(
         record_event=record_event,
         can_access_organization=can_access_organization,
         can_access_station=can_access_station,
+        farm_service=farm_service,
     )
     install_aquaculture_routes(
         app,
@@ -1957,7 +1976,13 @@ def create_admin_app(
         install_onboarding_routes(app, repository=OnboardingRepository(repo),
                                   delivery_client=gateway_delivery_client,
                                   authenticated_dependency=authenticated_dependency,
-                                  write_dependency=write_dependency, api_error=AdminApiError, success=_success)
+                                  write_dependency=write_dependency, api_error=AdminApiError, success=_success,
+                                  require_pond_context=farm_service is not None)
+    if farm_service is not None and callable(getattr(repo, "_protected_rpc", None)):
+        from .pond_context import PondContextRepository, install_pond_context_routes
+        install_pond_context_routes(app, repository=PondContextRepository(repo),
+                                   authenticated_dependency=authenticated_dependency,
+                                   api_error=AdminApiError, success=_success)
     if current_settings.sensor_config_enabled:
         from huahai_iot.sensor_configuration import CapabilityProfile
 
@@ -1980,7 +2005,14 @@ def create_admin_app(
         catalog = SensorTemplateCatalogRepository(repo)
         workspace = SensorWorkspaceRepository(repo)
 
-        def validate_templates(configuration, gateway_id):
+        def validate_templates(configuration, gateway_id, unit_id=None):
+            if unit_id:
+                context = configurations.validation_context(gateway_id, unit_id)
+                if context['node_id'] != configuration.node_id or any(
+                    device.point_id not in context['point_ids'] for device in configuration.devices
+                ):
+                    return False
+                return catalog.validate_published_templates(configuration, organization_id=context['organization_id'])
             gateway = repo.get_gateway(gateway_id)
             if gateway is None or gateway.node_id != configuration.node_id:
                 return False
@@ -2010,6 +2042,7 @@ def create_admin_app(
             app,
             repository=configurations,
             published_template_validator=validate_templates,
+            require_pond_context=farm_service is not None,
             **common,
         )
         if farm_service is not None and function_permission_service is not None:
@@ -2029,7 +2062,8 @@ def create_admin_app(
                 )
 
             farm_service.collection_configuration_factory = collection_configuration_factory
-        install_sensor_workspace_routes(app, repository=workspace, **common)
+        install_sensor_workspace_routes(app, repository=workspace,
+                                        require_pond_context=farm_service is not None, **common)
         if current_settings.sensor_diagnostic_enabled:
             install_sensor_diagnostic_routes(app, repository=AdminDiagnosticRepository(repo), **common)
         if current_settings.sensor_address_enabled:
@@ -2094,6 +2128,7 @@ def create_admin_app(
         install_function_permission_routes(app, service=function_permission_service,
             authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
             success=_success, api_error=AdminApiError)
+    app.middleware("http")(pond_request_boundary)
     return app
 
 

@@ -186,6 +186,14 @@ PERMISSION_CATALOG = [
         "platform_only": False,
     },
     {
+        "code": "gateway:create",
+        "label": "网关 · 新增",
+        "group": "gateway",
+        "risk_level": "SENSITIVE",
+        "maker_checker_required": False,
+        "platform_only": False,
+    },
+    {
         "code": "gateway:read",
         "label": "网关 · 查看",
         "group": "gateway",
@@ -357,6 +365,14 @@ PERMISSION_CATALOG = [
         "group": "sensor",
         "risk_level": "HIGH",
         "maker_checker_required": True,
+        "platform_only": False,
+    },
+    {
+        "code": "sensor:create",
+        "label": "传感器 · 新增",
+        "group": "sensor",
+        "risk_level": "SENSITIVE",
+        "maker_checker_required": False,
         "platform_only": False,
     },
     {
@@ -688,6 +704,7 @@ ROLE_DEFAULTS = {
     ],
 }
 PERMISSION_CODES = frozenset(item["code"] for item in PERMISSION_CATALOG)
+CREATE_COMPATIBILITY = {"gateway:create": "gateway:update", "sensor:create": "sensor:update"}
 SURFACE_MODES = frozenset({"BACKEND_AND_SCREEN", "SCREEN_ONLY"})
 NON_DELEGABLE = frozenset(p["code"] for p in PERMISSION_CATALOG if not p.get("delegable", True))
 PLATFORM_ONLY = frozenset(p["code"] for p in PERMISSION_CATALOG if p.get("platform_only"))
@@ -703,7 +720,9 @@ def catalog():
 
 
 def baseline(user):
-    return set().union(*(set(ROLE_DEFAULTS.get(str(role), ())) for role in user.roles))
+    allowed = set().union(*(set(ROLE_DEFAULTS.get(str(role), ())) for role in user.roles))
+    allowed.update(code for code, legacy in CREATE_COMPATIBILITY.items() if legacy in allowed)
+    return allowed
 
 
 class MemoryFunctionPermissionStore:
@@ -1110,6 +1129,13 @@ class FunctionPermissionService:
         grants = state.get("grants", [])
         allowed.update(g["permission_code"] for g in grants if g["allowed"])
         allowed.difference_update(g["permission_code"] for g in grants if not g["allowed"])
+        explicit = {g["permission_code"] for g in grants}
+        for code, legacy in CREATE_COMPATIBILITY.items():
+            if code not in explicit:
+                if legacy in allowed:
+                    allowed.add(code)
+                else:
+                    allowed.discard(code)
         if state["surface_mode"] == "SCREEN_ONLY" or surface == "SCREEN":
             allowed.intersection_update({"screen:read", "surface.screen.access"})
         org = state.get("organization_id")

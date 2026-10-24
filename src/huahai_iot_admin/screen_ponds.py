@@ -1,0 +1,912 @@
+"""已发布大屏的塘级只读适配；身份、当前塘权限和历史归属仍由 Farm 核验。"""
+
+from datetime import UTC, datetime, timedelta
+
+import psycopg
+
+from huahai_iot_farm import alert_presentation, point_profiles, pond_alerts
+from huahai_iot_farm.repository import digest, fail
+
+from . import screen_pond_legacy
+
+MAX_CHANNELS = 256
+MAX_DEVICES = 2000
+MAX_HISTORY_CHANNELS = 1000
+CHANNEL_FIELDS = (
+    "gateway_id",
+    "channel_id",
+    "point_id",
+    "asset_id",
+    "metric_code",
+    "unit",
+    "name",
+    "config_revision",
+    "binding_revision",
+)
+READING_FIELDS = (
+    "gateway_id",
+    "channel_id",
+    "point_id",
+    "point_name",
+    "asset_id",
+    "metric_code",
+    "unit",
+    "observed_at",
+    "received_at",
+    "config_revision",
+    "binding_revision",
+)
+ALERT_FIELDS = (
+    "alert_id",
+    "organization_id",
+    "unit_id",
+    "station_id",
+    "base_name",
+    "pond_code",
+    "pond_name",
+    "location_label",
+    "show_base_name",
+    "alert_type",
+    "type_label",
+    "metric_code",
+    "metric_label",
+    "severity",
+    "status",
+    "value",
+    "unit",
+    "threshold_text",
+    "title",
+    "message",
+    "triggered_at",
+    "observed_at",
+    "recovered_at",
+    "notification_generation",
+    "muted",
+    "test_only",
+    "source_type",
+)
+
+
+def _actor(service, user, station):
+    linked = service.repository.linked_actor(user.user_id)
+    if not linked:
+        fail("SCOPE_FORBIDDEN", "当前大屏账号尚未关联本公司塘口读取权限", 403)
+    return {
+        "user_id": linked["user_id"],
+        "organization_id": str(station.organization_id),
+        "admin_user_id": user.user_id,
+        "iam_stations": [str(station.station_id)],
+    }
+
+
+def _context(tx, user, station, revision_id, unit_id=None):
+    member, permissions = tx.membership(), tx.permissions()
+    scope, params = tx.scope_sql("unit", "u")
+    rows = tx.all(
+        "SELECT u.unit_id,u.station_id,u.code,u.name,u.unit_type,u.status,u.area_value,u.area_unit "
+        "FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id) "
+        f"WHERE u.organization_id=%s AND u.station_id=%s AND ({scope}) "
+        "AND u.unit_type='POND' AND s.status='ACTIVE' "
+        "ORDER BY u.code,u.unit_id LIMIT 10001",
+        [tx.org, station.station_id, *params],
+    )
+    if len(rows) > 10000:
+        fail("SCREEN_POND_DIRECTORY_TOO_LARGE", "授权塘口目录过大，请缩小范围", 422)
+    chosen = None
+    if unit_id is not None:
+        chosen = next((row for row in rows if str(row["unit_id"]) == str(unit_id)), None)
+        if chosen is None:
+            fail()
+        current = tx.resource("unit", unit_id)
+        if str(current["station_id"]) != str(station.station_id):
+            fail()
+        chosen = {**chosen, "organization_id": str(station.organization_id)}
+    data_truth = str(getattr(station, "data_truth", "UNKNOWN"))
+    source_type = str(getattr(station, "source_type", "UNKNOWN"))
+    test_only = data_truth == "TEST_ONLY"
+    synthetic = test_only and source_type == "TEST_GENERATOR"
+    scope = {
+        "viewer_id": str(user.user_id),
+        "organization_id": str(station.organization_id),
+        "station_id": str(station.station_id),
+        "revision_id": str(revision_id),
+        "membership_version": member["version"],
+        "scope_checked_at": point_profiles._database_now(tx),
+        "data_truth": data_truth,
+        "source_type": source_type,
+        "test_only": test_only,
+        "synthetic_observations_allowed": synthetic,
+        "truth_label": "本地合成数据，不代表现场测量"
+        if synthetic
+        else getattr(station, "truth_label", "数据来源待核实"),
+        "scope_fingerprint": digest(
+            [
+                str(user.user_id),
+                str(tx.org),
+                str(station.station_id),
+                str(revision_id),
+                member["membership_id"],
+                member["version"],
+                sorted(permissions),
+                rows,
+                data_truth,
+                source_type,
+            ]
+        ),
+    }
+    return scope, rows, chosen, permissions
+
+
+def catalog(service, user, station, revision_id):
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, rows, _, _ = _context(tx, user, station, revision_id)
+        return {**scope, "items": rows, "total": len(rows), "complete": True, "read_only": True}
+
+    return service.run(actor, station.organization_id, get)
+
+
+def _matches_plan(row, anchor, proof):
+    # 元数据可能代表同一实物较早配置；只比较不变的计划锚点，当前配置另作完整核验。
+    if any(
+        anchor.get(key) is None or anchor.get(key) != proof.get(key)
+        for key in (
+            "target_id",
+            "target_registered_at",
+            "physical_asset_id",
+            "effective_from",
+            "unit_id",
+            "business_station_id",
+        )
+    ):
+        return False
+    expected = {
+        "technical_asset_id": row.get("asset_id"),
+        "point_id": row.get("point_id"),
+        "channel_id": row.get("channel_id"),
+        "metric_code": row.get("metric_code"),
+        "config_revision": row.get("config_revision"),
+        "binding_revision": row.get("binding_revision"),
+    }
+    if any(value is None or proof.get(key) != value for key, value in expected.items()):
+        return False
+    if (
+        not isinstance(proof.get("config_hash"), str)
+        or not proof["config_hash"]
+        or not proof.get("channel_instance_id")
+        or proof.get("control_eligible") is not False
+    ):
+        return False
+    target = proof.get("config_target")
+    if target is None:
+        return (
+            proof.get("installation_period_id") is not None and proof.get("installation_version") is not None
+        )
+    if not isinstance(target, dict):
+        return False
+    expected_target = {
+        "target_id": proof["target_id"],
+        "gateway_id": str(row["gateway_id"]),
+        "technical_asset_id": row["asset_id"],
+        "physical_asset_id": proof["physical_asset_id"],
+        "config_revision": row["config_revision"],
+        "config_hash": proof["config_hash"],
+        "point_id": row["point_id"],
+    }
+    return (
+        all(target.get(key) == value for key, value in expected_target.items())
+        and target.get("recorded_at") is not None
+        and isinstance(target.get("channel_instance_ids"), list)
+        and proof["channel_instance_id"] in target["channel_instance_ids"]
+    )
+
+
+def _matches_channel(row, point, unit_id, station_id):
+    if point.get("attribution_state") != "RESOLVED":
+        return False
+    anchor, proof = point.get("attribution") or {}, row.get("collection_provenance") or {}
+    if not any(
+        item.get("channel_id") == row.get("channel_id") and item.get("metric_code") == row.get("metric_code")
+        for item in point.get("channel_options", [])
+    ):
+        return False
+    if proof.get("managed") is True:
+        return (
+            anchor.get("managed") is True
+            and proof.get("resolution_state") == "RESOLVED"
+            and proof.get("is_current") is True
+            and str(proof.get("unit_id")) == str(unit_id)
+            and str(proof.get("business_station_id")) == str(station_id)
+            and (
+                _matches_plan(row, anchor, proof)
+                if proof.get("basis") == "REGISTERED_PLAN"
+                else all(
+                    anchor.get(key) is not None and anchor.get(key) == proof.get(key)
+                    for key in (
+                        "physical_asset_id",
+                        "deployment_period_id",
+                        "installation_period_id",
+                        "effective_from",
+                    )
+                )
+            )
+        )
+    return anchor.get("managed") is False and str(anchor.get("unit_id")) == str(unit_id)
+
+
+def _channels(tx, unit, raw_channels, config):
+    if not isinstance(raw_channels, list) or len(raw_channels) > MAX_CHANNELS:
+        fail("SCREEN_CHANNEL_LIMIT_EXCEEDED", "大屏当前通道目录不完整", 503)
+    metadata = point_profiles.metadata(tx, unit["unit_id"])
+    points = {str(row["point_id"]): row for row in metadata}
+    eligible = []
+    for row in raw_channels:
+        point = points.get(str(row.get("point_id")))
+        if point and _matches_channel(row, point, unit["unit_id"], unit["station_id"]):
+            proof = point["attribution"]
+            eligible.append(
+                {
+                    **row,
+                    "point_name": point.get("name"),
+                    "physical_asset_id": proof.get("physical_asset_id"),
+                    "attribution_basis": "REGISTERED_PLAN"
+                    if (row.get("collection_provenance") or {}).get("basis") == "REGISTERED_PLAN"
+                    else "COLLECTION_PERIOD_PROVEN"
+                    if proof.get("managed")
+                    else "LEGACY_POINT_BINDING",
+                }
+            )
+    refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+    codes = set(config["metric_codes"])
+    selected = [
+        row
+        for row in eligible
+        if (not refs or (str(row["gateway_id"]), row["channel_id"]) in refs)
+        and (not codes or row["metric_code"] in codes)
+    ]
+    return selected, bool(eligible) and not selected
+
+
+def _channel_view(row):
+    return {
+        **{key: row.get(key) for key in CHANNEL_FIELDS},
+        "unit": row.get("unit") or "",
+        "name": row.get("name") or "指标待核对",
+        "point_name": row.get("point_name"),
+        "gateway_name": row.get("gateway_name") or row.get("gateway_code"),
+        "physical_asset_id": row.get("physical_asset_id"),
+        "attribution_basis": row["attribution_basis"],
+    }
+
+
+def _channel_identity(row):
+    proof = row.get("collection_provenance") or {}
+    physical = row.get("physical_asset_id") or proof.get("physical_asset_id")
+    return (
+        str(row.get("gateway_id")),
+        row.get("channel_id"),
+        str(row.get("point_id")),
+        row.get("metric_code"),
+        row.get("unit") or "",
+        str(physical) if physical else None,
+        row.get("asset_id"),
+        row.get("config_revision"),
+        row.get("binding_revision"),
+    )
+
+
+def _instant(value):
+    try:
+        result = (
+            value
+            if isinstance(value, datetime)
+            else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        )
+        if result.tzinfo is None:
+            raise ValueError()
+        return result.astimezone(UTC)
+    except (TypeError, ValueError):
+        fail("VALIDATION_FAILED", "查询时间必须包含时区", 422)
+
+
+def _milliseconds(value):
+    return (value - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
+
+
+def _telemetry(
+    tx,
+    unit,
+    *,
+    start=None,
+    end=None,
+    gateway=None,
+    channel=None,
+    metric=None,
+    point=None,
+    physical=None,
+    asset=None,
+    buckets=48,
+    output_unit=None,
+    unregistered_source=False,
+):
+    try:
+        return tx.one(
+            "SELECT farm.screen_pond_telemetry(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) AS items",
+            (
+                unit["unit_id"],
+                metric,
+                _milliseconds(start) if start else None,
+                _milliseconds(end) if end else None,
+                start is None,
+                gateway,
+                channel,
+                point,
+                physical,
+                asset,
+                buckets,
+                output_unit,
+                unregistered_source,
+            ),
+        )["items"]
+    except psycopg.errors.RaiseException as error:
+        if error.diag.message_primary == "HUAI_REASON:RESOURCE_NOT_FOUND":
+            fail()
+        if error.diag.message_primary == "HUAI_REASON:VALIDATION_FAILED":
+            fail("VALIDATION_FAILED", "塘口趋势参数无效", 422)
+        if error.diag.message_primary == "HUAI_REASON:SCREEN_SOURCE_IDENTITY_REQUIRED":
+            fail("SCREEN_SOURCE_IDENTITY_REQUIRED", "该通道有多个历史来源，请明确选择探头", 409)
+        raise
+
+
+def _bounded_history(tx, sql, params):
+    try:
+        return tx.one(sql, params)["items"]
+    except psycopg.errors.RaiseException as error:
+        if error.diag.message_primary == "HUAI_REASON:SCREEN_POND_CHANNEL_LIMIT":
+            fail("SCREEN_POND_CHANNEL_LIMIT", "本塘历史资料过多，请缩小范围", 422)
+        if error.diag.message_primary == "HUAI_REASON:RESOURCE_NOT_FOUND":
+            fail()
+        raise
+
+
+def _legacy_observations(tx, unit, config, now, *, telemetry, allow_synthetic, test_only):
+    if "metrics" not in config["modules"]:
+        return [], "DISABLED"
+    if not telemetry:
+        return [], "FORBIDDEN"
+    rows = _bounded_history(
+        tx,
+        "SELECT farm.screen_pond_legacy_observations(%s,%s,%s) AS items",
+        (
+            unit["unit_id"],
+            _milliseconds(now - timedelta(days=31)),
+            _milliseconds(now),
+        ),
+    )
+    if not isinstance(rows, list) or len(rows) > MAX_HISTORY_CHANNELS:
+        fail("SCREEN_POND_CHANNEL_LIMIT", "本塘历史资料过多，请缩小范围", 422)
+    fields = (
+        "event_id",
+        "gateway_id",
+        "sensor_id",
+        "metric_code",
+        "value_text",
+        "unit",
+        "observed_at",
+        "received_at",
+        "source_type",
+        "quality",
+        "unit_id",
+        "station_id",
+        "organization_id",
+        "attribution_basis",
+        "manifest_id",
+        "historical_only",
+        "read_only",
+        "control_eligible",
+    )
+    chosen = []
+    for row in rows:
+        if (
+            str(row.get("unit_id")) != str(unit["unit_id"])
+            or str(row.get("station_id")) != str(unit["station_id"])
+            or str(row.get("organization_id")) != str(tx.org)
+            or row.get("attribution_basis") != "LEGACY_CONFIRMED"
+            or row.get("historical_only") is not True
+            or row.get("read_only") is not True
+            or row.get("control_eligible") is not False
+        ):
+            fail("SCREEN_LEGACY_DATA_INVALID", "塘口历史资料归属未能核实", 503)
+        if row.get("source_type") == "TEST_GENERATOR" and not allow_synthetic:
+            continue
+        if config["metric_codes"] and row.get("metric_code") not in config["metric_codes"]:
+            continue
+        # V1 没有通道身份，显式发布了 V2 通道时不将未知 V1 当作已发布通道。
+        if config["channel_refs"]:
+            continue
+        chosen.append({**{key: row.get(key) for key in fields}, "test_only": test_only})
+    return chosen, "OK" if chosen else "NO_DATA"
+
+
+def _history_channels(tx, unit, config, now, *, allow_synthetic):
+    rows = _bounded_history(
+        tx,
+        "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items",
+        (
+            unit["unit_id"],
+            _milliseconds(now - timedelta(hours=config.get("trend_hours", 24))),
+            _milliseconds(now),
+        ),
+    )
+    if not isinstance(rows, list) or len(rows) > MAX_HISTORY_CHANNELS:
+        fail("SCREEN_HISTORY_CHANNEL_LIMIT_EXCEEDED", "历史测点目录不完整，请缩小时间范围", 503)
+    refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+    codes = set(config["metric_codes"])
+    eligible = [row for row in rows if allow_synthetic or "DEVICE" in row.get("source_types", [])]
+    chosen = [
+        row
+        for row in eligible
+        if (not refs or (str(row["gateway_id"]), row["channel_id"]) in refs)
+        and (not codes or row["metric_code"] in codes)
+    ]
+    fields = (*CHANNEL_FIELDS, "physical_asset_id", "first_observed_at", "last_observed_at", "source_types")
+    return [
+        {
+            **{key: row.get(key) for key in fields},
+            "name": row.get("name") or "历史指标",
+            "unit": row.get("unit") or "",
+            "point_name": None,
+        }
+        for row in chosen
+    ], bool(eligible) and not chosen
+
+
+def _devices(tx, unit, selected, config):
+    gateways = sorted({str(row["gateway_id"]) for row in config["channel_refs"]})
+    rows = tx.all(
+        """WITH deployed AS MATERIALIZED (
+ SELECT d.* FROM farm.gateway_deployment_periods d
+ JOIN farm.collection_resources h ON h.organization_id=d.organization_id AND h.kind='GATEWAY'
+ AND h.id=d.gateway_id AND h.timeline_version=d.version
+ WHERE d.organization_id=%s AND d.unit_id=%s AND d.station_id=%s
+ AND d.valid_from<=now() AND (d.valid_until IS NULL OR d.valid_until>now())
+ AND (%s::text[]='{}'::text[] OR d.gateway_id::text=ANY(%s::text[]))
+), devices AS (
+ SELECT 'GATEWAY' AS kind,d.gateway_id AS equipment_id,d.gateway_id,NULL::uuid AS physical_asset_id,
+ coalesce(farm.collection_gateway_evidence(d.gateway_id,NULL)->>'name','盒子') AS name FROM deployed d
+ UNION ALL
+ SELECT 'SENSOR',a.physical_asset_id,i.gateway_id,a.physical_asset_id,a.name
+ FROM deployed d JOIN farm.sensor_installation_periods i
+ ON i.organization_id=d.organization_id AND i.gateway_id=d.gateway_id
+ JOIN farm.collection_resources h ON h.organization_id=i.organization_id AND h.kind='SENSOR'
+ AND h.id=i.physical_asset_id AND h.timeline_version=i.version
+ JOIN farm.physical_sensor_assets a ON a.organization_id=i.organization_id
+ AND a.physical_asset_id=i.physical_asset_id
+ WHERE i.valid_from<=now() AND (i.valid_until IS NULL OR i.valid_until>now())
+ AND i.resolution_state='RESOLVED'
+) SELECT * FROM devices ORDER BY kind,equipment_id LIMIT 2001""",
+        (tx.org, unit["unit_id"], unit["station_id"], gateways, gateways),
+    )
+    if len(rows) > MAX_DEVICES:
+        fail("SCREEN_DEVICE_LIMIT_EXCEEDED", "本塘设备目录过大，请缩小发布范围", 422)
+    if config["channel_refs"] or config["metric_codes"]:
+        published_gateways = {str(row["gateway_id"]) for row in selected}
+        published_sensors = {
+            str(row["physical_asset_id"]) for row in selected if row.get("physical_asset_id")
+        }
+        rows = [
+            row
+            for row in rows
+            if (row["kind"] == "GATEWAY" and str(row["gateway_id"]) in published_gateways)
+            or (row["kind"] == "SENSOR" and str(row["equipment_id"]) in published_sensors)
+        ]
+    devices = {
+        (row["kind"], str(row["equipment_id"])): {
+            "kind": row["kind"],
+            "equipment_id": str(row["equipment_id"]),
+            "gateway_id": str(row["gateway_id"]),
+            "physical_asset_id": str(row["physical_asset_id"]) if row["physical_asset_id"] else None,
+            "name": row["name"],
+            "online_status": "UNKNOWN",
+            "last_seen_at": None,
+            "attribution_basis": "COLLECTION_PERIOD_PROVEN",
+        }
+        for row in rows
+    }
+    if len(devices) != len(rows):
+        fail("COLLECTION_PERIOD_CONFLICT", "设备当前归属区间有冲突，请核对后再读取", 409)
+    for row in selected:
+        gateway = str(row["gateway_id"])
+        devices.setdefault(
+            ("GATEWAY", gateway),
+            {
+                "kind": "GATEWAY",
+                "equipment_id": gateway,
+                "gateway_id": gateway,
+                "physical_asset_id": None,
+                "name": row.get("gateway_name") or row.get("gateway_code") or "盒子",
+                "online_status": "UNKNOWN",
+                "last_seen_at": None,
+                "attribution_basis": row["attribution_basis"],
+            },
+        )
+        asset = row.get("physical_asset_id") or row.get("asset_id")
+        if asset:
+            key = str(asset) if row.get("physical_asset_id") else gateway + ":" + str(asset)
+            devices.setdefault(
+                ("SENSOR", key),
+                {
+                    "kind": "SENSOR",
+                    "equipment_id": key,
+                    "gateway_id": gateway,
+                    "physical_asset_id": row.get("physical_asset_id"),
+                    "name": row.get("point_name") or "探头",
+                    "online_status": "UNKNOWN",
+                    "last_seen_at": None,
+                    "attribution_basis": row["attribution_basis"],
+                },
+            )
+    return list(devices.values())
+
+
+def _reading(row, unit, now, *, latest_only=False, allow_synthetic=False, test_only=False):
+    proof, original = row.get("collection_provenance") or {}, row.get("original") or {}
+    if original.get("source_type") == "TEST_GENERATOR" and not allow_synthetic:
+        return None
+    if str(row.get("station_id")) != str(unit["station_id"]):
+        return None
+    if proof.get("managed") is True and (
+        proof.get("resolution_state") != "RESOLVED"
+        or (latest_only and proof.get("is_current") is not True)
+        or str(proof.get("unit_id")) != str(unit["unit_id"])
+        or str(proof.get("business_station_id")) != str(unit["station_id"])
+    ):
+        return None
+    observed = _instant(row["observed_at"])
+    return {
+        **{key: row.get(key) for key in READING_FIELDS},
+        "organization_id": str(unit["organization_id"]),
+        "station_id": str(unit["station_id"]),
+        "unit_id": str(unit["unit_id"]),
+        "value": original.get("value_text"),
+        "unit": row.get("unit") or "",
+        "value_text": original.get("value_text"),
+        "quality": original.get("quality", "MISSING"),
+        "calibration_state": original.get("calibration_state", "UNVERIFIED"),
+        "source_type": original.get("source_type"),
+        "field_verified": original.get("field_verified", False),
+        "test_only": test_only,
+        "control_eligible": False,
+        "physical_asset_id": proof.get("physical_asset_id"),
+        "freshness_seconds": max(0, int((now - observed).total_seconds())),
+        "read_only": True,
+    }
+
+
+def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critical=False):
+    page = alert_presentation.present(
+        tx,
+        pond_alerts.center(
+            tx,
+            unit_id=unit_id,
+            station_id=station_id,
+            status="ACTIVE",
+            exclude_unit_id=excluded_unit_id,
+            severity="CRITICAL" if critical else None,
+        ),
+    )
+    for row in page["items"]:
+        if (
+            row.get("test_only") is not False
+            or row.get("source_type") == "TEST_GENERATOR"
+            or row.get("status") != "ACTIVE"
+            or (unit_id and str(row.get("unit_id")) != str(unit_id))
+            or (station_id and str(row.get("station_id")) != str(station_id))
+            or (critical and row.get("severity") != "CRITICAL")
+            or (excluded_unit_id and str(row.get("unit_id")) == str(excluded_unit_id))
+        ):
+            fail("SCREEN_ALERT_DATA_INVALID", "塘口预警范围未能核实，请重新读取", 503)
+    return {**page, "items": [{key: row.get(key) for key in ALERT_FIELDS} for row in page["items"]]}
+
+
+def critical(service, user, station, revision_id, config, excluded_unit_id=None):
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, rows, _, permissions = _context(tx, user, station, revision_id, excluded_unit_id)
+        state = (
+            "DISABLED"
+            if "alerts" not in config["modules"]
+            else "FORBIDDEN"
+            if "iot.alerts.read" not in permissions
+            else "NO_DATA"
+        )
+        page = {"items": [], "has_more": False}
+        if state == "NO_DATA" and rows:
+            page = _alert_page(
+                tx, station_id=station.station_id, excluded_unit_id=excluded_unit_id, critical=True
+            )
+            state = "OK" if page["items"] else "NO_DATA"
+        return {
+            **scope,
+            "items": page["items"],
+            "has_more": page["has_more"],
+            "excluded_unit_id": str(excluded_unit_id) if excluded_unit_id else None,
+            "module_status": state,
+            "read_only": True,
+        }
+
+    return service.run(actor, station.organization_id, get)
+
+
+def snapshot(service, user, station, revision_id, config, unit_id, channel_catalog, *, repository=None):
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        now = scope["scope_checked_at"]
+        statuses, channels, observations, devices = {}, [], [], []
+        telemetry = "iot.telemetry.read" in permissions
+        need_catalog = (telemetry and bool(set(config["modules"]) & {"metrics", "trends"})) or (
+            "collection.read" in permissions and "devices" in config["modules"]
+        )
+        selected, unpublished = (
+            _channels(tx, unit, channel_catalog(), config) if need_catalog else ([], False)
+        )
+        statuses["trends"] = (
+            "DISABLED"
+            if "trends" not in config["modules"]
+            else "FORBIDDEN"
+            if not telemetry
+            else "NOT_PUBLISHED"
+            if unpublished
+            else "OK"
+            if selected
+            else "NO_DATA"
+        )
+        if telemetry and set(config["modules"]) & {"metrics", "trends"}:
+            channels = [_channel_view(row) for row in selected]
+        history_channels = []
+        if telemetry and "trends" in config["modules"]:
+            history_channels, history_unpublished = _history_channels(
+                tx,
+                unit,
+                config,
+                now,
+                allow_synthetic=scope["synthetic_observations_allowed"],
+            )
+            statuses["trends"] = (
+                "OK" if history_channels else "NOT_PUBLISHED" if history_unpublished else "NO_DATA"
+            )
+        if "metrics" not in config["modules"]:
+            statuses["metrics"] = "DISABLED"
+        elif not telemetry:
+            statuses["metrics"] = "FORBIDDEN"
+        else:
+            raw = _telemetry(tx, unit)
+            if not isinstance(raw, list) or len(raw) > 10000:
+                fail("SCREEN_TELEMETRY_TOO_LARGE", "本塘读数过多，不能截断显示", 422)
+            allowed = {_channel_identity(row) for row in selected}
+            observations = [
+                value
+                for row in raw
+                if _channel_identity(row) in allowed
+                and (
+                    value := _reading(
+                        row,
+                        unit,
+                        now,
+                        latest_only=True,
+                        allow_synthetic=scope["synthetic_observations_allowed"],
+                        test_only=scope["test_only"],
+                    )
+                )
+                is not None
+            ]
+            statuses["metrics"] = "NOT_PUBLISHED" if unpublished else "OK" if observations else "NO_DATA"
+        if "devices" not in config["modules"]:
+            statuses["devices"] = "DISABLED"
+        elif "collection.read" not in permissions:
+            statuses["devices"] = "FORBIDDEN"
+        else:
+            devices = _devices(tx, unit, selected, config)
+            statuses["devices"] = "NOT_PUBLISHED" if unpublished else "OK" if devices else "NO_DATA"
+        if "alerts" not in config["modules"]:
+            statuses["alerts"] = "DISABLED"
+        elif "iot.alerts.read" not in permissions:
+            statuses["alerts"] = "FORBIDDEN"
+        else:
+            statuses["alerts"] = "OK"
+        alert_page = (
+            _alert_page(tx, unit_id=unit_id, station_id=station.station_id)
+            if statuses["alerts"] == "OK"
+            else None
+        )
+        alerts = alert_page["items"] if alert_page else []
+        metrics = {
+            row["metric_code"]: {
+                "code": row["metric_code"],
+                "name": row.get("name") or "指标待核对",
+                "unit": row.get("unit") or "",
+            }
+            for row in selected
+        }
+        legacy = screen_pond_legacy.read(tx, unit, repository, config, now)
+        statuses.update(legacy["module_status"])
+        legacy_observations, statuses["legacy_metrics"] = _legacy_observations(
+            tx,
+            unit,
+            config,
+            now,
+            telemetry=telemetry,
+            allow_synthetic=scope["synthetic_observations_allowed"],
+            test_only=scope["test_only"],
+        )
+        return {
+            **scope,
+            "unit_id": str(unit_id),
+            "unit": unit,
+            "retrieved_at": now,
+            "observations": observations,
+            "channels": channels,
+            "history_channels": history_channels,
+            "legacy_observations": legacy_observations,
+            "inspections": legacy["inspections"],
+            "advice": legacy["advice"],
+            "devices": devices,
+            "metrics": list(metrics.values())
+            if telemetry and set(config["modules"]) & {"metrics", "trends"}
+            else [],
+            "alerts": alerts,
+            "alert_page": alert_page,
+            "module_status": statuses,
+            "module_messages": {"NOT_PUBLISHED": "尚未加入大屏配置"},
+            "summary": {
+                "point_count": len({row["point_id"] for row in channels})
+                if statuses["metrics"] in {"OK", "NO_DATA", "NOT_PUBLISHED"}
+                else None,
+                "channel_count": len(channels)
+                if statuses["metrics"] in {"OK", "NO_DATA", "NOT_PUBLISHED"}
+                else None,
+                "gateway_count": sum(row["kind"] == "GATEWAY" for row in devices)
+                if statuses["devices"] in {"OK", "NO_DATA", "NOT_PUBLISHED"}
+                else None,
+                "sensor_count": sum(row["kind"] == "SENSOR" for row in devices)
+                if statuses["devices"] in {"OK", "NO_DATA", "NOT_PUBLISHED"}
+                else None,
+                "active_alert_count": len(alerts) if alert_page and not alert_page["has_more"] else None,
+                "critical_alert_count": sum(row["severity"] == "CRITICAL" for row in alerts)
+                if alert_page and not alert_page["has_more"]
+                else None,
+                "basis": "CURRENT_PUBLISHED_UNIT_RESOURCES",
+            },
+            "unassigned_policy": "NEEDS_REVIEW_NO_BASE_FALLBACK",
+            "read_only": True,
+        }
+
+    return service.run(actor, station.organization_id, get)
+
+
+def series(
+    service,
+    user,
+    station,
+    revision_id,
+    config,
+    unit_id,
+    *,
+    start,
+    end,
+    gateway,
+    channel,
+    point,
+    metric,
+    buckets,
+    physical=None,
+    asset=None,
+    output_unit=None,
+    unregistered_source=False,
+):
+    if unregistered_source and physical is not None:
+        fail("VALIDATION_FAILED", "未登记实物的历史来源不能同时指定实物编号", 422)
+    start, end = _instant(start), _instant(end)
+    if not timedelta(0) < end - start <= timedelta(hours=24) or not 12 <= buckets <= 96:
+        fail("VALIDATION_FAILED", "大屏趋势范围须在24小时以内，分段为12至96", 422)
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        state = (
+            "DISABLED"
+            if "trends" not in config["modules"]
+            else "FORBIDDEN"
+            if "iot.telemetry.read" not in permissions
+            else None
+        )
+        refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+        if state is None and (
+            (refs and (str(gateway), channel) not in refs)
+            or (config["metric_codes"] and metric not in config["metric_codes"])
+        ):
+            state = "NOT_PUBLISHED"
+        rows = (
+            []
+            if state
+            else _telemetry(
+                tx,
+                unit,
+                start=start,
+                end=end,
+                gateway=gateway,
+                channel=channel,
+                metric=metric,
+                point=point,
+                physical=physical,
+                asset=asset,
+                output_unit=output_unit,
+                unregistered_source=unregistered_source,
+                buckets=buckets,
+            )
+        )
+        if not isinstance(rows, list) or len(rows) > buckets:
+            fail("SCREEN_TELEMETRY_TOO_LARGE", "本塘趋势过多，不能截断显示", 422)
+        now = scope["scope_checked_at"]
+        values = [
+            value
+            for row in rows
+            if str(row.get("point_id")) == str(point)
+            and str(row.get("gateway_id")) == str(gateway)
+            and row.get("channel_id") == channel
+            and row.get("metric_code") == metric
+            and (
+                physical is None
+                or str((row.get("collection_provenance") or {}).get("physical_asset_id")) == str(physical)
+            )
+            and (
+                not unregistered_source
+                or (row.get("collection_provenance") or {}).get("physical_asset_id") is None
+            )
+            and (asset is None or row.get("asset_id") == asset)
+            and (output_unit is None or (row.get("unit") or "") == output_unit)
+            and start <= _instant(row.get("observed_at")) < end
+            and (
+                value := _reading(
+                    row,
+                    unit,
+                    now,
+                    allow_synthetic=scope["synthetic_observations_allowed"],
+                    test_only=scope["test_only"],
+                )
+            )
+            is not None
+        ]
+        # 历史读数不套用探头移走后另一塘的当前名称。
+        values = [{**row, "point_name": None} for row in values]
+        return {
+            **scope,
+            "unit_id": str(unit_id),
+            "items": values,
+            "read_only": True,
+            "unit_status": unit["status"],
+            "requested_identity": {
+                "point_id": str(point),
+                "metric_code": metric,
+                "gateway_id": str(gateway),
+                "channel_id": channel,
+                "physical_asset_id": str(physical) if physical else None,
+                "asset_id": asset,
+                "output_unit": output_unit,
+                "unregistered_source": unregistered_source,
+            },
+            "module_status": state or ("OK" if values else "NO_DATA"),
+            "sampling": "LAST_OBSERVATION_PER_BUCKET",
+            "aggregation_method": "LAST_OBSERVATION_PER_BUCKET",
+            "aggregated": False,
+            "has_more": False,
+            "truncated": False,
+            "storage_source": "CHANNEL_DURABLE_PROJECTION",
+            "tdengine_queried": False,
+        }
+
+    return service.run(actor, station.organization_id, get)

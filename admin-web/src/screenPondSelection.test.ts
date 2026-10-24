@@ -1,0 +1,13 @@
+import { describe, expect, it } from 'vitest'
+import { forgetScreenPond, pondName, rememberScreenPond, restoreScreenPond, screenPondMemoKey } from './screenPondSelection'
+const viewer = '10000000-0000-4000-8000-000000000001', otherViewer = '10000000-0000-4000-8000-000000000002', org = '20000000-0000-4000-8000-000000000001', base = '30000000-0000-4000-8000-000000000001', unit = '40000000-0000-4000-8000-000000000001'
+const units = [{ unit_id: unit, code: '0034', name: '0034号塘' }]
+const store = () => { const values = new Map<string,string>(); return { values, getItem: (key:string) => values.get(key) ?? null, setItem: (key:string,value:string) => { values.set(key,value) }, removeItem: (key:string) => { values.delete(key) } } }
+describe('大屏选塘记忆', () => {
+ it('首次为空，只有一个塘也不擅自选择', () => { const s=store(); expect(restoreScreenPond(s,screenPondMemoKey(viewer,org,base),units)).toBe(''); expect(s.values.size).toBe(0) })
+ it('按认证账号、公司和基地隔离，保留塘号前导零', () => { const s=store(),key=screenPondMemoKey(viewer,org,base); rememberScreenPond(s,key,unit,units); expect(restoreScreenPond(s,key,units)).toBe(unit); expect(restoreScreenPond(s,screenPondMemoKey(otherViewer,org,base),units)).toBe(''); expect(restoreScreenPond(s,screenPondMemoKey(viewer,base,org),units)).toBe(''); expect(pondName(units[0])).toBe('0034号塘'); expect(pondName({unit_id:unit,code:'测试1',name:'测试1塘'})).toBe('测试1塘'); expect(s.values.get(key)).not.toContain('saved_at') })
+ it.each(['"旧格式"','{"version":0,"unit_id":"'+unit+'"}','{"version":1,"unit_id":"not-a-uuid"}','broken'])('丢弃非法或旧schema而不猜塘 %s', raw => { const s=store(),key=screenPondMemoKey(viewer,org,base);s.setItem(key,raw);expect(restoreScreenPond(s,key,units)).toBe('');expect(s.getItem(key)).toBeNull() })
+ it('完整新授权目录明确没有该塘时删除记忆', () => { const s=store(),key=screenPondMemoKey(viewer,org,base);rememberScreenPond(s,key,unit,units);expect(restoreScreenPond(s,key,[])).toBe('');expect(s.getItem(key)).toBeNull() })
+ it('网络失败没有删除偏好副作用；显式撤权只清当前key', () => { const s=store(),key=screenPondMemoKey(viewer,org,base),other=screenPondMemoKey(otherViewer,org,base);rememberScreenPond(s,key,unit,units);rememberScreenPond(s,other,unit,units);expect(s.getItem(key)).not.toBeNull();forgetScreenPond(s,key);expect(s.getItem(key)).toBeNull();expect(s.getItem(other)).not.toBeNull() })
+ it('拒绝把显示名当账号，存储不可用时不崩溃或自动选塘', () => { expect(screenPondMemoKey('张三',org,base)).toBe('');expect(restoreScreenPond(null,screenPondMemoKey(viewer,org,base),units)).toBe('');expect(() => rememberScreenPond({getItem(){throw Error()},setItem(){throw Error()},removeItem(){throw Error()}},screenPondMemoKey(viewer,org,base),unit,units)).not.toThrow() })
+})

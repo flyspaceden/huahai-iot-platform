@@ -1,3 +1,4 @@
+import {useAdminPond,usePondApi} from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -48,11 +49,13 @@ function StationCode({ code, name }: { code: string; name: string }) {
   </div>
 }
 
-export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance, historical = false }: {
+export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance, historical = false, createAction }: {
   kind: Kind; data: AdminSnapshot; currentStationCode?: string; roles: string[]; onRefresh: () => void;
   maintenance?: (key: string) => ReactNode;
   historical?: boolean;
+  createAction?:()=>void;
 }) {
+  const pond=useAdminPond(),managed=!!pond&&['gateways','sensors'].includes(kind)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [allStations, setAllStations] = useState(false)
@@ -60,8 +63,8 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const [advanced, setAdvanced] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const permission = usePermissionCheck()
-  const canManage = adminApi.mode === 'api' && permission(`/${kind}/object`, 'PATCH', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
-  const canCreate = !historical && adminApi.mode === 'api' && permission(`/${kind}`, 'POST', canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))))
+  const canManage = (!managed||pond?.canWrite===true) && adminApi.mode === 'api' && permission(`/${kind}/object`, 'PATCH', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
+  const canCreate = (!managed||!!createAction) && !historical && adminApi.mode === 'api' && permission(`/${kind}`, 'POST', canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))))
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
   const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ remote:s.remoteMonitoring, key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), address_detail: value(s.addressDetail), latitude: value(s.latitude), longitude: value(s.longitude) },
@@ -77,8 +80,8 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   useEffect(() => { setEditing(null); setAdvanced(null); setQuery(''); setPage(0); setNotice('') }, [currentStationCode, kind])
   const headers = kind === 'stations' ? ['经营主体', '基地地址', '档案状态', '来源'] : kind === 'gateways' ? ['基地', '设备序列号', '档案状态', '来源'] : kind === 'sensors' ? ['基地', historical ? '历史记录值' : '当前值', '档案状态', '来源'] : ['基地', '品种', '状态', '来源']
   return <section className="page-section asset-workspace">
-    <header className="page-title"><div><h1>{historical ? '旧版传感器档案' : labels[kind]}</h1><p>{historical ? '保留旧版建档记录。档案状态与当前通用采集配置分别记录。' : '选择名称办理业务，内部编号由系统关联。档案启用不代表设备已经在线。'}</p></div>{canCreate && <button className="primary" onClick={() => { setNotice(''); setEditing('new') }}>新建{labels[kind]}</button>}</header>
-    <div className="asset-toolbar"><label>搜索{labels[kind]}<input value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label><label>查看范围<select value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }}><option value="current">当前基地</option><option value="all">全部授权基地</option></select></label><span>当前已加载 {filtered.length} 条</span></div>
+    <header className="page-title"><div><h1>{historical ? '旧版传感器档案' : labels[kind]}</h1><p>{historical ? '保留旧版建档记录。档案状态与当前通用采集配置分别记录。' : '选择名称办理业务，内部编号由系统关联。档案启用不代表设备已经在线。'}</p></div>{canCreate && <button className="primary" onClick={() => { setNotice(''); if(createAction)createAction();else setEditing('new') }}>新建{labels[kind]}</button>}</header>
+    <div className="asset-toolbar"><label>搜索{labels[kind]}<input value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label><label>查看范围<select disabled={managed} value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }}><option value="current">当前基地</option><option value="all">全部授权基地</option></select></label><span>当前已加载 {filtered.length} 条</span></div>
     {notice && <p role="status" className="success-copy">{notice}</p>}
     <div className="table-frame"><table><thead><tr><th>{labels[kind]}</th>{headers.map(h => <th key={h}>{h}</th>)}<th>操作</th></tr></thead><tbody>
       {filtered.slice(shownPage * 15, shownPage * 15 + 15).map(i => <tr key={i.key}><td data-label={labels[kind]}>{i.label}{kind === 'stations' ? <StationCode code={i.key} name={i.label} /> : kind !== 'batches' && <small className="asset-code">{i.key}</small>}</td>{i.cells.map((c, n) => <td key={n} data-label={headers[n]}>{kind === 'stations' && n === 2 ? <StationStatusToggle code={i.key} name={i.label} status={i.status ?? ''} version={i.version} allowed={canManage} onRefresh={onRefresh} /> : c}</td>)}<td data-label="操作"><button className="secondary" disabled={!canManage || !i.version || i.farmManaged} onClick={() => { if (!i.farmManaged) setEditing(i) }}>编辑</button>{maintenance && <button className="text-button" disabled={i.farmManaged} onClick={() => { if (!i.farmManaged) setAdvanced(i.key) }}>状态与高级维护</button>}{i.farmManaged && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}</td></tr>)}
@@ -116,6 +119,7 @@ export function AssetDialog({ title, onClose, children, closeDisabled = false }:
 }
 
 function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, canConfirm = false }: { kind: Kind; item: Item | 'new'; data: AdminSnapshot; currentStationCode?: string; onClose: () => void; onSaved: (message: string) => void; canConfirm?: boolean }) {
+  const pondApi=usePondApi(),managed=!!pondApi.context&&['gateways','sensors'].includes(kind)
   const addressListId = useId()
   const [manualAddress, setManualAddress] = useState(false)
   const creating = item === 'new'
@@ -193,7 +197,7 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, c
     if (!retry.current || retry.current.body !== body) retry.current = { body, key: crypto.randomUUID() }
     locked.current = true; setBusy(true)
     try {
-      const result = await adminApi.mutate<Record<string, unknown>>(creating ? `/${kind}` : `/${kind}/${encodeURIComponent(item.key)}`, creating ? 'POST' : 'PATCH', payload, { version: creating ? undefined : item.version, idempotencyKey: retry.current.key })
+      const result = await (managed?pondApi:adminApi).mutate<Record<string, unknown>>(creating ? `/${kind}` : `/${kind}/${encodeURIComponent(item.key)}`, creating ? 'POST' : 'PATCH', payload, { version: creating ? undefined : item.version, idempotencyKey: retry.current.key })
       if (!alive.current) return
       const generated = result.station_code ?? result.gateway_code ?? result.sensor_code ?? result.batch_code
       onSaved(creating ? `${labels[kind]}档案已创建${generated ? `（${String(generated)}）` : ''}。${kind === 'gateways' ? '待配置与激活，尚不代表设备在线。' : '请核对后续状态和设备关联。'}` : '修改已保存')

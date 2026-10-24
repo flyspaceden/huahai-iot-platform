@@ -50,6 +50,11 @@ export interface Organization {
 }
 
 export interface Gateway {
+  unitId?: string
+  technicalStationId?: string
+  assignmentBasis?: string
+  assignmentState?: string
+  controlEligible?: boolean
   id?: string
   stationId?: string
   nodeId?: string
@@ -66,6 +71,7 @@ export interface Gateway {
 }
 
 export interface Sensor {
+  unitId?: string
   id?: string
   gatewayId?: string
   metricCode?: number
@@ -150,7 +156,7 @@ export interface AuditEvent {
 export interface IdentityUser { id: string; name: string; login: string; stationCode?: string; role: string; session: string; source: SourceType; status?: string; mfaStatus?: string; roles?: string[]; organizationIds?: string[]; stationIds?: string[]; version?: number }
 export interface Batch { farmManaged?: boolean; id: string; internalId?: string; stationId?: string; plannedStartedAt?: string; stationCode: string; name: string; species: string; status: '进行中' | '计划中' | '待结案' | '已归档' | '已取消'; rawStatus?: string; startedAt: string; source: SourceType; version?: number }
 export interface InspectionRecord { id: string; stationCode: string; batchId: string; item: string; status: '待复核' | '已定稿' | '未通过' | '结论不确定' | '已取消' | '已隔离'; rawStatus?: string; attachment: string; quarantine: '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载'; source: SourceType; version?: number; payloadHash?: string }
-export interface TelemetryRecord { id: string; correctionEligible?: boolean; observationEventId?: string; stationCode: string; sensorCode: string; metric: string; metricCode?: number; rawValue?: string; value: string; observedAt: string; kind: '实时' | '历史'; source: SourceType; gatewayId?: string; channelId?: string; assetId?: string; pointId?: string; pointName?: string; gatewayName?: string; busId?: string; modbusAddress?: number }
+export interface TelemetryRecord { unitId?: string; unit?: string; physicalAssetId?: string; technicalAssetId?: string; id: string; correctionEligible?: boolean; observationEventId?: string; stationCode: string; sensorCode: string; metric: string; metricCode?: number; rawValue?: string; value: string; observedAt: string; kind: '实时' | '历史'; source: SourceType; gatewayId?: string; channelId?: string; assetId?: string; pointId?: string; pointName?: string; gatewayName?: string; busId?: string; modbusAddress?: number }
 export interface IngressMessage { id: string; stationCode: string; gateway: string; receivedAt: string; outcome: '已接收' | '已拒绝' | '处理中' | '需重试'; reasonCode: string; source: SourceType }
 export interface SecurityAlert { id: string; stationCode?: string; severity: '高' | '中' | '低'; title: string; status: '待核验' | '已缓解'; detectedAt: string; source: SourceType; version?: number }
 export interface TelemetryCorrection { id: string; stationCode: string; telemetryId: string; originalValue: string; proposedValue: string; reason: string; applicant: string; status: ReviewStatus; rawStatus?: string; operation?: string; source: SourceType; version?: number; payloadHash?: string; objectHash?: string; scopeHash?: string; leafHash?: string }
@@ -204,7 +210,7 @@ export interface AdminSnapshot {
     recovery: boolean
   }
   /** A disabled module must explain authorization/route state rather than look empty. */
-  moduleReasons?: Partial<Record<keyof AdminSnapshot['moduleAvailability'], '无权限' | '模块暂不可用'>>
+  moduleReasons?: Partial<Record<keyof AdminSnapshot['moduleAvailability'], '无权限' | '模块暂不可用' | '请先选择塘口'>>
 }
 
 export interface AdminAdapter {

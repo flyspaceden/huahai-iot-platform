@@ -1,3 +1,5 @@
+import {useAdminPond,usePondApi} from './AdminPondContext'
+import PondTelemetryExplorer from './PondTelemetryExplorer'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
 import type { ProtocolMetric, Station, TelemetryRecord } from './types'
@@ -43,7 +45,9 @@ const errorText = (code: string) => ({
   ADMIN_NETWORK_UNAVAILABLE: '网络连接失败，请检查网络后重试。',
 }[code] ?? '历史数据查询失败，请稍后重试；如持续失败，请联系管理员。')
 
-export default function TelemetryExplorer({ stations, telemetry, metrics, currentStationCode }: TelemetryExplorerProps) {
+export default function TelemetryExplorer(props:TelemetryExplorerProps){const pond=useAdminPond();if(adminApi.mode==='api')return <PondTelemetryExplorer station={pond?.station as Station|undefined} metrics={props.metrics}/>;return <LegacyTelemetryExplorer {...props}/>}
+function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationCode }: TelemetryExplorerProps) {
+  const pondApi=usePondApi()
   const [mode, setMode] = useState<'latest' | 'history'>('latest')
   const [stationCode, setStationCode] = useState(currentStationCode ?? stations[0]?.code ?? '')
   const [metric, setMetric] = useState('')
@@ -84,7 +88,7 @@ export default function TelemetryExplorer({ stations, telemetry, metrics, curren
     }
     setBusy(true)
     try {
-      const data = await adminApi.read<HistoryRow[]>(`/telemetry/series?${parameters}`)
+      const data = await pondApi.read<HistoryRow[]>(`/telemetry/series?${parameters}`)
       if (requestId !== serial.current) return
       if (!Array.isArray(data) || data.length > 200 || data.some(row => row.station_id !== requestedStation || !row.original || typeof row.original.value_text !== 'string' || !Number.isFinite(Date.parse(row.observed_at)) || (metric && String(row.metric_code) !== metric) || (selectedChannel && (row.gateway_id !== selectedChannel.gatewayId || row.channel_id !== selectedChannel.channelId)))) throw new Error('ADMIN_RESPONSE_INVALID')
       setRows(data); setQueried(true)

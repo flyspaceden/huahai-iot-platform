@@ -1,3 +1,4 @@
+import { useAdminPond,usePondApi } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -19,9 +20,11 @@ export function currentSensorReading(pack: Pack, device: PhysicalSensor, channel
     .sort((a, b) => b.observed_at_ms - a.observed_at_ms)[0]
 }
 
-export default function SensorInventoryWorkspace({ station, data, roles, onRefresh, legacyMaintenance, onAdd }: {
+export default function SensorInventoryWorkspace(props:Parameters<typeof SensorInventoryWorkspaceContent>[0]) { const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>;return <SensorInventoryWorkspaceContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
+function SensorInventoryWorkspaceContent({ station, data, roles, onRefresh, legacyMaintenance, onAdd }: {
   station?: Station; data: AdminSnapshot; roles: string[]; onRefresh: () => void; legacyMaintenance?: (key: string) => ReactNode; onAdd?: () => void;
 }) {
+  const pondApi=usePondApi()
   const choices = data.gateways.filter(g => g.id && g.stationCode === station?.code)
   const scope = choices.map(g => g.id).sort().join(',')
   const [view, setView] = useState<View>('current')
@@ -37,7 +40,7 @@ export default function SensorInventoryWorkspace({ station, data, roles, onRefre
   const [editing, setEditing] = useState<{ pack: Pack; device?: PhysicalSensor } | null>(null)
   const generation = useRef(0)
   const permission = usePermissionCheck()
-  const canEdit = adminApi.mode === 'api' && permission('/gateways/object/configuration', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
+  const canEdit = adminApi.mode === 'api' && pondApi.context?.canWrite===true && permission('/gateways/object/configuration', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   useEffect(() => { setPacks([]); setPoints([]); setModels([]); setView('current'); setQuery(''); setGatewayFilter(''); setEditing(null); setNotice('') }, [station?.id, scope])
   useEffect(() => {
     const current = ++generation.current
@@ -50,13 +53,13 @@ export default function SensorInventoryWorkspace({ station, data, roles, onRefre
       try {
         const [catalog, positions, results] = await Promise.all([
           adminApi.read<{ published: PublishedModel[] }>('/sensor-model-templates'),
-          adminApi.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(station.id!)}`),
+          pondApi.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(station.id!)}`),
           Promise.allSettled(choices.map(async gateway => {
             const path = `/gateways/${encodeURIComponent(gateway.id!)}`
             const [snapshot, readings, runtime] = await Promise.all([
-              adminApi.read<Snapshot>(`${path}/configuration`),
-              adminApi.read<Reading[]>(`${path}/channel-telemetry?limit=200`),
-              adminApi.read<RuntimeStatus>(`${path}/runtime-status`),
+              pondApi.read<Snapshot>(`${path}/configuration`),
+              pondApi.read<Reading[]>(`${path}/channel-telemetry?limit=200`),
+              pondApi.read<RuntimeStatus>(`${path}/runtime-status`),
             ])
             if (!snapshot.binding_current) throw new Error('gateway binding changed')
             const config = snapshot.payload ? JSON.parse(snapshot.payload) : { node_id: snapshot.node_id, buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }

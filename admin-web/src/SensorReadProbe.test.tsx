@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import {renderPond as render,testPondQuery} from './test/pondScope'
+import { act, fireEvent, screen } from '@testing-library/react'
 import SensorReadProbe from './SensorReadProbe'
 import type { Gateway } from './types'
 import type { SensorTemplate } from './SensorConfigurationWorkspace'
@@ -24,11 +25,11 @@ it('只读试采返回后由管理员明确选择填入样例', async () => {
   vi.useFakeTimers()
   const frame = '05030803e80117006800331ce7'
   read.mockImplementation((path: string) => Promise.resolve(
-    path.endsWith('/configuration')
+    path.split('?')[0].endsWith('/configuration')
       ? { desired_revision: 6, reported_revision: 6, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }
       : { request_id: 'req-1', status: 'OK', raw_frame_hex: frame, error_code: null, observed_at_ms: 1800000000000 },
   ))
-  mutate.mockImplementation((path: string) => Promise.resolve(path.endsWith('/preview')
+  mutate.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/preview')
     ? { values: { temperature: 25.8 } }
     : { request_id: 'req-1', status: 'PENDING' }))
   const onFrame = vi.fn()
@@ -42,7 +43,7 @@ it('只读试采返回后由管理员明确选择填入样例', async () => {
     await Promise.resolve()
   })
   expect(mutate).toHaveBeenCalledWith(
-    '/gateways/gateway-1/diagnostic-reads', 'POST',
+    testPondQuery('/gateways/gateway-1/diagnostic-reads'), 'POST',
     expect.objectContaining({ bus_id: 'rs485-1', address: 1, function: 3, start: 0, count: 4 }),
   )
   expect(onFrame).not.toHaveBeenCalled()

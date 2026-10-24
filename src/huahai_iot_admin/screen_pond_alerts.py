@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 
 from huahai_iot_farm import alert_presentation, pond_alerts
-from huahai_iot_farm.repository import FarmError, serializable
+from huahai_iot_farm.repository import FarmError, fail, serializable
 
 
-def read(service, user, stations):
+def read(service, user, stations, *, unit_id=None):
     empty_health = {
         "evaluation_state": "NOT_STARTED",
         "last_evaluated_at": None,
@@ -21,6 +21,8 @@ def read(service, user, stations):
     }
     linked = service.repository.linked_actor(user.user_id)
     if not linked:
+        if unit_id is not None:
+            fail()
         return {"items": [], "health": {**empty_health, "label": "未关联塘口预警权限"}, "has_more": False}
     by_company = {}
     for station in stations:
@@ -37,7 +39,7 @@ def read(service, user, stations):
             result = service.run(
                 actor,
                 organization_id,
-                lambda tx: alert_presentation.present(tx, pond_alerts.center(tx, status="ACTIVE")),
+                lambda tx: alert_presentation.present(tx, pond_alerts.center(tx, unit_id=unit_id, status="ACTIVE")),
             )
         except FarmError as exc:
             if exc.status in {401, 403, 404}:
@@ -47,6 +49,8 @@ def read(service, user, stations):
         contexts.append(result["location_context"])
         health.append({"organization_id": organization_id, **result.get("health", {})})
         more = more or result.get("has_more", False)
+    if unit_id is not None and not health:
+        fail()
     values.sort(key=lambda row: str(row.get("triggered_at", "")), reverse=True)
     values.sort(key=lambda row: row.get("severity") != "CRITICAL")
     if sum(row.get("base_count", 0) for row in contexts) > 1:

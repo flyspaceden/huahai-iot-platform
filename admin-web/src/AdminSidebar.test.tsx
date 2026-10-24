@@ -43,3 +43,13 @@ it('水质基地读取权保留水产入口，明确禁止和仅大屏均隐藏�
   view.rerender(<PermissionContext.Provider value={{ ...access, surface_mode: 'SCREEN_ONLY' }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
   expect(screen.queryByRole('link', { name: '水产预警' })).not.toBeInTheDocument()
 })
+
+it('仅新增网关权限可以进入本人首次接入，不因此显示网关管理或采集配置', () => {
+  const access:FunctionAccess={surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
+  const view=render(<PermissionContext.Provider value={access}><AdminSidebar page="gateway-onboarding"/></PermissionContext.Provider>)
+  expect(screen.getByRole('link',{name:'新增网关接入'})).toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:/^网关$/})).not.toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:'传感器采集配置'})).not.toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{...access,surface_mode:'SCREEN_ONLY'}}><AdminSidebar page="gateway-onboarding"/></PermissionContext.Provider>)
+  expect(screen.queryByRole('link',{name:'新增网关接入'})).not.toBeInTheDocument()
+})

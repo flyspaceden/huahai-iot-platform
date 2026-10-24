@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {renderPond as render,testPondQuery} from './test/pondScope'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import GatewayApplicationWorkspace from './GatewayApplicationWorkspace'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -51,7 +52,7 @@ it('回退指向已登记的当前部署，不允许上传代码', async () => {
   fireEvent.click(screen.getByRole('checkbox'))
   fireEvent.click(screen.getByRole('button', { name: '回退上一健康版本' }))
   await waitFor(() => expect(mutate).toHaveBeenCalled())
-  expect(mutate.mock.calls[0][0]).toBe('/gateway-app-deployments/d1/rollback')
+  expect(mutate.mock.calls[0][0]).toBe(testPondQuery('/gateway-app-deployments/d1/rollback'))
   expect(mutate.mock.calls[0][2]).toEqual({ expected_version: 2 })
   expect(document.querySelector('input[type=file]')).toBeNull()
 })

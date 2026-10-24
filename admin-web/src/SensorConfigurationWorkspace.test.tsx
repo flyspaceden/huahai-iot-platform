@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {renderPond as render} from './test/pondScope'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import SensorConfigurationWorkspace, { type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -26,7 +27,7 @@ async function fill() {
 }
 it('采集列表优先显示，硬件改地址默认收起且展开也不会自动写入', async () => {
   const original = read.getMockImplementation()!
-  read.mockImplementation(path => path.endsWith('/address-changes') ? Promise.resolve(null) : original(path))
+  read.mockImplementation(path => path.split('?')[0].endsWith('/address-changes') ? Promise.resolve(null) : original(path))
   render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} />)
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
   const heading = await screen.findByRole('heading', { name: '已配置传感器与测点' })

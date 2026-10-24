@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from threading import BoundedSemaphore, Lock
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Query, Request
@@ -107,7 +107,11 @@ def install_screen_routes(
     prefix = "/api/iot/admin/v1"
 
     def fail(code=404, reason="RESOURCE_NOT_FOUND"):
-        raise api_error(code, reason, "The screen resource is unavailable." if code == 404 else reason)
+        message = (
+            "请先选择塘口后查看监测数据。" if reason == "POND_REQUIRED"
+            else "The screen resource is unavailable." if code == 404 else reason
+        )
+        raise api_error(code, reason, message)
 
     def call(fn):
         try:
@@ -121,10 +125,14 @@ def install_screen_routes(
         return response
 
     def actor(request, write=False):
-        principal = call(lambda: require_session(request, csrf=write and request.method not in ("GET", "HEAD")))
+        principal = call(
+            lambda: require_session(request, csrf=write and request.method not in ("GET", "HEAD"))
+        )
         expiry = dict(principal.user.role_valid_until)
         roles = {r for r in principal.user.roles if r not in expiry or expiry[r] > now()}
-        if not roles & (WRITE_ROLES if write else READ_ROLES) and not getattr(request.state, "function_permission_granted", False):
+        if not roles & (WRITE_ROLES if write else READ_ROLES) and not getattr(
+            request.state, "function_permission_granted", False
+        ):
             fail(403, "SCREEN_PERMISSION_REQUIRED")
         with rate_lock:
             tick = monotonic()
@@ -220,6 +228,32 @@ def install_screen_routes(
             ]
         } | {"station_name": station.name}
 
+    def public_station(station):
+        value = station_json(station)
+        if farm_service is not None:
+            value = {key: item for key, item in value.items() if key not in {"gateway_count", "sensor_count"}}
+        return value
+
+    def layout_snapshot(config, station):
+        return {
+            "revision_id": None, "layout_only": True,
+            "mode": "LAYOUT_ONLY", "selection_state": "POND_SELECTION_REQUIRED",
+            "observations": [], "devices": [], "alerts": [], "inspections": [], "advice": [],
+            "channels": [], "history_channels": [], "legacy_observations": [],
+            "data_truth": station.data_truth, "truth_label": "布局预览，选塘后查看数据",
+            "module_status": {
+                name: "POND_SELECTION_REQUIRED" if name in config["modules"] else "DISABLED"
+                for name in ("overview", "metrics", "trends", "devices", "alerts", "inspections", "advice")
+            },
+            "retrieved_at": now().isoformat(),
+        }
+
+    def configuration_candidates(station):
+        if farm_service is not None:
+            return {"available_channels": [], "metrics": [], "candidate_state": "POND_SELECTION_REQUIRED"}
+        codes = metrics(station)
+        return {"available_channels": channels(station), "metrics": metric_details(codes)}
+
     def screen_metadata(station):
         return {
             "station_id": station.station_id,
@@ -287,18 +321,22 @@ def install_screen_routes(
         refs = {(c["gateway_id"], c["channel_id"]) for c in config.get("channel_refs", [])}
         return [c for c in available if not refs or (c["gateway_id"], c["channel_id"]) in refs]
 
-    def validate(config, station=None):
+    def validate(config, station=None, *, current_resources=True):
         value = ScreenConfig.model_validate(config).model_dump()
+        # Farm整合不枚举基地业务资源；实际保存仍由既有Postgres写RPC校验资源/发布范围。
+        current_resources = current_resources and farm_service is None
         if len(set(value["modules"])) != len(value["modules"]) or len(set(value["metric_codes"])) != len(
             value["metric_codes"]
         ):
             fail(422, "SCREEN_DUPLICATE_RESOURCE")
-        if station and not set(value["metric_codes"]) <= metrics(station):
+        refs = [(item["gateway_id"], item["channel_id"]) for item in value["channel_refs"]]
+        if len(set(refs)) != len(refs):
             fail(422, "SCREEN_RESOURCE_UNAVAILABLE")
-        if station:
+        if station and current_resources and not set(value["metric_codes"]) <= metrics(station):
+            fail(422, "SCREEN_RESOURCE_UNAVAILABLE")
+        if station and current_resources:
             available = {(c["gateway_id"], c["channel_id"]) for c in channels(station)}
-            refs = [(c["gateway_id"], c["channel_id"]) for c in value["channel_refs"]]
-            if len(set(refs)) != len(refs) or not set(refs) <= available:
+            if not set(refs) <= available:
                 fail(422, "SCREEN_RESOURCE_UNAVAILABLE")
         if station is None and (value["metric_codes"] or value["channel_refs"]):
             fail(422, "TEMPLATE_STATION_RESOURCES_FORBIDDEN")
@@ -311,8 +349,8 @@ def install_screen_routes(
             )
         )
 
-    def published(request, slug):
-        principal, roles = actor(request)
+    def published(request, slug, *, principal_roles=None, current_resources=True):
+        principal, roles = principal_roles or actor(request)
         # Slugs are immutable station UUIDs in v1. Never resolve untrusted station codes.
         station = get_station(slug)
         if station is None or not visible(principal.user, roles, station):
@@ -323,7 +361,7 @@ def install_screen_routes(
         revision = next(
             r for r in state["revisions"] if r["revision_id"] == state["screen"]["published_revision_id"]
         )
-        validate(revision["config"], station)
+        validate(revision["config"], station, current_resources=current_resources)
         return station, state, revision
 
     def idem(request, state, payload):
@@ -420,6 +458,22 @@ def install_screen_routes(
     @app.get(prefix + "/screens/{slug}/bootstrap")
     def bootstrap(slug: str, request: Request):
         station, state, rev = published(request, slug)
+        if farm_service is not None:
+            public_revision = {
+                **{key: rev.get(key) for key in ("revision_id", "revision_no", "published_at")},
+                "config": {key: value for key, value in rev["config"].items() if key != "channel_refs"},
+            }
+            public_screen = {
+                key: value for key, value in state["screen"].items()
+                if key in {"station_id", "organization_id", "station_name", "slug", "status", "version",
+                           "published_revision_id"}
+            }
+            return reply(request, {
+                "station": public_station(station), "screen": public_screen, "revision": public_revision,
+                "available_metric_codes": [], "available_channels": [], "metrics": [],
+                "selection_state": "POND_SELECTION_REQUIRED",
+                "capabilities": {"polling": False, "stream": False, "pond_selection_required": True},
+            })
         available_codes = metrics(station)
         return reply(
             request,
@@ -471,6 +525,8 @@ def install_screen_routes(
         return release
 
     def snapshot_data(station, rev):
+        if farm_service is not None:
+            fail(422, "POND_REQUIRED")
         release = acquire_data(station)
         try:
             return snapshot_data_inner(station, rev)
@@ -626,6 +682,8 @@ def install_screen_routes(
         buckets: int | None = Query(default=None, ge=12, le=96),
     ):
         station, state, rev = published(request, slug)
+        if farm_service is not None:
+            fail(422, "POND_REQUIRED")
         if (
             not time_from.tzinfo
             or not time_to.tzinfo
@@ -778,7 +836,7 @@ def install_screen_routes(
                 "total": len(stations),
                 "offset": offset,
                 "limit": limit,
-                "items": [station_json(s) for s in page],
+                "items": [public_station(s) for s in page],
                 "aggregation_scope": "filtered_page",
                 "station_count": len(page),
                 "test_station_count": sum(s.data_truth == "TEST_ONLY" for s in page),
@@ -786,15 +844,89 @@ def install_screen_routes(
                 "unknown_station_count": sum(
                     s.data_truth not in ("TEST_ONLY", "FIELD_VERIFIED") for s in page
                 ),
-                "gateway_count": sum(s.gateway_count for s in page),
-                "sensor_count": sum(s.sensor_count for s in page),
+                "gateway_count": None if farm_service is not None else sum(s.gateway_count for s in page),
+                "sensor_count": None if farm_service is not None else sum(s.sensor_count for s in page),
             },
         )
 
     if farm_service is not None:
+        from huahai_iot_farm.repository import FarmError
+
+        from . import screen_ponds
+
+        def pond_frame(request, slug):
+            principal, roles = actor(request)
+            # 历史趋势仍受已发布白名单约束；设备移走不会抹除原塘的历史读取入口。
+            station, state, rev = published(
+                request, slug, principal_roles=(principal, roles), current_resources=False,
+            )
+            station_view = {key: value for key, value in station_json(station).items()
+                            if key not in {"gateway_count", "sensor_count"}}
+            screen_view = {key: state["screen"].get(key) for key in (
+                "station_id", "organization_id", "station_name", "slug", "status", "version",
+                "published_revision_id",
+            )}
+            config_view = {key: deepcopy(value) for key, value in rev["config"].items()
+                           if key != "channel_refs"}
+            frame = {"station": station_view, "screen": screen_view,
+                     "revision": {
+                         key: rev.get(key) for key in ("revision_id", "revision_no", "published_at")
+                     },
+                     "config": config_view}
+            return principal, station, rev, frame
+
+        def pond_reply(request, operation, frame=None):
+            try:
+                value = operation()
+            except FarmError as error:
+                raise api_error(error.status, error.code, error.message) from error
+            return reply(request, {**(frame or {}), **value})
+
+        @app.get(prefix + "/screens/{slug}/ponds")
+        def pond_directory(slug: str, request: Request):
+            principal, station, rev, frame = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_ponds.catalog(
+                farm_service, principal.user, station, rev["revision_id"],
+            ), frame)
+
+        @app.get(prefix + "/screens/{slug}/pond-critical-alerts")
+        def pond_critical(slug: str, request: Request, exclude_unit_id: UUID | None = None):
+            principal, station, rev, _ = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_ponds.critical(
+                farm_service, principal.user, station, rev["revision_id"], rev["config"], exclude_unit_id,
+            ))
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/snapshot")
+        def pond_snapshot(slug: str, unit_id: UUID, request: Request):
+            principal, station, rev, frame = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_ponds.snapshot(
+                farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id,
+                lambda: channels(station), repository=repo,
+            ), frame)
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/series")
+        def pond_series(
+            slug: str, unit_id: UUID, request: Request, time_from: datetime, time_to: datetime,
+            gateway_id: UUID, point_id: Annotated[UUID, Query()],
+            channel_id: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"),
+            metric_code: int = Query(ge=10000, le=99999),
+            buckets: int = Query(48, ge=12, le=96),
+            physical_asset_id: UUID | None = None,
+            asset_id: str | None = Query(None, min_length=1, max_length=128),
+            output_unit: str | None = Query(None, max_length=64),
+            unregistered_source: bool = False,
+        ):
+            principal, station, rev, _ = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_ponds.series(
+                farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id,
+                start=time_from, end=time_to, gateway=gateway_id, channel=channel_id, point=point_id,
+                metric=metric_code, buckets=buckets, physical=physical_asset_id, asset=asset_id,
+                output_unit=output_unit, unregistered_source=unregistered_source,
+            ))
+
         @app.get(prefix + "/screen-overview/pond-alerts")
         def pond_alert_center(request: Request, organization_id: UUID | None = None,
-                              station_id: UUID | None = None):
+                              station_id: UUID | None = None, unit_id: UUID | None = None):
             from .screen_pond_alerts import read as read_pond_alerts
 
             principal, roles = actor(request)
@@ -807,30 +939,30 @@ def install_screen_routes(
                     continue
                 if not visible(principal.user, roles, station, organizations=organizations):
                     continue
-                if roles & WRITE_ROLES and visible(principal.user, roles, station, write=True,
-                                                   organizations=organizations):
+                if unit_id is None and roles & WRITE_ROLES and visible(
+                    principal.user, roles, station, write=True, organizations=organizations
+                ):
                     stations.append(station)
                     continue
                 state = directory_state(station)
-                if state and state["screen"]["status"] == "ACTIVE" and state["screen"]["published_revision_id"]:
+                if (
+                    state and state["screen"]["status"] == "ACTIVE"
+                    and state["screen"]["published_revision_id"]
+                ):
                     stations.append(station)
             if (organization_id or station_id) and not stations:
                 fail()
-            return reply(request, read_pond_alerts(farm_service, principal.user, stations))
+            return pond_reply(request, lambda: read_pond_alerts(
+                farm_service, principal.user, stations, unit_id=unit_id,
+            ))
 
     @app.get(prefix + "/stations/{station_id}/screen-draft")
     def get_draft(station_id: str, request: Request):
         _, station = station_for(request, station_id, True)
         state = state_for(station)
-        available_codes = metrics(station)
         return reply(
             request,
-            {
-                "screen": state["screen"],
-                "draft": state["draft"],
-                "available_channels": channels(station),
-                "metrics": metric_details(available_codes),
-            },
+            {"screen": state["screen"], "draft": state["draft"], **configuration_candidates(station)},
         )
 
     @app.patch(prefix + "/stations/{station_id}/screen-draft")
@@ -844,15 +976,9 @@ def install_screen_routes(
             "config": validate(body.config.model_dump(), station),
         }
         state = save(station, state, "screen.configure", "save draft")
-        available_codes = metrics(station)
         return reply(
             request,
-            {
-                "screen": state["screen"],
-                "draft": state["draft"],
-                "available_channels": channels(station),
-                "metrics": metric_details(available_codes),
-            },
+            {"screen": state["screen"], "draft": state["draft"], **configuration_candidates(station)},
         )
 
     @app.post(prefix + "/stations/{station_id}/screen-preview")
@@ -865,10 +991,15 @@ def install_screen_routes(
             {
                 "screen": state["screen"],
                 "draft": state["draft"],
-                "station": station_json(station),
+                "station": public_station(station),
                 "preview": True,
                 "actor_id": principal.user.user_id,
-                "snapshot": snapshot_data(station, {"revision_id": None, "config": state["draft"]["config"]}),
+                **(
+                    {"layout_only": True, "mode": "LAYOUT_ONLY", "selection_state": "POND_SELECTION_REQUIRED"}
+                    if farm_service is not None else {}
+                ),
+                "snapshot": layout_snapshot(state["draft"]["config"], station) if farm_service is not None
+                else snapshot_data(station, {"revision_id": None, "config": state["draft"]["config"]}),
             },
         )
 

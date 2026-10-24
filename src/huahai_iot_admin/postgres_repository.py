@@ -484,13 +484,43 @@ class _PostgresAdminCore:
                     "SELECT iam.authorize_request(%s, %s, %s, %s)",
                     (token, action, _uuid_or_none(organization_id), _uuid_or_none(station_id)),
                 ).fetchone()
+                from .pond_request_context import current_pond_request
+                pond_request = None if action.startswith("function.permissions.") else current_pond_request.get()
+                pond_scope = None
+                if pond_request is not None:
+                    pond_scope = connection.execute(
+                        "SELECT admin_rpc.pond_request_guard(%s::uuid,%s,%s,%s,%s,%s::uuid)",
+                        (pond_request.unit_id, pond_request.resource_kind, pond_request.resource_id, action, write, pond_request.user_id),
+                    ).fetchone()[0]
+                    for related_kind, related_id in pond_request.related_operations:
+                        connection.execute(
+                            "SELECT admin_rpc.pond_request_guard(%s::uuid,%s,%s,%s,false,%s::uuid)",
+                            (pond_request.unit_id, related_kind, related_id, action, pond_request.user_id),
+                        ).fetchone()
                 if statement_timeout_ms is not None:
                     connection.execute(
                         "SELECT set_config('statement_timeout', %s, true)",
                         (f"{statement_timeout_ms}ms",),
                     )
                 row = connection.execute(statement, params).fetchone()
-                return None if row is None else row[0]
+                value = None if row is None else row[0]
+                if pond_request is not None and write and pond_request.created_operation_kind:
+                    if not isinstance(value, dict):
+                        raise MetadataRepositoryError(503, "POND_OPERATION_RESULT_INVALID", "设备操作回执暂不可确认。")
+                    operation_id = value.get("request_id") or value.get("deployment_id") or value.get("id")
+                    if pond_request.operation_id and str(operation_id) != pond_request.operation_id:
+                        raise MetadataRepositoryError(503, "POND_OPERATION_RESULT_INVALID", "设备操作回执身份不一致。")
+                    connection.execute(
+                        "SELECT admin_rpc.pond_record_operation(%s::uuid,%s,%s::uuid,%s::uuid)",
+                        (pond_request.unit_id, pond_request.created_operation_kind, operation_id,
+                         pond_request.gateway_id or (pond_scope or {}).get("gateway_id")),
+                    ).fetchone()
+                if pond_request is not None and pond_request.result_operation_kind and isinstance(value, dict) and value.get("request_id"):
+                    connection.execute(
+                        "SELECT admin_rpc.pond_request_guard(%s::uuid,%s,%s,%s,false,%s::uuid)",
+                        (pond_request.unit_id, pond_request.result_operation_kind, str(value["request_id"]), action, pond_request.user_id),
+                    ).fetchone()
+                return value
         except psycopg.Error as exc:
             self._raise_database_error(exc)
 

@@ -12,7 +12,7 @@ class RoutePermission:
     surface: str = "BACKEND"
 
 
-def route_permission(path: str, method: str) -> RoutePermission | None:
+def route_permission(path: str, method: str, *, body: dict | None = None, query: dict | None = None) -> RoutePermission | None:
     """None is reserved for authentication and the caller's own session metadata."""
     if path.startswith("/api/iot/farm/v1/"):
         return RoutePermission("surface.backend.access")
@@ -23,6 +23,8 @@ def route_permission(path: str, method: str) -> RoutePermission | None:
     if head == "auth" or relative == "/me":
         return None
     if head == "resource-options" and read:
+        return RoutePermission("surface.backend.access")
+    if head == "ponds" and read:
         return RoutePermission("surface.backend.access")
     if head == "function-permissions" or any(part in {"function-permissions", "function-users", "permission-owners"} for part in parts):
         return RoutePermission("iam:permissions:manage")
@@ -41,6 +43,13 @@ def route_permission(path: str, method: str) -> RoutePermission | None:
     if head in {"stations", "overview"}:
         return RoutePermission("station:read" if read else "station:update")
     if head in {"gateway-install-bundles", "gateway-onboardings", "gateway-app-releases", "gateway-app-deployments", "gateways", "mqtt"}:
+        if query and query.get("initial") == "true" and (head == "gateway-install-bundles" and read or
+                head == "gateway-onboardings" and (read or relative != "/gateway-onboardings")):
+            return RoutePermission("gateway:create")
+        if method == "POST" and relative == "/gateway-onboardings":
+            return RoutePermission("gateway:update" if body and body.get("gateway_id") is not None else "gateway:create")
+        if method == "POST" and relative == "/gateways":
+            return RoutePermission("gateway:create")
         if "channel-telemetry" in parts:
             return RoutePermission("telemetry:read")
         if read:
@@ -53,6 +62,8 @@ def route_permission(path: str, method: str) -> RoutePermission | None:
             return RoutePermission("gateway:revoke")
         return RoutePermission("gateway:update")
     if head.startswith("sensor-") or head in {"sensors", "measurement-points"}:
+        if method == "POST" and relative in {"/measurement-points", "/sensors"}:
+            return RoutePermission("sensor:create")
         return RoutePermission("sensor:read" if read else "sensor:calibrate" if "calibrations" in parts else "sensor:update")
     if head == "batches":
         return RoutePermission("batch:read" if read else "batch:cancel" if "cancel" in parts else "batch:update")

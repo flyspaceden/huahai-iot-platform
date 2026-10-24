@@ -123,39 +123,78 @@ const source = (...values: unknown[]): SourceType => {
 const health = (value: unknown): '正常' | '需关注' | '离线' | '已隔离' => ({ ACTIVE: '正常', PENDING: '需关注', CALIBRATION_DUE: '需关注', FAULT: '离线', QUARANTINED: '已隔离', REVOKED: '已隔离' }[String(value)] ?? '需关注') as '正常' | '需关注' | '离线' | '已隔离'
 const review = (value: unknown) => ({ DRAFT: '草稿', PENDING_REVIEW: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', EXPIRED: '已过期', APPLIED: '已应用', CANCELLED: '已取消', REVOKED: '已撤销' }[String(value)] ?? '待审批') as ReviewStatus
 const roleLabel = (value: unknown) => ({ PLATFORM_SUPER_ADMIN: '平台超级管理员', ORG_ADMIN: '机构管理员', STATION_OPERATOR: '基地操作员', INSPECTOR: '检测人员', AI_ANALYST: 'AI分析人员', REVIEWER: '审核人员', CONTROL_OPERATOR: '设备控制员', AUDITOR: '审计人员', VIEWER: '只读用户' }[String(value)] ?? text(value))
-async function snapshotStations(): Promise<Row[]> {
-  if (operationAllowed(functionAccess, '/stations')) return getCollection<Row>('/stations')
-  const modulePaths: Array<[string, string[]]> = [
-    ['station:read', ['/water-monitor', '/disease-demo']], ['gateway:read', ['/gateways']], ['sensor:read', ['/sensors']],
-    ['batch:read', ['/batches']], ['inspection:read', ['/inspections']], ['alert:read', ['/alerts', '/aquaculture', '/aquaculture-real']],
-    ['advice:read', ['/decision-advice']], ['feeding:read', ['/feeding-plans']], ['telemetry:read', ['/telemetry/latest', '/ingest/messages']],
-  ]
-  const permissions = modulePaths.filter(([code, paths]) => functionAccess?.effective_permissions.includes(code) && paths.some(path => operationAllowed(functionAccess, path))).map(([code]) => code)
-  const rows = new Map<string, Row>()
-  for (const permission of permissions) {
-    let cursor: string | null = null
-    const seen = new Set<string>()
-    for (let page = 0; page < MAX_COLLECTION_PAGES; page += 1) {
-      const query = new URLSearchParams({ for_permission: permission, limit: '100' }); if (cursor) query.set('cursor', cursor)
-      const result = await request<{ items: Row[]; next_cursor: string | null; has_more: boolean }>(`/resource-options/stations?${query}`)
-      if (!Array.isArray(result.items) || result.items.length > 200 || typeof result.has_more !== 'boolean') throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
-      for (const row of result.items) {
-        const id = identifier(row.station_id)
-        if (!id || !identifier(row.organization_id) || typeof row.name !== 'string') throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
-        rows.set(id, { station_id: id, organization_id: row.organization_id, name: row.name, station_type: row.station_type, source_type: row.source_type, data_truth: row.data_truth, status: row.status, station_code: id, selection_only: true })
-      }
-      if (rows.size > MAX_COLLECTION_ITEMS) throw new AdminRequestError('ADMIN_COLLECTION_TOO_LARGE')
-      if (!result.has_more) break
-      if (typeof result.next_cursor !== 'string' || !result.next_cursor || seen.has(result.next_cursor)) throw new AdminRequestError('ADMIN_PAGINATION_LOOP')
-      seen.add(result.next_cursor); cursor = result.next_cursor
-      if (page === MAX_COLLECTION_PAGES - 1) throw new AdminRequestError('ADMIN_PAGINATION_LIMIT')
+/** 功能入口只取必要基地关系，不因此取得基地档案或设备读取权。 */
+export async function readStationOptions(permission: string): Promise<Row[]> {
+  const rows = new Map<string, Row>(), seen = new Set<string>()
+  let cursor: string | null = null
+  for (let page = 0; page < MAX_COLLECTION_PAGES; page += 1) {
+    const query = new URLSearchParams({ for_permission: permission, limit: '100' }); if (cursor) query.set('cursor', cursor)
+    const result = await request<{ items: Row[]; next_cursor: string | null; has_more: boolean }>(`/resource-options/stations?${query}`)
+    if (!Array.isArray(result.items) || result.items.length > 200 || typeof result.has_more !== 'boolean') throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+    for (const row of result.items) {
+      if (!row || typeof row !== 'object') throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+      const id = identifier(row.station_id), organization = identifier(row.organization_id)
+      if (!id || !organization || typeof row.name !== 'string' || !row.name.trim() || rows.has(id) && rows.get(id)!.organization_id !== organization) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+      rows.set(id, { station_id: id, organization_id: organization, name: row.name, station_type: row.station_type, source_type: row.source_type, data_truth: row.data_truth, status: row.status, station_code: id, selection_only: true })
     }
+    if (rows.size > MAX_COLLECTION_ITEMS) throw new AdminRequestError('ADMIN_COLLECTION_TOO_LARGE')
+    if (!result.has_more) return [...rows.values()]
+    if (typeof result.next_cursor !== 'string' || !result.next_cursor || seen.has(result.next_cursor)) throw new AdminRequestError('ADMIN_PAGINATION_LOOP')
+    seen.add(result.next_cursor); cursor = result.next_cursor
+  }
+  throw new AdminRequestError('ADMIN_PAGINATION_LIMIT')
+}
+
+export async function readOnboardingStations(access: FunctionAccess | undefined, permission: 'gateway:create' | 'sensor:create'): Promise<Row[]> {
+  const path = permission === 'gateway:create' ? '/gateway-onboardings' : '/sensors'
+  if (!access?.route_permissions) return getCollection<Row>('/stations')
+  const readPath = permission === 'gateway:create' ? '/gateway-onboardings' : '/sensors'
+  const permissions = [
+    ...(operationAllowed(access, path, 'POST') ? [permission] : []),
+    ...(operationAllowed(access, readPath) ? [permission === 'gateway:create' ? 'gateway:read' : 'sensor:read'] : []),
+  ]
+  if (!permissions.length) return getCollection<Row>('/stations')
+  const choices = new Map<string, Row>()
+  for (const action of permissions) for (const row of await readStationOptions(action)) {
+    const prior = choices.get(String(row.station_id))
+    if (prior && prior.organization_id !== row.organization_id) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+    choices.set(String(row.station_id), row)
+  }
+  const options = [...choices.values()]
+  if (!operationAllowed(access, '/stations')) return options
+  // 完整地址只补充同一授权选项；不能用基地档案扩大新增设备的范围。
+  try {
+    const full = new Map((await getCollection<Row>('/stations')).map(row => [row.station_id, row]))
+    return options.map(option => { const row = full.get(option.station_id); return row?.organization_id === option.organization_id ? { ...row, station_id: option.station_id, organization_id: option.organization_id } : option })
+  } catch (error) {
+    if (error instanceof AdminRequestError && error.reasonCode.startsWith('AUTH_SESSION_')) throw error
+    return options
+  }
+}
+
+async function snapshotStations(): Promise<Row[]> {
+  const hasFull = operationAllowed(functionAccess, '/stations')
+  const rows = new Map<string, Row>((hasFull ? await getCollection<Row>('/stations') : []).map(row => [String(row.station_id), row]))
+  const modulePaths: Array<[string, string[], string]> = [
+    ['station:read', ['/water-monitor', '/disease-demo'], 'GET'], ['gateway:read', ['/gateways'], 'GET'], ['sensor:read', ['/sensors'], 'GET'],
+    ['batch:read', ['/batches'], 'GET'], ['inspection:read', ['/inspections'], 'GET'], ['alert:read', ['/alerts', '/aquaculture', '/aquaculture-real'], 'GET'],
+    ['advice:read', ['/decision-advice'], 'GET'], ['feeding:read', ['/feeding-plans'], 'GET'], ['telemetry:read', ['/telemetry/latest', '/ingest/messages'], 'GET'],
+    ['gateway:create', ['/gateway-onboardings'], 'POST'], ['sensor:create', ['/sensors'], 'POST'],
+  ]
+  const permissions = modulePaths.filter(([code, paths, method]) => (!hasFull || method === 'POST') && functionAccess?.effective_permissions.includes(code) && paths.some(path => operationAllowed(functionAccess, path, method))).map(([code]) => code)
+  for (const permission of permissions) {
+    for (const option of await readStationOptions(permission)) {
+      const existing = rows.get(String(option.station_id))
+      if (existing && existing.organization_id !== option.organization_id) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
+      if (!existing) rows.set(String(option.station_id), option)
+    }
+    if (rows.size > MAX_COLLECTION_ITEMS) throw new AdminRequestError('ADMIN_COLLECTION_TOO_LARGE')
   }
   return [...rows.values()]
 }
 const stateLabel = (value: unknown) => ({ ACTIVE: '已启用', INACTIVE: '未启用', LOCKED: '已锁定', ENROLLED: '已设置', NOT_ENROLLED: '未设置', DISABLED: '已停用', RUNNING: '执行中', SUCCEEDED: '已成功', FAILED: '已失败', PENDING: '待执行', CANCELLED: '已取消', EXPIRED: '已过期' }[String(value)] ?? text(value))
 const jobTypeLabel = (value: unknown) => ({ AUDIT_EXPORT: '审计导出', TEST_DATA_CLEANUP: '测试数据清理' }[String(value)] ?? text(value))
-type ModuleRead<T> = { available: true; data: T; nextCursor?: string | null } | { available: false; data: T; reason: '无权限' | '模块暂不可用' }
+type ModuleRead<T> = { available: true; data: T; nextCursor?: string | null } | { available: false; data: T; reason: '无权限' | '模块暂不可用' | '请先选择塘口' }
 const WINDOWED_PATHS = new Set(['/ingest/messages', '/ingest/rejections', '/audit-logs', '/system/jobs'])
 async function optionalCollection<T>(path: string, fallback: T[]): Promise<ModuleRead<T[]>> {
   if (!operationAllowed(functionAccess, path)) return { available: false, data: fallback, reason: '无权限' }
@@ -232,14 +271,26 @@ export const httpAdapter: AdminAdapter = {
   },
   async read<T = unknown>(path: string): Promise<T> {
     // A partial latest page must not be mistaken for a base without device readings.
-    if (path.split('?')[0] === '/telemetry/latest') return await getCollection<Row>(path) as T
+    if (['/telemetry/latest','/gateways','/sensors'].includes(path.split('?')[0])) return await getCollection<Row>(path) as T
     return request<T>(path)
   },
   async getSnapshot() {
     const [organizations, stations, managedUsers, roleCatalog, permissionCatalog, gateways, sensors, batches, inspections, changeRequests, alerts, advice, plans, telemetry, corrections, metrics, metricChanges, ingestMessages, ingestRejections, systemHealth, jobs, audit] = await Promise.all([
       operationAllowed(functionAccess, '/organizations') ? getCollection<Row>('/organizations') : Promise.resolve<Row[]>([]), snapshotStations(),
-      optionalCollection<Row>('/users', []), optionalCollection<Row>('/roles', []), optionalCollection<Row>('/permissions', []), optionalCollection<Row>('/gateways', []), optionalCollection<Row>('/sensors', []), optionalCollection<Row>('/batches', []), optionalCollection<Row>('/inspections', []), optionalCollection<Row>('/change-requests', []), optionalCollection<Row>('/alerts', []), optionalCollection<Row>('/decision-advice', []), optionalCollection<Row>('/feeding-plans', []), optionalCollection<Row>('/telemetry/latest', []), optionalCollection<Row>('/telemetry-corrections', []), optionalCollection<Row>('/metrics', []), optionalCollection<Row>('/metric-change-requests', []), optionalCollection<Row>('/ingest/messages', []), optionalCollection<Row>('/ingest/rejections', []), optionalCollection<Row>('/system/health', []), optionalCollection<Row>('/system/jobs', []), optionalCollection<Row>('/audit-logs', []),
+      optionalCollection<Row>('/users', []), optionalCollection<Row>('/roles', []), optionalCollection<Row>('/permissions', []), Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/gateways')?'请先选择塘口':'无权限'}), Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/sensors')?'请先选择塘口':'无权限'}), optionalCollection<Row>('/batches', []), optionalCollection<Row>('/inspections', []), optionalCollection<Row>('/change-requests', []), optionalCollection<Row>('/alerts', []), optionalCollection<Row>('/decision-advice', []), optionalCollection<Row>('/feeding-plans', []), Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/telemetry/latest')?'请先选择塘口':'无权限'}), optionalCollection<Row>('/telemetry-corrections', []), optionalCollection<Row>('/metrics', []), optionalCollection<Row>('/metric-change-requests', []), optionalCollection<Row>('/ingest/messages', []), optionalCollection<Row>('/ingest/rejections', []), optionalCollection<Row>('/system/health', []), optionalCollection<Row>('/system/jobs', []), optionalCollection<Row>('/audit-logs', []),
     ])
+    return mapAdminSnapshotData({organizations,stations,managedUsers,roleCatalog,permissionCatalog,gateways,sensors,batches,inspections,changeRequests,alerts,advice,plans,telemetry,corrections,metrics,metricChanges,ingestMessages,ingestRejections,systemHealth,jobs,audit})
+  },
+  async prepareFeedingCommand(plan: FeedingPlan): Promise<FeedingPlan> {
+    if (!plan.version || !plan.evidenceSetHash) throw new AdminRequestError('FEEDING_PLAN_BINDING_UNAVAILABLE')
+    const data = await this.mutate<Row>(`/feeding-plans/${encodeURIComponent(plan.id)}/prepare-command`, 'POST', { evidence_set_hash: plan.evidenceSetHash }, { version: plan.version })
+    const command = (data.command as Row | undefined) ?? data
+    return { ...plan, status: '已准备命令', evidence: `命令草案 ${text(command.command_id, '已生成')} 已准备；未下发`, version: typeof command.version === 'number' ? command.version : plan.version }
+  },
+}
+
+
+export function mapAdminSnapshotData({organizations,stations,managedUsers,roleCatalog,permissionCatalog,gateways,sensors,batches,inspections,changeRequests,alerts,advice,plans,telemetry,corrections,metrics,metricChanges,ingestMessages,ingestRejections,systemHealth,jobs,audit}:{organizations:Row[];stations:Row[];managedUsers:ModuleRead<Row[]>;roleCatalog:ModuleRead<Row[]>;permissionCatalog:ModuleRead<Row[]>;gateways:ModuleRead<Row[]>;sensors:ModuleRead<Row[]>;batches:ModuleRead<Row[]>;inspections:ModuleRead<Row[]>;changeRequests:ModuleRead<Row[]>;alerts:ModuleRead<Row[]>;advice:ModuleRead<Row[]>;plans:ModuleRead<Row[]>;telemetry:ModuleRead<Row[]>;corrections:ModuleRead<Row[]>;metrics:ModuleRead<Row[]>;metricChanges:ModuleRead<Row[]>;ingestMessages:ModuleRead<Row[]>;ingestRejections:ModuleRead<Row[]>;systemHealth:ModuleRead<Row[]>;jobs:ModuleRead<Row[]>;audit:ModuleRead<Row[]>}){
     const orgNames = new Map(organizations.filter(row => identifier(row.organization_id)).map(row => [text(row.organization_id), text(row.name)]))
     const stationCodes = new Map(stations.filter(row => identifier(row.station_id)).map(row => [text(row.station_id), text(row.station_code)]))
     const stationSources = new Map(stations.filter(row => identifier(row.station_id)).map(row => [text(row.station_id), source(row.source_type, row.data_truth, row.truth_label)]))
@@ -292,13 +343,6 @@ export const httpAdapter: AdminAdapter = {
         jobs: { loaded: jobs.data.length, limit: 200, hasMore: jobs.available && Boolean(jobs.nextCursor) },
       },
     } satisfies AdminSnapshot
-  },
-  async prepareFeedingCommand(plan: FeedingPlan): Promise<FeedingPlan> {
-    if (!plan.version || !plan.evidenceSetHash) throw new AdminRequestError('FEEDING_PLAN_BINDING_UNAVAILABLE')
-    const data = await this.mutate<Row>(`/feeding-plans/${encodeURIComponent(plan.id)}/prepare-command`, 'POST', { evidence_set_hash: plan.evidenceSetHash }, { version: plan.version })
-    const command = (data.command as Row | undefined) ?? data
-    return { ...plan, status: '已准备命令', evidence: `命令草案 ${text(command.command_id, '已生成')} 已准备；未下发`, version: typeof command.version === 'number' ? command.version : plan.version }
-  },
 }
 
 /** 独立基地入口复用既有分页上限，不加载其他管理模块。 */

@@ -62,6 +62,32 @@ def test_registration_is_not_backfilled_and_all_outputs_share_one_installation()
     assert len(values) == 2
 
 
+def test_first_actual_transfer_can_follow_a_declared_source_without_faking_installation_history():
+    moved = event(4, "target", change_kind="TRANSFER")
+    moved["payload"].update(source_gateway_id="source", source_installation={
+        "gateway_id": "source", "technical_asset_id": "probe-config", "target_id": str(uuid4()),
+        "assignment_basis": "REGISTERED_PLAN", "valid_from": START + timedelta(days=2),
+        "resolution_state": "RESOLVED", "basis_change_id": None,
+    })
+    values = t.periods([moved], "SENSOR", "probe")
+    assert len(values) == 1 and values[0]["basis_change_id"] == moved["change_id"]
+    assert values[0]["resolution_state"] == "RESOLVED"
+    assert t.at(values, START + timedelta(days=3)) is None
+
+
+def test_future_or_unproven_plan_does_not_prove_the_transfer_source():
+    moved = event(1, "target", change_kind="TRANSFER")
+    moved["payload"].update(source_gateway_id="source", source_installation={
+        "gateway_id": "source", "technical_asset_id": "probe-config", "target_id": str(uuid4()),
+        "assignment_basis": "REGISTERED_PLAN", "valid_from": START + timedelta(days=2),
+        "resolution_state": "RESOLVED", "basis_change_id": None,
+    })
+    assert t.periods([moved], "SENSOR", "probe")[0]["resolution_state"] == "UNPROVEN"
+    moved['occurred_at'] = START + timedelta(days=3)
+    moved['payload']['source_installation']['resolution_state'] = 'UNPROVEN'
+    assert t.periods([moved], "SENSOR", "probe")[0]["resolution_state"] == "UNPROVEN"
+
+
 def test_same_instant_different_bases_is_rejected_without_mutating_rows():
     rows = [event(1, "A"), event(1, "B")]
     before = deepcopy(rows)

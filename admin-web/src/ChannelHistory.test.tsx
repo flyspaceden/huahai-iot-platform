@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {renderPond as render} from './test/pondScope'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import ChannelHistory from './ChannelHistory'
 const { read } = vi.hoisted(() => ({ read: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read } }))

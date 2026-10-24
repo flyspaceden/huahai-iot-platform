@@ -286,9 +286,11 @@ def _protection_summary(tx, unit_id, setting):
     return species_alerts.summary(tx, unit_id, base)
 
 
-def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limit=200):
+def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limit=200,
+           exclude_unit_id=None, severity=None):
     tx.require("iot.alerts.read")
-    if status not in {"ACTIVE", "ALL"} or not isinstance(limit, int) or not 1 <= limit <= 200:
+    if (status not in {"ACTIVE", "ALL"} or not isinstance(limit, int) or not 1 <= limit <= 200
+            or severity not in {None, "WARNING", "CRITICAL"}):
         fail("VALIDATION_FAILED", "预警筛选参数无效", 422)
     if unit_id:
         tx.resource("unit", unit_id)
@@ -310,8 +312,9 @@ def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limi
     found = tx.all(
         """SELECT e.*,e.event_id AS alert_id FROM farm.pond_alert_events e WHERE organization_id=%s
  AND unit_id=ANY(%s::uuid[]) AND (%s='ALL' OR status='ACTIVE') AND NOT test_only
+ AND (%s::uuid IS NULL OR unit_id<>%s) AND (%s::text IS NULL OR severity=%s)
  ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 ELSE 1 END,triggered_at DESC,event_id DESC LIMIT %s""",
-        (tx.org, ids, status, limit + 1),
+        (tx.org, ids, status, exclude_unit_id, exclude_unit_id, severity, severity, limit + 1),
     )
     for event in found:
         event["type_label"] = TYPE_LABELS[event["alert_type"]]

@@ -24,10 +24,14 @@ vi.mock('./api', () => ({ adminApi }))
 
 const snapshot = (name: string): AdminSnapshot => ({
   organizations: [],
-  stations: [{ code: 'S-1', name, organization: '组织', status: 'ACTIVE', source: 'DEVICE', freshness: '刚刚', gatewayCount: 1, sensorCount: 1 }],
+  stations: [{id:'10000000-0000-4000-8000-000000000001',organizationId:'20000000-0000-4000-8000-000000000001', code: 'S-1', name, organization: '组织', status: 'ACTIVE', source: 'DEVICE', freshness: '刚刚', gatewayCount: 1, sensorCount: 1 }],
   gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [],
   moduleAvailability: { gateways: true, sensors: true, approvals: false, advice: true, feeding: true, audit: true, identity: false, batches: true, inspections: true, telemetry: true, ingress: false, security: true, corrections: true, protocol: true, health: true, recovery: false },
 })
+
+const pondUnit='30000000-0000-4000-8000-000000000001'
+function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unknown>[]=[]){adminApi.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:'10000000-0000-4000-8000-000000000001',items:[{unit_id:pondUnit,station_id:'10000000-0000-4000-8000-000000000001',organization_id:'20000000-0000-4000-8000-000000000001',code:'34',name:'34号塘',status:'ACTIVE'}],read_only:true,has_more:false}:path.startsWith('/ponds/')?{items:[],unit_id:pondUnit,has_more:false,read_only:true,operation:'sensor.read',minimal_relation:true}:path.startsWith('/sensors?')?sensors:path.startsWith('/telemetry/latest?')?latest:path.startsWith('/sensor-model-templates')?{published:[]}:[]))}
+async function selectPond(){await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:pondUnit}})}
 
 async function signIn() {
   fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
@@ -236,11 +240,14 @@ describe('API 快照刷新', () => {
     adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
     adminApi.getSnapshot.mockReset()
     adminApi.getSnapshot.mockResolvedValue(sensors)
+    pondReads([{sensor_id:'sensor-id-1',sensor_code:'sensor-1',metric_code:41206,status:'ACTIVE',version:1},{sensor_id:'sensor-id-2',sensor_code:'sensor-2',metric_code:41201,status:'ACTIVE',version:1}])
     render(<App />)
     await signIn()
     fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('tab', { name: '旧版档案' }))
+    await selectPond()
+    fireEvent.click(await screen.findByRole('tab', { name: '旧版档案' }))
+    await screen.findByText('sensor-1')
     fireEvent.click(screen.getAllByRole('button', { name: '状态与高级维护' })[0])
     expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
     expect(await screen.findAllByText('变更传感器状态')).toHaveLength(1)
@@ -312,13 +319,15 @@ it('V2采样持续更新时不因旧传感器档案为空而显示离线或等�
  data.telemetry=[{id:'t-v2',stationCode:'S-1',sensorCode:'永兴1号塘',gatewayId:'g-v2',channelId:'c-v2',metric:'溶解氧',value:'3.92',observedAt:new Date().toISOString(),kind:'实时',source:'DEVICE'}]
  adminApi.restoreSession.mockResolvedValue({displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']})
  adminApi.getSnapshot.mockResolvedValue(data)
+ pondReads([],[{station_id:data.stations[0].id,unit_id:pondUnit,gateway_id:'g-v2',channel_id:'c-v2',point_id:'point-v2',physical_asset_id:'physical-v2',asset_id:'asset-v2',metric_code:41206,unit:'mg/L',point_name:'永兴1号塘',observed_at:new Date().toISOString(),original:{value_text:'3.92',source_type:'DEVICE'}}])
  render(<App/>)
  expect(await screen.findByText('在线',{selector:'.status'})).toBeInTheDocument()
  expect(screen.getByRole('heading',{name:'数据已接入'})).toBeInTheDocument()
  expect(screen.queryByRole('heading',{name:'等待基地接入'})).not.toBeInTheDocument()
  expect(screen.queryByText('离线',{selector:'.status'})).not.toBeInTheDocument()
  fireEvent.click(screen.getByRole('button',{name:/数据新鲜度/}))
- expect(await screen.findByRole('cell',{name:'3.92'})).toBeInTheDocument()
+ await selectPond()
+ expect(await screen.findByRole('cell',{name:'3.92 mg/L'})).toBeInTheDocument()
 })
 
 it('刷新失败保留的旧采样会自行变旧，不持续显示在线',async()=>{

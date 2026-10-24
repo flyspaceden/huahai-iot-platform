@@ -1,5 +1,7 @@
+import {PermissionContext} from './PermissionContext'
+import {renderPond as render} from './test/pondScope'
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import SensorOnboardingWorkspace, { onboardingReading } from './SensorOnboardingWorkspace'
 import type { CollectionConfig, PhysicalSensor, Reading, Snapshot } from './SensorConfigurationWorkspace'
 import type { Station, Gateway } from './types'
@@ -15,7 +17,7 @@ const snapshot: Snapshot = { desired_revision: 0, reported_revision: null, sync_
 const props = { station, gateways: [gateway], metrics: [], roles: ['PLATFORM_SUPER_ADMIN'] }
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
-  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('sensor-model-templates') ? { published: [model], drafts: [] } : path.endsWith('/configuration') ? snapshot : path.includes('measurement-points') ? [{ point_id: 'p1', name: '一号棚' }] : path.endsWith('runtime-status') ? { channels: [] } : []))
+  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('sensor-model-templates') ? { published: [model], drafts: [] } : path.split('?')[0].endsWith('/configuration') ? snapshot : path.includes('measurement-points') ? [{ point_id: 'p1', name: '一号棚' }] : path.split('?')[0].endsWith('runtime-status') ? { channels: [] } : []))
   mutate.mockReset()
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -33,7 +35,7 @@ it('默认只显示当前接入任务，不将历史文件和重复草稿混在�
 it('上传和本地解析后立即打开本次草稿，展示指标及阻塞，不自动发布', async () => {
   const draft = { draft_id: 'draft1', revision: 1, status: 'DRAFT', template_id: 'air', organization_id: 'org1', manufacturer: '厂家', model_name: '新空气探头', source_ref: 'manual', candidate: template, unresolved_issues: ['温度符号待确认'], evidence: [], sample_frames: [] }
   const original = read.getMockImplementation()!
-  read.mockImplementation((path: string) => path.endsWith('/drafts/draft1') ? Promise.resolve(draft) : original(path))
+  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/drafts/draft1') ? Promise.resolve(draft) : original(path))
   mutate.mockImplementation(async (path: string) => path === '/sensor-documents' ? { document_id: 'newdoc', original_filename: 'air.docx', media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', revision: 1, state: 'READY' } : { draft_id: 'draft1', revision: 1, processing_mode: 'LOCAL_TEXT', parse_summary: { source_kind: 'DOCX', table_count: 1, page_count: 1, unreadable_pages: [], truncated: false } })
   render(<SensorOnboardingWorkspace {...props} />)
   fireEvent.change(screen.getByLabelText('选择说明书文件'), { target: { files: [new File(['test'], 'air.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })] } })
@@ -59,9 +61,9 @@ it('已有型号跳过说明书，从保存目标到ACK和所有指标新入库�
   let current = snapshot
   let readings: Reading[] = []
   const original = read.getMockImplementation()!
-  read.mockImplementation((path: string) => path.endsWith('/configuration') ? Promise.resolve(current) : path.includes('channel-telemetry') ? Promise.resolve(readings) : original(path))
+  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/configuration') ? Promise.resolve(current) : path.includes('channel-telemetry') ? Promise.resolve(readings) : original(path))
   mutate.mockImplementation(async (path: string, _method: string, body: { desired: CollectionConfig }) => {
-    if (path.endsWith('/preview')) return { added: ['new'], changed: [], removed: [] }
+    if (path.split('?')[0].endsWith('/preview')) return { added: ['new'], changed: [], removed: [] }
     current = { ...snapshot, desired_revision: 1, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(body.desired) }; return current
   })
   render(<SensorOnboardingWorkspace {...props} />)
@@ -88,7 +90,7 @@ it('已有型号跳过说明书，从保存目标到ACK和所有指标新入库�
 it('切换基地后忽略迟到的草稿，不展示或配置另一基地资料', async () => {
   let resolveDraft!: (value: unknown) => void
   const original = read.getMockImplementation()!
-  read.mockImplementation((path: string) => path.endsWith('/drafts/draft1') ? new Promise(resolve => { resolveDraft = resolve }) : path.includes('sensor-model-templates') ? Promise.resolve({ published: [model], drafts: [{ organization_id: 'org1', status: 'DRAFT', draft_id: 'draft1', model_name: '待打开草稿', unresolved_issues: [] }] }) : original(path))
+  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/drafts/draft1') ? new Promise(resolve => { resolveDraft = resolve }) : path.includes('sensor-model-templates') ? Promise.resolve({ published: [model], drafts: [{ organization_id: 'org1', status: 'DRAFT', draft_id: 'draft1', model_name: '待打开草稿', unresolved_issues: [] }] }) : original(path))
   const { rerender } = render(<SensorOnboardingWorkspace {...props} />)
   const details = await screen.findByText('继续一份未完成的草稿'); fireEvent.click(details)
   fireEvent.click(await screen.findByRole('button', { name: '继续核对', hidden: true }))
@@ -120,7 +122,7 @@ it('旧版本、旧绑定、旧探头、过期和未ACK的读数均不能通过�
 it.each([true, false])('地址冲突提示仅匹配已启用配置，保留原探头（enabled=%s）', async existingEnabled => {
   const existing: PhysicalSensor = { asset_id: 'existing', point_id: 'p1', bus_id: 'rs485-1', modbus_address: 4, interval_seconds: 30, enabled: existingEnabled, template, channels: [{ channel_id: 'old-channel', channel_key: 'temp', binding_revision: 1, enabled: true }] }
   const original = read.getMockImplementation()!
-  read.mockImplementation((path: string) => path.endsWith('/configuration') ? Promise.resolve({ ...snapshot, payload: JSON.stringify({ ...config, devices: [existing] }) }) : original(path))
+  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/configuration') ? Promise.resolve({ ...snapshot, payload: JSON.stringify({ ...config, devices: [existing] }) }) : original(path))
   mutate.mockResolvedValue({ added: ['new'], changed: [], removed: [] })
   render(<SensorOnboardingWorkspace {...props} />)
   await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
@@ -132,3 +134,7 @@ it.each([true, false])('地址冲突提示仅匹配已启用配置，保留原�
   if (existingEnabled) { expect(button).toBeDisabled(); expect(screen.getByText(/该总线地址已被另一只探头配置占用/)).toBeInTheDocument(); expect(mutate).not.toHaveBeenCalled() }
   else { expect(button).toBeEnabled(); fireEvent.click(button); await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1)); expect(mutate.mock.calls[0][2].desired.devices[0]).toEqual(existing); expect(mutate.mock.calls[0][2].desired.devices).toHaveLength(2) }
 })
+
+const featureAccess=(permissions:string[])=>({surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access',...permissions],route_permissions:[{path:'/api/iot/admin/v1/sensor-model-templates/drafts',method:'POST',permission_code:'template.edit',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{gateway_id}/configuration',method:'POST',permission_code:'config.edit',surface:'BACKEND'}]})
+it('仅采集配置权限可使用既有型号，不要求编辑公司型号资料',async()=>{render(<PermissionContext.Provider value={featureAccess(['config.edit'])}><SensorOnboardingWorkspace {...props}/></PermissionContext.Provider>);await screen.findByRole('option',{name:'空气温湿度探头（版本 1）'});fireEvent.change(screen.getByLabelText('选择已发布型号'),{target:{value:'air:1'}});expect(screen.getByRole('button',{name:'使用这个型号接入'})).toBeEnabled();fireEvent.click(screen.getByRole('button',{name:'使用这个型号接入'}));expect(await screen.findByRole('heading',{name:'告诉盒子从哪里读取'})).toBeVisible();expect(await screen.findByLabelText('安装测点')).toBeEnabled();expect(mutate).not.toHaveBeenCalled()})
+it('仅公司型号编辑权限不能借此修改任何塘内盒子的采集配置',async()=>{render(<PermissionContext.Provider value={featureAccess(['template.edit'])}><SensorOnboardingWorkspace {...props}/></PermissionContext.Provider>);await screen.findByRole('option',{name:'空气温湿度探头（版本 1）'});fireEvent.change(screen.getByLabelText('选择已发布型号'),{target:{value:'air:1'}});expect(screen.getByRole('button',{name:'使用这个型号接入'})).toBeDisabled();expect(read.mock.calls.some(([path])=>path.includes('/configuration'))).toBe(false);expect(mutate).not.toHaveBeenCalled()})

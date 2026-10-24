@@ -87,7 +87,20 @@ def periods(tx, kind, identifier):
 
 
 def current(tx, kind, identifier, when=None):
-    return timeline.at(periods(tx, kind, identifier), when or datetime.now(UTC))
+    when = when or datetime.now(UTC)
+    recorded = timeline.at(periods(tx, kind, identifier), when)
+    if recorded:
+        return recorded
+    initial = initial_binding(tx, kind, identifier, when)
+    return timeline.at([initial], when) if initial else None
+
+
+def initial_binding(tx, kind, identifier, when=None):
+    available = tx.one("SELECT to_regprocedure('farm.collection_initial_binding(text,uuid,timestamptz)') IS NOT NULL AS available")
+    if not available or not available.get("available"):
+        return None
+    value = tx.one("SELECT farm.collection_initial_binding(%s,%s,%s) AS value", (kind, identifier, when or datetime.now(UTC)))
+    return value["value"] if value else None
 
 
 def sensor(tx, identifier):

@@ -1,3 +1,4 @@
+import { useAdminPond,usePondApi,pondAccessEnded } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
@@ -9,7 +10,9 @@ type AppState = { deployment_version: number; deployment_id: string | null; stat
 const names: Record<string, string> = { EMPTY: '未登记应用状态', PENDING_RELEASE: '等待设备联网', OFFERED: '已下发升级目标', RECEIVED: '设备已接收', DOWNLOADING: '正在下载', VERIFIED: '程序包校验通过', REBOOT_PENDING: '等待重启试运行', TRIAL_BOOT: '正在试运行', HEALTHY: '设备报告本地运行健康', DOWNLOAD_FAILED: '下载失败', VERIFY_FAILED: '校验失败', BOOT_FAILED: '启动失败', ROLLED_BACK: '已回退', RECOVERY_REQUIRED: '需要现场恢复' }
 const terminal = new Set(['EMPTY','HEALTHY','DOWNLOAD_FAILED','VERIFY_FAILED','BOOT_FAILED','ROLLED_BACK','RECOVERY_REQUIRED'])
 
-export default function GatewayApplicationWorkspace({ station, gateways, roles }: { station?: Station; gateways: Gateway[]; roles: string[] }) {
+export default function GatewayApplicationWorkspace(props:Parameters<typeof GatewayApplicationWorkspaceContent>[0]) { const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>;return <GatewayApplicationWorkspaceContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
+function GatewayApplicationWorkspaceContent({ station, gateways, roles }: { station?: Station; gateways: Gateway[]; roles: string[] }) {
+  const pondApi=usePondApi()
   const [gatewayId, setGatewayId] = useState('')
   const [releases, setReleases] = useState<Release[]>([])
   const [state, setState] = useState<AppState | null>(null)
@@ -23,7 +26,7 @@ export default function GatewayApplicationWorkspace({ station, gateways, roles }
   const locked = useRef(false)
   const nonce = useRef(crypto.randomUUID())
   const permission = usePermissionCheck()
-  const canEdit = adminApi.mode === 'api' && permission('/gateway-app-deployments', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
+  const canEdit = adminApi.mode === 'api' && pondApi.context?.canWrite===true && permission('/gateway-app-deployments', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
   useEffect(() => { generation.current++; setGatewayId(''); setState(null); setConfirmed(false); setSelected(''); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
     const scope = ++generation.current; let active = true
@@ -31,9 +34,9 @@ export default function GatewayApplicationWorkspace({ station, gateways, roles }
     if (!gatewayId || adminApi.mode !== 'api') return
     const load = async () => {
       try {
-        const [available, status] = await Promise.all([adminApi.read<Release[]>('/gateway-app-releases'), adminApi.read<AppState>(`/gateways/${gatewayId}/application-state`)])
+        const [available, status] = await Promise.all([adminApi.read<Release[]>('/gateway-app-releases'), pondApi.read<AppState>(`/gateways/${gatewayId}/application-state`)])
         if (active && scope === generation.current) { setReleases(available); setState(status); setError('') }
-      } catch { if (active && scope === generation.current) setError('应用升级服务未就绪或暂不可用；没有发起升级。') }
+      } catch(e) { if (active && scope === generation.current) {setError('应用升级服务未就绪或暂不可用；没有发起升级。');if(pondAccessEnded(e)){setState(null);setSelected('');setConfirmed(false)}} }
     }
     void load(); const timer = window.setInterval(() => { void load() }, 10000)
     return () => { active = false; clearInterval(timer) }
@@ -43,8 +46,8 @@ export default function GatewayApplicationWorkspace({ station, gateways, roles }
     if (!state || !canEdit || !confirmed || locked.current) return
     locked.current = true; setBusy(true); setError(''); const scope = generation.current
     try {
-      if (rollback) await adminApi.mutate(`/gateway-app-deployments/${state.deployment_id}/rollback`, 'POST', { expected_version: state.deployment_version }, { idempotencyKey: nonce.current + '-rollback' })
-      else await adminApi.mutate('/gateway-app-deployments', 'POST', { gateway_id: gatewayId, release_version: selected, expected_version: state.deployment_version }, { idempotencyKey: nonce.current })
+      if (rollback) await pondApi.mutate(`/gateway-app-deployments/${state.deployment_id}/rollback`, 'POST', { expected_version: state.deployment_version }, { idempotencyKey: nonce.current + '-rollback' })
+      else await pondApi.mutate('/gateway-app-deployments', 'POST', { gateway_id: gatewayId, release_version: selected, expected_version: state.deployment_version }, { idempotencyKey: nonce.current })
       if (scope === generation.current) { setConfirmed(false); setNotice('升级目标已登记，等待设备执行；这不代表程序已升级成功。'); setRefresh(v => v + 1) }
     } catch (reason) {
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
@@ -52,7 +55,7 @@ export default function GatewayApplicationWorkspace({ station, gateways, roles }
     } finally { locked.current = false; setBusy(false) }
   }
   return <section className="page-section collection-workspace"><header className="page-title"><div><h1>采集程序升级</h1><p>只选择已登记的测试版本，不上传任意 Python 文件，不刷写厂商底层固件。</p></div><button className="secondary" disabled={busy} onClick={() => setRefresh(v => v + 1)}>刷新升级状态</button></header>
-    <label className="collection-gateway">采集盒子<select disabled={busy} value={gatewayId} onChange={e => { setGatewayId(e.target.value); setState(null); setSelected(''); setConfirmed(false); setNotice('') }}><option value="">请选择当前基地的盒子</option>{gateways.filter(g => g.id && g.stationCode === station?.code).map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+    <label className="collection-gateway">采集盒子<select disabled={busy} value={gatewayId} onChange={e => { setGatewayId(e.target.value); setState(null); setSelected(''); setConfirmed(false); setNotice('') }}><option value="">请选择当前塘口的盒子</option>{gateways.filter(g => g.id && g.stationCode === station?.code).map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="success-copy">{notice}</p>}
     {state && <><div className="collection-state"><div><span>当前已报告应用</span><strong>{state.active_version ?? '尚未确认'}</strong></div><div><span>目标应用</span><strong>{state.desired_version ?? '未选择'}</strong></div><div><span>执行状态</span><strong>{names[state.status] ?? '状态待核对'}</strong></div></div>
       <p>云端连接确认：{state.cloud_confirmation === true ? '设备已回报确认' : '尚未确认'}。本地健康与云端确认分开记录。</p>

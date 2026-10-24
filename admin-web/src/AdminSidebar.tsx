@@ -27,6 +27,7 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess) {
   if (!access?.route_permissions) return true
   if (page === 'permissions' && access.is_company_permission_owner && access.surface_mode === 'BACKEND_AND_SCREEN') return true
+  if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
   if (page === 'aquaculture') return ['/aquaculture', '/water-monitor', '/disease-demo'].some(path => operationAllowed(access, path))
   return page === 'farm' ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
 }
@@ -36,16 +37,17 @@ export function initialAdminPage(search: string): AdminPage {
   return adminNavGroups.flatMap(group => group.entries).find(([key]) => key === requested)?.[0] ?? 'overview'
 }
 
-export function adminPageHref(page: AdminPage, stationId?: string): string {
+export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string): string {
   const params = new URLSearchParams()
   if (stationId) params.set('station_id', stationId)
+  if (stationId && unitId) params.set('unit_id',unitId)
   const path = page === 'sensor-templates' ? '/sensor-onboarding' : page === 'gateway-onboarding' ? '/gateway-onboarding' : '/'
   if (path === '/') params.set('workspace', page)
   return path + (params.size ? '?' + params.toString() : '')
 }
 
-export default function AdminSidebar({ page, stationId, onSelect, footer }: { page: AdminPage; stationId?: string; onSelect?: (page: AdminPage) => void; footer?: ReactNode }) {
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode }) {
   const access = useContext(PermissionContext)
   const groups = adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => adminPageAllowed(key, access)) })).filter(group => group.entries.length)
-  return <aside className="sidebar admin-sidebar"><div className="brand"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div><nav aria-label="主导航">{operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens">基地大屏目录 <span aria-hidden="true">↗</span></a>}{groups.map(group => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => onSelect ? <button className={page === key ? 'active' : ''} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => onSelect(key)}>{label}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId)} key={key}>{label}</a>)}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside>
+  return <aside className="sidebar admin-sidebar"><div className="brand"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div><nav aria-label="主导航">{operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens">基地大屏目录 <span aria-hidden="true">↗</span></a>}{groups.map(group => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => onSelect ? <button className={page === key ? 'active' : ''} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => onSelect(key)}>{label}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key}>{label}</a>)}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside>
 }

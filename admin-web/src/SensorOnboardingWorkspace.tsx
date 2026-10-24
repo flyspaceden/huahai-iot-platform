@@ -1,3 +1,4 @@
+import { useAdminPond,usePondApi } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
@@ -20,7 +21,9 @@ export function onboardingReading(pack: Pack, device: PhysicalSensor, channel: P
   return pack.readings.filter(r => r.channel_id === channel.channel_id && r.asset_id === device.asset_id && r.point_id === device.point_id && r.binding_revision === channel.binding_revision && r.config_revision === pack.snapshot.desired_revision && Number.isFinite(r.value) && r.observed_at_ms <= now + 30000 && now - r.observed_at_ms <= Math.max(90000, device.interval_seconds * 3000)).sort((a, b) => b.observed_at_ms - a.observed_at_ms)[0]
 }
 
-export default function SensorOnboardingWorkspace({ station, gateways, metrics, roles, onInventory }: { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; onInventory?: () => void }) {
+export default function SensorOnboardingWorkspace(props:Parameters<typeof SensorOnboardingContent>[0]){const pond=useAdminPond();return <SensorOnboardingContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
+function SensorOnboardingContent({ station, gateways, metrics, roles, onInventory }: { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; onInventory?: () => void }) {
+  const pondApi=usePondApi()
   const [view, setView] = useState<'task' | 'library'>('task')
   const [step, setStep] = useState(0)
   const [catalog, setCatalog] = useState<Catalog | null>(null)
@@ -39,6 +42,7 @@ export default function SensorOnboardingWorkspace({ station, gateways, metrics, 
   const request = useRef(0)
   const permission = usePermissionCheck()
   const canEdit = adminApi.mode === 'api' && permission('/sensor-model-templates/drafts', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
+  const canConfigure=adminApi.mode==='api'&&pondApi.context?.canWrite===true&&permission('/gateways/object/configuration','POST',roles.some(r=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
   const published = catalog?.published.filter(m => m.organization_id === station?.organizationId) ?? []
   const selected = published.find(m => modelKey(m) === selectedKey)
@@ -61,10 +65,10 @@ export default function SensorOnboardingWorkspace({ station, gateways, metrics, 
       try {
         const path = `/gateways/${encodeURIComponent(gatewayId)}`
         const [snapshot, points, readings, runtime] = await Promise.all([
-          adminApi.read<Snapshot>(`${path}/configuration`),
-          adminApi.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(station.id!)}`),
-          adminApi.read<Reading[]>(`${path}/channel-telemetry?limit=200`),
-          adminApi.read<RuntimeStatus>(`${path}/runtime-status`),
+          pondApi.read<Snapshot>(`${path}/configuration`),
+          pondApi.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(station.id!)}`),
+          pondApi.read<Reading[]>(`${path}/channel-telemetry?limit=200`),
+          pondApi.read<RuntimeStatus>(`${path}/runtime-status`),
         ])
         const config: unknown = snapshot.payload ? JSON.parse(snapshot.payload) : { node_id: snapshot.node_id, buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }
         if (!snapshot.binding_current || !usableConfiguration(config)) throw new Error('CONFIG_SCOPE_CHANGED')
@@ -89,7 +93,7 @@ export default function SensorOnboardingWorkspace({ station, gateways, metrics, 
     } catch { if (generation === scope.current && current === request.current) setError('草稿暂时无法打开。原文件和已生成草稿仍保留，可在型号与资料库中重试。') }
     finally { if (generation === scope.current && current === request.current) setLoadingDraft(false) }
   }
-  const install = (key: string) => { setSelectedKey(key); setStep(2); setReviewing(false); setSavedAssetId(''); if (choices.length === 1) setGatewayId(choices[0].id!); setRefresh(v => v + 1) }
+  const install = (key: string) => { if(!canConfigure){setError('请先选择已启用的塘口，再接入传感器。型号资料已保留。');return} setSelectedKey(key); setStep(2); setReviewing(false); setSavedAssetId(''); if (choices.length === 1) setGatewayId(choices[0].id!); setRefresh(v => v + 1) }
   const gateway = choices.find(g => g.id === gatewayId)
   const device = pack?.config.devices.find(d => d.asset_id === savedAssetId && `${d.template.template_id}:${d.template.version}` === selectedKey)
   const channels = device?.enabled ? device.channels.filter(c => c.enabled) : []
@@ -102,19 +106,19 @@ export default function SensorOnboardingWorkspace({ station, gateways, metrics, 
     <div className="onboarding-tabs" role="tablist" aria-label="传感器接入工作区"><button role="tab" aria-selected={view === 'task'} onClick={() => setView('task')}>当前接入任务</button><button role="tab" aria-selected={view === 'library'} disabled={reviewing || loadingDraft} onClick={() => setView('library')}>型号与资料库</button></div>
     {view === 'library' ? <SensorTemplateWorkspace station={station} gateways={gateways} metrics={metrics} roles={roles} onConfigure={key => { setView('task'); install(key) }} /> : <>
       <ol className="onboarding-steps" aria-label="接入进度">{steps.map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined} data-complete={index < step}><span>{index < step ? '✓' : index + 1}</span>{label}</li>)}</ol>
-      {!canEdit && <p className="boundary-note">当前账号不能发布或修改采集配置。请由基地操作员或管理员完成接入。</p>}
+      {!canConfigure && <p className="boundary-note">当前账号不能发布或修改采集配置。请由基地操作员或管理员完成接入。</p>}
       {error && <p role="alert" className="form-error">{error}<button className="text-button" onClick={() => setRefresh(v => v + 1)}>刷新型号库</button></p>}
       <div className="onboarding-task-head"><h2>{title}</h2>{step > 1 && <p>当前型号：{selected?.model_name ?? '正在读取型号…'}{gateway ? ` · ${gateway.name || gateway.code}` : ''}</p>}</div>
       {step === 0 && <div className="onboarding-start">
         {station?.organizationId && <SensorDocumentUploader taskMode organizationId={station.organizationId} canEdit={canEdit} onParsed={result => { void openDraft(result.draft_id) }} onDraft={draftId => { void openDraft(draftId) }} />}
-        <section className="onboarding-known"><h2>已有这个型号</h2><p>从已审核型号开始，跳过重复上传和协议整理。</p><label>选择已发布型号<select value={selectedKey} disabled={!canEdit || !catalog} onChange={e => setSelectedKey(e.target.value)}><option value="">{catalog ? '请选择型号' : '正在读取型号库…'}</option>{published.map(model => <option key={modelKey(model)} value={modelKey(model)}>{model.model_name}（版本 {model.template.version}）</option>)}</select></label>{selected && <p>可采集：{selected.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key}（${o.unit}）`).join('、')}</p>}<button className="primary" disabled={!canEdit || !selected} onClick={() => install(selectedKey)}>使用这个型号接入</button></section>
+        <section className="onboarding-known"><h2>已有这个型号</h2><p>从已审核型号开始，跳过重复上传和协议整理。</p><label>选择已发布型号<select value={selectedKey} disabled={!catalog} onChange={e => setSelectedKey(e.target.value)}><option value="">{catalog ? '请选择型号' : '正在读取型号库…'}</option>{published.map(model => <option key={modelKey(model)} value={modelKey(model)}>{model.model_name}（版本 {model.template.version}）</option>)}</select></label>{selected && <p>可采集：{selected.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key}（${o.unit}）`).join('、')}</p>}<button className="primary" disabled={!canConfigure || !selected} onClick={() => install(selectedKey)}>使用这个型号接入</button></section>
         {!!catalog?.drafts.some(d => d.organization_id === station?.organizationId && d.status === 'DRAFT') && <details className="onboarding-resume"><summary>继续一份未完成的草稿</summary>{catalog.drafts.filter(d => d.organization_id === station?.organizationId && d.status === 'DRAFT').map(d => <div key={d.draft_id}><span>{d.model_name || '型号待确认'} · 待核对 {d.unresolved_issues.length} 项</span><button className="secondary" disabled={!canEdit} onClick={() => { void openDraft(d.draft_id) }}>继续核对</button></div>)}</details>}
       </div>}
       {step === 1 && reviewing && station?.organizationId && <TemplateEditor inline key={draft?.draft_id ?? 'manual'} organizationId={station.organizationId} gateways={choices} metrics={metrics} draft={draft ?? undefined} onClose={() => { setReviewing(false); setStep(0) }} onDone={() => { setReviewing(false); setStep(0); setRefresh(v => v + 1) }} onPublished={install} />}
       {step === 1 && !reviewing && !loadingDraft && <button className="secondary" onClick={() => setStep(0)}>返回说明书与型号选择</button>}
       {step === 2 && <>
-        <label className="onboarding-gateway">选择探头连接的盒子<select value={gatewayId} disabled={!canEdit} onChange={e => setGatewayId(e.target.value)}><option value="">请选择盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
-        {!choices.length && <p className="boundary-note">当前基地没有已登记盒子。请先完成“新增网关接入”，再接入探头。</p>}
+        <label className="onboarding-gateway">选择探头连接的盒子<select value={gatewayId} disabled={!canConfigure} onChange={e => setGatewayId(e.target.value)}><option value="">请选择盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+        {!choices.length && <p className="boundary-note">当前塘口没有已登记盒子。请先完成“新增网关接入”，再接入探头。</p>}
         {loading && !pack && <p role="status">正在读取盒子配置…</p>}{packError && <p role="alert">{packError}<button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新状态</button></p>}
         {pack && station?.id && selected && <CollectionEditor inline key={`${gatewayId}:${selectedKey}`} edit={{ configuration: pack.config, revision: pack.snapshot.desired_revision }} gatewayId={gatewayId} stationId={station.id} models={[selected]} points={pack.points} metrics={metrics} preferredTemplateKey={selectedKey} onClose={() => { setStep(0); setGatewayId('') }} onSaved={assetId => { setSavedAssetId(assetId); setStep(3); setRefresh(v => v + 1) }} />}
         <details className="onboarding-maintenance"><summary>地址冲突？单探头改地址属于硬件维护</summary><p>上面的实际地址只告诉盒子去读哪里，不会改写探头。需改地址时，进入“传感器采集配置”的“硬件地址维护”，按要求断开其他探头。不要在多探头同地址时执行。</p></details>

@@ -1,5 +1,5 @@
+import { usePondApi } from './AdminPondContext'
 import { useEffect, useState } from 'react'
-import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import type { ProtocolMetric } from './types'
 
@@ -7,6 +7,7 @@ type RecordRow = { event_id: string; channel_id: string; metric_code: number; po
 const localInput = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
 export default function ChannelHistory({ gatewayId, channelId, metrics, pointName, onClose }: { gatewayId: string; channelId?: string; metrics: ProtocolMetric[]; pointName: (id: string) => string; onClose: () => void }) {
+  const pondApi=usePondApi()
   const [start, setStart] = useState(() => localInput(Date.now() - 6 * 3600000))
   const [end, setEnd] = useState(() => localInput(Date.now() + 60000))
   const [selected, setSelected] = useState(channelId ?? '')
@@ -22,9 +23,9 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
     setBusy(true); setError('')
     const parameters = new URLSearchParams({ since_ms: String(since), until_ms: String(until), limit: '1000' })
     if (query.channel) parameters.set('channel_id', query.channel)
-    adminApi.read<RecordRow[]>(`/gateways/${encodeURIComponent(gatewayId)}/channel-telemetry?${parameters}`)
+    pondApi.read<RecordRow[]>(`/gateways/${encodeURIComponent(gatewayId)}/channel-telemetry?${parameters}`)
       .then(value => { if (active) { setRows(value); setKnown(current => ({ ...current, ...Object.fromEntries(value.map(row => [row.channel_id, row])) })) } })
-      .catch(() => { if (active) setError('历史查询暂不可用；没有用模拟数据补齐。') })
+      .catch(() => { if (active) {setRows([]);setError('历史查询暂不可用；没有用模拟数据补齐。')} })
       .finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [gatewayId, query])

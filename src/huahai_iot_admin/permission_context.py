@@ -26,7 +26,9 @@ SCREEN_READ_ACTIONS = frozenset(
 MODULE_READ_ACTIONS = {
     "station:read": "station.read",
     "gateway:read": "gateway.read",
+    "gateway:create": "gateway.create",
     "sensor:read": "sensor.read",
+    "sensor:create": "sensor.create",
     "batch:read": "batch.read",
     "inspection:read": "inspection.read",
     "alert:read": "alert.read",

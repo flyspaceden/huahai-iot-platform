@@ -15,9 +15,14 @@ export class GatewaySerial {
   private failure = false
   private closed = false
   private commands = false
+  private opened = false
+  private replStarted = false
+  private activationStarted = false
+  private closeTask: Promise<void> | null = null
+  private assertCurrent: () => void = () => {}
   private constructor(private port: SerialPort) {}
   static supported() { return window.isSecureContext && 'serial' in navigator }
-  static async select() {
+  static async choosePort() {
     const api = (navigator as Navigator & { serial?: SerialApi }).serial
     if (!api || !window.isSecureContext) throw new Error('请在桌面 Chrome 的安全页面中连接盒子。')
     // 必须在用户点击事件内调用，不能延迟到 API 请求完成后。
@@ -29,16 +34,28 @@ export class GatewaySerial {
       }
       throw error
     }
-    await port.open({ baudRate: 115200 })
-    const instance = new GatewaySerial(port)
-    instance.reader = port.readable.getReader(); instance.writer = port.writable.getWriter()
-    void instance.receive()
+    return new GatewaySerial(port)
+  }
+  // 兼容原维护调用；新接入先选择端口并验证服务端会话，再显式激活。
+  static async select() { return (await GatewaySerial.choosePort()).activate() }
+  async activate(assertCurrent: () => void = () => {}) {
+    if (this.closed || this.activationStarted) throw new Error('串口连接已失效，请重新选择盒子。')
+    this.activationStarted = true; this.assertCurrent = assertCurrent
     try {
-      await instance.send('\r\x03\x03\x01')
-      await instance.until('raw REPL; CTRL-B to exit', 5000)
-      await instance.until('>', 5000)
-      return instance
-    } catch (e) { await instance.close(); throw e }
+      assertCurrent()
+      await this.port.open({ baudRate: 115200 }); this.opened = true
+      assertCurrent()
+      if (this.closed) throw new Error('串口连接已关闭。')
+      this.reader = this.port.readable.getReader(); this.writer = this.port.writable.getWriter()
+      void this.receive()
+      assertCurrent()
+      this.replStarted = true
+      await this.send('\r\x03\x03\x01')
+      await this.until('raw REPL; CTRL-B to exit', 5000)
+      await this.until('>', 5000)
+      assertCurrent()
+      return this
+    } catch (e) { await this.close(); throw e }
   }
   private async receive() {
     try {
@@ -52,6 +69,7 @@ export class GatewaySerial {
     this.failure = true
   }
   private async send(s: string) {
+    this.assertCurrent()
     if (!this.writer || this.closed) throw new Error('串口连接已关闭。')
     await this.writer.write(new TextEncoder().encode(s))
   }
@@ -233,14 +251,21 @@ if hasattr(os,'sync'): os.sync()`)
     report('程序已写入，等待平台确认盒子上线')
   }
   async close() {
-    if (this.closed) return
     this.closed = true
-    try { if (this.writer) await this.writer.write(new TextEncoder().encode('\x02\x04')) } catch { /* 保留现场恢复提示 */ }
-    try { await this.reader?.cancel() } catch { /* 已断开 */ }
-    try { this.reader?.releaseLock() } catch { /* 已释放 */ }
-    try { this.writer?.releaseLock() } catch { /* 已释放 */ }
-    this.reader = null; this.writer = null
-    try { await this.port.close() } catch { /* 已断开 */ }
-    this.buffer = ''
+    if (this.closeTask) return this.closeTask
+    if (!this.opened && !this.reader && !this.writer) { this.buffer = ''; return }
+    // stop、离页和失败收尾共用一次清理。open晚返回时会再次设置opened，仍可纯关闭。
+    const task = Promise.resolve().then(async () => {
+      const reader = this.reader, writer = this.writer, opened = this.opened, resume = this.replStarted
+      this.reader = null; this.writer = null; this.opened = false; this.replStarted = false
+      try { if (resume && writer) await writer.write(new TextEncoder().encode('\x02\x04')) } catch { /* 保留现场恢复提示 */ }
+      try { await reader?.cancel() } catch { /* 已断开 */ }
+      try { reader?.releaseLock() } catch { /* 已释放 */ }
+      try { writer?.releaseLock() } catch { /* 已释放 */ }
+      try { if (opened) await this.port.close() } catch { /* 已断开 */ }
+      this.buffer = ''
+    })
+    this.closeTask = task
+    try { await task } finally { if (this.closeTask === task) this.closeTask = null }
   }
 }

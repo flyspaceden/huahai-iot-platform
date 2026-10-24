@@ -341,6 +341,7 @@ def install_phase2_routes(
     record_event: Callable[..., None],
     can_access_organization: Callable[[Any, str], bool],
     can_access_station: Callable[[Any, StationRecord], bool],
+    require_pond_context: bool = False,
 ) -> None:
     """Register the Phase 2 vertical slices without coupling to public APIs."""
 
@@ -897,6 +898,8 @@ def install_phase2_routes(
 
     @app.post(f"{API_PREFIX}/gateways")
     async def create_gateway(request: Request, payload: GatewayCreate, principal=write_dependency):
+        if require_pond_context:
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用新增盒子接入流程。")
         station = repo.get_station(payload.station_id)
         if station is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
@@ -1152,6 +1155,8 @@ def install_phase2_routes(
 
     @app.post(f"{API_PREFIX}/sensors")
     async def create_sensor(request: Request, payload: SensorCreate, principal=write_dependency):
+        if require_pond_context:
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用传感器采集配置流程。")
         gateway, station = gateway_and_station(payload.gateway_id)
         require_roles(
             request,

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {renderPond as render} from './test/pondScope'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import SensorInventoryWorkspace, { currentSensorReading } from './SensorInventoryWorkspace'
 import type { AdminSnapshot, Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -20,7 +21,7 @@ it('停用视图允许相同绑定的最后历史采样，当前视图不使用�
 })
 beforeEach(() => {
   mutate.mockReset().mockResolvedValue({ added: [], changed: ['new-soil'], removed: [] })
-  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.endsWith('/configuration') ? state : path.includes('sensor-model') ? { published: [{ organization_id: 'o1', model_name: '五插针', template }] } : path.includes('measurement-points') ? [{ point_id: 'p1', name: '新探头测点' }, { point_id: 'p0', name: '淘汰探头' }] : path.includes('channel-telemetry') ? [reading, { ...reading, channel_id: 'water', value: 100, unit: '%VWC' }, { ...reading, config_revision: 12, value: 999, observed_at_ms: Date.now() + 1000 }] : { channels: [{ channel_id: 'temp', status: 'OK' }] }))
+  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/configuration') ? state : path.includes('sensor-model') ? { published: [{ organization_id: 'o1', model_name: '五插针', template }] } : path.includes('measurement-points') ? [{ point_id: 'p1', name: '新探头测点' }, { point_id: 'p0', name: '淘汰探头' }] : path.includes('channel-telemetry') ? [reading, { ...reading, channel_id: 'water', value: 100, unit: '%VWC' }, { ...reading, config_revision: 12, value: 999, observed_at_ms: Date.now() + 1000 }] : { channels: [{ channel_id: 'temp', status: 'OK' }] }))
 })
 it('一个多指标探头只占一行，默认隐藏停用与旧版档案，拒绝其他版本的读数', async () => {
   renderInventory()
@@ -57,7 +58,7 @@ it('只读账号不能编辑，读取失败显示错误而非假称没有探头'
 })
 it('归属已变化的网关不展示旧基地配置或读数', async () => {
   const original = read.getMockImplementation()!
-  read.mockImplementation(path => path.endsWith('/configuration') ? Promise.resolve({ ...state, binding_current: false }) : original(path))
+  read.mockImplementation(path => path.split('?')[0].endsWith('/configuration') ? Promise.resolve({ ...state, binding_current: false }) : original(path))
   renderInventory()
   await screen.findByRole('alert')
   expect(screen.queryByText('新探头测点')).not.toBeInTheDocument()
@@ -66,7 +67,7 @@ it('归属已变化的网关不展示旧基地配置或读数', async () => {
 it('切换基地后丢弃原基地延迟返回的探头', async () => {
   const original = read.getMockImplementation()!
   let resolve!: (value: typeof state) => void
-  read.mockImplementation(path => path === '/gateways/g1/configuration' ? new Promise(r => { resolve = r }) : original(path))
+  read.mockImplementation(path => path.split('?')[0] === '/gateways/g1/configuration' ? new Promise(r => { resolve = r }) : original(path))
   const ui = renderInventory()
   await waitFor(() => expect(resolve).toBeDefined())
   const next = { ...station, id: 's2', code: 'S2' }

@@ -43,7 +43,7 @@ export default function GatewayStationPicker({ stations, selected, onSelect }: {
     </button>
     {open && <div className="gateway-station-menu" style={{ maxHeight: height }}><div id={`${id}-list`} role="listbox" aria-label="可选基地">
       {options.map((station, index) => <div key={station?.id ?? 'none'} id={`${id}-option-${index}`} role="option" aria-selected={station?.id === selected?.id} className={`gateway-station-option ${active === index ? 'highlighted' : ''}`} onPointerMove={() => setActive(index)} onClick={() => choose(index)}>
-        <div><strong>{station?.name ?? '暂不选择基地'}</strong>{station && <small>{addressText(station) || '地址未填写'}</small>}</div><span className="gateway-station-check" aria-hidden="true">{station?.id === selected?.id ? '✓' : ''}</span>
+        <div><strong>{station?.name ?? '暂不选择基地'}</strong>{station && !station.selectionOnly && <small>{addressText(station) || '地址未填写'}</small>}</div><span className="gateway-station-check" aria-hidden="true">{station?.id === selected?.id ? '✓' : ''}</span>
       </div>)}
     </div>{height > 140 && <p className="gateway-station-menu-footer">{stations.length ? `可选择 ${stations.length} 个授权基地` : '没有匹配的基地，请调整上方筛选或新建基地。'}</p>}</div>}
   </div>
