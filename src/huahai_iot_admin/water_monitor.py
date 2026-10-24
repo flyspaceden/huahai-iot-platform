@@ -11,6 +11,7 @@ from fastapi import Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .aeration_advice import build_aeration_advice
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import SecurityAuditEvent, SystemRole
 from .permission_context import has_function_grant
@@ -246,7 +247,8 @@ def evaluate(config, previous, readings, now):
                 if usable
                 else "通道绑定、时间或读数质量待核对"
             )
-            track.update(pending_since=None, normal_since=None, count=0, direction=None)
+            track.update(pending_since=None, normal_since=None, count=0, direction=None,
+                         history_interrupted=True)
             if not warming:
                 event("data", detail)
         elif fresh and config["enabled"]:
@@ -307,7 +309,8 @@ def evaluate(config, previous, readings, now):
                     )
                 track["last_at"] = at.isoformat()
                 track["history"].append(
-                    {"at": at.isoformat(), "value": value, "quality": row["quality"], "gap_before": gap}
+                    {"at": at.isoformat(), "value": value, "quality": row["quality"],
+                     "gap_before": bool(track.pop("history_interrupted", False)) or gap}
                 )
                 track["history"] = track["history"][-120:]
             if bounded:
@@ -524,6 +527,7 @@ def install_water_monitor_routes(
                 "purpose": "COMMISSIONING",
                 "candidates": candidates,
                 "metrics": metrics,
+                "aeration_advice": build_aeration_advice(str(station.station_id), metrics, clock()),
                 "checked_at": clock().isoformat(),
                 "events": history["items"],
                 "history_has_more": history["has_more"],

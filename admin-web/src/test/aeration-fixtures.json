@@ -1,0 +1,293 @@
+{
+  "test_only": true,
+  "high": {
+    "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
+    "profile_version": "yongxing-reference-v1",
+    "profile": {
+      "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
+      "name": "阳江永兴 · 18亩金鲳塘",
+      "unit_count": 7,
+      "assumed_input_kw": 1.5,
+      "area_mu": 18,
+      "depth_m": 2,
+      "fish_count_reference": 40000,
+      "average_weight_g": 180,
+      "feeding_windows": [
+        "08:00–10:00",
+        "14:00–17:00"
+      ],
+      "feed_kg_per_meal": [
+        140,
+        150
+      ],
+      "salinity_per_mille": [
+        7,
+        8
+      ],
+      "baseline_night": "19:00–次日08:30",
+      "baseline_night_count": 7,
+      "baseline_day_count": 1,
+      "reference_target_mg_l": 5.5
+    },
+    "mode": "PREDICTION_REFERENCE",
+    "state": "REDUCE",
+    "control_enabled": false,
+    "generated_at": "2026-10-23T11:00:00+00:00",
+    "valid_until": "2026-10-23T11:01:00+00:00",
+    "horizon_end_at": "2026-10-24T11:00:00+00:00",
+    "recommended_count": 5,
+    "switch_at": "2026-10-23T22:00:00+08:00",
+    "review_at": "2026-10-23T11:15:00+00:00",
+    "reason": "晚间当前读数及短时趋势留有预测余量，分时减少台数",
+    "schedule": [
+      {
+        "start_at": "2026-10-23T11:00:00+00:00",
+        "end_at": "2026-10-23T22:00:00+08:00",
+        "count": 5
+      },
+      {
+        "start_at": "2026-10-23T22:00:00+08:00",
+        "end_at": "2026-10-24T08:30:00+08:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-24T08:30:00+08:00",
+        "end_at": "2026-10-24T11:00:00+00:00",
+        "count": 1
+      }
+    ],
+    "baseline_schedule": [
+      {
+        "start_at": "2026-10-23T11:00:00+00:00",
+        "end_at": "2026-10-24T08:30:00+08:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-24T08:30:00+08:00",
+        "end_at": "2026-10-24T11:00:00+00:00",
+        "count": 1
+      }
+    ],
+    "baseline_kwh": 157.5,
+    "predicted_kwh": 148.5,
+    "saved_kwh": 9.0,
+    "saved_percent": 5.71,
+    "evidence": {
+      "channel_id": "83de32f1-097b-47c6-b8ba-63cfeee97b7a",
+      "gateway_id": "365aab14-1781-4dfe-9a8a-ea06abe81923",
+      "asset_id": "423df6be-6409-4e3f-9f8b-8d672f7a8636",
+      "do_mg_l": 8,
+      "observed_at": "2026-10-23T11:00:00+00:00",
+      "quality": "SUSPECT",
+      "calibration_state": "UNVERIFIED",
+      "trend_mg_l_h": 0.0,
+      "projected_30min_mg_l": 8.0,
+      "temperature_c": 29,
+      "temperature_observed_at": "2026-10-23T11:00:00+00:00"
+    },
+    "assumptions": [
+      "7台设备，每台整机输入假设为1.5千瓦；原安排19:00至次日08:30开7台，白天1台。",
+      "按接下来24小时完整分段计算，仅改变当前建议时段；其余时段保持原安排。",
+      "仅19:00–22:00比较5/6/7台；需连续独立样本、30分钟预测溶氧≥6.0/6.5及水温<32℃。",
+      "5.5mg/L、6.0/6.5mg/L及32℃均为本版预测模型参数，不是现场已批准控制阈值。",
+      "低氧建议增开按未来30分钟估算，之后回到原安排重新评价；节电量可以为负。",
+      "台数变化对传氧与水流的影响尚未识别；预测不证明同等供氧、最优配置或已节电。",
+      "探头质量与标定状态保留；建议不写入设备命令、不发送通知、不改变预警规则。"
+    ]
+  },
+  "low": {
+    "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
+    "profile_version": "yongxing-reference-v1",
+    "profile": {
+      "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
+      "name": "阳江永兴 · 18亩金鲳塘",
+      "unit_count": 7,
+      "assumed_input_kw": 1.5,
+      "area_mu": 18,
+      "depth_m": 2,
+      "fish_count_reference": 40000,
+      "average_weight_g": 180,
+      "feeding_windows": [
+        "08:00–10:00",
+        "14:00–17:00"
+      ],
+      "feed_kg_per_meal": [
+        140,
+        150
+      ],
+      "salinity_per_mille": [
+        7,
+        8
+      ],
+      "baseline_night": "19:00–次日08:30",
+      "baseline_night_count": 7,
+      "baseline_day_count": 1,
+      "reference_target_mg_l": 5.5
+    },
+    "mode": "PREDICTION_REFERENCE",
+    "state": "INCREASE",
+    "control_enabled": false,
+    "generated_at": "2026-10-23T02:00:00+00:00",
+    "valid_until": "2026-10-23T02:01:00+00:00",
+    "horizon_end_at": "2026-10-24T02:00:00+00:00",
+    "recommended_count": 7,
+    "switch_at": "2026-10-23T02:30:00+00:00",
+    "review_at": "2026-10-23T02:15:00+00:00",
+    "reason": "溶氧或未来30分钟趋势偏低，建议7台并复测",
+    "schedule": [
+      {
+        "start_at": "2026-10-23T02:00:00+00:00",
+        "end_at": "2026-10-23T02:30:00+00:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-23T02:30:00+00:00",
+        "end_at": "2026-10-23T19:00:00+08:00",
+        "count": 1
+      },
+      {
+        "start_at": "2026-10-23T19:00:00+08:00",
+        "end_at": "2026-10-24T08:30:00+08:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-24T08:30:00+08:00",
+        "end_at": "2026-10-24T02:00:00+00:00",
+        "count": 1
+      }
+    ],
+    "baseline_schedule": [
+      {
+        "start_at": "2026-10-23T02:00:00+00:00",
+        "end_at": "2026-10-23T19:00:00+08:00",
+        "count": 1
+      },
+      {
+        "start_at": "2026-10-23T19:00:00+08:00",
+        "end_at": "2026-10-24T08:30:00+08:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-24T08:30:00+08:00",
+        "end_at": "2026-10-24T02:00:00+00:00",
+        "count": 1
+      }
+    ],
+    "baseline_kwh": 157.5,
+    "predicted_kwh": 162.0,
+    "saved_kwh": -4.5,
+    "saved_percent": -2.86,
+    "evidence": {
+      "channel_id": "83de32f1-097b-47c6-b8ba-63cfeee97b7a",
+      "gateway_id": "365aab14-1781-4dfe-9a8a-ea06abe81923",
+      "asset_id": "423df6be-6409-4e3f-9f8b-8d672f7a8636",
+      "do_mg_l": 4,
+      "observed_at": "2026-10-23T02:00:00+00:00",
+      "quality": "SUSPECT",
+      "calibration_state": "UNVERIFIED",
+      "trend_mg_l_h": 0.0,
+      "projected_30min_mg_l": 4.0,
+      "temperature_c": 29,
+      "temperature_observed_at": "2026-10-23T02:00:00+00:00"
+    },
+    "assumptions": [
+      "7台设备，每台整机输入假设为1.5千瓦；原安排19:00至次日08:30开7台，白天1台。",
+      "按接下来24小时完整分段计算，仅改变当前建议时段；其余时段保持原安排。",
+      "仅19:00–22:00比较5/6/7台；需连续独立样本、30分钟预测溶氧≥6.0/6.5及水温<32℃。",
+      "5.5mg/L、6.0/6.5mg/L及32℃均为本版预测模型参数，不是现场已批准控制阈值。",
+      "低氧建议增开按未来30分钟估算，之后回到原安排重新评价；节电量可以为负。",
+      "台数变化对传氧与水流的影响尚未识别；预测不证明同等供氧、最优配置或已节电。",
+      "探头质量与标定状态保留；建议不写入设备命令、不发送通知、不改变预警规则。"
+    ]
+  },
+  "baseline": {
+    "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
+    "profile_version": "yongxing-reference-v1",
+    "profile": {
+      "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
+      "name": "阳江永兴 · 18亩金鲳塘",
+      "unit_count": 7,
+      "assumed_input_kw": 1.5,
+      "area_mu": 18,
+      "depth_m": 2,
+      "fish_count_reference": 40000,
+      "average_weight_g": 180,
+      "feeding_windows": [
+        "08:00–10:00",
+        "14:00–17:00"
+      ],
+      "feed_kg_per_meal": [
+        140,
+        150
+      ],
+      "salinity_per_mille": [
+        7,
+        8
+      ],
+      "baseline_night": "19:00–次日08:30",
+      "baseline_night_count": 7,
+      "baseline_day_count": 1,
+      "reference_target_mg_l": 5.5
+    },
+    "mode": "PREDICTION_REFERENCE",
+    "state": "BASELINE",
+    "control_enabled": false,
+    "generated_at": "2026-10-23T11:00:00+00:00",
+    "valid_until": "2026-10-23T11:01:00+00:00",
+    "horizon_end_at": "2026-10-24T11:00:00+00:00",
+    "recommended_count": 7,
+    "switch_at": "2026-10-24T08:30:00+08:00",
+    "review_at": "2026-10-23T11:15:00+00:00",
+    "reason": "读数异常、过期或来源已变化，按原安排预测",
+    "schedule": [
+      {
+        "start_at": "2026-10-23T11:00:00+00:00",
+        "end_at": "2026-10-24T08:30:00+08:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-24T08:30:00+08:00",
+        "end_at": "2026-10-24T11:00:00+00:00",
+        "count": 1
+      }
+    ],
+    "baseline_schedule": [
+      {
+        "start_at": "2026-10-23T11:00:00+00:00",
+        "end_at": "2026-10-24T08:30:00+08:00",
+        "count": 7
+      },
+      {
+        "start_at": "2026-10-24T08:30:00+08:00",
+        "end_at": "2026-10-24T11:00:00+00:00",
+        "count": 1
+      }
+    ],
+    "baseline_kwh": 157.5,
+    "predicted_kwh": 157.5,
+    "saved_kwh": 0.0,
+    "saved_percent": 0.0,
+    "evidence": {
+      "channel_id": "83de32f1-097b-47c6-b8ba-63cfeee97b7a",
+      "gateway_id": "365aab14-1781-4dfe-9a8a-ea06abe81923",
+      "asset_id": "423df6be-6409-4e3f-9f8b-8d672f7a8636",
+      "do_mg_l": null,
+      "observed_at": null,
+      "quality": "MISSING",
+      "calibration_state": "UNVERIFIED",
+      "trend_mg_l_h": null,
+      "projected_30min_mg_l": null,
+      "temperature_c": null,
+      "temperature_observed_at": null
+    },
+    "assumptions": [
+      "7台设备，每台整机输入假设为1.5千瓦；原安排19:00至次日08:30开7台，白天1台。",
+      "按接下来24小时完整分段计算，仅改变当前建议时段；其余时段保持原安排。",
+      "仅19:00–22:00比较5/6/7台；需连续独立样本、30分钟预测溶氧≥6.0/6.5及水温<32℃。",
+      "5.5mg/L、6.0/6.5mg/L及32℃均为本版预测模型参数，不是现场已批准控制阈值。",
+      "低氧建议增开按未来30分钟估算，之后回到原安排重新评价；节电量可以为负。",
+      "台数变化对传氧与水流的影响尚未识别；预测不证明同等供氧、最优配置或已节电。",
+      "探头质量与标定状态保留；建议不写入设备命令、不发送通知、不改变预警规则。"
+    ]
+  }
+}
