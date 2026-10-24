@@ -44,6 +44,7 @@ def catalog_surface(path: str) -> str | None:
         if tail.split("/", 1)[0] in {
             "sensor-model-templates", "sensor-documents", "sensor-document-batches",
             "sensor-document-extractions", "measurement-points",
+            "sensor-initializations", "sensor-initialization-options",
         } or re.match(
             r"gateways/[^/]+/(configuration|diagnostic-reads|channel-telemetry|runtime-status)(/|$)", tail
         ):

@@ -2064,6 +2064,11 @@ def create_admin_app(
             farm_service.collection_configuration_factory = collection_configuration_factory
         install_sensor_workspace_routes(app, repository=workspace,
                                         require_pond_context=farm_service is not None, **common)
+        if farm_service is not None:
+            from .sensor_initial_api import install_sensor_initial_routes
+            from .sensor_initial_repository import SensorInitializationRepository
+            install_sensor_initial_routes(app, repository=SensorInitializationRepository(
+                repo, profile=CapabilityProfile(max_buses=1)), **common)
         if current_settings.sensor_diagnostic_enabled:
             install_sensor_diagnostic_routes(app, repository=AdminDiagnosticRepository(repo), **common)
         if current_settings.sensor_address_enabled:

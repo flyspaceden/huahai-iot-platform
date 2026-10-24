@@ -37,6 +37,119 @@ _COLLECTION_KEYS = (
     "control_generation",
     "attribution_revision",
 )
+_COLLECTION_PLAN_KEYS = (
+    "basis",
+    "assignment_basis",
+    "target_id",
+    "target_registered_at",
+    "technical_asset_id",
+    "point_id",
+    "channel_id",
+    "binding_revision",
+    "metric_code",
+    "config_revision",
+    "config_hash",
+    "config_target",
+    "control_eligible",
+)
+_CONFIG_TARGET_KEYS = {
+    "target_id",
+    "gateway_id",
+    "technical_asset_id",
+    "physical_asset_id",
+    "config_revision",
+    "config_hash",
+    "point_id",
+    "recorded_at",
+    "channel_instance_ids",
+}
+
+
+def _collection_instant(value):
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.tzinfo is None:
+        raise ValueError()
+    return instant
+
+
+def _planned_collection(value, *, gateway, sample, frozen, config_hash, observed):
+    """计划仅证明本条读数的业务目标；不能补造实装期或控制资格。"""
+    if (
+        value["reason_code"] != "COLLECTION_TARGET_PLAN_PROVEN"
+        or value["assignment_basis"]
+        not in {
+            "REGISTERED_PLAN",
+            "LEGACY_CONFIRMED",
+            "EXPLICIT_POINT_BINDING",
+            "ACTUAL_DEPLOYMENT",
+        }
+        or value["control_eligible"] is not False
+        or value["technical_asset_id"] != frozen["asset_id"]
+        or value["point_id"] != frozen["point_id"]
+        or value["channel_id"] != sample.channel_id
+        or not isinstance(config_hash, str)
+        or len(config_hash) != 64
+        or any(char not in "0123456789abcdef" for char in config_hash)
+        or value["config_hash"] != config_hash
+        or _collection_instant(value["target_registered_at"]) > observed
+    ):
+        raise ValueError()
+    for key in ("target_id", "point_id"):
+        UUID(value[key])
+    for key, expected in (
+        ("binding_revision", sample.binding_revision),
+        ("metric_code", sample.metric_code),
+        ("config_revision", sample.config_revision),
+    ):
+        if type(value[key]) is not int or value[key] < 1 or value[key] != expected:
+            raise ValueError()
+    for key in ("control_generation", "attribution_revision"):
+        if type(value[key]) is not int or value[key] < 0:
+            raise ValueError()
+    for kind in ("deployment", "installation"):
+        identifier, version = value[kind + "_period_id"], value[kind + "_version"]
+        if identifier is None and version is None:
+            continue
+        UUID(identifier)
+        if type(version) is not int or version < 1:
+            raise ValueError()
+    if (value["assignment_basis"] == "ACTUAL_DEPLOYMENT") != (value["deployment_period_id"] is not None):
+        raise ValueError()
+    if value["deployment_period_id"] is not None and value["installation_period_id"] is not None:
+        raise ValueError()  # 两类实际期间俱全必须走原ACTUAL分支，不能借计划降低验证要求。
+    target = value["config_target"]
+    if target is None:
+        # RPC另一个已存在分支：实物探头已有安装期，盒子仍使用计划目标。
+        if value["installation_period_id"] is None or value["assignment_basis"] == "ACTUAL_DEPLOYMENT":
+            raise ValueError()
+        return
+    if not isinstance(target, dict) or set(target) != _CONFIG_TARGET_KEYS:
+        raise ValueError()
+    if (
+        str(target["gateway_id"]) != str(gateway)
+        or any(
+            target[key] != value[key]
+            for key in (
+                "target_id",
+                "technical_asset_id",
+                "physical_asset_id",
+                "config_revision",
+                "config_hash",
+                "point_id",
+            )
+        )
+        or type(target["config_revision"]) is not int
+        or _collection_instant(target["recorded_at"]) > observed
+        or _collection_instant(target["recorded_at"]) < _collection_instant(value["target_registered_at"])
+        or not isinstance(target["channel_instance_ids"], list)
+        or not target["channel_instance_ids"]
+        or len(set(target["channel_instance_ids"])) != len(target["channel_instance_ids"])
+        or value["channel_instance_id"] not in target["channel_instance_ids"]
+    ):
+        raise ValueError()
+    UUID(target["gateway_id"])
+    for identifier in target["channel_instance_ids"]:
+        UUID(identifier)
 
 
 def collection_provenance(cursor, *, gateway, station, packet, frozen, config_hash):
@@ -82,9 +195,9 @@ def collection_provenance(cursor, *, gateway, station, packet, frozen, config_ha
             or str(value["technical_station_id"]) != str(station)
             or value["node_id"] != sample.node_id
             or type(value["is_current"]) is not bool
-            or any(
-                key in value for key in ("quality", "source_type", "control_eligible", "calibration_state")
-            )
+            or any(key in value for key in ("quality", "source_type", "calibration_state"))
+            or "control_eligible" in value
+            and value["control_eligible"] is not False
         ):
             raise ValueError()
         UUID(value["organization_id"])
@@ -93,19 +206,31 @@ def collection_provenance(cursor, *, gateway, station, packet, frozen, config_ha
                 "business_station_id",
                 "unit_id",
                 "physical_asset_id",
-                "deployment_period_id",
-                "installation_period_id",
                 "channel_instance_id",
             ):
                 UUID(value[key])
-            for key in (
-                "deployment_version",
-                "installation_version",
-                "control_generation",
-                "attribution_revision",
-            ):
-                if type(value[key]) is not int or value[key] < 1:
+            if value.get("basis") == "REGISTERED_PLAN":
+                _planned_collection(
+                    value,
+                    gateway=gateway,
+                    sample=sample,
+                    frozen=frozen,
+                    config_hash=config_hash,
+                    observed=observed,
+                )
+            else:
+                if value.get("basis") not in {None, "ACTUAL_DEPLOYMENT"} or "control_eligible" in value:
                     raise ValueError()
+                for key in ("deployment_period_id", "installation_period_id"):
+                    UUID(value[key])
+                for key in (
+                    "deployment_version",
+                    "installation_version",
+                    "control_generation",
+                    "attribution_revision",
+                ):
+                    if type(value[key]) is not int or value[key] < 1:
+                        raise ValueError()
             start = datetime.fromisoformat(value["effective_from"].replace("Z", "+00:00"))
             end = (
                 datetime.fromisoformat(value["effective_until"].replace("Z", "+00:00"))
@@ -120,7 +245,12 @@ def collection_provenance(cursor, *, gateway, station, packet, frozen, config_ha
                 raise ValueError()
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise MQTTStoreRejected("COLLECTION_PROVENANCE_INVALID") from error
-    return {key: value[key] for key in _COLLECTION_KEYS if key in value}
+    keys = _COLLECTION_KEYS
+    if value["resolution_state"] == "RESOLVED" and value.get("basis") == "REGISTERED_PLAN":
+        keys += _COLLECTION_PLAN_KEYS
+    elif "control_eligible" in value:
+        keys += ("control_eligible",)
+    return {key: value[key] for key in keys if key in value}
 
 
 def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):

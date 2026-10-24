@@ -27,6 +27,7 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess) {
   if (!access?.route_permissions) return true
   if (page === 'permissions' && access.is_company_permission_owner && access.surface_mode === 'BACKEND_AND_SCREEN') return true
+  if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
   if (page === 'aquaculture') return ['/aquaculture', '/water-monitor', '/disease-demo'].some(path => operationAllowed(access, path))
   return page === 'farm' ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')

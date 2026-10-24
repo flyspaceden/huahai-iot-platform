@@ -1,3 +1,5 @@
+import {PermissionContext} from './PermissionContext'
+import {initialAccess} from './test/sensorInitializationFixtures'
 import {renderPond as render} from './test/pondScope'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import SensorInventoryWorkspace, { currentSensorReading } from './SensorInventoryWorkspace'
@@ -75,4 +77,8 @@ it('切换基地后丢弃原基地延迟返回的探头', async () => {
   await act(async () => resolve(state))
   expect(screen.queryByText('新探头测点')).not.toBeInTheDocument()
   expect(screen.queryByText('土壤温度：25 ℃')).not.toBeInTheDocument()
+})
+it('只有新增探头权限可跳窄向导，不读取旧配置或落入完整CollectionEditor',async()=>{
+ const add=vi.fn();render(<PermissionContext.Provider value={initialAccess}><SensorInventoryWorkspace station={station} data={data} roles={['VIEWER']} onRefresh={vi.fn()} onAdd={add}/></PermissionContext.Provider>)
+ await screen.findByText('当前账号无权查看现有探头');fireEvent.click(screen.getByRole('button',{name:'新增传感器'}));expect(add).toHaveBeenCalledOnce();expect(read).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();expect(screen.queryByText(/0 只当前探头/)).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'编辑采集配置'})).not.toBeInTheDocument()
 })

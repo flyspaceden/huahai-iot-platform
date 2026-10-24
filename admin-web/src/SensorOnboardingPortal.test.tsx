@@ -68,7 +68,12 @@ it('仅新增探头权限复用窄基地目录，不为选择基地读取完整�
   render(<Portal user={{displayName:'新增探头人员',roles:['VIEWER'],functionAccess:access}} onLogout={vi.fn()} />)
   await screen.findByRole('option',{name:'基地一'})
   expect(onboardingStations).toHaveBeenCalledWith(access,'sensor:create')
-  expect(collection.mock.calls.map(call=>call[0])).toEqual(['/metrics'])
+  expect(collection.mock.calls.map(call=>call[0])).toEqual([])
   expect(appApi.read.mock.calls.some(([path])=>String(path).includes('operation=sensor_create'))).toBe(true)
   expect(appApi.read.mock.calls.some(([path])=>String(path).startsWith('/gateways'))).toBe(false)
+})
+it('带公司/基地/塘/盒子的首次链接须重验公司匹配，不能从错公司意图自动恢复基地',async()=>{
+ window.history.replaceState(null,'','/sensor-onboarding?initial=true&organization_id=foreign&station_id=s1&unit_id=81000000-0000-4000-8000-000000000001&gateway_id=box')
+ render(<Portal user={user} onLogout={vi.fn()}/>)
+ await screen.findByRole('option',{name:'基地一'});expect(screen.getByLabelText('探头所属基地')).toHaveValue('');expect(appApi.read).not.toHaveBeenCalled();expect(screen.queryByRole('region',{name:'接入流程'})).not.toBeInTheDocument()
 })

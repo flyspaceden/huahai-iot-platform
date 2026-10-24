@@ -25,11 +25,11 @@ function SensorPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLo
   useEffect(() => {
     let active = true
     setLoading(true); setError(''); setStations([]); setSelectedId(''); setMetrics([])
-    void Promise.all([readOnboardingStations(user.functionAccess, 'sensor:create'), readAuthorizedCollection<Row>('/metrics')]).then(([s, m]) => {
+    void Promise.all([readOnboardingStations(user.functionAccess, 'sensor:create'), operationAllowed(user.functionAccess, '/metrics') ? readAuthorizedCollection<Row>('/metrics') : Promise.resolve<Row[]>([])]).then(([s, m]) => {
       if (!active) return
       const values: Station[] = s.filter(row => text(row.station_id) && text(row.station_code) && text(row.organization_id)).map(row => ({ id: text(row.station_id), code: text(row.station_code), organizationId: text(row.organization_id), name: text(row.name), organization: '', status: row.status === 'ACTIVE' ? 'ACTIVE' : row.status === 'MAINTENANCE' ? 'MAINTENANCE' : 'INACTIVE', source: source(row.source_type), freshness: '', gatewayCount: row.selection_only ? undefined : Number(row.gateway_count ?? 0), sensorCount: row.selection_only ? undefined : Number(row.sensor_count ?? 0) }))
-      const requested = new URLSearchParams(window.location.search).get('station_id')
-      setStations(values); setSelectedId(prior => values.some(s => s.id === prior) ? prior : requested ? values.some(s => s.id === requested) ? requested : '' : values.length === 1 ? values[0].id! : '')
+      const query = new URLSearchParams(window.location.search),requested = query.get('station_id'),requestedOrganization=query.get('organization_id')
+      setStations(values); setSelectedId(prior => values.some(s => s.id === prior) ? prior : requested ? values.some(s => s.id === requested&&(!requestedOrganization||s.organizationId===requestedOrganization)) ? requested : '' : values.length === 1 ? values[0].id! : '')
 
       setMetrics(m.map(row => ({ code: text(row.code), name: text(row.name), unit: text(row.unit), version: text(row.protocol_version), status: row.registry_status === 'ACTIVE' ? '生效' : '待变更', source: 'UNKNOWN' })))
     }).catch(() => { if (active) setError('接入所需的授权基地或指标暂时无法读取。请重试；没有修改现有采集配置。') }).finally(() => { if (active) setLoading(false) })

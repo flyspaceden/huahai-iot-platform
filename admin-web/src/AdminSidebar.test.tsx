@@ -53,3 +53,10 @@ it('仅新增网关权限可以进入本人首次接入，不因此显示网关�
   view.rerender(<PermissionContext.Provider value={{...access,surface_mode:'SCREEN_ONLY'}}><AdminSidebar page="gateway-onboarding"/></PermissionContext.Provider>)
   expect(screen.queryByRole('link',{name:'新增网关接入'})).not.toBeInTheDocument()
 })
+it('只有新增探头权限可进入接入向导，不出现全型号资料或配置入口',()=>{
+  const access:FunctionAccess={surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','sensor:create'],route_permissions:[{path:'/api/iot/admin/v1/sensors',method:'POST',permission_code:'sensor:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/sensor-model-templates',method:'GET',permission_code:'template.read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
+  render(<PermissionContext.Provider value={access}><AdminSidebar page="sensor-templates"/></PermissionContext.Provider>)
+  expect(screen.getByRole('link',{name:'接入新传感器'})).toHaveAttribute('href','/sensor-onboarding')
+  expect(screen.queryByRole('link',{name:'传感器采集配置'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:/^传感器$/})).not.toBeInTheDocument()
+})

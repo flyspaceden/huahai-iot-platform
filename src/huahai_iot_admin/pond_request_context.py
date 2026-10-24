@@ -51,6 +51,9 @@ def parse_pond_request(request, user_id):
                 related = tuple(('DIAGNOSTIC', str(body[key])) for key in ('old_probe_id', 'new_probe_id') if body.get(key))
     elif head == 'gateways' and len(path) == 1:
         kind = 'UNIT'
+    elif head in {'sensor-initializations', 'sensor-initialization-options'}:
+        # 历史本人任务读取只验原塘；RPC自己核owner/当前归属，不能被新塘盒子目录反挡。
+        kind = 'UNIT'
     elif head == 'sensors':
         sensor = params.get('sensor_id') or params.get('sensor_code')
         kind, identifier = ('SENSOR', sensor) if sensor else ('UNIT', None)

@@ -1,0 +1,27 @@
+import type {InitialJob,InitialOptions,InitialPreview,InitialRequest,InitialScope} from '../sensorInitialization'
+import type {AdminPondValue} from '../AdminPondContext'
+import type {FunctionAccess} from '../functionPermissions'
+import type {Gateway,Station} from '../types'
+export const initialScope:InitialScope={organization_id:'91000000-0000-4000-8000-000000000001',station_id:'91000000-0000-4000-8000-000000000002',unit_id:'91000000-0000-4000-8000-000000000003',gateway_id:'91000000-0000-4000-8000-000000000004'}
+export const initialPoint={point_id:'91000000-0000-4000-8000-000000000005',name:'塘边东侧'}
+export const initialModel={template_id:'oxygen-new',version:2,model_name:'溶氧水温探头',manufacturer:'合成厂家',outputs:[{channel_key:'oxygen',metric_code:41206,metric_name:'溶氧',unit:'mg/L'},{channel_key:'water',metric_code:41201,metric_name:'水温',unit:'℃'}]}
+const frame={...initialScope,mode:'SENSOR_INITIALIZATION' as const,control_eligible:false as const}
+export const initialOptions:InitialOptions={...frame,can_create:true,readiness:{state:'READY',reason_code:null},configuration:{revision:4,reported_revision:4,sync_status:'APPLIED'},buses:[{bus_id:'rs485-1',baudrate:9600,data_bits:8,parity:'N',stop_bits:1,read_only:true,occupied_addresses:[1]}],points:[initialPoint],models:[initialModel],limits:{min_interval_seconds:10,max_interval_seconds:86400}}
+export const initialJob:InitialJob={...frame,initialization_id:'91000000-0000-4000-8000-000000000006',asset_id:'new-own-probe',name:'东侧新探头',point:initialPoint,model:initialModel,phase:'DRAFT',acceptance:{state:'PENDING',accepted_ack:false,valid_sample:false,ack_at:null,sample_observed_at:null,completed_at:null,source_type:null,test_only:null},version:1,can_edit:true,read_only:false,created_at:'2026-10-24T12:00:00+00:00',new_device_config:null,configuration:{base_revision:4,target_revision:null,reported_revision:4,sync_status:'APPLIED',application_state:'NOT_CONFIGURED'}}
+export const initialRequest:InitialRequest={unit_id:initialScope.unit_id,expected_task_version:1,expected_revision:4,bus_id:'rs485-1',modbus_address:5,interval_seconds:30,enabled_channel_keys:['oxygen','water']}
+export const initialPreview:InitialPreview={...frame,initialization_id:initialJob.initialization_id,task_version:1,expected_revision:4,revision:5,payload_hash:'a'.repeat(64),payload_size:1024,noop:false,device_applied:false,application_status:'PENDING_NOT_APPLIED',new_device_config:{bus_id:'rs485-1',modbus_address:5,interval_seconds:30,enabled_channel_keys:['oxygen','water']}}
+export const configuredInitialJob:InitialJob={...initialJob,phase:'CONFIGURED',version:2,can_edit:true,read_only:false,new_device_config:initialPreview.new_device_config,configuration:{base_revision:4,target_revision:5,reported_revision:4,sync_status:'WAITING_DEVICE',application_state:'WAITING_DEVICE'}}
+export const initialStation:Station={id:initialScope.station_id,organizationId:initialScope.organization_id,code:'BASE',name:'合成基地',organization:'合成公司',status:'ACTIVE',source:'TEST_GENERATOR',freshness:''}
+export const initialGateway:Gateway={id:initialScope.gateway_id,unitId:initialScope.unit_id,stationCode:'BASE',code:'BOX',name:'塘边盒子',serialNo:'',firmware:'',lastSeen:'',status:'需关注',source:'TEST_GENERATOR'}
+export const initialAccess:FunctionAccess={surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','sensor:create'],route_permissions:[
+ ...['/sensor-initialization-options','/sensor-initializations','/sensor-initializations/{id}'].map(path=>({path:'/api/iot/admin/v1'+path,method:'GET',permission_code:'sensor:create',surface:'BACKEND'})),
+ ...['/sensors','/sensor-initializations','/sensor-initializations/{id}/preview','/sensor-initializations/{id}/save','/measurement-points'].map(path=>({path:'/api/iot/admin/v1'+path,method:'POST',permission_code:'sensor:create',surface:'BACKEND'})),
+ {path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'POST',permission_code:'gateway:update',surface:'BACKEND'},
+ {path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},
+ {path:'/api/iot/admin/v1/sensor-model-templates',method:'GET',permission_code:'template.read',surface:'BACKEND'},
+ {path:'/api/iot/admin/v1/metrics',method:'GET',permission_code:'metric:read',surface:'BACKEND'},
+]}
+export function initialPond(overrides:Partial<AdminPondValue>={}):AdminPondValue{return {unit:{unit_id:initialScope.unit_id,station_id:initialScope.station_id,organization_id:initialScope.organization_id,code:'34',name:'34号塘',status:'ACTIVE'},station:initialStation,gateways:[initialGateway],gatewaysLoading:false,gatewaysError:'',canWrite:true,scope:{},scopeKey:'initial-scope',isCurrent:()=>true,refresh:()=>{},...overrides}}
+
+export const completeInitialJob:InitialJob={...configuredInitialJob,phase:'COMPLETE',version:3,can_edit:false,read_only:true,acceptance:{state:'COMPLETE',accepted_ack:true,valid_sample:true,ack_at:'2026-10-24T12:01:00+00:00',sample_observed_at:'2026-10-24T12:02:00+00:00',completed_at:'2026-10-24T12:02:01+00:00',source_type:'TEST_GENERATOR',test_only:true},configuration:{...configuredInitialJob.configuration,reported_revision:5,sync_status:'APPLIED',application_state:'APPLIED'}}
+export const initialSubmission={expected_task_version:1,expected_revision:4,task_version_after_save:2,configuration_revision:5,payload_hash:initialPreview.payload_hash,new_device_config:initialPreview.new_device_config}

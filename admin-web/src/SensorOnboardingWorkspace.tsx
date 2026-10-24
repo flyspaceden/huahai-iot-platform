@@ -5,6 +5,7 @@ import { adminApi } from './api'
 import type { Gateway, ProtocolMetric, Station } from './types'
 import SensorTemplateWorkspace, { TemplateEditor, type Catalog, type Draft, type Published } from './SensorTemplateWorkspace'
 import SensorDocumentUploader from './SensorDocumentUploader'
+import SensorInitialOnboarding from './SensorInitialOnboarding'
 import { CollectionEditor, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot, type PhysicalSensor } from './SensorConfigurationWorkspace'
 import './sensor-onboarding.css'
 
@@ -21,7 +22,13 @@ export function onboardingReading(pack: Pack, device: PhysicalSensor, channel: P
   return pack.readings.filter(r => r.channel_id === channel.channel_id && r.asset_id === device.asset_id && r.point_id === device.point_id && r.binding_revision === channel.binding_revision && r.config_revision === pack.snapshot.desired_revision && Number.isFinite(r.value) && r.observed_at_ms <= now + 30000 && now - r.observed_at_ms <= Math.max(90000, device.interval_seconds * 3000)).sort((a, b) => b.observed_at_ms - a.observed_at_ms)[0]
 }
 
-export default function SensorOnboardingWorkspace(props:Parameters<typeof SensorOnboardingContent>[0]){const pond=useAdminPond();return <SensorOnboardingContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
+export default function SensorOnboardingWorkspace(props:Parameters<typeof SensorOnboardingContent>[0]){
+ const pond=useAdminPond(),permission=usePermissionCheck(),legacy=props.roles.some(role=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(role))
+ const full=permission('/gateways/object/configuration','POST',legacy),create=permission('/sensors','POST',legacy),initial=permission('/sensor-initializations','POST',false)
+ const requested=new URLSearchParams(window.location.search).get('initial')==='true'
+ if(adminApi.mode==='api'&&(requested||create&&!full))return initial?<SensorInitialOnboarding key={pond?.scopeKey??props.station?.id??'none'} station={props.station} gateways={props.gateways} onInventory={props.onInventory}/>:<p className="boundary-note">当前账号无法使用新探头首次接入服务</p>
+ return <SensorOnboardingContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/>
+}
 function SensorOnboardingContent({ station, gateways, metrics, roles, onInventory }: { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; onInventory?: () => void }) {
   const pondApi=usePondApi()
   const [view, setView] = useState<'task' | 'library'>('task')

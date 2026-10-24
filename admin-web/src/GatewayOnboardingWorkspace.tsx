@@ -22,7 +22,7 @@ export default function GatewayOnboardingWorkspace({ station, roles, onReady }: 
   const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>
   return <Onboarding key={pond?.scopeKey ?? station?.id ?? 'none'} station={station} roles={roles} onReady={onReady} />
 }
-function Onboarding({ station, roles, onReady }: { station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void }) {
+function Onboarding({ station, roles }: { station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void }) {
   const pondApi=usePondApi()
   const [sessions, setSessions] = useState<Session[]>([]), [session, setSession] = useState<Session | null>(null)
   const [bundles, setBundles] = useState<Bundle[]>([]), [bundleId, setBundleId] = useState('')
@@ -40,7 +40,9 @@ function Onboarding({ station, roles, onReady }: { station?: Pick<Station, 'id' 
   const isInitial=(value:Session|null)=>!!value&&(value.initial_access===true||ownCreated.current.has(value.id))
   const initialPath=(path:string)=>path+(path.includes('?')?'&':'?')+'initial=true'
   const canOperate=adminApi.mode==='api'&&pondApi.context?.canWrite===true&&(isInitial(session)?canCreate:canMaintain)
-  const canOpenSensors=permission('/gateways/object/configuration','GET',true)
+  const canAddSensors=permission('/sensors','POST',legacyWrite)
+  const readyUnit=pondApi.context?.unit
+  const sensorHref=station?.id&&readyUnit?.organization_id&&session?.gateway_id?'/sensor-onboarding?'+new URLSearchParams({initial:'true',organization_id:readyUnit.organization_id,station_id:station.id,unit_id:readyUnit.unit_id,gateway_id:session.gateway_id}):null
   const state = useRef(session); state.current = session
   const validSession=(value:unknown):value is Session=>{if(!value||typeof value!=='object'||Array.isArray(value))return false;const row=value as Record<string,unknown>;return typeof row.id==='string'&&!!row.id&&typeof row.gateway_id==='string'&&!!row.gateway_id&&row.unit_id===pondApi.context?.unit?.unit_id&&row.control_eligible===false&&Number.isSafeInteger(row.version)&&Number(row.version)>=1&&typeof row.phase==='string'&&Object.prototype.hasOwnProperty.call(labels,row.phase)&&typeof row.name==='string'&&typeof row.install_position==='string'}
   const request = async <T,>(path: string, body: Record<string, unknown>, version?: number) => {
@@ -169,7 +171,7 @@ function Onboarding({ station, roles, onReady }: { station?: Pick<Station, 'id' 
         {progress && <p role="status">{progress}</p>}
         <button className="text-button" disabled={busy || !canOperate} onClick={() => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })}>取消本次接入</button>
       </>}
-      {session.phase === 'READY' && <><p>平台已确认网关身份及程序健康。本塘归属以有效采样入库为准，尚无传感器时不会生成读数。</p>{canOpenSensors&&<button className="primary" onClick={onReady}>添加传感器</button>}</>}
+      {session.phase === 'READY' && <><p>平台已确认网关身份及程序健康。本塘归属以有效采样入库为准，尚无传感器时不会生成读数。</p>{canAddSensors&&sensorHref&&<a className="primary" href={sensorHref}>添加传感器</a>}</>}
       {final.has(session.phase) && <><button className="secondary" onClick={() => { setSession(null); state.current = null }}>返回接入列表</button>{canMaintain&&['CANCELLED','EXPIRED'].includes(session.phase) && <button className="primary" disabled={busy || !canMaintain} onClick={() => void act(async () => { const s = await request<Session>('/gateway-onboardings', { gateway_id: session.gateway_id, name: session.name, install_position: session.install_position }); if (alive.current) { setSession(s); state.current = s } },true)}>重新开始本台接入</button>}</>}
     </div>}
     {!!sessions.length && <div className="table-frame"><table><thead><tr><th>网关</th><th>位置</th><th>接入状态</th><th>操作</th></tr></thead><tbody>{sessions.map(s => <tr key={s.id}><td>{s.name}</td><td>{s.install_position || '—'}</td><td>{labels[s.phase] ?? '状态待核对'}</td><td><button className="secondary" disabled={busy} onClick={() => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false);setBundles([]);setBundleId(''); setSession(s); state.current = s;void refresh() }}>查看并继续</button></td></tr>)}</tbody></table></div>}
