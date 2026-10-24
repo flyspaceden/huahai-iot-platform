@@ -1,6 +1,13 @@
 # 当前工作区计划
 
-## 公开区域天气与小程序原生续验（最新分层进度）
+## 小程序底部选择框统一大字（当前客户端增量）
+
+- [x] 小程序本地源码提交`d5a5c29`：35处旧普通选择框及日期／时分、三个自定义面板统一大字；修正真实已选状态，保留日期精度、时区与业务数据合同。详见[小程序实现记录](../huahai-iot-miniapp-alert-rule-center-20261022/docs/预警规则中心本地实现与验证-20261022.md)。
+- [x] [精确源码提交验证](.local/rule-center-dev/root-large-selection-commit-d5a5c29/receipt.json)：598项node:test、另17个assert脚本及静态检查通过；三个实现范围独立审查完成，定向子集不与598相加。仅本地提交，未push或上线。
+- [x] [浏览器字号预览及原工作区核对](.local/rule-center-dev/large-selection-final-postflight.json)：CSS外观与源码样式匹配，四个原工作区HEAD及tracked clean保持，083摘要未变；不将静态预览作为微信交互验收。
+- [ ] 新控件的微信实际字号、点选／取消／确定仍待原生复验；当前目标窗口不可见且连接超时。前一版22日原生结果不沿用至本轮控件。
+
+## 公开区域天气与小程序原生续验（前一轮分层进度）
 
 - [x] 按用户授权选阳江平冈公开GCJ02参考点（21.759493／111.903161），复用旧私有Key及腾讯适配器，仅一次now与一次hours24真实请求，[日志／回执](.local/rule-center-dev/regional-weather-reference-20261024/receipt.json)保存2响应，无自动重试、无密钥或请求地址输出。
 - [x] now为AVAILABLE；hours24为PARTIAL，22个未来时点／complete=false，已有点间无gap不代表完整24小时覆盖。预报缺气压／雨量／数值风速／湿度四字段，空气温度不当水温。仅REGIONAL_REFERENCE，不写DB、改五合成基地坐标／标记或绑定后台／小程序；智能worker没有自动拉腾讯。
