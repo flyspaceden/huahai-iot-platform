@@ -4,6 +4,7 @@ import AlertRuleEditor from './AlertRuleEditor'
 import AlertRuleImports from './AlertRuleImports'
 import AlertBaselines from './AlertBaselines'
 import AlertPointProfiles from './AlertPointProfiles'
+import AlertDrillView, { localAlertDrillRun } from './AlertDrillView'
 import AlertWeatherSources from './AlertWeatherSources'
 import { FarmClient, FarmRequestError, farmError } from './api/farm'
 import type { FarmResource } from './farmTypes'
@@ -203,6 +204,8 @@ export default function AlertRuleWorkspace({ client, company, stations, units, s
     { page: 'baselines', label: '人工基线', visible: readBaselines },
     { page: 'devices', label: '指标与探头', visible: true, group: '接入与验证' }, { page: 'points', label: '测点与水层', visible: readPoints }, { page: 'weather', label: '气象与预报', visible: readWeather || configureWeather }, { page: 'imports', label: '资料导入', visible: readImports }, { page: 'simulations', label: '方案试算', visible: readSimulations || runSimulations },
   ]
+  const drillRun = localAlertDrillRun()
+  if (drillRun && !blocked) return readAlerts && readSimulations ? <AlertDrillView key={company + ':' + drillRun} client={client} company={company} runId={drillRun.toLowerCase()} /> : <p role="alert">当前账号没有本地演练查看权限。</p>
   if (blocked) return <p className="alert-message" role="alert">访问权限已变化，请重新读取公司资料。</p>
   return <div className="alert-rule-workspace"><nav className="alert-module-nav" aria-label="预警分区">{links.filter(link => link.visible).map(link => <div key={link.page}>{link.group && <span className="alert-nav-group">{link.group}</span>}<button type="button" aria-current={page === link.page ? 'page' : undefined} onClick={() => link.page === 'devices' ? onDevices() : navigate(link.page)}>{link.label}</button></div>)}</nav><div className="alert-module-body">
     {page === 'overview' && (readAlerts || readRuleFacts) && <OverviewPage client={client} company={company} stations={stations} units={units} readAlerts={readAlerts} onPage={navigate} />}

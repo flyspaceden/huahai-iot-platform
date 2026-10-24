@@ -12,6 +12,7 @@ import AquaticFeedKnowledge from './AquaticFeedKnowledge'
 import { useWaterMonitor } from './WaterMonitor'
 import RemoteSensingDialog, { useRemoteCatalog } from './RemoteSensing'
 import PondAlertCenter from './PondAlertCenter'
+import AlertDrillView, { localAlertDrillRun } from './AlertDrillView'
 import { FarmClient } from './api/farm'
 import { request } from './api/http'
 import type { PondAlertPage } from './pondAlertTypes'
@@ -27,7 +28,7 @@ function Panel({ eyebrow, title, children, extra, className = '' }: { eyebrow: s
   return <section className={'command-panel ' + className}><header><div><span>{eyebrow}</span><h2>{title}</h2></div>{extra}</header><div className="command-panel-body">{children}</div></section>
 }
 
-export default function CommandScreen({ scope, title, stations, selectedId, onSelect, data, unavailable = '', navigation, stats, footer, config, preview = false, capabilitySnapshot, capabilityPending = false, capabilityError = false }: { scope: 'platform'|'company'|'base'; title: string; stations: MappedStation[]; selectedId: string; onSelect?: (id:string)=>void; data: CommandData|null; unavailable?: string; navigation?: ReactNode; stats?: ReactNode; footer?: ReactNode; config?: CommandConfig; preview?: boolean; capabilitySnapshot?: CommandSnapshot | null; capabilityPending?: boolean; capabilityError?: boolean }) {
+function CommandScreenContent({ scope, title, stations, selectedId, onSelect, data, unavailable = '', navigation, stats, footer, config, preview = false, capabilitySnapshot, capabilityPending = false, capabilityError = false }: { scope: 'platform'|'company'|'base'; title: string; stations: MappedStation[]; selectedId: string; onSelect?: (id:string)=>void; data: CommandData|null; unavailable?: string; navigation?: ReactNode; stats?: ReactNode; footer?: ReactNode; config?: CommandConfig; preview?: boolean; capabilitySnapshot?: CommandSnapshot | null; capabilityPending?: boolean; capabilityError?: boolean }) {
   const display = useScreenDisplay()
   const [now,setNow] = useState(() => new Date())
   useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(timer)},[])
@@ -91,4 +92,11 @@ export default function CommandScreen({ scope, title, stations, selectedId, onSe
 
     <footer className="command-footer">{footer ?? <><span>{config?.footer}</span><span>仅展示当前基地获授权数据</span></>}</footer>
   </main></PermissionContext.Provider>
+}
+
+export default function CommandScreen(props: Parameters<typeof CommandScreenContent>[0]) {
+  const [client] = useState(() => new FarmClient()), runId = localAlertDrillRun()
+  if (!runId) return <CommandScreenContent {...props} />
+  const company = props.stations.find(station => station.station_id === props.selectedId)?.organization_id ?? ''
+  return <AlertDrillView key={company + ':' + runId} client={client} company={company} runId={runId.toLowerCase()} />
 }
