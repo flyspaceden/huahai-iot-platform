@@ -85,6 +85,18 @@ INITIAL仅建立首份位置属性，不把登记当作真实移动；MOVE记录
 
 `GET/POST /units/{unit_id}/species-stage-changes`：GET返回授权塘的来源、变化历史、时区版本和仅含standard_id/species_id/stage_name的必要标准目录。POST `{client_command_id,expected_version,changes,reason}`，changes最多200项；CREATE含operation/entry_id/standard_id可空/active及时间字段，CORRECT另含change_id/expected_change_version，VOID只含operation/entry_id/change_id/expected_change_version。来源entry_id稳定，更正与撤销还需change_id/expected_change_version。INSTANT填带时区effective_at；DATE_ONLY填actual_date与expected_timezone_version，不能同时传effective_at。拒绝未来日期／时间；同一来源一次仅一项变化，历史不可覆盖。现场阶段仍按原权限／作者或负责人、更正及事后复核执行，普通员工提交PENDING立即生效，复核负责人本人EXEMPT，不套用配置NONE政策。
 
+## 本地智能预警隔离演练
+
+以下读取入口仅由私有本地runner显式安装，生产`install_farm_routes`不安装；没有开放测试采样上传或演练执行HTTP。既有`alert_rule_worker.evaluate(test_only=True)`继续返回0且不写状态／事件。受限本地runner调用新增`evaluate_drill`，与正式路径共用评价循环、DSL、测点投影、transition及事件持久化；输入只取服务端严格清单中的`TEST_GENERATOR`／`test_only:true`合成事实，不读取或写入正式遥测。每次演练使用独立合成公司／基地／塘，清单锁定run_id、测点与规则active_version／定义hash，变化即停止；本期只验单塘WATER组合，不据此声称天气、病原检测或设备联动已验。既有表的test_only列隔离状态／事件，无新增迁移或083改写。
+
+`GET /alert-drills/{run_id}`需私有服务`local_test_mode`及实际回环请求、当前有效成员、`iot.alerts.read`、`iot.alert_simulations.read`和本轮塘范围；服务端另核公司／基地的精确TEST_ONLY标记、清单run／规则／版本与持久化事件。未知run、越权或依据不匹配不回显旧事实。URL不切公司，执行权限不因可读而增加。成功响应为`{data:DrillView}`，此私有端点不承诺正式接口的trace_id字段。
+
+DrillView为`{capability:'LOCAL_RULE_DRILL_READONLY',mode:'RULE_DRILL',test_only:true,run_id,organization_id,synthetic_clock:true,as_of,phase:{step_id:string,step_index:0..100,label,evaluated_at},policy,location_context,items,rules,has_more:false,read_only:true}`。phase与规则状态来自本轮已保存的测试状态；items最多200项，rules最多5项。规则摘要只含`rule_id,title,rule_version,truth,active,missing,evaluated_at`，不把FALSE写成现场安全。卡片保留位置、类别／等级、阈值文字、模拟采样／触发／恢复时间等必要字段；`alert_id`是稳定`drill:`摘要展示ID，不返回真实事件UUID、notification_generation、revision或全量技术／账户证据，不能用于普通UUID mute接口。公共`GET /sync/receipts/{command_id}`对`alert-drill-step:`回执统一404，私有执行重放仍先核当前权限／范围／锁定版本。
+
+policy中的`writes_formal_events,sends_wechat,plays_sound,allows_mute,controls_devices,diagnosis`六项均为布尔false。PC、小程序与大屏另经本地开发／回环配置和严格capability／policy门显示独立只读演练区，缺标记即拒显；没有声音、订阅、静音或控制动作。正式中心／总览／大屏仍过滤TEST_ONLY，正式通知发件与发送门保留；演练不暂停原有正式预警轮询。首版本地小程序需用户明确选择“演练负责人”身份和公司，不关联或修改真实微信账号；仅大屏账号的既有权限不因演练入口放宽。
+
+本轮[作者29检查／9阶段实际本地回执](../.local/rule-center-dev/smart-drill-http-acceptance.json)记录正常配置HTTP、固定基线v2与规则active v2、共享worker、1条测试状态及2个测试事件（一恢复、一活动）；正式事件／outbox／原始遥测／天气批次／网关均保持0。[最终独立61检查](../.local/rule-center-dev/smart-drill-final-independent-readonly-review.json)通过正常IAM GET与专库READ ONLY核对各阶段、版本／命令绑定及隔离；两组检查不相加。[PC／公司屏指定呈现收据](../.local/rule-center-dev/smart-drill-pc-screen-gui-acceptance.json)分别记录完整当前AX／DOM列表与viewport截图，截图不单独证明所有卡片。代码测试、页面展示、小程序Bearer、原生手机、声音与现场时延分别记录，详见[实现记录第9节](ALERT_RULE_CENTER_LOCAL_IMPLEMENTATION_20261022.md#9-本地智能预警隔离完整链与原生续验)。
+
 ## 规范指标目录
 
 受限服务从规范目录读取指标类别、单位、解码能力和不可变语义版本；接入、采集、旧基础预警、新规则、公司标准、资料候选及历史证据使用同一目录。新指标按既有平台变更申请／异人审核／授权应用流程生效；公司规则配置不能绕过平台语义治理。单位／类型等语义不允许以同码重定义，停用后旧事实与历史名称保留，新执行保持不可判断。

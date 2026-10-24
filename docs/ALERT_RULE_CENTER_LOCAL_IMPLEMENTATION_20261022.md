@@ -168,6 +168,8 @@ PC入口为“预警→测点与水层”，手机入口为“我的→预警设
 
 ## 8. 2026-10-23继续验收：原生指定流程、完整小程序检查与预警证据分层
 
+本节保留智能worker隔离持久链接入前的原生阻塞与测试时点；后续指定基线保存和本地智能演练进展见第9节，不覆盖本节历史失败或旧源码证据。
+
 ### 原生恢复、已验子流程与再次阻塞
 
 主任务一度通过同一次CUA调用内激活窗口，再点击／滚动并核对下一帧截图恢复正文同步；工作台、我的、登录、预警设置、测点、基线与气象、基线详情等页面曾可见。窗口曾处于屏外（CG位置X=-1312），随后移回当前桌面；这不构成画面冻结根因已完全查明。没有清开发者工具缓存、修改系统权限或基础库。
@@ -195,3 +197,34 @@ PC入口为“预警→测点与水层”，手机入口为“我的→预警设
 | 智能worker安全门 | 既有`alert_rule_worker(test_only=True)`返回0且不写正式状态／事件／outbox的保护保留；这项保护测试不能当作智能worker已完成真实评价全链。上行基础worker专库链与本行智能引擎内存层分别记录，不能拼成一次端到端通过。 |
 
 本轮没有真实手机声音／微信收件、现场采样至预警时延、真实天气服务调用或上线证据；未发外部通知、未改设备。下一步继续可靠窗口下的剩余原生流程与真实输入配对，现场、手机、天气与发布另验；[最后只读核对](../.local/rule-center-dev/local-acceptance-continuation-postflight.json)另以正常GET确认测点乙head4／中文／2米及原测点基线v4 READY、未提交手机目标仍v2；专库正式事件／outbox／原始遥测／天气批次／网关均0。四个原工作区的精确HEAD与tracked clean保持，已应用083摘要`64104b62da80386c46b8122de4338da8759fe49fc5b5f0a6fdee3bb59bccd8d6`未变；不把本地分逻辑提交扩大为push、PR或部署。
+
+## 9. 本地智能预警隔离完整链与原生续验
+
+### 智能worker隔离链与安全边界
+
+新增显式`evaluate_drill`与独立只读演练视图，复用现有智能worker评价循环、DSL、测点投影、transition及事件保存。正式`evaluate(test_only=True)`拒写保护保持；没有把旧基础25检查或内存2项拼作本轮真实链路。每轮使用新合成公司／基地／塘／身份，服务端清单绑定run、测点、规则active_version及定义hash；输入有TEST_GENERATOR与test_only双标记，虚拟评价时间明确，不写正式遥测，不伪装DEVICE。仅本地专库显式逐阶段运行，没有启动常驻持续worker或发送服务。
+
+私有runner才安装`GET /organizations/{organization_id}/alert-drills/{run_id}`；实际回环请求、本地模式、现成员、预警查看／试算查看和塘范围，以及清单与持久事件一致性均需核验。生产API不安装该入口。响应严格capability／全false policy；卡片是不可用于普通mute的`drill:`展示ID，公共sync拒绝演练执行回执，完整技术／账户信息不出视图。正式中心／总览／屏与发件仍过滤测试，不暂停正式轮询；演练没有声音、通知、控制或诊断动作。合同见[API契约](ALERT_RULE_CENTER_API_CONTRACT_20261022.md#本地智能预警隔离演练)。
+
+| 层面 | 本轮证据及范围 |
+| --- | --- |
+| 智能链真实本地执行 | [作者29检查／9虚拟阶段回执](../.local/rule-center-dev/smart-drill-http-acceptance.json)：正常API保存候选并人工确认固定基线v2、规则草稿／检查／active v2，然后受限事务执行共享worker。未触发→持续异常→活动测试事件→重复样本不冒充恢复→新样本恢复→再次异常新建事件；最终1条test状态、2个测试组合事件（一恢复、一活动）。正式事件／outbox／raw遥测／天气批次／网关before与after全部0。合成溶氧／基线数字仅验证流程，不是公司鱼种安全标准或现场测量。 |
+| 独立审查 | [源码／假事务独审](../.local/rule-center-dev/smart-drill-backend-independent-review.json)覆盖隔离与只读合同；[阶段2独立正常IAM GET及专库READ ONLY](../.local/rule-center-dev/smart-drill-phase2-independent-readonly-review.json)25项保留当时证据。[最终独立61检查](../.local/rule-center-dev/smart-drill-final-independent-readonly-review.json)已核9个原phase命令／响应、run／规则／基线版本与合成来源、恢复／再次不同事件ID、权限和正式过滤；作者29、阶段2的25及独立61不相加。该次独审曾因TEXT值“6”与数字6的QA断言停止，收据保留后按正确类型只读收尾，不记业务故障或重跑评价。 |
+| PC与公司大屏 | 主任务已正常IAM登录、手动选公司并读取本轮持久演练结果，[指定GUI收据](../.local/rule-center-dev/smart-drill-pc-screen-gui-acceptance.json)记录[PC活动](../.local/rule-center-dev/smart-drill-pc-active.png)及恢复过程。最终phase8的[PC完整当前AX／DOM](../.local/rule-center-dev/smart-drill-pc-final-ax.txt)与[公司屏完整当前AX／DOM](../.local/rule-center-dev/smart-drill-screen-final-ax.txt)均含1已恢复／1紧急；[PC截图](../.local/rule-center-dev/smart-drill-pc-final.png)与[公司屏截图](../.local/rule-center-dev/smart-drill-screen-final.png)仅记录viewport，不单独证明所有卡片，数据事实另由独立61核对。演练区与正式统计分开，全policy为false；不扩大为仅大屏账号授权、真实声音或整套后台GUI验收。 |
+| 小程序指定原生保存 | [指定原生回执](../.local/rule-center-dev/native-baseline-resume-acceptance-20261024.json)及[独立回读／截图核验](../.local/rule-center-dev/native-baseline-resume-independent-review-20261024.json)：此前手机目标基线v2→v3重新确认，位置READY，固定值／有效期／依据及旧版本保持。这是指定保存子流程，与旧测点基线v4及新演练基线v2分别记录，不借它证明新演练页面已进入。 |
+| 小程序新演练HTTP | [本地Bearer合同回执](../.local/rule-center-dev/smart-drill-mini-bearer-http-acceptance.json)：显式本地演练身份、公司目录／选择、bootstrap及指定run读取通过，跨公司读取404；阶段8显示2事件／1活动。尚未在可靠原生窗口中以新演练身份登录并完成入口／详情展示，HTTP不代替原生触控或实体手机。 |
+| 本轮源码验证 | 后端[235项作者纯／假事务](../.local/rule-center-dev/smart-drill-backend-author-tests-v2.json)，PC[85项及TypeScript／API构建](../.local/rule-center-dev/alert-drill-ui-author/receipt.json)，小程序最新[547项完整node:test及17个自定义assert脚本](../.local/rule-center-dev/alert-drill-entry-author/receipt.json)分别通过；17脚本不作为额外用例相加。静态check为100JS／66JSON／54路由／62WXML／67WXSS。较早535／543／545与定向子集保留各自时点，不合计、不拼接为全系统数量或原生通过。 |
+
+### 两个夹具失败与最小恢复
+
+第一次按ACTIVE插入组织被既有“初始INACTIVE”触发器拒绝，事务回滚。[真实只读证明](../.local/rule-center-dev/smart-drill-fixture-rollback-readonly-proof.json)核本轮16类新记录全部0；随后[独审通过的单次恢复](../.local/rule-center-dev/smart-drill-fixture-recovery-independent-review.json)复用原计划ID、身份和命令键，按INACTIVE创建、精确本轮ID／标记启用。原失败记录、计划摘要和旧夹具保留，没有改触发器、迁移或重跑已成功业务步骤。
+
+首候选正常HTTP又被403正确拒绝：[只读诊断](../.local/rule-center-dev/smart-drill-configuration-403-readonly-proof.json)确认本轮配置员虽有ENROLLED标记及IAM owner记录，但没有已确认MFA凭据，不满足最高负责人豁免；旧COMPANY_ADMIN也不会继承新增预警动作。此时基线／版本／规则／业务记录／事件／状态及原键回执均0。按[独审恢复方案](../.local/rule-center-dev/smart-drill-configuration-403-independent-review.json)，仅本轮新成员显式补基线read／edit／confirm、规则read／edit／activate、试算read／run八项；原MFA、owner门禁和全局角色保持。原完整body／有效期与原键恢复一次，随后只执行从未尝试的确认／草稿／检查／启用；旧403及失败记录保留，没有整段重跑configure或改083。
+
+该塘只有legacy点及有效绑定，没有INITIAL档案；[只读位置前置核验](../.local/rule-center-dev/smart-drill-unconfigured-position-readonly-check.json)确认归属RESOLVED、NOT_CONFIGURED且未移动，基线快照与采样投影使用相同稳定初始epoch，可判READY。未落库合成固定值与样本的偏离纯引擎结果为TRUE；metric_codes仍为空，没有借channel_source伪装采集配置完成，也没有追加测点权限或INITIAL记录。
+
+### 当前原生阻塞与下一步
+
+原生指定保存后窗口再次不可操作：最新System Events窗口数量为0，截图／AX可返回缓存内容，不能据此证明新页面可点击或已登录演练身份。官方自动化9420入口曾以通配地址监听，现已关闭；没有为恢复工具降低网络隔离或修改OS权限。此前未证明点击目标的本地AppleScript／Quartz后备助手已停用，只留审计文本，不继续用它扩大验收结论。[原工作区只读postflight](../.local/rule-center-dev/smart-drill-original-workspaces-postflight.json)确认四个原工作区HEAD／tracked clean及083原摘要保持；本轮只有新本地候选及专库演练，没有原系统或生产环境变更。
+
+下一步在正式电脑工具可操作时核验小程序新演练、日期／时间、移层及显式两点配对等尚未覆盖的原生流程。真实腾讯24小时来源正向绑定／天气事实、现场探头采集与恢复／端到端时延、实体手机前后台／声音及微信送达分别安排；本轮TEST_ONLY无声演练不作为这些层的验收，也不构成上线、微信上传或发布。
