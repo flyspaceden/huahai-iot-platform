@@ -18,7 +18,7 @@ import { request } from './api/http'
 import { adminApi } from './api'
 import type { AuthenticatedUser } from './types'
 import { useScreenPond } from './useScreenPond'
-import { ScreenPondAdvice,ScreenPondInspections,ScreenPondLegacyReadings } from './ScreenPondLegacyRecords'
+import { ScreenPondAdvice,ScreenPondInspections,ScreenPondLegacyAlerts,ScreenPondLegacyReadings } from './ScreenPondLegacyRecords'
 import { pondName } from './screenPondSelection'
 import type { PondAlertPage } from './pondAlertTypes'
 
@@ -98,6 +98,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
 
             {!pond && <CommandDiseasePreview waterMonitor={{...waterMonitor, snapshot: waterMonitor.snapshot?.station_id === selected?.station_id ? waterMonitor.snapshot : null}} key={selected?.station_id ?? 'no-station'} stationId={selected?.station_id} enabled={!preview} deviceSource={selected?.source_type === 'DEVICE'}/>}
           </Panel>
+          {pond?.snapshot&&<ScreenPondLegacyAlerts key={pond.selected} rows={pond.snapshot.legacy_alerts} status={pond.snapshot.module_status.legacy_alerts}/>}
           <Panel eyebrow="决策与处置" title="已审核决策建议" extra={<small>仅展示有效建议</small>}><div className="command-record-list">{pond ? <ScreenPondAdvice rows={pond.snapshot?.advice??[]} status={pond.snapshot?.module_status.advice}/> : snapshot?.advice?.length ? snapshot.advice.slice(0, 4).map((row, index) => <article key={text(row.advice_id, String(index))}><strong>{text(row.title)}</strong><p>{text(row.content)}</p></article>) : <div className="command-empty"><span className="command-empty-icon">◇</span><strong>{moduleMessage('advice', '暂无已审核建议')}</strong><p>原始观测独立展示；建议审核通过后才会显示。</p></div>}</div></Panel>
           <Panel eyebrow="智能投喂" title="投喂建议与执行状态"><div className="command-feeding"><span>建议投喂量</span><strong>—</strong><p>投喂数据尚未接入此大屏</p></div><dl className="command-feeding-status"><div><dt>安全校验</dt><dd>暂无可展示记录</dd></div><div><dt>审核状态</dt><dd>暂无可展示记录</dd></div><div><dt>命令状态</dt><dd>待接入</dd></div><div><dt>设备回执</dt><dd>待接入</dd></div></dl></Panel>
         </div>
@@ -122,5 +123,5 @@ function PondCommandScreen(props: Parameters<typeof CommandScreenContent>[0]) {
  const stations=props.stations.map(item=>mapped&&item.station_id===mapped.station_id?mapped:item)
  const snapshot=pond.snapshot
  const data:CommandData|null=catalog&&snapshot?{slug:String(catalog.screen.slug??catalog.station_id),boot:{revision:{revision_id:catalog.revision_id,config:catalog.config}},snapshot:{...snapshot,alerts:snapshot.alerts.map(item=>({...item})),inspections:snapshot.inspections.map(item=>({...item})),advice:snapshot.advice.map(item=>({...item}))},metrics:snapshot.metrics,channels:snapshot.channels}:null
- return <CommandScreenContent {...props} stations={stations} title={props.scope==='base' ? catalog?.config.title || mapped?.station_name || props.title : props.title} config={catalog?.config} data={data} unavailable={pond.message} capabilitySnapshot={data?.snapshot ?? null} capabilityPending={!snapshot&&Boolean(pond.selected)} capabilityError={false} pond={pond}/>
+ return <CommandScreenContent {...props} stations={stations} title={props.scope==='base' ? catalog?.config.title || mapped?.station_name || props.title : props.title} config={catalog?.config} data={data} unavailable={pond.message} capabilitySnapshot={data?.snapshot ?? null} capabilityPending={!snapshot&&Boolean(pond.selected)&&!pond.snapshotError} capabilityError={false} pond={pond}/>
 }

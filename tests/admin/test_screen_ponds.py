@@ -109,6 +109,7 @@ class Tx:
         self.history = []
         self.device_rows = []
         self.legacy_readings = []
+        self.legacy_alerts = []
         self.queries = []
         self.member = {"membership_id": str(uuid4()), "version": 1}
 
@@ -142,6 +143,9 @@ class Tx:
         self.queries.append((sql, params))
         if "SELECT clock_timestamp()" in sql:
             return {"current_at": NOW}
+        if "farm.screen_pond_legacy_alerts" in sql:
+            return {"history": {"items": self.legacy_alerts,
+                                "module_status": "OK" if self.legacy_alerts else "NO_DATA"}}
         if "farm.screen_pond_legacy_observations" in sql:
             return {"items": self.legacy_readings}
         if "farm.screen_pond_history_channels" in sql:
@@ -1017,3 +1021,19 @@ def test_farm_legacy_screen_read_faces_do_not_reach_base_business_data(http_scen
     assert all("gateway_count" not in item and "sensor_count" not in item for item in overview["items"])
     assert overview["station_count"] == 2 and overview["total"] == 2
     assert attempted == [] and tx.queries == []
+
+
+def test_legacy_open_history_is_separate_from_active_counts_alert_page_and_critical_feed():
+    from test_screen_legacy_alerts import row as historical
+
+    tx = Tx()
+    tx.legacy_alerts = [historical(organization_id=ORG, station_id=BASE, unit_id=UNIT, severity='CRITICAL')]
+    result = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT, lambda: [])
+    assert len(result['legacy_alerts']) == 1 and result['module_status']['legacy_alerts'] == 'OK'
+    assert result['legacy_alerts'][0]['original_status'] == 'OPEN'
+    assert result['alerts'] == result['alert_page']['items'] == []
+    assert result['summary']['active_alert_count'] == result['summary']['critical_alert_count'] == 0
+    assert p.critical(service(tx), USER, STATION, 'published', CONFIG)['items'] == []
+    tx.allowed.remove('iot.alerts.read')
+    denied = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT, lambda: [])
+    assert denied['legacy_alerts'] == [] and denied['module_status']['legacy_alerts'] == 'FORBIDDEN'

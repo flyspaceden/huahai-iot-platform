@@ -239,11 +239,12 @@ def install_screen_routes(
             "revision_id": None, "layout_only": True,
             "mode": "LAYOUT_ONLY", "selection_state": "POND_SELECTION_REQUIRED",
             "observations": [], "devices": [], "alerts": [], "inspections": [], "advice": [],
-            "channels": [], "history_channels": [], "legacy_observations": [],
+            "channels": [], "history_channels": [], "legacy_observations": [], "legacy_alerts": [],
             "data_truth": station.data_truth, "truth_label": "布局预览，选塘后查看数据",
             "module_status": {
                 name: "POND_SELECTION_REQUIRED" if name in config["modules"] else "DISABLED"
                 for name in ("overview", "metrics", "trends", "devices", "alerts", "inspections", "advice")
+            } | {"legacy_alerts": "POND_SELECTION_REQUIRED" if "alerts" in config["modules"] else "DISABLED"
             },
             "retrieved_at": now().isoformat(),
         }
@@ -661,9 +662,10 @@ def install_screen_routes(
             "devices": devices,
             "observations": observations,
             "alerts": alerts,
+            "legacy_alerts": [],
             "inspections": inspections,
             "advice": advices,
-            "module_status": statuses,
+            "module_status": {**statuses, "legacy_alerts": "DISABLED"},
             "data_truth": station.data_truth,
             "truth_label": station.truth_label,
             "retrieved_at": now().isoformat(),

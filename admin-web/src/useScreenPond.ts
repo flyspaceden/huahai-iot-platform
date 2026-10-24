@@ -36,5 +36,5 @@ export function useScreenPond({ station, organization, account, permissionVersio
  },[scope,station,selected,fingerprint,catalog?.revision_id])
  const select=(id:string)=>{if(!catalog||catalogState?.scope!==scope||blocked===scope||id&&!catalog.items.some(unit=>unit.unit_id===id))return;if(id)rememberScreenPond(screenPondStore(),memoKey.current,id,catalog.items);else forgetScreenPond(screenPondStore(),memoKey.current);setSelection({scope,id});setSnapshot(null);setCritical(null)}
  const message=!enabled?'大屏尚未发布':blocked===scope?'当前范围已无权查看，请重新进入授权目录':!catalog?directoryError||'正在读取授权塘口…':!catalog.items.length?'本基地暂无获授权的塘口':!selected?'请选择塘口查看数据':snapshotError||(!snapshot?'正在读取本塘数据…':'')
- return {catalog,selected,snapshot,critical,criticalError,message,catalogBusy,select,refresh:()=>{mismatch.current='';setRetry(value=>value+1)},scope}
+ return {catalog,selected,snapshot,critical,snapshotError,criticalError,message,catalogBusy,select,refresh:()=>{mismatch.current='';setRetry(value=>value+1)},scope}
 }

@@ -19,6 +19,14 @@ from huahai_iot_admin.security import canonical_json_hash
 from huahai_iot_farm.repository import serializable
 
 
+def complete_source(cursor):
+    """10001表示资料未扫描完整；被排除项也不能让后续合法资料静默丢失。"""
+    for number, item in enumerate(cursor, 1):
+        if number > 10000:
+            raise ValueError("本地演练原资料超过10000项，未截断或写入，请另行准备分批迁移方案")
+        yield item
+
+
 def candidates(c, station, cutoff):
     rows = []
 
@@ -83,24 +91,28 @@ def candidates(c, station, cutoff):
         (station,),
     ):
         add("POINT", point, {"point_id": str(point), "station_id": str(base), "name": name})
-    for event, identity in c.execute(
-        "SELECT e.event_id,farm.screen_pond_channel_identity(e.event_id) FROM iot.channel_ingest e "
-        "WHERE e.station_id=%s AND e.gateway_id=ANY(%s::uuid[]) AND e.state='STORED' AND e.stored_at<=%s "
-        "AND e.observed_at_ms<=extract(epoch FROM %s::timestamptz)*1000 ORDER BY e.event_id LIMIT 10001",
-        (station, gateway_ids, cutoff, cutoff),
+    for event, identity in complete_source(
+        c.execute(
+            "SELECT e.event_id,farm.screen_pond_channel_identity(e.event_id) FROM iot.channel_ingest e "
+            "WHERE e.station_id=%s AND e.gateway_id=ANY(%s::uuid[]) AND e.state='STORED' AND e.stored_at<=%s "
+            "AND e.observed_at_ms<=extract(epoch FROM %s::timestamptz)*1000 ORDER BY e.event_id LIMIT 10001",
+            (station, gateway_ids, cutoff, cutoff),
+        )
     ):
         if identity:
             add("CHANNEL_EVENT", event, identity, True)
-    for event, identity in c.execute(
-        "SELECT e.event_id,jsonb_build_object('schema_version',1,'kind','LEGACY_OBSERVATION',"
-        "'observation',to_jsonb(e),'ingest',to_jsonb(i)) FROM iot.observation_events e "
-        "JOIN iot.ingest_messages i ON i.message_id=e.ingest_message_id WHERE e.station_id=%s "
-        "AND (i.gateway_id IS NULL OR i.gateway_id=ANY(%s::uuid[])) AND i.status='PROCESSED' "
-        "AND i.processed_at<=%s AND e.created_at<=%s AND e.observed_at<=%s "
-        "AND e.metadata->>'unit_id' IS NULL AND e.metadata->>'point_id' IS NULL "
-        "AND NOT EXISTS(SELECT 1 FROM farm.batch_profiles b WHERE b.batch_id=e.batch_id) "
-        "ORDER BY e.event_id LIMIT 10001",
-        (station, gateway_ids, cutoff, cutoff, cutoff),
+    for event, identity in complete_source(
+        c.execute(
+            "SELECT e.event_id,jsonb_build_object('schema_version',1,'kind','LEGACY_OBSERVATION',"
+            "'observation',to_jsonb(e),'ingest',to_jsonb(i)) FROM iot.observation_events e "
+            "JOIN iot.ingest_messages i ON i.message_id=e.ingest_message_id WHERE e.station_id=%s "
+            "AND (i.gateway_id IS NULL OR i.gateway_id=ANY(%s::uuid[])) AND i.status='PROCESSED' "
+            "AND i.processed_at<=%s AND e.created_at<=%s AND e.observed_at<=%s "
+            "AND e.metadata->>'unit_id' IS NULL AND e.metadata->>'point_id' IS NULL "
+            "AND NOT EXISTS(SELECT 1 FROM farm.batch_profiles b WHERE b.batch_id=e.batch_id) "
+            "ORDER BY e.event_id LIMIT 10001",
+            (station, gateway_ids, cutoff, cutoff, cutoff),
+        )
     ):
         add("LEGACY_OBSERVATION", event, identity, True)
     batches = {
@@ -111,20 +123,24 @@ def candidates(c, station, cutoff):
             (station,),
         )
     }
-    for (raw,) in c.execute(
-        "SELECT admin_rpc.inspection_json(i) FROM iot.inspection_records i "
-        "JOIN iot.production_batches b USING(batch_id) WHERE b.station_id=%s "
-        "AND i.result_status IN('PASS','FAIL','INCONCLUSIVE') AND i.cancelled_at IS NULL "
-        "AND i.created_at<=%s AND i.reported_at<=%s ORDER BY i.inspection_id LIMIT 10001",
-        (station, cutoff, cutoff),
+    for (raw,) in complete_source(
+        c.execute(
+            "SELECT admin_rpc.inspection_json(i) FROM iot.inspection_records i "
+            "JOIN iot.production_batches b USING(batch_id) WHERE b.station_id=%s "
+            "AND i.result_status IN('PASS','FAIL','INCONCLUSIVE') AND i.cancelled_at IS NULL "
+            "AND i.created_at<=%s AND i.reported_at<=%s ORDER BY i.inspection_id LIMIT 10001",
+            (station, cutoff, cutoff),
+        )
     ):
         record = PostgresPhase3Mixin._inspection(raw)
         if record.batch_id in batches:
             add("INSPECTION", record.inspection_id, inspection_identity(record, batches[record.batch_id]))
-    for (raw,) in c.execute(
-        "SELECT admin_rpc.phase4_advice_json(a) FROM iot.decision_advice a WHERE station_id=%s "
-        "AND review_status='APPROVED' AND generated_at<=%s ORDER BY advice_id LIMIT 10001",
-        (station, cutoff),
+    for (raw,) in complete_source(
+        c.execute(
+            "SELECT admin_rpc.phase4_advice_json(a) FROM iot.decision_advice a WHERE station_id=%s "
+            "AND review_status='APPROVED' AND generated_at<=%s ORDER BY advice_id LIMIT 10001",
+            (station, cutoff),
+        )
     ):
         record = PostgresPhase4Mixin._advice(raw)
         if (
@@ -133,6 +149,17 @@ def candidates(c, station, cutoff):
             and (not record.batch_id or record.batch_id in batches)
         ):
             add("ADVICE", record.advice_id, advice_identity(record, batches.get(record.batch_id)))
+    for alert, identity in complete_source(
+        c.execute(
+            "WITH eligible AS MATERIALIZED ("
+            "SELECT a.alert_id,farm.legacy_alert_identity(a.alert_id,%s) identity FROM iot.alerts a "
+            "WHERE a.station_id=%s AND a.created_at<=%s AND a.triggered_at<=%s) "
+            "SELECT alert_id,identity FROM eligible WHERE identity IS NOT NULL ORDER BY alert_id LIMIT 10001",
+            (cutoff, station, cutoff, cutoff),
+        )
+    ):
+        if identity:
+            add("LEGACY_ALERT", alert, identity, True)
     if len(rows) > 10000:
         raise ValueError("本地演练清单超过10000项，未截断或写入，请另行准备分批迁移方案")
     return sorted(rows, key=lambda row: (row["kind"], row["resource_id"])), gateways

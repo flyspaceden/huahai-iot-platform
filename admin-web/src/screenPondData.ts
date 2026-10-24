@@ -11,7 +11,15 @@ type LegacyProof={unit_id:string;attribution_basis:'LEGACY_CONFIRMED';historical
 export type ScreenLegacyInspection=LegacyProof&{inspection_id:string;batch_id:string;status:string;finalized_at:string;source_type:string}
 export type ScreenLegacyAdvice=LegacyProof&{advice_id:string;title:string;content:string;severity:string;valid_until:string|null}
 export type ScreenLegacyObservation=LegacyProof&{event_id:string;gateway_id:string;sensor_id:string|null;metric_code:number;value_text:string;unit:string|null;observed_at:string;received_at:string|null;source_type:string;quality:string;station_id:string;organization_id:string;manifest_id:string;test_only:boolean}
-export type ScreenPondSnapshot = ScreenPondFrame & { unit_id: string; unit: ScreenPondOption; retrieved_at: string; observations: Row[]; devices: Row[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; history_channels: PlatformChannel[]; module_status: Record<string,string>; summary: Record<string,number|string|null>; alert_page: PondAlertPage | null; alerts: PondAlert[];inspections:ScreenLegacyInspection[];advice:ScreenLegacyAdvice[];legacy_observations:ScreenLegacyObservation[] }
+export type ScreenLegacyAlert=LegacyProof&{
+ alert_id:string;organization_id:string;station_id:string;alert_type:string;title:string;message:string;
+ metric_code:number|null;severity:'INFO'|'WARNING'|'LOW'|'MEDIUM'|'HIGH'|'CRITICAL';
+ original_status:'OPEN'|'ACKNOWLEDGED'|'RESOLVED'|'SUPPRESSED';triggered_at:string;
+ original_acknowledged_at:string|null;original_resolved_at:string|null;original_suppressed_at:string|null;
+ source_type:string|null;manifest_id:string;manifest_hash:string;cutoff_at:string;archived_at:string;
+ notification_eligible:false;evaluation_state:'PENDING_NEW_OBSERVATION'
+}
+export type ScreenPondSnapshot = ScreenPondFrame & { unit_id: string; unit: ScreenPondOption; retrieved_at: string; observations: Row[]; devices: Row[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; history_channels: PlatformChannel[]; module_status: Record<string,string>; summary: Record<string,number|string|null>; alert_page: PondAlertPage | null; alerts: PondAlert[];inspections:ScreenLegacyInspection[];advice:ScreenLegacyAdvice[];legacy_observations:ScreenLegacyObservation[];legacy_alerts:ScreenLegacyAlert[] }
 export type ScreenPondCritical = ScreenPondFrame & { items: PondAlert[]; has_more: boolean; excluded_unit_id: string | null; module_status: 'OK'|'NO_DATA'|'FORBIDDEN'|'DISABLED' }
 export type ScreenPondIdentity = {point_id:string;gateway_id:string;channel_id:string;metric_code:number;output_unit:string;unregistered_source:boolean;physical_asset_id?:string;asset_id?:string}
 export type ScreenPondSeries = ScreenPondFrame & { unit_id: string; requested_identity:Omit<ScreenPondIdentity,'physical_asset_id'|'asset_id'>&{physical_asset_id:string|null;asset_id:string|null}; items: Row[]; aggregation_method: 'LAST_OBSERVATION_PER_BUCKET'; sampling: 'LAST_OBSERVATION_PER_BUCKET'; aggregated: false; module_status:'OK'|'NO_DATA'|'FORBIDDEN'|'DISABLED'|'NOT_PUBLISHED' }
@@ -42,6 +50,19 @@ export function parseScreenPondSnapshot(value: unknown, expected: ScreenPondFram
  if (!alerts(data.alerts) || data.alerts.some(item=>item.station_id!==expected.station_id || item.unit_id!==unit || item.status!=='ACTIVE')) return invalid()
  const proof=(item:unknown):item is LegacyProof&Row=>row(item)&&item.unit_id===unit&&item.attribution_basis==='LEGACY_CONFIRMED'&&item.historical_only===true&&item.read_only===true&&item.control_eligible===false
  if(!Array.isArray(data.inspections)||data.inspections.length>5000||!data.inspections.every(item=>proof(item)&&screenPondUuid(item.inspection_id)&&screenPondUuid(item.batch_id)&&['PASS','FAIL','INCONCLUSIVE'].includes(String(item.status))&&instant(item.finalized_at)&&typeof item.source_type==='string')||!Array.isArray(data.advice)||data.advice.length>5000||!data.advice.every(item=>proof(item)&&screenPondUuid(item.advice_id)&&typeof item.title==='string'&&typeof item.content==='string'&&typeof item.severity==='string'&&(item.valid_until===null||instant(item.valid_until)))||!Array.isArray(data.legacy_observations)||data.legacy_observations.length>10000||!data.legacy_observations.every(item=>proof(item)&&screenPondUuid(item.event_id)&&screenPondUuid(item.gateway_id)&&(item.sensor_id===null||typeof item.sensor_id==='string')&&Number.isInteger(item.metric_code)&&typeof item.value_text==='string'&&(item.unit===null||typeof item.unit==='string')&&instant(item.observed_at)&&(item.received_at===null||instant(item.received_at))&&typeof item.source_type==='string'&&(item.source_type!=='TEST_GENERATOR'||expected.synthetic_observations_allowed)&&typeof item.quality==='string'&&item.station_id===expected.station_id&&item.organization_id===expected.organization_id&&screenPondUuid(item.manifest_id)&&item.test_only===expected.test_only))return invalid()
+ const historicalStatus=data.module_status.legacy_alerts
+ if(!['OK','NO_DATA','FORBIDDEN','DISABLED','NEEDS_REVIEW','UNAVAILABLE'].includes(String(historicalStatus))||!Array.isArray(data.legacy_alerts)||data.legacy_alerts.length>5000||!data.legacy_alerts.every(item=>
+  proof(item)&&screenPondUuid(item.alert_id)&&item.organization_id===expected.organization_id&&item.station_id===expected.station_id&&
+  ['OPEN','ACKNOWLEDGED','RESOLVED','SUPPRESSED'].includes(String(item.original_status))&&
+  ['INFO','WARNING','LOW','MEDIUM','HIGH','CRITICAL'].includes(String(item.severity))&&
+  ['alert_type','title','message'].every(key=>typeof item[key]==='string')&&
+  (item.metric_code===null||Number.isInteger(item.metric_code))&&(item.source_type===null||typeof item.source_type==='string')&&
+  ['triggered_at','cutoff_at','archived_at'].every(key=>instant(item[key]))&&
+  ['original_acknowledged_at','original_resolved_at','original_suppressed_at'].every(key=>item[key]===null||instant(item[key]))&&
+  screenPondUuid(item.manifest_id)&&typeof item.manifest_hash==='string'&&/^[a-f0-9]{64}$/.test(item.manifest_hash)&&
+  item.notification_eligible===false&&item.evaluation_state==='PENDING_NEW_OBSERVATION'
+ )||new Set(data.legacy_alerts.map(item=>item.alert_id)).size!==data.legacy_alerts.length||
+ historicalStatus==='OK'&&!data.legacy_alerts.length||!['OK','NEEDS_REVIEW'].includes(String(historicalStatus))&&data.legacy_alerts.length)return invalid()
  return value as ScreenPondSnapshot
 }
 export function parseScreenPondCritical(value: unknown, expected: ScreenPondFrame & {items?:ScreenPondOption[]}, excluded: string): ScreenPondCritical {

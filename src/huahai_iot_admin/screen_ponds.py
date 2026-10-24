@@ -7,7 +7,7 @@ import psycopg
 from huahai_iot_farm import alert_presentation, point_profiles, pond_alerts
 from huahai_iot_farm.repository import digest, fail
 
-from . import screen_pond_legacy
+from . import screen_legacy_alerts, screen_pond_legacy
 
 MAX_CHANNELS = 256
 MAX_DEVICES = 2000
@@ -734,6 +734,7 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
         }
         legacy = screen_pond_legacy.read(tx, unit, repository, config, now)
         statuses.update(legacy["module_status"])
+        legacy_alerts, statuses["legacy_alerts"] = screen_legacy_alerts.read(tx, unit, config)
         legacy_observations, statuses["legacy_metrics"] = _legacy_observations(
             tx,
             unit,
@@ -752,6 +753,7 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
             "channels": channels,
             "history_channels": history_channels,
             "legacy_observations": legacy_observations,
+            "legacy_alerts": legacy_alerts,
             "inspections": legacy["inspections"],
             "advice": legacy["advice"],
             "devices": devices,
