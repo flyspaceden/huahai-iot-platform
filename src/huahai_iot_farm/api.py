@@ -2313,6 +2313,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
             )
             if not row:
                 fail()
+            if row.get("route_key", "").startswith("alert-drill-step:"):
+                # 本地演练执行回执只供私有runner重放，公共sync不暴露其上下文。
+                fail()
             authorize_command_receipt(tx, row.get('route_key', ''), row['response'])
             if row.get("route_key", "").startswith("collection:configuration_import:"):
                 from .collection_configuration import authorize_import_receipt

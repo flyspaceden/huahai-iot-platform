@@ -67,9 +67,20 @@ def _requires_forecast(result):
     )
 
 
-def _event(tx, rule, unit, result, action, now, definition, policy):
+def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=None):
     rule_id, unit_id = rule["rule_id"], unit["unit_id"]
-    fingerprint = digest(["company-rule", str(rule_id), str(unit_id), rule["active_version"], False])
+    fingerprint = digest(
+        ["company-rule", str(rule_id), str(unit_id), rule["active_version"], False]
+        if drill is None
+        else [
+            "company-rule-drill",
+            str(drill.manifest.run_id),
+            str(rule_id),
+            str(unit_id),
+            rule["active_version"],
+            True,
+        ]
+    )
     old = tx.one(
         "SELECT * FROM farm.pond_alert_events WHERE organization_id=%s AND fingerprint=%s "
         "AND status='ACTIVE' FOR UPDATE",
@@ -126,13 +137,19 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
                 old["event_id"],
             ),
         )
-        pond_alerts._outbox(tx, old, policy, now)
+        if drill is None:
+            pond_alerts._outbox(tx, old, policy, now)
         return
-    supporting = [item.get('condition') for item in center.supporting_results(result) if item.get('condition')]
-    first = next((leaf for leaf in supporting + center.leaves(definition['condition'])
-                  if pond_alerts.get_metric(leaf.get('metric_code')) is not None))
-    bound = pond_alerts.get_metric(first['metric_code'])
-    metric = {'label': bound.name, 'unit': bound.unit}
+    supporting = [
+        item.get("condition") for item in center.supporting_results(result) if item.get("condition")
+    ]
+    first = next(
+        leaf
+        for leaf in supporting + center.leaves(definition["condition"])
+        if pond_alerts.get_metric(leaf.get("metric_code")) is not None
+    )
+    bound = pond_alerts.get_metric(first["metric_code"])
+    metric = {"label": bound.name, "unit": bound.unit}
     title = f"{unit['base_name']} · {unit.get('code') or unit['name']}号塘 · {definition['title']}"
     evidence = {
         "condition_result": serializable(result),
@@ -151,6 +168,8 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
             if leaf["statistic"] == "DEVIATION_PERCENT"
         ],
     }
+    if drill is not None:
+        evidence["drill"] = drill.metadata()
     event = tx.insert(
         "pond_alert_events",
         {
@@ -174,35 +193,59 @@ def _event(tx, rule, unit, result, action, now, definition, policy):
             "pond_name": unit["name"],
             "title": title,
             "message": title,
-            "source_type": "WEATHER_FORECAST" if kind == "FORECAST" else "DEVICE",
-            "test_only": False,
+            "source_type": (
+                "TEST_GENERATOR"
+                if drill is not None
+                else "WEATHER_FORECAST"
+                if kind == "FORECAST"
+                else "DEVICE"
+            ),
+            "test_only": drill is not None,
             "evidence": Jsonb(evidence),
             "triggered_at": now,
             "observed_at": observed_at,
             "updated_at": now,
         },
     )
-    pond_alerts._outbox(tx, event, policy, now)
+    if drill is None:
+        pond_alerts._outbox(tx, event, policy, now)
 
 
 def evaluate(tx, *, now=None, test_only=False):
-    from .rule_engine import in_time_window, transition
-
     tx.require("iot.alerts.read")
     tx.require("iot.telemetry.read")
     now = pond_alerts._now(now)
     # 正式规则不会把测试事实写入正式状态/事件/发件箱。
     if test_only:
         return {"evaluated_rules": 0, "evaluated_units": 0, "test_only": True, "has_more": False}
+    return _evaluate(tx, now=now)
+
+
+def evaluate_drill(tx, manifest, step):
+    """仅由本地runner传入服务端清单；不接受HTTP采样，不启动发件或控制。"""
+    from .alert_drills import execute
+
+    return execute(
+        tx, manifest, step, lambda context: _evaluate(tx, now=context.step.evaluated_at, drill=context)
+    )
+
+
+def _evaluate(tx, *, now, drill=None):
+    from .rule_engine import in_time_window, transition
+
     center._lock(tx)
-    rules = tx.all(
-        "SELECT * FROM farm.company_alert_rules WHERE organization_id=%s AND status='ENABLED' "
-        "ORDER BY rule_id",
-        (tx.org,),
+    rules = (
+        drill.rules
+        if drill is not None
+        else tx.all(
+            "SELECT * FROM farm.company_alert_rules WHERE organization_id=%s AND status='ENABLED' "
+            "ORDER BY rule_id",
+            (tx.org,),
+        )
     )
     units = {
         str(row["unit_id"]): row
-        for row in center._units(tx)
+        for row in ([drill.unit] if drill is not None else center._units(tx))
         if row["status"] == "ACTIVE" and row.get("station_status", "ACTIVE") == "ACTIVE"
     }
     selected = {}
@@ -236,17 +279,23 @@ def evaluate(tx, *, now=None, test_only=False):
         ):
             duration = max(duration, 172800)
         duration = min(604800, max(duration, 1))
-        rows, truncated = center.observations(tx, unit["unit_id"], now - timedelta(seconds=duration), now)
+        if drill is None:
+            rows, truncated = center.observations(tx, unit["unit_id"], now - timedelta(seconds=duration), now)
+        else:
+            rows, truncated = drill.inputs(now - timedelta(seconds=duration), now), False
         weather_source = (
             alert_weather._source(tx, unit["station_id"], lock=True)
-            if any(
+            if drill is None
+            and any(
                 leaf["source"] != "WATER"
                 for rule in group
                 for leaf in center.leaves(rule["active_definition"]["condition"])
             )
             else None
         )
-        weather_allowed = tx.is_company_permission_owner() or "iot.weather.read" in tx.permissions()
+        weather_allowed = drill is None and (
+            tx.is_company_permission_owner() or "iot.weather.read" in tx.permissions()
+        )
         if weather_allowed and any(
             leaf["source"] == "WEATHER_FORECAST"
             for rule in group
@@ -266,17 +315,25 @@ def evaluate(tx, *, now=None, test_only=False):
             )
             rows.extend(observed["items"])
             weather_truncated = observed["has_more"]
-        settings = tx.one(
-            "SELECT notification_policy FROM farm.pond_alert_settings WHERE organization_id=%s "
-            "AND unit_id=%s",
-            (tx.org, unit["unit_id"]),
+        settings = (
+            None
+            if drill is not None
+            else tx.one(
+                "SELECT notification_policy FROM farm.pond_alert_settings WHERE organization_id=%s "
+                "AND unit_id=%s",
+                (tx.org, unit["unit_id"]),
+            )
         )
         policy = settings["notification_policy"] if settings else {"mode": "ALL_AUTHORIZED"}
         for rule in group:
             definition = rule["active_definition"]
             previous = tx.one(
                 "SELECT * FROM farm.company_alert_rule_states WHERE organization_id=%s AND rule_id=%s "
-                "AND unit_id=%s AND NOT test_only FOR UPDATE",
+                + (
+                    "AND unit_id=%s AND test_only FOR UPDATE"
+                    if drill is not None
+                    else "AND unit_id=%s AND NOT test_only FOR UPDATE"
+                ),
                 (tx.org, rule["rule_id"], unit["unit_id"]),
             )
             applicable, applicability_at = _applicability(tx, unit["unit_id"], definition)
@@ -299,8 +356,13 @@ def evaluate(tx, *, now=None, test_only=False):
                     unit_id=unit["unit_id"],
                     truncated=truncated,
                     baselines=center.rule_baselines(tx, definition),
-                    unavailable_sources=({"WEATHER_OBSERVED"} if weather_truncated else set())
-                    | ({"WEATHER_OBSERVED", "WEATHER_FORECAST"} if not weather_allowed else set()),
+                    unavailable_sources=(
+                        ({"WEATHER_OBSERVED"} if weather_truncated else set())
+                        | ({"WEATHER_OBSERVED", "WEATHER_FORECAST"} if not weather_allowed else set())
+                    )
+                    if drill is None
+                    else set(),
+                    test_only=drill is not None,
                 )
             state = (
                 previous["state"] if previous and previous["rule_version"] == rule["active_version"] else {}
@@ -314,9 +376,12 @@ def evaluate(tx, *, now=None, test_only=False):
                 recovery_seconds=definition["recovery_seconds"],
                 stale_after_seconds=definition["stale_after_seconds"],
             )
+            if drill is not None:
+                state["drill"] = drill.metadata()
+                result["drill"] = drill.metadata()
             tx.execute(
                 "INSERT INTO farm.company_alert_rule_states(organization_id,rule_id,unit_id,rule_version,"
-                "test_only,state,result,evaluated_at) VALUES(%s,%s,%s,%s,false,%s,%s,%s) "
+                "test_only,state,result,evaluated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT(organization_id,rule_id,unit_id,test_only) DO UPDATE SET "
                 "rule_version=excluded.rule_version,"
                 "state=excluded.state,result=excluded.result,evaluated_at=excluded.evaluated_at",
@@ -325,14 +390,20 @@ def evaluate(tx, *, now=None, test_only=False):
                     rule["rule_id"],
                     unit["unit_id"],
                     rule["active_version"],
+                    drill is not None,
                     Jsonb(serializable(state)),
                     Jsonb(serializable(result)),
                     now,
                 ),
             )
             for action in changes:
-                _event(tx, rule, unit, result, action, now, definition, policy)
+                _event(tx, rule, unit, result, action, now, definition, policy, drill=drill)
             if state.get("active") and result["truth"] == "TRUE" and not changes:
-                _event(tx, rule, unit, result, "OPEN", now, definition, policy)
+                _event(tx, rule, unit, result, "OPEN", now, definition, policy, drill=drill)
             count += 1
-    return {"evaluated_rules": count, "evaluated_units": len(selected), "test_only": False, "has_more": False}
+    return {
+        "evaluated_rules": count,
+        "evaluated_units": len(selected),
+        "test_only": drill is not None,
+        "has_more": False,
+    }
