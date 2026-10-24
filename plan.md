@@ -1,6 +1,18 @@
 # 当前工作区计划
 
-## 本地智能预警隔离链与原生续验（最新分层进度）
+## 公开区域天气与小程序原生续验（最新分层进度）
+
+- [x] 按用户授权选阳江平冈公开GCJ02参考点（21.759493／111.903161），复用旧私有Key及腾讯适配器，仅一次now与一次hours24真实请求，[日志／回执](.local/rule-center-dev/regional-weather-reference-20261024/receipt.json)保存2响应，无自动重试、无密钥或请求地址输出。
+- [x] now为AVAILABLE；hours24为PARTIAL，22个未来时点／complete=false，已有点间无gap不代表完整24小时覆盖。预报缺气压／雨量／数值风速／湿度四字段，空气温度不当水温。仅REGIONAL_REFERENCE，不写DB、改五合成基地坐标／标记或绑定后台／小程序；智能worker没有自动拉腾讯。
+- [x] [真实天气结果独立27类核对](.local/rule-center-dev/regional-weather-real-result-independent-review.json)确认2请求／6私密文件、源hash及重解析一致；352内部字符串断言不计成用例，不与7假测相加。实况raw air_pressure尚未核单位／规范化，不称气压预警已接入。
+- [x] 本地演练新原生可视区已观察1条已恢复浅绿与1条活动紧急浅红，[截图及静读审查](.local/rule-center-dev/native-continuation-20261024/drill-native-status-color-static-review.json)保留指定范围。32项状态色检查与独审通过，不扩大为正式提醒、实体手机或整套原生通过。
+- [x] 三页五处纯日期改独立年月日组件，修复原生不动确认改日的源码问题；[作者完整557项＋17自定义脚本](.local/rule-center-dev/date-only-picker-author/receipt.json)与静态102JS／67JSON／54路由／63WXML／68WXSS通过，113定向及新增9是子集，不与557或前547相加；独审确认时区／瞬间、载荷／CAS及原时间控件保持。
+- [x] [日期指定原生回归](.local/rule-center-dev/native-continuation-20261024/root-native-acceptance-20261024.json)：完整编译后不滚动22日确认仍22，滚23后取消日期选择器仍22／end24，未点业务保存；[独立最终同9GET完整JSON](.local/rule-center-dev/native-continuation-20261024/after-remaining-forms-independent-readonly-receipt.json)与before全等，只证实既有版本／历史未变。补色086bf5b／纯日期f296b65均仅本地提交，未上传发布。
+- [ ] 其余4个日期入口、再次重开／整表离页因CUA连续两次30秒超时未观察；剩余移层／显式两点配对、真实基地天气绑定、气象站／探头与时延、实体手机声音／送达分别验收。区域参考两响应不算全链接入，未部署或改原系统。
+
+详见[实现记录第10节](docs/ALERT_RULE_CENTER_LOCAL_IMPLEMENTATION_20261022.md#10-公开区域天气实测原生演练状态与日期窄修)。
+
+## 本地智能预警隔离链与原生续验（前阶段分层记录）
 
 - [x] 新演练入口保留正式`evaluate(test_only=True)`拒写，共用智能worker／DSL／测点投影／transition／事件保存；只在独立合成公司与专库逐阶段运行，无测试采样HTTP、无新迁移或083改写。
 - [x] 正常配置HTTP确认固定基线v2及规则active v2后，[作者29检查／9阶段](.local/rule-center-dev/smart-drill-http-acceptance.json)通过；最终1条test状态、2个测试事件（一恢复、一活动），formal／outbox／raw／weather／gateway均0且before保持。虚拟时间和合成数字不作为现场标准或时延。

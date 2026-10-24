@@ -200,6 +200,8 @@ PC入口为“预警→测点与水层”，手机入口为“我的→预警设
 
 ## 9. 本地智能预警隔离完整链与原生续验
 
+本节保留该次智能链、PC／屏及小程序Bearer验收时点；后续原生演练红绿、日期窄修和公开区域天气实测见第10节，原失败及旧版本证据保持。
+
 ### 智能worker隔离链与安全边界
 
 新增显式`evaluate_drill`与独立只读演练视图，复用现有智能worker评价循环、DSL、测点投影、transition及事件保存。正式`evaluate(test_only=True)`拒写保护保持；没有把旧基础25检查或内存2项拼作本轮真实链路。每轮使用新合成公司／基地／塘／身份，服务端清单绑定run、测点、规则active_version及定义hash；输入有TEST_GENERATOR与test_only双标记，虚拟评价时间明确，不写正式遥测，不伪装DEVICE。仅本地专库显式逐阶段运行，没有启动常驻持续worker或发送服务。
@@ -228,3 +230,34 @@ PC入口为“预警→测点与水层”，手机入口为“我的→预警设
 原生指定保存后窗口再次不可操作：最新System Events窗口数量为0，截图／AX可返回缓存内容，不能据此证明新页面可点击或已登录演练身份。官方自动化9420入口曾以通配地址监听，现已关闭；没有为恢复工具降低网络隔离或修改OS权限。此前未证明点击目标的本地AppleScript／Quartz后备助手已停用，只留审计文本，不继续用它扩大验收结论。[原工作区只读postflight](../.local/rule-center-dev/smart-drill-original-workspaces-postflight.json)确认四个原工作区HEAD／tracked clean及083原摘要保持；本轮只有新本地候选及专库演练，没有原系统或生产环境变更。
 
 下一步在正式电脑工具可操作时核验小程序新演练、日期／时间、移层及显式两点配对等尚未覆盖的原生流程。真实腾讯24小时来源正向绑定／天气事实、现场探头采集与恢复／端到端时延、实体手机前后台／声音及微信送达分别安排；本轮TEST_ONLY无声演练不作为这些层的验收，也不构成上线、微信上传或发布。
+
+## 10. 公开区域天气实测、原生演练状态与日期窄修
+
+### 公开区域参考天气：两次真实请求
+
+用户授权选择阳江平冈的公开坐标做本地天气测试；本次采用[高德公开地点B02960MYNW](https://ditu.amap.com/place/B02960MYNW)，纬度21.759493、经度111.903161，按[高德坐标系说明](https://lbs.amap.com/api/javascript-api-v2/guide/abc/basetype)标记GCJ02。该点只标为`REGIONAL_REFERENCE`，不是用户农场或某塘的真实位置证明，气温也不作为水温。
+
+复用旧私有Key及现有腾讯适配器，独立脚本严格执行一次now、一次hours24；[请求日志](../.local/rule-center-dev/regional-weather-reference-20261024/journal.json)在每次transport前落盘，[真实回执](../.local/rule-center-dev/regional-weather-reference-20261024/receipt.json)记录共2请求，均收到响应，没有自动重试。原始响应经脱敏、规范化结果及收据只归档在0600本地材料中，未输出Key或带Key请求地址。
+
+| 结果层 | 实际可用与限制 |
+| --- | --- |
+| 当前天气 | [规范化实况](../.local/rule-center-dev/regional-weather-reference-20261024/now-normalized.json)为AVAILABLE，返回空气温度、相对湿度、天气文字及更新时间；只证明此公开参考点的本次接口响应。 |
+| 24小时逐小时请求 | [规范化预报](../.local/rule-center-dev/regional-weather-reference-20261024/hours-normalized.json)为PARTIAL，requested_hours=24、available_points=22、complete=false。原回包24个时点中09／10时已过去，规范化保留北京时间11时至次日08时的22个未来时点。返回时点之间has_gaps=false，不代表完整覆盖未来24小时；不补齐另外时点，不把PARTIAL写成完整预报。 |
+| 预报字段 | 数值只有空气温度，另有天气文字、风向及风力文字；气压pressure_hpa、雨量rainfall_mm、数值风速wind_speed_ms、预报湿度humidity_pct明确缺失。实况湿度可用与预报湿度缺失分开，风力文字不换算成数值风速。实况原始回包另有air_pressure，但单位尚未核实且未规范化，不作为已接入气压或预警可用。规则仍按明确的来源／覆盖／字段要求判断，不以空缺填0。 |
+| 业务接入 | 脚本不连接数据库、不修改五个合成基地的TEST_ONLY标记或坐标、不建来源／预报批次、不发送通知或设备指令。新8960尚未注入天气provider／坐标证明，后台与小程序尚未接到基地天气；既有智能worker只消费已保存批次，不自动拉腾讯。本次standalone结果不算基地绑定或预警全链通过。 |
+
+[真实结果独立只读复核](../.local/rule-center-dev/regional-weather-real-result-independent-review.json)完成27类核对，确认2请求、6份私密归档、源hash、脱敏及原响应重解析与规范化一致；352个内部逐字符串断言归并到上述类别，不当作测试数量，也不与7项假transport测试相加。审查者未再次外呼、读取旧Key或操作数据库／GUI。
+
+### 小程序原生演练红绿状态
+
+主任务已在微信开发者工具实际进入本地只读演练，phase8的两条事件在同一可视区显示：已恢复为浅绿，活动紧急为浅红，见[新原生截图](../.local/rule-center-dev/native-continuation-20261024/drill-native-events-red-green.png)和[对应页面文本](../.local/rule-center-dev/native-continuation-20261024/drill-native-page-after-color.txt)。[截图／文本独立静读](../.local/rule-center-dev/native-continuation-20261024/drill-native-status-color-static-review.json)确认此指定外观；审查者没有独立操作编译器或实体手机。早先两卡同绿及functionalPages热更新错误截图保留为前阶段，不用于新颜色通过结论。
+
+[状态色窄修作者32项](../.local/rule-center-dev/alert-drill-status-color-author/receipt.json)与[独审](../.local/rule-center-dev/alert-drill-status-color-independent-review.json)分别记录派生状态及已有样式复用。演练仍无声、无订阅／mute／控制动作，不改正式预警轮询、权限或事件事实；不扩大为真实手机提醒或全套小程序原生验收。
+
+### 日期组件修复：源码与指定原生场景通过
+
+原生基线日期曾复现“不滚动直接确认，22日变成其他日期”，原失败截图／输入草稿与未提交回读保留。现在三个页面的五处纯日期入口改用独立年月日multiSelector，日期按日历值处理；原时间控件、时区／瞬间、DATE_ONLY载荷、权限／CAS及业务JS保持。日期取消、无变化确认、月底／闰年、空日期定位、过期回调和禁用状态已做定向检查。
+
+[日期修复作者回执](../.local/rule-center-dev/date-only-picker-author/receipt.json)实际完整结果是557项node:test通过，另17个自定义assert脚本完成；定向113项与新增9项是相关子集，不与557或前版547相加。静态check为102JS／67JSON／54路由／63WXML／68WXSS。[独审](../.local/rule-center-dev/date-only-picker-independent-review.json)确认原时间／业务合同保留并独立跑113项及原有时间断言；没有重跑557全套或代操作原生控件。
+
+日期修复后已完成指定原生回归：[root验收回执](../.local/rule-center-dev/native-continuation-20261024/root-native-acceptance-20261024.json)记录完整编译后，22日不滚动直接确认仍22；滚到23后取消日期选择器，表单仍22／结束日24，未点击业务保存。其余4处纯日期调用者、选择器再次重开重置及整张表单离页因CUA连续两次30秒超时未观察，继续保留缺口。[最终独立只读核对](../.local/rule-center-dev/native-continuation-20261024/after-remaining-forms-independent-readonly-receipt.json)的同9次业务GET完整JSON与before完全一致，只证明既有版本／历史未变，不证明整张表单已取消或离页。小程序补色086bf5b、纯日期f296b65为本地提交，没有上传发布。下一步仍分别完成剩余日期／移层／显式两点配对原生流程，以及真实基地坐标证明与天气来源绑定、气象站／水质探头输入和时延、实体手机声音／送达；公开区域参考成功不替代这些验收，未上线或修改原系统。
