@@ -11,7 +11,7 @@ type Company = { organization_id: string; name: string }
 type Owner = { user_id: string; display_name: string; state: 'ACTIVE' | 'REVOKED'; version: number }
 type IamPermissions = PermissionState & { user_id: string; organization_id: string; surface_mode: 'BACKEND_AND_SCREEN' | 'SCREEN_ONLY' }
 const items = <T,>(value: T[] | { items: T[] }) => Array.isArray(value) ? value : value.items
-export default function IamFunctionPermissions() {
+export default function IamFunctionPermissions({ onPendingChange }: { onPendingChange?: (pending: boolean) => void } = {}) {
   const [ownerCompanies, setOwnerCompanies] = useState<string[]>([]), [platformAdmin, setPlatformAdmin] = useState(false), [catalog, setCatalog] = useState<ActionPermission[]>([]), [companies, setCompanies] = useState<Company[]>([]), [users, setUsers] = useState<User[]>([])
   const [userQuery, setUserQuery] = useState(''), [userPage, setUserPage] = useState(0), [section, setSection] = useState<'actions' | 'owners'>('actions'), [owners, setOwners] = useState<Owner[]>([]), [ownerReason, setOwnerReason] = useState(''), [ownerBusy, setOwnerBusy] = useState(false), [ownerAuthorized, setOwnerAuthorized] = useState(false)
   const ownerLock = useRef(false), ownerCommand = useRef({ body: '', id: crypto.randomUUID() })
@@ -19,6 +19,9 @@ export default function IamFunctionPermissions() {
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(true)
   const sequence = useRef(0), abort = useRef<AbortController | null>(null)
   const [permissionPending, setPermissionPending] = useState(false), [permissionMutationPending, setPermissionMutationPending] = useState(false)
+  const pendingCallback = useRef(onPendingChange); pendingCallback.current = onPendingChange
+  useEffect(() => { pendingCallback.current?.(permissionPending || ownerBusy) }, [permissionPending, ownerBusy])
+  useEffect(() => () => { pendingCallback.current?.(false) }, [])
   useEffect(() => {
     const controller = new AbortController(); setLoading(true)
     Promise.all([request<ActionPermission[] | { items: ActionPermission[] }>('/function-permissions', { signal: controller.signal }), getCollection<Company>('/organizations'), request<{ roles: string[]; function_access?: FunctionAccess }>('/me', { signal: controller.signal })]).then(([permissions, organizations, me]) => { if (!controller.signal.aborted) { setPlatformAdmin(me.roles?.includes('PLATFORM_SUPER_ADMIN') ?? false); setOwnerCompanies(me.function_access?.organization_permissions?.filter(item => item.is_company_permission_owner).map(item => item.organization_id) ?? (me.function_access?.is_company_permission_owner && me.function_access.organization_id ? [me.function_access.organization_id] : [])); setCatalog(items(permissions)); setCompanies(organizations) } }).catch(reason => { if (!controller.signal.aborted) setError(farmError(reason)) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })

@@ -130,7 +130,7 @@ it('成功状态却缺少保存回执时仍锁定原操作，不把可能已生�
 })
 
 it('公司设置结果未知时不能从父工作台切页、切公司或刷新，成功后恢复操作', async () => {
-  let attempts = 0; const sent: unknown[] = []
+  const parentPending = vi.fn(); let attempts = 0; const sent: unknown[] = []
   handle = (path, init) => {
     if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return response({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: [...bootstrap.member.permissions, 'members.read', 'members.permission_manage', 'company.directory.update'] } })
     if (path.endsWith('/directory-settings')) {
@@ -139,8 +139,8 @@ it('公司设置结果未知时不能从父工作台切页、切公司或刷新�
     }
     return undefined
   }
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '公司与成员' })); fireEvent.click(await screen.findByLabelText('公开公司并接受加入申请')); fireEvent.change(screen.getByLabelText('公司公开简介'), { target: { value: '关闭申请' } }); fireEvent.click(screen.getByRole('button', { name: '保存公开申请设置' })); await screen.findByRole('button', { name: '用原操作重试公开设置' })
-  expect(screen.getByRole('button', { name: '批次与作业' })).toBeDisabled(); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByLabelText('当前公司')).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: '用原操作重试公开设置' })); await screen.findByText('公开申请设置已保存。'); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(screen.getByRole('button', { name: '批次与作业' })).toBeEnabled())
+  render(<FarmWorkspace onPendingChange={parentPending} />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '公司与成员' })); fireEvent.click(await screen.findByLabelText('公开公司并接受加入申请')); fireEvent.change(screen.getByLabelText('公司公开简介'), { target: { value: '关闭申请' } }); fireEvent.click(screen.getByRole('button', { name: '保存公开申请设置' })); await screen.findByRole('button', { name: '用原操作重试公开设置' })
+  expect(parentPending).toHaveBeenLastCalledWith(true); expect(screen.getByRole('button', { name: '批次与作业' })).toBeDisabled(); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByLabelText('当前公司')).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: '用原操作重试公开设置' })); await screen.findByText('公开申请设置已保存。'); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(screen.getByRole('button', { name: '批次与作业' })).toBeEnabled()); expect(parentPending).toHaveBeenLastCalledWith(false)
 })
 
 it('仅投喂权限使用本塘专用来源名称批号，不请求仓库或采购目录', async () => {
@@ -151,4 +151,41 @@ it('仅投喂权限使用本塘专用来源名称批号，不请求仓库或采�
 it('专用来源接口回错塘时拒绝使用，不把其他塘的来源拿来投喂', async () => {
   handle = path => path.includes('/production/feed-sources?') ? feedPage([direct], 'pond-c') : undefined
   const form = await open('批次与作业', '记录实际投喂'); await form.findByRole('option', { name: '海湾基地 / 一组 / 1号塘' }); fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-a' } }); await form.findByText('来源所属塘口未确认，请重新读取。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(posts).toHaveLength(0)
+})
+
+it('另一域保存触发父bootstrap失权时仍挂载未知负责人操作，恢复同身份权限后原命令重试', async () => {
+  let owner = true, reviewerWrites = 0, directoryVersion = 3
+  const bodies: Record<string, unknown>[] = [], parentPending = vi.fn()
+  const permissions = [...bootstrap.member.permissions, 'members.read', 'members.permission_manage', 'members.reviewer_manage', 'company.directory.update']
+  handle = (path, init) => {
+    const base = path.split('?')[0]
+    if (base.endsWith('/bootstrap') && path.includes('/organizations/')) return response({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: owner, permissions: owner ? permissions : [] } })
+    if (base.endsWith('/members')) return page([{ user_id: 'a', display_name: '张三', status: 'ACTIVE' }, { user_id: 'b', display_name: '李四', status: 'ACTIVE' }])
+    if (base.endsWith('/reviewers')) {
+      if (init.method === 'PUT') { bodies.push(JSON.parse(String(init.body))); reviewerWrites++; return reviewerWrites === 1 ? response({ reason_code: 'HTTP_503', message: '上次结果未知' }, 503) : response({ user_ids: bodies[0].user_ids }) }
+      return page([{ user_id: 'a' }])
+    }
+    if (base.endsWith('/directory-settings')) {
+      if (init.method === 'PATCH') { owner = false; directoryVersion++; return response({ organization_id: company, version: directoryVersion, public_join_enabled: false, public_summary: '关闭申请' }) }
+      return response({ organization_id: company, version: directoryVersion, public_join_enabled: directoryVersion === 3, public_summary: directoryVersion === 3 ? '原简介' : '关闭申请' })
+    }
+    return undefined
+  }
+  render(<FarmWorkspace onPendingChange={parentPending} />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '公司与成员' })); fireEvent.click(await screen.findByRole('checkbox', { name: '李四' })); fireEvent.click(screen.getByRole('button', { name: '保存复核负责人' })); await screen.findByRole('button', { name: '用原操作重试负责人设置' })
+  fireEvent.click(screen.getByLabelText('公开公司并接受加入申请')); fireEvent.change(screen.getByLabelText('公司公开简介'), { target: { value: '关闭申请' } }); fireEvent.click(screen.getByRole('button', { name: '保存公开申请设置' }))
+  await screen.findByRole('button', { name: '重新读取负责人权限' }); expect(screen.getByRole('checkbox', { name: '李四' })).toBeChecked(); expect(screen.getByRole('button', { name: '用原操作重试负责人设置' })).toBeDisabled(); expect(screen.getByRole('button', { name: '放弃负责人修改' })).toBeDisabled(); expect(screen.getByLabelText('当前公司')).toBeDisabled(); expect(parentPending).toHaveBeenLastCalledWith(true); expect(reviewerWrites).toBe(1)
+  fireEvent.click(screen.getByRole('button', { name: '重新读取负责人权限' })); await screen.findByText('当前账号没有此项设置权限，原内容已保留。'); expect(screen.getByRole('button', { name: '用原操作重试负责人设置' })).toBeDisabled()
+  owner = true; fireEvent.click(screen.getByRole('button', { name: '重新读取负责人权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '用原操作重试负责人设置' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '用原操作重试负责人设置' })); await screen.findByText('复核负责人已保存。'); expect(bodies).toHaveLength(2); expect(bodies[1]).toEqual(bodies[0]); await waitFor(() => expect(parentPending).toHaveBeenLastCalledWith(false))
+})
+
+it('库存只读人员保留查看列表，不显示没有可选类型的仓库写入口', async () => {
+  handle = path => path.endsWith('/bootstrap') && path.includes('/organizations/') ? response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['inventory.read'] } }) : undefined
+  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' }))
+  expect(screen.queryByRole('button', { name: '记录仓库单据' })).not.toBeInTheDocument(); expect(screen.queryByRole('dialog', { name: '记录仓库单据' })).not.toBeInTheDocument(); await waitFor(() => expect(paths.some(path => path.split('?')[0].endsWith('/inventory/balances'))).toBe(true)); expect(posts).toHaveLength(0)
+})
+
+it.each([['purchase', 'PURCHASE'], ['issue', 'ISSUE'], ['return', 'RETURN'], ['transfer', 'TRANSFER']])('仅有inventory.%s写职责时仍保留原入口，类型不扩展到其他操作', async (permission, type) => {
+  handle = path => path.endsWith('/bootstrap') && path.includes('/organizations/') ? response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['inventory.' + permission] }, warehouses: [], feed_lots: [], feed_products: [] }) : undefined
+  const form = await open('饲料与仓库', '记录仓库单据'), types = within(form.getByLabelText('单据类型')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)
+  expect(types).toEqual(['', type]); expect(posts).toHaveLength(0)
 })

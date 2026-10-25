@@ -93,8 +93,8 @@ function permissionFixture(onWrite?: (receipt: Record<string, unknown>, attempt:
   return writes
 }
 
-async function openPermissions() {
-  render(<IamFunctionPermissions />); await screen.findByRole('option', { name: '公司甲' })
+async function openPermissions(onPendingChange?: (pending: boolean) => void) {
+  render(<IamFunctionPermissions onPendingChange={onPendingChange} />); await screen.findByRole('option', { name: '公司甲' })
   fireEvent.change(screen.getByLabelText('权限所属公司'), { target: { value: 'company-a' } }); const row = (await screen.findByText('张三')).closest('tr')!
   fireEvent.click(row.querySelector('button')!); await screen.findByLabelText('可进入的界面')
 }
@@ -109,12 +109,12 @@ it('IAM未保存编辑锁关闭与切公司／人员，仍可填原因；明确�
 })
 
 it('IAM未知权限写入不能ESC或换公司／人员，界面和原因冻结，重试仍是原body及UUID', async () => {
-  const writes = permissionFixture((receipt, attempt) => { if (attempt === 1) throw new Error('连接中断'); return response(receipt) }); await openPermissions()
+  const pending = vi.fn(), writes = permissionFixture((receipt, attempt) => { if (attempt === 1) throw new Error('连接中断'); return response(receipt) }); await openPermissions(pending)
   fireEvent.change(screen.getByLabelText('可进入的界面'), { target: { value: 'SCREEN_ONLY' } }); fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '原始操作原因' } }); fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
-  const retry = await screen.findByRole('button', { name: '用原操作重试权限' })
+  const retry = await screen.findByRole('button', { name: '用原操作重试权限' }); expect(pending).toHaveBeenLastCalledWith(true)
   expect(screen.getByLabelText('可进入的界面')).toBeDisabled(); expect(screen.getByLabelText('权限变更原因')).toBeDisabled(); expect(screen.getByRole('button', { name: '放弃未保存权限' })).toBeDisabled(); expect(screen.getByLabelText('权限所属公司')).toBeDisabled()
   fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
-  fireEvent.click(retry); await screen.findByText('功能权限已保存；实际可用资源仍以公司和基地范围为准。'); expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]); expect(writes[1].path).toContain('/company-a/users/a/function-permissions')
+  fireEvent.click(retry); await screen.findByText('功能权限已保存；实际可用资源仍以公司和基地范围为准。'); expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]); expect(writes[1].path).toContain('/company-a/users/a/function-permissions'); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
 })
 
 it.each([{ user_id: 'b' }, { organization_id: 'company-b' }, { version: 1 }, { surface_mode: 'BACKEND_AND_SCREEN' }, { grants: [] }, { grants: [{ permission_code: 'sensor:update', allowed: true }, { permission_code: 'sensor:update', allowed: true }] }, { effective_permissions: [1] }])('IAM不匹配回执保持原操作，不把错误目标／权限当成功%j', async patch => {
@@ -125,6 +125,25 @@ it.each([{ user_id: 'b' }, { organization_id: 'company-b' }, { version: 1 }, { s
 
 it('IAM空原因在本地校验，不发请求也不锁成未知，补填后可以正常保存', async () => {
   const writes = permissionFixture(); await openPermissions(); fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
-  await screen.findByText('请填写权限变更原因。'); expect(writes).toHaveLength(0); expect(screen.getByLabelText('权限变更原因')).toBeEnabled(); expect(screen.queryByRole('button', { name: '用原操作重试权限' })).not.toBeInTheDocument()
+  await screen.findByText('请填写权限变更原因。'); expect(writes).toHaveLength(0); await waitFor(() => expect(screen.getByLabelText('权限变更原因')).toBeEnabled()); expect(screen.queryByRole('button', { name: '用原操作重试权限' })).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '现已核对原因' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' })); await screen.findByText('功能权限已保存；实际可用资源仍以公司和基地范围为准。'); expect(writes).toHaveLength(1)
+})
+
+it('最高负责人关系提交期间向外层报告待保存，成功后解除，不改变关系写入', async () => {
+  let finish!: (response: Response) => void
+  const pending = vi.fn(), writes: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/auth/session/bootstrap')) return response({ csrf_token: 'csrf' })
+    if (path.endsWith('/function-permissions')) return response({ items: [] })
+    if (path.includes('/organizations?')) return response([{ organization_id: 'company', name: '授权公司' }])
+    if (path.endsWith('/me')) return response({ roles: ['VIEWER'], function_access: { organization_id: 'company', is_company_permission_owner: true } })
+    if (path.includes('/function-users?')) return response({ items: [{ user_id: 'next', display_name: '接任负责人', login_name: 'next' }] })
+    if (path.endsWith('/permission-owners')) return response({ items: [] })
+    if (init.method === 'PUT') { writes.push(JSON.parse(String(init.body))); return new Promise<Response>(resolve => { finish = resolve }) }
+    return response({ items: [] })
+  }))
+  const view = render(<IamFunctionPermissions onPendingChange={pending} />)
+  await screen.findByRole('option', { name: '授权公司' }); fireEvent.change(screen.getByLabelText('权限所属公司'), { target: { value: 'company' } }); await screen.findByText('接任负责人'); fireEvent.click(screen.getByRole('button', { name: '公司最高负责人' })); fireEvent.change(screen.getByLabelText('任命或撤销原因'), { target: { value: '本地交接' } }); fireEvent.click(screen.getByRole('button', { name: '任命最高负责人' }))
+  await waitFor(() => expect(pending).toHaveBeenLastCalledWith(true)); finish(response({ state: 'ACTIVE' })); await screen.findByText('公司最高负责人关系已更新；人员功能权限与资源范围分别保留。'); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false)); expect(writes).toEqual([{ client_command_id: expect.any(String), expected_version: 0, state: 'ACTIVE', reason: '本地交接' }])
+  view.unmount(); expect(pending).toHaveBeenLastCalledWith(false)
 })

@@ -716,3 +716,39 @@ it('公司目录在身份重登录重挂载后丢弃旧分页，不覆盖新身�
   expect(screen.queryByRole('option', { name: '迟到旧公司' })).not.toBeInTheDocument()
   expect(pageRequests.some(url => url.searchParams.get('cursor') === 'old-page-3')).toBe(false)
 })
+
+it('无结构或库存读取权的投喂详情采用已授权行塘名，按feeds逐行显示原精度公斤，不显示鱼数量或合计', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'production.feed', 'records.review'], is_reviewer: true }, units: [], warehouses: [], feed_lots: [] })
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'feed', event_type: 'FEED', unit_id: 'pond-a', unit_name: '塘A-同组' }], has_more: false })
+    if (path.endsWith('/records/feed')) return data({ record: { record_id: 'feed', record_kind: 'FEED', original_author_name: '仅投喂员工' }, current_revision: { operation: 'CREATE' }, revision: 1, review_status: 'PENDING', allowed_actions: ['REVIEW'], payload: { event_type: 'FEED', count: null, weight_kg: null, measurement_basis: 'REPORTED', note: '投喂离线补传验收', feeds: [{ lot_id: 'hidden-feed-a', quantity_kg: '2.000' }, { lot_id: 'hidden-feed-b', quantity_kg: '3.125' }] }, production_lines: [{ unit_id: 'pond-a', unit_name: '塘A-同组', count_value: null, direction: 'OBSERVATION' }], inventory_lines: [] })
+    return original(path, init)
+  }))
+  await selectCompany(); expect(await within(screen.getByRole('region', { name: '最近作业' })).findByText('塘A-同组')).toBeVisible(); expect(screen.getByRole('region', { name: '最近作业' })).not.toHaveTextContent('pond-a'); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); const major = await screen.findByRole('region', { name: '作业主要信息' }), rows = within(major).getAllByRole('listitem')
+  expect(major).toHaveTextContent('塘A-同组'); expect(major).toHaveTextContent('投喂离线补传验收'); expect(rows).toHaveLength(2); expect(rows[0]).toHaveTextContent('实际投喂（公斤）2.000'); expect(rows[1]).toHaveTextContent('实际投喂（公斤）3.125')
+  expect(major).not.toHaveTextContent('未报数量'); expect(major).not.toHaveTextContent('5.125'); expect(major).not.toHaveTextContent('名称未提供'); expect(major).not.toHaveTextContent('hidden-feed'); expect(within(major).queryByText('方向', { exact: true })).not.toBeInTheDocument()
+  expect(calls.some(call => /\/(units|warehouses|feed-lots)(\?|$)/.test(call.path))).toBe(false); expect(screen.getByRole('region', { name: '事后复核' })).toBeVisible()
+})
+
+it.each([null, '0'])('投喂明细公斤=%s时分别显示未报或真实零，不从鱼数量补值', async quantity => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'feed-quantity', event_type: 'FEED' }], has_more: false })
+    if (path.endsWith('/records/feed-quantity')) return data({ record: { record_id: 'feed-quantity', record_kind: 'FEED' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { event_type: 'FEED', count: '99', feeds: [{ quantity_kg: quantity }] }, production_lines: [], inventory_lines: [] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); const major = await screen.findByRole('region', { name: '作业主要信息' }), row = within(major).getByRole('listitem')
+  expect(row).toHaveTextContent(quantity === null ? '实际投喂（公斤）未报公斤' : '实际投喂（公斤）0'); expect(major).not.toHaveTextContent('99'); if (quantity === null) expect(row).not.toHaveTextContent('公斤）0')
+})
+
+it('没有feeds的投喂版本明确缺少明细，不假定为零或用生产行观察数量代替', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'feed-missing', event_type: 'FEED' }], has_more: false })
+    if (path.endsWith('/records/feed-missing')) return data({ record: { record_id: 'feed-missing', record_kind: 'FEED' }, current_revision: { operation: 'VOID' }, revision: 2, allowed_actions: [], payload: null, production_lines: [{ unit_id: 'pond-a', unit_name: '塘A', direction: 'OBSERVATION', count_value: null }], inventory_lines: [] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); const major = await screen.findByRole('region', { name: '作业主要信息' })
+  expect(major).toHaveTextContent('本版本未提供投喂明细'); expect(major).toHaveTextContent('已撤销'); expect(major).not.toHaveTextContent('未报数量'); expect(within(major).queryAllByRole('listitem')).toHaveLength(0)
+})
