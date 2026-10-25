@@ -27,3 +27,30 @@ it('接入单会话的查询与每个后续动作也必须携带当前塘，原b
 it('撤权事件同一批次内到达时已同步阻断旧读→写链，不等下一次React渲染',async()=>{let finish!:(v:unknown)=>void;function Chain(){const p=usePondApi();return<button onClick={()=>{void(async()=>{await p.read('/gateways/g/configuration');await p.mutate('/gateways/g/configuration','POST',{desired:{},expected_revision:1},{idempotencyKey:'held'})})().catch(()=>{})}}>连续写</button>}api.read.mockImplementation(path=>String(path).startsWith('/ponds?')?Promise.resolve(directory):String(path).startsWith('/ponds/')?Promise.resolve(gatewayPacket()):new Promise(resolve=>{finish=resolve}));window.history.replaceState({},'','/?unit_id='+ids.a);render(<AdminPondScope station={station} operation="gateways" account={owner}>{()=> <Chain/>}</AdminPondScope>);await waitFor(()=>expect(screen.getByLabelText('当前塘口')).toHaveValue(ids.a));fireEvent.click(screen.getByText('连续写'));await waitFor(()=>expect(finish).toBeTypeOf('function'));await act(async()=>{window.dispatchEvent(new Event('huahai-permissions-changed'));finish({desired_revision:1});await Promise.resolve()});expect(api.mutate).not.toHaveBeenCalled()})
 
 it('093最小关系目录按功能证明读取，不假填采样状态；完整盒子目录仍严格要求状态',()=>{const minimal=gatewayPacket('sensors'),result=parsePondGateways(minimal,units[0] as never,station,'sensors')[0];expect(result.assignmentState).toBeUndefined();expect(result.status).toBe('需关注');expect(result.controlEligible).toBe(false);expect(()=>parsePondGateways(minimal,units[0] as never,station,'gateways')).toThrow();expect(()=>parsePondGateways({...minimal,minimal_relation:false},units[0] as never,station,'sensors')).toThrow();expect(()=>parsePondGateways({...gatewayPacket(),items:minimal.items},units[0] as never,station,'gateways')).toThrow();expect(parsePondGateways(gatewayPacket('sensor_create'),units[0] as never,station,'sensor_create')[0].assignmentState).toBeUndefined()})
+
+it('合法空编号塘保留null并按已有塘名手选，撤权仍清除范围',async()=>{
+ const unnamedCode={...units[0],code:null,name:'未编塘号的塘'}
+ api.read.mockResolvedValue({...directory,items:[unnamedCode]})
+ render(<AdminPondScope station={station} operation="telemetry" account={owner}>{value=><output data-testid="null-code-scope">{value.unit?JSON.stringify({unit_id:value.unit.unit_id,code:value.unit.code,name:value.unit.name}):''}</output>}</AdminPondScope>)
+ await screen.findByRole('option',{name:'未编塘号的塘'})
+ expect(screen.getByLabelText('当前塘口')).toHaveValue('')
+ fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:ids.a}})
+ expect(screen.getByTestId('null-code-scope')).toHaveTextContent(JSON.stringify({unit_id:ids.a,code:null,name:'未编塘号的塘'}))
+ expect(api.read).toHaveBeenCalledTimes(1)
+ act(()=>window.dispatchEvent(new Event('huahai-permissions-changed')))
+ expect(screen.getByLabelText('当前塘口')).toBeDisabled()
+ expect(screen.getByTestId('null-code-scope')).toBeEmptyDOMElement()
+})
+it('目录仅兼容显式null编号，缺字段和非字符串编号仍拒绝',()=>{
+ const payload={...directory,items:[{...units[0],code:null}]}
+ expect(parsePonds(payload,station)[0].code).toBeNull()
+ expect(payload.items[0].code).toBeNull()
+ for(const code of [undefined,35,false,{}])expect(()=>parsePonds({...payload,items:[{...payload.items[0],code}]},station)).toThrow()
+})
+it('空编号不能绕过塘身份、公司、基地、状态、完整目录及重复校验',()=>{
+ const unit={...units[0],code:null}
+ for(const change of [{unit_id:'invalid'},{organization_id:ids.baseB},{station_id:ids.baseB},{status:'UNKNOWN'}])expect(()=>parsePonds({...directory,items:[{...unit,...change}]},station)).toThrow()
+ expect(()=>parsePonds({...directory,items:[unit,unit]},station)).toThrow()
+ expect(()=>parsePonds({...directory,items:[unit],read_only:false},station)).toThrow()
+ expect(()=>parsePonds({...directory,items:[unit],has_more:true},station)).toThrow()
+})
