@@ -1484,14 +1484,16 @@ RETURNING *""",
     ):
         def get(tx):
             scope, params = tx.scope_sql("unit", "u")
+            primary_scope, primary_params = tx.scope_sql("unit", "primary_u")
             return items(
                 tx.page(
-                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AS unit_id,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
+                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AS unit_id,primary_u.name AS unit_name,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
                 FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=r.revision_id
+                LEFT JOIN farm.production_units primary_u ON primary_u.unit_id=coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AND primary_u.organization_id=b.organization_id AND ({primary_scope})
                 JOIN farm.production_record_locations l ON l.revision_id=r.revision_id
                 JOIN farm.production_units u ON u.unit_id=l.unit_id WHERE b.organization_id=%s AND ({scope})
                 AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::text IS NULL OR e.event_type=%s) ORDER BY r.occurred_at DESC LIMIT 200""",
-                    (tx.org, *params, unit_id, unit_id, event_type, event_type),
+                    (*primary_params, tx.org, *params, unit_id, unit_id, event_type, event_type),
                 )
             )
 
@@ -2484,11 +2486,16 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
                 from .collection_service import authorize_receipt
 
                 authorize_receipt(tx, row["response"], row["route_key"])
+            own_production_action = (
+                row.get("route_key") == "production/events"
+                and "production.read" not in tx.permissions()
+            )
             for record in tx.all(
                 "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                 (row["receipt_id"],),
             ):
-                tx.record(record["record_id"])
+                # 本人作业回执沿原动作、提交者及塘授权核对，不开放生产详情。
+                tx.record(record["record_id"], edit=own_production_action)
             return {**row["response"], "replayed": True}
 
         return run(request, organization_id, get)

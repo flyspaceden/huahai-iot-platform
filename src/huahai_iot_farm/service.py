@@ -418,7 +418,8 @@ reviewed_at DESC""",
             "reviews": reviews,
             "allowed_actions": allowed,
             "production_lines": tx.all(
-                """SELECT l.*,g.name AS frozen_group_name FROM farm.production_record_locations l
+                """SELECT l.*,u.name AS unit_name,g.name AS frozen_group_name FROM farm.production_record_locations l
+                LEFT JOIN farm.production_units u ON u.unit_id=l.unit_id AND u.organization_id=l.organization_id
                 LEFT JOIN farm.management_groups g ON g.group_id=l.frozen_group_id AND g.organization_id=l.organization_id
                 WHERE l.revision_id=%s""", (revision["revision_id"],)
             ),
