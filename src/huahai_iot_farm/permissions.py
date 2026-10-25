@@ -350,6 +350,8 @@ def route_permission(path, method):
         return None
     if resource == "production" and p[1:] in [["feed-sources"], ["feed-unit-options"]]:
         return "production.feed"
+    if resource == "production" and p[1:] in [["supplement-options"], ["supplement-unit-options"]]:
+        return "production.supplement"
     if resource in {"batches", "production"}:
         return "production.read" if not write else None
     if resource == "review-queue":

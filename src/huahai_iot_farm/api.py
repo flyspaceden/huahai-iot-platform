@@ -940,6 +940,7 @@ status='ACTIVE',role_code=EXCLUDED.role_code,scope_mode='SCOPED',version=company
                         "UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from) WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now())",
                         (tx.org, approved_member["membership_id"]),
                     )
+                    return {**row, "membership_id": approved_member["membership_id"]}
                 return row
 
             return tx.command(f"decide:{request_id}", body, update)
@@ -959,6 +960,25 @@ USING(user_id) WHERE m.organization_id=%s ORDER BY m.joined_at""",
                     (tx.org,),
                 )
             )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/members/{membership_id}")
+    def member_get(request: Request, organization_id: UUID, membership_id: UUID):
+        def get(tx):
+            tx.require("members.read")
+            tx.admin()
+            row = tx.one(
+                """SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
+                    CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
+                    ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m
+                    JOIN farm.business_users u USING(user_id)
+                    WHERE m.organization_id=%s AND m.membership_id=%s""",
+                (tx.org, membership_id),
+            )
+            if not row:
+                fail()
+            return row
 
         return run(request, organization_id, get)
 
@@ -1112,6 +1132,9 @@ membership_id=%s AND version=%s RETURNING *""",
                 return {
                     "membership_id": membership_id,
                     "version": member["version"],
+                    "applied_scopes": [
+                        scope.model_dump(mode="json", exclude_unset=True) for scope in body.scopes
+                    ],
                     "scopes": tx.all(
                         "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)",
                         (tx.org, membership_id),
@@ -1474,29 +1497,67 @@ RETURNING *""",
 
         return run(request, organization_id, get)
 
+    def production_unit_options(tx, permission):
+        tx.membership()
+        tx.require(permission)
+        scope, params = tx.scope_sql("unit", "u")
+        rows = tx.page(
+            f"""SELECT u.unit_id,u.name,u.station_id,s.name AS station_name,u.group_id,
+                g.name AS group_name,u.unit_type,u.status,t.business_timezone
+            FROM farm.production_units u
+            JOIN iot.stations s ON s.station_id=u.station_id AND s.organization_id=u.organization_id
+            JOIN farm.management_groups g ON g.group_id=u.group_id AND g.organization_id=u.organization_id
+            LEFT JOIN farm.site_settings t ON t.station_id=u.station_id
+                AND t.organization_id=u.organization_id
+            WHERE u.organization_id=%s AND ({scope}) ORDER BY u.unit_id""",
+            (tx.org, *params), id_key="unit_id",
+        )
+        required = {"unit_id", "name", "station_id", "station_name", "group_id", "group_name",
+                    "unit_type", "status", "business_timezone"}
+        mandatory = required - {"business_timezone"}
+        if any(set(row) != required or any(row[name] is None for name in mandatory) for row in rows):
+            fail("RESPONSE_INVALID", "作业塘口目录未完整读取，请重试", 503)
+        return items(rows)
+
     @router.get(ORG_PATH + "/production/feed-unit-options")
     def feed_unit_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: production_unit_options(tx, "production.feed"))
+
+    @router.get(ORG_PATH + "/production/supplement-unit-options")
+    def supplement_unit_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: production_unit_options(tx, "production.supplement"))
+
+    @router.get(ORG_PATH + "/production/supplement-options")
+    def supplement_options(request: Request, organization_id: UUID, unit_id: UUID):
         def get(tx):
             tx.membership()
-            tx.require("production.feed")
+            tx.require("production.supplement")
+            unit = tx.resource("unit", unit_id)
+            cycles = tx.all(
+                """SELECT cycle_id,unit_id,station_id,state,opened_at,closed_at FROM farm.unit_cycles
+                WHERE organization_id=%s AND unit_id=%s AND state<>'VOIDED' ORDER BY opened_at DESC""",
+                (tx.org, unit_id),
+            )
             scope, params = tx.scope_sql("unit", "u")
             rows = tx.page(
-                f"""SELECT u.unit_id,u.name,u.station_id,s.name AS station_name,u.group_id,
-                    g.name AS group_name,u.unit_type,u.status,t.business_timezone
-                FROM farm.production_units u
-                JOIN iot.stations s ON s.station_id=u.station_id AND s.organization_id=u.organization_id
-                JOIN farm.management_groups g ON g.group_id=u.group_id AND g.organization_id=u.organization_id
-                LEFT JOIN farm.site_settings t ON t.station_id=u.station_id
-                    AND t.organization_id=u.organization_id
-                WHERE u.organization_id=%s AND ({scope}) ORDER BY u.unit_id""",
-                (tx.org, *params), id_key="unit_id",
+                f"""SELECT p.batch_id,p.station_id,p.species_id,b.batch_code,b.species,
+                    b.start_date,b.end_date,b.status
+                FROM farm.batch_profiles p JOIN iot.production_batches b USING(batch_id)
+                WHERE p.organization_id=%s AND p.station_id=%s AND b.status<>'CANCELLED'
+                AND EXISTS(SELECT 1 FROM farm.cycle_batch_links l JOIN farm.unit_cycles c USING(cycle_id)
+                    JOIN farm.production_units u ON u.unit_id=c.unit_id
+                    WHERE l.organization_id=p.organization_id AND l.batch_id=p.batch_id AND ({scope}))
+                ORDER BY b.start_date DESC,p.batch_id DESC""",
+                (tx.org, unit["station_id"], *params), id_key="batch_id",
             )
-            required = {"unit_id", "name", "station_id", "station_name", "group_id", "group_name",
-                        "unit_type", "status", "business_timezone"}
-            mandatory = required - {"business_timezone"}
-            if any(set(row) != required or any(row[name] is None for name in mandatory) for row in rows):
-                fail("RESPONSE_INVALID", "投喂塘口目录未完整读取，请重试", 503)
-            return items(rows)
+            required = {
+                "batch_id", "station_id", "species_id", "batch_code", "species", "start_date", "end_date", "status"
+            }
+            if any(
+                set(row) != required or any(row[key] is None for key in required - {"end_date"}) for row in rows
+            ):
+                fail("RESPONSE_INVALID", "补苗原批次目录未完整读取，请重试", 503)
+            return {"unit_id": unit_id, "cycles": cycles, **items(rows)}
 
         return run(request, organization_id, get)
 
