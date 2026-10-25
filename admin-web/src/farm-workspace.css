@@ -54,6 +54,7 @@
 .farm-workspace table caption { text-align:left; padding:0 0 12px; font-size:15px; font-weight:600; color:#425a4c; }
 .farm-base-label { display:block; margin:16px 0 10px; }
 .farm-material-source { display:grid; gap:10px; }
+.farm-supplement-fields { display:grid; gap:16px; }
 .farm-source-summary { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 14px; padding:12px 14px; background:#eef5f0; border-radius:6px; font-size:14px; overflow-wrap:anywhere; }
 .farm-source-summary > span { color:#52695a; }
 .farm-allocation-rows { margin:16px 0; padding:0; border:0; }

@@ -3,7 +3,7 @@ import FarmPondMaps from './FarmPondMaps'
 import { FarmRequestError, type FarmClient } from './api/farm'
 import { AdminRequestError } from './api/http'
 
-vi.mock('./FarmFiles', () => ({ default: ({ onUploaded, disabled }: { onUploaded: (file: unknown) => void; disabled?: boolean }) => <button type="button" disabled={disabled} onClick={() => onUploaded({ asset_id: 'asset', name: '基地分布图.png', content_type: 'image/png' })}>测试选择已校验图片</button> }))
+vi.mock('./FarmFiles', () => ({ default: ({ onUploaded, disabled, onBusyChange }: { onUploaded: (file: unknown) => void; disabled?: boolean; onBusyChange?: (busy: boolean) => void }) => <><button type="button" disabled={disabled} onClick={() => onUploaded({ asset_id: 'asset', name: '基地分布图.png', content_type: 'image/png' })}>测试选择已校验图片</button><button type="button" disabled={disabled} onClick={() => onBusyChange?.(true)}>测试上传开始</button><button type="button" onClick={() => onBusyChange?.(false)}>测试上传结束</button></> }))
 const options = { stations: [{ station_id: 'base', name: '青山基地' }], groups: [{ group_id: 'group', station_id: 'base', name: '第一组' }], capabilities: { upload: true, analyze: true, resolve: true, create_unit: true, provider_configured: true } }
 const map = { map_id: 'map', station_id: 'base', title: '青山基地塘图', asset_id: 'asset', version: 1, latest_job: null }
 const item = { item_id: 'item', job_id: 'job', code_text: '0034', area_text: '24亩', area_value: '24', area_unit: '亩', bbox: [0.1, 0.2, 0.3, 0.4], uncertainties: [], source_text: '0034 24亩', state: 'NEEDS_REVIEW', reason_codes: ['AREA_CONFLICT'], version: 2, allowed_actions: ['CORRECT_AREA', 'KEEP_EXISTING', 'IGNORE'], matched_unit: { unit_id: 'unit', code: '0034', area_value: '22', area_unit: '亩', version: 7 } }
@@ -24,9 +24,10 @@ async function selectMap() { fireEvent.click(await screen.findByRole('button', {
 it('号标记保留在原文，未建档的编号展示和新建表单采用服务端规范编号', async () => {
   const row = { ...item, code_text: '0034#', normalized_code: '0034', source_text: '0034# 24亩', matched_unit: null, allowed_actions: ['CREATE'], reason_codes: ['RESULT_FORMAT_REQUIRES_REVIEW'] }
   const h = fixture((url, method) => url.endsWith('/pond-maps/map') ? { map, items: [row], latest_job: null } : url.endsWith('/resolve') && method === 'POST' ? { item: { ...row, state: 'CREATED' } } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
   fireEvent.click(screen.getByRole('button', { name: /^0034 原识别 24亩 待核对$/ }))
   expect(screen.getByLabelText('核对塘号')).toHaveValue('0034')
+  fireEvent.click(screen.getByText('原图识别依据'))
   expect(screen.getByText('原识别文字：0034# 24亩')).toBeVisible()
   expect(screen.getByText('识别信息不完整，需核对')).toBeVisible()
   fireEvent.change(screen.getByLabelText('核对所属管理组'), { target: { value: 'group' } })
@@ -39,7 +40,7 @@ it('号标记保留在原文，未建档的编号展示和新建表单采用服�
 it('未知识别和档案状态显示中文，用户塘号中的字母保持原样', async () => {
   const job = { job_id: 'job', map_id: 'map', state: 'NEW_JOB_STATE', version: 1 }
   const h = fixture(url => url.endsWith('/pond-maps') ? { items: [{ ...map, latest_job: job }], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map, latest_job: job, items: [{ ...item, state: 'NEW_ITEM_STATE', matched_unit: { ...item.matched_unit, code: 'A-0034' } }] } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
   fireEvent.click(screen.getByRole('button', { name: /A-0034 22 亩 档案状态待核对/ }))
   expect(screen.getByText('当前档案：A-0034 · 22 亩')).toBeVisible()
   expect(screen.getAllByText(/识别状态待核对/).length).toBeGreaterThan(0)
@@ -48,7 +49,7 @@ it('未知识别和档案状态显示中文，用户塘号中的字母保持原�
 
 it('同公司只读成员可看原图、塘号面积，完全不读取生产或传感器', async () => {
   const h = fixture(url => url.endsWith('/options') ? { ...options, capabilities: { upload: false, analyze: false, resolve: false, create_unit: false, provider_configured: false } } : url.endsWith('/pond-maps/map') ? { map, items: [{ ...item, allowed_actions: [] }], latest_job: null } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
   fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
   expect(screen.getByText('当前档案：0034 · 22 亩')).toBeVisible()
   expect(screen.getByText('当前仅可查看')).toBeVisible(); expect(screen.queryByLabelText('核对原因')).not.toBeInTheDocument()
@@ -58,7 +59,7 @@ it('同公司只读成员可看原图、塘号面积，完全不读取生产或�
 })
 it('面积冲突先显示原档案，显式核对才携带双版本和原因提交', async () => {
   const h = fixture((url, method) => url.endsWith('/resolve') && method === 'POST' ? { item: { ...item, state: 'CORRECTED', version: 3 } } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
   expect(h.request.mock.calls.some(([url]) => url.endsWith('/resolve'))).toBe(false)
   expect(screen.getByText('当前档案：0034 · 22 亩')).toBeVisible(); expect(screen.getByLabelText('核对塘号')).toHaveAttribute('readonly'); expect(screen.getByRole('link', { name: '放大原图' })).toHaveAttribute('rel', 'noreferrer')
   fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '核对新测量面积' } }); fireEvent.click(screen.getByRole('button', { name: '确认更正面积' }))
@@ -66,7 +67,7 @@ it('面积冲突先显示原档案，显式核对才携带双版本和原因提�
 })
 it('未配置真实模型时保存图片与识别分开，不能显示伪成功', async () => {
   const h = fixture(url => url.endsWith('/options') ? { ...options, capabilities: { ...options.capabilities, provider_configured: false } } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
   expect(screen.getByRole('button', { name: '识别塘号与面积' })).toBeDisabled()
   expect(screen.getByText(/识别服务尚未配置/)).toBeVisible(); expect(screen.getByRole('button', { name: '测试选择已校验图片' })).toBeEnabled()
   expect(h.request.mock.calls.some(([url]) => url.includes('analysis-jobs'))).toBe(false)
@@ -76,36 +77,36 @@ it('不确定的分析请求只能用相同command及payload重试，不能重�
   const h = fixture((url, method) => {
     if (url.endsWith('/analysis-jobs') && method === 'POST') { attempts++; if (attempts === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '连接中断'); return { job_id: 'job', map_id: 'map', state: 'QUEUED', version: 1 } }
   })
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '识别塘号与面积' }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '识别塘号与面积' }))
   fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' }))
   await waitFor(() => expect(attempts).toBe(2))
   const posts = h.request.mock.calls.filter(([url]) => url.endsWith('/analysis-jobs')); expect(posts[0][2]).toEqual(posts[1][2]); expect(posts[0][2].client_command_id).toBeTruthy()
 })
 it('未知供应商结果不提供重新调用按钮；目录分页能够载入后续图', async () => {
   const h = fixture(url => url.endsWith('/pond-maps') ? { items: [map], has_more: true, next_cursor: 'next' } : url.includes('?cursor=next') ? { items: [{ ...map, map_id: 'second', title: '后页基地图' }], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map, items: [item], latest_job: { job_id: 'job', map_id: 'map', state: 'UNKNOWN', version: 2 } } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
   expect(screen.getByText('未取得可用识别结果')).toBeVisible(); expect(screen.queryByRole('button', { name: '识别塘号与面积' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '更多基地图' })); expect(await screen.findByRole('button', { name: /后页基地图/ })).toBeVisible()
 })
 it('切公司后不展示旧图及迟到签链，拒绝外站媒体地址', async () => {
   let finish!: (value: unknown) => void
   const h = fixture(url => url === '/organizations/A/pond-maps/map' ? new Promise(resolve => { finish = resolve }) : url === '/organizations/B/pond-maps' ? { items: [], has_more: false, next_cursor: null } : undefined)
-  const view = render(<FarmPondMaps client={h.client} company="A" />)
+  const view = render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />)
   fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ }))
-  view.rerender(<FarmPondMaps client={h.client} company="B" />); await screen.findByText('还没有基地图')
+  view.rerender(<FarmPondMaps userId="actor-a" client={h.client} company="B" />); await screen.findByText('还没有基地图')
   await act(async () => finish({ map, items: [item], latest_job: null }))
   expect(screen.queryByText('0034')).not.toBeInTheDocument(); expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument()
   expect(h.request.mock.calls.some(([url]) => url === '/organizations/A/media/asset/access-url')).toBe(false)
 })
 it('未知公司切换晚图不会替换当前图，外站私链不能被加载', async () => {
   const h = fixture(url => url.endsWith('/access-url') ? { url: 'https://external.invalid/private/photo' } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ }))
   expect(await screen.findByRole('alert')).toHaveTextContent('文件访问地址不属于当前业务服务')
   expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument()
 })
 it('真实后台409保留输入、阻止以旧版本再次更正，重新读取后恢复核对', async () => {
   const h = fixture((url, method) => { if (url.endsWith('/resolve') && method === 'POST') throw new AdminRequestError('VERSION_CONFLICT', undefined, '版本冲突') })
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
   fireEvent.change(screen.getByLabelText('核对面积'), { target: { value: '25' } }); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '现场确认' } }); fireEvent.click(screen.getByRole('button', { name: '确认更正面积' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('塘号已占用，或资料有更新'); expect(screen.getByLabelText('核对面积')).toHaveValue('25'); expect(screen.getByRole('button', { name: '确认更正面积' })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: '重新读取结果' })); await waitFor(() => expect(screen.getByLabelText('核对面积')).toHaveValue('25'))
@@ -114,24 +115,24 @@ it('真实后台409保留输入、阻止以旧版本再次更正，重新读取�
 })
 it('空塘号候选保留原文并允许补齐，不能因null崩溃', async () => {
   const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [{ ...item, code_text: null, area_text: null, matched_unit: null, allowed_actions: ['CREATE', 'IGNORE'] }], latest_job: null } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /塘号待核对 面积待核对/ }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /塘号待核对 面积待核对/ }))
   expect(screen.getByLabelText('核对塘号')).toHaveValue(''); expect(screen.getByRole('button', { name: '确认新建塘档案' })).toBeDisabled()
   fireEvent.change(screen.getByLabelText('核对塘号'), { target: { value: '0035' } }); fireEvent.change(screen.getByLabelText('核对所属管理组'), { target: { value: 'group' } }); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '人工核对原图' } })
   expect(screen.getByRole('button', { name: '确认新建塘档案' })).toBeEnabled()
 })
 it('真实后台403清旧图和所有编辑入口，不进入原命令无限重试', async () => {
   const h = fixture((url, method) => { if (url.endsWith('/resolve') && method === 'POST') throw new AdminRequestError('SCOPE_FORBIDDEN', undefined, '权限已撤销') })
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
   fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '核对' } }); fireEvent.click(screen.getByRole('button', { name: '保留原档案' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('操作权限')
   expect(screen.queryByRole('button', { name: '用原操作重试' })).not.toBeInTheDocument(); expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument(); expect(screen.queryByLabelText('核对原因')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '重新读取基地图目录' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '重新读取塘图权限' })).toBeEnabled()
 })
 it('重新读取时的迟到结果不覆盖后来选择的另一项及编辑', async () => {
   let resolve!: (value: unknown) => void, reads = 0
   const second = { ...item, item_id: 'second', code_text: '0035', area_text: '28亩', area_value: '28', matched_unit: { ...item.matched_unit, unit_id: 'second-unit', code: '0035' } }
   const h = fixture(url => { if (url.endsWith('/pond-maps/map')) { reads++; if (reads === 2) return new Promise(done => { resolve = done }); return { map, items: [item, second], latest_job: null } } })
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
   fireEvent.click(screen.getByRole('button', { name: '重新读取结果' })); fireEvent.click(screen.getByRole('button', { name: /0035 22 亩 待核对/ }))
   fireEvent.change(screen.getByLabelText('核对面积'), { target: { value: '29' } }); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '第二塘核对' } })
   await act(async () => resolve({ map, items: [item, second], latest_job: null }))
@@ -140,31 +141,31 @@ it('重新读取时的迟到结果不覆盖后来选择的另一项及编辑', a
 it('重新读取或签图失权也移除当前公司读副本', async () => {
   let reads = 0
   const h = fixture(url => { if (url.endsWith('/pond-maps/map')) { reads++; if (reads === 2) throw new AdminRequestError('AUTH_REQUIRED'); return { map, items: [item], latest_job: null } } })
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '重新读取结果' }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '重新读取结果' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('会话已失效'); expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument(); expect(screen.queryByText('0034')).not.toBeInTheDocument()
 })
 it.each(['AUTH_REQUIRED', 'SCOPE_FORBIDDEN'])('分页%s也清除原图、目录和写入口', async code => {
   const h = fixture(url => { if (url.endsWith('/pond-maps')) return { items: [map], has_more: true, next_cursor: 'next' }; if (url.includes('?cursor=next')) throw new AdminRequestError(code) })
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '更多基地图' }))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '更多基地图' }))
   await screen.findByRole('alert'); expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '保存基地图' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: /青山基地塘图/ })).not.toBeInTheDocument()
 })
 
 it('保留原档案仍携带静态塘版本CAS，不要求面积写权限',async()=>{
  const h=fixture((url,method)=>url.endsWith('/pond-maps/map')?{map,items:[{...item,allowed_actions:['KEEP_EXISTING']}],latest_job:null}:url.endsWith('/resolve')&&method==='POST'?{item:{...item,state:'KEPT_EXISTING'}}:undefined)
- render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}));expect(screen.queryByLabelText('核对面积')).not.toBeInTheDocument()
+ render(<FarmPondMaps userId="actor-a" client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}));expect(screen.queryByLabelText('核对面积')).not.toBeInTheDocument()
  fireEvent.change(screen.getByLabelText('核对原因'),{target:{value:'原档案正确'}});fireEvent.click(screen.getByRole('button',{name:'保留原档案'}))
  await waitFor(()=>expect(h.request).toHaveBeenCalledWith('/organizations/A/pond-map-items/item/resolve','POST',expect.objectContaining({decision:'KEEP_EXISTING',expected_unit_version:7,expected_version:2}),expect.any(AbortSignal)))
 })
 it.each([false, true])('生产详情入口依服务端当前塘权限%s，不从地图可见推断授权', async canOpen => {
  const h=fixture(url=>url.endsWith('/pond-maps/map')?{map,items:[{...item,can_open_unit:canOpen}],latest_job:null}:undefined),open=vi.fn()
- render(<FarmPondMaps client={h.client} company="A" onOpenUnit={open}/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}))
+ render(<FarmPondMaps userId="actor-a" client={h.client} company="A" onOpenUnit={open}/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}))
  if(canOpen){fireEvent.click(screen.getByRole('button',{name:'查看生产详情'}));expect(open).toHaveBeenCalledWith('unit')}
  else expect(screen.queryByRole('button',{name:'查看生产详情'})).not.toBeInTheDocument()
  expect(h.request.mock.calls.some(([url])=>url.includes('/units/'))).toBe(false)
 })
 it('待核对原因使用现场可理解的文字，不展示内部代码',async()=>{
  const h=fixture(url=>url.endsWith('/pond-maps/map')?{map,items:[{...item,reason_codes:['DEFAULT_GROUP_REQUIRED','STRUCTURE_TYPE_CONFLICT'],uncertainties:['AREA_UNIT_UNREADABLE']}],latest_job:null}:undefined)
- render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}))
+ render(<FarmPondMaps userId="actor-a" client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 待核对/}))
  expect(screen.getByText(/所属管理组未确定/)).toHaveTextContent('该编号已有其他类型的生产单元');expect(screen.getByText(/识别疑点/)).toHaveTextContent('面积单位不清晰')
  expect(screen.queryByText(/DEFAULT_GROUP_REQUIRED/)).not.toBeInTheDocument()
 })
@@ -173,11 +174,13 @@ it('风险字段隐藏未知英文并保留中文，真实英文图名塘号和�
   const row = { ...item, code_text: 'A-0034', source_text: 'Original pond A-0034 24mu', matched_unit: { ...item.matched_unit, code: 'A-0034' }, reason_codes: ['DUPLICATE_IMAGE_LOCATION', 'PROVIDER_QUALITY_REQUIRES_REVIEW', 'CROP_COVERAGE_REQUIRES_REVIEW', 'CROP_OWNERSHIP_CONFLICT', 'GLOBAL_UNCERTAINTY_REQUIRES_REVIEW', 'REGION_UNCERTAINTY_REQUIRES_REVIEW', 'UNKNOWN_INTERNAL_CODE', englishRisk, '局部文字偏小，请核对'], uncertainties: ['some lower-case risk', 'constructor', '此处单位模糊，请核对'] }
   const before = JSON.stringify(row)
   const h = fixture(url => url.endsWith('/pond-maps') ? { items: [englishMap], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map: englishMap, items: [row], latest_job: null } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />)
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />)
   fireEvent.click(await screen.findByRole('button', { name: /Green Farm Map/ })); await screen.findByAltText('Green Farm Map原图')
   fireEvent.click(screen.getByRole('button', { name: /A-0034 22 亩 待核对/ }))
-  expect(screen.getByRole('heading', { name: 'Green Farm Map' })).toBeVisible()
+  expect(screen.getAllByText('Green Farm Map').some(node => node.classList.contains('pond-map-current-title'))).toBe(true)
+  expect(screen.queryByRole('heading')).not.toBeInTheDocument()
   expect(screen.getByText('当前档案：A-0034 · 22 亩')).toBeVisible()
+  fireEvent.click(screen.getByText('原图识别依据'))
   expect(screen.getByText('原识别文字：Original pond A-0034 24mu')).toBeVisible()
   expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('局部文字偏小，请核对')
   expect(screen.getByText(/不同塘号的原图位置重复/)).toHaveTextContent('识别质量待核对')
@@ -191,26 +194,26 @@ it('风险字段隐藏未知英文并保留中文，真实英文图名塘号和�
 })
 it('更正塘号独立授权，不要求面积核对权限，不发送面积或管理组字段',async()=>{
  const h=fixture((url,method)=>url.endsWith('/options')?{...options,capabilities:{...options.capabilities,resolve:false,correct_code:true}}:url.endsWith('/pond-maps/map')?{map,items:[{...item,state:'AUTO_CREATED',allowed_actions:['CORRECT_CODE']}],latest_job:null}:url.endsWith('/resolve')&&method==='POST'?{item:{...item,state:'CORRECTED'}}:undefined)
- render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 已建档/}))
+ render(<FarmPondMaps userId="actor-a" client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0034 22 亩 已建档/}))
  expect(screen.getByLabelText('核对塘号')).not.toHaveAttribute('readonly');expect(screen.queryByLabelText('核对面积')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'确认更正塘号'})).toBeDisabled()
  fireEvent.change(screen.getByLabelText('核对塘号'),{target:{value:'0036'}});fireEvent.change(screen.getByLabelText('核对原因'),{target:{value:'核对原图后改正编号'}});fireEvent.click(screen.getByRole('button',{name:'确认更正塘号'}))
  await waitFor(()=>expect(h.request).toHaveBeenCalledWith('/organizations/A/pond-map-items/item/resolve','POST',{client_command_id:expect.any(String),expected_version:2,expected_unit_version:7,decision:'CORRECT_CODE',code:'0036',reason:'核对原图后改正编号'},expect.any(AbortSignal)))
 })
 it('更正后的当前档案编号优先显示，原始OCR编号仍保留对照',async()=>{
  const h=fixture(url=>url.endsWith('/pond-maps/map')?{map,items:[{...item,state:'CORRECTED',matched_unit:{...item.matched_unit,code:'0036',version:8},allowed_actions:[]}],latest_job:null}:undefined)
- render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0036 22 亩 已更正/}));expect(screen.getByText('原识别编号：0034 · 当前档案编号：0036')).toBeVisible();expect(screen.getByText('当前档案：0036 · 22 亩')).toBeVisible();expect(screen.getByText('已关联塘')).toHaveTextContent('1')
+ render(<FarmPondMaps userId="actor-a" client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:/0036 22 亩 已更正/}));fireEvent.click(screen.getByText('原图识别依据'));expect(screen.getByText('原识别编号：0034 · 当前档案编号：0036')).toBeVisible();expect(screen.getByText('当前档案：0036 · 22 亩')).toBeVisible();expect(screen.getByText('已关联塘')).toHaveTextContent('1')
 })
 
 it.each(['25.500', '0.000'])('面积更正后清单优先当前档案%s，原识别面积保留为辅助依据',async value=>{
  const h=fixture(url=>url.endsWith('/pond-maps/map')?{map,items:[{...item,state:'CORRECTED',matched_unit:{...item.matched_unit,area_value:value,version:8},allowed_actions:[]}],latest_job:null}:undefined)
- render(<FarmPondMaps client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:new RegExp('0034 '+value+' 亩 已更正')}))
- expect(screen.getByText('当前档案：0034 · '+value+' 亩')).toBeVisible();expect(screen.getByText('原识别面积：24亩')).toBeVisible()
+ render(<FarmPondMaps userId="actor-a" client={h.client} company="A"/>);await selectMap();fireEvent.click(screen.getByRole('button',{name:new RegExp('0034 '+value+' 亩 已更正')}))
+ expect(screen.getByText('当前档案：0034 · '+value+' 亩')).toBeVisible();fireEvent.click(screen.getByText('原图识别依据'));expect(screen.getByText('原识别面积：24亩')).toBeVisible()
 })
 
 it('格式失败明确显示没有可用结果，不把无条目误写成待核对', async () => {
   const job = { job_id: 'job', map_id: 'map', state: 'UNKNOWN', version: 4, error_code: 'POND_MAP_RESULT_INVALID', status_label: '识别输出未通过校验', status_message: '原图已保存，本次没有可用结果。' }
   const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: job } : undefined)
-  render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
   expect(screen.getByText('识别输出未通过校验')).toBeVisible()
   expect(screen.getByText('原图已保存，本次没有可用结果。')).toBeVisible()
   expect(screen.queryByText('识别结果尚未生成')).not.toBeInTheDocument()
@@ -223,7 +226,7 @@ it('只读轮询等到候选应用完成，保留原图且不再次发起识别'
   const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: running } : url.endsWith('/pond-map-jobs/job') ? { ...running, state: 'SUCCEEDED', version: ++polls + 2, apply_state: polls === 1 ? 'PENDING' : 'REVIEW_REQUIRED', items: polls === 1 ? [] : [item] } : undefined)
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
-    render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+    render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
     await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
     expect(polls).toBe(1)
     await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
@@ -242,10 +245,10 @@ it('旧公司轮询的迟到结果不恢复旧图、条目或写入口', async (
   const h = fixture(url => url === '/organizations/A/pond-maps/map' ? { map, items: [], latest_job: running } : url === '/organizations/A/pond-map-jobs/job' ? new Promise(resolve => { finish = resolve }) : url === '/organizations/B/pond-maps' ? { items: [], has_more: false, next_cursor: null } : undefined)
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
-    const view = render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+    const view = render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
     await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
     expect(finish).toBeTypeOf('function')
-    await act(async () => { view.rerender(<FarmPondMaps client={h.client} company="B" />) })
+    await act(async () => { view.rerender(<FarmPondMaps userId="actor-a" client={h.client} company="B" />) })
     await act(async () => finish({ ...running, state: 'SUCCEEDED', items: [item] }))
     expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument()
     expect(screen.queryByText('0034')).not.toBeInTheDocument()
@@ -259,7 +262,7 @@ it.each([['QUEUED', 'PENDING'], ['SUCCEEDED', 'PENDING']])('持续%s/%s只读进
   const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: pending } : url.endsWith('/pond-map-jobs/job') ? (++polls, { ...pending, items: [] }) : undefined)
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
-    render(<FarmPondMaps client={h.client} company="A" />); await selectMap()
+    render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
     for (let i = 0; i < 180; i++) await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
     expect(polls).toBe(180)
     expect(screen.getByRole('alert')).toHaveTextContent('已暂停自动刷新')
@@ -270,4 +273,105 @@ it.each([['QUEUED', 'PENDING'], ['SUCCEEDED', 'PENDING']])('持续%s/%s只读进
     expect(polls).toBe(181)
     expect(h.request.mock.calls.some(([url]) => url.endsWith('/analysis-jobs'))).toBe(false)
   } finally { vi.useRealTimers() }
+})
+
+it.each([['group', 'group'], ['other-base-group', ''], ['deleted-group', '']])('仅预填本图仍在当前基地目录中的管理组%s', async (default_group_id, expected) => {
+  const row = { ...item, matched_unit: null, allowed_actions: ['CREATE'] }
+  const h = fixture(url => url.endsWith('/options') ? { ...options, groups: [...options.groups, { group_id: 'other-base-group', station_id: 'other-base', name: '别处管理组' }] } : url.endsWith('/pond-maps/map') ? { map: { ...map, default_group_id }, items: [row], latest_job: null } : undefined)
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 原识别 24亩 待核对/ }))
+  expect(screen.getByLabelText('核对所属管理组')).toHaveValue(expected)
+  expect(h.request.mock.calls.some(([url]) => url.endsWith('/resolve'))).toBe(false)
+})
+
+it('核对成功才提供下一项，显式点击只切换草稿，管理组沿用当前图且不自动确认', async () => {
+  const rows = [{ ...item, matched_unit: null, allowed_actions: ['CREATE'], reason_codes: [] }, { ...item, item_id: 'next-item', code_text: '0035', area_value: '28', area_text: '28亩', matched_unit: null, allowed_actions: ['CREATE'], reason_codes: [] }]
+  let confirmed = false
+  const h = fixture((url, method) => {
+    if (url.endsWith('/resolve') && method === 'POST') { confirmed = true; return { item: { ...rows[0], state: 'CREATED', version: 3 } } }
+    if (url.endsWith('/pond-maps/map')) return { map: { ...map, default_group_id: 'group' }, items: confirmed ? [{ ...rows[0], state: 'CREATED', allowed_actions: [] }, rows[1]] : rows, latest_job: null }
+  })
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 原识别 24亩 待核对/ }))
+  expect(screen.queryByRole('button', { name: '下一项待核对' })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '已逐项查看原图' } }); fireEvent.click(screen.getByRole('button', { name: '确认新建塘档案' }))
+  const next = await screen.findByRole('button', { name: '下一项待核对' })
+  expect(screen.getByText('0034 · 已建档')).toBeVisible(); expect(h.request.mock.calls.filter(([url]) => url.endsWith('/resolve'))).toHaveLength(1)
+  fireEvent.click(next)
+  expect(screen.getByLabelText('核对塘号')).toHaveValue('0035'); expect(screen.getByLabelText('核对面积')).toHaveValue('28'); expect(screen.getByLabelText('核对所属管理组')).toHaveValue('group'); expect(screen.getByLabelText('核对原因')).toHaveValue('')
+  expect(h.request.mock.calls.filter(([url]) => url.endsWith('/resolve'))).toHaveLength(1)
+  expect(screen.getByRole('region', { name: '核对塘档案' }).parentElement).toBe(screen.getByRole('region', { name: '塘号与面积' }).parentElement)
+})
+
+it('切候选和切图后保留各自未提交内容，不会把第一项的更正带给第二项', async () => {
+  const second = { ...item, item_id: 'second', code_text: '0035', area_value: '28', matched_unit: { ...item.matched_unit, code: '0035' } }, other = { ...map, map_id: 'other-map', title: '另一张基地图' }
+  const h = fixture(url => url.endsWith('/pond-maps') ? { items: [map, other], has_more: false, next_cursor: null } : url.endsWith('/pond-maps/map') ? { map, items: [item, second], latest_job: null } : url.endsWith('/pond-maps/other-map') ? { map: other, items: [], latest_job: null } : undefined)
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
+  fireEvent.change(screen.getByLabelText('核对面积'), { target: { value: '25' } }); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '第一项尚未提交' } })
+  fireEvent.click(screen.getByRole('button', { name: /0035 22 亩 待核对/ })); expect(screen.getByLabelText('核对面积')).toHaveValue('28'); expect(screen.getByLabelText('核对原因')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '第二项尚未提交' } })
+  fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ })); expect(screen.getByLabelText('核对面积')).toHaveValue('25'); expect(screen.getByLabelText('核对原因')).toHaveValue('第一项尚未提交')
+  fireEvent.click(screen.getByRole('button', { name: /另一张基地图/ })); await screen.findByAltText('另一张基地图原图')
+  await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ })); expect(screen.getByLabelText('核对面积')).toHaveValue('25'); expect(screen.getByLabelText('核对原因')).toHaveValue('第一项尚未提交')
+  fireEvent.click(screen.getByRole('button', { name: /0035 22 亩 待核对/ })); expect(screen.getByLabelText('核对原因')).toHaveValue('第二项尚未提交')
+  expect(h.request.mock.calls.some(([url]) => url.endsWith('/resolve'))).toBe(false)
+})
+
+it('塘图未保存核对锁父导航，明确放弃才恢复原候选且不写业务数据', async () => {
+  const h = fixture(), pending = vi.fn()
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" onPendingChange={pending} />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ }))
+  expect(pending).toHaveBeenLastCalledWith(false)
+  fireEvent.change(screen.getByLabelText('核对面积'), { target: { value: '25' } }); expect(pending).toHaveBeenLastCalledWith(true)
+  fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '未提交内容' } }); fireEvent.click(screen.getByRole('button', { name: '放弃未保存核对' }))
+  expect(pending).toHaveBeenLastCalledWith(false); expect(screen.getByLabelText('核对面积')).toHaveValue('24'); expect(screen.getByLabelText('核对原因')).toHaveValue('')
+  expect(h.request.mock.calls.some(([url]) => url.endsWith('/resolve'))).toBe(false)
+})
+
+it('未知核对和冲突不跳到下一项，父级在未知结果与上传期间保持锁定并在卸载释放', async () => {
+  const pending = vi.fn()
+  const h = fixture((url, method) => { if (url.endsWith('/resolve') && method === 'POST') throw new FarmRequestError('NETWORK_UNAVAILABLE', '连接中断') })
+  const view = render(<FarmPondMaps userId="actor-a" client={h.client} company="A" onPendingChange={pending} />); await selectMap()
+  fireEvent.click(screen.getByRole('button', { name: '测试上传开始' })); expect(pending).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByRole('button', { name: '测试上传结束' })); expect(pending).toHaveBeenLastCalledWith(false)
+  fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ })); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '查看原图后确认' } }); fireEvent.click(screen.getByRole('button', { name: '保留原档案' }))
+  await screen.findByRole('button', { name: '用原操作重试' }); expect(pending).toHaveBeenLastCalledWith(true)
+  expect(screen.getByRole('button', { name: '放弃未保存核对' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /青山基地塘图/ })).toBeDisabled(); expect(screen.queryByRole('button', { name: '下一项待核对' })).not.toBeInTheDocument()
+  view.unmount(); expect(pending).toHaveBeenLastCalledWith(false)
+})
+
+it('识别未知后401隐藏私图并保留原命令，同actor恢复权限后仍只重试原任务', async () => {
+  let attempts = 0, actor = 'actor-b', canAnalyze = false
+  const h = fixture((url, method) => {
+    if (url.endsWith('/bootstrap')) return { organization: { organization_id: 'A' }, member: { user_id: actor, permissions: canAnalyze ? ['pond_maps.analyze'] : [] } }
+    if (url.endsWith('/options')) return { ...options, capabilities: { ...options.capabilities, analyze: canAnalyze } }
+    if (url.endsWith('/analysis-jobs') && method === 'POST') { if (++attempts === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '断线'); if (attempts === 2) throw new FarmRequestError('HTTP_401', '会话过期', 401); return { job_id: 'original-job', map_id: 'map', state: 'QUEUED', version: 1 } }
+  })
+  canAnalyze = true
+  const pending = vi.fn(); render(<FarmPondMaps userId="actor-a" client={h.client} company="A" onPendingChange={pending} />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: '识别塘号与面积' })); fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' })); await screen.findByRole('button', { name: '重新读取塘图权限' })
+  expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: '用原操作重试' })).toBeDisabled(); expect(pending).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByRole('button', { name: '重新读取塘图权限' })); await screen.findByText('登录身份已变化，请恢复原账号后核对本次塘图操作。'); expect(attempts).toBe(2)
+  actor = 'actor-a'; canAnalyze = false; fireEvent.click(screen.getByRole('button', { name: '重新读取塘图权限' })); await screen.findByText('原操作权限尚未恢复，原请求已保留。'); expect(screen.getByRole('button', { name: '用原操作重试' })).toBeDisabled()
+  canAnalyze = true; fireEvent.click(screen.getByRole('button', { name: '重新读取塘图权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '用原操作重试' })).toBeEnabled()); expect(attempts).toBe(2)
+  fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await screen.findByText('已加入识别队列。')
+  const writes = h.request.mock.calls.filter(([url]) => url.endsWith('/analysis-jobs')); expect(writes).toHaveLength(3); expect(writes[0][2]).toEqual(writes[1][2]); expect(writes[0][2]).toEqual(writes[2][2]); expect(pending).toHaveBeenLastCalledWith(false)
+})
+
+it('读取塘图403只隐藏服务器资料，多个本地草稿仍保留且明确放弃才解除父锁', async () => {
+  let denied = false
+  const second = { ...item, item_id: 'second', code_text: '0035', matched_unit: { ...item.matched_unit, code: '0035' } }
+  const h = fixture(url => { if (url.endsWith('/pond-maps/map')) { if (denied) throw new FarmRequestError('SCOPE_FORBIDDEN', '权限变化', 403); return { map, items: [item, second], latest_job: null } } })
+  const pending = vi.fn(); render(<FarmPondMaps userId="actor-a" client={h.client} company="A" onPendingChange={pending} />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ })); fireEvent.change(screen.getByLabelText('核对面积'), { target: { value: '25' } }); fireEvent.click(screen.getByRole('button', { name: /0035 22 亩 待核对/ })); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '未提交' } })
+  denied = true; fireEvent.click(screen.getByRole('button', { name: '重新读取结果' })); await screen.findByRole('button', { name: '重新读取塘图权限' })
+  expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument(); expect(screen.queryByLabelText('核对原因')).not.toBeInTheDocument(); expect(screen.getByText('未保存核对 2 项')).toBeVisible(); expect(pending).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByRole('button', { name: '放弃未保存核对' })); expect(pending).toHaveBeenLastCalledWith(false); expect(h.request.mock.calls.some(([url]) => url.endsWith('/resolve'))).toBe(false)
+})
+
+it('核对未知后403仍保存冻结item和双版本，恢复后重试不依赖已清掉的当前详情', async () => {
+  let attempts = 0
+  const h = fixture((url, method) => {
+    if (url.endsWith('/bootstrap')) return { organization: { organization_id: 'A' }, member: { user_id: 'actor-a', permissions: ['pond_maps.resolve'] } }
+    if (url.endsWith('/resolve') && method === 'POST') { if (++attempts === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '断线'); if (attempts === 2) throw new FarmRequestError('HTTP_403', '权限撤销', 403); return { item: { ...item, state: 'KEPT_EXISTING' } } }
+  })
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ })); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '保持原资料' } }); fireEvent.click(screen.getByRole('button', { name: '保留原档案' })); fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' })); await screen.findByRole('button', { name: '重新读取塘图权限' })
+  expect(screen.getByRole('button', { name: '放弃未保存核对' })).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: '重新读取塘图权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '用原操作重试' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await screen.findByText('核对结果已保存。')
+  const writes = h.request.mock.calls.filter(([url]) => url.endsWith('/resolve')); expect(writes).toHaveLength(3); expect(writes[0][2]).toEqual(writes[1][2]); expect(writes[0][2]).toEqual(writes[2][2]); expect(writes[2][2]).toMatchObject({ expected_version: 2, expected_unit_version: 7, decision: 'KEEP_EXISTING' })
 })

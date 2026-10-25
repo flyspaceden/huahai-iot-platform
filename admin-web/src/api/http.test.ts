@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AdminRequestError, httpAdapter, request,mapAdminSnapshotData } from './http'
+import { AdminRequestError, httpAdapter, request, requestFarm,mapAdminSnapshotData } from './http'
 
 const response = (data: unknown, status = 200, extraHeaders: Record<string, string> = {}) => new Response(JSON.stringify(status < 400 ? { data, trace_id: 'trace-test' } : { error: data, trace_id: 'trace-test' }), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } })
 const requestPath = (input: string) => new URL(input, 'https://admin.test').pathname.replace('/api/iot/admin/v1', '')
@@ -363,3 +363,31 @@ it('reads bounded latest pages before deciding whether a base has device data',a
 it('全局快照未选塘时绝不预取基地盒子、传感器或latest，不以空数组宣称安全',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(requestPath(input));return Promise.resolve(response([]))}));const snapshot=await httpAdapter.getSnapshot();expect(calls.some(p=>['/gateways','/sensors','/telemetry/latest'].includes(p))).toBe(false);expect(snapshot.gateways).toEqual([]);expect(snapshot.sensors).toEqual([]);expect(snapshot.telemetry).toEqual([]);expect(snapshot.moduleAvailability).toMatchObject({gateways:false,sensors:false,telemetry:false});expect(snapshot.moduleReasons?.telemetry).toBe('请先选择塘口')})
 
 it('塘内旧设备分页始终保留同一unit，不把第一页误当完整档案',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(input);const u=new URL(input,'http://local');expect(u.searchParams.get('unit_id')).toBe('selected-pond');return Promise.resolve(u.searchParams.has('cursor')?response([{sensor_code:'第二只'}]):response([{sensor_code:'第一只'}],200,{'X-Next-Cursor':'next'}))}));const rows=await httpAdapter.read<{sensor_code:string}[]>('/sensors?station_id=base&unit_id=selected-pond');expect(rows.map(r=>r.sensor_code)).toEqual(['第一只','第二只']);expect(calls).toHaveLength(2)})
+
+describe('响应错误保留HTTP状态', () => {
+  it('原三参数构造、trace及错误文案保持兼容，非响应错误状态为0', () => {
+    expect(new AdminRequestError('CODE', 'trace', '原文')).toMatchObject({ reasonCode: 'CODE', traceId: 'trace', message: '原文 · trace_id=trace', status: 0 })
+    expect(new AdminRequestError('NETWORK')).toMatchObject({ reasonCode: 'NETWORK', message: 'NETWORK', status: 0 })
+  })
+
+  it.each([401, 403, 408, 429, 503])('普通农事写入HTTP%s即使有合法业务错误码，也保留状态与trace', async status => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => path.endsWith('/auth/session/bootstrap') ? response({ csrf_token: 'fresh' }) : response({ reason_code: 'SERVICE_UNAVAILABLE', message: '请求待核对' }, status)))
+    await expect(requestFarm('/organizations/company/records/record/reviews', { method: 'POST', body: JSON.stringify({ client_command_id: 'command' }) })).rejects.toMatchObject({ reasonCode: 'SERVICE_UNAVAILABLE', status, traceId: 'trace-test', message: '请求待核对 · trace_id=trace-test' })
+  })
+
+  it.each([200, 204, 502])('无法解析HTTP%s响应时保留状态，成功空回执不冒充已保存', async status => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(status === 204 ? null : 'not-json', { status })))
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: status < 400 ? 'ADMIN_RESPONSE_INVALID' : 'ADMIN_HTTP_502', status })
+  })
+
+  it('网络失败无虚构HTTP状态，已解析的缺data成功响应仍保留真实200', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(new Response(JSON.stringify({ trace_id: 'missing-data' }), { status: 200 })))
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE', status: 0 })
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: 'ADMIN_HTTP_200', status: 200, traceId: 'missing-data' })
+  })
+
+  it.each([200, 401, 403, 503])('JSON为null的HTTP%s也保留真实状态，不抛无状态TypeError', async status => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('null', { status, headers: { 'Content-Type': 'application/json' } })))
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: `ADMIN_HTTP_${status}`, status })
+  })
+})

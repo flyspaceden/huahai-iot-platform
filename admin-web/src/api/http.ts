@@ -17,7 +17,7 @@ const MAX_COLLECTION_ITEMS = 10_000
 const MAX_COLLECTION_PAGES = 100
 
 export class AdminRequestError extends Error {
-  constructor(readonly reasonCode: string, readonly traceId?: string, message?: string) { super(traceId ? `${message ?? reasonCode} · trace_id=${traceId}` : message ?? reasonCode) }
+  constructor(readonly reasonCode: string, readonly traceId?: string, message?: string, readonly status = 0) { super(traceId ? `${message ?? reasonCode} · trace_id=${traceId}` : message ?? reasonCode) }
 }
 
 async function requestPage<T>(path: string, init: RequestInit = {}, requestPrefix = prefix): Promise<PageResult<T>> {
@@ -50,13 +50,13 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
   catch { throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE') }
   let payload: Envelope<T>
   try { payload = await response.json() as Envelope<T> }
-  catch { throw new AdminRequestError(response.ok ? 'ADMIN_RESPONSE_INVALID' : `ADMIN_HTTP_${response.status}`) }
+  catch { throw new AdminRequestError(response.ok ? 'ADMIN_RESPONSE_INVALID' : `ADMIN_HTTP_${response.status}`, undefined, undefined, response.status) }
   context.assertCurrent()
-  if (!response.ok || payload.data === undefined) {
+  if (!response.ok || payload?.data === undefined) {
     if ([403,404].includes(response.status) && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
     if (response.status === 401 && (!path.startsWith('/auth/') || ['/auth/session/bootstrap','/auth/refresh','/auth/phone/change'].includes(path))) window.dispatchEvent(new Event('huahai-admin-session-ended'))
-    const reason = payload.error?.reason_code ?? ''
-    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users)(\/|$)/.test(path) ? payload.error?.message : undefined)
+    const reason = payload?.error?.reason_code ?? ''
+    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users)(\/|$)/.test(path) ? payload?.error?.message : undefined, response.status)
   }
   if (path.startsWith('/auth/') && payload.data && typeof payload.data === 'object' && 'csrf_token' in payload.data && typeof payload.data.csrf_token === 'string') csrfToken = payload.data.csrf_token
   if (['/auth/login','/auth/mfa/verify','/auth/mfa/recovery/verify','/auth/sms/verify','/auth/phone-onboarding/complete'].includes(path) && payload.data && typeof payload.data === 'object' && 'user' in payload.data && 'csrf_token' in payload.data && typeof BroadcastChannel !== 'undefined') {

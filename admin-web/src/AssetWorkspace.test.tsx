@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { AssetWorkspace } from './AssetWorkspace'
+import { AssetDialog, AssetWorkspace } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
 import { StrictMode } from 'react'
 import { PermissionContext } from './PermissionContext'
@@ -154,4 +154,15 @@ it('地址改回原值后恢复已保存定位，改名称不清空原坐标', a
   fireEvent.change(screen.getByLabelText('基地名称'),{target:{value:'更新名称'}})
   fireEvent.click(screen.getByRole('button',{name:'保存修改'}))
   await waitFor(()=>expect(mutate).toHaveBeenCalledWith('/stations/S0','PATCH',{name:'更新名称',version:2},expect.objectContaining({version:2})))
+})
+
+
+it('关闭保护变化后Escape和关闭按钮都使用最新状态，不卸载结果未确认的弹窗', () => {
+  const close = vi.fn()
+  const view = render(<AssetDialog title="保存保护" onClose={close}><button>当前操作</button></AssetDialog>)
+  view.rerender(<AssetDialog title="保存保护" closeDisabled onClose={close}><button>当前操作</button></AssetDialog>)
+  fireEvent.keyDown(document, { key: 'Escape' }); fireEvent.click(screen.getByRole('button', { name: '关闭编辑' })); expect(close).not.toHaveBeenCalled()
+  const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true)
+  view.rerender(<AssetDialog title="保存保护" onClose={close}><button>当前操作</button></AssetDialog>)
+  fireEvent.keyDown(document, { key: 'Escape' }); expect(close).toHaveBeenCalledOnce()
 })

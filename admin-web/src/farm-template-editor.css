@@ -1,0 +1,21 @@
+.farm-template-editor { --template-green:#205b47; color:#1d2b26; }
+.farm-template-version { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin:20px 0; }
+.farm-template-editor label { display:grid; gap:7px; min-width:0; font-size:14px; }
+.farm-template-editor input,.farm-template-editor select { box-sizing:border-box; width:100%; min-height:44px; padding:9px 10px; border:1px solid #b7c7bd; border-radius:5px; background:#fff; color:inherit; font:inherit; }
+.farm-template-editor :focus-visible { outline:3px solid #43866a; outline-offset:3px; }
+.farm-template-editor .primary { background:var(--template-green); color:#fff; }
+.farm-template-editor .primary:hover:not(:disabled) { background:#174532; }
+.farm-template-fields { border:0; padding:0; margin:16px 0; min-width:0; }
+.farm-template-field { padding:16px 0; border-top:1px solid #d3ded6; }
+.farm-template-field-actions { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.farm-template-field-actions > span { margin-right:auto; color:#52695a; font-size:14px; }
+.farm-template-field-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:12px 16px; }
+.farm-template-editor label.farm-template-check { display:flex; align-items:center; gap:9px; margin:0; min-height:44px; }
+.farm-template-editor .farm-template-check input { width:20px; min-height:20px; height:20px; margin:0; }
+.farm-template-editor .farm-optional { margin-top:12px; }
+.farm-template-editor .farm-optional > label { margin:12px 0; }
+.farm-template-editor .farm-optional p { color:#52695a; font-size:14px; line-height:1.6; }
+.farm-template-editor .farm-optional code { display:block; overflow-wrap:anywhere; }
+.farm-template-group { display:flex; align-items:end; flex-wrap:wrap; gap:8px; padding:12px 0; border-bottom:1px solid #e4ebe6; }
+.farm-template-group > label { flex:1 1 180px; }
+@media(max-width:480px) { .farm-template-field-grid { grid-template-columns:minmax(0,1fr); }.farm-template-version > label { flex:1 1 100%; }.farm-template-group > label { flex-basis:100%; } }

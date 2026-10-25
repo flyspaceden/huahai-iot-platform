@@ -152,6 +152,7 @@ it('成员和物种状态使用中文，真实名称中的字母与提交枚举�
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: ['members.read', 'members.permission_manage', 'members.update'] } })
     if (path.endsWith('/members')) return data({ items: [{ membership_id: 'worker', display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 }], has_more: false })
+    if (path.endsWith('/members/worker')) return data({ membership_id: 'worker', organization_id: company, display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 })
     if (path.endsWith('/species')) return data({ items: [{ species_id: 'species', name: 'A型草鱼', category: 'AQUACULTURE', quantity_unit: '尾', status: 'INACTIVE' }], has_more: false })
     return original(path, init)
   }))
@@ -278,7 +279,7 @@ it('只授权换组也可打开独立表单，正文不展开技术档案', asyn
 it('照片管理查看身份不能更正或撤销他人的照片', async () => {
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
-  expect(screen.getByLabelText('选择上传文件')).toBeDisabled()
+  expect(screen.queryByLabelText('选择上传文件')).not.toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   await screen.findByText('仅查看照片')
   expect(screen.queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()
@@ -363,7 +364,7 @@ it('普通公司成员可读其它塘和未归档照片，查看不会取得更�
   }))
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
-  expect(screen.getByLabelText('选择上传文件')).toBeDisabled()
+  expect(screen.queryByLabelText('选择上传文件')).not.toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   expect(await screen.findByText('同公司其它塘照片')).toBeVisible()
   expect(screen.queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()

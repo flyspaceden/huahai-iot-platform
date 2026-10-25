@@ -95,7 +95,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
 
 export function AssetDialog({ title, onClose, children, closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; closeDisabled?: boolean }) {
   const ref = useRef<HTMLElement>(null)
-  const close = useRef(onClose); close.current = onClose
+  const close = useRef(onClose); close.current = () => { if (!closeDisabled) onClose() }
   useEffect(() => { if (!closeDisabled) return; const preventLoss = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }; window.addEventListener('beforeunload', preventLoss); return () => window.removeEventListener('beforeunload', preventLoss) }, [closeDisabled])
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -115,7 +115,7 @@ export function AssetDialog({ title, onClose, children, closeDisabled = false }:
     document.addEventListener('keydown', keydown, true)
     return () => { document.removeEventListener('keydown', keydown, true); document.body.style.overflow = overflow; if (previous?.isConnected) previous.focus() }
   }, [])
-  return <div className="drawer-layer"><aside ref={ref} tabIndex={-1} className="evidence-drawer asset-editor" role="dialog" aria-modal="true" aria-label={title}><header className="drawer-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label="关闭编辑" disabled={closeDisabled} onClick={onClose}>×</button></header>{children}</aside></div>
+  return <div className="drawer-layer"><aside ref={ref} tabIndex={-1} className="evidence-drawer asset-editor" role="dialog" aria-modal="true" aria-label={title}><header className="drawer-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label="关闭编辑" disabled={closeDisabled} onClick={() => close.current()}>×</button></header>{children}</aside></div>
 }
 
 function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, canConfirm = false }: { kind: Kind; item: Item | 'new'; data: AdminSnapshot; currentStationCode?: string; onClose: () => void; onSaved: (message: string) => void; canConfirm?: boolean }) {

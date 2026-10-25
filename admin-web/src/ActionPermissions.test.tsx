@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import ActionPermissions, { type PermissionGrant } from './ActionPermissions'
+import ActionPermissions, { samePermissionGrants, type PermissionGrant } from './ActionPermissions'
+import { FarmRequestError } from './api/farm'
 
 it('隐藏已废止权限开关，保存时仍完整保留其现有覆盖', async () => {
   const saved = vi.fn().mockResolvedValue(undefined)
@@ -26,8 +27,8 @@ it('同一权限内容失败重试保留命令编号，恢复基线不写额外�
   fireEvent.change(screen.getByLabelText('仓库饲料 · 领料'), { target: { value: 'baseline' } })
   fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
   await screen.findByText('网络暂不可用')
-  fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
-  await screen.findByRole('button', { name: '保存功能权限' })
+  fireEvent.click(screen.getByRole('button', { name: '用原操作重试权限' }))
+  await screen.findByRole('button', { name: '用原操作重试权限' })
   expect(save.mock.calls[0][0]).toEqual([])
   expect(save.mock.calls[0][1]).toBe(save.mock.calls[1][1])
 })
@@ -38,4 +39,53 @@ it('身份限定权限不能编辑，保存时不会作为普通功能授权转�
   fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
   await screen.findByRole('button', { name: '保存功能权限' })
   expect(save.mock.calls[0][0]).toEqual([])
+})
+
+it('未保存权限报告父锁，查找不丢隐藏项，明确放弃才解除且不写接口', () => {
+  const save = vi.fn(), pending = vi.fn(), mutation = vi.fn()
+  render(<ActionPermissions catalog={catalog} current={{ version: 1, grants: [], effective_permissions: [] }} onSave={save} onPendingChange={pending} onMutationPendingChange={mutation} />)
+  fireEvent.change(screen.getByLabelText('仓库饲料 · 领料'), { target: { value: 'allow' } }); expect(pending).toHaveBeenLastCalledWith(true); expect(mutation).toHaveBeenLastCalledWith(false)
+  fireEvent.change(screen.getByLabelText('查找功能权限'), { target: { value: '传感器' } }); expect(screen.queryByLabelText('仓库饲料 · 领料')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '放弃未保存权限' })); expect(pending).toHaveBeenLastCalledWith(false); expect(save).not.toHaveBeenCalled()
+})
+
+it('外层原因和界面变更也报告草稿，明确放弃通知调用者恢复外层字段', () => {
+  const discard = vi.fn(), pending = vi.fn(), props = { catalog, current: { version: 1, grants: [], effective_permissions: [] }, onSave: vi.fn(), onDiscard: discard, onPendingChange: pending }
+  const view = render(<ActionPermissions {...props} mutationContext="original" />)
+  view.rerender(<ActionPermissions {...props} mutationContext="changed" />); expect(pending).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByRole('button', { name: '放弃未保存权限' })); expect(discard).toHaveBeenCalledOnce()
+  view.rerender(<ActionPermissions {...props} mutationContext="original" />); expect(pending).toHaveBeenLastCalledWith(false)
+})
+
+it('未知结果冻结首次grants、UUID和保存回调，外层闭包变化不能把重试写到另一目标', async () => {
+  let attempts = 0
+  const first = vi.fn(async (_grants: PermissionGrant[], _id: string) => { if (++attempts === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '断线') }), later = vi.fn(), pending = vi.fn()
+  const props = { catalog, current: { version: 1, grants: [], effective_permissions: [] }, onPendingChange: pending }
+  const view = render(<ActionPermissions {...props} mutationContext="A" onSave={first} />)
+  fireEvent.change(screen.getByLabelText('仓库饲料 · 领料'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
+  await screen.findByRole('button', { name: '用原操作重试权限' }); expect(screen.getByRole('button', { name: '放弃未保存权限' })).toBeDisabled()
+  view.rerender(<ActionPermissions {...props} mutationContext="B" onSave={later} />)
+  fireEvent.click(screen.getByRole('button', { name: '用原操作重试权限' })); await waitFor(() => expect(first).toHaveBeenCalledTimes(2))
+  expect(first.mock.calls[0]).toEqual(first.mock.calls[1]); expect(later).not.toHaveBeenCalled()
+})
+
+it.each([new FarmRequestError('SERVICE_UNAVAILABLE', '服务错误', 503), new FarmRequestError('HTTP_204', '回执缺失', 204), new FarmRequestError('TIMEOUT', '超时', 408), new FarmRequestError('RATE_LIMITED', '受限', 429)])('未知失败%s锁原命令而非允许丢弃', async failure => {
+  const save = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined)
+  render(<ActionPermissions catalog={catalog} current={{ version: 1, grants: [], effective_permissions: [] }} onSave={save} />)
+  fireEvent.change(screen.getByLabelText('仓库饲料 · 领料'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' })); fireEvent.click(await screen.findByRole('button', { name: '用原操作重试权限' }))
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2)); expect(save.mock.calls[0]).toEqual(save.mock.calls[1])
+})
+
+it('调用者typed校验前失败不进入未知锁，用户可补原因或更改权限', async () => {
+  const save = vi.fn().mockRejectedValue(new FarmRequestError('VALIDATION_FAILED', '请填写原因'))
+  render(<ActionPermissions catalog={catalog} current={{ version: 1, grants: [], effective_permissions: [] }} onSave={save} />)
+  fireEvent.change(screen.getByLabelText('仓库饲料 · 领料'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' })); await screen.findByText('请填写原因')
+  expect(screen.queryByRole('button', { name: '用原操作重试权限' })).not.toBeInTheDocument(); expect(screen.getByLabelText('仓库饲料 · 领料')).toBeEnabled(); expect(screen.getByRole('button', { name: '放弃未保存权限' })).toBeEnabled()
+})
+
+it('授权回执比较仅核permission code及布尔值，顺序无关、重复或不严格值均拒绝', () => {
+  const expected = [{ permission_code: 'a.read', allowed: true }, { permission_code: 'b:write', allowed: false }], before = JSON.stringify(expected)
+  expect(samePermissionGrants([...expected].reverse(), expected)).toBe(true); expect(JSON.stringify(expected)).toBe(before)
+  for (const actual of [null, {}, [{ permission_code: 'a.read', allowed: 'true' }], [expected[0], expected[0]], [{ permission_code: ' a.read', allowed: true }], [{ permission_code: '', allowed: false }], [{ permission_code: 'a.read', allowed: false }, expected[1]]]) expect(samePermissionGrants(actual, expected)).toBe(false)
+  expect(samePermissionGrants([], [])).toBe(true); expect(samePermissionGrants([], [{ permission_code: 'a', allowed: 1 }])).toBe(false)
 })
