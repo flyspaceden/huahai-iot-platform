@@ -31,6 +31,10 @@ def fail(code="RESOURCE_NOT_FOUND", message="资源不存在或当前不可访�
 
 
 def authorize_command_receipt(tx, route, response):
+    if route == "inventory/documents" and "inventory.read" not in tx.permissions():
+        from .warehouse import authorize_return_receipt
+
+        authorize_return_receipt(tx, response)
     if route.startswith("alert-rule-import-"):
         tx.membership()
         if not tx.permissions() & {"iot.alert_imports.read", "iot.alert_imports.edit"}:

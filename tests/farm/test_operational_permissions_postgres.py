@@ -6,6 +6,7 @@
 
 import json
 import os
+import re
 import stat
 from copy import deepcopy
 from decimal import Decimal
@@ -39,9 +40,20 @@ def guarded_connections():
         pytest.skip("须显式HUAI_FARM_OPERATIONAL_POSTGRES=1，仅连接规则中心专库")
     assert not os.environ.get("PGSERVICE")
     assert os.environ.get("PGHOSTADDR") in {None, "127.0.0.1"}
+    clone_flag = os.environ.get("HUAI_FARM_ALLOCATION_NOTE_CLONE")
+    assert clone_flag in {None, "1"}, "克隆库开关只允许显式1，不得回退原库"
     private = ROOT / ".local/rule-center-dev"
-    target = json.loads((private / "target.json").read_text())["database"]
-    assert target.startswith("huahai_farm_audit_rulecenter_")
+    source_target = json.loads((private / "target.json").read_text())["database"]
+    assert source_target.startswith("huahai_farm_audit_rulecenter_")
+    target = source_target
+    if clone_flag == "1":
+        clone = json.loads(secret(ROOT / ".local/inventory-operation-20261025/clone-target.json"))
+        assert clone["created_by_this_task"] is True and clone["state"] == "SCHEMA_READY_105"
+        assert clone["source_database"] == source_target == "huahai_farm_audit_rulecenter_36cd8b7732"
+        assert clone["host"] == "127.0.0.1" and clone["port"] == 55461
+        target = clone["database"]
+        assert re.fullmatch(r"huahai_farm_audit_allocation_note_20261025_[0-9a-f]{10}", target)
+        assert target != source_target
     owner_file = os.environ.get("HUAI_FARM_OPERATIONAL_OWNER_DSN_FILE")
     assert owner_file, "须显式提供同一规则中心专库的owner连接文件"
     owner = secret(Path(owner_file))
@@ -55,11 +67,14 @@ def guarded_connections():
         configs[role] = make_conninfo(value, password=secret(private / (role + "-password")))
     for value in [owner, *configs.values()]:
         info = conninfo_to_dict(value)
-        assert info.get("dbname") == target
+        assert info.get("dbname") == source_target
         assert info.get("host") == "127.0.0.1" and info.get("port") == "55461"
         assert not info.get("service") and info.get("hostaddr") in {None, "127.0.0.1"}
     assert conninfo_to_dict(configs["admin"])["user"] == "huahai_admin_login"
     assert conninfo_to_dict(configs["runtime"])["user"] == "huahai_farm_runtime"
+    if clone_flag == "1":
+        owner = make_conninfo(owner, dbname=target)
+        configs = {role: make_conninfo(value, dbname=target) for role, value in configs.items()}
 
     def connect_owner():
         return psycopg.connect(owner, hostaddr="127.0.0.1")

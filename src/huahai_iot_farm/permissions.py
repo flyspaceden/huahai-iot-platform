@@ -362,6 +362,9 @@ def route_permission(path, method):
             if write
             else None
         )
+    if resource == "inventory" and p[1:] == ["operation-options"]:
+        # Query中的具体动作在同一业务事务内独立核验。
+        return None
     if resource in {
         "warehouses",
         "feed-products",

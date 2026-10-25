@@ -75,7 +75,7 @@ it('来源分页失败不使用首段列表，不要求复制编号作为绕行'
 
 it('退料自动带入原仓与来源；改成采购后不夹带旧退料或发出仓字段', async () => {
   const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'RETURN' } }); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled())
-  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); expect(form.getByLabelText('接收仓库')).toHaveValue('warehouse'); expect(form.queryByLabelText('发出仓库')).not.toBeInTheDocument()
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); expect(form.getByLabelText('接收仓库')).toHaveValue('海湾基地仓'); expect(form.queryByLabelText('发出仓库')).not.toBeInTheDocument()
   fireEvent.change(form.getByLabelText('公斤'), { target: { value: '4' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1))
   expect(posts[0].body).toMatchObject({ document_type: 'RETURN', lines: [{ lot_id: 'lot', quantity_kg: '4', to_warehouse_id: 'warehouse', return_issue_line_id: 'issue-group', return_issue_revision_id: 'group-v1', return_allocation_id: 'allocation-a', return_allocation_revision_id: 'allocation-v3' }] })
 })
@@ -184,8 +184,73 @@ it('库存只读人员保留查看列表，不显示没有可选类型的仓库�
   expect(screen.queryByRole('button', { name: '记录仓库单据' })).not.toBeInTheDocument(); expect(screen.queryByRole('dialog', { name: '记录仓库单据' })).not.toBeInTheDocument(); await waitFor(() => expect(paths.some(path => path.split('?')[0].endsWith('/inventory/balances'))).toBe(true)); expect(posts).toHaveLength(0)
 })
 
-it.each([['purchase', 'PURCHASE'], ['issue', 'ISSUE'], ['return', 'RETURN'], ['transfer', 'TRANSFER']])('仅有inventory.%s写职责时仍保留原入口，类型不扩展到其他操作', async (permission, type) => {
+it.each([['purchase', '采购入库'], ['issue', '领料'], ['return', '退料'], ['transfer', '调拨']])('仅有inventory.%s写职责时直接显示唯一动作，不增加其他操作', async (permission, label) => {
   handle = path => path.endsWith('/bootstrap') && path.includes('/organizations/') ? response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['inventory.' + permission] }, warehouses: [], feed_lots: [], feed_products: [] }) : undefined
-  const form = await open('饲料与仓库', '记录仓库单据'), types = within(form.getByLabelText('单据类型')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)
-  expect(types).toEqual(['', type]); expect(posts).toHaveLength(0)
+  const form = await open('饲料与仓库', '记录仓库单据')
+  expect(form.getByLabelText('单据类型')).toHaveValue(label); expect(form.getByLabelText('单据类型')).toHaveAttribute('readonly'); expect(form.queryByRole('combobox', { name: '单据类型' })).not.toBeInTheDocument(); expect(posts).toHaveLength(0)
+})
+
+const operationWarehouses = [
+  { warehouse_id: 'company-store', name: '公司总仓', warehouse_type: 'COMPANY', station_id: null, station_name: null, business_timezone: null },
+  { warehouse_id: 'warehouse', name: '海湾基地仓', warehouse_type: 'BASE', station_id: 'base-a', station_name: '海湾基地', business_timezone: 'Asia/Shanghai' },
+]
+const operationUnits = bootstrap.units.map(unit => ({ ...unit, unit_type: 'POND', station_name: unit.station_id === 'base-a' ? '海湾基地' : '河口基地', group_name: '一组', business_timezone: 'Asia/Shanghai' }))
+const operationSources = [direct, group].map(row => ({ source_kind: 'ISSUE', source_id: row.line_id, issue_line_id: row.line_id, source_binding_revision_id: row.revision_id, allocation_id: null, allocation_revision_id: null, lot_id: 'lot', feed_name: '配合饲料', brand: '品牌甲', lot_number: '六月饲料', source_quantity_kg: row.quantity_kg, occurred_at: '2026-10-25T02:00:00Z', recipient_unit_id: row.recipient_unit_id, recipient_unit_name: row.recipient_unit_id ? '1号塘' : null, recipient_group_id: row.recipient_group_id, recipient_group_name: row.recipient_group_id ? '一组' : null, station_id: 'base-a', station_name: '海湾基地', business_timezone: 'Asia/Shanghai', from_warehouse_id: 'warehouse', from_warehouse_name: '海湾基地仓' }))
+const operationAllocation = { ...operationSources[0], source_kind: 'ALLOCATION', source_id: 'allocation-a', issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', allocation_id: 'allocation-a', allocation_revision_id: 'allocation-v3', recipient_unit_id: 'pond-a', recipient_unit_name: '1号塘', recipient_group_id: 'group-a', recipient_group_name: '一组', source_quantity_kg: '50' }
+function pureInventory(permissions: string[], override?: typeof handle) {
+  handle = (path, init) => {
+    const custom = override?.(path, init); if (custom) return custom
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return response({ ...bootstrap, member: { ...bootstrap.member, permissions }, units: [], stations: [], groups: [], warehouses: [], feed_lots: [], feed_products: [] })
+    if (path.includes('/inventory/operation-options?')) {
+      const query = new URL(path, 'http://127.0.0.1').searchParams, operation = query.get('operation')!, kind = query.get('kind')!
+      const catalogs: Record<string, unknown[]> = { warehouses: operationWarehouses, lots: [{ lot_id: 'lot', lot_number: '六月饲料', product_id: 'product', feed_name: '配合饲料', brand: '品牌甲' }], products: [{ product_id: 'product', name: '配合饲料', brand: '品牌甲' }], stations: [{ station_id: 'base-a', name: '海湾基地', business_timezone: 'Asia/Shanghai' }], groups: bootstrap.groups.map(row => ({ ...row, station_name: row.station_id === 'base-a' ? '海湾基地' : '河口基地', business_timezone: 'Asia/Shanghai' })), units: operationUnits, sources: operation === 'ALLOCATE' ? [{ ...operationSources[1], from_warehouse_id: null, from_warehouse_name: null }] : [...operationSources, operationAllocation] }
+      return response({ operation, kind, items: catalogs[kind], has_more: false, next_cursor: null })
+    }
+    return undefined
+  }
+}
+function expectNoInventoryHistory() { expect(paths.some(path => /\/(inventory\/(balances|documents)|material-issues|material-allocations|material-destination-summary|feed-lots|feed-products|warehouses)(\?|$)/.test(path) && !posts.some(post => post.path === path))).toBe(false); expect(paths.some(path => /\/production\/events/.test(path))).toBe(false) }
+
+it('纯采购直接显示唯一动作，只读取必要仓批号，不自动选第一项；采购body仍保存真实code', async () => {
+  pureInventory(['inventory.purchase']); const form = await open('饲料与仓库', '记录仓库单据')
+  expect(form.getByLabelText('单据类型')).toHaveValue('采购入库'); expect(form.getByLabelText('单据类型')).toHaveAttribute('readonly'); await form.findByRole('option', { name: '品牌甲 / 配合饲料 / 六月饲料' }); expect(form.getByLabelText('批号')).toHaveValue(''); expect(form.getByLabelText('接收仓库')).toHaveValue('')
+  fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } }); fireEvent.change(form.getByLabelText('接收仓库'), { target: { value: 'warehouse' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '10.125' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0].body).toMatchObject({ document_type: 'PURCHASE', lines: [{ lot_id: 'lot', to_warehouse_id: 'warehouse', quantity_kg: '10.125' }] }); expectNoInventoryHistory()
+})
+it('纯调拨可选择总仓至基地仓，保持实际公斤，不请求余额或采购历史', async () => {
+  pureInventory(['inventory.transfer']); const form = await open('饲料与仓库', '记录仓库单据'); await form.findByRole('option', { name: /六月饲料/ }); fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } }); fireEvent.change(form.getByLabelText('发出仓库'), { target: { value: 'company-store' } }); expect(within(form.getByLabelText('接收仓库')).queryByRole('option', { name: '公司总仓' })).not.toBeInTheDocument(); fireEvent.change(form.getByLabelText('接收仓库'), { target: { value: 'warehouse' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '5' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0].body).toMatchObject({ document_type: 'TRANSFER', lines: [{ from_warehouse_id: 'company-store', to_warehouse_id: 'warehouse', lot_id: 'lot', quantity_kg: '5' }] }); expectNoInventoryHistory()
+})
+it('纯领料只选基地仓和同基地授权组塘，换来源仓清旧去向，不需要结构读取', async () => {
+  pureInventory(['inventory.issue']); const form = await open('饲料与仓库', '记录仓库单据'); await form.findByRole('option', { name: /六月饲料/ }); expect(within(form.getByLabelText('发出仓库')).queryByRole('option', { name: '公司总仓' })).not.toBeInTheDocument(); fireEvent.change(form.getByLabelText('发出仓库'), { target: { value: 'warehouse' } }); expect(within(form.getByLabelText('领用塘')).queryByRole('option', { name: /河口基地/ })).not.toBeInTheDocument(); fireEvent.change(form.getByLabelText('领用组（与塘二选一）'), { target: { value: 'group-a' } }); fireEvent.change(form.getByLabelText('领用塘'), { target: { value: 'pond-a' } }); expect(form.getByLabelText('领用组（与塘二选一）')).toHaveValue(''); fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '20' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0].body).toMatchObject({ document_type: 'ISSUE', lines: [{ from_warehouse_id: 'warehouse', recipient_unit_id: 'pond-a', lot_id: 'lot', quantity_kg: '20' }] }); expectNoInventoryHistory()
+})
+it('纯退料使用窄分料来源及原版本，直接显示原仓名称而不用再次选仓', async () => {
+  pureInventory(['inventory.return']); const form = await open('饲料与仓库', '记录仓库单据'); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled()); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); expect(form.getByLabelText('接收仓库')).toHaveValue('海湾基地仓'); expect(form.getByLabelText('接收仓库')).toHaveAttribute('readonly'); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '4.125' } }); await waitFor(() => expect(form.getByRole('button', { name: '记录仓库单据' })).toBeEnabled()); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0].body).toMatchObject({ document_type: 'RETURN', lines: [{ lot_id: 'lot', quantity_kg: '4.125', to_warehouse_id: 'warehouse', return_issue_line_id: 'issue-group', return_issue_revision_id: 'group-v1', return_allocation_id: 'allocation-a', return_allocation_revision_id: 'allocation-v3' }] }); expectNoInventoryHistory()
+})
+it('纯分料原仓不可见时仍按组来源分给授权塘，不把仓字段null视作错误或新增库存', async () => {
+  pureInventory(['allocations.create']); const form = await open('饲料与仓库', '记录组向各塘分料'); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled()); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-group' } }); expect(within(form.getByLabelText('分料塘口1')).queryByRole('option', { name: /河口基地/ })).not.toBeInTheDocument(); fireEvent.change(form.getByLabelText('分料塘口1'), { target: { value: 'pond-a' } }); fireEvent.change(form.getByLabelText('分料公斤1'), { target: { value: '10.125' } }); await waitFor(() => expect(form.getByRole('button', { name: '记录组向各塘分料' })).toBeEnabled()); fireEvent.click(form.getByRole('button', { name: '记录组向各塘分料' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0].body).toMatchObject({ issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', allocations: [{ unit_id: 'pond-a', quantity_kg: '10.125' }] }); expectNoInventoryHistory()
+})
+
+it('混合纯操作切换类型不混入旧目录迟到响应，原公斤与发生时间保留', async () => {
+  let finish!: (result: Response) => void
+  pureInventory(['inventory.purchase', 'inventory.transfer'], path => path.includes('/inventory/operation-options?') && path.includes('operation=PURCHASE') && path.includes('kind=lots') ? new Promise(resolve => { finish = resolve }) : undefined)
+  const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'PURCHASE' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '8.125' } }); fireEvent.change(form.getByLabelText('发生时间'), { target: { value: '2026-10-25T10:30' } }); await waitFor(() => expect(finish).toBeTypeOf('function')); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'TRANSFER' } }); await form.findByRole('option', { name: /六月饲料/ }); await act(async () => finish(response({ operation: 'PURCHASE', kind: 'lots', items: [{ lot_id: 'stale', lot_number: '旧采购候选', product_id: 'product', feed_name: '旧采购候选', brand: '' }], has_more: false, next_cursor: null }))); expect(form.queryByRole('option', { name: /旧采购候选/ })).not.toBeInTheDocument(); expect(form.getByLabelText('公斤')).toHaveValue('8.125'); expect(form.getByLabelText('发生时间')).toHaveValue('2026-10-25T10:30'); expect(form.getByLabelText('批号')).toHaveValue('')
+})
+it('必要目录403或错误操作回包时禁用新保存，不回退bootstrap或要求抄内部编号', async () => {
+  pureInventory(['inventory.purchase'], path => path.includes('/inventory/operation-options?') ? response({ reason_code: 'SCOPE_FORBIDDEN', message: '目录已撤权' }, 403) : undefined)
+  const form = await open('饲料与仓库', '记录仓库单据'); await form.findByRole('alert'); expect(form.getByRole('button', { name: '记录仓库单据' })).toBeDisabled(); expect(within(form.getByLabelText('批号')).getAllByRole('option')).toHaveLength(1); expect(posts).toHaveLength(0); expectNoInventoryHistory()
+})
+it('纯操作保存未知后即使403也保持原body和UUID，不因目录重读而另起命令', async () => {
+  const sent: unknown[] = []; let attempts = 0
+  pureInventory(['inventory.purchase'], (path, init) => path.endsWith('/inventory/documents') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), ++attempts === 1 ? response({ reason_code: 'HTTP_503', message: '结果未知' }, 503) : attempts === 2 ? response({ reason_code: 'SCOPE_FORBIDDEN', message: '权限已变' }, 403) : save(path, init)) : undefined)
+  const form = await open('饲料与仓库', '记录仓库单据'); await form.findByRole('option', { name: /六月饲料/ }); fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } }); fireEvent.change(form.getByLabelText('接收仓库'), { target: { value: 'warehouse' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '7.125' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); fireEvent.click(await form.findByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(sent).toHaveLength(2)); expect(form.getByLabelText('公斤')).toBeDisabled(); expect(form.getByRole('button', { name: '用原操作重试' })).toBeEnabled(); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent).toHaveLength(3); expect(sent[1]).toEqual(sent[0]); expect(sent[2]).toEqual(sent[0])
+})
+
+it('纯采购建档用必要产品和基地选项新增批号及基地仓，不先授目录查看', async () => {
+  pureInventory(['inventory.purchase'], (path, init) => /\/(feed-lots|warehouses)$/.test(path) && init.method === 'POST' ? save(path, init) : undefined)
+  const form = await open('饲料与仓库', '新增批号'); await form.findByRole('option', { name: '品牌甲 / 配合饲料' }); expect(form.getByLabelText('产品')).toHaveValue(''); fireEvent.change(form.getByLabelText('产品'), { target: { value: 'product' } }); fireEvent.change(form.getByLabelText('批号'), { target: { value: '新批号' } }); fireEvent.click(form.getByRole('button', { name: '新增批号' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0].body).toMatchObject({ product_id: 'product', lot_number: '新批号' })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增批号' })).not.toBeInTheDocument()); await waitFor(() => expect(screen.getByRole('button', { name: '新建仓库' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '新建仓库' })); const warehouseForm = within(await screen.findByRole('dialog', { name: '新建仓库' })); await warehouseForm.findByRole('option', { name: '海湾基地' }); fireEvent.change(warehouseForm.getByLabelText('仓库名称'), { target: { value: '新基地仓' } }); fireEvent.change(warehouseForm.getByLabelText('仓库类型'), { target: { value: 'BASE' } }); fireEvent.change(warehouseForm.getByLabelText('所属基地（基地仓必填）'), { target: { value: 'base-a' } }); fireEvent.click(warehouseForm.getByRole('button', { name: '新建仓库' })); await waitFor(() => expect(posts).toHaveLength(2)); expect(posts[1].body).toMatchObject({ name: '新基地仓', warehouse_type: 'BASE', station_id: 'base-a' }); expectNoInventoryHistory()
+})
+it('混合操作收到另一动作的窄目录时拒绝使用，不以同名候选或旧目录继续提交', async () => {
+  pureInventory(['inventory.purchase', 'inventory.transfer'], path => path.includes('/inventory/operation-options?') ? response({ operation: 'RETURN', kind: new URL(path, 'http://127.0.0.1').searchParams.get('kind'), items: [], has_more: false, next_cursor: null }) : undefined)
+  const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'PURCHASE' } }); await form.findByRole('alert'); expect(form.getByRole('button', { name: '记录仓库单据' })).toBeDisabled(); expect(posts).toHaveLength(0)
 })

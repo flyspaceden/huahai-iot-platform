@@ -25,6 +25,7 @@ from . import (
     alert_simulations,
     alert_weather,
     formulas,
+    inventory_options,
     media,
     overview,
     photo_dates,
@@ -1787,6 +1788,12 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
             201,
         )
 
+    @router.get(ORG_PATH + "/inventory/operation-options")
+    def inventory_operation_options(
+        request: Request, organization_id: UUID, operation: str, kind: str
+    ):
+        return run(request, organization_id, lambda tx: inventory_options.options(tx, operation, kind))
+
     @router.get(ORG_PATH + "/inventory/balances")
     def inventory_balances(
         request: Request, organization_id: UUID, warehouse_id: UUID | None = None, lot_id: UUID | None = None
@@ -2490,12 +2497,16 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
                 row.get("route_key") == "production/events"
                 and "production.read" not in tx.permissions()
             )
+            own_inventory_action = (
+                row.get("route_key") in {"inventory/documents", "material-allocations"}
+                and "inventory.read" not in tx.permissions()
+            )
             for record in tx.all(
                 "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                 (row["receipt_id"],),
             ):
-                # 本人作业回执沿原动作、提交者及塘授权核对，不开放生产详情。
-                tx.record(record["record_id"], edit=own_production_action)
+                # 本人操作回执沿原动作、提交者及资源范围核对，不开放完整业务详情。
+                tx.record(record["record_id"], edit=own_production_action or own_inventory_action)
             return {**row["response"], "replayed": True}
 
         return run(request, organization_id, get)

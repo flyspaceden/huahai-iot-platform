@@ -439,6 +439,33 @@ reviewed_at DESC""",
         }
         detail.update(formulas.read_snapshot(tx, revision["revision_id"]))
         detail["payload"] = self.original_payload(tx, record) if record["operation"] != "VOID" else None
+        if record["record_kind"] == "ALLOCATION":
+            allocation = tx.one(
+                """SELECT a.*,u.name AS unit_name,u.station_id,g.name AS from_group_name,
+                l.lot_number,p.name AS feed_name,p.brand
+                FROM farm.material_allocations a
+                JOIN farm.production_units u ON u.unit_id=a.to_unit_id AND u.organization_id=a.organization_id
+                JOIN farm.management_groups g ON g.group_id=a.from_group_id
+                  AND g.organization_id=a.organization_id
+                JOIN farm.feed_lots l ON l.lot_id=a.lot_id AND l.organization_id=a.organization_id
+                JOIN farm.feed_products p ON p.product_id=l.product_id AND p.organization_id=l.organization_id
+                WHERE a.organization_id=%s AND a.revision_id=%s""",
+                (tx.org, record["current_revision_id"]),
+            )
+            if allocation:
+                detail["allocation"] = {
+                    **{
+                        key: allocation[key]
+                        for key in [
+                            "allocation_id", "revision_id", "source_issue_line_id", "source_binding_revision_id",
+                            "from_group_id", "from_group_name", "unit_name", "station_id", "lot_id",
+                            "lot_number", "feed_name", "brand",
+                        ]
+                    },
+                    "unit_id": allocation["to_unit_id"],
+                    "quantity_kg": str(allocation["quantity_kg"]),
+                    "note": allocation.get("note"),
+                }
         return detail
 
     def original_payload(self, tx, record):

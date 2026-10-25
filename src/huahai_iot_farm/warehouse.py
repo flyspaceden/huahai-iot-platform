@@ -1,7 +1,7 @@
 """仓库扣账与领用去向分开；组分料不生成第二次出库。"""
 
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from . import models as m
 from .repository import fail
@@ -43,6 +43,54 @@ revision_id=%s""",
         fail("VALIDATION_FAILED", "分料不属于当前生产单元", 422)
     tx.resource("unit", row["to_unit_id"])
     return row
+
+
+def authorize_return_receipt(tx, response):
+    """只核验本人回执的退料来源范围，写入及差异口径保持原样。"""
+    record_id = response.get("record_id")
+    record = tx.one(
+        "SELECT record_kind FROM farm.business_records WHERE organization_id=%s AND record_id=%s",
+        (tx.org, record_id),
+    )
+    if not record or record["record_kind"] != "RETURN":
+        return
+    tx.require("inventory.return")
+    revision_id, number = response.get("revision_id"), response.get("revision")
+    revision = None
+    if revision_id:
+        try:
+            revision_id = UUID(str(revision_id))
+        except (ValueError, TypeError):
+            fail("RECEIPT_VERSION_UNAVAILABLE", "原退料回执版本不完整，请保留原命令并联系负责人核对", 409)
+        revision = tx.one(
+            "SELECT revision_id FROM farm.record_revisions "
+            "WHERE organization_id=%s AND record_id=%s AND revision_id=%s",
+            (tx.org, record_id, revision_id),
+        )
+    elif isinstance(number, int) and not isinstance(number, bool) and number > 0:
+        revision = tx.one(
+            "SELECT revision_id FROM farm.record_revisions "
+            "WHERE organization_id=%s AND record_id=%s AND revision_no=%s",
+            (tx.org, record_id, number),
+        )
+    if not revision:
+        fail("RECEIPT_VERSION_UNAVAILABLE", "原退料回执版本不完整，请保留原命令并联系负责人核对", 409)
+    lines = tx.all(
+        "SELECT * FROM farm.inventory_line_versions WHERE organization_id=%s AND revision_id=%s",
+        (tx.org, revision["revision_id"]),
+    )
+    if not lines:
+        fail("RECEIPT_VERSION_UNAVAILABLE", "原退料回执来源不完整，请保留原命令并联系负责人核对", 409)
+    for line in lines:
+        issue = source_issue(
+            tx, line["return_issue_line_id"], line["return_issue_revision_id"], line["lot_id"],
+            check_group_scope=not bool(line["return_allocation_id"]),
+        )
+        tx.resource("warehouse", issue["from_warehouse_id"])
+        if line["return_allocation_id"]:
+            source_allocation(
+                tx, line["return_allocation_id"], line["return_allocation_revision_id"], issue,
+            )
 
 
 def post(tx, body: m.InventoryDocument, *, old=None, reason=None):
@@ -203,6 +251,12 @@ def balance_checks(tx, revision):
 
 def allocate(tx, body: m.MaterialAllocation):
     tx.require("allocations.create")
+    ready = tx.one(
+        "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('farm.material_allocations') "
+        "AND attname='note' AND atttypid='text'::regtype AND NOT attisdropped) AS ready"
+    )
+    if not ready["ready"]:
+        fail("ALLOCATION_NOTE_STORAGE_NOT_READY", "分料说明存储尚未准备，请保留原命令并联系负责人", 503)
     tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-warehouse:{tx.org}",))
     issue = source_issue(tx, body.issue_line_id, body.source_binding_revision_id)
     if not issue["recipient_group_id"]:
@@ -214,7 +268,10 @@ def allocate(tx, body: m.MaterialAllocation):
         if unit["group_id"] != group["group_id"]:
             fail("VALIDATION_FAILED", "分料目标必须属于原领料管理组", 422)
         record_id, revision = tx.new_revision(
-            "ALLOCATION", body.occurred_at, allocation.model_dump(mode="json"), station_id=group["station_id"]
+            "ALLOCATION",
+            body.occurred_at,
+            {**allocation.model_dump(mode="json"), "note": body.note},
+            station_id=group["station_id"],
         )
         tx.insert(
             "material_allocations",
@@ -228,6 +285,7 @@ def allocate(tx, body: m.MaterialAllocation):
                 "to_unit_id": unit["unit_id"],
                 "lot_id": issue["lot_id"],
                 "quantity_kg": Decimal(allocation.quantity_kg),
+                "note": body.note,
             },
         )
         response = tx.finish(record_id, revision)
