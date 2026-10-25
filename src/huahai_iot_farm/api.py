@@ -1474,6 +1474,100 @@ RETURNING *""",
 
         return run(request, organization_id, get)
 
+    @router.get(ORG_PATH + "/production/feed-unit-options")
+    def feed_unit_options(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("production.feed")
+            scope, params = tx.scope_sql("unit", "u")
+            rows = tx.page(
+                f"""SELECT u.unit_id,u.name,u.station_id,s.name AS station_name,u.group_id,
+                    g.name AS group_name,u.unit_type,u.status,t.business_timezone
+                FROM farm.production_units u
+                JOIN iot.stations s ON s.station_id=u.station_id AND s.organization_id=u.organization_id
+                JOIN farm.management_groups g ON g.group_id=u.group_id AND g.organization_id=u.organization_id
+                LEFT JOIN farm.site_settings t ON t.station_id=u.station_id
+                    AND t.organization_id=u.organization_id
+                WHERE u.organization_id=%s AND ({scope}) ORDER BY u.unit_id""",
+                (tx.org, *params), id_key="unit_id",
+            )
+            required = {"unit_id", "name", "station_id", "station_name", "group_id", "group_name",
+                        "unit_type", "status", "business_timezone"}
+            mandatory = required - {"business_timezone"}
+            if any(set(row) != required or any(row[name] is None for name in mandatory) for row in rows):
+                fail("RESPONSE_INVALID", "投喂塘口目录未完整读取，请重试", 503)
+            return items(rows)
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/production/feed-sources")
+    def feed_sources(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("production.feed")
+            tx.resource("unit", unit_id)
+            # 分料沿用交接时的领料版本，不因原领料更正而自动换源。
+            query = """WITH sources AS (
+                SELECT 'ISSUE' AS source_kind,l.line_id AS source_id,l.line_id AS issue_line_id,
+                    l.revision_id AS source_binding_revision_id,NULL::uuid AS allocation_id,
+                    NULL::uuid AS allocation_revision_id,l.lot_id,l.quantity_kg AS source_quantity_kg,r.occurred_at
+                FROM farm.inventory_line_versions l
+                JOIN farm.inventory_documents d ON d.revision_id=l.revision_id
+                    AND d.organization_id=l.organization_id
+                JOIN farm.business_records b ON b.current_revision_id=l.revision_id
+                    AND b.organization_id=l.organization_id
+                JOIN farm.record_revisions r ON r.revision_id=l.revision_id
+                    AND r.organization_id=l.organization_id
+                WHERE l.organization_id=%s AND l.recipient_unit_id=%s AND l.recipient_group_id IS NULL
+                    AND d.document_type='ISSUE' AND r.operation<>'VOID'
+                UNION ALL
+                SELECT 'ALLOCATION',a.allocation_id,a.source_issue_line_id,a.source_binding_revision_id,
+                    a.allocation_id,a.revision_id,a.lot_id,a.quantity_kg,r.occurred_at
+                FROM farm.material_allocations a
+                JOIN farm.business_records b ON b.current_revision_id=a.revision_id
+                    AND b.organization_id=a.organization_id
+                JOIN farm.record_revisions r ON r.revision_id=a.revision_id
+                    AND r.organization_id=a.organization_id
+                JOIN farm.inventory_line_versions l ON l.line_id=a.source_issue_line_id
+                    AND l.revision_id=a.source_binding_revision_id AND l.organization_id=a.organization_id
+                JOIN farm.inventory_documents d ON d.revision_id=l.revision_id
+                    AND d.organization_id=a.organization_id
+                JOIN farm.record_revisions sr ON sr.revision_id=l.revision_id
+                    AND sr.organization_id=a.organization_id
+                WHERE a.organization_id=%s AND a.to_unit_id=%s AND r.operation<>'VOID'
+                    AND d.document_type='ISSUE' AND sr.operation<>'VOID' AND l.lot_id=a.lot_id
+                    AND l.recipient_group_id IS NOT NULL
+            ) SELECT s.*,p.name AS feed_name,p.brand,f.lot_number FROM sources s
+                JOIN farm.feed_lots f ON f.lot_id=s.lot_id AND f.organization_id=%s
+                JOIN farm.feed_products p ON p.product_id=f.product_id
+                    AND p.organization_id=f.organization_id"""
+            params = (tx.org, unit_id, tx.org, unit_id, tx.org)
+            key, limit, binding, after = tx.pagination_state(query, params)
+            keys = [("occurred_at", "timestamptz"), ("source_kind", "text"), ("source_id", "uuid")]
+            values = after.get("values") if after else None
+            if after and (not isinstance(values, list) or len(values) != len(keys)):
+                fail("CURSOR_INVALID", "来源游标无效，请重新读取", 409)
+            predicate = (
+                " WHERE (q.occurred_at,q.source_kind,q.source_id)<(%s::timestamptz,%s::text,%s::uuid)"
+                if after else ""
+            )
+            rows = tx.all(
+                "SELECT * FROM (" + query + ") q" + predicate
+                + " ORDER BY q.occurred_at DESC,q.source_kind DESC,q.source_id DESC LIMIT %s",
+                [*params, *(values or []), limit + 1],
+            )
+            required = {
+                "source_kind", "source_id", "issue_line_id", "source_binding_revision_id", "allocation_id",
+                "allocation_revision_id", "lot_id", "feed_name", "brand", "lot_number", "source_quantity_kg",
+                "occurred_at",
+            }
+            mandatory = required - {"allocation_id", "allocation_revision_id"}
+            if any(set(row) != required or any(row[name] is None for name in mandatory) for row in rows):
+                fail("RESPONSE_INVALID", "投喂来源未完整读取，请重试", 503)
+            return {"unit_id": unit_id, **items(tx.finish_page(rows, keys, key, limit, binding))}
+
+        return run(request, organization_id, get)
+
     @router.get(ORG_PATH + "/batches")
     def batches(request: Request, organization_id: UUID):
         def get(tx):
@@ -1699,7 +1793,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
             gs, gp = tx.scope_sql("group", "g")
             return items(
                 tx.page(
-                    f"""SELECT l.*,k.record_id FROM farm.inventory_line_versions l JOIN farm.inventory_line_keys k USING(line_id)
+                    f"""SELECT l.*,k.record_id,r.occurred_at FROM farm.inventory_line_versions l JOIN farm.inventory_line_keys k USING(line_id)
                 JOIN farm.inventory_documents d USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=d.revision_id
                 JOIN farm.record_revisions r ON r.revision_id=d.revision_id LEFT JOIN farm.production_units u ON u.unit_id=l.recipient_unit_id
                 LEFT JOIN farm.management_groups g ON g.group_id=l.recipient_group_id WHERE l.organization_id=%s AND d.document_type='ISSUE'
@@ -1729,7 +1823,8 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
             scope, params = tx.scope_sql("unit", "u")
             return items(
                 tx.page(
-                    f"""SELECT a.* FROM farm.material_allocations a JOIN farm.business_records b ON b.current_revision_id=a.revision_id
+                    f"""SELECT a.*,r.occurred_at FROM farm.material_allocations a JOIN farm.business_records b ON b.current_revision_id=a.revision_id
+                JOIN farm.record_revisions r ON r.revision_id=a.revision_id
                 JOIN farm.production_units u ON u.unit_id=a.to_unit_id WHERE a.organization_id=%s AND ({scope}) ORDER BY a.allocation_id LIMIT 200""",
                     (tx.org, *params),
                 )

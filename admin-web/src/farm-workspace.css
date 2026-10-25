@@ -40,6 +40,7 @@
 .farm-resource-row strong { min-width:110px; }
 .farm-form-grid { border:0; padding:0; margin:20px 0; display:grid; gap:18px; }
 .farm-form-grid label { display:grid; gap:7px; font-size:14px; }
+.farm-timezone { font-weight:400; color:#52695a; }
 .farm-form-grid small { color:#52695a; line-height:1.5; }
 .farm-facts { margin:8px 0; }
 .farm-facts > div { display:grid; grid-template-columns:minmax(90px,1fr) minmax(0,3fr); gap:12px; padding:8px 0; border-bottom:1px solid #e5ebe7; }
@@ -50,6 +51,20 @@
 .farm-workspace table td { min-height:44px; vertical-align:top; }
 .farm-workspace .primary { background:var(--farm-green); color:#fff; }
 .farm-workspace .primary:hover:not(:disabled) { background:#174532; color:#fff; }
+.farm-workspace table caption { text-align:left; padding:0 0 12px; font-size:15px; font-weight:600; color:#425a4c; }
+.farm-base-label { display:block; margin:16px 0 10px; }
+.farm-material-source { display:grid; gap:10px; }
+.farm-source-summary { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 14px; padding:12px 14px; background:#eef5f0; border-radius:6px; font-size:14px; overflow-wrap:anywhere; }
+.farm-source-summary > span { color:#52695a; }
+.farm-allocation-rows { margin:16px 0; padding:0; border:0; }
+.farm-allocation-row { display:grid; grid-template-columns:minmax(0,2fr) minmax(110px,1fr) auto; gap:12px; align-items:end; padding:12px 0; border-bottom:1px solid #e4ebe6; }
+.farm-allocation-row label { display:grid; gap:7px; font-size:14px; }
+.farm-allocation-rows > button { margin-top:12px; }
+.farm-optional { padding:14px 0; border-top:1px solid #d3ded6; }
+.farm-optional > summary { cursor:pointer; color:#425a4c; font-size:15px; }
+.farm-optional .farm-section { margin:12px 0; padding:14px; }
+.farm-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@media(max-width:520px) { .farm-allocation-row { grid-template-columns:minmax(0,1fr) 100px; }.farm-allocation-row > button { grid-column:2; }.farm-source-summary { grid-template-columns:1fr; } }
 @media(max-width:800px) { .farm-structure { grid-template-columns:1fr; }.farm-section { padding:14px; }.farm-section .table-frame { max-width:100%; overflow-x:auto; }.farm-facts > div { grid-template-columns:1fr; gap:5px; }.farm-pagination { justify-content:flex-start; } }
 @media(max-width:520px) { .farm-workspace .page-title h1 { font-size:24px; }.farm-workspace .page-title > button { padding:8px 10px; font-size:14px; }.farm-local { gap:10px; padding:12px; }.farm-local-actions { width:100%; }.farm-local-actions > label { flex:1; min-width:0; }.farm-local select { width:100%; min-width:0; }.farm-company { padding:12px; gap:10px; }.farm-company label { flex-basis:100%; }.farm-company p { flex-basis:100%; }.farm-workspace .farm-tabs { gap:6px; }.farm-workspace .farm-tabs button { flex:1 1 calc(33.333% - 6px); padding:8px 6px; font-size:14px; } }
 .farm-photo-preview { display:block; max-width:100%; max-height:55vh; object-fit:contain; margin:16px auto; }

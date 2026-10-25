@@ -348,6 +348,8 @@ def route_permission(path, method):
         return "templates." + ("publish" if len(p) > 2 and write else "create" if write else "read")
     if resource == "discrepancies":
         return None
+    if resource == "production" and p[1:] in [["feed-sources"], ["feed-unit-options"]]:
+        return "production.feed"
     if resource in {"batches", "production"}:
         return "production.read" if not write else None
     if resource == "review-queue":

@@ -1,0 +1,154 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import FarmWorkspace from './FarmWorkspace'
+
+const company = 'material-company'
+const direct = { line_id: 'issue-direct', revision_id: 'issue-v1', recipient_unit_id: 'pond-a', recipient_group_id: null, lot_id: 'lot', quantity_kg: '100', from_warehouse_id: 'warehouse' }
+const group = { line_id: 'issue-group', revision_id: 'group-v1', recipient_unit_id: null, recipient_group_id: 'group-a', lot_id: 'lot', quantity_kg: '200', from_warehouse_id: 'warehouse' }
+const allocation = { allocation_id: 'allocation-a', revision_id: 'allocation-v3', source_issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', from_group_id: 'group-a', to_unit_id: 'pond-a', lot_id: 'lot', quantity_kg: '50' }
+const bootstrap = {
+  organization: { organization_id: company, name: '操作验收公司' }, member: { user_id: 'worker', role_code: 'FARMER', scope_mode: 'SCOPED', permissions: ['inventory.read', 'inventory.purchase', 'inventory.issue', 'inventory.return', 'inventory.transfer', 'allocations.create', 'production.feed', 'records.correct', 'production.read'] },
+  stations: [{ station_id: 'base-a', name: '海湾基地' }, { station_id: 'base-b', name: '河口基地' }], groups: [{ group_id: 'group-a', station_id: 'base-a', name: '一组' }, { group_id: 'group-b', station_id: 'base-b', name: '一组' }],
+  units: [{ unit_id: 'pond-a', station_id: 'base-a', group_id: 'group-a', name: '1号塘' }, { unit_id: 'pond-b', station_id: 'base-a', group_id: 'group-a', name: '2号塘' }, { unit_id: 'pond-c', station_id: 'base-b', group_id: 'group-b', name: '1号塘' }],
+  warehouses: [{ warehouse_id: 'warehouse', name: '海湾基地仓' }], feed_lots: [{ lot_id: 'lot', lot_number: '六月饲料' }], feed_products: [], species: [], templates: [], business_timezones: {}, capabilities: {},
+}
+const response = (value: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data: value } : { error: value }), { status, headers: { 'Content-Type': 'application/json' } })
+const page = (items: unknown[], next: string | null = null) => response({ items, has_more: Boolean(next), next_cursor: next })
+let posts: Array<{ path: string; body: Record<string, unknown> }>, paths: string[]
+let handle: (path: string, init: RequestInit) => Response | Promise<Response> | undefined
+beforeEach(() => {
+  posts = []; paths = []; handle = () => undefined
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    paths.push(path)
+    const custom = handle(path, init); if (custom) return custom
+    if (path.endsWith('/auth/session/bootstrap')) return response({ csrf_token: 'test-only' })
+    if (path.split('?')[0].endsWith('/me/companies')) return page([{ organization_id: company, name: '操作验收公司' }])
+    if (path.endsWith('/auth/company-context')) return response({ access_token: 'test-only' })
+    if (path.endsWith('/bootstrap')) return response(bootstrap)
+    if (path.split('?')[0].endsWith('/production/feed-unit-options')) return page(bootstrap.units.map(unit => ({ ...unit, unit_type: 'POND', status: 'ACTIVE', station_name: unit.station_id === 'base-a' ? '海湾基地' : '河口基地', group_name: '一组' })))
+    if (path.split('?')[0].endsWith('/production/feed-sources')) { const unit = new URL(path, 'http://127.0.0.1').searchParams.get('unit_id'); return feedPage(unit === 'pond-a' ? [direct, allocation] : [], unit || '') }
+    if (path.split('?')[0].endsWith('/material-issues')) return page([direct, group])
+    if (path.split('?')[0].endsWith('/material-allocations')) return init.method === 'POST' ? save(path, init) : page([allocation])
+    if (init.method === 'POST' && /\/(production\/events|inventory\/documents)$/.test(path)) return save(path, init)
+    return page([])
+  }))
+})
+afterEach(() => vi.unstubAllGlobals())
+function feedPage(rows: Array<Record<string, unknown>>, unitId = 'pond-a', next: string | null = null) { return response({ unit_id: unitId, items: rows.map(row => ({ issue_line_id: row.source_issue_line_id ?? row.line_id, source_binding_revision_id: row.source_binding_revision_id ?? row.revision_id, allocation_id: row.allocation_id ?? null, allocation_revision_id: row.allocation_id ? row.revision_id : null, lot_id: row.lot_id, feed_name: '配合饲料', brand: '品牌甲', lot_number: '六月饲料', source_quantity_kg: row.quantity_kg, occurred_at: '2026-10-23T10:00:00Z' })), has_more: Boolean(next), next_cursor: next }) }
+function save(path: string, init: RequestInit) { posts.push({ path, body: JSON.parse(String(init.body)) }); return response({ record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+async function open(tab: string, action: string) {
+  render(<FarmWorkspace />)
+  await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: tab })); fireEvent.click(screen.getByRole('button', { name: action }))
+  return within(screen.getByRole('dialog', { name: action }))
+}
+async function feed() { const form = await open('批次与作业', '记录实际投喂'); await form.findByRole('option', { name: '海湾基地 / 一组 / 1号塘' }); fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-a' } }); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled()); return form }
+
+it('按基地与管理组区分同名塘；选择分料后自动携带绑定版本，只填写实际投喂量', async () => {
+  const form = await feed()
+  expect(form.getByRole('option', { name: '海湾基地 / 一组 / 1号塘' })).toBeVisible(); expect(form.getByRole('option', { name: '河口基地 / 一组 / 1号塘' })).toBeVisible()
+  expect(form.queryByLabelText('原领料行编号')).not.toBeInTheDocument(); expect(form.queryByLabelText('组分料版本编号')).not.toBeInTheDocument(); expect(form.queryByLabelText('饲料批号')).not.toBeInTheDocument()
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '12.125' } })
+  fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].body).toMatchObject({ event_type: 'FEED', unit_id: 'pond-a', feeds: [{ issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', allocation_id: 'allocation-a', allocation_revision_id: 'allocation-v3', lot_id: 'lot', quantity_kg: '12.125' }] })
+  expect(JSON.stringify(posts[0].body)).not.toContain('_material_source')
+})
+
+it('切换塘口清掉上一个塘的来源，不能继续提交旧绑定', async () => {
+  const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } })
+  fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-c' } }); expect(form.getByLabelText('领料来源')).toHaveValue('')
+  expect(within(form.getByLabelText('领料来源')).queryByRole('option', { name: /领料 100/ })).not.toBeInTheDocument()
+  fireEvent.submit(form.getByRole('button', { name: '记录实际投喂' }).closest('form')!); await screen.findByText('请选择本次使用的领料或分料来源。'); expect(posts).toHaveLength(0)
+})
+
+it('完整读取来源所有分页后才开放选择，后页来源不漏掉', async () => {
+  let release: ((value: Response) => void) | undefined
+  handle = path => path.includes('/production/feed-sources?') ? path.includes('cursor=next') ? new Promise(resolve => { release = resolve }) : feedPage([], 'pond-a', 'next') : undefined
+  const form = await open('批次与作业', '记录实际投喂'); await form.findByRole('option', { name: '海湾基地 / 一组 / 1号塘' }); fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-a' } }); await waitFor(() => expect(release).toBeDefined())
+  expect(form.getByLabelText('领料来源')).toBeDisabled(); await act(async () => { release!(feedPage([direct])) })
+  await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled()); expect(form.getByRole('option', { name: /领料 100/ })).toBeVisible()
+})
+
+it('来源分页失败不使用首段列表，不要求复制编号作为绕行', async () => {
+  handle = path => path.includes('/production/feed-sources?') ? path.includes('cursor=again') ? feedPage([], 'pond-a', 'again') : feedPage([direct], 'pond-a', 'again') : undefined
+  const form = await open('批次与作业', '记录实际投喂'); await form.findByRole('option', { name: '海湾基地 / 一组 / 1号塘' }); fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-a' } }); await screen.findByText('领料来源分页未完成，请重试。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(posts).toHaveLength(0)
+})
+
+it('退料自动带入原仓与来源；改成采购后不夹带旧退料或发出仓字段', async () => {
+  const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'RETURN' } }); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled())
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); expect(form.getByLabelText('接收仓库')).toHaveValue('warehouse'); expect(form.queryByLabelText('发出仓库')).not.toBeInTheDocument()
+  fireEvent.change(form.getByLabelText('公斤'), { target: { value: '4' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].body).toMatchObject({ document_type: 'RETURN', lines: [{ lot_id: 'lot', quantity_kg: '4', to_warehouse_id: 'warehouse', return_issue_line_id: 'issue-group', return_issue_revision_id: 'group-v1', return_allocation_id: 'allocation-a', return_allocation_revision_id: 'allocation-v3' }] })
+})
+
+it('仓库单据只显示当前类型的方向字段，类型切换清掉不再适用的数据', async () => {
+  const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'ISSUE' } }); fireEvent.change(form.getByLabelText('发出仓库'), { target: { value: 'warehouse' } }); fireEvent.change(form.getByLabelText('领用塘'), { target: { value: 'pond-a' } })
+  fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'PURCHASE' } }); expect(form.queryByLabelText('发出仓库')).not.toBeInTheDocument(); expect(form.queryByLabelText('领用塘')).not.toBeInTheDocument()
+  fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } }); fireEvent.change(form.getByLabelText('接收仓库'), { target: { value: 'warehouse' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '10' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].body.lines).toEqual([{ lot_id: 'lot', quantity_kg: '10', to_warehouse_id: 'warehouse' }])
+})
+
+it('组分料用塘与公斤多行填写，只能选择原领料管理组的塘，数量保留十进制', async () => {
+  const form = await open('饲料与仓库', '记录组向各塘分料'); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled())
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-group' } }); expect(form.queryByLabelText('实际分配（每行：单元编号,公斤）')).not.toBeInTheDocument()
+  expect(within(form.getByLabelText('分料塘口1')).queryByRole('option', { name: /河口基地/ })).not.toBeInTheDocument()
+  fireEvent.change(form.getByLabelText('分料塘口1'), { target: { value: 'pond-a' } }); fireEvent.change(form.getByLabelText('分料公斤1'), { target: { value: '20.125' } }); fireEvent.click(form.getByRole('button', { name: '增加分料塘口' })); fireEvent.change(form.getByLabelText('分料塘口2'), { target: { value: 'pond-b' } }); fireEvent.change(form.getByLabelText('分料公斤2'), { target: { value: '30' } }); fireEvent.click(form.getByRole('button', { name: '记录组向各塘分料' })); await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].body).toMatchObject({ issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', allocations: [{ unit_id: 'pond-a', quantity_kg: '20.125' }, { unit_id: 'pond-b', quantity_kg: '30' }] })
+})
+
+it('网络结果未知时锁定来源与数量，用原body和命令重试', async () => {
+  const sent: unknown[] = []
+  handle = (path, init) => path.endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response({ reason_code: 'HTTP_503', message: '暂时不可用' }, 503) : save(path, init)) : undefined
+  const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByRole('button', { name: '用原操作重试' }); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(form.getByLabelText('实际投喂（公斤）')).toBeDisabled()
+  expect(screen.getByLabelText('当前公司')).toBeDisabled(); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByRole('button', { name: '饲料与仓库' })).toBeDisabled(); expect(form.getByRole('button', { name: /^关闭$/ })).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(screen.getByLabelText('当前公司')).toBeEnabled())
+})
+
+it('更正投喂保留原历史来源；切回原来源不覆盖刚修改的数量', async () => {
+  const old = { event_type: 'FEED', occurred_at: '2026-10-23T10:00:00Z', cycle_id: 'cycle-a', feeds: [{ lot_id: 'lot', quantity_kg: '10', issue_line_id: 'issue-old', source_binding_revision_id: 'old-v1', allocation_id: null, allocation_revision_id: null }] }
+  handle = (path, init) => {
+    if (path.endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'existing', event_type: 'FEED', occurred_at: old.occurred_at, unit_id: 'pond-a' }])
+    if (path.endsWith('/records/existing')) return response({ record: { record_id: 'existing', record_kind: 'FEED' }, current_revision: { occurred_at: old.occurred_at }, payload: old, production_lines: [{ unit_id: 'pond-a', cycle_id: 'cycle-a' }], revision: 2, allowed_actions: ['CORRECT'] })
+    if (path.endsWith('/records/existing/corrections')) return save(path, init)
+    return undefined
+  }
+  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' }))
+  const form = within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
+  expect(form.getByLabelText('领料来源')).toHaveValue('original'); expect(form.queryByLabelText('第1行 领料行编号')).not.toBeInTheDocument()
+  fireEvent.change(form.getByLabelText('第1行 公斤'), { target: { value: '15' } }); await waitFor(() => expect(form.getByRole('option', { name: /领料 100/ })).toBeVisible()); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'original' } }); expect(form.getByLabelText('第1行 公斤')).toHaveValue('15')
+  fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '核对实际投喂量' } }); fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' })); await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].body).toMatchObject({ expected_version: 2, production: { feeds: [{ lot_id: 'lot', quantity_kg: '15', issue_line_id: 'issue-old', source_binding_revision_id: 'old-v1', allocation_id: null, allocation_revision_id: null }] } })
+})
+
+it('退料历史来源不能核实原仓时明确提示，保留人工核对入口', async () => {
+  handle = path => path.split('?')[0].endsWith('/material-issues') ? page([direct, { ...group, revision_id: 'new-group-version' }]) : undefined
+  const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'RETURN' } }); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled()); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); expect(form.getByLabelText('接收仓库')).toHaveValue(''); expect(form.getByText('请核对原领料仓库后，选择退回仓库。')).toBeVisible()
+})
+
+it('成功状态却缺少保存回执时仍锁定原操作，不把可能已生效的记录当成未提交', async () => {
+  const sent: unknown[] = []
+  handle = (path, init) => path.endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response(null) : save(path, init)) : undefined
+  const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByText('保存回执尚未确认，请用原操作重试。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(screen.getByLabelText('当前公司')).toBeDisabled(); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0])
+})
+
+it('公司设置结果未知时不能从父工作台切页、切公司或刷新，成功后恢复操作', async () => {
+  let attempts = 0; const sent: unknown[] = []
+  handle = (path, init) => {
+    if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return response({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: [...bootstrap.member.permissions, 'members.read', 'members.permission_manage', 'company.directory.update'] } })
+    if (path.endsWith('/directory-settings')) {
+      if (init.method === 'PATCH') { attempts++; sent.push(JSON.parse(String(init.body))); return attempts === 1 ? response({ reason_code: 'HTTP_503', message: '稍后核对' }, 503) : response({ organization_id: company, version: 4, public_join_enabled: false, public_summary: '关闭申请' }) }
+      return response({ organization_id: company, version: 3, public_join_enabled: true, public_summary: '原简介' })
+    }
+    return undefined
+  }
+  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '公司与成员' })); fireEvent.click(await screen.findByLabelText('公开公司并接受加入申请')); fireEvent.change(screen.getByLabelText('公司公开简介'), { target: { value: '关闭申请' } }); fireEvent.click(screen.getByRole('button', { name: '保存公开申请设置' })); await screen.findByRole('button', { name: '用原操作重试公开设置' })
+  expect(screen.getByRole('button', { name: '批次与作业' })).toBeDisabled(); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByLabelText('当前公司')).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: '用原操作重试公开设置' })); await screen.findByText('公开申请设置已保存。'); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(screen.getByRole('button', { name: '批次与作业' })).toBeEnabled())
+})
+
+it('仅投喂权限使用本塘专用来源名称批号，不请求仓库或采购目录', async () => {
+  handle = path => path.endsWith('/bootstrap') && path.includes('/organizations/') ? response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.feed'] }, feed_lots: [], feed_products: [], warehouses: [], units: [], groups: [], stations: [] }) : undefined
+  const form = await feed(); expect(form.getAllByRole('option', { name: /品牌甲.*配合饲料.*六月饲料/ })).toHaveLength(2); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'allocation:allocation-a' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '6' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(paths.some(path => /\/(warehouses|feed-lots|feed-products|material-issues|material-allocations)(\?|$)/.test(path))).toBe(false)
+})
+
+it('专用来源接口回错塘时拒绝使用，不把其他塘的来源拿来投喂', async () => {
+  handle = path => path.includes('/production/feed-sources?') ? feedPage([direct], 'pond-c') : undefined
+  const form = await open('批次与作业', '记录实际投喂'); await form.findByRole('option', { name: '海湾基地 / 一组 / 1号塘' }); fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-a' } }); await form.findByText('来源所属塘口未确认，请重新读取。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(posts).toHaveLength(0)
+})

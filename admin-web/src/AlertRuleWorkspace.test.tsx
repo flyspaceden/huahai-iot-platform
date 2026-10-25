@@ -34,7 +34,7 @@ beforeEach(() => {
     return { items: [] }
   })
 })
-function mount(granted = permissions, selectedCompany = company) { return render(<AlertRuleWorkspace key={selectedCompany} client={client} company={selectedCompany} stations={[station]} units={[unit]} species={[]} permissions={granted} local={false} onDevices={vi.fn()} />) }
+function mount(granted = permissions, selectedCompany = company, onPendingChange?: (pending: boolean) => void) { return render(<AlertRuleWorkspace key={selectedCompany} client={client} company={selectedCompany} stations={[station]} units={[unit]} species={[]} permissions={granted} local={false} onDevices={vi.fn()} onPendingChange={onPendingChange} />) }
 function historicalReport(detail: Record<string, unknown>) {
   const base = request.getMockImplementation()!, { report: _report, ...summary } = detail
   request.mockImplementation(async (path, method, body, signal) => {
@@ -51,14 +51,14 @@ it('总览分开配置、可判断和真实异常，缺口及无权限数量不�
   mount(); expect(await screen.findByText('底层测点未确认')).toBeVisible(); expect(screen.queryByText('有预测风险塘数')).not.toBeInTheDocument(); expect(screen.getByRole('columnheader', { name: '可判断塘数／适用塘数' })).toBeVisible(); expect(screen.getByText('0／1')).toBeVisible(); expect(screen.getByText('时间未提供', { exact: false })).toBeVisible(); expect(screen.getByText('当前范围暂无实际异常记录。')).toBeVisible()
 })
 it('仅编辑规则权限进入规则库，不把它当成预警读取权限', async () => {
-  mount(['iot.alert_rules.edit']); expect(await screen.findByRole('heading', { name: '规则库' })).toBeVisible(); expect(screen.queryByRole('button', { name: '预警记录' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '总览' })).not.toBeInTheDocument()
+  mount(['iot.alert_rules.edit']); expect(await screen.findByRole('region', { name: '规则库' })).toBeVisible(); expect(screen.queryByRole('heading', { name: '规则库' })).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: '规则库' })).toHaveAttribute('aria-current', 'page'); expect(screen.queryByRole('button', { name: '预警记录' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '总览' })).not.toBeInTheDocument()
 })
 it('空条件草稿摘要标为待完善，全部与任一空组都不显示可执行语义', async () => {
   stored = [{ ...rule, title: '手机验收·待完善规则', draft_definition: { ...definition, condition: { op: 'all', conditions: [] } } }]
   mount(['iot.alert_rules.edit']); expect(await screen.findByText('待完善条件')).toBeVisible(); expect(screen.queryByText('全部满足（）')).not.toBeInTheDocument(); expect(conditionPreview({ op: 'any', conditions: [] }, metrics)).toBe('待完善条件'); expect(conditionPreview({ op: 'all', conditions: [definition.condition, { op: 'any' }] }, metrics)).toContain('待完善条件')
 })
 it.each(['iot.alert_baselines.edit', 'iot.alert_baselines.confirm'])('仅有基线动作权限%s时可读取必要配置，不开放预警和气象读取', async permission => {
-  mount([permission]); expect(await screen.findByRole('heading', { name: '人工基线' })).toBeVisible(); await screen.findByText('当前没有可见基线。规则引用确认后的固定版本。'); expect(Boolean(screen.queryByRole('button', { name: '新增基线候选' }))).toBe(permission.endsWith('.edit')); expect(screen.queryByRole('button', { name: '气象与预报' })).not.toBeInTheDocument(); expect(request.mock.calls.map(call => String(call[0]).split('/').at(-1))).toEqual(['alert-baselines'])
+  mount([permission]); expect(await screen.findByRole('region', { name: '人工基线' })).toBeVisible(); await screen.findByText('当前没有可见基线。规则引用确认后的固定版本。'); expect(Boolean(screen.queryByRole('button', { name: '新增基线候选' }))).toBe(permission.endsWith('.edit')); expect(screen.queryByRole('button', { name: '气象与预报' })).not.toBeInTheDocument(); expect(request.mock.calls.map(call => String(call[0]).split('/').at(-1))).toEqual(['alert-baselines'])
 })
 it('仅气象配置权读取可配置基地和来源元数据，可保存来源但不请求预报或实况', async () => {
   request.mockImplementation(async (path, method) => {
@@ -277,4 +277,47 @@ it('移位基线显示暂停提示，确认权可对原值重新确认而不获�
   fireEvent.click(screen.getByRole('button', { name: '重新确认当前位置' })); fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '已核对新位置适用此人工值' } }); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认此基线' })); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(request.mock.calls.find(call => String(call[0]).endsWith('/confirm'))?.[2]).toMatchObject({ expected_version: 3, reason: '已核对新位置适用此人工值' })
   expect(Object.keys(request.mock.calls.find(call => String(call[0]).endsWith('/confirm'))?.[2] as object).sort()).toEqual(['client_command_id', 'expected_version', 'reason'])
+})
+
+it('规则按基地或塘名查找，筛选不清掉已选塘，非必填鱼种阶段默认折叠', async () => {
+  const base = request.getMockImplementation()!, ponds = [{ ...unit, base_name: '甲基地' }, { unit_id: 'pond-b', name: '34号塘', base_name: '乙基地' }]
+  request.mockImplementation(async (path, method, body, signal) => {
+    if (path.endsWith('/alert-rules') && (!method || method === 'GET')) return { items: stored, metric_options: metrics, unit_options: ponds, permissions: { can_edit: true, can_activate: true }, capabilities: {} }
+    return base(path, method, body, signal)
+  })
+  mount(); fireEvent.click(screen.getByRole('button', { name: '规则库' })); fireEvent.click(await screen.findByRole('button', { name: '新建规则' }))
+  expect(screen.getByText('限定鱼种与阶段（选填）').closest('details')).not.toHaveAttribute('open')
+  fireEvent.change(screen.getByLabelText('规则名称'), { target: { value: '跨基地规则' } }); fireEvent.click(screen.getByLabelText('甲基地 · 34号塘'))
+  fireEvent.change(screen.getByLabelText('查找适用塘口'), { target: { value: '乙基地' } }); expect(screen.queryByLabelText('甲基地 · 34号塘')).not.toBeInTheDocument(); fireEvent.click(screen.getByLabelText('乙基地 · 34号塘'))
+  expect(screen.getByText('已选 2 塘')).toBeVisible(); fireEvent.change(screen.getByLabelText('查找适用塘口'), { target: { value: '' } }); expect(screen.getByLabelText('甲基地 · 34号塘')).toBeChecked(); expect(screen.getByLabelText('乙基地 · 34号塘')).toBeChecked(); const preview = within(screen.getByRole('region', { name: '规则预览与检查' })); expect(preview.getByText('甲基地 · 34号塘')).toBeVisible(); expect(preview.getByText('乙基地 · 34号塘')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '核对两基地授权范围' } }); fireEvent.click(screen.getByRole('button', { name: '保存草稿' })); await screen.findByText('草稿已保存。')
+  expect(savedBodies[0]).toMatchObject({ definition: { unit_ids: ['pond-a', 'pond-b'] } }); expect(request.mock.calls.some(call => String(call[0]).endsWith('/activate'))).toBe(false)
+})
+it('公司标准与塘内鱼种分开显示，来回切换保留未保存公司草稿', async () => {
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body, signal) => path.endsWith('/species-alert-standards') ? {
+    version: 1, standards: [{ standard_id: 'standard-a', species_id: 'fish-a', species_name: '草鱼', stage_name: '鱼苗', version: 1, limits: [{ metric_code: 41206, lower: '4', upper: null }] }],
+    species_options: [{ species_id: 'fish-a', name: '草鱼' }], metric_options: metrics, unit_options: [], permissions: { can_manage_standards: true, can_manage_species: true }
+  } : base(path, method, body, signal))
+  mount([...permissions, 'iot.alerts.standard_configure', 'iot.alerts.species_configure']); fireEvent.click(screen.getByRole('button', { name: '品种与阶段' }))
+  expect(await screen.findByRole('region', { name: '公司鱼种预警标准' })).toBeVisible(); expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument(); expect(screen.queryByRole('region', { name: '塘内鱼种与预警标准' })).not.toBeInTheDocument()
+  fireEvent.change(await screen.findByLabelText('标准1指标1最低要求'), { target: { value: '6' } }); fireEvent.change(screen.getByLabelText('公司标准设置原因'), { target: { value: '暂存现场修改' } })
+  fireEvent.click(screen.getByRole('button', { name: '塘内鱼种' })); expect(screen.getByRole('region', { name: '塘内鱼种与预警标准' })).toBeVisible(); expect(screen.queryByRole('region', { name: '公司鱼种预警标准' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '公司标准' })); expect(screen.getByLabelText('标准1指标1最低要求')).toHaveValue(6); expect(screen.getByLabelText('公司标准设置原因')).toHaveValue('暂存现场修改'); expect(request.mock.calls.every(call => !['POST', 'PUT'].includes(String(call[1])))).toBe(true)
+})
+it('标准保存结果未知时留在原分区，重试确认后才可切换', async () => {
+  const onPendingChange = vi.fn(), base = request.getMockImplementation()!, replies = { version: 1, standards: [], species_options: [], metric_options: metrics, unit_options: [], permissions: { can_manage_standards: true, can_manage_species: true } }, writes: unknown[] = []
+  request.mockImplementation(async (path, method, body, signal) => {
+    if (path.endsWith('/species-alert-standards')) {
+      if (method === 'PUT') { writes.push(body); if (writes.length === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '断线'); return { ...replies, version: 2 } }
+      return replies
+    }
+    return base(path, method, body, signal)
+  })
+  const view = mount([...permissions, 'iot.alerts.standard_configure'], company, onPendingChange); fireEvent.click(screen.getByRole('button', { name: '品种与阶段' })); fireEvent.change(await screen.findByLabelText('公司标准设置原因'), { target: { value: '确认当前标准目录' } }); fireEvent.click(screen.getByRole('button', { name: '保存公司鱼种标准' }))
+  const retry = await screen.findByRole('button', { name: '用原操作重试公司标准' }); expect(onPendingChange).toHaveBeenLastCalledWith(true)
+  expect(screen.getByRole('button', { name: '塘内鱼种' })).toBeDisabled(); expect(screen.getByRole('button', { name: '公司标准' })).toBeDisabled(); expect(screen.getByLabelText('公司标准设置原因')).toBeDisabled()
+  for (const name of ['规则库', '人工基线', '指标与探头']) { const navigation = screen.getByRole('button', { name }); expect(navigation).toBeDisabled(); fireEvent.click(navigation) }
+  expect(screen.getByRole('region', { name: '公司鱼种预警标准' })).toBeVisible(); expect(request.mock.calls.some(call => String(call[0]).endsWith('/alert-rules'))).toBe(false)
+  fireEvent.click(retry); expect(await screen.findByText('公司鱼种标准已保存，引用塘口已更新。')).toBeVisible(); await waitFor(() => expect(screen.getByRole('button', { name: '塘内鱼种' })).toBeEnabled()); expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]); expect(screen.getByRole('button', { name: '规则库' })).toBeEnabled(); fireEvent.click(screen.getByRole('button', { name: '规则库' })); expect(await screen.findByRole('region', { name: '规则库' })).toBeVisible(); expect(onPendingChange).toHaveBeenLastCalledWith(false); view.unmount(); expect(onPendingChange).toHaveBeenLastCalledWith(false)
 })

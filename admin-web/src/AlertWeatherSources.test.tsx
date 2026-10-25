@@ -34,3 +34,10 @@ it('手动刷新只POST24小时，FETCHING继续查原请求且不误报完成',
   vi.spyOn(client, 'request').mockImplementation(async (path, method, body) => { if (method === 'POST') { bodies.push(body); if (first) { first = false; return { request_id: 'request-a', status: 'FETCHING' } }; return { request_id: 'request-a', status: 'COMPLETED', forecast } }; return path.includes('weather-sources') ? sources : forecast })
   mount(client); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); fireEvent.click(await screen.findByRole('button', { name: '刷新24小时预报' })); fireEvent.change(screen.getByLabelText('刷新原因'), { target: { value: '人工查看最新24小时预报' } }); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '刷新24小时预报' })); expect(await screen.findByText('预报请求处理中，请用原操作查询结果。')).toBeVisible(); fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument()); expect(bodies).toHaveLength(2); expect(bodies[0]).toEqual(bodies[1])
 })
+
+it('选好基地即可设置来源，无需先切来源设置；切页不触发写操作', async () => {
+  const client = new FarmClient(), request = vi.spyOn(client, 'request').mockImplementation(async path => path.includes('weather-sources') ? sources : forecast)
+  mount(client); fireEvent.click(await screen.findByRole('button', { name: '设置气象来源' }))
+  expect(screen.getByRole('dialog', { name: '设置气象来源' })).toBeVisible(); expect(screen.getByLabelText('场区气象站')).not.toBeChecked(); expect(request.mock.calls.every(call => call[1] === 'GET')).toBe(true)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '返回' })); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); expect(await screen.findByText('26.5 ℃')).toBeVisible(); expect(screen.getAllByRole('button', { name: '设置气象来源' })).toHaveLength(1)
+})

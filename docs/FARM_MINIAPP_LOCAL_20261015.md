@@ -592,3 +592,8 @@ iPhone 15 Pro Max模拟器通过原生“相册选图”选取同一2183字节�
 证据在本地忽略目录 `.local/full-screen-acceptance/`：`schema-receipt.json`、`startup-review.json`、`root-format-review.json`、`health-review.json`、`http-receipt.json`、`gui-receipt.json`及截图。独审发现的连接目标歧义已修复；HTTP收据中的配置写入措辞改为已有配置读回，保留早前失败而不补跑写入充数。当前39次请求本身不证明首次发布／标准配置写流程。
 
 所有合成事件保持 `TEST_GENERATOR`／`test_only=true`，正式列表照常过滤，没有伪装为真实设备事实。最终无网关、outbox或投递记录，本轮不启动评估worker、微信sender、模型或设备客户端。实体手机相机／GPS／离线、锁屏声音、通知深链、现场探头触发与端到端时延，以及全部权限组合仍须各自验证；本轮不将整套需求标为完成，不推送、不上传、不部署。原后端与小程序工程仍干净，HEAD分别保持 `d2e178b9`／`8ae9444f`。
+
+
+## 2026-10-24 操作体验与投喂必要目录
+
+按用户确认，生产操作账号不必取得库存查看权即可选本塘投喂来源；必要塘目录／来源、后台选择器、公司设置及小程序离线缓存隔离见[操作体验收尾](OPERATION_UX_LOCAL_20261024.md)。写入沿原生产接口和事后复核，不扩仓库、采购或生产历史权限。当前浏览器合成夹具、内存SQL/HTTP、编译与源码测试分别记录；原生触控和真实PostgreSQL／现场链仍另验。

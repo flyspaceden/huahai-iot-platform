@@ -15,7 +15,7 @@ function fixture(custom?: (path: string, method: string, body?: Record<string, u
   })
   return { request, client: { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient }
 }
-async function open() { fireEvent.click(await screen.findByRole('button', { name: '0034 24.000 亩 在用' })); await screen.findByRole('heading', { name: '0034 · 在用' }) }
+async function open() { fireEvent.click(await screen.findByRole('button', { name: '0034 青禾基地 / 一组 24.000 亩 在用' })); await screen.findByRole('heading', { name: '0034 · 在用' }) }
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 
 it('静态只读查看不访问生产，写入口和非塘对象不显示', async () => {
@@ -64,7 +64,7 @@ it('旧缺面积塘也可status-only停用，保原ID并提供恢复', async () 
   const original = { ...unit, area_value: null, area_unit: null }
   const h = fixture((_, method, body) => method === 'PATCH' ? { ...original, ...body, version: 2 } : undefined, original)
   render(<FarmUnitRegistry client={h.client} company="A" permissions={permissions} />)
-  fireEvent.click(await screen.findByRole('button', { name: '0034 面积未填写 在用' })); await screen.findByRole('heading', { name: '0034 · 在用' })
+  fireEvent.click(await screen.findByRole('button', { name: '0034 青禾基地 / 一组 面积未填写 在用' })); await screen.findByRole('heading', { name: '0034 · 在用' })
   change('塘档案修改原因', '暂停使用'); fireEvent.click(screen.getByRole('button', { name: '停用塘' }))
   expect(await screen.findByRole('button', { name: '恢复塘' })).toBeEnabled()
   const body = h.request.mock.calls.find(([, method]) => method === 'PATCH')![2]
@@ -100,4 +100,17 @@ it('有未保存元数据时停用不能静默丢弃，明确放弃后恢复原�
   expect(screen.getByRole('alert')).toHaveTextContent('先保存或放弃'); expect(screen.getByLabelText('塘面积')).toHaveValue('30')
   expect(h.request.mock.calls.some(([, method]) => method === 'PATCH')).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '放弃未保存修改' })); expect(screen.getByLabelText('塘面积')).toHaveValue('24.000')
+})
+it('不同基地的同号塘展示完整归属并可按基地查找，不读取生产资料', async () => {
+  const h = fixture(path => {
+    if (path.endsWith('/pond-maps/options')) return { stations: [{ station_id: 'base', name: '青禾基地' }, { station_id: 'base-b', name: '江湾基地' }], groups: [{ group_id: 'group', station_id: 'base', name: '一组' }, { group_id: 'group-b', station_id: 'base-b', name: '二组' }] }
+    if (path.endsWith('/units?limit=50')) return { items: [unit, { ...unit, unit_id: 'pond-b', station_id: 'base-b', group_id: 'group-b' }], has_more: false, next_cursor: null }
+  })
+  render(<FarmUnitRegistry client={h.client} company="A" permissions={['structure.unit.read']} />)
+  expect(await screen.findByRole('button', { name: '0034 青禾基地 / 一组 24.000 亩 在用' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '0034 江湾基地 / 二组 24.000 亩 在用' })).toBeVisible()
+  change('搜索塘档案', '江湾')
+  expect(screen.queryByRole('button', { name: /0034 青禾基地/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /0034 江湾基地/ })).toBeVisible()
+  expect(h.request.mock.calls.some(([path]) => /workspace|cycles|telemetry/.test(path))).toBe(false)
 })

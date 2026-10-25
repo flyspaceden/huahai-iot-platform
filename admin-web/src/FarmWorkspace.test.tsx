@@ -37,7 +37,7 @@ it.each(['iot.alert_rules.edit', 'iot.weather.configure', 'iot.alert_points.conf
     return original(path, init)
   }))
   await selectCompany(); expect(screen.getByRole('button', { name: '预警' })).toHaveAttribute('aria-current', 'page')
-  if (permission === 'iot.alert_rules.edit') expect(await screen.findByRole('heading', { name: '规则库' })).toBeVisible()
+  if (permission === 'iot.alert_rules.edit') expect(await screen.findByRole('region', { name: '规则库' })).toBeVisible()
   else if (permission === 'iot.weather.configure') expect(await screen.findByRole('option', { name: '授权气象基地' })).toBeVisible()
   else expect(await screen.findByRole('heading', { name: '测点档案' })).toBeVisible()
   expect(screen.queryByRole('heading', { name: '小程序首页重点指标' })).not.toBeInTheDocument(); expect(calls.some(call => /\/production\/events|\/overview-settings|\/weather-forecast/.test(call.path))).toBe(false); expect(screen.getByRole('button', { name: '生产概览' })).toBeVisible()
@@ -54,7 +54,7 @@ it('仅公司鱼种标准设置权且无生产读取权时，首次选公司直�
     if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
     return original(path, init)
   }))
-  await selectCompany(); expect(screen.getByRole('button', { name: '预警' })).toHaveAttribute('aria-current', 'page'); expect(await screen.findByRole('heading', { name: '品种与阶段' })).toBeVisible(); expect(await screen.findByRole('button', { name: '保存公司鱼种标准' })).toBeVisible(); expect(screen.queryByRole('heading', { name: '小程序首页重点指标' })).not.toBeInTheDocument(); expect(calls.some(call => /\/production\/events|\/overview-settings/.test(call.path))).toBe(false)
+  await selectCompany(); expect(screen.getByRole('button', { name: '预警' })).toHaveAttribute('aria-current', 'page'); expect(await screen.findByRole('region', { name: '公司鱼种预警标准' })).toBeVisible(); expect(await screen.findByRole('button', { name: '保存公司鱼种标准' })).toBeVisible(); expect(screen.queryByRole('heading', { name: '小程序首页重点指标' })).not.toBeInTheDocument(); expect(calls.some(call => /\/production\/events|\/overview-settings/.test(call.path))).toBe(false)
 })
 it('只有气象配置权时保留预警入口，并从必要配置目录读取基地', async () => {
   const original = globalThis.fetch
@@ -178,7 +178,7 @@ it.each(['POND', 'BASE', 'AQUACULTURE', 'ACTIVE'])('真实名称和编号%s与�
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '物种与模板' }))
-  const section = within(screen.getByRole('heading', { name: '物种目录' }).closest('section')!)
+  const section = within(screen.getByRole('region', { name: '物种目录' }))
   expect(await section.findByRole('cell', { name: text })).toBeVisible()
   const search = section.getByRole('searchbox')
   for (const query of [text, '水产', '进行中']) {
@@ -200,8 +200,8 @@ it.each(['POND', 'BASE', 'AQUACULTURE', 'ACTIVE'])('真实名称和编号%s与�
 it('保留真实公司上下文，公开申请设置与生产资料分别授权', async () => {
   await selectCompany()
   expect(calls.some(call => call.path.endsWith('/auth/company-context') && (call.body as { organization_id: string }).organization_id === company)).toBe(true)
-  expect(screen.queryByRole('button', { name: '设置复核负责人' })).not.toBeInTheDocument()
-  expect(screen.getByText(/本人作业提交后待事后复核/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '保存复核负责人' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('当前公司').closest('.farm-company')).toHaveTextContent('照片管理人员')
 })
 it.each([false, true])('服务端塘图能力%s控制新入口，兼容未升级的本地后端', async enabled => {
   const original = globalThis.fetch
@@ -590,7 +590,7 @@ it('照片详情同时保留内容、归属和日期依据历史，不增加更�
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
   fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16 ／ Asia/Shanghai')
+  expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16'); expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('Asia/Shanghai')
   expect(dialog.getByText('当前照片说明')).toBeVisible()
   const summary = dialog.getByText('完整照片资料与版本历史')
   expect(summary.closest('details')).not.toHaveAttribute('open')
