@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ScreenWorkspace, { ScreenView } from './ScreenWorkspace'
 const api=vi.hoisted(()=>({mode:'api',read:vi.fn(),mutate:vi.fn()}))
@@ -32,6 +32,39 @@ it('基地大屏按实体探头去重计数，不把多个指标或旧版档案�
 })
 beforeEach(()=>{api.read.mockReset();window.history.replaceState({},'','/screens');vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({features:Array.from({length:34},(_,index)=>({properties:{name:`地区-${index}`},geometry:{type:'Polygon',coordinates:[[[110,20],[115,20],[115,25],[110,25],[110,20]]]}}))})}))})
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
+it('keeps a weekly history selection through a temporary live snapshot failure, but clears it on lost access',async()=>{
+ vi.useFakeTimers()
+ window.history.replaceState({},'','/screens/base/alpha')
+ let snapshots=0
+ const start=Date.parse('2026-10-19T00:00:00Z')
+ api.read.mockImplementation((path:string)=>{
+  if(path.endsWith('/bootstrap'))return Promise.resolve({screen:{station_name:'甲基地'},station:{},revision:{revision_id:'r',config:{title:'甲基地',modules:['metrics','trends'],refresh_seconds:30,trend_hours:6}},metrics:[{code:41206,name:'溶解氧',unit:'mg/L'}]})
+  if(path.endsWith('/snapshot')){
+   snapshots+=1
+   if(snapshots===2)return Promise.reject(new Error('ADMIN_HTTP_504'))
+   if(snapshots===4)return Promise.reject(new Error('ROLE_FORBIDDEN'))
+   return Promise.resolve({revision_id:'r',observations:[{gateway_id:'g1',channel_id:'c1',metric_code:41206,value:5.34,quality:'GOOD'}],alerts:[]})
+  }
+  if(path.includes('/series?'))return Promise.resolve({revision_id:'r',aggregated:true,sample_count:57,items:Array.from({length:48},(_,index)=>({bucket_index:index,time_from_ms:start+index*12600000,time_to_ms:start+(index+1)*12600000,value:4.5,quality:'GOOD',sample_count:1,latest_value:5.34,latest_observed_at_ms:start+(index+1)*12600000-1000,latest_quality:'GOOD'}))})
+  return Promise.resolve({items:[]})
+ })
+ render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
+ await act(async()=>{await vi.advanceTimersByTimeAsync(0)})
+ fireEvent.change(screen.getByLabelText('趋势时间范围'),{target:{value:'168'}})
+ fireEvent.click(screen.getByRole('button',{name:'查询历史'}))
+ await act(async()=>{await vi.advanceTimersByTimeAsync(0)})
+ expect(screen.getByLabelText('趋势时间范围')).toHaveValue('168')
+ await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+ expect(screen.getByText(/实时数据刷新失败，当前保留上一次结果/)).toBeInTheDocument()
+ expect(screen.getByLabelText('趋势时间范围')).toHaveValue('168')
+ expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
+ await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+ expect(screen.queryByText(/实时数据刷新失败/)).not.toBeInTheDocument()
+ expect(screen.getByLabelText('趋势时间范围')).toHaveValue('168')
+ await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+ expect(screen.getByRole('alert')).toHaveTextContent('ROLE_FORBIDDEN')
+ expect(screen.queryByRole('img',{name:'所选物理通道历史趋势'})).not.toBeInTheDocument()
+})
 describe('authorized screens',()=>{
  it('shows only server directory and no configuration controls for viewers',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',station_name:'甲基地',slug:'alpha',status:'ACTIVE',published_revision_id:'r',source_type:'ADMIN_MANAGED'}],total:1});render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'甲基地',level:2})).toBeInTheDocument();expect(screen.queryByText('配置大屏')).not.toBeInTheDocument();expect(screen.getAllByText('打开基地大屏 →')[0]).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByRole('navigation',{name:'当前页已发布基地快捷入口'}).querySelector('a')).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByText(/管理建档/)).toBeInTheDocument()})
  it('does not offer a broken big-screen link before publication',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',organization_id:'org-a',station_name:'待发布基地',slug:'alpha',status:'ACTIVE',can_configure:true}],total:1});render(<ScreenWorkspace user={{displayName:'公司管理员',roles:['ORG_ADMIN']}} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'待发布基地',level:2})).toBeInTheDocument();expect(screen.queryByText('打开基地大屏 →')).not.toBeInTheDocument();expect(screen.getByText('尚未发布，配置并发布后可打开大屏。')).toBeInTheDocument();expect(screen.getByText('配置大屏')).toHaveAttribute('href','/screen-settings/stations/one')})
