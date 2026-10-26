@@ -630,11 +630,10 @@ def install_screen_routes(
         buckets: int | None = Query(default=None, ge=12, le=96),
     ):
         station, state, rev = published(request, slug)
-        if (
-            not time_from.tzinfo
-            or not time_to.tzinfo
-            or not timedelta(0) < time_to - time_from <= timedelta(hours=24)
-        ):
+        max_window = (
+            timedelta(days=7) if gateway_id and channel_id and buckets is not None else timedelta(hours=24)
+        )
+        if not time_from.tzinfo or not time_to.tzinfo or not timedelta(0) < time_to - time_from <= max_window:
             fail(422, "SCREEN_QUERY_WINDOW_INVALID")
         if "trends" not in rev["config"]["modules"]:
             fail()

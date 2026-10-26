@@ -54,7 +54,7 @@ class ScreenChannelReader:
                 ),
                 organization_id=station.organization_id,
                 station_id=station.station_id,
-                statement_timeout_ms=5_000,
+                statement_timeout_ms=30_000 if until_ms - since_ms > 86_400_000 else 5_000,
             )
         except MetadataRepositoryError as exc:
             if isinstance(exc.__cause__, QueryCanceled):

@@ -303,6 +303,45 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
     assert extended[-1]["sample_count"] == 3 and extended[-1]["excluded_count"] == 2
     assert extended[-1]["value"] == 3.4167
     with psycopg.connect(db[0]) as owner:
+        _migration(owner, "sql/postgresql/screens/010_channel_summary_week.sql")
+        _migration(owner, "sql/postgresql/screens/010_channel_summary_week.sql")
+        assert (
+            owner.execute(
+                "SELECT proowner,proacl,prosecdef,proconfig FROM pg_proc "
+                "WHERE oid='admin_rpc.screen_channel_summary("
+                "uuid,uuid,text,bigint,bigint,integer)'::regprocedure"
+            ).fetchone()
+            == before
+        )
+    assert reader.summary(station_record, channel, start_ms, end_ms, 48) == extended
+    week_start = end_ms - 604_800_000
+    with psycopg.connect(db[0]) as owner:
+        frozen = late | {"observed_at_ms": week_start + 1_000, "value": 7}
+        owner.execute(
+            "INSERT INTO iot.channel_ingest(gateway_id,station_id,message_id,payload_hash,"
+            "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state) "
+            "VALUES(%s,%s,'week-oldest',%s,'{}',%s,%s,%s,%s,'STORED')",
+            (
+                gateway,
+                station,
+                "a" * 64,
+                Jsonb(frozen),
+                hashlib.sha256(f"{gateway}:temperature-1:1".encode()).hexdigest(),
+                week_start + 1_000,
+                week_start + 1_000,
+            ),
+        )
+    weekly = reader.summary(station_record, channel, week_start, end_ms, 48)
+    assert len(weekly) == 48 and sum(row["sample_count"] for row in weekly) == 1207
+    assert weekly[0]["value"] == weekly[0]["latest_value"] == 7
+    assert weekly[0]["latest_observed_at_ms"] == week_start + 1_000
+    assert weekly[-1]["latest_value"] == 1.25
+    assert weekly[1]["quality"] == "MISSING" and weekly[1]["latest_value"] is None
+    assert weekly[0]["time_from_ms"] == week_start and weekly[-1]["time_to_ms"] == end_ms
+    with pytest.raises(MetadataRepositoryError) as too_long:
+        reader.summary(station_record, channel, week_start - 1, end_ms, 48)
+    assert too_long.value.status_code == 422
+    with psycopg.connect(db[0]) as owner:
         owner.execute("SET LOCAL SESSION AUTHORIZATION huahai_admin_login")
         owner.execute(
             "SELECT iam.authorize_request(%s,'station.read',%s,%s)",

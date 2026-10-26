@@ -34,7 +34,15 @@ def env():
     ]
     stations = [
         StationRecord(
-            x, o, x, x, "ACTIVE", "TEST_GENERATOR", DataTruth.TEST_ONLY, "TEST", False,
+            x,
+            o,
+            x,
+            x,
+            "ACTIVE",
+            "TEST_GENERATOR",
+            DataTruth.TEST_ONLY,
+            "TEST",
+            False,
             province="广东省" if o == "a" else "广西壮族自治区",
             city="阳江" if o == "a" else "桂林",
         )
@@ -255,7 +263,8 @@ def test_resource_and_config_injection_rejected(env):
         c.patch(
             P + "/stations/a1/screen-draft",
             json={"expected_version": 0, "config": config | {"logo_url": "https://evil"}},
-        ).status_code == 422
+        ).status_code
+        == 422
     )
     assert (
         c.patch(
@@ -511,9 +520,37 @@ def test_v2_channel_identity_and_reported_revision_filter(env):
     assert summary.json()["data"]["items"][0]["latest_value"] == 21
     assert summary.json()["data"]["items"][0]["value"] == 20
     assert reader.summary_requests == [("a1", "g", "one", 48)]
+    week = params | {"time_from": (NOW - timedelta(days=7)).isoformat(), "buckets": 48}
+    assert c.get(P + "/screens/a1/series", params=week).status_code == 200
+    assert reader.summary_requests[-1] == ("a1", "g", "one", 48)
     assert (
-        c.get(P + "/screens/a1/series", params=params | {"gateway_id": "other", "buckets": 48})
-        .status_code == 404
+        c.get(
+            P + "/screens/a1/series",
+            params=week
+            | {
+                "time_from": (NOW - timedelta(days=7, milliseconds=1)).isoformat(),
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        c.get(
+            P + "/screens/a1/series",
+            params=week
+            | {
+                "time_from": (NOW - timedelta(days=7)).replace(tzinfo=None).isoformat(),
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        c.get(P + "/screens/a1/series", params={k: v for k, v in week.items() if k != "buckets"}).status_code
+        == 422
+    )
+    assert c.get(P + "/screens/a1/series", params=week | {"gateway_id": "other"}).status_code == 404
+    assert (
+        c.get(P + "/screens/a1/series", params=params | {"gateway_id": "other", "buckets": 48}).status_code
+        == 404
     )
     config = ScreenConfig(channel_refs=[{"gateway_id": "other", "channel_id": "one"}]).model_dump()
     assert (
