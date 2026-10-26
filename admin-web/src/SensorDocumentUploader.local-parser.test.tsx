@@ -160,3 +160,13 @@ it('上传单份可读PDF后自动本地解析，不触发付费模型', async (
   ])
   expect(screen.getByRole('status')).toHaveTextContent('本次未调用模型')
 })
+
+it('已有识别失败任务显示中文下一步，保留失败状态和原诊断且不重新调用模型', async () => {
+  const failed = { job_id: 'failed-job', status: 'FAILED', error_code: 'MODEL_SCHEMA_UNEXPECTED' }
+  read.mockImplementation((path: string) => Promise.resolve(path.includes('sensor-document-extractions') ? failed : path.includes('batches') ? [] : [{ ...docx, latest_job_id: failed.job_id }]))
+  render(<SensorDocumentUploader organizationId="org" canEdit onDraft={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看补充整理进度', hidden: true }))
+  const status = await screen.findByRole('status')
+  expect(status).toHaveTextContent('识别失败'); expect(status).toHaveTextContent('请检查文件格式、大小或使用相同按钮重试')
+  expect(status).not.toHaveTextContent(failed.error_code); expect(failed.error_code).toBe('MODEL_SCHEMA_UNEXPECTED'); expect(mutate).not.toHaveBeenCalled()
+})

@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import {useAdminPond,usePondApi} from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -26,7 +27,7 @@ const readableError = (error: unknown) => {
   if (/VERSION|CONFLICT|IF_MATCH/.test(code)) return '记录已被修改，请关闭编辑并刷新后重新核对。'
   if (/FORBIDDEN|SCOPE/.test(code)) return '你没有此对象的操作权限，请核对基地和授权范围。'
   if (/NETWORK/.test(code)) return '网络异常，结果尚待确认。请保留当前内容重试，不要另建一条记录。'
-  return '保存失败，请检查填写内容或刷新后核对。' + (code ? `（${code}）` : '')
+  return uiError(error, '保存失败，请检查填写内容或刷新后核对。')
 }
 
 function StationCode({ code, name }: { code: string; name: string }) {

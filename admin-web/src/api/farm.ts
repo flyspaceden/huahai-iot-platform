@@ -1,3 +1,4 @@
+import { uiError } from '../uiError'
 import { requestFarm } from './http'
 import type { FarmSession } from '../farmTypes'
 
@@ -69,5 +70,5 @@ export function farmError(reason: unknown) {
   if (code === 'VERSION_CONFLICT') return '此记录已被更正。你的输入已保留，请重新读取服务器版本后核对。'
   if (code === 'SCOPE_FORBIDDEN') return '当前账号没有此公司或资源的操作权限。'
   if (code === 'AUTH_REQUIRED') return '会话已失效，请重新登录；未提交内容仍保留在表单中。'
-  return reason instanceof Error ? reason.message : '请求失败，请重试。'
+  return uiError(reason, '请求失败，请重试。')
 }

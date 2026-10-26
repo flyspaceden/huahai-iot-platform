@@ -60,8 +60,9 @@ it('保护PDF给出明确失败原因，不要求无效重复解析或声称已�
 it('已有型号跳过说明书，从保存目标到ACK和所有指标新入库分别展示', async () => {
   let current = snapshot
   let readings: Reading[] = []
+  let runtimeChannels: Array<{ channel_id: string; status: string; error_code: string }> = []
   const original = read.getMockImplementation()!
-  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/configuration') ? Promise.resolve(current) : path.includes('channel-telemetry') ? Promise.resolve(readings) : original(path))
+  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/configuration') ? Promise.resolve(current) : path.includes('channel-telemetry') ? Promise.resolve(readings) : path.split('?')[0].endsWith('runtime-status') ? Promise.resolve({ channels: runtimeChannels }) : original(path))
   mutate.mockImplementation(async (path: string, _method: string, body: { desired: CollectionConfig }) => {
     if (path.split('?')[0].endsWith('/preview')) return { added: ['new'], changed: [], removed: [] }
     current = { ...snapshot, desired_revision: 1, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(body.desired) }; return current
@@ -85,6 +86,17 @@ it('已有型号跳过说明书，从保存目标到ACK和所有指标新入库�
   expect(screen.getByText('已收到这只探头的新数据')).toBeInTheDocument()
   expect(screen.getAllByText(/质量：存疑/)).toHaveLength(2)
   expect(mutate.mock.calls.every(call => call[0].includes('/configuration'))).toBe(true)
+  readings = readings.map(row => ({ ...row, calibration_state: 'VERIFIED' })); fireEvent.click(screen.getByRole('button', { name: '刷新状态' }))
+  await waitFor(() => expect(screen.getAllByText(/标定：已核验/)).toHaveLength(2))
+  for (const unknown of ['FUTURE_CALIBRATION', 'constructor', '__proto__']) {
+    readings = readings.map(row => ({ ...row, calibration_state: unknown }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新状态' })); await Promise.resolve() })
+    await waitFor(() => expect(screen.getAllByText(/标定：待核对/)).toHaveLength(2))
+    expect(screen.queryByText(unknown)).not.toBeInTheDocument()
+  }
+  readings = []; runtimeChannels = device.channels.map(channel => ({ channel_id: channel.channel_id, status: 'READ_ERROR', error_code: 'UNHANDLED_DEVICE_FAULT' })); fireEvent.click(screen.getByRole('button', { name: '刷新状态' }))
+  await waitFor(() => expect(screen.getAllByText('读取异常，请检查供电、接线和实际地址')).toHaveLength(2))
+  expect(screen.queryByText('UNHANDLED_DEVICE_FAULT')).not.toBeInTheDocument(); expect(runtimeChannels[0].error_code).toBe('UNHANDLED_DEVICE_FAULT')
 })
 
 it('切换基地后忽略迟到的草稿，不展示或配置另一基地资料', async () => {

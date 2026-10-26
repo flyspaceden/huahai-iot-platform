@@ -1,3 +1,4 @@
+import { RealAquacultureWorkspace } from './RealAquacultureWorkspace'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AquacultureWorkspace } from './AquacultureWorkspace'
 import type { Station } from './types'
@@ -100,4 +101,16 @@ it('只有预警读取权时不读取基地水质或病害接口', async () => {
   expect(read).toHaveBeenCalledTimes(1)
   expect(read).toHaveBeenCalledWith('/aquaculture?station_id=s1')
   expect(screen.queryByText('真实水体读数')).not.toBeInTheDocument()
+})
+
+
+it('真实养殖草稿关联批次显示中文状态，未知状态待核对且保留原编号与枚举', async () => {
+  const batches = [{ id: 'batch-a', code: 'B_TIMEOUT_01', species: '草鱼', status: 'ACTIVE' }, { id: 'batch-b', code: 'B2', species: '草鱼', status: 'FUTURE_STATE' }, { id: 'batch-c', code: 'B3', species: '草鱼', status: 'constructor' }, { id: 'batch-d', code: 'B4', species: '草鱼', status: '__proto__' }]
+  read.mockResolvedValue({ station_id: 's1', checked_at: '2026-10-25T00:00:00Z', ingress: { verified: false }, configs: [], candidates: { batches, sensors: [], metrics: [] } })
+  render(<RealAquacultureWorkspace station={station()} roles={roles} />)
+  fireEvent.click(await screen.findByRole('button', { name: '新建养殖草稿' }))
+  expect(screen.getByRole('option', { name: 'B_TIMEOUT_01 · 草鱼 · 进行中' })).toHaveValue('batch-a')
+  expect(screen.getByRole('option', { name: 'B2 · 草鱼 · 状态待核对' })).toHaveValue('batch-b')
+  expect(screen.getByRole('option', { name: 'B3 · 草鱼 · 状态待核对' })).toHaveValue('batch-c'); expect(screen.getByRole('option', { name: 'B4 · 草鱼 · 状态待核对' })).toHaveValue('batch-d')
+  expect(batches.map(b => b.status)).toEqual(['ACTIVE', 'FUTURE_STATE', 'constructor', '__proto__']); expect(mutate).not.toHaveBeenCalled()
 })

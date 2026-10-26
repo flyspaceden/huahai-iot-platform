@@ -36,7 +36,7 @@ export function buildScreenDemo(station: MappedStation, now = Date.now()): Scree
   }))
   return { demo: true, slug: station.slug ?? station.station_id,
     boot: { revision: { revision_id: 'presentation-demo-v1', config: { modules: ['metrics','trends'], trend_hours: 6 } } },
-    snapshot: { observations, alerts: [], advice: [], inspections: [], retrieved_at: new Date(now).toISOString(), truth_label: 'DEMO 演示数据 · 非现场采样', module_status: { metrics:'AVAILABLE', alerts:'DISABLED', advice:'DISABLED', inspections:'DISABLED' } },
+    snapshot: { observations, alerts: [], advice: [], inspections: [], retrieved_at: new Date(now).toISOString(), truth_label: '演练数据 · 非现场采样', module_status: { metrics:'AVAILABLE', alerts:'DISABLED', advice:'DISABLED', inspections:'DISABLED' } },
     metrics: examples.map(({code,name,unit})=>({code,name,unit})), channels,
   }
 }

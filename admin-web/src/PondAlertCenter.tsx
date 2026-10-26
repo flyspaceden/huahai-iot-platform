@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useEffect, useRef, useState } from 'react'
 import { FarmClient, farmError } from './api/farm'
 import { PondAlarmSound } from './pondAlarmSound'
@@ -67,8 +68,8 @@ export default function PondAlertCenter({ client, company, stations = [], units 
     for (const item of active) seen.current.set(item.alert_id, String(item.notification_generation ?? item.severity))
     if (changed && !sound.play()) { setSoundOn(false); setSoundError('声音被浏览器暂停，请重新开启') }
   }, [page, screenData, soundOn, sound, silenced, eventKind])
-  async function enable() { const ticket = ++soundSequence.current; try { await sound.enable(); if (ticket !== soundSequence.current) return; setSoundError(''); setSoundOn(true) } catch (reason) { if (ticket !== soundSequence.current) return; setSoundError(reason instanceof Error ? reason.message : '声音暂不可用'); setSoundOn(false) } }
-  async function testSound() { const ticket = ++soundSequence.current; try { await sound.enable(); if (ticket !== soundSequence.current) return; if (!sound.play()) throw new Error('声音试听未播放'); setSoundError('') } catch (reason) { if (ticket !== soundSequence.current) return; setSoundError(reason instanceof Error ? reason.message : '声音暂不可用') } }
+  async function enable() { const ticket = ++soundSequence.current; try { await sound.enable(); if (ticket !== soundSequence.current) return; setSoundError(''); setSoundOn(true) } catch (reason) { if (ticket !== soundSequence.current) return; setSoundError(uiError(reason, '声音暂不可用')); setSoundOn(false) } }
+  async function testSound() { const ticket = ++soundSequence.current; try { await sound.enable(); if (ticket !== soundSequence.current) return; if (!sound.play()) throw new Error('声音试听未播放'); setSoundError('') } catch (reason) { if (ticket !== soundSequence.current) return; setSoundError(uiError(reason, '声音暂不可用')) } }
   if (!allowed) return <section className="pond-alert-center"><p>当前账号没有预警查看权限。</p></section>
   return <section className={'pond-alert-center' + (compact ? ' pond-alert-center--screen' : '')} aria-label="塘口预警中心">
     <header className="pond-alert-toolbar"><div><h2>塘口预警</h2>{page?.location_context?.single_base && page.location_context.base_name && <p className="pond-alert-base-context">当前基地：{page.location_context.base_name}</p>}<p role="status">{page ? healthNames[page.health.evaluation_state] : blocked ? '访问权限已失效' : loading ? '正在读取预警…' : '监测状态未确认'}</p></div><div className="pond-alert-audio"><span className={soundOn ? 'sound-ready' : ''}>{soundOn ? '声音已开启' : '声音未开启'}</span><button type="button" disabled={blocked} onClick={() => soundOn ? (soundSequence.current += 1, sound.stop(), setSoundOn(false)) : void enable()}>{soundOn ? '关闭声音' : '开启声音'}</button><button type="button" disabled={blocked} onClick={() => { void testSound() }}>试听</button></div></header>

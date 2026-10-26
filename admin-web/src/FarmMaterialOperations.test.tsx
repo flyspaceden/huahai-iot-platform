@@ -254,3 +254,18 @@ it('混合操作收到另一动作的窄目录时拒绝使用，不以同名候�
   pureInventory(['inventory.purchase', 'inventory.transfer'], path => path.includes('/inventory/operation-options?') ? response({ operation: 'RETURN', kind: new URL(path, 'http://127.0.0.1').searchParams.get('kind'), items: [], has_more: false, next_cursor: null }) : undefined)
   const form = await open('饲料与仓库', '记录仓库单据'); fireEvent.change(form.getByLabelText('单据类型'), { target: { value: 'PURCHASE' } }); await form.findByRole('alert'); expect(form.getByRole('button', { name: '记录仓库单据' })).toBeDisabled(); expect(posts).toHaveLength(0)
 })
+
+
+it('仓库资料按分类就地切换，余额与历史各自保留且不增加写入', async () => {
+  render(<FarmWorkspace />)
+  await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' }))
+  const nav = await screen.findByRole('navigation', { name: '仓库资料分类' })
+  const balances = within(nav).getByRole('button', { name: '库存余额' }), documents = within(nav).getByRole('button', { name: '仓库单据' })
+  expect(balances).toHaveAttribute('aria-current', 'page')
+  const panel = document.getElementById(documents.getAttribute('aria-controls')!)!
+  expect(panel).toHaveAttribute('hidden')
+  fireEvent.click(documents); expect(documents).toHaveAttribute('aria-current', 'page'); expect(panel).not.toHaveAttribute('hidden')
+  fireEvent.click(balances); expect(panel).toHaveAttribute('hidden'); expect(document.getElementById(panel.id)).toBe(panel)
+  expect(posts).toHaveLength(0)
+})

@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
 import type { Gateway, ProtocolMetric } from './types'
@@ -60,7 +61,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
         if (generation.current !== current) return
         if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
           setResult(state)
-          setStatus(state.status === 'OK' ? '已收到本次真实报文。请核对探头身份与数值。' : state.status === 'EXPIRED' ? '等待超时。请检查盒子是否在线、是否已更新到支持后台试读的程序。' : `试读失败：${state.error_code ?? '原因待核对'}`)
+          setStatus(state.status === 'OK' ? '已收到本次真实报文。请核对探头身份与数值。' : state.status === 'EXPIRED' ? '等待超时。请检查盒子是否在线、是否已更新到支持后台试读的程序。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
           if (state.status === 'OK') {
             try {
               const decoded = await pondApi.mutate<Preview>(
@@ -77,7 +78,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
       }
       setStatus('仍未收到结果。请稍后刷新设备状态，再重新发起一次试读。')
     } catch (reason) {
-      if (generation.current === current) setError(reason instanceof Error ? reason.message : '试读请求未完成，请核对盒子状态。')
+      if (generation.current === current) setError(uiError(reason, '试读请求未完成，请核对盒子状态。'))
     } finally {
       if (generation.current === current) setBusy(false)
     }

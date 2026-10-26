@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useAdminPond,usePondApi,pondAccessEnded } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
@@ -51,7 +52,7 @@ function GatewayApplicationWorkspaceContent({ station, gateways, roles }: { stat
       if (scope === generation.current) { setConfirmed(false); setNotice('升级目标已登记，等待设备执行；这不代表程序已升级成功。'); setRefresh(v => v + 1) }
     } catch (reason) {
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
-      if (scope === generation.current) setError(/VERSION|CONFLICT/.test(code) ? '应用目标已变化，请刷新核对。' : `未能确认升级请求结果，可使用相同按钮重试。${code ? `（${code}）` : ''}`)
+      if (scope === generation.current) setError(/VERSION|CONFLICT/.test(code) ? '应用目标已变化，请刷新核对。' : uiError(reason, '未能确认升级请求结果，可使用相同按钮重试。'))
     } finally { locked.current = false; setBusy(false) }
   }
   return <section className="page-section collection-workspace"><header className="page-title"><div><h1>采集程序升级</h1><p>只选择已登记的测试版本，不上传任意 Python 文件，不刷写厂商底层固件。</p></div><button className="secondary" disabled={busy} onClick={() => setRefresh(v => v + 1)}>刷新升级状态</button></header>

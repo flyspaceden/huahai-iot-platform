@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
 import type { CollectionConfig } from './SensorConfigurationWorkspace'
@@ -115,7 +116,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         ? '盒子尚未确认支持汇控改址规则。请先完成受控程序升级；本次未创建改址任务。'
         : reason && typeof reason === 'object' && 'reasonCode' in reason && reason.reasonCode === 'ADDRESS_DEVICE_OFFLINE'
           ? '盒子在线回报已过期。请恢复联网并刷新状态后再操作；本次未创建改址任务。'
-        : reason instanceof Error ? reason.message : '改址未完成。请勿盲目重试。')
+        : uiError(reason, '改址未完成。请勿盲目重试。'))
     } finally {
       if (generation.current === current) setBusy(false)
     }
@@ -146,7 +147,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       }
       setError('只读核对未收到结果；不得以猜测的地址解除不确定状态。')
     } catch (reason) {
-      if (generation.current === current) setError(reason instanceof Error ? reason.message : '只读核对失败。')
+      if (generation.current === current) setError(uiError(reason, '只读核对失败。'))
     } finally {
       if (generation.current === current) setBusy(false)
     }
@@ -163,7 +164,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       )
       setLatestRefresh(value => value + 1)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '核对证据不足，未解除不确定状态。')
+      setError(uiError(reason, '核对证据不足，未解除不确定状态。'))
     } finally { setBusy(false) }
   }
 

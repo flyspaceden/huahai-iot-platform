@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useAdminPond,usePondApi,pondAccessEnded,pondContextError } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
@@ -23,7 +24,9 @@ type Edit = { configuration: CollectionConfig; revision: number; device?: Physic
 const key = () => crypto.randomUUID()
 const templateKey = (template: SensorTemplate) => `${template.template_id}:${template.version}`
 const statusText: Record<string, string> = { NOT_CONFIGURED: '尚未配置', WAITING_DEVICE: '等待设备同步', OFFERED: '已发送配置', APPLIED: '设备已生效', FAILED: '同步失败', APPLIED_WITH_WARNINGS: '已生效，部分采集异常' }
-const readStatusText: Record<string, string> = { OK: '最近读取正常', TIMEOUT: '读取超时', READ_ERROR: '读取异常', DISABLED: '设备已停用' }
+export const readStatusText: Record<string, string> = { OK: '最近读取正常', TIMEOUT: '读取超时', READ_ERROR: '读取异常', DISABLED: '设备已停用' }
+export const calibrationStatusText: Record<string, string> = { UNVERIFIED: '待核验', VERIFIED: '已核验', VALID: '有效', EXPIRED: '已过期', REJECTED: '未通过', UNKNOWN: '待核对' }
+const readingQualityText: Record<string, string> = { GOOD: '质量标记良好', SUSPECT: '数据存疑', BAD: '质量异常', MISSING: '观测缺失', UNKNOWN: '质量待核验' }
 export function usableConfiguration(value: unknown): value is CollectionConfig {
   if (!value || typeof value !== 'object') return false
   const config = value as CollectionConfig
@@ -45,7 +48,7 @@ const errorText = (error: unknown) => {
   if (/CAPACITY_EXCEEDED|BUS_COUNT_UNSUPPORTED/.test(code)) return '配置超过这台盒子已验证的容量或通信预算，请减少通道、延长周期或使用另一台盒子。'
   if (/VERSION|CONFLICT/.test(code)) return '配置已被修改，请刷新后重新核对；本次没有覆盖新配置。'
   if (/DISABLED|UNAVAILABLE|NOT_FOUND/.test(code)) return '采集配置服务或已发布模板尚未就绪，请稍后刷新。'
-  return `操作未完成，请核对配置或重试。${code ? `（${code}）` : ''}`
+  return uiError(error, '操作未完成，请核对配置或重试。')
 }
 
 export default function SensorConfigurationWorkspace(props:Parameters<typeof SensorConfigurationWorkspaceContent>[0]) { const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>;return <SensorConfigurationWorkspaceContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
@@ -122,9 +125,9 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
       <div className="collection-heading"><div><h2>已配置传感器与测点</h2><p>在这里新增探头，或编辑已有探头的采样设置。</p></div><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>{onboardingModel ? '新增并选择刚发布的型号' : '新增传感器'}</button></div>
       {!models.length && <p className="boundary-note">当前没有已发布的型号模板。先到型号模板中上传说明书或手工填写并确认。</p>}
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>总线 / 地址</th><th>采样周期</th><th>指标与最近入库</th><th>操作</th></tr></thead><tbody>{configuration?.devices.map(device => <tr key={device.asset_id}>
-        <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? device.template.template_id} · v{device.template.version}</small></td>
+        <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? device.template.template_id} · 版本{device.template.version}</small></td>
         <td>{device.bus_id} / {device.modbus_address}</td><td>{device.enabled ? `${device.interval_seconds} 秒` : '目标已停用'}</td>
-        <td>{device.channels.map(channel => { const reading = latest.get(channel.channel_id); const state = runtime?.channels?.find(c => c.channel_id === channel.channel_id); const code = device.template.outputs.find(o => o.channel_key === channel.channel_key)?.metric_code; const oldBinding = reading && (reading.binding_revision !== channel.binding_revision || reading.point_id !== device.point_id); return <div key={channel.channel_id}>{metrics.find(m => Number(m.code) === code)?.name ?? `指标 ${code}`}：{reading ? `${reading.value} ${reading.unit}` : '尚未入库'}{reading && <small className="asset-code">{new Date(reading.observed_at_ms).toLocaleString()} · {reading.calibration_state === 'UNVERIFIED' ? '待核验' : reading.quality} · 采样配置 v{reading.config_revision}</small>}{oldBinding && <small className="form-error">旧绑定采样（{pointName(reading.point_id)}），不是当前目标绑定的新读数。</small>}<small className="asset-code">{state ? (readStatusText[state.status] ?? '状态待核对') : '尚未回报读取状态'}{state?.reported_at && ` · ${new Date(state.reported_at).toLocaleString()}`}</small></div> })}</td>
+        <td>{device.channels.map(channel => { const reading = latest.get(channel.channel_id); const state = runtime?.channels?.find(c => c.channel_id === channel.channel_id); const code = device.template.outputs.find(o => o.channel_key === channel.channel_key)?.metric_code; const oldBinding = reading && (reading.binding_revision !== channel.binding_revision || reading.point_id !== device.point_id); return <div key={channel.channel_id}>{metrics.find(m => Number(m.code) === code)?.name ?? `指标 ${code}`}：{reading ? `${reading.value} ${reading.unit}` : '尚未入库'}{reading && <small className="asset-code">{new Date(reading.observed_at_ms).toLocaleString()} · {reading.calibration_state === 'UNVERIFIED' ? '待核验' : Object.hasOwn(readingQualityText, reading.quality) ? readingQualityText[reading.quality] : '质量待核验'} · 采样配置版本{reading.config_revision}</small>}{oldBinding && <small className="form-error">旧绑定采样（{pointName(reading.point_id)}），不是当前目标绑定的新读数。</small>}<small className="asset-code">{state ? (readStatusText[state.status] ?? '状态待核对') : '尚未回报读取状态'}{state?.reported_at && ` · ${new Date(state.reported_at).toLocaleString()}`}</small></div> })}</td>
         <td><button className="secondary" disabled={!canEdit || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑并同步</button></td>
       </tr>)}</tbody></table></div>
       {configuration?.devices.length === 0 && <p>还没有通用采集配置。旧版盒子的固定程序不在这里自动迁移，首次安装通用程序前原采集保持不变。</p>}
@@ -239,7 +242,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
   return <Wrapper title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
     <p className="boundary-note">一个探头可以有多个指标。这里只改变盒子的读取配置，不修改传感器内部地址。</p>
     <fieldset disabled={busy} className="collection-fields" onChange={invalidated}>
-      <label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · v{m.template.version}</option>)}</select></label>
+      <label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · 版本{m.template.version}</option>)}</select></label>
       <label>安装测点<select value={pointId} onChange={e => setPointId(e.target.value)}><option value="">请选择测点</option>{[...points, ...createdPoints.filter(p => !points.some(old => old.point_id === p.point_id))].map(p => <option key={p.point_id} value={p.point_id}>{p.name}</option>)}{original && !points.some(p => p.point_id === original.point_id) && <option value={original.point_id}>原测点（{original.point_id}）</option>}<option value="new">新建测点</option></select></label>
       {pointId === 'new' && <><label>新测点名称<input maxLength={120} value={newPoint} onChange={e => setNewPoint(e.target.value)} placeholder="例如：一号棚东侧" /></label><p className="help">测点是独立档案，创建后可以重复使用；不会开始采集。</p><button className="secondary" type="button" disabled={busy || !newPoint.trim()} onClick={() => { void createPoint() }}>创建测点档案</button></>}
       <label>RS485 总线<select value={busId} onChange={e => setBusId(e.target.value)}>{edit.configuration.buses.map(bus => <option key={bus.bus_id} value={bus.bus_id}>{bus.bus_id} · {bus.baudrate} / 8{bus.parity}{bus.stop_bits}</option>)}</select></label>

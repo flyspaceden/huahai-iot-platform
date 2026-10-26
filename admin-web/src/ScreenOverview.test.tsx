@@ -55,7 +55,7 @@ it('retains a previously authorized directory on temporary failure, retries, and
     failure = 'ROLE_FORBIDDEN'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
     expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('ROLE_FORBIDDEN')
+    expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
 })
 
@@ -95,7 +95,7 @@ it('clears cached authorization when a later 403 follows an earlier 504', async 
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
     await act(async () => { rejectSummary(new Error('ADMIN_HTTP_403')); await Promise.resolve() })
     expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('ADMIN_HTTP_403')
+    expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
 })
 

@@ -1,3 +1,4 @@
+import DiseaseDemoWorkbench, { type DemoEnvelope } from './DiseaseDemoWorkbench'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { adminApi } from './api'
 import CommandDiseasePreview from './CommandDiseasePreview'
@@ -158,4 +159,16 @@ it.each([
   fireEvent.click(reset)
   if (allowed) await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/disease-demo/' + stationId + '/plant/reset', 'POST', { scenario_id: 'plant_irrigation', seed: 42 }, { version: 1 }))
   else expect(adminApi.mutate).not.toHaveBeenCalled()
+})
+
+
+it('未知演练规则状态显示待核对，测试来源保留且原状态不改写', () => {
+  vi.mocked(adminApi.restoreSession).mockResolvedValue(null)
+  const current = remote() as unknown as DemoEnvelope
+  current.states.plant!.snapshot.rules[0].status = 'FUTURE_RULE_STATE'
+  current.states.plant!.snapshot.rules.push(...['constructor', '__proto__'].map(status => ({ ...current.states.plant!.snapshot.rules[0], id: status, label: '未知状态规则' + status, status })))
+  render(<DiseaseDemoWorkbench current={current} stationId={stationId} localPreview={false} onChange={() => {}} />)
+  expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.queryByText('FUTURE_RULE_STATE')).not.toBeInTheDocument()
+  expect(screen.getByText('模拟数据 · 仅测试')).toBeVisible(); expect(current.states.plant!.snapshot.rules[0].status).toBe('FUTURE_RULE_STATE')
+  expect(adminApi.mutate).not.toHaveBeenCalled()
 })

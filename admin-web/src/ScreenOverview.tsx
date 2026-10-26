@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import type { MappedStation } from './ScreenMap'
@@ -30,7 +31,7 @@ export default function ScreenOverview({ organizationId, account }: { organizati
     const failClosed = (reason: unknown): never => {
       if (active && !temporaryFailure(reason)) {
         directoryReady = false; setStations([]); setOverview(null)
-        setError(reason instanceof Error ? reason.message : '读取失败，请重试')
+        setError(uiError(reason, '读取失败，请重试'))
       }
       throw reason
     }
@@ -55,7 +56,7 @@ export default function ScreenOverview({ organizationId, account }: { organizati
     }).catch(reason => { if (active) {
       failures += 1
       if (!directoryReady || !temporaryFailure(reason)) { directoryReady = false; setStations([]); setOverview(null) }
-      setError(temporaryFailure(reason) ? '服务暂未响应，正在自动重试。' : reason instanceof Error ? reason.message : '读取失败，请重试')
+      setError(temporaryFailure(reason) ? '服务暂未响应，正在自动重试。' : uiError(reason, '读取失败，请重试'))
     } }).finally(() => { if (active) { setLoading(false); timer = setTimeout(loadDirectory, failures ? Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)) : 30000) } })
     }
     loadDirectory()

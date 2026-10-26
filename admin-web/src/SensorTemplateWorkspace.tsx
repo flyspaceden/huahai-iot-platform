@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -24,7 +25,7 @@ const id = () => crypto.randomUUID()
 const hashText = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map(n => n.toString(16).padStart(2, '0')).join('')
 const describeError = (error: unknown) => {
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
-  return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : `操作未完成，请核对来源、指标定义及样例报文。${code ? `（${code}）` : ''}`
+  return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : uiError(error, '操作未完成，请核对来源、指标定义及样例报文。')
 }
 export function usableTemplate(value: unknown): SensorTemplate | undefined {
   if (!value || typeof value !== 'object') return undefined

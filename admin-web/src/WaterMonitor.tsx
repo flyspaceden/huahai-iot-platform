@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { usePermissionCheck } from './PermissionContext'
 import { operationAllowed } from './functionPermissions'
 import { useEffect, useRef, useState } from 'react'
@@ -36,7 +37,7 @@ export function useWaterMonitor(stationId?:string,enabled=true,surface:'backend'
   const [snapshot,setSnapshot]=useState<WaterSnapshot|null>(null),[error,setError]=useState(''),[reload,setReload]=useState(0)
   useEffect(()=>{let active=true;setSnapshot(null);setError('');if(!enabled||!stationId||adminApi.mode!=='api')return
     let loading=false
-    const read=async()=>{if(loading||document.hidden)return;loading=true;try{const next=verifyWaterSnapshot(await adminApi.read<WaterSnapshot>((surface==='screen'?'/screen-overview/water-monitor':'/water-monitor')+'?station_id='+encodeURIComponent(stationId)),stationId);if(active){setSnapshot(next);setError('')}}catch(e){if(active){setError(e instanceof Error?e.message:'真实水体读取失败')}}finally{loading=false}}
+    const read=async()=>{if(loading||document.hidden)return;loading=true;try{const next=verifyWaterSnapshot(await adminApi.read<WaterSnapshot>((surface==='screen'?'/screen-overview/water-monitor':'/water-monitor')+'?station_id='+encodeURIComponent(stationId)),stationId);if(active){setSnapshot(next);setError('')}}catch(e){if(active){setError(uiError(e, '真实水体读取失败'))}}finally{loading=false}}
     void read();const timer=setInterval(()=>void read(),15000);return()=>{active=false;clearInterval(timer)}
   },[stationId,enabled,surface,reload]);return {snapshot,error,refresh:()=>setReload(x=>x+1)}
 }
@@ -71,7 +72,7 @@ export function WaterRuleEditor({snapshot,stationId,saved}:{snapshot:WaterSnapsh
     if(!pending.current)pending.current={body:{enabled,unit_name:unit,note,rules:rules.filter(r=>selected.has(r.channel_id))},version:snapshot.version,key:crypto.randomUUID()}
     lock.current=true;setBusy(true);setError('')
     try{const p=pending.current;const result=await adminApi.mutate<{station_id:string;version:number}>('/water-monitor/'+encodeURIComponent(stationId)+'/configure','POST',p.body,{version:p.version,idempotencyKey:p.key});if(result.station_id!==stationId)throw new Error('规则响应基地不匹配');pending.current=null;setUncertain(false);saved()}
-    catch(e){const code=e&&typeof e==='object'&&'reasonCode'in e?String(e.reasonCode):'';if(/INVALID|VALIDATION|VERSION|CONFLICT|FORBIDDEN|AUTH|SCOPE/.test(code)){pending.current=null;setUncertain(false)}else setUncertain(true);setError(e instanceof Error?e.message:'保存未完成，请核对后重试')}
+    catch(e){const code=e&&typeof e==='object'&&'reasonCode'in e?String(e.reasonCode):'';if(/INVALID|VALIDATION|VERSION|CONFLICT|FORBIDDEN|AUTH|SCOPE/.test(code)){pending.current=null;setUncertain(false)}else setUncertain(true);setError(uiError(e, '保存未完成，请核对后重试'))}
     finally{lock.current=false;setBusy(false)}
   }
   const number=(i:number,key:keyof WaterRule,value:string)=>setRules(items=>items.map((r,j)=>j===i?{...r,[key]:value===''?null:Number(value)}:r))

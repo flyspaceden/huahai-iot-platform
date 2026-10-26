@@ -8,7 +8,7 @@ it('按采样时间区间和通道读取历史，并保留原绑定与质量', a
   read.mockResolvedValue([{ event_id: 'e1', channel_id: 'c1', metric_code: 41301, point_id: 'old-point', value: 28.2, unit: '℃', observed_at_ms: Date.now() - 3600000, config_revision: 1, binding_revision: 1, quality: 'SUSPECT', source_type: 'DEVICE' }])
   render(<ChannelHistory gatewayId="g1" metrics={[]} pointName={() => '原测点'} onClose={() => {}} />)
   await screen.findByText('28.2 ℃')
-  expect(screen.getByText('v1 / v1')).toBeInTheDocument()
+  expect(screen.getByText('版本1 / 版本1')).toBeInTheDocument()
   expect(screen.getByText('设备采集')).toBeInTheDocument()
   const query = new URLSearchParams(read.mock.calls[0][0].split('?')[1])
   expect(Number(query.get('until_ms'))).toBeGreaterThan(Number(query.get('since_ms')))

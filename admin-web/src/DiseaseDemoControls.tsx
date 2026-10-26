@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useMemo, useState } from 'react'
 import { adminApi } from './api'
@@ -91,7 +92,7 @@ export default function DiseaseDemoControls({ stationId, roles = [] }: { station
           setSeed(String(next.seed))
         }
       } catch (reason) {
-        if (activeRequest) setError(reason instanceof Error ? reason.message : '演示服务不可用')
+        if (activeRequest) setError(uiError(reason, '演示服务不可用'))
       }
     }
     void load()
@@ -120,7 +121,7 @@ export default function DiseaseDemoControls({ stationId, roles = [] }: { station
         setSeed(String(next.snapshot.seed))
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '操作未完成')
+      setError(uiError(reason, '操作未完成'))
     } finally { setBusy(false) }
   }
 
@@ -138,7 +139,7 @@ export default function DiseaseDemoControls({ stationId, roles = [] }: { station
     : 'http://127.0.0.1:4174/command-preview.html?scope=base', [stationId])
 
   return <section className="disease-demo-controls" aria-label="水产与种植病害预警演示控制">
-    <header><div><h2>病害预警演示控制</h2><p>水产与种植分开回放；状态只写入 TEST_ONLY 演示记录，不进入真实告警或遥测。</p></div><span>TEST_ONLY</span></header>
+    <header><div><h2>病害预警演示控制</h2><p>水产与种植分开回放；状态只写入测试演练记录，不进入真实告警或遥测。</p></div><span>仅测试</span></header>
     {error && <p role="alert">{error}</p>}
     <div className="disease-demo-controls-row">
       <label>演示场景<select value={selected} onChange={event => { setSelected(event.target.value); setError('') }}>
@@ -157,6 +158,6 @@ export default function DiseaseDemoControls({ stationId, roles = [] }: { station
         <div><strong>病害环境线索</strong>{state.signals.map(item => <p key={item.id}>{item.title}：{item.level === 'high' ? '建议调查' : item.level === 'watch' ? '环境线索' : item.level === 'insufficient' ? '证据不足' : '线索较低'} · 概率未校准</p>)}</div>
       </div>
       <a href={viewUrl} target="_blank" rel="noopener noreferrer">查看新版大屏</a>
-    </> : <p role="status">正在读取 TEST_ONLY 演示状态…</p>}
+    </> : <p role="status">正在读取测试演练状态…</p>}
   </section>
 }

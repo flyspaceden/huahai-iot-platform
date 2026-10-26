@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useEffect, useMemo, useState } from 'react'
 import mapAssetUrl from './assets/china-provinces.geojson?url'
 import { clusterMapPoints, useMapViewport } from './MapViewport'
@@ -87,7 +88,7 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
       const data = await response.json() as { features?: Feature[] }
       if (!Array.isArray(data.features) || data.features.length < 34) throw new Error('地图边界文件不完整')
       setFeatures(data.features)
-    }).catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '地图不可用') })
+    }).catch(reason => { if (!controller.signal.aborted) setError(uiError(reason, '地图不可用')) })
     return () => controller.abort()
   }, [])
   useEffect(() => { if (selectedStationId === undefined && !stations.some(station => station.station_id === internalId)) setInternalId(stations[0]?.station_id ?? '') }, [stations, internalId, selectedStationId])

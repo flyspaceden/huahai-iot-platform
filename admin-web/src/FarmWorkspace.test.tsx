@@ -45,7 +45,7 @@ it.each(['iot.alert_rules.edit', 'iot.weather.configure', 'iot.alert_points.conf
 it('有生产读取权的普通用户即使具配置权，也保留原生产概览落点', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'iot.alert_rules.edit'] } }) : original(path, init)))
-  await selectCompany(); expect(screen.getByRole('button', { name: '生产概览' })).toHaveAttribute('aria-current', 'page'); expect(await screen.findByRole('heading', { name: '小程序首页重点指标' })).toBeVisible(); await waitFor(() => expect(calls.some(call => call.path.includes('/production/events'))).toBe(true)); expect(calls.some(call => /\/alert-rules|\/weather-source-options/.test(call.path))).toBe(false)
+  await selectCompany(); expect(screen.getByRole('button', { name: '生产概览' })).toHaveAttribute('aria-current', 'page'); expect(screen.getByText('设置小程序首页指标')).toBeVisible(); expect(screen.getByRole('heading', { name: '小程序首页重点指标' })).not.toBeVisible(); fireEvent.click(screen.getByText('设置小程序首页指标')); expect(await screen.findByRole('heading', { name: '小程序首页重点指标' })).toBeVisible(); await waitFor(() => expect(calls.some(call => call.path.includes('/production/events'))).toBe(true)); expect(calls.some(call => /\/alert-rules|\/weather-source-options/.test(call.path))).toBe(false)
 })
 it('仅公司鱼种标准设置权且无生产读取权时，首次选公司直接进入品种与阶段', async () => {
   const original = globalThis.fetch
@@ -426,7 +426,7 @@ it('库存摘要继续按原quantity_kg显示公斤和饲料批号，不新增�
     if (path.endsWith('/records/issue')) return data({ record: { record_id: 'issue', record_kind: 'ISSUE' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { document_type: 'ISSUE' }, production_lines: [], inventory_lines: [{ lot_id: 'feed-lot', quantity_kg: '12.500', line_role: 'ISSUE' }] })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' })); fireEvent.click(within(screen.getByRole('navigation', { name: '仓库资料分类' })).getByRole('button', { name: '仓库单据' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   const row = within(await screen.findByRole('region', { name: '作业主要信息' })).getByRole('listitem')
   expect(row).toHaveTextContent('饲料2026'); expect(row).toHaveTextContent('公斤12.500'); expect(row).toHaveTextContent('行用途领料')
   expect(within(row).queryByText('数量', { exact: true })).not.toBeInTheDocument(); expect(within(row).queryByText('方向', { exact: true })).not.toBeInTheDocument()
@@ -761,7 +761,7 @@ it.each([null, '分给A塘的现场说明'])('分料payload保持null，按授�
     if (path.endsWith('/records/allocation-record')) return data({ record: { record_id: 'allocation-record', record_kind: 'ALLOCATION', original_author_name: '仅分料员工' }, current_revision: { operation: 'CREATE', occurred_at: '2026-10-25T03:20:11.123456+00:00', submitted_by_name: '仅分料员工' }, revision: 1, review_status: 'PENDING', allowed_actions: ['CORRECT', 'REVIEW'], payload: null, production_lines: [], inventory_lines: [], allocation: { allocation_id: 'allocation-record', revision_id: 'allocation-revision', source_issue_line_id: 'original-issue-id', source_binding_revision_id: 'original-issue-revision', from_group_id: 'group-a', from_group_name: '原领料一组', unit_id: 'pond-a', unit_name: '合成塘-A', station_id: 'base-a', lot_id: 'feed-lot', lot_number: '十月批号', feed_name: '育成料', brand: '品牌甲', quantity_kg: '15.125', note } })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' })); fireEvent.click(await within(screen.getByRole('region', { name: '组分料记录' })).findByRole('button', { name: '查看详情' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' })); fireEvent.click(within(screen.getByRole('navigation', { name: '仓库资料分类' })).getByRole('button', { name: '组分料' })); fireEvent.click(await within(screen.getByRole('region', { name: '组分料记录' })).findByRole('button', { name: '查看详情' }))
   const major = await screen.findByRole('region', { name: '作业主要信息' })
   expect(major).toHaveTextContent('分给各塘'); expect(major).toHaveTextContent('合成塘-A'); expect(major).toHaveTextContent('原领料一组'); expect(major).toHaveTextContent('品牌甲 / 育成料'); expect(major).toHaveTextContent('十月批号'); expect(major).toHaveTextContent('实际分料（公斤）15.125'); expect(major).toHaveTextContent(note === null ? '暂无已保存说明' : note); expect(major).toHaveTextContent('内容版本1'); expect(major).toHaveTextContent('待复核'); expect(major).toHaveTextContent('发生时间')
   expect(major).not.toHaveTextContent('未报数量'); expect(major).not.toHaveTextContent('未填写'); expect(major).not.toHaveTextContent('original-issue-id'); expect(screen.queryByRole('button', { name: '更正作业内容' })).not.toBeInTheDocument(); expect(screen.getByRole('region', { name: '事后复核' })).toBeVisible()
@@ -783,6 +783,7 @@ it.each([
   await selectCompany()
   if (inventory) {
     fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: '仓库资料分类' })).getByRole('button', { name: '仓库单据' }))
     const list = screen.getByRole('region', { name: '仓库单据' })
     expect(await within(list).findByText('调拨', { exact: true })).toBeVisible()
     expect(list).not.toHaveTextContent(other)
@@ -793,4 +794,15 @@ it.each([
   const audit = screen.getByText('完整审计信息与版本历史').closest('details')!
   fireEvent.click(screen.getByText('完整审计信息与版本历史'))
   expect(audit).toHaveTextContent(label); expect(audit).not.toHaveTextContent(other)
+})
+
+
+it('差异原因和未知任务状态用中文提示，原错误码与任务数据不改写', async () => {
+  const original = globalThis.fetch
+  const difference = { reason_code: 'UNIT_BALANCE_NEGATIVE', record_id: 'r', status: 'FUTURE_STATE', created_at: '2026-10-25T00:00:00Z' }, job = { job_id: 'job', name: 'PDF-TIMEOUT-01', state: 'FAILED', error_code: 'UNHANDLED_MODEL_RESULT' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/discrepancies') ? data({ items: [difference, { ...difference, reason_code: 'constructor', record_id: 'r2', status: '__proto__' }, { ...difference, reason_code: '__proto__', record_id: 'r3', status: 'constructor' }], has_more: false }) : path.endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : original(path, init)))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '复核与差异' }))
+  expect(await screen.findByText('塘内账面数量不足')).toBeVisible(); expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.getAllByText('原因待核对')).toHaveLength(2); expect(screen.queryByText('UNIT_BALANCE_NEGATIVE')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '资料与点数' })); expect(await screen.findByText('PDF-TIMEOUT-01')).toBeVisible(); expect(screen.getByText('原因待核对')).toBeVisible()
+  expect(difference.reason_code).toBe('UNIT_BALANCE_NEGATIVE'); expect(job.error_code).toBe('UNHANDLED_MODEL_RESULT'); expect(calls.filter(call => call.body).every(call => String(call.path).endsWith('/auth/company-context'))).toBe(true)
 })

@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { channelIdentity } from './channelIdentity'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
@@ -79,7 +80,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
       } catch (reason) {
         if (active) {
           setCurrent(null)
-          setError(reason instanceof Error ? reason.message : '演示数据暂不可用')
+          setError(uiError(reason, '演示数据暂不可用'))
         }
       }
     }

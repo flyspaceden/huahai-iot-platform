@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useContext, useEffect, useState } from 'react'
 import { adminApi } from './api'
 import { PermissionContext } from './PermissionContext'
@@ -204,7 +205,7 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
       }
     } catch (reason) {
       setPlaying(false)
-      setError(reason instanceof Error ? reason.message : '演示操作未完成')
+      setError(uiError(reason, '演示操作未完成'))
     } finally { setBusy(false) }
   }
 
@@ -265,7 +266,7 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
     <div className="app-shell">
       <header className="masthead">
         <div className="identity"><span className="brand-mark" aria-hidden="true">华</span><span><strong>华海农科</strong><small>基地病害预警演示台</small></span></div>
-        <div className="simulation-label"><span className="dot" aria-hidden="true" />模拟数据 · {localPreview ? '本地演示' : 'TEST_ONLY'}</div>
+        <div className="simulation-label"><span className="dot" aria-hidden="true" />模拟数据 · {localPreview ? '本地演示' : '仅测试'}</div>
         <button className="export-link" type="button" disabled={!state} onClick={exportRun}>导出本次回放</button>
       </header>
       <div className="body-layout">
@@ -288,7 +289,7 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
           <div className="time-reading"><strong>第 {state?.step ?? 0} 小时</strong><span>演示时间 {timeLabel(state?.observed_at)}</span></div>
           <div className="play-controls"><button type="button" disabled={!canAdvance || busy || !state || state.step >= maxStep} onClick={() => advance(1)}>前进 1 小时</button><button type="button" disabled={!canAdvance || busy || !state || state.step >= maxStep} onClick={() => advance(8)}>前进 8 小时</button></div>
           <button className="outline-button" type="button" disabled={!canAdvance || busy || !state || state.step >= maxStep} onClick={() => setPlaying(value => !value)}>{playing ? '暂停播放' : '自动播放'}</button>
-          {permission === 'read' && <p className="helper-copy">当前账户只读；操作 TEST_ONLY 回放需获对应基地操作权限。</p>}
+          {permission === 'read' && <p className="helper-copy">当前账户只读；操作测试演练回放需获对应基地操作权限。</p>}
           {permission === 'checking' && <p className="helper-copy">正在核验演示控制权限…</p>}
           <p className="helper-copy">同一场景和随机种子可重复回放。每个模拟读数代表随后一小时的假设状态。</p>
         </aside>
@@ -306,8 +307,8 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
             </section>
             <section className="trace-section"><TraceChart state={state} /></section>
             <section className="rule-section" aria-label="标准规则">
-              <div className="section-heading"><div><h2>标准规则</h2><p className="section-caption">仅展示本 DEMO 已核对的部分条款</p></div></div>
-              <div className="rule-list">{state.rules.map(rule => <article className={'rule-row ' + rule.status} key={rule.id}><div><span className="state-chip">{statusNames[rule.status] ?? rule.status}</span><h3>{rule.label}</h3><small>{rule.source?.id} · {rule.source?.clause}</small></div><div><p>{rule.detail}</p>{safeUrl(rule.source?.url) && <a href={safeUrl(rule.source?.url)} target="_blank" rel="noopener noreferrer">核对标准原文</a>}</div></article>)}</div>
+              <div className="section-heading"><div><h2>标准规则</h2><p className="section-caption">仅展示本演练已核对的部分条款</p></div></div>
+              <div className="rule-list">{state.rules.map(rule => <article className={'rule-row ' + rule.status} key={rule.id}><div><span className="state-chip">{Object.hasOwn(statusNames, rule.status) ? statusNames[rule.status] : '状态待核对'}</span><h3>{rule.label}</h3><small>{rule.source?.id} · {rule.source?.clause}</small></div><div><p>{rule.detail}</p>{safeUrl(rule.source?.url) && <a href={safeUrl(rule.source?.url)} target="_blank" rel="noopener noreferrer">核对标准原文</a>}</div></article>)}</div>
               <p className="section-footnote">{state.scope_note} {state.simulation_note}</p>
             </section>
             <section className="model-section" aria-label="病害环境线索">
@@ -327,7 +328,7 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
           <details className="audit-details"><summary>操作与状态记录</summary><ol>{state?.audit?.length ? [...state.audit].reverse().map((row, index) => <li key={index}>{timeLabel(row.at)} · {row.type} · {row.label ?? row.note ?? row.event_id ?? row.task_id}</li>) : <li>场景尚无事件。</li>}</ol></details>
         </aside>
       </div>
-      <footer className="site-footer"><span>测试来源 TEST_GENERATOR · 不连接真实设备和正式通知</span><span>标准符合性与病害线索分别评价</span></footer>
+      <footer className="site-footer"><span>测试生成数据 · 不连接真实设备和正式通知</span><span>标准符合性与病害线索分别评价</span></footer>
     </div>
   </div>
 }

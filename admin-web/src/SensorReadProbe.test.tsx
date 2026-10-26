@@ -76,3 +76,18 @@ it('协议字段变化后不接受旧请求回复作为新规则样例', async (
   expect(read.mock.calls.filter(call => call[0].includes('/diagnostic-reads/'))).toHaveLength(0)
   expect(onFrame).not.toHaveBeenCalled()
 })
+
+it('设备试读失败显示中文检查步骤，不把原诊断码当作用户提示或改写设备结果', async () => {
+  vi.useFakeTimers()
+  const diagnostic = { request_id: 'req-failed', status: 'FAILED', raw_frame_hex: null, error_code: 'UNHANDLED_DEVICE_FAULT', observed_at_ms: null }
+  read.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/configuration') ? { desired_revision: 1, reported_revision: 1, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) } : diagnostic))
+  mutate.mockResolvedValue({ request_id: diagnostic.request_id, status: 'PENDING' })
+  const onFrame = vi.fn()
+  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} onFrame={onFrame} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '只读试采一次' })); await Promise.resolve(); await Promise.resolve() })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(screen.getByRole('status')).toHaveTextContent('试读失败，请检查盒子、探头供电、接线和实际地址。')
+  expect(screen.queryByText('UNHANDLED_DEVICE_FAULT')).not.toBeInTheDocument(); expect(diagnostic.error_code).toBe('UNHANDLED_DEVICE_FAULT')
+  expect(onFrame).not.toHaveBeenCalled(); expect(mutate).toHaveBeenCalledTimes(1)
+})

@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { PermissionContext, usePermissionCheck } from './PermissionContext'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { adminApi } from './api'
@@ -19,7 +20,7 @@ type Snapshot = {layout_only?:boolean;mode?:string;selection_state?:string; devi
 const defaults: Config = { schema_version: 1, title: '', company_name: '', footer: '', theme: 'forest', font_size: 'normal', layout: 'standard', modules: ['overview', 'metrics', 'trends', 'devices', 'alerts'], metric_codes: [], refresh_seconds: 30, trend_hours: 6 }
 const labels: Record<string,string> = { overview: '基地概况', metrics: '实时指标', trends: '历史趋势', devices: '设备状态', alerts: '基地告警', inspections: '检测记录', advice: '已批准建议' }
 const display = (value: unknown) => value === null || value === undefined ? '未提供' : typeof value === 'object' ? JSON.stringify(value) : String(value)
-const message = (e: unknown) => e instanceof Error ? e.message : '读取失败，请重试'
+const message = (e: unknown) => uiError(e, '读取失败，请重试')
 
 let screenAccountGeneration=0
 export default function ScreenWorkspace(props:{user:AuthenticatedUser;onLogout:()=>Promise<void>}) {

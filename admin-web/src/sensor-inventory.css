@@ -1,5 +1,5 @@
-.inventory-tabs { display: flex; gap: 0; border-bottom: 1px solid #d4dfd8; margin-bottom: 24px; }
-.inventory-tabs button { background: transparent; color: #60766e; border: 0; border-bottom: 3px solid transparent; padding: 12px 20px; }
+.inventory-tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid #d4dfd8; margin-bottom: 24px; }
+.inventory-tabs button { flex: 0 1 auto; line-height: 1.4; background: transparent; color: #60766e; border: 0; border-bottom: 3px solid transparent; padding: 12px 20px; }
 .inventory-tabs button[aria-selected="true"] { color: #173b33; border-bottom-color: #1d8588; font-weight: 700; }
 .sensor-inventory td { vertical-align: top; }
 .inventory-reading { padding: 8px 0; }

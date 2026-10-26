@@ -1,3 +1,4 @@
+import { uiError } from './uiError'
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import type { KnowledgeAssessment } from './PathogenKnowledge'
@@ -24,7 +25,7 @@ export default function HarvestReportPanel({stationId, deviceSource}: {stationId
  const [data,setData]=useState<Envelope|null>(null),[batch,setBatch]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(false)
  useEffect(()=>{let active=true;setData(null);setError('');if(!stationId||!deviceSource||adminApi.mode!=='api')return;setLoading(true)
  const path='/water-monitor/'+encodeURIComponent(stationId)+'/harvest-report'+(batch?'?batch_id='+encodeURIComponent(batch):'')
- void adminApi.read<Envelope>(path).then(v=>{if(!v||v.station_id!==stationId||!Array.isArray(v.batches)||v.report&&(v.report.station_id!==stationId||v.report.batch_id!==batch||v.report.report_kind!=='HARVEST_DRAFT'||v.report.can_finalize!==false))throw new Error('报告来源或批次不匹配');if(active)setData(v)}).catch(e=>{if(active)setError(e instanceof Error?e.message:'报告证据读取失败')}).finally(()=>{if(active)setLoading(false)})
+ void adminApi.read<Envelope>(path).then(v=>{if(!v||v.station_id!==stationId||!Array.isArray(v.batches)||v.report&&(v.report.station_id!==stationId||v.report.batch_id!==batch||v.report.report_kind!=='HARVEST_DRAFT'||v.report.can_finalize!==false))throw new Error('报告来源或批次不匹配');if(active)setData(v)}).catch(e=>{if(active)setError(uiError(e, '报告证据读取失败'))}).finally(()=>{if(active)setLoading(false)})
  return()=>{active=false}
  },[stationId,deviceSource,batch])
  return <div className="kb-report-panel"><h3>从投苗到出栏，每个结论都有依据</h3><p>默认以中国国家标准为基线，按本基地真实批次整理报告。环境监测、病害风险和产品检验分别评价。</p>{!deviceSource?<p className="kb-caution">当前为演示或未选择真实设备基地；不生成真实出栏报告。</p>:<><label>选择养殖批次<select value={batch} onChange={e=>setBatch(e.target.value)}><option value="">请选择本基地批次</option>{data?.batches.map(b=><option key={b.batch_id} value={b.batch_id}>{b.batch_code} · {b.commodity}</option>)}</select></label>{loading&&<p role="status">正在读取批次证据…</p>}{error&&<p role="alert">{error}；不能以缺失数据生成合格结论。</p>}{!loading&&!error&&data&&!data.batches.length&&<p>本基地尚无真实养殖批次，请先在后台建立批次档案。</p>}{data?.report&&data.report.batch_id===batch&&!error&&<HarvestReportPreview report={data.report}/>}</>}<h4>正式报告结论规则</h4><ul><li>证据不足、未核验或缺测：待补齐，不写合格。</li><li>存在适用项目未通过：标明项目、依据与处置记录。</li><li>适用项目证据齐全并全部满足，经责任主体审核后，限定范围写明符合所列标准。</li></ul></div>

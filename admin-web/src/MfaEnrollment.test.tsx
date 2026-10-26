@@ -28,7 +28,7 @@ describe('MFA 设置向导', () => {
     expect(screen.getByDisplayValue('otpauth://totp/test?secret=SECRET-ONLY-IN-MEMORY')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '我已添加，验证设备' }))
     fireEvent.change(screen.getByLabelText('身份验证器 6 位验证码'), { target: { value: '123456' } })
-    fireEvent.click(screen.getByRole('button', { name: '确认 MFA' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认双重验证' }))
     expect(await screen.findByText('code-8')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(8)
     const finish = screen.getByRole('button', { name: '已保存并重新登录' })
