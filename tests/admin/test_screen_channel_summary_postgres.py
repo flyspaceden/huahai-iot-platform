@@ -342,6 +342,97 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         reader.summary(station_record, channel, week_start - 1, end_ms, 48)
     assert too_long.value.status_code == 422
     with psycopg.connect(db[0]) as owner:
+        policy_before = owner.execute(
+            "SELECT polcmd,polpermissive,polroles FROM pg_policy "
+            "WHERE polrelid='iot.channel_ingest'::regclass AND polname='scoped_channel_read'"
+        ).fetchone()
+        table_before = owner.execute(
+            "SELECT relowner,relacl,relrowsecurity,relforcerowsecurity FROM pg_class "
+            "WHERE oid='iot.channel_ingest'::regclass"
+        ).fetchone()
+        stations = [row[0] for row in owner.execute("SELECT station_id FROM iot.stations")]
+        foreign_gateway, foreign_station = owner.execute(
+            "SELECT gateway_id,station_id FROM iot.gateways WHERE station_id<>%s LIMIT 1", (station,)
+        ).fetchone()
+        foreign_event = owner.execute(
+            "INSERT INTO iot.channel_ingest(gateway_id,station_id,message_id,payload_hash,"
+            "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state) "
+            "VALUES(%s,%s,'foreign-scope',%s,'{}',%s,%s,%s,%s,'STORED') RETURNING event_id",
+            (
+                foreign_gateway,
+                foreign_station,
+                "a" * 64,
+                Jsonb(frozen),
+                "f" * 64,
+                week_start + 1_000,
+                week_start + 1_000,
+            ),
+        ).fetchone()[0]
+        owner.execute(
+            "CREATE FUNCTION admin_rpc.test_only_scope_membership(targets uuid[]) RETURNS jsonb "
+            "LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,iam,iot AS $$ "
+            "SELECT jsonb_agg(jsonb_build_array(target,iam.capability_allows_station(target),"
+            "target=ANY(ARRAY(SELECT s.station_id FROM iot.stations s "
+            "WHERE iam.capability_allows_station(s.station_id))))) FROM unnest(targets) target $$"
+        )
+        owner.execute(
+            "CREATE FUNCTION admin_rpc.test_only_scope_events() RETURNS jsonb "
+            "LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,iot AS $$ "
+            "SELECT jsonb_agg(event_id::text ORDER BY event_id) FROM iot.channel_ingest $$"
+        )
+        for signature in ("test_only_scope_membership(uuid[])", "test_only_scope_events()"):
+            owner.execute(f"ALTER FUNCTION admin_rpc.{signature} OWNER TO huahai_admin_data_rpc_owner")
+            owner.execute(f"GRANT EXECUTE ON FUNCTION admin_rpc.{signature} TO huahai_admin_login")
+    membership = config_repo.repository._protected_rpc(
+        "station.read",
+        "SELECT admin_rpc.test_only_scope_membership(%s::uuid[])",
+        (stations,),
+        organization_id=station_record.organization_id,
+        station_id=station,
+    )
+    assert all(row[1] == row[2] for row in membership)
+    assert {row[0] for row in membership if row[1]} == {station}
+    raw_query = "SELECT admin_rpc.test_only_scope_events()"
+    raw_before = config_repo.repository._protected_rpc(
+        "station.read",
+        raw_query,
+        (),
+        organization_id=station_record.organization_id,
+        station_id=station,
+        statement_timeout_ms=30_000,
+    )
+    assert str(foreign_event) not in raw_before
+    with psycopg.connect(db[0]) as owner:
+        _migration(owner, "sql/postgresql/screens/011_channel_scope_initplan.sql")
+        _migration(owner, "sql/postgresql/screens/011_channel_scope_initplan.sql")
+        assert (
+            owner.execute(
+                "SELECT polcmd,polpermissive,polroles FROM pg_policy "
+                "WHERE polrelid='iot.channel_ingest'::regclass AND polname='scoped_channel_read'"
+            ).fetchone()
+            == policy_before
+        )
+        assert (
+            owner.execute(
+                "SELECT relowner,relacl,relrowsecurity,relforcerowsecurity FROM pg_class "
+                "WHERE oid='iot.channel_ingest'::regclass"
+            ).fetchone()
+            == table_before
+        )
+    raw_after = config_repo.repository._protected_rpc(
+        "station.read",
+        raw_query,
+        (),
+        organization_id=station_record.organization_id,
+        station_id=station,
+        statement_timeout_ms=5_000,
+    )
+    assert raw_after == raw_before
+    assert reader.summary(station_record, channel, week_start, end_ms, 48) == weekly
+    with psycopg.connect(db[0]) as owner:
+        owner.execute("SET LOCAL ROLE huahai_admin_data_rpc_owner")
+        assert owner.execute("SELECT count(*) FROM iot.channel_ingest").fetchone()[0] == 0
+    with psycopg.connect(db[0]) as owner:
         owner.execute("SET LOCAL SESSION AUTHORIZATION huahai_admin_login")
         owner.execute(
             "SELECT iam.authorize_request(%s,'station.read',%s,%s)",
@@ -387,3 +478,13 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         )
     with psycopg.connect(db[1]) as connection, pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute("SELECT count(*) FROM iot.channel_ingest")
+    with psycopg.connect(db[0]) as owner:
+        owner.execute(
+            "UPDATE iam.user_station_scopes SET valid_until=now()-interval '1 second' "
+            "WHERE user_id=(SELECT s.user_id FROM iam.admin_session_tokens t "
+            "JOIN iam.admin_sessions s ON s.session_id=t.session_id WHERE t.token_hash=%s)",
+            (config_repo.repository._current_token_hash.get(),),
+        )
+    with pytest.raises(MetadataRepositoryError) as expired_scope:
+        reader.summary(station_record, channel, week_start, end_ms, 48)
+    assert expired_scope.value.status_code == 403
