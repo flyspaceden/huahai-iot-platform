@@ -35,6 +35,50 @@ beforeEach(() => {
   })
 })
 function mount(granted = permissions, selectedCompany = company, onPendingChange?: (pending: boolean) => void) { return render(<AlertRuleWorkspace key={selectedCompany} client={client} company={selectedCompany} stations={[station]} units={[unit]} species={[]} permissions={granted} local={false} onDevices={vi.fn()} onPendingChange={onPendingChange} />) }
+
+it.each(['事件当时基地 · 34号塘', '34号塘', null])('原因详情直接展示获准的位置%s且保留零值和原版本', async location => {
+  const event = { alert_id: 'event-location', unit_id: unit.unit_id, title: '低氧预警', alert_type: 'RULE', severity: 'WARNING', status: 'ACTIVE', test_only: false }
+  request.mockImplementation(async path => path.endsWith('/alert-overview')
+    ? { summary: { abnormal_units: 1 }, units: [unit], rules: [], active_alerts: [event] }
+    : { ...event, read_only: true, location_label: location, rule_version: 2, summary: { current_value: 0, metric_label: '溶氧', unit: 'mg/L' }, condition_result: null, evidence: {} })
+  mount(['iot.alerts.read'])
+  fireEvent.click(await screen.findByRole('button', { name: '查看原因' }))
+  const dialog = screen.getByRole('dialog')
+  expect(await within(dialog).findByLabelText('预警位置')).toHaveTextContent(location || '塘口位置待核对')
+  expect(within(dialog).getByText('0', { exact: true })).toBeVisible()
+  expect(within(dialog).getByText('规则版本')).toBeVisible()
+  expect(request.mock.calls.every(([, method]) => !method || method === 'GET')).toBe(true)
+})
+
+it('组合预警没有单一读数时引导查看计算结果，不把冻结的零值说成采集缺失', async () => {
+  request.mockResolvedValue({ summary: { abnormal_units: 1 }, units: [unit], rules: [], active_alerts: [{ alert_id: 'event-combined', unit_id: unit.unit_id, alert_type: 'RULE', title: '本地组合预警', test_only: false, value: null, unit: 'mg/L', evidence: { condition_result: { truth: 'TRUE', values: [{ value: 0 }] } } }] })
+  mount(['iot.alerts.read'])
+  expect(await screen.findByText('查看条件计算结果')).toBeVisible()
+  expect(screen.queryByText(/读数不可用/)).not.toBeInTheDocument()
+  expect(screen.queryByText('mg/L', { exact: true })).not.toBeInTheDocument()
+})
+
+it('原因首屏突出塘号和类型，完整条件按需展开且不重复基地与无关时间', async () => {
+  const event = { alert_id: 'event-context', unit_id: unit.unit_id, alert_type: 'RULE', title: '历史基地 · 34号塘 · 原规则', type_label: '组合条件预警', test_only: false }
+  request.mockImplementation(async path => path.endsWith('/alert-overview')
+    ? { summary: { abnormal_units: 1 }, units: [unit], rules: [], active_alerts: [event] }
+    : { ...event, read_only: true, location_label: '34号塘', summary: { current_value: null, unit: 'mg/L', threshold: event.title }, condition_result: { truth: 'TRUE', inputs: [{ value: 0, metric_code: 41206 }] }, evidence: {} })
+  mount(['iot.alerts.read'])
+  fireEvent.click(await screen.findByRole('button', { name: '查看原因' }))
+  const dialog = screen.getByRole('dialog')
+  expect(await within(dialog).findByRole('heading', { level: 3, name: '组合条件预警' })).toBeVisible()
+  expect(within(dialog).getByLabelText('预警位置')).toHaveTextContent('34号塘')
+  expect(within(dialog).getByText('查看条件计算结果')).toBeVisible()
+  const originalTitle = within(dialog).getByText('当时事件标题：' + event.title)
+  expect(originalTitle).not.toBeVisible()
+  fireEvent.click(within(dialog).getByText('当时采集与来源依据', { exact: true }))
+  expect(originalTitle).toBeVisible()
+  expect(within(dialog).queryByText('预报发布时间')).not.toBeInTheDocument()
+  const conditions = within(dialog).getByText('当时条件判断', { exact: true })
+  expect(conditions.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(conditions)
+  expect(within(dialog).getByText('0', { exact: true })).toBeVisible()
+})
 function historicalReport(detail: Record<string, unknown>) {
   const base = request.getMockImplementation()!, { report: _report, ...summary } = detail
   request.mockImplementation(async (path, method, body, signal) => {
@@ -95,7 +139,7 @@ it('撤权后清空规则和表单，不继续展示旧公司资料', async () =
 })
 it('有权查看历史异常原因时按需读取冻结证据，关闭归还焦点', async () => {
   request.mockImplementation(async path => path.endsWith('/alert-overview') ? { summary: { abnormal_units: 1 }, units: [unit], rules: [], evaluated_at: null, active_alerts: [{ alert_id: 'event-a', unit_id: 'pond-a', severity: 'WARNING', type_label: '低氧', test_only: false, base_name: '东海基地', pond_name: '34号塘', value: '3', unit: 'mg/L' }] } : { alert_id: 'event-a', title: '低氧', unit_id: 'pond-a', read_only: true, summary: { current_value: '3', unit: 'mg/L' }, condition_result: { truth: 'UNKNOWN', missing: ['读数来源待核对'] }, evidence: {} })
-  mount(); const open = await screen.findByRole('button', { name: '查看原因' }); open.focus(); fireEvent.click(open); expect(await screen.findByText('读数来源待核对')).toBeVisible(); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '返回预警' })); await waitFor(() => expect(open).toHaveFocus())
+  mount(); const open = await screen.findByRole('button', { name: '查看原因' }); open.focus(); fireEvent.click(open); fireEvent.click(await screen.findByText('当时条件判断', { exact: true })); expect(await screen.findByText('读数来源待核对')).toBeVisible(); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '返回预警' })); await waitFor(() => expect(open).toHaveFocus())
 })
 it('人工基线确认提交固定候选版本，不把候选直接当成正式基线', async () => {
   const baseline = { baseline_id: 'baseline-a', version: 3, unit_id: 'pond-a', metric_code: 41206, value: '6', unit: 'mg/L', status: 'CANDIDATE', provenance: '人工核对', valid_from: '2026-10-20T00:00:00Z', valid_until: '2026-11-20T00:00:00Z' }
@@ -124,7 +168,7 @@ it('基线当前候选仍可选择历史确认版，读取失败明确显示', a
 })
 it('原因详情保留条件操作与预报发布及有效时间，版本弹窗显示定义', async () => {
   request.mockImplementation(async path => path.endsWith('/alert-overview') ? { summary: { forecast_risk_units: 1 }, units: [unit], rules: [], evaluated_at: null, active_alerts: [{ alert_id: 'event-a', unit_id: 'pond-a', alert_type: 'FORECAST', severity: 'WARNING', type_label: '天气风险', test_only: false }] } : { alert_id: 'event-a', alert_type: 'FORECAST', title: '天气风险', unit_id: 'pond-a', read_only: true, metric_options: metrics, summary: {}, observed_at: '2026-10-21T00:00:00Z', condition_result: { truth: 'UNKNOWN', condition: { op: 'any', conditions: [definition.condition] }, children: [{ truth: 'UNKNOWN', condition: definition.condition, missing: ['缺少读数'] }] }, evidence: { inputs: [{ issued_at: '2026-10-21T00:00:00Z', valid_at: '2026-10-21T02:00:00Z' }] } })
-  mount(); fireEvent.click(await screen.findByRole('button', { name: '查看原因' })); expect(await screen.findByText(/任一满足（塘水实测 溶氧 最新值 低于 4 mg\/L）/)).toBeVisible(); fireEvent.click(screen.getByText('当时采集与来源依据')); expect(screen.getByText('预测有效时间')).toBeVisible(); expect(screen.getAllByText('预报发布时间').length).toBeGreaterThan(0)
+  mount(); fireEvent.click(await screen.findByRole('button', { name: '查看原因' })); fireEvent.click(await screen.findByText('当时条件判断', { exact: true })); expect(await screen.findByText(/任一满足（塘水实测 溶氧 最新值 低于 4 mg\/L）/)).toBeVisible(); fireEvent.click(screen.getByText('当时采集与来源依据')); expect(screen.getByText('预测有效时间')).toBeVisible(); expect(screen.getAllByText('预报发布时间').length).toBeGreaterThan(0)
 })
 it('统计下钻保留基地和塘，只有预警读取权也能切预测记录', async () => {
   const measured = { alert_id: 'measured-a', unit_id: 'pond-a', station_id: 'station-a', base_name: '东海基地', pond_code: '34', pond_name: '34号塘', alert_type: 'RULE', type_label: '实测低氧', severity: 'WARNING', status: 'ACTIVE', source_type: 'DEVICE', test_only: false, triggered_at: '2026-10-22T00:00:00Z' }

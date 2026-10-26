@@ -130,6 +130,70 @@ class Tx:
         return {**fn(), "replayed": False}
 
 
+class ExplanationTx(Tx):
+    def __init__(self, bases=1, codes=("iot.alerts.read",)):
+        super().__init__(codes)
+        self.event = {
+            "event_id": uuid4(), "organization_id": ORG, "unit_id": UNIT,
+            "base_name": "事件当时基地", "pond_code": "34", "pond_name": "原塘名",
+            "title": "本地合成低氧预警", "test_only": False, "value": 0,
+            "alert_type": "RULE",
+            "threshold_text": "下限4", "metric_label": "溶氧", "unit": "mg/L",
+            "rule_version": 2, "evidence": {"condition_result": {"truth": "TRUE"}},
+        }
+        self.units = [{"unit_id": UNIT, "station_id": STATION, "base_name": "当前基地"}]
+        if bases == 2:
+            self.units.append({"unit_id": uuid4(), "station_id": uuid4(), "base_name": "第二基地"})
+        self.location_reads = 0
+
+    def one(self, sql, params=()):
+        assert "WHERE organization_id=%s AND event_id=%s AND NOT test_only" in sql
+        if (self.event["organization_id"], self.event["event_id"]) != tuple(params):
+            return None
+        return None if self.event["test_only"] else self.event
+
+    def scope_sql(self, kind, alias):
+        assert (kind, alias) == ("unit", "u")
+        return "u.unit_id=ANY(%s::uuid[])", [[row["unit_id"] for row in self.units]]
+
+    def all(self, sql, params=()):
+        assert "JOIN iot.stations" in sql and "u.unit_id=ANY(%s::uuid[])" in sql
+        assert params[0] == ORG
+        self.location_reads += 1
+        return self.units
+
+
+@pytest.mark.parametrize("bases,show_base", [(1, False), (2, True)])
+def test_explanation_uses_full_authorized_location_scope_and_frozen_event(bases, show_base):
+    tx = ExplanationTx(bases)
+    before = deepcopy(tx.event)
+    value = c.explanation(tx, tx.event["event_id"])
+    assert value["show_base_name"] is show_base
+    assert value["location_label"] == ("事件当时基地 · " if show_base else "") + "34号塘"
+    assert value["location_context"]["base_count"] == bases
+    assert value["summary"]["current_value"] == 0
+    assert value["rule_version"] == 2 and value["evidence"] == before["evidence"]
+    assert value["type_label"] == "组合条件预警" and value["title"] == before["title"]
+    assert value["base_name"] == "事件当时基地"
+    assert tx.event == before and not tx.writes
+    assert not {"organization_id", "test_only"} & value.keys()
+
+
+@pytest.mark.parametrize("denied", ["function", "unit", "company", "test_only"])
+def test_explanation_checks_access_before_reading_location(denied):
+    tx = ExplanationTx(codes=() if denied == "function" else ("iot.alerts.read",))
+    if denied == "unit":
+        tx.event["unit_id"] = uuid4()
+    if denied == "company":
+        tx.event["organization_id"] = uuid4()
+    if denied == "test_only":
+        tx.event["test_only"] = True
+    with pytest.raises(FarmError) as error:
+        c.explanation(tx, tx.event["event_id"])
+    assert error.value.status == (403 if denied == "function" else 404)
+    assert tx.location_reads == 0 and not tx.writes
+
+
 @pytest.fixture
 def tx():
     return Tx()

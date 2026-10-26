@@ -14,8 +14,8 @@ from pydantic import Field, model_validator
 
 from huahai_iot.metric_catalog import current_snapshot
 
+from . import alert_presentation, pond_alerts, species_alerts
 from . import models as m
-from . import pond_alerts, species_alerts
 from .repository import digest, fail, serializable
 
 RULE_READ = "iot.alert_rules.read"
@@ -1427,9 +1427,17 @@ def explanation(tx, event_id):
     if not row:
         fail()
     tx.resource("unit", row["unit_id"])
+    presentation = alert_presentation.present(tx, {"items": [row]})
+    location = presentation["items"][0]
     evidence = row.get("evidence", {})
     return {
         "alert_id": row["event_id"],
+        "type_label": pond_alerts.TYPE_LABELS.get(row.get("alert_type"), "预警类型待核对"),
+        **{
+            key: location.get(key)
+            for key in ("base_name", "pond_code", "pond_name", "show_base_name", "location_label")
+        },
+        "location_context": presentation["location_context"],
         **{
             key: row.get(key)
             for key in (
