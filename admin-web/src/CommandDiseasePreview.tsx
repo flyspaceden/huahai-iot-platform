@@ -96,13 +96,13 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
   const activeCount = states.reduce((count, state) => count + state.events.filter(event => event.status === 'OPEN').length, 0)
   const breaches = states.flatMap(state => state.rules.filter(rule => rule.status === 'breach'))
   const critical = states.some(state => state.events.some(event => event.status === 'OPEN' && event.severity === '严重预警' && !event.ack))
-  const risk = mode === 'real' ? real.snapshot?.metrics.some(m => m.status === 'breach') ? 'critical' : real.snapshot?.metrics.some(m => ['stale','quality','pending'].includes(m.status)) ? 'warning' : 'none' : critical ? 'critical' : breaches.length ? 'warning' : 'none'
+  const risk = mode === 'real' ? 'unknown' : critical ? 'critical' : breaches.length ? 'warning' : 'none'
   const openDialog = () => { setOpened(true); dialog.current?.showModal() }
 
-  return <section className="command-disease-preview" data-risk={risk} aria-label="基地病害预警">
-    <header><strong>{mode === 'real' ? '病害预警 · 水体环境' : '水产与种植病害预警'}</strong><span>{mode === 'real' ? '真实探头' : '独立演示'}</span></header>
-    {remotePreview && deviceSource && <div className="water-mode-switch"><button type="button" aria-pressed={mode === 'real'} onClick={() => setMode('real')}>真实探头联调</button><button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>模拟回放</button></div>}
-    {mode === 'real' ? <><p>{real.error || (real.snapshot?.config ? real.snapshot.metrics.map(m => `${channelIdentity(m)} · ${m.label} ${m.value ?? '—'}${m.unit === '—' ? '' : m.unit}`).join(' · ') : real.snapshot ? '待接入水体探头或选择唯一测点' : '正在读取真实探头…')}</p><small>环境联调参考 · 标定待核验 · 刷新时评价</small></> : <>
+  return <section className="command-disease-preview" data-risk={risk} aria-label={mode === 'real' ? '水体观测与历史' : '基地病害预警'}>
+    <header><strong>{mode === 'real' ? '水体观测与历史' : '水产与种植病害预警'}</strong><span>{mode === 'real' ? '只读' : '独立演示'}</span></header>
+    {remotePreview && deviceSource && <div className="water-mode-switch"><button type="button" aria-pressed={mode === 'real'} onClick={() => setMode('real')}>观测与历史</button><button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>模拟回放</button></div>}
+    {mode === 'real' ? <><p>{real.error || (real.snapshot?.readings.length ? real.snapshot.readings.map(row => `${channelIdentity(row)} · ${row.label} ${row.value ?? '—'}${row.unit === '—' ? '' : row.unit}`).join(' · ') : real.snapshot ? '暂无原关联探头的可用观测' : '正在读取探头观测…')}</p><small>旧联调评价已停用；当前预警请查看预警规则中心。</small></> : <>
     {states.length ? <>
       {states.map(state => {
         const alerts = state.rules.filter(rule => rule.status === 'breach')
@@ -117,9 +117,9 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
       <p className="command-disease-open-count">{activeCount} 项演示事件待处理</p>
     </> : <p>{error || '正在读取演示状态…'}</p>}
     </>}
-    <button ref={opener} type="button" disabled={mode === 'demo' && !states.length} onClick={openDialog}>查看预警详情</button>
-    <dialog ref={dialog} className="command-disease-dialog" onClose={() => { setOpened(false); opener.current?.focus() }} aria-label="基地病害预警">
-      <header><strong>{mode === 'real' ? '真实水体探头联调' : '病害预警演示'}</strong><small className="command-disease-scroll-hint">向下滚动查看完整规则 ↓</small><span>{mode === 'real' ? '标定待核验' : '测试数据'}</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
+    <button ref={opener} type="button" disabled={mode === 'demo' && !states.length} onClick={openDialog}>{mode === 'real' ? '查看观测与历史' : '查看预警详情'}</button>
+    <dialog ref={dialog} className="command-disease-dialog" onClose={() => { setOpened(false); opener.current?.focus() }} aria-label={mode === 'real' ? '水体观测与历史' : '基地病害预警'}>
+      <header><strong>{mode === 'real' ? '水体观测与历史' : '病害预警演示'}</strong><small className="command-disease-scroll-hint">{mode === 'real' ? '向下滚动查看保存记录 ↓' : '向下滚动查看完整规则 ↓'}</small><span>{mode === 'real' ? '只读' : '测试数据'}</span><button type="button" onClick={() => dialog.current?.close()}>返回大屏</button></header>
       {opened && mode === 'real' && stationId && <WaterMonitorWorkbench stationId={stationId} snapshot={real.snapshot} error={real.error} refresh={real.refresh}/>}
       {opened && mode === 'demo' && <DiseaseDemoWorkbench current={current} stationId={stationId} localPreview={localPreview}
         onChange={next => setCurrent(previous => mergeEnvelope(previous, verifyDemoEnvelope(next, remotePreview ? stationId : undefined)))}

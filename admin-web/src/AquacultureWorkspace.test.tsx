@@ -15,7 +15,7 @@ const mount = (allowed = roles) => render(<AquacultureWorkspace station={station
 it('读取真实共享接口并标明来源、基地和大屏链接', async () => {
   mount();await screen.findByText('水体s1 · 黄鳝')
   expect(read).toHaveBeenCalledWith('/aquaculture?station_id=s1')
-  expect(screen.getByText(/下方模拟回放独立显示/)).toBeInTheDocument()
+  expect(screen.getByText(/下方旧记录与模拟回放独立显示/)).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '查看新版基地大屏' })).toHaveAttribute('href', '/screens/base/s1')
   expect(screen.getByText('演示第 900 秒 · 生成预警')).toBeInTheDocument()
 })
@@ -83,14 +83,14 @@ it('基地读取权可读水质和病害，未授权的养殖演示不请求也�
   vi.stubEnv('VITE_DISEASE_DEMO_ENABLED', '1')
   read.mockImplementation(async (path: string) => path.startsWith('/water-monitor') ? {
     station_id: 's1', source_type: 'DEVICE', data_truth: 'FIELD_UNVERIFIED', purpose: 'COMMISSIONING', version: 0, state_version: 0,
-    config: null, candidates: [], metrics: [], events: [], checked_at: '', evaluation_mode: 'ON_REFRESH', poll_seconds: 15,
+    config: null, candidates: [], metrics: [], readings: [], events: [], checked_at: null, retrieved_at: '2026-10-27T12:00:00Z', evaluation_mode: 'HISTORICAL_ONLY', read_only: true, current_evaluation_enabled: false, poll_seconds: 15,
   } : { station_id: 's1', source_type: 'TEST_GENERATOR', data_truth: 'TEST_ONLY', scenarios: [], states: {} })
   render(<PermissionContext.Provider value={readAccess(['station:read'])}><AquacultureWorkspace station={{ ...station(), source: 'DEVICE' }} roles={['VIEWER']} /></PermissionContext.Provider>)
   await waitFor(() => expect(read).toHaveBeenCalledWith('/water-monitor?station_id=s1'))
   expect(read).toHaveBeenCalledWith('/disease-demo?station_id=s1')
   expect(read).toHaveBeenCalledTimes(2)
   expect(screen.getByText('当前账户未获共享水产演示读取权限。')).toBeInTheDocument()
-  expect(screen.queryByText('正在加载水产预警…')).not.toBeInTheDocument()
+  expect(screen.queryByText('正在加载模拟回放…')).not.toBeInTheDocument()
   expect(screen.queryByText('配置联调规则')).not.toBeInTheDocument()
   expect(mutate).not.toHaveBeenCalled()
 })

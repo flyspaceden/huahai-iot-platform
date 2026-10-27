@@ -121,20 +121,22 @@ it('shows a brief severe-event pulse and stays absent when disabled', async () =
   expect(screen.queryByText('水产与种植病害预警')).not.toBeInTheDocument()
 })
 
-it('shows the default warning entry for a new device base without a build flag', async () => {
+it('shows the old commissioning entry as read-only facts without a current risk judgment', async () => {
   vi.mocked(adminApi.restoreSession).mockResolvedValue({ displayName: '访客', roles: ['VIEWER'] })
   vi.stubGlobal('location', { hostname: 'iot-admin.huahainongke.com' })
   vi.mocked(adminApi.read).mockImplementation(async (path: string) => path.startsWith('/screen-overview/water-monitor') ? {
     station_id: stationId, source_type: 'DEVICE', data_truth: 'FIELD_UNVERIFIED', purpose: 'COMMISSIONING',
-    version: 0, state_version: 0, config: null, candidates: [], metrics: [], events: [],
-    checked_at: '', evaluation_mode: 'ON_REFRESH', poll_seconds: 15,
+    version: 0, state_version: 0, config: null, candidates: [], metrics: [], readings: [], events: [],
+    checked_at: null, retrieved_at: '2026-10-27T12:00:00Z', evaluation_mode: 'HISTORICAL_ONLY', read_only: true, current_evaluation_enabled: false, poll_seconds: 15,
   } : remote())
   render(<CommandDiseasePreview stationId={stationId} deviceSource />)
-  expect(await screen.findByText('待接入水体探头或选择唯一测点')).toBeInTheDocument()
-  expect(screen.getByText('病害预警 · 水体环境')).toBeInTheDocument()
+  expect(await screen.findByText('暂无原关联探头的可用观测')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '查看观测与历史' }).closest('section')).toHaveAttribute('data-risk', 'unknown')
   expect(adminApi.read).toHaveBeenCalledWith('/screen-overview/water-monitor?station_id=' + stationId)
-  fireEvent.click(screen.getByRole('button', { name: '查看预警详情' }))
-  expect(screen.getByText(/栏目已启用。接入本基地水体探头后自动加载初始规则/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '查看观测与历史' }))
+  expect(screen.getByText('旧联调评价已停用')).toBeInTheDocument()
+  expect(screen.queryByText('配置联调规则')).not.toBeInTheDocument()
+  expect(adminApi.mutate).not.toHaveBeenCalled()
 })
 it.each([
   ['VIEWER', 'BACKEND_AND_SCREEN', true],

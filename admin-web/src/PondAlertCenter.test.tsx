@@ -122,9 +122,21 @@ it('后台运行不代表全塘覆盖，200塘仅1塘配置时醒目显示未配
   const request = vi.fn().mockResolvedValue({ ...sample, health: { ...sample.health, unconfigured_units: 199, unknown_sensor_units: 199 } })
   render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)
   expect(await screen.findByText('监测覆盖待完善')).toBeVisible()
-  expect(screen.getByText('未配置预警规则 199 塘')).toBeVisible()
+  expect(screen.getByText('基础预警未配置 199 塘')).toBeVisible()
   expect(screen.getByText('探头接入尚未核实 199 塘')).toBeVisible()
   expect(screen.getByText('后台监测运行中')).toBeVisible()
+})
+it('活动公司规则事件与基础配置缺口分别显示，不把已有事件当作监测运行证明', async () => {
+  const value = { ...sample, items: [{ ...sample.items[0], alert_type: 'RULE', type_label: '组合条件预警' }], health: { ...sample.health, evaluation_state: 'NOT_STARTED', unconfigured_units: 1 } }
+  const before = structuredClone(value), request = vi.fn().mockResolvedValue(value)
+  render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)
+  expect(await screen.findByText('基础预警未配置 1 塘')).toBeVisible()
+  expect(screen.getByText('监测尚未启动')).toBeVisible()
+  expect(screen.getByText('组合条件预警')).toBeVisible()
+  expect(screen.queryByText('后台监测运行中')).not.toBeInTheDocument()
+  expect(value).toEqual(before)
+  expect(request.mock.calls.every(call => call[1] === 'GET')).toBe(true)
+  expect(sound.play).not.toHaveBeenCalled()
 })
 it.each([false, true])('鱼种标准未齐与混养冲突在后台/大屏compact=%s可见，不生成额外声音', async compact => {
   const request = vi.fn().mockResolvedValue({ ...sample, items: [], health: { ...sample.health, standard_incomplete_units: 3, standard_conflict_units: 1 } })
@@ -139,8 +151,8 @@ it('旧后端未提供鱼种标准覆盖数量时不能默认为零', async () =
 it('旧接口缺少覆盖字段时显示尚未核实，不补成0塘', async () => {
   const request = vi.fn().mockResolvedValue(sample)
   render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)
-  expect(await screen.findByText('未配置规则塘数尚未核实')).toBeVisible()
+  expect(await screen.findByText('基础预警未配置塘数尚未核实')).toBeVisible()
   expect(screen.getByText('探头接入覆盖尚未核实')).toBeVisible()
-  expect(screen.queryByText('未配置预警规则 0 塘')).not.toBeInTheDocument()
+  expect(screen.queryByText('基础预警未配置 0 塘')).not.toBeInTheDocument()
   expect(screen.queryByText('探头接入尚未核实 0 塘')).not.toBeInTheDocument()
 })

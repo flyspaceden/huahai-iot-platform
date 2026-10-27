@@ -10,7 +10,7 @@ export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, s
   { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['gateway-onboarding', '新增网关接入'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '接入新传感器'], ['gateway-apps', '采集程序升级']] },
   { group: '生产管理', entries: [['farm', '农户与生产工作台']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
-  { group: 'AI 与控制', entries: [['aquaculture', '水产预警'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
+  { group: 'AI 与控制', entries: [['aquaculture', '水体观测与历史'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
   { group: '系统', entries: [['security', '安全告警'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
 ]

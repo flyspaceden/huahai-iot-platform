@@ -37,11 +37,11 @@ it('水质基地读取权保留水产入口，明确禁止和仅大屏均隐藏�
     { path: '/api/iot/admin/v1/disease-demo', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
   ] }
   const view = render(<PermissionContext.Provider value={access}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
-  expect(screen.getByRole('link', { name: '水产预警' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '水体观测与历史' })).toBeInTheDocument()
   view.rerender(<PermissionContext.Provider value={{ ...access, effective_permissions: ['surface.backend.access'] }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
-  expect(screen.queryByRole('link', { name: '水产预警' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '水体观测与历史' })).not.toBeInTheDocument()
   view.rerender(<PermissionContext.Provider value={{ ...access, surface_mode: 'SCREEN_ONLY' }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
-  expect(screen.queryByRole('link', { name: '水产预警' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '水体观测与历史' })).not.toBeInTheDocument()
 })
 
 it('仅新增网关权限可以进入本人首次接入，不因此显示网关管理或采集配置', () => {

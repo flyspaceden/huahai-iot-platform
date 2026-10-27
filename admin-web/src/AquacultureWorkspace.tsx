@@ -43,12 +43,12 @@ function ScopedWorkspace({ station, roles }: { station?: Station; roles: string[
     }).catch(reason => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
   }, [station?.id, load, canReadAquaculture])
-  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水产预警</h1><p>真实水体预警按当前基地的物理通道评价；下方模拟回放独立显示。</p></div></header>
+  return <section className="page-section asset-workspace aquaculture-workspace"><header className="page-title"><div><h1>水体观测与历史</h1><p>当前预警请查看预警规则中心；下方旧记录与模拟回放独立显示。</p></div></header>
     {canReadWater && adminApi.mode === 'api' && station?.id && station.source === 'DEVICE' && <WaterMonitorAdmin stationId={station.id} roles={roles}/>}
     <p>{station?.name ?? '未选择基地'} · <a href={station?.id ? `/screens/base/${encodeURIComponent(station.id)}` : '/screens'} target="_blank" rel="noopener noreferrer">查看新版基地大屏</a></p>
     {!station?.id || adminApi.mode !== 'api' ? <p>当前基地标识或接口不可用，不能读取共享预警。</p> : !canReadAquaculture ? <p>当前账户未获共享水产演示读取权限。</p> : <>
       <button className="secondary" onClick={() => setLoad(value => value + 1)}>刷新共享数据</button>
-      {error && <p role="alert">{error}</p>}{!snapshot && !error && <p role="status">正在加载水产预警…</p>}
+      {error && <p role="alert">{error}</p>}{!snapshot && !error && <p role="status">正在加载模拟回放…</p>}
       {snapshot && <><p>最近同步：{snapshot.updated_at} · 演示规则不发布为生产标准。</p>{!snapshot.units.length && <p>当前基地尚未配置水产演示水体。</p>}{snapshot.units.map(unit => <UnitEditor key={`${unit.id}:${unit.version}:${load}`} unit={unit} scenarios={snapshot.scenarios} roles={roles} refresh={() => setLoad(value => value + 1)} />)}</>}
     </>}
     {adminApi.mode === 'api' && import.meta.env.VITE_DISEASE_DEMO_ENABLED === '1' && station?.id ? canReadDisease && <DiseaseDemoControls stationId={station.id} roles={roles} />

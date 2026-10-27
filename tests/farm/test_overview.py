@@ -1,10 +1,12 @@
 """首页授权投影、缺失状态与分页不截断汇总的纯单元检查。"""
 
+import sqlite3
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
+import psycopg
 import pytest
 from pydantic import ValidationError
 
@@ -162,3 +164,123 @@ def test_discrepancy_count_explicitly_labels_own_or_authorized_records(reviewer)
     assert result["visibility_scope"] == ("AUTHORIZED_RECORDS" if reviewer else "OWN_RECORDS")
     assert result["discrepancy_count"] == 0
     assert result["pending_count"] == (0 if reviewer else None)
+
+
+def formal_alert_tx(monkeypatch, permissions=("iot.alerts.read",)):
+    tx, a, b = fake_tx(monkeypatch, permissions)
+    units = o.visible_units(tx)
+    tx.resource = lambda *_: {}
+    tx.page = lambda _sql, params, **_kwargs: PageRows(
+        [u for u in units if u["unit_id"] in params[1]][:1], "next-real-page", len(params[1]) > 1
+    )
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute(
+        "CREATE TABLE alerts(event_id TEXT,organization_id TEXT,unit_id TEXT,station_id TEXT,"
+        "metric_code INTEGER,alert_type TEXT,severity TEXT,status TEXT,title TEXT,message TEXT,"
+        "triggered_at TEXT,source_type TEXT,test_only INTEGER)"
+    )
+    queries = []
+
+    def all_rows(sql, params=()):
+        if "FROM farm.pond_alert_events" not in sql:
+            return []
+        queries.append((sql, params))
+        org, ids = params
+        query = sql.replace("farm.pond_alert_events", "alerts").replace(
+            "unit_id=ANY(%s::uuid[])", "unit_id IN (" + ",".join("?" for _ in ids) + ")"
+        ).replace("%s", "?")
+        return [dict(row) for row in db.execute(query, [str(org), *map(str, ids)])]
+
+    def add(uid, *, status="ACTIVE", test_only=False, org=None, severity="WARNING"):
+        event = uuid4()
+        db.execute(
+            "INSERT INTO alerts VALUES(?,?,?,?,41206,'RULE',?,?,?,?,?,'DEVICE',?)",
+            (str(event), str(org or tx.org), str(uid), str(units[0]["station_id"]), severity, status,
+             "本地合成预警", "冻结依据", "2026-10-27T00:00:00Z", test_only),
+        )
+        return event
+
+    tx.all = all_rows
+    return tx, a, b, db, add, queries
+
+
+@pytest.mark.parametrize("iot_enabled", [False, True])
+def test_formal_active_alerts_match_pond_cards_without_legacy_adapter(monkeypatch, iot_enabled):
+    tx, a, b, db, add, queries = formal_alert_tx(monkeypatch)
+    try:
+        add(a)
+        add(a, severity="CRITICAL")
+        add(b)
+        add(a, status="RECOVERED")
+        add(a, status="RETIRED")
+        add(a, test_only=True)
+        add(a, org=uuid4())
+        add(uuid4())
+        value = o.read(tx, iot_enabled=iot_enabled)
+        assert value["modules"]["alerts"]["state"] == "AVAILABLE"
+        assert value["modules"]["alerts"]["total"] == 3
+        assert value["units"]["items"][0]["alerts"] == {"state": "AVAILABLE", "total": 2}
+        assert value["modules"]["alerts"]["items"][0]["severity"] == "CRITICAL"
+        assert all(row["status"] == "ACTIVE" for row in value["modules"]["alerts"]["items"])
+        assert len(queries) == 2
+    finally:
+        db.close()
+
+
+def test_formal_alert_totals_cover_all_selected_units_not_summary_or_page_limit(monkeypatch):
+    tx, a, b, db, add, queries = formal_alert_tx(monkeypatch)
+    try:
+        for _ in range(223):
+            add(a)
+        for _ in range(17):
+            add(b)
+        all_units = o.read(tx)
+        assert all_units["modules"]["alerts"]["total"] == 240
+        assert len(all_units["modules"]["alerts"]["items"]) == 5
+        assert all_units["units"]["has_more"] and len(all_units["units"]["items"]) == 1
+        assert all_units["units"]["items"][0]["alerts"]["total"] == 223
+        assert o.read(tx, scope="RESPONSIBLE")["modules"]["alerts"]["total"] == 223
+        followed = o.read(tx, scope="FOLLOWING")
+        assert followed["modules"]["alerts"]["total"] == 17
+        assert followed["units"]["items"][0]["unit_id"] == b
+        assert o.read(tx, unit_id=a)["modules"]["alerts"]["total"] == 223
+        assert o.read(tx, group_id=uuid4())["modules"]["alerts"]["total"] == 0
+        assert all(set(map(str, params[1])) <= {str(a), str(b)} for _, params in queries)
+    finally:
+        db.close()
+
+
+def test_formal_alert_read_requires_its_function_permission(monkeypatch):
+    tx, a, _, db, add, queries = formal_alert_tx(monkeypatch, {"iot.telemetry.read"})
+    try:
+        add(a)
+        value = o.read(tx, iot_enabled=True)
+        assert value["modules"]["alerts"]["state"] == "FORBIDDEN"
+        assert value["modules"]["alerts"]["total"] is None
+        assert value["modules"]["alerts"]["items"] == []
+        assert value["units"]["items"][0]["alerts"]["total"] is None
+        assert not queries
+    finally:
+        db.close()
+
+
+def test_failed_formal_alert_read_is_unknown_and_does_not_erase_other_modules(monkeypatch):
+    tx, _, _, db, _, _ = formal_alert_tx(monkeypatch, {"production.read", "iot.alerts.read"})
+    original = tx.all
+
+    def broken(sql, params=()):
+        if "FROM farm.pond_alert_events" in sql:
+            raise psycopg.DatabaseError("合成读取失败")
+        return original(sql, params)
+
+    tx.all = broken
+    try:
+        value = o.read(tx)
+        assert value["modules"]["alerts"]["state"] == "ERROR"
+        assert value["modules"]["alerts"]["total"] is None
+        assert value["units"]["items"][0]["alerts"]["total"] is None
+        assert value["modules"]["production"]["today_feed_kg"] == 8
+        assert value["modules"]["inventory"]["state"] == "FORBIDDEN"
+    finally:
+        db.close()

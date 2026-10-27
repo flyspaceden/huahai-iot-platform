@@ -118,7 +118,7 @@ def test_overview_settings_order_and_photo_only_counts_are_independent_of_pond_s
     )
 
 
-def test_set_read_keeps_each_probe_deduplicates_shared_alerts_and_counts_beyond_page(request):
+def test_set_read_keeps_each_probe_and_preserves_legacy_alerts_outside_current_counts(request):
     ids, owner_path, connect, clients, base, _, _ = request.getfixturevalue("isolated_scene")
     admin, peer = clients
     admin.app.state.farm_service.iot_reader = FarmIotReader(connect)
@@ -225,14 +225,19 @@ def test_set_read_keeps_each_probe_deduplicates_shared_alerts_and_counts_beyond_
     assert (
         response["coverage"]["selected_unit_count"] == 3 and response["coverage"]["returned_unit_count"] == 1
     )
-    assert response["modules"]["alerts"]["total"] == 3, "shared point alert is counted once globally"
+    assert response["modules"]["alerts"]["total"] == 0, "legacy IoT rows are not current pond events"
     assert response["modules"]["telemetry"]["point_count"] == 2
     assert response["units"]["has_more"] and response["units"]["next_cursor"]
     single = get(admin, base, "/overview", unit_id=ids["ua"])
     readings = [r for r in single["units"]["items"][0]["telemetry"]["items"] if r["metric_code"] == 41206]
     assert [r["value_text"] for r in sorted(readings, key=lambda r: r["channel_id"])] == ["4.2", "7.1"]
     assert all(r["quality"] == "SUSPECT" and r["calibration_state"] == "UNVERIFIED" for r in readings)
-    assert single["modules"]["alerts"]["total"] == 2, "single-unit scope excludes unmapped station warnings"
+    assert single["modules"]["alerts"]["total"] == 0
+    with psycopg.connect(owner_path.read_text()) as c:
+        assert c.execute(
+            "SELECT count(*) FROM iot.alerts WHERE station_id=%s AND title='Independent overview alert'",
+            (ids["a"],),
+        ).fetchone()[0] == 3, "changing the current projection must not delete legacy facts"
     telemetry_only = get(peer, base, "/overview")
     assert (
         telemetry_only["modules"]["alerts"]["state"] == "FORBIDDEN"
@@ -293,6 +298,74 @@ def test_set_read_keeps_each_probe_deduplicates_shared_alerts_and_counts_beyond_
             r for r in invalid["units"]["items"][0]["telemetry"]["items"] if r.get("channel_id") == "do1"
         )
         assert channel["state"] == "NO_DATA" and channel["value_text"] is None, attack
+
+
+def test_current_pond_alert_counts_use_exact_authorized_events_without_telemetry_adapter(request):
+    ids, owner_path, _, clients, base, _, _ = request.getfixturevalue("isolated_scene")
+    admin, peer = clients
+    now = datetime.now(UTC)
+    insert = (
+        "INSERT INTO farm.pond_alert_events(event_id,organization_id,unit_id,station_id,rule_version,"
+        "fingerprint,alert_type,severity,status,metric_code,metric_label,value,unit,threshold_text,"
+        "base_name,pond_code,pond_name,title,message,source_type,test_only,triggered_at,"
+        "observed_at,updated_at) "
+        "VALUES(%s,%s,%s,%s,1,%s,'RULE',%s,%s,41206,'溶解氧','0','mg/L','合成条件',"
+        "'合成聚合基地','34','合成塘','合成当前预警','仅本地投影验收','DEVICE',%s,%s,%s,%s)"
+    )
+    events = []
+
+    def event(unit, station, *, status="ACTIVE", test_only=False, severity="WARNING"):
+        event_id = uuid4()
+        row = (
+            event_id, ids["org"], unit, station, str(event_id), severity, status, test_only,
+            now, now, now,
+        )
+        assert insert.count("%s") == len(row)
+        events.append(row)
+        return event_id
+
+    active_a = event(ids["ua"], ids["a"], severity="CRITICAL")
+    for _ in range(222):
+        event(ids["ua"], ids["a"])
+    for _ in range(17):
+        event(ids["ub"], ids["b"])
+    event(ids["ua"], ids["a"], status="RECOVERED")
+    event(ids["ua"], ids["a"], status="RETIRED")
+    event(ids["ua"], ids["a"], test_only=True)
+    with psycopg.connect(owner_path.read_text()) as c:
+        c.cursor().executemany(insert, events)
+        membership = member(c, ids["org"], ids["peer"])
+        scope_a(c, ids, membership)
+        only(c, ids, membership, {"iot.alerts.read"})
+    assert admin.app.state.farm_service.iot_reader is None
+    value = get(admin, base, "/overview", limit=1)
+    assert value["modules"]["alerts"]["state"] == "AVAILABLE"
+    assert value["modules"]["alerts"]["total"] == 240
+    assert len(value["modules"]["alerts"]["items"]) == 5
+    assert value["units"]["has_more"] and value["coverage"]["returned_unit_count"] == 1
+    assert str(value["modules"]["alerts"]["items"][0]["alert_id"]) == str(active_a)
+    unit_counts = {ids["ua"]: 223, ids["ub"]: 17}
+    card = value["units"]["items"][0]
+    assert card["alerts"]["total"] == unit_counts[card["unit_id"]]
+    single = get(peer, base, "/overview")
+    assert single["coverage"]["selected_unit_count"] == 1
+    assert single["modules"]["alerts"]["total"] == 223
+    assert single["units"]["items"][0]["alerts"]["total"] == 223
+    assert single["modules"]["telemetry"]["state"] == "FORBIDDEN"
+    assert peer.get(base + "/overview", params={"unit_id": ids["ub"]}).status_code == 404
+    assert peer.get(base.replace(ids["org"], str(uuid4())) + "/overview").status_code == 403
+    muted = peer.post(
+        base + f"/alert-center/{active_a}/mute",
+        json={"client_command_id": str(uuid4()), "notification_generation": 1},
+    )
+    assert muted.status_code == 200
+    assert get(peer, base, "/overview")["modules"]["alerts"]["total"] == 223
+    with psycopg.connect(owner_path.read_text()) as c:
+        only(c, ids, membership, {"iot.telemetry.read"})
+    denied = get(peer, base, "/overview")
+    assert denied["modules"]["alerts"]["state"] == "FORBIDDEN"
+    assert denied["modules"]["alerts"]["total"] is None
+    assert denied["units"]["items"][0]["alerts"]["total"] is None
 
 
 def test_company_filters_limit_inventory_and_review_and_keep_empty_base_warehouse(request):

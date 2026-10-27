@@ -202,6 +202,36 @@ def unavailable(state="FORBIDDEN", **values):
     return {"state": state, **{key: None for key in values}}
 
 
+def _current_alerts(tx, unit_ids, permissions):
+    if "iot.alerts.read" not in permissions:
+        return {**unavailable(total=None), "items": []}, {}
+    if not unit_ids:
+        return {"state": "AVAILABLE", "total": 0, "items": []}, {}
+    try:
+        with tx.connection.transaction():
+            totals = tx.all(
+                "SELECT unit_id,count(*) AS total FROM farm.pond_alert_events "
+                "WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) "
+                "AND status='ACTIVE' AND NOT test_only GROUP BY unit_id",
+                (tx.org, unit_ids),
+            )
+            alerts = tx.all(
+                "SELECT event_id AS alert_id,unit_id,station_id,metric_code,alert_type,severity,status,"
+                "title,message,triggered_at,source_type FROM farm.pond_alert_events "
+                "WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) "
+                "AND status='ACTIVE' AND NOT test_only "
+                "ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 ELSE 1 END,"
+                "triggered_at DESC,event_id DESC LIMIT 5",
+                (tx.org, unit_ids),
+            )
+    except psycopg.Error:
+        return {**unavailable("ERROR", total=None), "items": []}, {}
+    counts = {str(row["unit_id"]): row["total"] for row in totals}
+    for alert in alerts:
+        alert.update(unit_ids=[alert["unit_id"]], actual_scope="UNIT", read_only=True)
+    return {"state": "AVAILABLE", "total": sum(counts.values()), "items": alerts}, counts
+
+
 def reading_view(row, now):
     row = dict(row)
     definition = get_metric(row["metric_code"])
@@ -304,57 +334,36 @@ def read(
     modules["review"] = _review(
         tx, permissions, history_ids, whole_company, [selected_station] if selected_station else [], group_id
     )
-    alert_rows, reading_rows, iot_error = [], [], None
-    if iot_enabled and permissions & {"iot.telemetry.read", "iot.alerts.read"}:
-        station_ids = []
-        if scope == "COMPANY" and not any((unit_id, group_id)) and "iot.alerts.read" in permissions:
-            clause, params = tx.scope_sql("station", "s")
-            station_ids = [
-                s["station_id"]
-                for s in tx.all(
-                    f"SELECT s.station_id FROM iot.stations s WHERE s.organization_id=%s AND s.status='ACTIVE' AND ({clause}) AND (%s::uuid IS NULL OR s.station_id=%s)",
-                    [tx.org, *params, station_id, station_id],
-                )
-            ]
+    modules["alerts"], alert_counts = _current_alerts(tx, selected_ids, permissions)
+    reading_rows, iot_error = [], None
+    if iot_enabled and "iot.telemetry.read" in permissions:
         try:
             # SQL异常在独立savepoint内回滚，其他已授权模块仍能显示。
             with tx.connection.transaction():
                 facts = tx.one(
-                    "SELECT farm.overview_iot(%s,%s,%s) AS facts", (selected_ids, station_ids, codes)
+                    "SELECT farm.overview_iot(%s,%s,%s) AS facts", (selected_ids, [], codes)
                 )["facts"]
-            alert_rows = facts["alerts"] if "iot.alerts.read" in permissions else []
-            reading_rows = facts["readings"] if "iot.telemetry.read" in permissions else []
+            reading_rows = facts["readings"]
         except psycopg.Error:
             iot_error = "ERROR"
-    for alert in alert_rows:
-        alert.update(
-            source_type="IOT_RECORDS",
-            actual_scope="UNIT" if alert.get("unit_ids") else "STATION",
-            read_only=True,
-        )
-        alert["unit_id"] = alert["unit_ids"][0] if len(alert.get("unit_ids", [])) == 1 else None
     readings = [reading_view(row, now) for row in reading_rows]
-    for key, permission in (("alerts", "iot.alerts.read"), ("telemetry", "iot.telemetry.read")):
-        state = (
-            "FORBIDDEN"
-            if permission not in permissions
-            else "NOT_CONFIGURED"
-            if not iot_enabled
-            else iot_error or "AVAILABLE"
-        )
-        modules[key] = {"state": state}
-        if key == "alerts":
-            modules[key].update(total=len(alert_rows) if state == "AVAILABLE" else None, items=alert_rows[:5])
-        else:
-            modules[key].update(
-                point_count=len({r["point_id"] for r in readings}) if state == "AVAILABLE" else None,
-                reading_count=sum(r["state"] == "AVAILABLE" for r in readings)
-                if state == "AVAILABLE"
-                else None,
-                freshness_policy="UNCONFIGURED",
-            )
-            if state == "AVAILABLE" and not any(r["state"] == "AVAILABLE" for r in readings):
-                modules[key]["state"] = "NO_DATA"
+    state = (
+        "FORBIDDEN"
+        if "iot.telemetry.read" not in permissions
+        else "NOT_CONFIGURED"
+        if not iot_enabled
+        else iot_error or "AVAILABLE"
+    )
+    modules["telemetry"] = {
+        "state": state,
+        "point_count": len({r["point_id"] for r in readings}) if state == "AVAILABLE" else None,
+        "reading_count": sum(r["state"] == "AVAILABLE" for r in readings)
+        if state == "AVAILABLE"
+        else None,
+        "freshness_policy": "UNCONFIGURED",
+    }
+    if state == "AVAILABLE" and not any(r["state"] == "AVAILABLE" for r in readings):
+        modules["telemetry"]["state"] = "NO_DATA"
     for row in rows:
         identity = str(row["unit_id"])
         row["production"] = (
@@ -369,7 +378,7 @@ def read(
         )
         row["alerts"] = {
             "state": modules["alerts"]["state"],
-            "total": sum(identity in [str(u) for u in a["unit_ids"]] for a in alert_rows)
+            "total": alert_counts.get(identity, 0)
             if modules["alerts"]["state"] == "AVAILABLE"
             else None,
         }

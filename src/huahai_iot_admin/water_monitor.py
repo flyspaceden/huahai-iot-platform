@@ -1,4 +1,4 @@
-"""Real physical-channel commissioning monitor; never activates fish diagnosis or control."""
+"""只读旧联调历史和探头事实；当前养殖预警由新规则中心生成。"""
 
 import re
 from copy import deepcopy
@@ -11,11 +11,10 @@ from fastapi import Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .metadata_repository import MetadataRepositoryError, WriteCommand
-from .models import SecurityAuditEvent, SystemRole
+from .metadata_repository import MetadataRepositoryError
+from .models import SystemRole
 from .permission_context import has_function_grant
 from .screens_channels import ScreenChannelReader, channel_observation
-from .security import canonical_json_hash, token_hash, user_agent_hash
 
 METRICS = {
     41201: ("water_temp", "水温", "℃"),
@@ -46,15 +45,15 @@ class MonitorRule(BaseModel):
     @model_validator(mode="after")
     def validate_rule(self):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}", self.channel_id):
-            raise ValueError("Invalid channel identity")
+            raise ValueError("通道编号格式无效")
         if self.metric_code not in METRICS:
-            raise ValueError("Unsupported water metric")
+            raise ValueError("不支持此水质指标")
         if (
             self.minimum is not None
             and self.maximum is not None
             and self.minimum + self.hysteresis > self.maximum - self.hysteresis
         ):
-            raise ValueError("Invalid recovery interval")
+            raise ValueError("恢复范围无效")
         return self
 
 
@@ -68,7 +67,7 @@ class MonitorConfig(BaseModel):
     @model_validator(mode="after")
     def unique_rules(self):
         if not self.unit_name.strip() or len({r.channel_id for r in self.rules}) != len(self.rules):
-            raise ValueError("Empty name or duplicate channel")
+            raise ValueError("名称不能为空，通道不能重复")
         return self
 
 
@@ -439,12 +438,12 @@ def install_water_monitor_routes(
             or status(organization) != "ACTIVE"
             or not can_access_station(principal.user, station)
         ):
-            raise api_error(404, "RESOURCE_NOT_FOUND", "Station unavailable")
+            raise api_error(404, "RESOURCE_NOT_FOUND", "基地不存在或当前不可访问")
         if (
             getattr(getattr(station, "source_type", None), "value", getattr(station, "source_type", None))
             != "DEVICE"
         ):
-            raise api_error(422, "DEVICE_STATION_REQUIRED", "Real commissioning requires a device station")
+            raise api_error(422, "DEVICE_STATION_REQUIRED", "仅支持真实设备基地")
         return station
 
     def respond(request, value):
@@ -454,83 +453,59 @@ def install_water_monitor_routes(
 
     def snapshot(station):
         candidates = [c for c in reader.catalog(station) if c["metric_code"] in METRICS]
-        for _ in range(3):
-            current = store.read(station)
-            if current["config"] is None and candidates:
-                current = store.initialize(station)
-            metrics = []
-            if current["config"]:
-                readings = {}
-                for rule in current["config"]["rules"]:
-                    binding = rule["binding"]
-                    channel = next((c for c in candidates if c["channel_id"] == binding["channel_id"]), None)
-                    if channel:
-                        context = {"station": station} if channel.get("collection_provenance") else {}
-                        rows = reader.observations(
-                            channel["gateway_id"], channel["channel_id"], limit=1, **context
-                        )
-                        if rows:
-                            value = channel_observation(rows[0], channel, station)
-                            if value:
-                                readings[channel["channel_id"]] = value
-                        elif channel.get("collection_provenance"):
-                            readings[channel["channel_id"]] = {
-                                **channel, "observed_at": None, "value": None, "quality": "MISSING",
-                            }
-                state, metrics = evaluate(
-                    {**current["config"], "station_id": str(station.station_id)},
-                    current["state"],
-                    readings,
-                    clock(),
-                )
-                for metric in metrics:
-                    channel = next(
-                        (c for c in candidates if c["channel_id"] == metric["rule"]["channel_id"]), None
-                    )
-                    if channel:
-                        for field in (
-                            "point_name",
-                            "model_name",
-                            "modbus_address",
-                            "bus_id",
-                            "asset_id",
-                            "gateway_code",
-                        ):
-                            metric[field] = channel.get(field)
-                if state != current["state"]:
-                    if not store.state(station, current["version"], current["state_version"], state):
-                        continue
-                    current["state"] = state
-                    current["state_version"] += 1
-            available = {
-                (c["gateway_id"], c["channel_id"], c["config_revision"], c["binding_revision"])
-                for c in candidates
-            }
-            metrics = [m if (
-                m["rule"]["binding"]["gateway_id"], m["rule"]["binding"]["channel_id"],
-                m["rule"]["binding"]["config_revision"], m["rule"]["binding"]["binding_revision"],
-            ) in available else {
-                **m, "value": None, "observed_at": None, "history": [], "quality": "MISSING",
-                "status": "quality", "detail": "当前归属或通道配置已变化，请重新核对规则",
-            } for m in metrics]
-            history = store.history(station) if callable(getattr(store, "history", None)) else {
-                "items": current["state"].get("events", []), "has_more": False,
-            }
-            return {
-                **{key: value for key, value in current.items() if key != "state"},
-                "station_id": str(station.station_id),
-                "source_type": "DEVICE",
-                "data_truth": "FIELD_UNVERIFIED",
-                "purpose": "COMMISSIONING",
-                "candidates": candidates,
-                "metrics": metrics,
-                "checked_at": clock().isoformat(),
-                "events": history["items"],
-                "history_has_more": history["has_more"],
-                "evaluation_mode": "ON_REFRESH",
-                "poll_seconds": 15,
-            }
-        raise api_error(409, "VERSION_CONFLICT", "Reload monitoring state")
+        current = store.read(station)
+        readings = []
+        for rule in (current["config"] or {}).get("rules", []):
+            binding = rule["binding"]
+            # 只保留原已关联且仍有效的通道事实；旧规则不再参与任何判断。
+            channel = next((c for c in candidates if all(
+                c.get(key) == binding.get(key)
+                for key in ("gateway_id", "channel_id", "metric_code", "config_revision", "binding_revision")
+            )), None)
+            if channel is None:
+                continue
+            context = {"station": station} if channel.get("collection_provenance") else {}
+            rows = reader.observations(channel["gateway_id"], channel["channel_id"], limit=1, **context)
+            row = channel_observation(rows[0], channel, station) if rows else None
+            _, _, collection_usable = _collection_window(row, channel, str(station.station_id))
+            at = _time(row.get("observed_at")) if row else None
+            value = row.get("value") if row else None
+            usable = bool(
+                row and collection_usable and row.get("source_type") == "DEVICE"
+                and at and at <= clock() and isinstance(value, (float, int))
+                and not isinstance(value, bool) and isfinite(value)
+                and row.get("quality") in ("GOOD", "SUSPECT") and not row.get("invalidated")
+            )
+            _, label, unit = METRICS[channel["metric_code"]]
+            readings.append({
+                **{key: channel.get(key) for key in (
+                    "gateway_id", "channel_id", "asset_id", "point_name", "model_name",
+                    "gateway_code", "modbus_address", "bus_id", "metric_code",
+                )},
+                "label": label, "unit": unit, "value": value if usable else None,
+                "observed_at": row.get("observed_at") if row else None,
+                "quality": row.get("quality", "MISSING") if row else "MISSING",
+                "calibration_state": row.get("calibration_state", "UNVERIFIED") if row else "UNVERIFIED",
+            })
+        history = store.history(station)
+        return {
+            **{key: value for key, value in current.items() if key != "state"},
+            "station_id": str(station.station_id),
+            "source_type": "DEVICE",
+            "data_truth": "FIELD_UNVERIFIED",
+            "purpose": "COMMISSIONING",
+            "candidates": candidates,
+            "metrics": [],
+            "readings": readings,
+            "checked_at": None,
+            "retrieved_at": clock().isoformat(),
+            "events": history["items"],
+            "history_has_more": history["has_more"],
+            "evaluation_mode": "HISTORICAL_ONLY",
+            "read_only": True,
+            "current_evaluation_enabled": False,
+            "poll_seconds": 15,
+        }
 
     def guarded(fn):
         try:
@@ -550,50 +525,13 @@ def install_water_monitor_routes(
         if not (
             principal.user.roles & MANAGERS or has_function_grant(principal.user, station.organization_id)
         ):
-            raise api_error(403, "ROLE_FORBIDDEN", "Manager required")
+            raise api_error(403, "ROLE_FORBIDDEN", "当前账户无权修改基地配置")
         raw = request.headers.get("If-Match", "").strip('"')
         if not re.fullmatch(r"0|[1-9][0-9]{0,17}", raw):
-            raise api_error(428, "VERSION_PRECONDITION_REQUIRED", "If-Match required")
+            raise api_error(428, "VERSION_PRECONDITION_REQUIRED", "缺少有效数据版本")
         key = request.headers.get("Idempotency-Key", "").strip()
         if not key or len(key) > 256:
-            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required")
-        channels = {c["channel_id"]: c for c in reader.catalog(station)}
-        config = body.model_dump()
-        config["configured_at"] = clock().isoformat()
-        for rule in config["rules"]:
-            channel = channels.get(rule["channel_id"])
-            if (
-                not channel
-                or channel["metric_code"] != rule["metric_code"]
-                or channel["unit"] != METRICS[rule["metric_code"]][2]
-            ):
-                raise api_error(
-                    422, "CHANNEL_BINDING_INVALID", "Metric, unit and physical channel must match"
-                )
-            rule["binding"] = channel
-        route = "water-monitor.configure|" + request.url.path
-        payload = body.model_dump()
-        command = WriteCommand(
-            actor_id=principal.user.user_id,
-            route_key=route,
-            request_hash=canonical_json_hash(
-                {"station_id": str(station_id), "version": int(raw), "body": payload}
-            ),
-            idempotency_key_hash=token_hash(key),
-            audit_event=SecurityAuditEvent(
-                event_id=uuid4().hex,
-                trace_id=getattr(request.state, "trace_id", uuid4().hex),
-                actor_hint=principal.user.user_id,
-                action="water_monitor.configure",
-                target_hint=str(station_id),
-                result="SUCCESS",
-                reason_code="WATER_MONITOR_CONFIGURED",
-                occurred_at=clock(),
-                organization_id=station.organization_id,
-                station_id=station.station_id,
-                remote_address=request.client.host if request.client else None,
-                user_agent_hash=user_agent_hash(request.headers.get("user-agent")),
-            ),
+            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "缺少有效操作编号")
+        raise api_error(
+            409, "LEGACY_MONITOR_CONFIG_FORBIDDEN", "旧联调预警已停用，请在预警规则中心设置当前预警"
         )
-        result = guarded(lambda: store.save(station, int(raw), config, command))
-        return respond(request, result["value"])
