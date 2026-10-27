@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -185,15 +187,19 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         )
     assert isinstance(deadline.value.__cause__, QueryCanceled)
     channel = next(c for c in reader.catalog(station_record) if c["channel_id"] == "temperature-1")
-    # The pre-008 reference intentionally scans other streams; runtime reads still use 5 seconds.
-    result = config_repo.repository._protected_rpc(
-        "station.read",
-        "SELECT admin_rpc.screen_channel_summary(%s::uuid,%s::uuid,%s,%s,%s,%s)",
-        (station, gateway, channel["channel_id"], start_ms, end_ms, 48),
-        organization_id=station_record.organization_id,
-        station_id=station,
-        statement_timeout_ms=30_000,
-    )
+
+    # Legacy policies are slow references; test the real bounded reader again after SQL011.
+    def reference_summary(since_ms=start_ms, until_ms=end_ms):
+        return config_repo.repository._protected_rpc(
+            "station.read",
+            "SELECT admin_rpc.screen_channel_summary(%s::uuid,%s::uuid,%s,%s,%s,%s)",
+            (station, gateway, channel["channel_id"], since_ms, until_ms, 48),
+            organization_id=station_record.organization_id,
+            station_id=station,
+            statement_timeout_ms=30_000,
+        )
+
+    result = reference_summary()
     assert len(result) == 48
     assert sum(item["sample_count"] for item in result) == 1202
     assert sum(item["excluded_count"] for item in result) == 1
@@ -231,7 +237,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
             ).fetchall()
             == indexes
         )
-    assert reader.summary(station_record, channel, start_ms, end_ms, 48) == result
+    assert reference_summary() == result
     with psycopg.connect(db[0]) as owner:
         _migration(owner, "sql/postgresql/screens/009_channel_summary_latest.sql")
         _migration(owner, "sql/postgresql/screens/009_channel_summary_latest.sql")
@@ -250,7 +256,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
             ).fetchall()
             == indexes
         )
-    extended = reader.summary(station_record, channel, start_ms, end_ms, 48)
+    extended = reference_summary()
     latest_fields = {"latest_value", "latest_observed_at_ms", "latest_quality", "latest_source_type"}
     assert [{k: v for k, v in bucket.items() if k not in latest_fields} for bucket in extended] == result
     assert extended[0]["latest_value"] == 20
@@ -294,7 +300,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
                     observed_ms,
                 ),
             )
-    extended = reader.summary(station_record, channel, start_ms, end_ms, 48)
+    extended = reference_summary()
     assert extended[-2]["latest_value"] == 0
     assert extended[-1]["latest_value"] == 1.25
     assert extended[-1]["latest_observed_at_ms"] == end_ms - 300_000
@@ -313,7 +319,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
             ).fetchone()
             == before
         )
-    assert reader.summary(station_record, channel, start_ms, end_ms, 48) == extended
+    assert reference_summary() == extended
     week_start = end_ms - 604_800_000
     with psycopg.connect(db[0]) as owner:
         frozen = late | {"observed_at_ms": week_start + 1_000, "value": 7}
@@ -331,7 +337,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
                 week_start + 1_000,
             ),
         )
-    weekly = reader.summary(station_record, channel, week_start, end_ms, 48)
+    weekly = reference_summary(week_start, end_ms)
     assert len(weekly) == 48 and sum(row["sample_count"] for row in weekly) == 1207
     assert weekly[0]["value"] == weekly[0]["latest_value"] == 7
     assert weekly[0]["latest_observed_at_ms"] == week_start + 1_000
@@ -428,6 +434,20 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         statement_timeout_ms=5_000,
     )
     assert raw_after == raw_before
+    with psycopg.connect(db[0]) as owner:
+        owner.execute(
+            "ALTER POLICY scoped_channel_read ON iot.channel_ingest "
+            "USING(iam.capability_allows_station(station_id))"
+        )
+        assert (
+            owner.execute(
+                "SELECT pg_get_expr(polqual,polrelid) FROM pg_policy "
+                "WHERE polrelid='iot.channel_ingest'::regclass AND polname='scoped_channel_read'"
+            ).fetchone()[0]
+            == "iam.capability_allows_station(station_id)"
+        )
+        _migration(owner, "sql/postgresql/screens/011_channel_scope_initplan.sql")
+    assert reader.summary(station_record, channel, start_ms, end_ms, 48) == extended
     assert reader.summary(station_record, channel, week_start, end_ms, 48) == weekly
     with psycopg.connect(db[0]) as owner:
         owner.execute("SET LOCAL ROLE huahai_admin_data_rpc_owner")
@@ -455,6 +475,7 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         ).fetchone()[0]
         rendered = json.dumps(plan)
         assert "channel_ingest_stream_key_storage_ts_ms_key" in rendered
+        assert "InitPlan" in rendered
         assert "stream_key =" in rendered and "storage_ts_ms >=" in rendered
     with pytest.raises(MetadataRepositoryError, match="database rejected") as error:
         reader.summary(
@@ -478,13 +499,41 @@ def test_summary_covers_more_than_raw_limit_and_rejects_foreign_channel(db, jour
         )
     with psycopg.connect(db[1]) as connection, pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute("SELECT count(*) FROM iot.channel_ingest")
+    previous_session = config_repo.repository.resolve_session(
+        config_repo.repository._current_token_hash.get(), datetime.now(UTC)
+    ).session
+    assert previous_session is not None
     with psycopg.connect(db[0]) as owner:
         owner.execute(
-            "UPDATE iam.user_station_scopes SET valid_until=now()-interval '1 second' "
+            "UPDATE iam.user_station_scopes SET valid_until=now()+interval '100 milliseconds' "
             "WHERE user_id=(SELECT s.user_id FROM iam.admin_session_tokens t "
             "JOIN iam.admin_sessions s ON s.session_id=t.session_id WHERE t.token_hash=%s)",
             (config_repo.repository._current_token_hash.get(),),
         )
+    time.sleep(0.2)
+    with pytest.raises(MetadataRepositoryError) as expired_scope:
+        reader.summary(station_record, channel, week_start, end_ms, 48)
+    assert expired_scope.value.status_code == 401
+    assert expired_scope.value.reason_code == "AUTH_SESSION_INVALID"
+    with psycopg.connect(db[0]) as owner:
+        version = owner.execute(
+            "SELECT version FROM iam.admin_users WHERE user_id=%s", (previous_session.user_id,)
+        ).fetchone()[0]
+    assert version > previous_session.user_version
+    fresh_session = replace(
+        previous_session,
+        session_id=str(uuid4()),
+        family_id=str(uuid4()),
+        user_version=version,
+        token_hash=uuid4().hex * 2,
+        csrf_hash=uuid4().hex * 2,
+    )
+    config_repo.repository.create_session(fresh_session)
+    assert (
+        config_repo.repository.resolve_session(fresh_session.token_hash, datetime.now(UTC)).state.value
+        == "ACTIVE"
+    )
     with pytest.raises(MetadataRepositoryError) as expired_scope:
         reader.summary(station_record, channel, week_start, end_ms, 48)
     assert expired_scope.value.status_code == 403
+    assert expired_scope.value.reason_code == "SCOPE_FORBIDDEN"
