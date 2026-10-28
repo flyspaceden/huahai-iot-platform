@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -14,50 +12,19 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from huahai_iot_farm.runtime import protected_file as _protected_file
+
 from .api import AdminSettings, create_admin_app
 from .postgres_repository import PostgresAdminRepository, PostgresPgpTotpDecryptor
+from .request_paths import install_private_request_path_filter
 from .runtime_metric_catalog import (
     install_runtime_metric_catalog,
     load_admin_metric_catalog,
-    load_farm_metric_catalog,
 )
 from .tdengine_read_proxy import AdminTDengineProxyQuery
 from .tdengine_repository import PostgresTdengineAdminRepository
 
 API_PREFIX = "/api/iot/admin/v1"
-
-
-def _protected_file(environment_name: str, *, maximum_bytes: int = 65_536) -> bytes:
-    raw_path = os.getenv(environment_name, "").strip()
-    if not raw_path:
-        # Keep the old deployment-candidate test fail closed while making the
-        # actual missing contract explicit.
-        raise RuntimeError(
-            f"POSTGRES_ADMIN_ADAPTER_NOT_IMPLEMENTED_FOR_CONFIGURATION: {environment_name} is required"
-        )
-    path = Path(raw_path)
-    if not path.is_absolute():
-        raise RuntimeError(f"{environment_name} must be an absolute path")
-    before = path.lstat()
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-        raise RuntimeError(f"{environment_name} must reference a regular non-symlink file")
-    if before.st_uid != os.geteuid() or before.st_nlink != 1:
-        raise RuntimeError(f"{environment_name} must be owned by the service user and have one link")
-    if before.st_mode & 0o077:
-        raise RuntimeError(f"{environment_name} permissions must be 0600 or stricter")
-    if before.st_size <= 0 or before.st_size > maximum_bytes:
-        raise RuntimeError(f"{environment_name} has an invalid size")
-    opened = path.open("rb")
-    try:
-        after = os.fstat(opened.fileno())
-        if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
-            raise RuntimeError(f"{environment_name} changed during validation")
-        value = opened.read(maximum_bytes + 1)
-    finally:
-        opened.close()
-    if not value or len(value) > maximum_bytes or b"\x00" in value:
-        raise RuntimeError(f"{environment_name} content is invalid")
-    return value
 
 
 def _load_connection_material() -> tuple[str, str, dict[str, str]]:
@@ -96,135 +63,17 @@ def _load_connection_material() -> tuple[str, str, dict[str, str]]:
 
 
 def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provider_from_environment=True):
-    """显式启用同库农事；业务连接与后台会话RPC连接保持独立。"""
-    enabled = os.getenv("HUAI_FARM_ENABLED", "false")
-    if enabled not in {"true", "false"}:
-        raise RuntimeError("HUAI_FARM_ENABLED must be true or false")
-    if enabled != "true":
-        return None, None
+    """后台会话RPC与受限农事连接分开，并坚持同库。"""
+    from huahai_iot_farm.runtime import build_farm_service
 
-    from huahai_iot_farm.repository import PostgresFarmRepository
-    from huahai_iot_farm.service import FarmService
-
-    from .farm_read import FarmIotReader
     from .function_permissions import FunctionPermissionService
 
-    dsn = _protected_file("HUAI_FARM_POSTGRES_DSN_FILE", maximum_bytes=4096).decode().strip()
-    password = _protected_file("HUAI_FARM_POSTGRES_PASSWORD_FILE", maximum_bytes=4096).decode().rstrip("\r\n")
-    if not password or "\n" in password or "\r" in password:
-        raise RuntimeError("HUAI_FARM_POSTGRES_PASSWORD_FILE must contain one value")
-    try:
-        farm_database = psycopg.conninfo.conninfo_to_dict(dsn)
-        admin_database = psycopg.conninfo.conninfo_to_dict(admin_database_dsn)
-    except psycopg.ProgrammingError as exc:
-        raise RuntimeError("Farm PostgreSQL DSN is invalid") from exc
-    if farm_database.get("user") != "huahai_farm_runtime":
-        raise RuntimeError("Farm PostgreSQL DSN must use huahai_farm_runtime")
-    routing_overrides = ("hostaddr", "service", "servicefile", "options")
-    if any(admin_database.get(key) for key in routing_overrides):
-        raise RuntimeError("Admin PostgreSQL DSN cannot override the shared farm database target")
-    if any(farm_database.get(key) for key in ("password", "passfile", *routing_overrides)):
-        raise RuntimeError("Farm PostgreSQL DSN cannot override credentials, routing or runtime settings")
-    if any(os.getenv(key) for key in ("PGSERVICE", "PGHOSTADDR", "PGOPTIONS")):
-        raise RuntimeError("Farm PostgreSQL runtime cannot inherit routing or role overrides")
-    if any(not farm_database.get(key) for key in ("host", "port", "dbname")):
-        raise RuntimeError("Farm PostgreSQL DSN must specify host, port and dbname")
-    if any(
-        "," in config.get("host", "") or "," in config.get("port", "")
-        or config.get("dbname", "").startswith(("postgres://", "postgresql://"))
-        for config in (farm_database, admin_database)
-    ):
-        raise RuntimeError("Farm and admin PostgreSQL DSNs must specify one explicit database target")
-    if any(farm_database[key] != admin_database.get(key) for key in ("host", "port", "dbname")):
-        raise RuntimeError("Farm and admin PostgreSQL connections must use the same database target")
-    host = farm_database["host"]
-    if host not in {"127.0.0.1", "localhost", "::1"} and (
-        os.getenv("HUAI_FARM_ALLOW_REMOTE") != "true" or farm_database.get("sslmode") != "verify-full"
-    ):
-        raise RuntimeError(
-            "Remote farm PostgreSQL requires HUAI_FARM_ALLOW_REMOTE=true and sslmode=verify-full"
-        )
-
-    raw_storage = os.getenv("HUAI_FARM_PRIVATE_STORAGE_ROOT", "")
-    storage = Path(raw_storage)
-    if not raw_storage or not storage.is_absolute():
-        raise RuntimeError("HUAI_FARM_PRIVATE_STORAGE_ROOT must be an absolute private directory")
-    metadata = storage.lstat()
-    if (not stat.S_ISDIR(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
-            or metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o700
-            or storage.resolve() != storage):
-        raise RuntimeError("Farm private storage must be an owned, non-symlink directory with mode 0700")
-
-    def connect():
-        return psycopg.connect(dsn, password=password, autocommit=False, connect_timeout=3)
-
-    with connect() as connection:
-        connection.execute("SET TRANSACTION READ ONLY")
-        identity = connection.execute(
-            "SELECT current_user,session_user,current_database(),rolsuper,rolbypassrls,rolcreaterole,"
-            "rolcreatedb,rolreplication,current_setting('row_security'),"
-            "pg_has_role(current_user,'huahai_admin_login','MEMBER'),EXISTS(SELECT 1 FROM pg_roles elevated "
-            "WHERE elevated.rolname<>current_user AND (elevated.rolsuper OR elevated.rolbypassrls "
-            "OR elevated.rolcreaterole OR elevated.rolcreatedb OR elevated.rolreplication "
-            "OR elevated.rolname IN('pg_read_all_data','pg_write_all_data','pg_read_server_files',"
-            "'pg_write_server_files','pg_execute_server_program')) "
-            "AND pg_has_role(current_user,elevated.oid,'MEMBER')) "
-            "FROM pg_roles WHERE rolname=current_user"
-        ).fetchone()
-        if (
-            not identity
-            or identity[:3] != ("huahai_farm_runtime", "huahai_farm_runtime", farm_database["dbname"])
-            or any(identity[3:8]) or identity[8] != "on" or identity[9] or identity[10]
-        ):
-            raise RuntimeError(
-                "Farm runtime role must be independent, restricted and subject to row security"
-            )
-        tables = [
-            "farm.company_memberships", "farm.member_scopes", "farm.member_permission_overrides",
-            "farm.production_units", "farm.business_records", "farm.command_receipts",
-            "farm.pond_alert_settings", "farm.pond_alert_events", "farm.pond_alert_mutes",
-            "farm.species_alert_standards", "farm.pond_species_alerts", "farm.production_record_locations",
-            "farm.company_alert_rules", "farm.company_alert_rule_versions", "farm.company_alert_rule_states",
-            "farm.alert_baselines", "farm.alert_baseline_versions", "farm.alert_simulations",
-            "farm.alert_weather_sources", "farm.alert_weather_source_versions", "farm.alert_weather_batches",
-            "farm.alert_weather_refreshes",
-            "farm.alert_rule_imports", "farm.alert_rule_import_segments",
-            "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
-            "farm.alert_rule_source_references",
-            "farm.pond_source_stage_changes", "farm.pond_source_stage_versions",
-            "farm.alert_point_profiles", "farm.alert_point_profile_changes", "farm.alert_point_profile_versions",
-        ]
-        if connection.execute(
-            "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
-            "has_table_privilege(current_user,to_regclass(name),'SELECT') AND EXISTS(SELECT 1 FROM pg_class "
-            "WHERE oid=to_regclass(name) AND "
-            "((relkind IN('r','p') AND relrowsecurity AND relforcerowsecurity) "
-            "OR (relkind='v' AND 'security_invoker=true'=ANY(reloptions))))),false) "
-            "FROM unnest(%s::text[]) AS required(name)", (tables,),
-        ).fetchone()[0] is not True:
-            raise RuntimeError("FARM_MIGRATION_CONTRACT_REQUIRED")
-        functions = [
-            "farm.iot_unit_telemetry(uuid,integer,bigint,bigint,boolean,uuid,text,integer)",
-            "farm.pond_alert_observations(uuid,timestamp with time zone,integer)",
-            "farm.alert_rule_observations(uuid,timestamp with time zone,timestamp with time zone,integer)",
-            "farm.alert_weather_observations(uuid,uuid,timestamp with time zone,"
-            "timestamp with time zone,integer)",
-            "farm.alert_weather_point_options(uuid)",
-            "farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,"
-            "timestamp with time zone,integer)",
-            "iot.runtime_metric_catalog()",
-            "farm.alert_point_metadata(uuid,timestamp with time zone)",
-        ]
-        if connection.execute(
-            "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
-            "has_function_privilege(current_user,to_regprocedure(name),'EXECUTE')),false) "
-            "FROM unnest(%s::text[]) AS required(name)", (functions,),
-        ).fetchone()[0] is not True:
-            raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
-        if connection.execute(
-            "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL"
-        ).fetchone()[0] is not True:
-            raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
+    farm = build_farm_service(
+        admin_database_dsn=admin_database_dsn,
+        load_alert_provider_from_environment=load_alert_provider_from_environment,
+    )
+    if farm is None:
+        return None, None
     permission_functions = [
         "admin_rpc.get_function_permissions(uuid,uuid)",
         "admin_rpc.set_function_permissions(uuid,uuid,bigint,jsonb,text,text,uuid)",
@@ -239,11 +88,6 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
         "FROM unnest(%s::text[]) AS required(name)", (permission_functions,),
     ) is not True:
         raise RuntimeError("FARM_FUNCTION_PERMISSION_CONTRACT_REQUIRED")
-    farm = FarmService(
-        PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
-        private_storage_root=storage, iot_reader=FarmIotReader(connect),
-        load_alert_provider_from_environment=load_alert_provider_from_environment,
-    )
     return farm, FunctionPermissionService(repository)
 
 
@@ -313,6 +157,7 @@ def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -
 
 
 def create_production_admin_app() -> FastAPI:
+    install_private_request_path_filter()
     if os.getenv("HUAI_ADMIN_REPOSITORY") != "postgresql":
         raise RuntimeError("HUAI_ADMIN_REPOSITORY=postgresql is required")
     dsn, postgres_password, totp_keys = _load_connection_material()

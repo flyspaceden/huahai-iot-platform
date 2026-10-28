@@ -125,10 +125,27 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
             "farm.alert_rule_source_references"} <= set(tables)
     assert "iot.runtime_metric_catalog()" in functions
     assert {'farm.pond_source_stage_changes', 'farm.pond_source_stage_versions'} <= set(tables)
-    assert {'farm.alert_point_profiles', 'farm.alert_point_profile_changes', 'farm.alert_point_profile_versions'} <= set(tables)
+    assert {'farm.alert_point_profiles', 'farm.alert_point_profile_changes',
+            'farm.alert_point_profile_versions'} <= set(tables)
     assert 'farm.alert_point_metadata(uuid,timestamp with time zone)' in functions
-    assert 'farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,timestamp with time zone,integer)' in functions
+    assert ('farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,'
+            'timestamp with time zone,integer)') in functions
     assert 'iot.runtime_metric_reference(jsonb)' in runtime.queries[4][0]
+    assert {"farm.wechat_identities", "farm.media_assets", "farm.pond_alert_outbox",
+            "farm.pond_alert_subscriptions", "farm.pond_alert_deliveries",
+            "farm.pond_map_jobs"} <= set(tables)
+    assert {"farm.pond_map_claim(boolean,uuid)",
+            "farm.pond_map_transition(uuid,uuid,text,jsonb)"} <= set(functions)
+
+
+def test_worker_service_uses_same_guards_without_admin_login_material(runtime):
+    from huahai_iot_farm.runtime import build_farm_service
+
+    farm = build_farm_service(load_alert_provider_from_environment=False)
+    assert farm.repository.connect_factory is farm.iot_reader.connect_factory
+    assert farm.local_test_mode is False
+    assert runtime.rpc == []
+    assert len(runtime.queries) == 5
 
 
 @pytest.mark.parametrize("key", ["HUAI_FARM_POSTGRES_DSN_FILE", "HUAI_FARM_POSTGRES_PASSWORD_FILE",

@@ -1,0 +1,207 @@
+"""显式单任务入口；检查和导入均不领取任务或调用外部服务。"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import signal
+import threading
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from . import alert_notifications, alert_weather, pond_alert_worker, pond_map_worker, weather_forecast
+
+TASKS = {
+    "evaluate": "预警评估",
+    "notifications": "预警通知",
+    "weather": "天气刷新",
+    "pond-map": "塘图识别",
+}
+
+
+def check_arguments(task, *, interval_seconds, actor_id=None, company_id=None, station_id=None):
+    if task not in TASKS:
+        raise ValueError("任务类型无效")
+    if type(interval_seconds) is not int or interval_seconds < 1:
+        raise ValueError("任务间隔必须明确填写为正整数秒")
+    if task == "evaluate" and interval_seconds > 30:
+        raise ValueError("预警评估间隔须为1至30秒")
+    if task == "pond-map":
+        if any(value is not None for value in (actor_id, company_id, station_id)):
+            raise ValueError("塘图任务按持久队列逐笔授权处理，不接受公司或人员过滤参数")
+    elif actor_id is None or company_id is None:
+        raise ValueError("该任务必须明确指定公司和具有相应权限的操作者")
+    elif task != "weather" and station_id is not None:
+        raise ValueError("只有天气任务接受基地参数")
+    if task == "weather" and station_id is None:
+        raise ValueError("天气刷新必须明确指定基地")
+
+
+def check_task(service, task, **options):
+    check_arguments(task, **options)
+    if service is None:
+        raise RuntimeError("农事运行服务未启用，任务未启动")
+    if task == "evaluate" and service.iot_reader is None:
+        raise RuntimeError("物联网事实读取未配置，预警评估未启动")
+    if task == "notifications" and service.alert_notification_provider is None:
+        raise RuntimeError("微信预警通知未配置，通知任务未启动")
+    if task == "pond-map" and service.pond_map_provider is None:
+        raise RuntimeError("塘图识别服务未配置，任务未启动")
+    if task == "weather":
+        provider = service.weather_provider
+        if not getattr(provider, "configured", False) or not callable(
+            getattr(provider, "get_forecast", None)
+        ):
+            raise RuntimeError("24小时天气预报服务未配置，天气任务未启动")
+
+
+def refresh_weather_once(service, actor, company_id, station_id, *, interval_seconds, now=None):
+    """同一任务身份的时槽命令可重放，已经FETCHING的旧请求不会再次调用供应商。"""
+    if type(interval_seconds) is not int or interval_seconds < 1:
+        raise ValueError("任务间隔必须明确填写为正整数秒")
+    at = now or datetime.now(UTC)
+    if at.tzinfo is None or at.utcoffset() is None:
+        raise ValueError("天气刷新时间必须包含时区")
+    slot = int(at.timestamp()) // interval_seconds
+
+    def prepare(tx):
+        alert_weather.configuration_target(tx, station_id)
+        source = alert_weather._source(tx, station_id)
+        version = source["version"] if source else 0
+        if not version:
+            raise RuntimeError("基地天气来源未配置，未调用天气服务")
+        # shortcut: 时槽防重限定固定身份和间隔；跨身份调度须先增加全局租约。
+        command = uuid5(
+            NAMESPACE_URL,
+            f"huahai:weather-refresh:{company_id}:{station_id}:{version}:{interval_seconds}:{slot}",
+        )
+        body = alert_weather.Refresh(
+            client_command_id=command,
+            expected_version=version,
+            reason="定时刷新24小时天气预报",
+        )
+        return alert_weather.prepare_refresh(tx, station_id, body)
+
+    prepared = service.run(actor, company_id, prepare)
+    request_id = prepared["request"]["request_id"]
+    claim = service.run(actor, company_id, lambda tx: alert_weather.claim_refresh(tx, request_id))
+    if not claim["claimed"]:
+        return {"request_id": request_id, "status": claim["status"], "replayed": True}
+    try:
+        value = weather_forecast.for_station(
+            prepared["station"], service.weather_provider, prepared["proof"], horizon_hours=24
+        )
+    except Exception:
+        value = {"state": "ERROR", "reason_code": "WEATHER_PROVIDER_ERROR", "items": []}
+    result = service.run(
+        actor, company_id, lambda tx: alert_weather.finish_refresh(tx, request_id, value)
+    )
+    return {**result, "replayed": False}
+
+
+def incomplete(result):
+    return (
+        result.get("status") in {"PENDING", "FETCHING", "FAILED", "STALE"}
+        or result.get("state") == "NOT_CONFIGURED"
+    )
+
+
+def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None, station_id=None, now=None):
+    check_task(
+        service, task, interval_seconds=interval_seconds,
+        actor_id=actor_id, company_id=company_id, station_id=station_id,
+    )
+    if task == "pond-map":
+        return {"processed": pond_map_worker.run_once(service)}
+    actor = {"user_id": actor_id, "_independent_runtime_task": True}
+    if task == "evaluate":
+        return pond_alert_worker.run_once(service, actor, company_id, now=now)
+    if task == "notifications":
+        return alert_notifications.dispatch_once(service, actor, company_id, now=now)
+    return refresh_weather_once(
+        service, actor, company_id, station_id, interval_seconds=interval_seconds, now=now
+    )
+
+
+@contextmanager
+def _stop_signals(stop_event=None):
+    stopping = stop_event if stop_event is not None else threading.Event()
+    handlers = {}
+    try:
+        if stop_event is None:
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, lambda *_: stopping.set())
+        yield stopping
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def run_forever(service, task, *, interval_seconds, stop_event=None, **options):
+    check_task(service, task, interval_seconds=interval_seconds, **options)
+    with _stop_signals(stop_event) as stopping:
+        while not stopping.is_set():
+            result = {}
+            try:
+                result = run_once(service, task, interval_seconds=interval_seconds, **options)
+                if incomplete(result):
+                    logging.getLogger(__name__).warning("%s任务本轮未完成，请核对持久状态", TASKS[task])
+                else:
+                    logging.getLogger(__name__).info("%s任务本轮已结束，请以持久记录核对结果", TASKS[task])
+            except Exception:
+                logging.getLogger(__name__).error("%s任务失败，请核对配置、权限和持久状态", TASKS[task])
+            stopping.wait(0 if result.get("has_more") or result.get("processed") else interval_seconds)
+
+
+def main(argv=None, *, service_factory=None):
+    parser = argparse.ArgumentParser(description="农事单任务进程；默认只检查，显式执行才处理任务")
+    parser.add_argument("--task", choices=TASKS, required=True)
+    parser.add_argument("--company-id", type=UUID)
+    parser.add_argument("--actor-id", type=UUID, help="固定任务身份；同基地天气副本必须复用同一身份")
+    parser.add_argument("--station-id", type=UUID, help="天气任务明确绑定的基地，不扫描其他基地")
+    parser.add_argument(
+        "--interval-seconds", type=int, required=True,
+        help="间隔秒数；同基地天气副本须相同，变更前先停止旧调度",
+    )
+    parser.add_argument(
+        "--execute", action="store_true", help="执行所选任务，通知和塘图可调用已配置的外部服务"
+    )
+    parser.add_argument("--once", action="store_true", help="只执行一轮，未完成的持久任务留待后续核对")
+    args = parser.parse_args(argv)
+    options = {
+        "actor_id": args.actor_id, "company_id": args.company_id, "station_id": args.station_id,
+        "interval_seconds": args.interval_seconds,
+    }
+    try:
+        check_arguments(args.task, **options)
+        if args.once and not args.execute:
+            raise ValueError("单次处理须同时明确允许执行任务")
+        if service_factory is None:
+            from .runtime import build_farm_service
+
+            service_factory = lambda: build_farm_service(task=args.task)  # noqa: E731
+        service = service_factory()
+        check_task(service, args.task, **options)
+        if not args.execute:
+            print("运行参数与依赖检查通过；没有领取任务、发出通知或调用外部服务")
+        elif args.once:
+            with _stop_signals() as stopping:
+                if stopping.is_set():
+                    return 0
+                result = run_once(service, args.task, **options)
+            if incomplete(result):
+                print("任务本轮未完成；请核对原持久状态，没有自动重发未决请求")
+                return 1
+            print("任务一轮已结束；结果以持久记录为准，不代表现场或收件验收")
+        else:
+            run_forever(service, args.task, **options)
+    except Exception:
+        print("任务未启动或本轮失败；请核对运行配置、权限及持久状态，未输出私密错误内容")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

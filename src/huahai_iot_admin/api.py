@@ -47,6 +47,7 @@ from .phase3 import install_phase3_routes
 from .phase4 import install_phase4_routes
 from .phase5 import install_phase5_routes
 from .repository import AdminRepository, InMemoryAdminRepository
+from .request_paths import redact_private_request_path
 from .security import (
     canonical_json_hash,
     hash_admin_password,
@@ -408,7 +409,7 @@ def create_admin_app(
                 trace_id=_trace_id(request),
                 actor_hint=actor_hint,
                 action=action,
-                target_hint=target_hint,
+                target_hint=redact_private_request_path(target_hint),
                 result=result,
                 reason_code=reason_code,
                 occurred_at=clock(),

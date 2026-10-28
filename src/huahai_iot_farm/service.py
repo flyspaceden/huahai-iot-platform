@@ -130,6 +130,21 @@ class FarmService:
         return actor
 
     def run(self, actor, org, operation):
+        if actor.get("_independent_runtime_task") is True:
+            original = operation
+
+            def operation(tx):
+                user = tx.one(
+                    "SELECT status,linked_admin_user_id FROM farm.business_users WHERE user_id=%s",
+                    (tx.actor,),
+                )
+                if not user or user["status"] != "ACTIVE" or user["linked_admin_user_id"] is not None:
+                    fail(
+                        "SCOPE_FORBIDDEN", "定时任务需有效的独立业务身份，不可脱离后台认证使用关联账号", 403,
+                    )
+                tx.membership()
+                return original(tx)
+
         return self.repository.run(
             actor["user_id"],
             org,
