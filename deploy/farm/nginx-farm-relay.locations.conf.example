@@ -1,0 +1,100 @@
+# 候选：仅在原有私网中继 server{} 内引入；不新增server、listen、域名或跨域规则。
+# 先在同一主机的http{}引入nginx-farm-route-map.conf；保留原有管理及控制入口。
+# 本文件没有安装、重载或启停行为。原有server安全响应头继续继承，不在location覆盖。
+
+location = /api/iot/farm/v1/auth/local-session { return 404; }
+
+location ~ "^/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/content$" {
+    allow 172.17.228.114;
+    deny all;
+    if ($huahai_farm_route_allowed = 0) { return 404; }
+    limit_except PUT { deny all; }
+    client_max_body_size 20m;
+    client_body_timeout 120s;
+    limit_req zone=huahai_admin_requests burst=40 nodelay;
+    limit_conn huahai_admin_connections 30;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_pass http://127.0.0.1:8081;
+    proxy_http_version 1.1;
+    proxy_set_header Host iot-admin.huahainongke.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-CSRF-Token $http_x_csrf_token;
+    proxy_set_header If-Match $http_if_match;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_next_upstream off;
+}
+
+location ^~ /api/iot/farm/v1/media/private {
+    allow 172.17.228.114;
+    deny all;
+    if ($huahai_farm_route_allowed = 0) { return 404; }
+    limit_except GET { deny all; }
+    client_max_body_size 1k;
+    client_body_timeout 120s;
+    limit_req zone=huahai_admin_requests burst=40 nodelay;
+    limit_conn huahai_admin_connections 30;
+    limit_req_status 429;
+    limit_conn_status 429;
+    # 有效及畸形私有前缀都不保存原URI；map仍只允许合法签名形状。
+    access_log off;
+    error_log /dev/null;
+    # 正式启用阻断：location选择前的请求行/头解析错误仍可能进入server日志。
+    # 必须先在目标机证明早期错误日志不保存凭证URI，不能仅凭本include解除门禁。
+    proxy_pass http://127.0.0.1:8081;
+    proxy_http_version 1.1;
+    proxy_set_header Host iot-admin.huahainongke.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-CSRF-Token $http_x_csrf_token;
+    proxy_set_header If-Match $http_if_match;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_next_upstream off;
+    proxy_buffering off;
+}
+
+location /api/iot/farm/v1/ {
+    allow 172.17.228.114;
+    deny all;
+    if ($huahai_farm_route_allowed = 0) { return 404; }
+    limit_except GET POST PUT PATCH { deny all; }
+    client_max_body_size 8m;
+    client_body_timeout 120s;
+    limit_req zone=huahai_admin_requests burst=40 nodelay;
+    limit_conn huahai_admin_connections 30;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_pass http://127.0.0.1:8081;
+    proxy_http_version 1.1;
+    proxy_set_header Host iot-admin.huahainongke.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-CSRF-Token $http_x_csrf_token;
+    proxy_set_header If-Match $http_if_match;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_next_upstream off;
+}
+
+location ^~ /api/iot/farm/ { return 404; }

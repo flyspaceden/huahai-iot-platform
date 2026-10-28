@@ -1,0 +1,4 @@
+# 候选drop-in：审批后才可装入原huahai-iot-admin.service.d；本文件不安装或重启服务。
+# 只追加农事环境，不替换原ExecStart、用户、沙箱或管理连接配置。
+[Service]
+EnvironmentFile=/etc/huahai-iot-admin/farm-api.env
