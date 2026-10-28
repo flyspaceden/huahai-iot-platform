@@ -79,6 +79,18 @@ it('未配置真实模型时保存图片与识别分开，不能显示伪成功'
   expect(screen.getByText(/识别服务尚未配置/)).toBeVisible(); expect(screen.getByRole('button', { name: '测试选择已校验图片' })).toBeEnabled()
   expect(h.request.mock.calls.some(([url]) => url.includes('analysis-jobs'))).toBe(false)
 })
+it.each([
+  { name: '识别服务未配置', analyze: true, provider_configured: false },
+  { name: '成员无识别权限', analyze: false, provider_configured: true },
+])('无识别任务的塘图在$name时显示中性空状态', async ({ analyze, provider_configured }) => {
+  const h = fixture(url => url.endsWith('/options') ? { ...options, capabilities: { ...options.capabilities, analyze, provider_configured } } : url.endsWith('/pond-maps/map') ? { map, items: [], latest_job: null } : undefined)
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
+  expect(screen.getByText('暂无塘号与面积')).toBeVisible()
+  expect(screen.queryByText('点击“识别塘号与面积”开始')).not.toBeInTheDocument()
+  if (analyze) expect(screen.getByRole('button', { name: '识别塘号与面积' })).toBeDisabled()
+  else expect(screen.queryByRole('button', { name: '识别塘号与面积' })).not.toBeInTheDocument()
+  expect(h.request.mock.calls.some(([url]) => url.includes('analysis-jobs'))).toBe(false)
+})
 it('不确定的分析请求只能用相同command及payload重试，不能重开付费任务', async () => {
   let attempts = 0
   const h = fixture((url, method) => {

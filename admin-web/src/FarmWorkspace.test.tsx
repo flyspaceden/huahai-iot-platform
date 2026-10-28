@@ -809,6 +809,55 @@ it('差异原因和未知任务状态用中文提示，原错误码与任务数�
 })
 
 
+it('PDF任务详情关联标签使用中文，原任务与文件编号及脱敏保持', async () => {
+  const original = globalThis.fetch, detailPaths: string[] = []
+  const job = { job_id: 'pdf-job-cn', organization_id: company, created_by: 'pdf-creator-cn', client_job_id: 'client-pdf-cn', result_asset_id: 'result-pdf-cn', name: '中文PDF任务', state: 'SUCCEEDED', created_at: '2026-10-28T13:00:00Z', error_code: null, client_command_id: 'hidden-command', access_token: 'hidden-token', result_hash: 'hidden-hash' }
+  const unchanged = { ...job }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/document-jobs')) return data({ items: [job], has_more: false })
+    if (path.endsWith('/document-jobs/pdf-job-cn')) { detailPaths.push(path); return data(job) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
+  const tasks = await screen.findByRole('region', { name: 'PDF整理任务' })
+  fireEvent.click(await within(tasks).findByRole('button', { name: '查看详情' }))
+  const detail = await screen.findByRole('dialog', { name: 'PDF任务进度与结果' }), fields = within(detail)
+  const main = fields.getByRole('region', { name: '任务主要信息' }), audit = fields.getByText('任务编号与原始资料').closest('details')!
+  expect(within(main).getByText('中文PDF任务')).toBeVisible(); expect(within(main).getByText('已完成')).toBeVisible(); expect(within(main).getByText(job.created_at)).toBeVisible()
+  expect(fields.getByRole('button', { name: '获取整理结果' })).toBeVisible()
+  expect(audit).not.toHaveAttribute('open')
+  for (const id of [job.job_id, job.created_by, job.client_job_id, job.result_asset_id]) { expect(fields.getByText(id)).not.toBeVisible(); expect(main).not.toHaveTextContent(id) }
+  expect(fields.getByText('测试公司')).not.toBeVisible(); expect(fields.queryByText('失败原因', { selector: 'dt' })).not.toBeInTheDocument()
+  fireEvent.click(fields.getByText('任务编号与原始资料'))
+  for (const label of ['任务编号', '公司', '本机任务编号', '结果文件编号']) expect(fields.getByText(label, { selector: 'dt' })).toBeVisible()
+  for (const id of [job.job_id, job.client_job_id, job.result_asset_id]) expect(fields.getByText(id)).toBeVisible()
+  expect(fields.getByText('测试公司')).toBeVisible()
+  expect(fields.queryByText(/^(?:job|organization|client_job|result_asset)关联$/)).not.toBeInTheDocument()
+  expect(detail).not.toHaveTextContent(/hidden-command|hidden-token|hidden-hash/)
+  expect(job).toEqual(unchanged); expect(detailPaths).toEqual(['/api/iot/farm/v1/organizations/' + company + '/document-jobs/pdf-job-cn'])
+})
+
+it('PDF失败任务的非空错误仍在主要信息显示', async () => {
+  const original = globalThis.fetch, job = { job_id: 'pdf-failed', name: '失败PDF任务', state: 'FAILED', error_code: 'UNHANDLED_MODEL_RESULT' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : path.endsWith('/document-jobs/pdf-failed') ? data(job) : original(path, init)))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
+  fireEvent.click(await within(await screen.findByRole('region', { name: 'PDF整理任务' })).findByRole('button', { name: '查看详情' }))
+  const detail = await screen.findByRole('dialog', { name: 'PDF任务进度与结果' }), main = within(within(detail).getByRole('region', { name: '任务主要信息' }))
+  expect(main.getByText('失败')).toBeVisible(); expect(main.getByText('失败原因', { selector: 'dt' })).toBeVisible(); expect(main.getByText('原因待核对')).toBeVisible()
+  expect(within(detail).queryByRole('button', { name: '获取整理结果' })).not.toBeInTheDocument(); expect(job.error_code).toBe('UNHANDLED_MODEL_RESULT')
+})
+
+it('点数任务的结果和标注图操作不随技术编号一起折叠', async () => {
+  const original = globalThis.fetch, job = { job_id: 'count-job', created_by: 'count-creator', name: '点数结果', state: 'SUCCEEDED', result: { count: 37 }, output_asset_id: 'count-image' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/counting-jobs') ? data({ items: [job], has_more: false }) : path.endsWith('/counting-jobs/count-job') ? data(job) : original(path, init)))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
+  fireEvent.click(await within(await screen.findByRole('region', { name: '点数任务' })).findByRole('button', { name: '查看详情' }))
+  const detail = await screen.findByRole('dialog', { name: '点数任务结果' }), main = within(within(detail).getByRole('region', { name: '任务主要信息' }))
+  expect(main.getByText('结果', { selector: 'dt' })).toBeVisible(); expect(main.getByText('37')).toBeVisible()
+  expect(within(detail).getByRole('button', { name: '查看点数标注图' })).toBeVisible(); expect(within(detail).getByText(job.job_id)).not.toBeVisible()
+  expect(job.result).toEqual({ count: 37 })
+})
+
 it('照片原件Blob在关闭及权限变化时回收，不把旧副本留在详情', async () => {
   class MediaURL extends URL {}
   const revoke = vi.fn(); MediaURL.revokeObjectURL = revoke; vi.stubGlobal('URL', MediaURL)

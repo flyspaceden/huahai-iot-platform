@@ -31,7 +31,7 @@ const registeredArea = (item: MapItem) => item.matched_unit?.area_value?.trim() 
 const pondArea = (item: MapItem) => registeredArea(item) || (item.area_text ? `原识别 ${item.area_text}` : '面积待核对')
 const jobLabel = (job: Job) => job.state === 'SUCCEEDED' && job.apply_state === 'PENDING' ? '正在整理识别结果' : job.status_label || statuses[job.state] || '识别状态待核对'
 const waitingJob = (job: Job) => ['QUEUED', 'RUNNING'].includes(job.state) || (job.state === 'SUCCEEDED' && job.apply_state === 'PENDING')
-const emptyJob = (job: Job | null | undefined) => !job ? '点击“识别塘号与面积”开始' : job.state === 'SUCCEEDED' && !waitingJob(job) ? '本次没有识别到塘号和面积。' : job.status_message || (waitingJob(job) ? '正在读取塘号和面积…' : '原图已保存，本次没有可用结果。')
+const emptyJob = (job: Job | null | undefined) => !job ? '暂无塘号与面积' : job.state === 'SUCCEEDED' && !waitingJob(job) ? '本次没有识别到塘号和面积。' : job.status_message || (waitingJob(job) ? '正在读取塘号和面积…' : '原图已保存，本次没有可用结果。')
 const failureCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
 const accessFailure = (reason: unknown) => { if (isMediaGrantError(reason)) return false; const status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0; return [401, 403].includes(status) || /FORBIDDEN|^AUTH_|HTTP_(?:401|403)/.test(failureCode(reason)) }
 
