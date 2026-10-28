@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import FarmFiles, { type FarmUploadedFile } from './FarmFiles'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
+import { collectionInstant } from './FarmCollectionEquipment'
 import type { FarmBootstrap } from './farmTypes'
 
 type Props = { client: FarmClient; company: string; userId: string; allowed: boolean; onSaved?: (result: Record<string, unknown>) => void; onPendingChange?: (pending: boolean) => void }
@@ -38,9 +39,9 @@ function PhotoRegistration({ client, company, userId, allowed, onSaved, onPendin
     if (!pending.current && !categories.some(([code]) => code === draft.category)) { setError('请选择照片类别。'); return }
     let body = pending.current
     if (!body) {
-      const date = draft.captureAt ? new Date(draft.captureAt) : null
-      if (date && !Number.isFinite(date.getTime())) { setError('请填写有效的原拍摄时间，未知可留空。'); return }
-      body = { client_command_id: crypto.randomUUID(), asset_id: draft.asset_id, capture_kind: 'ALBUM', time_source: date ? 'USER_REPORTED' : 'UNKNOWN', ...(date ? { capture_at: date.toISOString() } : {}), category_code: draft.category, note: draft.note }
+      let captureAt: string | undefined
+      try { if (draft.captureAt) captureAt = collectionInstant(draft.captureAt, Intl.DateTimeFormat().resolvedOptions().timeZone, '') } catch { setError('拍摄时间不存在或出现两次，请核对该时刻，或在小程序填写含时区的拍摄时间。'); return }
+      body = { client_command_id: crypto.randomUUID(), asset_id: draft.asset_id, capture_kind: 'ALBUM', time_source: captureAt ? 'USER_REPORTED' : 'UNKNOWN', ...(captureAt ? { capture_at: captureAt } : {}), category_code: draft.category, note: draft.note }
     }
     const permission = authority.current
     pending.current = body; lock.current = true; setBusy(true); setError(''); setNotice('')

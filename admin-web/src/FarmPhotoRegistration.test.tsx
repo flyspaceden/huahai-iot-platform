@@ -26,6 +26,17 @@ it('手工填原时间时明确USER_REPORTED并保留电脑时区换算', async 
   await screen.findByText('照片已登记。')
   expect(vi.mocked(client.request).mock.calls[0][2]).toMatchObject({ capture_at: new Date('2026-10-20T08:30').toISOString(), time_source: 'USER_REPORTED' })
 })
+it.each(['2026-03-08T02:30', '2026-11-01T01:30'])('新照片拒绝不存在或重复的本机时间%s，不提交并保留照片和输入', async captureAt => {
+  const clock = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ ...new Intl.DateTimeFormat().resolvedOptions(), timeZone: 'America/New_York' })
+  try {
+    const client = clientFor(); render(<FarmPhotoRegistration userId="actor-a" client={client} company="A" allowed />)
+    first(); category(); fireEvent.change(screen.getByLabelText('原拍摄时间'), { target: { value: captureAt } }); fireEvent.change(screen.getByLabelText('照片备注'), { target: { value: '需要保留的原照片说明' } }); save()
+    expect(await screen.findByText(/拍摄时间不存在或出现两次/)).toBeVisible(); expect(client.request).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('原拍摄时间')).toHaveValue(captureAt); expect(screen.getByLabelText('照片备注')).toHaveValue('需要保留的原照片说明'); expect(screen.getByLabelText('待登记照片')).toHaveValue('asset-a')
+    fireEvent.change(screen.getByLabelText('原拍摄时间'), { target: { value: '2026-10-20T08:30' } }); save(); await screen.findByText('照片已登记。')
+    expect(client.request).toHaveBeenCalledTimes(1); expect(vi.mocked(client.request).mock.calls[0][2]).toMatchObject({ capture_at: '2026-10-20T12:30:00.000Z', time_source: 'USER_REPORTED' })
+  } finally { clock.mockRestore() }
+})
 
 it('多张上传不覆盖正在编辑的照片，各张草稿保留并逐张登记', async () => {
   const client = clientFor(); render(<FarmPhotoRegistration userId="actor-a" client={client} company="A" allowed />)

@@ -578,6 +578,118 @@ it('按日期及未知日期在服务端筛选，分页保留日期与归档筛�
   await waitFor(() => expect(requested.at(-1)?.searchParams.has('capture_date')).toBe(false))
 })
 
+it('空塘照片显示归塘状态和基地拍摄日，已归档筛选同时保留有轮次照片', async () => {
+  const original = globalThis.fetch, requested: URL[] = []
+  const emptyPondPhoto = { photo_id: 'empty-pond-photo', unit_id: 'empty-pond', unit_name: '空塘', station_id: 'base', cycle_id: null, assignment_state: 'UNIT_ONLY', cycle_date_state: 'UNASSIGNED', category_code: 'NORMAL', capture_local_date: '2026-10-28', time_zone: 'Asia/Shanghai', capture_date_basis: 'BASE_CAPTURE_TIME', allowed_actions: [], note: '空塘巡查照片' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (/\/photos(?:\?|$)/.test(path)) { requested.push(new URL(path, window.location.origin)); return data({ items: [emptyPondPhoto, { ...emptyPondPhoto, photo_id: 'cycle-photo', unit_name: '在养塘', cycle_id: 'cycle', assignment_state: 'UNIT_CYCLE' }], has_more: false }) }
+    if (path.endsWith('/photos/empty-pond-photo')) return data(emptyPondPhoto)
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  const table = await screen.findByRole('region', { name: '照片' })
+  expect(await within(table).findByText('已归档到塘')).toBeVisible(); expect(within(table).getByText('已归档')).toBeVisible()
+  const emptyPondRow = within(table).getByText('已归档到塘').closest('tr')!
+  expect(within(emptyPondRow).getByText('不关联养殖轮次')).toBeVisible(); expect(within(emptyPondRow).queryByText('未归档')).not.toBeInTheDocument()
+  await act(async () => { fireEvent.change(screen.getByLabelText('归档状态'), { target: { value: 'ASSIGNED' } }) })
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('assignment_state')).toBe('ASSIGNED'))
+  expect(requested.some(url => url.searchParams.get('assignment_state') === 'UNIT_CYCLE')).toBe(false)
+  const filteredTable = await screen.findByRole('region', { name: '照片' })
+  fireEvent.click((await within(filteredTable).findAllByRole('button', { name: '查看详情' }))[0])
+  const detail = await screen.findByRole('dialog')
+  expect(within(detail).getByText('已归档到塘')).toBeVisible(); expect(within(detail).getByText('空塘')).toBeVisible(); expect(within(within(detail).getByRole('region', { name: '照片拍摄日期依据' })).getByText('2026-10-28')).toBeVisible()
+  expect(within(detail).queryByText('UNIT_ONLY')).not.toBeInTheDocument(); expect(emptyPondPhoto.cycle_id).toBeNull()
+  expect(within(detail).queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()
+})
+
+it.each([
+  { name: '空塘不填写轮次', unit: 'empty-pond', cycle: '', error: '' },
+  { name: '有轮次沿用人工编号', unit: 'active-pond', cycle: 'original-cycle', error: '' },
+  { name: '有轮次未填时保留草稿并显示服务端要求', unit: 'active-pond', cycle: '', error: '拍摄时点已有养殖轮次，请选择对应轮次' },
+])('照片手工更正归属：$name', async ({ unit, cycle, error }) => {
+  const original = globalThis.fetch, saved: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, stations: [{ station_id: 'base', name: '清水基地' }], groups: [{ group_id: 'group', name: '一组', station_id: 'base' }], units: [{ unit_id: unit, name: cycle ? '在养塘' : '空塘', station_id: 'base', group_id: 'group' }], member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'photos.correct', 'photos.rearchive'] } })
+    if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', current_version: 2, assignment_version: 3, allowed_actions: ['CORRECT'], assignment_state: 'UNASSIGNED', note: '待归属照片', capture_at: '2026-10-15T08:30:27.123456Z', time_source: 'EXIF' })
+    if (path.endsWith('/photos/photo/corrections')) { saved.push(JSON.parse(String(init.body))); return error ? data({ reason_code: 'VALIDATION_FAILED', message: error }, 422) : data({ photo_id: 'photo', current_version: 3, assignment_version: 4 }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  fireEvent.click(await within(await screen.findByRole('region', { name: '照片' })).findByRole('button', { name: '查看详情' }))
+  fireEvent.click(await screen.findByRole('button', { name: '更正照片内容与归属' }))
+  const form = within(await screen.findByRole('dialog', { name: '更正照片内容与归属' })), cycleField = form.getByLabelText('养殖轮次编号（空塘可不填）')
+  expect(cycleField).not.toBeRequired()
+  fireEvent.change(form.getByLabelText('更正归属单元'), { target: { value: unit } }); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '核对拍摄位置和实际养殖情况' } })
+  if (cycle) fireEvent.change(cycleField, { target: { value: cycle } })
+  fireEvent.click(form.getByRole('button', { name: '更正照片内容与归属' }))
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0]).toMatchObject({ unit_id: unit, expected_version: 2, expected_assignment_version: 3, reason: '核对拍摄位置和实际养殖情况' })
+  expect(saved[0].client_command_id).toEqual(expect.any(String))
+  expect(saved[0]).not.toHaveProperty('capture_at'); expect(saved[0]).not.toHaveProperty('time_source')
+  if (cycle) expect(saved[0].cycle_id).toBe(cycle)
+  else expect(saved[0]).not.toHaveProperty('cycle_id')
+  if (error) { expect(await form.findByText(error)).toBeVisible(); expect(form.getByLabelText('更正归属单元')).toHaveValue(unit); expect(form.getByLabelText('更正／撤销原因')).toHaveValue('核对拍摄位置和实际养殖情况') }
+  expect(calls.some(call => /\/units\/.*\/cycles|\/production\/events/.test(call.path) && call.body)).toBe(false)
+})
+
+it.each([
+  { name: '未改时间保留原微秒精度与原时间来源', captureAt: '2026-10-15T08:30:27.123456Z', changed: '' },
+  { name: '已知重复小时的原时刻不改时仍保留精确值', captureAt: '2026-11-01T06:30:13.123456789Z', changed: '' },
+  { name: '原时间未知且未填写时不默认当前时间', captureAt: null, changed: '' },
+  { name: '实际更正原拍摄时间', captureAt: '2026-10-15T08:30:27.123456Z', changed: '2026-10-16T09:45' },
+  { name: '原时间未知后补充真实时间', captureAt: null, changed: '2026-10-16T09:45' },
+])('照片更正拍摄时间：$name', async ({ captureAt, changed }) => {
+  const original = globalThis.fetch, saved: Record<string, unknown>[] = []
+  const photo = { photo_id: 'photo', current_version: 4, assignment_version: 6, allowed_actions: ['CORRECT'], assignment_state: 'UNIT_ONLY', category_code: 'NORMAL', note: '原备注', capture_at: captureAt, time_source: captureAt ? 'EXIF' : 'UNKNOWN' }, unchanged = { ...photo }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'photos.correct'] } })
+    if (path.endsWith('/photos/photo')) return data(photo)
+    if (path.endsWith('/photos/photo/corrections')) { saved.push(JSON.parse(String(init.body))); return data({ photo_id: 'photo', current_version: 5 }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  fireEvent.click(await within(await screen.findByRole('region', { name: '照片' })).findByRole('button', { name: '查看详情' }))
+  fireEvent.click(await screen.findByRole('button', { name: '更正照片内容与归属' }))
+  const form = within(await screen.findByRole('dialog', { name: '更正照片内容与归属' })), time = form.getByLabelText('拍摄时间（本机时区）')
+  expect(time).toHaveAttribute('type', 'datetime-local'); expect(time).not.toBeRequired()
+  const expectedInitial = captureAt ? new Date(new Date(captureAt).getTime() - new Date(captureAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
+  expect(time).toHaveValue(expectedInitial)
+  fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '核对原图和现场记录' } }); fireEvent.change(form.getByLabelText('备注'), { target: { value: '只保留实际更正' } })
+  if (changed) fireEvent.change(time, { target: { value: changed } })
+  fireEvent.click(form.getByRole('button', { name: '更正照片内容与归属' }))
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0]).toMatchObject({ expected_version: 4, reason: '核对原图和现场记录', note: '只保留实际更正' })
+  if (changed) expect(saved[0]).toMatchObject({ capture_at: new Date(changed).toISOString(), time_source: 'USER_REPORTED' })
+  else { expect(saved[0]).not.toHaveProperty('capture_at'); expect(saved[0]).not.toHaveProperty('time_source') }
+  expect(photo).toEqual(unchanged); expect(saved[0]).not.toHaveProperty('unit_id')
+})
+
+it.each(['2026-03-08T02:30', '2026-11-01T01:30'])('照片更正拒绝不存在或重复的本机时间%s，不POST且保留输入', async captureAt => {
+  const clock = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ ...new Intl.DateTimeFormat().resolvedOptions(), timeZone: 'America/New_York' })
+  try {
+    const original = globalThis.fetch, writes: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'photos.correct'] } })
+      if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', current_version: 4, assignment_version: 6, allowed_actions: ['CORRECT'], category_code: 'NORMAL', capture_at: '2026-10-15T08:30:27.123456Z' })
+      if (path.endsWith('/photos/photo/corrections')) { writes.push(JSON.parse(String(init.body))); return data({ photo_id: 'photo', current_version: 5 }) }
+      return original(path, init)
+    }))
+    await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); fireEvent.click(await within(await screen.findByRole('region', { name: '照片' })).findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正照片内容与归属' }))
+    const form = within(await screen.findByRole('dialog', { name: '更正照片内容与归属' }))
+    fireEvent.change(form.getByLabelText('拍摄时间（本机时区）'), { target: { value: captureAt } }); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '核对原图时间' } }); fireEvent.change(form.getByLabelText('备注'), { target: { value: '保留本次说明' } }); fireEvent.click(form.getByRole('button', { name: '更正照片内容与归属' }))
+    expect(await form.findByText(/拍摄时间不存在或出现两次/)).toBeVisible(); expect(writes).toHaveLength(0)
+    expect(form.getByLabelText('拍摄时间（本机时区）')).toHaveValue(captureAt); expect(form.getByLabelText('更正／撤销原因')).toHaveValue('核对原图时间'); expect(form.getByLabelText('备注')).toHaveValue('保留本次说明'); expect(form.getByRole('button', { name: '更正照片内容与归属' })).toBeEnabled()
+  } finally { clock.mockRestore() }
+})
+
+it('基地业务时区标签使用中文且保留原配置值', async () => {
+  const original = globalThis.fetch, settings = { station_id: 'base', business_timezone: 'Asia/Shanghai', version: 0 }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, stations: [{ station_id: 'base', name: '清水基地' }], member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'structure.station.configure'] } }) : path.endsWith('/stations/base/settings') ? data(settings) : original(path, init)))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' })); fireEvent.click(await screen.findByRole('button', { name: '业务时区设置' }))
+  const detail = within(await screen.findByRole('dialog', { name: '基地业务时区' }))
+  expect(detail.getByText('基地业务时区', { selector: 'dt' })).toBeVisible(); expect(detail.getByText('Asia/Shanghai')).toBeVisible(); expect(detail.queryByText('business_timezone')).not.toBeInTheDocument(); expect(settings.business_timezone).toBe('Asia/Shanghai')
+})
+
 it('照片详情同时保留内容、归属和日期依据历史，不增加更正或撤销权限', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
