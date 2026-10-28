@@ -2,6 +2,8 @@
 
 本记录对应2026年10月27日的本地试用准备，不是部署成功记录。原系统、原测试库及线上服务不在本轮变更范围内；正式开放还需通过末尾门禁。
 
+2026年10月28日接续：媒体授权从URI移至请求头，并同时要求正常当前会话；旧路径410。已完成客户端、实际两层代理、真实受限PG／ASGI和浏览器分层验证，关闭本记录当时复现的URI凭证泄漏，原失败证据保留。新合同、验收范围及未验门禁见[私有媒体请求头授权](MEDIA_ACCESS_HEADER_SECURITY_20261028.md)，本记录后文的10月27日阻断状态属于历史，不表示新代码已部署。
+
 ## 正式入口
 
 管理API仍使用`huahai_iot_admin.production:create_production_admin_app`，农事API与独立任务复用`huahai_iot_farm.runtime.build_farm_service`。
