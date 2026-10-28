@@ -3,7 +3,7 @@ import { AssetDialog } from './AssetWorkspace'
 import FarmFiles from './FarmFiles'
 import type { FarmUploadedFile } from './FarmFiles'
 import { ConditionFields } from './AlertRuleEditor'
-import { FarmClient, FarmRequestError, farmError, farmMediaUrl } from './api/farm'
+import { FarmClient, FarmRequestError, farmError, releaseFarmMediaUrl, isMediaGrantError } from './api/farm'
 import { conditionPreview, invalidateAlertAccess, newCondition } from './alertRuleCenterTypes'
 import type { AlertRuleDefinition, RuleMetricOption } from './alertRuleCenterTypes'
 import type { FarmResource } from './farmTypes'
@@ -47,7 +47,10 @@ export default function AlertRuleImports({ client, company, permissions, onOpenR
   const context = company + ':' + [...permissions].sort().join(','), canEdit = permissions.includes('iot.alert_imports.edit')
   const [deniedContext, setDeniedContext] = useState('')
   const canRead = deniedContext !== context && (canEdit || permissions.includes('iot.alert_imports.read'))
-  const [revision, setRevision] = useState(0), [paging, setPaging] = useState({ context, cursor: '' }), [selected, setSelected] = useState({ context, id: '' }), [pageNo, setPageNo] = useState(1), [selection, setSelection] = useState<{ key: string; values: Record<string, Segment> }>({ key: '', values: {} }), [dialog, setDialog] = useState<{ context: string; type: 'upload' | 'candidate' | 'selection' | 'retry' | 'cancel'; id?: string } | null>(null), [media, setMedia] = useState<{ context: string; url?: string; error?: string } | null>(null)
+  const [revision, setRevision] = useState(0), [paging, setPaging] = useState({ context, cursor: '' }), [selected, setSelected] = useState({ context, id: '' }), [pageNo, setPageNo] = useState(1), [selection, setSelection] = useState<{ key: string; values: Record<string, Segment> }>({ key: '', values: {} }), [dialog, setDialog] = useState<{ context: string; type: 'upload' | 'candidate' | 'selection' | 'retry' | 'cancel'; id?: string } | null>(null), [media, writeMedia] = useState<{ context: string; url?: string; error?: string } | null>(null)
+  const ownedMedia = useRef<string | undefined>(undefined), mediaAbort = useRef<AbortController | null>(null)
+  const setMedia = (next: { context: string; url?: string; error?: string } | null) => { if (ownedMedia.current !== next?.url) releaseFarmMediaUrl(ownedMedia.current); ownedMedia.current = next?.url; writeMedia(next) }
+  useEffect(() => () => { mediaAbort.current?.abort(); releaseFarmMediaUrl(ownedMedia.current); ownedMedia.current = undefined }, [context])
   const cursor = paging.context === context ? paging.cursor : ''
   const setCursor = (value: string) => setPaging({ context, cursor: value })
   const importId = selected.context === context ? selected.id : '', key = context + ':' + importId
@@ -60,7 +63,9 @@ export default function AlertRuleImports({ client, company, permissions, onOpenR
   const page = useRead<Page>(client, canRead && meta.data && meta.data.state === 'READY' && meta.data.page_count ? path('/alert-rule-imports/' + encodeURIComponent(importId) + '/pages?page_no=' + pageNo) : null, 0, value => value?.import_id === importId && value.page_no === pageNo && Array.isArray(value.segments))
   const polling = useRef({ key, count: 0 }), mediaSequence = useRef(0), currentContext = useRef(context), alive = useLive()
   currentContext.current = context
-  useEffect(() => { const clear = () => { mediaSequence.current += 1; setMedia(null); setDeniedContext(context) }; const events = ['huahai-permissions-changed', 'huahai-admin-session-ended', 'huahai-alert-access-ended']; for (const event of events) window.addEventListener(event, clear); return () => { for (const event of events) window.removeEventListener(event, clear) } }, [context])
+  const clearMedia = () => { mediaSequence.current += 1; mediaAbort.current?.abort(); setMedia(null) }
+  useEffect(clearMedia, [context])
+  useEffect(() => { const clear = () => { clearMedia(); setDeniedContext(context) }; const events = ['huahai-permissions-changed', 'huahai-admin-session-ended', 'huahai-alert-access-ended']; for (const event of events) window.addEventListener(event, clear); return () => { for (const event of events) window.removeEventListener(event, clear) } }, [context])
   useEffect(() => {
     if (polling.current.key !== key) polling.current = { key, count: 0 }
     if (!canRead || !meta.data || !['QUEUED', 'RUNNING'].includes(meta.data.state) || polling.current.count >= 60) return
@@ -68,12 +73,17 @@ export default function AlertRuleImports({ client, company, permissions, onOpenR
     return () => window.clearTimeout(timer)
   }, [key, meta.data, canRead])
   const changed = () => setRevision(value => value + 1)
-  function choose(id: string) { setSelected({ context, id }); setPageNo(1); setSelection({ key: context + ':' + id, values: {} }); setMedia(null) }
+  function choose(id: string) { clearMedia(); setSelected({ context, id }); setPageNo(1); setSelection({ key: context + ':' + id, values: {} }) }
   async function openOriginal() {
     if (!meta.data) return
+    mediaAbort.current?.abort(); const controller = new AbortController(); mediaAbort.current = controller
     const controllerContext = context, ticket = ++mediaSequence.current; setMedia({ context })
-    try { const result = await client.request<{ url: string }>(path('/media/' + encodeURIComponent(meta.data.asset_id) + '/access-url'), 'POST', { purpose: 'VIEW' }); if (alive.current && currentContext.current === controllerContext && ticket === mediaSequence.current) setMedia({ context: controllerContext, url: farmMediaUrl(result.url) }) }
-    catch (error) { invalidateAlertAccess(error); if (alive.current && currentContext.current === controllerContext && ticket === mediaSequence.current) setMedia({ context: controllerContext, error: farmError(error) }) }
+    try { const url = await client.mediaUrl(company, meta.data.asset_id, 'VIEW', controller.signal); if (alive.current && currentContext.current === controllerContext && ticket === mediaSequence.current) setMedia({ context: controllerContext, url }); else releaseFarmMediaUrl(url) }
+    catch (error) {
+      if (!alive.current || currentContext.current !== controllerContext || ticket !== mediaSequence.current || controller.signal.aborted) return
+      if (!isMediaGrantError(error)) invalidateAlertAccess(error)
+      setMedia({ context: controllerContext, error: farmError(error) })
+    }
   }
   const active = dialog?.context === context ? dialog : null
   if (deniedContext === context) return <p role="alert" className="alert-message">访问权限已变化，请重新读取公司资料。</p>
@@ -86,7 +96,7 @@ export default function AlertRuleImports({ client, company, permissions, onOpenR
     {active?.type === 'selection' && meta.data && <SelectionDialog client={client} company={company} importId={importId} segments={Object.values(chosen)} onClose={() => setDialog(null)} onSaved={candidate => { setSelection({ key, values: {} }); setDialog({ context, type: 'candidate', id: candidate.candidate_id }); changed() }} />}
     {(active?.type === 'retry' || active?.type === 'cancel') && meta.data && <TaskDialog client={client} company={company} item={meta.data} cancelling={active.type === 'cancel'} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); changed() }} />}
     {active?.type === 'candidate' && active.id && options.data && <CandidateDialog key={context + ':' + active.id} client={client} company={company} candidateId={active.id} options={{ ...options.data, permissions: { ...options.data.permissions, can_edit: editAllowed, can_create_draft: editAllowed && options.data.permissions.can_create_draft } }} onClose={() => setDialog(null)} onChanged={changed} onOpenRules={onOpenRules} />}
-    {media?.context === context && <AssetDialog title="资料原件" onClose={() => setMedia(null)}>{media.error ? <p role="alert">{media.error}</p> : media.url ? <a href={media.url} target="_blank" rel="noreferrer">打开PDF原件</a> : <p role="status">正在读取原件链接…</p>}</AssetDialog>}
+    {media?.context === context && <AssetDialog title="资料原件" onClose={clearMedia}>{media.error ? <p role="alert">{media.error}</p> : media.url ? <a href={media.url} target="_blank" rel="noreferrer">打开PDF原件</a> : <p role="status">正在读取原件链接…</p>}</AssetDialog>}
   </>
 }
 

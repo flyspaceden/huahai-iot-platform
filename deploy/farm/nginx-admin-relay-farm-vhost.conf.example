@@ -1,7 +1,7 @@
 # 完整替换候选：替换原同名edge/relay server配置，不与旧vhost并装。
 # 先在http{}安装原admin限速/admin白名单、farm白名单及nginx-farm-safe-logging-http.conf。
 # server access_log必须替换为唯一huahai_farm_safe，不能另追加combined/default日志。
-# 已有历史日志不由本候选删除；error_log隐私门禁仍单独保留，未经验证不得正式开放。
+# 旧链接不再提供下载；授权不放在URI或Referer中，原生错误诊断保留，目标环境仍须验收。
 # Install this server block only on the IoT ECS.  It has no TLS or static root.
 # The source allowlist is the approved edge ECS private address.
 server {

@@ -1,20 +1,27 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import FarmPondMaps from './FarmPondMaps'
-import { FarmRequestError, type FarmClient } from './api/farm'
+import { FarmRequestError, FarmClient } from './api/farm'
 import { AdminRequestError } from './api/http'
 
 vi.mock('./FarmFiles', () => ({ default: ({ onUploaded, disabled, onBusyChange }: { onUploaded: (file: unknown) => void; disabled?: boolean; onBusyChange?: (busy: boolean) => void }) => <><button type="button" disabled={disabled} onClick={() => onUploaded({ asset_id: 'asset', name: '基地分布图.png', content_type: 'image/png' })}>测试选择已校验图片</button><button type="button" disabled={disabled} onClick={() => onBusyChange?.(true)}>测试上传开始</button><button type="button" onClick={() => onBusyChange?.(false)}>测试上传结束</button></> }))
 const options = { stations: [{ station_id: 'base', name: '青山基地' }], groups: [{ group_id: 'group', station_id: 'base', name: '第一组' }], capabilities: { upload: true, analyze: true, resolve: true, create_unit: true, provider_configured: true } }
 const map = { map_id: 'map', station_id: 'base', title: '青山基地塘图', asset_id: 'asset', version: 1, latest_job: null }
 const item = { item_id: 'item', job_id: 'job', code_text: '0034', area_text: '24亩', area_value: '24', area_unit: '亩', bbox: [0.1, 0.2, 0.3, 0.4], uncertainties: [], source_text: '0034 24亩', state: 'NEEDS_REVIEW', reason_codes: ['AREA_CONFLICT'], version: 2, allowed_actions: ['CORRECT_AREA', 'KEEP_EXISTING', 'IGNORE'], matched_unit: { unit_id: 'unit', code: '0034', area_value: '22', area_unit: '亩', version: 7 } }
-const clientFor = (request: ReturnType<typeof vi.fn>) => ({ request, organizationPath: (company: string, value: string) => `/organizations/${company}${value}` }) as unknown as FarmClient
+const clientFor = (request: ReturnType<typeof vi.fn>) => { const client = new FarmClient(); client.request = request; return client }
+const grant = 'a'.repeat(64) + '.' + 'b'.repeat(64)
+beforeEach(() => {
+  let id = 0; class MediaURL extends URL {}
+  MediaURL.createObjectURL = vi.fn(() => 'blob:http://localhost/map-' + (++id)); MediaURL.revokeObjectURL = vi.fn()
+  vi.stubGlobal('URL', MediaURL); vi.stubGlobal('fetch', vi.fn(async () => new Response('synthetic map bytes', { headers: { 'Content-Type': 'image/png' } })))
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function fixture(custom?: (url: string, method?: string, body?: unknown) => unknown) {
   const request = vi.fn().mockImplementation(async (url: string, method?: string, body?: unknown) => {
     const result = custom?.(url, method, body); if (result !== undefined) return result
     if (url.endsWith('/options')) return options
     if (url.endsWith('/pond-maps')) return { items: [map], has_more: false, next_cursor: null }
     if (url.endsWith('/pond-maps/map')) return { map, items: [item], latest_job: null }
-    if (url.endsWith('/access-url')) return { url: '/api/iot/farm/v1/media/private/static-image' }
+    if (url.endsWith('/access-url')) return { url: '/api/iot/farm/v1' + url.replace(/\/access-url$/, '/download'), headers: { 'X-Farm-Media-Grant': grant } }
     throw new Error('Unexpected request: ' + url)
   })
   return { request, client: clientFor(request) }
@@ -55,7 +62,7 @@ it('同公司只读成员可看原图、塘号面积，完全不读取生产或�
   expect(screen.getByText('当前仅可查看')).toBeVisible(); expect(screen.queryByLabelText('核对原因')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '保存基地图' })).not.toBeInTheDocument()
   expect(h.request.mock.calls.every(([url]) => !/workspace|production|telemetry|alerts|units\//.test(url))).toBe(true)
-  expect(screen.getByAltText('青山基地塘图原图').getAttribute('src')).toMatch(/\/media\/private\//)
+  expect(screen.getByAltText('青山基地塘图原图').getAttribute('src')).toMatch(/^blob:/)
 })
 it('面积冲突先显示原档案，显式核对才携带双版本和原因提交', async () => {
   const h = fixture((url, method) => url.endsWith('/resolve') && method === 'POST' ? { item: { ...item, state: 'CORRECTED', version: 3 } } : undefined)
@@ -374,4 +381,34 @@ it('核对未知后403仍保存冻结item和双版本，恢复后重试不依赖
   render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap(); fireEvent.click(screen.getByRole('button', { name: /0034 22 亩 待核对/ })); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '保持原资料' } }); fireEvent.click(screen.getByRole('button', { name: '保留原档案' })); fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' })); await screen.findByRole('button', { name: '重新读取塘图权限' })
   expect(screen.getByRole('button', { name: '放弃未保存核对' })).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: '重新读取塘图权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '用原操作重试' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await screen.findByText('核对结果已保存。')
   const writes = h.request.mock.calls.filter(([url]) => url.endsWith('/resolve')); expect(writes).toHaveLength(3); expect(writes[0][2]).toEqual(writes[1][2]); expect(writes[0][2]).toEqual(writes[2][2]); expect(writes[2][2]).toMatchObject({ expected_version: 2, expected_unit_version: 7, decision: 'KEEP_EXISTING' })
+})
+
+it('只释放本组件原图副本：刷新替换、撤权和卸载均回收', async () => {
+  const h = fixture(), view = render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />)
+  await selectMap(); const first = screen.getByAltText('青山基地塘图原图').getAttribute('src')!
+  fireEvent.click(screen.getByRole('button', { name: '重新读取结果' }))
+  await waitFor(() => expect(screen.getByAltText('青山基地塘图原图').getAttribute('src')).not.toBe(first))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(first)
+  const second = screen.getByAltText('青山基地塘图原图').getAttribute('src')!
+  act(() => window.dispatchEvent(new Event('huahai-permissions-changed')))
+  expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument(); expect(URL.revokeObjectURL).toHaveBeenCalledWith(second)
+  fireEvent.click(screen.getByRole('button', { name: '重新读取结果' })); await screen.findByAltText('青山基地塘图原图')
+  const last = screen.getByAltText('青山基地塘图原图').getAttribute('src')!
+  view.unmount(); expect(URL.revokeObjectURL).toHaveBeenCalledWith(last)
+})
+it('跨公司后迟到的已下载Blob立即回收，不复活旧图', async () => {
+  const h = fixture(url => url === '/organizations/B/pond-maps' ? { items: [], has_more: false, next_cursor: null } : undefined)
+  let finish!: (url: string) => void
+  vi.spyOn(h.client, 'mediaUrl').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const view = render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />)
+  fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ })); await waitFor(() => expect(finish).toBeTypeOf('function'))
+  view.rerender(<FarmPondMaps userId="actor-a" client={h.client} company="B" />); await screen.findByText('还没有基地图')
+  await act(async () => finish('blob:http://localhost/late-company-a'))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/late-company-a'); expect(screen.queryByAltText('青山基地塘图原图')).not.toBeInTheDocument()
+})
+it('仅原图授权过期或无效时仍可读取当前目录，不误报整页权限撤销', async () => {
+  const h = fixture(); vi.spyOn(h.client, 'mediaUrl').mockRejectedValue(new FarmRequestError('MEDIA_ACCESS_INVALID', '文件访问授权无效，请重新读取', 403))
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); fireEvent.click(await screen.findByRole('button', { name: /青山基地塘图/ }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('文件访问授权无效'); expect(screen.getByRole('button', { name: /青山基地塘图/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: '识别塘号与面积' })).toBeEnabled()
 })

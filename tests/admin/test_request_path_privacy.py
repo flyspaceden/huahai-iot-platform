@@ -23,7 +23,7 @@ from huahai_iot_farm.api import install_farm_routes
 
 @pytest.fixture(scope="module")
 def private_path():
-    # 只替代授权目录读取；URL编码/签名仍由真实农事路由产生。
+    # 已停用旧地址仍脱敏；这里只用真实签发的请求头构造历史URL，不用于下载。
     actor = {"user_id": str(uuid4()), "session_id": str(uuid4())}
     service = SimpleNamespace(context=lambda *_a: actor, run=lambda *_a: None)
     with TestClient(install_farm_routes(FastAPI(), service=service)) as client:
@@ -32,7 +32,7 @@ def private_path():
             json={"purpose": "VIEW"},
         )
     assert response.status_code == 200
-    return response.json()["data"]["url"]
+    return PRIVATE_MEDIA_PREFIX + "/" + response.json()["data"]["headers"]["X-Farm-Media-Grant"]
 
 
 @pytest.mark.parametrize("variant", ["valid", "malformed", "no-token", "encoded", "query"])

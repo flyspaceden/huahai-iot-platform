@@ -2358,46 +2358,60 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
         service.run(actor, organization_id, lambda tx: media.asset_access(tx, asset_id))
         if actor.get("admin_user_id") and not actor.get("admin_session_id"):
             fail("AUTH_REQUIRED", "后台下载必须关联当前IAM会话", 401)
+        if not actor.get("admin_user_id") and not actor.get("session_id"):
+            fail("AUTH_REQUIRED", "文件访问必须关联当前有效会话", 401)
         claims = {
             "asset": str(asset_id),
             "org": str(organization_id),
-            "actor": actor["user_id"],
-            "session": actor.get("session_id"),
-            "admin_user_id": actor.get("admin_user_id"),
-            "admin_session_id": actor.get("admin_session_id"),
+            "actor": str(actor["user_id"]),
+            "session": str(actor["session_id"]) if actor.get("session_id") else None,
+            "admin_user_id": str(actor["admin_user_id"]) if actor.get("admin_user_id") else None,
+            "admin_session_id": str(actor["admin_session_id"]) if actor.get("admin_session_id") else None,
             "exp": int(time.time()) + 120,
         }
         encoded = json.dumps(claims, separators=(",", ":")).encode().hex()
         signature = hmac.new(signing_key, encoded.encode(), hashlib.sha256).hexdigest()
-        url = f"{PREFIX}/media/private/{encoded}.{signature}"
+        url = f"{PREFIX}/organizations/{organization_id}/media/{asset_id}/download"
         return result(
-            request, {"url": url, "access_url": url, "expires_at": datetime.fromtimestamp(claims["exp"], UTC)}
+            request, {
+                "url": url, "access_url": url,
+                "headers": {"X-Farm-Media-Grant": f"{encoded}.{signature}"},
+                "expires_at": datetime.fromtimestamp(claims["exp"], UTC),
+            },
         )
 
-    @router.get("/media/private/{token}")
-    def download(request: Request, token: str):
+    @router.get(ORG_PATH + "/media/{asset_id}/download")
+    def download(request: Request, organization_id: UUID, asset_id: UUID):
+        actor = service.context(request, organization_id)
         try:
+            token = request.headers.get("X-Farm-Media-Grant", "")
+            if not token or len(token) > 4096:
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
             encoded, signature = token.split(".")
             if not hmac.compare_digest(
                 signature, hmac.new(signing_key, encoded.encode(), hashlib.sha256).hexdigest()
             ):
-                fail("AUTH_REQUIRED", "下载凭证无效", 401)
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
             claims = json.loads(bytes.fromhex(encoded))
-            if claims["exp"] < time.time():
-                fail("AUTH_REQUIRED", "下载凭证已过期", 401)
+            if type(claims["exp"]) is not int:
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            if claims["exp"] <= time.time():
+                fail("MEDIA_ACCESS_EXPIRED", "文件访问授权已过期，请重新读取", 410)
+            if (claims["org"] != str(organization_id) or claims["asset"] != str(asset_id)
+                    or claims["actor"] != str(actor["user_id"])):
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
             if claims.get("admin_user_id"):
-                actor = service.context(request, claims["org"])
                 if (
                     str(actor.get("admin_user_id")) != str(claims["admin_user_id"])
                     or str(actor.get("admin_session_id")) != str(claims.get("admin_session_id"))
-                    or str(actor["user_id"]) != str(claims["actor"])
                     or not actor.get("admin_session_id")
+                    or claims.get("session") is not None
                 ):
-                    fail("AUTH_REQUIRED", "下载凭证不属于当前后台会话", 401)
-            elif claims.get("session"):
-                actor = {"user_id": claims["actor"], "iam_stations": None}
-            else:
-                fail("AUTH_REQUIRED", "下载凭证缺少有效会话", 401)
+                    fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            elif (actor.get("admin_user_id") or not actor.get("session_id")
+                  or str(actor["session_id"]) != str(claims.get("session"))
+                  or claims.get("admin_session_id") is not None):
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
 
             def read(tx):
                 tx.membership()
@@ -2406,19 +2420,26 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
                     (claims["session"], tx.actor, tx.org),
                 ):
                     fail("AUTH_REQUIRED", "会话已撤销", 401)
-                return media.asset_access(tx, claims["asset"])
+                return media.asset_access(tx, asset_id)
 
-            asset = service.run(actor, claims["org"], read)
-            path = service.private_storage_root / claims["asset"]
+            asset = service.run(actor, organization_id, read)
+            path = service.private_storage_root / str(asset_id)
             if not path.is_file():
                 fail()
             return FileResponse(
                 path,
                 media_type=asset["content_type"],
-                headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+                headers={
+                    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                    "Referrer-Policy": "no-referrer",
+                },
             )
         except (ValueError, KeyError, TypeError):
-            fail("AUTH_REQUIRED", "下载凭证无效", 401)
+            fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+
+    @router.get("/media/private/{token}")
+    def retired_media_link(request: Request, token: str):
+        fail("MEDIA_LINK_RETIRED", "文件访问方式已更新，请重新打开", 410)
 
     def job_create(kind, model):
         def endpoint(request: Request, organization_id: UUID, body, background_tasks: BackgroundTasks):

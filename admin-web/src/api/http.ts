@@ -75,6 +75,28 @@ export async function requestFarm<T>(path: string, init: RequestInit = {}): Prom
   return (await requestPage<T>(path, init, '/api/iot/farm/v1')).data
 }
 
+export async function requestFarmBlob(path: string, grant: string, signal?: AbortSignal): Promise<Blob> {
+  if (typeof path !== 'string' || /[^\x21-\x7e]/.test(path) || !/^\/organizations\/[A-Za-z0-9_-]{1,128}\/media\/[A-Za-z0-9_-]{1,128}\/download$/.test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件访问地址不属于当前业务服务。')
+  if (typeof grant !== 'string' || /[^\x21-\x7e]/.test(grant) || !/^[0-9a-f]{32,4096}\.[0-9a-f]{64}$/.test(grant)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件访问授权不完整，请重新读取。')
+  return sessionCoordinator.runShared(context => readQueue.run(async () => {
+    context.assertCurrent()
+    let response: Response
+    try { response = await fetch('/api/iot/farm/v1' + path, { method: 'GET', signal, credentials: 'include', redirect: 'error', headers: { Accept: 'image/*, application/pdf', 'X-Farm-Media-Grant': grant } }) }
+    catch (error) { context.assertCurrent(); if (signal?.aborted) throw error; throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE', undefined, '文件暂时无法读取，请重试。') }
+    context.assertCurrent()
+    if (response.redirected) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件地址发生跳转，已停止读取。')
+    if (response.status !== 200) {
+      const payload = await response.json().catch(() => ({})) as Envelope<unknown>
+      context.assertCurrent()
+      if (response.status === 401 && payload.error?.reason_code === 'AUTH_REQUIRED') window.dispatchEvent(new Event('huahai-admin-session-ended'))
+      throw new AdminRequestError(payload.error?.reason_code ?? `ADMIN_HTTP_${response.status}`, payload.trace_id, payload.error?.message ?? '文件暂不可访问，请重新读取。', response.status)
+    }
+    const blob = await response.blob()
+    context.assertCurrent()
+    return blob
+  }))
+}
+
 function pagePath(path: string, cursor: string | null): string {
   const [base, query = ''] = path.split('?', 2)
   const params = new URLSearchParams(query)

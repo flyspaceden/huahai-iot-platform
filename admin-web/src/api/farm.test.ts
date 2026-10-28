@@ -42,9 +42,10 @@ it('版本冲突明确保留输入并提示核对服务器版本', () => {
   expect(farmError({ reasonCode: 'VERSION_CONFLICT' })).toContain('你的输入已保留')
 })
 
-it('私有文件仅接受同源签名路径，拒绝外部地址', () => {
-  expect(farmMediaUrl('/api/iot/farm/v1/media/private/signed')).toContain('/api/iot/farm/v1/media/private/signed')
-  expect(() => farmMediaUrl('https://external.example/file')).toThrow('不属于当前业务服务')
+it('私有文件仅接受当前公司及文件的普通同源地址', () => {
+  expect(farmMediaUrl('/api/iot/farm/v1/organizations/company/media/asset/download', 'company', 'asset')).toContain('/organizations/company/media/asset/download')
+  expect(() => farmMediaUrl('https://external.example/file', 'company', 'asset')).toThrow('不属于当前业务服务')
+  expect(() => farmMediaUrl('/api/iot/farm/v1/media/private/signed', 'company', 'asset')).toThrow('不属于当前业务服务')
 })
 it('IAM文件上传保留真实类型与CSRF，不把原件包装成JSON', async () => {
   const calls: Array<{ path: string; init: RequestInit }> = []

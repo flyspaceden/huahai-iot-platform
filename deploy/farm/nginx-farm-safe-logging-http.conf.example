@@ -20,5 +20,5 @@ log_format huahai_farm_safe escape=json
     '"protocol":"$server_protocol","status":$status,"bytes":$body_bytes_sent,'
     '"trace":"$upstream_http_x_trace_id","referer":"$huahai_farm_safe_referer"}';
 
-# 正式启用阻断：server error_log可能在location选择前或普通请求出错时保存原URI/Referer。
-# 安全access格式不处理Nginx error_log；须先完成目标机日志隐私验证，不能据此宣布全链脱敏。
+# 兼容旧形状的日志脱敏保留，但旧URI不再可用于下载；新授权只在请求头。
+# 原生error_log保留；上线前仍须验证新协议与目标环境，不把请求头加入日志格式。

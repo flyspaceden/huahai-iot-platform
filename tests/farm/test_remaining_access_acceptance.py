@@ -37,6 +37,10 @@ def expect(response, status=200):
     return response.json()["data"]
 
 
+def download_media(client, lease):
+    return client.get(lease["url"], headers=lease["headers"])
+
+
 def select(client, organization):
     selected = expect(client.post(FARM + "/auth/company-context", json={"organization_id": organization}))
     if selected.get("access_token"):
@@ -327,8 +331,8 @@ def test_company_photos_read_all_and_unique_archive_outside_unit_scope_does_not_
         row["photo_id"] for row in visible
     }
     for asset in [own_asset, other_asset]:
-        signed = expect(peer.post(e.base + f"/media/{asset}/access-url", json={"purpose": "VIEW"}))["url"]
-        assert peer.get(signed).status_code == 200
+        signed = expect(peer.post(e.base + f"/media/{asset}/access-url", json={"purpose": "VIEW"}))
+        assert download_media(peer, signed).status_code == 200
     for suffix in ["assignment-history", "content-history", "capture-date-history"]:
         assert peer.get(e.base + f"/photos/{other['photo_id']}/{suffix}").status_code == 200
     assert (
@@ -437,15 +441,15 @@ def test_iam_private_urls_check_login_station_surface_and_account_without_hiding
     iam = e.iam()
 
     def signed(asset):
-        return expect(iam.client.post(e.base + f"/media/{asset}/access-url", json={"purpose": "VIEW"}))["url"]
+        return expect(iam.client.post(e.base + f"/media/{asset}/access-url", json={"purpose": "VIEW"}))
 
     original = signed(attachment)
-    assert iam.client.get(original).status_code == 200
-    assert TestClient(iam.app).get(original).status_code == 401
+    assert download_media(iam.client, original).status_code == 200
+    assert download_media(TestClient(iam.app), original).status_code == 401
     expect(iam.client.post(ADMIN + "/auth/logout"))
-    assert iam.client.get(original).status_code == 401
+    assert download_media(iam.client, original).status_code == 401
     iam.login()
-    assert iam.client.get(original).status_code == 401
+    assert download_media(iam.client, original).status_code == 403
     fresh, shared_url = signed(attachment), signed(shared)
     own = upload(iam.client, e.base, "ATTACHMENT")
     expect(
@@ -475,8 +479,8 @@ def test_iam_private_urls_check_login_station_surface_and_account_without_hiding
             (iam.account,),
         ).fetchone()[0]
     for url in [fresh, own_url]:
-        assert iam.client.get(url).status_code in {403, 404}
-    assert iam.client.get(shared_url).status_code == 200
+        assert download_media(iam.client, url).status_code in {403, 404}
+    assert download_media(iam.client, shared_url).status_code == 200
     with e.owner() as c:
         another = str(uuid4())
         c.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'另一独立公司')", (another,))
@@ -496,25 +500,27 @@ def test_iam_private_urls_check_login_station_surface_and_account_without_hiding
                 iam.account,
             ),
         )
-    assert iam.client.get(shared_url).status_code == 403, "另一公司可后台访问不替代照片所属公司的deny"
+    assert download_media(iam.client, shared_url).status_code == 403, (
+        "另一公司可后台访问不替代照片所属公司的deny"
+    )
     with e.owner() as c:
         c.execute(
             "UPDATE iam.function_permission_sets SET grants='[]'::jsonb,version=version+1"
             " WHERE user_id=%s AND organization_id=%s",
             (iam.account, ids["org"]),
         )
-    assert iam.client.get(shared_url).status_code == 200
+    assert download_media(iam.client, shared_url).status_code == 200
     with e.owner() as c:
         c.execute("UPDATE iam.admin_users SET status='DISABLED' WHERE user_id=%s", (iam.account,))
-    assert iam.client.get(shared_url).status_code in {401, 403}
+    assert download_media(iam.client, shared_url).status_code in {401, 403}
     own_pending = upload(e.clients[1], e.base)
     farm_url = expect(
         e.clients[1].post(e.base + f"/media/{own_pending}/access-url", json={"purpose": "VIEW"})
-    )["url"]
-    assert e.clients[1].get(farm_url).status_code == 200
+    )
+    assert download_media(e.clients[1], farm_url).status_code == 200
     with e.owner() as c:
         c.execute("UPDATE farm.business_users SET status='DISABLED' WHERE user_id=%s", (ids["peer"],))
-    assert e.clients[1].get(farm_url).status_code == 401
+    assert download_media(e.clients[1], farm_url).status_code == 401
 
 
 def test_farm_inventory_permission_is_independent_and_screen_only_still_cannot_write_backend(access_scene):

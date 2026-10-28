@@ -1,5 +1,5 @@
 import type { MockInstance } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import AlertRuleImports from './AlertRuleImports'
 import { FarmClient, FarmRequestError } from './api/farm'
 import type { FarmUploadedFile } from './FarmFiles'
@@ -15,11 +15,15 @@ let candidate: Record<string, unknown>
 let doc: Record<string, unknown>
 let request: MockInstance<FarmClient['request']>
 beforeEach(() => {
+  let id = 0; class MediaURL extends URL {}
+  MediaURL.createObjectURL = vi.fn(() => 'blob:http://localhost/import-' + (++id)); MediaURL.revokeObjectURL = vi.fn()
+  vi.stubGlobal('URL', MediaURL); vi.stubGlobal('fetch', vi.fn(async () => new Response('%PDF-', { headers: { 'Content-Type': 'application/pdf' } })))
   client = new FarmClient()
   candidate = { candidate_id: 'candidate-a', import_id: 'import-a', version: 1, state: 'NEEDS_REVIEW', definition: structuredClone(definition), unresolved: [], source_refs: references, versions: [{ version: 1, state: 'NEEDS_REVIEW', reason: '选择合成片段', changed_at: '2026-10-23T00:00:00Z' }] }
   doc = { import_id: 'import-a', asset_id: 'asset-a', title: '合成水质资料', state: 'READY', version: 3, page_count: 2, can_retry: false, can_cancel: false, missing_text_pages: [] }
   request = vi.spyOn(client, 'request').mockImplementation(async (path, method = 'GET', input) => {
     const body = input as Record<string, unknown>
+    if (path.endsWith('/access-url')) return { url: '/api/iot/farm/v1' + path.replace(/\/access-url$/, '/download'), headers: { 'X-Farm-Media-Grant': 'a'.repeat(64) + '.' + 'b'.repeat(64) } }
     if (path.endsWith('/alert-rule-import-options')) return structuredClone(options)
     if (path.endsWith('/alert-rule-imports') && method === 'GET') return { items: [doc], has_more: false, next_cursor: null }
     if (path.endsWith('/alert-rule-imports/import-a') && method === 'GET') return { ...doc, candidates: [{ candidate_id: candidate.candidate_id, title: (candidate.definition as { title?: string }).title, version: candidate.version, state: candidate.state, source_pages: [1], unresolved_count: (candidate.unresolved as string[]).length }] }
@@ -30,6 +34,7 @@ beforeEach(() => {
     throw new Error('未声明的测试请求：' + method + ' ' + path)
   })
 })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function mount(granted = rights, selectedCompany = company) { return render(<AlertRuleImports client={client} company={selectedCompany} permissions={granted} />) }
 async function openDocument() { fireEvent.click(await screen.findByRole('button', { name: '查看资料与候选' })); await screen.findByRole('checkbox', { name: '选择第1页片段1' }) }
 async function openCandidate() { await openDocument(); fireEvent.click(await screen.findByRole('button', { name: '逐条核对候选' })); await screen.findByLabelText('规则名称'); return within(screen.getByRole('dialog')) }
@@ -110,4 +115,56 @@ it('撤权使在飞原文页和原件链接失效，迟到响应不复活', asyn
   mount(); fireEvent.click(await screen.findByRole('button', { name: '查看资料与候选' })); fireEvent.click(await screen.findByRole('button', { name: '查看PDF原件' })); await waitFor(() => expect(request.mock.calls.some(call => String(call[0]).includes('/pages?'))).toBe(true)); const pageSignal = request.mock.calls.find(call => String(call[0]).includes('/pages?'))?.[3]
   act(() => window.dispatchEvent(new Event('huahai-alert-access-ended'))); expect(screen.getByText('访问权限已变化，请重新读取公司资料。')).toBeVisible(); expect(pageSignal?.aborted).toBe(true)
   await act(async () => { releasePage({ import_id: 'import-a', page_no: 1, page_count: 2, segments: [{ segment_id: 'segment-a', page_no: 1, quote, position: 0 }] }); releaseUrl({ url: '/private/late.pdf' }) }); expect(screen.queryByText(quote)).not.toBeInTheDocument(); expect(screen.queryByRole('link', { name: '打开PDF原件' })).not.toBeInTheDocument(); expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('PDF副本在关闭、撤权和卸载时释放', async () => {
+  const view = mount(); await openDocument(); fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' }))
+  const first = await screen.findByRole('link', { name: '打开PDF原件' }), firstUrl = first.getAttribute('href')!
+  expect(firstUrl).toMatch(/^blob:/)
+  fireEvent.click(within(screen.getByRole('dialog', { name: '资料原件' })).getByRole('button', { name: '关闭编辑' }))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(firstUrl)
+  fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' })); const second = await screen.findByRole('link', { name: '打开PDF原件' }), secondUrl = second.getAttribute('href')!
+  act(() => window.dispatchEvent(new Event('huahai-permissions-changed')))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(secondUrl); expect(screen.queryByRole('link', { name: '打开PDF原件' })).not.toBeInTheDocument()
+  view.unmount()
+})
+it('原件读取中关闭弹窗，迟到副本被释放且不重开弹窗', async () => {
+  let finish!: (url: string) => void
+  vi.spyOn(client, 'mediaUrl').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  mount(); await openDocument(); fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' }))
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+  fireEvent.click(within(screen.getByRole('dialog', { name: '资料原件' })).getByRole('button', { name: '关闭编辑' }))
+  await act(async () => finish('blob:http://localhost/late-closed-pdf'))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/late-closed-pdf'); expect(screen.queryByRole('dialog', { name: '资料原件' })).not.toBeInTheDocument()
+})
+it.each(['切换公司', '关闭原件'] as const)('%s后旧PDF拒绝不广播撤权，不封锁当前资料', async action => {
+  let fail!: (reason: unknown) => void, mediaSignal: AbortSignal | undefined
+  vi.spyOn(client, 'mediaUrl').mockImplementation((_company, _asset, _purpose, signal) => { mediaSignal = signal; return new Promise((_resolve, reject) => { fail = reject }) })
+  const broadcast = vi.fn(); window.addEventListener('huahai-alert-access-ended', broadcast)
+  try {
+    const view = mount(); await openDocument(); fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' }))
+    await waitFor(() => expect(fail).toBeTypeOf('function'))
+    if (action === '切换公司') {
+      view.rerender(<AlertRuleImports client={client} company="company-b" permissions={rights} />)
+      await screen.findByRole('button', { name: '查看资料与候选' })
+    } else fireEvent.click(within(screen.getByRole('dialog', { name: '资料原件' })).getByRole('button', { name: '关闭编辑' }))
+    expect(mediaSignal?.aborted).toBe(true)
+    await act(async () => fail(new FarmRequestError('SCOPE_FORBIDDEN', '旧资料已不可访问', 403)))
+    expect(broadcast).not.toHaveBeenCalled(); expect(screen.queryByText('访问权限已变化，请重新读取公司资料。')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '资料原件' })).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: '上传PDF' })).toBeEnabled()
+    if (action === '切换公司') await openDocument()
+    expect(screen.getByText(quote)).toBeVisible()
+  } finally { window.removeEventListener('huahai-alert-access-ended', broadcast) }
+})
+it('当前PDF资源拒绝仍撤销当前资料访问', async () => {
+  vi.spyOn(client, 'mediaUrl').mockRejectedValue(new FarmRequestError('SCOPE_FORBIDDEN', '当前资料已不可访问', 403))
+  mount(); await openDocument(); fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' }))
+  expect(await screen.findByText('访问权限已变化，请重新读取公司资料。')).toBeVisible()
+  expect(screen.queryByText(quote)).not.toBeInTheDocument(); expect(screen.queryByRole('dialog', { name: '资料原件' })).not.toBeInTheDocument()
+})
+it.each([['MEDIA_ACCESS_INVALID', 403], ['MEDIA_ACCESS_EXPIRED', 410]] as const)('仅PDF授权失效%s时保留资料编辑权限，不当成公司撤权', async (reason, status) => {
+  vi.spyOn(client, 'mediaUrl').mockRejectedValue(new FarmRequestError(reason, '文件访问授权失效，请重新读取', status))
+  mount(); await openDocument(); fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('文件访问授权失效')
+  expect(screen.queryByText('访问权限已变化，请重新读取公司资料。')).not.toBeInTheDocument()
 })

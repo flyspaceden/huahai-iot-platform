@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AssetDialog } from './AssetWorkspace'
-import { FarmClient, FarmRequestError, farmError, farmMediaUrl } from './api/farm'
+import { FarmClient, FarmRequestError, farmError, releaseFarmMediaUrl } from './api/farm'
 import type { FarmBootstrap, FarmOrganization, FarmPage, FarmReceipt, FarmResource } from './farmTypes'
 import ActionPermissions, { samePermissionGrants, type PermissionState } from './ActionPermissions'
 import FarmFiles, { type FarmUploadedFile } from './FarmFiles'
@@ -391,7 +391,11 @@ export default function FarmWorkspace({ local = false, permissionMode = false, o
     window.addEventListener('beforeunload', preventLoss)
     return () => window.removeEventListener('beforeunload', preventLoss)
   }, [workspaceLocked])
-  const sequence = useRef(0), detailSequence = useRef(0), detailAbort = useRef<AbortController | null>(null)
+  const sequence = useRef(0), detailSequence = useRef(0), detailAbort = useRef<AbortController | null>(null), mediaSequence = useRef(0), ownedMedia = useRef<string | undefined>(undefined)
+  const replaceOwnedMedia = (url?: string) => { if (ownedMedia.current !== url) releaseFarmMediaUrl(ownedMedia.current); ownedMedia.current = url }
+  useEffect(() => { if (detail?.mediaUrl !== ownedMedia.current) replaceOwnedMedia() }, [detail?.mediaUrl, detail?.value])
+  useEffect(() => () => replaceOwnedMedia(), [company])
+  useEffect(() => { const clear = () => { mediaSequence.current += 1; detailAbort.current?.abort(); replaceOwnedMedia(); setDetail(previous => previous ? { ...previous, mediaUrl: undefined, mediaType: undefined } : previous) }; const events = ['huahai-permissions-changed', 'huahai-admin-session-ended']; for (const event of events) window.addEventListener(event, clear); return () => { for (const event of events) window.removeEventListener(event, clear) } }, [])
   const names = new Map<string, string>()
   if (bootstrap) {
     names.set(bootstrap.organization.organization_id, bootstrap.organization.name)
@@ -485,8 +489,15 @@ export default function FarmWorkspace({ local = false, permissionMode = false, o
     } catch (reason) { if (ticket === sequence.current && !controller.signal.aborted) setError(farmError(reason)) }
   }
   async function openMedia(assetId: string, contentType = 'image/jpeg') {
-    const ticket = sequence.current, detailTicket = detailSequence.current
-    try { const result = await client.request<{ url: string }>(orgPath(`/media/${encodeURIComponent(assetId)}/access-url`), 'POST', { purpose: contentType === 'application/pdf' ? 'DOWNLOAD' : 'VIEW' }); const url = farmMediaUrl(result.url); if (ticket === sequence.current && detailTicket === detailSequence.current) setDetail(previous => previous ? { ...previous, mediaUrl: url, mediaType: contentType } : previous) } catch (reason) { if (ticket === sequence.current) setError(farmError(reason)) }
+    const ticket = sequence.current, detailTicket = detailSequence.current, mediaTicket = ++mediaSequence.current
+    detailAbort.current?.abort(); const controller = new AbortController(); detailAbort.current = controller
+    setError(''); replaceOwnedMedia(); setDetail(previous => previous ? { ...previous, mediaUrl: undefined, mediaType: undefined } : previous)
+    const active = () => !controller.signal.aborted && ticket === sequence.current && detailTicket === detailSequence.current && mediaTicket === mediaSequence.current
+    try {
+      const url = await client.mediaUrl(company, assetId, contentType === 'application/pdf' ? 'DOWNLOAD' : 'VIEW', controller.signal)
+      if (active()) { replaceOwnedMedia(url); setDetail(previous => previous ? { ...previous, mediaUrl: url, mediaType: contentType } : previous) }
+      else releaseFarmMediaUrl(url)
+    } catch (reason) { if (active()) setError(farmError(reason)) }
   }
   function actionPermission(path: string, title: string, method = 'POST'): string {
     if (path === '/production/events') return title.includes('投喂') ? 'production.feed' : title.includes('转塘') ? 'production.transfer' : ''

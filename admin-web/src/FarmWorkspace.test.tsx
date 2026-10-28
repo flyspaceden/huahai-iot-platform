@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { FarmClient } from './api/farm'
 
 const company = '10000000-0000-4000-8000-000000000001'
 const bootstrap = { organization: { organization_id: company, name: '测试公司' }, member: { user_id: 'member', role_code: 'PHOTO_MANAGER', scope_mode: 'ALL', is_reviewer: false, permissions: ['production.stock', 'production.mortality', 'photos.read', 'documents.read', 'documents.create', 'counting.read'] }, stations: [], groups: [], units: [], species: [], warehouses: [], feed_products: [], feed_lots: [], capabilities: { counting: false, photo_upload: true, iot_read: false }, business_timezones: {} }
@@ -805,4 +806,40 @@ it('差异原因和未知任务状态用中文提示，原错误码与任务数�
   expect(await screen.findByText('塘内账面数量不足')).toBeVisible(); expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.getAllByText('原因待核对')).toHaveLength(2); expect(screen.queryByText('UNIT_BALANCE_NEGATIVE')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '资料与点数' })); expect(await screen.findByText('PDF-TIMEOUT-01')).toBeVisible(); expect(screen.getByText('原因待核对')).toBeVisible()
   expect(difference.reason_code).toBe('UNIT_BALANCE_NEGATIVE'); expect(job.error_code).toBe('UNHANDLED_MODEL_RESULT'); expect(calls.filter(call => call.body).every(call => String(call.path).endsWith('/auth/company-context'))).toBe(true)
+})
+
+
+it('照片原件Blob在关闭及权限变化时回收，不把旧副本留在详情', async () => {
+  class MediaURL extends URL {}
+  const revoke = vi.fn(); MediaURL.revokeObjectURL = revoke; vi.stubGlobal('URL', MediaURL)
+  const original = globalThis.fetch
+  const photo = { photo_id: 'photo', asset_id: 'asset-a', content_type: 'image/png', current_version: 1, assignment_version: 1, assignment_state: 'UNASSIGNED', category_code: 'OTHER', operation: 'POST', allowed_actions: [], note: '只读原图' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/photos') ? data({ items: [photo], has_more: false, next_cursor: null }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
+  let count = 0
+  const media = vi.spyOn(FarmClient.prototype, 'mediaUrl').mockImplementation(async () => 'blob:http://localhost/photo-' + (++count))
+  try {
+    await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+    fireEvent.click(await screen.findByRole('button', { name: '查看照片原件' }))
+    const first = await screen.findByAltText('当前授权照片原件'); expect(first).toHaveAttribute('src', 'blob:http://localhost/photo-1')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
+    expect(revoke).toHaveBeenCalledWith('blob:http://localhost/photo-1')
+    fireEvent.click(screen.getByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '查看照片原件' })); await screen.findByAltText('当前授权照片原件')
+    act(() => window.dispatchEvent(new Event('huahai-permissions-changed')))
+    expect(screen.queryByAltText('当前授权照片原件')).not.toBeInTheDocument(); expect(revoke).toHaveBeenCalledWith('blob:http://localhost/photo-2')
+  } finally { cleanup(); media.mockRestore() }
+})
+it('照片详情关闭后迟到副本回收，不恢复已关闭的详情', async () => {
+  class MediaURL extends URL {}
+  const revoke = vi.fn(); MediaURL.revokeObjectURL = revoke; vi.stubGlobal('URL', MediaURL)
+  const original = globalThis.fetch
+  const photo = { photo_id: 'photo', asset_id: 'asset-a', content_type: 'image/png', current_version: 1, assignment_version: 1, assignment_state: 'UNASSIGNED', operation: 'POST', allowed_actions: [] }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/photos') ? data({ items: [photo], has_more: false, next_cursor: null }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
+  let finish!: (url: string) => void
+  const media = vi.spyOn(FarmClient.prototype, 'mediaUrl').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  try {
+    await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '查看照片原件' }))
+    await waitFor(() => expect(finish).toBeTypeOf('function')); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
+    await act(async () => finish('blob:http://localhost/late-photo'))
+    expect(revoke).toHaveBeenCalledWith('blob:http://localhost/late-photo'); expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  } finally { cleanup(); media.mockRestore() }
 })

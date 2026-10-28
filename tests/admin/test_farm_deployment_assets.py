@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from pathlib import Path
@@ -40,7 +41,8 @@ def allowed(method, path):
 def test_farm_map_covers_only_current_formal_method_paths(schema):
     expected = set()
     for path, operations in schema["paths"].items():
-        if path.endswith("/auth/local-session"):
+        if path.endswith("/auth/local-session") or path == "/api/iot/farm/v1/media/private/{token}":
+            # 已退役入口由Nginx直接拒绝，不代理到应用。
             continue
         for method, operation in operations.items():
             pattern = path
@@ -81,25 +83,50 @@ def test_unknown_methods_paths_and_test_login_are_not_proxied(method, path):
     assert not allowed(method, path)
 
 
-def test_real_access_url_signature_contract_matches_private_download_map():
-    # 只替代已有授权目录读取，签名和URL编码执行真实API函数；不代表本测试验收了权限。
+def test_download_map_matches_real_nonsecret_url_and_keeps_grant_out_of_uri():
     actor = {"user_id": str(uuid4()), "session_id": str(uuid4())}
     service = SimpleNamespace(context=lambda *_a: actor, run=lambda *_a: None)
-    app = install_farm_routes(FastAPI(), service=service)
-    with TestClient(app) as client:
+    organization, asset = uuid4(), uuid4()
+    with TestClient(install_farm_routes(FastAPI(), service=service)) as client:
         response = client.post(
-            f"/api/iot/farm/v1/organizations/{uuid4()}/media/{uuid4()}/access-url",
+            f"/api/iot/farm/v1/organizations/{organization}/media/{asset}/access-url",
             json={"purpose": "VIEW"},
         )
         assert response.status_code == 200
-        url = response.json()["data"]["url"]
+        value = response.json()["data"]
+        url = f"/api/iot/farm/v1/organizations/{organization}/media/{asset}/download"
+        assert value["url"] == value["access_url"] == url
+        assert set(value["headers"]) == {"X-Farm-Media-Grant"}
+        assert value["headers"]["X-Farm-Media-Grant"] not in url and "?" not in url and "#" not in url
         assert allowed("GET", url)
-        assert not allowed("POST", url)
+        for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]:
+            assert not allowed(method, url)
         assert not allowed("GET", url + "/extra")
-        assert not allowed("GET", url.replace("/private/", "/private/../"))
-        # 修改签名字节仍走实际签名校验，在访问任何目录前被拒绝。
-        altered = url[:-1] + ("0" if url[-1] != "0" else "1")
-        assert client.get(altered).status_code == 401
+        assert not allowed("GET", url.replace("/media/", "/media/../"))
+        # URI不携带授权；请求头缺失时，即使路径合法也不能下载。
+        denied = client.get(url)
+        assert denied.status_code == 403
+        assert denied.json()["error"]["reason_code"] == "MEDIA_ACCESS_INVALID"
+
+
+def test_retired_private_prefix_is_rejected_locally_without_suppressing_diagnostics():
+    old = "/api/iot/farm/v1/media/private/" + "a" * 128 + "." + "b" * 64
+    assert not allowed("GET", old)
+    for hop in ["edge", "relay"]:
+        text = (ASSETS / f"nginx-farm-{hop}.locations.conf.example").read_text()
+        # JSON本身含花括号，按完整return语句核验，不能借字符串截取漏掉代理。
+        match = re.search(
+            r"location \^~ /api/iot/farm/v1/media/private \{\s*"
+            r"default_type application/json;\s*charset utf-8;\s*return 410 '([^']+)';\s*\}", text,
+        )
+        assert match
+        body = json.loads(match[1])
+        assert body == {
+            "error": {"reason_code": "MEDIA_LINK_RETIRED", "message": "文件访问方式已更新，请重新打开"},
+            "trace_id": "$request_id",
+        }
+        assert "proxy_pass" not in match.group(0)
+        assert "error_log /dev/null" not in text and "access_log off" not in text
 
 
 @pytest.mark.parametrize("hop,upstream", [
@@ -110,7 +137,7 @@ def test_proxy_includes_keep_authentication_limits_and_existing_server_headers(h
     assert not re.search(r"^\s*(server|listen|root|ssl_certificate)\b", text, re.M)
     assert "location = /api/iot/farm/v1/auth/local-session { return 404; }" in text
     assert "location /api/iot/farm/v1/" in text
-    # 只有私有路径可用^~，不能让整个v1前缀跳过上传正则location。
+    # 退役前缀直接拒绝；整个v1不能跳过上传与下载的精确正则location。
     assert not re.search(r"location\s+\^~\s+/api/iot/farm/v1/\s*\{", text)
     assert "location ^~ /api/iot/farm/ { return 404; }" in text
     assert text.count("if ($huahai_farm_route_allowed = 0) { return 404; }") == 3
@@ -127,7 +154,20 @@ def test_proxy_includes_keep_authentication_limits_and_existing_server_headers(h
                       "limit_req zone=huahai_admin_requests burst=40 nodelay;",
                       "limit_conn huahai_admin_connections 30;", "proxy_connect_timeout 3s;"]:
         assert text.count(directive) == 3
-    assert "access_log off;" in text and "proxy_buffering off;" in text
+    assert "access_log off;" not in text and "error_log /dev/null;" not in text
+    assert "proxy_buffering off;" in text
+    assert text.count("proxy_set_header X-Farm-Media-Grant $http_x_farm_media_grant;") == 1
+    download = text.split('/download$" {', 1)[1].split("\nlocation /api/iot/farm/v1/", 1)[0]
+    assert "limit_except GET { deny all; }" in download and "client_max_body_size 1k;" in download
+    assert "proxy_intercept_errors on;" in download and "proxy_hide_header Location;" in download
+    assert "error_page 301 302 303 307 308 =502 @huahai_farm_media_redirect_denied;" in download
+    denied = re.search(r"location @huahai_farm_media_redirect_denied \{\s*internal;\s*"
+                       r"default_type application/json;\s*charset utf-8;\s*return 502 '([^']+)';\s*\}", text)
+    assert denied and "proxy_pass" not in denied.group(0)
+    assert json.loads(denied[1]) == {
+        "error": {"reason_code": "MEDIA_REDIRECT_DENIED", "message": "文件下载地址异常，请重新打开"},
+        "trace_id": "$request_id",
+    }
     # location级add_header会覆盖旧server的HSTS/CSP等继承，故不新增。
     assert not re.search(r"^\s*add_header\b", text, re.M)
     assert "Access-Control-Allow-Origin" not in text and "0.0.0.0" not in text
@@ -135,18 +175,6 @@ def test_proxy_includes_keep_authentication_limits_and_existing_server_headers(h
         assert text.count("allow 172.17.228.114;") == text.count("deny all;\n    if") == 3
 
 
-@pytest.mark.parametrize("hop", ["edge", "relay"])
-def test_private_prefix_hides_location_logs_but_early_parser_privacy_remains_release_blocked(hop):
-    text = (ASSETS / f"nginx-farm-{hop}.locations.conf.example").read_text()
-    location = "location ^~ /api/iot/farm/v1/media/private {"
-    assert location in text
-    block = text.split(location, 1)[1].split("location /api/iot/farm/v1/", 1)[0]
-    assert "access_log off;" in block and "error_log /dev/null;" in block
-    assert text.count("error_log /dev/null;") == 1
-    assert text.count("access_log off;") == 1
-    assert "正式启用阻断" in block and "location选择前" in block and "目标机" in block
-    assert not allowed("GET", "/api/iot/farm/v1/media/privatebad.png")
-    assert not allowed("GET", "/api/iot/farm/v1/media/private")
 
 
 def test_json_limit_accepts_the_bounded_large_correction_dto_and_schema_rejects_excess():

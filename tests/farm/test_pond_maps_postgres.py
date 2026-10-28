@@ -257,7 +257,7 @@ def test_map_only_default_none_company_read_and_no_ordinary_asset_escalation(map
     signed = data(
         s.peer.post(s.base + "/media/" + source["asset_id"] + "/access-url", json={"purpose": "VIEW"})
     )
-    assert s.peer.get(signed["url"]).status_code == 200
+    assert s.peer.get(signed["url"], headers=signed["headers"]).status_code == 200
     response = s.admin.post(
         s.base + "/pond-maps/" + source["map_id"] + "/analysis-jobs", json=cmd(expected_version=1)
     )

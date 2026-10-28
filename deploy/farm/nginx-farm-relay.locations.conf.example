@@ -34,6 +34,13 @@ location ~ "^/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-
 }
 
 location ^~ /api/iot/farm/v1/media/private {
+    default_type application/json;
+    charset utf-8;
+    return 410 '{"error":{"reason_code":"MEDIA_LINK_RETIRED","message":"文件访问方式已更新，请重新打开"},"trace_id":"$request_id"}';
+}
+
+# 下载地址只含资源编号，授权在请求头与当前身份中；保留正常访问和错误诊断。
+location ~ "^/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/download$" {
     allow 172.17.228.114;
     deny all;
     if ($huahai_farm_route_allowed = 0) { return 404; }
@@ -44,17 +51,13 @@ location ^~ /api/iot/farm/v1/media/private {
     limit_conn huahai_admin_connections 30;
     limit_req_status 429;
     limit_conn_status 429;
-    # 有效及畸形私有前缀都不保存原URI；map仍只允许合法签名形状。
-    access_log off;
-    error_log /dev/null;
-    # 正式启用阻断：location选择前的请求行/头解析错误仍可能进入server日志。
-    # 必须先在目标机证明早期错误日志不保存凭证URI，不能仅凭本include解除门禁。
     proxy_pass http://127.0.0.1:8081;
     proxy_http_version 1.1;
     proxy_set_header Host iot-admin.huahainongke.com;
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Forwarded-For $http_x_forwarded_for;
     proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Farm-Media-Grant $http_x_farm_media_grant;
     proxy_set_header Cookie $http_cookie;
     proxy_set_header Origin $http_origin;
     proxy_set_header X-CSRF-Token $http_x_csrf_token;
@@ -66,6 +69,16 @@ location ^~ /api/iot/farm/v1/media/private {
     proxy_cache off;
     proxy_next_upstream off;
     proxy_buffering off;
+    proxy_intercept_errors on;
+    proxy_hide_header Location;
+    error_page 301 302 303 307 308 =502 @huahai_farm_media_redirect_denied;
+}
+
+location @huahai_farm_media_redirect_denied {
+    internal;
+    default_type application/json;
+    charset utf-8;
+    return 502 '{"error":{"reason_code":"MEDIA_REDIRECT_DENIED","message":"文件下载地址异常，请重新打开"},"trace_id":"$request_id"}';
 }
 
 location /api/iot/farm/v1/ {

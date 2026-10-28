@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { farmError, farmMediaUrl, FarmRequestError, type FarmClient } from './api/farm'
+import { farmError, releaseFarmMediaUrl, isMediaGrantError, FarmRequestError, type FarmClient } from './api/farm'
 import FarmFiles, { type FarmUploadedFile } from './FarmFiles'
 import type { FarmPage } from './farmTypes'
 import type { FarmBootstrap } from './farmTypes'
@@ -33,15 +33,18 @@ const jobLabel = (job: Job) => job.state === 'SUCCEEDED' && job.apply_state === 
 const waitingJob = (job: Job) => ['QUEUED', 'RUNNING'].includes(job.state) || (job.state === 'SUCCEEDED' && job.apply_state === 'PENDING')
 const emptyJob = (job: Job | null | undefined) => !job ? '点击“识别塘号与面积”开始' : job.state === 'SUCCEEDED' && !waitingJob(job) ? '本次没有识别到塘号和面积。' : job.status_message || (waitingJob(job) ? '正在读取塘号和面积…' : '原图已保存，本次没有可用结果。')
 const failureCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
-const accessFailure = (reason: unknown) => { const status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0; return [401, 403].includes(status) || /FORBIDDEN|^AUTH_|HTTP_(?:401|403)/.test(failureCode(reason)) }
+const accessFailure = (reason: unknown) => { if (isMediaGrantError(reason)) return false; const status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0; return [401, 403].includes(status) || /FORBIDDEN|^AUTH_|HTTP_(?:401|403)/.test(failureCode(reason)) }
 
 export default function FarmPondMaps({ client, company, userId, onOpenUnit, onPendingChange }: { client: FarmClient; company: string; userId: string; onOpenUnit?: (unitId: string) => void; onPendingChange?: (pending: boolean) => void }) {
   const [reload, setReload] = useState(0), [options, setOptions] = useState<Options | null>(null), [maps, setMaps] = useState<PondMap[]>([]), [detail, setDetail] = useState<Detail | null>(null)
   const [boundCompany, setBoundCompany] = useState(''), [station, setStation] = useState(''), [group, setGroup] = useState(''), [title, setTitle] = useState(''), [file, setFile] = useState<FarmUploadedFile | null>(null)
   const [selected, setSelected] = useState(''), [draft, setDraft] = useState<ReviewDraft>({ code: '', area: '', unit: '', group: '', reason: '' }), [resolved, setResolved] = useState(''), [draftCount, setDraftCount] = useState(0)
   const { code, area, unit, group: resolveGroup, reason } = draft
-  const [image, setImage] = useState(''), [imageError, setImageError] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [uploadBusy, setUploadBusy] = useState(false), [uncertain, setUncertain] = useState(false), [conflict, setConflict] = useState(false), [cursor, setCursor] = useState<string | null>(null)
+  const [image, writeImage] = useState(''), [imageError, setImageError] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [uploadBusy, setUploadBusy] = useState(false), [uncertain, setUncertain] = useState(false), [conflict, setConflict] = useState(false), [cursor, setCursor] = useState<string | null>(null)
   const [accessBlocked, setAccessBlocked] = useState(false), [checkingAccess, setCheckingAccess] = useState(false)
+  const ownedImage = useRef('')
+  const setImage = (url: string) => { if (ownedImage.current !== url) releaseFarmMediaUrl(ownedImage.current); ownedImage.current = url; writeImage(url) }
+  useEffect(() => () => { releaseFarmMediaUrl(ownedImage.current); ownedImage.current = '' }, [company, userId])
   const activeCompany = useRef(company), epoch = useRef(0), detailEpoch = useRef(0), controller = useRef(new AbortController()), detailAbort = useRef<AbortController | null>(null), lock = useRef(false), pending = useRef<Command | null>(null), seenCursors = useRef(new Set<string>())
   const pollProgress = useRef({ jobId: '', count: 0 })
   const pendingContext = useRef<{ mapId: string; itemId: string } | null>(null), activeUser = useRef(userId)
@@ -55,6 +58,7 @@ export default function FarmPondMaps({ client, company, userId, onOpenUnit, onPe
   const path = (value: string) => client.organizationPath(company, value)
   const clearReads = () => { setMaps([]); setOptions(null); setBoundCompany(''); setDetail(null); setSelected(''); setImage(''); setCursor(null); setResolved(''); setAccessBlocked(true) }
   const active = (ticket: number) => ticket === epoch.current && activeCompany.current === company && activeUser.current === userId && !controller.current.signal.aborted
+  useEffect(() => { const clear = () => { detailEpoch.current += 1; detailAbort.current?.abort(); setImage('') }; const events = ['huahai-permissions-changed', 'huahai-admin-session-ended']; for (const event of events) window.addEventListener(event, clear); return () => { for (const event of events) window.removeEventListener(event, clear) } }, [])
 
   useEffect(() => {
     pollProgress.current = { jobId: '', count: 0 }
@@ -107,8 +111,9 @@ export default function FarmPondMaps({ client, company, userId, onOpenUnit, onPe
       if (next.map?.map_id !== id || !Array.isArray(next.items)) throw new Error('基地图回执不完整，请重新读取。')
       setDetail(next); setConflict(false)
       setMaps(previous => previous.map(row => row.map_id === id ? next.map : row))
-      const signed = await client.request<{ url: string }>(path(`/media/${encodeURIComponent(next.map.asset_id)}/access-url`), 'POST', { purpose: 'VIEW' }, abort.signal)
-      if (active(ticket) && selection === detailEpoch.current) setImage(farmMediaUrl(signed.url))
+      const url = await client.mediaUrl(company, next.map.asset_id, 'VIEW', abort.signal)
+      if (active(ticket) && selection === detailEpoch.current) setImage(url)
+      else releaseFarmMediaUrl(url)
     } catch (failure) { if (active(ticket) && selection === detailEpoch.current) {
       setError(farmError(failure)); const code = failureCode(failure)
       if (accessFailure(failure)) clearReads()

@@ -2,15 +2,10 @@
 
 import re
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
-from huahai_iot_farm.api import install_farm_routes
 
 ROOT = Path(__file__).resolve().parents[2]
 FARM = ROOT / "deploy/farm"
@@ -18,16 +13,9 @@ MASK = "/api/iot/farm/v1/media/private/[凭证已隐藏]"
 
 
 @pytest.fixture(scope="module")
-def issued_url():
-    actor = {"user_id": str(uuid4()), "session_id": str(uuid4())}
-    service = SimpleNamespace(context=lambda *_a: actor, run=lambda *_a: None)
-    with TestClient(install_farm_routes(FastAPI(), service=service)) as client:
-        response = client.post(
-            f"/api/iot/farm/v1/organizations/{uuid4()}/media/{uuid4()}/access-url",
-            json={"purpose": "VIEW"},
-        )
-    assert response.status_code == 200
-    return response.json()["data"]["url"]
+def retired_url():
+    # 已退役的旧形状仅用于检查历史输入脱敏，不是应用当前签发的可用URL。
+    return "/api/iot/farm/v1/media/private/" + uuid4().hex * 4 + "." + uuid4().hex * 2
 
 
 def static_map(name, value, default):
@@ -40,8 +28,8 @@ def static_map(name, value, default):
 
 
 @pytest.mark.parametrize("kind", ["uri", "referer", "encoded-referer", "encoded-query", "malformed"])
-def test_static_maps_hide_real_signature_url_in_target_or_referer(issued_url, kind):
-    target = issued_url
+def test_static_maps_keep_masking_retired_signature_shapes(retired_url, kind):
+    target = retired_url
     if kind == "uri":
         assert static_map("huahai_farm_safe_request_uri", target + "|" + target, target) == MASK
     elif kind == "encoded-query":
@@ -67,7 +55,9 @@ def test_safe_format_keeps_normal_facts_without_raw_request_or_referer():
     assert not re.search(r"\$request(?![a-zA-Z_])", format_text)
     assert "$http_referer" not in format_text and "$request_uri" not in format_text
     assert not re.search(r"^\s*(server|listen|access_log|error_log)\b", text, re.M)
-    assert "正式启用阻断" in text and "error_log" in text
+    assert "原生error_log保留" in text and "授权只在请求头" in text
+    assert "$http_x_farm_media_grant" not in format_text and "$http_authorization" not in format_text
+    assert "$http_cookie" not in format_text
     raw = "/api/iot/farm/v1/companies/public-search?q=ordinary%20value&source=A"
     assert static_map("huahai_farm_safe_request_uri", raw.split("?")[0] + "|" + raw, raw) == raw
     referer = "https://iot-admin.huahainongke.com/production?base=A"
@@ -86,6 +76,10 @@ def test_complete_candidate_replaces_server_log_and_preserves_original_boundarie
     assert include in candidate
     body = candidate[candidate.index(original.splitlines()[0]):].replace(include, "", 1)
     if hop == "edge":
+        assert "img-src 'self' data: blob:;" in candidate
+        assert "script-src 'self';" in candidate and "object-src 'none';" in candidate
+        assert "script-src 'self' blob:" not in candidate
+        body = body.replace("img-src 'self' data: blob:;", "img-src 'self' data:;", 1)
         body = body.replace(
             "    access_log /var/log/nginx/huahai-iot-admin-edge.access.log huahai_farm_safe;\n\n", "", 1
         )

@@ -75,6 +75,10 @@ def post(client, path, body, status=201):
     return response.json()["data"]
 
 
+def download_media(client, lease):
+    return client.get(lease["url"], headers=lease["headers"])
+
+
 def unit(clients):
     return post(
         clients["admin"],
@@ -440,8 +444,8 @@ def test_photo_content_versions_privacy_void_and_pdf_merge(clients):
     assert corrected["review_status"] == "PENDING"
     detail = clients["farmer"].get(ORG_PATH + f"/photos/{photo['photo_id']}").json()["data"]
     assert detail["note"] == "新版" and detail["method"] == "AUTO"
-    access = post(clients["farmer"], f"/media/{asset}/access-url", {}, 200)["url"]
-    assert clients["farmer"].get(access).status_code == 200
+    access = post(clients["farmer"], f"/media/{asset}/access-url", {}, 200)
+    assert download_media(clients["farmer"], access).status_code == 200
     pdfjob = post(
         clients["farmer"],
         "/document-jobs",
@@ -464,8 +468,8 @@ def test_photo_content_versions_privacy_void_and_pdf_merge(clients):
     assert merged["state"] == "SUCCEEDED", merged
     from pypdf import PdfReader
 
-    link = post(clients["farmer"], f"/media/{merged['result_asset_id']}/access-url", {}, 200)["url"]
-    assert len(PdfReader(io.BytesIO(clients["farmer"].get(link).content)).pages) == 2
+    link = post(clients["farmer"], f"/media/{merged['result_asset_id']}/access-url", {}, 200)
+    assert len(PdfReader(io.BytesIO(download_media(clients["farmer"], link).content)).pages) == 2
     post(
         clients["farmer"],
         f"/photos/{photo['photo_id']}/voids",
@@ -473,7 +477,7 @@ def test_photo_content_versions_privacy_void_and_pdf_merge(clients):
         200,
     )
     assert clients["farmer"].post(ORG_PATH + f"/media/{asset}/access-url", json={}).status_code == 404
-    assert clients["farmer"].get(access).status_code == 404
+    assert download_media(clients["farmer"], access).status_code == 404
 
 
 def test_template_required_attachment_and_ai_fail_closed(clients):
@@ -917,8 +921,8 @@ def test_review_attachment_access_and_close_content_correction(clients):
         command(expected_version=2, reason="现场照片后补", mode="ATTACHMENTS_ONLY", append_asset_ids=[asset]),
         200,
     )
-    access = post(clients["reviewer"], f"/media/{asset}/access-url", {}, 200)["url"]
-    assert clients["reviewer"].get(access).status_code == 200
+    access = post(clients["reviewer"], f"/media/{asset}/access-url", {}, 200)
+    assert download_media(clients["reviewer"], access).status_code == 200
 
 
 def test_void_issue_preserves_downstream_usage_and_reports_difference(clients):
@@ -1958,10 +1962,10 @@ def test_own_photo_auto_archives_to_unique_same_company_unit_outside_actor_scope
     assert forbidden_void.status_code == 403
     assert client.get(ORG_PATH + f"/units/{b_unit}/workspace").status_code == 404
     assert client.get(ORG_PATH + f"/batches/{b['batch_id']}").status_code == 404
-    access = post(client, f"/media/{own_asset}/access-url", {}, 200)["url"]
-    assert client.get(access).status_code == 200
-    shared_access = post(client, f"/media/{others_asset}/access-url", {}, 200)["url"]
-    assert client.get(shared_access).status_code == 200
+    access = post(client, f"/media/{own_asset}/access-url", {}, 200)
+    assert download_media(client, access).status_code == 200
+    shared_access = post(client, f"/media/{others_asset}/access-url", {}, 200)
+    assert download_media(client, shared_access).status_code == 200
     assert (
         client.get(
             PREFIX + f"/organizations/{I['other_organization_id']}/photos/{own['photo_id']}"
@@ -2608,25 +2612,25 @@ def test_private_iam_url_rechecks_cookie_session_account_and_station_scope(datab
         ),
     )
     post(clients["farmer"], "/photos", command(asset_id=shared_photo, capture_kind="CAMERA"))
-    first_url = post(client, f"/media/{attachment}/access-url", {}, 200)["url"]
-    assert client.get(first_url).status_code == 200
-    assert TestClient(app).get(first_url).status_code == 401
+    first_url = post(client, f"/media/{attachment}/access-url", {}, 200)
+    assert download_media(client, first_url).status_code == 200
+    assert download_media(TestClient(app), first_url).status_code == 401
     assert client.post(admin_prefix + "/auth/logout").status_code == 200
-    assert client.get(first_url).status_code == 401
+    assert download_media(client, first_url).status_code == 401
     login_now()
-    assert client.get(first_url).status_code == 401
-    fresh_url = post(client, f"/media/{attachment}/access-url", {}, 200)["url"]
-    own_attachment_url = post(client, f"/media/{own_attachment}/access-url", {}, 200)["url"]
-    photo_url = post(client, f"/media/{shared_photo}/access-url", {}, 200)["url"]
+    assert download_media(client, first_url).status_code == 403
+    fresh_url = post(client, f"/media/{attachment}/access-url", {}, 200)
+    own_attachment_url = post(client, f"/media/{own_attachment}/access-url", {}, 200)
+    photo_url = post(client, f"/media/{shared_photo}/access-url", {}, 200)
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
         c.execute(
             "UPDATE iam.user_station_scopes SET valid_until=now()+interval '100 milliseconds' WHERE user_id=%s AND station_id=%s AND valid_until IS NULL",
             (admin_id, I["station_id"]),
         )
     time.sleep(0.2)
-    assert client.get(fresh_url).status_code in {403, 404}
-    assert client.get(own_attachment_url).status_code in {403, 404}
-    assert client.get(photo_url).status_code == 200
+    assert download_media(client, fresh_url).status_code in {403, 404}
+    assert download_media(client, own_attachment_url).status_code in {403, 404}
+    assert download_media(client, photo_url).status_code == 200
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
         c.execute(
             "INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",
@@ -2641,20 +2645,20 @@ def test_private_iam_url_rechecks_cookie_session_account_and_station_scope(datab
                 "91000000-0000-4000-8000-000000000002",
             ),
         )
-    assert client.get(photo_url).status_code == 403
+    assert download_media(client, photo_url).status_code == 403
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
         c.execute("UPDATE iam.admin_users SET status='DISABLED' WHERE user_id=%s", (admin_id,))
-    assert client.get(photo_url).status_code in {401, 403}
+    assert download_media(client, photo_url).status_code in {401, 403}
     # 农户会话的原件也实时检查业务身份ACTIVE，而非仅检查成员/会话期限。
     scoped, scoped_membership = scoped_client(database, tmp_path, u)
     own = upload(scoped, image.getvalue())
-    own_url = post(scoped, f"/media/{own}/access-url", {}, 200)["url"]
+    own_url = post(scoped, f"/media/{own}/access-url", {}, 200)
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
         c.execute(
             "UPDATE farm.business_users SET status='DISABLED' WHERE user_id=(SELECT user_id FROM farm.company_memberships WHERE membership_id=%s)",
             (scoped_membership,),
         )
-    assert scoped.get(own_url).status_code == 401
+    assert download_media(scoped, own_url).status_code == 401
 
 
 def test_iot_advice_reads_approved_exact_review_and_excludes_pending(database, tmp_path, clients):
@@ -2803,16 +2807,16 @@ def test_task_file_read_rechecks_function_input_acl_and_preserves_real_photo_use
                 (I["organization_id"], actor_id, uuid4(), source, output),
             ).fetchone()[0]
         path = f"/counting-jobs/{job_id}"
-    link = post(actor, f"/media/{output}/access-url", {}, 200)["url"]
-    assert actor.get(link).status_code == 200
+    link = post(actor, f"/media/{output}/access-url", {}, 200)
+    assert download_media(actor, link).status_code == 200
     post_permission(clients["admin"], member, 1, [{"permission_code": kind + ".read", "allowed": False}])
     assert actor.get(ORG_PATH + path).status_code == 403
     assert actor.post(ORG_PATH + f"/media/{output}/access-url", json={}).status_code == 403
-    assert actor.get(link).status_code == 403
+    assert download_media(actor, link).status_code == 403
     assert actor.post(ORG_PATH + f"/media/{source}/access-url", json={}).status_code == 403
     # 合法公司照片读取用途不因该文件曾被某工具使用而撤销。
-    shared = post(actor, f"/media/{photo_asset}/access-url", {}, 200)["url"]
-    assert actor.get(shared).status_code == 200
+    shared = post(actor, f"/media/{photo_asset}/access-url", {}, 200)
+    assert download_media(actor, shared).status_code == 200
     if kind == "documents":
         # create与read分别授权；服务端处理本任务输入不借给普通下载read权限。
         new_source = upload(actor, image.getvalue())
