@@ -2192,6 +2192,51 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
     def photo_create(request: Request, organization_id: UUID, body: m.PhotoCreate):
         return run(request, organization_id, lambda tx: media.create_photo(tx, body), True, 201)
 
+    @router.get(ORG_PATH + "/photo-assignment-units")
+    def photo_assignment_units(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("photos.rearchive")
+            scope, params = tx.scope_sql("unit", "u")
+            rows = tx.page(
+                f"""SELECT u.unit_id,u.code,u.name,u.station_id,s.name AS station_name,u.group_id,
+                    g.name AS group_name,u.unit_type,u.status,t.business_timezone
+                FROM farm.production_units u
+                JOIN iot.stations s ON s.station_id=u.station_id AND s.organization_id=u.organization_id
+                JOIN farm.management_groups g ON g.group_id=u.group_id AND g.organization_id=u.organization_id
+                LEFT JOIN farm.site_settings t ON t.station_id=u.station_id
+                    AND t.organization_id=u.organization_id
+                WHERE u.organization_id=%s AND ({scope}) ORDER BY u.unit_id""",
+                (tx.org, *params), id_key="unit_id",
+            )
+            fields = {"unit_id", "code", "name", "station_id", "station_name", "group_id", "group_name",
+                      "unit_type", "status", "business_timezone"}
+            mandatory = fields - {"code", "business_timezone"}
+            if any(set(row) != fields or any(row[key] is None for key in mandatory) for row in rows):
+                fail("RESPONSE_INVALID", "照片归档塘口选项未完整读取，请重试", 503)
+            return items(rows)
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photo-assignment-options")
+    def photo_assignment_options(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("photos.rearchive")
+            tx.resource("unit", unit_id, True)
+            rows = tx.page(
+                """SELECT cycle_id,opened_at,closed_at,state FROM farm.unit_cycles
+                WHERE organization_id=%s AND unit_id=%s ORDER BY cycle_id""",
+                (tx.org, unit_id), id_key="cycle_id",
+            )
+            fields = {"cycle_id", "opened_at", "closed_at", "state"}
+            if any(set(row) != fields or any(row[key] is None for key in fields - {"closed_at"})
+                   for row in rows):
+                fail("RESPONSE_INVALID", "照片归档轮次选项未完整读取，请重试", 503)
+            return items(rows)
+
+        return run(request, organization_id, get)
+
     @router.get(ORG_PATH + "/photos")
     def photos(
         request: Request,

@@ -59,7 +59,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
                 pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 221
+    assert len(expected) == 223
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
@@ -81,6 +81,16 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
 ])
 def test_unknown_methods_paths_and_test_login_are_not_proxied(method, path):
     assert not allowed(method, path)
+
+
+@pytest.mark.parametrize("resource", ["photo-assignment-units", "photo-assignment-options"])
+def test_photo_assignment_metadata_has_only_its_exact_get_proxy_route(resource):
+    path = f"/api/iot/farm/v1/organizations/{uuid4()}/{resource}"
+    assert allowed("GET", path)
+    for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]:
+        assert not allowed(method, path)
+    for invalid in [path + "/", path + "/extra", path + "-extra", path.replace("/organizations/", "/companies/")]:
+        assert not allowed("GET", invalid)
 
 
 def test_download_map_matches_real_nonsecret_url_and_keeps_grant_out_of_uri():

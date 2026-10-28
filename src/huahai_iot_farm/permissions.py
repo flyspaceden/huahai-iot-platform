@@ -376,6 +376,8 @@ def route_permission(path, method):
         return "inventory.read" if not write else None
     if resource == "material-allocations":
         return "allocations.create" if write else "inventory.read"
+    if resource in {"photo-assignment-options", "photo-assignment-units"}:
+        return "photos.rearchive"
     if resource == "photos":
         return "photos." + (
             "submit"
