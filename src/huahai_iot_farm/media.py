@@ -331,6 +331,32 @@ def cycle_date_context(tx, photo):
     }
 
 
+def assignment_states(value):
+    if value in {None, ""}:
+        return None
+    if value == "ASSIGNED":
+        return ["UNIT_ONLY", "UNIT_CYCLE"]
+    if value not in {"UNASSIGNED", "UNIT_ONLY", "UNIT_CYCLE", "RETRACTED"}:
+        fail("VALIDATION_FAILED", "照片归档筛选无效，请重新选择", 422)
+    return [value]
+
+
+def cycles_at(tx, unit_id, when):
+    return tx.all(
+        """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
+        AND state<>'VOIDED' AND opened_at<=%s AND (closed_at IS NULL OR closed_at>=%s)""",
+        (tx.org, unit_id, when, when),
+    )
+
+
+def unresolved_cycle_dates(tx, unit_id):
+    return bool(tx.all(
+        """SELECT cycle_id FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
+        AND state<>'VOIDED' AND (state='CONFLICT' OR cardinality(date_issue_codes)>0) LIMIT 1""",
+        (tx.org, unit_id),
+    ))
+
+
 def assign(
     tx,
     photo,
@@ -350,7 +376,15 @@ def assign(
         if photo.get("current_assignment_id")
         else None
     )
-    if old and old["method"] == "MANUAL" and not manual:
+    resolve_unit_only = bool(
+        old and old["state"] == "UNIT_ONLY" and revision_id is not None and unit_id and not cycle_id
+    )
+    if resolve_unit_only and not manual and str(unit_id) != str(old["unit_id"]):
+        fail("SCOPE_FORBIDDEN", "拍摄时间更正只能重新判断照片原来的塘口", 403)
+    if old and old["method"] == "MANUAL" and not manual and not resolve_unit_only:
+        return old
+    if old and old["state"] == "UNIT_ONLY" and not manual and revision_id is None:
+        # 后补养殖轮次不能改写已经确认的空塘照片。
         return old
     if (
         old
@@ -364,6 +398,8 @@ def assign(
         return old
     geometry = None
     target = None
+    target_unit = None
+    pending_reason = None
     state = "UNASSIGNED"
     when = photo["capture_at"]
     if manual and unit_id and cycle_id:
@@ -375,6 +411,29 @@ def assign(
         if target["state"] in {"CONFLICT", "VOIDED"}:
             fail("VERSION_CONFLICT", "所选轮次存在关闭冲突", 409)
         state = "UNIT_CYCLE"
+    elif unit_id and (manual or resolve_unit_only):
+        target_unit = tx.resource("unit", unit_id, True) if manual else old
+        reliable_time = when and photo.get("time_source") in {"DEVICE", "EXIF", "USER_REPORTED"}
+        if resolve_unit_only:
+            cycles = cycles_at(tx, unit_id, when) if reliable_time else []
+            if not reliable_time:
+                pending_reason = "拍摄时间依据不明确，暂不能确定轮次"
+            elif len(cycles) == 1 and cycles[0]["state"] != "CONFLICT":
+                target, state = cycles[0], "UNIT_CYCLE"
+            elif cycles:
+                pending_reason = "拍摄时点存在多个或冲突轮次，已保留更正，请核对归属"
+            elif unresolved_cycle_dates(tx, unit_id):
+                pending_reason = "塘口轮次日期存在矛盾，暂不能确认空塘"
+            else:
+                state = "UNIT_ONLY"
+        else:
+            if not reliable_time:
+                fail("VALIDATION_FAILED", "请先补充可靠的拍摄时间，再将照片归到空塘", 422)
+            if unresolved_cycle_dates(tx, unit_id):
+                fail("VERSION_CONFLICT", "塘口轮次日期存在矛盾，暂不能确认空塘，请先核对轮次", 409)
+            if cycles_at(tx, unit_id, when):
+                fail("VALIDATION_FAILED", "拍摄时点已有养殖轮次，请选择对应轮次", 422)
+            state = "UNIT_ONLY"
     elif (
         not manual
         and when
@@ -394,14 +453,17 @@ def assign(
         if len(matches) == 1:
             # 自动归档按公司内确定事实；不借归属授予塘业务数据的读取权限。
             geometry = matches[0]
-            cycles = tx.all(
-                """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
-                AND state<>'VOIDED' AND opened_at<=%s AND (closed_at IS NULL OR closed_at>=%s)""",
-                (tx.org, geometry["unit_id"], when, when),
-            )
+            cycles = cycles_at(tx, geometry["unit_id"], when)
             if len(cycles) == 1 and cycles[0]["state"] != "CONFLICT":
                 target = cycles[0]
                 state = "UNIT_CYCLE"
+            elif not cycles and photo.get("time_source") in {"DEVICE", "EXIF", "USER_REPORTED"}:
+                if not unresolved_cycle_dates(tx, geometry["unit_id"]):
+                    state = "UNIT_ONLY"
+                else:
+                    pending_reason = "塘口轮次日期存在矛盾，暂不能确认空塘"
+            elif not cycles:
+                pending_reason = "拍摄时间依据不明确，暂不能确认空塘"
     if old and not manual and revision_id is None:
         old_batches = {
             str(r["batch_id"])
@@ -421,6 +483,8 @@ def assign(
         ):
             return old
     version = (old["assignment_version"] if old else 0) + 1
+    unit_context = target or target_unit or geometry
+    manual_history = manual or (resolve_unit_only and old["method"] == "MANUAL")
     result = tx.insert(
         "photo_assignment_revisions",
         {
@@ -428,23 +492,23 @@ def assign(
             "photo_id": photo["photo_id"],
             "revision_id": revision_id,
             "assignment_version": version,
-            "station_id": (
-                target["station_id"] if target else geometry.get("station_id") if geometry else None
-            ),
-            "unit_id": target["unit_id"] if target else geometry["unit_id"] if geometry else None,
+            "station_id": unit_context["station_id"] if unit_context else None,
+            "unit_id": unit_context["unit_id"] if unit_context else None,
             "cycle_id": target["cycle_id"] if target else None,
             "state": state,
-            "method": "MANUAL" if manual else "AUTO",
+            "method": "MANUAL" if manual_history else "AUTO",
             "geometry_version_id": geometry["geometry_id"] if geometry else None,
-            "rule_version": "unique-polygon-precision-coordinates-v2",
-            "reason": reason or (
+            "rule_version": "unique-polygon-precision-coordinates-v3-unit-only",
+            "reason": pending_reason or reason or (
                 "位置及轮次唯一匹配"
                 if target
+                else "拍摄时点为空塘，仅关联塘口，不关联以后新建轮次"
+                if state == "UNIT_ONLY"
                 else "塘已确认，轮次待确定"
                 if geometry
                 else "缺少明确的唯一位置或轮次依据"
             ),
-            "created_by": tx.actor if manual else None,
+            "created_by": tx.actor if manual_history else None,
         },
     )
     tx.execute(
@@ -521,8 +585,8 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
             tx.require("photos.rearchive")
         if changes_assignment and photo["assignment_version"] != body.expected_assignment_version:
             fail("VERSION_CONFLICT", "照片归属已有新版", 409)
-        if changes_assignment and not body.clear_assignment and (not body.unit_id or not body.cycle_id):
-            fail("VALIDATION_FAILED", "手工归属必须指定塘及塘期", 422)
+        if changes_assignment and not body.clear_assignment and not body.unit_id:
+            fail("VALIDATION_FAILED", "手工归属必须指定塘口", 422)
         record_id, revision = tx.new_revision(
             "PHOTO",
             old["occurred_at"],
@@ -561,9 +625,15 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
         )
         response = tx.finish(record_id, revision)
         if metadata_changed and not changes_assignment:
+            known_pond = (
+                photo["unit_id"]
+                if photo.get("assignment_state") == "UNIT_ONLY" and "capture_at" in body.model_fields_set
+                else None
+            )
             assign(
                 tx,
                 updated,
+                unit_id=known_pond,
                 revision_id=revision["revision_id"],
                 reason="采集信息更正后重新匹配",
                 capture_date_cause=capture_date_cause,
@@ -830,7 +900,7 @@ def retry_auto_archive(tx):
         JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
         JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
         JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
-        WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.method='AUTO'
+        WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.method='AUTO' AND a.state<>'UNIT_ONLY'
         AND NOT EXISTS(SELECT 1 FROM farm.unit_cycles old_cycle WHERE old_cycle.cycle_id=a.cycle_id AND old_cycle.state='VOIDED')""",
         (tx.org,),
     )

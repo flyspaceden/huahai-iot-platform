@@ -2203,6 +2203,7 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
         capture_to: datetime | None = None,
         capture_date: str | None = None,
     ):
+        states = media.assignment_states(assignment_state)
         capture_date = photo_dates.validate_filter(capture_date)
         if category_code and category_code not in {"NORMAL", "ABNORMAL", "FEED", "MORTALITY", "OTHER"}:
             fail("VALIDATION_FAILED", "照片类别无效", 422)
@@ -2219,7 +2220,7 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
                 JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
                 LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
-                WHERE p.organization_id=%s AND (%s::text IS NULL OR a.state=%s)
+                WHERE p.organization_id=%s AND (%s::text[] IS NULL OR a.state=ANY(%s::text[]))
                 AND (%s::uuid IS NULL OR a.unit_id=%s) AND (%s::text IS NULL OR c.category_code=%s)
                 AND (%s::timestamptz IS NULL OR c.effective_capture_at>=%s)
                 AND (%s::timestamptz IS NULL OR c.effective_capture_at<=%s)
@@ -2228,8 +2229,8 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 ORDER BY p.capture_at DESC NULLS LAST LIMIT 200""",
                 (
                     tx.org,
-                    assignment_state,
-                    assignment_state,
+                    states,
+                    states,
                     unit_id,
                     unit_id,
                     category_code,
@@ -2260,10 +2261,10 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 JOIN farm.photo_content_revisions c ON c.revision_id=(SELECT current_revision_id FROM farm.business_records WHERE record_id=p.record_id)
                 JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
                 LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
-                WHERE p.organization_id=%s AND (%s::text IS NULL OR a.state=%s)
+                WHERE p.organization_id=%s AND (%s::text[] IS NULL OR a.state=ANY(%s::text[]))
                 AND (%s::uuid IS NULL OR a.unit_id=%s) AND (%s::text IS NULL OR c.category_code=%s)
                 ORDER BY fd.capture_local_date DESC NULLS LAST LIMIT 10001""",
-                (tx.org, assignment_state, assignment_state, unit_id, unit_id, category_code, category_code),
+                (tx.org, states, states, unit_id, unit_id, category_code, category_code),
             )
             if len(dates) > 10000:
                 fail("PHOTO_DATE_DIRECTORY_TOO_LARGE", "拍摄日期超过目录上限，请按单元缩小范围", 422)
