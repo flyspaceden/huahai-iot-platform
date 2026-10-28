@@ -84,5 +84,5 @@ it('expires the screen summary when evidence expires before the evaluation times
  expect(screen.getByText('旧风险摘要')).toBeInTheDocument()
  act(()=>vi.advanceTimersByTime(6000))
  expect(screen.queryByText('旧风险摘要')).not.toBeInTheDocument()
- expect(screen.getByText('等待当前基地有效环境分析')).toBeInTheDocument()
+ expect(screen.getByText('浏览病原知识与风险依据')).toBeInTheDocument()
 })
