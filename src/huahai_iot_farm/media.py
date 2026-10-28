@@ -357,6 +357,21 @@ def unresolved_cycle_dates(tx, unit_id):
     ))
 
 
+def unit_only_origin(tx, photo_id, assignment):
+    state = assignment.get("assignment_state") or assignment.get("state")
+    if state == "UNIT_ONLY":
+        return True
+    if state != "UNASSIGNED" or assignment.get("unit_id") is None:
+        return False
+    previous = tx.one(
+        """SELECT state FROM farm.photo_assignment_revisions
+        WHERE organization_id=%s AND photo_id=%s AND assignment_version<%s
+        AND state IN ('UNIT_ONLY','UNIT_CYCLE') ORDER BY assignment_version DESC LIMIT 1""",
+        (tx.org, photo_id, assignment["assignment_version"]),
+    )
+    return bool(previous and previous["state"] == "UNIT_ONLY")
+
+
 def assign(
     tx,
     photo,
@@ -377,14 +392,15 @@ def assign(
         else None
     )
     resolve_unit_only = bool(
-        old and old["state"] == "UNIT_ONLY" and revision_id is not None and unit_id and not cycle_id
+        old and revision_id is not None and unit_id and not cycle_id
+        and unit_only_origin(tx, photo["photo_id"], old)
     )
     if resolve_unit_only and not manual and str(unit_id) != str(old["unit_id"]):
         fail("SCOPE_FORBIDDEN", "拍摄时间更正只能重新判断照片原来的塘口", 403)
     if old and old["method"] == "MANUAL" and not manual and not resolve_unit_only:
         return old
     if old and old["state"] == "UNIT_ONLY" and not manual and revision_id is None:
-        # 后补养殖轮次不能改写已经确认的空塘照片。
+        # 后补养殖轮次不能改写已经确认的仅归塘照片。
         return old
     if (
         old
@@ -414,7 +430,9 @@ def assign(
     elif unit_id and (manual or resolve_unit_only):
         target_unit = tx.resource("unit", unit_id, True) if manual else old
         reliable_time = when and photo.get("time_source") in {"DEVICE", "EXIF", "USER_REPORTED"}
-        if resolve_unit_only:
+        if when is None:
+            state = "UNIT_ONLY"
+        elif resolve_unit_only:
             cycles = cycles_at(tx, unit_id, when) if reliable_time else []
             if not reliable_time:
                 pending_reason = "拍摄时间依据不明确，暂不能确定轮次"
@@ -423,14 +441,14 @@ def assign(
             elif cycles:
                 pending_reason = "拍摄时点存在多个或冲突轮次，已保留更正，请核对归属"
             elif unresolved_cycle_dates(tx, unit_id):
-                pending_reason = "塘口轮次日期存在矛盾，暂不能确认空塘"
+                pending_reason = "塘口轮次日期存在矛盾，暂不能确定轮次归属"
             else:
                 state = "UNIT_ONLY"
         else:
             if not reliable_time:
-                fail("VALIDATION_FAILED", "请先补充可靠的拍摄时间，再将照片归到空塘", 422)
+                fail("VALIDATION_FAILED", "请先补充可靠的拍摄时间，再将照片仅归到塘口", 422)
             if unresolved_cycle_dates(tx, unit_id):
-                fail("VERSION_CONFLICT", "塘口轮次日期存在矛盾，暂不能确认空塘，请先核对轮次", 409)
+                fail("VERSION_CONFLICT", "塘口轮次日期存在矛盾，暂不能确定轮次归属，请先核对轮次", 409)
             if cycles_at(tx, unit_id, when):
                 fail("VALIDATION_FAILED", "拍摄时点已有养殖轮次，请选择对应轮次", 422)
             state = "UNIT_ONLY"
@@ -461,9 +479,9 @@ def assign(
                 if not unresolved_cycle_dates(tx, geometry["unit_id"]):
                     state = "UNIT_ONLY"
                 else:
-                    pending_reason = "塘口轮次日期存在矛盾，暂不能确认空塘"
+                    pending_reason = "塘口轮次日期存在矛盾，暂不能确定轮次归属"
             elif not cycles:
-                pending_reason = "拍摄时间依据不明确，暂不能确认空塘"
+                pending_reason = "拍摄时间依据不明确，暂不能确定轮次归属"
     if old and not manual and revision_id is None:
         old_batches = {
             str(r["batch_id"])
@@ -502,7 +520,7 @@ def assign(
             "reason": pending_reason or reason or (
                 "位置及轮次唯一匹配"
                 if target
-                else "拍摄时点为空塘，仅关联塘口，不关联以后新建轮次"
+                else "已确认所属塘，未关联养殖轮次"
                 if state == "UNIT_ONLY"
                 else "塘已确认，轮次待确定"
                 if geometry
@@ -627,7 +645,7 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
         if metadata_changed and not changes_assignment:
             known_pond = (
                 photo["unit_id"]
-                if photo.get("assignment_state") == "UNIT_ONLY" and "capture_at" in body.model_fields_set
+                if "capture_at" in body.model_fields_set and unit_only_origin(tx, photo_id, photo)
                 else None
             )
             assign(
