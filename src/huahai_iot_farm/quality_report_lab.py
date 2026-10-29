@@ -1,6 +1,6 @@
 """样本日期、资料关联和逐样本对照；关联不等于整塘/整批保证。"""
 
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .quality_report_analysis import compare_lab, instant
@@ -15,6 +15,26 @@ def sample_day(sample, zone):
         return instant(sample["sampled_at"]).astimezone(ZoneInfo(zone)).date().isoformat()
     except (ValueError, TypeError, ZoneInfoNotFoundError):
         return None
+
+
+def sample_overlaps_report(sample, report):
+    """阶段更正版只接纳原范围可定位的新资料，不为未知日期猜时间。"""
+    if sample.get("sampled_at"):
+        return instant(report["time_from"]) <= instant(sample["sampled_at"]) < instant(report["time_to"])
+    if sample.get("sample_date"):
+        zone = ZoneInfo(report["time_zone"])
+        first = instant(report["time_from"]).astimezone(zone).date().isoformat()
+        last = (instant(report["time_to"]) - timedelta(microseconds=1)).astimezone(zone).date().isoformat()
+        return first <= str(sample["sample_date"]) <= last
+    return False
+
+
+def date_only_fully_in_report(sample, report):
+    day = date.fromisoformat(str(sample["sample_date"]))
+    zone = ZoneInfo(report["time_zone"])
+    first = datetime.combine(day, time.min, zone)
+    last = datetime.combine(day + timedelta(days=1), time.min, zone)
+    return instant(report["time_from"]) <= first and last <= instant(report["time_to"])
 
 
 def declared_batch(document, report):
@@ -61,6 +81,10 @@ def document_view(document, report):
         )
     if declared_batch(document, report) and relation == "AFTER_CULTURE_PERIOD":
         note = "结批后补充检测，仅代表所列样本及上传者关联，不保证整批"
+    if report.get("period_correction_only"):
+        relation = relation.replace("CULTURE_PERIOD", "REPORT_WINDOW")
+        if relation in {"BEFORE_REPORT_WINDOW", "AFTER_REPORT_WINDOW"}:
+            note = "原报告已引用的区间外补充资料；批次仍在养，仅代表所列样本，不作为原区间质量结论"
     return {
         "document_id": document["document_id"],
         "document_version": document["version"],
@@ -109,7 +133,15 @@ def summarize(documents, report, standards, uncertain_ids=(), future_ids=()):
             if future:
                 compared.update(reason="采样时间晚于资料截止，不能据此判定已发生的样本结果")
             sample_outcome, sample_reason = compared["outcome"], compared["reason"]
-            if view["subject_scope"] in {"POND_CONTEXT_SAMPLE", "BATCH_CONTEXT_SAMPLE"}:
+            if (
+                view["subject_scope"] in {"POND_CONTEXT_SAMPLE", "BATCH_CONTEXT_SAMPLE"}
+                or report.get("period_correction_only")
+                and view["sampling_period_relation"]
+                in {
+                    "BEFORE_REPORT_WINDOW",
+                    "AFTER_REPORT_WINDOW",
+                }
+            ):
                 compared.update(outcome="INSUFFICIENT", reason=view["scope_note"])
             elif str(document["document_id"]) in uncertain_ids:
                 compared.update(outcome="INSUFFICIENT", reason="采样日期未知或仅日期不足以证明落在报告区间")

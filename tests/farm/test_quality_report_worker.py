@@ -333,3 +333,65 @@ def test_rejected_cache_still_identifies_this_versions_validated_evidence_hash()
     assert value["state"] == "REJECTED" and value["items"] == []
     assert worker.llm.evidence_input(value["evidence"])[1] == value["input_sha256"]
     assert tx.row["llm_result"]["input_sha256"] == "b" * 64
+
+
+def test_environment_only_evidence_is_real_context_not_pond_water_or_invented_rain_total():
+    snapshot = evidence()
+    snapshot["summary"]["production"]["records"] = 0
+    snapshot["summary"]["issues"] = [{"message": "没有有效塘口水质采样"}]
+    snapshot["summary"]["weather"] = {
+        "observed": {
+            "valid_samples": 2,
+            "stations": [
+                {
+                    "station_id": "base",
+                    "station_name": "基地甲",
+                    "channels": [
+                        {
+                            "key": "co2",
+                            "label": "二氧化碳",
+                            "unit": "ppm",
+                            "statistic_kind": "SAMPLE_VALUES",
+                            "minimum": "400",
+                            "maximum": "500",
+                            "mean": "450",
+                            "range": "100",
+                        },
+                        {
+                            "key": "rain",
+                            "label": "雨量",
+                            "unit": "mm",
+                            "statistic_kind": "RAW_LAST_ONLY",
+                            "last_value": "8",
+                            "mean": "999",
+                            "range": "999",
+                        },
+                    ],
+                }
+            ],
+        }
+    }
+    called = []
+    provider = SimpleNamespace(analyze=lambda values: called.append(values) or {"items": []})
+    tx = Store({"llm_attempted_at": None, "llm_result": None})
+    value = worker._interpret(
+        service_for(tx, provider), "actor", "org", {"job_id": "job", "lease_token": "token"}, snapshot, None
+    )
+    assert value["state"] == "READY" and len(called) == 1
+    environmental = [row for row in value["evidence"] if row["id"].startswith("weather-observed:")]
+    assert len(environmental) == 5 and all("非塘水质" in row["label"] for row in environmental)
+    rain = [row for row in environmental if ":rain:" in row["id"]]
+    assert len(rain) == 1 and rain[0]["value"] == "8" and rain[0]["id"].endswith(":last_value")
+    assert snapshot["summary"]["monitoring"]["valid_samples"] == 0
+    assert snapshot["summary"]["issues"] == [{"message": "没有有效塘口水质采样"}]
+    assert worker.llm.evidence_input(value["evidence"])[1] == value["input_sha256"]
+
+
+def test_invalid_environment_samples_do_not_make_empty_report_callable():
+    snapshot = evidence()
+    snapshot["summary"]["production"]["records"] = 0
+    snapshot["summary"]["weather"] = {"observed": {"sample_count": 10, "valid_samples": 0, "stations": []}}
+    tx = Store({})
+    provider = SimpleNamespace(analyze=lambda _: pytest.fail("待核气象样本不应触发空报告模型调用"))
+    result = worker._interpret(service_for(tx, provider), "actor", "org", {}, snapshot, None)
+    assert result["state"] == "NO_DATA" and tx.updates == []

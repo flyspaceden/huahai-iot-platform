@@ -263,6 +263,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_point_metadata(uuid,timestamp with time zone)",
             "farm.queue_quality_report(uuid,text)", "farm.quality_report_point_context(uuid,uuid)",
             "farm.quality_report_channel_rows(uuid,uuid,uuid,bigint,bigint)",
+            "farm.quality_report_weather_rows(uuid,uuid,uuid,bigint,bigint,bigint)",
+            "farm.environment_source_point_options(uuid)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

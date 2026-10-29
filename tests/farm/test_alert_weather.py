@@ -64,7 +64,7 @@ class Tx:
             return self.request
         if "FROM farm.alert_weather_batches" in sql:
             return self.batch
-        if "alert_weather_point_options" in sql:
+        if "environment_source_point_options" in sql:
             return {"items": []}
         return None
 
@@ -116,6 +116,18 @@ def test_forecast_binding_requires_matching_real_location_proof(tx):
     with pytest.raises(FarmError) as error:
         w.save(tx, STATION, body, {**PROOF, "latitude": 0})
     assert error.value.code == "DEPENDENCY_NOT_READY" and not tx.writes
+
+
+def test_unlisted_environment_point_cannot_be_saved_or_audited(tx):
+    body = w.SourceSave(
+        client_command_id=uuid4(),
+        expected_version=1,
+        observed_point_ids=[uuid4()],
+        reason="仅本地验证拒绝范围",
+    )
+    with pytest.raises(FarmError, match="本基地已接通的环境测点") as error:
+        w.save(tx, STATION, body, None)
+    assert error.value.status == 422 and not tx.writes
 
 
 def test_refresh_claim_prevents_concurrent_or_unknown_result_duplicate_external_call(tx):

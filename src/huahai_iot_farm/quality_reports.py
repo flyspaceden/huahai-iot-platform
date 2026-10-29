@@ -218,7 +218,41 @@ station_id=%s""",
         fail("DEPENDENCY_NOT_READY", "该批次尚未结束，结束后自动生成首次批次报告", 409)
     from .quality_report_facts import batch_arrivals, current_sources
 
-    arrivals, _ = batch_arrivals(current_sources(tx), body.batch_id)
+    source_rows = current_sources(tx)
+    if batch["status"] == "ACTIVE":
+        frozen = tx.one(
+            """SELECT v.unit_ids,v.payload FROM farm.quality_report_versions v
+            JOIN farm.quality_reports r USING(organization_id,report_id)
+            WHERE r.organization_id=%s AND r.report_id=%s AND v.version=r.latest_version""",
+            (tx.org, old["report_id"]),
+        )
+        if not frozen:
+            fail("DEPENDENCY_NOT_READY", "批次仍在养殖，结批后生成完整报告；期间可生成塘口时段报告", 409)
+        from .quality_report_analysis import instant
+
+        fixed = frozen["payload"]
+        end = instant(fixed["time_to"])
+        arrivals, _ = batch_arrivals(
+            [row for row in source_rows if instant(row["occurred_at"]) < end], body.batch_id
+        )
+        original_units = {str(identity): identity for identity in frozen["unit_ids"]}
+        original_units.update({identity: UUID(identity) for identity in arrivals})
+        ids = sorted(original_units.values(), key=str)
+        if not trusted:
+            unit_scope(tx, ids, read=read)
+        return {
+            "report_type": "BATCH",
+            "unit_id": None,
+            "batch_id": body.batch_id,
+            "unit_ids": ids,
+            "title": batch["batch_code"] + "批次报告",
+            **{key: fixed[key] for key in ("date_from", "date_to", "time_zone")},
+            "time_from": instant(fixed["time_from"]),
+            "time_to": end,
+        }
+    if batch["status"] != "COMPLETED":
+        fail("DEPENDENCY_NOT_READY", "批次尚未结束或原关联已作废，不能生成完整批次报告", 409)
+    arrivals, _ = batch_arrivals(source_rows, body.batch_id)
     if not arrivals:
         fail("DEPENDENCY_NOT_READY", "批次实际放养来源不足，不能猜测开始日期", 409)
     setting = tx.one(
@@ -234,7 +268,7 @@ USING(cycle_id)
         c.state<>'VOIDED'""",
         (tx.org, body.batch_id),
     )["closed_at"]
-    start, end = min(arrivals.values()), closed if batch["status"] == "COMPLETED" else now
+    start, end = min(arrivals.values()), closed
     if not end or start >= end:
         fail("DEPENDENCY_NOT_READY", "批次结束时间不足或矛盾", 409)
     try:
@@ -250,7 +284,7 @@ USING(cycle_id)
         "date_from": start.astimezone(zone).date(),
         "date_to": end.astimezone(zone).date(),
         "time_from": start,
-        "time_to": end + timedelta(microseconds=1) if batch["status"] == "COMPLETED" else end,
+        "time_to": end + timedelta(microseconds=1),
         "time_zone": setting["business_timezone"],
     }
 
@@ -364,6 +398,10 @@ report_id=%s ORDER BY created_at DESC,job_id DESC LIMIT 1""",
         else "CURRENT",
         update_error=job["error"] if job and job["status"] == "FAILED" else "",
     )
+    if row["report_type"] == "BATCH":
+        batch = tx.one("SELECT status FROM iot.production_batches WHERE batch_id=%s", (row["batch_id"],))
+        result["batch_status"] = batch["status"] if batch else None
+        result["awaiting_batch_completion"] = bool(batch and batch["status"] == "ACTIVE")
     return result
 
 

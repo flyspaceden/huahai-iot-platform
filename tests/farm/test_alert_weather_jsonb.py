@@ -36,6 +36,9 @@ def test_weather_source_history_jsonb_uses_real_driver_and_preserves_sql_null(mo
         def require(self, code):
             assert code == "iot.weather.configure"
 
+        def permissions(self):
+            return {"iot.weather.configure"}
+
         def resource(self, kind, identity):
             assert kind == "station" and identity == station_id
             return station
@@ -44,10 +47,14 @@ def test_weather_source_history_jsonb_uses_real_driver_and_preserves_sql_null(mo
             pass
 
         def one(self, sql, params=()):
-            if "farm.alert_weather_point_options(" in sql:
-                return {"items": [{"point_id": str(point_id)}]}
+            if "farm.environment_source_point_options(" in sql:
+                return {
+                    "items": [
+                        {"point_id": str(point_id), "name": "独立二氧化碳测点", "metric_codes": [41107]}
+                    ]
+                }
             if sql.startswith("SELECT * FROM farm.alert_weather_sources"):
-                return None
+                return getattr(self, "source", None)
             assert sql.startswith("INSERT INTO farm.alert_weather_sources")
             loader = JsonbLoader(3802)
             self.source = {
@@ -96,3 +103,8 @@ def test_weather_source_history_jsonb_uses_real_driver_and_preserves_sql_null(mo
     assert result["provider"] is None and result["review_status"] == "NONE"
     assert tx.source == tx.original
     assert station["latitude"] is None and station["longitude"] is None
+    selected = weather.sources(tx, station_id)
+    assert selected["point_options"] == [
+        {"point_id": str(point_id), "name": "独立二氧化碳测点", "metric_codes": [41107]}
+    ]
+    assert selected["observed"]["point_ids"] == [point_id]

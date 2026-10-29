@@ -1,4 +1,4 @@
-"""候选：已配置九项气象家族的全量实测归档/统计；尚未接入运行服务。"""
+"""已配置气象来源测点的受治理环境参数；全量归档，不扩散塘水质。"""
 
 import gzip
 import hashlib
@@ -7,21 +7,71 @@ import os
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
+
+from huahai_iot.metrics import METRIC_REGISTRY
 
 from .quality_report_analysis import SamplingAnalysis, instant, number
 from .quality_report_facts import _stream, epoch_ms_ceil
 from .repository import fail, serializable
 
-WEATHER_CODES = frozenset({41101, 41102, 41103, 41104, 41105, 41115, 41116, 41117, 41120})
-LINEAR_CODES = frozenset({41101, 41102, 41103, 41104, 41105, 41120})
+ENVIRONMENT_CODES = frozenset(
+    {41101, 41102, 41103, 41104, 41105, 41107, 41108, 41111, 41112, 41115, 41116, 41117, 41118, 41119, 41120}
+)
+LINEAR_CODES = ENVIRONMENT_CODES - {41115, 41116, 41117, 41118, 41119}
 RAW_NOTES = {
     41115: "保留方向原值及最后有效值，未计算圆周均值或方向振幅",
     41116: "保留风力等级原值及最后有效等级，不将等级均值换算为风速",
     41117: "雨量累计、增量及清零周期未明确；保留原值，不计算时段总雨量",
+    41118: "保留分贝原值及最后有效值，未计算等效声级或噪声暴露量",
+    41119: "保留罗盘角度原值及最后有效值，未计算圆周均值或方向振幅",
 }
+RAW_DEFAULT_NOTE = "该新增环境指标尚未指定汇总口径，保留原值及最后有效值，不猜测均值或振幅"
+EXECUTION_KEYS = frozenset(
+    {"measurement_object", "measurement_basis", "source_family", "wire_schema", "decoder"}
+)
+
+
+def _metric_policy(frame, context):
+    code = frame.get("metric_code")
+    if type(code) is int and code in ENVIRONMENT_CODES and frame.get("unit") == METRIC_REGISTRY[code].unit:
+        return "CANONICAL_ENVIRONMENT", None
+    proof = context.get("metric_governance")
+    contract = proof.get("execution_contract") if isinstance(proof, dict) else None
+    if (
+        type(code) is not int
+        or not 40000 <= code <= 49999
+        or code in METRIC_REGISTRY
+        or not isinstance(proof, dict)
+        or proof.get("code") != code
+        or proof.get("unit") != frame.get("unit")
+        or proof.get("value_type") != "NUMBER"
+        or not isinstance(frame.get("unit"), str)
+        or not frame["unit"].strip()
+        or not isinstance(contract, dict)
+        or set(contract) != EXECUTION_KEYS
+        or any(not isinstance(v, str) or not 0 < len(v.strip()) <= 200 for v in contract.values())
+        or contract["source_family"] != "WEATHER_OBSERVED"
+        or contract["wire_schema"] != "HH-MQTT-v2"
+        or contract["decoder"] != "MODBUS_RTU_NUMERIC_V1"
+        or frame.get("metric_source_family") != "WEATHER_OBSERVED"
+        or not isinstance(frame.get("rule_sources"), list)
+        or "WEATHER_OBSERVED" not in frame["rule_sources"]
+        or type(proof.get("version_no")) is not int
+        or proof["version_no"] < 1
+    ):
+        fail("DEPENDENCY_NOT_READY", "气象实测指标缺少已批准的环境计量口径", 503)
+    try:
+        UUID(str(proof["version_id"]))
+        UUID(str(frame["metric_version_id"]))
+        if type(frame.get("metric_version")) is not int or frame["metric_version"] < 1:
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        fail("DEPENDENCY_NOT_READY", "气象实测指标版本依据不完整", 503)
+    return "APPROVED_WEATHER_FAMILY", contract
 
 
 def _zone(value):
@@ -51,8 +101,7 @@ class ObservedWeatherAnalysis:
         ):
             fail("DEPENDENCY_NOT_READY", "气象实测基地或历史归属不匹配", 503)
         code = frame.get("metric_code")
-        if type(code) is not int or code not in WEATHER_CODES:
-            fail("DEPENDENCY_NOT_READY", "气象实测超出已确认气象家族", 503)
+        governance_basis, execution_contract = _metric_policy(frame, context)
         at = datetime.fromtimestamp(row["observed_at_ms"] / 1000, UTC)
         if not self.starts <= at < self.ends:
             fail("DEPENDENCY_NOT_READY", "气象实测超出冻结时段", 503)
@@ -68,13 +117,16 @@ class ObservedWeatherAnalysis:
             "config_revision": frame.get("config_revision"),
             "binding_revision": frame.get("binding_revision"),
             "metric_version_id": frame.get("metric_version_id"),
+            "governance_basis": governance_basis,
+            "execution_contract": execution_contract,
         }
         key = hashlib.sha256(json.dumps(serializable(identity), sort_keys=True).encode()).hexdigest()
         if key not in self.channels:
             self.channels[key] = {
                 **identity,
                 "key": key,
-                "label": frame.get("metric_name") or "气象指标 " + str(code),
+                "label": frame.get("metric_name")
+                or (METRIC_REGISTRY[code].name if code in METRIC_REGISTRY else "环境指标 " + str(code)),
                 "sample_count": 0,
                 "valid_count": 0,
                 "excluded_count": 0,
@@ -197,7 +249,9 @@ class ObservedWeatherAnalysis:
                     "last_at": row["last_at"].isoformat() if row["last_at"] else None,
                     "last_observed_at": row["last_seen"].isoformat(),
                     "statistic_kind": "SAMPLE_VALUES" if linear else "RAW_LAST_ONLY",
-                    "statistic_note": "样本均值，不是时间加权均值；未补缺测" if linear else RAW_NOTES[code],
+                    "statistic_note": "样本均值，不是时间加权均值；未补缺测"
+                    if linear
+                    else RAW_NOTES.get(code, RAW_DEFAULT_NOTE),
                     "rainfall_total": None,
                     "direction_amplitude": None,
                     "daily": [
@@ -350,6 +404,7 @@ def extract(tx, report, job, *, archive_path, heartbeat=None):
                             )
                             for row in rows:
                                 analysis.add(row)
+                                policy = _metric_policy(row["frozen"], row["source_context"])
                                 freeze(
                                     "WEATHER_OBSERVATION",
                                     row,
@@ -360,6 +415,10 @@ def extract(tx, report, job, *, archive_path, heartbeat=None):
                                         "source": {
                                             key: row["source_context"].get(key)
                                             for key in ("station_id", "source_version")
+                                        },
+                                        "metric_governance": {
+                                            "basis": policy[0],
+                                            "execution_contract": policy[1],
                                         },
                                         "provenance": {
                                             key: row["provenance"].get(key)
@@ -419,14 +478,14 @@ def extract(tx, report, job, *, archive_path, heartbeat=None):
         archive_sha = hashlib.file_digest(archive, "sha256").hexdigest()
     return {
         "summary": {
-            "scope": "CONFIGURED_NINE_WEATHER_METRICS",
+            "scope": "CONFIGURED_GOVERNED_ENVIRONMENT_METRICS",
             "stations": output,
             "sample_count": sum(row["sample_count"] for row in output),
             "valid_samples": sum(row["valid_samples"] for row in output),
-            "basis": "各基地配置生效窗内可证归属的气象实测；不代表塘水温或预报",
+            "basis": "各基地配置生效窗内可证归属的环境实测，不代表塘水质或预报",
         },
         "basis": {
-            "version": "configured-weather-observed-v1",
+            "version": "configured-environment-observed-v2",
             "content_sha256": digest.hexdigest(),
             "time_from": start.isoformat(),
             "time_to": end.isoformat(),

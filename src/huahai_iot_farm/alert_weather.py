@@ -98,9 +98,9 @@ def save(tx, station_id, body, proof):
     def apply():
         if body.provider and not matches:
             fail("DEPENDENCY_NOT_READY", "基地真实位置及坐标系证明尚未核实，不能绑定天气预报来源", 409)
-        options = tx.one("SELECT farm.alert_weather_point_options(%s) AS items", (station_id,))["items"]
+        options = tx.one("SELECT farm.environment_source_point_options(%s) AS items", (station_id,))["items"]
         if not set(map(str, body.observed_point_ids)) <= {str(row["point_id"]) for row in options}:
-            fail("VALIDATION_FAILED", "请选择本基地支持气象指标的测点", 422)
+            fail("VALIDATION_FAILED", "请选择本基地已接通的环境测点", 422)
         tx.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-weather:{tx.org}:{station_id}",)
         )
@@ -178,7 +178,7 @@ def sources(tx, station_id):
         "station_name": station["name"],
         "version": row["version"] if row else 0,
         "state": "CONFIGURED" if row and (valid or row["observed_point_ids"]) else "CONFIGURATION_REQUIRED",
-        "point_options": tx.one("SELECT farm.alert_weather_point_options(%s) AS items", (station_id,))[
+        "point_options": tx.one("SELECT farm.environment_source_point_options(%s) AS items", (station_id,))[
             "items"
         ],
         "observed": {

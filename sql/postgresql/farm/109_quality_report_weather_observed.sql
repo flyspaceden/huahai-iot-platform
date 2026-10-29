@@ -33,9 +33,12 @@ BEGIN
  IF cardinality(points)>30 THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
  IF coalesce(cardinality(points),0)=0 THEN RETURN; END IF;
  RETURN QUERY
- WITH eligible AS MATERIALIZED (
+ WITH approved_metrics AS MATERIALIZED (
+  SELECT value AS definition FROM jsonb_array_elements(iot.runtime_metric_catalog())
+ ), eligible AS MATERIALIZED (
   SELECT e.*,v.node_id AS archived_node,v.station_id AS archived_station,v.payload_hash AS config_digest,
-   v.revision,d,c,o,to_jsonb(business)->>'source_type' AS station_source_type,
+   v.revision,d,c,o,metric.definition AS metric_definition,
+   to_jsonb(business)->>'source_type' AS station_source_type,
    to_jsonb(business)->>'data_truth' AS station_data_truth,
    farm.collection_managed(e.gateway_id,d->>'asset_id',d->>'point_id') AS managed
   FROM iot.channel_ingest e JOIN iot.gateways g USING(gateway_id)
@@ -46,6 +49,9 @@ BEGIN
    AND current_technical.organization_id=technical.organization_id
   JOIN iot.sensor_configuration_versions v ON v.gateway_id=e.gateway_id
    AND v.revision::text=e.frozen->>'config_revision'
+  JOIN approved_metrics metric ON metric.definition->>'code'=e.frozen->>'metric_code'
+   AND metric.definition->>'unit'=e.frozen->>'unit'
+   AND metric.definition->>'value_type' IN('NUMBER','INTEGER')
   CROSS JOIN LATERAL jsonb_array_elements(v.canonical_payload::jsonb->'devices') d
   CROSS JOIN LATERAL jsonb_array_elements(d->'channels') c
   CROSS JOIN LATERAL jsonb_array_elements(d#>'{template,outputs}') o
@@ -56,10 +62,22 @@ BEGIN
    AND to_timestamp(e.observed_at_ms/1000.0)<source_end
    AND e.frozen->>'point_id'=ANY(ARRAY(SELECT x::text FROM unnest(points) x))
    AND e.frozen->>'metric_code' ~ '^[1-9][0-9]{4}$'
-   AND e.frozen->>'metric_code'=ANY(ARRAY['41101','41102','41103','41104','41105','41115','41116','41117','41120'])
-   AND CASE WHEN e.frozen ? 'rule_sources' THEN
-     jsonb_typeof(e.frozen->'rule_sources')='array' AND (e.frozen->'rule_sources') ? 'WEATHER_OBSERVED'
-    ELSE e.frozen->>'metric_code'=ANY(ARRAY['41101','41102','41103','41104','41105','41115','41116','41117','41120']) END
+   -- 15项既有环境指标按其固定物理含义共享；不把所有OTHER或水质放进基地环境。
+   AND (e.frozen->>'metric_code'=ANY(ARRAY['41101','41102','41103','41104','41105','41107','41108',
+     '41111','41112','41115','41116','41117','41118','41119','41120'])
+    OR (e.frozen->>'metric_code'=ANY(ARRAY(SELECT x::text FROM
+       unnest(iot.runtime_metric_source_codes('WEATHER_OBSERVED')) x))
+     AND iot.metric_execution_contract_valid(metric.definition->'metadata')
+     AND metric.definition#>>'{metadata,execution_contract,source_family}'='WEATHER_OBSERVED'
+     AND metric.definition#>>'{metadata,execution_contract,wire_schema}'='HH-MQTT-v2'
+     AND metric.definition#>>'{metadata,execution_contract,decoder}'='MODBUS_RTU_NUMERIC_V1'
+     AND e.frozen->>'metric_source_family'='WEATHER_OBSERVED'
+     AND e.frozen->>'metric_version_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     AND e.frozen->>'metric_version' ~ '^[1-9][0-9]*$'
+     AND jsonb_typeof(e.frozen->'rule_sources')='array'
+     AND (e.frozen->'rule_sources') ? 'WEATHER_OBSERVED'))
+   AND NOT e.frozen->>'metric_code'=ANY(ARRAY(SELECT x::text FROM
+    unnest(iot.runtime_metric_source_codes('WATER')) x))
    AND e.station_id=v.station_id AND e.frozen->>'station_id'=v.station_id::text
    AND e.frozen->>'gateway_id'=e.gateway_id::text AND e.frozen->>'node_id'=v.node_id
    AND e.frozen->>'asset_id'=d->>'asset_id' AND e.frozen->>'point_id'=d->>'point_id'
@@ -118,6 +136,10 @@ BEGIN
    'manifest_id',e.proven->'manifest_id','manifest_hash',e.proven->'manifest_hash',
    'physical_asset_id',e.proven->'physical_asset_id'),
   jsonb_build_object('station_id',selected_station,'source_version',selected_version,
+   'metric_governance',jsonb_build_object('code',e.metric_definition->'code',
+    'unit',e.metric_definition->'unit','value_type',e.metric_definition->'value_type',
+    'version_id',e.metric_definition->'version_id','version_no',e.metric_definition->'version_no',
+    'execution_contract',e.metric_definition#>'{metadata,execution_contract}'),
    'station_source_type_at_query',e.station_source_type,
    'station_data_truth_at_query',e.station_data_truth,'input_source','WEATHER_OBSERVED')
  FROM matched e ORDER BY e.observed_at_ms,e.event_id;
@@ -130,4 +152,89 @@ GRANT EXECUTE ON FUNCTION farm.quality_report_weather_rows(uuid,uuid,uuid,bigint
 ALTER FUNCTION farm.quality_report_weather_rows(uuid,uuid,uuid,bigint,bigint,bigint)
  SET plan_cache_mode=force_generic_plan;
 ALTER FUNCTION farm.quality_report_weather_rows(uuid,uuid,uuid,bigint,bigint,bigint) SET jit=off;
+
+-- 来源选择器只返回必要环境测点目录，不返回读数，不更改旧预警家族。
+CREATE FUNCTION farm.environment_source_point_options(selected_station uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,farm,iot AS $$
+DECLARE result jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM iot.stations s JOIN iot.organizations org USING(organization_id)
+  JOIN farm.company_memberships m ON m.organization_id=s.organization_id AND m.user_id=farm.actor()
+  WHERE s.station_id=selected_station AND s.organization_id=farm.company() AND s.status='ACTIVE'
+   AND org.status='ACTIVE' AND m.status='ACTIVE' AND (m.scope_mode='ALL_COMPANY'
+    OR EXISTS(SELECT 1 FROM farm.production_units u WHERE u.organization_id=s.organization_id
+      AND u.station_id=selected_station AND farm.can_read_unit(u.unit_id)))) THEN
+  RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM farm.production_units u WHERE u.organization_id=farm.company()
+  AND u.station_id=selected_station AND farm.can_read_unit(u.unit_id)) THEN RETURN '[]'::jsonb; END IF;
+ WITH approved_metrics AS MATERIALIZED (
+  SELECT value AS definition FROM jsonb_array_elements(iot.runtime_metric_catalog())
+ ), eligible AS MATERIALIZED (
+  SELECT e.*,v.revision,v.station_id AS archived_station,v.payload_hash AS config_digest,d,c,o,
+   p.name,metric.definition,
+   farm.collection_managed(e.gateway_id,d->>'asset_id',d->>'point_id') AS managed
+  FROM iot.channel_public_latest latest JOIN iot.channel_ingest e ON e.event_id=latest.event_id
+  JOIN iot.stations technical ON technical.station_id=e.station_id AND technical.organization_id=farm.company()
+  JOIN iot.gateways g ON g.gateway_id=e.gateway_id
+  JOIN iot.stations current_technical ON current_technical.station_id=g.station_id
+   AND current_technical.organization_id=technical.organization_id
+  JOIN iot.sensor_configuration_state cs ON cs.gateway_id=e.gateway_id
+  JOIN iot.sensor_configuration_versions v ON v.gateway_id=e.gateway_id
+   AND v.revision::text=e.frozen->>'config_revision'
+  JOIN approved_metrics metric ON metric.definition->>'code'=e.frozen->>'metric_code'
+   AND metric.definition->>'unit'=e.frozen->>'unit' AND metric.definition->>'value_type' IN('NUMBER','INTEGER')
+  CROSS JOIN LATERAL jsonb_array_elements(v.canonical_payload::jsonb->'devices') d
+  CROSS JOIN LATERAL jsonb_array_elements(d->'channels') c
+  CROSS JOIN LATERAL jsonb_array_elements(d#>'{template,outputs}') o
+  JOIN iot.measurement_points p ON p.point_id::text=d->>'point_id' AND p.station_id=v.station_id
+  WHERE e.state='STORED' AND e.stored_at IS NOT NULL AND g.auth_status='ACTIVE'
+   AND g.node_id=v.node_id AND g.station_id=v.station_id
+   AND cs.reported_revision=v.revision AND cs.reported_hash=v.payload_hash
+   AND d->>'enabled'='true' AND c->>'enabled'='true'
+   AND e.observed_at_ms>=extract(epoch FROM (now()-interval '7 days'))*1000
+   AND e.observed_at_ms<=extract(epoch FROM now())*1000
+   -- 15项既有环境指标按其固定物理含义共享；不把所有OTHER或水质放进基地环境。
+   AND (e.frozen->>'metric_code'=ANY(ARRAY['41101','41102','41103','41104','41105','41107','41108',
+     '41111','41112','41115','41116','41117','41118','41119','41120'])
+    OR (e.frozen->>'metric_code'=ANY(ARRAY(SELECT x::text FROM
+       unnest(iot.runtime_metric_source_codes('WEATHER_OBSERVED')) x))
+     AND iot.metric_execution_contract_valid(metric.definition->'metadata')
+     AND metric.definition#>>'{metadata,execution_contract,source_family}'='WEATHER_OBSERVED'
+     AND metric.definition#>>'{metadata,execution_contract,wire_schema}'='HH-MQTT-v2'
+     AND metric.definition#>>'{metadata,execution_contract,decoder}'='MODBUS_RTU_NUMERIC_V1'
+     AND e.frozen->>'metric_source_family'='WEATHER_OBSERVED'
+     AND e.frozen->>'metric_version_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     AND e.frozen->>'metric_version' ~ '^[1-9][0-9]*$'
+     AND jsonb_typeof(e.frozen->'rule_sources')='array'
+     AND (e.frozen->'rule_sources') ? 'WEATHER_OBSERVED'))
+   AND NOT e.frozen->>'metric_code'=ANY(ARRAY(SELECT x::text FROM
+    unnest(iot.runtime_metric_source_codes('WATER')) x))
+   AND e.station_id=v.station_id AND e.frozen->>'station_id'=v.station_id::text
+   AND e.frozen->>'gateway_id'=e.gateway_id::text AND e.frozen->>'node_id'=v.node_id
+   AND e.frozen->>'asset_id'=d->>'asset_id' AND e.frozen->>'point_id'=d->>'point_id'
+   AND e.frozen->>'channel_id'=c->>'channel_id' AND e.frozen->>'binding_revision'=c->>'binding_revision'
+   AND o->>'channel_key'=c->>'channel_key' AND o->>'metric_code'=e.frozen->>'metric_code'
+   AND o->>'unit'=e.frozen->>'unit'
+ ), attributed AS MATERIALIZED (
+  SELECT e.*,CASE WHEN managed THEN farm.resolve_collection_source(e.gateway_id,
+   CASE WHEN e.frozen->>'config_epoch' ~ '^[1-9][0-9]{0,17}$' THEN (e.frozen->>'config_epoch')::bigint END,
+   e.revision,e.config_digest::text,e.d->>'asset_id',e.c->>'channel_id',(e.c->>'binding_revision')::bigint,
+   to_timestamp(e.observed_at_ms/1000.0),(e.o->>'metric_code')::integer)
+   ELSE NULL END AS attribution FROM eligible e
+ ), points AS (
+  SELECT (e.d->>'point_id')::uuid AS point_id,e.name,
+   jsonb_agg(DISTINCT (e.o->>'metric_code')::integer ORDER BY (e.o->>'metric_code')::integer) AS metric_codes
+  FROM attributed e WHERE (NOT e.managed AND e.archived_station=selected_station)
+   OR (e.managed AND e.attribution->>'resolution_state'='RESOLVED'
+    AND e.attribution->>'business_station_id'=selected_station::text AND e.attribution->>'is_current'='true')
+  GROUP BY e.d->>'point_id',e.name
+ ) SELECT coalesce(jsonb_agg(jsonb_build_object('point_id',p.point_id,'name',p.name,
+  'metric_codes',p.metric_codes) ORDER BY p.name,p.point_id),'[]'::jsonb) INTO result FROM points p;
+ RETURN result;
+END $$;
+ALTER FUNCTION farm.environment_source_point_options(uuid) OWNER TO huahai_farm_iot_read_owner;
+REVOKE ALL ON FUNCTION farm.environment_source_point_options(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.environment_source_point_options(uuid) TO huahai_farm_runtime;
+ALTER FUNCTION farm.environment_source_point_options(uuid) SET plan_cache_mode=force_generic_plan;
+ALTER FUNCTION farm.environment_source_point_options(uuid) SET jit=off;
 COMMIT;

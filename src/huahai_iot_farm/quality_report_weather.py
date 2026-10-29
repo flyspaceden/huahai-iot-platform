@@ -7,13 +7,36 @@ import os
 from pathlib import Path
 
 from .quality_report_analysis import instant, number, text
-from .repository import serializable
+from .repository import fail, serializable
 
 
-def extract(tx, unit_ids, time_from, time_to, data_cutoff_at, *, archive_path=None):
+def extract(
+    tx,
+    unit_ids,
+    time_from,
+    time_to,
+    data_cutoff_at,
+    *,
+    archive_path=None,
+    report=None,
+    job=None,
+    observed_archive_path=None,
+    heartbeat=None,
+):
     from .quality_report_facts import _stream
 
     start, end, cutoff = map(instant, (time_from, time_to, data_cutoff_at))
+    with_observed = report is not None or job is not None or observed_archive_path is not None
+    if with_observed and (
+        not isinstance(report, dict)
+        or not isinstance(job, dict)
+        or observed_archive_path is None
+        or set(map(str, report.get("unit_ids", []))) != set(map(str, unit_ids))
+        or instant(report["time_from"]) != start
+        or instant(report["time_to"]) != end
+        or instant(job["data_cutoff_at"]) != cutoff
+    ):
+        fail("DEPENDENCY_NOT_READY", "气象实测与报告冻结范围不一致", 503)
     stations = tx.all(
         "SELECT DISTINCT u.station_id,s.name FROM farm.production_units u JOIN iot.stations s "
         "ON s.station_id=u.station_id AND s.organization_id=u.organization_id "
@@ -21,15 +44,18 @@ def extract(tx, unit_ids, time_from, time_to, data_cutoff_at, *, archive_path=No
         (tx.org, unit_ids),
     )
     station_ids = [row["station_id"] for row in stations]
-    sources = [row["source"] for row in tx.all(
-        "WITH versioned AS (SELECT v.*,lead(updated_at,1,'infinity'::timestamptz) OVER "
-        "(PARTITION BY organization_id,station_id ORDER BY updated_at,version) AS next_at "
-        "FROM farm.alert_weather_source_versions v WHERE organization_id=%s "
-        "AND station_id=ANY(%s::uuid[]) AND updated_at<=%s) "
-        "SELECT to_jsonb(v)-'next_at' AS source FROM versioned v "
-        "WHERE updated_at<%s AND next_at>%s ORDER BY station_id,version",
-        (tx.org, station_ids, cutoff, end, start),
-    )]
+    sources = [
+        row["source"]
+        for row in tx.all(
+            "WITH versioned AS (SELECT v.*,lead(updated_at,1,'infinity'::timestamptz) OVER "
+            "(PARTITION BY organization_id,station_id ORDER BY updated_at,version) AS next_at "
+            "FROM farm.alert_weather_source_versions v WHERE organization_id=%s "
+            "AND station_id=ANY(%s::uuid[]) AND updated_at<=%s) "
+            "SELECT to_jsonb(v)-'next_at' AS source FROM versioned v "
+            "WHERE updated_at<%s AND next_at>%s ORDER BY station_id,version",
+            (tx.org, station_ids, cutoff, end, start),
+        )
+    ]
     digest = hashlib.sha256()
     count = points = invalid = 0
     minimum = maximum = None
@@ -40,8 +66,16 @@ def extract(tx, unit_ids, time_from, time_to, data_cutoff_at, *, archive_path=No
     compressed = gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) if raw else None
 
     def freeze(kind, row):
-        line = json.dumps({"kind": kind, "value": serializable(row)}, ensure_ascii=False,
-                          sort_keys=True, separators=(",", ":"), allow_nan=False).encode() + b"\n"
+        line = (
+            json.dumps(
+                {"kind": kind, "value": serializable(row)},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+            + b"\n"
+        )
         digest.update(line)
         if compressed is not None:
             compressed.write(line)
@@ -49,7 +83,8 @@ def extract(tx, unit_ids, time_from, time_to, data_cutoff_at, *, archive_path=No
     try:
         for source in sources:
             freeze("WEATHER_SOURCE_VERSION", source)
-        for row in _stream(tx,
+        for row in _stream(
+            tx,
             "SELECT b.*,to_jsonb(v) AS source_version_snapshot FROM farm.alert_weather_batches b "
             "LEFT JOIN farm.alert_weather_source_versions v ON v.organization_id=b.organization_id "
             "AND v.station_id=b.station_id AND v.version=b.source_version "
@@ -61,9 +96,15 @@ def extract(tx, unit_ids, time_from, time_to, data_cutoff_at, *, archive_path=No
         ):
             freeze("SAVED_FORECAST_BATCH", row)
             count += 1
-            refs.append({"id": "weather:" + str(row["batch_id"]), "kind": "WEATHER",
-                         "label": "历史保存预报", "source_id": str(row["batch_id"]),
-                         "revision_id": None})
+            refs.append(
+                {
+                    "id": "weather:" + str(row["batch_id"]),
+                    "kind": "WEATHER",
+                    "label": "历史保存预报",
+                    "source_id": str(row["batch_id"]),
+                    "revision_id": None,
+                }
+            )
             payload = row.get("payload")
             items = payload.get("items") if isinstance(payload, dict) else None
             if not isinstance(items, list):
@@ -95,26 +136,99 @@ def extract(tx, unit_ids, time_from, time_to, data_cutoff_at, *, archive_path=No
             raw.close()
             path.unlink(missing_ok=True)
         raise
-    observed = any(source.get("observed_point_ids") and instant(source["updated_at"]) < end
-                   for source in sources)
+    observed = any(
+        source.get("observed_point_ids") and instant(source["updated_at"]) < end for source in sources
+    )
     issues = []
     if observed:
-        issues.append({"code": "WEATHER_OBSERVED_NOT_AGGREGATED",
-                       "message": "已有气象站来源配置，本报告尚未提供其完整实测汇总"})
+        issues.append(
+            {
+                "code": "WEATHER_OBSERVED_NOT_AGGREGATED",
+                "message": "已有气象站来源配置，本报告尚未提供其完整实测汇总",
+            }
+        )
     if invalid:
         issues.append({"code": "WEATHER_FORECAST_FIELDS_MISSING", "message": "部分历史预报字段不完整"})
     if count and not archive:
         issues.append({"code": "WEATHER_ARCHIVE_NOT_FROZEN", "message": "历史预报原始资料尚未冻结"})
-    return {
-        "summary": {"state": "SAVED_FORECAST" if count else "NO_SAVED_FORECAST",
-                    "station_count": len(station_ids), "forecast_batches": count,
-                    "forecast_points": points, "invalid_fields": invalid,
-                    "temperature_min_c": text(minimum), "temperature_max_c": text(maximum),
-                    "basis": "已保存预报的数值范围，不代表实际发生的天气",
-                    "observed_state": "NOT_AGGREGATED" if observed else "NO_CONFIGURED_SOURCE",
-                    "issues": issues},
-        "basis": {"version": "saved-weather-v1", "content_sha256": digest.hexdigest(),
-                  "time_from": start.isoformat(), "time_to": end.isoformat(),
-                  "forecast_batches": count, "source_version_count": len(sources)},
-        "evidence": refs, "archive": archive,
+    result = {
+        "summary": {
+            "state": "SAVED_FORECAST" if count else "NO_SAVED_FORECAST",
+            "station_count": len(station_ids),
+            "forecast_batches": count,
+            "forecast_points": points,
+            "invalid_fields": invalid,
+            "temperature_min_c": text(minimum),
+            "temperature_max_c": text(maximum),
+            "basis": "已保存预报的数值范围，不代表实际发生的天气",
+            "observed_state": "NOT_AGGREGATED" if observed else "NO_CONFIGURED_SOURCE",
+            "issues": issues,
+        },
+        "basis": {
+            "version": "saved-weather-v1",
+            "content_sha256": digest.hexdigest(),
+            "time_from": start.isoformat(),
+            "time_to": end.isoformat(),
+            "forecast_batches": count,
+            "source_version_count": len(sources),
+        },
+        "evidence": refs,
+        "archive": archive,
     }
+    if with_observed:
+        from .quality_report_weather_observed import extract as extract_observed
+
+        observed_result = extract_observed(
+            tx, report, job, archive_path=observed_archive_path, heartbeat=heartbeat
+        )
+        observed_summary = observed_result["summary"]
+        configured = any(station["source_versions"] for station in observed_summary["stations"])
+        observed_state = (
+            "AVAILABLE"
+            if observed_summary["valid_samples"]
+            else "NO_VALID_OBSERVATIONS"
+            if observed_summary["sample_count"]
+            else "NO_PROVABLE_OBSERVATIONS"
+            if configured
+            else "NO_CONFIGURED_SOURCE"
+        )
+        result["summary"]["observed"] = observed_summary
+        result["summary"]["observed_state"] = observed_state
+        result["summary"]["issues"] = [
+            item for item in issues if item["code"] != "WEATHER_OBSERVED_NOT_AGGREGATED"
+        ]
+        if configured and not observed_summary["valid_samples"]:
+            result["summary"]["issues"].append(
+                {
+                    "code": "WEATHER_OBSERVED_NO_VALID_SAMPLES",
+                    "message": "已配置基地环境来源，暂无可证且有效的区间环境采样，不能据此判断现场环境",
+                }
+            )
+        if any(station["source_coverage_state"] == "PARTIAL" for station in observed_summary["stations"]):
+            result["summary"]["issues"].append(
+                {
+                    "code": "WEATHER_SOURCE_COVERAGE_INCOMPLETE",
+                    "message": "部分基地环境来源配置未覆盖整个报告期间，配置覆盖不等于采样覆盖",
+                }
+            )
+        if any(station["daily_state"] == "TIME_ZONE_UNKNOWN" for station in observed_summary["stations"]):
+            result["summary"]["issues"].append(
+                {
+                    "code": "WEATHER_TIME_ZONE_UNKNOWN",
+                    "message": "环境资料缺少可靠的冻结基地时区，保留全时段数值，未推定本地日期",
+                }
+            )
+        result["basis"]["observed"] = observed_result["basis"]
+        result["observed_archive"] = observed_result["archive"]
+        for station in observed_summary["stations"]:
+            for channel in station["channels"]:
+                result["evidence"].append(
+                    {
+                        "id": "weather-observed:" + station["station_id"] + ":" + channel["key"],
+                        "kind": "WEATHER_OBSERVED",
+                        "label": station["station_name"] + "·" + channel["label"],
+                        "source_id": channel["key"],
+                        "revision_id": None,
+                    }
+                )
+    return result

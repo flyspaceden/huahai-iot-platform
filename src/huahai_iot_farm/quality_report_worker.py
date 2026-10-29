@@ -18,7 +18,7 @@ from .quality_report_analysis import ENGINE_VERSION
 from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
-TEMPLATE_VERSION = "quality-report-template-v3"
+TEMPLATE_VERSION = "quality-report-template-v5"
 
 
 def _file_sha256(path):
@@ -47,7 +47,9 @@ def claim(tx, job_id=None):
 USING(organization_id,report_id)
         WHERE j.organization_id=%s AND j.target_generation=r.expected_generation
         AND (j.status='PENDING' OR j.status='RUNNING' AND
-        j.lease_until<clock_timestamp())"""
+        j.lease_until<clock_timestamp())
+        AND NOT(r.report_type='BATCH' AND r.latest_version IS NULL AND EXISTS(
+          SELECT 1 FROM iot.production_batches b WHERE b.batch_id=r.batch_id AND b.status='ACTIVE'))"""
         + (" AND j.job_id=%s" if job_id else "")
         + " ORDER BY j.created_at,j.job_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
         (tx.org, job_id) if job_id else (tx.org,),
@@ -182,6 +184,32 @@ def evidence_input(snapshot):
         }
     )
     weather = summary.get("weather", {})
+    observed = weather.get("observed", {})
+    for station in observed.get("stations", []):
+        for channel in station.get("channels", []):
+            prefix = "weather-observed:" + str(station["station_id"]) + ":" + channel["key"][:24]
+            fields = (
+                [("minimum", "最低值"), ("maximum", "最高值"), ("mean", "样本均值"), ("range", "振幅")]
+                if channel.get("statistic_kind") == "SAMPLE_VALUES"
+                else [("last_value", "最后有效原值")]
+            )
+            for key, label in fields:
+                value = channel.get(key)
+                if value is not None:
+                    values.append(
+                        {
+                            "id": prefix + ":" + key,
+                            "label": (station.get("station_name") or "基地")
+                            + "环境实测（非塘水质）"
+                            + channel["label"]
+                            + label,
+                            "value": str(value),
+                            "unit": channel.get("unit") or "单位未提供",
+                            "status": "RAW_LAST_ONLY"
+                            if channel.get("statistic_kind") == "RAW_LAST_ONLY"
+                            else "OBSERVED_ENVIRONMENT",
+                        }
+                    )
     if weather.get("forecast_points"):
         for key, label in [
             ("temperature_min_c", "已保存预报最低温度"),
@@ -267,13 +295,6 @@ def _prepare(tx, job, storage, *, heartbeat=None):
     row, report = authorize(tx, job, lock=False)
     if row.get("data_cutoff_at") is None:
         fail("DEPENDENCY_NOT_READY", "报告资料截止尚未冻结", 409)
-    snapshot = facts.extract(tx, report, row, storage, heartbeat=heartbeat)
-    org = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
-    units = tx.all(
-        """SELECT u.unit_id,u.name,s.name AS base_name FROM farm.production_units u JOIN iot.stations s
-USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER BY u.unit_id""",
-        (tx.org, report["unit_ids"]),
-    )
     batch = (
         tx.one(
             """SELECT b.batch_code,b.status,p.lifecycle_issue_state,s.name AS species_name
@@ -285,6 +306,37 @@ USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER
         if report["batch_id"]
         else None
     )
+    report["period_correction_only"] = bool(batch and batch["status"] == "ACTIVE")
+    if report["period_correction_only"]:
+        previous = (
+            tx.one(
+                """SELECT payload FROM farm.quality_report_versions WHERE organization_id=%s
+            AND report_id=%s AND version=%s""",
+                (tx.org, report["report_id"], report["latest_version"]),
+            )
+            if report.get("latest_version")
+            else None
+        )
+        report["period_reference_sources"] = {
+            kind: [
+                str(item["source_id"])
+                for item in (previous or {}).get("payload", {}).get("evidence", [])
+                if item.get("kind") == kind
+            ]
+            for kind in ("LAB", "PHOTO")
+        }
+        report["period_reference_evidence"] = [
+            item
+            for item in (previous or {}).get("payload", {}).get("evidence", [])
+            if item.get("kind") in {"LAB", "PHOTO"}
+        ]
+    snapshot = facts.extract(tx, report, row, storage, heartbeat=heartbeat)
+    org = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
+    units = tx.all(
+        """SELECT u.unit_id,u.name,s.name AS base_name FROM farm.production_units u JOIN iot.stations s
+USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER BY u.unit_id""",
+        (tx.org, report["unit_ids"]),
+    )
     snapshot["scope"] = {
         "organization_id": str(tx.org),
         "organization_name": org["name"],
@@ -295,6 +347,7 @@ USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER
         "batch_status": batch["status"] if batch else None,
         "species_name": batch.get("species_name") if batch else None,
         "batch_lifecycle_issue_state": batch["lifecycle_issue_state"] if batch else None,
+        "period_correction_only": report["period_correction_only"],
     }
     snapshot["content_sha256"] = digest(
         {
@@ -334,6 +387,7 @@ def _interpret(service, actor, company, job, snapshot, admin_id):
         or summary["monitoring"]["valid_samples"]
         or summary.get("lab", {}).get("available_results", 0)
         or summary.get("alerts", {}).get("count", 0)
+        or summary.get("weather", {}).get("observed", {}).get("valid_samples", 0)
     ):
         return freeze(
             {

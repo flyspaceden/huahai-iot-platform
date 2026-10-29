@@ -1,11 +1,14 @@
 import gzip
 import hashlib
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
+from huahai_iot.metrics import METRIC_REGISTRY
 from huahai_iot_farm import quality_report_weather_observed as weather
 from huahai_iot_farm.repository import FarmError
 
@@ -21,7 +24,7 @@ def row(at, value="10", code=41101, station="base", **extra):
             "asset_id": "a",
             "channel_id": "c",
             "metric_code": code,
-            "unit": "℃" if code == 41101 else "mm" if code == 41117 else "°",
+            "unit": METRIC_REGISTRY[code].unit if code in METRIC_REGISTRY else "μg/m³",
             "metric_name": "空气温度" if code == 41101 else "气象原值",
             "value": value,
             "source_type": "DEVICE",
@@ -76,6 +79,108 @@ def test_unknown_or_non_linear_weather_keeps_raw_last_not_fake_mean_or_rain_tota
         and metric["direction_amplitude"] is None
     )
     assert metric["daily"][0]["last_value"] == "1" and metric["daily"][0]["mean"] is None
+
+
+@pytest.mark.parametrize("code", [41107, 41108, 41111, 41112, 41118, 41119])
+def test_known_environment_parameters_do_not_need_fake_weather_rule_tags(code):
+    start = datetime(2026, 10, 29, tzinfo=UTC)
+    analysis = weather.ObservedWeatherAnalysis("base", "Asia/Shanghai", start, start + timedelta(hours=1))
+    analysis.add(row(start, "10", code, metric_source_family="OTHER", rule_sources=[]))
+    analysis.add(
+        row(start + timedelta(seconds=30), "20", code, metric_source_family="OTHER", rule_sources=[])
+    )
+    item = analysis.finish()["channels"][0]
+    assert item["valid_count"] == 2 and item["governance_basis"] == "CANONICAL_ENVIRONMENT"
+    assert item["unit"] == METRIC_REGISTRY[code].unit and item["last_value"] == "20"
+    if code in (41118, 41119):
+        assert item["statistic_kind"] == "RAW_LAST_ONLY" and item["mean"] is None
+    else:
+        assert item["statistic_kind"] == "SAMPLE_VALUES" and item["mean"] == "15"
+
+
+def governed_row(at):
+    value = row(
+        at,
+        "12",
+        49171,
+        metric_source_family="WEATHER_OBSERVED",
+        rule_sources=["WEATHER_OBSERVED"],
+        metric_version_id=str(uuid4()),
+        metric_version=1,
+    )
+    value["source_context"]["metric_governance"] = {
+        "code": 49171,
+        "unit": "μg/m³",
+        "value_type": "NUMBER",
+        "version_id": str(uuid4()),
+        "version_no": 2,
+        "execution_contract": {
+            "measurement_object": "空气中的合成环境物质",
+            "measurement_basis": "合成口径",
+            "source_family": "WEATHER_OBSERVED",
+            "wire_schema": "HH-MQTT-v2",
+            "decoder": "MODBUS_RTU_NUMERIC_V1",
+        },
+    }
+    return value
+
+
+def test_approved_new_environment_metric_uses_governance_and_preserves_unknown_statistics():
+    start = datetime(2026, 10, 29, tzinfo=UTC)
+    analysis = weather.ObservedWeatherAnalysis("base", "Asia/Shanghai", start, start + timedelta(hours=1))
+    value = governed_row(start)
+    # 当前批准版本可更新名称等资料，不能抹去采样时旧版与不可变计量口径。
+    value["source_context"]["metric_governance"]["registry_status"] = "DEPRECATED"
+    analysis.add(value)
+    item = analysis.finish()["channels"][0]
+    assert item["metric_code"] == 49171 and item["governance_basis"] == "APPROVED_WEATHER_FAMILY"
+    assert item["last_value"] == "12" and item["mean"] is None and item["range"] is None
+    assert item["statistic_kind"] == "RAW_LAST_ONLY" and "尚未指定" in item["statistic_note"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "missing",
+        "other",
+        "water",
+        "wire",
+        "decoder",
+        "empty_basis",
+        "unit",
+        "version",
+        "ingest_version",
+        "soil",
+    ],
+)
+def test_new_metrics_cannot_gain_shared_environment_access_from_arbitrary_frozen_tag(bad):
+    start = datetime(2026, 10, 29, tzinfo=UTC)
+    analysis = weather.ObservedWeatherAnalysis("base", "Asia/Shanghai", start, start + timedelta(hours=1))
+    value = governed_row(start)
+    proof = value["source_context"]["metric_governance"]
+    if bad == "missing":
+        value["source_context"].pop("metric_governance")
+    elif bad in {"other", "water"}:
+        proof["execution_contract"]["source_family"] = bad.upper()
+    elif bad == "wire":
+        proof["execution_contract"]["wire_schema"] = "unapproved"
+    elif bad == "decoder":
+        proof["execution_contract"]["decoder"] = "unapproved"
+    elif bad == "empty_basis":
+        proof["execution_contract"]["measurement_basis"] = ""
+    elif bad == "unit":
+        proof["unit"] = "mg/L"
+    elif bad == "version":
+        proof["version_no"] = 0
+    elif bad == "ingest_version":
+        value["frozen"].pop("metric_version_id")
+    elif bad == "soil":
+        value["frozen"].update(metric_code=41301, unit=METRIC_REGISTRY[41301].unit)
+        proof.update(code=41301, unit=METRIC_REGISTRY[41301].unit)
+    before = deepcopy(value)
+    with pytest.raises(FarmError, match="口径|依据"):
+        analysis.add(value)
+    assert value == before
 
 
 def test_original_test_flags_excluded_query_time_inactive_state_does_not_erase_history():
@@ -447,12 +552,24 @@ def test_109_is_only_scoped_read_rpc_without_legacy_truncation_or_current_active
     assert "j.lease_token=selected_token" in sql and "j.target_generation=r.expected_generation" in sql
     assert "e.received_at<=cutoff AND e.stored_at<=cutoff" in sql
     assert "u.unit_id=ANY(r.unit_ids)" in sql and "u.station_id=selected_station" in sql
-    assert "g.auth_status='ACTIVE'" not in sql and "status='ACTIVE'" not in sql
+    historical = sql[:sql.index("CREATE FUNCTION farm.environment_source_point_options")]
+    assert "g.auth_status='ACTIVE'" not in historical and "status='ACTIVE'" not in historical
     assert "attribution->>'business_station_id'=selected_station::text" in sql
     assert "weather_points" not in sql and "observed_point_ids" in sql
-    assert "AND e.frozen->>'metric_code'=ANY(ARRAY['41101'" in sql
+    assert "'41107','41108'" in sql and "'41118','41119'" in sql
+    assert "JOIN approved_metrics metric" in sql and "iot.runtime_metric_catalog()" in sql
+    assert "iot.runtime_metric_source_codes('WEATHER_OBSERVED')" in sql
+    assert "iot.runtime_metric_source_codes('WATER')" in sql
+    assert "AND NOT e.frozen->>'metric_code'=ANY" in sql
+    assert "iot.metric_execution_contract_valid" in sql
     assert "farm.screen_pond_actual_history_started" in sql
     assert "e.logical_then->>'resolution_state'='RESOLVED'" in sql
     assert "i.original_identity=farm.screen_pond_channel_identity(e.event_id)" in sql
     assert "i.original_identity_hash=encode(public.digest" in sql
     assert "m.recorded_at<=cutoff" in sql and "e.observed_at_ms<=extract(epoch FROM m.cutoff_at)*1000" in sql
+    selector = sql[sql.index("CREATE FUNCTION farm.environment_source_point_options") :]
+    assert "iot.channel_public_latest" in selector and "interval '7 days'" in selector
+    assert "g.auth_status='ACTIVE'" in selector and "cs.reported_revision=v.revision" in selector
+    assert "e.attribution->>'is_current'='true'" in selector
+    assert "org.status='ACTIVE'" in selector and "farm.can_read_unit" in selector
+    assert "'metric_codes',p.metric_codes" in selector and "'value'," not in selector

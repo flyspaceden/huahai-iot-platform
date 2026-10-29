@@ -110,7 +110,7 @@ def render_report(payload: dict, path: Path) -> None:
         data.extend([[p(cell, small) for cell in row] for row in rows])
         result = LongTable(data, colWidths=widths, repeatRows=1, splitByRow=1,
                            splitInRow=1, hAlign="LEFT")
-        result.setStyle(TableStyle([
+        style = TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), PAPER),
             ("LINEBELOW", (0, 0), (-1, 0), 0.8, TEAL),
             ("LINEBELOW", (0, 1), (-1, -1), 0.4, LINE),
@@ -119,7 +119,8 @@ def render_report(payload: dict, path: Path) -> None:
             ("RIGHTPADDING", (0, 0), (-1, -1), 8),
             ("TOPPADDING", (0, 0), (-1, -1), 8),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ]))
+        ])
+        result.setStyle(style)
         for index, row in enumerate(rows, 1):
             if any(cell == "不符合" for cell in row):
                 result.setStyle(TableStyle([("BACKGROUND", (0, index), (-1, index),
@@ -127,6 +128,17 @@ def render_report(payload: dict, path: Path) -> None:
             elif any(cell == "资料不足" for cell in row):
                 result.setStyle(TableStyle([("BACKGROUND", (0, index), (-1, index),
                                             colors.HexColor("#fff6e4"))]))
+        if (len(story) >= 2 and isinstance(story[-2], CondPageBreak)
+                and isinstance(story[-1], Paragraph) and story[-1].style is section):
+            # 只为标题及表头、首条数据预留空间；长表仍可跨页，超长首行仍可拆分。
+            first_rows = LongTable(data[:2], colWidths=widths)
+            first_rows.setStyle(style)
+            first_height = first_rows.wrap(WIDTH, A4[1])[1]
+            heading_height = story[-1].wrap(WIDTH, A4[1])[1] + section.spaceBefore + section.spaceAfter
+            frame_height = A4[1] - 53 - 43 - 12  # 与正文上下边距及 Frame 默认内边距一致。
+            story[-2] = CondPageBreak(max(story[-2].height, min(
+                frame_height, heading_height + first_height,
+            )))
         return result
 
     def heading(text, minimum=76):
@@ -164,6 +176,8 @@ def render_report(payload: dict, path: Path) -> None:
                        else {"PLANNED": "尚未开始", "ACTIVE": "养殖中", "COMPLETED": "已结束",
                              "CANCELLED": "已作废"}.get(scope.get("batch_status"), "未提供"))
         story.append(p("本版批次状态：" + batch_state))
+        if scope.get("period_correction_only") is True:
+            story.append(p("仍在养殖，本版仅更正原统计范围，完整批次报告待再次结批。"))
     story.append(p("记录统计至：" + _time(payload.get("time_to"), zone) + " / " + zone_name))
     story.append(p("资料截止：" + _time(payload.get("data_cutoff_at"), zone)))
     story.append(table(["有效采样", "检测资料", "已记录预警", "区间照片"], [[
@@ -289,9 +303,68 @@ def render_report(payload: dict, path: Path) -> None:
         ]], [WIDTH / 4] * 4))
         if weather.get("state") == "NO_SAVED_FORECAST":
             story.append(p("没有已保存的历史预报。"))
-        story.append(p("气象站实测尚未合并到本报告。"
-                       if weather.get("observed_state") == "NOT_AGGREGATED"
-                       else "未配置气象站来源。"))
+        observed = weather.get("observed")
+        if observed is None:
+            story.append(p("本版未收录基地环境实测。" + ("气象站实测尚未合并到本报告。"
+                           if weather.get("observed_state") == "NOT_AGGREGATED" else "")))
+        else:
+            heading("基地环境实测")
+            story.append(p(observed.get("basis")))
+            states = {"AVAILABLE": "有有效环境采样",
+                      "NO_VALID_OBSERVATIONS": "没有有效环境采样",
+                      "NO_PROVABLE_OBSERVATIONS": "没有可证明归属的环境采样",
+                      "NO_CONFIGURED_SOURCE": "本版范围未配置环境来源"}
+            for station in observed.get("stations") or []:
+                heading(_text(station.get("station_name")))
+                story.append(p(states.get(station.get("state"), "本版状态未提供")))
+                story.append(table(["已记录环境采样", "有效环境采样", "排除采样"], [[
+                    station.get("sample_count"), station.get("valid_samples"),
+                    station.get("excluded_samples"),
+                ]], [WIDTH / 3] * 3))
+                story.append(p(station.get("source_coverage_note")))
+                if station.get("source_coverage_state") == "PARTIAL":
+                    story.append(p("部分期间没有来源配置。"))
+                if station.get("daily_state") == "TIME_ZONE_UNKNOWN":
+                    story.append(p("当地时区未知，本版未分日统计。"))
+                for channel in station.get("channels") or []:
+                    heading(channel.get("label"))
+                    story.append(p(channel.get("statistic_note")))
+                    story.append(p("来源版本：" + _text(channel.get("source_version")) +
+                                   " / 设备配置版本：" + _text(channel.get("config_revision")), small))
+                    unit = channel.get("unit")
+
+                    def observed_value(value, unit=unit):
+                        if value is None:
+                            return "未知"
+                        return str(value) + (" " + str(unit) if unit else "（单位未记录）")
+
+                    sample = channel.get("statistic_kind") == "SAMPLE_VALUES"
+                    headers = ["记录范围", "采样 / 有效 / 排除"]
+                    if sample:
+                        headers.extend(["最低值", "最高值", "样本均值", "样本极差"])
+                    headers.append("末次有效值")
+                    rows = []
+                    periods = [("报告区间", channel)]
+                    for day in channel.get("daily") or []:
+                        periods.append((_text(day.get("date")), day))
+                        periods.extend((str(day.get("date")) + " / " + str(hour.get("name")), hour)
+                                       for hour in day.get("hours") or [])
+                    for label, values in periods:
+                        row = [label, " / ".join(_text(values.get(key)) for key in
+                                                ("sample_count", "valid_count", "excluded_count"))]
+                        if sample:
+                            row.extend(observed_value(values.get(key))
+                                       for key in ("minimum", "maximum", "mean", "range"))
+                        row.append(observed_value(values.get("last_value")))
+                        rows.append(row)
+                    story.append(table(headers, rows, [WIDTH / len(headers)] * len(headers)))
+                    at = channel.get("last_at")
+                    local_zone = station.get("business_timezone")
+                    last = _time(at, local_zone) if local_zone else (
+                        str(at) + "（当地时区未知）" if at else "未知")
+                    story.append(p("末次有效采样：" + last, small))
+                    story.append(p("测点：" + _text(channel.get("point_id")) +
+                                   " / 通道：" + _text(channel.get("channel_id")), small))
         if weather.get("invalid_fields"):
             story.append(p("有 " + str(weather["invalid_fields"]) + " 项预报字段未能使用。"))
         for issue in weather.get("issues") or []:

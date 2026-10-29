@@ -52,6 +52,76 @@ def text(path):
     return "\n".join(page.extract_text() for page in PdfReader(path).pages)
 
 
+def observed_weather_payload():
+    payload = sample_payload()
+    values = {"sample_count": 3, "valid_count": 2, "excluded_count": 1,
+              "minimum": "0", "maximum": "31.50", "mean": "15.75", "range": "31.50",
+              "last_value": "31.50", "last_at": "2026-10-29T00:00:00Z"}
+    channel = {**values, "key": "temperature-1", "label": "气温探头一", "unit": "℃",
+               "point_id": "point-1", "channel_id": "channel-1", "source_version": 2,
+               "config_revision": 4, "statistic_kind": "SAMPLE_VALUES",
+               "statistic_note": "样本均值，不是时间加权均值；未补缺测",
+               "daily": [{**values, "date": "2026-10-29", "hours": [
+                   {**values, "name": "08时（+0800）"}]}]}
+    raw = {**values, "key": "wind-2", "label": "风向探头二", "unit": "°",
+           "point_id": "point-2", "channel_id": "channel-2", "source_version": 3,
+           "config_revision": 5, "statistic_kind": "RAW_LAST_ONLY",
+           "statistic_note": "仅呈现末次原始值，不计算方向均值或振幅", "mean": "999.1234",
+           "minimum": "111.2345", "maximum": "888.4567", "last_value": "350", "daily": []}
+    payload["summary"]["weather"] = {
+        "state": "SAVED_FORECAST", "forecast_batches": 2, "forecast_points": 24,
+        "temperature_min_c": None, "temperature_max_c": "32", "invalid_fields": 0,
+        "basis": "已保存预报数值范围，不代表实际发生天气", "observed_state": "AVAILABLE",
+        "issues": [], "observed": {
+            "basis": "各基地配置生效窗内可证归属的环境实测，不代表塘水质或预报",
+            "stations": [{"station_name": "海湾基地", "state": "AVAILABLE",
+                          "business_timezone": "Asia/Shanghai", "sample_count": 6,
+                          "valid_samples": 4, "excluded_samples": 2,
+                          "source_coverage_state": "PARTIAL",
+                          "source_coverage_note": "仅表示来源配置生效窗覆盖，不代表采样无缺测",
+                          "daily_state": "KNOWN", "channels": [channel, raw]}],
+        },
+    }
+    return payload
+
+
+def test_environment_observed_separate_sources_raw_only_and_frozen_period(tmp_path):
+    payload = observed_weather_payload()
+    payload["scope"].update(batch_code="原批次", batch_status="ACTIVE", period_correction_only=True)
+    before = copy.deepcopy(payload)
+    path = tmp_path / "observed-weather.pdf"
+    render_report(payload, path)
+    result = text(path)
+    for term in ["预报", "基地环境实测", "气温探头一", "风向探头二", "31.50", "350",
+                 "2026-10-29", "08时", "仅表示来源配置", "不代表采样无缺测", "point-1", "point-2",
+                 "本版仅更正原统计范围", "完整批次报告待再次结批"]:
+        assert term in result.replace("\n", "")
+    for forged_statistic in ["999.1234", "111.2345", "888.4567"]:
+        assert forged_statistic not in result
+    assert "未配置气象站" not in result
+    assert payload == before
+
+
+def test_environment_old_version_unknown_and_unknown_timezone_not_guessed(tmp_path):
+    payload = observed_weather_payload()
+    station = payload["summary"]["weather"]["observed"]["stations"][0]
+    station.update(business_timezone=None, daily_state="TIME_ZONE_UNKNOWN",
+                   state="NO_PROVABLE_OBSERVATIONS")
+    station["channels"] = [station["channels"][1]]
+    path = tmp_path / "unknown-env-zone.pdf"
+    render_report(payload, path)
+    result = text(path)
+    assert "当地时区未知，本版未分日统计" in result
+    assert "2026-10-29T00:00:00Z" in result
+    assert "没有可证明归属的环境采样" in result
+    del payload["summary"]["weather"]["observed"]
+    payload["summary"]["weather"]["observed_state"] = "NO_CONFIGURED_SOURCE"
+    old = tmp_path / "old-weather.pdf"
+    render_report(payload, old)
+    assert "本版未收录基地环境实测" in text(old)
+    assert "未配置气象站来源" not in text(old)
+
+
 def test_chinese_summary_sources_and_all_applicable_results(tmp_path):
     payload = sample_payload()
     before = copy.deepcopy(payload)
@@ -189,6 +259,31 @@ def test_long_standard_table_starts_in_remaining_page_space(tmp_path):
     pages = [page.extract_text() for page in PdfReader(path).pages]
     narrative_page = next(page for page in pages if "综合解读" in page)
     assert "标准对照" in narrative_page and "水体项目0" in narrative_page
+
+
+@pytest.mark.parametrize("reason_repeats", [5, 140])
+def test_section_heading_stays_with_first_table_data_without_keeping_whole_table(
+    tmp_path, reason_repeats
+):
+    payload = sample_payload()
+    payload["narrative"]["items"] = [
+        {"title": "资料解读" + str(i),
+         "text": "本区间仅代表系统已记录资料，不代表未记录时段的实际水质。",
+         "evidence_ids": []}
+        for i in range(8)
+    ]
+    payload["summary"]["monitoring"]["standard_comparisons"] = [
+        {"label": "首条水体项目", "standard_number": "已核标准",
+         "standard_version": 1, "clause_page": 1, "outcome": "INSUFFICIENT",
+         "reason": "采样适用条件不足，暂不能判断。" * reason_repeats},
+    ]
+    before = copy.deepcopy(payload)
+    path = tmp_path / "heading-with-first-data.pdf"
+    render_report(payload, path)
+    pages = [page.extract_text() for page in PdfReader(path).pages]
+    heading_page = next(page for page in pages if "标准对照" in page)
+    assert "首条水体项目" in heading_page
+    assert payload == before
 
 
 def test_saved_weather_and_frozen_alert_positions_are_not_live_measurement(tmp_path):

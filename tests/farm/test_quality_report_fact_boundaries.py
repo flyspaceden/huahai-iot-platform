@@ -40,6 +40,16 @@ class FactsTx:
             ]
         if "SELECT DISTINCT u.station_id" in sql:
             return [{"station_id": "station", "name": "基地"}]
+        if "array_agg(DISTINCT u.unit_id" in sql:
+            return [
+                {
+                    "station_id": "station",
+                    "name": "基地",
+                    "target_unit_ids": [unit],
+                    "business_timezone": "America/New_York",
+                    "timezone_version": 8,
+                }
+            ]
         if "AS intakes" in sql:
             return [
                 {
@@ -183,6 +193,60 @@ def test_method_limitations_are_not_data_issue_count_or_model_focus(tmp_path):
     assert any(item["code"] == "COMPARISON_NOT_IMPLEMENTED" for item in value["summary"]["limitations"])
     assert all(item["code"] != "COMPARISON_NOT_IMPLEMENTED" for item in value["summary"]["issues"])
     assert any(item["code"] == "NO_VALID_SAMPLES" for item in value["summary"]["issues"])
+
+
+def test_full_facts_freezes_environment_archive_without_replacing_pond_water_samples(tmp_path):
+    value = report()
+
+    class EnvironmentTx(FactsTx):
+        def all(self, query, params=()):
+            if "WITH periods" in query:
+                return [
+                    {
+                        "snapshot": {"station_id": "station", "version": 1, "observed_point_ids": ["p"]},
+                        "valid_from": value["time_from"],
+                        "valid_until": value["time_to"],
+                    }
+                ]
+            if "quality_report_weather_rows" in query:
+                return [
+                    {
+                        "event_id": "environment-sample",
+                        "observed_at_ms": int(value["time_from"].timestamp() * 1000),
+                        "received_at": value["time_from"],
+                        "frozen": {
+                            "metric_code": 41107,
+                            "unit": "ppm",
+                            "value": "600",
+                            "quality": "GOOD",
+                            "calibration_state": "NOT_APPLICABLE",
+                            "source_type": "DEVICE",
+                            "point_id": "p",
+                            "channel_id": "co2",
+                            "asset_id": "a",
+                            "gateway_id": "g",
+                        },
+                        "source_context": {"station_id": "station", "source_version": 1},
+                        "provenance": {"resolution_state": "RESOLVED", "business_station_id": "station"},
+                    }
+                ]
+            return super().all(query, params)
+
+    result = facts.extract(
+        EnvironmentTx(value),
+        value,
+        {"job_id": uuid4(), "lease_token": uuid4(), "data_cutoff_at": datetime(2026, 10, 30, tzinfo=UTC)},
+        tmp_path,
+    )
+    assert result["summary"]["monitoring"]["valid_samples"] == 0
+    assert any(item["code"] == "NO_VALID_SAMPLES" for item in result["summary"]["issues"])
+    assert result["summary"]["weather"]["observed"]["valid_samples"] == 1
+    assert result["summary"]["weather"]["observed"]["stations"][0]["business_timezone"] == "Asia/Shanghai"
+    archive = result["weather_observed_archive"]
+    import hashlib
+
+    assert archive["sha256"] == hashlib.sha256((tmp_path / archive["file"]).read_bytes()).hexdigest()
+    assert result["basis"]["weather"]["observed"]["content_sha256"]
 
 
 def test_pond_related_batch_document_is_background_not_proven_pond_sampling(tmp_path):

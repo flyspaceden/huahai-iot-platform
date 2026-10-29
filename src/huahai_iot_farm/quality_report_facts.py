@@ -99,7 +99,15 @@ def extract(tx, report, job, storage_root, *, heartbeat=None):
     arrivals, lineage = (
         ({}, [])
         if report["report_type"] == "POND_PERIOD"
-        else batch_arrivals(current_sources(tx), report["batch_id"])
+        else batch_arrivals(
+            [
+                row
+                for row in current_sources(tx)
+                if not report.get("period_correction_only")
+                or instant(row["occurred_at"]) < instant(report["time_to"])
+            ],
+            report["batch_id"],
+        )
     )
     cycles = (
         {
@@ -215,6 +223,13 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
         for row in photos
         if row["effective_capture_at"] is None or within(row["unit_id"], row["effective_capture_at"])
     ]
+    if report.get("period_correction_only"):
+        previous_photos = set(report.get("period_reference_sources", {}).get("PHOTO", []))
+        photos = [
+            row
+            for row in photos
+            if row["effective_capture_at"] is not None or str(row["photo_id"]) in previous_photos
+        ]
     lab = tx.all(
         """SELECT d.document_id,v.version,v.payload,v.asset_id,a.sha256,a.byte_size,a.content_type
         FROM farm.lab_documents d JOIN farm.lab_document_versions v
@@ -232,7 +247,19 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
     for document in lab:
         sample = document["payload"].get("sample", {})
         ids = document["payload"].get("unit_ids", [])
+        if (
+            report.get("period_correction_only")
+            and str(document["document_id"]) not in report.get("period_reference_sources", {}).get("LAB", [])
+            and not lab_analysis.sample_overlaps_report(sample, report)
+        ):
+            continue
         if lab_analysis.declared_batch(document, report):
+            if (
+                report.get("period_correction_only")
+                and sample.get("sample_date")
+                and not lab_analysis.date_only_fully_in_report(sample, report)
+            ):
+                uncertain_lab.add(str(document["document_id"]))
             if sample.get("sampled_at") and instant(sample["sampled_at"]) > instant(job["data_cutoff_at"]):
                 future_lab.add(str(document["document_id"]))
             day = lab_analysis.sample_day(sample, report["time_zone"])
@@ -479,6 +506,29 @@ standard_id,version""",
         }
         for row in photos
     ]
+    reference_changes = []
+    if report.get("period_correction_only"):
+        present = {(item["kind"], str(item["source_id"])) for item in evidence}
+        for prior in report.get("period_reference_evidence", []):
+            key = (prior["kind"], str(prior["source_id"]))
+            if key not in present:
+                item = {
+                    name: prior[name]
+                    for name in ("kind", "source_id", "revision_id", "source_version")
+                    if name in prior
+                }
+                item.update(
+                    id="period-reference:" + key[0] + ":" + key[1],
+                    reference_only=True,
+                    label=(
+                        "先前引用照片，现不计原区间统计"
+                        if key[0] == "PHOTO"
+                        else "先前引用检测资料，现不计原区间统计"
+                    ),
+                )
+                reference_changes.append(item)
+                present.add(key)
+        evidence.extend(reference_changes)
     from .quality_report_context import summarize as summarize_context
 
     reference = summarize_context(raw_context, positions, report)
@@ -602,6 +652,11 @@ standard_id,version""",
         job["data_cutoff_at"],
         archive_path=Path(storage_root)
         / ("report-weather-" + str(job["job_id"]) + "-" + uuid4().hex + ".gz"),
+        report=report,
+        job=job,
+        observed_archive_path=Path(storage_root)
+        / ("report-weather-observed-" + str(job["job_id"]) + "-" + uuid4().hex + ".gz"),
+        heartbeat=heartbeat,
     )
     summary["weather"] = weather["summary"]
     for item in weather["summary"].get("issues", []):
@@ -627,6 +682,7 @@ standard_id,version""",
             "alerts": alerts,
             "excluded_test_alerts": excluded_test_alerts,
             "lineage": lineage,
+            "period_reference_changes": reference_changes,
             "observations_sha256": observation_content.hexdigest(),
             "observation_count": count,
             "range": {
@@ -650,6 +706,7 @@ standard_id,version""",
         "basis": basis,
         "content_sha256": digest(basis),
         "weather_archive": weather["archive"],
+        "weather_observed_archive": weather["observed_archive"],
         "observation_file": chunk_path.name,
         "observation_sha256": chunk_sha,
         "data_cutoff_at": job["data_cutoff_at"],

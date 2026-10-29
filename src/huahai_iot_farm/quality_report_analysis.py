@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from .repository import digest, serializable
 
-ENGINE_VERSION = "quality-report-analysis-v2"
+ENGINE_VERSION = "quality-report-analysis-v3"
 
 
 def instant(value):
