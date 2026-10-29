@@ -18,7 +18,7 @@ from .quality_report_analysis import ENGINE_VERSION
 from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
-TEMPLATE_VERSION = "quality-report-template-v5"
+TEMPLATE_VERSION = "quality-report-template-v6"
 
 
 def _file_sha256(path):

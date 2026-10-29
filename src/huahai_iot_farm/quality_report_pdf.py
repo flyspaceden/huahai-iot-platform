@@ -365,6 +365,8 @@ def render_report(payload: dict, path: Path) -> None:
                     story.append(p("末次有效采样：" + last, small))
                     story.append(p("测点：" + _text(channel.get("point_id")) +
                                    " / 通道：" + _text(channel.get("channel_id")), small))
+                    for reason, count in (channel.get("excluded_reasons") or {}).items():
+                        story.append(p("排除采样：" + _text(reason) + "（" + _text(count) + " 条）", small))
         if weather.get("invalid_fields"):
             story.append(p("有 " + str(weather["invalid_fields"]) + " 项预报字段未能使用。"))
         for issue in weather.get("issues") or []:

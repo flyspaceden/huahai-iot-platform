@@ -61,6 +61,7 @@ def observed_weather_payload():
                "point_id": "point-1", "channel_id": "channel-1", "source_version": 2,
                "config_revision": 4, "statistic_kind": "SAMPLE_VALUES",
                "statistic_note": "样本均值，不是时间加权均值；未补缺测",
+               "excluded_reasons": {"测试来源，未纳现场统计": 1},
                "daily": [{**values, "date": "2026-10-29", "hours": [
                    {**values, "name": "08时（+0800）"}]}]}
     raw = {**values, "key": "wind-2", "label": "风向探头二", "unit": "°",
@@ -96,6 +97,7 @@ def test_environment_observed_separate_sources_raw_only_and_frozen_period(tmp_pa
                  "2026-10-29", "08时", "仅表示来源配置", "不代表采样无缺测", "point-1", "point-2",
                  "本版仅更正原统计范围", "完整批次报告待再次结批"]:
         assert term in result.replace("\n", "")
+    assert "排除采样：测试来源，未纳现场统计（1 条）" in result.replace("\n", "")
     for forged_statistic in ["999.1234", "111.2345", "888.4567"]:
         assert forged_statistic not in result
     assert "未配置气象站" not in result
