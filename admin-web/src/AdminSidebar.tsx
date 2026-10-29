@@ -1,6 +1,7 @@
-import { useContext, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
+import './AdminSidebar.css'
 
 export type AdminPage = 'permissions' | 'farm' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
 
@@ -47,8 +48,62 @@ export function adminPageHref(page: AdminPage, stationId?: string, unitId?: stri
   return path + (params.size ? '?' + params.toString() : '')
 }
 
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode }) {
+const pinnedKey = 'huahai.admin.navigation.pinned'
+const shortLabels: Record<AdminPage, string> = {
+  overview: '总览', permissions: '权限', identity: '用户', organizations: '主体', stations: '基地',
+  gateways: '网关', 'gateway-onboarding': '新增', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
+  'sensor-templates': '接入', 'gateway-apps': '升级', farm: '农事', batches: '批次', inspections: '检测',
+  approvals: '审批', aquaculture: '水质', aquacultureReal: '养殖', advice: '建议', feeding: '投喂',
+  telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '告警',
+  health: '健康', recovery: '恢复', audit: '审计',
+}
+function storedPinned() {
+  try { return window.localStorage.getItem(pinnedKey) === 'true' } catch { return false }
+}
+
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean }) {
   const access = useContext(PermissionContext)
-  const groups = adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => adminPageAllowed(key, access)) })).filter(group => group.entries.length)
-  return <aside className="sidebar admin-sidebar"><div className="brand"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div><nav aria-label="主导航">{operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens">基地大屏目录 <span aria-hidden="true">↗</span></a>}{groups.map(group => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => onSelect ? <button className={page === key ? 'active' : ''} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => onSelect(key)}>{label}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key}>{label}</a>)}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside>
+  const [pinned, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
+  const [focusPreview, setFocusPreview] = useState(false), [suppressed, setSuppressed] = useState(false)
+  const pointerFocus = useRef(false), toggle = useRef<HTMLButtonElement>(null), navId = useId()
+  const expanded = pinned || !suppressed && (hovered || focusPreview)
+  const state = pinned ? 'pinned' : suppressed ? 'suppressed' : expanded ? 'preview' : 'collapsed'
+  const persist = (next: boolean) => {
+    setPinned(next)
+    try { window.localStorage.setItem(pinnedKey, String(next)) } catch { /* 本页仍可使用，不改变其他本机资料。 */ }
+  }
+  const collapsePreview = () => {
+    pointerFocus.current = true
+    setHovered(false); setFocusPreview(false); setSuppressed(true)
+  }
+  useEffect(() => {
+    const synchronize = (event: StorageEvent) => {
+      if (event.key !== pinnedKey && event.key !== null) return
+      setPinned(event.newValue === 'true')
+      if (event.newValue !== 'true') collapsePreview()
+    }
+    window.addEventListener('storage', synchronize)
+    return () => window.removeEventListener('storage', synchronize)
+  }, [])
+  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => adminPageAllowed(key, access)) })).filter(group => group.entries.length) : []
+  return <aside aria-label="管理导航" className="sidebar admin-sidebar" data-state={state} data-expanded={expanded} data-pinned={pinned}
+    onPointerEnter={event => { if (event.pointerType !== 'touch') { setHovered(true); setSuppressed(false) } }}
+    onPointerLeave={() => { pointerFocus.current = false; setHovered(false); setSuppressed(false) }}
+    onPointerDownCapture={() => { pointerFocus.current = true; setFocusPreview(false) }}
+    onFocusCapture={() => { if (!pointerFocus.current) { setFocusPreview(true); setSuppressed(false) } }}
+    onBlurCapture={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) { setFocusPreview(false); pointerFocus.current = false } }}
+    onKeyDownCapture={event => {
+      if (event.key === 'Tab') pointerFocus.current = false
+      if (event.key === 'Escape' && !pinned && expanded) {
+        event.preventDefault(); event.stopPropagation(); collapsePreview(); toggle.current?.focus()
+      }
+    }}>
+    <div className="admin-sidebar-head"><div className="brand"><span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span><div className="admin-nav-brand-copy"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div></div>
+      <button type="button" ref={toggle} className="admin-nav-toggle" aria-label={pinned ? '收起导航' : '固定展开导航'} title={pinned ? '收起导航' : '固定展开导航'} aria-expanded={expanded} aria-pressed={pinned} aria-controls={navId} onClick={() => { if (pinned) { persist(false); collapsePreview() } else { persist(true); setSuppressed(false) } }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16" /><path d={pinned ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'} /></svg><span className="admin-nav-label">{pinned ? '收起导航' : '固定展开导航'}</span><span className="admin-nav-short" aria-hidden="true">{pinned ? '收起' : '展开'}</span>
+      </button></div>
+    <nav id={navId} aria-label="主导航">{ready && operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens" aria-label="基地大屏目录" title="基地大屏目录"><span className="admin-nav-short" aria-hidden="true">大屏</span><span className="admin-nav-label">基地大屏目录</span></a>}{groups.map(group => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => {
+      const content = <><span className="admin-nav-short" aria-hidden="true">{shortLabels[key]}</span><span className="admin-nav-label">{label}</span></>
+      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => onSelect(key)}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key}>{content}</a>
+    })}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside>
 }

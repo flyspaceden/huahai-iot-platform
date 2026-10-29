@@ -54,7 +54,9 @@ it('切换所属基地重新挂载当前接入任务并保留可复制的基地�
 it('必要资料失败不伪装成基地为空，显示重试并隐藏配置入口', async () => {
   collection.mockRejectedValue(new Error('timeout'))
   render(<Portal user={user} onLogout={vi.fn()} />)
+  expect(screen.getByRole('navigation', { name: '主导航' }).querySelectorAll('a,button')).toHaveLength(0)
   expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取')
+  expect(screen.getByRole('navigation', { name: '主导航' }).querySelectorAll('a,button')).toHaveLength(0)
   expect(screen.queryByRole('combobox', { name: '探头所属基地' })).not.toBeInTheDocument()
   expect(screen.queryByText('当前账号没有可见基地')).not.toBeInTheDocument()
   collection.mockImplementation((path: string) => Promise.resolve(path === '/stations' ? [station] : []))

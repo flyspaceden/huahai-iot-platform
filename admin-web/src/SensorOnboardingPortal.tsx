@@ -36,7 +36,7 @@ function SensorPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLo
     return () => { active = false }
   }, [refresh, user])
   const station = stations.find(s => s.id === selectedId),access=companyFunctionAccess(user.functionAccess,station?.organizationId)
-  return <PermissionContext.Provider value={access}><div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} unitId={unitId} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
+  return <PermissionContext.Provider value={access}><div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} unitId={unitId} ready={!loading && !error} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
     <header className="onboarding-portal-head"><a href="/">华海AI农业物联网</a><div><span>{user.displayName}</span><a href={adminPageHref('gateway-onboarding',station?.id,unitId)}>新增网关接入</a><a href={adminPageHref('sensors',station?.id,unitId)}>返回管理后台</a><button className="text-button" onClick={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }}>退出</button></div></header>
     {error && <p className="form-error" role="alert">{error}<button className="secondary" onClick={() => setRefresh(v => v + 1)}>重新读取接入资料</button></p>}
     {loading ? <p role="status">正在读取接入所需资料…</p> : error ? null : <>
