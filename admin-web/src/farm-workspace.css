@@ -81,6 +81,7 @@
 .farm-formula-input { display:flex; flex-wrap:wrap; align-items:end; gap:12px; padding:14px 0; border-bottom:1px solid #d3ded6; }
 .farm-formula-input > label { flex:1; min-width:150px; }
 .farm-formula-input > strong { width:100%; }
+@media(max-width:600px) { .farm-transfer-target-row { flex-direction:column; align-items:stretch; }.farm-transfer-target-row > label { flex:none; min-width:0; width:100%; }.farm-transfer-target-row > button { align-self:flex-start; } }
 .farm-audit pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
 .farm-permission-row { display:grid; grid-template-columns:minmax(140px,1fr) 90px 145px; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid #e1e9e3; }
 @media(max-width:600px) { .farm-permission-row { grid-template-columns:1fr 1fr; }.farm-permission-row > span { grid-column:1 / -1; } }

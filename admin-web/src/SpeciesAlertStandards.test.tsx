@@ -25,6 +25,31 @@ const units = [{ unit_id: 'pond-a', name: '34号塘', unit_type: 'POND' }, { uni
 const clientFor = (request: ReturnType<typeof vi.fn>) => ({ request, organizationPath: (company: string, path: string) => `/organizations/${company}${path}` }) as unknown as FarmClient
 const pondClientFor = (request: ReturnType<typeof vi.fn>) => clientFor(vi.fn((path, ...args) => path.endsWith('/species-alert-standards') ? Promise.resolve(catalog) : request(path, ...args)))
 async function choosePond() { await screen.findByRole('option', { name: '甲基地 · 34号塘' }); await waitFor(() => expect(screen.getByRole('combobox', { name: '鱼种标准塘口' })).toBeEnabled()); fireEvent.change(screen.getByRole('combobox', { name: '鱼种标准塘口' }), { target: { value: 'pond-a' } }); await screen.findByRole('button', { name: '手动添加塘内鱼种' }) }
+const protectionReply = (initial: PondSpeciesProtection, body: Record<string, unknown>) => ({ ...initial, version: Number(body.expected_version) + 1, current_protection: initial.current_protection.map(row => ({ ...row, ...(body.entries as PondSpeciesProtection['current_protection']).find(entry => entry.entry_id === row.entry_id), active_intent: undefined })) })
+it('只改已停止来源的阶段明确提交KEEP，不把既有false或旧intent当本次人工停用', async () => {
+  const initial = { ...pond, current_protection: pond.current_protection.map((row, index) => ({ ...row, active: index !== 0, active_intent: 'DEACTIVATE' as const })) }
+  const request = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(async (_path, _method, body) => protectionReply(initial, body))
+  render(<PondSpeciesAlertStandards client={pondClientFor(request)} company="company-a" units={units} canManage />); await choosePond()
+  fireEvent.change(screen.getByRole('combobox', { name: '来源1生长阶段' }), { target: { value: 'stage-b' } }); fireEvent.change(screen.getByRole('textbox', { name: '塘内鱼种维护原因' }), { target: { value: '仅更新来源阶段' } }); fireEvent.click(screen.getByRole('button', { name: '保存塘内鱼种与阶段' }))
+  expect(await screen.findByText('本塘鱼种与阶段已保存。')).toBeVisible(); expect(request.mock.calls[1][2].entries[0]).toMatchObject({ active: false, active_intent: null, standard_id: 'stage-b' }); expect(request.mock.calls[1][2].entries[1]).toHaveProperty('active_intent', null)
+})
+it.each([true, false])('实际切换来源开关才提交对应意图，改阶段保留本次意图，保存后不沿用：$0', async active => {
+  const initial = { ...pond, current_protection: pond.current_protection.map(row => ({ ...row, active })) }
+  const request = vi.fn().mockResolvedValueOnce(initial).mockImplementation(async (_path, _method, body) => protectionReply(initial, body))
+  render(<PondSpeciesAlertStandards client={pondClientFor(request)} company="company-a" units={units} canManage />); await choosePond()
+  fireEvent.click(screen.getByRole('checkbox', { name: '来源1仍在塘内' })); fireEvent.change(screen.getByRole('combobox', { name: '来源1生长阶段' }), { target: { value: 'stage-b' } }); fireEvent.change(screen.getByRole('textbox', { name: '塘内鱼种维护原因' }), { target: { value: '明确核对本来源是否仍在塘' } }); fireEvent.click(screen.getByRole('button', { name: '保存塘内鱼种与阶段' }))
+  await screen.findByText('本塘鱼种与阶段已保存。'); const first = request.mock.calls[1][2]
+  expect(first.entries[0]).toMatchObject({ active: !active, active_intent: active ? 'DEACTIVATE' : 'ACTIVATE' }); expect(first.entries[1]).toHaveProperty('active_intent', null)
+  fireEvent.change(await screen.findByRole('textbox', { name: '塘内鱼种维护原因' }), { target: { value: '新编辑只修改维护原因' } }); fireEvent.click(screen.getByRole('button', { name: '保存塘内鱼种与阶段' })); await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+  expect(request.mock.calls[2][2].entries.every((entry: { active_intent: unknown }) => entry.active_intent === null)).toBe(true); expect(request.mock.calls[2][2].client_command_id).not.toBe(first.client_command_id)
+})
+it('来源保护保存结果未知仍冻结同一个body和命令，不重建开关意图且回执无需回显意图', async () => {
+  const request = vi.fn().mockResolvedValueOnce(pond).mockRejectedValueOnce(new FarmRequestError('NETWORK_UNAVAILABLE', '网络中断')).mockImplementationOnce(async (_path, _method, body) => protectionReply(pond, body))
+  render(<PondSpeciesAlertStandards client={pondClientFor(request)} company="company-a" units={units} canManage />); await choosePond()
+  fireEvent.click(screen.getByRole('checkbox', { name: '来源1仍在塘内' })); fireEvent.change(screen.getByRole('textbox', { name: '塘内鱼种维护原因' }), { target: { value: '原操作保留本次停用意图' } }); fireEvent.click(screen.getByRole('button', { name: '保存塘内鱼种与阶段' }))
+  const retry = await screen.findByRole('button', { name: '用原操作重试塘内鱼种' }), first = structuredClone(request.mock.calls[1][2]); expect(screen.getByRole('checkbox', { name: '来源1仍在塘内' })).toBeDisabled(); expect(first.entries[0]).toHaveProperty('active_intent', 'DEACTIVATE')
+  fireEvent.click(retry); await screen.findByText('本塘鱼种与阶段已保存。'); expect(request.mock.calls[2][2]).toEqual(first)
+})
 it('保护边界按精确十进制比较与校验，不能把不同低位数当同一回执', () => {
   expect(compareAlertBounds('999999999999999999.000000000001', '999999999999999999.000000000002')).toBe(-1)
   expect(compareAlertBounds('-0.000000000001', '0')).toBe(-1); expect(compareAlertBounds('6.0', '6')).toBe(0)
@@ -127,7 +152,7 @@ it('目录已删除的本塘原阶段引用可原样停用或随其它来源维�
   render(<PondSpeciesAlertStandards client={pondClientFor(request)} company="company-a" units={units} canManage />); await choosePond()
   expect(screen.getByRole('combobox', { name: '来源1生长阶段' })).toHaveValue('stage-a'); expect(screen.getByRole('option', { name: '原阶段（标准待核对）' })).toHaveValue('stage-a')
   fireEvent.click(screen.getByRole('checkbox', { name: '来源1仍在塘内' })); fireEvent.change(screen.getByRole('combobox', { name: '来源2生长阶段' }), { target: { value: '' } }); fireEvent.change(screen.getByRole('textbox', { name: '塘内鱼种维护原因' }), { target: { value: '原来源已无，另一来源阶段待补' } }); fireEvent.click(screen.getByRole('button', { name: '保存塘内鱼种与阶段' }))
-  expect(await screen.findByText('本塘鱼种与阶段已保存。')).toBeVisible(); expect(request.mock.calls[1][2].entries).toEqual([{ entry_id: 'source-a', species_id: 'fish-a', standard_id: 'stage-a', active: false }, { entry_id: 'source-b', species_id: 'fish-a', standard_id: null, active: true }]); expect(await screen.findByText('第二来源阶段未设置')).toBeVisible(); expect(screen.queryByRole('cell', { name: '不低于 5' })).not.toBeInTheDocument()
+  expect(await screen.findByText('本塘鱼种与阶段已保存。')).toBeVisible(); expect(request.mock.calls[1][2].entries).toEqual([{ entry_id: 'source-a', species_id: 'fish-a', standard_id: 'stage-a', active: false, active_intent: 'DEACTIVATE' }, { entry_id: 'source-b', species_id: 'fish-a', standard_id: null, active: true, active_intent: null }]); expect(await screen.findByText('第二来源阶段未设置')).toBeVisible(); expect(screen.queryByRole('cell', { name: '不低于 5' })).not.toBeInTheDocument()
 })
 it('人工添加鱼种可选本鱼种阶段，缺失与冲突并列展示，不能出现已齐', async () => {
   const incomplete = { ...pond, missing: [{ code: 'MISSING', message: '鲈鱼阶段未设置' }], conflicts: [{ code: 'CONFLICT', message: '水温没有共同范围' }], effective_ranges: [{ ...pond.effective_ranges[0], state: 'CONFLICT' }] }

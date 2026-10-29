@@ -322,6 +322,35 @@ it('照片日期矛盾在列表和详情直接可见，保留归属和普通类�
   expect(within(audit).getByText('所属轮次日期', { exact: true })).not.toBeVisible()
   expect(calls.filter(call => call.path.includes('/photos')).every(call => call.body === undefined)).toBe(true)
 })
+it('原关联轮次作废在照片列表和详情明确显示，恢复后自然消失且不改原照片信息', async () => {
+  const original = globalThis.fetch
+  const photo = { photo_id: 'photo', unit_name: '一号塘', unit_id: 'pond', cycle_id: 'original-cycle', assignment_state: 'UNIT_CYCLE', category_code: 'NORMAL', cycle_date_state: 'NEEDS_REVIEW', cycle_date_issue_codes: ['CYCLE_VOIDED'], capture_at: '2026-10-28T16:06:12.123456Z', capture_local_date: '2026-10-29', time_zone: 'Asia/Shanghai', capture_date_basis: 'BASE_CAPTURE_TIME', allowed_actions: [], note: '保留原照片信息' }
+  const frozen = JSON.stringify(photo), photoRequests: RequestInit[] = []; let current = photo
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/photos') || path.endsWith('/photos/photo')) { photoRequests.push(init); return data(path.endsWith('/photos') ? { items: [current], has_more: false } : current) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
+  expect(await screen.findByText('原关联轮次已作废')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' })); let dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByRole('status')).toHaveTextContent('原关联轮次已作废'); expect(within(dialog).getByText('2026-10-29', { selector: 'strong' })).toBeVisible(); expect(within(dialog).getByText('保留原照片信息')).toBeVisible()
+  fireEvent.click(within(dialog).getByText('完整照片资料与版本历史')); expect(within(dialog).queryByText('CYCLE_VOIDED', { exact: true })).not.toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '关闭编辑' })); current = { ...photo, cycle_date_state: 'CLEAR', cycle_date_issue_codes: [] }
+  fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); await screen.findByRole('button', { name: '查看详情' })
+  expect(screen.queryByText('原关联轮次已作废')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' })); dialog = await screen.findByRole('dialog'); expect(within(dialog).queryByRole('status')).not.toBeInTheDocument(); expect(within(dialog).getByText('2026-10-29', { selector: 'strong' })).toBeVisible()
+  expect(JSON.stringify(photo)).toBe(frozen); expect(photoRequests.length).toBeGreaterThan(0); expect(photoRequests.every(init => (!init.method || init.method === 'GET') && init.body === undefined)).toBe(true)
+})
+it.each([
+  { cycle_date_state: 'NEEDS_REVIEW', cycle_date_issue_codes: ['ASSIGNMENT_TIME_OUTSIDE_CURRENT_CYCLE'], expected: '所属轮次日期待核对' },
+  { cycle_date_state: 'CLEAR', cycle_date_issue_codes: [], expected: '' },
+])('照片只依据服务端派生码显示轮次作废，其他核对状态保持原提示：$cycle_date_state', async ({ expected, ...state }) => {
+  const original = globalThis.fetch, photo = { photo_id: 'photo', assignment_state: 'UNIT_CYCLE', cycle_id: null, balance_count: 0, state: 'VOIDED', allowed_actions: [], ...state }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/photos') ? data({ items: [photo], has_more: false }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).queryByText('原关联轮次已作废', { selector: '[role="status"]' })).not.toBeInTheDocument()
+  if (expected) expect(within(dialog).getByRole('status')).toHaveTextContent(expected); else expect(within(dialog).queryByRole('status')).not.toBeInTheDocument()
+})
 it('点数服务不可用时不伪造结果，按钮不可提交', async () => {
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))

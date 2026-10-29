@@ -3,7 +3,7 @@ export interface SpeciesAlertStandard { standard_id: string; species_id: string;
 export interface SpeciesAlertMetric { code: number; label: string; unit: string }
 export interface SpeciesAlertPermissions { can_manage_standards: boolean; can_manage_species: boolean }
 export interface SpeciesAlertCatalog { version: number; standards: SpeciesAlertStandard[]; species_options: Array<{ species_id: string; name: string }>; metric_options: SpeciesAlertMetric[]; permissions: SpeciesAlertPermissions; unit_options?: Array<{ unit_id: string; station_id: string; code: string; name: string; base_name: string }> }
-export interface PondSpeciesEntry { entry_id: string; species_id: string; species_name: string; source_record_id: string | null; source_label: string; arrival_at: string | null; standard_id: string | null; stage_name: string | null; standard_version: number | null; active: boolean; origin: 'PRODUCTION' | 'MANUAL' }
+export interface PondSpeciesEntry { entry_id: string; species_id: string; species_name: string; source_record_id: string | null; source_label: string; arrival_at: string | null; standard_id: string | null; stage_name: string | null; standard_version: number | null; active: boolean; active_intent?: 'ACTIVATE' | 'DEACTIVATE' | null; origin: 'PRODUCTION' | 'MANUAL' }
 export interface SpeciesAlertBasis { species_name: string; stage_name: string | null; standard_id: string }
 export interface SpeciesAlertRange { metric_code: number; label: string; unit: string; lower: string | null; upper: string | null; state: 'COMPLETE' | 'INCOMPLETE' | 'CONFLICT'; lower_basis: SpeciesAlertBasis[]; upper_basis: SpeciesAlertBasis[] }
 export interface SpeciesAlertIssue { code: string; message: string }
