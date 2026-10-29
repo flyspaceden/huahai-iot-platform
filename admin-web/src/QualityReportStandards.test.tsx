@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import QualityReportStandards from './QualityReportStandards'
 import { FarmRequestError, type FarmClient } from './api/farm'
 import type { QualityOptions, ReportStandard } from './qualityReportTypes'
@@ -9,6 +9,8 @@ const original: ReportStandard = { standard_id: 'standard', version: 1, title: '
 function fixture(custom?: (path: string, method: string, body?: Record<string, unknown>) => unknown) {
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     const result = custom?.(path, method, body); if (result !== undefined) return result
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'owner' } }
+    if (path.endsWith('/quality-report-options')) return options
     if (path.includes('/sync/receipts/')) return { standard_id: 'standard', version: 2, review_status: 'NONE' }
     if (method !== 'GET') return { standard_id: 'standard', version: Number(body?.expected_version || 0) + 1, review_status: 'NONE' }
     if (path.endsWith('/report-standards/standard')) return { standard: original, versions: [original], permissions: flags }
@@ -17,6 +19,15 @@ function fixture(custom?: (path: string, method: string, body?: Record<string, u
   return { request, client: { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient }
 }
 async function edit() { fireEvent.click(await screen.findByRole('button', { name: '查看条款' })); fireEvent.click(await screen.findByRole('button', { name: '编辑依据' })) }
+it('标准显式续存原PUT原小数，实际409后保稿按最新版本另行更正', async () => {
+  sessionStorage.clear(); let writes = 0, conflicts = false
+  const h = fixture((path, method) => { if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '未见回执', 404); if (method === 'PUT') { if (++writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '原回执丢失'); if (writes === 2) { conflicts = true; throw new FarmRequestError('VERSION_CONFLICT', '已有新版本', 409) } } if (conflicts && path.endsWith('/report-standards/standard')) return { standard: { ...original, version: 2 }, versions: [original], permissions: flags } })
+  render(<QualityReportStandards userId="owner" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit()
+  fireEvent.change(screen.getByLabelText('维护原因'), { target: { value: '保留原条款' } }); fireEvent.click(screen.getByRole('button', { name: '保存标准依据' })); fireEvent.click(await screen.findByRole('button', { name: '继续本次保存' }))
+  fireEvent.click(await screen.findByRole('button', { name: '读取最新依据' })); await screen.findByText(/服务器第 2 版/); fireEvent.click(screen.getByRole('button', { name: '已核对，按当前草稿另行更正' })); fireEvent.click(screen.getByRole('button', { name: '保存标准依据' }))
+  await waitFor(() => expect(writes).toBe(3)); const calls = h.request.mock.calls.filter(([, method]) => method === 'PUT'); expect(calls[1][2]).toEqual(calls[0][2]); expect(calls[2][2]).toMatchObject({ expected_version: 2, clauses: original.clauses, reason: '保留原条款' }); expect(calls[2][2].client_command_id).not.toBe(calls[0][2].client_command_id)
+  expect(JSON.parse(sessionStorage.getItem('farm:quality-rejected:owner:A')!)[0].command.body).toEqual(calls[0][2])
+})
 it('新增不预填国家阈值、实施日期或核实状态', async () => {
   const h = fixture(); render(<QualityReportStandards client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
   await screen.findByRole('button', { name: '查看条款' }); fireEvent.click(screen.getByRole('button', { name: '新增标准依据' })); fireEvent.click(screen.getByRole('button', { name: '增加对照条款' }))
@@ -72,4 +83,10 @@ it.each([404, 403])('未知标准回执返回%s仍保原草稿和命令，不重
 it('标准有效至含当天，允许同日生效结束，早于起始日才拒绝', async () => {
   const h = fixture(); render(<QualityReportStandards client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit(); fireEvent.change(screen.getByLabelText('起始有效日'), { target: { value: '2026-10-20' } }); fireEvent.change(screen.getByLabelText('有效至'), { target: { value: '2026-10-19' } }); fireEvent.change(screen.getByLabelText('维护原因'), { target: { value: '核实适用日期' } }); fireEvent.click(screen.getByRole('button', { name: '保存标准依据' })); expect(await screen.findByRole('alert')).toHaveTextContent('有效至不能早于起始有效日'); expect(h.request.mock.calls.some(([, method]) => method === 'PUT')).toBe(false)
   fireEvent.change(screen.getByLabelText('有效至'), { target: { value: '2026-10-20' } }); fireEvent.click(screen.getByRole('button', { name: '保存标准依据' })); await waitFor(() => expect(h.request.mock.calls.some(([, method]) => method === 'PUT')).toBe(true)); expect(h.request.mock.calls.find(([, method]) => method === 'PUT')![2]).toMatchObject({ effective_from: '2026-10-20', effective_until: '2026-10-20' })
+})
+it('撤权后迟到的最新依据不得重新显示或借旧权限接受', async () => {
+  let hold = false, release!: (value: unknown) => void; const held = new Promise(resolve => { release = resolve })
+  const h = fixture((path, method) => { if (method === 'PUT') throw new FarmRequestError('VERSION_CONFLICT', '已有新版', 409); if (hold && path.endsWith('/report-standards/standard') && method === 'GET') return held })
+  const props = { userId: 'owner', client: h.client, company: 'A', options, onPendingChange: vi.fn() }, view = render(<QualityReportStandards {...props} />); await edit(); fireEvent.change(screen.getByLabelText('维护原因'), { target: { value: '保留原稿' } }); fireEvent.click(screen.getByRole('button', { name: '保存标准依据' })); hold = true; fireEvent.click(await screen.findByRole('button', { name: '读取最新依据' })); view.rerender(<QualityReportStandards {...props} options={{ ...options, permissions: { ...flags, can_configure_standards: false } }} />)
+  await act(async () => release({ standard: { ...original, version: 2, title: '迟到的服务器私密新版标准' }, versions: [original], permissions: flags })); expect(screen.queryByText(/迟到的服务器私密新版标准/)).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '已核对，按当前草稿另行更正' })).not.toBeInTheDocument()
 })

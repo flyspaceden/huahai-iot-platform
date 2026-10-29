@@ -116,3 +116,9 @@ it('条款显示冻结记录值与标准界限两侧单位，旧版不套新单�
   const water = screen.getByRole('table', { name: '水体标准逐项对照' }); expect(water).toHaveTextContent('最低 4.2 mg/L；最高 8.0 mg/L'); expect(water).toHaveTextContent('不低于 5；不高于 8 mg/L')
   expect(JSON.stringify(detail)).toBe(before); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
 })
+it('环境有效样本不能替代零水质证据；恢复批次仅更正原范围不移动末界', async () => {
+  const detail = reportDetail(); detail.report.report_type = 'BATCH'; detail.report.awaiting_batch_completion = true; detail.version!.scope = { batch_status: 'ACTIVE', period_correction_only: true }; detail.version!.summary.monitoring.valid_samples = 0
+  detail.version!.summary.weather = { state: 'NO_SAVED_FORECAST', station_count: 1, forecast_batches: 0, forecast_points: 0, invalid_fields: 0, temperature_min_c: null, temperature_max_c: null, basis: '已保存预报数值范围，不代表实际发生天气', observed_state: 'AVAILABLE', issues: [], observed: { scope: 'CONFIGURED_GOVERNED_ENVIRONMENT_METRICS', sample_count: 2, valid_samples: 2, basis: '基地环境实测不代表塘水质或预报', stations: [] } }
+  const before = JSON.stringify(detail), h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  await screen.findByText('本报告未汇集有效采样，暂不能判断水质状况。'); expect(screen.getByText('基地环境实测不代表塘水质或预报')).toBeInTheDocument(); expect(screen.getByText(/本版批次状态：养殖中 · 仅更正原统计范围/)).toBeInTheDocument(); expect(screen.getByText(detail.version!.time_to)).toBeInTheDocument(); expect(JSON.stringify(detail)).toBe(before); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
+})

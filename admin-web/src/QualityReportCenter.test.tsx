@@ -9,6 +9,8 @@ const report: QualityReport = { report_id: 'report', report_type: 'POND_PERIOD',
 function fixture(custom?: (path: string, method: string, body: unknown) => unknown) {
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
     const result = custom?.(path, method, body); if (result !== undefined) return result
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'owner' } }
+    if (path.endsWith('/quality-report-options')) return options
     if (method === 'POST' || path.includes('/sync/receipts/')) return { report_id: 'report', job_id: 'job', status: 'PENDING', replayed: false }
     if (path.includes('/quality-report-preview?')) return { available: true, counts: { production_records: 2, photos: 0, lab_documents: 0, valid_samples: null }, issues: [], data_cutoff_at: '2026-10-20T00:00:00Z' }
     if (path.includes('/quality-report-jobs/')) return { job_id: 'job', report_id: 'report', status: 'RUNNING', version: null, error: '', created_at: '', updated_at: '' }
@@ -23,6 +25,24 @@ function fill() {
   fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-01' } })
   fireEvent.change(screen.getByLabelText('报告结束日期'), { target: { value: '2026-10-20' } })
 }
+it('用户明确继续先核对与重验，再原UUID原日期续存；普通核对仍只GET', async () => {
+  let writes = 0
+  const h = fixture((path, method) => { if (method === 'POST' && ++writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '回执丢失'); if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '原回执未见', 404) })
+  render(<QualityReportCenter userId="owner" client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />)
+  fill(); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); fireEvent.click(await screen.findByRole('button', { name: '核对原操作结果' }))
+  await screen.findByText('原回执未见'); expect(writes).toBe(1)
+  fireEvent.click(screen.getByRole('button', { name: '继续本次保存' })); await waitFor(() => expect(writes).toBe(2))
+  const calls = h.request.mock.calls.filter(([, method]) => method === 'POST'); expect(calls[1]).toEqual([calls[0][0], 'POST', calls[0][2], undefined])
+})
+it('实际续POST422保存失败原稿并解锁，GET422保留未知不解锁', async () => {
+  sessionStorage.clear(); let writes = 0, get422 = true
+  const h = fixture((path, method) => { if (method === 'POST') { if (++writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '回执丢失'); throw new FarmRequestError('VALIDATION_FAILED', '请核对日期', 422) } if (path.includes('/sync/receipts/')) throw new FarmRequestError(get422 ? 'VALIDATION_FAILED' : 'RESOURCE_NOT_FOUND', '原回执待核对', get422 ? 422 : 404) })
+  render(<QualityReportCenter userId="owner" client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />)
+  fill(); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); fireEvent.click(await screen.findByRole('button', { name: '继续本次保存' })); await screen.findByText('原回执待核对'); expect(writes).toBe(1); expect(screen.getByLabelText('报告开始日期')).toBeDisabled()
+  get422 = false; fireEvent.click(screen.getByRole('button', { name: '继续本次保存' })); await waitFor(() => expect(screen.getByLabelText('报告开始日期')).toBeEnabled())
+  const original = h.request.mock.calls.find(([, method]) => method === 'POST')![2]
+  expect(JSON.parse(sessionStorage.getItem('farm:quality-rejected:owner:A')!)[0].command.body).toEqual(original); expect(screen.getByLabelText('报告开始日期')).toHaveValue('2026-10-01'); expect(writes).toBe(2)
+})
 it('有报告汇总权限即可看列表，不借用生产原始明细', async () => {
   const h = fixture(), onOpen = vi.fn()
   render(<QualityReportCenter client={h.client} company="A" options={{ ...options, permissions: { ...permissions, can_generate: false } }} onOpen={onOpen} onPendingChange={vi.fn()} />)
@@ -103,4 +123,10 @@ it('同基地只读塘可筛选和阅读，生成选择器只列服务端明确�
   render(<QualityReportCenter client={h.client} company="A" options={{ ...options, unit_options: [...options.unit_options, readOnly] }} onOpen={vi.fn()} onPendingChange={vi.fn()} />)
   expect(within(screen.getByLabelText('报告塘口')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.change(screen.getByLabelText('报告塘口'), { target: { value: 'read-only' } }); await screen.findByRole('button', { name: '阅读报告' }); fireEvent.click(screen.getByRole('button', { name: '生成报告' }))
   expect(within(screen.getByLabelText('生成报告塘口')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument(); expect(screen.getByLabelText('生成报告塘口')).toHaveValue(''); expect(h.request.mock.calls.some(([, method]) => method === 'POST')).toBe(false)
+})
+it('实际续存timezone409先重读当前设置并人工核对，再新UUID使用新版本保留日期', async () => {
+  sessionStorage.clear(); let writes = 0, version = 2
+  const h = fixture((path, method) => { if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '回执未见', 404); if (path.endsWith('/quality-report-options')) return { ...options, unit_options: options.unit_options.map(row => ({ ...row, timezone_version: version })) }; if (method === 'POST') { if (++writes === 1) { version = 3; throw new FarmRequestError('NETWORK_UNAVAILABLE', '原回执丢失') }; if (writes === 2) throw new FarmRequestError('VERSION_CONFLICT', '基地设置已有新版本', 409) } })
+  render(<QualityReportCenter userId="owner" client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />); fill(); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); fireEvent.click(await screen.findByRole('button', { name: '继续本次保存' })); fireEvent.click(await screen.findByRole('button', { name: '读取当前基地设置' })); await screen.findByText('海湾基地 · 北京时间 · 设置第 3 版'); expect(writes).toBe(2); expect(screen.getByRole('button', { name: '开始生成' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '已核对当前设置，保留日期' })); expect(writes).toBe(2); expect(screen.getByLabelText('报告开始日期')).toHaveValue('2026-10-01'); fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-02' } }); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); await waitFor(() => expect(writes).toBe(3)); const calls = h.request.mock.calls.filter(([, method]) => method === 'POST'); expect(calls[1][2]).toEqual(calls[0][2]); expect(calls[2][2]).toMatchObject({ expected_timezone_version: 3, date_from: '2026-10-02', date_to: '2026-10-20' }); expect(calls[2][2].client_command_id).not.toBe(calls[0][2].client_command_id)
 })

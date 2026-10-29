@@ -9,6 +9,15 @@ afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); Reflect.de
 const flush = () => act(async () => {})
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 function createClient(request: ReturnType<typeof vi.fn>) { return { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient }
+it('恢复养殖的批次等待再结批只低频读最新metadata，原统计末界保留且历史不跟新', async () => {
+  let reads = 0
+  const result = reportDetail(); result.report = { ...result.report, report_type: 'BATCH', batch_status: 'ACTIVE', awaiting_batch_completion: true, pending_update: true, current_job_id: 'old-job', update_state: 'FAILED' }; result.version = null
+  const request = vi.fn(async (path: string, _method = 'GET') => { reads++; if (path.includes('quality-report-jobs')) throw Error('等待结批不应追旧任务'); return result })
+  const view = render(<QualityReportDetail client={createClient(request)} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />); await flush()
+  expect(screen.getByText(/仍在养殖，完整批次报告待再次结批/)).toBeVisible(); expect(screen.queryByText(/本次报告生成失败/)).not.toBeInTheDocument(); await advance(3000); expect(reads).toBe(1); await advance(27000); expect(reads).toBe(2)
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); act(() => document.dispatchEvent(new Event('visibilitychange'))); await flush(); await advance(60000); expect(reads).toBe(2)
+  expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true); view.unmount(); expect(vi.getTimerCount()).toBe(0)
+})
 
 it('已知任务自动GET直至成功/失败，刷新列表一次；hidden暂停且从不新建命令', async () => {
   for (const terminal of ['SUCCEEDED', 'FAILED']) {
@@ -69,4 +78,13 @@ it('冷列表隐藏和非当前页暂停，换公司丢弃迟到结果，撤权�
   await advance(6000); expect(a).toBe(4); expect(b).toBe(1)
   view.rerender(<QualityReportCenter {...props} company="B" options={{ ...reportOptions, permissions: { ...reportOptions.permissions, can_read: false } }} />); await flush(); await advance(6000); expect(b).toBe(1); expect(screen.queryByText('B公司报告')).not.toBeInTheDocument()
   expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true); view.unmount(); expect(vi.getTimerCount()).toBe(0)
+})
+it('批次冷列表等待再结批不冒充失败或排队，不快轮询并在结批后结束元数据刷新', async () => {
+  let batchReads = 0
+  const request = vi.fn(async (path: string, _method = 'GET') => {
+    const batch = path.includes('report_type=BATCH'); if (!batch) return { items: [], has_more: false, next_cursor: null }
+    batchReads++; return { items: [{ ...reportDetail().report, report_type: 'BATCH', latest_version: batchReads > 1 ? 1 : null, pending_update: batchReads === 1, update_state: batchReads > 1 ? 'CURRENT' : 'FAILED', awaiting_batch_completion: batchReads === 1, batch_status: batchReads > 1 ? 'COMPLETED' : 'ACTIVE', update_error: '旧任务失败不作当前结论' }], has_more: false, next_cursor: null }
+  })
+  const view = render(<QualityReportCenter client={createClient(request)} company="A" options={reportOptions} onOpen={vi.fn()} onPendingChange={vi.fn()} />); await flush(); fireEvent.click(screen.getByRole('button', { name: '批次报告' })); await flush()
+  expect(screen.getByText('等待再次结批')).toBeVisible(); expect(screen.queryByText('生成失败')).not.toBeInTheDocument(); expect(screen.queryByText('旧任务失败不作当前结论')).not.toBeInTheDocument(); await advance(3000); expect(batchReads).toBe(1); await advance(27000); expect(batchReads).toBe(2); expect(screen.getByText('第 1 版')).toBeVisible(); await advance(60000); expect(batchReads).toBe(2); expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true); view.unmount(); expect(vi.getTimerCount()).toBe(0)
 })

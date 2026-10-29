@@ -1,5 +1,6 @@
 import { uiError } from '../uiError'
 import { requestFarm, requestFarmBlob } from './http'
+import { sessionCoordinator } from './sessionCoordinator'
 import type { FarmSession } from '../farmTypes'
 
 export const farmPrefix = '/api/iot/farm/v1'
@@ -16,6 +17,7 @@ export class FarmClient {
     if (local && !farmLocalEnabled()) throw new FarmRequestError('LOCAL_SESSION_DISABLED', '本地测试入口未启用。')
   }
   reset() { this.token = ''; this.epoch += 1 }
+  contextVersion() { return this.local ? 'local:' + this.epoch : this.epoch + ':' + sessionCoordinator.epoch }
   async request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('INVALID_FARM_PATH')
     const epoch = this.epoch

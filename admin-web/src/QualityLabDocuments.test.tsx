@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import QualityLabDocuments, { QualityLabHistorical } from './QualityLabDocuments'
 import { FarmRequestError, type FarmClient } from './api/farm'
 import type { LabDetail, QualityOptions } from './qualityReportTypes'
@@ -10,6 +10,8 @@ const original: LabDetail = { can_open_original: true, document: { document_id: 
 function fixture(custom?: (path: string, method: string, body: Record<string, unknown> | undefined) => unknown) {
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     const result = custom?.(path, method, body); if (result !== undefined) return result
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'user' } }
+    if (path.endsWith('/quality-report-options')) return options
     if (path.includes('/sync/receipts/')) return { document_id: 'doc', version: 2, current_version: 2, review_status: 'NONE' }
     if (method === 'POST') return { document_id: body?.expected_version ? 'doc' : 'new-doc', version: Number(body?.expected_version || 0) + 1, current_version: Number(body?.expected_version || 0) + 1, review_status: 'NONE' }
     if (path.endsWith('/lab-documents/doc')) return original
@@ -19,6 +21,15 @@ function fixture(custom?: (path: string, method: string, body: Record<string, un
   return { request, mediaUrl, client: { request, mediaUrl, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient }
 }
 async function edit() { fireEvent.click(await screen.findByRole('button', { name: '查看资料' })); fireEvent.click(await screen.findByRole('button', { name: '更正资料' })); await waitFor(() => expect(screen.getByLabelText('资料名称')).toBeEnabled()) }
+it('显式继续资料更正保原UUID微秒小数；实际422归档后保稿恢复编辑', async () => {
+  sessionStorage.clear(); let writes = 0
+  const h = fixture((path, method) => { if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '未见原回执', 404); if (method === 'POST') { if (++writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '回执丢失'); throw new FarmRequestError('VALIDATION_FAILED', '请核对项目', 422) } })
+  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit()
+  fireEvent.change(screen.getByLabelText('更正原因'), { target: { value: '保留准确来源' } }); fireEvent.click(screen.getByRole('button', { name: '保存更正' })); fireEvent.click(await screen.findByRole('button', { name: '继续本次保存' }))
+  await waitFor(() => expect(screen.getByLabelText('更正原因')).toBeEnabled())
+  const calls = h.request.mock.calls.filter(([, method]) => method === 'POST'); expect(calls).toHaveLength(2); expect(calls[1][2]).toEqual(calls[0][2]); expect(calls[1][2]).toMatchObject({ sample: original.version.sample, results: original.version.results }); expect(screen.getByLabelText('更正原因')).toHaveValue('保留准确来源')
+  expect(JSON.parse(sessionStorage.getItem('farm:quality-rejected:user:A')!)[0].command.body).toEqual(calls[0][2])
+})
 it('仅资料编辑权限也可读必要字段和原件，不开放生产或通用文件资料', async () => {
   const h = fixture(); render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: '查看资料' })); fireEvent.click(await screen.findByRole('button', { name: '查看原件' }))
@@ -116,4 +127,10 @@ it.each(['current', 'historical'])('资料%s按独立列保留原文与登记单
   if (mode === 'historical') render(<QualityLabHistorical client={h.client} company="A" documentId="doc" version={1} onClose={vi.fn()} />)
   else { render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); fireEvent.click(await screen.findByRole('button', { name: '查看资料' })) }
   const table = await screen.findByRole('table'), cells = within(table).getAllByRole('cell'); expect(cells[1]).toHaveTextContent(/^8 µg\/kg$/); expect(cells[2]).toHaveTextContent(/^µg\/kg$/); expect(screen.getByRole('columnheader', { name: '登记单位' })).toBeInTheDocument(); expect(JSON.stringify(value)).toBe(before); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
+})
+it('撤权后迟到的最新资料不得重新显示服务器快照或接受旧权限', async () => {
+  let hold = false, release!: (value: LabDetail) => void; const held = new Promise<LabDetail>(resolve => { release = resolve })
+  const h = fixture((path, method) => { if (method === 'POST') throw new FarmRequestError('VERSION_CONFLICT', '已有新版', 409); if (hold && path.endsWith('/lab-documents/doc') && method === 'GET') return held })
+  const props = { userId: 'user', client: h.client, company: 'A', options, onPendingChange: vi.fn() }, view = render(<QualityLabDocuments {...props} />); await edit(); fireEvent.change(screen.getByLabelText('更正原因'), { target: { value: '保原稿' } }); fireEvent.click(screen.getByRole('button', { name: '保存更正' })); hold = true; fireEvent.click(await screen.findByRole('button', { name: '读取最新资料' })); view.rerender(<QualityLabDocuments {...props} options={{ ...options, permissions: { ...flags, can_read_lab: true, can_edit_lab: false } }} />)
+  await act(async () => release({ ...original, document: { ...original.document, current_version: 2 }, version: { ...original.version, version: 2, title: '迟到的服务器最新私密标题' } })); expect(screen.queryByText('迟到的服务器最新私密标题')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '已核对，按当前草稿另行更正' })).not.toBeInTheDocument()
 })

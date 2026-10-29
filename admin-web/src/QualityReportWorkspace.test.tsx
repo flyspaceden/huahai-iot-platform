@@ -7,6 +7,24 @@ import { reportDetail, reportOptions } from './qualityReportTestFixtures'
 
 beforeEach(() => window.history.replaceState({}, '', '/'))
 afterEach(() => vi.unstubAllGlobals())
+it('权限刷新后用户明确继续同命令；实际422归档并恢复所选塘日期原稿', async () => {
+  sessionStorage.clear(); let writes = 0
+  const request = vi.fn(async (path: string, method = 'GET', _body?: unknown) => {
+    if (path.endsWith('/quality-report-options')) return reportOptions
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'u' } }
+    if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '未见原回执', 404)
+    if (method === 'POST') { if (++writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '回执丢失'); throw new FarmRequestError('VALIDATION_FAILED', '请核对日期', 422) }
+    if (path.includes('/quality-report-preview')) return { available: true, counts: { production_records: 0, photos: 0, lab_documents: 0, valid_samples: null }, issues: [], data_cutoff_at: '' }
+    return { items: [], has_more: false, next_cursor: null }
+  }), client = { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient
+  render(<QualityReportWorkspace client={client} company="A" userId="u" permissions={['reports.read', 'reports.generate']} view="reports" onPendingChange={vi.fn()} onSource={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '生成报告' })); fireEvent.change(screen.getByLabelText('生成报告塘口'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-01' } }); fireEvent.change(screen.getByLabelText('报告结束日期'), { target: { value: '2026-10-20' } }); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); await screen.findByRole('button', { name: '继续本次保存' })
+  act(() => window.dispatchEvent(new Event('huahai-permissions-changed'))); await waitFor(() => expect(screen.getByRole('button', { name: '继续本次保存' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '继续本次保存' }))
+  fireEvent.click(await screen.findByRole('button', { name: '修改原稿' })); await waitFor(() => expect(screen.getByLabelText('生成报告塘口')).toBeEnabled())
+  expect(screen.getByLabelText('生成报告塘口')).toHaveValue('pond'); expect(screen.getByLabelText('报告开始日期')).toHaveValue('2026-10-01'); expect(screen.getByLabelText('报告结束日期')).toHaveValue('2026-10-20')
+  const bodies = request.mock.calls.filter(([, method]) => method === 'POST').map(([, , body]) => body); expect(bodies).toHaveLength(2); expect(bodies[1]).toEqual(bodies[0]); expect(JSON.parse(sessionStorage.getItem('farm:quality-rejected:u:A')!)[0].command.body).toEqual(bodies[0])
+  expect(screen.queryByRole('button', { name: '继续本次保存' })).not.toBeInTheDocument()
+})
 function fixture(custom?: (path: string) => unknown) {
   const request = vi.fn().mockImplementation(async (path: string) => {
     const result = custom?.(path); if (result !== undefined) return result
@@ -122,6 +140,7 @@ it('未决LAB原件遇权限刷新保留文件ID和用户草稿，恢复后只�
   let canEdit = true, verified = false, metadata: Record<string, unknown> = {}, completeId = ''
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     if (path.endsWith('/quality-report-options')) return { ...reportOptions, unit_options: reportOptions.unit_options.map(unit => ({ ...unit, can_edit_lab: canEdit })), permissions: { ...reportOptions.permissions, can_edit_lab: canEdit } }
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'actor' } }
     if (path.endsWith('/upload-tickets')) { metadata = body!; return { asset_id: asset, upload_url: '/api/iot/farm/v1/organizations/A/media/' + asset + '/content', upload_method: 'PUT', upload_state: verified ? 'VERIFIED' : 'PENDING', client_asset_id: body!.client_asset_id, organization_id: 'A', uploaded_by: 'actor', content_type: local.type, byte_size: local.size, sha256: sha } }
     if (path.endsWith('/complete')) { verified = true; completeId = String(body!.client_command_id); throw new FarmRequestError('NETWORK_UNAVAILABLE', '完成回执未收到') }
     if (path.includes('/sync/receipts/')) return { asset_id: asset, upload_state: 'VERIFIED', byte_size: local.size, sha256: sha }
@@ -133,4 +152,19 @@ it('未决LAB原件遇权限刷新保留文件ID和用户草稿，恢复后只�
   const originalMetadata = structuredClone(metadata); canEdit = false; act(() => window.dispatchEvent(new Event('huahai-permissions-changed'))); await waitFor(() => expect(screen.getByRole('button', { name: '核对原上传' })).toBeDisabled()); expect(screen.getByLabelText('资料名称')).toHaveValue('我的检测草稿'); expect(screen.getByLabelText('机构报告编号')).toHaveValue('原编号')
   canEdit = true; fireEvent.click(screen.getByRole('button', { name: '重新读取权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '核对原上传' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '核对原上传' })); await screen.findByText('已选原件：机构原件.pdf'); expect(metadata).toEqual(originalMetadata); expect(request).toHaveBeenCalledWith('/organizations/A/sync/receipts/' + completeId, 'GET', undefined, expect.any(AbortSignal)); expect(upload).toHaveBeenCalledOnce(); expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(request.mock.calls.some(([path, method]) => path.endsWith('/lab-documents') && method === 'POST')).toBe(true)); expect(request.mock.calls.find(([path, method]) => path.endsWith('/lab-documents') && method === 'POST')![2]).toMatchObject({ title: '我的检测草稿', sample: { report_number: '原编号' }, asset_id: asset })
+})
+it('续存冲突读取的服务器最新资料在权限刷新时清除，只保用户原请求', async () => {
+  sessionStorage.clear(); let writes = 0, allowed = true
+  const request = vi.fn(async (path: string, method = 'GET') => {
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'u' } }
+    if (path.endsWith('/quality-report-options')) return { ...reportOptions, permissions: { ...reportOptions.permissions, can_generate: allowed } }
+    if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '原回执未见', 404)
+    if (method === 'POST') { if (++writes === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '原回执丢失'); throw new FarmRequestError('VERSION_CONFLICT', '时区版本已变化', 409) }
+    if (path.includes('/quality-report-preview')) return { available: true, counts: { production_records: 0, photos: 0, lab_documents: 0, valid_samples: null }, issues: [], data_cutoff_at: '' }
+    return { items: [], has_more: false, next_cursor: null }
+  }), client = { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient
+  render(<QualityReportWorkspace client={client} company="A" userId="u" permissions={['reports.read', 'reports.generate']} view="reports" onPendingChange={vi.fn()} onSource={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '生成报告' })); fireEvent.change(screen.getByLabelText('生成报告塘口'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-01' } }); fireEvent.change(screen.getByLabelText('报告结束日期'), { target: { value: '2026-10-20' } }); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); await screen.findByRole('button', { name: '继续本次保存' }); act(() => window.dispatchEvent(new Event('huahai-permissions-changed')))
+  await waitFor(() => expect(screen.getByRole('button', { name: '继续本次保存' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '继续本次保存' })); fireEvent.click(await screen.findByRole('button', { name: '读取最新资料' })); await screen.findByText('北京时间')
+  allowed = false; act(() => window.dispatchEvent(new Event('huahai-permissions-changed'))); await waitFor(() => expect(screen.queryByText('北京时间')).not.toBeInTheDocument()); expect(screen.getByRole('button', { name: '读取最新资料' })).toBeDisabled(); expect(writes).toBe(2)
 })

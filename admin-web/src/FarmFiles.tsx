@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { assertQualityActor, assertQualityCommandAccess, missingQualityReceipt, type LabUploadTarget } from './qualityCommandRecovery'
 import { FarmClient, farmError, farmPrefix } from './api/farm'
 
 interface LabCompletion { asset_id: string; upload_state: string; sha256: string; byte_size: number }
 export interface FarmUploadedFile { asset_id: string; name: string; content_type: string }
 interface PendingFile { file: File; client_asset_id: string; complete_command_id: string; sha256?: string; asset_id?: string; state: string; error: string; attempted?: boolean; rejected?: boolean; rejection_archived?: boolean; owner_user_id?: string; owner_organization_id?: string }
-export default function FarmFiles({ client, company, purpose, onUploaded, disabled = false, onBusyChange, userId, onUnresolvedChange }: { client: FarmClient; company: string; purpose: 'DOCUMENT' | 'PHOTO' | 'ATTACHMENT' | 'POND_MAP' | 'ALERT_RULE_IMPORT' | 'LAB_REPORT'; onUploaded: (file: FarmUploadedFile) => void; disabled?: boolean; onBusyChange?: (busy: boolean) => void; userId?: string; onUnresolvedChange?: (pending: boolean) => void }) {
+export default function FarmFiles({ client, company, purpose, onUploaded, disabled = false, onBusyChange, userId, onUnresolvedChange, labTarget }: { client: FarmClient; company: string; purpose: 'DOCUMENT' | 'PHOTO' | 'ATTACHMENT' | 'POND_MAP' | 'ALERT_RULE_IMPORT' | 'LAB_REPORT'; onUploaded: (file: FarmUploadedFile) => void; disabled?: boolean; onBusyChange?: (busy: boolean) => void; userId?: string; labTarget?: LabUploadTarget; onUnresolvedChange?: (pending: boolean) => void }) {
   const [files, setFiles] = useState<PendingFile[]>([]), [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const labContext = useRef(''); labContext.current = company + ':' + (userId || '')
+  const labContext = useRef(''), labDisabled = useRef(disabled), labTargetRef = useRef(labTarget); labDisabled.current = disabled; labTargetRef.current = labTarget; labContext.current = company + ':' + (userId || '')
   const labUnresolved = purpose === 'LAB_REPORT' && files.some(item => item.attempted && !item.rejection_archived && !item.state.startsWith('已校验'))
   const controller = useRef(new AbortController()), lock = useRef(false)
   useEffect(() => { controller.current = new AbortController(); return () => controller.current.abort() }, [])
@@ -21,13 +22,13 @@ export default function FarmFiles({ client, company, purpose, onUploaded, disabl
     if (!previous) sessionStorage.setItem(key, JSON.stringify([...rows, entry]))
     update(item.client_asset_id, { rejected: true, rejection_archived: true, state: '原件校验未通过，请重新选择文件' }); onUnresolvedChange?.(false)
   }
-  async function uploadLab(item: PendingFile) {
+  async function uploadLab(item: PendingFile, continueOriginal = false) {
     if (lock.current || disabled) return
     if (item.rejected && (item.owner_user_id !== userId || item.owner_organization_id !== company)) { update(item.client_asset_id, { error: '请在原账号和原公司保存失败记录。' }); return }
     if (item.rejected) { try { archiveRejection(item) } catch { update(item.client_asset_id, { error: '失败记录尚未保存在本机，请恢复本机空间后保存记录。' }) } return }
-    const context = labContext.current, signal = controller.current.signal
-    const current = () => !signal.aborted && context === labContext.current
-    const active = () => { if (!current()) throw new DOMException('账号或公司已切换', 'AbortError') }
+    const context = labContext.current, signal = controller.current.signal, targetKey = JSON.stringify(labTarget || null), version = client.contextVersion?.()
+    const current = () => !signal.aborted && context === labContext.current && JSON.stringify(labTargetRef.current || null) === targetKey && client.contextVersion?.() === version
+    const active = () => { if (!current() || labDisabled.current) throw new DOMException('账号或公司已切换', 'AbortError') }
     let attempted = item.attempted === true, completing = false
     let attempt = { ...item }
     lock.current = true; setBusy(true); onBusyChange?.(true); update(item.client_asset_id, { state: '校验原文件', error: '' })
@@ -37,21 +38,27 @@ export default function FarmFiles({ client, company, purpose, onUploaded, disabl
       if (bytes.byteLength !== item.file.size) throw new Error('本机原文件大小已变化，请重新核对。')
       const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(byte => byte.toString(16).padStart(2, '0')).join(''); active()
       if (item.sha256 && item.sha256 !== digest) throw new Error('本机原文件内容已变化，请核对原件。')
-      attempt = { ...attempt, sha256: digest }; update(item.client_asset_id, { sha256: digest })
+      if (!item.attempted || item.sha256) { attempt = { ...attempt, sha256: digest }; update(item.client_asset_id, { sha256: digest }) }
       const base = client.organizationPath(company, '/media')
       let receipt: LabCompletion | null = null
       if (attempted) {
         try { receipt = await client.request<LabCompletion>(client.organizationPath(company, '/sync/receipts/' + encodeURIComponent(item.complete_command_id)), 'GET', undefined, signal); active() }
-        catch (reason) { active(); const failure = reason as { status?: number; reasonCode?: string }; if (failure.status !== 404 && !['RESOURCE_NOT_FOUND', 'ADMIN_HTTP_404'].includes(failure.reasonCode || '')) throw reason }
+        catch (reason) { active(); if (!missingQualityReceipt(reason)) throw reason }
+        await assertQualityActor(client, company, { userId, signal, active: () => current() && !labDisabled.current }); active()
         if (receipt && (receipt.upload_state !== 'VERIFIED' || receipt.sha256 !== digest || receipt.byte_size !== item.file.size || item.asset_id && receipt.asset_id !== item.asset_id)) throw new Error('原完成回执与检测原件不一致，请继续核对原上传。')
       } else {
         attempted = true; update(item.client_asset_id, { attempted: true }); onUnresolvedChange?.(true)
+      }
+      if (continueOriginal) {
+        if (!item.attempted || !labTarget) throw new Error('原上传目标尚未核对，请保留原文件。')
+        await assertQualityCommandAccess(client, company, { kind: 'LAB', path: client.organizationPath(company, labTarget.document_id ? '/lab-documents/' + encodeURIComponent(labTarget.document_id) + '/versions' : '/lab-documents'), body: { unit_id: labTarget.unit_id, batch_id: labTarget.batch_id } }, { userId, signal, active: () => current() && !labDisabled.current }, true); active()
       }
       const ticket = await client.request<{ asset_id: string; client_asset_id: string; uploaded_by: string; organization_id: string; content_type: string; byte_size: number; sha256: string; upload_state: string; upload_url: string; upload_method: string }>(base + '/upload-tickets', 'POST', { client_asset_id: item.client_asset_id, purpose: 'LAB_REPORT', content_type: item.file.type, byte_size: item.file.size, sha256: digest }, signal); active()
       if (!ticket || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticket.asset_id) || ticket.client_asset_id !== item.client_asset_id || ticket.uploaded_by !== userId || ticket.organization_id !== company || ticket.content_type !== item.file.type || ticket.byte_size !== item.file.size || ticket.sha256 !== digest || item.asset_id && ticket.asset_id !== item.asset_id || receipt && receipt.asset_id !== ticket.asset_id || ticket.upload_url !== farmPrefix + base + '/' + ticket.asset_id + '/content' || ticket.upload_method !== 'PUT') throw new Error('检测原件票据未确认归属及原始字节，请继续核对原上传。')
       attempt = { ...attempt, asset_id: ticket.asset_id, attempted: true }; update(item.client_asset_id, { asset_id: ticket.asset_id })
       if (ticket.upload_state !== 'VERIFIED') {
-        if (item.attempted) throw new Error('原上传尚未确认，文件仍保留；请稍后核对，不会重复上传。')
+        if (item.attempted && !continueOriginal) throw new Error('原上传尚未确认，文件仍保留；可核对或继续本次上传。')
+        if (item.attempted && !item.sha256) throw new Error('原文件指纹未保存，只能核对已验证原件，不能续传未确认字节。')
         if (!['PENDING', 'UPLOADED'].includes(ticket.upload_state)) throw new Error('检测原件上传状态尚未确认。')
         if (ticket.upload_state === 'PENDING') { update(item.client_asset_id, { state: '上传原文件' }); await client.upload(ticket.upload_url.slice(farmPrefix.length), item.file, signal); active() }
         update(item.client_asset_id, { state: '登记检测原件' })
@@ -63,13 +70,13 @@ export default function FarmFiles({ client, company, purpose, onUploaded, disabl
     } catch (reason) {
       if (current()) {
         const failure = reason as { status?: number; reasonCode?: string }
-        if (!item.attempted && completing && failure.status === 422 && failure.reasonCode === 'VALIDATION_FAILED') {
+        if ((!item.attempted || continueOriginal) && completing && failure.status === 422 && failure.reasonCode === 'VALIDATION_FAILED') {
           update(item.client_asset_id, { rejected: true, error: farmError(reason) })
           try { archiveRejection({ ...attempt, rejected: true }) } catch { update(item.client_asset_id, { state: '失败记录待保存', error: '原件校验已拒绝，但本机失败记录未保存。请恢复本机空间后保存记录；不会重发原上传。' }) }
         } else update(item.client_asset_id, { state: attempted ? '上传结果待核对' : '尚未上传', error: farmError(reason) })
       }
     }
-    finally { lock.current = false; onBusyChange?.(false); if (current()) setBusy(false) }
+    finally { lock.current = false; onBusyChange?.(false); if (!signal.aborted) setBusy(false) }
   }
   async function upload(item: PendingFile) {
     if (purpose === 'LAB_REPORT') { await uploadLab(item); return }
@@ -100,5 +107,5 @@ export default function FarmFiles({ client, company, purpose, onUploaded, disabl
     if (((pdfOnly || purpose === 'LAB_REPORT') && selected.length > 1) || selected.some(file => !(pdfOnly ? ['application/pdf'] : ['image/jpeg', 'image/png', ...(!imageOnly ? ['application/pdf'] : [])]).includes(file.type) || file.size <= 0 || file.size > maxBytes)) { setError(pdfOnly ? '请选择一个PDF文件，最多20MB。' : purpose === 'POND_MAP' ? '基地图限8MB，支持JPEG、PNG。' : '每个文件限20MB，支持JPEG、PNG和PDF。'); return }
     const added = selected.map(file => ({ file, client_asset_id: crypto.randomUUID(), complete_command_id: crypto.randomUUID(), state: '尚未上传', error: '', ...(purpose === 'LAB_REPORT' ? { owner_user_id: userId, owner_organization_id: company } : {}) })); setFiles(previous => purpose === 'LAB_REPORT' ? previous.filter(item => item.rejected).concat(added) : previous.concat(added))
     event.target.value = ''
-  }} /></label>{error && <p role="alert" className="form-error">{error}</p>}{files.map(item => <div className="farm-resource-row" key={item.client_asset_id}><strong>{item.file.name}</strong><span>{item.state}</span>{!item.state.startsWith('已校验') && !item.rejection_archived && <button type="button" className="secondary" disabled={busy || disabled} onClick={() => { void upload(item) }}>{purpose === 'LAB_REPORT' && item.rejected ? '保存失败记录' : purpose === 'LAB_REPORT' && item.attempted ? '核对原上传' : item.error ? '用原文件重试' : '上传并校验'}</button>}{item.error && <p role="alert" className="form-error">{item.error}</p>}</div>)}</section>
+  }} /></label>{error && <p role="alert" className="form-error">{error}</p>}{files.map(item => <div className="farm-resource-row" key={item.client_asset_id}><strong>{item.file.name}</strong><span>{item.state}</span>{!item.state.startsWith('已校验') && !item.rejection_archived && <button type="button" className="secondary" disabled={busy || disabled} onClick={() => { void upload(item) }}>{purpose === 'LAB_REPORT' && item.rejected ? '保存失败记录' : purpose === 'LAB_REPORT' && item.attempted ? '核对原上传' : item.error ? '用原文件重试' : '上传并校验'}</button>}{purpose === 'LAB_REPORT' && item.attempted && !item.rejected && !item.state.startsWith('已校验') && <button type="button" className="secondary" disabled={busy || disabled} onClick={() => { void uploadLab(item, true) }}>继续本次上传</button>}{item.error && <p role="alert" className="form-error">{item.error}</p>}</div>)}</section>
 }

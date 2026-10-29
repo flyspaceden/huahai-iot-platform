@@ -26,6 +26,8 @@ function file() {
 function uploadFixture({ lost = false, receiptStatus = 200, ticketPatch = {} as Record<string, unknown>, initialVerified = false } = {}) {
   let verified = initialVerified, lastBody: Record<string, unknown> = {}
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'actor' } }
+    if (path.endsWith('/quality-report-options')) return { unit_options: [{ unit_id: 'pond', can_edit_lab: true }], batch_options: [], permissions: { can_edit_lab: true } }
     if (path.endsWith('/upload-tickets')) { lastBody = body!; return { asset_id: assetId, upload_url: '/api/iot/farm/v1/organizations/A/media/' + assetId + '/content', upload_method: 'PUT', upload_state: verified ? 'VERIFIED' : 'PENDING', client_asset_id: body!.client_asset_id, uploaded_by: 'actor', organization_id: 'A', content_type: body!.content_type, byte_size: body!.byte_size, sha256: body!.sha256, ...ticketPatch } }
     if (path.endsWith('/complete') && method === 'POST') { verified = true; if (lost) throw new FarmRequestError('NETWORK_UNAVAILABLE', '完成回执未收到'); return { asset_id: assetId, upload_state: 'VERIFIED', byte_size: lastBody.byte_size, sha256: digest } }
     if (path.includes('/sync/receipts/')) { if (receiptStatus !== 200) throw new FarmRequestError(receiptStatus === 404 ? 'RESOURCE_NOT_FOUND' : 'SCOPE_FORBIDDEN', '暂不能核对', receiptStatus); return { asset_id: assetId, upload_state: 'VERIFIED', byte_size: lastBody.byte_size, sha256: digest } }
@@ -80,4 +82,38 @@ it('首次complete明确422校验拒绝归档原失败，换文件才新ID且不
 it('已知拒绝归档失败仍保留，保存失败记录只写本机不重发网络', async () => {
   const h = uploadFixture(); h.request.mockImplementation(async (path: string, _method: string, body?: Record<string, unknown>) => { if (path.endsWith('/upload-tickets')) return { asset_id: assetId, client_asset_id: body!.client_asset_id, uploaded_by: 'actor', organization_id: 'A', content_type: body!.content_type, byte_size: body!.byte_size, sha256: digest, upload_state: 'UPLOADED', upload_url: '/api/iot/farm/v1/organizations/A/media/' + assetId + '/content', upload_method: 'PUT' }; throw new FarmRequestError('VALIDATION_FAILED', '文件内容与类型不一致', 422) })
   const store = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('空间不足') }); render(<FarmFiles client={h.client} company="A" userId="actor" purpose="LAB_REPORT" onUploaded={h.onUploaded} onUnresolvedChange={h.onUnresolved} />); choose(); fireEvent.click(screen.getByRole('button', { name: '上传并校验' })); await screen.findByRole('button', { name: '保存失败记录' }); expect(screen.getByLabelText('选择上传文件')).toBeDisabled(); const calls = h.request.mock.calls.length; store.mockRestore(); fireEvent.click(screen.getByRole('button', { name: '保存失败记录' })); await screen.findByText('原件校验未通过，请重新选择文件'); expect(h.request).toHaveBeenCalledTimes(calls); expect(h.onUnresolved).toHaveBeenLastCalledWith(false); expect(h.onUploaded).not.toHaveBeenCalled()
+})
+it.each(['PENDING', 'UPLOADED', 'VERIFIED'])('明确继续%s原件保持原票据指纹与complete编号', async state => {
+  const h = uploadFixture({ lost: true, receiptStatus: 404 }), base = h.request.getMockImplementation()!
+  let resumed = false
+  h.request.mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
+    if (path.endsWith('/upload-tickets') && resumed) return { ...await base(path, method, body), upload_state: state }
+    if (path.endsWith('/complete') && resumed) return { asset_id: assetId, upload_state: 'VERIFIED', sha256: digest, byte_size: file().size }
+    return base(path, method, body)
+  })
+  render(<FarmFiles client={h.client} company="A" userId="actor" labTarget={{ unit_id: 'pond', batch_id: null }} purpose="LAB_REPORT" onUploaded={h.onUploaded} />); choose(); fireEvent.click(screen.getByRole('button', { name: '上传并校验' })); await screen.findByRole('button', { name: '核对原上传' }); resumed = true
+  fireEvent.click(screen.getByRole('button', { name: '继续本次上传' })); await waitFor(() => expect(h.onUploaded).toHaveBeenCalledOnce())
+  const tickets = h.request.mock.calls.filter(([path]) => path.endsWith('/upload-tickets')); expect(tickets).toHaveLength(2); expect(tickets[1][2]).toEqual(tickets[0][2])
+  const complete = h.request.mock.calls.filter(([path]) => path.endsWith('/complete')); expect(complete).toHaveLength(state === 'VERIFIED' ? 1 : 2); if (state !== 'VERIFIED') expect(complete[1][2]).toEqual(complete[0][2])
+  expect(h.upload).toHaveBeenCalledTimes(state === 'PENDING' ? 2 : 1)
+})
+it('明确续上传仍核当前目标权限，失权后不再领票或发送原字节', async () => {
+  const h = uploadFixture({ lost: true, receiptStatus: 404 }), base = h.request.getMockImplementation()!
+  h.request.mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => path.endsWith('/quality-report-options') ? { unit_options: [{ unit_id: 'pond', can_edit_lab: false }], batch_options: [], permissions: { can_edit_lab: true } } : base(path, method, body))
+  render(<FarmFiles client={h.client} company="A" userId="actor" labTarget={{ unit_id: 'pond', batch_id: null }} purpose="LAB_REPORT" onUploaded={h.onUploaded} />); choose(); fireEvent.click(screen.getByRole('button', { name: '上传并校验' })); fireEvent.click(await screen.findByRole('button', { name: '继续本次上传' })); expect(await screen.findByRole('alert')).toHaveTextContent('没有此公司或资源的操作权限')
+  expect(h.request.mock.calls.filter(([path]) => path.endsWith('/upload-tickets'))).toHaveLength(1); expect(h.upload).toHaveBeenCalledOnce(); expect(h.onUploaded).not.toHaveBeenCalled()
+})
+it('显式续complete实际422归档失败后恢复选件，GET422仍保原文件', async () => {
+  const h = uploadFixture({ lost: true, receiptStatus: 404 }), base = h.request.getMockImplementation()!
+  let resumed = false, get422 = true
+  h.request.mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
+    if (resumed && path.includes('/sync/receipts/') && get422) throw new FarmRequestError('VALIDATION_FAILED', '回执尚不能判断', 422)
+    if (resumed && path.endsWith('/upload-tickets')) return { ...await base(path, method, body), upload_state: 'UPLOADED' }
+    if (resumed && path.endsWith('/complete')) throw new FarmRequestError('VALIDATION_FAILED', '原件校验拒绝', 422)
+    return base(path, method, body)
+  })
+  render(<FarmFiles client={h.client} company="A" userId="actor" labTarget={{ unit_id: 'pond', batch_id: null }} purpose="LAB_REPORT" onUploaded={h.onUploaded} />); choose(); fireEvent.click(screen.getByRole('button', { name: '上传并校验' })); await screen.findByRole('button', { name: '核对原上传' }); resumed = true
+  fireEvent.click(screen.getByRole('button', { name: '继续本次上传' })); await screen.findByText('回执尚不能判断'); expect(screen.getByLabelText('选择上传文件')).toBeDisabled(); expect(h.request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1)
+  get422 = false; fireEvent.click(screen.getByRole('button', { name: '继续本次上传' })); await screen.findByText('原件校验未通过，请重新选择文件'); expect(screen.getByLabelText('选择上传文件')).toBeEnabled(); expect(h.upload).toHaveBeenCalledOnce(); expect(h.onUploaded).not.toHaveBeenCalled()
+  const journal = JSON.parse(sessionStorage.getItem('farm:lab-upload-rejected:actor:A')!); expect(journal[0]).toMatchObject({ asset_id: assetId, complete_command_id: h.request.mock.calls.find(([path]) => path.endsWith('/complete'))![2].client_command_id, sha256: digest })
 })
