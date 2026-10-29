@@ -5,7 +5,7 @@ import type { FarmPage } from './farmTypes'
 import { QualityReadStatus, useQualityRead } from './qualityReportRead'
 import type { QualityOptions, QualityPermissions, QualityPendingCommand, ReportStandard, ReportStandardClause } from './qualityReportTypes'
 
-const categories = { WATER: '水体要求', PRODUCT: '产品检测', COMPANY: '公司保护要求' }
+const categories = { WATER: '水体要求', PRODUCT: '产品检测', COMPANY: '公司资料（仅存档）' }
 const emptyClause = (): ReportStandardClause => ({ name: '', matrix: null, species_name: null, analyte_form: null, unit: '', method: null, lower: null, upper: null, page: null, verified: false })
 const emptyStandard = (): ReportStandard => ({ standard_id: '', version: 0, title: '', number: '', version_label: '', category: 'WATER', official_url: null, asset_id: null, effective_from: null, effective_until: null, status: 'DRAFT', clauses: [], reason: '', updated_at: '' })
 const validList = (data: FarmPage<ReportStandard>) => Boolean(data && Array.isArray(data.items) && typeof data.has_more === 'boolean' && (!data.has_more || typeof data.next_cursor === 'string' && data.next_cursor) && data.items.every(row => typeof row.standard_id === 'string' && Number.isSafeInteger(row.version) && Array.isArray(row.clauses)))

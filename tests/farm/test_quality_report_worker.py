@@ -171,6 +171,10 @@ def test_long_prepare_has_no_database_writes_or_row_locks(monkeypatch, tmp_path)
     )
     prepared = worker._prepare(ReadOnly(), {"job_id": "job", "lease_token": "token"}, tmp_path)
     assert prepared["snapshot"]["scope"]["unit_names"] == ["塘"]
+    monkeypatch.setattr(worker, "TEMPLATE_VERSION", worker.TEMPLATE_VERSION + "-changed")
+    revised = worker._prepare(ReadOnly(), {"job_id": "job", "lease_token": "token"}, tmp_path)
+    assert revised["snapshot"]["content_sha256"] != prepared["snapshot"]["content_sha256"]
+    assert revised["snapshot"]["scope"] == prepared["snapshot"]["scope"]
 
 
 def test_automatic_job_uses_current_worker_not_departed_report_creator(monkeypatch, tmp_path):

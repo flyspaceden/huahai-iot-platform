@@ -323,3 +323,36 @@ def test_time_to_is_statistics_boundary_not_later_data_cutoff(tmp_path):
     assert "资料截止：2026-10-30 14:17:14" in result
     assert "2026-10-29T06:17:14.123456Z" in result
     assert payload == before
+
+
+def test_frozen_measurement_and_standard_units_separate_legacy_unknown_no_conversion(tmp_path, monkeypatch):
+    from huahai_iot_farm import quality_report_pdf as module
+    tables = []
+    real_table = module.LongTable
+    def capture(data, *args, **kwargs):
+        tables.append([[cell.getPlainText() for cell in row] for row in data])
+        return real_table(data, *args, **kwargs)
+    monkeypatch.setattr(module, "LongTable", capture)
+    payload = sample_payload()
+    base = {"standard_number": "单位不一致条款", "standard_version": 1,
+            "clause_page": 1, "outcome": "INSUFFICIENT", "reason": "单位未完整对应",
+            "value": "8", "unit": "µg/kg", "lower": None, "upper": "5",
+            "standard_unit": "mg/kg"}
+    payload["summary"]["lab"]["results"][0].update(raw_result="8 µg/kg", unit="µg/kg",
+                                                  comparisons=[base, {**base,
+                                                  "standard_number": "旧版条款",
+                                                  "standard_unit": None}])
+    payload["summary"]["monitoring"]["standard_comparisons"] = [{
+        **base, "label": "溶氧", "value": None, "minimum": "4.2", "maximum": "8.0",
+        "unit": "mg/L", "standard_unit": "mg/L", "lower": "5", "upper": "8"}]
+    before = copy.deepcopy(payload)
+    path = tmp_path / "frozen-comparison-units.pdf"
+    render_report(payload, path)
+    result = text(path).replace("\n", "")
+    normalized = "".join(result.split())
+    for value in ["8 µg/kg", "不高于 5 mg/kg", "条款单位未记录", "最低 4.2 mg/L",
+                  "最高 8.0 mg/L", "不低于 5", "不高于 8 mg/L"]:
+        assert "".join(value.split()) in normalized
+    raw_table = next(table for table in tables if "机构原文" in table[0])
+    assert raw_table[1][1] == "8 µg/kg" and raw_table[1][2] == "µg/kg"
+    assert payload == before

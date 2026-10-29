@@ -18,6 +18,7 @@ from .quality_report_analysis import ENGINE_VERSION
 from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
+TEMPLATE_VERSION = "quality-report-template-v3"
 
 
 def _file_sha256(path):
@@ -300,7 +301,7 @@ USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER
             "facts": snapshot["content_sha256"],
             "scope": snapshot["scope"],
             "engine": ENGINE_VERSION,
-            "template": "quality-report-template-v2",
+            "template": TEMPLATE_VERSION,
         }
     )
     existing = tx.one(
@@ -569,7 +570,7 @@ organization_id=%s AND report_id=%s""",
             "content_sha256": snapshot["content_sha256"],
             "sources_sha256": digest(snapshot["basis"]),
             "engine_version": ENGINE_VERSION,
-            "template_version": "quality-report-template-v2",
+            "template_version": TEMPLATE_VERSION,
             "summary": snapshot["summary"],
             "test_only": snapshot["summary"]["test_only"],
             "scope": snapshot["scope"],

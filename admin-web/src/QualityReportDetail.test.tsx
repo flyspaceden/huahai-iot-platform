@@ -27,7 +27,7 @@ it('只有服务端明确可打开的依据才提供原始入口，点后才读'
 })
 it('未知存量不写零，未检出不写合格，样本比例不冒充时间覆盖', async () => {
   const h = fixture(); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
-  await screen.findByText('本区间已记录投喂，仍有资料待核对。'); expect(screen.getByText('缺少适用条款')).toBeInTheDocument(); expect(screen.getByText('未检出 mg/kg')).toBeInTheDocument(); expect(screen.getAllByText('未提供').length).toBeGreaterThan(0); expect(screen.queryByText(/80%|合格率/)).not.toBeInTheDocument()
+  await screen.findByText('本区间已记录投喂，仍有资料待核对。'); expect(screen.getByText('缺少适用条款')).toBeInTheDocument(); expect(screen.getByText('未检出')).toBeInTheDocument(); expect(screen.getByText('mg/kg')).toBeInTheDocument(); expect(screen.getAllByText('未提供').length).toBeGreaterThan(0); expect(screen.queryByText(/80%|合格率/)).not.toBeInTheDocument()
 })
 it('旧版阅读保留原时区日期和文件，不使用当前报告日期替换', async () => {
   const h = fixture(); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
@@ -102,4 +102,17 @@ it('当日报告首屏统计截至冻结time_to，不把较晚资料截止当养
   const detail = reportDetail(); detail.version!.date_from = detail.version!.date_to = '2026-10-29'; detail.version!.time_to = '2026-10-29T06:17:14.123456Z'; detail.version!.data_cutoff_at = '2026-10-30T06:17:14.654321Z'
   const before = JSON.stringify(detail), h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
   const boundary = await screen.findByText(/记录统计至：/); expect(boundary).toBeVisible(); expect(boundary).toHaveTextContent('2026年10月29日 14:17 · 北京时间'); expect(boundary).not.toHaveTextContent('10月30日'); expect(screen.getByText('2026-10-29T06:17:14.123456Z')).toBeInTheDocument(); expect(JSON.stringify(detail)).toBe(before)
+})
+
+it('条款显示冻结记录值与标准界限两侧单位，旧版不套新单位且原文不重复拼接', async () => {
+  const detail = reportDetail(), base = { standard_id: 's', standard_version: 1, standard_number: '已核条款', clause_page: 1, outcome: 'INSUFFICIENT' as const, reason: '单位未完整对应', value: '8', unit: 'µg/kg', lower: null, upper: '5', standard_unit: 'mg/kg' }
+  detail.version!.summary.lab.results[0] = { ...detail.version!.summary.lab.results[0], raw_result: '8 µg/kg', unit: 'µg/kg', comparisons: [base, { ...base, standard_number: '旧版条款', standard_unit: undefined }] }
+  detail.version!.summary.monitoring.standard_comparisons = [{ ...base, standard_number: '水体条款', channel_key: '测点甲', label: '溶氧', metric_code: 41206, value: undefined, minimum: '4.2', maximum: '8.0', unit: 'mg/L', standard_unit: 'mg/L', lower: '5', upper: '8' }]
+  const before = JSON.stringify(detail), h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  await screen.findByRole('table', { name: '产品全部适用条款' })
+  const lab = screen.getByRole('table', { name: '产品检测结果' }); const rawCells = within(lab).getAllByRole('cell'); expect(rawCells[1]).toHaveTextContent(/^8 µg\/kg$/); expect(rawCells[2]).toHaveTextContent(/^µg\/kg$/)
+  const row = screen.getByText('已核条款 / 第 1 版 / 原文第 1 页').closest('tr')!; expect(row).toHaveTextContent('8 µg/kg'); expect(row).toHaveTextContent('不高于 5 mg/kg'); expect(row).toHaveTextContent('资料不足')
+  expect(screen.getByText('旧版条款 / 第 1 版 / 原文第 1 页').closest('tr')).toHaveTextContent('条款单位未记录')
+  const water = screen.getByRole('table', { name: '水体标准逐项对照' }); expect(water).toHaveTextContent('最低 4.2 mg/L；最高 8.0 mg/L'); expect(water).toHaveTextContent('不低于 5；不高于 8 mg/L')
+  expect(JSON.stringify(detail)).toBe(before); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
 })

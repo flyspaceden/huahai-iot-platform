@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from huahai_iot_farm.quality_report_analysis import SamplingAnalysis, compare_lab
+from huahai_iot_farm.quality_report_analysis import SamplingAnalysis, compare_lab, compare_water
 
 
 def reading(at, value="5", **fields):
@@ -101,9 +101,14 @@ def test_all_applicable_clauses_are_compared_and_stricter_failure_cannot_be_hidd
     output = compare_lab(result, sample, [standard("loose", "10"), standard("strict", "5")], "2026-10-01")
     assert output["outcome"] == "FAIL"
     assert [row["outcome"] for row in output["comparisons"]] == ["PASS", "FAIL"]
+    assert all(row["standard_unit"] == "µg/kg" for row in output["comparisons"])
     old = standard("same", "10")
     future = standard("same", "5", 2, "2027-01-01")
     assert compare_lab(result, sample, [old, future], "2026-10-01")["outcome"] == "PASS"
+    mismatch = compare_lab({**result, "unit": "mg/kg"}, sample, [old], "2026-10-01")
+    assert mismatch["outcome"] == "INSUFFICIENT"
+    assert mismatch["comparisons"][0]["unit"] == "mg/kg"
+    assert mismatch["comparisons"][0]["standard_unit"] == "µg/kg"
     for key in ["method", "unit", "analyte_form", "lod", "loq"]:
         assert compare_lab({**result, key: None}, sample, [old], "2026-10-01")["outcome"] == "INSUFFICIENT"
     assert (
@@ -112,6 +117,23 @@ def test_all_applicable_clauses_are_compared_and_stricter_failure_cannot_be_hidd
         ]
         == "INSUFFICIENT"
     )
+
+
+def test_water_comparison_keeps_observation_and_clause_units_separate():
+    channel = {
+        "key": "point",
+        "metric_code": 41001,
+        "label": "合成指标",
+        "unit": "mg/L",
+        "daily": [{"date": "2026-10-29", "minimum": "2", "maximum": "3"}],
+    }
+    rule = standard("water", "5")
+    rule["category"] = "WATER"
+    rule["clauses"][0].update(metric_code=41001, unit="µg/L")
+    row = compare_water([channel], [rule])[0]
+    assert row["unit"] == "mg/L" and row["standard_unit"] == "µg/L"
+    assert row["outcome"] == "INSUFFICIENT"
+    assert row["minimum"] == "2" and row["maximum"] == "3"
 
 
 def test_invalid_edge_samples_do_not_become_first_or_last_valid_sample():

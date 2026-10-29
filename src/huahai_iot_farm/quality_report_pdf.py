@@ -54,6 +54,27 @@ def _paragraph_markup(value):
     return text.replace("\n", "<br/>")
 
 
+def _comparison_value(item):
+    def value(raw):
+        return ("本版未记录" if raw is None else _text(raw)
+                + (" " + _text(item["unit"]) if item.get("unit") else "（结果单位未记录）"))
+    if item.get("value") is not None:
+        return value(item["value"])
+    if item.get("minimum") is not None or item.get("maximum") is not None:
+        return "最低 " + value(item.get("minimum")) + "；最高 " + value(item.get("maximum"))
+    return "本版未记录检测值"
+
+
+def _comparison_bounds(item):
+    sides = [("不低于 " + _text(item["lower"])) if item.get("lower") is not None else "",
+             ("不高于 " + _text(item["upper"])) if item.get("upper") is not None else ""]
+    parts = [side for side in sides if side]
+    if not parts:
+        return "本版未记录上下限"
+    return "；".join(parts) + (" " + _text(item["standard_unit"])
+                              if item.get("standard_unit") else "（条款单位未记录）")
+
+
 def render_report(payload: dict, path: Path) -> None:
     """只写全新私有文件；失败清理本次半成品，绝不覆盖旧正式版。"""
     if not isinstance(payload, dict) or not isinstance(payload.get("summary"), dict):
@@ -316,26 +337,28 @@ def render_report(payload: dict, path: Path) -> None:
     heading("标准对照")
     comparisons = monitoring.get("standard_comparisons") or []
     if comparisons:
-        story.append(table(["水体项目", "标准 / 条款", "逐项结果", "依据"], [[
-            item.get("label"), _standard(item), OUTCOMES.get(item.get("outcome"), "资料不足"),
-            item.get("reason"),
-        ] for item in comparisons], [WIDTH * .2, WIDTH * .25, WIDTH * .13, WIDTH * .42]))
+        story.append(table(["水体项目", "标准 / 条款", "已采样记录值", "条款界限", "结果与依据"], [[
+            item.get("label"), _standard(item), _comparison_value(item), _comparison_bounds(item),
+            OUTCOMES.get(item.get("outcome"), "资料不足") + "\n" + _text(item.get("reason")),
+        ] for item in comparisons], [WIDTH * .16, WIDTH * .24, WIDTH * .2, WIDTH * .2, WIDTH * .2]))
     results = lab.get("results") or []
     if results:
-        story.append(table(["检测项目", "机构原始结果", "样本对照", "依据 / 范围"], [[
-            item.get("name"), _text(item.get("raw_result")) + " " + _text(item.get("unit")),
+        story.append(table(["检测项目", "机构原文", "登记单位", "样本对照", "依据 / 范围"], [[
+            item.get("name"), _text(item.get("raw_result")), _text(item.get("unit")),
             OUTCOMES.get(item.get("sample_outcome") or item.get("outcome"), "资料不足"),
             _text(item.get("sample_reason") or item.get("reason"))
             + ("\n报告范围：" + OUTCOMES.get(item.get("outcome"), "资料不足")
                if item.get("subject_scope") == "POND_CONTEXT_SAMPLE" else "")
             + ("\n" + item["scope_note"] if item.get("scope_note") else ""),
-        ] for item in results], [WIDTH * .2, WIDTH * .24, WIDTH * .14, WIDTH * .42]))
-        applicable = [[item.get("name"), _standard(comparison),
-                       OUTCOMES.get(comparison.get("outcome"), "资料不足"), comparison.get("reason")]
+        ] for item in results], [WIDTH * .16, WIDTH * .22, WIDTH * .14, WIDTH * .14, WIDTH * .34]))
+        applicable = [[item.get("name"), _standard(comparison), _comparison_value(comparison),
+                       _comparison_bounds(comparison),
+                       OUTCOMES.get(comparison.get("outcome"), "资料不足") + "\n"
+                       + _text(comparison.get("reason"))]
                       for item in results for comparison in item.get("comparisons") or []]
         if applicable:
-            story.append(table(["检测项目", "全部适用条款", "逐项结果", "依据"], applicable,
-                               [WIDTH * .2, WIDTH * .25, WIDTH * .13, WIDTH * .42]))
+            story.append(table(["检测项目", "全部适用条款", "记录值", "条款界限", "结果与依据"], applicable,
+                               [WIDTH * .16, WIDTH * .24, WIDTH * .2, WIDTH * .2, WIDTH * .2]))
     if not comparisons and not results:
         story.append(p("本区间没有可进行标准对照的检测资料或已核条款。"))
 
