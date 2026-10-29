@@ -31,6 +31,7 @@ class FarmService:
         alert_notification_provider=None,
         load_alert_provider_from_environment=True,
         admin_session_cookie_names=None,
+        quality_report_provider=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -51,6 +52,7 @@ class FarmService:
         self.weather_coordinate_proof = weather_coordinate_proof
         self.pond_map_provider = pond_map_provider
         self.collection_configuration_factory = collection_configuration_factory
+        self.quality_report_provider = quality_report_provider
         if alert_notification_provider is None and load_alert_provider_from_environment:
             from .alert_notifications import build_from_environment
 
@@ -174,6 +176,10 @@ class FarmService:
 
         member = tx.membership()
         permissions = tx.permissions()
+        from .quality_reports import has_base_read
+        from .quality_reports import permissions as quality_permissions
+        if has_base_read(tx):
+            permissions = permissions | {"reports.read", "lab.read"}
         directories = {
             kind: self.catalog(tx, kind)
             if {
@@ -214,6 +220,7 @@ class FarmService:
             **directories,
             "templates": self.catalog(tx, "templates") if "templates.read" in permissions else [],
             "permission_catalog": PERMISSION_CATALOG,
+            "quality_report_permissions": quality_permissions(tx),
             "capabilities": {
                 "iot_read": self.iot_reader is not None,
                 "photo_upload": True,

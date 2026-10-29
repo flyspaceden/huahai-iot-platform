@@ -31,6 +31,10 @@ def fail(code="RESOURCE_NOT_FOUND", message="资源不存在或当前不可访�
 
 
 def authorize_command_receipt(tx, route, response):
+    if route == "quality-reports" or route.startswith(("lab-document", "report-standard:")):
+        from .quality_reports import authorize_receipt
+
+        authorize_receipt(tx, route, response)
     if route == "inventory/documents" and "inventory.read" not in tx.permissions():
         from .warehouse import authorize_return_receipt
 
@@ -185,7 +189,7 @@ class Tx:
             None,
         )
         keys = ([(time_key, "date" if time_key == "start_date" else "timestamptz")] if time_key else []) + [
-            (id_key, "uuid")
+            (id_key, "bigint" if id_key == "version" else "uuid")
         ]
         if id_key == "warehouse_id" and "lot_id" in columns:
             keys.append(("lot_id", "uuid"))
@@ -379,6 +383,11 @@ AS is_reviewer
                                         "iot.alerts.standard_configure", "iot.alerts.species_configure"})
         else:
             allowed.difference_update(OWNER_ONLY)
+        from .permissions import NEW_REPORT_PERMISSIONS
+        if self.is_company_permission_owner():
+            allowed.update(NEW_REPORT_PERMISSIONS)
+        # 共享阅读不从旧角色或手工override推断，由报告域与bootstrap按基地派生。
+        allowed.difference_update({"reports.read", "lab.read"})
         return allowed
 
     def require(self, code):
@@ -846,12 +855,16 @@ class PostgresFarmRepository:
         platform_super_admin=False,
         trusted_company_permission_owner=False,
         owner_permission_admin=False,
+        read_only=False,
     ):
         for attempt in range(3):
             try:
                 with self.connect_factory() as connection:
                     connection.row_factory = dict_row
-                    connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                    connection.execute(
+                        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY" if read_only
+                        else "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+                    )
                     connection.execute(
                         """SELECT
 set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true)""",

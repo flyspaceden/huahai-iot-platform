@@ -10,13 +10,21 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from . import alert_notifications, alert_weather, pond_alert_worker, pond_map_worker, weather_forecast
+from . import (
+    alert_notifications,
+    alert_weather,
+    pond_alert_worker,
+    pond_map_worker,
+    quality_report_worker,
+    weather_forecast,
+)
 
 TASKS = {
     "evaluate": "预警评估",
     "notifications": "预警通知",
     "weather": "天气刷新",
     "pond-map": "塘图识别",
+    "quality-reports": "养殖质量与追溯报告",
 }
 
 
@@ -114,6 +122,8 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
     )
     if task == "pond-map":
         return {"processed": pond_map_worker.run_once(service)}
+    if task == "quality-reports":
+        return quality_report_worker.run_once(service, actor_id, company_id)
     actor = {"user_id": actor_id, "_independent_runtime_task": True}
     if task == "evaluate":
         return pond_alert_worker.run_once(service, actor, company_id, now=now)

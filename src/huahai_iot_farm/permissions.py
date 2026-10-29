@@ -45,6 +45,9 @@ CATALOG = {
     "iot.weather": ["read", "configure"],
     "documents": ["create", "read"],
     "counting": ["create", "read"],
+    "reports": ["generate", "download"],
+    "lab": ["edit"],
+    "report_standards": ["read", "configure"],
     "pond_maps": ["upload", "analyze", "resolve", "correct_code"],
     "collection": [
         "read",
@@ -85,11 +88,16 @@ LABELS = {
     "iot.weather": "基地天气",
     "documents": "PDF整理",
     "counting": "AI点数",
+    "reports": "养殖报告",
+    "lab": "机构检测资料",
+    "report_standards": "报告标准依据",
     "pond_maps": "塘图资料与识别",
     "collection": "设备换塘与探头换盒",
 }
 ACTIONS = {
     "read": "查看",
+    "generate": "生成报告",
+    "download": "下载报告",
     "edit": "保存草稿",
     "activate": "规则生效及停用",
     "run": "执行隔离试算",
@@ -171,6 +179,10 @@ FARMER_BASE = {
         )
     )
 }
+NEW_REPORT_PERMISSIONS = {
+    p for p in PERMISSION_CODES if p.startswith(("reports.", "lab.", "report_standards."))
+}
+DERIVED_REPORT_PERMISSIONS = {"reports.read", "lab.read"}
 NEW_ALERT_PERMISSIONS = {p for p in PERMISSION_CODES if p.startswith(("iot.alert_rules.", "iot.alert_simulations.", "iot.alert_baselines.", "iot.alert_imports.", "iot.alert_points."))} | {"iot.weather.configure"}
 FARMER_BASE.difference_update(NEW_ALERT_PERMISSIONS)
 FARMER_BASE.discard("photos.manage_unarchived")
@@ -190,7 +202,7 @@ def baseline(role):
         return {"members.join_review", "company.directory.read", "company.directory.update"}
     if role == "COMPANY_ADMIN":
         # 新增预警配置不从旧角色通配继承；真实最高负责人由Tx.permissions明确授予。
-        return set(PERMISSION_CODES) - NEW_ALERT_PERMISSIONS - {
+        return set(PERMISSION_CODES) - NEW_ALERT_PERMISSIONS - NEW_REPORT_PERMISSIONS - {
             "iot.alerts.configure", "iot.alerts.standard_configure", "iot.alerts.species_configure"
         }
     if role == "MANAGER":
@@ -199,7 +211,7 @@ def baseline(role):
             p
             for p in PERMISSION_CODES
             if not p.startswith(("members.", "company.directory.", "collection."))
-            and p not in NEW_ALERT_PERMISSIONS
+            and p not in NEW_ALERT_PERMISSIONS | NEW_REPORT_PERMISSIONS
             and p not in {
                 "iot.alerts.configure", "iot.alerts.standard_configure", "iot.alerts.species_configure"
             }

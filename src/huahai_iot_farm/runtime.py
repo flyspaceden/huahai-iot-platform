@@ -14,7 +14,7 @@ import psycopg
 
 def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
-    if task not in {None, "evaluate", "notifications", "weather", "pond-map"}:
+    if task not in {None, "evaluate", "notifications", "weather", "pond-map", "quality-reports"}:
         raise ValueError("运行任务类型无效")
     if task == "evaluate":
         return {}
@@ -91,6 +91,11 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
             options["pond_map_provider"] = pond_map
     except (ValueError, TypeError, OSError, ImportError):
         raise RuntimeError("塘图识别配置或图像依赖不可用，未启动识别任务") from None
+    if task in {None, "quality-reports"}:
+        from .quality_report_llm import build_from_environment
+        report_provider = build_from_environment()
+        if report_provider is not None:
+            options["quality_report_provider"] = report_provider
     return options
 
 
@@ -230,6 +235,9 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.pond_source_stage_changes", "farm.pond_source_stage_versions",
             "farm.alert_point_profiles", "farm.alert_point_profile_changes",
             "farm.alert_point_profile_versions", "farm.cycle_lifecycle_events",
+            "farm.quality_reports", "farm.quality_report_jobs", "farm.quality_report_versions",
+            "farm.quality_report_sources", "farm.lab_documents", "farm.lab_document_versions",
+            "farm.report_standards", "farm.report_standard_versions",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -253,6 +261,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "timestamp with time zone,integer)",
             "iot.runtime_metric_catalog()",
             "farm.alert_point_metadata(uuid,timestamp with time zone)",
+            "farm.queue_quality_report(uuid,text)", "farm.quality_report_point_context(uuid,uuid)",
+            "farm.quality_report_channel_rows(uuid,uuid,uuid,bigint,bigint)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
@@ -278,6 +288,19 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND tgfoid=to_regprocedure('farm.reject_history_mutation()')),false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_CYCLE_LIFECYCLE_CONTRACT_REQUIRED")
+        immutable_reports = ["farm.quality_report_versions", "farm.quality_report_sources",
+                             "farm.lab_document_versions", "farm.report_standard_versions"]
+        if connection.execute(
+            "SELECT coalesce(bool_and(has_table_privilege(current_user,to_regclass(name),'INSERT') "
+            "AND NOT has_table_privilege(current_user,to_regclass(name),"
+            "'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+            "AND NOT has_any_column_privilege(current_user,to_regclass(name),'UPDATE') "
+            "AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass(name) "
+            "AND tgname='immutable_history' AND NOT tgisinternal AND tgtype=27 AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.reject_history_mutation()'))),false) "
+            "FROM unnest(%s::text[]) AS required(name)", (immutable_reports,),
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_QUALITY_REPORT_CONTRACT_REQUIRED")
     return FarmService(
         PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
         private_storage_root=storage, iot_reader=FarmIotReader(connect),

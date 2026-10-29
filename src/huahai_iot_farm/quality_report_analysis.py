@@ -1,0 +1,422 @@
+"""确定性报告分析；不分摊混养、不补样本、不让模型判定标准。"""
+
+from collections import Counter
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation, localcontext
+from zoneinfo import ZoneInfo
+
+from .repository import digest, serializable
+
+ENGINE_VERSION = "quality-report-analysis-v2"
+
+
+def instant(value):
+    result = (
+        value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    )
+    if result.tzinfo is None:
+        raise ValueError("时间缺少时区")
+    return result.astimezone(UTC)
+
+
+def number(value):
+    try:
+        result = Decimal(str(value))
+        return result if result.is_finite() else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def text(value):
+    if value is None:
+        return None
+    with localcontext() as context:
+        context.prec = 50
+        result = format(value, "f")
+    return result.rstrip("0").rstrip(".") if "." in result else result
+
+
+class SamplingAnalysis:
+    """按完整流逐条归纳；仅保留聚合和连续性证据，不持有所有观测。"""
+
+    def __init__(self, zone, starts, ends):
+        self.zone, self.starts, self.ends = ZoneInfo(zone), instant(starts), instant(ends)
+        self.channels, self.count, self.valid, self.excluded = {}, 0, 0, 0
+
+    @staticmethod
+    def _bucket():
+        return {"count": 0, "sum": Decimal(0), "minimum": None, "maximum": None}
+
+    @staticmethod
+    def _add(bucket, value):
+        bucket["count"] += 1
+        with localcontext() as context:
+            context.prec = 60
+            bucket["sum"] += value
+        bucket["minimum"] = value if bucket["minimum"] is None else min(bucket["minimum"], value)
+        bucket["maximum"] = value if bucket["maximum"] is None else max(bucket["maximum"], value)
+
+    @staticmethod
+    def _values(bucket):
+        with localcontext() as context:
+            context.prec = 50
+            mean = bucket["sum"] / bucket["count"] if bucket["count"] else None
+            amplitude = bucket["maximum"] - bucket["minimum"] if bucket["count"] else None
+        return {
+            "sample_count": bucket["count"],
+            "minimum": text(bucket["minimum"]),
+            "maximum": text(bucket["maximum"]),
+            "mean": text(mean),
+            "range": text(amplitude),
+        }
+
+    def add(self, row):
+        frozen = row.get("frozen") or row
+        at = instant(row.get("observed_at") or datetime.fromtimestamp(row["observed_at_ms"] / 1000, UTC))
+        if not self.starts <= at < self.ends:
+            raise ValueError("采样超出冻结区间")
+        provenance = row.get("provenance") or row.get("collection_provenance") or {}
+        position = row.get("position") or {}
+        identity = {
+            "unit_id": str(row["unit_id"]),
+            "gateway_id": str(frozen.get("gateway_id", "")),
+            "point_id": str(frozen.get("point_id", "")),
+            "asset_id": str(frozen.get("asset_id", "")),
+            "physical_asset_id": provenance.get("physical_asset_id"),
+            "channel_id": str(frozen.get("channel_id", "")),
+            "metric_code": frozen.get("metric_code"),
+            "unit": frozen.get("unit"),
+            "position_version": position.get("version"),
+            "position_epoch": position.get("position_epoch"),
+            "deployment_period": provenance.get("deployment_period_id"),
+            "installation_period": provenance.get("installation_period_id"),
+        }
+        key = digest(identity)
+        if key not in self.channels:
+            self.channels[key] = {
+                **identity,
+                "key": key,
+                "label": row.get("metric_label") or "指标 " + str(identity["metric_code"]),
+                "sample_count": 0,
+                "valid_count": 0,
+                "excluded_count": 0,
+                "excluded_reasons": Counter(),
+                "bucket": self._bucket(),
+                "daily": {},
+                "first_at": None,
+                "last_at": None,
+                "last_seen": None,
+                "previous": None,
+                "max_gap_seconds": None,
+                "coverage_seconds": Decimal(0),
+                "coverage_known": True,
+            }
+        channel = self.channels[key]
+        if channel["last_seen"] is not None:
+            if at < channel["last_seen"]:
+                raise ValueError("采样流必须按实际采样时间稳定排序")
+            gap = Decimal(str((at - channel["last_seen"]).total_seconds()))
+            channel["max_gap_seconds"] = max(channel["max_gap_seconds"] or Decimal(0), gap)
+        channel["last_seen"] = at
+        channel["sample_count"] += 1
+        self.count += 1
+        value = number(frozen.get("value", frozen.get("value_text")))
+        reason = (
+            "合成测试资料"
+            if row.get("test_only") is True
+            or frozen.get("test_only") is True
+            or frozen.get("data_truth") == "TEST_ONLY"
+            or row.get("station_source_type") == "TEST_GENERATOR"
+            or row.get("station_data_truth") == "TEST_ONLY"
+            else "非现场实测"
+            if frozen.get("source_type") != "DEVICE"
+            else "归属待核"
+            if provenance.get("resolution_state") != "RESOLVED"
+            else "采集质量待核"
+            if frozen.get("quality") != "GOOD"
+            else "标定未确认"
+            if frozen.get("calibration_state") not in {"VALID", "CALIBRATED", "VERIFIED"}
+            else "非有效数值"
+            if value is None
+            else None
+        )
+        if reason:
+            channel["excluded_count"] += 1
+            channel["excluded_reasons"][reason] += 1
+            channel["previous"] = None
+            self.excluded += 1
+            return
+        self.valid += 1
+        channel["first_at"] = channel["first_at"] or at
+        channel["last_at"] = at
+        channel["valid_count"] += 1
+        self._add(channel["bucket"], value)
+        local = at.astimezone(self.zone)
+        date = local.date().isoformat()
+        day = channel["daily"].setdefault(date, {"bucket": self._bucket(), "periods": {}})
+        self._add(day["bucket"], value)
+        # 重复小时按UTC偏移分列，不把夏令时的两个01点混成同一小时。
+        hour = (
+            local.strftime("%H")
+            + "–"
+            + str((local.hour + 1) % 24).zfill(2)
+            + "时（"
+            + local.strftime("%z")
+            + "）"
+        )
+        self._add(day["periods"].setdefault(hour, self._bucket()), value)
+        interval = number(frozen.get("interval_seconds"))
+        previous = channel["previous"]
+        if interval is None or interval <= 0:
+            channel["coverage_known"] = False
+        if previous:
+            gap = Decimal(str((at - previous[0]).total_seconds()))
+            channel["max_gap_seconds"] = max(channel["max_gap_seconds"] or Decimal(0), gap)
+            # 只承认两个有效样本之间不超过双方已报采样间隔的连续记录跨度。
+            # 这不是水质值在两个时刻之间恒定，也不延伸到边界或跨缺样。
+            if interval and previous[1] and gap <= min(interval, previous[1]):
+                channel["coverage_seconds"] += gap
+        channel["previous"] = at, interval
+
+    def finish(self):
+        rows = []
+        for channel in self.channels.values():
+            values = self._values(channel["bucket"])
+            rows.append(
+                {
+                    key: value
+                    for key, value in channel.items()
+                    if key
+                    not in {
+                        "bucket",
+                        "daily",
+                        "previous",
+                        "last_seen",
+                        "coverage_known",
+                        "coverage_seconds",
+                        "max_gap_seconds",
+                    }
+                }
+                | {
+                    **values,
+                    "sample_count": channel["sample_count"],
+                    "first_at": channel["first_at"].isoformat() if channel["first_at"] else None,
+                    "last_at": channel["last_at"].isoformat() if channel["last_at"] else None,
+                    "max_gap_seconds": float(channel["max_gap_seconds"])
+                    if channel["max_gap_seconds"] is not None
+                    else None,
+                    "coverage_state": "KNOWN" if channel["coverage_known"] else "UNKNOWN",
+                    "coverage_seconds": float(channel["coverage_seconds"])
+                    if channel["coverage_known"]
+                    else None,
+                    "coverage_basis": "相邻有效样本在双方已报间隔内的记录跨度，不代表未采样时刻水质恒定",
+                    "daily": [
+                        {
+                            "date": date,
+                            **self._values(day["bucket"]),
+                            "periods": [
+                                {"name": name, **self._values(bucket)}
+                                for name, bucket in sorted(day["periods"].items())
+                            ],
+                        }
+                        for date, day in sorted(channel["daily"].items())
+                    ],
+                }
+            )
+        return serializable(
+            {
+                "sample_count": self.count,
+                "valid_samples": self.valid,
+                "excluded_samples": self.excluded,
+                "channels": rows,
+                "sampling": "FULL_STORED_OBSERVATIONS",
+                "comparison_state": "NOT_IMPLEMENTED",
+            }
+        )
+
+
+def compare_lab(result, sample, standards, sample_day):
+    output = {
+        **result,
+        "outcome": "INSUFFICIENT",
+        "reason": "没有可核验且适用的完整标准条款",
+        "comparisons": [],
+    }
+    required = [
+        sample_day,
+        sample.get("sample_matrix"),
+        sample.get("species_name"),
+        result.get("analyte_form"),
+        result.get("unit"),
+        result.get("method"),
+    ]
+    if not all(required):
+        return {**output, "reason": "样本日期、基质、品种、化学形态、单位或方法未提供"}
+    eligible = {}
+    for standard in standards:
+        first, last = standard.get("effective_from"), standard.get("effective_until")
+        if (
+            standard.get("status") != "VERIFIED"
+            or standard.get("category") != "PRODUCT"
+            or not first
+            or sample_day < str(first)
+            or (last and sample_day > str(last))
+        ):
+            continue
+        key = str(standard["standard_id"])
+        if key not in eligible or standard["version"] > eligible[key]["version"]:
+            eligible[key] = standard
+    comparisons = []
+    for standard in eligible.values():
+        for clause in standard.get("clauses", []):
+            fields = [
+                ("name", result.get("name")),
+                ("matrix", sample.get("sample_matrix")),
+                ("species_name", sample.get("species_name")),
+                ("analyte_form", result.get("analyte_form")),
+            ]
+            if not clause.get("verified") or any(clause.get(key) != expected for key, expected in fields):
+                continue
+            entry = {
+                "standard_id": standard["standard_id"],
+                "standard_version": standard["version"],
+                "standard_number": standard["number"],
+                "standard_title": standard.get("title", "标准依据"),
+                "value": result.get("value"),
+                "unit": result.get("unit"),
+                "clause_page": clause.get("page"),
+                "lower": clause.get("lower"),
+                "upper": clause.get("upper"),
+                "outcome": "INSUFFICIENT",
+                "reason": "检验方法、单位或定量能力与条款未完整对应",
+            }
+            value, lower, upper = (
+                number(result.get("value")),
+                number(clause.get("lower")),
+                number(clause.get("upper")),
+            )
+            lod, loq = number(result.get("lod")), number(result.get("loq"))
+            usable = (
+                clause.get("unit") == result["unit"]
+                and clause.get("method") == result["method"]
+                and result.get("qualifier") == "VALUE"
+                and value is not None
+                and lod is not None
+                and loq is not None
+                and 0 <= lod <= loq <= value
+                and (lower is not None or upper is not None)
+                and not (lower is not None and upper is not None and lower > upper)
+            )
+            if usable:
+                passed = (lower is None or value >= lower) and (upper is None or value <= upper)
+                entry.update(outcome="PASS" if passed else "FAIL", reason="按已配置适用条款逐项对照")
+            comparisons.append(entry)
+    if not comparisons:
+        return output
+    outcome = (
+        "FAIL"
+        if any(row["outcome"] == "FAIL" for row in comparisons)
+        else ("INSUFFICIENT" if any(row["outcome"] == "INSUFFICIENT" for row in comparisons) else "PASS")
+    )
+    return {
+        **output,
+        "outcome": outcome,
+        "comparisons": comparisons,
+        "reason": "存在不符合的适用条款"
+        if outcome == "FAIL"
+        else "部分条款依据不足"
+        if outcome == "INSUFFICIENT"
+        else "所匹配条款逐项符合",
+    }
+
+
+def compare_water(channels, standards):
+    """数值包络与条款逐项引用；缺少检测方法/形态对应时不冒称符合。"""
+    output = []
+    for channel in channels:
+        for day in channel.get("daily", []):
+            eligible = {}
+            for standard in standards:
+                first, last = standard.get("effective_from"), standard.get("effective_until")
+                if (
+                    standard.get("category") != "WATER"
+                    or standard.get("status") != "VERIFIED"
+                    or not first
+                    or str(first) > day["date"]
+                    or last
+                    and day["date"] > str(last)
+                ):
+                    continue
+                key = str(standard["standard_id"])
+                if key not in eligible or standard["version"] > eligible[key]["version"]:
+                    eligible[key] = standard
+            for standard in eligible.values():
+                for clause in standard.get("clauses", []):
+                    if not clause.get("verified") or clause.get("metric_code") != channel["metric_code"]:
+                        continue
+                    # 规范指标ID和单位不等于证明采样基质、形态与方法。现有观测未保存这些现场检测证据。
+                    output.append(
+                        {
+                            "channel_key": channel["key"],
+                            "metric_code": channel["metric_code"],
+                            "label": channel["label"],
+                            "unit": channel.get("unit"),
+                            "date": day["date"],
+                            "minimum": day["minimum"],
+                            "maximum": day["maximum"],
+                            "standard_id": standard["standard_id"],
+                            "standard_version": standard["version"],
+                            "standard_number": standard["number"],
+                            "standard_title": standard.get("title", "标准依据"),
+                            "clause_page": clause.get("page"),
+                            "lower": clause.get("lower"),
+                            "upper": clause.get("upper"),
+                            "outcome": "INSUFFICIENT",
+                            "reason": "已对应指标；现场采样的基质、化学形态和检测方法尚不能与条款完整核对",
+                        }
+                    )
+    return output
+
+
+def production_summary(records):
+    totals = {
+        "records": len(records),
+        "feeding_kg": Decimal(0),
+        "estimated_records": 0,
+        "unreviewed_records": 0,
+    }
+    names = {"STOCK": "stock_count", "MORTALITY": "mortality_count", "HARVEST": "harvest_count"}
+    for name in [*names.values(), "transfer_in_count", "transfer_out_count"]:
+        totals[name] = Decimal(0)
+    for row in records:
+        totals["estimated_records"] += int(
+            any(line.get("measurement_basis") == "ESTIMATED" for line in row["lines"])
+        )
+        totals["unreviewed_records"] += int(row.get("review_state") in {"PENDING", "NEEDS_CORRECTION"})
+        if row["event_type"] == "FEED":
+            with localcontext() as context:
+                context.prec = 60
+                totals["feeding_kg"] += sum(
+                    (number(line["quantity_kg"]) for line in row.get("feeds", [])), Decimal(0)
+                )
+        for line in row["lines"]:
+            key = names.get(row["event_type"])
+            if row["event_type"] == "TRANSFER":
+                key = "transfer_in_count" if line["direction"] == "IN" else "transfer_out_count"
+            if key:
+                count = number(line.get("count_value"))
+                if count is None:
+                    totals[key] = None
+                elif totals[key] is not None:
+                    totals[key] += count
+    return {key: text(value) if isinstance(value, Decimal) else value for key, value in totals.items()}
+
+
+def partition_alerts(rows):
+    excluded = [
+        row
+        for row in rows
+        if row.get("test_only") is True or row.get("source_type") in {"TEST_GENERATOR", "TEST_ONLY"}
+    ]
+    identities = {str(row["event_id"]) for row in excluded}
+    return [row for row in rows if str(row["event_id"]) not in identities], excluded

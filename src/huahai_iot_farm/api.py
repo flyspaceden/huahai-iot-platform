@@ -121,13 +121,18 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     async def validation_error(request, exc):
         if not request.url.path.startswith(PREFIX) and previous_validation:
             return await previous_validation(request, exc)
+        from .quality_report_api import validation_fields
+
+        translated=validation_fields(request.url.path,exc.body,exc.errors())
         return JSONResponse(
             status_code=422,
             content={
                 "error": {
                     "reason_code": "VALIDATION_FAILED",
                     "message": "请求字段不符合契约",
-                    "fields": [{"loc": list(e["loc"]), "message": e["msg"]} for e in exc.errors()],
+                    "fields": translated if translated is not None else [
+                        {"loc": list(e["loc"]), "message": e["msg"]} for e in exc.errors()
+                    ],
                 },
                 "trace_id": getattr(request.state, "trace_id", str(uuid4())),
             },
@@ -2416,13 +2421,14 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
     @router.post(ORG_PATH + "/media/{asset_id}/access-url")
     def access_url(request: Request, organization_id: UUID, asset_id: UUID, body: AccessPurpose):
         actor = service.context(request, organization_id, True)
-        service.run(actor, organization_id, lambda tx: media.asset_access(tx, asset_id))
+        service.run(actor, organization_id, lambda tx: media.asset_access(tx, asset_id, purpose=body.purpose))
         if actor.get("admin_user_id") and not actor.get("admin_session_id"):
             fail("AUTH_REQUIRED", "后台下载必须关联当前IAM会话", 401)
         if not actor.get("admin_user_id") and not actor.get("session_id"):
             fail("AUTH_REQUIRED", "文件访问必须关联当前有效会话", 401)
         claims = {
             "asset": str(asset_id),
+            "purpose": body.purpose,
             "org": str(organization_id),
             "actor": str(actor["user_id"]),
             "session": str(actor["session_id"]) if actor.get("session_id") else None,
@@ -2481,7 +2487,8 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
                     (claims["session"], tx.actor, tx.org),
                 ):
                     fail("AUTH_REQUIRED", "会话已撤销", 401)
-                return media.asset_access(tx, asset_id)
+                purpose = claims.get("purpose", "VIEW")
+                return media.asset_access(tx, asset_id, purpose=purpose)
 
             asset = service.run(actor, organization_id, read)
             path = service.private_storage_root / str(asset_id)
@@ -2673,6 +2680,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .collection_api import install as install_collection
 
     install_collection(router, run, service)
+    from .quality_report_api import install as install_quality_reports
+
+    install_quality_reports(router, run, service)
     app.include_router(router)
     app.state.farm_service = service
     return app

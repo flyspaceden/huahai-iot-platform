@@ -16,6 +16,7 @@ from .production import effective_links
 from .repository import effective_photo, fail, serializable
 
 MAX_BYTES = 20_000_000
+TYPED_UPLOAD_PURPOSES = {"POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT"}
 UPLOAD_ACTIONS = {
     "photos.submit", "documents.create", "counting.create", "production.stock", "production.supplement",
     "production.transfer", "production.harvest", "production.mortality", "production.feed",
@@ -24,11 +25,16 @@ UPLOAD_ACTIONS = {
 
 
 def may_upload(tx):
-    return bool(tx.permissions() & (UPLOAD_ACTIONS | {"pond_maps.upload", "iot.alert_imports.edit"}))
+    return bool(
+        tx.permissions() & (UPLOAD_ACTIONS | {"pond_maps.upload", "iot.alert_imports.edit", "lab.edit"})
+    )
 
 
 def require_upload(tx, *, asset=None, purpose=None):
-    if purpose == "ALERT_RULE_IMPORT" or (asset and asset.get("upload_purpose") == "ALERT_RULE_IMPORT"):
+    if purpose == "LAB_REPORT" or (asset and asset.get("upload_purpose") == "LAB_REPORT"):
+        tx.membership()
+        tx.require("lab.edit")
+    elif purpose == "ALERT_RULE_IMPORT" or (asset and asset.get("upload_purpose") == "ALERT_RULE_IMPORT"):
         tx.membership()
         tx.require("iot.alert_imports.edit")
     elif purpose == "POND_MAP" or (asset and asset.get("upload_purpose") == "POND_MAP"):
@@ -40,8 +46,8 @@ def require_upload(tx, *, asset=None, purpose=None):
         fail("SCOPE_FORBIDDEN", "没有文件上传对应的业务权限", 403)
 
 
-def asset_access(tx, asset_id, *, include_void=False):
-    key = (str(asset_id), include_void)
+def asset_access(tx, asset_id, *, include_void=False, purpose="VIEW"):
+    key = (str(asset_id), include_void, purpose)
     if not hasattr(tx, "_asset_access_cache"):
         tx._asset_access_cache, tx._asset_access_stack = {}, set()
     if key in tx._asset_access_cache:
@@ -50,14 +56,14 @@ def asset_access(tx, asset_id, *, include_void=False):
         fail("DEPENDENCY_NOT_READY", "文件任务依赖存在循环或层数过深", 409)
     tx._asset_access_stack.add(key)
     try:
-        row = _asset_access(tx, asset_id, include_void=include_void)
+        row = _asset_access(tx, asset_id, include_void=include_void, purpose=purpose)
         tx._asset_access_cache[key] = row
         return row
     finally:
         tx._asset_access_stack.discard(key)
 
 
-def _asset_access(tx, asset_id, *, include_void=False):
+def _asset_access(tx, asset_id, *, include_void=False, purpose="VIEW"):
     row = tx.one(
         """SELECT * FROM farm.media_assets WHERE organization_id=%s AND asset_id=%s AND
 upload_state='VERIFIED'""",
@@ -65,6 +71,10 @@ upload_state='VERIFIED'""",
     )
     if not row:
         fail()
+    if row.get("upload_purpose") in {"LAB_REPORT", "QUALITY_REPORT"}:
+        from .quality_reports import authorize_asset
+
+        return authorize_asset(tx, row, purpose=purpose)
     if row.get("upload_purpose") == "ALERT_RULE_IMPORT":
         tx.membership()
         if not tx.permissions() & {"iot.alert_imports.read", "iot.alert_imports.edit"}:
@@ -176,7 +186,7 @@ client_asset_id=%s""",
             old["content_type"] != body.content_type
             or old["byte_size"] != body.byte_size
             or (body.sha256 and old["sha256"] not in {None, body.sha256})
-            or old.get("upload_purpose") != (body.purpose if body.purpose in {"POND_MAP", "ALERT_RULE_IMPORT"} else None)
+            or old.get("upload_purpose") != (body.purpose if body.purpose in TYPED_UPLOAD_PURPOSES else None)
         ):
             fail("COMMAND_PAYLOAD_CONFLICT", "相同文件编号的元数据不同", 409)
         asset = old
@@ -190,7 +200,7 @@ client_asset_id=%s""",
                 "content_type": body.content_type,
                 "byte_size": body.byte_size,
                 "sha256": body.sha256,
-                **({"upload_purpose": body.purpose} if body.purpose in {"POND_MAP", "ALERT_RULE_IMPORT"} else {}),
+                **({"upload_purpose": body.purpose} if body.purpose in TYPED_UPLOAD_PURPOSES else {}),
             },
         )
     expiry = datetime.now(UTC) + timedelta(minutes=15)
@@ -198,7 +208,7 @@ client_asset_id=%s""",
         tx.execute(
             "UPDATE farm.media_assets SET upload_expires_at=%s WHERE asset_id=%s", (expiry, asset["asset_id"])
         )
-    return {
+    response = {
         "asset_id": asset["asset_id"],
         "upload_url": f"/api/iot/farm/v1/organizations/{tx.org}/media/{asset['asset_id']}/content",
         "upload_method": "PUT",
@@ -206,6 +216,11 @@ client_asset_id=%s""",
         "expires_at": expiry,
         "upload_state": asset["upload_state"],
     }
+    if body.purpose == "LAB_REPORT":
+        response.update({key: asset[key] for key in (
+            "client_asset_id", "uploaded_by", "organization_id", "content_type", "byte_size", "sha256"
+        )})
+    return response
 
 
 def complete(tx, asset_id, body, service):
@@ -214,7 +229,7 @@ def complete(tx, asset_id, body, service):
         WHERE organization_id=%s AND asset_id=%s AND uploaded_by=%s""",
         (tx.org, asset_id, tx.actor),
     )
-    if initial and initial.get("upload_purpose") in {"POND_MAP", "ALERT_RULE_IMPORT"}:
+    if initial and initial.get("upload_purpose") in TYPED_UPLOAD_PURPOSES:
         require_upload(tx, asset=initial)
 
     def apply():

@@ -1,0 +1,656 @@
+"""报告内部事实快照与全量流式采样；HTTP只返回汇总投影。"""
+
+import gzip
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from . import point_profiles
+from . import quality_report_lab as lab_analysis
+from .quality_report_analysis import SamplingAnalysis, instant, partition_alerts, production_summary
+from .repository import digest, fail, serializable
+
+
+def current_sources(tx):
+    return tx.all(
+        """SELECT r.record_id,r.revision_id,r.occurred_at,e.event_type,
+        coalesce((SELECT
+        jsonb_agg(jsonb_build_object('batch_id',i.batch_id,'intake_id',i.intake_id,
+          'cycle_id',l.cycle_id,'unit_id',c.unit_id,'arrival_at',i.arrival_at,'species_id',i.species_id))
+          FROM farm.batch_intakes i JOIN farm.production_event_lines l ON
+          l.line_id=i.source_line_id
+          JOIN farm.unit_cycles c ON c.cycle_id=l.cycle_id WHERE
+          l.revision_id=r.revision_id),'[]') AS intakes,
+        coalesce((SELECT jsonb_agg(jsonb_build_object('from_cycle_id',x.from_cycle_id,
+          'to_cycle_id',x.to_cycle_id,'unit_id',c.unit_id)) FROM farm.lineage_edges x
+          JOIN farm.unit_cycles c ON c.cycle_id=x.to_cycle_id WHERE
+          x.revision_id=r.revision_id),'[]') AS edges
+        FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id)
+        JOIN farm.business_records b ON b.current_revision_id=r.revision_id AND
+        b.organization_id=r.organization_id
+        WHERE r.organization_id=%s AND r.operation<>'VOID' AND e.event_type
+        IN('STOCK','SUPPLEMENT','TRANSFER')
+        ORDER BY r.occurred_at,CASE WHEN e.event_type='TRANSFER' THEN 1 ELSE 0
+        END,r.received_at,r.revision_id""",
+        (tx.org,),
+    )
+
+
+def batch_arrivals(facts, batch_id):
+    """来源集合的首次实际到塘时刻；不是cycle开塘日或解释版本失效日。"""
+    cycles, arrivals, evidence = set(), {}, []
+    for row in facts:
+        if row["event_type"] in {"STOCK", "SUPPLEMENT"}:
+            selected = [item for item in row["intakes"] if str(item["batch_id"]) == str(batch_id)]
+        else:
+            selected = [item for item in row["edges"] if str(item["from_cycle_id"]) in cycles]
+        for item in selected:
+            cycle = str(item.get("cycle_id") or item.get("to_cycle_id"))
+            cycles.add(cycle)
+            unit = str(item["unit_id"])
+            at = instant(row["occurred_at"])
+            arrivals[unit] = min(arrivals.get(unit, at), at)
+            evidence.append(
+                {
+                    "record_id": row["record_id"],
+                    "revision_id": row["revision_id"],
+                    "cycle_id": cycle,
+                    "unit_id": unit,
+                    "occurred_at": at,
+                }
+            )
+    return arrivals, evidence
+
+
+def epoch_ms_ceil(at):
+    delta = instant(at) - datetime(1970, 1, 1, tzinfo=UTC)
+    micros = (delta.days * 86400 + delta.seconds) * 1000000 + delta.microseconds
+    return (micros + 999) // 1000
+
+
+def _stream(tx, sql, params):
+    # 实际Postgres使用服务器游标，内存SQL适配仍执行同一SELECT。
+    if isinstance(getattr(tx, "connection", None), psycopg.Connection):
+        with tx.connection.cursor(name="report_" + uuid4().hex) as cursor:
+            cursor.itersize = 2000
+            cursor.execute(sql, params)
+            yield from cursor
+    else:
+        yield from tx.all(sql, params)
+
+
+def extract(tx, report, job, storage_root, *, heartbeat=None):
+    unit_ids = list(report["unit_ids"])
+    units = tx.all(
+        """SELECT u.*,s.name AS base_name,to_jsonb(s)->>'source_type' AS station_source_type,
+        coalesce(to_jsonb(s)->>'data_truth',to_jsonb(s)->'metadata'->>'data_truth') AS
+        station_data_truth
+        FROM farm.production_units u JOIN iot.stations s USING(station_id)
+        WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER BY u.unit_id""",
+        (tx.org, unit_ids),
+    )
+    if len(units) != len(unit_ids):
+        fail("DEPENDENCY_NOT_READY", "报告对象资料未完整读取", 409)
+    arrivals, lineage = (
+        ({}, [])
+        if report["report_type"] == "POND_PERIOD"
+        else batch_arrivals(current_sources(tx), report["batch_id"])
+    )
+    cycles = (
+        {
+            str(row["cycle_id"]): row
+            for row in tx.all(
+                """SELECT cycle_id,unit_id,opened_at,closed_at,state FROM farm.unit_cycles
+                WHERE organization_id=%s
+AND unit_id=ANY(%s::uuid[])""",
+                (tx.org, unit_ids),
+            )
+        }
+        if report["report_type"] == "BATCH"
+        else {}
+    )
+    intervals = {}
+    for unit in units:
+        key = str(unit["unit_id"])
+        start = instant(report["time_from"])
+        if report["report_type"] == "BATCH":
+            if key not in arrivals:
+                continue
+            start = max(start, arrivals[key])
+        if report["report_type"] == "POND_PERIOD":
+            intervals[key] = [(start, instant(report["time_to"]))]
+        else:
+            pieces = []
+            for item in lineage:
+                if item["unit_id"] != key:
+                    continue
+                cycle = cycles.get(str(item["cycle_id"]))
+                if not cycle or cycle["state"] == "VOIDED":
+                    continue
+                left = max(start, instant(item["occurred_at"]))
+                right = min(
+                    instant(report["time_to"]),
+                    instant(cycle["closed_at"]) + timedelta(microseconds=1)
+                    if cycle["closed_at"]
+                    else instant(report["time_to"]),
+                )
+                if left < right:
+                    pieces.append((left, right))
+            # 同一来源的多个引入证据可能重叠；合并区间避免重复读取同一样本。
+            merged = []
+            for left, right in sorted(set(pieces)):
+                if merged and left <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+                else:
+                    merged.append((left, right))
+            intervals[key] = merged
+
+    def within(unit_id, at):
+        return any(left <= instant(at) < right for left, right in intervals.get(str(unit_id), []))
+
+    records = tx.all(
+        """SELECT
+r.record_id,r.revision_id,r.occurred_at,r.received_at,r.business_date,r.review_requirement,r.payload_hash,
+        e.event_type,coalesce((SELECT decision FROM farm.record_reviews v WHERE
+        v.revision_id=r.revision_id
+        ORDER BY v.reviewed_at DESC LIMIT 1),CASE WHEN r.review_requirement='REQUIRED'
+        THEN 'PENDING'
+        ELSE r.review_requirement END) AS review_state,
+        coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM farm.production_record_locations l
+        WHERE l.revision_id=r.revision_id AND l.unit_id=ANY(%s::uuid[])),'[]') AS lines,
+        coalesce((SELECT jsonb_agg(to_jsonb(m)) FROM farm.material_uses m
+        WHERE m.feeding_event_revision_id=r.revision_id),'[]') AS feeds
+        FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id)
+        JOIN farm.business_records b ON b.current_revision_id=r.revision_id
+        WHERE r.organization_id=%s AND r.operation<>'VOID' AND r.occurred_at>=%s AND
+        r.occurred_at<%s
+        AND EXISTS(SELECT 1 FROM farm.production_record_locations l
+        WHERE l.revision_id=r.revision_id AND l.unit_id=ANY(%s::uuid[])) ORDER BY
+        r.occurred_at,r.revision_id""",
+        (unit_ids, tx.org, report["time_from"], report["time_to"], unit_ids),
+    )
+    filtered = []
+    for row in records:
+        row["lines"] = [
+            line
+            for line in row["lines"]
+            if str(line["unit_id"]) in intervals and within(line["unit_id"], row["occurred_at"])
+        ]
+        if row["lines"]:
+            filtered.append(row)
+    discrepancies = tx.all(
+        """SELECT record_id,revision_id,resource_kind,resource_id,reason_code,
+        expected_value,recorded_value,difference,status FROM farm.record_discrepancies
+        WHERE organization_id=%s AND revision_id=ANY(%s::uuid[]) AND status='OPEN'
+        ORDER BY revision_id,resource_kind,resource_id,reason_code""",
+        (tx.org, [row["revision_id"] for row in filtered]),
+    )
+    photos = tx.all(
+        """SELECT
+p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id,a.cycle_id,
+        c.revision_id,c.effective_capture_at,c.time_basis,c.category_code,
+        media.sha256 AS original_sha256,media.byte_size,media.content_type,
+        d.capture_date_id,d.date_version,d.capture_local_date,d.time_zone,d.basis
+        FROM farm.photo_records p JOIN farm.media_assets media ON media.asset_id=p.asset_id
+        AND media.organization_id=p.organization_id JOIN farm.business_records b USING(record_id)
+        JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
+        JOIN farm.photo_content_revisions c ON c.revision_id=r.revision_id
+        JOIN farm.photo_assignment_revisions a ON
+        a.assignment_id=p.current_assignment_id
+        LEFT JOIN farm.photo_capture_date_revisions d ON
+        d.capture_date_id=p.current_capture_date_id
+        WHERE p.organization_id=%s AND a.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
+        AND (c.effective_capture_at IS NULL OR c.effective_capture_at>=%s AND
+        c.effective_capture_at<%s)
+        ORDER BY p.photo_id""",
+        (tx.org, unit_ids, report["time_from"], report["time_to"]),
+    )
+    photos = [
+        row
+        for row in photos
+        if row["effective_capture_at"] is None or within(row["unit_id"], row["effective_capture_at"])
+    ]
+    lab = tx.all(
+        """SELECT d.document_id,v.version,v.payload,v.asset_id,a.sha256,a.byte_size,a.content_type
+        FROM farm.lab_documents d JOIN farm.lab_document_versions v
+        ON v.organization_id=d.organization_id AND v.document_id=d.document_id AND
+        v.version=d.current_version
+        JOIN farm.media_assets a ON a.organization_id=v.organization_id AND
+        a.asset_id=v.asset_id
+        WHERE d.organization_id=%s AND d.status='ACTIVE' AND
+        (d.unit_ids && %s::uuid[] OR d.batch_id=%s) ORDER BY d.document_id""",
+        (tx.org, unit_ids, report.get("batch_id")),
+    )
+    applicable_lab = []
+    uncertain_lab = set()
+    future_lab = set()
+    for document in lab:
+        sample = document["payload"].get("sample", {})
+        ids = document["payload"].get("unit_ids", [])
+        if lab_analysis.declared_batch(document, report):
+            if sample.get("sampled_at") and instant(sample["sampled_at"]) > instant(job["data_cutoff_at"]):
+                future_lab.add(str(document["document_id"]))
+            day = lab_analysis.sample_day(sample, report["time_zone"])
+            if (
+                day
+                and day
+                > instant(job["data_cutoff_at"]).astimezone(ZoneInfo(report["time_zone"])).date().isoformat()
+            ):
+                future_lab.add(str(document["document_id"]))
+            if not day:
+                uncertain_lab.add(str(document["document_id"]))
+            applicable_lab.append(document)
+            continue
+        if sample.get("sampled_at"):
+            applicable = any(within(identity, sample["sampled_at"]) for identity in ids)
+            if not applicable:
+                continue
+        elif sample.get("sample_date"):
+            from datetime import date, time
+
+            day = date.fromisoformat(str(sample["sample_date"]))
+            zone = ZoneInfo(report["time_zone"])
+            first = datetime.combine(day, time.min, zone).astimezone(UTC)
+            last = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
+            applicable = any(
+                first < right and last > left
+                for identity in ids
+                for left, right in intervals.get(str(identity), [])
+            )
+            if not applicable:
+                continue
+            if not any(
+                left <= first and last <= right
+                for identity in ids
+                for left, right in intervals.get(str(identity), [])
+            ):
+                uncertain_lab.add(str(document["document_id"]))
+        else:
+            uncertain_lab.add(str(document["document_id"]))
+        applicable_lab.append(document)
+    lab = applicable_lab
+    standards = [
+        row["payload"]
+        for row in tx.all(
+            """SELECT payload FROM farm.report_standard_versions WHERE organization_id=%s ORDER BY
+standard_id,version""",
+            (tx.org,),
+        )
+    ]
+    alerts = tx.all(
+        """SELECT event_id,unit_id,title,alert_type,severity,status,triggered_at,recovered_at,
+        observed_at,rule_id,rule_version,test_only,source_type,evidence,base_name,pond_name
+        AS unit_name
+        FROM farm.pond_alert_events WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])
+        AND triggered_at<%s AND (recovered_at IS NULL OR recovered_at>=%s)
+        ORDER BY triggered_at,event_id""",
+        (tx.org, unit_ids, report["time_to"], report["time_from"]),
+    )
+    alerts = [
+        row
+        for row in alerts
+        if any(
+            instant(row["triggered_at"]) < right
+            and (row["recovered_at"] is None or instant(row["recovered_at"]) >= left)
+            for left, right in intervals.get(str(row["unit_id"]), [])
+        )
+    ]
+    alerts, excluded_test_alerts = partition_alerts(alerts)
+    # 全量块保同一截止；块间续租、前后代际校验防止发布混合来源，跨31天不借曲线分桶。
+    stats = SamplingAnalysis(report["time_zone"], report["time_from"], report["time_to"])
+    chunk_path = Path(storage_root) / (
+        "report-evidence-" + str(job["job_id"]) + "-" + uuid4().hex + ".jsonl.gz"
+    )
+    raw_context = tx.one(
+        "SELECT farm.quality_report_point_context(%s,%s) AS value", (job["job_id"], job["lease_token"])
+    )["value"]
+    context = {"changes": raw_context["point_changes"]}
+    positions = {}
+    count, observation_content = 0, hashlib.sha256()
+    with gzip.open(chunk_path, "wt", encoding="utf-8") as output:
+        for unit in units:
+            key = str(unit["unit_id"])
+            if key not in intervals:
+                continue
+            for start, last in intervals[key]:
+                while start < last:
+                    until = min(start + timedelta(days=31), last)
+                    if heartbeat:
+                        heartbeat()
+                    sql = """SELECT * FROM farm.quality_report_channel_rows(%s,%s,%s,%s,%s)
+                    ORDER BY observed_at_ms,event_id"""
+                    for reading in _stream(
+                        tx,
+                        sql,
+                        (
+                            job["job_id"],
+                            job["lease_token"],
+                            key,
+                            epoch_ms_ceil(start),
+                            epoch_ms_ceil(until),
+                        ),
+                    ):
+                        reading["unit_id"] = key
+                        reading["station_source_type"] = unit.get("station_source_type")
+                        reading["station_data_truth"] = unit.get("station_data_truth")
+                        at = datetime.fromtimestamp(reading["observed_at_ms"] / 1000, UTC)
+                        profile = point_profiles.resolve_profile(
+                            key, reading["frozen"]["point_id"], at, context, reading.get("provenance")
+                        )
+                        reading["position"] = {**profile, "version": profile.get("profile_version")}
+                        positions[(key, str(reading["frozen"]["point_id"]))] = {
+                            "attribution": reading.get("provenance"),
+                            "observed_at": at,
+                            "profile": profile,
+                        }
+                        from huahai_iot.metric_catalog import current_snapshot
+
+                        binding = current_snapshot().get(reading["frozen"].get("metric_code"))
+                        if binding:
+                            reading["metric_label"] = binding.definition.name
+                        stats.add(reading)
+                        line = (
+                            json.dumps(serializable(reading), ensure_ascii=False, separators=(",", ":"))
+                            + "\n"
+                        )
+                        output.write(line)
+                        # 内容去重只含测量原值和区间内的历史位置。
+                        # gzip时钟、文件名和当前设备指针不参与语义指纹。
+                        stable = {
+                            "event_id": reading["event_id"],
+                            "unit_id": key,
+                            "frozen": reading["frozen"],
+                            "position_epoch": profile.get("position_epoch"),
+                            "profile_version": profile.get("profile_version"),
+                            "profile_state": profile.get("state"),
+                        }
+                        observation_content.update(
+                            json.dumps(serializable(stable), sort_keys=True, ensure_ascii=False).encode()
+                        )
+                        count += 1
+                        if heartbeat and count % 2000 == 0:
+                            heartbeat()
+                    start = until
+    chunk_path.chmod(0o600)
+    chunk_sha = hashlib.sha256(chunk_path.read_bytes()).hexdigest()
+    issues = []
+    limitations = [
+        {
+            "code": "COMPARISON_NOT_IMPLEMENTED",
+            "message": "本版未作上一时段对比，不推断同比或环比",
+            "evidence_ids": [],
+        }
+    ]
+    if not filtered:
+        issues.append(
+            {
+                "code": "NO_PRODUCTION_RECORDS",
+                "message": "本区间暂无已记生产作业，现场实际总量仍需补充记录",
+                "evidence_ids": [],
+            }
+        )
+    if discrepancies:
+        issues.append(
+            {
+                "code": "OPEN_SOURCE_DISCREPANCIES",
+                "message": "所引用作业有" + str(len(discrepancies)) + "项账实或日期差异待核对",
+                "evidence_ids": [],
+            }
+        )
+    test_only = any(
+        unit.get("station_source_type") == "TEST_GENERATOR" or unit.get("station_data_truth") == "TEST_ONLY"
+        for unit in units
+    )
+    if test_only:
+        limitations.append(
+            {"code": "SYNTHETIC_DATA", "message": "合成测试资料，不代表现场质量检测", "evidence_ids": []}
+        )
+    if report["report_type"] == "BATCH":
+        limitations.append(
+            {
+                "code": "MIXED_BATCH_NOT_APPORTIONED",
+                "message": (
+                    "转入混养后，死亡、捕捞和投喂按涉及塘口的现场记录列示；不分摊为该原批次的精确数量"
+                ),
+                "evidence_ids": [],
+            }
+        )
+    lab_summary = lab_analysis.summarize(lab, report, standards, uncertain_lab, future_lab)
+    comparisons = lab_summary["results"]
+    if future_lab:
+        issues.append(
+            {
+                "code": "FUTURE_SAMPLE_DATE",
+                "message": "部分资料的采样时间晚于截止，已保留原件与声明，未作为已发生合格结果",
+                "evidence_ids": [],
+            }
+        )
+    if lab_summary["failed_sample_results"]:
+        issues.append(
+            {
+                "code": "SAMPLE_RESULTS_FAILED",
+                "message": "所引样本有"
+                + str(lab_summary["failed_sample_results"])
+                + "个项目不符合所匹配条款；不扩展为整塘或整批结论",
+                "evidence_ids": [],
+            }
+        )
+    if not standards:
+        issues.append(
+            {
+                "code": "STANDARD_NOT_CONFIGURED",
+                "message": "尚无可核验适用的标准条款，不能给出整体合格结论",
+                "evidence_ids": [],
+            }
+        )
+    evidence = [
+        {
+            "id": "record:" + str(row["revision_id"]),
+            "kind": "PRODUCTION",
+            "label": "现场作业修订",
+            "source_id": str(row["record_id"]),
+            "revision_id": str(row["revision_id"]),
+        }
+        for row in filtered
+    ]
+    evidence += [
+        {
+            "id": "lab:" + str(row["document_id"]) + ":" + str(row["version"]),
+            "kind": "LAB",
+            "label": "机构检测原件引用",
+            "source_id": str(row["document_id"]),
+            "source_version": row["version"],
+            "revision_id": None,
+        }
+        for row in lab
+    ]
+    evidence += [
+        {
+            "id": "photo:" + str(row["photo_id"]),
+            "kind": "PHOTO",
+            "label": "农事照片版本",
+            "source_id": str(row["photo_id"]),
+            "revision_id": str(row["revision_id"]),
+        }
+        for row in photos
+    ]
+    from .quality_report_context import summarize as summarize_context
+
+    reference = summarize_context(raw_context, positions, report)
+    if reference["summary"]["stages"]["unknown_standard_changes"]:
+        issues.append(
+            {
+                "code": "SOURCE_STAGE_STANDARD_UNKNOWN",
+                "message": "部分来源的鱼种阶段标准未明确；未据此推断适用保护线",
+                "evidence_ids": [],
+            }
+        )
+    if reference["summary"]["stages"]["date_only_changes"]:
+        issues.append(
+            {
+                "code": "SOURCE_STAGE_DATE_ONLY",
+                "message": "部分阶段变化只知日期；当日内时点仍不确定",
+                "evidence_ids": [],
+            }
+        )
+    if (
+        reference["summary"]["baselines"]["reconfirm_required"]
+        or reference["summary"]["baselines"]["unknown"]
+    ):
+        issues.append(
+            {
+                "code": "BASELINE_POSITION_UNCONFIRMED",
+                "message": "部分基线的位置确认已暂停或依据不足；未套用旧位置基线重判风险",
+                "evidence_ids": [],
+            }
+        )
+    monitoring = stats.finish()
+    if monitoring["valid_samples"] == 0:
+        issues.append(
+            {"code": "NO_VALID_SAMPLES", "message": "暂无有效现场采样，不能评价水质", "evidence_ids": []}
+        )
+    from .quality_report_analysis import compare_water
+
+    monitoring["standard_comparisons"] = compare_water(monitoring["channels"], standards)
+    from .quality_report_context import recorded_sources
+
+    summary = {
+        "test_only": test_only,
+        "context": reference["summary"],
+        "sources": recorded_sources(raw_context),
+        "production": production_summary(filtered)
+        | {
+            "statistics_scope": "POND_CONTEXT_NOT_BATCH_ALLOCATION"
+            if report["report_type"] == "BATCH"
+            else "POND_PERIOD"
+        },
+        "monitoring": monitoring,
+        "alerts": {
+            "count": len(alerts),
+            "excluded_test_alerts": len(excluded_test_alerts),
+            "forecast_count": sum(row.get("source_type") == "WEATHER_FORECAST" for row in alerts),
+            "items": [
+                {
+                    key: serializable(row.get(key))
+                    for key in (
+                        "event_id",
+                        "unit_id",
+                        "base_name",
+                        "unit_name",
+                        "title",
+                        "alert_type",
+                        "severity",
+                        "status",
+                        "triggered_at",
+                        "recovered_at",
+                        "rule_version",
+                        "source_type",
+                    )
+                }
+                | {
+                    "input_kind": "FORECAST"
+                    if row.get("source_type") == "WEATHER_FORECAST"
+                    else "RECORDED_EVENT",
+                    "duration_state": "RECORDED_INTERVAL"
+                    if row.get("recovered_at")
+                    and instant(row["recovered_at"]) >= instant(row["triggered_at"])
+                    else "OPEN",
+                    "duration_seconds": (
+                        instant(row["recovered_at"]) - instant(row["triggered_at"])
+                    ).total_seconds()
+                    if row.get("recovered_at")
+                    and instant(row["recovered_at"]) >= instant(row["triggered_at"])
+                    else None,
+                }
+                for row in alerts
+            ],
+        },
+        "photos": {
+            "count": sum(row["effective_capture_at"] is not None for row in photos),
+            "unknown_date_count": sum(row["effective_capture_at"] is None for row in photos),
+        },
+        "lab": lab_summary,
+        "limitations": limitations,
+        "issues": issues,
+    }
+    used = {
+        (str(item["standard_id"]), item["standard_version"]) for item in monitoring["standard_comparisons"]
+    }
+    used.update(
+        (str(item["standard_id"]), item["standard_version"])
+        for result in comparisons
+        for item in result["comparisons"]
+    )
+    standards = [item for item in standards if (str(item["standard_id"]), item["version"]) in used]
+    from .quality_report_inventory import extract as extract_inventory
+
+    inventory = extract_inventory(tx, unit_ids, report["time_from"], report["time_to"], within=within)
+    summary["inventory"] = inventory["summary"]
+    evidence.extend(inventory["evidence"])
+    from .quality_report_weather import extract as extract_weather
+
+    weather = extract_weather(
+        tx,
+        unit_ids,
+        report["time_from"],
+        report["time_to"],
+        job["data_cutoff_at"],
+        archive_path=Path(storage_root)
+        / ("report-weather-" + str(job["job_id"]) + "-" + uuid4().hex + ".gz"),
+    )
+    summary["weather"] = weather["summary"]
+    for item in weather["summary"].get("issues", []):
+        (limitations if item["code"] == "WEATHER_OBSERVED_NOT_AGGREGATED" else issues).append(
+            {**item, "evidence_ids": []}
+        )
+    evidence.extend(weather["evidence"])
+    evidence.extend(reference["evidence"])
+    basis = serializable(
+        {
+            "context": reference["basis"],
+            "weather": weather["basis"],
+            "inventory": inventory["basis"],
+            "source_truth": [
+                {key: unit.get(key) for key in ("unit_id", "station_source_type", "station_data_truth")}
+                for unit in units
+            ],
+            "records": filtered,
+            "discrepancies": discrepancies,
+            "photos": photos,
+            "lab": lab,
+            "standards": standards,
+            "alerts": alerts,
+            "excluded_test_alerts": excluded_test_alerts,
+            "lineage": lineage,
+            "observations_sha256": observation_content.hexdigest(),
+            "observation_count": count,
+            "range": {
+                key: report.get(key)
+                for key in (
+                    "report_type",
+                    "unit_id",
+                    "batch_id",
+                    "date_from",
+                    "date_to",
+                    "time_from",
+                    "time_to",
+                    "time_zone",
+                )
+            },
+        }
+    )
+    return {
+        "summary": summary,
+        "evidence": evidence,
+        "basis": basis,
+        "content_sha256": digest(basis),
+        "weather_archive": weather["archive"],
+        "observation_file": chunk_path.name,
+        "observation_sha256": chunk_sha,
+        "data_cutoff_at": job["data_cutoff_at"],
+    }

@@ -87,6 +87,7 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     )
     monkeypatch.setattr(tasks.pond_map_worker, "run_once", lambda *a, **k: calls.append("pond-map") or False)
     monkeypatch.setattr(tasks, "refresh_weather_once", lambda *a, **k: calls.append("weather") or {})
+    monkeypatch.setattr(tasks.quality_report_worker, "run_once", lambda *a, **k: calls.append("quality-reports") or {})
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
 
