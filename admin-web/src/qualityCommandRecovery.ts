@@ -32,6 +32,7 @@ export async function assertQualityCommandAccess(client: FarmClient, company: st
   guard = inCurrentContext(client, guard)
   if (!actorChecked) await assertQualityActor(client, company, guard)
   const target = route(client, company, command)
+  if (command.kind === 'LAB' && command.body.schema_version === 2) return (await import('./qualityLabV2')).assertLabV2CommandAccess(client, company, command, guard, true)
   const options = await client.request<QualityOptions>(client.organizationPath(company, '/quality-report-options'), 'GET', undefined, guard.signal)
   current(guard)
   if (!options?.permissions || !Array.isArray(options.unit_options) || !Array.isArray(options.batch_options)) denied('当前操作目录未完整读取，原操作仍保留。')
@@ -63,6 +64,7 @@ export async function assertQualityCommandAccess(client: FarmClient, company: st
 export async function continueQualityCommand<T>(client: FarmClient, company: string, original: QualityPendingCommand, guard: QualityRecoveryGuard): Promise<T> {
   const command = structuredClone(original)
   guard = inCurrentContext(client, guard)
+  if (command.kind === 'LAB' && command.body.schema_version === 2) { const target = route(client, company, command); return (await import('./qualityLabV2')).continueLabV2(client, company, command, target.savedId, guard) as Promise<T> }
   route(client, company, command); current(guard)
   let found = false, result: T | undefined
   try { result = await client.request<T>(client.organizationPath(company, '/sync/receipts/' + encodeURIComponent(String(command.body.client_command_id))), 'GET', undefined, guard.signal); found = true }

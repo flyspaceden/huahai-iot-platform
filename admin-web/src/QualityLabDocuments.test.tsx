@@ -13,7 +13,7 @@ function fixture(custom?: (path: string, method: string, body: Record<string, un
     if (path.endsWith('/bootstrap')) return { member: { user_id: 'user' } }
     if (path.endsWith('/quality-report-options')) return options
     if (path.includes('/sync/receipts/')) return { document_id: 'doc', version: 2, current_version: 2, review_status: 'NONE' }
-    if (method === 'POST') return { document_id: body?.expected_version ? 'doc' : 'new-doc', version: Number(body?.expected_version || 0) + 1, current_version: Number(body?.expected_version || 0) + 1, review_status: 'NONE' }
+    if (method === 'POST') return { ...(body?.schema_version === 2 ? { schema_version: 2 } : {}), document_id: body?.expected_version ? 'doc' : 'new-doc', version: Number(body?.expected_version || 0) + 1, current_version: Number(body?.expected_version || 0) + 1, review_status: 'NONE' }
     if (path.endsWith('/lab-documents/doc')) return original
     return { items: [{ ...original.document, title: original.version.title }], has_more: false, next_cursor: null }
   })
@@ -38,11 +38,11 @@ it('仅资料编辑权限也可读必要字段和原件，不开放生产或通�
 })
 it('只选塘和原件即可直接引用，不填猜测采样时间或增加复核门禁', async () => {
   const h = fixture(); render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(screen.getByText('上传后将直接引用到所选塘／批次的报告中。')).toBeVisible()
-  fireEvent.change(screen.getByLabelText('所属塘'), { target: { value: 'pond' } }); fireEvent.click(screen.getByRole('button', { name: '选择合成检测原件' })); expect(screen.getByRole('button', { name: '选择合成检测原件' })).toHaveAttribute('data-purpose', 'LAB_REPORT')
+  fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(screen.getByText('上传后将直接引用到各样本所选塘／批次的报告中。')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:pond' } }); fireEvent.click(screen.getByRole('button', { name: '选择合成检测原件' })); expect(screen.getByRole('button', { name: '选择合成检测原件' })).toHaveAttribute('data-purpose', 'LAB_REPORT')
   fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1))
   const body = h.request.mock.calls.find(([, method]) => method === 'POST')![2]
-  expect(body).toMatchObject({ expected_version: 0, unit_id: 'pond', batch_id: null, asset_id: 'new-asset', title: '机构原件.pdf', sample: { sampled_at: null, sample_date: null }, results: [] }); expect(body).not.toHaveProperty('review_status')
+  expect(body).toMatchObject({ schema_version: 2, expected_version: 0, asset_id: 'new-asset', title: '机构原件.pdf', samples: [{ unit_id: 'pond', batch_id: null, sample: { sampled_at: null, sample_date: null }, results: [], dirty_paths: [] }] }); expect(body).not.toHaveProperty('review_status')
 })
 it('已存在的未检出限定符、检出限与精确时间在仅改名称时逐字保留', async () => {
   const h = fixture(); render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit()
@@ -98,7 +98,7 @@ it('原件入口只用服务端can_open_original，不凭编辑功能推定历�
 it('基地共享只读塘列入资料筛选，上传对象只列明确可编辑的塘', async () => {
   const h = fixture(), readOnly = { ...options.unit_options[0], unit_id: 'read-only', name: '35号塘', can_generate: false, can_edit_lab: false }
   render(<QualityLabDocuments userId="user" client={h.client} company="A" options={{ ...options, unit_options: [...options.unit_options, readOnly] }} onPendingChange={vi.fn()} />)
-  await screen.findByRole('button', { name: '查看资料' }); expect(within(screen.getByLabelText('检测资料塘口')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(within(screen.getByLabelText('所属塘')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument()
+  await screen.findByRole('button', { name: '查看资料' }); expect(within(screen.getByLabelText('检测资料塘口')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(within(screen.getByLabelText('样本归属')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument()
 })
 it('具全局资料编辑功能仍按目标级can_edit_lab隐藏只读塘资料更正', async () => {
   const h = fixture((path, method) => path.endsWith('/lab-documents/doc') && method === 'GET' ? { ...original, can_open_original: true, permissions: { ...flags, can_read_lab: true, can_edit_lab: false } } : undefined)
@@ -107,9 +107,9 @@ it('具全局资料编辑功能仍按目标级can_edit_lab隐藏只读塘资料�
 })
 it.each(['UNIT_UNKNOWN', 'BATCH_MULTI'])('采样准确时刻%s不默认为UTC，必须明确选时区后才提交', async mode => {
   const h = fixture(), scoped = mode === 'UNIT_UNKNOWN' ? { ...options, unit_options: [{ ...options.unit_options[0], business_timezone: null }] } : { ...options, unit_options: [...options.unit_options, { ...options.unit_options[0], unit_id: 'other', station_id: 'other-base', business_timezone: 'America/New_York' }], batch_options: [{ batch_id: 'batch', batch_code: '待核来源批次', species_name: null, status: 'ACTIVE', unit_ids: ['pond', 'other'], start_date: null, end_date: null, business_timezone: null, can_edit_lab: true, can_generate: false }] }
-  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={scoped} onPendingChange={vi.fn()} />); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); if (mode === 'UNIT_UNKNOWN') fireEvent.change(screen.getByLabelText('所属塘'), { target: { value: 'pond' } }); else { fireEvent.change(screen.getByLabelText('关联对象'), { target: { value: 'BATCH' } }); fireEvent.change(screen.getByLabelText('所属批次'), { target: { value: 'batch' } }) }
-  fireEvent.click(screen.getByRole('button', { name: '选择合成检测原件' })); fireEvent.change(screen.getByLabelText('采样时间依据'), { target: { value: 'TIME' } }); fireEvent.change(screen.getByLabelText('准确采样时刻'), { target: { value: '2026-10-20T08:00' } }); expect(screen.getByLabelText('采样时区')).toHaveValue(''); expect(screen.getByRole('option', { name: '北京时间' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); expect(await screen.findByRole('alert')).toHaveTextContent('请明确选择采样时区'); expect(h.request.mock.calls.some(([, method]) => method === 'POST')).toBe(false)
-  fireEvent.change(screen.getByLabelText('采样时区'), { target: { value: 'UTC' } }); fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.request.mock.calls.some(([, method]) => method === 'POST')).toBe(true)); const body = h.request.mock.calls.find(([, method]) => method === 'POST')![2]; expect(body.sample.sampled_at).toMatch(/^2026-10-20T08:00:00/); expect(body.sample.sample_date).toBeNull()
+  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={scoped} onPendingChange={vi.fn()} />); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: mode === 'UNIT_UNKNOWN' ? 'UNIT:pond' : 'BATCH:batch' } })
+  fireEvent.click(screen.getByRole('button', { name: '选择合成检测原件' })); fireEvent.change(screen.getByLabelText('样本采样时间依据'), { target: { value: 'TIME' } }); fireEvent.change(screen.getByLabelText('准确采样时刻'), { target: { value: '2026-10-20T08:00' } }); expect(screen.getByLabelText('采样时区')).toHaveValue(''); expect(screen.getByRole('option', { name: '北京时间' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); expect((await screen.findAllByRole('alert')).some(node => node.textContent?.includes('请明确选择采样时区'))).toBe(true); expect(h.request.mock.calls.some(([, method]) => method === 'POST')).toBe(false)
+  fireEvent.change(screen.getByLabelText('采样时区'), { target: { value: 'UTC' } }); fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.request.mock.calls.some(([, method]) => method === 'POST')).toBe(true)); const body = h.request.mock.calls.find(([, method]) => method === 'POST')![2]; expect(body.samples[0].sample.sampled_at).toMatch(/^2026-10-20T08:00:00/); expect(body.samples[0].sample.sample_date).toBeNull()
 })
 it('旧准确时刻在基地时区缺失时仍原样保留，不因显示UTC而改写', async () => {
   const h = fixture(), scoped = { ...options, unit_options: [{ ...options.unit_options[0], business_timezone: null }] }
