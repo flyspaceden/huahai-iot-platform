@@ -1,3 +1,4 @@
+import { timeZoneLabel as zoneLabel } from './timeZoneLabel'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { FarmClient, FarmRequestError, farmError } from './api/farm'
 import type { FarmPage } from './farmTypes'
@@ -54,7 +55,6 @@ const rowId = (row: Item) => row.equipment_id || row.change_id || ''
 const zone = (row?: Item) => row?.business_timezone || row?.current_deployment?.business_timezone || 'UNKNOWN'
 const place = (row?: { current_deployment?: Deployment | null; discrepancy?: Discrepancy } & Deployment) => { if (row?.discrepancy?.state === 'NEEDS_REVIEW') return '归属待核对'; const d = row?.current_deployment || row; return d ? [d.station_name, d.unit_code, d.unit_name].filter(Boolean).join(' / ') || (d.unit_id ? '塘名待读取' : '尚未登记塘') : '尚未登记塘' }
 const state = (value?: string | Sync | Control) => labels[typeof value === 'string' ? value : value && ('status' in value ? value.status : value.state) || ''] || '状态待核对'
-const zoneLabel = (value: string) => ({ 'Asia/Shanghai': '北京时间', 'America/New_York': '纽约时间', UTC: '协调世界时', 'Etc/UTC': '协调世界时' })[value] || value
 function parseTime(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/i.exec(value)
   if (!match || +match[1] < 1 || +match[4] > 23 || +match[5] > 59 || +(match[6] || 0) > 59 || match[8] !== 'Z' && (+match[8].slice(1, 3) > 23 || +match[8].slice(4) > 59)) throw new Error('请填写含时区的正确实际时间')

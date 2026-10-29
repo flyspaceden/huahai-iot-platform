@@ -1,3 +1,4 @@
+import { timeZoneLabel } from './timeZoneLabel'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {useAdminPond,usePondApi} from './AdminPondContext'
 import {usePermissionCheck} from './PermissionContext'
@@ -96,7 +97,7 @@ function InitialTask({scope,onLock}:{scope:InitialScope;onLock:(value:boolean)=>
 function InitialResult({job,unavailable=false}:{job:InitialJob;unavailable?:boolean}){
  const complete=initialComplete(job),ack=job.acceptance.accepted_ack&&!!job.acceptance.ack_at,sample=job.acceptance.valid_sample&&!!job.acceptance.sample_observed_at
  const ackText=ack?'设备已确认':['APPLIED','APPLIED_WITH_WARNINGS'].includes(job.configuration.application_state)?'等待本次有效设备确认':initialSyncText(job.configuration.application_state)
- const time=(value:string|null)=>value?new Date(value).toLocaleString('zh-CN',{timeZoneName:'short'}):'尚未确认'
+ const time=(value:string|null)=>value?new Date(value).toLocaleString('zh-CN')+' '+timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone):'尚未确认'
  return <>
   <div className="onboarding-checks" role="status"><p><strong>首次接入</strong>{complete?'本次首次接入已完成':'尚未完成'}</p><p><strong>配置</strong>{job.phase==='DRAFT'?'尚未保存':'已保存'}</p><p><strong>设备确认</strong>{unavailable?'暂时无法核实':job.phase==='DRAFT'?'尚未提交':ackText} · 目标 {job.configuration.target_revision??'—'} / 实际 {unavailable?'—':job.configuration.reported_revision??'未回报'}</p><p><strong>有效采样</strong>{unavailable&&!complete?'暂时无法核实':sample?'本探头有效数据已入库':'尚未核验'}</p></div>
   {job.acceptance.test_only===true&&<p className="boundary-note">本地测试接入记录</p>}

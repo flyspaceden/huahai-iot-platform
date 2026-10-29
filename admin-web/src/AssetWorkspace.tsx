@@ -1,3 +1,4 @@
+import { timeZoneLabel } from './timeZoneLabel'
 import { uiError } from './uiError'
 import {useAdminPond,usePondApi} from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
@@ -161,7 +162,7 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, c
     ...(creating ? [{ key: 'station_id', label: '所属基地', required: true, options: stations }, { key: 'gateway_id', label: '采集网关', required: true, options: gatewayOptions, hint: '只显示当前基地且具有完整档案标识的网关。' }] : []),
     { key: 'metric_code', label: '监测指标', required: true, options: data.protocolMetrics.map(m => ({ value: m.code, label: `${m.name}（${m.unit} · ${m.code}）` })), hint: selectedMetric ? `单位：${selectedMetric.unit}。指标适用性由服务器再次校验。` : '从已登记协议指标中选择，不自行编造编码。' },
     { key: 'modbus_address', label: '设备通信地址', type: 'number', min: 0, max: 247, integer: true, hint: '按设备说明书和实际配置填写；这不是服务器 IP。' }, { key: 'install_position', label: '安装位置' },
-  ] : [ ...(creating ? [{ key: 'station_id', label: '所属基地', required: true, options: stations }] : []), { key: 'commodity', label: '养殖或种植品种', required: true }, { key: 'planned_started_at', label: '计划开始时间', type: 'datetime-local', hint: `使用电脑时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}` } ]
+  ] : [ ...(creating ? [{ key: 'station_id', label: '所属基地', required: true, options: stations }] : []), { key: 'commodity', label: '养殖或种植品种', required: true }, { key: 'planned_started_at', label: '计划开始时间', type: 'datetime-local', hint: `使用电脑时区：${timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}` } ]
   const dismiss = () => { if (locked.current) return; if (!dirty || window.confirm('还有未保存的内容，确定放弃吗？')) onClose() }
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); if (!creating && item.farmManaged) { setError('由生产工作台的塘期与作业管理。'); return }; if (locked.current) return; setError('')

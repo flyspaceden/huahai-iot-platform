@@ -1,3 +1,4 @@
+import { timeZoneLabel } from './timeZoneLabel'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { farmError, type FarmClient } from './api/farm'
 import type { FarmPage } from './farmTypes'
@@ -140,7 +141,7 @@ export default function FarmUnitRegistry({ client, company, permissions, timezon
     setError(''); setNotice('未保存的修改已放弃。')
   }
   if (!permissions.some(code => ['structure.unit.read', 'structure.unit.create', 'structure.unit.update'].includes(code))) return null
-  const historyTime = (value: string) => { const date = new Date(value), zone = selected && timezones[selected.station_id]; if (!Number.isFinite(date.getTime())) return '时间未提供'; try { return zone ? new Intl.DateTimeFormat('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(date) + (zone === 'Asia/Shanghai' ? ' 北京时间' : ' ' + zone) : date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC' } catch { return date.toISOString() } }
+  const historyTime = (value: string) => { const date = new Date(value), zone = selected && timezones[selected.station_id]; if (!Number.isFinite(date.getTime())) return '时间未提供'; try { return zone ? new Intl.DateTimeFormat('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(date) + (' ' + timeZoneLabel(zone)) : date.toISOString().replace('T', ' ').slice(0, 19) + ' 协调世界时' } catch { return date.toISOString() } }
   const parentLabel = (unit: Unit) => [parents.stations.find(station => station.station_id === unit.station_id)?.name, parents.groups.find(group => group.group_id === unit.group_id)?.name].filter(Boolean).join(' / ')
   const listed = rows.filter(row => (!status || row.status === status) && (row.name + ' ' + (row.code || '') + ' ' + parentLabel(row)).toLowerCase().includes(search.trim().toLowerCase()))
   return <section className="farm-section unit-registry" aria-label="塘档案管理"><header><h2>塘档案</h2>{canCreate && <button className="primary" disabled={busy || uncertain || loading} onClick={() => { if (dirty()) { setError('请先保存或放弃未保存的修改。'); return } readEpoch.current++; setCreating(true); setSelected(null); setDraft(blank()); setHistory([]); setConflict(false); setError(''); setNotice('') }}>新增塘</button>}</header>

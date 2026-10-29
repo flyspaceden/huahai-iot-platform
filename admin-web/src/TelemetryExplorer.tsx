@@ -1,3 +1,4 @@
+import { timeZoneLabel } from './timeZoneLabel'
 import {useAdminPond,usePondApi} from './AdminPondContext'
 import PondTelemetryExplorer from './PondTelemetryExplorer'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -116,7 +117,7 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
       {channelOptions.length > 0 && <label>测点与通道<select value={channel} onChange={event => { setChannel(event.target.value); clearQuery() }}><option value="">全部测点与通道</option>{channelOptions.map(item => <option key={`${item.gatewayId}|${item.channelId}`} value={`${item.gatewayId}|${item.channelId}`}>{probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)} · {item.metric}</option>)}</select></label>}
       {mode === 'history' && <><label>开始时间<input required type="datetime-local" value={from} onChange={event => { setFrom(event.target.value); clearQuery() }} /></label><label>结束时间<input required type="datetime-local" value={to} onChange={event => { setTo(event.target.value); clearQuery() }} /></label><button type="submit" className="primary" disabled={busy || !station?.id || adminApi.mode !== 'api'}>{busy ? '正在查询…' : '查询历史数据'}</button></>}
     </form>
-    <p className="help">时间按当前浏览器时区显示：{zone}。{mode === 'history' && '查询包含开始时间，不包含结束时间；最长31天，单次展示最多200条。'}</p>
+    <p className="help">时间按当前浏览器时区显示：{timeZoneLabel(zone)}。{mode === 'history' && '查询包含开始时间，不包含结束时间；最长31天，单次展示最多200条。'}</p>
     {mode === 'history' && !station?.id && <p role="status">该基地缺少内部关联信息，暂时无法查询历史，请刷新页面或联系管理员。</p>}
     {mode === 'history' && adminApi.mode !== 'api' && <p role="status">离线演示不连接历史数据库，请在在线管理模式查询。</p>}
     {error && <p role="alert">{error}</p>}

@@ -584,10 +584,10 @@ it('照片列表采用冻结的基地拍摄日和时区，旧图不从原时间�
   expect(table.getByRole('columnheader', { name: '基地拍摄日' })).toBeVisible()
   expect(table.getByText('2026-10-16')).toBeVisible()
   expect(table.getByText('2026-10-15')).toBeVisible()
-  expect(table.getByText('Asia/Shanghai')).toBeVisible()
-  expect(table.getByText('America/New_York')).toBeVisible()
+  expect(table.getByText('北京时间')).toBeVisible()
+  expect(table.getByText('纽约时间')).toBeVisible()
   expect(table.getByText('未知拍摄日期')).toBeVisible()
-  expect(table.getByText('基地时区未确认')).toBeVisible()
+  expect(table.getByText('时区未识别')).toBeVisible()
   expect(table.queryByText('2026-10-15T16:30:00.123456Z')).not.toBeInTheDocument()
 })
 
@@ -595,9 +595,9 @@ it('拍摄日期未知仍显示照片已冻结的时区，不从当前基地配�
   const original = globalThis.fetch, photo = { photo_id: 'known-zone', unit_id: 'pond-a', unit_name: '确认归属塘', assignment_state: 'UNIT_ONLY', capture_at: null, capture_local_date: null, capture_date_basis: 'CAPTURE_TIME_UNKNOWN', time_zone: 'Asia/Shanghai', allowed_actions: [] }
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, business_timezones: { base: 'America/New_York' } }) : path.endsWith('/photos') ? data({ items: [photo], has_more: false }) : path.endsWith('/photos/known-zone') ? data(photo) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); const row = (await screen.findByText('确认归属塘')).closest('tr')!
-  expect(within(row).getByText('未知拍摄日期')).toBeVisible(); expect(within(row).getByText('Asia/Shanghai')).toBeVisible(); expect(within(row).queryByText('基地时区未确认')).not.toBeInTheDocument(); expect(within(row).queryByText('America/New_York')).not.toBeInTheDocument()
+  expect(within(row).getByText('未知拍摄日期')).toBeVisible(); expect(within(row).getByText('北京时间')).toBeVisible(); expect(within(row).queryByText('时区未识别')).not.toBeInTheDocument(); expect(within(row).queryByText('纽约时间')).not.toBeInTheDocument()
   fireEvent.click(within(row).getByRole('button', { name: '查看详情' })); const basis = within(await screen.findByRole('region', { name: '照片拍摄日期依据' }))
-  expect(basis.getByText('未知拍摄日期')).toBeVisible(); expect(basis.getByText('Asia/Shanghai')).toBeVisible(); expect(photo.capture_local_date).toBeNull(); expect(photo.time_zone).toBe('Asia/Shanghai')
+  expect(basis.getByText('未知拍摄日期')).toBeVisible(); expect(basis.getByText('北京时间')).toBeVisible(); expect(photo.capture_local_date).toBeNull(); expect(photo.time_zone).toBe('Asia/Shanghai')
 })
 
 it('按日期及未知日期在服务端筛选，分页保留日期与归档筛选且不截取电脑日期', async () => {
@@ -915,9 +915,19 @@ it('基地业务时区标签使用中文且保留原配置值', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, stations: [{ station_id: 'base', name: '清水基地' }], member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'structure.station.configure'] } }) : path.endsWith('/stations/base/settings') ? data(settings) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' })); fireEvent.click(await screen.findByRole('button', { name: '业务时区设置' }))
   const detail = within(await screen.findByRole('dialog', { name: '基地业务时区' }))
-  expect(detail.getByText('基地业务时区', { selector: 'dt' })).toBeVisible(); expect(detail.getByText('Asia/Shanghai')).toBeVisible(); expect(detail.queryByText('business_timezone')).not.toBeInTheDocument(); expect(settings.business_timezone).toBe('Asia/Shanghai')
+  expect(detail.getByText('基地业务时区', { selector: 'dt' })).toBeVisible(); expect(detail.getByText('北京时间')).toBeVisible(); expect(detail.queryByText('business_timezone')).not.toBeInTheDocument(); expect(settings.business_timezone).toBe('Asia/Shanghai')
 })
 
+it.each([['Asia/Shanghai', '北京时间'], ['America/New_York', '纽约时间'], ['Invalid/Zone', '时区未识别']])('照片列表与详情只翻译冻结时区%s，不借当前基地重算日期', async (zone, label) => {
+  const original = globalThis.fetch, photo = { photo_id: 'photo', current_version: 2, allowed_actions: [], station_id: 'base', assignment_state: 'UNIT_CYCLE', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-16', time_zone: zone, capture_date_basis: 'BASE_CAPTURE_TIME' }, frozen = JSON.stringify(photo), reads: RequestInit[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, business_timezones: { base: 'America/Los_Angeles' } })
+    if (path.endsWith('/photos') || path.endsWith('/photos/photo')) { reads.push(init); return data(path.endsWith('/photos') ? { items: [photo], has_more: false } : photo) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); expect(await within(await screen.findByRole('table', { name: '照片' })).findByText(label)).toBeVisible(); fireEvent.click(screen.getByRole('button', { name: '查看详情' })); const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16'); expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent(label); fireEvent.click(dialog.getByText('完整照片资料与版本历史')); expect(dialog.queryByText(zone, { exact: true })).not.toBeInTheDocument(); expect(JSON.stringify(photo)).toBe(frozen); expect(reads.length).toBeGreaterThan(0); expect(reads.every(init => (!init.method || init.method === 'GET') && init.body === undefined)).toBe(true)
+})
 it('照片详情同时保留内容、归属和日期依据历史，不增加更正或撤销权限', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -932,7 +942,7 @@ it('照片详情同时保留内容、归属和日期依据历史，不增加更�
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
   fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16'); expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('Asia/Shanghai')
+  expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('2026-10-16'); expect(dialog.getByRole('region', { name: '照片拍摄日期依据' })).toHaveTextContent('北京时间')
   expect(dialog.getByText('当前照片说明')).toBeVisible()
   const summary = dialog.getByText('完整照片资料与版本历史')
   expect(summary.closest('details')).not.toHaveAttribute('open')

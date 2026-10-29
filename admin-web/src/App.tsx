@@ -1,3 +1,4 @@
+import { timeZoneLabel } from './timeZoneLabel'
 import { uiError } from './uiError'
 import {AdminPondScope,usePondApi,type AdminPondValue} from './AdminPondContext'
 import { companyFunctionAccess, operationAllowed } from './functionPermissions'
@@ -523,7 +524,7 @@ function MutationPanel({ title, path, method = 'POST', fields, fixedPayload = {}
     const fixed = mergedFixedPayload[field.name]
     if (fixed !== undefined) return null
     const display = fixed === undefined ? (values[field.name] ?? '') : String(fixed)
-    if (dateFieldNames.has(field.name)) return <label key={field.name}>{field.label}<input type="datetime-local" aria-label={field.label} disabled={busy} value={isoToLocalInput(display)} onChange={event => setValues(current => ({ ...current, [field.name]: localInputToIso(event.target.value) }))} /><small>时区：{Intl.DateTimeFormat().resolvedOptions().timeZone}</small></label>
+    if (dateFieldNames.has(field.name)) return <label key={field.name}>{field.label}<input type="datetime-local" aria-label={field.label} disabled={busy} value={isoToLocalInput(display)} onChange={event => setValues(current => ({ ...current, [field.name]: localInputToIso(event.target.value) }))} /><small>时区：{timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}</small></label>
     const options = choices(field)
     if (options) return <label key={field.name}>{({ station_id: '所属基地', organization_id: '经营主体', batch_id: '生产批次', gateway_id: '采集网关', observation_event_id: '可更正的原始观测' } as Record<string, string>)[field.name]}<select disabled={busy} value={display} onChange={event => setValues(current => ({ ...current, [field.name]: event.target.value, ...(field.name === 'organization_id' ? { station_id: '', gateway_id: '', batch_id: '' } : field.name === 'station_id' ? { gateway_id: '', batch_id: '' } : {}) }))}><option value="">请选择</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{!options.length && <small>当前没有可选对象，请先完成相关建档或检查权限。</small>}</label>
     return <label key={field.name}>{field.label}{field.kind === 'select' ? <select disabled={fixed !== undefined} value={display} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))}><option value="">请选择</option>{field.options?.map((option) => <option key={option} value={option}>{uiText(option)}</option>)}</select> : <input readOnly={fixed !== undefined} type={field.kind === 'number' ? 'number' : field.kind === 'password' ? 'password' : 'text'} value={display} placeholder={field.placeholder} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))} />}</label>
