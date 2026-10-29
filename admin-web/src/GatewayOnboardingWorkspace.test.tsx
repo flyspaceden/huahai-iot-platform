@@ -20,6 +20,27 @@ beforeEach(() => {
   serial.close.mockResolvedValue(undefined)
 })
 afterEach(() => vi.unstubAllGlobals())
+it.each([
+  ['choose', 'SecurityError', 'Blocked by permissions policy', '浏览器未允许访问盒子串口', ''],
+  ['activate', 'NetworkError', 'Device disappeared', '盒子连接已中断', ''],
+  ['activate', 'InvalidStateError', 'Failed to open serial port', '盒子连接已中断', ''],
+  ['choose', 'Error', 'Unexpected native failure', '操作结果尚未确认', ''],
+  ['choose', 'Error', 'Unexpected underlying failure', '操作结果尚未确认', 'constructor'],
+  ['choose', 'Error', 'Unexpected underlying failure', '操作结果尚未确认', '__proto__'],
+])('串口%s的%s在界面显示中文并保留原诊断', async (step, name, message, expected, code) => {
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings/session-1?') ? base : path.includes('initial=true') ? [] : path.startsWith('/gateway-install') ? [] : [base])
+  const original = Object.assign(new Error(message), { name, ...(code ? { reasonCode: code } : {}) })
+  if (step === 'choose') select.mockRejectedValueOnce(original)
+  else serial.activate.mockRejectedValueOnce(original)
+  render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
+  fireEvent.click(screen.getByRole('button', { name: '连接并检测盒子' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+  expect(screen.getByRole('alert')).not.toHaveTextContent(message)
+  expect(original.message).toBe(message); expect(original.name).toBe(name)
+  expect(mutate).not.toHaveBeenCalled(); expect(serial.probe).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.getByRole('button', { name: '连接并检测盒子' })).toBeEnabled())
+})
 it('普通管理员从名称建档，不输入节点或密钥', async () => {
   mutate.mockResolvedValue(base)
   render(<GatewayOnboardingWorkspace station={station} roles={['STATION_OPERATOR']} onReady={vi.fn()} />)

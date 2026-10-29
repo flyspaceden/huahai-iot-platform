@@ -5,16 +5,21 @@ import { adminApi } from './api'
 import type { Station } from './types'
 import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
+import { uiError } from './uiError'
 import './gateway-onboarding.css'
 
 type Session = {initial_access?:boolean;unit_id:string;control_eligible:false;assignment_basis:string; id: string; gateway_id: string; station_id: string; phase: string; version: number; name: string; install_position: string; error_code: string | null; ready_at: string | null }
 type Bundle = { bundle_id: string; hardware: string; vendor_firmware: string; version: string }
 const labels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
 const final = new Set(['READY', 'CANCELLED', 'EXPIRED'])
+const onboardingErrors: Record<string, string> = { ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
 const reason = (e: unknown) => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录后继续。' }
-  return ({ ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }[code] ?? (e instanceof Error ? e.message : '请求结果尚未确认，请使用原步骤重试。'))
+  const name = e && typeof e === 'object' && 'name' in e ? String(e.name) : ''
+  if (['SecurityError', 'NotAllowedError'].includes(name)) return '浏览器未允许访问盒子串口，请检查浏览器权限后重试。'
+  if (['NetworkError', 'NotReadableError', 'InvalidStateError'].includes(name)) return '盒子连接已中断或暂时不可用，请检查连接与供电后使用原步骤重试。'
+  return Object.prototype.hasOwnProperty.call(onboardingErrors, code) ? onboardingErrors[code] : uiError(e, '操作结果尚未确认，请保留接入档案并使用原步骤重试。')
 }
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(48)))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 
