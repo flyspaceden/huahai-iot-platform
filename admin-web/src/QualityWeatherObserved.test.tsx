@@ -27,3 +27,28 @@ it('新字段不完整不被当空环境目录或安全，旧版undefined仍可�
   const observed = observedFixture(); (observed.stations[0].channels[0] as unknown as Record<string, unknown>).daily = undefined
   expect(validWeatherObserved(observed)).toBe(false)
 })
+it('测点依据显示冻结排除原因和计数，未知英文中文兜底且文本转义不改原资料', () => {
+  const observed = observedFixture()
+  observed.stations[0].channels[0].excluded_reasons = { '测试来源，未纳现场统计': 1, UNVERIFIED: 0, '<现场待核>': 0 }
+  const before = structuredClone(observed), view = render(<QualityWeatherObserved observed={observed} />)
+  const channel = screen.getByText('气温探头一 · 2 条有效采样').closest('details')!, basis = within(channel).getByText('测点依据').closest('details')!
+  expect(within(basis).getByText('排除原因')).toBeInTheDocument()
+  expect(within(basis).getByText('测试来源，未纳现场统计（1 条）')).toBeInTheDocument()
+  expect(within(basis).getByText('来源或质量待核（0 条）')).toBeInTheDocument()
+  expect(within(basis).queryByText(/UNVERIFIED/)).not.toBeInTheDocument()
+  expect(within(basis).getByText('<现场待核>（0 条）')).toBeInTheDocument()
+  expect(view.container.innerHTML).toContain('&lt;现场待核&gt;')
+  expect(observed).toEqual(before)
+  view.rerender(<QualityWeatherObserved observed={observedFixture()} />)
+  expect(screen.queryByText('排除原因')).not.toBeInTheDocument()
+})
+it('排除原因可选对象只接受非负整数计数，旧版缺失和空对象不被拒绝', () => {
+  const observed = observedFixture(), channel = observed.stations[0].channels[0] as unknown as Record<string, unknown>
+  expect(validWeatherObserved(observed)).toBe(true)
+  channel.excluded_reasons = {}; expect(validWeatherObserved(observed)).toBe(true)
+  channel.excluded_reasons = { '现场待核': 0 }; expect(validWeatherObserved(observed)).toBe(true)
+  for (const invalid of [null, [], '未提供', 1, { '现场待核': -1 }, { '现场待核': 1.5 }, { '现场待核': '1' }, { '现场待核': NaN }, { '现场待核': Infinity }, { '现场待核': true }]) {
+    channel.excluded_reasons = invalid
+    expect(validWeatherObserved(observed), String(invalid)).toBe(false)
+  }
+})
