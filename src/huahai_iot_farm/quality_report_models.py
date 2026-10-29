@@ -5,9 +5,24 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from . import models as m
+
+
+class ReportComparison(m.Input):
+    mode: Literal["PREVIOUS_EQUAL_DAYS", "CUSTOM"]
+    date_from: date | None = None
+    date_to: date | None = None
+
+    @model_validator(mode="after")
+    def selection_shape(self):
+        if self.mode == "CUSTOM":
+            if not self.date_from or not self.date_to or self.date_from > self.date_to:
+                raise ValueError("请完整选择对比期的起止日期，开始日期不能晚于结束日期")
+        elif self.date_from or self.date_to:
+            raise ValueError("上一等长时段由本期计算，手动日期请使用自选时段")
+        return self
 
 
 class ReportCreate(m.Command):
@@ -17,6 +32,15 @@ class ReportCreate(m.Command):
     date_from: date | None = None
     date_to: date | None = None
     expected_timezone_version: int | None = Field(default=None, strict=True, ge=1)
+    comparison: ReportComparison | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_command(self, handler):
+        value = handler(self)
+        if self.comparison is None:
+            # 旧离线命令的正文摘要不能因新增可选功能而变化。
+            value.pop("comparison", None)
+        return value
 
     @model_validator(mode="after")
     def scope_shape(self):
@@ -25,8 +49,8 @@ class ReportCreate(m.Command):
                 raise ValueError("请选择塘口及起止日期")
             if self.date_from > self.date_to:
                 raise ValueError("起始日期不能晚于结束日期")
-        elif not self.batch_id or self.unit_id or self.date_from or self.date_to:
-            raise ValueError("批次报告只接受明确的批次")
+        elif not self.batch_id or self.unit_id or self.date_from or self.date_to or self.comparison:
+            raise ValueError("批次报告只接受明确的批次，本期时段对比仅支持同一口塘")
         return self
 
 

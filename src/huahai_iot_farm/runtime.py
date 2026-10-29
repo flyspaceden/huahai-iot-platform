@@ -14,7 +14,9 @@ import psycopg
 
 def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
-    if task not in {None, "evaluate", "notifications", "weather", "pond-map", "quality-reports"}:
+    if task not in {
+        None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents"
+    }:
         raise ValueError("运行任务类型无效")
     if task == "evaluate":
         return {}
@@ -96,6 +98,15 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
         report_provider = build_from_environment()
         if report_provider is not None:
             options["quality_report_provider"] = report_provider
+    if task in {None, "lab-documents"}:
+        from .lab_document_provider import build_lab_document_provider_from_env
+
+        try:
+            lab_provider = build_lab_document_provider_from_env()
+        except (ValueError, TypeError, OSError):
+            raise RuntimeError("机构原件图片识别配置无效，未启用自动提取") from None
+        if lab_provider is not None:
+            options["lab_document_provider"] = lab_provider
     return options
 
 
@@ -237,6 +248,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_point_profile_versions", "farm.cycle_lifecycle_events",
             "farm.quality_reports", "farm.quality_report_jobs", "farm.quality_report_versions",
             "farm.quality_report_sources", "farm.lab_documents", "farm.lab_document_versions",
+            "farm.lab_document_samples", "farm.lab_extraction_jobs",
             "farm.report_standards", "farm.report_standard_versions",
         ]
         if connection.execute(
@@ -262,6 +274,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "iot.runtime_metric_catalog()",
             "farm.alert_point_metadata(uuid,timestamp with time zone)",
             "farm.queue_quality_report(uuid,text)", "farm.quality_report_point_context(uuid,uuid)",
+            "farm.quality_report_window_context(uuid,uuid,text)",
             "farm.quality_report_channel_rows(uuid,uuid,uuid,bigint,bigint)",
             "farm.quality_report_weather_rows(uuid,uuid,uuid,bigint,bigint,bigint)",
             "farm.environment_source_point_options(uuid)",

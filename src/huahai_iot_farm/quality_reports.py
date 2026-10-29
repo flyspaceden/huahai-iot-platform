@@ -164,6 +164,49 @@ station_id=%s""",
     }
 
 
+def _comparison_scope(body, scope, now):
+    choice = getattr(body, "comparison", None)
+    if choice is None:
+        return scope
+    zone = ZoneInfo(scope["time_zone"])
+    try:
+        if choice.mode == "PREVIOUS_EQUAL_DAYS":
+            days = (body.date_to - body.date_from).days + 1
+            first = body.date_from - timedelta(days=days)
+            last = body.date_from - timedelta(days=1)
+        else:
+            first, last = choice.date_from, choice.date_to
+        if last > now.astimezone(zone).date():
+            fail("VALIDATION_FAILED", "对比期只能选择已发生的日期", 422)
+        start = datetime.combine(first, time.min, zone).astimezone(UTC)
+        end = min(datetime.combine(last + timedelta(days=1), time.min, zone).astimezone(UTC), now)
+        primary_end = datetime.combine(body.date_to + timedelta(days=1), time.min, zone).astimezone(UTC)
+        if choice.mode == "PREVIOUS_EQUAL_DAYS" and scope["time_to"] < primary_end:
+            local = scope["time_to"].astimezone(zone)
+            wall_time = datetime.combine(last, local.time()).replace(tzinfo=None, fold=0)
+            candidate = wall_time.replace(tzinfo=zone)
+            if (candidate.utcoffset() != candidate.replace(fold=1).utcoffset()
+                    or candidate.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != wall_time):
+                fail("VALIDATION_FAILED", "对比期的当地截止时刻不唯一或不存在，请手动选择日期", 422)
+            end = candidate.astimezone(UTC)
+        if start >= end:
+            fail("VALIDATION_FAILED", "对比期尚未发生或日期范围无效", 422)
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        if min(start, scope["time_from"]) < epoch:
+            fail("VALIDATION_FAILED", "两期对比日期早于系统支持的采样起点，请重新选择", 422)
+    except (OverflowError, ValueError):
+        fail("VALIDATION_FAILED", "日期范围无法生成对比期，请手动选择可用日期", 422)
+    selector = choice.model_dump(mode="json", exclude_none=True)
+    return scope | {
+        "comparison_key": digest({"version": 1, "selector": selector}),
+        "comparison_spec": {
+            "version": 1, "selector": selector, "date_from": first.isoformat(),
+            "date_to": last.isoformat(), "time_from": start.isoformat(),
+            "time_to": end.isoformat(), "time_zone": scope["time_zone"],
+        },
+    }
+
+
 def resolve_scope(tx, body, now=None, *, trusted=False, read=False):
     now = now or datetime.now(UTC)
     if body.report_type == "POND_PERIOD":
@@ -193,11 +236,16 @@ station_id=%s""",
             fail("DEPENDENCY_NOT_READY", "基地时区无法核对", 409)
         if body.date_to > now.astimezone(zone).date():
             fail("VALIDATION_FAILED", "报告只能选择已发生的日期", 422)
-        starts = datetime.combine(body.date_from, time.min, zone).astimezone(UTC)
-        ends = min(datetime.combine(body.date_to + timedelta(days=1), time.min, zone).astimezone(UTC), now)
+        try:
+            starts = datetime.combine(body.date_from, time.min, zone).astimezone(UTC)
+            ends = min(
+                datetime.combine(body.date_to + timedelta(days=1), time.min, zone).astimezone(UTC), now
+            )
+        except (OverflowError, ValueError):
+            fail("VALIDATION_FAILED", "报告日期范围无法转换，请选择可用日期", 422)
         if starts >= ends:
             fail("VALIDATION_FAILED", "所选报告区间尚未发生", 422)
-        return {
+        return _comparison_scope(body, {
             "report_type": "POND_PERIOD",
             "unit_id": unit["unit_id"],
             "batch_id": None,
@@ -208,7 +256,7 @@ station_id=%s""",
             "time_from": starts,
             "time_to": ends,
             "time_zone": setting["business_timezone"],
-        }
+        }, now)
     batch, ids = batch_units(tx, body.batch_id, read=read, trusted=trusted)
     old = tx.one(
         "SELECT report_id FROM farm.quality_reports WHERE organization_id=%s AND batch_id=%s",
@@ -298,26 +346,15 @@ def create(tx, body, actor=None):
 
     def apply():
         scope = resolve_scope(tx, body)
+        lock_scope = {
+            key: scope[key]
+            for key in ("report_type", "unit_id", "batch_id", "date_from", "date_to", "time_zone")
+        }
+        if scope.get("comparison_key") is not None:
+            lock_scope["comparison_key"] = scope["comparison_key"]
         tx.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
-            (
-                "quality-report:"
-                + digest(
-                    serializable(
-                        {
-                            key: scope[key]
-                            for key in (
-                                "report_type",
-                                "unit_id",
-                                "batch_id",
-                                "date_from",
-                                "date_to",
-                                "time_zone",
-                            )
-                        }
-                    )
-                ),
-            ),
+            ("quality-report:" + digest(serializable(lock_scope)),),
         )
         if body.report_type == "BATCH":
             report = tx.one(
@@ -327,20 +364,27 @@ def create(tx, body, actor=None):
         else:
             report = tx.one(
                 """SELECT * FROM farm.quality_reports WHERE organization_id=%s AND unit_id=%s
-            AND date_from=%s AND date_to=%s AND time_zone=%s FOR UPDATE""",
-                (tx.org, body.unit_id, body.date_from, body.date_to, scope["time_zone"]),
+            AND date_from=%s AND date_to=%s AND time_zone=%s
+            AND comparison_key IS NOT DISTINCT FROM %s FOR UPDATE""",
+                (tx.org, body.unit_id, body.date_from, body.date_to, scope["time_zone"],
+                 scope.get("comparison_key")),
             )
         if not report:
+            values = dict(scope)
+            if values.get("comparison_spec") is not None:
+                values["comparison_spec"] = Jsonb(values["comparison_spec"])
             report = tx.insert(
                 "quality_reports",
-                {"organization_id": tx.org, "report_id": uuid4(), "created_by": tx.actor, **scope},
+                {"organization_id": tx.org, "report_id": uuid4(), "created_by": tx.actor, **values},
             )
         else:
             tx.execute(
-                """UPDATE farm.quality_reports SET time_from=%s,time_to=%s,unit_ids=%s
+                """UPDATE farm.quality_reports SET time_from=%s,time_to=%s,unit_ids=%s,comparison_spec=%s
                 WHERE organization_id=%s AND
 report_id=%s""",
-                (scope["time_from"], scope["time_to"], scope["unit_ids"], tx.org, report["report_id"]),
+                (scope["time_from"], scope["time_to"], scope["unit_ids"],
+                 Jsonb(scope["comparison_spec"]) if scope.get("comparison_spec") is not None else None,
+                 tx.org, report["report_id"]),
             )
         job_id = tx.one(
             "SELECT farm.queue_quality_report(%s,%s) AS job_id", (report["report_id"], "用户明确生成报告")
@@ -402,6 +446,8 @@ report_id=%s ORDER BY created_at DESC,job_id DESC LIMIT 1""",
         batch = tx.one("SELECT status FROM iot.production_batches WHERE batch_id=%s", (row["batch_id"],))
         result["batch_status"] = batch["status"] if batch else None
         result["awaiting_batch_completion"] = bool(batch and batch["status"] == "ACTIVE")
+    if row.get("comparison_spec") is not None:
+        result["comparison"] = deepcopy(row["comparison_spec"])
     return result
 
 
@@ -554,14 +600,9 @@ def job(tx, job_id):
 
 
 def lab_document(tx, document_id):
-    require_any(tx, {LAB_READ, LAB_EDIT})
-    row = tx.one(
-        "SELECT * FROM farm.lab_documents WHERE organization_id=%s AND document_id=%s", (tx.org, document_id)
-    )
-    if not row:
-        fail()
-    unit_scope(tx, row["unit_ids"], read=True)
-    return row
+    from .lab_documents import authorize_document_read
+
+    return authorize_document_read(tx, document_id)
 
 
 def lab_version(tx, row):
@@ -611,6 +652,8 @@ upload_state='VERIFIED' AND upload_purpose='LAB_REPORT'""",
 
     def apply():
         current = lab_document(tx, document_id) if document_id else None
+        if current and current.get("model_version", 1) == 2:
+            fail("VERSION_CONFLICT", "资料已采用多样本管理，请读取最新资料后更正", 409)
         if (current["current_version"] if current else 0) != body.expected_version:
             fail("VERSION_CONFLICT", "机构资料已有新版本，请保留输入后核对", 409)
         identity = document_id or uuid4()
@@ -689,15 +732,18 @@ def list_lab(tx, params):
     scope, args = read_scope_sql(tx, "u")
     where = [
         "d.organization_id=%s",
-        f"""NOT EXISTS(SELECT 1 FROM unnest(d.unit_ids) x(unit_id)
-        LEFT JOIN farm.production_units u ON u.unit_id=x.unit_id
-        WHERE NOT coalesce(({scope}),false))""",
+        f"""EXISTS(SELECT 1 FROM unnest(d.unit_ids) x(unit_id)
+        JOIN farm.production_units u ON u.unit_id=x.unit_id AND u.organization_id=d.organization_id
+        WHERE ({scope}))""",
     ]
     values = [tx.org, *args]
     for key in ("unit_id", "batch_id"):
         if params.get(key):
-            where.append(f"d.{key}=%s")
-            values.append(params[key])
+            where.append(f"""((d.model_version=1 AND d.{key}=%s) OR
+                EXISTS(SELECT 1 FROM farm.lab_document_samples s WHERE
+                s.organization_id=d.organization_id AND s.document_id=d.document_id
+                AND s.active AND s.{key}=%s))""")
+            values.extend([params[key], params[key]])
     rows = tx.page(
         "SELECT d.* FROM farm.lab_documents d WHERE "
         + " AND ".join(where)
@@ -716,10 +762,23 @@ def lab_detail(tx, document_id, version=None):
     )
     if not chosen:
         fail()
+    if chosen["payload"].get("schema_version") == 2:
+        from .lab_documents import read_extraction_job, read_version
+
+        result = read_version(tx, document_id, version)
+        task = tx.one(
+            "SELECT job_id FROM farm.lab_extraction_jobs WHERE organization_id=%s AND document_id=%s "
+            "AND source_generation=%s AND extractor_profile=%s ORDER BY created_at DESC LIMIT 1",
+            (tx.org, document_id, result["version"]["source"]["generation"],
+             result["version"]["source"]["extractor_profile"]),
+        )
+        result["extraction_job"] = read_extraction_job(tx, task["job_id"]) if task else None
+        return result
     row = dict(row)
+    batch_id = chosen["payload"].get("batch_id")
     batch = (
-        tx.one("SELECT status FROM iot.production_batches WHERE batch_id=%s", (row["batch_id"],))
-        if row.get("batch_id")
+        tx.one("SELECT status FROM iot.production_batches WHERE batch_id=%s", (batch_id,))
+        if batch_id
         else None
     )
     row["association_state"] = "CANCELLED_BATCH" if batch and batch["status"] == "CANCELLED" else "DECLARED"
@@ -729,15 +788,19 @@ def lab_detail(tx, document_id, version=None):
         else "资料由上传者关联，未自动证明样本覆盖范围"
     )
     flags = permissions(tx, row["unit_ids"])
+    flags.update(can_read=True, can_read_lab=True)
     historical = chosen["version"] != row["current_version"]
     if historical:
         flags["can_edit_lab"] = False
+    from .lab_documents import legacy_sample_id
+
     return {
         "document": row,
         "version": lab_version(tx, chosen),
         "permissions": flags,
         "is_historical": historical,
         "can_open_original": True,
+        "legacy_sample_id": str(legacy_sample_id(document_id)),
     }
 
 
@@ -844,7 +907,7 @@ USING(organization_id,document_id) WHERE v.organization_id=%s AND v.asset_id=%s"
         (tx.org, asset["asset_id"]),
     )
     # 更正归属后按当前正确基地访问；旧误归属不留下永久权限。
-    if any(_can_scope(tx, row["unit_ids"], read=True) for row in rows):
+    if any(_can_scope(tx, [unit], read=True) for row in rows for unit in row["unit_ids"]):
         return asset
     if not rows and str(asset["uploaded_by"]) == str(tx.actor) and LAB_EDIT in tx.permissions():
         return asset
@@ -857,6 +920,10 @@ def authorize_receipt(tx, route, response):
         row = report_row(tx, response["report_id"])
         unit_scope(tx, row["unit_ids"])
     elif route.startswith("lab-document"):
+        if response.get("schema_version") == 2:
+            from .lab_documents import authorize_receipt as authorize_lab_receipt
+
+            return authorize_lab_receipt(tx, response)
         tx.require(LAB_EDIT)
         result = lab_detail(tx, response["document_id"], response["version"])
         unit_scope(tx, result["document"]["unit_ids"])

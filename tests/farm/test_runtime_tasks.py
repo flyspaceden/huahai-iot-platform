@@ -37,6 +37,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
     for module, name in [
         (tasks.pond_alert_worker, "run_once"), (tasks.alert_notifications, "dispatch_once"),
         (tasks.pond_map_worker, "run_once"), (tasks.weather_forecast, "for_station"),
+        (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
     importlib.reload(tasks)
@@ -88,6 +89,7 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     monkeypatch.setattr(tasks.pond_map_worker, "run_once", lambda *a, **k: calls.append("pond-map") or False)
     monkeypatch.setattr(tasks, "refresh_weather_once", lambda *a, **k: calls.append("weather") or {})
     monkeypatch.setattr(tasks.quality_report_worker, "run_once", lambda *a, **k: calls.append("quality-reports") or {})
+    monkeypatch.setattr(tasks.lab_document_worker, "run_once", lambda *a, **k: calls.append("lab-documents") or {})
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
 

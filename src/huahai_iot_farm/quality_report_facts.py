@@ -84,7 +84,25 @@ def _stream(tx, sql, params):
         yield from tx.all(sql, params)
 
 
-def extract(tx, report, job, storage_root, *, heartbeat=None):
+def extract(tx, report, job, storage_root, *, heartbeat=None, selected_window="CURRENT"):
+    if selected_window not in {"CURRENT", "REFERENCE"} or (
+        selected_window == "REFERENCE" and report.get("comparison_spec") is None
+    ):
+        fail("VALIDATION_FAILED", "报告比较窗口无效", 422)
+    if selected_window == "REFERENCE" and (
+        not isinstance(report["comparison_spec"], dict)
+        or any(
+            report.get(key) != report["comparison_spec"].get(key)
+            for key in (
+                "time_from",
+                "time_to",
+                "time_zone",
+                "date_from",
+                "date_to",
+            )
+        )
+    ):
+        fail("VALIDATION_FAILED", "对照资料窗口与冻结方案不一致", 422)
     unit_ids = list(report["unit_ids"])
     units = tx.all(
         """SELECT u.*,s.name AS base_name,to_jsonb(s)->>'source_type' AS station_source_type,
@@ -238,20 +256,19 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
         JOIN farm.media_assets a ON a.organization_id=v.organization_id AND
         a.asset_id=v.asset_id
         WHERE d.organization_id=%s AND d.status='ACTIVE' AND
-        (d.unit_ids && %s::uuid[] OR d.batch_id=%s) ORDER BY d.document_id""",
-        (tx.org, unit_ids, report.get("batch_id")),
+        (d.unit_ids && %s::uuid[] OR d.batch_id=%s OR EXISTS(
+        SELECT 1 FROM farm.lab_document_samples s WHERE s.organization_id=d.organization_id
+        AND s.document_id=d.document_id AND s.active AND s.batch_id=%s)) ORDER BY d.document_id""",
+        (tx.org, unit_ids, report.get("batch_id"), report.get("batch_id")),
     )
+    lab = lab_analysis.expand_documents(lab, report)
     applicable_lab = []
     uncertain_lab = set()
     future_lab = set()
     for document in lab:
         sample = document["payload"].get("sample", {})
         ids = document["payload"].get("unit_ids", [])
-        if (
-            report.get("period_correction_only")
-            and str(document["document_id"]) not in report.get("period_reference_sources", {}).get("LAB", [])
-            and not lab_analysis.sample_overlaps_report(sample, report)
-        ):
+        if not lab_analysis.retained_in_original_window(document, report):
             continue
         if lab_analysis.declared_batch(document, report):
             if (
@@ -259,18 +276,18 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
                 and sample.get("sample_date")
                 and not lab_analysis.date_only_fully_in_report(sample, report)
             ):
-                uncertain_lab.add(str(document["document_id"]))
+                uncertain_lab.add(lab_analysis.sample_reference(document))
             if sample.get("sampled_at") and instant(sample["sampled_at"]) > instant(job["data_cutoff_at"]):
-                future_lab.add(str(document["document_id"]))
+                future_lab.add(lab_analysis.sample_reference(document))
             day = lab_analysis.sample_day(sample, report["time_zone"])
             if (
                 day
                 and day
                 > instant(job["data_cutoff_at"]).astimezone(ZoneInfo(report["time_zone"])).date().isoformat()
             ):
-                future_lab.add(str(document["document_id"]))
+                future_lab.add(lab_analysis.sample_reference(document))
             if not day:
-                uncertain_lab.add(str(document["document_id"]))
+                uncertain_lab.add(lab_analysis.sample_reference(document))
             applicable_lab.append(document)
             continue
         if sample.get("sampled_at"):
@@ -296,9 +313,9 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
                 for identity in ids
                 for left, right in intervals.get(str(identity), [])
             ):
-                uncertain_lab.add(str(document["document_id"]))
+                uncertain_lab.add(lab_analysis.sample_reference(document))
         else:
-            uncertain_lab.add(str(document["document_id"]))
+            uncertain_lab.add(lab_analysis.sample_reference(document))
         applicable_lab.append(document)
     lab = applicable_lab
     standards = [
@@ -329,12 +346,25 @@ standard_id,version""",
     ]
     alerts, excluded_test_alerts = partition_alerts(alerts)
     # 全量块保同一截止；块间续租、前后代际校验防止发布混合来源，跨31天不借曲线分桶。
-    stats = SamplingAnalysis(report["time_zone"], report["time_from"], report["time_to"])
+    stats = SamplingAnalysis(
+        report["time_zone"],
+        report["time_from"],
+        report["time_to"],
+        comparison=report.get("comparison_spec") is not None,
+    )
     chunk_path = Path(storage_root) / (
         "report-evidence-" + str(job["job_id"]) + "-" + uuid4().hex + ".jsonl.gz"
     )
-    raw_context = tx.one(
-        "SELECT farm.quality_report_point_context(%s,%s) AS value", (job["job_id"], job["lease_token"])
+    raw_context = (
+        tx.one(
+            "SELECT farm.quality_report_point_context(%s,%s) AS value",
+            (job["job_id"], job["lease_token"]),
+        )
+        if selected_window == "CURRENT"
+        else tx.one(
+            "SELECT farm.quality_report_window_context(%s,%s,%s) AS value",
+            (job["job_id"], job["lease_token"], "REFERENCE"),
+        )
     )["value"]
     context = {"changes": raw_context["point_changes"]}
     positions = {}
@@ -494,7 +524,7 @@ standard_id,version""",
             "source_version": row["version"],
             "revision_id": None,
         }
-        for row in lab
+        for row in {str(item["document_id"]): item for item in lab}.values()
     ]
     evidence += [
         {

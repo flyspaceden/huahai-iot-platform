@@ -27,6 +27,31 @@ def test_preview_invalid_shape_is_chinese_422_before_any_source_read(tmp_path, q
     assert "Internal Server Error" not in response.text
 
 
+@pytest.mark.parametrize("comparison", [
+    "&reference_date_from=2026-09-01",
+    "&comparison_mode=OTHER",
+    "&comparison_mode=CUSTOM&reference_date_from=2026-09-01",
+    "&comparison_mode=PREVIOUS_EQUAL_DAYS&reference_date_from=2026-09-01",
+])
+def test_ambiguous_comparison_preview_rejected_before_any_source_read(tmp_path, comparison):
+    class Repository:
+        def run(self, *args, **kwargs):
+            pytest.fail("无效的对比设置不得读取源资料")
+
+    client = TestClient(install_farm_routes(
+        FastAPI(), service=FarmService(
+            Repository(), private_storage_root=tmp_path, load_alert_provider_from_environment=False
+        )
+    ))
+    response = client.get(
+        f"{PREFIX}/organizations/{uuid4()}/quality-report-preview?unit_id={uuid4()}"
+        "&date_from=2026-10-01&date_to=2026-10-07" + comparison
+    )
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["reason_code"] == "VALIDATION_FAILED" and "请核对" in error["message"]
+
+
 def test_new_report_validation_fields_are_chinese_and_keep_type_location(tmp_path):
     class Repository:
         def run(self, *args, **kwargs):

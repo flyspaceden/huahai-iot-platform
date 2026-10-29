@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from . import quality_report_models as q
 from . import quality_reports as reports
+from .lab_models import LabSaveV2
 from .repository import fail
 
 ORG = "/organizations/{organization_id}"
@@ -73,8 +74,19 @@ def install(router, run, service):
         batch_id: UUID | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
+        expected_timezone_version: int | None = None,
+        comparison_mode: str | None = None,
+        reference_date_from: date | None = None,
+        reference_date_to: date | None = None,
     ):
+        if comparison_mode is None and (reference_date_from is not None or reference_date_to is not None):
+            fail("VALIDATION_FAILED", "请核对对比设置：手动日期须选择自选时段", 422)
         try:
+            comparison = (
+                q.ReportComparison(
+                    mode=comparison_mode, date_from=reference_date_from, date_to=reference_date_to
+                ) if comparison_mode is not None else None
+            )
             body = q.ReportCreate(
                 client_command_id=uuid4(),
                 report_type=report_type,
@@ -82,9 +94,11 @@ def install(router, run, service):
                 batch_id=batch_id,
                 date_from=date_from,
                 date_to=date_to,
+                expected_timezone_version=expected_timezone_version,
+                comparison=comparison,
             )
         except ValidationError:
-            fail("VALIDATION_FAILED", "请核对报告类型、塘口、批次及起止日期", 422)
+            fail("VALIDATION_FAILED", "请核对报告类型、塘口、批次及两期起止日期", 422)
 
         def read(tx):
             reports.require_any(tx, {reports.READ, reports.GENERATE})
@@ -108,14 +122,17 @@ def install(router, run, service):
                 (tx.org, scope["unit_ids"]),
             )["n"]
             lab = tx.one(
-                """SELECT count(*) AS n FROM farm.lab_documents
-                WHERE organization_id=%s AND status='ACTIVE' AND
-(unit_id=ANY(%s::uuid[]) OR batch_id=%s)""",
-                (tx.org, scope["unit_ids"], scope["batch_id"]),
+                """SELECT count(*) AS n FROM farm.lab_documents d
+                WHERE d.organization_id=%s AND d.status='ACTIVE' AND
+                ((d.model_version=1 AND (d.unit_id=ANY(%s::uuid[]) OR d.batch_id=%s)) OR
+                EXISTS(SELECT 1 FROM farm.lab_document_samples s WHERE s.organization_id=d.organization_id
+                AND s.document_id=d.document_id AND s.active AND
+                (s.unit_id=ANY(%s::uuid[]) OR s.batch_id=%s)))""",
+                (tx.org, scope["unit_ids"], scope["batch_id"], scope["unit_ids"], scope["batch_id"]),
             )["n"]
             from datetime import UTC, datetime
 
-            return {
+            result = {
                 "available": True,
                 "counts": {
                     "production_records": count,
@@ -126,6 +143,13 @@ def install(router, run, service):
                 "issues": [{"code": "SAMPLES_NOT_YET_ANALYSED", "message": "有效采样将在生成任务中全量核对"}],
                 "data_cutoff_at": datetime.now(UTC),
             }
+            if scope.get("comparison_spec") is not None:
+                result["comparison"] = scope["comparison_spec"]
+                result["current_period"] = {
+                    key: scope[key]
+                    for key in ("date_from", "date_to", "time_from", "time_to", "time_zone")
+                }
+            return result
 
         return run(request, organization_id, read)
 
@@ -171,12 +195,39 @@ def install(router, run, service):
         return run(request, organization_id, lambda tx: reports.lab_detail(tx, document_id, version))
 
     @router.post(ORG + "/lab-documents")
-    def lab_create(request: Request, organization_id: UUID, body: q.LabSave):
-        return run(request, organization_id, lambda tx: reports.save_lab(tx, body), True, 201)
+    def lab_create(request: Request, organization_id: UUID, body: LabSaveV2 | q.LabSave):
+        return save_lab(request, organization_id, body, status=201)
 
     @router.post(ORG + "/lab-documents/{document_id}/versions")
-    def lab_update(request: Request, organization_id: UUID, document_id: UUID, body: q.LabSave):
-        return run(request, organization_id, lambda tx: reports.save_lab(tx, body, document_id), True)
+    def lab_update(
+        request: Request, organization_id: UUID, document_id: UUID, body: LabSaveV2 | q.LabSave
+    ):
+        return save_lab(request, organization_id, body, document_id)
+
+    def save_lab(request, organization_id, body, document_id=None, status=200):
+        if isinstance(body, q.LabSave):
+            return run(
+                request, organization_id, lambda tx: reports.save_lab(tx, body, document_id), True, status
+            )
+        from . import lab_document_worker, lab_documents, lab_source
+
+        actor = service.context(request, organization_id, write=True)
+        prepared = service.run(actor, organization_id, lambda tx: lab_source.prepare(tx, body, document_id))
+        seal = lab_source.materialize(service.private_storage_root, prepared)
+        return run(
+            request, organization_id,
+            lambda tx: lab_documents.save_v2(
+                tx, body, document_id, source_evidence=seal,
+                extractor_profile=(prepared.get("extractor_profile")
+                                   or lab_document_worker.extractor_profile(service)),
+            ), True, status,
+        )
+
+    @router.get(ORG + "/lab-extraction-jobs/{job_id}")
+    def lab_extraction(request: Request, organization_id: UUID, job_id: UUID):
+        from .lab_documents import read_extraction_job
+
+        return run(request, organization_id, lambda tx: read_extraction_job(tx, job_id))
 
     @router.get(ORG + "/report-standards")
     def standards(request: Request, organization_id: UUID):

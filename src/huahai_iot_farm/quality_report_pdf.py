@@ -75,6 +75,59 @@ def _comparison_bounds(item):
                               if item.get("standard_unit") else "（条款单位未记录）")
 
 
+def _period_time(value, zone):
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            return "时间依据未确认"
+        return parsed.astimezone(ZoneInfo(zone)).isoformat(sep=" ")
+    except (AttributeError, ValueError, TypeError, KeyError):
+        return "时间依据未确认"
+
+
+def _period_side(side, zone):
+    if not isinstance(side, dict):
+        return "无对应资料"
+    counts = "有效 " + _text(side.get("valid_count")) + " / 全部 " + _text(side.get("sample_count"))
+    counts += " / 排除 " + _text(side.get("excluded_count"))
+    if side.get("valid_count") == 0:
+        return counts + "\n无有效采样，未列数值统计"
+    if side.get("statistic_kind") == "RAW_LAST_ONLY":
+        return (counts + "\n末次原值：" + _text(side.get("last_value")) + "\n"
+                + _period_time(side.get("last_at"), zone))
+    return counts + "\n" + "\n".join(label + _text(side.get(key)) for key, label in [
+        ("minimum", "最低："), ("maximum", "最高："), ("mean", "均值："), ("range", "振幅："),
+    ])
+
+
+def _period_difference(row):
+    labels = {"MATCHED": "同来源及位置可对齐", "UNPAIRED": "来源未对齐", "NO_VALID_SAMPLES": "有效采样不足",
+              "RAW_ONLY": "仅并列原值", "STATISTICS_UNKNOWN": "统计口径未明", "VALUES_UNKNOWN": "统计值未明"}
+    lines = [labels.get(row.get("state"), "对齐状态未提供")]
+    if row.get("state") == "MATCHED" and row.get("unit"):
+        lines.extend(label + _text(row["differences"][key]) for key, label in [
+            ("minimum", "最低差："), ("maximum", "最高差："), ("mean", "均值差："), ("range", "振幅差："),
+        ] if (row.get("differences") or {}).get(key) is not None)
+    lines.extend(_text(note.get("message")) for note in row.get("notes") or [])
+    return "\n".join(lines)
+
+
+def _period_quantity(value, unit):
+    if value is None:
+        return "未知"
+    return _text(value) + (" " + _text(unit) if unit else "（数量单位未明）")
+
+
+def _lab_result_label(item, documents):
+    label = _text(item.get("name"))
+    if not item.get("sample_id"):
+        return label
+    sample = next((row for row in documents if str(row.get("document_id")) == str(item.get("document_id"))
+                   and row.get("document_version") == item.get("document_version")
+                   and row.get("sample_id") == item["sample_id"]), None)
+    return label + "\n样本：" + (_text(sample.get("sample_number")) if sample else "关联待核对")
+
+
 def render_report(payload: dict, path: Path) -> None:
     """只写全新私有文件；失败清理本次半成品，绝不覆盖旧正式版。"""
     if not isinstance(payload, dict) or not isinstance(payload.get("summary"), dict):
@@ -88,6 +141,7 @@ def render_report(payload: dict, path: Path) -> None:
     if payload.get("status") != "FORMAL":
         raise ValueError("仅可渲染明确的正式报告版本")
     summary = payload["summary"]
+    concise_layout = payload.get("template_version") == "quality-report-template-v8"
     if any(key in source and type(source[key]) is not bool
            for source in [payload, summary] for key in ["test_only"]):
         raise ValueError("报告测试资料标记不正确")
@@ -204,6 +258,67 @@ def render_report(payload: dict, path: Path) -> None:
             story.append(p(item.get("message")))
     else:
         story.append(p("本版本未列出资料问题。"))
+
+    comparison = summary.get("comparison")
+    if isinstance(comparison, dict) and comparison:
+        heading("两期比较")
+        story.append(p({"READY": "已有可对齐资料", "PARTIAL": "部分资料可对齐",
+                        "INSUFFICIENT": "资料不足，未形成可证差值"}.get(
+                            comparison.get("state"), "比较状态未提供")))
+        windows = comparison.get("windows") or {}
+        current_window, reference_window = windows.get("current") or {}, windows.get("reference") or {}
+        story.append(table(["本期实际区间", "对照期实际区间"], [[
+            _period_time(current_window.get("time_from"), current_window.get("time_zone")) + "\n至\n"
+            + _period_time(current_window.get("time_to"), current_window.get("time_zone")),
+            _period_time(reference_window.get("time_from"), reference_window.get("time_zone")) + "\n至\n"
+            + _period_time(reference_window.get("time_to"), reference_window.get("time_zone")),
+        ]], [WIDTH * .5, WIDTH * .5]))
+        story.append(p("两期结束时刻均不含在统计区间内；共同资料截止："
+                       + _period_time(comparison.get("data_cutoff_at"), current_window.get("time_zone")),
+                       small))
+        for key, label in [("water", "水质采样对比"), ("environment", "基地环境对比")]:
+            heading(label)
+            compared_rows = comparison.get(key) or []
+            if not compared_rows:
+                story.append(p("未提供可对照的采样资料。"))
+            else:
+                story.append(table(["指标 / 单位", "本期", "对照期", "差值（本期－对照期）"], [[
+                    _text(row.get("label")) + "\n"
+                    + (_text(row["unit"]) if row.get("unit") else "单位未记录"),
+                    _period_side(row.get("current"), current_window.get("time_zone")),
+                    _period_side(row.get("reference"), reference_window.get("time_zone")),
+                    _period_difference(row),
+                ] for row in compared_rows], [WIDTH * .2, WIDTH * .25, WIDTH * .25, WIDTH * .3]))
+        heading("生产记录对比")
+        compared_production = comparison.get("production") or []
+        if compared_production:
+            story.append(table(["已记项目", "本期", "对照期", "差值（本期－对照期）"], [[
+                row.get("label"), _period_quantity(row.get("current"), row.get("current_unit")),
+                _period_quantity(row.get("reference"), row.get("reference_unit")),
+                (_period_quantity(row.get("difference"), row.get("unit"))
+                 if row.get("state") == "RECORDED_ONLY" and row.get("unit") else "未计算")
+                + ("" if concise_layout else "\n" + "\n".join(
+                    _text(note.get("message")) for note in row.get("notes") or [])),
+            ] for row in compared_production], [WIDTH * .25] * 4))
+            if concise_layout:
+                for note in dict.fromkeys(_text(note.get("message"))
+                                          for row in compared_production for note in row.get("notes") or []):
+                    story.append(p(note, small))
+        else:
+            story.append(p("未提供可对照的生产记录。"))
+        heading("预警记录对比")
+        compared_alerts = comparison.get("alerts") or {}
+        a_alerts, b_alerts = compared_alerts.get("current") or {}, compared_alerts.get("reference") or {}
+        story.append(table(["已记录预警", "本期", "对照期", "差值（本期－对照期）"], [[
+            label, a_alerts.get(key), b_alerts.get(key),
+            compared_alerts.get(delta) if delta else "未计算",
+        ] for key, label, delta in [("involved", "区间涉及", "involved_difference"),
+                                    ("newly_triggered", "区间新触发", "newly_triggered_difference"),
+                                    ("continuing", "区间前已开始", None), ("forecast", "预报预警", None)]],
+            [WIDTH * .28, WIDTH * .2, WIDTH * .2, WIDTH * .32]))
+        story.append(p("两期共同涉及事件：" + _text(compared_alerts.get("shared_event_count")), small))
+        for note in [*(compared_alerts.get("notes") or []), *(comparison.get("limitations") or [])]:
+            story.append(p(note.get("message"), small))
 
     heading("程序分析")
     if production.get("statistics_scope") == "POND_CONTEXT_NOT_BATCH_ALLOCATION":
@@ -382,7 +497,7 @@ def render_report(payload: dict, path: Path) -> None:
         story.append(p(narrative.get("reason") or "本版本没有可引用的综合解读。"))
 
     narrative_facts = narrative.get("evidence") or []
-    if narrative_facts:
+    if narrative_facts and (not concise_layout or narrative.get("state") == "READY"):
         story.append(table(["综合解读汇总引用", "本版冻结值"], [[
             item.get("label"), _text(item.get("value"))
             + (" " + _text(item["unit"]) if item.get("unit") else ""),
@@ -419,14 +534,16 @@ def render_report(payload: dict, path: Path) -> None:
     results = lab.get("results") or []
     if results:
         story.append(table(["检测项目", "机构原文", "登记单位", "样本对照", "依据 / 范围"], [[
-            item.get("name"), _text(item.get("raw_result")), _text(item.get("unit")),
+            _lab_result_label(item, documents) if concise_layout else item.get("name"),
+            _text(item.get("raw_result")), _text(item.get("unit")),
             OUTCOMES.get(item.get("sample_outcome") or item.get("outcome"), "资料不足"),
             _text(item.get("sample_reason") or item.get("reason"))
             + ("\n报告范围：" + OUTCOMES.get(item.get("outcome"), "资料不足")
                if item.get("subject_scope") == "POND_CONTEXT_SAMPLE" else "")
             + ("\n" + item["scope_note"] if item.get("scope_note") else ""),
         ] for item in results], [WIDTH * .16, WIDTH * .22, WIDTH * .14, WIDTH * .14, WIDTH * .34]))
-        applicable = [[item.get("name"), _standard(comparison), _comparison_value(comparison),
+        applicable = [[_lab_result_label(item, documents) if concise_layout else item.get("name"),
+                       _standard(comparison), _comparison_value(comparison),
                        _comparison_bounds(comparison),
                        OUTCOMES.get(comparison.get("outcome"), "资料不足") + "\n"
                        + _text(comparison.get("reason"))]
@@ -465,16 +582,20 @@ def render_report(payload: dict, path: Path) -> None:
     heading("追溯依据")
     story.append(p("报告编号：" + payload["report_id"]))
     story.append(p("公司编号：" + _text(scope.get("organization_id")), small))
-    story.append(p("日期时区标识：" + zone, small))
+    story.append(p("日期时区：" + zone_name if concise_layout else "日期时区标识：" + zone, small))
     story.append(p("统计区间末界（原始值）：" + _text(payload.get("time_to")), small))
     story.append(p("所属塘编号：" + ("、".join(scope.get("unit_ids") or []) or "未提供"), small))
     story.append(p("日期未知的关联照片：" + _text(photos.get("unknown_date_count"))
                    + " 张；未计入区间照片。"))
-    if evidence:
+    source_index = [item for item in evidence if not concise_layout or item.get("kind") != "AGGREGATE"]
+    if source_index:
         story.append(table(["资料索引", "来源编号 / 修订"], [[
-            item.get("label"), _text(item.get("source_id")) + "\n"
-            + ("修订：" + str(item["revision_id"]) if item.get("revision_id") else "修订未提供"),
-        ] for item in evidence], [WIDTH * .48, WIDTH * .52]))
+            ("对比期 / " if concise_layout and str(item.get("id", "")).startswith("reference:") else "")
+            + _text(item.get("label")), _text(item.get("source_id")) + "\n"
+            + ("资料第 " + str(item["source_version"]) + " 版"
+               if concise_layout and item.get("source_version") is not None else
+               "修订：" + str(item["revision_id"]) if item.get("revision_id") else "修订未提供"),
+        ] for item in source_index], [WIDTH * .48, WIDTH * .52]))
     heading("源清单校验值")
     story.append(p(payload["sources_sha256"], small))
 

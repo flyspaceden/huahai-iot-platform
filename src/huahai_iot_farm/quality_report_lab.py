@@ -1,9 +1,55 @@
 """样本日期、资料关联和逐样本对照；关联不等于整塘/整批保证。"""
 
+from copy import deepcopy
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .quality_report_analysis import compare_lab, instant
+
+
+def sample_reference(document):
+    identity = str(document["document_id"])
+    return identity + ":" + str(document["sample_id"]) if document.get("sample_id") else identity
+
+
+def previous_sample_references(payload):
+    from .lab_documents import legacy_sample_id
+
+    return [str(row["document_id"]) + ":" + str(row.get("sample_id") or legacy_sample_id(row["document_id"]))
+            for row in payload.get("summary", {}).get("lab", {}).get("documents", [])]
+
+
+def retained_in_original_window(document, report):
+    if not report.get("period_correction_only") or sample_overlaps_report(
+        document["payload"].get("sample", {}), report
+    ):
+        return True
+    if document.get("sample_id"):
+        return sample_reference(document) in report.get("period_reference_sample_refs", [])
+    return str(document["document_id"]) in report.get("period_reference_sources", {}).get("LAB", [])
+
+
+def expand_documents(documents, report):
+    """仅展开目标范围样本，其他塘的样本不进入报告事实快照。"""
+    result = []
+    targets = set(map(str, report["unit_ids"]))
+    for document in documents:
+        payload = document["payload"]
+        if payload.get("schema_version") != 2:
+            result.append(document)
+            continue
+        for row in payload["samples"]:
+            declared = report.get("batch_id") and str(row.get("batch_id")) == str(report["batch_id"])
+            if not declared and not targets.intersection(map(str, row["unit_ids"])):
+                continue
+            scoped = {key: deepcopy(payload.get(key)) for key in ("title", "filename", "status", "asset_id")}
+            scoped.update({key: deepcopy(row[key])
+                           for key in ("unit_id", "batch_id", "unit_ids", "sample", "results")})
+            scoped["source"] = deepcopy(payload["source"])
+            scoped["field_sources"] = deepcopy(row["field_sources"])
+            result.append({**document, "payload": scoped, "sample_id": row["sample_id"],
+                           "sample_version": row["sample_version"]})
+    return result
 
 
 def sample_day(sample, zone):
@@ -85,7 +131,7 @@ def document_view(document, report):
         relation = relation.replace("CULTURE_PERIOD", "REPORT_WINDOW")
         if relation in {"BEFORE_REPORT_WINDOW", "AFTER_REPORT_WINDOW"}:
             note = "原报告已引用的区间外补充资料；批次仍在养，仅代表所列样本，不作为原区间质量结论"
-    return {
+    result = {
         "document_id": document["document_id"],
         "document_version": document["version"],
         "title": payload.get("title"),
@@ -114,13 +160,16 @@ def document_view(document, report):
         "scope_note": note,
         "sampling_period_relation": relation,
     }
+    if document.get("sample_id"):
+        result.update(sample_id=document["sample_id"], sample_version=document["sample_version"])
+    return result
 
 
 def summarize(documents, report, standards, uncertain_ids=(), future_ids=()):
     views, results = [], []
     for document in documents:
         view = document_view(document, report)
-        future = str(document["document_id"]) in future_ids
+        future = sample_reference(document) in future_ids
         view["sample_time_state"] = (
             "FUTURE_REFERENCE" if future else "UNKNOWN" if not view["sampling_day_local"] else "DECLARED_DATE"
         )
@@ -143,12 +192,14 @@ def summarize(documents, report, standards, uncertain_ids=(), future_ids=()):
                 }
             ):
                 compared.update(outcome="INSUFFICIENT", reason=view["scope_note"])
-            elif str(document["document_id"]) in uncertain_ids:
+            elif sample_reference(document) in uncertain_ids:
                 compared.update(outcome="INSUFFICIENT", reason="采样日期未知或仅日期不足以证明落在报告区间")
             results.append(
                 {
                     "document_id": document["document_id"],
                     "document_version": document["version"],
+                    **({"sample_id": document["sample_id"], "sample_version": document["sample_version"]}
+                       if document.get("sample_id") else {}),
                     **compared,
                     "sample_outcome": sample_outcome,
                     "sample_reason": sample_reason,
@@ -169,7 +220,7 @@ def summarize(documents, report, standards, uncertain_ids=(), future_ids=()):
     )
     failed = [item for item in results if item["sample_outcome"] == "FAIL"]
     return {
-        "documents_count": len(views),
+        "documents_count": len({str(row["document_id"]) for row in views}),
         "documents": views,
         "results": results,
         "available_results": available,

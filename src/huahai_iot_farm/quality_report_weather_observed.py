@@ -14,7 +14,7 @@ import psycopg
 
 from huahai_iot.metrics import METRIC_REGISTRY
 
-from .quality_report_analysis import SamplingAnalysis, instant, number
+from .quality_report_analysis import SamplingAnalysis, comparison_identity, instant, number
 from .quality_report_facts import _stream, epoch_ms_ceil
 from .repository import fail, serializable
 
@@ -84,11 +84,12 @@ def _zone(value):
 class ObservedWeatherAnalysis:
     """按基地/测点/探头/实际归属版本分列，不伪造气象站安装在目标塘。"""
 
-    def __init__(self, station_id, time_zone, starts, ends):
+    def __init__(self, station_id, time_zone, starts, ends, *, comparison=False):
         self.station, self.zone = str(station_id), _zone(time_zone)
         self.starts, self.ends = instant(starts), instant(ends)
         self.channels = {}
         self.count = self.valid = self.excluded = 0
+        self.comparison = comparison
 
     def add(self, row):
         frame, context, proof = row.get("frozen"), row.get("source_context"), row.get("provenance")
@@ -120,10 +121,31 @@ class ObservedWeatherAnalysis:
             "governance_basis": governance_basis,
             "execution_contract": execution_contract,
         }
-        key = hashlib.sha256(json.dumps(serializable(identity), sort_keys=True).encode()).hexdigest()
+        compared = None
+        if self.comparison:
+            from . import point_profiles
+
+            # 基地环境沿采集归属的位置锚点；配置版号和派生period ID不是实际位置。
+            position = point_profiles.resolve_profile(self.station, frame.get("point_id"), at, {}, proof)
+            compared = comparison_identity(row, self.station, position, scope_key="business_station_id")
+            identity.update({key: frame.get(key) for key in ("metric_semantic_hash", "metric_version")})
+            identity.update(
+                {
+                    key: proof.get(key)
+                    for key in (
+                        "deployment_period_id",
+                        "deployment_version",
+                        "installation_period_id",
+                        "installation_version",
+                    )
+                }
+            )
+        segment = {"segment": identity, "comparison_identity": compared} if self.comparison else identity
+        key = hashlib.sha256(json.dumps(serializable(segment), sort_keys=True).encode()).hexdigest()
         if key not in self.channels:
             self.channels[key] = {
                 **identity,
+                **({"comparison_identity": compared} if self.comparison else {}),
                 "key": key,
                 "label": frame.get("metric_name")
                 or (METRIC_REGISTRY[code].name if code in METRIC_REGISTRY else "环境指标 " + str(code)),
@@ -355,7 +377,13 @@ def extract(tx, report, job, *, archive_path, heartbeat=None):
                         "time_zone_basis": zone_basis,
                     },
                 )
-                analysis = ObservedWeatherAnalysis(station["station_id"], used_zone, start, end)
+                analysis = ObservedWeatherAnalysis(
+                    station["station_id"],
+                    used_zone,
+                    start,
+                    end,
+                    comparison=report.get("comparison_spec") is not None,
+                )
                 versions = tx.all(
                     """WITH periods AS (
                     SELECT v.*,lead(updated_at,1,'infinity'::timestamptz) OVER(ORDER BY updated_at,version)

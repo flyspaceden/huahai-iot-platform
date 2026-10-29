@@ -19,6 +19,13 @@ from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
 TEMPLATE_VERSION = "quality-report-template-v6"
+COMPARISON_TEMPLATE_VERSION = "quality-report-template-v8"
+
+
+def _template_version(report):
+    return (COMPARISON_TEMPLATE_VERSION
+            if report.get("comparison_spec") is not None or report.get("has_structured_lab_samples") is True
+            else TEMPLATE_VERSION)
 
 
 def _file_sha256(path):
@@ -251,6 +258,36 @@ def evidence_input(snapshot):
                 "status": "INSUFFICIENT",
             }
         )
+    reference = snapshot.get("comparison_reference", {}).get("summary")
+    if reference is not None:
+        # 两期都使用同一事实白名单；没有对齐的测点仍可各自解读，不能推导差值。
+        for entry in evidence_input({"summary": reference}):
+            identity = "reference:" + entry["id"]
+            if len(identity) > 96:
+                identity = "reference:" + digest(entry["id"])
+            values.append({**entry, "id": identity, "label": "对比期" + entry["label"]})
+    comparison = summary.get("comparison") or {}
+    for family in ("water", "environment"):
+        for row in comparison.get(family, []):
+            if row.get("state") != "MATCHED":
+                continue
+            for key, label in (("minimum", "最低值"), ("maximum", "最高值"),
+                               ("mean", "样本均值"), ("range", "样本极差")):
+                value = row.get("differences", {}).get(key)
+                if value is not None:
+                    values.append({
+                        "id": "comparison:" + family + ":" + row["key"] + ":" + key,
+                        "label": ("基地环境实测（非塘水质）" if family == "environment" else "")
+                        + row["label"] + "两期" + label + "差（本期减对比期）",
+                        "value": str(value), "unit": row["unit"],
+                    })
+    for row in comparison.get("production", []):
+        if row.get("difference") is not None:
+            values.append({
+                "id": "comparison:production:" + row["field"],
+                "label": row["label"] + "两期差（本期减对比期，仅已记口径）",
+                "value": str(row["difference"]), "unit": row["unit"],
+            })
     return values
 
 
@@ -330,7 +367,18 @@ def _prepare(tx, job, storage, *, heartbeat=None):
             for item in (previous or {}).get("payload", {}).get("evidence", [])
             if item.get("kind") in {"LAB", "PHOTO"}
         ]
+        from .quality_report_lab import previous_sample_references
+
+        report["period_reference_sample_refs"] = previous_sample_references(
+            (previous or {}).get("payload", {})
+        )
     snapshot = facts.extract(tx, report, row, storage, heartbeat=heartbeat)
+    from .quality_report_comparison_snapshot import attach_comparison
+
+    snapshot = attach_comparison(tx, report, row, snapshot, storage, heartbeat=heartbeat)
+    report["has_structured_lab_samples"] = any(
+        item.get("sample_id") for item in snapshot["summary"].get("lab", {}).get("documents", [])
+    )
     org = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
     units = tx.all(
         """SELECT u.unit_id,u.name,s.name AS base_name FROM farm.production_units u JOIN iot.stations s
@@ -349,12 +397,14 @@ USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER
         "batch_lifecycle_issue_state": batch["lifecycle_issue_state"] if batch else None,
         "period_correction_only": report["period_correction_only"],
     }
+    if report.get("comparison_spec") is not None:
+        snapshot["scope"]["comparison"] = report["comparison_spec"]
     snapshot["content_sha256"] = digest(
         {
             "facts": snapshot["content_sha256"],
             "scope": snapshot["scope"],
             "engine": ENGINE_VERSION,
-            "template": TEMPLATE_VERSION,
+            "template": _template_version(report),
         }
     )
     existing = tx.one(
@@ -382,12 +432,16 @@ def _interpret(service, actor, company, job, snapshot, admin_id):
         return {**result, "input_sha256": input_hash, "evidence": clean}
 
     summary = snapshot["summary"]
-    if not (
-        summary["production"]["records"]
-        or summary["monitoring"]["valid_samples"]
-        or summary.get("lab", {}).get("available_results", 0)
-        or summary.get("alerts", {}).get("count", 0)
-        or summary.get("weather", {}).get("observed", {}).get("valid_samples", 0)
+    summaries = [summary]
+    if snapshot.get("comparison_reference"):
+        summaries.append(snapshot["comparison_reference"]["summary"])
+    if not any(
+        item["production"]["records"]
+        or item["monitoring"]["valid_samples"]
+        or item.get("lab", {}).get("available_results", 0)
+        or item.get("alerts", {}).get("count", 0)
+        or item.get("weather", {}).get("observed", {}).get("valid_samples", 0)
+        for item in summaries
     ):
         return freeze(
             {
@@ -624,7 +678,7 @@ organization_id=%s AND report_id=%s""",
             "content_sha256": snapshot["content_sha256"],
             "sources_sha256": digest(snapshot["basis"]),
             "engine_version": ENGINE_VERSION,
-            "template_version": TEMPLATE_VERSION,
+            "template_version": _template_version(report),
             "summary": snapshot["summary"],
             "test_only": snapshot["summary"]["test_only"],
             "scope": snapshot["scope"],

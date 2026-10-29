@@ -1,8 +1,10 @@
 """确定性报告分析；不分摊混养、不补样本、不让模型判定标准。"""
 
+import re
 from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, localcontext
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from .repository import digest, serializable
@@ -36,12 +38,67 @@ def text(value):
     return result.rstrip("0").rstrip(".") if "." in result else result
 
 
+def comparison_identity(row, scope_id, position, *, scope_key="unit_id"):
+    """只接受采集冻结语义及已证实的位置；缺少证明不是可配对的共同身份。"""
+    frame = row.get("frozen") or {}
+    proof = row.get("provenance") or row.get("collection_provenance") or {}
+    semantic = frame.get("metric_semantic_hash")
+    if (
+        proof.get("resolution_state") != "RESOLVED"
+        or str(proof.get(scope_key)) != str(scope_id)
+        or not isinstance(semantic, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", semantic)
+        or type(frame.get("metric_version")) is not int
+        or frame["metric_version"] < 1
+        or type(frame.get("metric_code")) is not int
+        or not isinstance(frame.get("unit"), str)
+        or not frame["unit"].strip()
+        or frame.get("metric_unit") != frame["unit"]
+        or position.get("state") not in {"RESOLVED", "NOT_CONFIGURED"}
+        or not isinstance(position.get("position_epoch"), str)
+        or not position["position_epoch"].strip()
+        or position.get("has_moved")
+        and position.get("state") != "RESOLVED"
+    ):
+        return None
+    try:
+        UUID(str(frame["metric_version_id"]))
+        if proof.get("managed") is True:
+            source = str(UUID(str(proof["physical_asset_id"])))
+            instant(proof["effective_from"])
+            kind = "PHYSICAL"
+        elif proof.get("managed") is False and proof.get("basis") == "LEGACY_CONFIRMED":
+            source = str(UUID(str(proof["binding_id"])))
+            instant(proof["valid_from"])
+            kind = "LEGACY_CONFIRMED"
+        else:
+            return None
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
+    if any(
+        not isinstance(frame.get(key), str) or not frame[key].strip() for key in ("point_id", "channel_id")
+    ):
+        return None
+    return {
+        "scope_id": str(scope_id),
+        "point_id": frame["point_id"],
+        "source_kind": kind,
+        "source_id": source,
+        "channel_id": frame["channel_id"],
+        "metric_code": frame["metric_code"],
+        "unit": frame["unit"],
+        "metric_semantic_hash": semantic,
+        "position_epoch": position["position_epoch"],
+    }
+
+
 class SamplingAnalysis:
     """按完整流逐条归纳；仅保留聚合和连续性证据，不持有所有观测。"""
 
-    def __init__(self, zone, starts, ends):
+    def __init__(self, zone, starts, ends, *, comparison=False):
         self.zone, self.starts, self.ends = ZoneInfo(zone), instant(starts), instant(ends)
         self.channels, self.count, self.valid, self.excluded = {}, 0, 0, 0
+        self.comparison = comparison
 
     @staticmethod
     def _bucket():
@@ -91,10 +148,38 @@ class SamplingAnalysis:
             "deployment_period": provenance.get("deployment_period_id"),
             "installation_period": provenance.get("installation_period_id"),
         }
-        key = digest(identity)
+        compared = comparison_identity(row, row["unit_id"], position) if self.comparison else None
+        if self.comparison:
+            identity.update(
+                {
+                    key: frozen.get(key)
+                    for key in (
+                        "metric_semantic_hash",
+                        "metric_version_id",
+                        "metric_version",
+                        "config_revision",
+                        "binding_revision",
+                    )
+                }
+            )
+            identity.update(
+                {
+                    key: provenance.get(key)
+                    for key in (
+                        "deployment_version",
+                        "installation_version",
+                    )
+                }
+            )
+        key = (
+            digest({"segment": identity, "comparison_identity": compared})
+            if self.comparison
+            else digest(identity)
+        )
         if key not in self.channels:
             self.channels[key] = {
                 **identity,
+                **({"comparison_identity": compared} if self.comparison else {}),
                 "key": key,
                 "label": row.get("metric_label") or "指标 " + str(identity["metric_code"]),
                 "sample_count": 0,
@@ -230,7 +315,7 @@ class SamplingAnalysis:
                 "excluded_samples": self.excluded,
                 "channels": rows,
                 "sampling": "FULL_STORED_OBSERVATIONS",
-                "comparison_state": "NOT_IMPLEMENTED",
+                **({} if self.comparison else {"comparison_state": "NOT_IMPLEMENTED"}),
             }
         )
 

@@ -32,6 +32,7 @@ class FarmService:
         load_alert_provider_from_environment=True,
         admin_session_cookie_names=None,
         quality_report_provider=None,
+        lab_document_provider=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -53,6 +54,7 @@ class FarmService:
         self.pond_map_provider = pond_map_provider
         self.collection_configuration_factory = collection_configuration_factory
         self.quality_report_provider = quality_report_provider
+        self.lab_document_provider = lab_document_provider
         if alert_notification_provider is None and load_alert_provider_from_environment:
             from .alert_notifications import build_from_environment
 

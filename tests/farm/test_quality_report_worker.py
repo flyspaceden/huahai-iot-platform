@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -49,6 +50,84 @@ def evidence():
             "issues": [],
         }
     }
+
+
+def test_comparison_template_does_not_change_plain_report_version_policy():
+    assert worker._template_version({}) == worker.TEMPLATE_VERSION
+    assert worker._template_version({"comparison_spec": None}) == worker.TEMPLATE_VERSION
+    assert worker._template_version({"comparison_spec": {"version": 1}}) == worker.COMPARISON_TEMPLATE_VERSION
+    assert worker._template_version({"has_structured_lab_samples": True}) == worker.COMPARISON_TEMPLATE_VERSION
+
+
+def test_llm_comparison_whitelist_keeps_only_proved_differences_and_reference_aggregates():
+    value = evidence()
+    value["comparison_reference"] = {
+        "summary": deepcopy(value["summary"]), "observation_file": "private-secret-source.gz"
+    }
+    value["comparison_reference"]["summary"]["production"]["records"] = 3
+    value["summary"]["comparison"] = {
+        "water": [
+            {"state": "MATCHED", "key": "a" * 64, "label": "溶氧", "unit": "mg/L",
+             "differences": {"mean": "-0.25"}},
+            {"state": "UNPAIRED", "key": "b" * 64, "label": "未对齐探头", "unit": "mg/L",
+             "differences": {"mean": "999"}},
+        ],
+        "environment": [],
+        "production": [
+            {"field": "feeding_kg", "label": "已记投喂量", "difference": "2", "unit": "kg"},
+            {"field": "stock_count", "label": "单位未明数量", "difference": None, "unit": None},
+        ],
+    }
+    before = deepcopy(value)
+    facts = worker.evidence_input(value)
+    cleaned, _ = worker.llm.evidence_input(facts)
+    by_id = {row["id"]: row for row in cleaned}
+    assert by_id["reference:records"]["value"] == "3"
+    assert by_id["comparison:water:" + "a" * 64 + ":mean"]["value"] == "-0.25"
+    assert "comparison:production:stock_count" not in by_id
+    assert "private-secret-source" not in repr(cleaned) and "999" not in repr(cleaned)
+    assert value == before
+
+
+def test_reference_only_core_records_do_not_get_mislabelled_no_data_or_call_missing_provider():
+    value = evidence()
+    value["summary"]["production"]["records"] = 0
+    value["comparison_reference"] = {"summary": deepcopy(value["summary"])}
+    value["comparison_reference"]["summary"]["production"]["records"] = 2
+    tx = Store({})
+    result = worker._interpret(service_for(tx, None), "actor", "org", {"job_id": "job"}, value, None)
+    assert result["state"] not in {"NO_DATA", "READY"}
+    assert any(row["id"] == "reference:records" and row["value"] == "2" for row in result["evidence"])
+    assert not tx.updates
+
+
+def test_unpaired_reference_environment_keeps_own_proved_statistics_and_raw_last_only():
+    value = evidence()
+    value["comparison_reference"] = {"summary": deepcopy(value["summary"])}
+    value["comparison_reference"]["summary"]["weather"] = {"observed": {"stations": [{
+        "station_id": "a" * 36, "station_name": "基地", "channels": [
+            {"key": "b" * 64, "label": "温度", "unit": "℃", "statistic_kind": "SAMPLE_VALUES",
+             "minimum": "18", "maximum": "24", "mean": "21", "range": "6"},
+            {"key": "c" * 64, "label": "设备原值", "unit": None, "statistic_kind": "RAW_LAST_ONLY",
+             "last_value": "600", "mean": "999"},
+        ],
+    }]}}
+    value["summary"]["comparison"] = {"environment": [{"state": "UNPAIRED", "differences": {"mean": "999"}}]}
+    clean, _ = worker.llm.evidence_input(worker.evidence_input(value))
+    rows = [row for row in clean if row["id"].startswith("reference:") and "环境实测" in row["label"]]
+    assert len(rows) == 5 and {row["value"] for row in rows} == {"18", "24", "21", "6", "600"}
+    assert all("对比期" in row["label"] and "非塘水质" in row["label"] for row in rows)
+    assert "999" not in repr(clean) and all(len(row["id"]) <= 96 for row in clean)
+
+
+def test_both_empty_periods_never_invoke_model():
+    value = evidence()
+    value["summary"]["production"]["records"] = 0
+    value["comparison_reference"] = {"summary": deepcopy(value["summary"])}
+    tx = Store({})
+    provider = SimpleNamespace(analyze=lambda _: pytest.fail("两期均无核心资料不得调用模型"))
+    result = worker._interpret(service_for(tx, provider), "actor", "org", {"job_id": "job"}, value, None)
+    assert result["state"] == "NO_DATA" and not tx.updates
 
 
 def service_for(tx, provider):
