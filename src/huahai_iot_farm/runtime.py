@@ -229,7 +229,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_rule_source_references",
             "farm.pond_source_stage_changes", "farm.pond_source_stage_versions",
             "farm.alert_point_profiles", "farm.alert_point_profile_changes",
-            "farm.alert_point_profile_versions",
+            "farm.alert_point_profile_versions", "farm.cycle_lifecycle_events",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -264,6 +264,20 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
+        if connection.execute(
+            "SELECT coalesce(current_setting('session_replication_role')='origin' "
+            "AND has_table_privilege(current_user,to_regclass('farm.cycle_lifecycle_events'),'INSERT') "
+            "AND NOT has_table_privilege(current_user,to_regclass('farm.cycle_lifecycle_events'),"
+            "'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+            "AND NOT has_any_column_privilege(current_user,"
+            "to_regclass('farm.cycle_lifecycle_events'),'UPDATE') "
+            "AND NOT has_any_column_privilege(current_user,"
+            "to_regclass('farm.cycle_lifecycle_events'),'REFERENCES') "
+            "AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('farm.cycle_lifecycle_events') "
+            "AND tgname='immutable_history' AND NOT tgisinternal AND tgtype=27 AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.reject_history_mutation()')),false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_CYCLE_LIFECYCLE_CONTRACT_REQUIRED")
     return FarmService(
         PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
         private_storage_root=storage, iot_reader=FarmIotReader(connect),

@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from . import models as m
 
@@ -59,12 +59,22 @@ class StageChangeInput(StageTimingInput):
     entry_id: UUID
     standard_id: UUID | None = None
     active: bool = True
+    active_intent: Literal["ACTIVATE", "DEACTIVATE"] | None = None
     operation: Literal["CREATE", "CORRECT"] = "CREATE"
     change_id: UUID | None = None
     expected_change_version: int | None = Field(default=None, strict=True, ge=1)
 
+    @model_serializer(mode="wrap")
+    def preserve_missing_intent(self, handler):
+        values = handler(self)
+        if "active_intent" not in self.model_fields_set:
+            values.pop("active_intent", None)
+        return values
+
     @model_validator(mode="after")
     def change_identity(self):
+        if self.active_intent is not None and (self.active_intent == "ACTIVATE") != self.active:
+            raise ValueError("启停意图与在塘状态不一致，请重新核对")
         if self.operation == "CREATE":
             if self.change_id is not None or self.expected_change_version is not None:
                 raise ValueError("新增变化由服务端生成编号")
@@ -155,7 +165,17 @@ def _row_timing(row):
     return precision, lower, upper
 
 
-def resolve_stage_at(rows, at, *, unit_id, entry_id):
+def _keeps_active(row):
+    if "active_intent" in row:
+        return row["active_intent"] is None
+    provenance = row.get("provenance", {})
+    return (
+        isinstance(provenance, dict) and "active_intent" in provenance
+        and provenance["active_intent"] is None
+    )
+
+
+def resolve_stage_at(rows, at, *, unit_id, entry_id, source_active=None):
     """使用最新更正的实际区间；PENDING照常生效，结果单独标未复核。"""
     at = instant(at)
     latest = {}
@@ -190,8 +210,20 @@ def resolve_stage_at(rows, at, *, unit_id, entry_id):
             if not (value[3] <= latest_lower if value[1] == "DATE_ONLY" else value[3] < latest_lower)
         ]
     uncertain = any(precision == "DATE_ONLY" and at < upper for _, precision, _, upper in candidates)
+    activity = None
+    if any(_keeps_active(row) for row in latest.values()):
+        activity = resolve_stage_at(
+            [row for row in latest.values() if not _keeps_active(row)],
+            at, unit_id=unit_id, entry_id=entry_id,
+        )
+        active = activity["active"]
+        if active is None and not activity["versions"] and type(source_active) is bool:
+            active = source_active
+    else:
+        active = None
     states = {
-        (str(row.get("standard_id")) if row.get("standard_id") else None, row.get("active", True))
+        (str(row.get("standard_id")) if row.get("standard_id") else None,
+         active if activity is not None else row.get("active", True))
         for row, *_ in candidates
     }
     resolution = (
@@ -205,11 +237,25 @@ def resolve_stage_at(rows, at, *, unit_id, entry_id):
     )
     selected = candidates if resolution == "KNOWN" else []
     standard_id, active = next(iter(states)) if selected else (None, None)
-    if selected and not active:
+    if selected and active is None:
+        resolution = (
+            activity["resolution"]
+            if activity and activity["resolution"] in {"DATE_UNCERTAIN", "CONFLICT"}
+            else "ACTUAL_TIME_REQUIRED"
+        )
+        standard_id = None
+    elif selected and not active:
         resolution = "INACTIVE"
     elif selected and standard_id is None:
         resolution = "STAGE_UNSET"
     proof = [row for row, *_ in candidates]
+    if activity:
+        proof_ids = {(str(row["change_id"]), row["version"]) for row in proof}
+        proof.extend(
+            row for row in latest.values()
+            if {"change_id": str(row["change_id"]), "version": row["version"]} in activity["versions"]
+            and (str(row["change_id"]), row["version"]) not in proof_ids
+        )
     late = any(
         row.get("recorded_at") and instant(row["recorded_at"]) > instant(row["upper_bound"])
         if precision == "INSTANT"
@@ -222,6 +268,6 @@ def resolve_stage_at(rows, at, *, unit_id, entry_id):
         "active": active,
         "unreviewed": any(row.get("review_state") == "PENDING" for row in proof),
         "review_issue": any(row.get("review_state") == "NEEDS_CORRECTION" for row in proof),
-        "late_recorded": bool(late),
+        "late_recorded": bool(late) or bool(activity and activity["late_recorded"]),
         "versions": [{"change_id": str(row["change_id"]), "version": row["version"]} for row in proof],
     }

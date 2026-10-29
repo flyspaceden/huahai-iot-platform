@@ -38,6 +38,7 @@ def runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("HUAI_FARM_POSTGRES_PASSWORD_FILE", str(password_path))
     monkeypatch.setenv("HUAI_FARM_PRIVATE_STORAGE_ROOT", str(storage))
     scene = SimpleNamespace(identity=IDENTITY, tables=True, functions=True, permissions=True,
+                            missing_tables=set(), cycle_lifecycle=True,
                             queries=[], connections=[], rpc=[], dsn=dsn_path, password=password_path,
                             storage=storage)
 
@@ -53,8 +54,10 @@ def runtime(tmp_path, monkeypatch):
             assert sql.startswith(("SELECT ", "SET TRANSACTION READ ONLY"))
             if "SELECT current_user" in sql:
                 value = scene.identity
+            elif "FROM pg_trigger" in sql and "farm.cycle_lifecycle_events" in sql:
+                value = (scene.cycle_lifecycle,)
             elif "to_regclass" in sql:
-                value = (scene.tables,)
+                value = (scene.tables and not (scene.missing_tables & set(parameters[0])),)
             else:
                 value = (scene.functions,)
             return SimpleNamespace(fetchone=lambda: value)
@@ -118,7 +121,7 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
         "password": "fixture-password", "autocommit": False, "connect_timeout": 3
     }
     assert runtime.queries[0][0] == "SET TRANSACTION READ ONLY"
-    assert len(runtime.queries) == 5 and len(runtime.rpc) == 1
+    assert len(runtime.queries) == 6 and len(runtime.rpc) == 1
     tables, functions = runtime.queries[2][1][0], runtime.queries[3][1][0]
     assert {"farm.alert_rule_imports", "farm.alert_rule_import_segments",
             "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
@@ -130,6 +133,12 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
     assert 'farm.alert_point_metadata(uuid,timestamp with time zone)' in functions
     assert ('farm.alert_weather_history_observations(uuid,uuid,bigint,timestamp with time zone,'
             'timestamp with time zone,integer)') in functions
+    assert "farm.cycle_lifecycle_events" in tables
+    lifecycle = runtime.queries[5][0]
+    assert "'INSERT'" in lifecycle and "'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'" in lifecycle
+    assert "has_any_column_privilege" in lifecycle and "tgtype=27" in lifecycle
+    assert "current_setting('session_replication_role')='origin'" in lifecycle
+    assert "farm.reject_history_mutation()" in lifecycle and "tgenabled IN('O','A')" in lifecycle
     assert 'iot.runtime_metric_reference(jsonb)' in runtime.queries[4][0]
     assert {"farm.wechat_identities", "farm.media_assets", "farm.pond_alert_outbox",
             "farm.pond_alert_subscriptions", "farm.pond_alert_deliveries",
@@ -145,7 +154,21 @@ def test_worker_service_uses_same_guards_without_admin_login_material(runtime):
     assert farm.repository.connect_factory is farm.iot_reader.connect_factory
     assert farm.local_test_mode is False
     assert runtime.rpc == []
-    assert len(runtime.queries) == 5
+    assert len(runtime.queries) == 6
+
+
+def test_missing107_rejects_startup_before_constructing_business_service(runtime):
+    runtime.missing_tables.add("farm.cycle_lifecycle_events")
+    with pytest.raises(RuntimeError, match="FARM_MIGRATION_CONTRACT_REQUIRED"):
+        build(runtime)
+    assert runtime.rpc == []
+
+
+def test_cycle_lifecycle_insert_privilege_or_immutable_trigger_missing_rejects_startup(runtime):
+    runtime.cycle_lifecycle = False
+    with pytest.raises(RuntimeError, match="FARM_CYCLE_LIFECYCLE_CONTRACT_REQUIRED"):
+        build(runtime)
+    assert runtime.rpc == []
 
 
 @pytest.mark.parametrize("key", ["HUAI_FARM_POSTGRES_DSN_FILE", "HUAI_FARM_POSTGRES_PASSWORD_FILE",

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from huahai_iot.metric_catalog import current_snapshot
 from huahai_iot.metrics import ValueType
@@ -89,6 +90,20 @@ class ProtectionEntry(m.Input):
     species_id: UUID
     standard_id: UUID | None = None
     active: bool = True
+    active_intent: Literal["ACTIVATE", "DEACTIVATE"] | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_missing_intent(self, handler):
+        values = handler(self)
+        if "active_intent" not in self.model_fields_set:
+            values.pop("active_intent", None)
+        return values
+
+    @model_validator(mode="after")
+    def matching_active_intent(self):
+        if self.active_intent is not None and (self.active_intent == "ACTIVATE") != self.active:
+            raise ValueError("启停意图与在塘状态不一致，请重新核对")
+        return self
 
 
 class ProtectionSave(m.Command):
@@ -618,10 +633,18 @@ def save(tx, unit_id, body):
         submitted = {str(e.entry_id) for e in body.entries}
         if set(old) - submitted:
             fail("VALIDATION_FAILED", "请使用停用保留原保护来源，不可删除历史", 422)
-        entries = []
+        entries, explicit_intents = [], {}
         for item in body.entries:
             data = item.model_dump(mode="json")
+            intent = data.pop("active_intent", None)
+            if intent is not None:
+                explicit_intents[data["entry_id"]] = intent
             previous = old.get(data["entry_id"])
+            if (
+                previous and "active_intent" in item.model_fields_set and intent is None
+                and data["active"] != previous.get("active", True)
+            ):
+                fail("VALIDATION_FAILED", "请明确选择启用或停用；仅修改阶段不能改变在塘状态", 422)
             if data["species_id"] not in species:
                 fail("VALIDATION_FAILED", "请选择可用的水产鱼种", 422)
             if (
@@ -645,6 +668,10 @@ def save(tx, unit_id, body):
                 "species_name": species[data["species_id"]]["name"],
                 "manual_override": True,
             }
+            # 本轮presence独立于保留的最近明确启停指针；旧missing不能继承成null或新动作。
+            value.pop("active_intent", None)
+            if "active_intent" in item.model_fields_set:
+                value["active_intent"] = intent
             if previous is None or any(
                 previous.get(key) != data.get(key) for key in ("standard_id", "active")
             ):
@@ -661,6 +688,16 @@ def save(tx, unit_id, body):
         record_id, revision, receipt = _revision(
             tx, "POND_SPECIES_ALERTS", before, body, station_id=unit["station_id"]
         )
+        for entry in entries:
+            if str(entry["entry_id"]) in explicit_intents:
+                entry.update(
+                    manual_active_intent=explicit_intents[str(entry["entry_id"])],
+                    manual_active_intent_revision_id=str(revision["revision_id"]),
+                    manual_active_intent_protection_version=(before["version"] if before else 0) + 1,
+                    active_intent_state="CONFIRMED",
+                )
+                if entry.get("source_issue") == "ACTIVE_INTENT_UNPROVEN":
+                    entry.pop("source_issue")
         _store(tx, unit_id, cycle["cycle_id"] if cycle else None, entries, revision, body.reason, record_id)
         compile_settings(tx, unit_id)
         return {**read(tx, unit_id), **receipt, "review_state": receipt["review_status"]}
@@ -693,15 +730,22 @@ def _stage_rows(tx, unit_id):
     )
     if len(rows) > 2000:
         fail("DEPENDENCY_NOT_READY", "来源阶段历史超过本次核对上限，不能使用截断结果", 409)
+    for row in rows:
+        provenance = row.get("provenance", {})
+        if "active_intent" in provenance:
+            row["active_intent"] = provenance["active_intent"]
     return rows
 
 
-def _stage_projection(entries, rows, at, unit_id):
+def _stage_projection(entries, rows, at, unit_id, *, keep_active=False):
     result = []
     for original in entries:
         value = dict(original)
         relevant = [row for row in rows if str(row["entry_id"]) == str(value["entry_id"])]
-        proof = resolve_stage_at(relevant, at, unit_id=unit_id, entry_id=value["entry_id"])
+        proof = resolve_stage_at(
+            relevant, at, unit_id=unit_id, entry_id=value["entry_id"],
+            source_active=value.get("active"),
+        )
         value["stage_timing_state"] = proof["resolution"]
         value["stage_change_ids"] = proof["versions"]
         if proof["resolution"] in {"KNOWN", "INACTIVE", "STAGE_UNSET"}:
@@ -714,6 +758,11 @@ def _stage_projection(entries, rows, at, unit_id):
                 value.pop("source_issue")
         elif relevant:
             value.update(standard_id=None, source_issue="STAGE_" + proof["resolution"])
+        if keep_active:
+            value["active"] = original.get("active", True)
+            value["manual_override"] = True
+            if proof["resolution"] == "INACTIVE":
+                value["stage_timing_state"] = "KNOWN" if proof["standard_id"] else "STAGE_UNSET"
         result.append(value)
     return result
 
@@ -802,9 +851,14 @@ def save_stage_changes(tx, unit_id, body):
                     status = 409 if error.reason_code == "STAGE_TIMEZONE_VERSION_CONFLICT" else 422
                     fail(error.reason_code, "请核对已发生的实际时间与基地业务时区版本", status)
                 validate_standard_reference(tx, item.standard_id, entry["species_id"], standards)
+                active = (
+                    entry.get("active", True)
+                    if "active_intent" in item.model_fields_set and item.active_intent is None
+                    else item.active
+                )
                 if (
                     str(item.standard_id) != str(entry.get("standard_id"))
-                    or item.active
+                    or active
                     and not entry.get("active")
                 ):
                     selected = next((s for s in standards if s["standard_id"] == str(item.standard_id)), None)
@@ -816,12 +870,14 @@ def save_stage_changes(tx, unit_id, body):
                         )
                     ):
                         fail("DEPENDENCY_NOT_READY", "新选阶段标准的指标当前不可执行", 409)
-                standard_id, active = item.standard_id, item.active
+                standard_id = item.standard_id
             provenance = {
                 key: prior["provenance"][key]
                 for key in ("production_basis", "resolves_untimed")
                 if prior and key in prior.get("provenance", {})
             }
+            if not isinstance(item, StageVoidInput) and "active_intent" in item.model_fields_set:
+                provenance["active_intent"] = item.active_intent
             if (
                 not entry.get("stage_change_ids")
                 and str(standard_id) == str(entry.get("standard_id"))
@@ -859,11 +915,40 @@ def save_stage_changes(tx, unit_id, body):
             now,
             unit_id,
         )
+        for entry in projected:
+            entry["manual_override"] = True
+            item = next(item for item in body.changes if str(item.entry_id) == str(entry["entry_id"]))
+            entry.pop("active_intent", None)
+            if not isinstance(item, StageVoidInput) and "active_intent" in item.model_fields_set:
+                entry["active_intent"] = item.active_intent
+            if not isinstance(item, StageVoidInput) and (
+                "active_intent" in item.model_fields_set and item.active_intent is None
+            ):
+                entry["active"] = entries[str(item.entry_id)].get("active", True)
         updated = {str(entry["entry_id"]): entry for entry in projected}
         values = [updated.get(key, entry) for key, entry in entries.items()]
         record_id, revision, receipt = _revision(
             tx, "POND_SPECIES_ALERTS", before, body, station_id=unit["station_id"]
         )
+        for entry in projected:
+            proof_ids = {
+                (value["change_id"], value["version"])
+                for value in entry.get("stage_change_ids", [])
+            }
+            explicit = [
+                value for value in pending
+                if (str(value["change_id"]), value["version"]) in proof_ids
+                and value.get("provenance", {}).get("active_intent") in {"ACTIVATE", "DEACTIVATE"}
+            ]
+            if explicit and all(value["active"] is entry["active"] for value in explicit):
+                entry.update(
+                    manual_active_intent="ACTIVATE" if entry["active"] else "DEACTIVATE",
+                    manual_active_intent_revision_id=str(revision["revision_id"]),
+                    manual_active_intent_protection_version=before["version"] + 1,
+                    active_intent_state="CONFIRMED",
+                )
+                if entry.get("source_issue") == "ACTIVE_INTENT_UNPROVEN":
+                    entry.pop("source_issue")
         protection_version = _store(tx, unit_id, before["cycle_id"], values, revision, body.reason, record_id)
         _write_stage_changes(
             tx, pending, revision, protection_version, record_id, body.reason, "MANUAL_ACTUAL_STAGE"
@@ -1039,12 +1124,27 @@ def sync_production(tx, revision):
             for active_cycle in active_cycles
             for source in contexts.get(str(active_cycle["cycle_id"]), {}).values()
         ]
+        from . import cycle_lifecycle
+
+        restored = {}
+        for active_cycle in active_cycles:
+            selected_cycle = str(active_cycle["cycle_id"])
+            if not unknown.get(selected_cycle):
+                restored.update(cycle_lifecycle.restored_protection(
+                    tx, unit_id, active_cycle["cycle_id"], list(contexts.get(selected_cycle, {}).values()),
+                ))
+        restored_stage_rows = _stage_rows(tx, unit_id) if restored else []
         for source in sources:
             previous = old.pop(source["entry_id"], None)
+            restoration = restored.get(source["entry_id"])
+            if restoration and restoration["entry"]:
+                previous = restoration["entry"]
             preserve_manual = (
                 previous
-                and previous.get("manual_override")
+                and (restoration is not None or previous.get("manual_override"))
                 and not (
+                    restoration is None
+                    and
                     source.get("source_issue") == "SOURCE_STAGE_CONFLICT"
                     and source.get("last_transfer_record_id") != previous.get("last_transfer_record_id")
                 )
@@ -1056,8 +1156,25 @@ def sync_production(tx, revision):
                     value.pop("source_issue")
             # 更正来源时间保留人工阶段，事实字段仍取当前有效修订。
             value.update(source_record_id=source["source_record_id"], arrival_at=source["arrival_at"])
-            if not source.get("source_issue"):
+            if not source.get("source_issue") and not (
+                restoration and (value.get("source_issue", "").startswith("STAGE_")
+                                 or value.get("source_issue") == "SOURCE_STAGE_CONFLICT")
+            ):
                 value.pop("source_issue", None)
+            if restoration:
+                if restoration["manual_phase"]:
+                    value["manual_override"] = True
+                if any(str(row["entry_id"]) == str(value["entry_id"]) for row in restored_stage_rows):
+                    value = _stage_projection([value], restored_stage_rows, datetime.now(UTC), unit_id,
+                                              keep_active=True)[0]
+                value["active"] = restoration["active"]
+                value["active_intent_state"] = "CONFIRMED" if restoration["known"] else "UNPROVEN"
+                if not restoration["known"]:
+                    value["source_issue"] = "ACTIVE_INTENT_UNPROVEN"
+            elif previous and previous.get("active_intent_state") == "UNPROVEN":
+                value["active"] = previous.get("active", False)
+                value["active_intent_state"] = "UNPROVEN"
+                value["source_issue"] = "ACTIVE_INTENT_UNPROVEN"
             if len(active_cycles) > 1:
                 value["source_issue"] = "CYCLE_CONFLICT"
             entries.append(value)

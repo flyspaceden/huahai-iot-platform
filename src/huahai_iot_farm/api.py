@@ -1456,12 +1456,17 @@ RETURNING *""",
     def cycles(request: Request, organization_id: UUID, unit_id: UUID):
         def get(tx):
             tx.resource("unit", unit_id)
-            return items(
-                tx.page(
-                    "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s ORDER BY opened_at DESC",
-                    (tx.org, unit_id),
-                )
+            rows = tx.page(
+                "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s "
+                "ORDER BY opened_at DESC",
+                (tx.org, unit_id),
             )
+            from . import cycle_lifecycle
+
+            events = cycle_lifecycle.read_events(tx, cycle_ids=[row["cycle_id"] for row in rows])
+            for row in rows:
+                row["lifecycle_events"] = [event for event in events if event["cycle_id"] == row["cycle_id"]]
+            return items(rows)
 
         return run(request, organization_id, get)
 
@@ -1711,7 +1716,7 @@ interpretation_version,valid_from""",
     @router.get(ORG_PATH + "/records/{record_id}/revisions")
     def revisions(request: Request, organization_id: UUID, record_id: UUID):
         def get(tx):
-            tx.record(record_id)
+            record = tx.record(record_id)
             query = """SELECT r.*,coalesce(c.source_intakes,'[]'::jsonb) AS source_intakes,
 coalesce(c.source_context,'{"state":"NOT_RECORDED"}'::jsonb) AS source_context,
 coalesce(c.calculation_snapshots,'[]'::jsonb) AS calculation_snapshots
@@ -1726,6 +1731,16 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
                 query + predicate + " ORDER BY r.revision_no,r.revision_id LIMIT %s",
                 [tx.org, record_id, *(values or []), limit + 1],
             )
+            if record and record.get("record_kind") == "TRANSFER":
+                from . import cycle_lifecycle
+
+                events = cycle_lifecycle.read_events(
+                    tx, revision_ids=[row["revision_id"] for row in rows[:limit]],
+                )
+                for row in rows:
+                    row["cycle_lifecycle_events"] = [
+                        event for event in events if event["trigger_revision_id"] == row["revision_id"]
+                    ]
             return items(
                 tx.finish_page(
                     rows, [("revision_no", "bigint"), ("revision_id", "uuid")], key, limit, binding

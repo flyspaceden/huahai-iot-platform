@@ -619,6 +619,10 @@ reviewed_at DESC""",
             tx.require("photos.void" if old["record_kind"] == "PHOTO" else "records.void")
             if old["current_version"] != body.expected_version or old["operation"] == "VOID":
                 fail("VERSION_CONFLICT", "记录版本已变化", 409)
+            if old["record_kind"] == "TRANSFER":
+                tx.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-production:{tx.org}",),
+                )
             production.reverse(tx, old, old["occurred_at"])
             _, revision = tx.new_revision(
                 old["record_kind"],
@@ -638,6 +642,11 @@ reviewed_at DESC""",
                 void_photo(tx, old, revision)
             response = tx.finish(record_id, revision)
             production.void_initial_stock(tx, old, revision)
+            lifecycle_cycles = set()
+            if old["record_kind"] == "TRANSFER":
+                from . import cycle_lifecycle
+
+                lifecycle_cycles = cycle_lifecycle.reconcile_removed_transfer_cycles(tx, record_id, revision)
             issue_lines = (
                 {
                     r["line_id"]
@@ -684,20 +693,19 @@ USING(cycle_id) WHERE p.revision_id=%s""",
                 species_alerts.sync_production(tx, revision)
             if old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
                 production.recompute(tx, revision, batch_ids, "CLOSE_BASIS_REVOKED")
-            dates_changed = production.reconcile_cycle_dates(
-                tx,
-                revision,
-                {
-                    row["cycle_id"] for row in tx.all(
-                        "SELECT DISTINCT cycle_id FROM farm.production_event_lines WHERE revision_id=%s",
-                        (old["current_revision_id"],),
-                    )
-                },
-            )
+            affected_cycles = lifecycle_cycles | {
+                row["cycle_id"] for row in tx.all(
+                    "SELECT DISTINCT cycle_id FROM farm.production_event_lines WHERE revision_id=%s",
+                    (old["current_revision_id"],),
+                )
+            }
+            dates_changed = production.reconcile_cycle_dates(tx, revision, affected_cycles)
             if dates_changed or old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
                 from .media import retry_auto_archive
 
-                retry_auto_archive(tx)
+                retry_auto_archive(tx, affected_cycles if old["record_kind"] == "TRANSFER" else ())
+            if old["record_kind"] == "TRANSFER":
+                cycle_lifecycle.flush(tx, revision)
             response["discrepancies"] = tx.all(
                 "SELECT * FROM farm.record_discrepancies WHERE revision_id=%s", (revision["revision_id"],)
             )

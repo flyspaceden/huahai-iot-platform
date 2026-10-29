@@ -315,13 +315,15 @@ def cycle_date_context(tx, photo):
     if not cycle_id:
         return {"cycle_date_state": "UNASSIGNED", "cycle_date_issue_codes": []}
     cycle = tx.one(
-        "SELECT date_issue_codes,opened_at,closed_at FROM farm.unit_cycles "
+        "SELECT state,date_issue_codes,opened_at,closed_at FROM farm.unit_cycles "
         "WHERE organization_id=%s AND cycle_id=%s",
         (tx.org, cycle_id),
     )
     if cycle is None:
         return {"cycle_date_state": "UNKNOWN", "cycle_date_issue_codes": []}
     codes = list(cycle["date_issue_codes"])
+    if cycle.get("state") == "VOIDED" and "CYCLE_VOIDED" not in codes:
+        codes.append("CYCLE_VOIDED")
     when = photo.get("capture_at")
     if when and (when < cycle["opened_at"] or (cycle["closed_at"] and when > cycle["closed_at"])):
         codes.append("ASSIGNMENT_TIME_OUTSIDE_CURRENT_CYCLE")
@@ -910,18 +912,21 @@ def execute_job(service, actor, org, job_id, kind):
             )
 
 
-def retry_auto_archive(tx):
+def retry_auto_archive(tx, preserve_cycle_ids=()):
     """服务端补足来源/轮次后重试；人工归属及其他授权范围内已归档内容不被覆盖。"""
-    candidates = tx.all(
-        """SELECT p.*,c.effective_capture_at,c.time_basis,c.location_override
+    query = """SELECT p.*,c.effective_capture_at,c.time_basis,c.location_override
         FROM farm.photo_records p JOIN farm.business_records b USING(record_id)
         JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
         JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
         JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
         WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.method='AUTO' AND a.state<>'UNIT_ONLY'
-        AND NOT EXISTS(SELECT 1 FROM farm.unit_cycles old_cycle WHERE old_cycle.cycle_id=a.cycle_id AND old_cycle.state='VOIDED')""",
-        (tx.org,),
-    )
+        AND NOT EXISTS(SELECT 1 FROM farm.unit_cycles old_cycle
+        WHERE old_cycle.cycle_id=a.cycle_id AND old_cycle.state='VOIDED')"""
+    params = [tx.org]
+    if preserve_cycle_ids:
+        query += " AND (a.cycle_id IS NULL OR NOT(a.cycle_id=ANY(%s::uuid[])))"
+        params.append(list(preserve_cycle_ids))
+    candidates = tx.all(query, tuple(params))
     for candidate in candidates:
         snapshot = effective_photo(candidate)
         if snapshot["capture_at"] and snapshot["latitude"] is not None and snapshot["longitude"] is not None:

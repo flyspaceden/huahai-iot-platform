@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from . import formulas
+from . import cycle_lifecycle, formulas
 from . import models as m
 from .repository import digest, fail, serializable
 
@@ -22,8 +22,15 @@ def effective_links(tx, cycle_id, when=None):
 
 
 def cycle_for(
-    tx, cycle_id, unit_id, when, record_id, create=False, close_correction=False, opening_correction=False
+    tx, cycle_id, unit_id, when, record_id, create=False, close_correction=False, opening_correction=False,
+    transfer_revision=None,
 ):
+    if transfer_revision is not None:
+        restored = cycle_lifecycle.restore_transfer_cycle(
+            tx, cycle_id, unit_id, when, record_id, transfer_revision,
+        )
+        if restored is not None:
+            return restored
     if cycle_id:
         found = tx.one(
             "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=%s FOR UPDATE",
@@ -479,7 +486,10 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
         source_line = add_line(primary, "OUT", source.count, source.weight_kg, source.measurement_basis)
         totals = {"count": Decimal(0), "weight_kg": Decimal(0)}
         for dest in body.destinations:
-            target = cycle_for(tx, dest.cycle_id, dest.unit_id, body.occurred_at, record_id, True)
+            target = cycle_for(
+                tx, dest.cycle_id, dest.unit_id, body.occurred_at, record_id, True,
+                **({"transfer_revision": revision} if old and old["record_kind"] == "TRANSFER" else {}),
+            )
             if target["station_id"] != primary["station_id"]:
                 fail("CROSS_STATION_TRANSFER_NOT_SUPPORTED", "转塘仅支持同一基地", 422)
             if target["cycle_id"] == primary["cycle_id"]:
@@ -560,6 +570,8 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             },
         )
     response = tx.finish(record_id, revision)
+    if old and old["record_kind"] == "TRANSFER":
+        touched_cycles.update(cycle_lifecycle.reconcile_removed_transfer_cycles(tx, record_id, revision))
     if body.event_type == "STOCK" and old and previous:
         change_cycle_start(tx, primary, revision, body.occurred_at)
         tx.execute(
@@ -602,7 +614,8 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
     if dates_changed or body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
         from .media import retry_auto_archive
 
-        retry_auto_archive(tx)
+        retry_auto_archive(tx, touched_cycles if old and old["record_kind"] == "TRANSFER" else ())
+    cycle_lifecycle.flush(tx, revision)
     response["discrepancies"] = tx.all("SELECT * FROM farm.record_discrepancies WHERE revision_id=%s", (rid,))
     response.update(formulas.persist(tx, body, template, primary, revision))
     response["cycle_id"] = primary["cycle_id"]
