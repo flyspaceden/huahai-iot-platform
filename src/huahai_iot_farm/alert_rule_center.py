@@ -868,75 +868,25 @@ def _simulation_inputs(read, start_at, end_at):
     fail("VALIDATION_FAILED", "试算上下文读取超过支持范围，请缩短时间范围", 422)
 
 
-def _simulation_replay(
-    definition,
-    rows,
-    *,
-    start_at,
-    end_at,
-    unit_id,
-    truncated,
-    baselines,
-    unavailable_sources,
-    budget,
-    history_bundle=None,
-    replay_start_at=None,
-):
-    """仅调度真实输入边界及可证明的墙钟到期，不生成实测样本。"""
-    from .rule_engine import instant, transition
+def _input_entry_time(row):
+    source = row.get("input_source", row.get("source", "WATER"))
+    return pond_alerts.instant(
+        row.get("issued_at") if source == "WEATHER_FORECAST" else row.get("observed_at")
+    )
 
-    display_start, end_at = instant(start_at), instant(end_at)
-    start_at = instant(replay_start_at) if replay_start_at is not None else display_start
-    if (
-        not start_at <= display_start < end_at
-        or end_at - start_at > timedelta(days=14)
-        or replay_start_at is not None
-        and history_bundle is None
-    ):
-        fail("VALIDATION_FAILED", "试算预热起点或历史依据不正确", 422)
-    history = None
-    if history_bundle is not None:
-        from .alert_rule_replay import ReplayHistory
 
-        history = ReplayHistory(history_bundle, unit_id)
-    definitions = history.definitions(start_at, end_at) if history else [definition]
+def _schedule_input_edges(add, definitions, rows, start_at, end_at, baseline_rows, unavailable):
+    """在线评价与历史试算共用事实、时段和有效期边界；不生成采样。"""
+    from .rule_engine import instant
+
     epsilon = timedelta(microseconds=1)
-    pending, scheduled = [], set()
     conditions = [leaf for selected in definitions for leaf in leaves(selected["condition"])]
     stale_seconds = {selected["stale_after_seconds"] for selected in definitions}
-    initial_count = budget["evaluations"]
-    unavailable = set(unavailable_sources) | ({"WATER"} if truncated else set())
-
-    def add(at, *, edge=False):
-        if at is None:
-            return
-        at = instant(at)
-        if not start_at <= at <= end_at:
-            return
-        for value in (at, at + epsilon) if edge and at < end_at else (at,):
-            if value not in scheduled:
-                if len(scheduled) >= MAX_SIMULATION_EVALUATIONS:
-                    fail("VALIDATION_FAILED", "试算评价时点过多，请缩短时间或减少条件", 422)
-                scheduled.add(value)
-                heappush(pending, value)
-
-    def entry_time(row):
-        source = row.get("input_source", row.get("source", "WATER"))
-        return pond_alerts.instant(
-            row.get("issued_at") if source == "WEATHER_FORECAST" else row.get("observed_at")
-        )
-
-    add(start_at)
-    add(display_start)
-    add(end_at)
-    if history:
-        for edge in history.edges():
-            add(edge)
     for row in rows:
         source = row.get("input_source", row.get("source", "WATER"))
         if source in unavailable:
             continue
-        at = entry_time(row)
+        at = _input_entry_time(row)
         if at is None:
             continue
         add(at)
@@ -965,7 +915,7 @@ def _simulation_replay(
             elif leaf.get("window_seconds"):
                 if timedelta(seconds=leaf["window_seconds"]) <= end_at - at:
                     add(at + timedelta(seconds=leaf["window_seconds"]), edge=True)
-    for baseline in history.baseline_rows() if history else baselines.values():
+    for baseline in baseline_rows:
         add(baseline.get("valid_from"), edge=True)
         add(baseline.get("valid_until"), edge=True)
 
@@ -1008,6 +958,12 @@ def _simulation_replay(
                 add(right, edge=True)
             previous = last
 
+
+
+def _schedule_result_edges(add, state, result, definition, at, end_at):
+    from .rule_engine import instant
+
+    epsilon = timedelta(microseconds=1)
     def day_coverage_edges(result, at):
         condition = result.get("condition", {})
         if condition.get("statistic") == "DAY_RANGE":
@@ -1028,6 +984,77 @@ def _simulation_replay(
         for child in result.get("children", []):
             day_coverage_edges(child, at)
 
+
+    if result.get("clock_mode") == "FORECAST_VALIDITY":
+        if result["truth"] == "TRUE" and not state.get("active") and state.get("bad_since"):
+            due = instant(state["bad_since"]) + timedelta(seconds=definition["sustain_seconds"])
+            if due > at:
+                add(due)
+        elif result["truth"] == "FALSE" and state.get("active") and state.get("good_since"):
+            due = instant(state["good_since"]) + timedelta(seconds=definition["recovery_seconds"])
+            if due > at:
+                add(due)
+    day_coverage_edges(result, at)
+
+
+def _simulation_replay(
+    definition,
+    rows,
+    *,
+    start_at,
+    end_at,
+    unit_id,
+    truncated,
+    baselines,
+    unavailable_sources,
+    budget,
+    history_bundle=None,
+    replay_start_at=None,
+):
+    """仅调度真实输入边界及可证明的墙钟到期，不生成实测样本。"""
+    from .rule_engine import instant, transition
+
+    display_start, end_at = instant(start_at), instant(end_at)
+    start_at = instant(replay_start_at) if replay_start_at is not None else display_start
+    if (
+        not start_at <= display_start < end_at
+        or end_at - start_at > timedelta(days=14)
+        or replay_start_at is not None
+        and history_bundle is None
+    ):
+        fail("VALIDATION_FAILED", "试算预热起点或历史依据不正确", 422)
+    history = None
+    if history_bundle is not None:
+        from .alert_rule_replay import ReplayHistory
+
+        history = ReplayHistory(history_bundle, unit_id)
+    definitions = history.definitions(start_at, end_at) if history else [definition]
+    epsilon = timedelta(microseconds=1)
+    pending, scheduled = [], set()
+    initial_count = budget["evaluations"]
+    unavailable = set(unavailable_sources) | ({"WATER"} if truncated else set())
+
+    def add(at, *, edge=False):
+        if at is None:
+            return
+        at = instant(at)
+        if not start_at <= at <= end_at:
+            return
+        for value in (at, at + epsilon) if edge and at < end_at else (at,):
+            if value not in scheduled:
+                if len(scheduled) >= MAX_SIMULATION_EVALUATIONS:
+                    fail("VALIDATION_FAILED", "试算评价时点过多，请缩短时间或减少条件", 422)
+                scheduled.add(value)
+                heappush(pending, value)
+
+    add(start_at)
+    add(display_start)
+    add(end_at)
+    if history:
+        for edge in history.edges():
+            add(edge)
+    _schedule_input_edges(add, definitions, rows, start_at, end_at, history.baseline_rows() if history else baselines.values(), unavailable)
+
     state, segments = {}, []
     context_segments, context_key, current_signature = [], None, None
     late_baselines_used = {}
@@ -1038,7 +1065,7 @@ def _simulation_replay(
         budget["evaluations"] += 1
         if budget["evaluations"] > MAX_SIMULATION_EVALUATIONS:
             fail("VALIDATION_FAILED", "试算评价次数超过上限，请缩短时间或减少塘口", 422)
-        subset = [row for row in rows if (observed := entry_time(row)) is not None and observed <= at]
+        subset = [row for row in rows if (observed := _input_entry_time(row)) is not None and observed <= at]
         context = history.context(at) if history else None
         selected = context.get("definition") if context else definition
         signature = context.get("version_signature") if context else None
@@ -1159,16 +1186,7 @@ def _simulation_replay(
             fail("VALIDATION_FAILED", "试算变化时段过多，请缩短时间或减少塘口", 422)
         if at >= display_start:
             segments.extend({"action": action, "at": at} for action in changes)
-        if final.get("clock_mode") == "FORECAST_VALIDITY":
-            if final["truth"] == "TRUE" and not state.get("active") and state.get("bad_since"):
-                due = instant(state["bad_since"]) + timedelta(seconds=selected["sustain_seconds"])
-                if due > at:
-                    add(due)
-            elif final["truth"] == "FALSE" and state.get("active") and state.get("good_since"):
-                due = instant(state["good_since"]) + timedelta(seconds=selected["recovery_seconds"])
-                if due > at:
-                    add(due)
-        day_coverage_edges(final, at)
+        _schedule_result_edges(add, state, final, selected, at, end_at)
     if history:
         final["context_segments"] = context_segments
         final["interval_initial_state"] = initial_state
