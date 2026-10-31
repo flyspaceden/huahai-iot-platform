@@ -41,7 +41,7 @@ from . import (
     weather,
 )
 from . import models as m
-from .repository import FarmError, authorize_command_receipt, digest, fail, items, serializable
+from .repository import can_manage_records, FarmError, authorize_command_receipt, digest, fail, items, serializable
 from .service import FarmService
 
 PREFIX = "/api/iot/farm/v1"
@@ -924,6 +924,7 @@ LIMIT 200""",
     @router.post(ORG_PATH + "/join-requests/{request_id}/decision")
     def decide(request: Request, organization_id: UUID, request_id: UUID, body: m.JoinDecision):
         def apply(tx):
+            tx.require("members.join_review")
             tx.admin()
 
             def update():
@@ -1178,7 +1179,7 @@ membership_id=%s AND version=%s RETURNING *""",
 
     def member_permissions(tx, membership_id):
         tx.require("members.permission_manage")
-        from .permissions import OWNER_ONLY, baseline
+        from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
 
         member = tx.one(
             "SELECT * FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
@@ -1210,7 +1211,7 @@ organization_id=%s AND membership_id=%s ORDER BY permission_code""",
         else:
             owner = str(member["user_id"]) == str(tx.actor) and tx.is_company_permission_owner()
         if owner:
-            allowed.update(OWNER_ONLY | {"members.read"})
+            allowed.update(PERMISSION_CODES)
         else:
             allowed.difference_update(OWNER_ONLY)
         return {
@@ -1769,7 +1770,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
     @router.get(ORG_PATH + "/review-queue")
     def review_queue(request: Request, organization_id: UUID):
         def get(tx):
-            if not tx.membership()["is_reviewer"]:
+            if not can_manage_records(tx):
                 fail("SCOPE_FORBIDDEN", "仅指定复核负责人可读取复核队列", 403)
             acl, acl_params = tx.visible_record_sql("b")
             return items(
@@ -1792,7 +1793,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
                     f"""SELECT d.* FROM farm.record_discrepancies d JOIN farm.business_records b USING(record_id)
                 WHERE d.organization_id=%s AND (b.original_author_id=%s OR %s) AND ({acl})
                 ORDER BY d.created_at DESC LIMIT 200""",
-                    (tx.org, tx.actor, tx.membership()["is_reviewer"], *params),
+                    (tx.org, tx.actor, can_manage_records(tx), *params),
                 )
             )
 
@@ -2354,7 +2355,7 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 "SELECT * FROM farm.photo_batch_contexts WHERE assignment_id=%s",
                 (p["current_assignment_id"],),
             )
-            can_edit = str(p["original_author_id"]) == str(tx.actor) or tx.membership()["is_reviewer"]
+            can_edit = str(p["original_author_id"]) == str(tx.actor) or can_manage_records(tx)
             p["allowed_actions"] = [
                 action
                 for action in ["CORRECT", "VOID"]

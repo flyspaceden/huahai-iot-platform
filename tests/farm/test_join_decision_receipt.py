@@ -4,15 +4,18 @@ from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from huahai_iot_farm.api import install_farm_routes
-from huahai_iot_farm.repository import Tx, digest, serializable
+from huahai_iot_farm.repository import FarmError, Tx, digest, serializable
 from huahai_iot_farm.service import FarmService
 
 
-def test_join_approval_returns_member_id_once_replays_old_receipts_without_backfill_or_grants():
+@pytest.mark.parametrize("lost_management", [False, True])
+def test_join_approval_returns_member_id_once_replays_old_receipts_without_backfill_or_grants(lost_management):
     class MemoryTx:
         command = Tx.command
 
@@ -20,12 +23,16 @@ def test_join_approval_returns_member_id_once_replays_old_receipts_without_backf
             self.org, self.actor, self.applicant, self.member = [uuid4() for _ in range(4)]
             self.receipts, self.requests, self.members, self.sql = {}, {}, {}, []
             self.approvals, self.scope_closures = 0, 0
+            self.permission_checks = 0
 
         def membership(self):
             return {"status": "ACTIVE"}
 
         def require(self, code):
             assert code == "members.join_review"
+            self.permission_checks += 1
+            if lost_management and self.permission_checks >= 2:
+                raise FarmError("SCOPE_FORBIDDEN", "最高负责人资格已撤销", 403)
 
         def admin(self):
             self.membership()
@@ -113,6 +120,11 @@ def test_join_approval_returns_member_id_once_replays_old_receipts_without_backf
                     "payload_hash": digest({"route": route, "payload": body}),
                 }
             first = client.post(path, json=body)
+            if lost_management:
+                assert first.status_code == 403
+                assert not tx.receipts and tx.approvals == tx.scope_closures == 0
+                assert tx.requests[request_id]["status"] == "PENDING"
+                return None
             assert first.status_code == 200, first.text
             saved = deepcopy(tx.receipts[command_id])
             replay = client.post(path, json=body)
@@ -124,6 +136,8 @@ def test_join_approval_returns_member_id_once_replays_old_receipts_without_backf
             return first.json()["data"]
 
         approved = send("APPROVED")
+        if lost_management:
+            return
         assert approved["membership_id"] == str(tx.member)
         assert tx.approvals == tx.scope_closures == 1
         assert tx.members[tx.member] == {"role_code": "FARMER", "scope_mode": "SCOPED"}

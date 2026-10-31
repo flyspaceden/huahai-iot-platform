@@ -340,7 +340,7 @@ def test_generic_record_access_does_not_turn_read_or_activate_into_edit(granted)
     tx, _ = replay_tx("COMPANY_ALERT_RULE", "alert-rule-save:rule", c.RULE_EDIT, {}, granted=granted)
     with pytest.raises(FarmError) as error:
         tx.record(uuid4(), edit=True)
-    assert error.value.code == "SCOPE_FORBIDDEN" and c.RULE_EDIT in error.value.message
+    assert error.value.code == "SCOPE_FORBIDDEN" and "没有这项操作权限" in error.value.message
 
 
 def test_weather_config_write_routes_defer_to_configure_scope_guard_and_reads_stay_separate():

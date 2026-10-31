@@ -3,7 +3,7 @@ import { farmError } from './api/farm'
 
 export interface ActionPermission { code: string; label: string; group: string; delegable?: boolean; platform_only?: boolean; deprecated?: boolean }
 export interface PermissionGrant { permission_code: string; allowed: boolean }
-export interface PermissionState { version: number; grants: PermissionGrant[]; effective_permissions: string[] }
+export interface PermissionState { version: number; grants: PermissionGrant[]; effective_permissions: string[]; is_company_permission_owner?: boolean }
 export function samePermissionGrants(actual: unknown, expected: unknown): boolean {
   const normalize = (value: unknown) => {
     if (!Array.isArray(value)) return null

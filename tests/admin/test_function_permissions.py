@@ -8,6 +8,8 @@ from uuid import uuid4
 import pytest
 
 from huahai_iot_admin.function_permissions import (
+    NON_DELEGABLE,
+    PERMISSION_CATALOG,
     PERMISSION_CODES,
     ROLE_DEFAULTS,
     FunctionPermissionService,
@@ -118,6 +120,41 @@ def test_only_current_highest_company_or_platform_can_manage(setup):
     put(service, target="multi")
     with pytest.raises(MetadataRepositoryError):
         put(service, target="multi", org="org-b")
+
+
+def test_highest_company_ignores_old_screen_only_and_function_denials(setup):
+    repo, _, service = setup
+    person = user("highest-viewer", [SystemRole.VIEWER], ("org-a", "org-b"))
+    state = {"organization_id": "org-a", "surface_mode": "SCREEN_ONLY",
+             "is_company_permission_owner": True,
+             "grants": [{"permission_code": "gateway:update", "allowed": False}]}
+    result = service._project(person, state)
+    expected = {row["code"] for row in PERMISSION_CATALOG if not row["platform_only"]}
+    assert expected <= set(result["effective_permissions"])
+    assert result["surface_mode"] == "BACKEND_AND_SCREEN"
+    assert result["can_manage_permissions"] is True
+    other = service._project(person, {**state, "organization_id": "org-b",
+                                     "is_company_permission_owner": False})
+    assert other["surface_mode"] == "SCREEN_ONLY"
+    assert not other["can_manage_permissions"]
+
+
+def test_legacy_non_delegable_grants_cannot_create_a_company_manager(setup):
+    repo, _, service = setup
+    state = {"organization_id": "org-a", "surface_mode": "BACKEND_AND_SCREEN",
+             "is_company_permission_owner": False,
+             "grants": [{"permission_code": code, "allowed": True} for code in NON_DELEGABLE]}
+    assert not set(service._project(repo.users["viewer"], state)["effective_permissions"]) & NON_DELEGABLE
+
+
+def test_platform_admin_keeps_all_functions_despite_legacy_restrictions(setup):
+    repo, _, service = setup
+    state = {"organization_id": "org-a", "surface_mode": "SCREEN_ONLY",
+             "is_company_permission_owner": False,
+             "grants": [{"permission_code": code, "allowed": False} for code in PERMISSION_CODES]}
+    result = service._project(repo.users["platform"], state)
+    assert set(result["effective_permissions"]) == PERMISSION_CODES
+    assert result["surface_mode"] == "BACKEND_AND_SCREEN"
 
 
 def test_company_owner_can_manage_only_its_row_for_multicompany_worker(setup):

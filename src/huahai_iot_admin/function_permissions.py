@@ -1136,7 +1136,14 @@ class FunctionPermissionService:
                     allowed.add(code)
                 else:
                     allowed.discard(code)
-        if state["surface_mode"] == "SCREEN_ONLY" or surface == "SCREEN":
+        if owner:
+            allowed.update(item["code"] for item in PERMISSION_CATALOG if not item["platform_only"])
+        if SystemRole.PLATFORM_SUPER_ADMIN in user.roles:
+            allowed.update(PERMISSION_CODES)
+        if not owner and SystemRole.PLATFORM_SUPER_ADMIN not in user.roles:
+            allowed.difference_update(NON_DELEGABLE)
+        surface_mode = "BACKEND_AND_SCREEN" if owner or SystemRole.PLATFORM_SUPER_ADMIN in user.roles else state["surface_mode"]
+        if surface_mode == "SCREEN_ONLY" or surface == "SCREEN":
             allowed.intersection_update({"screen:read", "surface.screen.access"})
         org = state.get("organization_id")
         if org not in user.organization_scopes and SystemRole.PLATFORM_SUPER_ADMIN not in user.roles:
@@ -1144,6 +1151,7 @@ class FunctionPermissionService:
         return {
             **state,
             "is_company_permission_owner": owner,
+            "surface_mode": surface_mode,
             "can_manage_permissions": "iam:permissions:manage" in allowed
             and "surface.backend.access" in allowed,
             "effective_permissions": sorted(allowed),

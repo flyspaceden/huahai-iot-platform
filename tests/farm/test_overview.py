@@ -17,7 +17,7 @@ from huahai_iot_farm.repository import PageRows
 
 def test_new_actions_are_independent_and_list_boundaries_are_strict():
     assert {"members.responsibility_manage", "overview.configure"} <= PERMISSION_CODES
-    assert "members.responsibility_manage" not in OWNER_ONLY
+    assert "members.responsibility_manage" in OWNER_ONLY
     base = "/organizations/company"
     assert (
         route_permission(base + "/members/member/responsibilities", "PUT") == "members.responsibility_manage"
@@ -158,6 +158,7 @@ def test_discrepancy_count_explicitly_labels_own_or_authorized_records(reviewer)
         actor=uuid4(),
         visible_record_sql=lambda *_: ("TRUE", []),
         membership=lambda: {"is_reviewer": reviewer},
+        permissions=lambda: {"production.read", "records.review"},
         one=lambda *_: {"n": 0},
     )
     result = o._review(tx, {"production.read", "records.review"}, [uuid4()], False, [])

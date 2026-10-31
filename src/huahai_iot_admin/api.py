@@ -782,9 +782,12 @@ def create_admin_app(
         return permits_resource(user, organization_id) and (user.has_global_read_scope or organization_id in user.organization_scopes)
 
     def can_access_station(user: AdminUser, station: StationRecord) -> bool:
+        from .permission_context import has_company_full_access
+
         if not can_access_organization(user, station.organization_id):
             return False
-        return not user.has_station_scope_limit or station.station_id in user.station_scopes
+        return (has_company_full_access(user, station.organization_id)
+                or not user.has_station_scope_limit or station.station_id in user.station_scopes)
 
     def deny_scope(
         request: Request,
@@ -806,7 +809,9 @@ def create_admin_app(
         raise AdminApiError(403, "SCOPE_FORBIDDEN", "The resource is outside the assigned scope.")
 
     def require_iam_admin(request: Request, principal: Principal, *, action: str) -> None:
-        if principal.user.roles & {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}:
+        from .permission_context import has_function_grant
+
+        if has_function_grant(principal.user) or principal.user.roles & {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}:
             return
         record_event(
             request,

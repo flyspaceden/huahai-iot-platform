@@ -128,6 +128,11 @@ def effective_photo(row):
     return row
 
 
+def can_manage_records(tx):
+    # 此动作仅由最高身份派生，不能通过普通功能授权取得。
+    return bool(tx.membership().get("is_reviewer")) or "members.permission_manage" in tx.permissions()
+
+
 class Tx:
     def __init__(self, connection, actor=None, organization_id=None):
         self.connection, self.actor, self.org = connection, actor, organization_id
@@ -334,16 +339,14 @@ AS is_reviewer
                 (self.org, self.actor),
             )
             if not self.member:
-                if getattr(self, "platform_permission_admin", False) or (
-                    getattr(self, "owner_permission_admin", False) and self.is_company_permission_owner()
-                ):
+                if self.is_company_permission_owner():
                     self.member = {
                         "membership_id": None,
                         "organization_id": self.org,
                         "user_id": self.actor,
                         "role_code": "PERMISSION_OWNER",
                         "status": "ACTIVE",
-                        "scope_mode": "SCOPED",
+                        "scope_mode": "ALL_COMPANY",
                         "version": 0,
                         "is_reviewer": False,
                     }
@@ -352,7 +355,7 @@ AS is_reviewer
         return self.member
 
     def is_company_permission_owner(self):
-        if getattr(self, "platform_permission_admin", False):
+        if getattr(self, "platform_permission_admin", False) or getattr(self, "platform_super_admin", False):
             return True
         if not hasattr(self, "_company_owner"):
             if self.one("SELECT to_regprocedure('farm.current_actor_is_company_permission_owner()') AS fn")[
@@ -366,7 +369,7 @@ AS is_reviewer
         return self._company_owner
 
     def permissions(self):
-        from .permissions import NEW_ALERT_PERMISSIONS, OWNER_ONLY, baseline
+        from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
 
         allowed = baseline(self.membership()["role_code"])
         for grant in self.all(
@@ -380,26 +383,22 @@ AS is_reviewer
             else:
                 allowed.discard(grant["permission_code"])
         if self.is_company_permission_owner():
-            allowed.update(OWNER_ONLY | NEW_ALERT_PERMISSIONS | {"members.read", "iot.alerts.configure",
-                                        "iot.alerts.standard_configure", "iot.alerts.species_configure"})
+            return set(PERMISSION_CODES)
         else:
             allowed.difference_update(OWNER_ONLY)
-        from .permissions import NEW_REPORT_PERMISSIONS
-        if self.is_company_permission_owner():
-            allowed.update(NEW_REPORT_PERMISSIONS)
         # 共享阅读不从旧角色或手工override推断，由报告域与bootstrap按基地派生。
         allowed.difference_update({"reports.read", "lab.read"})
         return allowed
 
     def require(self, code):
         if code not in self.permissions():
-            fail("SCOPE_FORBIDDEN", "没有此功能动作权限: " + code, 403)
+            fail("SCOPE_FORBIDDEN", "当前账号没有这项操作权限，请联系公司最高负责人", 403)
 
     def admin(self, structure=False):
         self.membership()
 
     def _member_scope_sql(self, kind, alias):
-        if self.membership()["scope_mode"] == "ALL_COMPANY":
+        if self.is_company_permission_owner() or self.membership()["scope_mode"] == "ALL_COMPANY":
             return "TRUE", []
         # 每个范围必须尚有效；下级授权不会反向获得整个基地。
         options = [f"s.{kind}_id={alias}.{kind}_id"]
@@ -478,7 +477,7 @@ organization_id IS NOT DISTINCT FROM %s""",
         )
         if old:
             if not identity:
-                if route.startswith("review:") and not self.membership()["is_reviewer"]:
+                if route.startswith("review:") and not can_manage_records(self):
                     fail("SCOPE_FORBIDDEN", "复核职责已撤销，不能重放该公司复核操作", 403)
                 linked = self.all(
                     "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
@@ -741,7 +740,7 @@ AND b.record_id=%s"""
         if (
             edit
             and str(row["original_author_id"]) != str(self.actor)
-            and not self.membership()["is_reviewer"]
+            and not can_manage_records(self)
         ):
             fail("SCOPE_FORBIDDEN", "仅提交者或本公司复核负责人可更正或撤销", 403)
         if row["record_kind"] == "PHOTO":
@@ -887,9 +886,10 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                     )
                     tx = Tx(connection, actor, organization_id)
                     tx.platform_permission_admin = platform_permission_admin
+                    tx.platform_super_admin = platform_super_admin
                     tx.trusted_company_permission_owner = trusted_company_permission_owner
                     tx.owner_permission_admin = owner_permission_admin
-                    tx.iam_stations = iam_stations
+                    tx.iam_stations = None if organization_id and tx.is_company_permission_owner() else iam_stations
                     result = operation(tx)
                 return serializable(result)
             except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):

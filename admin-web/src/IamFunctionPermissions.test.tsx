@@ -3,7 +3,7 @@ import IamFunctionPermissions from './IamFunctionPermissions'
 vi.mock('./api', () => ({ adminApi: { mode: 'api' } }))
 const response = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } })
 afterEach(() => vi.unstubAllGlobals())
-it('按公司选择人员，保存大屏限制和具体动作且保留未编辑的禁止项', async () => {
+it.each([false, true])('按公司授权普通成员，最高身份只展示全部权限（最高=%s）', async highest => {
   const writes: Array<{ path: string; body: Record<string, unknown> }> = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.endsWith('/me')) return response({ roles: ['PLATFORM_SUPER_ADMIN'] })
@@ -13,7 +13,7 @@ it('按公司选择人员，保存大屏限制和具体动作且保留未编辑�
     if (path.includes('/function-users?')) return response({ items: [{ user_id: 'a', display_name: '张三', login_name: 'zhang', organization_scopes: ['company-a'], roles: ['VIEWER'] }] })
     if (path.endsWith('/permission-owners')) return response({ items: [] })
     if (path.includes('/users?')) return response([{ user_id: 'a', display_name: '张三', login_name: 'zhang', organization_scopes: ['company-a'], roles: ['VIEWER'] }, { user_id: 'b', display_name: '李四', login_name: 'li', organization_scopes: ['company-b'], roles: ['VIEWER'] }])
-    const state = { user_id: 'a', organization_id: 'company-a', version: 1, grants: [{ permission_code: 'telemetry:read', allowed: false }], effective_permissions: [], surface_mode: 'BACKEND_AND_SCREEN' }
+    const state = { user_id: 'a', organization_id: 'company-a', version: 1, grants: [{ permission_code: 'telemetry:read', allowed: false }], effective_permissions: [], surface_mode: 'BACKEND_AND_SCREEN', is_company_permission_owner: highest }
     if (init.method === 'PUT') { const body = JSON.parse(String(init.body)); writes.push({ path, body }); return response({ ...state, version: 2, grants: body.grants, surface_mode: body.surface_mode }) }
     return response(state)
   }))
@@ -23,6 +23,13 @@ it('按公司选择人员，保存大屏限制和具体动作且保留未编辑�
   expect(await screen.findByText('张三')).toBeVisible()
   expect(screen.queryByText('李四')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '查看功能权限' }))
+  if (highest) {
+    expect(await screen.findByText('本公司全部权限')).toBeVisible()
+    expect(screen.queryByLabelText('可进入的界面')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存功能权限' })).not.toBeInTheDocument()
+    expect(writes).toHaveLength(0)
+    return
+  }
   fireEvent.change(await screen.findByLabelText('可进入的界面'), { target: { value: 'SCREEN_ONLY' } })
   fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } })
   fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '仅调整本公司目标用户' } })

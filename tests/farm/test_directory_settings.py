@@ -22,7 +22,7 @@ def test_directory_update_cannot_be_delegated_or_denied_as_an_ordinary_action(hi
     ]
     effective = tx.permissions()
     assert ("company.directory.update" in effective) is highest
-    assert ("company.directory.read" in effective) is read_allowed
+    assert ("company.directory.read" in effective) is (highest or read_allowed)
     assert "company.directory.update" in OWNER_ONLY
     assert (
         next(row for row in PERMISSION_CATALOG if row["code"] == "company.directory.update")["delegable"]

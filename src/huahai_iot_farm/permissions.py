@@ -154,6 +154,8 @@ OWNER_ONLY = frozenset(
         "members.scope_manage",
         "members.reviewer_manage",
         "members.update",
+        "members.join_review",
+        "members.responsibility_manage",
         "company.directory.update",
     }
 )

@@ -8,13 +8,19 @@ from huahai_iot_farm.repository import FarmError
 def no_database():
     raise AssertionError("invalid requests must not connect")
 
-def test_iot_read_rejects_company_and_iam_scope_mismatch_before_query():
+def test_iot_read_rejects_company_mismatch_before_query_and_checks_highest_for_iam_limit(monkeypatch):
     reader = FarmIotReader(no_database)
     unit = {"organization_id": "a", "station_id": "s", "unit_id": "u"}
     with pytest.raises(FarmError, match="公司上下文"):
         reader({"user_id": "x"}, "b", unit, "snapshot", {})
+    checks = []
+    def check(_repo, actor, org, operation, **kwargs):
+        checks.append((actor, org, kwargs))
+        return False
+    monkeypatch.setattr("huahai_iot_admin.farm_read.PostgresFarmRepository.run", check)
     with pytest.raises(FarmError, match="后台基地"):
         reader({"user_id": "x", "iam_stations": []}, "a", unit, "snapshot", {})
+    assert checks == [("x", "a", {"read_only": True})]
 
 
 @pytest.mark.parametrize("params", [

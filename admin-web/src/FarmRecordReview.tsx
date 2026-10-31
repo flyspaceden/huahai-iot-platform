@@ -53,7 +53,7 @@ function RecordReview({ client, company, userId, record, allowed, onSaved, onRef
       if (!alive.current || permission !== authority.current) return
       if (bootstrap.organization?.organization_id !== company || bootstrap.member?.user_id !== userId) throw new Error('登录身份已变化，请恢复原账号后核对本次复核。')
       if (bootstrap.organization?.organization_id !== company || !Array.isArray(bootstrap.member?.permissions) || typeof bootstrap.member.is_reviewer !== 'boolean') throw new Error('复核权限尚未完整读取，请重试。')
-      const granted = bootstrap.member.is_reviewer && bootstrap.member.permissions.includes('records.review'); authority.current++; setAccess(granted)
+      const granted = Boolean((bootstrap.member.is_reviewer || bootstrap.member.is_company_permission_owner) && bootstrap.member.permissions.includes('records.review')); authority.current++; setAccess(granted)
       if (!granted) setError('当前账号没有事后复核权限，原内容已保留。')
     } catch (failure) { if (alive.current && permission === authority.current) setError(farmError(failure)) }
     finally { if (alive.current) setChecking(false) }

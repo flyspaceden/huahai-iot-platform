@@ -149,7 +149,7 @@ def install_screen_routes(
         return principal, roles
 
     def visible(user, roles, station, *, write=False, organizations=None):
-        from .permission_context import permits_resource
+        from .permission_context import has_company_full_access, permits_resource
 
         if not permits_resource(user, station.organization_id):
             return False
@@ -171,7 +171,7 @@ def install_screen_routes(
         ):
             return False
         restricted = getattr(user, "has_station_scope_limit", bool(user.station_scopes or station_expiry))
-        return not restricted or (
+        return has_company_full_access(user, station.organization_id) or not restricted or (
             station.station_id in user.station_scopes
             and station_expiry.get(station.station_id, now() + timedelta(days=1)) > now()
         )

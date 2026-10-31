@@ -347,10 +347,7 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
                 actor,
                 organization_id,
                 lambda tx: tx.all(
-                    "SELECT m.user_id FROM farm.company_memberships m "
-                    "JOIN farm.business_users b USING(user_id) WHERE m.organization_id=%s "
-                    "AND m.status='ACTIVE' AND b.status='ACTIVE' ORDER BY m.user_id",
-                    (organization_id,),
+                    "SELECT user_id FROM farm.alert_notification_candidates()",
                 ),
             )
             box_attempted = 0

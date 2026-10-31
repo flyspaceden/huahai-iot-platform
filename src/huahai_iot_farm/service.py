@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from . import formulas, production, warehouse
 from . import models as m
 from .local_fixture import LOCAL_PROFILES
-from .repository import fail
+from .repository import can_manage_records, fail
 
 
 def _lab_settings_bridge(tail):
@@ -445,7 +445,7 @@ DESC,e.event_type""",
 reviewed_at DESC""",
             (tx.org, revision["revision_id"]),
         )
-        can_edit = str(record["original_author_id"]) == str(tx.actor) or tx.membership()["is_reviewer"]
+        can_edit = str(record["original_author_id"]) == str(tx.actor) or can_manage_records(tx)
         from .permissions import business_permission
 
         permissions = tx.permissions()
@@ -459,7 +459,7 @@ reviewed_at DESC""",
             and "records." + action.lower() in permissions
         ]
         if (
-            tx.membership()["is_reviewer"]
+            can_manage_records(tx)
             and revision["review_requirement"] == "REQUIRED"
             and can_write_kind
             and "records.review" in permissions
@@ -762,7 +762,7 @@ USING(cycle_id) WHERE p.revision_id=%s""",
     def review(self, tx, record_id, body):
         def apply():
             tx.require("records.review")
-            if not tx.membership()["is_reviewer"]:
+            if not can_manage_records(tx):
                 fail("SCOPE_FORBIDDEN", "仅公司指定负责人可复核", 403)
             record = tx.record(record_id, True)
             from .permissions import business_permission

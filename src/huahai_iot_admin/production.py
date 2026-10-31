@@ -122,7 +122,7 @@ def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -
                 content={
                     "error": {
                         "reason_code": "ADMIN_CAPABILITY_DISABLED",
-                        "message": f"Production capability {capability} is not enabled.",
+                        "message": "此项功能尚未启用，请联系平台管理员。",
                     },
                     "trace_id": trace_id,
                 },

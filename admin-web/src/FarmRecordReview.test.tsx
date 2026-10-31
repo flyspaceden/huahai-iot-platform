@@ -67,10 +67,10 @@ it('选择结论即锁住详情关闭，失权仍保留只读内容，可明确�
   fireEvent.click(screen.getByRole('button', { name: '清空复核内容' })); expect(pending).toHaveBeenLastCalledWith(false); expect(client.request).not.toHaveBeenCalled()
 })
 
-it('未知复核后403保留原版本原命令，非原账号或非指定负责人不能恢复，恢复后重试原请求', async () => {
-  let attempts = 0, actor = 'actor-b', isReviewer = true
+it.each([false, true])('未知复核保留原命令，指定负责人或最高身份恢复后重试（最高=%s）', async highest => {
+  let attempts = 0, actor = 'actor-b', isReviewer = true, isHighest = false
   const request = vi.fn().mockImplementation(async (path: string, _method?: string, _body?: unknown) => {
-    if (path.endsWith('/bootstrap')) return { organization: { organization_id: 'A' }, member: { user_id: actor, permissions: ['records.review'], is_reviewer: isReviewer } }
+    if (path.endsWith('/bootstrap')) return { organization: { organization_id: 'A' }, member: { user_id: actor, permissions: ['records.review'], is_reviewer: isReviewer, is_company_permission_owner: isHighest } }
     if (++attempts === 1) throw new FarmRequestError('NETWORK_UNAVAILABLE', '断线')
     if (attempts === 2) throw new FarmRequestError('HTTP_403', '权限已撤销', 403)
     return receipt
@@ -78,7 +78,7 @@ it('未知复核后403保留原版本原命令，非原账号或非指定负责�
   render(<FarmRecordReview userId="actor-a" client={clientFor(request)} company="A" record={record} allowed />); choose(); submit(); fireEvent.click(await screen.findByRole('button', { name: '用原操作重试复核' })); await screen.findByRole('button', { name: '重新读取复核权限' })
   expect(screen.getByRole('button', { name: '清空复核内容' })).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: '重新读取复核权限' })); await screen.findByText('登录身份已变化，请恢复原账号后核对本次复核。')
   actor = 'actor-a'; isReviewer = false; fireEvent.click(screen.getByRole('button', { name: '重新读取复核权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '重新读取复核权限' })).toBeEnabled()); expect(screen.getByRole('button', { name: '用原操作重试复核' })).toBeDisabled()
-  isReviewer = true; fireEvent.click(screen.getByRole('button', { name: '重新读取复核权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '用原操作重试复核' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '用原操作重试复核' })); await screen.findByText('已复核无误。')
+  isReviewer = !highest; isHighest = highest; fireEvent.click(screen.getByRole('button', { name: '重新读取复核权限' })); await waitFor(() => expect(screen.getByRole('button', { name: '用原操作重试复核' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '用原操作重试复核' })); await screen.findByText('已复核无误。')
   const writes = request.mock.calls.filter(([path]) => path.endsWith('/reviews')); expect(writes).toHaveLength(3); expect(writes[0][2]).toEqual(writes[1][2]); expect(writes[0][2]).toEqual(writes[2][2])
 })
 

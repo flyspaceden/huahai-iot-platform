@@ -72,6 +72,23 @@ def has_function_grant(user, organization_id=None):
         state = context.service.require(user, context.code, organization_id, surface=context.surface)
     except MetadataRepositoryError:
         return False
-    return any(
+    highest = bool(state.get("is_company_permission_owner")) or any(
+        row.get("is_company_permission_owner") and context.code in row.get("effective_permissions", [])
+        for row in state.get("organization_permissions", [])
+    )
+    return highest or any(
         item["permission_code"] == context.code and item["allowed"] for item in state.get("grants", [])
     )
+
+
+def has_company_full_access(user, organization_id):
+    context = current_function_context.get()
+    if context is None or context.user_id != user.user_id:
+        return False
+    try:
+        state = context.service.require(user, context.code, str(organization_id), surface=context.surface)
+    except MetadataRepositoryError:
+        return False
+    return bool(state.get("is_company_permission_owner")) or "PLATFORM_SUPER_ADMIN" in {
+        role.value for role in user.roles
+    }

@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from huahai_iot_farm.iot_history import read_history
-from huahai_iot_farm.repository import FarmError
+from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
 
 from .farm_water_monitor_read import read_water_monitor
 
@@ -49,7 +49,11 @@ class FarmIotReader:
         station_id = unit["station_id"] if unit else params.get("station_id")
         scopes = actor.get("iam_stations")
         if scopes is not None and str(station_id) not in scopes:
-            raise FarmError("SCOPE_FORBIDDEN", "不在后台基地授权范围", 403)
+            highest = PostgresFarmRepository(self.connect_factory).run(
+                actor["user_id"], organization_id, lambda tx: tx.is_company_permission_owner(), read_only=True
+            )
+            if not highest:
+                raise FarmError("SCOPE_FORBIDDEN", "不在后台基地授权范围", 403)
         if kind in {"water_monitor", "station_water_monitor"}:
             return read_water_monitor(self.connect_factory, actor, organization_id, unit, params)
         now = datetime.now(UTC)

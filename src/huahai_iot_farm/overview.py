@@ -13,7 +13,7 @@ from pydantic import Field, field_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
-from .repository import fail, items, serializable
+from .repository import can_manage_records, fail, items, serializable
 
 
 def get_metric(code):
@@ -425,7 +425,7 @@ def read(
             "selected_unit_count": len(selected_by_id),
             "returned_unit_count": len(rows),
             "complete": True,
-            "company_wide": tx.membership()["scope_mode"] == "ALL_COMPANY"
+            "company_wide": ("members.permission_manage" in permissions or tx.membership()["scope_mode"] == "ALL_COMPANY")
             and getattr(tx, "iam_stations", None) is None,
         },
         "modules": modules,
@@ -567,7 +567,7 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None
     if not permissions & {"production.read", "inventory.read", "photos.read"}:
         return unavailable(pending_count=None, discrepancy_count=None)
     acl, params = tx.visible_record_sql("b")
-    reviewer = tx.membership()["is_reviewer"]
+    reviewer = can_manage_records(tx)
     # VOID没有新的typed行，按保留的原修订关联原塘/仓，仍复验整条记录的现授权。
     selection = """(%s OR EXISTS(SELECT 1 FROM farm.production_record_locations sl
  JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
