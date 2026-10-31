@@ -24,7 +24,7 @@ def rehearsal_dsns():
     settings = [conninfo_to_dict(dsn) for dsn in dsns]
     for setting in settings:
         assert setting.get("host") == "127.0.0.1", "必须使用本机临时审计库"
-        assert setting.get("port") == "55461", "必须使用本地隔离PostgreSQL端口"
+        assert setting.get("port") == os.environ.get("HUAI_FARM_REHEARSAL_PORT", "55461"), "必须使用显式本地隔离PostgreSQL端口"
         assert setting.get("dbname", "").startswith("huahai_farm_audit_"), "禁止访问日常联调库"
     assert settings[0]["dbname"] == settings[1]["dbname"], "两种身份必须连接同一临时审计库"
     return dsns

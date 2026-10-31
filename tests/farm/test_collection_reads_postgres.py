@@ -31,7 +31,7 @@ def reads_scene(request):
     return scene
 
 
-def store(scene, when, value, *, binding=1):
+def store(scene, when, value, *, binding=1, metric_reference=None):
     gateway = scene.gateways[0]
     config = scene.payloads[gateway]["config"]
     device, event = config["devices"][0], str(uuid4())
@@ -56,6 +56,8 @@ def store(scene, when, value, *, binding=1):
         "source_type": "DEVICE",
         "interval_seconds": 30,
     }
+    if metric_reference is not None:
+        frozen.update(metric_reference)
     scene.sql(
         "INSERT INTO iot.channel_ingest(event_id,gateway_id,station_id,message_id,payload_hash,"
         "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state,stored_at) "

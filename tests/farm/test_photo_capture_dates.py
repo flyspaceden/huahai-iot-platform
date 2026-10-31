@@ -36,7 +36,8 @@ def scene(tmp_path):
             assert info["dbname"].startswith("huahai_farm_audit_")
         else:
             assert info["dbname"] == "huahai_farm_local_20261015"
-        assert info["host"] == "127.0.0.1" and info["port"] == "55461"
+        expected_port = os.environ.get("HUAI_FARM_REHEARSAL_PORT", "55461") if rehearsal_owner else "55461"
+        assert info["host"] == "127.0.0.1" and info["port"] == expected_port
     assert conninfo_to_dict(owner)["dbname"] == conninfo_to_dict(runtime)["dbname"]
     assert conninfo_to_dict(runtime)["user"] == "huahai_farm_runtime"
     ids = {key: str(uuid4()) for key in ["org", "user", "peer", "a", "b", "ga", "gb", "ua", "ub", "species"]}
