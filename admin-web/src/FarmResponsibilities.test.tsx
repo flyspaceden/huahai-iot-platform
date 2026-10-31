@@ -146,7 +146,7 @@ it('未知分配失权不丢UUID或解除父锁，恢复权限后原操作可重
   fireEvent.click(await screen.findByRole('button', { name: '用原操作重试分配' }))
   await screen.findByText('负责单元已保存。')
   expect(request.mock.calls[4][2]).toEqual(original)
-  expect(callback).toHaveBeenLastCalledWith(false)
+  await waitFor(() => expect(callback).toHaveBeenLastCalledWith(false))
 })
 
 it('未知分配重试失权仍锁原操作，恢复入口拒绝其他账号后可用同账号恢复并重放', async () => {
