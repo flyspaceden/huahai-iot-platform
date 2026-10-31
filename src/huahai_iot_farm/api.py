@@ -41,7 +41,7 @@ from . import (
     weather,
 )
 from . import models as m
-from .repository import can_manage_records, FarmError, authorize_command_receipt, digest, fail, items, serializable
+from .repository import can_manage_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
 from .service import FarmService
 
 PREFIX = "/api/iot/farm/v1"
@@ -2012,13 +2012,16 @@ unit_id=%s AND valid_until IS NULL""",
                     },
                 )
                 photos = tx.all(
-                    """SELECT p.* FROM farm.photo_records p JOIN farm.photo_assignment_revisions a ON
-a.assignment_id=p.current_assignment_id WHERE p.organization_id=%s AND a.state='UNASSIGNED'
-AND a.method='AUTO'""",
+                    """SELECT p.*,c.effective_capture_at,c.time_basis,c.location_override
+FROM farm.photo_records p JOIN farm.business_records b USING(record_id)
+JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
+JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
+JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.state='UNASSIGNED' AND a.method='AUTO'""",
                     (tx.org,),
                 )
                 for photo in photos:
-                    media.assign(tx, photo)
+                    media.assign(tx, effective_photo(photo))
                 return row
 
             return tx.command(f"geometry:{unit_id}", body, create)
