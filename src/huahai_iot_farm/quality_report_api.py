@@ -1,15 +1,17 @@
 """独立必要目录、报告汇总和机构资料API；不开放通用原始资料读取。"""
 
+from copy import deepcopy
 from datetime import date
 from uuid import UUID, uuid4
 
 from fastapi import Request
 from pydantic import ValidationError
 
+from . import lab_external_settings
 from . import quality_report_models as q
 from . import quality_reports as reports
 from .lab_models import LabSaveV2
-from .repository import fail
+from .repository import FarmError, fail, serializable
 
 ORG = "/organizations/{organization_id}"
 
@@ -17,7 +19,9 @@ ORG = "/organizations/{organization_id}"
 def validation_fields(path, body, errors):
     """只翻译本报告域；不传播原始input/ctx，也不改变旧上传协议的报错。"""
     tail = path.split("/organizations/", 1)[-1].split("/", 1)[-1].split("/", 1)[0]
-    report_path = tail.startswith("quality-report") or tail in {"lab-documents", "report-standards"}
+    report_path = tail.startswith("quality-report") or tail in {
+        "lab-documents", "lab-external-settings", "report-standards"
+    }
     lab_upload = tail == "media" and isinstance(body, dict) and body.get("purpose") == "LAB_REPORT"
     if not report_path and not lab_upload:
         return None
@@ -61,6 +65,18 @@ def validation_fields(path, body, errors):
 
 
 def install(router, run, service):
+    @router.get(ORG + "/lab-external-settings")
+    def lab_external_read(request: Request, organization_id: UUID):
+        return run(request, organization_id, lab_external_settings.read)
+
+    @router.post(ORG + "/lab-external-settings")
+    def lab_external_save(request: Request, organization_id: UUID, body: lab_external_settings.SettingsSave):
+        return run(request, organization_id, lambda tx: lab_external_settings.save(tx, body), write=True)
+
+    @router.get(ORG + "/lab-external-settings/receipts/{command_id}")
+    def lab_external_receipt(request: Request, organization_id: UUID, command_id: UUID):
+        return run(request, organization_id, lambda tx: lab_external_settings.read_receipt(tx, command_id))
+
     @router.get(ORG + "/quality-report-options")
     def options(request: Request, organization_id: UUID):
         return run(request, organization_id, reports.options)
@@ -184,15 +200,132 @@ def install(router, run, service):
     def lab_list(request: Request, organization_id: UUID):
         return run(request, organization_id, lambda tx: reports.list_lab(tx, request.query_params))
 
+    def candidate_read(request, organization_id, read_value, job_from):
+        """原件在事务外重读；返回前重新鉴权并比对当前来源。"""
+        from . import lab_candidate_access, lab_dispatch_results, lab_documents
+        from .lab_models import SourceEvidence
+
+        def snapshot(tx, value):
+            exposed = job_from(value)
+            if not exposed or not exposed.get("is_current_source"):
+                return None
+            try:
+                job = lab_documents._job(tx, exposed["job_id"])
+                document = lab_documents._document(tx, job["document_id"])
+                lab_documents._current_source(tx, document, job)
+                asset = lab_documents._asset(tx, job["source_asset_id"], current_asset=job["source_asset_id"])
+                seal = SourceEvidence.model_validate(lab_documents._seal(asset, job.get("source_evidence")))
+            except (FarmError, ValueError, KeyError, TypeError):
+                return None
+            return serializable({
+                "job_id": str(job["job_id"]), "document_id": str(job["document_id"]),
+                "document_version": document["current_version"], "seal": seal.model_dump(mode="json"),
+                "source_generation": str(job["source_generation"]),
+                "extractor_profile": job["extractor_profile"],
+                "status": job.get("status"), "phase": job.get("phase"),
+                "target_version": job.get("target_version"), "updated_at": job.get("updated_at"),
+                "extraction_result": deepcopy(job.get("extraction_result")),
+                "receipt": lab_dispatch_results.read(tx, job["job_id"]),
+            })
+
+        actor = service.context(request, organization_id)
+        initial = service.run(actor, organization_id, lambda tx: snapshot(tx, read_value(tx)))
+        proof = None
+        if initial:
+            seal = SourceEvidence.model_validate(initial["seal"])
+            if service.lab_dispatch_receipts:
+                proof = lab_candidate_access.verified_candidates(
+                    service.private_storage_root, seal, initial["receipt"],
+                )
+            else:
+                proof = lab_candidate_access.local_candidates(service.private_storage_root, seal)
+
+        def finish(tx):
+            value = read_value(tx)
+            exposed = job_from(value)
+            if not exposed:
+                return value
+            old_candidates = exposed.get("candidates") or []
+            old_issues = exposed.get("issues") or []
+            current = snapshot(tx, value)
+            result = current.get("extraction_result") if current else None
+            original = (result or {}).get("candidates", []) if current else old_candidates
+            changed = initial is not None and current is not None and current != initial
+            valid = (initial is not None and current == initial and proof is not None
+                     and lab_candidate_access.source_unchanged(
+                         service.private_storage_root, SourceEvidence.model_validate(current["seal"])))
+            local = proof["candidates"] if valid else []
+            # 未执行模型时仍提供原件重提取的本地文字；不信任数据库候选的来源声明。
+            exposed["candidates"] = deepcopy(local)
+            delay_warning = "原文读取等待较久，请管理员检查资料处理服务和识别配置，也可按原件填写"
+            exposed["issues"] = list(proof["issues"]) if valid else []
+            if delay_warning in old_issues and delay_warning not in exposed["issues"]:
+                exposed["issues"].append(delay_warning)
+            # 只公开当前公司同原件的固定状态，不返回其他资料或依赖候选自述。
+            guarded_job = lab_documents._job(tx, exposed["job_id"])
+            guard = lab_documents.source_guard_state(tx, guarded_job["source_sha256"])
+            guard_messages = {
+                "UNKNOWN_STOP": "原件图片提取结果尚未确认，未重复发送；请先核对原件",
+                "VERIFICATION_WAIT": "原件图片识别结果暂无法核验，未重复发送；请先核对原件",
+            }
+            if guard in guard_messages:
+                exposed["issues"].append(guard_messages[guard])
+            receipt = current.get("receipt") if current else None
+            refresh = changed and receipt is not None and receipt["outcome"] in {"SUCCEEDED", "IN_FLIGHT"}
+            if receipt:
+                if valid and receipt["outcome"] in {"SUCCEEDED", "IN_FLIGHT"}:
+                    from .lab_field_extraction import NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE
+
+                    obsolete = {VISUAL_PENDING_ISSUE}
+                    if local or receipt["outcome"] == "IN_FLIGHT":
+                        obsolete.add(NO_LOCAL_FIELDS_ISSUE)
+                    exposed["issues"] = [item for item in exposed["issues"]
+                                         if not isinstance(item, str) or item not in obsolete]
+                checked = valid and not proof.get("has_visual") and receipt["outcome"] == "SUCCEEDED"
+                exposed["model_state"] = (
+                    "REFRESH_REQUIRED" if refresh else "READY" if checked else "PROCESSING"
+                    if receipt["outcome"] == "IN_FLIGHT" else "UNKNOWN"
+                )
+                if exposed.get("error_code") in {
+                    "EGRESS_WAIT", "PREFLIGHT_WAIT", "CACHED_WAIT",
+                    "VERIFICATION_WAIT", "LOCAL_EVIDENCE_WAIT", "DISPATCH_PREPARE_WAIT",
+                }:
+                    exposed.update(error_code=None, error="")
+                if checked and exposed.get("status") in {"PENDING", "RUNNING"}:
+                    exposed["phase"] = "APPLY_READY"
+                if receipt["outcome"] == "IN_FLIGHT":
+                    exposed["phase"] = "EVIDENCE_READY"
+                elif receipt["outcome"] == "UNKNOWN":
+                    exposed["issues"].append("原件图片识别结果尚未确认，未重复发送；请先核对原件")
+                elif not checked and not refresh:
+                    exposed["issues"].append("原件图片识别结果暂无法核验，未重复发送；请先核对原件")
+            if valid and proof.get("has_visual") is True and not (
+                receipt and receipt["outcome"] == "IN_FLIGHT"
+            ):
+                exposed["issues"].append("图片内容暂不能核对，可尝试拆分原件或手工填写")
+            if not refresh and (not valid or any(row not in local for row in original)):
+                exposed["issues"].append("部分原文候选暂无法从原件核对，可尝试拆分原件或手工填写")
+            if current and not receipt and exposed.get("status") == "PENDING":
+                waiting = lab_dispatch_results.preparation(tx, exposed["job_id"])
+                if waiting:
+                    exposed.update(error_code="DISPATCH_PREPARE_WAIT", error=waiting["safe_message"])
+            return value
+
+        return run(request, organization_id, finish)
+
     @router.get(ORG + "/lab-documents/{document_id}")
     def lab_get(request: Request, organization_id: UUID, document_id: UUID):
-        return run(request, organization_id, lambda tx: reports.lab_detail(tx, document_id))
+        return candidate_read(request, organization_id, lambda tx: reports.lab_detail(tx, document_id),
+                              lambda value: value.get("extraction_job"))
 
     @router.get(ORG + "/lab-documents/{document_id}/versions/{version}")
     def lab_history(request: Request, organization_id: UUID, document_id: UUID, version: int):
         if version < 1:
             fail("VALIDATION_FAILED", "资料版本无效", 422)
-        return run(request, organization_id, lambda tx: reports.lab_detail(tx, document_id, version))
+        return candidate_read(
+            request, organization_id, lambda tx: reports.lab_detail(tx, document_id, version),
+            lambda value: value.get("extraction_job"),
+        )
 
     @router.post(ORG + "/lab-documents")
     def lab_create(request: Request, organization_id: UUID, body: LabSaveV2 | q.LabSave):
@@ -209,25 +342,54 @@ def install(router, run, service):
             return run(
                 request, organization_id, lambda tx: reports.save_lab(tx, body, document_id), True, status
             )
-        from . import lab_document_worker, lab_documents, lab_source
+        from . import (
+            lab_candidate_access,
+            lab_dispatch_results,
+            lab_document_worker,
+            lab_documents,
+            lab_source,
+        )
 
         actor = service.context(request, organization_id, write=True)
-        prepared = service.run(actor, organization_id, lambda tx: lab_source.prepare(tx, body, document_id))
+        def prepare(tx):
+            result = lab_source.prepare(tx, body, document_id)
+            if not result.get("replayed") and any(row.candidate_id for row in body.samples):
+                result["receipt"] = lab_dispatch_results.for_document(tx, document_id, body.asset_id)
+            return result
+
+        prepared = service.run(actor, organization_id, prepare)
         seal = lab_source.materialize(service.private_storage_root, prepared)
-        return run(
-            request, organization_id,
-            lambda tx: lab_documents.save_v2(
+        local_proof = None
+        if any(row.candidate_id for row in body.samples) and not prepared.get("replayed"):
+            if service.lab_dispatch_receipts:
+                local_proof = lab_candidate_access.verified_candidates(
+                    service.private_storage_root, seal, prepared.get("receipt"),
+                )
+            else:
+                local_proof = lab_candidate_access.local_candidates(service.private_storage_root, seal)
+
+        def save(tx):
+            if (local_proof is not None
+                    and not lab_candidate_access.source_unchanged(service.private_storage_root, seal)):
+                fail("VERSION_CONFLICT", "原件已变化，请重新读取并核对", 409)
+            return lab_documents.save_v2(
                 tx, body, document_id, source_evidence=seal,
                 extractor_profile=(prepared.get("extractor_profile")
                                    or lab_document_worker.extractor_profile(service)),
-            ), True, status,
+                local_candidate_proof=local_proof,
+            )
+
+        return run(
+            request, organization_id, save, True, status,
         )
 
     @router.get(ORG + "/lab-extraction-jobs/{job_id}")
     def lab_extraction(request: Request, organization_id: UUID, job_id: UUID):
         from .lab_documents import read_extraction_job
 
-        return run(request, organization_id, lambda tx: read_extraction_job(tx, job_id))
+        return candidate_read(
+            request, organization_id, lambda tx: read_extraction_job(tx, job_id), lambda value: value
+        )
 
     @router.get(ORG + "/report-standards")
     def standards(request: Request, organization_id: UUID):

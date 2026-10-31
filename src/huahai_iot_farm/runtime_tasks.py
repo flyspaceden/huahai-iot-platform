@@ -113,7 +113,7 @@ def refresh_weather_once(service, actor, company_id, station_id, *, interval_sec
 def incomplete(result):
     return (
         result.get("status") in {"PENDING", "FETCHING", "FAILED", "STALE"}
-        or result.get("state") == "NOT_CONFIGURED"
+        or result.get("state") in {"NOT_CONFIGURED", "PREFLIGHT_WAIT"}
     )
 
 

@@ -23,6 +23,7 @@ class MemoryTx(Tx):
     def __init__(self):
         super().__init__(None, uuid4(), uuid4())
         self.docs, self.versions, self.samples, self.jobs, self.assets, self.receipts = {}, {}, {}, {}, {}, {}
+        self.verifications = {}
         self.grants, self.read_bases, self.write_units = {"lab.edit"}, set(), set()
         self.units, self.batches = {}, {}
         self.now, self.locks, self.write_checks, self.updates = datetime.now(UTC), [], [], []
@@ -37,6 +38,13 @@ class MemoryTx(Tx):
     def permissions(self):
         self.membership()
         return set(self.grants)
+
+    def fake_local_verification(self, job_id):
+        job = self.jobs[str(job_id)]
+        self.verifications[str(job_id)] = {
+            "source_sha256": job["source_sha256"], "model_result": copy.deepcopy(job["model_result"]),
+            "evidence_sha256": job["source_evidence"]["evidence_sha256"], "version": "LAB_LOCAL_VERIFY_V1",
+        }
 
     def require(self, code):
         if code not in self.permissions():
@@ -203,6 +211,14 @@ class MemoryTx(Tx):
             return {"source_evidence": copy.deepcopy(found[-1]["source_evidence"])} if found else None
         if tag == "job":
             return self._owned(self.jobs.get(str(params[1])))
+        if tag == "candidate_job":
+            return next((copy.deepcopy(job) for job in self.jobs.values()
+                         if str(job["organization_id"]) == str(params[0])
+                         and str(job["document_id"]) == str(params[1])
+                         and str(job["source_generation"]) == str(params[2])
+                         and job["extractor_profile"] == params[3]
+                         and str(job["source_asset_id"]) == str(params[4])
+                         and job["source_sha256"] == params[5] and job["status"] != "STALE"), None)
         if tag == "retarget_job":
             job = self.jobs[str(params[-1])]
             had_evidence = bool(job["source_evidence"])
@@ -219,9 +235,29 @@ class MemoryTx(Tx):
                     copy.deepcopy(j)
                     for j in self.jobs.values()
                     if str(j["organization_id"]) == str(params[0])
-                    and (len(params) == 1 or str(j["job_id"]) == str(params[1]))
+                    and (len(params) == 2 or str(j["job_id"]) == str(params[2]))
                     and (j["status"] == "PENDING" or j["status"] == "RUNNING" and j["lease_until"] < self.now)
+                    and (j.get("preflight_retry_at") is None or j["preflight_retry_at"] <= self.now)
+                    and (getattr(self, "lab_dispatch_receipts", False) or j["extractor_profile"] == params[1]
+                         or j["phase"] == "APPLY_READY" and j.get("extraction_result") is not None
+                         or j.get("model_result") is not None and (
+                             j.get("model_attempted_at") is not None
+                             or j.get("model_reference_job_id") is not None))
                 ),
+                None,
+            )
+        if tag == "waiting_preflight":
+            return next(
+                ({"found": 1} for j in self.jobs.values()
+                 if str(j["organization_id"]) == str(params[0]) and j["status"] == "PENDING"
+                 and j.get("error_code") in {"PREFLIGHT_WAIT", "CACHED_WAIT", "VERIFICATION_WAIT",
+                                             "LOCAL_EVIDENCE_WAIT", "EGRESS_WAIT"}
+                 and j.get("preflight_retry_at") is not None and j["preflight_retry_at"] > self.now
+                 and (j["extractor_profile"] == params[1]
+                      or j["phase"] == "APPLY_READY" and j.get("extraction_result") is not None
+                      or j.get("model_result") is not None and (
+                          j.get("model_attempted_at") is not None
+                          or j.get("model_reference_job_id") is not None))),
                 None,
             )
         if tag in {"claim_job", "renew_job"}:
@@ -232,11 +268,25 @@ class MemoryTx(Tx):
                     lease_token=params[0],
                     lease_owner=params[1],
                     attempts=job["attempts"] + 1,
+                    preflight_failures=job.get("preflight_failures", 0) + params[2],
                 )
+                if job.get("error_code") in {"PREFLIGHT_WAIT", "CACHED_WAIT", "VERIFICATION_WAIT",
+                                             "LOCAL_EVIDENCE_WAIT", "EGRESS_WAIT"}:
+                    job.update(error="", error_code=None)
+                job["preflight_retry_at"] = None
             interval = re.search(r"interval '(\d+) seconds'", sql)
             assert interval, "lease duration must come from actual SQL"
             job["lease_until"] = self.now + timedelta(seconds=int(interval[1]))
             return copy.deepcopy(job)
+        if tag == "unknown_source_attempt":
+            rows = []
+            for job in self.jobs.values():
+                if (str(job["organization_id"]) != str(params[0]) or job["source_sha256"] != params[1]
+                        or job["model_attempted_at"] is None):
+                    continue
+                decision = "UNKNOWN_STOP" if job["model_result"] is None else "VERIFICATION_WAIT"
+                rows.append({"decision": decision})
+            return next((row for row in rows if row["decision"] == "UNKNOWN_STOP"), rows[0] if rows else None)
         if tag == "previous_model":
             return next(
                 (
@@ -319,6 +369,15 @@ class MemoryTx(Tx):
             )
         elif tag == "store_model":
             job["model_result"] = unpack(params[0])
+        elif tag == "defer_preflight":
+            job.update(status="PENDING", lease_token=None, lease_owner=None, lease_until=None,
+                       preflight_failures=job.get("preflight_failures", 0) + 1,
+                       preflight_retry_at=self.now + timedelta(seconds=d.PREFLIGHT_RETRY_SECONDS),
+                       error_code=params[0], error=params[1])
+        elif tag == "defer_cached":
+            job.update(status="PENDING", lease_token=None, lease_owner=None, lease_until=None,
+                       preflight_retry_at=self.now + timedelta(seconds=d.PREFLIGHT_RETRY_SECONDS),
+                       error_code=params[0], error=params[1])
         elif tag == "store_extraction":
             job.update(extraction_result=unpack(params[0]), phase="APPLY_READY")
         elif tag == "store_source_evidence":

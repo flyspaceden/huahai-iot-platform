@@ -46,9 +46,10 @@ _worker(sys.argv[2], sys.argv[3])
 
 
 class PageRenderError(ValueError):
-    def __init__(self, message):
+    def __init__(self, message, *, retryable=False):
         super().__init__(message)
         self.attempt_started = False
+        self.retryable = retryable
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,7 @@ def _read_source(path, source):
                 raise PageRenderError("原件大小已变化，请重新核对原件")
             raw = handle.read(MAX_BYTES + 1)
     except OSError as error:
-        raise PageRenderError("原件暂不可读取，请保留资料后重试") from error
+        raise PageRenderError("原件暂不可读取，请保留资料后重试", retryable=True) from error
     if len(raw) != source["byte_size"] or hashlib.sha256(raw).hexdigest() != source["sha256"]:
         raise PageRenderError("原件指纹已变化，本次未发送图片")
     return raw
@@ -109,12 +110,21 @@ def _read_source(path, source):
 
 def render_visual_pages(path: Path, evidence: dict) -> tuple[VisualPage, ...]:
     """证据由服务器私有证据层提供；子进程只收到已核对字节和物理页序。"""
-    source, selected = _plan(evidence)
+    source, _ = _plan(evidence)
     raw = _read_source(path, source)
+    return render_visual_bytes(raw, evidence)
+
+
+def render_visual_bytes(raw: bytes, evidence: dict) -> tuple[VisualPage, ...]:
+    """独立出口使用已交接的固定字节，准备与发送之间不再读取原件路径。"""
+    source, selected = _plan(evidence)
+    if (type(raw) is not bytes or len(raw) != source["byte_size"]
+            or hashlib.sha256(raw).hexdigest() != source["sha256"]):
+        raise PageRenderError("原件副本与受理记录不一致，本次未发送图片")
     if not selected:
         return ()
     if not _SLOTS.acquire(blocking=False):
-        raise PageRenderError("图片准备正忙，请稍后继续")
+        raise PageRenderError("图片准备正忙，请稍后继续", retryable=True)
     try:
         from huahai_iot_admin.local_manual_isolation import _privilege_options
 
@@ -130,9 +140,9 @@ def render_visual_pages(path: Path, evidence: dict) -> tuple[VisualPage, ...]:
                 output.seek(0)
                 data = output.read(MAX_OUTPUT_BYTES + 1)
         except subprocess.TimeoutExpired as error:
-            raise PageRenderError("图片准备超时，本次未发送；可按原件填写") from error
+            raise PageRenderError("图片准备超时，本次未发送；可按原件填写", retryable=True) from error
         except OSError as error:
-            raise PageRenderError("图片准备程序暂不可用，本次未发送") from error
+            raise PageRenderError("图片准备程序暂不可用，本次未发送", retryable=True) from error
         if child.returncode or len(data) > MAX_OUTPUT_BYTES:
             raise PageRenderError("图片准备超出资源限制，本次未发送；可按原件填写")
         try:

@@ -11,9 +11,13 @@ from .lab_document_evidence import EXTRACTOR_VERSION, MAX_TABLE_CELLS, _rect
 from .lab_models import MAX_RESULTS, MAX_SAMPLES, EvidenceLocator, ExtractionMatch
 from .quality_report_models import LabResult, LabSample
 
+VISUAL_PENDING_ISSUE = "部分图像内容尚未识别；仅提取可核对的文字层和表格，不代表全文完整"
+NO_LOCAL_FIELDS_ISSUE = "未能从可核对文字中提取样本字段或明确结果表，保留原件待核对"
+
 _KEYS = {
     "检测机构": "institution",
     "检验机构": "institution",
+    "机构名称": "institution",
     "报告编号": "report_number",
     "样品编号": "sample_number",
     "样本编号": "sample_number",
@@ -249,7 +253,7 @@ def extract_fields(evidence):
     total_results = 0
     for page in pages:
         if page["needs_visual_extraction"]:
-            issue("部分图像内容尚未识别；仅提取可核对的文字层和表格，不代表全文完整")
+            issue(VISUAL_PENDING_ISSUE)
         if page["kind"] != "PDF_PAGE":
             continue
         tokens, tables, numbers = [], [], set()
@@ -384,5 +388,5 @@ def extract_fields(evidence):
             )
             output.append({key: deepcopy(target[key]) for key in ("candidate_id", "fields", "evidence")})
     if not output:
-        issue("未能从可核对文字中提取样本字段或明确结果表，保留原件待核对")
+        issue(NO_LOCAL_FIELDS_ISSUE)
     return {"candidates": output, "issues": issues}

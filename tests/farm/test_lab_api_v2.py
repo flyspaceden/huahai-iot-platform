@@ -1,10 +1,11 @@
 from contextlib import contextmanager
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from huahai_iot_farm import lab_documents, lab_source, quality_reports
+from huahai_iot_farm import lab_candidate_access, lab_documents, lab_source, quality_reports
 from huahai_iot_farm.api import PREFIX, install_farm_routes
 from huahai_iot_farm.lab_models import LabSaveV2
 from huahai_iot_farm.quality_report_models import LabSample, LabSave
@@ -82,6 +83,78 @@ def test_legacy_body_and_idempotency_shape_go_to_unchanged_manual_writer(tmp_pat
     monkeypatch.setattr(quality_reports, "save_lab", save)
     response = client.post(f"{PREFIX}/organizations/{uuid4()}/lab-documents", json=expected)
     assert response.status_code == 201
+
+
+def test_candidate_selection_revalidates_original_outside_transaction(tmp_path, monkeypatch):
+    client, repo = client_for(tmp_path)
+    proof = {"asset_id": str(uuid4()), "source_sha256": "a" * 64, "candidates": []}
+    calls = []
+    monkeypatch.setattr(lab_source, "prepare", lambda *_: {"asset": "private"})
+    monkeypatch.setattr(lab_source, "materialize", lambda *_: "sealed")
+
+    def verify(storage, seal):
+        assert repo.active == 0 and storage == tmp_path and seal == "sealed"
+        calls.append("verify")
+        return proof
+
+    def save(tx, body, doc, **kwargs):
+        assert repo.active == 1 and kwargs["local_candidate_proof"] == proof
+        calls.append("save")
+        return {"schema_version": 2, "document_id": str(uuid4()), "version": 1}
+
+    monkeypatch.setattr(lab_candidate_access, "local_candidates", verify)
+    def recheck(storage, seal):
+        assert repo.active == 1 and storage == tmp_path and seal == "sealed"
+        calls.append("recheck")
+        return True
+
+    monkeypatch.setattr(lab_candidate_access, "source_unchanged", recheck)
+    monkeypatch.setattr(lab_documents, "save_v2", save)
+    body = v2_body()
+    body["samples"][0]["candidate_id"] = "local:1"
+    response = client.post(f"{PREFIX}/organizations/{uuid4()}/lab-documents", json=body)
+    assert response.status_code == 201 and calls == ["verify", "recheck", "save"]
+
+
+def test_candidate_save_rejects_file_changed_after_verification_before_commit(tmp_path, monkeypatch):
+    client, repo = client_for(tmp_path)
+    monkeypatch.setattr(lab_source, "prepare", lambda *_: {"asset": "private"})
+    monkeypatch.setattr(lab_source, "materialize", lambda *_: "sealed")
+    monkeypatch.setattr(lab_candidate_access, "local_candidates", lambda *_: {"candidates": []})
+    monkeypatch.setattr(lab_candidate_access, "source_unchanged", lambda *_: False)
+    monkeypatch.setattr(lab_documents, "save_v2", lambda *_a, **_k: pytest.fail("原件变化时不能保存"))
+    body = v2_body()
+    body["samples"][0]["candidate_id"] = "local:1"
+    response = client.post(f"{PREFIX}/organizations/{uuid4()}/lab-documents", json=body)
+    assert response.status_code == 409 and repo.active == 0
+
+
+def test_candidate_receipt_replay_never_reextracts_or_resends(tmp_path, monkeypatch):
+    client, repo = client_for(tmp_path)
+    monkeypatch.setattr(lab_source, "prepare", lambda *_: {"replayed": True})
+    monkeypatch.setattr(lab_source, "materialize", lambda *_: None)
+    monkeypatch.setattr(
+        lab_candidate_access, "local_candidates", lambda *_: pytest.fail("重放不能重提取原件")
+    )
+
+    def replay(tx, body, doc, **kwargs):
+        assert repo.active == 1 and kwargs["local_candidate_proof"] is None
+        return {"schema_version": 2, "document_id": str(uuid4()), "version": 1, "replayed": True}
+
+    monkeypatch.setattr(lab_documents, "save_v2", replay)
+    body = v2_body()
+    body["samples"][0]["candidate_id"] = "local:1"
+    assert client.post(f"{PREFIX}/organizations/{uuid4()}/lab-documents", json=body).status_code == 201
+
+
+def test_client_cannot_supply_or_override_server_local_candidate_proof(tmp_path, monkeypatch):
+    client, repo = client_for(tmp_path)
+    monkeypatch.setattr(lab_source, "prepare", lambda *_: pytest.fail("伪造字段不能进入保存"))
+    body = v2_body()
+    body["samples"][0]["candidate_id"] = "local:1"
+    body["local_candidate_proof"] = {"candidates": [{"candidate_id": "local:1"}]}
+    response = client.post(f"{PREFIX}/organizations/{uuid4()}/lab-documents", json=body)
+    assert response.status_code == 422 and repo.active == 0
 
 
 def test_v2_missing_sample_snapshot_is_chinese_validation_without_any_transaction(tmp_path):

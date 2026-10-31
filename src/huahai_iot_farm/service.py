@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from . import formulas, production, warehouse
 from . import models as m
 from .local_fixture import LOCAL_PROFILES
 from .repository import fail
+
+
+def _lab_settings_bridge(tail):
+    if len(tail) <= 1:
+        return False
+    parts = tail[1].split("/")
+    if parts == ["lab-external-settings"]:
+        return True
+    if len(parts) != 3 or parts[:2] != ["lab-external-settings", "receipts"]:
+        return False
+    try:
+        return str(UUID(parts[2])) == parts[2].lower()
+    except ValueError:
+        return False
 
 
 class FarmService:
@@ -33,11 +49,17 @@ class FarmService:
         admin_session_cookie_names=None,
         quality_report_provider=None,
         lab_document_provider=None,
+        lab_dispatch_authority=False,
+        lab_dispatch_receipts=False,
+        lab_dispatch_status=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
         self.private_storage_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.private_storage_root.chmod(0o700)
+        metadata = self.private_storage_root.stat()
+        # 已受保护的原件可只读挂载给资料任务；不重复修改文件系统权限。
+        if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
+            self.private_storage_root.chmod(0o700)
         self.local_test_mode = local_test_mode
         self.local_profiles = local_profiles or LOCAL_PROFILES
         self.iam_authenticator = iam_authenticator
@@ -55,6 +77,9 @@ class FarmService:
         self.collection_configuration_factory = collection_configuration_factory
         self.quality_report_provider = quality_report_provider
         self.lab_document_provider = lab_document_provider
+        self.lab_dispatch_authority = lab_dispatch_authority
+        self.lab_dispatch_receipts = lab_dispatch_receipts
+        self.lab_dispatch_status = lab_dispatch_status
         if alert_notification_provider is None and load_alert_provider_from_environment:
             from .alert_notifications import build_from_environment
 
@@ -96,7 +121,9 @@ class FarmService:
                     "directory-settings",
                     "bootstrap",
                 }
-            ) or request.url.path.endswith("/auth/company-context")
+            ) or _lab_settings_bridge(tail) or request.url.path.endswith(
+                "/auth/company-context"
+            )
             trusted_platform = principal.get("platform_super_admin") is True
             actor = {
                 "platform_super_admin": trusted_platform,
@@ -134,6 +161,16 @@ class FarmService:
         return actor
 
     def run(self, actor, org, operation):
+        requested = operation
+
+        def operation(tx):
+            tx.lab_dispatch_authority = bool(
+                self.lab_dispatch_authority and not actor.get("_independent_runtime_task")
+            )
+            tx.lab_dispatch_receipts = self.lab_dispatch_receipts
+            tx.lab_dispatch_status = self.lab_dispatch_status
+            return requested(tx)
+
         if actor.get("_independent_runtime_task") is True:
             original = operation
 

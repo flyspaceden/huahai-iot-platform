@@ -3,6 +3,7 @@ import io
 import json
 from copy import deepcopy
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -19,6 +20,38 @@ def adapter(**kwargs):
         endpoint=ENDPOINT, allowed_origin="https://dashscope.aliyuncs.com", model="qwen3-vl-plus",
         key_file="/never-read-real-key", approved=True, **kwargs,
     )
+
+
+def test_missing_https_roots_blocks_before_key_or_request(prepared, monkeypatch):
+    monkeypatch.setattr(provider.ssl, "create_default_context", lambda: SimpleNamespace(
+        cert_store_stats=lambda: {"x509_ca": 0},
+    ))
+    p = adapter(token_loader=lambda _: pytest.fail("缺证书不能读取密钥"),
+                transport=lambda *_: pytest.fail("缺证书不能发送"))
+    with pytest.raises(provider.LabVisionError, match="可信根证书") as caught:
+        p._prepare_transmission(prepared)
+    assert caught.value.attempt_started is False and caught.value.retryable is True
+
+
+@pytest.mark.parametrize("label", ["样品编号", "样本编号"])
+def test_table_sample_number_keeps_cell_quote_and_institution_alias(prepared, label):
+    cell = field(label, "YS401")
+    cell["quote"] = "YS401"
+    output = payload(prepared, fields=[field("机构名称", "本地模拟检测机构"), cell])
+    p = adapter(token_loader=lambda _: "synthetic", transport=lambda *_: wire(output))
+    candidate = p.extract(prepared)["candidates"][0]
+    assert candidate["fields"]["sample.sample_number"] == "YS401"
+    assert candidate["fields"]["sample.institution"] == "本地模拟检测机构"
+    assert candidate["evidence"]["sample.sample_number"][0]["quote"] == "YS401"
+
+
+def test_other_label_or_multiple_numbers_cannot_become_a_sample_number(prepared):
+    for raw, quote in [("YS401", "报告编号：YS401"), ("YS401 YS402", "YS401 YS402")]:
+        item = field("样品编号", raw)
+        item["quote"] = quote
+        output = payload(prepared, fields=[item])
+        p = adapter(token_loader=lambda _: "synthetic", transport=lambda *_, response=output: wire(response))
+        assert "sample.sample_number" not in p.extract(prepared)["candidates"][0]["fields"]
 
 
 @pytest.fixture(scope="module")
@@ -71,6 +104,39 @@ def test_prepare_is_key_and_network_free_and_deterministic(prepared, monkeypatch
     assert all("http" not in part.get("image_url", {}).get("url", "")
                for part in body["messages"][0]["content"])
     assert "never-read-real-key" not in prepared.body.decode()
+
+
+def test_transmission_preflight_reads_key_once_without_transport_or_exposing_secret(prepared):
+    calls = []
+    def loader(path):
+        calls.append("key")
+        return "synthetic-secret-not-for-logs"
+
+    p = adapter(token_loader=loader, transport=lambda *_: pytest.fail("前置准备不可发送"))
+    ready = p._prepare_transmission(prepared)
+    assert calls == ["key"] and ready.prepared is prepared and ready.provider is p
+    assert ready.endpoint == ENDPOINT and ready.token == "synthetic-secret-not-for-logs"
+    assert "synthetic-secret-not-for-logs" not in repr(ready) and "image/jpeg" not in repr(ready)
+
+
+def test_transmission_preflight_refuses_changed_request_before_key_or_network(prepared):
+    p = adapter(token_loader=lambda *_: pytest.fail("无效请求不得读取密钥"),
+                transport=lambda *_: pytest.fail("无效请求不得发送"))
+    altered = replace(prepared, body=prepared.body + b" ")
+    with pytest.raises(provider.LabVisionError) as caught:
+        p._prepare_transmission(altered)
+    assert caught.value.attempt_started is False
+    with pytest.raises(provider.LabVisionError) as mismatch:
+        p._prepare_transmission(prepared, expected_source_sha256="0" * 64)
+    assert mismatch.value.attempt_started is False
+
+
+@pytest.mark.parametrize("loaded", [None, "", "contains space", "bad\nkey"])
+def test_transmission_preflight_rejects_invalid_key_without_network(prepared, loaded):
+    p = adapter(token_loader=lambda *_: loaded, transport=lambda *_: pytest.fail("无效密钥不得发送"))
+    with pytest.raises(provider.LabVisionError) as caught:
+        p._prepare_transmission(prepared)
+    assert caught.value.attempt_started is False and "bad" not in str(caught.value)
 
 
 def test_default_off_and_independent_purpose_approval_never_load_key_or_transport():

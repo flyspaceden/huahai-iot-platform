@@ -98,7 +98,7 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
         report_provider = build_from_environment()
         if report_provider is not None:
             options["quality_report_provider"] = report_provider
-    if task in {None, "lab-documents"}:
+    if task in {None, "lab-documents"} and os.getenv("HUAI_FARM_LAB_DISPATCH_CONNECTED", "false") != "true":
         from .lab_document_provider import build_lab_document_provider_from_env
 
         try:
@@ -152,6 +152,33 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
     if enabled != "true":
         return None
 
+    acceptance = os.getenv("HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "false")
+    if acceptance not in {"true", "false"}:
+        raise RuntimeError("后台资料受理身份设置须为true或false")
+    if acceptance == "true" and task is not None:
+        raise RuntimeError("后台资料受理身份不能用于任务进程")
+    connected = os.getenv("HUAI_FARM_LAB_DISPATCH_CONNECTED", "false")
+    if connected not in {"true", "false"}:
+        raise RuntimeError("独立识别接入设置须为true或false")
+    connected = connected == "true" and task in {None, "lab-documents"}
+    if connected and task is None and acceptance != "true":
+        raise RuntimeError("独立识别接入须同时使用独立后台受理身份")
+    dispatch_status = None
+    if connected and task is None:
+        from functools import partial
+
+        from .lab_dispatch_health import available
+
+        status_path = Path(os.getenv("HUAI_FARM_LAB_STATUS_SOCKET", ""))
+        try:
+            egress_uid = int(os.environ["HUAI_FARM_LAB_EGRESS_UID"])
+        except (KeyError, ValueError):
+            raise RuntimeError("独立识别出口账号尚未配置") from None
+        if not status_path.is_absolute() or egress_uid <= 0 or egress_uid == os.geteuid():
+            raise RuntimeError("独立识别出口状态路径或系统账号无效")
+        dispatch_status = partial(available, status_path, expected_uid=egress_uid)
+    runtime_role = "huahai_farm_api" if acceptance == "true" else "huahai_farm_runtime"
+
     from huahai_iot_admin.farm_read import FarmIotReader
     from huahai_iot_admin.runtime_metric_catalog import load_farm_metric_catalog
     from huahai_iot_farm.repository import PostgresFarmRepository
@@ -167,8 +194,9 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
                           if admin_database_dsn is not None else farm_database)
     except psycopg.ProgrammingError:
         raise RuntimeError("Farm PostgreSQL DSN is invalid") from None
-    if farm_database.get("user") != "huahai_farm_runtime":
-        raise RuntimeError("Farm PostgreSQL DSN must use huahai_farm_runtime")
+    if farm_database.get("user") != runtime_role:
+        raise RuntimeError("后台资料受理须使用独立数据库身份" if acceptance == "true"
+                           else "Farm PostgreSQL DSN must use huahai_farm_runtime")
     routing_overrides = ("hostaddr", "service", "servicefile", "options")
     if any(admin_database.get(key) for key in routing_overrides):
         raise RuntimeError("Admin PostgreSQL DSN cannot override the shared farm database target")
@@ -222,7 +250,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
         ).fetchone()
         if (
             not identity
-            or identity[:3] != ("huahai_farm_runtime", "huahai_farm_runtime", farm_database["dbname"])
+            or identity[:3] != (runtime_role, runtime_role, farm_database["dbname"])
             or any(identity[3:8]) or identity[8] != "on" or identity[9] or identity[10]
         ):
             raise RuntimeError(
@@ -249,6 +277,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.quality_reports", "farm.quality_report_jobs", "farm.quality_report_versions",
             "farm.quality_report_sources", "farm.lab_documents", "farm.lab_document_versions",
             "farm.lab_document_samples", "farm.lab_extraction_jobs",
+            "farm.lab_external_settings", "farm.lab_external_setting_versions",
             "farm.report_standards", "farm.report_standard_versions",
         ]
         if connection.execute(
@@ -316,10 +345,66 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "FROM unnest(%s::text[]) AS required(name)", (immutable_reports,),
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_QUALITY_REPORT_CONTRACT_REQUIRED")
+        if connection.execute(
+            "SELECT coalesce("
+            "EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('farm.lab_extraction_jobs') "
+            "AND attname='preflight_failures' AND atttypid='integer'::regtype "
+            "AND attnotnull AND atthasdef AND NOT attisdropped "
+            "AND EXISTS(SELECT 1 FROM pg_attrdef WHERE adrelid=attrelid AND adnum=attnum "
+            "AND pg_get_expr(adbin,adrelid)='0')) AND "
+            "EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('farm.lab_extraction_jobs') "
+            "AND attname='preflight_retry_at' AND atttypid='timestamptz'::regtype AND NOT attisdropped) AND "
+            "EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('farm.lab_extraction_jobs') "
+            "AND conname='lab_preflight_failures_bounded' AND contype='c' AND convalidated "
+            "AND pg_get_constraintdef(oid)='CHECK (((preflight_failures >= 0) "
+            "AND (preflight_failures <= attempts)))') AND "
+            "EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('farm.lab_extraction_jobs') "
+            "AND tgname='lab_preflight_counter' AND NOT tgisinternal AND tgtype=19 "
+            "AND tgenabled IN('O','A') AND tgfoid=to_regprocedure('farm.guard_lab_preflight_failures()')) "
+            "AND (SELECT coalesce(bool_and(relrowsecurity AND relforcerowsecurity),false) "
+            "FROM pg_class WHERE oid IN (to_regclass('farm.lab_external_settings'),"
+            "to_regclass('farm.lab_external_setting_versions'))) "
+            "AND NOT has_table_privilege(current_user,to_regclass('farm.lab_external_setting_versions'),"
+            "'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+            "AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('farm.lab_extraction_jobs') "
+            "AND tgname='lab_extraction_source' AND NOT tgisinternal AND tgtype=23 AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.guard_lab_extraction_source()')),false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_LAB_PREFLIGHT_CONTRACT_REQUIRED")
+        if acceptance == "true" and connection.execute(
+            "SELECT coalesce(pg_has_role(current_user,to_regrole('huahai_lab_api_authority'),'MEMBER') "
+            "AND NOT pg_has_role('huahai_farm_runtime',to_regrole('huahai_lab_api_authority'),'MEMBER') "
+            "AND has_table_privilege(current_user,to_regclass('farm.lab_dispatch_authorizations'),'INSERT') "
+            "AND NOT has_table_privilege('huahai_farm_runtime',"
+            "to_regclass('farm.lab_dispatch_authorizations'),"
+            "'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+            "AND NOT has_any_column_privilege('huahai_farm_runtime',"
+            "to_regclass('farm.lab_dispatch_authorizations'),'INSERT,UPDATE') "
+            "AND NOT has_table_privilege('huahai_farm_runtime','farm.lab_external_settings','INSERT,UPDATE') "
+            "AND NOT has_any_column_privilege('huahai_farm_runtime',"
+            "'farm.lab_external_settings','INSERT,UPDATE') "
+            "AND EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('farm.lab_dispatch_authorizations') "
+            "AND relrowsecurity AND relforcerowsecurity) "
+            "AND EXISTS(SELECT 1 FROM pg_trigger "
+            "WHERE tgrelid=to_regclass('farm.lab_dispatch_authorizations') "
+            "AND tgname='lab_dispatch_authorization_source' AND NOT tgisinternal AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.guard_lab_dispatch_authorization()')) "
+            "AND EXISTS(SELECT 1 FROM pg_trigger "
+            "WHERE tgrelid=to_regclass('farm.lab_dispatch_authorizations') "
+            "AND tgname='immutable_history' AND NOT tgisinternal AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.reject_history_mutation()')),false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("后台资料受理权限或数据库结构未就绪")
+        if connected:
+            from .lab_dispatch_results import require_contract
+
+            require_contract(connection)
     return FarmService(
         PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
         private_storage_root=storage, iot_reader=FarmIotReader(connect),
         load_alert_provider_from_environment=False,
+        lab_dispatch_authority=acceptance == "true",
+        lab_dispatch_receipts=connected, lab_dispatch_status=dispatch_status,
         **provider_options(
             load_alert_provider_from_environment=load_alert_provider_from_environment, task=task,
         ),

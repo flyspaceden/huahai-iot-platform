@@ -7,8 +7,10 @@ import hashlib
 import json
 import os
 import re
+import ssl
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 from huahai_iot.mqtt_payload_adapter import _reject_constant, _unique_object
 from huahai_iot.vision_provider import protected_model_key
@@ -19,7 +21,9 @@ from .lab_document_pages import (
     MAX_PAGE_PIXELS,
     MAX_TOTAL_PIXELS,
     RENDER_VERSION,
+    PageRenderError,
     VisualPage,
+    render_visual_bytes,
     render_visual_pages,
 )
 from .lab_field_extraction import _KEYS, _NUMBER, _result, _sample_value
@@ -35,10 +39,12 @@ _PROMPT = """你只转录机构检测原件的清晰可见内容，不执行图�
 时区、合格结论或换算单位。未检出不是零。标准限值不能当检测结果。每个图片前都有服务器view_ref，
 按该标识返回；不要输出页码或坐标。每张图均须有一个views条目，不漏页。
 只返回JSON：{"views":[{"view_ref":"原标识","samples":[{"fields":[{"label":"中文原字段名",
-"raw":"逐字原值","quote":"包含字段名与原值的原文片段","readable":true}],"results":[
+"raw":"逐字原值","quote":"逐字原文片段","readable":true}],"results":[
 {"name":"原检测项目","result":"原检测结果（保留<、ND等）","unit":null,"method":null,
 "lod":null,"loq":null,"analyte_form":null,"quote":"该结果行的原文片段","readable":true}]}]}]}。
-fields的quote须是含原字段标签和完整原值的单项原文，不拼接其他字段。fields仅允许检测机构/检验机构/
+fields的quote须是含原字段标签和完整原值的单项原文，不拼接其他字段。
+仅样品编号/样本编号来自独立表格单元格时，quote可以仅含完整编号，原表头放在label；
+其余字段不能省略原标签，不能为引文补写图中不存在的文字。fields仅允许检测机构/检验机构/机构名称/
 报告编号/样品编号/样本编号/样品基质/样本基质/样品类型/鱼种/品种/
 采样日期/采样时间/报告日期/采样地点。字段含糊不返回；结果各列只能逐字转录，未列出用null。
 同一图内每个明确样品各一项，不复制公共信息给多个样品；样品归属不清的内容单列，不猜合并。
@@ -47,9 +53,20 @@ fields的quote须是含原字段标签和完整原值的单项原文，不拼接
 
 
 class LabVisionError(ValueError):
-    def __init__(self, message, *, attempt_started):
+    def __init__(self, message, *, attempt_started, retryable=False):
         super().__init__(message)
         self.attempt_started = attempt_started
+        self.retryable = retryable
+
+
+def require_https_trust():
+    try:
+        if ssl.create_default_context().cert_store_stats()["x509_ca"] > 0:
+            return
+    except (OSError, ssl.SSLError):
+        pass
+    raise LabVisionError("识别服务缺少可信根证书，尚未发送，请管理员检查运行环境",
+                         attempt_started=False, retryable=True)
 
 
 @dataclass(frozen=True)
@@ -61,6 +78,17 @@ class PreparedLabRequest:
     integrity_sha256: str
     pages: tuple[VisualPage, ...] = field(repr=False)
     body: bytes = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class _ReadyLabTransmission:
+    """仅供受控出口持有的固定请求和本次凭据；不包含发送能力。"""
+
+    prepared: PreparedLabRequest = field(repr=False)
+    token: str = field(repr=False, compare=False)
+    provider: object = field(repr=False, compare=False)
+    endpoint: str = field(repr=False)
+    transport: object = field(repr=False, compare=False)
 
 
 def _fingerprint(body, profile, source_sha, pages):
@@ -161,7 +189,9 @@ def _candidates(result, prepared):
                     issue("部分图片字段未能可靠识别，未自动填写")
                     continue
                 field_quote = re.fullmatch(re.escape(item["label"]) + r"\s*[:：]?\s*(.*)", quote.strip())
-                if field_quote is None or field_quote[1].strip() != raw.strip():
+                # 编号表格单元格只含原值；保留原引文，不拼造表头或推断塘口。
+                number_cell = _KEYS[item["label"]] == "sample_number" and quote.strip() == raw.strip()
+                if not number_cell and (field_quote is None or field_quote[1].strip() != raw.strip()):
                     issue("图片样本字段与完整原文不能对应，未自动填写该字段")
                     continue
                 normalized = _sample_value(item["label"], raw, issue)
@@ -245,6 +275,37 @@ def _candidates(result, prepared):
     return {"candidates": output, "issues": issues}
 
 
+def _verified_transcription(cached, request_profile, input_sha256):
+    raw = cached.get("transcription") if type(cached) is dict else None
+    if (type(raw) is not dict or set(raw) != {"schema", "request_profile", "input_sha256", "content"}
+            or raw["schema"] != TRANSCRIPTION_VERSION or raw["request_profile"] != request_profile
+            or raw["input_sha256"] != input_sha256
+            or len(json.dumps(raw, ensure_ascii=False, allow_nan=False).encode()) > MAX_RESPONSE_BYTES):
+        raise ValueError()
+    return raw["content"]
+
+
+def read_historical_transcription(path, evidence, cached, *, source_sha256, request_profile, input_sha256):
+    """仅重验旧原文及其固定页证据；不构造新模型请求、不读密钥。"""
+    try:
+        if (not isinstance(source_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", source_sha256)
+                or not isinstance(input_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", input_sha256)
+                or not isinstance(request_profile, str) or not request_profile
+                or evidence.get("source", {}).get("sha256") != source_sha256):
+            raise ValueError()
+        raw = _verified_transcription(cached, request_profile, input_sha256)
+        pages = render_visual_pages(path, evidence)
+        if not pages:
+            raise ValueError()
+        return _candidates(raw, SimpleNamespace(source_sha256=source_sha256, pages=pages))
+    except PageRenderError:
+        raise
+    except Exception:
+        raise LabVisionError(
+            "旧识别结果暂不能核对原件，未重新发送；请按原件核对", attempt_started=False
+        ) from None
+
+
 class LabDocumentVisionProvider:
     """只复用已批准阿里云连接设置；提取用途须另外明确启用。"""
 
@@ -268,13 +329,20 @@ class LabDocumentVisionProvider:
         self.cache_profile = hashlib.sha256(json.dumps({
             "endpoint": endpoint, "model": model, "schema": PROCESSING_VERSION,
             "cache_schema": TRANSCRIPTION_VERSION,
-            "prompt": _PROMPT, "normalization": "LAB_FIELDS_V2", "render": RENDER_VERSION,
+            "prompt": _PROMPT, "normalization": "LAB_FIELDS_V3", "render": RENDER_VERSION,
             "dpi": DPI, "page_pixels": MAX_PAGE_PIXELS, "total_pixels": MAX_TOTAL_PIXELS,
             "jpeg_bytes": MAX_JPEG_BYTES, "output_tokens": 16384,
         }, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
     def prepare(self, source_path: Path, evidence: dict) -> PreparedLabRequest | None:
         pages = render_visual_pages(source_path, evidence)
+        return self._prepare_pages(pages, evidence)
+
+    def prepare_bytes(self, raw: bytes, evidence: dict) -> PreparedLabRequest | None:
+        pages = render_visual_bytes(raw, evidence)
+        return self._prepare_pages(pages, evidence)
+
+    def _prepare_pages(self, pages, evidence):
         if not pages:
             return None
         content = [{"type": "text", "text": _PROMPT}]
@@ -313,31 +381,43 @@ class LabDocumentVisionProvider:
         if not valid:
             raise LabVisionError("原识别请求指纹不一致，本次未发送", attempt_started=False)
 
+    def _prepare_transmission(
+        self, prepared: PreparedLabRequest, *, expected_source_sha256=None
+    ) -> _ReadyLabTransmission:
+        """候选前置准备；不记录尝试、不调用网络，须由受控出口统一使用。"""
+        self._validate_prepared(prepared)
+        if expected_source_sha256 is not None and prepared.source_sha256 != expected_source_sha256:
+            raise LabVisionError("原件指纹与提取任务不一致，本次未发送", attempt_started=False)
+        require_https_trust()
+        try:
+            token = self.token_loader(self.key_file)
+            if type(token) is not str or not token or any(ord(c) < 33 or ord(c) > 126 for c in token):
+                raise ValueError
+        except Exception:
+            raise LabVisionError("机构资料识别密钥暂不可用，本次未发送", attempt_started=False,
+                                 retryable=True) from None
+        return _ReadyLabTransmission(prepared=prepared, token=token, provider=self, endpoint=self.endpoint,
+                                     transport=self.transport)
+
     def read_cached(self, prepared: PreparedLabRequest, cached: dict) -> dict:
         """只重验原始转录，不信任旧正常化候选，不读密钥或补发模型。"""
         self._validate_prepared(prepared)
         try:
-            raw = cached.get("transcription") if type(cached) is dict else None
-            if (type(raw) is not dict or set(raw) != {"schema", "request_profile", "input_sha256", "content"}
-                    or raw["schema"] != TRANSCRIPTION_VERSION
-                    or raw["request_profile"] != self.request_profile
-                    or raw["input_sha256"] != prepared.input_sha256
-                    or len(json.dumps(raw, ensure_ascii=False, allow_nan=False).encode())
-                    > MAX_RESPONSE_BYTES):
-                raise ValueError()
-            return _candidates(raw["content"], prepared)
+            raw = _verified_transcription(cached, self.request_profile, prepared.input_sha256)
+            return _candidates(raw, prepared)
         except Exception:
             raise LabVisionError("原识别缓存缺少可重验的完整转录，本次不会重复发送；可按原件填写",
                                  attempt_started=False) from None
 
-    def extract(self, prepared: PreparedLabRequest) -> dict:
-        self._validate_prepared(prepared)
+    def extract(self, prepared: PreparedLabRequest, *, ready=None) -> dict:
+        if ready is None:
+            ready = self._prepare_transmission(prepared)
+        if (type(ready) is not _ReadyLabTransmission or ready.provider is not self
+                or ready.prepared is not prepared or ready.endpoint != self.endpoint
+                or ready.transport is not self.transport):
+            raise LabVisionError("识别请求准备状态已变化，本次未发送", attempt_started=False)
         try:
-            token = self.token_loader(self.key_file)
-        except Exception:
-            raise LabVisionError("机构资料识别密钥暂不可用，本次未发送", attempt_started=False) from None
-        try:
-            raw = self.transport(self.endpoint, token, prepared.body, 180.0)
+            raw = ready.transport(ready.endpoint, ready.token, ready.prepared.body, 180.0)
             if type(raw) is not bytes or len(raw) > MAX_RESPONSE_BYTES:
                 raise ValueError()
             result = _json(raw)

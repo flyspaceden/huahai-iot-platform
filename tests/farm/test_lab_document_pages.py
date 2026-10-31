@@ -92,6 +92,19 @@ def test_ready_document_never_spawns_renderer(tmp_path, monkeypatch):
     assert pages.render_visual_pages(path, evidence) == ()
 
 
+def test_renderer_busy_is_retryable_but_changed_source_is_not(tmp_path, monkeypatch):
+    path, evidence = source(tmp_path, png(), "image/png")
+    monkeypatch.setattr(pages, "_SLOTS", type("Busy", (), {"acquire": lambda *_a, **_k: False})())
+    with pytest.raises(pages.PageRenderError) as busy:
+        pages.render_visual_pages(path, evidence)
+    assert busy.value.retryable is True
+    changed = deepcopy(evidence)
+    changed["source"]["sha256"] = "0" * 64
+    with pytest.raises(pages.PageRenderError) as mismatch:
+        pages.render_visual_pages(path, changed)
+    assert mismatch.value.retryable is False
+
+
 @pytest.mark.parametrize("mutation", ["sha", "size", "symlink", "directory", "relative"])
 def test_changed_or_nonregular_original_rejected_before_child(tmp_path, monkeypatch, mutation):
     path, evidence = source(tmp_path, png(), "image/png")

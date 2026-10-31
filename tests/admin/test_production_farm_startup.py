@@ -20,7 +20,9 @@ IDENTITY = ("huahai_farm_runtime", "huahai_farm_runtime", "huahai_farm_audit_pon
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
     for key in ("PGSERVICE", "PGHOSTADDR", "PGOPTIONS", "HUAI_FARM_ALLOW_REMOTE",
-                "HUAI_FARM_ALERT_SETTINGS_FILE", "HUAI_FARM_WECHAT_LOGIN_FILE"):
+                "HUAI_FARM_ALERT_SETTINGS_FILE", "HUAI_FARM_WECHAT_LOGIN_FILE",
+                "HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "HUAI_FARM_LAB_DISPATCH_CONNECTED",
+                "HUAI_FARM_LAB_STATUS_SOCKET", "HUAI_FARM_LAB_EGRESS_UID"):
         monkeypatch.delenv(key, raising=False)
 
     def secret(name, value):
@@ -37,7 +39,8 @@ def runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("HUAI_FARM_POSTGRES_DSN_FILE", str(dsn_path))
     monkeypatch.setenv("HUAI_FARM_POSTGRES_PASSWORD_FILE", str(password_path))
     monkeypatch.setenv("HUAI_FARM_PRIVATE_STORAGE_ROOT", str(storage))
-    scene = SimpleNamespace(identity=IDENTITY, tables=True, functions=True, permissions=True,
+    scene = SimpleNamespace(identity=IDENTITY, tables=True, functions=True, permissions=True, preflight=True,
+                            acceptance_authority=True, receipt_contract=True,
                             missing_tables=set(), cycle_lifecycle=True,
                             queries=[], connections=[], rpc=[], dsn=dsn_path, password=password_path,
                             storage=storage)
@@ -54,6 +57,12 @@ def runtime(tmp_path, monkeypatch):
             assert sql.startswith(("SELECT ", "SET TRANSACTION READ ONLY"))
             if "SELECT current_user" in sql:
                 value = scene.identity
+            elif "lab_dispatch_authorization_source" in sql:
+                value = (scene.acceptance_authority,)
+            elif "lab_dispatch_in_flight" in sql:
+                value = (scene.receipt_contract,)
+            elif "lab_preflight_counter" in sql:
+                value = (scene.preflight,)
             elif "FROM pg_trigger" in sql and "farm.cycle_lifecycle_events" in sql:
                 value = (scene.cycle_lifecycle,)
             elif "to_regclass" in sql:
@@ -84,6 +93,42 @@ def build(scene, **kwargs):
         scene.repository, admin_database_dsn=ADMIN_DSN,
         load_alert_provider_from_environment=False, **kwargs,
     )
+
+
+def test_explicit_acceptance_authority_uses_separate_api_database_identity(runtime, monkeypatch):
+    monkeypatch.setenv("HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "true")
+    runtime.dsn.write_text(FARM_DSN.replace("huahai_farm_runtime", "huahai_farm_api"))
+    runtime.identity = ("huahai_farm_api", "huahai_farm_api", *IDENTITY[2:])
+    farm, _ = build(runtime)
+    assert farm.lab_dispatch_authority is True
+    query = next(sql for sql, _ in runtime.queries if "lab_dispatch_authorization_source" in sql)
+    assert "huahai_lab_api_authority" in query and "immutable_history" in query
+    assert "has_any_column_privilege" in query and "relforcerowsecurity" in query
+
+
+def test_acceptance_authority_cannot_reuse_worker_database_identity(runtime, monkeypatch):
+    monkeypatch.setenv("HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "true")
+    with pytest.raises(RuntimeError, match="独立数据库身份"):
+        build(runtime)
+    assert not runtime.connections
+
+
+def test_acceptance_authority_contract_missing_or_mutable_fails_startup(runtime, monkeypatch):
+    monkeypatch.setenv("HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "true")
+    runtime.dsn.write_text(FARM_DSN.replace("huahai_farm_runtime", "huahai_farm_api"))
+    runtime.identity = ("huahai_farm_api", "huahai_farm_api", *IDENTITY[2:])
+    runtime.acceptance_authority = False
+    with pytest.raises(RuntimeError, match="受理权限或数据库结构未就绪"):
+        build(runtime)
+
+
+def test_background_runtime_cannot_start_with_api_acceptance_authority(runtime, monkeypatch):
+    from huahai_iot_farm.runtime import build_farm_service
+
+    monkeypatch.setenv("HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "true")
+    with pytest.raises(RuntimeError, match="不能用于任务进程"):
+        build_farm_service(task="lab-documents")
+    assert not runtime.connections
 
 
 def test_disabled_farm_does_not_read_private_files_or_connect(runtime, monkeypatch):
@@ -121,7 +166,7 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
         "password": "fixture-password", "autocommit": False, "connect_timeout": 3
     }
     assert runtime.queries[0][0] == "SET TRANSACTION READ ONLY"
-    assert len(runtime.queries) == 6 and len(runtime.rpc) == 1
+    assert len(runtime.queries) == 8 and len(runtime.rpc) == 1
     tables, functions = runtime.queries[2][1][0], runtime.queries[3][1][0]
     assert {"farm.alert_rule_imports", "farm.alert_rule_import_segments",
             "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
@@ -154,7 +199,47 @@ def test_worker_service_uses_same_guards_without_admin_login_material(runtime):
     assert farm.repository.connect_factory is farm.iot_reader.connect_factory
     assert farm.local_test_mode is False
     assert runtime.rpc == []
-    assert len(runtime.queries) == 6
+    assert len(runtime.queries) == 8
+
+
+def test_lab_contract_without_unused_verifier_is_not_a_startup_dependency(runtime):
+    runtime.missing_tables.add("farm.lab_model_result_verifications")
+    build(runtime)
+    tables = runtime.queries[2][1][0]
+    preflight = runtime.queries[7][0]
+    assert "farm.lab_model_result_verifications" not in tables
+    assert "farm.lab_model_result_verifications" not in preflight
+    assert "huahai_lab_result_verifier" not in preflight
+    assert "farm.lab_result_digest" not in preflight
+
+
+@pytest.mark.parametrize("table", ["farm.lab_external_settings", "farm.lab_external_setting_versions"])
+def test_missing_lab_external_settings_rejects_startup(runtime, table):
+    runtime.missing_tables.add(table)
+    with pytest.raises(RuntimeError, match="FARM_MIGRATION_CONTRACT_REQUIRED"):
+        build(runtime)
+    assert runtime.rpc == []
+
+
+@pytest.mark.parametrize("guard", [
+    "attname='preflight_failures'", "attname='preflight_retry_at'",
+    "lab_preflight_failures_bounded", "farm.guard_lab_preflight_failures()",
+    "farm.guard_lab_extraction_source()",
+])
+def test_missing_preflight_or_source_guard_rejects_startup(runtime, guard):
+    runtime.preflight = False
+    with pytest.raises(RuntimeError, match="FARM_LAB_PREFLIGHT_CONTRACT_REQUIRED"):
+        build(runtime)
+    query = next(query for query, _ in runtime.queries if "lab_preflight_counter" in query)
+    assert guard in query
+    assert runtime.rpc == []
+
+
+def test_missing_lab_preflight_contract_rejects_startup(runtime):
+    runtime.preflight = False
+    with pytest.raises(RuntimeError, match="FARM_LAB_PREFLIGHT_CONTRACT_REQUIRED"):
+        build(runtime)
+    assert runtime.rpc == []
 
 
 def test_missing107_rejects_startup_before_constructing_business_service(runtime):
@@ -260,6 +345,19 @@ def test_public_or_symlink_storage_and_public_secret_are_rejected(runtime, monke
     assert runtime.connections == []
 
 
+def test_already_private_storage_can_be_read_only(runtime, monkeypatch):
+    original = type(runtime.storage).chmod
+
+    def chmod(path, *args, **kwargs):
+        if path == runtime.storage:
+            raise OSError("只读原件目录")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(runtime.storage), "chmod", chmod)
+    farm, _ = build(runtime)
+    assert farm.private_storage_root == runtime.storage
+
+
 def test_remote_runtime_needs_explicit_opt_in_and_verified_tls(runtime, monkeypatch):
     remote_admin = ADMIN_DSN.replace("127.0.0.1", "db.example.invalid")
     remote_farm = FARM_DSN.replace("127.0.0.1", "db.example.invalid")
@@ -324,3 +422,31 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     assert not settings.sensor_config_enabled and not settings.gateway_onboarding_enabled
     assert app.state.runtime_metric_catalog_installed
     assert any("admin_rpc.runtime_metric_catalog()" in sql for sql, _ in runtime.rpc)
+
+
+def test_connected_receipts_require_independent_api_identity_and_contract(runtime, monkeypatch):
+    monkeypatch.setenv('HUAI_FARM_LAB_DISPATCH_CONNECTED', 'true')
+    with pytest.raises(RuntimeError, match='独立后台受理身份'):
+        build(runtime)
+    assert not runtime.connections
+    monkeypatch.setenv('HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY', 'true')
+    runtime.dsn.write_text(FARM_DSN.replace('huahai_farm_runtime', 'huahai_farm_api'))
+    runtime.identity = ('huahai_farm_api', 'huahai_farm_api', *IDENTITY[2:])
+    monkeypatch.setenv('HUAI_FARM_LAB_STATUS_SOCKET', '/run/local-status.sock')
+    monkeypatch.setenv('HUAI_FARM_LAB_EGRESS_UID', '21002')
+    runtime.receipt_contract = False
+    with pytest.raises(RuntimeError, match='识别回执'):
+        build(runtime)
+    runtime.receipt_contract = True
+    service, _ = build(runtime)
+    assert service.lab_dispatch_receipts and service.lab_document_provider is None
+    assert callable(service.lab_dispatch_status)
+
+
+def test_connected_worker_reads_receipts_without_a_model_provider_or_api_authority(runtime, monkeypatch):
+    from huahai_iot_farm.runtime import build_farm_service
+
+    monkeypatch.setenv('HUAI_FARM_LAB_DISPATCH_CONNECTED', 'true')
+    service = build_farm_service(task='lab-documents')
+    assert service.lab_dispatch_receipts and service.lab_document_provider is None
+    assert service.lab_dispatch_authority is False and service.lab_dispatch_status is None

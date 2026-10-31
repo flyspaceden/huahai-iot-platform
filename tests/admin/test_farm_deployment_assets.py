@@ -59,7 +59,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
                 pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 223
+    assert len(expected) == 244
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
@@ -91,6 +91,16 @@ def test_photo_assignment_metadata_has_only_its_exact_get_proxy_route(resource):
         assert not allowed(method, path)
     for invalid in [path + "/", path + "/extra", path + "-extra", path.replace("/organizations/", "/companies/")]:
         assert not allowed("GET", invalid)
+
+
+@pytest.mark.parametrize("resource", ["lab-documents", "quality-reports"])
+def test_report_versions_proxy_only_valid_exact_get_paths(resource):
+    path = f"/api/iot/farm/v1/organizations/{uuid4()}/{resource}/{uuid4()}/versions/1"
+    assert allowed("GET", path)
+    for invalid in [path + "/", path + "/extra", path[:-1] + "0", path[:-1] + "01"]:
+        assert not allowed("GET", invalid)
+    for method in ["POST", "PUT", "PATCH", "DELETE"]:
+        assert not allowed(method, path)
 
 
 def test_download_map_matches_real_nonsecret_url_and_keeps_grant_out_of_uri():
@@ -226,7 +236,7 @@ def test_actual_upload_api_keeps_file_bounds_under_larger_proxy_limit(tmp_path, 
 
 @pytest.mark.parametrize("task", list(TASKS))
 def test_explicit_task_units_are_separate_nonroot_candidates(task):
-    marker = "@" if task == "weather" else ""
+    marker = "@" if task in {"weather", "quality-reports", "lab-documents"} else ""
     text = (ASSETS / f"huahai-farm-{task}{marker}.service.example").read_text()
     command = next(line[10:] for line in text.splitlines() if line.startswith("ExecStart="))
     parts = shlex.split(command)
@@ -249,6 +259,8 @@ def test_explicit_task_units_are_separate_nonroot_candidates(task):
         assert ("--station-id" in parts) == (task == "weather")
     if task == "weather":
         assert "farm-weather-%i.env" in text
+    if task in {"quality-reports", "lab-documents"}:
+        assert f"farm-{task}-%i.env" in text
 
 
 def test_environment_examples_contain_only_paths_switches_and_required_empty_parameters():
@@ -263,3 +275,13 @@ def test_environment_examples_contain_only_paths_switches_and_required_empty_par
         assert not re.search(r"^HUAI_FARM_TASK_INTERVAL_SECONDS=\d", text, re.M)
     weather = (ASSETS / "farm-weather.env.example").read_text()
     assert "副本共用身份" in weather and "改间隔先停旧调度" in weather and "手动刷新" in weather
+
+
+def test_document_tasks_keep_external_processing_disabled_until_explicitly_configured():
+    api = (ASSETS / "farm-api.env.example").read_text()
+    lab = (ASSETS / "farm-lab-documents.env.example").read_text()
+    report = (ASSETS / "farm-quality-reports.env.example").read_text()
+    for flag in ["HUAI_FARM_LAB_VISION_ENABLED", "HUAI_FARM_LAB_EXTERNAL_PROCESSING_APPROVED"]:
+        assert f"{flag}=false" in api and f"{flag}=false" in lab
+    for flag in ["HUAI_FARM_REPORT_LLM_ENABLED", "HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED"]:
+        assert f"{flag}=false" in report

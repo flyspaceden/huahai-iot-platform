@@ -46,7 +46,7 @@ CATALOG = {
     "documents": ["create", "read"],
     "counting": ["create", "read"],
     "reports": ["generate", "download"],
-    "lab": ["edit"],
+    "lab": ["edit", "external_configure"],
     "report_standards": ["read", "configure"],
     "pond_maps": ["upload", "analyze", "resolve", "correct_code"],
     "collection": [
@@ -99,6 +99,7 @@ ACTIONS = {
     "generate": "生成报告",
     "download": "下载报告",
     "edit": "保存草稿",
+    "external_configure": "配置图片识别",
     "activate": "规则生效及停用",
     "run": "执行隔离试算",
     "confirm": "人工确认固定基线",

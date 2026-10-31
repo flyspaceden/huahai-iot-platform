@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from datetime import timedelta
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
@@ -13,10 +14,13 @@ from .quality_report_models import LabResult, LabSample
 from .repository import FarmError, fail, serializable
 
 DEFAULT_PROFILE = "LAB_DOCUMENT_EVIDENCE_V2"
+LOCAL_CANDIDATE_PROFILE = "LAB_LOCAL_REEXTRACT_V1"
 MAX_RESULT_BYTES = 1_048_576
 MAX_VERSION_BYTES = 20_000_000
 LEASE_SECONDS = 300
 MAX_ATTEMPTS = 5
+PREFLIGHT_RETRY_SECONDS = 30
+WAIT_WARNING_AFTER = timedelta(minutes=5)
 
 
 def _reports():
@@ -99,10 +103,10 @@ def _registry(tx, identity, *, lock=False):
     }
 
 
-def _asset(tx, identity, *, current_asset=None):
+def _asset(tx, identity, *, current_asset=None, lock=False):
     asset = tx.one(
         "/*lab_v2:asset*/ SELECT * FROM farm.media_assets WHERE organization_id=%s AND asset_id=%s "
-        "AND upload_state='VERIFIED' AND upload_purpose='LAB_REPORT'",
+        "AND upload_state='VERIFIED' AND upload_purpose='LAB_REPORT'" + (" FOR UPDATE" if lock else ""),
         (tx.org, identity),
     )
     if not asset:
@@ -304,27 +308,30 @@ def _apply_match(sample, match, source, profile, page_count):
     return sample
 
 
-def _candidate(tx, document_id, generation, candidate_id, profile):
-    jobs = tx.all(
-        "/*lab_v2:candidates*/ SELECT extraction_result FROM farm.lab_extraction_jobs "
-        "WHERE organization_id=%s AND document_id=%s AND source_generation=%s "
-        "AND extractor_profile=%s AND extraction_result IS NOT NULL ORDER BY created_at DESC",
-        (tx.org, document_id, generation, profile),
+def _candidate(tx, document_id, generation, candidate_id, source, local_proof):
+    if (not isinstance(local_proof, dict) or local_proof.get("asset_id") != source["asset_id"]
+            or local_proof.get("source_sha256") != source["sha256"]
+            or not isinstance(local_proof.get("candidates"), list)):
+        fail("DEPENDENCY_NOT_READY", "原文候选暂无法从原件核对，请按原件手工填写", 409)
+    local = [row for row in local_proof["candidates"]
+             if isinstance(row, dict) and row.get("candidate_id") == candidate_id]
+    if len(local) != 1:
+        fail("DEPENDENCY_NOT_READY", "原文候选暂无法从原件核对，请按原件手工填写", 409)
+    document = _document(tx, document_id)
+    current_profile = _current_payload(tx, document)["source"].get("extractor_profile")
+    job = tx.one(
+        "/*lab_v2:candidate_job*/ SELECT * FROM farm.lab_extraction_jobs WHERE organization_id=%s "
+        "AND document_id=%s AND source_generation=%s AND extractor_profile=%s "
+        "AND source_asset_id=%s AND source_sha256=%s AND status<>'STALE' LIMIT 1",
+        (tx.org, document_id, generation, current_profile, source["asset_id"], source["sha256"]),
     )
-    found = [
-        row
-        for job in jobs
-        for row in job["extraction_result"].get("candidates", [])
-        if row.get("candidate_id") == candidate_id
-    ]
-    if not found:
+    if not job:
         fail("VERSION_CONFLICT", "提取条目已不属于当前原件或提取配置，请重新读取", 409)
-    if any(row != found[0] for row in found):
-        fail("DEPENDENCY_NOT_READY", "提取条目存在差异，不能猜测采用哪一份", 409)
-    return found[0]
+    _current_source(tx, document, job)
+    return local[0]
 
 
-def _compose(tx, body_row, old, source, *, replaced, document_id, profile, page_count):
+def _compose(tx, body_row, old, source, *, replaced, document_id, profile, page_count, local_proof=None):
     incoming = _input_sample(body_row)
     units = _target(tx, incoming, old)
     value = {
@@ -339,7 +346,9 @@ def _compose(tx, body_row, old, source, *, replaced, document_id, profile, page_
     baseline = deepcopy(old) if old and not replaced else None
     candidate_paths = set()
     if body_row.candidate_id:
-        candidate = _candidate(tx, document_id, UUID(source["generation"]), body_row.candidate_id, profile)
+        candidate = _candidate(
+            tx, document_id, UUID(source["generation"]), body_row.candidate_id, source, local_proof
+        )
         auto = {**deepcopy(value), "sample": LabSample().model_dump(mode="json"), "results": []}
         _apply_match(
             auto,
@@ -349,7 +358,7 @@ def _compose(tx, body_row, old, source, *, replaced, document_id, profile, page_
                 "evidence": candidate["evidence"],
             },
             source,
-            profile,
+            (local_proof or {}).get("field_profile", LOCAL_CANDIDATE_PROFILE),
             page_count,
         )
         baseline = auto
@@ -510,7 +519,8 @@ def _persist(tx, document, payload, changed, removed):
 
 
 def save_v2(
-    tx, body: LabSaveV2, document_id=None, *, source_evidence=None, extractor_profile=DEFAULT_PROFILE
+    tx, body: LabSaveV2, document_id=None, *, source_evidence=None, extractor_profile=DEFAULT_PROFILE,
+    local_candidate_proof=None,
 ):
     tx.require("lab.edit")
 
@@ -523,7 +533,7 @@ def save_v2(
         old_samples = {row["sample_id"]: row for row in (old or {}).get("samples", [])}
         registry = _registry(tx, identity, lock=True) if document else {}
         current_asset = (old or {}).get("asset_id")
-        asset = _asset(tx, body.asset_id, current_asset=current_asset)
+        asset = _asset(tx, body.asset_id, current_asset=current_asset, lock=True)
         proof = _seal(asset, source_evidence or _existing_evidence(tx, identity, asset["asset_id"]))
         replaced = bool(old and str(body.asset_id) != str(current_asset))
         generation = str(uuid4()) if not old or replaced else old["source"]["generation"]
@@ -578,6 +588,7 @@ def save_v2(
                 document_id=identity,
                 profile=extractor_profile,
                 page_count=proof["page_count"],
+                local_proof=local_candidate_proof,
             )
             new_units.extend(value["unit_ids"])
             final.append(value)
@@ -631,6 +642,9 @@ def save_v2(
         }
         _persist(tx, document, payload, changed, removed)
         task = queue_source_extraction(tx, identity, version, extractor_profile, source_evidence=proof)
+        from .lab_dispatch_authorization import issue
+
+        issue(tx, task, version)
         return {
             "schema_version": 2,
             "document_id": str(identity),
@@ -819,6 +833,7 @@ def _now(tx):
 
 
 def _worker_member(tx):
+    # 公司已受理的资料由当前任务身份处理；原上传者仅保留作来源，不以其离职撤销任务。
     row = tx.one(
         "/*lab_v2:worker_member*/ SELECT status,linked_admin_user_id FROM farm.business_users "
         "WHERE user_id=%s",
@@ -865,21 +880,36 @@ def _lease(tx, job_id, token, *, lock=False):
     return document, job, _current_source(tx, document, job)
 
 
-def claim_extraction(tx, job_id=None):
+def claim_extraction(tx, job_id=None, *, extractor_profile=DEFAULT_PROFILE):
     _worker_member(tx)
+    if not isinstance(extractor_profile, str) or not 1 <= len(extractor_profile) <= 128:
+        fail("VALIDATION_FAILED", "提取配置标识无效", 422)
     job = tx.one(
         "/*lab_v2:claim_candidate*/ SELECT * FROM farm.lab_extraction_jobs WHERE organization_id=%s "
         "AND (status='PENDING' OR (status='RUNNING' AND lease_until<clock_timestamp())) "
+        "AND (preflight_retry_at IS NULL OR preflight_retry_at<=clock_timestamp()) "
+        "AND (extractor_profile=%s "
+        + ("OR true " if getattr(tx, "lab_dispatch_receipts", False) else "")
+        + "OR (phase='APPLY_READY' AND extraction_result IS NOT NULL) "
+        "OR (model_result IS NOT NULL AND (model_attempted_at IS NOT NULL "
+        "OR model_reference_job_id IS NOT NULL))) "
         + ("AND job_id=%s " if job_id else "")
         + "ORDER BY created_at,job_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-        (tx.org, job_id) if job_id else (tx.org,),
+        (tx.org, extractor_profile, job_id) if job_id else (tx.org, extractor_profile),
     )
     if not job:
         return None
     document = _document(tx, job["document_id"])
     _write_units(tx, document["unit_ids"])
-    cached_application = job["phase"] == "APPLY_READY" and job.get("extraction_result") is not None
-    if job["attempts"] >= MAX_ATTEMPTS and not cached_application:
+    cached_application = (job["phase"] == "APPLY_READY" and job.get("extraction_result") is not None
+                          or job.get("model_result") is not None)
+    expired_before_send = (
+        job["status"] == "RUNNING" and job.get("lease_until") is not None
+        and job["lease_until"] < _now(tx) and job.get("model_attempted_at") is None
+        and job.get("model_reference_job_id") is None and job.get("extraction_result") is None
+    )
+    if (job["attempts"] - job.get("preflight_failures", 0) - int(expired_before_send) >= MAX_ATTEMPTS
+            and not cached_application):
         tx.execute(
             "/*lab_v2:attempt_limit*/ UPDATE farm.lab_extraction_jobs SET status='FAILED',"
             "error_code='ATTEMPT_LIMIT',error='本地提取已达到重试上限，原件资料仍保留' "
@@ -901,9 +931,16 @@ def claim_extraction(tx, job_id=None):
     return tx.one(
         "/*lab_v2:claim_job*/ UPDATE farm.lab_extraction_jobs SET status='RUNNING',lease_token=%s,"
         f"lease_owner=%s,lease_until=clock_timestamp()+interval '{LEASE_SECONDS} seconds',"
-        "attempts=attempts+1,"
+        "attempts=attempts+1,preflight_failures=preflight_failures+%s,"
+        "error=CASE WHEN error_code IN "
+        "('PREFLIGHT_WAIT','CACHED_WAIT','VERIFICATION_WAIT','LOCAL_EVIDENCE_WAIT','EGRESS_WAIT') "
+        "THEN '' ELSE error END,"
+        "error_code=CASE WHEN error_code IN "
+        "('PREFLIGHT_WAIT','CACHED_WAIT','VERIFICATION_WAIT','LOCAL_EVIDENCE_WAIT','EGRESS_WAIT') "
+        "THEN NULL ELSE error_code END,"
+        "preflight_retry_at=NULL,"
         "updated_at=clock_timestamp() WHERE organization_id=%s AND job_id=%s RETURNING *",
-        (uuid4(), tx.actor, tx.org, job["job_id"]),
+        (uuid4(), tx.actor, int(expired_before_send), tx.org, job["job_id"]),
     )
 
 
@@ -925,6 +962,79 @@ def renew_extraction(tx, job_id, token):
     )
 
 
+def defer_preflight(tx, job_id, token, *, verification=False, local_evidence=False, egress=False):
+    """仅用于已确认尚未登记模型尝试的本地准备失败。"""
+    _, job, _ = _lease(tx, job_id, token, lock=True)
+    if job.get("model_attempted_at") is not None or job.get("model_reference_job_id") is not None:
+        fail("COMMAND_PAYLOAD_CONFLICT", "已有发送记录，不能按未发送重试", 409)
+    code = ("LOCAL_EVIDENCE_WAIT" if local_evidence else "EGRESS_WAIT" if egress else
+            "VERIFICATION_WAIT" if verification else "PREFLIGHT_WAIT")
+    message = ("原件文字暂无法核对，未应用；请联系管理员核对" if local_evidence else
+               "图片识别服务尚未准备好，原件已保留；可按原件手工填写" if egress else
+               "原件已有待核验识别结果，暂不重复发送；请联系管理员核对" if verification else
+               "图片识别准备暂不可用，本次未发送，系统将稍后重试")
+    tx.execute(
+        "/*lab_v2:defer_preflight*/ UPDATE farm.lab_extraction_jobs SET status='PENDING',"
+        "lease_token=NULL,lease_owner=NULL,lease_until=NULL,preflight_failures=preflight_failures+1,"
+        f"preflight_retry_at=clock_timestamp()+interval '{PREFLIGHT_RETRY_SECONDS} seconds',"
+        "error_code=%s,error=%s,"
+        "updated_at=clock_timestamp() WHERE organization_id=%s AND job_id=%s",
+        (code, message, tx.org, job_id),
+    )
+
+
+def defer_cached_extraction(tx, job_id, token, *, verification=False, local_evidence=False):
+    """已保存结果可重新读取，但不把历史发送改称未发送。"""
+    _, job, _ = _lease(tx, job_id, token, lock=True)
+    if job.get("model_result") is None and job.get("extraction_result") is None:
+        fail("COMMAND_PAYLOAD_CONFLICT", "没有已保存的识别结果，不能按缓存等待", 409)
+    code = "LOCAL_EVIDENCE_WAIT" if local_evidence else "VERIFICATION_WAIT" if verification else "CACHED_WAIT"
+    message = ("原件文字暂无法核对，未应用；请联系管理员核对" if local_evidence else
+               "可信模型回执尚未接入，暂不采用或重复发送；请联系管理员核对" if verification else
+               "已保存原文结果暂不可处理，系统将稍后重试，不会重复发送")
+    tx.execute(
+        "/*lab_v2:defer_cached*/ UPDATE farm.lab_extraction_jobs SET status='PENDING',"
+        "lease_token=NULL,lease_owner=NULL,lease_until=NULL,"
+        f"preflight_retry_at=clock_timestamp()+interval '{PREFLIGHT_RETRY_SECONDS} seconds',"
+        "error_code=%s,error=%s,"
+        "updated_at=clock_timestamp() WHERE organization_id=%s AND job_id=%s",
+        (code, message, tx.org, job_id),
+    )
+
+
+def recover_interrupted_extraction(tx, job_id, token):
+    """数据库恢复后按已提交状态核对，不从通信错误推断是否发送。"""
+    _, job, _ = _lease(tx, job_id, token, lock=True)
+    if job.get("model_result") is not None or job.get("extraction_result") is not None:
+        defer_cached_extraction(tx, job_id, token)
+        return "WAITING"
+    if job.get("model_attempted_at") is None and job.get("model_reference_job_id") is None:
+        defer_preflight(tx, job_id, token)
+        return "WAITING"
+    fail_extraction(
+        tx, job_id, token, "LAB_MODEL_RESULT_UNKNOWN", "原件图片识别结果尚未确认，未重复发送；请先核对原件"
+    )
+    return "UNKNOWN"
+
+
+def has_waiting_preflight(tx, extractor_profile):
+    """仅向任务运行器返回本公司是否存在等待，不返回其他资料身份。"""
+    _worker_member(tx)
+    row = tx.one(
+        "/*lab_v2:waiting_preflight*/ SELECT 1 AS found FROM farm.lab_extraction_jobs "
+        "WHERE organization_id=%s AND status='PENDING' "
+        "AND error_code IN ('PREFLIGHT_WAIT','CACHED_WAIT','VERIFICATION_WAIT',"
+        "'LOCAL_EVIDENCE_WAIT','EGRESS_WAIT') "
+        "AND preflight_retry_at>clock_timestamp() "
+        "AND (extractor_profile=%s OR (phase='APPLY_READY' AND extraction_result IS NOT NULL) "
+        "OR (model_result IS NOT NULL AND (model_attempted_at IS NOT NULL "
+        "OR model_reference_job_id IS NOT NULL))) "
+        "LIMIT 1",
+        (tx.org, extractor_profile),
+    )
+    return bool(row)
+
+
 def store_source_evidence(tx, job_id, token, source_evidence):
     """本地解析在事务外，写回私有证据引用仍须持有当前租约。"""
     _, job, _ = _lease(tx, job_id, token, lock=True)
@@ -943,7 +1053,20 @@ def store_source_evidence(tx, job_id, token, source_evidence):
     )
 
 
-def mark_model_attempt(tx, job_id, token, input_sha256, provider_profile):
+def source_guard_state(tx, source_sha256):
+    """仅返回公司内同原件的风险状态，不返回其他资料身份。"""
+    row = tx.one(
+        "/*lab_v2:unknown_source_attempt*/ SELECT CASE WHEN j.model_result IS NULL THEN 'UNKNOWN_STOP' "
+        "ELSE 'VERIFICATION_WAIT' END AS decision FROM farm.lab_extraction_jobs j "
+        "WHERE j.organization_id=%s AND j.source_sha256=%s AND j.model_attempted_at IS NOT NULL "
+        # shortcut: 未接入不可伪造的出口回执；本地自洽证明不能解除同原件防重。
+        "ORDER BY (j.model_result IS NOT NULL),j.created_at LIMIT 1",
+        (tx.org, source_sha256),
+    )
+    return row["decision"] if row else None
+
+
+def mark_model_attempt(tx, job_id, token, input_sha256, provider_profile, *, allow_start=True):
     import re
 
     if (
@@ -953,6 +1076,12 @@ def mark_model_attempt(tx, job_id, token, input_sha256, provider_profile):
         or not 1 <= len(provider_profile) <= 128
     ):
         fail("VALIDATION_FAILED", "模型语义输入指纹不完整", 422)
+    _worker_member(tx)
+    initial = _job(tx, job_id)
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+        (f"lab-model:{tx.org}:{initial['source_sha256']}",),
+    )
     _, job, _ = _lease(tx, job_id, token, lock=True)
     if job.get("model_input_sha256") and (
         job["model_input_sha256"] != input_sha256 or job["provider_profile"] != provider_profile
@@ -969,6 +1098,10 @@ def mark_model_attempt(tx, job_id, token, input_sha256, provider_profile):
         (tx.org, job["document_id"], job["source_sha256"], provider_profile, input_sha256, job_id),
     )
     if previous:
+        if (previous.get("model_result") is not None
+                and previous["extractor_profile"] != job["extractor_profile"]):
+            # shortcut: 旧配置转录缺可信出口回执，不能由新配置隐式采用。
+            return {"decision": "VERIFICATION_WAIT", "result": None}
         tx.execute(
             "/*lab_v2:reference_model*/ UPDATE farm.lab_extraction_jobs SET provider_profile=%s,"
             "model_input_sha256=%s,model_reference_job_id=%s,model_result=%s "
@@ -986,6 +1119,11 @@ def mark_model_attempt(tx, job_id, token, input_sha256, provider_profile):
             "decision": "CACHED" if previous.get("model_result") is not None else "UNKNOWN_STOP",
             "result": deepcopy(previous.get("model_result")),
         }
+    unknown = source_guard_state(tx, job["source_sha256"])
+    if unknown:
+        return {"decision": unknown, "result": None}
+    if not allow_start:
+        return {"decision": "READY", "result": None}
     tx.execute(
         "/*lab_v2:mark_model*/ UPDATE farm.lab_extraction_jobs SET provider_profile=%s,"
         "model_input_sha256=%s,model_attempted_at=clock_timestamp() "
@@ -1079,7 +1217,7 @@ def store_extraction_result(tx, job_id, token, result):
     )
 
 
-def apply_extraction_result(tx, job_id, token, *, expected_version, matches):
+def apply_extraction_result(tx, job_id, token, *, expected_version, matches, field_profile=None):
     first = _job(tx, job_id)
     document = _document(tx, first["document_id"], lock=True)
     job = _job(tx, job_id, lock=True)
@@ -1116,7 +1254,7 @@ def apply_extraction_result(tx, job_id, token, *, expected_version, matches):
             fail("VALIDATION_FAILED", "样本未明确关联或重复，不能按提取顺序猜测塘口", 422)
         seen.add(key)
         before = deepcopy(rows[key])
-        _apply_match(rows[key], match, source, job["extractor_profile"], proof["page_count"])
+        _apply_match(rows[key], match, source, field_profile or job["extractor_profile"], proof["page_count"])
         if before != rows[key]:
             _write_units(tx, before["unit_ids"])
             rows[key]["sample_version"] += 1
@@ -1194,6 +1332,9 @@ def read_extraction_job(tx, job_id):
         for row in (job.get("extraction_result") or {}).get("candidates", [])
     ]
     allowed["issues"] = deepcopy((job.get("extraction_result") or {}).get("issues", []))
+    if (job["status"] in {"PENDING", "RUNNING"} and job.get("updated_at")
+            and _now(tx) - job["updated_at"] >= WAIT_WARNING_AFTER):
+        allowed["issues"].insert(0, "原文读取等待较久，请管理员检查资料处理服务和识别配置，也可按原件填写")
     allowed["model_state"] = (
         "READY"
         if job.get("model_result") is not None

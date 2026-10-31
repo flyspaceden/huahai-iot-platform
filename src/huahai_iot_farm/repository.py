@@ -65,6 +65,7 @@ def authorize_command_receipt(tx, route, response):
         "alert-weather-refresh:": "iot.weather.configure",
         "species-alert-standards": "iot.alerts.standard_configure",
         "alert-point-profile:": "iot.alert_points.configure",
+        "lab-external-settings": "lab.external_configure",
     }
     action = next((code for prefix, code in actions.items() if route.startswith(prefix)), None)
     if action:

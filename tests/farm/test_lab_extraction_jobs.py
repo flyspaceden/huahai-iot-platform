@@ -21,9 +21,23 @@ def match(sample_id, **fields):
 
 
 def claimed(tx, saved):
-    job = d.claim_extraction(tx, UUID(saved["extraction_job_id"]))
+    profile = tx.jobs[saved["extraction_job_id"]]["extractor_profile"]
+    job = d.claim_extraction(tx, UUID(saved["extraction_job_id"]), extractor_profile=profile)
     assert job and job["phase"] == "EVIDENCE_READY"
     return job["job_id"], job["lease_token"]
+
+
+def local_proof(tx, asset):
+    """模拟独立原件重提取结果；具体解析真实性由真实原件测试覆盖。"""
+    candidates = [candidate for job in tx.jobs.values() if str(job["source_asset_id"]) == str(asset)
+                  for candidate in (job.get("extraction_result") or {}).get("candidates", [])]
+    return {"asset_id": str(asset), "source_sha256": tx.assets[str(asset)]["sha256"],
+            "candidates": candidates}
+
+
+def save_local_candidate(tx, asset, rows, version, saved):
+    return d.save_v2(tx, request(asset, rows, version), UUID(saved["document_id"]),
+                     local_candidate_proof=local_proof(tx, asset))
 
 
 def test_model_attempt_is_persistent_and_success_reused_after_same_bytes_new_asset():
@@ -257,7 +271,8 @@ def test_stale_profile_claim_is_retired_and_does_not_starve_current_profile():
     tx.now = tx.jobs[str(old_job)]["lease_until"] + timedelta(seconds=1)
     assert d.claim_extraction(tx) is None
     assert tx.jobs[str(old_job)]["status"] == "STALE"
-    assert d.claim_extraction(tx)["job_id"] == UUID(newer["extraction_job_id"])
+    match = d.claim_extraction(tx, extractor_profile="FIELD_PROFILE_V2")
+    assert match["job_id"] == UUID(newer["extraction_job_id"])
 
 
 def test_profile_candidate_selection_never_relabels_old_profile_and_can_use_new_profile():
@@ -285,15 +300,18 @@ def test_profile_candidate_selection_never_relabels_old_profile_and_can_use_new_
         d.save_v2(
             tx, request(asset, linked, 2), UUID(saved["document_id"]), extractor_profile="FIELD_PROFILE_V2"
         )
-    assert error.value.code == "VERSION_CONFLICT" and len(tx.versions) == 2
+    assert error.value.code == "DEPENDENCY_NOT_READY" and len(tx.versions) == 2
     new_job, new_token = claimed(tx, newer)
     candidate["fields"]["sample.institution"] = "新配置候选"
     candidate["evidence"]["sample.institution"][0]["quote"] = "新配置候选"
     d.store_extraction_result(tx, new_job, new_token, {"candidates": [candidate]})
-    d.save_v2(tx, request(asset, linked, 2), UUID(saved["document_id"]), extractor_profile="FIELD_PROFILE_V2")
+    proof = local_proof(tx, asset)
+    proof["candidates"] = [candidate]
+    d.save_v2(tx, request(asset, linked, 2), UUID(saved["document_id"]),
+              extractor_profile="FIELD_PROFILE_V2", local_candidate_proof=proof)
     applied = tx.versions[(saved["document_id"], 3)]["payload"]["samples"][0]
     assert applied["sample"]["institution"] == "新配置候选"
-    assert applied["field_sources"]["sample.institution"]["profile"] == "FIELD_PROFILE_V2"
+    assert applied["field_sources"]["sample.institution"]["profile"] == d.LOCAL_CANDIDATE_PROFILE
 
 
 def test_new_extractor_profile_still_reuses_unknown_model_attempt_semantics():
@@ -309,6 +327,204 @@ def test_new_extractor_profile_still_reuses_unknown_model_attempt_semantics():
     job, token = claimed(tx, newer)
     assert d.mark_model_attempt(tx, job, token, "c" * 64, "fixed-model")["decision"] == "UNKNOWN_STOP"
     assert sum(j["model_attempted_at"] is not None for j in tx.jobs.values()) == 1
+
+
+def test_preflight_deferral_cannot_reclassify_an_existing_attempt_as_not_sent():
+    tx = MemoryTx()
+    saved, _, _ = create(tx)
+    job, token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, job, token, "c" * 64, "old-model")["decision"] == "CALL"
+    with pytest.raises(d.FarmError) as error:
+        d.defer_preflight(tx, job, token)
+    assert error.value.code == "COMMAND_PAYLOAD_CONFLICT"
+    assert tx.jobs[str(job)]["status"] == "RUNNING"
+    assert tx.jobs[str(job)].get("preflight_failures", 0) == 0
+
+
+def test_expired_before_send_recovery_does_not_exhaust_send_attempt_limit():
+    tx = MemoryTx()
+    saved, _, _ = create(tx)
+    job_id = UUID(saved["extraction_job_id"])
+    job = d.claim_extraction(tx, job_id)
+    for _ in range(d.MAX_ATTEMPTS + 2):
+        tx.now = job["lease_until"] + timedelta(seconds=1)
+        job = d.claim_extraction(tx, job_id)
+        assert job and job["status"] == "RUNNING" and job["model_attempted_at"] is None
+        assert job["attempts"] - job["preflight_failures"] == 1
+    assert d.mark_model_attempt(tx, job_id, job["lease_token"], "a" * 64, "configured")["decision"] == "CALL"
+
+
+def test_unknown_attempt_from_completed_job_blocks_different_model_for_same_document_and_bytes():
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    old_job, old_token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "old-model")["decision"] == "CALL"
+    d.store_extraction_result(tx, old_job, old_token, {"candidates": [], "issues": []})
+    d.apply_extraction_result(tx, old_job, old_token, expected_version=1, matches=[])
+    assert tx.jobs[str(old_job)]["status"] == "SUCCEEDED"
+    newer = d.save_v2(
+        tx, request(asset, editable(version), 1), UUID(saved["document_id"]), extractor_profile="NEW_MODEL"
+    )
+    job, token = claimed(tx, newer)
+    assert d.mark_model_attempt(tx, job, token, "d" * 64, "new-model")["decision"] == "UNKNOWN_STOP"
+    assert tx.jobs[str(job)]["model_attempted_at"] is None
+    assert tx.jobs[str(old_job)]["model_result"] is None
+    assert any(str(tx.org) in lock and tx.assets[str(asset)]["sha256"] in lock for lock in tx.locks)
+
+
+def test_unknown_attempt_blocks_same_company_other_document_but_not_changed_original():
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    old_job, old_token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "old-model")["decision"] == "CALL"
+    other_doc, _, other_asset = create(tx)
+    assert tx.assets[str(other_asset)]["sha256"] == tx.assets[str(asset)]["sha256"]
+    other_job, other_token = claimed(tx, other_doc)
+    result = d.mark_model_attempt(tx, other_job, other_token, "d" * 64, "new-model")
+    assert result == {"decision": "UNKNOWN_STOP", "result": None}
+    assert tx.jobs[str(other_job)]["model_attempted_at"] is None
+    new_asset = tx.asset("b" * 64)
+    replacement = d.save_v2(
+        tx, request(new_asset, editable(version), 1), UUID(saved["document_id"]),
+        extractor_profile="NEW_MODEL", source_evidence=seal(tx, new_asset),
+    )
+    job, token = claimed(tx, replacement)
+    assert d.mark_model_attempt(tx, job, token, "e" * 64, "new-model")["decision"] == "CALL"
+
+
+def test_same_bytes_other_document_waits_even_if_local_proof_exists():
+    tx = MemoryTx()
+    saved, _, asset = create(tx)
+    old_job, old_token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "same-model")["decision"] == "CALL"
+    d.store_model_result(tx, old_job, old_token, "c" * 64, {"samples": []})
+    tx.fake_local_verification(old_job)
+    other, _, other_asset = create(tx)
+    assert tx.assets[str(other_asset)]["sha256"] == tx.assets[str(asset)]["sha256"]
+    other_job, other_token = claimed(tx, other)
+    decision = d.mark_model_attempt(tx, other_job, other_token, "c" * 64, "same-model")
+    assert decision["decision"] == "VERIFICATION_WAIT"
+
+
+def test_nonempty_cache_stays_blocked_after_untrusted_local_proof():
+    tx = MemoryTx()
+    first, _, asset = create(tx)
+    old_job, old_token = claimed(tx, first)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "old-model")["decision"] == "CALL"
+    d.store_model_result(tx, old_job, old_token, "c" * 64, {"transcription": {
+        "schema": "LAB_VISUAL_TRANSCRIPTION_V1", "request_profile": "old-model",
+        "input_sha256": "c" * 64, "content": {"views": []},
+    }})
+    second, _, second_asset = create(tx)
+    assert tx.assets[str(second_asset)]["sha256"] == tx.assets[str(asset)]["sha256"]
+    job, token = claimed(tx, second)
+    result = d.mark_model_attempt(tx, job, token, "d" * 64, "new-model")
+    assert result == {"decision": "VERIFICATION_WAIT", "result": None}
+    assert tx.jobs[str(job)]["model_attempted_at"] is None
+    tx.fake_local_verification(old_job)
+    assert d.mark_model_attempt(tx, job, token, "d" * 64, "new-model")["decision"] == "VERIFICATION_WAIT"
+
+
+def test_malformed_nonempty_cache_never_counts_as_verified_result():
+    tx = MemoryTx()
+    first, _, _ = create(tx)
+    old_job, old_token = claimed(tx, first)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "old-model")["decision"] == "CALL"
+    d.store_model_result(tx, old_job, old_token, "c" * 64, {"malformed_cache": True})
+    second, _, _ = create(tx)
+    job, token = claimed(tx, second)
+    assert d.mark_model_attempt(tx, job, token, "d" * 64, "new-model") == {
+        "decision": "VERIFICATION_WAIT", "result": None,
+    }
+    assert tx.jobs[str(job)]["model_attempted_at"] is None
+
+
+def test_source_guard_reports_only_company_local_risk_without_other_document_identity():
+    tx = MemoryTx()
+    saved, _, asset = create(tx)
+    sha = tx.assets[str(asset)]["sha256"]
+    assert d.source_guard_state(tx, sha) is None
+    first, token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, first, token, "c" * 64, "old-model")["decision"] == "CALL"
+    assert d.source_guard_state(tx, sha) == "UNKNOWN_STOP"
+    d.store_model_result(tx, first, token, "c" * 64, {"malformed": True})
+    assert d.source_guard_state(tx, sha) == "VERIFICATION_WAIT"
+    foreign = copy.deepcopy(tx.jobs[str(first)])
+    foreign.update(organization_id=uuid4(), job_id=uuid4(), model_result=None)
+    tx.jobs[str(foreign["job_id"])] = foreign
+    assert d.source_guard_state(tx, sha) == "VERIFICATION_WAIT"
+    assert d.source_guard_state(tx, "0" * 64) is None
+
+
+@pytest.mark.parametrize("field", ["source_sha256", "model_result", "evidence_sha256", "version"])
+def test_mismatched_verification_proof_does_not_release_wait(field):
+    tx = MemoryTx()
+    first, _, _ = create(tx)
+    old_job, old_token = claimed(tx, first)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "old-model")["decision"] == "CALL"
+    d.store_model_result(tx, old_job, old_token, "c" * 64, {"transcription": {
+        "schema": "LAB_VISUAL_TRANSCRIPTION_V1", "request_profile": "old-model",
+        "input_sha256": "c" * 64, "content": {"views": []},
+    }})
+    tx.fake_local_verification(old_job)
+    tx.verifications[str(old_job)][field] = "incorrect"
+    second, _, _ = create(tx)
+    job, token = claimed(tx, second)
+    assert d.mark_model_attempt(tx, job, token, "d" * 64, "new-model")["decision"] == "VERIFICATION_WAIT"
+
+
+def test_unknown_attempt_from_another_company_does_not_block_current_company():
+    tx = MemoryTx()
+    saved, _, _ = create(tx)
+    job, token = claimed(tx, saved)
+    foreign = copy.deepcopy(tx.jobs[str(job)])
+    foreign.update(organization_id=uuid4(), job_id=uuid4(), model_attempted_at=tx.now, model_result=None)
+    tx.jobs[str(foreign["job_id"])] = foreign
+    assert d.mark_model_attempt(tx, job, token, "d" * 64, "new-model")["decision"] == "CALL"
+
+
+def test_matching_successful_cache_remains_usable_despite_other_unknown_attempt():
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    old_job, old_token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "old-model")["decision"] == "CALL"
+    d.store_model_result(tx, old_job, old_token, "c" * 64, {"samples": []})
+    tx.fake_local_verification(old_job)
+    unknown = copy.deepcopy(tx.jobs[str(old_job)])
+    unknown.update(job_id=uuid4(), model_result=None, model_attempted_at=tx.now,
+                   provider_profile="new-model", model_input_sha256="d" * 64)
+    tx.jobs[str(unknown["job_id"])] = unknown
+    next_version = d.save_v2(
+        tx, request(asset, editable(version), 1), UUID(saved["document_id"]), extractor_profile="SECOND"
+    )
+    second_job, second_token = claimed(tx, next_version)
+    decision = d.mark_model_attempt(tx, second_job, second_token, "d" * 64, "new-model")
+    assert decision["decision"] == "UNKNOWN_STOP"
+    current = tx.versions[(saved["document_id"], 2)]["payload"]
+    same_bytes = tx.asset(tx.assets[str(asset)]["sha256"])
+    final = d.save_v2(
+        tx, request(same_bytes, editable(current), 2), UUID(saved["document_id"]),
+        extractor_profile=tx.jobs[str(old_job)]["extractor_profile"], source_evidence=seal(tx, same_bytes),
+    )
+    final_job, final_token = claimed(tx, final)
+    result = d.mark_model_attempt(tx, final_job, final_token, "c" * 64, "old-model")
+    assert result == {"decision": "CACHED", "result": {"samples": []}}
+    assert tx.jobs[str(final_job)]["model_attempted_at"] is None
+
+
+def test_matching_request_from_old_processing_profile_waits_without_copying_its_result():
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    old_job, old_token = claimed(tx, saved)
+    assert d.mark_model_attempt(tx, old_job, old_token, "c" * 64, "same-wire")["decision"] == "CALL"
+    d.store_model_result(tx, old_job, old_token, "c" * 64, {"samples": []})
+    newer = d.save_v2(
+        tx, request(asset, editable(version), 1), UUID(saved["document_id"]), extractor_profile="NEW_PROFILE"
+    )
+    new_job, token = claimed(tx, newer)
+    assert d.mark_model_attempt(tx, new_job, token, "c" * 64, "same-wire")["decision"] == "VERIFICATION_WAIT"
+    assert tx.jobs[str(new_job)]["model_result"] is None
+    assert tx.jobs[str(new_job)]["model_reference_job_id"] is None
 
 
 def test_unmatched_samples_remain_candidates_and_only_explicit_target_gets_its_values():
@@ -333,7 +549,7 @@ def test_unmatched_samples_remain_candidates_and_only_explicit_target_gets_its_v
     new = sample(b)
     new["candidate_id"] = "candidate-B"
     rows.append(new)
-    d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 1, saved)
     current = tx.versions[(saved["document_id"], 2)]["payload"]
     assert current["samples"][0]["sample"]["institution"] is None
     assert current["samples"][1]["sample"]["institution"] == "乙机构"
@@ -352,6 +568,174 @@ def candidate_for_current(tx, saved, fields):
     return candidate
 
 
+@pytest.mark.parametrize("proof_kind", ["missing", "wrong_asset", "wrong_sha", "different_candidate"])
+def test_manual_adoption_rejects_unverified_candidate_but_manual_entry_still_works(proof_kind):
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    candidate_for_current(tx, saved, {"sample.institution": "原件机构"})
+    rows = editable(version)
+    rows[0]["candidate_id"] = "explicit-current-candidate"
+    rows[0]["sample"]["institution"] = "原件机构"
+    proof = local_proof(tx, asset)
+    if proof_kind == "missing":
+        proof = None
+    elif proof_kind == "wrong_asset":
+        proof["asset_id"] = str(uuid4())
+    elif proof_kind == "wrong_sha":
+        proof["source_sha256"] = "0" * 64
+    else:
+        proof["candidates"] = []
+    with pytest.raises(d.FarmError) as error:
+        d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof)
+    assert error.value.code == "DEPENDENCY_NOT_READY"
+    assert tx.docs[saved["document_id"]]["current_version"] == 1
+    rows[0].pop("candidate_id")
+    rows[0]["dirty_paths"] = ["sample.institution"]
+    assert d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]))["version"] == 2
+
+
+def test_fresh_local_candidate_wins_over_forged_stored_candidate_with_same_id():
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    before = copy.deepcopy(tx.versions[(saved["document_id"], 1)]["payload"])
+    candidate = candidate_for_current(tx, saved, {"sample.institution": "伪造机构"})
+    proof = local_proof(tx, asset)
+    proof["candidates"][0]["fields"]["sample.institution"] = "原件机构"
+    proof["candidates"][0]["evidence"]["sample.institution"][0]["quote"] = "原件机构"
+    rows = editable(version)
+    rows[0]["candidate_id"] = candidate["candidate_id"]
+    rows[0]["sample"]["institution"] = "原件机构"
+    d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof)
+    current = tx.versions[(saved["document_id"], 2)]["payload"]["samples"][0]
+    assert current["sample"]["institution"] == "原件机构"
+    assert current["field_sources"]["sample.institution"]["profile"] == d.LOCAL_CANDIDATE_PROFILE
+    assert "伪造机构" not in repr(current)
+    assert tx.versions[(saved["document_id"], 1)]["payload"] == before
+
+
+def test_candidate_save_locks_current_asset_before_accepting_proof(monkeypatch):
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    candidate_for_current(tx, saved, {"sample.institution": "原件机构"})
+    rows = editable(version)
+    rows[0]["candidate_id"] = "explicit-current-candidate"
+    rows[0]["sample"]["institution"] = "原件机构"
+    seen = []
+    original = tx.one
+
+    def capture(sql, params=()):
+        if "lab_v2:asset" in sql:
+            seen.append(sql)
+        return original(sql, params)
+
+    monkeypatch.setattr(tx, "one", capture)
+    save_local_candidate(tx, asset, rows, 1, saved)
+    assert any("FOR UPDATE" in sql for sql in seen)
+
+
+@pytest.mark.parametrize("state", ["pending", "stale", "missing", "other_profile"])
+def test_fresh_local_candidate_needs_matching_active_job_and_server_proof(state):
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    candidate = {"candidate_id": "local:fresh", "fields": {"sample.institution": "原件机构"},
+                 "evidence": {"sample.institution": [{"page_no": 1, "quote": "原件机构",
+                                                         "basis": "PDF_CELL", "bbox": None}]}}
+    proof = {"asset_id": str(asset), "source_sha256": tx.assets[str(asset)]["sha256"],
+             "candidates": [candidate]}
+    job = tx.jobs[saved["extraction_job_id"]]
+    if state == "stale":
+        job["status"] = "STALE"
+    elif state == "missing":
+        tx.jobs.clear()
+    elif state == "other_profile":
+        job["extractor_profile"] = "different"
+    rows = editable(version)
+    rows[0]["candidate_id"] = "local:fresh"
+    rows[0]["sample"]["institution"] = "原件机构"
+    if state != "pending":
+        with pytest.raises(d.FarmError) as error:
+            d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof)
+        assert error.value.code == ("DEPENDENCY_NOT_READY" if state == "missing" else "VERSION_CONFLICT")
+        assert tx.docs[saved["document_id"]]["current_version"] == 1
+    else:
+        result = d.save_v2(
+            tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof
+        )
+        assert result["version"] == 2
+        sample = tx.versions[(saved["document_id"], 2)]["payload"]["samples"][0]["sample"]
+        assert sample["institution"] == "原件机构"
+        assert job["model_attempted_at"] is None
+
+
+def test_fresh_local_candidate_survives_model_profile_change_without_old_model_attribution():
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    candidate = {"candidate_id": "local:fresh", "fields": {"sample.institution": "原件机构"},
+                 "evidence": {"sample.institution": [{"page_no": 1, "quote": "原件机构",
+                                                         "basis": "PDF_CELL", "bbox": None}]}}
+    proof = {"asset_id": str(asset), "source_sha256": tx.assets[str(asset)]["sha256"],
+             "candidates": [candidate]}
+    old_job = tx.jobs[saved["extraction_job_id"]]
+    old_profile = old_job["extractor_profile"]
+    rows = editable(version)
+    rows[0]["candidate_id"] = "local:fresh"
+    rows[0]["sample"]["institution"] = "原件机构"
+    saved2 = d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]),
+                       extractor_profile="new-model-profile", local_candidate_proof=proof)
+    assert saved2["version"] == 2
+    result = tx.versions[(saved["document_id"], 2)]["payload"]
+    assert result["source"]["extractor_profile"] == "new-model-profile"
+    assert result["samples"][0]["field_sources"]["sample.institution"]["profile"] == d.LOCAL_CANDIDATE_PROFILE
+    assert old_job["extractor_profile"] == old_profile and old_job["model_attempted_at"] is None
+
+
+@pytest.mark.parametrize("change", ["version", "permission"])
+def test_candidate_proof_does_not_bypass_changed_version_or_revoked_permission(change):
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    candidate_for_current(tx, saved, {"sample.institution": "原件机构"})
+    proof = local_proof(tx, asset)
+    rows = editable(version)
+    rows[0]["candidate_id"] = "explicit-current-candidate"
+    rows[0]["sample"]["institution"] = "原件机构"
+    if change == "version":
+        update = editable(version)
+        update[0]["sample"]["sampling_location"] = "独立更正"
+        d.save_v2(tx, request(asset, update, 1), UUID(saved["document_id"]))
+    else:
+        tx.grants.clear()
+    with pytest.raises(d.FarmError) as error:
+        d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof)
+    assert error.value.code == ("VERSION_CONFLICT" if change == "version" else "SCOPE_FORBIDDEN")
+
+
+@pytest.mark.parametrize("change", ["asset", "candidate"])
+def test_candidate_proof_rejects_changed_source_and_ignores_stored_forgery(change):
+    tx = MemoryTx()
+    saved, version, asset = create(tx)
+    candidate_for_current(tx, saved, {"sample.institution": "原件机构"})
+    proof = copy.deepcopy(local_proof(tx, asset))
+    rows = editable(version)
+    rows[0]["candidate_id"] = "explicit-current-candidate"
+    rows[0]["sample"]["institution"] = "原件机构"
+    if change == "asset":
+        tx.assets[str(asset)]["sha256"] = "b" * 64
+    else:
+        job = tx.jobs[saved["extraction_job_id"]]
+        job["extraction_result"]["candidates"][0]["fields"]["sample.institution"] = "伪造机构"
+    if change == "asset":
+        with pytest.raises(d.FarmError):
+            d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof)
+        assert tx.docs[saved["document_id"]]["current_version"] == 1
+    else:
+        result = d.save_v2(
+            tx, request(asset, rows, 1), UUID(saved["document_id"]), local_candidate_proof=proof
+        )
+        assert result["version"] == 2
+        sample = tx.versions[(saved["document_id"], 2)]["payload"]["samples"][0]["sample"]
+        assert sample["institution"] == "原件机构"
+
+
 def test_candidate_values_for_existing_blank_sample_keep_auto_original_evidence():
     tx = MemoryTx()
     saved, version, asset = create(tx)
@@ -359,7 +743,7 @@ def test_candidate_values_for_existing_blank_sample_keep_auto_original_evidence(
     rows = editable(version)
     rows[0].update(candidate_id="explicit-current-candidate")
     rows[0]["sample"]["institution"] = "原件机构"
-    d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 1, saved)
     row = tx.versions[(saved["document_id"], 2)]["payload"]["samples"][0]
     assert row["sample"]["institution"] == "原件机构"
     assert "sample.institution" not in row["protected_paths"]
@@ -383,7 +767,7 @@ def test_candidate_cannot_override_protected_zero_and_explicit_manual_clear():
     rows[0]["candidate_id"] = "explicit-current-candidate"
     rows[0]["sample"]["institution"] = "原件机构"
     rows[0]["results"] = values["results"]
-    d.save_v2(tx, request(asset, rows, 2), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 2, saved)
     row = tx.versions[(saved["document_id"], 3)]["payload"]["samples"][0]
     assert row["sample"]["institution"] is None and row["results"][0]["value"] == "0"
     assert row["field_sources"]["sample.institution"] == old["field_sources"]["sample.institution"]
@@ -398,7 +782,7 @@ def test_explicit_dirty_candidate_value_remains_a_manual_change():
     rows[0]["candidate_id"] = "explicit-current-candidate"
     rows[0]["sample"]["institution"] = "原件机构"
     rows[0]["dirty_paths"] = ["sample.institution"]
-    d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 1, saved)
     row = tx.versions[(saved["document_id"], 2)]["payload"]["samples"][0]
     assert row["field_sources"]["sample.institution"]["origin"] == "MANUAL"
     assert "sample.institution" in row["protected_paths"]
@@ -411,7 +795,7 @@ def test_candidate_omitted_field_never_turns_independent_input_into_auto():
     rows = editable(version)
     rows[0]["candidate_id"] = "explicit-current-candidate"
     rows[0]["sample"].update(institution="原件机构", sampling_location="独立手填地点")
-    d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 1, saved)
     row = tx.versions[(saved["document_id"], 2)]["payload"]["samples"][0]
     assert row["field_sources"]["sample.institution"]["origin"] == "AUTO"
     assert row["field_sources"]["sample.sampling_location"]["origin"] == "MANUAL"
@@ -434,7 +818,7 @@ def current_with_matrix_auto_and_two_candidates(tx):
     rows = editable(version)
     rows[0]["candidate_id"] = "matrix-only"
     rows[0]["sample"]["sample_matrix"] = "鱼体"
-    d.save_v2(tx, request(asset, rows, 1), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 1, saved)
     d.apply_extraction_result(tx, job, token, expected_version=2, matches=[])
     return saved, tx.versions[(saved["document_id"], 2)]["payload"], asset
 
@@ -447,7 +831,7 @@ def test_partial_candidate_preserves_other_previous_auto_value_and_original_quot
     rows = editable(current)
     rows[0]["candidate_id"] = "institution-only"
     rows[0]["sample"]["institution"] = "另一候选机构"
-    d.save_v2(tx, request(asset, rows, 2), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 2, saved)
     row = tx.versions[(saved["document_id"], 3)]["payload"]["samples"][0]
     assert row["sample"]["sample_matrix"] == "鱼体"
     assert row["field_sources"]["sample.sample_matrix"] == old["field_sources"]["sample.sample_matrix"]
@@ -462,7 +846,7 @@ def test_partial_candidate_still_allows_explicit_manual_clear_of_old_auto_field(
     rows[0]["candidate_id"] = "institution-only"
     rows[0]["sample"].update(institution="另一候选机构", sample_matrix=None)
     rows[0]["dirty_paths"] = ["sample.sample_matrix"]
-    d.save_v2(tx, request(asset, rows, 2), UUID(saved["document_id"]))
+    save_local_candidate(tx, asset, rows, 2, saved)
     row = tx.versions[(saved["document_id"], 3)]["payload"]["samples"][0]
     assert row["sample"]["sample_matrix"] is None
     assert row["field_sources"]["sample.sample_matrix"]["origin"] == "MANUAL"
