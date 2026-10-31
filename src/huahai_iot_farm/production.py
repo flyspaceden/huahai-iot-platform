@@ -651,9 +651,9 @@ def reverse(tx, old, when):
         )
         if cycle:
             newer = tx.one(
-                """SELECT cycle_id FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s AND
-cycle_id<>%s AND opened_at>=%s LIMIT 1""",
-                (tx.org, cycle["unit_id"], cycle["cycle_id"], cycle["closed_at"]),
+                """SELECT cycle_id FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
+AND cycle_id<>%s AND state<>'VOIDED' AND (closed_at IS NULL OR closed_at>=%s) LIMIT 1""",
+                (tx.org, cycle["unit_id"], cycle["cycle_id"], cycle["opened_at"]),
             )
             state = "CONFLICT" if newer else "OPEN"
             tx.execute(
