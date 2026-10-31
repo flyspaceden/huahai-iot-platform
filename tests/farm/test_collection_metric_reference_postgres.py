@@ -53,3 +53,12 @@ def test_managed_projection_preserves_exact_frozen_reference(reads_scene, kind):
     overview = scene.run(lambda tx: tx.one('SELECT farm.overview_iot(%s::uuid[],ARRAY[]::uuid[],ARRAY[41206]) AS value', ([scene.s.ids['ua']],))['value'])
     reading = next(row for row in overview['readings'] if row['gateway_id'] == scene.gateways[0])
     assert reading['metric_binding'] == ({key: before['frozen'].get(key) for key in KEYS | {'metric_code'}} if 'metric_version_id' in before['frozen'] else None)
+
+
+def test_gateway_history_read_variables_do_not_collide_with_target_columns(reads_scene):
+    scene = reads_scene
+    register(scene, datetime.now(UTC) - timedelta(hours=1))
+    with scene.s.owner() as connection:
+        connection.execute("SELECT set_config('farm.request_unit_id',%s,true),set_config('farm.request_read_operation_kind','CONFIGURATION',true),set_config('farm.request_read_operation_id','missing-operation',true)", (scene.s.ids['ua'],))
+        # 未提供IAM人员上下文仍拒绝；非空塘上下文必须实际执行历史操作查询。
+        assert connection.execute("SELECT admin_rpc.pond_can_gateway(%s,'gateway.read')", (scene.gateways[0],)).fetchone()[0] is False

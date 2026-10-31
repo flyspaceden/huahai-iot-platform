@@ -52,9 +52,17 @@ class CollectionConfigurationAdapter:
             if allowed is not True:
                 raise MetadataRepositoryError(403, "ROLE_FORBIDDEN", "没有设备配置修改权限。")
 
+    def _configuration_call(self, gateway, station, action, statement, values, write=False):
+        # 跨基地配置由原SQL复验技术与业务范围，不把本次能力固定在其中一个基地。
+        return self.repository._protected_rpc(
+            action, statement, values, organization_id=station.organization_id, write=write
+        )
+
     def get(self, gateway_id):
         self.authorize([gateway_id])
-        return self.configurations.get(str(gateway_id))
+        configurations = copy(self.configurations)
+        configurations._call = self._configuration_call
+        return configurations.get(str(gateway_id))
 
     def authorize_target(self, gateway_id):
         self.authorize([gateway_id])
@@ -118,7 +126,7 @@ class CollectionConfigurationAdapter:
             raise MetadataRepositoryError(422, "VALIDATION_FAILED", "配置命令摘要无效。")
         change_id = str(UUID(str(change_id)))
         configurations = copy(self.configurations)
-        original_call = configurations._call
+        original_call = self._configuration_call
 
         def plan_call(gateway, station, action, statement, values, write=False):
             def bound_digest(value):

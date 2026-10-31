@@ -872,6 +872,10 @@ def strict_configuration_scene(request):
                 " VALUES(%s,%s,%s,%s,'PENDING')",
                 (gateway, s.ids[key], "STRICT-" + gateway, "strict-" + gateway),
             )
+            connection.execute(
+                "INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,recorded_by) VALUES(%s,%s,%s,%s,%s)",
+                (s.ids["org"], s.ids[key], s.ids["u" + key], gateway, admin_id),
+            )
         point = workspace.create_point(s.ids[key], "配置源测点" + gateway[:8])
         base = deepcopy(values[index])
         base["node_id"] = "strict-" + gateway
@@ -938,7 +942,7 @@ def strict_configuration_scene(request):
         target_config_revision=1,
         occurred_at=AT + timedelta(days=1),
     )
-    move = run(lambda tx: service.transfer(tx, sensor, transfer_body))
+    move = run(lambda tx: service.transfer(tx, sensor, transfer_body)) if getattr(request, "param", True) else None
     return SimpleNamespace(
         s=s,
         run=run,

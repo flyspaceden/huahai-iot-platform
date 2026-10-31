@@ -162,15 +162,17 @@ def test_return_to_a_without_new_sample_is_waiting_not_old_a_latest(reads_scene)
     assert len(rows) == 1 and rows[0]["value_text"] is None and rows[0]["observed_at"] is None
 
 
-def test_changed_technical_station_cannot_keep_old_reported_config_as_live_proof(reads_scene):
+def test_direct_technical_station_rewrite_is_blocked_and_keeps_proven_readings(reads_scene):
     scene, now = reads_scene, datetime.now(UTC)
     register(scene, now - timedelta(days=3))
     store(scene, now - timedelta(hours=1), 5.1)
     assert telemetry(scene, "ua", latest=True)
-    scene.sql(
-        "UPDATE iot.gateways SET station_id=%s WHERE gateway_id=%s", (scene.s.ids["b"], scene.gateways[0])
-    )
-    assert telemetry(scene, "ua", latest=True) == []
+    with pytest.raises(psycopg.errors.RaiseException, match="GATEWAY_MOVE_REQUIRES_MIGRATION"):
+        scene.sql(
+            "UPDATE iot.gateways SET station_id=%s WHERE gateway_id=%s", (scene.s.ids["b"], scene.gateways[0])
+        )
+    assert str(scene.sql("SELECT station_id FROM iot.gateways WHERE gateway_id=%s", (scene.gateways[0],))[0]["station_id"]) == scene.s.ids["a"]
+    assert [row["original"]["value_text"] for row in telemetry(scene, "ua", latest=True)] == ["5.1"]
     rows = telemetry(
         scene,
         "ua",
@@ -810,11 +812,60 @@ def test_restricted_ingress_crc_signed_offer_stored_and_late_sample_use_same_res
         ingress.accept_raw(*replay)  # 吊销门先于旧message回执缓存。
 
 
+def test_move_adapter_can_read_current_business_pond_configuration(strict_configuration_scene):
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+    scene = strict_configuration_scene
+    gateway = scene.gateways[0]
+    expected = scene.run(lambda tx: repository.expected(tx, {("GATEWAY", gateway)}))
+    move = models.DeploymentMove(client_command_id=uuid4(), reason="跨基地后查看设备接入配置", expected=expected, target_unit_id=scene.s.ids["ub"], occurred_at=datetime.now(UTC))
+    scene.run(lambda tx: service.deploy(tx, gateway, move))
+    assert scene.adapter.get(gateway)["desired_revision"] == 1
+    with scene.s.owner() as connection:
+        connection.execute("UPDATE iam.user_station_scopes SET valid_until=clock_timestamp() WHERE user_id=%s AND station_id=%s AND valid_until IS NULL", (scene.admin_id, scene.s.ids['b']))
+    with pytest.raises(MetadataRepositoryError) as error:
+        scene.adapter.get(gateway)
+    assert error.value.status_code in {403, 404}
+
+
+@pytest.mark.parametrize('strict_configuration_scene', [False], indirect=True, ids=['整盒含探头换塘'])
+def test_whole_box_move_preserves_probe_identity_and_allows_current_pond_settings(strict_configuration_scene):
+    from huahai_iot.sensor_configuration import GatewayConfiguration
+
+    scene = strict_configuration_scene
+    gateway = scene.gateways[0]
+    expected = scene.run(lambda tx: repository.expected(tx, {('GATEWAY', gateway)}))
+    move = models.DeploymentMove(client_command_id=uuid4(), reason='盒子与仍连接的探头一起换塘', expected=expected, target_unit_id=scene.s.ids['ub'], occurred_at=datetime.now(UTC))
+    scene.run(lambda tx: service.deploy(tx, gateway, move))
+    value = json.loads(scene.configurations.get(gateway, unit_id=scene.s.ids['ub'])['payload'])
+    original = json.loads(scene.before[gateway])
+    assert value['node_id'] == original['node_id'] and value['devices'] == original['devices']
+    with scene.s.owner() as connection:
+        assert str(connection.execute('SELECT station_id FROM iot.gateways WHERE gateway_id=%s', (gateway,)).fetchone()[0]) == scene.s.ids['a']
+    value.pop('schema'); value.pop('revision')
+    desired = GatewayConfiguration.model_validate(value)
+    assert scene.configurations.preview(gateway, desired, 1, unit_id=scene.s.ids['ub']).configuration.revision == 1
+    assert scene.configurations.save(gateway, desired, 1, 'whole-box-current-pond-'+uuid4().hex, unit_id=scene.s.ids['ub'])['noop'] is True
+
+
+def finish_pending_transfer_configuration(scene):
+    from huahai_iot_farm import collection_configuration as config
+
+    view = scene.run(lambda tx: config.plan(tx, scene.move['change_id'], scene.adapter))
+    for side in ['SOURCE', 'TARGET']:
+        selected = view[side.lower()]
+        body = config.ConfigurationImport(client_command_id=uuid4(), reason='先完成本轮探头移接配置', side=side,
+            expected_change_id=scene.move['change_id'], expected_config_revision=selected['expected_config_revision'], plan_hash=selected['plan_hash'])
+        response = scene.run(lambda tx, body=body: config.import_plan(tx, scene.move['change_id'], body, scene.adapter))
+        assert response['device_applied'] is False
+
+
 def test_normal_config_save_replay_and_preview_require_business_base_after_move(strict_configuration_scene):
     from huahai_iot.sensor_configuration import GatewayConfiguration
     from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 
     scene = strict_configuration_scene
+    finish_pending_transfer_configuration(scene)
     gateway = scene.gateways[0]  # 技术A保持原样，业务移到B。
     expected = scene.run(lambda tx: repository.expected(tx, {("GATEWAY", gateway)}))
     move = models.DeploymentMove(
@@ -825,12 +876,12 @@ def test_normal_config_save_replay_and_preview_require_business_base_after_move(
         occurred_at=datetime.now(UTC),
     )
     scene.run(lambda tx: service.deploy(tx, gateway, move))
-    baseline = json.loads(scene.configurations.get(gateway)["payload"])
+    baseline = json.loads(scene.configurations.get(gateway, unit_id=scene.s.ids["ub"])["payload"])
     baseline.pop("schema")
     baseline.pop("revision")
     desired = GatewayConfiguration.model_validate(baseline)
     key = "normal-replay-" + uuid4().hex
-    assert scene.configurations.save(gateway, desired, 1, key)["noop"] is True
+    assert scene.configurations.save(gateway, desired, 2, key, unit_id=scene.s.ids["ub"])["noop"] is True
     with scene.s.owner() as connection:
         connection.execute(
             "UPDATE iam.user_station_scopes SET valid_until=clock_timestamp() "
@@ -838,18 +889,18 @@ def test_normal_config_save_replay_and_preview_require_business_base_after_move(
             (scene.admin_id, scene.s.ids["b"]),
         )
     assert scene.session_status()["state"] == "ACTIVE"
-    # 技术身份只读仍可用；当前desired有B的新配置，GET及旧cache均需B范围。
-    assert scene.metadata.get_gateway(gateway).station_id == scene.s.ids["a"]
+    # 失去B塘范围后，旧技术A归属也不能旁路读取当前B塘设备。
+    assert scene.metadata.get_gateway(gateway) is None
     with pytest.raises(MetadataRepositoryError) as error:
-        scene.configurations.get(gateway)
-    assert error.value.status_code == 403
+        scene.configurations.get(gateway, unit_id=scene.s.ids["ub"])
+    assert error.value.status_code == 404
     for command in (key, "new-normal-" + uuid4().hex):
         with pytest.raises(MetadataRepositoryError) as error:
-            scene.configurations.save(gateway, desired, 1, command)
-        assert error.value.status_code == 403
+            scene.configurations.save(gateway, desired, 2, command, unit_id=scene.s.ids["ub"])
+        assert error.value.status_code == 404
     with pytest.raises(MetadataRepositoryError) as error:
-        scene.configurations.preview(gateway, desired, 1)
-    assert error.value.status_code == 403
+        scene.configurations.preview(gateway, desired, 2, unit_id=scene.s.ids["ub"])
+    assert error.value.status_code == 404
 
 
 def test_read_only_config_preview_keeps_read_scope_and_explicit_read_deny_wins(strict_configuration_scene):
@@ -857,6 +908,7 @@ def test_read_only_config_preview_keeps_read_scope_and_explicit_read_deny_wins(s
     from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 
     scene = strict_configuration_scene
+    finish_pending_transfer_configuration(scene)
     gateway = scene.gateways[0]
     expected = scene.run(lambda tx: repository.expected(tx, {("GATEWAY", gateway)}))
     move = models.DeploymentMove(
@@ -867,7 +919,7 @@ def test_read_only_config_preview_keeps_read_scope_and_explicit_read_deny_wins(s
         occurred_at=datetime.now(UTC),
     )
     scene.run(lambda tx: service.deploy(tx, gateway, move))
-    value = json.loads(scene.configurations.get(gateway)["payload"])
+    value = json.loads(scene.configurations.get(gateway, unit_id=scene.s.ids["ub"])["payload"])
     value.pop("schema")
     value.pop("revision")
     desired = GatewayConfiguration.model_validate(value)
@@ -884,10 +936,10 @@ def test_read_only_config_preview_keeps_read_scope_and_explicit_read_deny_wins(s
         )
     current_session = scene.session_status()
     assert current_session["state"] == "ACTIVE" and current_session["roles"] == ["VIEWER"]
-    assert scene.configurations.get(gateway)["desired_revision"] == 1
-    assert scene.configurations.preview(gateway, desired, 1).configuration.revision == 1
+    assert scene.configurations.get(gateway, unit_id=scene.s.ids["ub"])["desired_revision"] == 2
+    assert scene.configurations.preview(gateway, desired, 2, unit_id=scene.s.ids["ub"]).configuration.revision == 2
     with pytest.raises(MetadataRepositoryError):
-        scene.configurations.save(gateway, desired, 1, "read-only-" + uuid4().hex)
+        scene.configurations.save(gateway, desired, 2, "read-only-" + uuid4().hex, unit_id=scene.s.ids["ub"])
     with scene.s.owner() as connection:
         connection.execute(
             "INSERT INTO iam.function_permission_sets(user_id,organization_id,updated_by,grants) "
@@ -901,7 +953,7 @@ def test_read_only_config_preview_keeps_read_scope_and_explicit_read_deny_wins(s
         )
     assert scene.session_status()["state"] == "ACTIVE"
     with pytest.raises(MetadataRepositoryError) as error:
-        scene.configurations.preview(gateway, desired, 1)
+        scene.configurations.preview(gateway, desired, 2, unit_id=scene.s.ids["ub"])
     assert error.value.reason_code == "FUNCTION_FORBIDDEN"
     assert error.value.status_code == 403
 
