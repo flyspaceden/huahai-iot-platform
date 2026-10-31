@@ -31,6 +31,9 @@ export interface PondAlertHealth {
   units_without_sensors: number
   stale_units: number
   rule_count: number
+  started_rule_count?: number | null
+  pending_rule_count?: number | null
+  unknown_rule_count?: number | null
   unconfigured_units?: number | null
   unknown_sensor_units?: number | null
   standard_incomplete_units?: number | null

@@ -19,6 +19,13 @@ def present(tx, value):
     units = authorized_units(tx)
     bases = {str(row["station_id"]): row["base_name"] for row in units}
     single = len(bases) == 1
+    items = []
+    for row in value.get("items", []):
+        item = {**row, "show_base_name": not single, "location_label": location_label(row, not single)}
+        if row.get("evidence", {}).get("history_only") is True:
+            label = row.get("type_label") or "预警"
+            item["type_label"] = label if label.startswith("仅历史 · ") else "仅历史 · " + label
+        items.append(item)
     return {
         **value,
         "location_context": {
@@ -26,10 +33,7 @@ def present(tx, value):
             "base_count": len(bases),
             "base_name": next(iter(bases.values())) if single else None,
         },
-        "items": [
-            {**row, "show_base_name": not single, "location_label": location_label(row, not single)}
-            for row in value.get("items", [])
-        ],
+        "items": items,
     }
 
 

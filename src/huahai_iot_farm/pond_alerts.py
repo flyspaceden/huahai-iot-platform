@@ -40,7 +40,10 @@ def metric_reference_valid(reading, metric_code=None):
 
 
 
-TYPE_LABELS = {"LOW": "数值偏低", "HIGH": "数值偏高", "OFFLINE": "数据中断", "DATA_QUALITY": "数据待核验", "RULE": "组合条件预警", "FORECAST": "预测风险"}
+TYPE_LABELS = {
+    "LOW": "数值偏低", "HIGH": "数值偏高", "OFFLINE": "数据中断",
+    "DATA_QUALITY": "数据待核验", "RULE": "组合条件预警", "FORECAST": "预测风险",
+}
 
 
 class AlertRule(m.Input):
@@ -286,11 +289,24 @@ def _protection_summary(tx, unit_id, setting):
     return species_alerts.summary(tx, unit_id, base)
 
 
-def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limit=200,
-           exclude_unit_id=None, severity=None):
+def center(
+    tx,
+    *,
+    unit_id=None,
+    station_id=None,
+    status="ACTIVE",
+    now=None,
+    limit=200,
+    exclude_unit_id=None,
+    severity=None,
+):
     tx.require("iot.alerts.read")
-    if (status not in {"ACTIVE", "ALL"} or not isinstance(limit, int) or not 1 <= limit <= 200
-            or severity not in {None, "WARNING", "CRITICAL"}):
+    if (
+        status not in {"ACTIVE", "ALL"}
+        or not isinstance(limit, int)
+        or not 1 <= limit <= 200
+        or severity not in {None, "WARNING", "CRITICAL"}
+    ):
         fail("VALIDATION_FAILED", "预警筛选参数无效", 422)
     if unit_id:
         tx.resource("unit", unit_id)
@@ -325,35 +341,72 @@ def center(tx, *, unit_id=None, station_id=None, status="ACTIVE", now=None, limi
     )
     now = _now(now)
     configured = tx.all(
-        """SELECT unit_id FROM farm.pond_alert_settings WHERE organization_id=%s
+        """SELECT unit_id,updated_at,(SELECT count(*) FROM jsonb_array_elements(rules) rule
+ WHERE rule->>'enabled'='true') AS rule_count FROM farm.pond_alert_settings WHERE organization_id=%s
  AND unit_id=ANY(%s::uuid[]) AND EXISTS(
  SELECT 1 FROM jsonb_array_elements(rules) rule WHERE rule->>'enabled'='true')""",
         (tx.org, health_ids),
     )
-    configured_ids = {str(r["unit_id"]) for r in configured}
-    evaluations = [r for r in evaluations if str(r["unit_id"]) in configured_ids]
-    fresh = [r for r in evaluations if 0 <= (now - r["evaluated_at"]).total_seconds() <= 60]
+    settings_by_unit = {str(row["unit_id"]): row for row in configured}
+    base = [row for row in evaluations if str(row["unit_id"]) in settings_by_unit]
+    started_base = [
+        row for row in base if row["evaluated_at"] >= settings_by_unit[str(row["unit_id"])]["updated_at"]
+    ]
+    complex_rules = (
+        tx.all(
+            """SELECT r.rule_id,r.active_version,r.effective_at,target.unit_id::uuid AS unit_id,
+ s.evaluated_at,s.result FROM farm.company_alert_rules r
+ CROSS JOIN LATERAL jsonb_array_elements_text(r.active_definition->'unit_ids') target(unit_id)
+ LEFT JOIN farm.company_alert_rule_states s ON s.organization_id=r.organization_id AND s.rule_id=r.rule_id
+ AND s.unit_id=target.unit_id::uuid AND s.rule_version=r.active_version AND NOT s.test_only
+ WHERE r.organization_id=%s AND r.status='ENABLED' AND target.unit_id::uuid=ANY(%s::uuid[])""",
+            (tx.org, health_ids),
+        )
+        if health_ids
+        else []
+    )
+    started_complex = [
+        row
+        for row in complex_rules
+        if row["evaluated_at"] is not None and row["evaluated_at"] >= row["effective_at"]
+    ]
+    required = len(configured) + len(complex_rules)
+    checked = started_base + started_complex
+    fresh = [row for row in checked if 0 <= (now - row["evaluated_at"]).total_seconds() <= 60]
+    rule_count = sum(row["rule_count"] for row in configured) + len(complex_rules)
+    started_rule_count = sum(
+        settings_by_unit[str(row["unit_id"])]["rule_count"] for row in started_base
+    ) + len(started_complex)
     from . import species_alerts
 
-    standard_coverage = species_alerts.coverage(tx, [r["unit_id"] for r in authorized
-        if r.get("unit_type") == "POND" and r["status"] == "ACTIVE" and r["station_status"] == "ACTIVE"])
+    standard_coverage = species_alerts.coverage(
+        tx,
+        [
+            r["unit_id"]
+            for r in authorized
+            if r.get("unit_type") == "POND" and r["status"] == "ACTIVE" and r["station_status"] == "ACTIVE"
+        ],
+    )
     return {
         "items": found[:limit],
         "has_more": len(found) > limit,
         "next_cursor": None,
         "health": {
             "evaluation_state": "NOT_STARTED"
-            if not evaluations
+            if not required or len(checked) < required
             else "RUNNING"
-            if len(fresh) == len(configured) and fresh
+            if len(fresh) == required
             else "STALE",
-            "last_evaluated_at": max((r["evaluated_at"] for r in evaluations), default=None),
+            "last_evaluated_at": max((r["evaluated_at"] for r in checked), default=None),
             "monitored_units": sum(r["sensor_count"] > 0 for r in evaluations),
             "units_without_sensors": sum(r["sensor_count"] == 0 for r in evaluations),
             "unknown_sensor_units": len(health_ids) - len(evaluations),
             "unconfigured_units": len(health_ids) - len(configured),
             "stale_units": sum(r["stale_count"] > 0 for r in evaluations),
-            "rule_count": sum(r["rule_count"] for r in evaluations),
+            "rule_count": rule_count,
+            "started_rule_count": started_rule_count,
+            "pending_rule_count": rule_count - started_rule_count,
+            "unknown_rule_count": sum(row["result"].get("truth") == "UNKNOWN" for row in started_complex),
             **standard_coverage,
         },
         "as_of": now,
@@ -609,7 +662,9 @@ def evaluate(tx, *, now=None, test_only=False):
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
             (f"pond-alert-evaluate:{tx.org}:{unit['unit_id']}",),
         )
-        unavailable_rules = [r for r in unit['rules'] if r.get('enabled') and get_metric(r.get('metric_code')) is None]
+        unavailable_rules = [
+            r for r in unit['rules'] if r.get('enabled') and get_metric(r.get('metric_code')) is None
+        ]
         selected_rules = [AlertRule.model_validate(r) for r in unit['rules']
                           if r.get('enabled') and get_metric(r.get('metric_code')) is not None]
         from . import species_alerts

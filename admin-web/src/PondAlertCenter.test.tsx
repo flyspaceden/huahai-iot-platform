@@ -10,6 +10,13 @@ const clientFor = (request: ReturnType<typeof vi.fn>) => ({ request, organizatio
 beforeEach(() => { vi.clearAllMocks(); sound.enable.mockResolvedValue(undefined); sound.play.mockReturnValue(true) })
 afterEach(() => { vi.useRealTimers() })
 
+it('部分规则未启动与已运行但依据不足分开显示', async () => {
+  const page: PondAlertPage = { ...sample, health: { ...sample.health, evaluation_state: 'NOT_STARTED', started_rule_count: 1, pending_rule_count: 1, unknown_rule_count: 1 } }
+  const request = vi.fn().mockResolvedValue(page)
+  render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)
+  expect(await screen.findByText('部分预警尚未启动 · 1项预警依据不足')).toBeVisible()
+  expect(screen.queryByText('持续监测尚未启动')).not.toBeInTheDocument()
+})
 it('位置、塘号、类型优先显示，未接探头单列；不提供确认或处置', async () => {
   const request = vi.fn().mockResolvedValue(sample)
   render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)

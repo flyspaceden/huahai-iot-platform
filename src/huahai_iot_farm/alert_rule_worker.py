@@ -1,6 +1,7 @@
 """有界公司规则评价；由既有worker显式调用，不启动通知或设备控制。"""
 
 from datetime import timedelta
+from heapq import heappop, heappush
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
@@ -67,7 +68,7 @@ def _requires_forecast(result):
     )
 
 
-def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=None):
+def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=None, history=None):
     rule_id, unit_id = rule["rule_id"], unit["unit_id"]
     fingerprint = digest(
         ["company-rule", str(rule_id), str(unit_id), rule["active_version"], False]
@@ -81,18 +82,83 @@ def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=Non
             True,
         ]
     )
+    if history is not None:
+        fingerprint = digest(
+            [
+                "company-rule-completed",
+                str(rule_id),
+                str(unit_id),
+                rule["active_version"],
+                history["episode_key"],
+            ]
+        )
+        if action == "OPEN":
+            overlap = tx.one(
+                """SELECT * FROM farm.pond_alert_events e WHERE organization_id=%s AND unit_id=%s
+AND rule_id=%s AND rule_version=%s AND NOT test_only
+AND (CASE WHEN evidence->>'history_only'='true' OR evidence->>'completed_on_discovery'='true'
+ THEN triggered_at ELSE
+ coalesce(nullif(evidence#>>'{condition_result,clock_at}','')::timestamptz,
+ nullif(evidence#>>'{condition_result,observed_at}','')::timestamptz,observed_at,triggered_at) END)<%s
+AND (status='ACTIVE' OR (CASE WHEN evidence->>'history_only'='true'
+ OR evidence->>'completed_on_discovery'='true'
+ THEN recovered_at ELSE
+ coalesce(nullif(evidence#>>'{recovery_result,clock_at}','')::timestamptz,
+ nullif(evidence#>>'{recovery_result,observed_at}','')::timestamptz,recovered_at,updated_at) END)>%s)
+ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_at LIMIT 1 FOR UPDATE""",
+                (tx.org, unit_id, rule_id, rule["active_version"], history["end"], history["start"]),
+            )
+            if overlap:
+                if (
+                    overlap["evidence"].get("history_only")
+                    and overlap["status"] == "RECOVERED"
+                    and (
+                        history["start"] < overlap["triggered_at"] or history["end"] > overlap["recovered_at"]
+                    )
+                ):
+                    extension = {
+                        "previous_interval": {
+                            "start": overlap["triggered_at"],
+                            "end": overlap["recovered_at"],
+                        },
+                        "opening_result": result,
+                        "recovery_result": history.get("recovery_result"),
+                        "expanded_at": now,
+                    }
+                    tx.execute(
+                        "UPDATE farm.pond_alert_events SET triggered_at=least(triggered_at,%s),"
+                        "recovered_at=greatest(recovered_at,%s),"
+                        "evidence=jsonb_set(evidence,'{historical_extensions}',coalesce(evidence->'historical_extensions','[]'::jsonb)||%s),"
+                        "updated_at=%s,revision=revision+1 WHERE organization_id=%s AND event_id=%s",
+                        (
+                            history["start"],
+                            history["end"],
+                            Jsonb(serializable([extension])),
+                            now,
+                            tx.org,
+                            overlap["event_id"],
+                        ),
+                    )
+                return
+    event_at = pond_alerts.instant(history["at"]) if history is not None else now
     old = tx.one(
         "SELECT * FROM farm.pond_alert_events WHERE organization_id=%s AND fingerprint=%s "
-        "AND status='ACTIVE' FOR UPDATE",
+        + (
+            "ORDER BY triggered_at DESC,event_id DESC LIMIT 1 FOR UPDATE"
+            if history is not None
+            else "AND status='ACTIVE' FOR UPDATE"
+        ),
         (tx.org, fingerprint),
     )
+    if history is not None and old and old["status"] == "RECOVERED":
+        return
     if action == "RECOVER":
         if old:
             # 触发证据保持冻结，恢复另存，不覆盖为当前配置。
             tx.execute(
                 "UPDATE farm.pond_alert_events SET status='RECOVERED',recovered_at=%s,updated_at=%s,"
                 "revision=revision+1,evidence=evidence||%s WHERE organization_id=%s AND event_id=%s",
-                (now, now, Jsonb({"recovery_result": serializable(result)}), tx.org, old["event_id"]),
+                (event_at, now, Jsonb({"recovery_result": serializable(result)}), tx.org, old["event_id"]),
             )
         return
     kind = "FORECAST" if _requires_forecast(result) else "RULE"
@@ -137,7 +203,7 @@ def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=Non
                 old["event_id"],
             ),
         )
-        if drill is None:
+        if drill is None and (history is None or history.get("notify")):
             pond_alerts._outbox(tx, old, policy, now)
         return
     supporting = [
@@ -170,6 +236,15 @@ def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=Non
     }
     if drill is not None:
         evidence["drill"] = drill.metadata()
+    if history is not None:
+        evidence.update(
+            history_only=not history.get("notify", False),
+            completed_on_discovery=True,
+            discovered_at=now.isoformat(),
+            historical_episode_key=history["episode_key"],
+        )
+        if not history.get("notify"):
+            evidence["notification_suppressed_reason"] = "LATE_RECOVERED_INPUTS"
     event = tx.insert(
         "pond_alert_events",
         {
@@ -202,12 +277,12 @@ def _event(tx, rule, unit, result, action, now, definition, policy, *, drill=Non
             ),
             "test_only": drill is not None,
             "evidence": Jsonb(evidence),
-            "triggered_at": now,
+            "triggered_at": event_at,
             "observed_at": observed_at,
             "updated_at": now,
         },
     )
-    if drill is None:
+    if drill is None and (history is None or history.get("notify")):
         pond_alerts._outbox(tx, event, policy, now)
 
 
@@ -228,6 +303,277 @@ def evaluate_drill(tx, manifest, step):
     return execute(
         tx, manifest, step, lambda context: _evaluate(tx, now=context.step.evaluated_at, drill=context)
     )
+
+
+def _live_result(
+    definition,
+    rows,
+    state,
+    *,
+    now,
+    effective,
+    window_start,
+    unit_id,
+    organization_id,
+    baselines,
+    unavailable,
+    truncated,
+    applicable,
+):
+    """按可见事实边界推进；重复扫描不制造采样，旧时点只重核连续性。"""
+    from .rule_engine import instant, transition
+
+    wanted = {(leaf["source"], leaf["metric_code"]) for leaf in center.leaves(definition["condition"])}
+    sources = {source for source, code in wanted}
+    rows = [
+        row
+        for row in rows
+        if (row.get("input_source", row.get("source", "WATER")), row.get("metric_code")) in wanted
+    ]
+    unavailable = set(unavailable) & sources
+    truncated = truncated and "WATER" in sources
+    initial = dict(state)
+    previous_check = pond_alerts.instant(initial.get("last_checked_at"))
+    previous_clock = pond_alerts.instant(initial.get("last_clock_at"))
+    active_at = pond_alerts.instant(initial.get("live_active_at"))
+    inputs = [(row, digest(row), center._input_entry_time(row)) for row in rows]
+    known = set(initial.get("live_seen_inputs", []))
+    fresh_times = [at for row, key, at in inputs if at is not None and key not in known]
+    late = [at for at in fresh_times if previous_clock is not None and effective <= at <= previous_clock]
+    forward = [at for at in fresh_times if previous_clock is None or at > previous_clock]
+    result, current, emissions, evaluations, overflow = None, None, [], 0, False
+
+    def evaluate_at(at):
+        if at == now and current is not None:
+            return current
+        if not applicable or effective > at:
+            return _unknown("当前保护来源不匹配规则适用范围" if not applicable else "规则尚未生效")
+        prefix = []
+        for row, _key, entered in inputs:
+            if entered is None or entered > at:
+                continue
+            proof = row.get("collection_provenance")
+            station_weather = (
+                isinstance(proof, dict)
+                and row.get("input_source", row.get("source")) == "WEATHER_OBSERVED"
+                and proof.get("business_station_id") is not None
+                and str(proof["business_station_id"]) == str(row.get("station_id"))
+            )
+            if (
+                at < now
+                and isinstance(proof, dict)
+                and proof.get("managed") is True
+                and proof.get("resolution_state") == "RESOLVED"
+                and (str(proof.get("unit_id")) == str(unit_id) or station_weather)
+                and str(proof.get("organization_id")) == str(organization_id)
+            ):
+                lower, upper = (
+                    pond_alerts.instant(proof.get("effective_from")),
+                    pond_alerts.instant(proof.get("effective_until")),
+                )
+                if lower is not None and lower <= entered and (upper is None or entered < upper):
+                    row = {
+                        **row,
+                        "source_current_at_query": row.get("current_source"),
+                        "historical_attribution": True,
+                        "current_source": lower <= at and (upper is None or at < upper),
+                    }
+            prefix.append(row)
+        return center._result(
+            definition,
+            prefix,
+            now=at,
+            unit_id=unit_id,
+            truncated=truncated,
+            baselines=baselines,
+            unavailable_sources=unavailable,
+        )
+
+    def advance(first, last, *, seed=False):
+        nonlocal state, result, evaluations, overflow, active_at
+        pending, scheduled = [], set()
+        seed_changes, recovered_current = [], False
+
+        def add(at, *, edge=False):
+            nonlocal overflow
+            if at is None:
+                return
+            at = instant(at)
+            if not first <= at <= last:
+                return
+            for value in (at, at + timedelta(microseconds=1)) if edge and at < last else (at,):
+                if value not in scheduled:
+                    if len(scheduled) >= center.MAX_SIMULATION_EVALUATIONS:
+                        overflow = True
+                        return
+                    scheduled.add(value)
+                    heappush(pending, value)
+
+        add(first)
+        add(last)
+        center._schedule_input_edges(
+            add,
+            [definition],
+            rows,
+            first,
+            last,
+            baselines.values(),
+            unavailable | ({"WATER"} if truncated else set()),
+        )
+        while pending and not overflow:
+            at = heappop(pending)
+            evaluations += 1
+            if evaluations > center.MAX_SIMULATION_EVALUATIONS:
+                overflow = True
+                break
+            result = evaluate_at(at)
+            state, changes = transition(
+                state,
+                result,
+                now=at,
+                effective_at=effective,
+                sustain_seconds=definition["sustain_seconds"],
+                recovery_seconds=definition["recovery_seconds"],
+                stale_after_seconds=definition["stale_after_seconds"],
+            )
+            for action in changes:
+                occurred = max(at, instant(state["effective_at"]))
+                if seed:
+                    seed_changes.append((result, action, occurred))
+                    if (
+                        action == "RECOVER"
+                        and initial.get("active")
+                        and active_at is not None
+                        and occurred >= active_at
+                        and not recovered_current
+                    ):
+                        emissions.append((result, action, occurred, None))
+                        recovered_current = True
+                else:
+                    emissions.append((result, action, occurred, None))
+                    active_at = occurred if action == "OPEN" else None
+            center._schedule_result_edges(add, state, result, definition, at, last)
+        if seed:
+            opening = None
+            for decision, action, occurred in seed_changes:
+                if action == "OPEN":
+                    opening = (decision, occurred)
+                elif action == "RECOVER" and opening is not None:
+                    trigger, opened = opening
+                    episode = digest([opened.isoformat()])
+                    received = pond_alerts.instant(trigger.get("input_received_at"))
+                    notify = _requires_forecast(trigger) or received is not None and received < occurred
+                    history = {
+                        "episode_key": episode,
+                        "start": opened,
+                        "end": occurred,
+                        "recovery_result": decision,
+                        "notify": notify,
+                    }
+                    emissions.extend(
+                        [
+                            (trigger, "OPEN", opened, {**history, "at": opened}),
+                            (decision, "RECOVER", occurred, {**history, "at": occurred}),
+                        ]
+                    )
+                    opening = None
+            if initial.get("active") and not recovered_current:
+                state["active"] = True
+            elif state.get("active") and opening:
+                active_at = opening[1]
+            elif not state.get("active"):
+                active_at = None
+
+    current = evaluate_at(now)
+    if late and current.get("clock_mode", "OBSERVATION") == "OBSERVATION":
+        for key in ("last_clock_at", "last_observed_at", "input_fingerprint"):
+            state.pop(key, None)
+        for key in ("bad_since", "good_since"):
+            if state.get(key) and instant(state[key]) > max(window_start, effective, min(late)):
+                state.pop(key, None)
+        advance(max(window_start, effective, min(late)), min(previous_clock, now), seed=True)
+    first = max(
+        window_start, effective, min([now, *(forward or []), *([previous_check] if previous_check else [])])
+    )
+    if first <= now and not overflow:
+        advance(first, now)
+    if overflow or result is None:
+        result = _unknown("输入边界超过单轮处理上限，未使用不完整的连续时间" if overflow else "规则尚未生效")
+        state, _ = transition(
+            initial,
+            result,
+            now=now,
+            effective_at=effective,
+            sustain_seconds=definition["sustain_seconds"],
+            recovery_seconds=definition["recovery_seconds"],
+            stale_after_seconds=definition["stale_after_seconds"],
+        )
+        return state, result, []
+
+    opening = None
+    for index, (decision, action, at, history) in enumerate(emissions):
+        if history is not None:
+            continue
+        if action == "OPEN":
+            opening = index
+        elif action == "RECOVER" and opening is not None:
+            trigger, _, opened_at, _ = emissions[opening]
+            received = pond_alerts.instant(trigger.get("input_received_at"))
+            notify = _requires_forecast(trigger) or received is not None and received < at
+            episode = digest([opened_at.isoformat()])
+            context = {
+                "episode_key": episode,
+                "start": opened_at,
+                "end": at,
+                "recovery_result": decision,
+                "notify": notify,
+            }
+            emissions[opening] = (trigger, "OPEN", opened_at, {**context, "at": opened_at})
+            emissions[index] = (decision, "RECOVER", at, {**context, "at": at})
+            opening = None
+    unclosed = emissions[opening][0] if opening is not None else None
+    expired_prediction = (
+        unclosed is not None
+        and _requires_forecast(unclosed)
+        and unclosed.get("clock_valid_until")
+        and instant(unclosed["clock_valid_until"]) <= now
+    )
+    if opening is not None and (unclosed.get("historical_inputs") or expired_prediction):
+        emissions.pop(opening)
+        carry_active = bool(initial.get("active")) and not any(
+            action == "RECOVER" and history is None for decision, action, at, history in emissions
+        )
+        clock, since = (
+            pond_alerts.instant(result.get("clock_at") or result.get("observed_at")),
+            pond_alerts.instant(state.get("bad_since")),
+        )
+        ready = (
+            result["truth"] == "TRUE"
+            and not result.get("historical_inputs")
+            and clock is not None
+            and since is not None
+            and (max(clock, effective) - since).total_seconds() >= definition["sustain_seconds"]
+        )
+        state["active"] = carry_active or ready
+        active_at = (
+            pond_alerts.instant(initial.get("live_active_at"))
+            if carry_active
+            else max(clock, effective)
+            if ready
+            else None
+        )
+    if (
+        state.get("active")
+        and result["truth"] == "TRUE"
+        and (not emissions or emissions[-1][0] is not result or emissions[-1][1] != "OPEN")
+    ):
+        emissions.append((result, "OPEN", now, None))
+    state["live_seen_inputs"] = sorted({key for row, key, at in inputs if at is not None})
+    if state.get("active") and active_at is not None:
+        state["live_active_at"] = active_at.isoformat()
+    else:
+        state.pop("live_active_at", None)
+    return state, result, emissions
 
 
 def _evaluate(tx, *, now, drill=None):
@@ -296,12 +642,17 @@ def _evaluate(tx, *, now, drill=None):
         weather_allowed = drill is None and (
             tx.is_company_permission_owner() or "iot.weather.read" in tx.permissions()
         )
+        forecast_truncated = False
         if weather_allowed and any(
             leaf["source"] == "WEATHER_FORECAST"
             for rule in group
             for leaf in center.leaves(rule["active_definition"]["condition"])
         ):
-            rows.extend(alert_weather.inputs(tx, unit["station_id"], unit["unit_id"], now))
+            forecasts = alert_weather.replay_inputs(
+                tx, unit["station_id"], unit["unit_id"], now - timedelta(seconds=duration), now
+            )
+            rows.extend(forecasts["items"])
+            forecast_truncated = forecasts["has_more"]
         weather_truncated = False
         if weather_allowed and any(
             leaf["source"] == "WEATHER_OBSERVED"
@@ -344,38 +695,84 @@ def _evaluate(tx, *, now, drill=None):
                 leaf["source"] != "WATER" for leaf in center.leaves(definition["condition"])
             ):
                 effective = max(effective, weather_source["updated_at"])
-            if not applicable:
-                result = _unknown("当前保护来源不匹配规则适用范围")
-            elif not in_time_window(definition.get("time_window"), now):
-                result = _unknown("当前不在规则适用时段")
-            else:
-                result = center._result(
-                    definition,
-                    rows,
-                    now=now,
-                    unit_id=unit["unit_id"],
-                    truncated=truncated,
-                    baselines=center.rule_baselines(tx, definition),
-                    unavailable_sources=(
-                        ({"WEATHER_OBSERVED"} if weather_truncated else set())
-                        | ({"WEATHER_OBSERVED", "WEATHER_FORECAST"} if not weather_allowed else set())
-                    )
-                    if drill is None
-                    else set(),
-                    test_only=drill is not None,
-                )
             state = (
                 previous["state"] if previous and previous["rule_version"] == rule["active_version"] else {}
             )
-            state, changes = transition(
-                state,
-                result,
-                now=now,
-                effective_at=effective,
-                sustain_seconds=definition["sustain_seconds"],
-                recovery_seconds=definition["recovery_seconds"],
-                stale_after_seconds=definition["stale_after_seconds"],
+            if drill is None and state.get("active") and not state.get("live_active_at"):
+                active_event = tx.one(
+                    "SELECT evidence,observed_at,triggered_at FROM farm.pond_alert_events "
+                    "WHERE organization_id=%s "
+                    "AND unit_id=%s AND rule_id=%s AND rule_version=%s AND status='ACTIVE' AND NOT test_only "
+                    "ORDER BY triggered_at DESC,event_id DESC LIMIT 1 FOR UPDATE",
+                    (tx.org, unit["unit_id"], rule["rule_id"], rule["active_version"]),
+                )
+                if active_event:
+                    trigger = active_event["evidence"].get("condition_result", {})
+                    state = {
+                        **state,
+                        "live_active_at": trigger.get("clock_at")
+                        or trigger.get("observed_at")
+                        or active_event["observed_at"]
+                        or active_event["triggered_at"],
+                    }
+            unavailable = (
+                (
+                    ({"WEATHER_OBSERVED"} if weather_truncated else set())
+                    | ({"WEATHER_FORECAST"} if forecast_truncated else set())
+                    | ({"WEATHER_OBSERVED", "WEATHER_FORECAST"} if not weather_allowed else set())
+                )
+                if drill is None
+                else set()
             )
+            baselines = center.rule_baselines(tx, definition)
+            if drill is None:
+                state, result, emissions = _live_result(
+                    definition,
+                    rows,
+                    state,
+                    now=now,
+                    effective=effective,
+                    window_start=now - timedelta(seconds=duration),
+                    unit_id=unit["unit_id"],
+                    organization_id=tx.org,
+                    baselines=baselines,
+                    unavailable=unavailable,
+                    truncated=truncated,
+                    applicable=applicable,
+                )
+            else:
+                if not applicable:
+                    result = _unknown("当前保护来源不匹配规则适用范围")
+                elif not in_time_window(definition.get("time_window"), now):
+                    result = _unknown("当前不在规则适用时段")
+                else:
+                    result = center._result(
+                        definition,
+                        rows,
+                        now=now,
+                        unit_id=unit["unit_id"],
+                        truncated=truncated,
+                        baselines=baselines,
+                        unavailable_sources=(
+                            ({"WEATHER_OBSERVED"} if weather_truncated else set())
+                            | ({"WEATHER_OBSERVED", "WEATHER_FORECAST"} if not weather_allowed else set())
+                        )
+                        if drill is None
+                        else set(),
+                        test_only=drill is not None,
+                    )
+                state, changes = transition(
+                    state,
+                    result,
+                    now=now,
+                    effective_at=effective,
+                    sustain_seconds=definition["sustain_seconds"],
+                    recovery_seconds=definition["recovery_seconds"],
+                    stale_after_seconds=definition["stale_after_seconds"],
+                )
+                emissions = [(result, action, now, None) for action in changes]
+                if state.get("active") and result["truth"] == "TRUE" and not changes:
+                    emissions.append((result, "OPEN", now, None))
             if drill is not None:
                 state["drill"] = drill.metadata()
                 result["drill"] = drill.metadata()
@@ -396,10 +793,10 @@ def _evaluate(tx, *, now, drill=None):
                     now,
                 ),
             )
-            for action in changes:
-                _event(tx, rule, unit, result, action, now, definition, policy, drill=drill)
-            if state.get("active") and result["truth"] == "TRUE" and not changes:
-                _event(tx, rule, unit, result, "OPEN", now, definition, policy, drill=drill)
+            for decision, action, _at, history in emissions:
+                _event(
+                    tx, rule, unit, decision, action, now, definition, policy, drill=drill, history=history
+                )
             count += 1
     return {
         "evaluated_rules": count,

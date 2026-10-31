@@ -809,6 +809,12 @@ def _result(
             used.update(str(item["event_id"]) for item in inputs if item.get("event_id") is not None)
         selected_rows = [row for row in available_rows if str(row.get("event_id")) in used]
     versions = {}
+    received = [pond_alerts.instant(row.get("received_at")) for row in selected_rows]
+    result["input_received_at"] = max(received).isoformat() if received and all(received) else None
+    result["historical_inputs"] = any(
+        row.get("historical_attribution") and row.get("source_current_at_query") is not True
+        for row in selected_rows
+    )
     for row in selected_rows:
         if row.get("source_version") is None:
             continue
@@ -899,6 +905,14 @@ def _schedule_input_edges(add, definitions, rows, start_at, end_at, baseline_row
                     except ValueError:
                         profile_end = None
                     add(profile_end)
+        provenance = row.get("collection_provenance")
+        if (
+            isinstance(provenance, dict)
+            and provenance.get("managed") is True
+            and provenance.get("resolution_state") == "RESOLVED"
+        ):
+            add(pond_alerts.instant(provenance.get("effective_from")), edge=True)
+            add(pond_alerts.instant(provenance.get("effective_until")), edge=True)
         for duration in stale_seconds:
             if timedelta(seconds=duration) <= end_at - at:
                 add(at + timedelta(seconds=duration), edge=True)
@@ -1053,7 +1067,10 @@ def _simulation_replay(
     if history:
         for edge in history.edges():
             add(edge)
-    _schedule_input_edges(add, definitions, rows, start_at, end_at, history.baseline_rows() if history else baselines.values(), unavailable)
+    _schedule_input_edges(
+        add, definitions, rows, start_at, end_at,
+        history.baseline_rows() if history else baselines.values(), unavailable,
+    )
 
     state, segments = {}, []
     context_segments, context_key, current_signature = [], None, None
@@ -1313,7 +1330,8 @@ def create_baseline(tx, body, baseline_id=None):
             row = tx.one(
                 "UPDATE farm.alert_baselines SET "
                 "version=%s,value=%s,unit=%s,status='CANDIDATE',provenance=%s,"
-                "valid_from=%s,valid_until=%s,confirmed_by=NULL,confirmed_at=NULL,position_snapshot=NULL WHERE "
+                "valid_from=%s,valid_until=%s,confirmed_by=NULL,confirmed_at=NULL,"
+                "position_snapshot=NULL WHERE "
                 "organization_id=%s AND baseline_id=%s RETURNING *",
                 (
                     values["version"],
