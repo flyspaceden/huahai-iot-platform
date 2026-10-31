@@ -19,6 +19,6 @@ export function restoreScreenPond(store: Store | null, key: string, units: Scree
 }
 export function rememberScreenPond(store: Store | null, key: string, unit: string, units: ScreenPondOption[]) {
   if (!key || !screenPondUuid(unit) || !units.some(item => item.unit_id === unit)) return
-  try { store?.setItem(key, JSON.stringify({ version: 1, unit_id: unit })) } catch { /* 仍可使用当前选择。 */ }
+  try { store?.setItem(key, JSON.stringify({ version: 1, unit_id: unit })) } catch { forgetScreenPond(store, key) /* 不恢复已被本次选择替代的旧记忆。 */ }
 }
 export function screenPondStore(): Store | null { try { return window.localStorage } catch { return null } }
