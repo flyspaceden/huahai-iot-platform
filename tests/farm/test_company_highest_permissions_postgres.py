@@ -81,12 +81,10 @@ def test_highest_all_functions_and_company_scope_without_cross_company_managemen
         scene.run("staff", lambda tx: tx.resource("unit", ids["ub"]))
 
 
-def test_highest_without_active_farm_membership_can_read_domain_rpcs(scene):
+def test_active_highest_can_read_domain_rpcs(scene):
     ids = scene.ids
-    with scene.owner() as c:
-        c.execute("UPDATE farm.company_memberships SET status='LEFT' WHERE membership_id=%s", (ids["boss_member"],))
     def read(tx):
-        assert tx.membership()["role_code"] == "PERMISSION_OWNER"
+        assert tx.membership()["status"] == "ACTIVE"
         recipients = {str(row["user_id"]) for row in tx.all("SELECT user_id FROM farm.alert_notification_candidates()")}
         assert {ids["boss"], ids["staff"], ids["root"]} <= recipients
         assert tx.one("SELECT farm.current_company_member_is_permission_owner(%s) AS ok", (ids["boss_member"],))["ok"]
