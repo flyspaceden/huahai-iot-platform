@@ -165,22 +165,30 @@ def document_view(document, report):
     return result
 
 
-def summarize(documents, report, standards, uncertain_ids=(), future_ids=()):
+def summarize(documents, report, standards, uncertain_ids=(), future_ids=(), cutoff_uncertain_ids=()):
     views, results = [], []
     for document in documents:
         view = document_view(document, report)
         future = sample_reference(document) in future_ids
+        cutoff_uncertain = sample_reference(document) in cutoff_uncertain_ids
         view["sample_time_state"] = (
-            "FUTURE_REFERENCE" if future else "UNKNOWN" if not view["sampling_day_local"] else "DECLARED_DATE"
+            "FUTURE_REFERENCE" if future else "CUTOFF_UNCERTAIN" if cutoff_uncertain
+            else "UNKNOWN" if not view["sampling_day_local"] else "DECLARED_DATE"
         )
         if future:
             view["scope_note"] += "；采样时间晚于资料截止，仅保留原件与声明，结果待核"
+        elif cutoff_uncertain:
+            view["scope_note"] += "；采样仅有截止当天日期，无法确认是否早于资料截止"
         views.append(view)
         sample = document["payload"].get("sample", {})
         for item in document["payload"].get("results", []):
-            compared = compare_lab(item, sample, standards, None if future else view["sampling_day_local"])
+            compared = compare_lab(
+                item, sample, standards, None if future or cutoff_uncertain else view["sampling_day_local"]
+            )
             if future:
                 compared.update(reason="采样时间晚于资料截止，不能据此判定已发生的样本结果")
+            elif cutoff_uncertain:
+                compared.update(reason="采样仅有截止当天日期，不能确认截止前已发生")
             sample_outcome, sample_reason = compared["outcome"], compared["reason"]
             if (
                 view["subject_scope"] in {"POND_CONTEXT_SAMPLE", "BATCH_CONTEXT_SAMPLE"}
@@ -209,7 +217,7 @@ def summarize(documents, report, standards, uncertain_ids=(), future_ids=()):
                 }
             )
     available = sum(
-        item.get("sample_time_state") != "FUTURE_REFERENCE"
+        item.get("sample_time_state") not in {"FUTURE_REFERENCE", "CUTOFF_UNCERTAIN"}
         and item.get("qualifier") not in {None, "UNREADABLE", "MISSING"}
         and (
             item.get("value") is not None

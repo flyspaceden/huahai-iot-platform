@@ -264,7 +264,6 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
     lab = lab_analysis.expand_documents(lab, report)
     applicable_lab = []
     uncertain_lab = set()
-    future_lab = set()
     for document in lab:
         sample = document["payload"].get("sample", {})
         ids = document["payload"].get("unit_ids", [])
@@ -277,16 +276,7 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
                 and not lab_analysis.date_only_fully_in_report(sample, report)
             ):
                 uncertain_lab.add(lab_analysis.sample_reference(document))
-            if sample.get("sampled_at") and instant(sample["sampled_at"]) > instant(job["data_cutoff_at"]):
-                future_lab.add(lab_analysis.sample_reference(document))
-            day = lab_analysis.sample_day(sample, report["time_zone"])
-            if (
-                day
-                and day
-                > instant(job["data_cutoff_at"]).astimezone(ZoneInfo(report["time_zone"])).date().isoformat()
-            ):
-                future_lab.add(lab_analysis.sample_reference(document))
-            if not day:
+            if not lab_analysis.sample_day(sample, report["time_zone"]):
                 uncertain_lab.add(lab_analysis.sample_reference(document))
             applicable_lab.append(document)
             continue
@@ -318,6 +308,19 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
             uncertain_lab.add(lab_analysis.sample_reference(document))
         applicable_lab.append(document)
     lab = applicable_lab
+    future_lab, cutoff_uncertain_lab = set(), set()
+    cutoff = instant(job["data_cutoff_at"])
+    cutoff_day = cutoff.astimezone(ZoneInfo(report["time_zone"])).date().isoformat()
+    for document in lab:
+        sample = document["payload"].get("sample", {})
+        reference = lab_analysis.sample_reference(document)
+        day = lab_analysis.sample_day(sample, report["time_zone"])
+        if (sample.get("sampled_at") and instant(sample["sampled_at"]) > cutoff) or (
+            day and day > cutoff_day
+        ):
+            future_lab.add(reference)
+        elif not sample.get("sampled_at") and day == cutoff_day:
+            cutoff_uncertain_lab.add(reference)
     standards = [
         row["payload"]
         for row in tx.all(
@@ -477,13 +480,23 @@ standard_id,version""",
                 "evidence_ids": [],
             }
         )
-    lab_summary = lab_analysis.summarize(lab, report, standards, uncertain_lab, future_lab)
+    lab_summary = lab_analysis.summarize(
+        lab, report, standards, uncertain_lab, future_lab, cutoff_uncertain_lab
+    )
     comparisons = lab_summary["results"]
     if future_lab:
         issues.append(
             {
                 "code": "FUTURE_SAMPLE_DATE",
                 "message": "部分资料的采样时间晚于截止，已保留原件与声明，未作为已发生合格结果",
+                "evidence_ids": [],
+            }
+        )
+    if cutoff_uncertain_lab:
+        issues.append(
+            {
+                "code": "SAMPLE_DATE_CUTOFF_UNCERTAIN",
+                "message": "部分样本只知截止当天日期，不能确认截止前已采样；原件和声明已保留",
                 "evidence_ids": [],
             }
         )
