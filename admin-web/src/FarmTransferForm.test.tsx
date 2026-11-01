@@ -78,9 +78,10 @@ async function openTransferCorrection(original: Record<string, unknown> = origin
   const prior = handle
   handle = (path, init) => {
     const response = prior(path, init); if (response) return response
+    if (path.includes('/sync/receipts/')) return data({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404)
     if (path.endsWith('/production/events') && (!init.method || init.method === 'GET')) return page([{ record_id: 'transfer-record', event_type: 'TRANSFER' }])
     if (path.endsWith('/records/transfer-record')) return data({ record: { record_id: 'transfer-record', record_kind: 'TRANSFER' }, current_revision: { operation: 'CREATE', occurred_at: original.occurred_at }, revision: 4, review_status: 'PENDING', allowed_actions: ['CORRECT'], payload: original, production_lines: [{ unit_id: 'pond-a', cycle_id: 'previous-a', direction: 'OUT', count_value: '10.125' }, { unit_id: 'pond-b', cycle_id: 'pond-b-previous', direction: 'IN', count_value: '6.125' }, { unit_id: 'pond-c', cycle_id: 'pond-c-current', direction: 'IN', count_value: '4.000' }], inventory_lines: [] })
-    if (path.endsWith('/records/transfer-record/corrections') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'transfer-record', revision: 5, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    if (path.endsWith('/records/transfer-record/corrections') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'transfer-record', revision: 5, revision_id: 'transfer-revision-5', effect_status: 'POSTED', review_status: 'PENDING' }) }
     return undefined
   }
   render(<FarmWorkspace />)
@@ -168,7 +169,7 @@ it('转塘更正原来源轮次不再可用时保留待核对选择，不自动�
 
 it('转塘更正未知结果保留完整嵌套正文和CAS及原UUID，不由再次读取目录重建', async () => {
   handle = (path, init) => {
-    if (path.endsWith('/records/transfer-record/corrections') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return posted.length === 1 ? data({ reason_code: 'RETRYABLE_UNAVAILABLE', message: '结果尚未确认' }, 503) : data({ record_id: 'transfer-record', revision: 5 }) }
+    if (path.endsWith('/records/transfer-record/corrections') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return posted.length === 1 ? data({ reason_code: 'RETRYABLE_UNAVAILABLE', message: '结果尚未确认' }, 503) : data({ record_id: 'transfer-record', revision: 5, revision_id: 'transfer-revision-5' }) }
     return undefined
   }
   const dialog = await openTransferCorrection()
