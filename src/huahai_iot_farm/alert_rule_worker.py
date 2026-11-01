@@ -305,6 +305,54 @@ def evaluate_drill(tx, manifest, step):
     )
 
 
+def _prepare_day_range(definition, inputs, *, now, unit_id, organization_id, unavailable, truncated):
+    from . import rule_engine
+
+    condition = definition.get("condition", {})
+    if (condition.get("op") != "compare" or condition.get("source") != "WATER"
+            or condition.get("statistic") != "DAY_RANGE" or unavailable or truncated
+            or definition.get("time_window") or not inputs or len(inputs) > rule_engine.MAX_OBSERVATIONS):
+        return None
+    rows, identities, previous = [], set(), None
+    for row, _key, entered in inputs:
+        if (entered is None or previous is not None and entered < previous
+                or str(row.get("unit_id")) != str(unit_id) or row.get("current_source") is not True
+                or row.get("source_type") != "DEVICE" or row.get("test_only")
+                or row.get("source_version") is not None or row.get("historical_attribution")
+                or not pond_alerts.metric_reference_valid(row)):
+            return None
+        previous = entered
+        profile = row.get("point_profile")
+        if isinstance(profile, dict) and (
+            profile.get("has_moved") or profile.get("position_action") == "MOVE"
+            or not isinstance(profile.get("state"), str)
+            or profile.get("state") not in {"RESOLVED", "UNPROVEN"}
+            or profile.get("valid_until") is not None or profile.get("position_valid_until") is not None
+            or profile.get("movement_actual_at") is not None
+        ):
+            return None
+        proof = row.get("collection_provenance")
+        if isinstance(proof, dict) and proof.get("managed") is True:
+            lower = pond_alerts.instant(proof.get("effective_from"))
+            if (proof.get("resolution_state") != "RESOLVED" or lower is None or lower > entered
+                    or proof.get("effective_until") is not None
+                    or str(proof.get("unit_id")) != str(unit_id)
+                    or str(proof.get("organization_id")) != str(organization_id)):
+                return None
+        identity = (row.get("point_id"), row.get("gateway_id"), row.get("channel_id"))
+        if any(not isinstance(value, str) or not value for value in identity):
+            return None
+        identities.add(identity)
+        rows.append(row)
+    # 多探头证据按探头分组，乱序还会改变前缀索引；不能用摘要指纹冒充原SHA。
+    if len(identities) != 1:
+        return None
+    return rule_engine._prepare_day_range(
+        definition["condition"], rows, now=now, unit_id=unit_id,
+        stale_after_seconds=definition["stale_after_seconds"],
+    )
+
+
 def _live_result(
     definition,
     rows,
@@ -319,6 +367,7 @@ def _live_result(
     unavailable,
     truncated,
     applicable,
+    _prepared=True,
 ):
     """按可见事实边界推进；重复扫描不制造采样，旧时点只重核连续性。"""
     from .rule_engine import instant, transition
@@ -342,6 +391,11 @@ def _live_result(
     late = [at for at in fresh_times if previous_clock is not None and effective <= at <= previous_clock]
     forward = [at for at in fresh_times if previous_clock is None or at > previous_clock]
     result, current, emissions, evaluations, overflow = None, None, [], 0, False
+    prepared_failed = False
+    prepared = _prepare_day_range(
+        definition, inputs, now=now, unit_id=unit_id, organization_id=organization_id,
+        unavailable=unavailable, truncated=truncated,
+    ) if _prepared and applicable and effective < now and (late or len(fresh_times) > 1) else None
 
     def evaluate_at(at):
         if at == now and current is not None:
@@ -390,7 +444,7 @@ def _live_result(
         )
 
     def advance(first, last, *, seed=False):
-        nonlocal state, result, evaluations, overflow, active_at
+        nonlocal state, result, evaluations, overflow, active_at, prepared_failed
         pending, scheduled = [], set()
         seed_changes, recovered_current = [], False
 
@@ -426,7 +480,13 @@ def _live_result(
             if evaluations > center.MAX_SIMULATION_EVALUATIONS:
                 overflow = True
                 break
-            result = evaluate_at(at)
+            summary = prepared is not None and at != now and applicable and effective <= at
+            day_spans = None
+            if summary:
+                result, day_spans = prepared.at(at)
+            else:
+                result = evaluate_at(at)
+            before_state = state
             state, changes = transition(
                 state,
                 result,
@@ -436,6 +496,18 @@ def _live_result(
                 recovery_seconds=definition["recovery_seconds"],
                 stale_after_seconds=definition["stale_after_seconds"],
             )
+            if summary and changes:
+                full = evaluate_at(at)
+                checked_state, checked_changes = transition(
+                    before_state, full, now=at, effective_at=effective,
+                    sustain_seconds=definition["sustain_seconds"],
+                    recovery_seconds=definition["recovery_seconds"],
+                    stale_after_seconds=definition["stale_after_seconds"],
+                )
+                if checked_state != state or checked_changes != changes:
+                    prepared_failed = True
+                    return
+                state, result, day_spans = checked_state, full, None
             for action in changes:
                 occurred = max(at, instant(state["effective_at"]))
                 if seed:
@@ -452,7 +524,7 @@ def _live_result(
                 else:
                     emissions.append((result, action, occurred, None))
                     active_at = occurred if action == "OPEN" else None
-            center._schedule_result_edges(add, state, result, definition, at, last)
+            center._schedule_result_edges(add, state, result, definition, at, last, day_spans=day_spans)
         if seed:
             opening = None
             for decision, action, occurred in seed_changes:
@@ -495,8 +567,14 @@ def _live_result(
     first = max(
         window_start, effective, min([now, *(forward or []), *([previous_check] if previous_check else [])])
     )
-    if first <= now and not overflow:
+    if first <= now and not overflow and not prepared_failed:
         advance(first, now)
+    if prepared_failed:
+        return _live_result(
+            definition, rows, initial, now=now, effective=effective, window_start=window_start,
+            unit_id=unit_id, organization_id=organization_id, baselines=baselines,
+            unavailable=unavailable, truncated=truncated, applicable=applicable, _prepared=False,
+        )
     if overflow or result is None:
         result = _unknown("输入边界超过单轮处理上限，未使用不完整的连续时间" if overflow else "规则尚未生效")
         state, _ = transition(

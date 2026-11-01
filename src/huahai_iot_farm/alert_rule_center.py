@@ -974,7 +974,7 @@ def _schedule_input_edges(add, definitions, rows, start_at, end_at, baseline_row
 
 
 
-def _schedule_result_edges(add, state, result, definition, at, end_at):
+def _schedule_result_edges(add, state, result, definition, at, end_at, *, day_spans=None):
     from .rule_engine import instant
 
     epsilon = timedelta(microseconds=1)
@@ -986,15 +986,20 @@ def _schedule_result_edges(add, state, result, definition, at, end_at):
                 .replace(hour=0, minute=0, second=0, microsecond=0)
                 .astimezone(UTC)
             )
-            for value in result.get("values", []):
-                times = [instant(item["observed_at"]) for item in value["inputs"]]
-                if times:
-                    span = Decimal(str((max(times) - min(times)).total_seconds()))
-                    duration_us = int(span * 100000000 / Decimal(condition["minimum_coverage_percent"]))
-                    if duration_us < (end_at - midnight) // epsilon:
-                        due = midnight + timedelta(microseconds=duration_us + 1)
-                        if due > at:
-                            add(due)
+            spans = day_spans
+            if spans is None:
+                spans = []
+                for value in result.get("values", []):
+                    times = [instant(item["observed_at"]) for item in value["inputs"]]
+                    if times:
+                        spans.append((min(times), max(times)))
+            for first, last in spans:
+                span = Decimal(str((last - first).total_seconds()))
+                duration_us = int(span * 100000000 / Decimal(condition["minimum_coverage_percent"]))
+                if duration_us < (end_at - midnight) // epsilon:
+                    due = midnight + timedelta(microseconds=duration_us + 1)
+                    if due > at:
+                        add(due)
         for child in result.get("children", []):
             day_coverage_edges(child, at)
 

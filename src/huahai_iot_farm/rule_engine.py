@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from bisect import bisect_right
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
@@ -417,6 +418,218 @@ def _baseline_position_issue(baseline, row):
     return None
 
 
+def _matching_rows(item, observations, *, now, unit_id, test_only=False, reference=False):
+    point = item.get("reference_point_id" if reference else "point_id")
+    role = item.get("reference_role" if reference else "measurement_role")
+    channel = item.get("reference_channel_id" if reference else "channel_id")
+    rows = []
+    for row in observations:
+        if not isinstance(row, dict) or row.get("metric_code") != item["metric_code"]:
+            continue
+        if unit_id is not None and str(row.get("unit_id")) != str(unit_id):
+            continue
+        source = row.get("input_source", row.get("source", "WATER"))
+        if source != item["source"] or point and str(row.get("point_id")) != point:
+            continue
+        if row.get("current_source") is False:
+            continue
+        profile = row.get("point_profile")
+        if source == "WATER" and isinstance(profile, dict):
+            try:
+                deadlines = [profile.get("position_valid_until")]
+                if role:
+                    deadlines.append(profile.get("valid_until"))
+                if any(instant(deadline) <= now for deadline in deadlines if deadline is not None):
+                    continue
+            except ValueError:
+                continue
+            if profile.get("has_moved") is True and profile.get("state") == "RESOLVED":
+                try:
+                    if instant(profile.get("actual_at")) > min(now, instant(row.get("observed_at"))):
+                        continue
+                except ValueError:
+                    continue
+            if ((role or item["statistic"] == "SPATIAL_DIFFERENCE")
+                    and profile.get("state") in {"UNPROVEN", "CONFLICT"}):
+                continue
+        if role and row.get("measurement_role") != role:
+            continue
+        if channel and row.get("channel_id") != channel:
+            continue
+        truth_source = row.get("source_type")
+        if test_only:
+            if truth_source not in {"TEST_ONLY", "TEST_GENERATOR"} or row.get("test_only") is not True:
+                continue
+        elif row.get("test_only") or truth_source not in {
+            "DEVICE",
+            "WEATHER_OBSERVED",
+            "WEATHER_FORECAST",
+        }:
+            continue
+        try:
+            at = instant(row.get("valid_at") if source == "WEATHER_FORECAST" else row.get("observed_at"))
+        except ValueError:
+            continue
+        if source == "WEATHER_FORECAST":
+            try:
+                if instant(row.get("issued_at")) > now or instant(row.get("expires_at")) <= now:
+                    continue
+            except ValueError:
+                continue
+        calibration = row.get("calibration_state")
+        valid = row.get("quality") == "GOOD" and (
+            calibration == "VERIFIED" or (source != "WATER" and calibration == "NOT_APPLICABLE")
+        )
+        try:
+            value = number(row.get("value_text", row.get("value"))) if valid else None
+        except ValueError:
+            value = None
+        rows.append((at, value, row))
+    return sorted(rows, key=lambda row: row[0])
+
+
+def _evidence_input(item, r, index, *, base=None):
+    return {
+        "observed_at": r[0].isoformat(),
+        "value": str(r[1]),
+        "point_id": r[2].get("point_id"),
+        "channel_id": r[2].get("channel_id"),
+        "gateway_id": r[2].get("gateway_id"),
+        "event_id": r[2].get("event_id"),
+        "unit_id": r[2].get("unit_id"),
+        "metric_code": item["metric_code"],
+        "input_index": index,
+        "source_type": r[2].get("source_type"),
+        "input_source": item["source"],
+        "test_only": r[2].get("test_only", False),
+        **({"point_profile": {
+            key: value for key, value in r[2]["point_profile"].items()
+            if key in {"state", "position_epoch", "profile_epoch", "change_id", "profile_version",
+                       "position_action", "has_moved", "attribution_epoch", "actual_at", "valid_until",
+                       "measurement_role", "layer", "depth_m", "recorded_at", "movement_actual_at",
+                       "position_valid_until"}
+        }} if isinstance(r[2].get("point_profile"), dict) else {}),
+        **(
+            {
+                "valid_at": r[0].isoformat(),
+                "issued_at": r[2]["issued_at"],
+                "expires_at": r[2]["expires_at"],
+            }
+            if item["source"] == "WEATHER_FORECAST"
+            else {}
+        ),
+        **(
+            {
+                "baseline_id": item["baseline_id"],
+                "baseline_version": item["baseline_version"],
+                "baseline_value": str(base),
+            }
+            if item["statistic"] == "DEVIATION_PERCENT"
+            else {}
+        ),
+    }
+
+def _window_issue(item, count, span, duration, gaps):
+    if count < item["minimum_samples"]:
+        return "统计窗口样本不足"
+    coverage = Decimal(str(span)) / Decimal(str(duration)) * 100 if duration else Decimal(0)
+    if coverage < number(item["minimum_coverage_percent"]):
+        return "统计窗口覆盖不足"
+    if any(gap > item["max_gap_seconds"] for gap in gaps):
+        return "统计窗口存在采样中断"
+    return None
+
+
+class _PreparedDayRange:
+    """只缓存本次单探头的真实前缀；SHA仍为原完整证据数组的SHA。"""
+
+    def __init__(self, item, matched, indices, stale_after_seconds):
+        self.item, self.stale_after_seconds = item, stale_after_seconds
+        self.times, self.prefixes = [], []
+        zone, current = ZoneInfo(item["timezone"]), None
+        for row in matched:
+            at, value, original = row
+            midnight = at.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+            if current is None or current["midnight"] != midnight:
+                current = {"midnight": midnight, "count": 0, "first": at, "last": at,
+                           "min": value, "max": value, "max_gap": 0, "received": None,
+                           "missing_received": False}
+                fingerprint = hashlib.sha256(b"[")
+            if current["count"]:
+                fingerprint.update(b",")
+            entry = _evidence_input(item, row, indices[id(original)])
+            fingerprint.update(json.dumps(entry, sort_keys=True, default=str, separators=(",", ":")).encode())
+            completed = fingerprint.copy()
+            completed.update(b"]")
+            try:
+                received = instant(original.get("received_at"))
+            except ValueError:
+                received = None
+            current.update(
+                count=current["count"] + 1,
+                max_gap=max(current["max_gap"], (at - current["last"]).total_seconds()),
+                last=at, min=min(current["min"], value), max=max(current["max"], value),
+                received=max(filter(None, (current["received"], received)), default=None),
+                missing_received=current["missing_received"] or received is None,
+            )
+            self.times.append(at)
+            self.prefixes.append({**current, "input_fingerprint": completed.hexdigest()})
+
+    def at(self, at):
+        index = bisect_right(self.times, at) - 1
+        if index < 0:
+            return _unknown("缺少有效且归属明确的所选指标数据", self.item), []
+        value = self.prefixes[index]
+        if (at - value["last"]).total_seconds() > self.stale_after_seconds:
+            return _unknown("所选测点数据已过期", self.item), []
+        midnight = at.astimezone(ZoneInfo(self.item["timezone"])).replace(
+            hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+        count = value["count"] if value["midnight"] == midnight else 0
+        span = (value["last"] - value["first"]).total_seconds() if count else 0
+        issue = _window_issue(self.item, count, span, (at - midnight).total_seconds(), (value["max_gap"],))
+        if issue:
+            return _unknown(issue, self.item), []
+        clock = value["last"].isoformat()
+        result = {
+            "truth": "TRUE" if _compare(value["max"] - value["min"], self.item["comparison"],
+                                         number(self.item["value"])) else "FALSE",
+            "condition": self.item, "missing": [], "observed_at": clock,
+            "clock_mode": "OBSERVATION", "clock_at": clock, "clock_valid_until": None,
+            "forecast_issued_at": None, "input_fingerprint": value["input_fingerprint"],
+            "input_received_at": value["received"].isoformat()
+            if value["received"] and not value["missing_received"] else None,
+            "historical_inputs": False,
+        }
+        return result, [(value["first"], value["last"])]
+
+
+def _prepare_day_range(condition, observations, *, now, unit_id, stale_after_seconds):
+    item = validate_condition(condition)
+    if item["op"] != "compare" or item["source"] != "WATER" or item["statistic"] != "DAY_RANGE":
+        return None
+    matched = _matching_rows(item, observations, now=now, unit_id=unit_id)
+    if not matched or any(row[1] is None for row in matched):
+        return None
+    zone = ZoneInfo(item["timezone"])
+    for day in {row[0].astimezone(zone).date() for row in matched}:
+        midnight = datetime.combine(day, time()).replace(tzinfo=zone)
+        # 午夜跳变可能重新纳入先前的小时，不能按单调日内前缀缓存。
+        if midnight.replace(fold=0).utcoffset() != midnight.replace(fold=1).utcoffset():
+            return None
+    identities = {(row[2].get("point_id"), row[2].get("gateway_id"), row[2].get("channel_id"))
+                  for row in matched}
+    if len(identities) != 1:
+        return None
+    by_time = {}
+    for row in matched:
+        previous = by_time.get(row[0])
+        if previous is not None and previous[1] != row[1]:
+            return None
+        by_time[row[0]] = row
+    indices = {id(row): index for index, row in enumerate(observations)}
+    return _PreparedDayRange(item, list(by_time.values()), indices, stale_after_seconds)
+
+
 def evaluate_condition(
     condition, observations, *, now, stale_after_seconds, unit_id=None, baselines=None, test_only=False
 ):
@@ -564,72 +777,8 @@ def evaluate_condition(
         return leaf(item, path)
 
     def matching(item, *, reference=False):
-        point = item.get("reference_point_id" if reference else "point_id")
-        role = item.get("reference_role" if reference else "measurement_role")
-        channel = item.get("reference_channel_id" if reference else "channel_id")
-        rows = []
-        for row in observations:
-            if not isinstance(row, dict) or row.get("metric_code") != item["metric_code"]:
-                continue
-            if unit_id is not None and str(row.get("unit_id")) != str(unit_id):
-                continue
-            source = row.get("input_source", row.get("source", "WATER"))
-            if source != item["source"] or point and str(row.get("point_id")) != point:
-                continue
-            if row.get("current_source") is False:
-                continue
-            profile = row.get("point_profile")
-            if source == "WATER" and isinstance(profile, dict):
-                try:
-                    deadlines = [profile.get("position_valid_until")]
-                    if role:
-                        deadlines.append(profile.get("valid_until"))
-                    if any(instant(deadline) <= now for deadline in deadlines if deadline is not None):
-                        continue
-                except ValueError:
-                    continue
-                if profile.get("has_moved") is True and profile.get("state") == "RESOLVED":
-                    try:
-                        if instant(profile.get("actual_at")) > min(now, instant(row.get("observed_at"))):
-                            continue
-                    except ValueError:
-                        continue
-                if (role or item["statistic"] == "SPATIAL_DIFFERENCE") and profile.get("state") in {"UNPROVEN", "CONFLICT"}:
-                    continue
-            if role and row.get("measurement_role") != role:
-                continue
-            if channel and row.get("channel_id") != channel:
-                continue
-            truth_source = row.get("source_type")
-            if test_only:
-                if truth_source not in {"TEST_ONLY", "TEST_GENERATOR"} or row.get("test_only") is not True:
-                    continue
-            elif row.get("test_only") or truth_source not in {
-                "DEVICE",
-                "WEATHER_OBSERVED",
-                "WEATHER_FORECAST",
-            }:
-                continue
-            try:
-                at = instant(row.get("valid_at") if source == "WEATHER_FORECAST" else row.get("observed_at"))
-            except ValueError:
-                continue
-            if source == "WEATHER_FORECAST":
-                try:
-                    if instant(row.get("issued_at")) > now or instant(row.get("expires_at")) <= now:
-                        continue
-                except ValueError:
-                    continue
-            calibration = row.get("calibration_state")
-            valid = row.get("quality") == "GOOD" and (
-                calibration == "VERIFIED" or (source != "WATER" and calibration == "NOT_APPLICABLE")
-            )
-            try:
-                value = number(row.get("value_text", row.get("value"))) if valid else None
-            except ValueError:
-                value = None
-            rows.append((at, value, row))
-        return sorted(rows, key=lambda row: row[0])
+        return _matching_rows(item, observations, now=now, unit_id=unit_id,
+                              test_only=test_only, reference=reference)
 
     def leaf(item, path):
         rows = matching(item)
@@ -754,19 +903,11 @@ def evaluate_condition(
                     start, end = now - timedelta(seconds=item["window_seconds"]), now
                     duration = item["window_seconds"]
                 used = [r for r in values if start <= r[0] <= end and r[1] is not None]
-                if len(used) < item["minimum_samples"]:
-                    failures.append("统计窗口样本不足")
-                    continue
-                span = (used[-1][0] - used[0][0]).total_seconds()
-                coverage = Decimal(str(span)) / Decimal(str(duration)) * 100 if duration else Decimal(0)
-                if coverage < number(item["minimum_coverage_percent"]):
-                    failures.append("统计窗口覆盖不足")
-                    continue
-                if any(
-                    (b[0] - a[0]).total_seconds() > item["max_gap_seconds"]
-                    for a, b in zip(used, used[1:], strict=False)
-                ):
-                    failures.append("统计窗口存在采样中断")
+                span = (used[-1][0] - used[0][0]).total_seconds() if used else 0
+                gaps = ((b[0] - a[0]).total_seconds() for a, b in zip(used, used[1:], strict=False))
+                issue = _window_issue(item, len(used), span, duration, gaps)
+                if issue:
+                    failures.append(issue)
                     continue
                 first, last = used[0][1], used[-1][1]
                 if stat == "PERCENT_CHANGE" and first == 0:
@@ -786,47 +927,8 @@ def evaluate_condition(
                     else (last - first) / Decimal(str(span)) * 3600
                 )
             hit = _compare(value, item["comparison"], number(item["value"]))
-            inputs = [
-                {
-                    "observed_at": r[0].isoformat(),
-                    "value": str(r[1]),
-                    "point_id": r[2].get("point_id"),
-                    "channel_id": r[2].get("channel_id"),
-                    "gateway_id": r[2].get("gateway_id"),
-                    "event_id": r[2].get("event_id"),
-                    "unit_id": r[2].get("unit_id"),
-                    "metric_code": item["metric_code"],
-                    "input_index": row_indices[id(r[2])],
-                    "source_type": r[2].get("source_type"),
-                    "input_source": item["source"],
-                    "test_only": r[2].get("test_only", False),
-                    **({"point_profile": {
-                        key: value for key, value in r[2]["point_profile"].items()
-                        if key in {"state", "position_epoch", "profile_epoch", "change_id", "profile_version",
-                                   "position_action", "has_moved", "attribution_epoch", "actual_at", "valid_until",
-                                   "measurement_role", "layer", "depth_m", "recorded_at", "movement_actual_at", "position_valid_until"}
-                    }} if isinstance(r[2].get("point_profile"), dict) else {}),
-                    **(
-                        {
-                            "valid_at": r[0].isoformat(),
-                            "issued_at": r[2]["issued_at"],
-                            "expires_at": r[2]["expires_at"],
-                        }
-                        if item["source"] == "WEATHER_FORECAST"
-                        else {}
-                    ),
-                    **(
-                        {
-                            "baseline_id": item["baseline_id"],
-                            "baseline_version": item["baseline_version"],
-                            "baseline_value": str(base),
-                        }
-                        if stat == "DEVIATION_PERCENT"
-                        else {}
-                    ),
-                }
-                for r in used
-            ]
+            inputs = [_evidence_input(item, r, row_indices[id(r[2])],
+                                      base=base if stat == "DEVIATION_PERCENT" else None) for r in used]
             evaluated.append(
                 {
                     "truth": "TRUE" if hit else "FALSE",
