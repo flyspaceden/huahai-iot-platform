@@ -18,8 +18,8 @@ from .quality_report_analysis import ENGINE_VERSION
 from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
-TEMPLATE_VERSION = "quality-report-template-v6"
-COMPARISON_TEMPLATE_VERSION = "quality-report-template-v8"
+TEMPLATE_VERSION = "quality-report-template-v9"
+COMPARISON_TEMPLATE_VERSION = "quality-report-template-v10"
 
 
 def _template_version(report):

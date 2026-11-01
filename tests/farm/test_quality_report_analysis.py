@@ -68,6 +68,8 @@ def standard(identity, upper, version=1, effective_from="2020-01-01"):
         "standard_id": identity,
         "version": version,
         "number": "合成条款",
+        "version_label": "合成测试版本",
+        "official_url": "https://publisher.example.org/only-synthetic",
         "status": "VERIFIED",
         "category": "PRODUCT",
         "effective_from": effective_from,
@@ -80,6 +82,7 @@ def standard(identity, upper, version=1, effective_from="2020-01-01"):
                 "unit": "µg/kg",
                 "method": "合成方法",
                 "upper": upper,
+                "page": 1,
                 "verified": True,
             }
         ],

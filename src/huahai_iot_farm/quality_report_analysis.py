@@ -4,12 +4,13 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, localcontext
+from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from .repository import digest, serializable
 
-ENGINE_VERSION = "quality-report-analysis-v4"
+ENGINE_VERSION = "quality-report-analysis-v5"
 
 
 def instant(value):
@@ -333,6 +334,37 @@ class SamplingAnalysis:
         )
 
 
+def _declared_source(standard, clause):
+    if (
+        standard.get("status") != "VERIFIED"
+        or clause.get("verified") is not True
+        or not str(standard.get("version_label") or "").strip()
+        or type(clause.get("page")) is not int
+        or clause["page"] < 1
+    ):
+        return False
+    try:
+        raw = standard.get("official_url")
+        if not isinstance(raw, str) or any(ord(char) < 33 for char in raw):
+            return False
+        url = urlsplit(raw)
+        host = url.hostname or ""
+        return (
+            url.scheme == "https"
+            and bool(re.fullmatch(
+                r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host
+            ))
+            and host.rsplit(".", 1)[-1] not in {"example", "invalid", "test", "localhost"}
+            and url.username is None
+            and url.password is None
+            and url.port in {None, 443}
+            and bool(url.path.strip("/"))
+            and not url.fragment
+        )
+    except ValueError:
+        return False
+
+
 def compare_lab(result, sample, standards, sample_day):
     output = {
         **result,
@@ -350,20 +382,22 @@ def compare_lab(result, sample, standards, sample_day):
     ]
     if not all(required):
         return {**output, "reason": "样本日期、基质、品种、化学形态、单位或方法未提供"}
-    eligible = {}
+    eligible, references = {}, {}
     for standard in standards:
         first, last = standard.get("effective_from"), standard.get("effective_until")
         if (
-            standard.get("status") != "VERIFIED"
+            standard.get("status") not in {"VERIFIED", "DRAFT"}
             or standard.get("category") != "PRODUCT"
-            or not first
-            or sample_day < str(first)
+            or (first and sample_day < str(first))
             or (last and sample_day > str(last))
         ):
             continue
         key = str(standard["standard_id"])
-        if key not in eligible or standard["version"] > eligible[key]["version"]:
-            eligible[key] = standard
+        candidates = eligible if standard["status"] == "VERIFIED" and first else references
+        if key not in candidates or standard["version"] > candidates[key]["version"]:
+            candidates[key] = standard
+    for key, standard in references.items():
+        eligible.setdefault(key, standard)
     comparisons = []
     for standard in eligible.values():
         for clause in standard.get("clauses", []):
@@ -373,7 +407,7 @@ def compare_lab(result, sample, standards, sample_day):
                 ("species_name", sample.get("species_name")),
                 ("analyte_form", result.get("analyte_form")),
             ]
-            if not clause.get("verified") or any(clause.get(key) != expected for key, expected in fields):
+            if any(clause.get(key) != expected for key, expected in fields):
                 continue
             entry = {
                 "standard_id": standard["standard_id"],
@@ -395,6 +429,10 @@ def compare_lab(result, sample, standards, sample_day):
                 number(clause.get("upper")),
             )
             lod, loq = number(result.get("lod")), number(result.get("loq"))
+            source_ready = bool(standard.get("effective_from")) and _declared_source(
+                standard, clause
+            )
+            entry["source_evidence_state"] = "MANUALLY_VERIFIED" if source_ready else "INCOMPLETE"
             usable = (
                 clause.get("unit") == result["unit"]
                 and clause.get("method") == result["method"]
@@ -408,7 +446,16 @@ def compare_lab(result, sample, standards, sample_day):
             )
             if usable:
                 passed = (lower is None or value >= lower) and (upper is None or value <= upper)
-                entry.update(outcome="PASS" if passed else "FAIL", reason="按已配置适用条款逐项对照")
+                if source_ready:
+                    entry.update(outcome="PASS" if passed else "FAIL", reason="按人工核实的适用条款逐项对照")
+                else:
+                    entry.update(
+                        reference_outcome="WITHIN_REFERENCE" if passed else "OUTSIDE_REFERENCE",
+                        reason=("标准依据不完整；参考值未超出录入界限，不能判定符合标准" if passed
+                                else "标准依据不完整；参考值超出录入界限，不能据此作标准合规判定"),
+                    )
+            elif not source_ready:
+                entry.update(reason="标准依据不完整；单位、方法或定量能力未完整对应，不能作数值比较")
             comparisons.append(entry)
     if not comparisons:
         return output
@@ -423,6 +470,8 @@ def compare_lab(result, sample, standards, sample_day):
         "comparisons": comparisons,
         "reason": "存在不符合的适用条款"
         if outcome == "FAIL"
+        else "标准依据不完整；仅供参考，不判定符合标准"
+        if any("标准依据不完整" in row["reason"] for row in comparisons)
         else "部分条款依据不足"
         if outcome == "INSUFFICIENT"
         else "所匹配条款逐项符合",

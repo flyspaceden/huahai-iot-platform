@@ -141,7 +141,9 @@ def render_report(payload: dict, path: Path) -> None:
     if payload.get("status") != "FORMAL":
         raise ValueError("仅可渲染明确的正式报告版本")
     summary = payload["summary"]
-    concise_layout = payload.get("template_version") == "quality-report-template-v8"
+    concise_layout = payload.get("template_version") in {
+        "quality-report-template-v8", "quality-report-template-v10"
+    }
     if any(key in source and type(source[key]) is not bool
            for source in [payload, summary] for key in ["test_only"]):
         raise ValueError("报告测试资料标记不正确")
@@ -549,7 +551,12 @@ def render_report(payload: dict, path: Path) -> None:
                        + _text(comparison.get("reason"))]
                       for item in results for comparison in item.get("comparisons") or []]
         if applicable:
-            story.append(table(["检测项目", "全部适用条款", "记录值", "条款界限", "结果与依据"], applicable,
+            source_incomplete = any(
+                comparison.get("source_evidence_state") == "INCOMPLETE"
+                for item in results for comparison in item.get("comparisons") or []
+            )
+            story.append(table(["检测项目", "录入的对照条款" if source_incomplete else "全部适用条款",
+                                "记录值", "条款界限", "结果与依据"], applicable,
                                [WIDTH * .16, WIDTH * .24, WIDTH * .2, WIDTH * .2, WIDTH * .2]))
     if not comparisons and not results:
         story.append(p("本区间没有可进行标准对照的检测资料或已核条款。"))
@@ -633,5 +640,6 @@ def _standard(item):
     if item.get("standard_version") is not None:
         parts.append("第 " + str(item["standard_version"]) + " 版")
     if item.get("clause_page") is not None:
-        parts.append("原文第 " + str(item["clause_page"]) + " 页")
+        label = "填报页码 " if item.get("source_evidence_state") == "INCOMPLETE" else "原文第 "
+        parts.append(label + str(item["clause_page"]) + " 页")
     return " / ".join(parts)

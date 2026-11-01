@@ -484,6 +484,17 @@ standard_id,version""",
         lab, report, standards, uncertain_lab, future_lab, cutoff_uncertain_lab
     )
     comparisons = lab_summary["results"]
+    if any(
+        clause.get("source_evidence_state") == "INCOMPLETE"
+        for result in comparisons for clause in result.get("comparisons", [])
+    ):
+        issues.append(
+            {
+                "code": "STANDARD_EVIDENCE_INCOMPLETE",
+                "message": "部分标准依据不完整；数值比较仅供参考，不能据此判定符合标准",
+                "evidence_ids": [],
+            }
+        )
     if future_lab:
         issues.append(
             {
