@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from .repository import digest, serializable
 
-ENGINE_VERSION = "quality-report-analysis-v3"
+ENGINE_VERSION = "quality-report-analysis-v4"
 
 
 def instant(value):
@@ -171,16 +171,19 @@ class SamplingAnalysis:
                     )
                 }
             )
-        key = (
+        public_key = (
             digest({"segment": identity, "comparison_identity": compared})
             if self.comparison
             else digest(identity)
         )
+        semantic = frozen.get("metric_semantic_hash")
+        key = public_key if self.comparison else digest({"segment": public_key, "semantic": semantic})
         if key not in self.channels:
             self.channels[key] = {
                 **identity,
                 **({"comparison_identity": compared} if self.comparison else {}),
-                "key": key,
+                "key": public_key,
+                **({} if self.comparison else {"_semantic": semantic}),
                 "label": row.get("metric_label") or "指标 " + str(identity["metric_code"]),
                 "sample_count": 0,
                 "valid_count": 0,
@@ -265,6 +268,7 @@ class SamplingAnalysis:
 
     def finish(self):
         rows = []
+        counts = Counter(channel["key"] for channel in self.channels.values())
         for channel in self.channels.values():
             values = self._values(channel["bucket"])
             rows.append(
@@ -280,9 +284,18 @@ class SamplingAnalysis:
                         "coverage_known",
                         "coverage_seconds",
                         "max_gap_seconds",
+                        "_semantic",
                     }
                 }
                 | {
+                    **(
+                        {
+                            "key": digest({"segment": channel["key"], "semantic": channel["_semantic"]}),
+                            "metric_semantic_hash": channel["_semantic"],
+                        }
+                        if counts[channel["key"]] > 1 and not self.comparison
+                        else {}
+                    ),
                     **values,
                     "sample_count": channel["sample_count"],
                     "first_at": channel["first_at"].isoformat() if channel["first_at"] else None,
