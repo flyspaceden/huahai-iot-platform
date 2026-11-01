@@ -1,5 +1,6 @@
 """全新 UUID 公司演练仓库更正/撤销；复用严格专库守卫，不 seed 既有公司。"""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -25,7 +26,7 @@ def inventory(request):
             "/inventory/documents",
             {
                 "document_type": kind,
-                "occurred_at": "2026-10-15T00:00:00Z",
+                "occurred_at": datetime.now(UTC).isoformat(),
                 "lines": [{"lot_id": lot or lots[0], "quantity_kg": quantity, **directions}],
             },
         )
@@ -126,7 +127,7 @@ def test_changed_issue_marks_frozen_allocation_or_return_binding(inventory, down
             {
                 "issue_line_id": issued["line_ids"][0],
                 "source_binding_revision_id": issued["revision_id"],
-                "occurred_at": "2026-10-15T01:00:00Z",
+                "occurred_at": datetime.now(UTC).isoformat(),
                 "allocations": [{"unit_id": ids["ua"], "quantity_kg": "20"}],
             },
         )
@@ -151,7 +152,7 @@ def test_issue_correction_marks_only_changed_source_identity(inventory, change):
         "/production/events",
         {
             "event_type": "FEED",
-            "occurred_at": "2026-10-15T01:00:00Z",
+            "occurred_at": datetime.now(UTC).isoformat(),
             "unit_id": ids["ua"],
             "feeds": [
                 {
@@ -193,7 +194,7 @@ def test_changed_recipient_summary_cannot_read_other_unit_by_old_binding(invento
         "/production/events",
         {
             "event_type": "FEED",
-            "occurred_at": "2026-10-15T01:00:00Z",
+            "occurred_at": datetime.now(UTC).isoformat(),
             "unit_id": ids["ua"],
             "feeds": [
                 {

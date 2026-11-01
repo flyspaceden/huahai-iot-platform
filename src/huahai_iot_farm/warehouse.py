@@ -488,7 +488,7 @@ def destination_checks(tx, revision, issue_line_id):
             issue_line_id,
             "ALLOCATION_EXCEEDS_ISSUE",
             state["issued_kg"],
-            state["allocated_kg"],
+            state["issued_kg"] - state["unallocated_kg"],
         )
     for unit in state["units"]:
         if unit["unused_kg"] < 0:
