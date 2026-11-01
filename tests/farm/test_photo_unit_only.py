@@ -350,7 +350,7 @@ def test_continuous_time_corrections_recover_unit_only_origin_after_ambiguous_ro
     tx = StatefulCorrectionTx()
     tx.cycles = [cycle(tx), cycle(tx)]
     assert correct_time(tx, "2026-10-10T08:00:00Z")["revision"] == 2
-    assert tx.picture["assignment_state"] == "UNASSIGNED" and tx.picture["unit_id"] == tx.unit
+    assert tx.picture["assignment_state"] == "UNIT_ONLY" and tx.picture["unit_id"] == tx.unit
     first_pending = dict(tx.assignments[-1])
     tx.cycles = [cycle(tx)]
     assert correct_time(tx, "2026-10-11T08:00:00Z")["revision"] == 3
@@ -398,7 +398,7 @@ def test_pending_manual_pond_only_origin_is_not_resolved_by_ordinary_background_
     before, history_reads = list(tx.assignments), len(tx.queries)
     tx.cycles = [cycle(tx)]
     assert media.assign(tx, tx.photo(tx.picture["photo_id"])) == tx.old
-    assert tx.assignments == before and tx.picture["assignment_state"] == "UNASSIGNED"
+    assert tx.assignments == before and tx.picture["assignment_state"] == "UNIT_ONLY"
     assert not any("ORDER BY assignment_version DESC LIMIT 1" in query
                    for query, _ in tx.queries[history_reads:])
 
@@ -418,7 +418,7 @@ def test_manual_clear_blocks_unit_only_origin_recovery_on_later_time_correction(
     assert not any("ORDER BY assignment_version DESC LIMIT 1" in query for query, _ in tx.queries)
 
 
-def test_last_definitive_cycle_blocks_reusing_an_earlier_unit_only_origin():
+def test_active_time_correction_uses_current_known_pond_and_preserves_prior_cycle_history():
     tx = StatefulCorrectionTx()
     tx.cycles = [cycle(tx)]
     correct_time(tx, "2026-10-10T08:00:00Z")
@@ -429,20 +429,25 @@ def test_last_definitive_cycle_blocks_reusing_an_earlier_unit_only_origin():
     tx.old = pending
     tx.picture.update(current_assignment_id=pending["assignment_id"], assignment_version=3,
                       assignment_state="UNASSIGNED", cycle_id=None)
+    original = [dict(row) for row in tx.assignments]
     tx.cycles = [cycle(tx)]
     assert correct_time(tx, "2026-10-11T08:00:00Z")["revision"] == 3
-    assert tx.picture["assignment_state"] == "UNASSIGNED" and len(tx.assignments) == 3
-    assert [row["state"] for row in tx.assignments] == ["UNIT_ONLY", "UNIT_CYCLE", "UNASSIGNED"]
+    assert tx.picture["assignment_state"] == "UNIT_CYCLE" and len(tx.assignments) == 4
+    assert tx.picture["cycle_id"] == tx.cycles[0]["cycle_id"]
+    assert tx.assignments[:3] == original
 
 
-def test_unknown_manual_assignment_history_is_not_invented_as_unit_only_origin():
+def test_current_known_pond_does_not_require_inventing_past_unit_only_history():
     tx = StatefulCorrectionTx()
     tx.old.update(state="UNASSIGNED")
     tx.assignments = [dict(tx.old)]
     tx.picture["assignment_state"] = "UNASSIGNED"
+    original = dict(tx.old)
     tx.cycles = [cycle(tx)]
     assert correct_time(tx, "2026-10-11T08:00:00Z")["revision"] == 2
-    assert tx.picture["assignment_state"] == "UNASSIGNED" and len(tx.assignments) == 1
+    assert tx.picture["assignment_state"] == "UNIT_CYCLE" and len(tx.assignments) == 2
+    assert tx.assignments[0] == original
+    assert tx.picture["cycle_id"] == tx.cycles[0]["cycle_id"]
 
 
 @pytest.mark.parametrize("method", ["MANUAL", "AUTO"])
@@ -526,22 +531,21 @@ def test_explicit_time_correction_keeps_fact_and_known_pond_when_round_is_ambigu
     content = next(value for table, value in tx.writes if table == "photo_content_revisions")
     assigned = next(value for table, value in tx.writes if table == "photo_assignment_revisions")
     assert response["revision"] == 2 and content["effective_capture_at"] == body.capture_at
-    assert assigned["state"] == "UNASSIGNED" and assigned["unit_id"] == tx.unit
+    assert assigned["state"] == "UNIT_ONLY" and assigned["unit_id"] == tx.unit
     assert assigned["cycle_id"] is None and "冲突轮次" in assigned["reason"]
     assert not any(table == "photo_batch_contexts" for table, _ in tx.writes)
 
 
-@pytest.mark.parametrize("unresolved,expected", [(False, "UNIT_ONLY"), (True, "UNASSIGNED")])
-def test_explicit_time_correction_distinguishes_unit_only_context_from_unresolved_date_gap(
-    unresolved, expected,
-):
+@pytest.mark.parametrize("unresolved", [False, True])
+def test_explicit_time_correction_keeps_pond_and_explains_unresolved_date_gap(unresolved):
     tx = known_pond_tx()
     tx.unresolved = unresolved
     body = models.PhotoCorrection(client_command_id=uuid4(), expected_version=1, reason="核对实际拍摄时间",
                                   capture_at="2026-10-10T08:00:00Z", time_source="USER_REPORTED")
     media.correct_photo(tx, tx.picture["photo_id"], body)
     assigned = next(value for table, value in tx.writes if table == "photo_assignment_revisions")
-    assert assigned["state"] == expected and assigned["unit_id"] == tx.unit and assigned["cycle_id"] is None
+    assert (assigned["state"], assigned["unit_id"], assigned["cycle_id"]) == ("UNIT_ONLY", tx.unit, None)
+    assert ("轮次日期存在矛盾" in assigned["reason"]) is unresolved
     assert tx.frozen and all(cause == "EXPLICIT_CORRECTION" for _, cause in tx.frozen)
 
 
@@ -568,15 +572,22 @@ def test_position_metadata_does_not_override_existing_manual_pond_only_assignmen
     assert tx.frozen == [] and tx.resources == []
 
 
-def test_existing_manual_cycle_assignment_keeps_its_previous_time_correction_behavior():
+def test_existing_manual_cycle_time_correction_uses_unique_round_and_appends_context():
     tx = known_pond_tx()
     tx.old.update(state="UNIT_CYCLE", cycle_id=uuid4())
     tx.picture.update(assignment_state="UNIT_CYCLE", cycle_id=tx.old["cycle_id"])
+    target = cycle(tx, cycle_id=tx.old["cycle_id"])
+    tx.cycles = [target]
     body = models.PhotoCorrection(client_command_id=uuid4(), expected_version=1, reason="核对原照片时间",
                                   capture_at="2026-10-10T08:00:00Z", time_source="USER_REPORTED")
     assert media.correct_photo(tx, tx.picture["photo_id"], body)["revision"] == 2
-    assert [table for table, _ in tx.writes] == ["photo_content_revisions"]
-    assert not any("FROM farm.unit_cycles" in query for query, _ in tx.queries)
+    assignments = [values for table, values in tx.writes if table == "photo_assignment_revisions"]
+    assert len(assignments) == 1
+    assert (assignments[0]["unit_id"], assignments[0]["cycle_id"], assignments[0]["method"]) == (
+        tx.unit, target["cycle_id"], "MANUAL",
+    )
+    assert tx.old["assignment_version"] == 1
+    assert not any("unit_geometry_versions" in query for query, _ in tx.queries)
 
 
 def test_assigned_virtual_filter_and_both_photo_and_date_queries_cover_new_state(tmp_path):

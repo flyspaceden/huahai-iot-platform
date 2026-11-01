@@ -193,11 +193,12 @@ def test_capture_day_freezes_and_only_explicit_correction_versions_it(scene):
         200,
     )
     assert get(a)["date_version"] == first["date_version"]
+    corrected_at = "2026-10-15T16:31:00.123456+00:00"
     command = {
         "client_command_id": str(uuid4()),
         "expected_version": 3,
         "reason": "明确更正拍摄时间依据",
-        "capture_at": at,
+        "capture_at": corrected_at,
         "time_source": "USER_REPORTED",
     }
     for _ in range(2):
@@ -208,6 +209,7 @@ def test_capture_day_freezes_and_only_explicit_correction_versions_it(scene):
     history = clients[0].get(base + "/photos/" + a + "/capture-date-history").json()["data"]["items"]
     assert len(history) == 3 and history[1]["time_zone"] == "Asia/Shanghai"
     assert latest["date_version"] == 3 and latest["capture_at"].endswith(".123456+00:00")
+    assert latest["capture_at"] == corrected_at
 
 
 def test_day_filter_is_before_pagination_unknown_is_not_upload_date_and_photo_scope_stays_shared(scene):

@@ -5,6 +5,7 @@ import hashlib
 import io
 import math
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
@@ -399,6 +400,8 @@ def assign(
     revision_id=None,
     reason=None,
     capture_date_cause="AUTO_ASSIGN",
+    time_context_changed=False,
+    position_changed=False,
 ):
     old = (
         tx.one(
@@ -408,13 +411,14 @@ def assign(
         if photo.get("current_assignment_id")
         else None
     )
-    resolve_unit_only = bool(
+    resolve_known_pond = bool(
         old and revision_id is not None and unit_id and not cycle_id
-        and unit_only_origin(tx, photo["photo_id"], old)
+        and (time_context_changed or unit_only_origin(tx, photo["photo_id"], old))
+        and not (position_changed and old["method"] == "AUTO")
     )
-    if resolve_unit_only and not manual and str(unit_id) != str(old["unit_id"]):
+    if resolve_known_pond and not manual and str(unit_id) != str(old["unit_id"]):
         fail("SCOPE_FORBIDDEN", "拍摄时间更正只能重新判断照片原来的塘口", 403)
-    if old and old["method"] == "MANUAL" and not manual and not resolve_unit_only:
+    if old and old["method"] == "MANUAL" and not manual and not resolve_known_pond:
         return old
     if old and old["state"] == "UNIT_ONLY" and not manual and revision_id is None:
         # 后补养殖轮次不能改写已经确认的仅归塘照片。
@@ -444,21 +448,25 @@ def assign(
         if target["state"] in {"CONFLICT", "VOIDED"}:
             fail("VERSION_CONFLICT", "所选轮次存在关闭冲突", 409)
         state = "UNIT_CYCLE"
-    elif unit_id and (manual or resolve_unit_only):
+    elif unit_id and (manual or resolve_known_pond):
         target_unit = tx.resource("unit", unit_id, True) if manual else old
         reliable_time = when and photo.get("time_source") in {"DEVICE", "EXIF", "USER_REPORTED"}
         if when is None:
             state = "UNIT_ONLY"
-        elif resolve_unit_only:
+            if resolve_known_pond:
+                pending_reason = "拍摄时间未知，已仅归塘，轮次待核对"
+        elif resolve_known_pond:
+            # 主动更正时间只在已确认塘重判；未知或冲突先归塘，不随后开轮次改挂。
+            state = "UNIT_ONLY"
             cycles = cycles_at(tx, unit_id, when) if reliable_time else []
             if not reliable_time:
-                pending_reason = "拍摄时间依据不明确，暂不能确定轮次"
+                pending_reason = "拍摄时间依据不明确，已仅归塘，轮次待核对"
             elif len(cycles) == 1 and cycles[0]["state"] != "CONFLICT":
                 target, state = cycles[0], "UNIT_CYCLE"
             elif cycles:
-                pending_reason = "拍摄时点存在多个或冲突轮次，已保留更正，请核对归属"
+                pending_reason = "拍摄时点存在多个或冲突轮次，已仅归塘，请核对归属"
             elif unresolved_cycle_dates(tx, unit_id):
-                pending_reason = "塘口轮次日期存在矛盾，暂不能确定轮次归属"
+                pending_reason = "塘口轮次日期存在矛盾，已仅归塘，轮次待核对"
             else:
                 state = "UNIT_ONLY"
         else:
@@ -519,7 +527,7 @@ def assign(
             return old
     version = (old["assignment_version"] if old else 0) + 1
     unit_context = target or target_unit or geometry
-    manual_history = manual or (resolve_unit_only and old["method"] == "MANUAL")
+    manual_history = manual or (resolve_known_pond and old["method"] == "MANUAL")
     result = tx.insert(
         "photo_assignment_revisions",
         {
@@ -616,9 +624,15 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
         if old["operation"] == "VOID":
             fail("VERSION_CONFLICT", "照片已撤销", 409)
         changes_assignment = bool(body.unit_id or body.cycle_id or body.clear_assignment)
+        metadata_provided = bool(
+            body.model_fields_set
+            & {"capture_at", "time_source", "latitude", "longitude", "coordinate_system", "accuracy_m"}
+        )
         if changes_assignment:
             tx.require("photos.rearchive")
-        if changes_assignment and photo["assignment_version"] != body.expected_assignment_version:
+        if (
+            changes_assignment or metadata_provided and body.expected_assignment_version is not None
+        ) and photo["assignment_version"] != body.expected_assignment_version:
             fail("VERSION_CONFLICT", "照片归属已有新版", 409)
         if changes_assignment and not body.clear_assignment and not body.unit_id:
             fail("VALIDATION_FAILED", "手工归属必须指定塘口", 422)
@@ -635,13 +649,31 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
         for key in ["capture_at", "time_source", "latitude", "longitude", "coordinate_system", "accuracy_m"]:
             if key in body.model_fields_set:
                 updated[key] = getattr(body, key)
-        metadata_changed = bool(
-            body.model_fields_set
-            & {"capture_at", "time_source", "latitude", "longitude", "coordinate_system", "accuracy_m"}
+        raw_instant_changed = updated["capture_at"] != photo["capture_at"]
+
+        def effective_capture_time(value):
+            return (
+                value["capture_at"]
+                if value["capture_at"] is not None
+                and value.get("time_source") in {"DEVICE", "EXIF", "USER_REPORTED"}
+                else None
+            )
+
+        time_context_changed = raw_instant_changed or (
+            effective_capture_time(photo) != effective_capture_time(updated)
         )
+
+        def numeric_position(value):
+            return Decimal(str(value)) if value is not None else None
+
+        position_changed = updated["coordinate_system"] != photo["coordinate_system"] or any(
+            numeric_position(updated[key]) != numeric_position(photo[key])
+            for key in ("latitude", "longitude", "accuracy_m")
+        )
+        archive_inputs_changed = time_context_changed or position_changed
         capture_date_cause = (
             "EXPLICIT_CORRECTION"
-            if "capture_at" in body.model_fields_set or changes_assignment
+            if time_context_changed or changes_assignment
             else "AUTO_ASSIGN"
         )
         location = {key: updated[key] for key in ["latitude", "longitude", "coordinate_system", "accuracy_m"]}
@@ -659,12 +691,8 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
             },
         )
         response = tx.finish(record_id, revision)
-        if metadata_changed and not changes_assignment:
-            known_pond = (
-                photo["unit_id"]
-                if "capture_at" in body.model_fields_set and unit_only_origin(tx, photo_id, photo)
-                else None
-            )
+        if archive_inputs_changed and not changes_assignment:
+            known_pond = photo.get("unit_id") if time_context_changed else None
             assign(
                 tx,
                 updated,
@@ -672,6 +700,8 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
                 revision_id=revision["revision_id"],
                 reason="采集信息更正后重新匹配",
                 capture_date_cause=capture_date_cause,
+                time_context_changed=time_context_changed,
+                position_changed=position_changed,
             )
         if changes_assignment:
             assign(
