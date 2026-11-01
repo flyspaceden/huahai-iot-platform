@@ -314,6 +314,12 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
         if old
         else set()
     )
+    replacing_close = bool(
+        old
+        and old["record_kind"] == body.event_type == "CLOSE_CYCLE"
+        and primary["state"] == "CLOSED"
+        and primary["close_record_id"] == old["record_id"]
+    )
     if old:
         reverse(tx, old, body.occurred_at)
         if primary["cycle_id"]:
@@ -534,7 +540,8 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
         if primary["cycle_id"] is not None:
             add_line(primary, "OBSERVATION", None, None, body.measurement_basis)
         if body.event_type == "CLOSE_CYCLE":
-            if primary["state"] != "OPEN":
+            # 更正原清塘不等于撤销清塘；反向处理的临时冲突由新结束日期重新核对。
+            if primary["state"] != "OPEN" and not replacing_close:
                 fail("VERSION_CONFLICT", "本轮已结束或存在关闭冲突", 409)
             tx.execute(
                 """UPDATE farm.unit_cycles SET state='CLOSED',closed_at=%s,close_record_id=%s,version=version+1
