@@ -6,7 +6,7 @@ OPERATIONS = {
     "PURCHASE": ("inventory.purchase", {"warehouses", "lots", "products", "stations"}),
     "TRANSFER": ("inventory.transfer", {"warehouses", "lots"}),
     "ISSUE": ("inventory.issue", {"warehouses", "lots", "groups", "units"}),
-    "RETURN": ("inventory.return", {"warehouses", "sources"}),
+    "RETURN": ("inventory.return", {"warehouses", "sources", "units", "groups"}),
     "ALLOCATE": ("allocations.create", {"sources", "units"}),
 }
 SOURCE_FIELDS = {
@@ -92,16 +92,7 @@ def catalog_options(tx, operation, kind):
             "AND g.organization_id=u.organization_id JOIN iot.stations s ON s.station_id=u.station_id "
             "AND s.organization_id=u.organization_id"
         )
-        if operation == "ALLOCATE":
-            group_scope, extra_params = tx.scope_sql("group", "source_g")
-            extra = f""" AND EXISTS(SELECT 1 FROM farm.inventory_line_versions l
-                JOIN farm.inventory_documents d USING(revision_id)
-                JOIN farm.business_records b ON b.current_revision_id=l.revision_id
-                JOIN farm.record_revisions r ON r.revision_id=l.revision_id
-                JOIN farm.management_groups source_g ON source_g.group_id=l.recipient_group_id
-                  AND source_g.organization_id=l.organization_id
-                WHERE l.organization_id=u.organization_id AND l.recipient_group_id=u.group_id
-                  AND d.document_type='ISSUE' AND r.operation<>'VOID' AND ({group_scope}))"""
+
     else:
         select, table = "s.station_id,s.name,t.business_timezone", "iot.stations s"
     identity = {
@@ -137,7 +128,11 @@ def source_options(tx, operation):
             f"AND ({warehouse_scope})"
         )
         if operation == "RETURN"
-        else f"g.group_id IS NOT NULL AND ({group_scope})"
+        else f"""g.group_id IS NOT NULL AND (({group_scope}) OR EXISTS(
+            SELECT 1 FROM farm.unit_group_history h
+            JOIN farm.production_units u ON u.unit_id=h.unit_id AND u.organization_id=h.organization_id
+            WHERE h.organization_id=l.organization_id AND h.to_group_id=g.group_id
+              AND h.effective_at<=now() AND ({unit_scope})))"""
     )
     direct = f"""SELECT 'ISSUE'::text AS source_kind,l.line_id AS source_id,l.line_id AS issue_line_id,
         l.revision_id AS source_binding_revision_id,NULL::uuid AS allocation_id,
@@ -157,7 +152,7 @@ def source_options(tx, operation):
     params = (
         [tx.org, *unit_params, *group_params, *warehouse_params]
         if operation == "RETURN"
-        else [*visible_params, tx.org, *group_params]
+        else [*visible_params, tx.org, *group_params, *unit_params]
     )
     if operation == "RETURN":
         direct += f""" UNION ALL

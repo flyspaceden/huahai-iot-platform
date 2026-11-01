@@ -752,8 +752,6 @@ AND b.record_id=%s"""
             )
             if a:
                 self.resource("unit", a["to_unit_id"])
-                if edit:
-                    self.resource("group", a["from_group_id"])
         else:
             if row["record_kind"] == "OBSERVATION":
                 # 观察可更正塘；详情/历史也按列表相同的完整历史塘范围核验。

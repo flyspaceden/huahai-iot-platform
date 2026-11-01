@@ -6,9 +6,9 @@ import { inventoryOperationOptions } from './inventoryOperationOptions'
 type Row = FarmResource
 export type MaterialMode = 'FEED' | 'RETURN' | 'ALLOCATE'
 export const materialReferenceKeys = ['issue_line_id', 'source_binding_revision_id', 'allocation_id', 'allocation_revision_id', 'return_issue_line_id', 'return_issue_revision_id', 'return_allocation_id', 'return_allocation_revision_id']
-export const emptyMaterialSource = () => Object.fromEntries([...materialReferenceKeys, 'lot_id', '_material_source', '_source_group'].map(key => [key, '']))
+export const emptyMaterialSource = () => Object.fromEntries([...materialReferenceKeys, 'lot_id', '_material_source', '_source_group', '_source_station'].map(key => [key, '']))
 const text = (value: unknown) => typeof value === 'string' ? value : ''
-export const materialSelectionKey = (mode: MaterialMode, unit: string, values: Record<string, string>, authority = '') => JSON.stringify([mode, unit, authority, values._material_source, ...materialReferenceKeys.map(key => values[key] ?? ''), values.lot_id])
+export const materialSelectionKey = (mode: MaterialMode, unit: string, values: Record<string, string>, authority = '') => JSON.stringify([mode, unit, authority, values._material_source, ...materialReferenceKeys.map(key => values[key] ?? ''), values.lot_id, ...(mode === 'ALLOCATE' ? [values._source_station ?? ''] : [])])
 
 export async function materialOptions(client: FarmClient, path: string, signal: AbortSignal, unitId?: string): Promise<Row[]> {
   const rows: Row[] = [], cursors = new Set<string>(); let cursor = ''
@@ -38,7 +38,7 @@ export default function FarmMaterialSource({ client, company, mode, unitId, name
     const read = mode === 'FEED' ? materialOptions(client, path('/production/feed-sources?unit_id=' + encodeURIComponent(feedUnit)), controller.signal, feedUnit).then(items => {
       if (items.some(row => !text(row.issue_line_id) || !text(row.source_binding_revision_id) || !text(row.lot_id) || typeof row.feed_name !== 'string' || typeof row.brand !== 'string' || typeof row.lot_number !== 'string' || typeof row.source_quantity_kg !== 'string' || !Number.isFinite(Date.parse(text(row.occurred_at))) || Boolean(row.allocation_id) !== Boolean(row.allocation_revision_id))) throw new Error('投喂来源资料未完整读取，请重试。')
       return [items.filter(row => !row.allocation_id).map(row => ({ ...row, line_id: row.issue_line_id, revision_id: row.source_binding_revision_id, recipient_unit_id: feedUnit, quantity_kg: row.source_quantity_kg })), items.filter(row => row.allocation_id).map(row => ({ ...row, revision_id: row.allocation_revision_id, source_issue_line_id: row.issue_line_id, to_unit_id: feedUnit, quantity_kg: row.source_quantity_kg }))]
-    }) : !fullReadAllowed ? inventoryOperationOptions(client, company, mode, 'sources', controller.signal).then(rows => [rows.filter(row => row.source_kind === 'ISSUE').map(row => ({ ...row, line_id: row.issue_line_id, revision_id: row.source_binding_revision_id, quantity_kg: row.source_quantity_kg })), rows.filter(row => row.source_kind === 'ALLOCATION').map(row => ({ ...row, revision_id: row.allocation_revision_id, source_issue_line_id: row.issue_line_id, to_unit_id: row.recipient_unit_id, quantity_kg: row.source_quantity_kg }))]) : Promise.all([materialOptions(client, path('/material-issues'), controller.signal), mode === 'ALLOCATE' ? Promise.resolve([]) : materialOptions(client, path('/material-allocations'), controller.signal)])
+    }) : (mode === 'ALLOCATE' || !fullReadAllowed) ? inventoryOperationOptions(client, company, mode, 'sources', controller.signal).then(rows => [rows.filter(row => row.source_kind === 'ISSUE').map(row => ({ ...row, line_id: row.issue_line_id, revision_id: row.source_binding_revision_id, quantity_kg: row.source_quantity_kg })), rows.filter(row => row.source_kind === 'ALLOCATION').map(row => ({ ...row, revision_id: row.allocation_revision_id, source_issue_line_id: row.issue_line_id, to_unit_id: row.recipient_unit_id, quantity_kg: row.source_quantity_kg }))]) : Promise.all([materialOptions(client, path('/material-issues'), controller.signal), materialOptions(client, path('/material-allocations'), controller.signal)])
     void read.then(([issues, allocations]) => {
       if (controller.signal.aborted) return
       if (issues.some(row => !text(row.line_id) || !text(row.revision_id) || !text(row.lot_id)) || allocations.some(row => !text(row.allocation_id) || !text(row.revision_id) || !text(row.source_issue_line_id) || !text(row.source_binding_revision_id) || !text(row.to_unit_id) || !text(row.lot_id))) throw new Error('来源绑定资料不完整，请重新读取。')
@@ -63,13 +63,13 @@ export default function FarmMaterialSource({ client, company, mode, unitId, name
       patch[prefix + 'issue_line_id'] = text(allocated ? row.source_issue_line_id : row.line_id)
       patch[mode === 'RETURN' ? 'return_issue_revision_id' : 'source_binding_revision_id'] = text(allocated ? row.source_binding_revision_id : row.revision_id)
       if (allocated) { patch[prefix + 'allocation_id'] = text(row.allocation_id); patch[prefix + 'allocation_revision_id'] = text(row.revision_id) }
-      patch.lot_id = text(row.lot_id); patch._material_source = key; patch._source_group = text(row.recipient_group_id)
+      patch.lot_id = text(row.lot_id); patch._material_source = key; patch._source_group = text(row.recipient_group_id); patch._source_station = text(row.station_id)
       if (mode === 'RETURN') patch.to_warehouse_id = text(row.from_warehouse_id ?? issue?.from_warehouse_id)
     }
     onChange(patch)
   }
   const selected = choices.find(item => item.key === values._material_source), prefix = mode === 'RETURN' ? 'return_' : ''
-  const bindingMatches = selected && values.lot_id === selected.row.lot_id && values[prefix + 'issue_line_id'] === (selected.allocated ? selected.row.source_issue_line_id : selected.row.line_id) && values[mode === 'RETURN' ? 'return_issue_revision_id' : 'source_binding_revision_id'] === (selected.allocated ? selected.row.source_binding_revision_id : selected.row.revision_id) && (values[prefix + 'allocation_id'] || '') === (selected.allocated ? selected.row.allocation_id : '') && (values[prefix + 'allocation_revision_id'] || '') === (selected.allocated ? selected.row.revision_id : '')
+  const bindingMatches = selected && values.lot_id === selected.row.lot_id && values[prefix + 'issue_line_id'] === (selected.allocated ? selected.row.source_issue_line_id : selected.row.line_id) && values[mode === 'RETURN' ? 'return_issue_revision_id' : 'source_binding_revision_id'] === (selected.allocated ? selected.row.source_binding_revision_id : selected.row.revision_id) && (values[prefix + 'allocation_id'] || '') === (selected.allocated ? selected.row.allocation_id : '') && (values[prefix + 'allocation_revision_id'] || '') === (selected.allocated ? selected.row.revision_id : '') && (mode !== 'ALLOCATE' || values._source_station === selected.row.station_id)
   const ready = Boolean(original && values._material_source === 'original' || allowed && readyCatalog && bindingMatches)
   const selectionKey = ready ? materialSelectionKey(mode, unitId, values, authorityKey) : ''
   useEffect(() => { onReadyChange?.(selectionKey) }, [selectionKey, onReadyChange])

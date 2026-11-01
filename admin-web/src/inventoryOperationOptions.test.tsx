@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { inventoryOperationOptions } from './inventoryOperationOptions'
-import FarmMaterialSource from './FarmMaterialSource'
+import FarmMaterialSource, { materialSelectionKey } from './FarmMaterialSource'
 import { FarmRequestError, type FarmClient } from './api/farm'
 const source = { source_kind: 'ISSUE', source_id: 'issue', issue_line_id: 'issue', source_binding_revision_id: 'revision', allocation_id: null, allocation_revision_id: null, lot_id: 'lot', feed_name: '配合饲料', brand: '品牌甲', lot_number: '批次甲', source_quantity_kg: '20.125', occurred_at: '2026-10-25T02:00:00Z', recipient_unit_id: 'pond', recipient_unit_name: '塘A', recipient_group_id: null, recipient_group_name: null, station_id: 'base', station_name: '海湾基地', business_timezone: 'Asia/Shanghai', from_warehouse_id: 'warehouse', from_warehouse_name: '基地仓' }
 const envelope = (items: unknown[], extra = {}) => ({ operation: 'RETURN', kind: 'sources', items, has_more: false, next_cursor: null, ...extra })
@@ -46,4 +46,24 @@ it('合法分料来源ID与版本及显式偏移日期可用，原精度和时�
   const row = { ...source, source_kind: 'ALLOCATION', source_id: 'allocation', allocation_id: 'allocation', allocation_revision_id: 'allocation-revision', occurred_at: '2026-10-25T10:00:00.123456+08:00' }, request = vi.fn().mockResolvedValue(envelope([row]))
   const result = await inventoryOperationOptions(clientFor(request), 'A', 'RETURN', 'sources', new AbortController().signal)
   expect(result[0]).toMatchObject({ source_id: 'allocation', issue_line_id: 'issue', source_binding_revision_id: 'revision', allocation_id: 'allocation', allocation_revision_id: 'allocation-revision', occurred_at: row.occurred_at, source_quantity_kg: '20.125' })
+})
+
+
+it('完整库存权限分料仍走必要来源，保旧领料版本与基地供历史换组目标选择', async () => {
+  const groupSource = { ...source, recipient_group_id: 'old-group', recipient_group_name: '旧组', recipient_unit_id: null, recipient_unit_name: null }, request = vi.fn().mockResolvedValue({ ...envelope([groupSource]), operation: 'ALLOCATE' }), change = vi.fn()
+  render(<FarmMaterialSource client={clientFor(request)} company="A" mode="ALLOCATE" unitId="" names={new Map()} values={{}} allowed disabled={false} fullReadAllowed onChange={change} />)
+  await screen.findByRole('option', { name: /批次甲/ })
+  fireEvent.change(screen.getByRole('combobox', { name: '领料来源' }), { target: { value: 'issue:issue' } })
+  expect(request.mock.calls.every(([path]) => String(path).includes('/inventory/operation-options?'))).toBe(true)
+  expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ issue_line_id: 'issue', source_binding_revision_id: 'revision', _source_group: 'old-group', _source_station: source.station_id }))
+})
+
+
+it('分料内部基地缺失或与所选源不一致时不开放提交准备态', async () => {
+  const groupSource = { ...source, recipient_group_id: 'old-group', recipient_group_name: '旧组', recipient_unit_id: null, recipient_unit_name: null }, request = vi.fn().mockResolvedValue({ ...envelope([groupSource]), operation: 'ALLOCATE' }), ready = vi.fn()
+  const selected = { ...values, issue_line_id: 'issue', source_binding_revision_id: 'revision', _source_station: 'base' }, props = { client: clientFor(request), company: 'A', mode: 'ALLOCATE' as const, unitId: '', names: new Map<string, string>(), allowed: true, disabled: false, fullReadAllowed: true, onChange: vi.fn(), onReadyChange: ready }
+  const view = render(<FarmMaterialSource {...props} values={selected} />)
+  await waitFor(() => expect(ready.mock.calls.at(-1)?.[0]).toBe(materialSelectionKey('ALLOCATE', '', selected)))
+  view.rerender(<FarmMaterialSource {...props} values={{ ...selected, _source_station: 'other' }} />); await waitFor(() => expect(ready).toHaveBeenLastCalledWith(''))
+  expect(materialSelectionKey('ALLOCATE', '', selected)).not.toBe(materialSelectionKey('ALLOCATE', '', { ...selected, _source_station: '' }))
 })

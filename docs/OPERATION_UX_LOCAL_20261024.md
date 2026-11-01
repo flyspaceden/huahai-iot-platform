@@ -200,7 +200,7 @@
 | PURCHASE | `inventory.purchase` | warehouses、lots、products、stations |
 | TRANSFER | `inventory.transfer` | warehouses、lots |
 | ISSUE | `inventory.issue` | warehouses、lots、groups、units |
-| RETURN | `inventory.return` | warehouses、sources |
+| RETURN | `inventory.return` | warehouses、sources、units、groups（后两类用于离线分料退料去向核验，10月31日补充） |
 | ALLOCATE | `allocations.create` | sources、units |
 
 仓、组、塘、基地只投影名称、关联及必要业务时区；产品／批号只投影产品、品牌和批号。没有余额、已用／未用量、供应商或采购历史，也不按库存大于零或新增ACTIVE条件隐藏合法现场记录。完整 `/inventory/balances`、`/inventory/ledger`、`/inventory/documents`、`/material-issues`、`/material-allocations`、`/material-destination-summary` 等读取继续要求库存查看权。
@@ -215,7 +215,7 @@ recipient_group_id, recipient_group_name, station_id, station_name,
 business_timezone, from_warehouse_id, from_warehouse_name
 ```
 
-直接领料候选只取当前非VOID的ISSUE；分料候选取当前非VOID的ALLOCATION，并沿其冻结的 `source_binding_revision_id` 读取历史ISSUE，不自动换成领料更正后的批号／仓／来源版本。RETURN要求原仓范围；原组授权可直接退组料，只有目标塘授权的分料退料不额外要求组授权。ALLOCATE只取有权组来源和同组有权塘，不要求仓库读取／仓范围；原仓不在范围时仓ID与名称为 `null`，不借来源目录授予仓或组目录权限。前端同基地／同组筛选不替代原写事务校验。
+直接领料候选只取当前非VOID的ISSUE；分料候选取当前非VOID的ALLOCATION，并沿其冻结的 `source_binding_revision_id` 读取历史ISSUE，不自动换成领料更正后的批号／仓／来源版本。RETURN要求原仓范围；原组授权可直接退组料，只有目标塘授权的分料退料不额外要求组授权。ALLOCATE必要来源包含当前有权塘曾所属组的原领料；目标按当前塘范围核验，是否属于原领料组按实际发生时间判断，不要求仓库读取／仓范围；原仓不在范围时仓ID与名称为 `null`，不借来源目录授予仓或组目录权限。前端同基地／同组筛选不替代原写事务校验。
 
 双端复用原库存页；只有一个动作时直接显示，其提交仍用原真实code。必要目录按当前账号、公司、动作及权限隔离，拒绝或游标失效不回退旧目录；现场草稿及结果未知的原正文／UUID继续保留，不能换新命令重提。RETURN直接显示原仓，旧FEED与有完整库存读取权的路径保持。
 
@@ -264,3 +264,14 @@ iPhone 15 Pro Max实际界面与独立只读HTTP均核对上述指定步骤；�
 忽略配置已逐字节恢复原hash、8960与旧存储命名空间，普通编译实际正常显示登录页；旧Storage／照片／授权缓存及新测试namespace未清理，没有重新登录旧身份或重开旧队列，已知旧失败未重试，不宣称重新数到待同步1。该编译过程有工具内部 `__subPageFrameEndTime__` 瞬时trace，随后实际页面正常呈现，不改产品源码猜修。最终收据保存为 `final-receipt.json`，本地提交SHA另记，测试／源码／文档hash分开核对。材料在 `.local/inventory-operation-20261025/` 与 `.local/inventory-gui-20261025/`，旧原回执、失败摘录、克隆及105收据、分组日志、源码hash分别保存。首次克隆准备因误设PG18版本在导出前停止，实际核清PG16.15后复用同版本工具；未运行错误目标或改源来凑测试。
 
 未push、上传小程序／预览包、部署或改原系统。实体手机相机／GPS／真实离线、现场探头及通知／自动声音时延、全部页面／权限组合仍各自待验，本轮不称整套系统可正式投产。
+
+
+## 2026-10-31 历史分料与离线退料修复
+
+本节覆盖上文“按当前管理组筛选分料塘”的旧实现。换组不阻断此前现场分料的补记：后端沿原领料版本检查实际发生时的管理组，当前塘授权及同基地限制仍保留；无可证明历史不回退当前组。回执重放与本人撤销不额外要求原组范围。组分料不重复出库，台账、差异及事后复核口径不变。
+
+小程序和后台的ALLOCATE均用必要选项，完整库存读权不再绕回旧来源。目标列出当前有权的同基地塘，由服务器核验实际组。后台内部源基地参与准备态绑定，不进入业务DTO。RETURN新增必要units/groups目录；小程序四类目录全部成功后才保存，待同步分料的退料去向只由本次RETURN目录证明，不能由其他动作旧缓存反向授权。
+
+离线旧完整库存缓存只在NETWORK_ERROR、仍有inventory.read、没有专用已确认缓存或阻断记录时，在本机投影必要字段。已确认空集不回退；坏无关行跳过并中文提示部分资料不完整，坏整体结构中文阻断；缺组／基地显示读权用明确中文编号标签，ID、版本、批号、当前组及同基地正证据仍必须齐全，不补猜历史或时区。不把本机投影写成在线确认缓存。
+
+当前小程序1183项及静态编译通过，后台原三文件170项后新增基地绑定负例所在两文件55项通过，类型检查通过；独立复核3项Medium和1项Low已修复并复验关闭。真实专库五项覆盖历史分料、重放／回执／撤销、不重复扣仓、当前塘范围、未知／错日期与换组统计；替身页面、真库和原生界面分别记录。未做本轮微信原生、实体手机和真实库存场景，不沿用旧GUI证据称新候选已验。

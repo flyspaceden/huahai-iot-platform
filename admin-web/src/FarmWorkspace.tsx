@@ -202,7 +202,7 @@ function ActionForm({ action, client, names, onClose, onSaved, onPendingChange, 
   const catalogCreate = /\/(warehouses|feed-products|feed-lots)$/.test(action.path)
   const operation = (inventory ? values.document_type || null : materialMode === 'ALLOCATE' ? 'ALLOCATE' : action.inventoryOperation ?? (catalogCreate ? 'PURCHASE' : null)) as InventoryOperation | null
   const operationAllowed = Boolean(actorId && operation && permissions.includes(operation === 'ALLOCATE' ? 'allocations.create' : 'inventory.' + operation.toLowerCase()))
-  const narrowInventory = Boolean(operation && (!fullInventoryRead || catalogCreate))
+  const narrowInventory = Boolean(operation && (operation === 'ALLOCATE' || !fullInventoryRead || catalogCreate))
   const kinds: InventoryOptionKind[] = !narrowInventory ? [] : action.path.endsWith('/warehouses') ? ['stations'] : action.path.endsWith('/feed-lots') ? ['products'] : action.path.endsWith('/feed-products') ? [] : operation === 'ISSUE' ? ['warehouses', 'lots', 'groups', 'units'] : operation === 'ALLOCATE' ? ['units'] : operation === 'RETURN' ? ['warehouses'] : ['warehouses', 'lots']
   const inventoryContext = JSON.stringify([action.path, actorId, permissions, operation, kinds])
   const [inventoryOptions, setInventoryOptions] = useState<{ context: string; rows: Partial<Record<InventoryOptionKind, Row[]>> } | null>(null), [inventoryError, setInventoryError] = useState(''), [inventoryRetry, setInventoryRetry] = useState(0), [materialReady, setMaterialReady] = useState('')
@@ -321,7 +321,7 @@ function ActionForm({ action, client, names, onClose, onSaved, onPendingChange, 
     }
     return true
   })
-  const allocationUnits = formUnits.filter(unit => values._source_group && unit.group_id === values._source_group)
+  const allocationUnits = formUnits.filter(unit => values._source_station && unit.station_id === values._source_station)
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (lock.current || fileBusy || calculationPending) return
     let requestSent = false
@@ -346,7 +346,7 @@ function ActionForm({ action, client, names, onClose, onSaved, onPendingChange, 
         if (!materialAllowed(materialMode) || materialReady !== materialSelectionKey(materialMode, values.unit_id ?? '', values, JSON.stringify([actorId, permissions]))) throw new Error('来源资料已变化或尚未完整读取，请重新选择来源。')
         if (materialMode === 'FEED' && !feedUnits?.some(unit => unit.unit_id === values.unit_id)) throw new Error('请选择当前有权记录投喂的塘口。')
         if (materialMode === 'ALLOCATE') {
-          if (!targets.length || targets.length > 50 || new Set(targets.map(row => row.unit_id)).size !== targets.length || targets.some(row => !allocationUnits.some(unit => unit.unit_id === row.unit_id))) throw new Error('请选择不同的本管理组塘口。')
+          if (!targets.length || targets.length > 50 || new Set(targets.map(row => row.unit_id)).size !== targets.length || targets.some(row => !allocationUnits.some(unit => unit.unit_id === row.unit_id))) throw new Error('请选择不同的本基地授权塘口。')
           body.allocations = targets.map((row, index) => ({ unit_id: row.unit_id, quantity_kg: transferCount(row.count, '第' + (index + 1) + '口塘的分料公斤') }))
         }
       }

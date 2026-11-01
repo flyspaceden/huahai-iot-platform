@@ -25,7 +25,7 @@ KINDS = {
     "PURCHASE": {"warehouses", "lots", "products", "stations"},
     "TRANSFER": {"warehouses", "lots"},
     "ISSUE": {"warehouses", "lots", "groups", "units"},
-    "RETURN": {"warehouses", "sources"},
+    "RETURN": {"warehouses", "sources", "units", "groups"},
     "ALLOCATE": {"sources", "units"},
 }
 FIELDS = {

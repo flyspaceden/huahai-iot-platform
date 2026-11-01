@@ -258,15 +258,27 @@ def allocate(tx, body: m.MaterialAllocation):
     if not ready["ready"]:
         fail("ALLOCATION_NOTE_STORAGE_NOT_READY", "分料说明存储尚未准备，请保留原命令并联系负责人", 503)
     tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-warehouse:{tx.org}",))
-    issue = source_issue(tx, body.issue_line_id, body.source_binding_revision_id)
+    issue = source_issue(
+        tx, body.issue_line_id, body.source_binding_revision_id, check_group_scope=False,
+    )
     if not issue["recipient_group_id"]:
         fail("VALIDATION_FAILED", "只有组领料可分到塘", 422)
-    group = tx.resource("group", issue["recipient_group_id"], True)
+    group = tx.one(
+        "SELECT group_id,station_id FROM farm.management_groups WHERE organization_id=%s AND group_id=%s",
+        (tx.org, issue["recipient_group_id"]),
+    )
     responses = []
     for allocation in body.allocations:
         unit = tx.resource("unit", allocation.unit_id)
-        if unit["group_id"] != group["group_id"]:
-            fail("VALIDATION_FAILED", "分料目标必须属于原领料管理组", 422)
+        at_group = tx.one(
+            "SELECT farm.unit_group_at(%s,%s) AS group_id", (unit["unit_id"], body.occurred_at),
+        )
+        if (
+            not group
+            or at_group["group_id"] != group["group_id"]
+            or unit["station_id"] != group["station_id"]
+        ):
+            fail("VALIDATION_FAILED", "分料目标在实际发生时须属于原领料管理组，请核对时间和来源", 422)
         record_id, revision = tx.new_revision(
             "ALLOCATION",
             body.occurred_at,
