@@ -53,7 +53,15 @@ def observed_inputs(tx, station_id, unit_id, start_at, end_at, *, source_version
         original = item.get("collection_provenance")
         provenance = {
             key: original[key]
-            for key in ("managed", "resolution_state", "business_station_id", "is_current")
+            for key in (
+                "managed",
+                "resolution_state",
+                "organization_id",
+                "business_station_id",
+                "effective_from",
+                "effective_until",
+                "is_current",
+            )
             if isinstance(original, dict) and key in original
         }
         items.append(
