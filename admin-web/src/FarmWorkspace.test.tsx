@@ -1151,9 +1151,9 @@ it.each([
 it('差异原因和未知任务状态用中文提示，原错误码与任务数据不改写', async () => {
   const original = globalThis.fetch
   const difference = { reason_code: 'UNIT_BALANCE_NEGATIVE', record_id: 'r', status: 'FUTURE_STATE', created_at: '2026-10-25T00:00:00Z' }, job = { job_id: 'job', name: 'PDF-TIMEOUT-01', state: 'FAILED', error_code: 'UNHANDLED_MODEL_RESULT' }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/discrepancies') ? data({ items: [difference, { ...difference, reason_code: 'constructor', record_id: 'r2', status: '__proto__' }, { ...difference, reason_code: '__proto__', record_id: 'r3', status: 'constructor' }], has_more: false }) : path.endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/discrepancies') ? data({ items: [difference, { ...difference, reason_code: 'ALLOCATION_EXCEEDS_ISSUE', record_id: 'r4', status: 'ACTIVE' }, { ...difference, reason_code: 'constructor', record_id: 'r2', status: '__proto__' }, { ...difference, reason_code: '__proto__', record_id: 'r3', status: 'constructor' }], has_more: false }) : path.endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '复核与差异' }))
-  expect(await screen.findByText('塘内账面数量不足')).toBeVisible(); expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.getAllByText('原因待核对')).toHaveLength(2); expect(screen.queryByText('UNIT_BALANCE_NEGATIVE')).not.toBeInTheDocument()
+  expect(await screen.findByText('塘内账面数量不足')).toBeVisible(); expect(screen.getByText('分料与组退料合计超过原领料量')).toBeVisible(); expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.getAllByText('原因待核对')).toHaveLength(2); expect(screen.queryByText('UNIT_BALANCE_NEGATIVE')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '资料与点数' })); expect(await screen.findByText('PDF-TIMEOUT-01')).toBeVisible(); expect(screen.getByText('原因待核对')).toBeVisible()
   expect(difference.reason_code).toBe('UNIT_BALANCE_NEGATIVE'); expect(job.error_code).toBe('UNHANDLED_MODEL_RESULT'); expect(calls.filter(call => call.body).every(call => String(call.path).endsWith('/auth/company-context'))).toBe(true)
 })
