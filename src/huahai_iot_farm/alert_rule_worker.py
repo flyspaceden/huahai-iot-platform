@@ -606,29 +606,6 @@ def _evaluate(tx, *, now, drill=None):
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
             (f"pond-alert-evaluate:{tx.org}:{unit_id}",),
         )
-        # 同塘所有规则共用一次有界事实查询，基础低氧由前一既有evaluate先处理。
-        duration = max(
-            max(
-                (
-                    leaf.get("window_seconds", 0)
-                    for leaf in center.leaves(row["active_definition"]["condition"])
-                ),
-                default=0,
-            )
-            + row["active_definition"]["stale_after_seconds"]
-            for row in group
-        )
-        if any(
-            leaf["statistic"] == "DAY_RANGE"
-            for rule in group
-            for leaf in center.leaves(rule["active_definition"]["condition"])
-        ):
-            duration = max(duration, 172800)
-        duration = min(604800, max(duration, 1))
-        if drill is None:
-            rows, truncated = center.observations(tx, unit["unit_id"], now - timedelta(seconds=duration), now)
-        else:
-            rows, truncated = drill.inputs(now - timedelta(seconds=duration), now), False
         weather_source = (
             alert_weather._source(tx, unit["station_id"], lock=True)
             if drill is None
@@ -642,30 +619,6 @@ def _evaluate(tx, *, now, drill=None):
         weather_allowed = drill is None and (
             tx.is_company_permission_owner() or "iot.weather.read" in tx.permissions()
         )
-        forecast_truncated = False
-        if weather_allowed and any(
-            leaf["source"] == "WEATHER_FORECAST"
-            for rule in group
-            for leaf in center.leaves(rule["active_definition"]["condition"])
-        ):
-            forecasts = alert_weather.replay_inputs(
-                tx, unit["station_id"], unit["unit_id"], now - timedelta(seconds=duration), now
-            )
-            rows.extend(forecasts["items"])
-            forecast_truncated = forecasts["has_more"]
-        weather_truncated = False
-        if weather_allowed and any(
-            leaf["source"] == "WEATHER_OBSERVED"
-            for rule in group
-            for leaf in center.leaves(rule["active_definition"]["condition"])
-        ):
-            from .alert_weather_observed import observed_inputs
-
-            observed = observed_inputs(
-                tx, unit["station_id"], unit["unit_id"], now - timedelta(seconds=duration), now
-            )
-            rows.extend(observed["items"])
-            weather_truncated = observed["has_more"]
         settings = (
             None
             if drill is not None
@@ -676,8 +629,49 @@ def _evaluate(tx, *, now, drill=None):
             )
         )
         policy = settings["notification_policy"] if settings else {"mode": "ALL_AUTHORIZED"}
+        input_cache = {}
         for rule in group:
             definition = rule["active_definition"]
+            leaves = list(center.leaves(definition["condition"]))
+            duration = max((leaf.get("window_seconds", 0) for leaf in leaves), default=0)
+            duration += definition["stale_after_seconds"]
+            if any(leaf["statistic"] == "DAY_RANGE" for leaf in leaves):
+                duration = max(duration, 172800)
+            duration = min(604800, max(duration, 1))
+            start = now - timedelta(seconds=duration)
+            sources = {leaf["source"] for leaf in leaves}
+            rows, truncated, forecast_truncated, weather_truncated = [], False, False, False
+            if drill is not None:
+                key = ("DRILL", duration)
+                if key not in input_cache:
+                    input_cache[key] = drill.inputs(start, now)
+                rows.extend(input_cache[key])
+            elif "WATER" in sources:
+                key = ("WATER", duration)
+                if key not in input_cache:
+                    input_cache[key] = center.observations(tx, unit["unit_id"], start, now)
+                water, truncated = input_cache[key]
+                rows.extend(water)
+            if weather_allowed and "WEATHER_FORECAST" in sources:
+                key = ("WEATHER_FORECAST", duration)
+                if key not in input_cache:
+                    input_cache[key] = alert_weather.replay_inputs(
+                        tx, unit["station_id"], unit["unit_id"], start, now
+                    )
+                forecasts = input_cache[key]
+                rows.extend(forecasts["items"])
+                forecast_truncated = forecasts["has_more"]
+            if weather_allowed and "WEATHER_OBSERVED" in sources:
+                from .alert_weather_observed import observed_inputs
+
+                key = ("WEATHER_OBSERVED", duration)
+                if key not in input_cache:
+                    input_cache[key] = observed_inputs(
+                        tx, unit["station_id"], unit["unit_id"], start, now
+                    )
+                observed = input_cache[key]
+                rows.extend(observed["items"])
+                weather_truncated = observed["has_more"]
             previous = tx.one(
                 "SELECT * FROM farm.company_alert_rule_states WHERE organization_id=%s AND rule_id=%s "
                 + (
