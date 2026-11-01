@@ -1,11 +1,14 @@
 """农户业务固定输入契约；数量不接受浮点 JSON。"""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
+from pydantic_core import PydanticCustomError
+
+ACTUAL_TIME_MESSAGE = "实际发生时间不能晚于当前时间，请核对后再提交"
 
 
 class Input(BaseModel):
@@ -25,6 +28,8 @@ class TimedCommand(Command):
     def timezone_required(cls, value):
         if value.tzinfo is None:
             raise ValueError("发生时间必须含时区")
+        if value > datetime.now(UTC):
+            raise PydanticCustomError("actual_time_in_future", ACTUAL_TIME_MESSAGE)
         return value
 
 

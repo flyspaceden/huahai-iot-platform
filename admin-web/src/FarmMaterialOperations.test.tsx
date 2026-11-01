@@ -47,6 +47,21 @@ async function open(tab: string, action: string) {
 }
 async function feed() { const form = await open('批次与作业', '记录实际投喂'); await form.findByRole('option', { name: '海湾基地 / 一组 / 1号塘' }); fireEvent.change(form.getByLabelText('生产单元'), { target: { value: 'pond-a' } }); await waitFor(() => expect(form.getByLabelText('领料来源')).toBeEnabled()); return form }
 
+it('未来实际投喂不发请求，保留输入并可改为真实时间再保存', async () => {
+  const form = await feed()
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } })
+  fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '5' } })
+  fireEvent.change(form.getByLabelText('发生时间'), { target: { value: '2099-10-25T12:30' } })
+  fireEvent.click(form.getByRole('button', { name: '记录实际投喂' }))
+  await form.findByText('实际发生时间不能晚于当前时间，请核对后再提交')
+  expect(posts).toHaveLength(0)
+  expect(form.getByLabelText('实际投喂（公斤）')).toHaveValue('5')
+  expect(form.getByLabelText('发生时间')).toHaveValue('2099-10-25T12:30')
+  fireEvent.change(form.getByLabelText('发生时间'), { target: { value: '2020-10-25T12:30' } })
+  fireEvent.click(form.getByRole('button', { name: '记录实际投喂' }))
+  await waitFor(() => expect(posts).toHaveLength(1))
+})
+
 it('按基地与管理组区分同名塘；选择分料后自动携带绑定版本，只填写实际投喂量', async () => {
   const form = await feed()
   expect(form.getByRole('option', { name: '海湾基地 / 一组 / 1号塘' })).toBeVisible(); expect(form.getByRole('option', { name: '河口基地 / 一组 / 1号塘' })).toBeVisible()
@@ -307,6 +322,27 @@ function allocationCorrectionFixture(reply?: (attempt: number) => Response, unav
 async function openAllocationCorrection() {
   render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); return within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
 }
+it('未来采购保留仓库数量输入，不形成库存请求', async () => {
+  pureInventory(['inventory.purchase']); const form = await open('饲料与仓库', '记录仓库单据')
+  await form.findByRole('option', { name: '品牌甲 / 配合饲料 / 六月饲料' })
+  fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } })
+  fireEvent.change(form.getByLabelText('接收仓库'), { target: { value: 'warehouse' } })
+  fireEvent.change(form.getByLabelText('公斤'), { target: { value: '10.125' } })
+  fireEvent.change(form.getByLabelText('发生时间'), { target: { value: '2099-10-25T12:30' } })
+  fireEvent.click(form.getByRole('button', { name: '记录仓库单据' }))
+  await form.findByText('实际发生时间不能晚于当前时间，请核对后再提交')
+  expect(posts).toHaveLength(0); expect(form.getByLabelText('公斤')).toHaveValue('10.125'); expect(form.getByLabelText('接收仓库')).toHaveValue('warehouse')
+})
+it('未来分料更正保留原来源和数量，不生成待核对命令', async () => {
+  const { sent } = allocationCorrectionFixture(), form = await openAllocationCorrection()
+  await waitFor(() => expect(form.getByLabelText('领料来源')).toHaveValue('original'))
+  fireEvent.change(form.getByLabelText('分料公斤1'), { target: { value: '8' } })
+  fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '实际日期填错' } })
+  fireEvent.change(form.getByLabelText('发生时间'), { target: { value: '2099-10-25T12:30' } })
+  fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' }))
+  await form.findByText('实际发生时间不能晚于当前时间，请核对后再提交')
+  expect(sent).toHaveLength(0); expect(form.getByLabelText('分料公斤1')).toHaveValue('8'); expect(form.getByLabelText('领料来源')).toHaveValue('original'); expect(form.queryByRole('button', { name: '用原操作重试' })).not.toBeInTheDocument()
+})
 it('单笔分料更正保留冻结来源和时间，未知结果以原命令重试', async () => {
   const { payload, sent } = allocationCorrectionFixture(), form = await openAllocationCorrection()
   await waitFor(() => expect(form.getByLabelText('领料来源')).toHaveValue('original')); expect(form.getByRole('option', { name: '保留原来源 / 旧品牌 / 旧饲料 / 冻结批号' })).toBeInTheDocument(); expect(form.getByLabelText('分料塘口1')).toHaveValue('pond-a'); expect(form.queryByRole('button', { name: '增加分料塘口' })).not.toBeInTheDocument()

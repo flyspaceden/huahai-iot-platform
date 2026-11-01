@@ -381,6 +381,11 @@ function ActionForm({ action, client, names, onClose, onSaved, onPendingChange, 
         production.attachments = Array.from(new Set([...(production.attachments as string[] ?? []), ...attachments.map(file => file.asset_id)]))
         if ((production.attachments as string[]).length < Number(templateVersion?.required_attachments ?? 0)) throw new Error(`此模板至少需要${templateVersion!.required_attachments}个已校验附件，请先完成附件上传。`)
       }
+      if (!submittedBody.current) {
+        const actual = (body.production ?? body.inventory ?? body.allocation ??
+          (action.production || inventory || materialMode === 'ALLOCATE' ? body : null)) as Row | null
+        if (actual && typeof actual.occurred_at === 'string' && Date.parse(actual.occurred_at) > Date.now()) throw new Error('实际发生时间不能晚于当前时间，请核对后再提交')
+      }
       if (action.job) body.client_job_id = command.current
       else body.client_command_id = command.current
       for (const kind of ['production', 'inventory', 'allocation']) if (body[kind] && typeof body[kind] === 'object') (body[kind] as Record<string, unknown>).client_command_id = command.current

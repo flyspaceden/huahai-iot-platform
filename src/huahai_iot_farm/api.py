@@ -129,7 +129,9 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             content={
                 "error": {
                     "reason_code": "VALIDATION_FAILED",
-                    "message": "请求字段不符合契约",
+                    "message": m.ACTUAL_TIME_MESSAGE if any(
+                        e["type"] == "actual_time_in_future" for e in exc.errors()
+                    ) else "请求字段不符合契约",
                     "fields": translated if translated is not None else [
                         {"loc": list(e["loc"]), "message": e["msg"]} for e in exc.errors()
                     ],
