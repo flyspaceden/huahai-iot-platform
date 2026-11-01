@@ -746,11 +746,14 @@ AND b.record_id=%s"""
         if row["record_kind"] == "PHOTO":
             self.photo(record_id=record_id)
         elif row["record_kind"] == "ALLOCATION":
-            a = self.one(
-                "SELECT * FROM farm.material_allocations WHERE allocation_id=%s ORDER BY revision_id LIMIT 1",
-                (record_id,),
+            allocations = self.all(
+                "SELECT DISTINCT to_unit_id FROM farm.material_allocations "
+                "WHERE organization_id=%s AND allocation_id=%s",
+                (self.org, record_id),
             )
-            if a:
+            if not allocations:
+                fail()
+            for a in allocations:
                 self.resource("unit", a["to_unit_id"])
         else:
             if row["record_kind"] == "OBSERVATION":

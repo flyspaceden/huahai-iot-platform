@@ -290,3 +290,15 @@ it('完整库存用户补记旧组分料采用必要来源，并能选择已换�
   await screen.findByText('已记录，正式生效；待事后复核。')
   expect(posts[0].body).toMatchObject({ issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', allocations: [{ unit_id: 'pond-a', quantity_kg: '6.25' }] })
 })
+
+it('分料更正未接线前不展示错误的更正入口', async () => {
+  const payload = { client_command_id: 'original-command', issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', occurred_at: '2026-10-23T10:00:00Z', note: '', allocations: [{ unit_id: 'pond-a', quantity_kg: '50' }] }
+  handle = (path, init) => {
+    if (path.endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'allocation-record', event_type: 'ALLOCATION', occurred_at: payload.occurred_at, unit_id: 'pond-a' }])
+    if (path.endsWith('/records/allocation-record')) return response({ record: { record_id: 'allocation-record', record_kind: 'ALLOCATION' }, current_revision: { occurred_at: payload.occurred_at }, payload, production_lines: [], revision: 1, allowed_actions: ['CORRECT'] })
+    if (path.endsWith('/records/allocation-record/corrections')) return save(path, init)
+    return undefined
+  }
+  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  await screen.findByRole('dialog', { name: '作业详情与版本' }); expect(screen.queryByRole('button', { name: '更正作业内容' })).not.toBeInTheDocument(); expect(posts).toHaveLength(0)
+})

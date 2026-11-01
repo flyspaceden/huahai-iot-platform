@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 
 class Input(BaseModel):
@@ -211,6 +211,10 @@ class MaterialAllocation(TimedCommand):
     allocations: list[AllocationLine] = Field(min_length=1, max_length=50)
 
 
+class AllocationCorrection(MaterialAllocation):
+    allocations: list[AllocationLine] = Field(min_length=1, max_length=1)
+
+
 class Void(Command):
     expected_version: int = Field(strict=True, ge=1)
     reason: str = Field(min_length=1, max_length=2000)
@@ -220,7 +224,16 @@ class Correction(Void):
     mode: Literal["REPLACE", "ATTACHMENTS_ONLY"] = "REPLACE"
     production: ProductionEvent | None = None
     inventory: InventoryDocument | None = None
+    allocation: AllocationCorrection | None = None
     append_asset_ids: list[UUID] = Field(default_factory=list, max_length=20)
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_command(self, handler):
+        value = handler(self)
+        if self.allocation is None:
+            # 新增更正类型不能改变原离线命令的摘要。
+            value.pop("allocation", None)
+        return value
 
 
 class Review(Command):

@@ -635,6 +635,20 @@ reviewed_at DESC""",
                 line["quantity_kg"] = str(line["quantity_kg"])
                 lines.append(line)
             return {**base, "document_type": doc["document_type"], "note": doc["note"], "lines": lines}
+        if record["record_kind"] == "ALLOCATION":
+            row = tx.one(
+                "SELECT * FROM farm.material_allocations WHERE organization_id=%s AND revision_id=%s",
+                (tx.org, rid),
+            )
+            if row:
+                return {
+                    "client_command_id": base["client_command_id"],
+                    "occurred_at": base["occurred_at"],
+                    "note": row.get("note"),
+                    "issue_line_id": row["source_issue_line_id"],
+                    "source_binding_revision_id": row["source_binding_revision_id"],
+                    "allocations": [{"unit_id": row["to_unit_id"], "quantity_kg": str(row["quantity_kg"])}],
+                }
         return None
 
     def correction(self, tx, record_id, body: m.Correction):
@@ -649,10 +663,12 @@ reviewed_at DESC""",
                 fail("VERSION_CONFLICT", "已撤销记录不可直接覆盖", 409)
             if body.mode == "ATTACHMENTS_ONLY":
                 return production.append_attachments(tx, old, body.append_asset_ids, body.reason)
-            if body.production and not body.inventory:
+            if body.production and not body.inventory and not body.allocation:
                 return production.post(tx, body.production, old=old, reason=body.reason)
-            if body.inventory and not body.production:
+            if body.inventory and not body.production and not body.allocation:
                 return warehouse.post(tx, body.inventory, old=old, reason=body.reason)
+            if body.allocation and not body.production and not body.inventory:
+                return warehouse.allocate(tx, body.allocation, old=old, reason=body.reason)
             fail("VALIDATION_FAILED", "必须提供一种完整新业务内容", 422)
 
         return tx.command(f"correct:{record_id}", body, apply)

@@ -249,8 +249,10 @@ def balance_checks(tx, revision):
         )
 
 
-def allocate(tx, body: m.MaterialAllocation):
+def allocate(tx, body: m.MaterialAllocation, *, old=None, reason=None):
     tx.require("allocations.create")
+    if old and (old["record_kind"] != "ALLOCATION" or len(body.allocations) != 1):
+        fail("VALIDATION_FAILED", "只能更正同一笔分料记录", 422)
     ready = tx.one(
         "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('farm.material_allocations') "
         "AND attname='note' AND atttypid='text'::regtype AND NOT attisdropped) AS ready"
@@ -282,8 +284,13 @@ def allocate(tx, body: m.MaterialAllocation):
         record_id, revision = tx.new_revision(
             "ALLOCATION",
             body.occurred_at,
-            {**allocation.model_dump(mode="json"), "note": body.note},
+            (body.model_dump(mode="json") if old
+             else {**allocation.model_dump(mode="json"), "note": body.note}),
             station_id=group["station_id"],
+            record_id=old["record_id"] if old else None,
+            old=old,
+            operation="CORRECT" if old else "CREATE",
+            reason=reason,
         )
         tx.insert(
             "material_allocations",
@@ -301,12 +308,21 @@ def allocate(tx, body: m.MaterialAllocation):
             },
         )
         response = tx.finish(record_id, revision)
-        destination_checks(tx, revision, body.issue_line_id)
+        issue_ids = {body.issue_line_id}
+        if old:
+            issue_ids.update(
+                row["source_issue_line_id"] for row in tx.all(
+                    "SELECT source_issue_line_id FROM farm.material_allocations "
+                    "WHERE organization_id=%s AND allocation_id=%s", (tx.org, record_id),
+                )
+            )
+        for issue_id in issue_ids:
+            destination_checks(tx, revision, issue_id)
         response["discrepancies"] = tx.all(
             "SELECT * FROM farm.record_discrepancies WHERE revision_id=%s", (revision["revision_id"],)
         )
         responses.append(response)
-    return {"records": responses}
+    return responses[0] if old else {"records": responses}
 
 
 def add_uses(tx, body, cycle, revision):
@@ -409,11 +425,14 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
         "SELECT * FROM farm.material_allocations WHERE organization_id=%s AND source_issue_line_id=%s",
         (tx.org, issue_line_id),
     )
+    allocation_units = {
+        (row["allocation_id"], row["revision_id"]): row["to_unit_id"] for row in historical_allocations
+    }
     unit_ids = {a["to_unit_id"] for a in allocations} | {u["unit_id"] for u in uses}
     unit_ids.update(
-        a["to_unit_id"]
-        for a in historical_allocations
-        if any(r["return_allocation_id"] == a["allocation_id"] for r in returns)
+        allocation_units[(row["return_allocation_id"], row["return_allocation_revision_id"])]
+        for row in returns
+        if (row["return_allocation_id"], row["return_allocation_revision_id"]) in allocation_units
     )
     if issue["recipient_unit_id"]:
         unit_ids.add(issue["recipient_unit_id"])
@@ -429,7 +448,6 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
     units = []
     for unit_id in unit_ids:
         unit_allocations = [a for a in allocations if a["to_unit_id"] == unit_id]
-        allocation_ids = {a["allocation_id"] for a in historical_allocations if a["to_unit_id"] == unit_id}
         received = (issued if issue["recipient_unit_id"] == unit_id else Decimal(0)) + sum(
             (a["quantity_kg"] for a in unit_allocations), Decimal(0)
         )
@@ -438,7 +456,9 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
             (
                 r["quantity_kg"]
                 for r in returns
-                if r["return_allocation_id"] in allocation_ids
+                if allocation_units.get(
+                    (r["return_allocation_id"], r["return_allocation_revision_id"])
+                ) == unit_id
                 or (issue["recipient_unit_id"] == unit_id and not r["return_allocation_id"])
             ),
             Decimal(0),
