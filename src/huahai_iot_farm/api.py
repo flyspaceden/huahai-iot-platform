@@ -910,11 +910,13 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
     @router.get(ORG_PATH + "/join-requests")
     def admin_joins(request: Request, organization_id: UUID):
         def get(tx):
+            tx.require("members.join_review")
             tx.admin()
             return items(
                 tx.page(
-                    """SELECT * FROM farm.company_join_requests WHERE organization_id=%s ORDER BY created_at DESC
-LIMIT 200""",
+                    """SELECT q.*,farm.current_company_join_request_display_name(q.request_id) AS display_name
+                    FROM farm.company_join_requests q WHERE q.organization_id=%s
+                    ORDER BY q.created_at DESC LIMIT 200""",
                     (tx.org,),
                 )
             )
@@ -1291,7 +1293,7 @@ membership_id=%s AND version=%s RETURNING *""",
             return items(
                 tx.all(
                     """SELECT * FROM farm.company_reviewers WHERE organization_id=%s AND (valid_until IS NULL OR
-valid_until>now())""",
+valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)""",
                     (tx.org,),
                 )
             )
@@ -1313,8 +1315,9 @@ status='ACTIVE'""",
                     ):
                         fail()
                 tx.execute(
-                    """UPDATE farm.company_reviewers SET valid_until=now() WHERE organization_id=%s AND
-(valid_until IS NULL OR valid_until>now())""",
+                    """UPDATE farm.company_reviewers SET valid_until=greatest(now(),valid_from)
+                    WHERE organization_id=%s AND (valid_until IS NULL OR valid_until>now())
+                    AND (valid_until IS NULL OR valid_until>valid_from)""",
                     (tx.org,),
                 )
                 for user in body.user_ids:
