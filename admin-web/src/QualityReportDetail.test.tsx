@@ -122,3 +122,20 @@ it('环境有效样本不能替代零水质证据；恢复批次仅更正原范�
   const before = JSON.stringify(detail), h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
   await screen.findByText('本报告未汇集有效采样，暂不能判断水质状况。'); expect(screen.getByText('基地环境实测不代表塘水质或预报')).toBeInTheDocument(); expect(screen.getByText(/本版批次状态：养殖中 · 仅更正原统计范围/)).toBeInTheDocument(); expect(screen.getByText(detail.version!.time_to)).toBeInTheDocument(); expect(JSON.stringify(detail)).toBe(before); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
 })
+
+it('未核标准依据只标填报页码和录入条款，保留机构原文及人工已核条款', async () => {
+  const detail = reportDetail(), incomplete = { standard_id: 'incomplete', standard_version: 1, standard_number: '待核条款', clause_page: 3, value: '8', unit: 'µg/kg', standard_unit: 'µg/kg', upper: '10', outcome: 'INSUFFICIENT' as const, reason: '标准依据不完整', source_evidence_state: 'INCOMPLETE' as const }, verified = { ...incomplete, standard_id: 'verified', standard_number: '人工已核条款', clause_page: 5, outcome: 'PASS' as const, reason: '人工核实依据', source_evidence_state: 'MANUALLY_VERIFIED' as const }
+  detail.version!.summary.lab.results[0] = { ...detail.version!.summary.lab.results[0], raw_result: '机构原文：合格', outcome: 'INSUFFICIENT', reason: '标准依据不完整', comparisons: [incomplete, verified] }
+  detail.version!.summary.monitoring.standard_comparisons = [{ ...incomplete, channel_key: 'channel', metric_code: 41206, label: '溶氧', unit: 'mg/L' }]
+  const before = JSON.stringify(detail), h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  await screen.findByText('本区间已记录投喂，仍有资料待核对。')
+  expect(screen.getByRole('table', { name: '录入的对照条款' })).toBeInTheDocument(); expect(screen.queryByRole('table', { name: '产品全部适用条款' })).not.toBeInTheDocument()
+  expect(screen.getAllByText('待核条款 / 第 1 版 / 填报页码 3 页')).toHaveLength(2); expect(screen.queryByText('待核条款 / 第 1 版 / 原文第 3 页')).not.toBeInTheDocument(); expect(screen.getByText('人工已核条款 / 第 1 版 / 原文第 5 页')).toBeInTheDocument(); expect(screen.getByText('机构原文：合格')).toBeInTheDocument(); expect(screen.getAllByText('标准依据不完整').length).toBeGreaterThan(0); expect(JSON.stringify(detail)).toBe(before)
+})
+
+it('全部人工核实的来源保留原文页码和完整条款标题', async () => {
+  const detail = reportDetail(), verified = { standard_id: 'verified', standard_version: 1, standard_number: '人工已核', clause_page: 2, outcome: 'PASS' as const, reason: '人工核实依据', source_evidence_state: 'MANUALLY_VERIFIED' as const }
+  detail.version!.summary.lab.results[0] = { ...detail.version!.summary.lab.results[0], comparisons: [verified] }
+  const h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  await screen.findByText('本区间已记录投喂，仍有资料待核对。'); expect(screen.getByRole('table', { name: '产品全部适用条款' })).toBeInTheDocument(); expect(screen.getByText('人工已核 / 第 1 版 / 原文第 2 页')).toBeInTheDocument(); expect(screen.queryByRole('table', { name: '录入的对照条款' })).not.toBeInTheDocument()
+})
