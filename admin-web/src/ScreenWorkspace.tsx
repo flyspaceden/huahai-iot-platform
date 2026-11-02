@@ -113,12 +113,12 @@ function BaseScreen({ slug }: {slug:string}) {
   useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>; const load=async()=>{try{const b=await adminApi.read<Bootstrap>(`/screens/${encodeURIComponent(slug)}/bootstrap`);const s=await adminApi.read<Snapshot>(`/screens/${encodeURIComponent(slug)}/snapshot`);if(s.revision_id && s.revision_id!==b.revision.revision_id) throw new Error('配置版本更新中，请稍后刷新');if(active){setBoot(b);setSnapshot(s);setError('');timer=setTimeout(()=>{void load()},b.revision.config.refresh_seconds*1000)}}catch(e){if(active){const reason=message(e);if(!/ADMIN_HTTP_5\d\d|ADMIN_NETWORK_UNAVAILABLE|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT/.test(reason)){setBoot(null);setSnapshot(null)}setError(reason);timer=setTimeout(()=>{void load()},30000)}}};void load();return()=>{active=false;clearTimeout(timer)}},[slug])
   if(error&&(!boot||!snapshot))return <main className="screens-main" role="alert">基地大屏不可用：{error}</main>
   if(!boot||!snapshot)return <main className="screens-main" role="status">正在核验基地权限并读取数据…</main>
-  return <>{error&&<p className="screens-main" role="status">实时数据刷新失败，当前保留上一次结果；历史查询继续。{error}</p>}<ScreenView config={boot.revision.config} station={boot.screen.station_name} snapshot={snapshot} slug={slug} stationDetails={boot.station} metrics={boot.metrics} channels={boot.available_channels} /></>
+  return <ScreenView refreshError={error} config={boot.revision.config} station={boot.screen.station_name} snapshot={snapshot} slug={slug} stationDetails={boot.station} metrics={boot.metrics} channels={boot.available_channels} />
 }
 const sourceText=(v:unknown)=>({TEST_GENERATOR:'测试生成数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
 const shortIdentifier=(value:unknown)=>{const id=display(value);return /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)?`${id.slice(0,8)}…${id.slice(-4)}`:id}
 const factValue=(status:unknown,count:number)=>status==='DISABLED'?'未启用':status==='UNAVAILABLE'?'不可用':String(count)
-export function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics=[],channels=[]}:{config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[];channels?:Channel[]}) {
+export function ScreenView({config,station,snapshot,preview=false,slug,stationDetails,metrics=[],channels=[],refreshError=''}:{refreshError?:string;config:Config;station:string;snapshot?:Snapshot;preview?:boolean;slug?:string;stationDetails?:Record<string,unknown>;metrics?:Metric[];channels?:Channel[]}) {
   const visibleChannels=channels.filter(c=>!config.channel_refs?.length||config.channel_refs.some(r=>r.gateway_id===c.gateway_id&&r.channel_id===c.channel_id))
   const mergedMetrics=[...metrics]
   visibleChannels.forEach(c=>{if(c.metric_code!=null&&!mergedMetrics.some(m=>m.code===c.metric_code))mergedMetrics.push({code:c.metric_code,name:c.name??String(c.metric_code),unit:c.unit??''})})
@@ -130,9 +130,9 @@ export function ScreenView({config,station,snapshot,preview=false,slug,stationDe
   const needsReview=rows.filter(row=>row.invalidated===true||String(row.quality??row.quality_status)==='BAD').length
   const configuredProbes=new Set(channels.filter(c=>c.asset_id).map(c=>`${c.gateway_id}:${c.asset_id}`)).size
   const fact=(label:string,value:unknown,note:string)=><article><div><span>{label}</span><small>{note}</small></div><strong>{display(value)}</strong></article>
-  return <CommandScreen scope="base" title={config.title||station} stations={[mappedStation]} selectedId={id} config={config} preview={preview}
+  return <CommandScreen scope="base" title={config.title||station} stations={[mappedStation]} selectedId={id} config={config} preview={preview} unavailable={refreshError}
     data={snapshot?{slug:preview?'':slug??'',boot:{revision:{revision_id:snapshot.revision_id??'',config}},snapshot,metrics:mergedMetrics,channels:visibleChannels}:null}
-    navigation={!preview&&<><a href="/screens">切换授权基地 →</a><small>当前范围：仅 {station}</small></>}
+    navigation={!preview&&<>{refreshError&&<span className="command-refresh-warning" role="status">实时数据刷新失败，当前保留上一次结果；历史查询继续。{refreshError}</span>}<a href="/screens">切换授权基地 →</a><small>当前范围：仅 {station}</small></>}
     stats={<div className="command-kpis" aria-label="当前基地运营概览">{fact('本站观测',factValue(status.metrics,rows.length),`${recent} 项近 1 小时 · ${earlier} 项较早读数`)}{fact('异常读数',factValue(status.metrics,needsReview),'仅统计明确异常或已作废观测')}{fact('登记网关',stationDetails?.gateway_count,'登记数量，不代表在线')}{fact(configuredProbes?'采集探头':'登记传感器',configuredProbes||stationDetails?.sensor_count,configuredProbes?'已生效配置中的实体探头':'旧版设备档案')}{fact('本站待处置提醒',factValue(status.alerts,snapshot?.alerts.length??0),'仅本站开放记录')}</div>}/>
 }
 type SelectionMode = 'all' | 'selected'

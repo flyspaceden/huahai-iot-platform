@@ -15,7 +15,8 @@ beforeEach(() => {
     })) }),
   }))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+const readingText=(value:string)=>(_:string,node:Element|null)=>node?.tagName==='STRONG'&&node.textContent?.trim()===value
 
 it('retains a previously authorized directory on temporary failure, retries, and clears on permission loss', async () => {
   vi.useFakeTimers()
@@ -105,7 +106,7 @@ it('discovers an automatically published base without a manual reload', async ()
     expect(screen.getAllByText(/DEMO 演示模式/).length).toBeGreaterThan(0)
     published=true
     await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
-    expect(screen.getByText('4.19 mg/L')).toBeInTheDocument()
+    expect(screen.getByText(readingText('4.19 mg/L'))).toBeInTheDocument()
     expect(api.read).toHaveBeenCalledWith('/screens/new/snapshot')
   } finally {view.unmount();vi.useRealTimers()}
 })
@@ -128,10 +129,13 @@ it('uses only the intersected authorized page for the platform wallboard', async
   expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0')
 })
 
-it('does not fetch a platform wallboard for a viewer', () => {
+it('returns a viewer to the authorized directory without fetching the platform wallboard', async () => {
+  api.read.mockResolvedValue({items:[],total:0})
   render(<ScreenWorkspace user={{ displayName: '查看者', roles: ['VIEWER'] }} onLogout={vi.fn()} />)
-  expect(screen.getByRole('alert')).toHaveTextContent('无权查看平台总屏')
-  expect(api.read).not.toHaveBeenCalled()
+  await waitFor(()=>expect(window.location.pathname).toBe('/screens'))
+  expect(api.read).toHaveBeenCalledWith('/screens?limit=2&offset=0')
+  expect(api.read.mock.calls.some(([path])=>String(path).includes('limit=100'))).toBe(false)
+  expect(document.querySelector('.command-scope-platform')).toBeNull()
 })
 
 it('shows sensing only for the selected published base and uses labeled demo on an unpublished selection', async () => {
@@ -144,9 +148,9 @@ it('shows sensing only for the selected published base and uses labeled demo on 
     return Promise.reject(new Error('unexpected screen read'))
   })
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
-  expect(await screen.findByText('28.7 ℃')).toBeInTheDocument()
+  expect(await screen.findByText(readingText('28.7 ℃'))).toBeInTheDocument()
   fireEvent.change(screen.getByRole('combobox', { name: '选择基地' }), { target: { value: 'b' } })
-  expect(screen.queryByText('28.7 ℃')).not.toBeInTheDocument()
+  expect(screen.queryByText(readingText('28.7 ℃'))).not.toBeInTheDocument()
   expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
   expect(api.read).not.toHaveBeenCalledWith('/screens/b/bootstrap')
 })
@@ -167,9 +171,9 @@ it('does not show a late response from the previously selected base', async () =
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
   await waitFor(() => expect(api.read).toHaveBeenCalledWith('/screens/a/snapshot'))
   fireEvent.change(screen.getByRole('combobox', { name: '选择基地' }), { target: { value: 'b' } })
-  expect(await screen.findByText('6.1 mg/L')).toBeInTheDocument()
+  expect(await screen.findByText(readingText('6.1 mg/L'))).toBeInTheDocument()
   resolveOld({ revision_id: 'a-r', observations: [{ metric_code: 41301, value: 28.5, unit: '℃' }] })
-  await waitFor(() => expect(screen.queryByText('28.5 ℃')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText(readingText('28.5 ℃'))).not.toBeInTheDocument())
 })
 
 it('filters companies on the server and exposes a scoped directory link', async () => {
@@ -215,7 +219,8 @@ it('uses station-specific demo curves without querying production history', asyn
   })
   render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
   expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
-  expect(await screen.findByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button',{name:'全部指标与趋势'}))
+ expect(await screen.findByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
   expect(screen.getAllByText('水温').length).toBeGreaterThan(0)
   expect(api.read.mock.calls.some(([path])=>String(path).includes('/series?'))).toBe(false)
   expect(api.read.mock.calls.some(([path])=>String(path).includes('/wuhan/bootstrap'))).toBe(false)
@@ -232,6 +237,7 @@ it('fills only empty metrics while retaining published real alerts and disabled 
  render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
  expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
  expect(screen.getByText('真实设备离线')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'全部指标与趋势'}))
  expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()
 })
 
@@ -243,7 +249,7 @@ it('shows ingested data before automatic publication instead of substituting dem
   return Promise.reject(new Error('unexpected read'))
  })
  render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
- expect(await screen.findByText('5.37 mg/L')).toBeInTheDocument()
+ expect(await screen.findByText(readingText('5.37 mg/L'))).toBeInTheDocument()
  expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
  expect(api.read).toHaveBeenCalledWith('/telemetry/latest?station_id=pending&limit=200')
  expect(api.read.mock.calls.some(([path])=>String(path).includes('/pending/bootstrap'))).toBe(false)
@@ -266,6 +272,7 @@ it('keeps the original five stats and binds remote imagery to the current base t
     return Promise.reject(new Error('unexpected read'))
   })
   render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button',{name:'基地感知能力'}))
   await screen.findByText('真实遥感已接入')
   await waitFor(() => expect(document.querySelector('.command-kpis')).toHaveTextContent('本站待处置提醒仅当前选中基地0'))
   const stats = document.querySelector('.command-kpis')!.textContent
@@ -273,6 +280,7 @@ it('keeps the original five stats and binds remote imagery to the current base t
   expect(stats).toContain('登记网关登记数量，不代表在线17')
   expect(stats).toContain('登记传感器当前页基地档案统计131')
   fireEvent.click(screen.getByRole('button', { name: '查看影像与结论' }))
+  fireEvent.click(screen.getByRole('button',{name:'关闭详情，返回大屏'}))
   await waitFor(() => expect(document.querySelector('dialog svg image')).toHaveAttribute('href', '/api/iot/admin/v1/remote-sensing/own/image'))
   fireEvent.change(screen.getByRole('combobox', { name: '选择基地' }), { target: { value: 'maoming' } })
   expect(screen.getByRole('dialog')).toHaveTextContent('茂名基地')
@@ -297,7 +305,8 @@ function sensingDirectory(path:string,revision='r-a') {
 }
 const sensingBoot=(id:string,revision='r-'+id)=>({revision:{revision_id:revision,config:{modules:['metrics']}}})
 const sensingSnapshot=(id:string)=>({revision_id:'r-'+id,module_status:{metrics:'OK'},observations:(id==='a'?[41301,41201,41101]:[41201]).map(code=>({gateway_id:'g-'+id,channel_id:'c-'+code,metric_code:code,value:20,observed_at:new Date().toISOString(),source_type:'DEVICE',quality:'SUSPECT'}))})
-const sensingButton=(name:string)=>within(screen.getByRole('group',{name:'八类感知能力'})).getByRole('button',{name:new RegExp('^'+name)})
+const sensingGroup=()=>{if(!screen.queryByRole('group',{name:'八类感知能力'}))fireEvent.click(screen.getByRole('button',{name:'基地感知能力'}));return screen.getByRole('group',{name:'八类感知能力'})}
+const sensingButton=(name:string)=>within(sensingGroup()).getByRole('button',{name:new RegExp('^'+name)})
 
 it('loads sensing in parallel, confirms all categories together, and restores only the revisited base', async()=>{
   let bootReady:(value:unknown)=>void=()=>undefined, snapshotReady:(value:unknown)=>void=()=>undefined
@@ -313,8 +322,9 @@ it('loads sensing in parallel, confirms all categories together, and restores on
   render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
   await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens/a/snapshot'))
   expect(api.read).toHaveBeenCalledWith('/screens/a/bootstrap')
+  sensingGroup()
   expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
-  expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+  expect(sensingGroup()).toHaveAttribute('aria-busy','true')
   expect(screen.queryByText('真实遥感已接入')).not.toBeInTheDocument()
   await act(async()=>{snapshotReady(sensingSnapshot('a'));await Promise.resolve()})
   await waitFor(()=>expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(4))
@@ -325,8 +335,9 @@ it('loads sensing in parallel, confirms all categories together, and restores on
   expect(sensingButton('遥感')).toHaveAttribute('data-active','false')
   await waitFor(()=>expect(sensingButton('水体')).toHaveAttribute('data-active','true'))
   fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
+  sensingGroup()
   expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(4)
-  expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','false')
+  expect(sensingGroup()).toHaveAttribute('aria-busy','false')
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('登记网关登记数量，不代表在线15')
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('登记传感器当前页基地档案统计130')
 })
@@ -414,7 +425,7 @@ it('invalidates confirmed sensing when the authorized published revision changes
     revision='r-a-new';await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
     expect(sensingButton('土壤')).toHaveAttribute('data-active','false')
     expect(sensingButton('遥感')).toHaveAttribute('data-active','false')
-    expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+    expect(sensingGroup()).toHaveAttribute('aria-busy','true')
   }finally{view.unmount();vi.useRealTimers()}
 })
 
@@ -443,8 +454,9 @@ it('does not merge or restore an older capability revision when the directory la
     fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'b'}})
     await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
     phase=2;fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
-    expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
-    expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','true')
+    sensingGroup()
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+    expect(sensingGroup()).toHaveAttribute('aria-busy','true')
   }finally{view.unmount();vi.useRealTimers()}
 })
 
@@ -493,6 +505,7 @@ it('drops a known older revision as soon as a validated newer snapshot arrives e
     fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'b'}})
     await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
     phase=2;fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
-    expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+    sensingGroup()
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
   }finally{view.unmount();vi.useRealTimers()}
 })
