@@ -28,6 +28,7 @@
 .screens-shell .command-single-viewport .command-sensor-overview>header{padding:9px 14px;min-height:44px}
 .screens-shell .command-single-viewport .command-sensor-overview h2{font-size:18px;margin:0;white-space:nowrap}
 .screens-shell .command-single-viewport .command-sensor-actions,.screens-shell .command-single-viewport .command-sensor-actions nav{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--pc-muted)}
+.screens-shell .command-single-viewport .command-sensor-actions nav{flex:none;white-space:nowrap}
 .screens-shell .command-single-viewport .command-sensor-actions button{padding:5px 10px}
 .screens-shell .command-single-viewport .command-sensor-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:15px 7px 13px}
 .screens-shell .command-single-viewport .command-sensor-value{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:0;border-right:1px solid var(--pc-line);border-radius:0;background:transparent;padding:0 13px;min-width:0;gap:6px}
