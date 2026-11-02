@@ -52,7 +52,9 @@ export default function AerationAdviceCard({ value, stationId, now, readError = 
   if (!validAerationAdvice(value, stationId)) return null
   const stale = readError || now.getTime() >= at(value.valid_until) || now.getTime() < at(value.generated_at) - 30000
   const plan = stale ? value.baseline_schedule : value.schedule
-  const current = plan.find(row => at(row.start_at) <= now.getTime() && now.getTime() < at(row.end_at))
+  // 响应可能比上一秒的界面时钟更新；容许范围内使用预测起点，避免每次刷新短暂卸载。
+  const currentTime = now.getTime() < at(value.generated_at) && now.getTime() >= at(value.generated_at) - 30000 ? at(value.generated_at) : now.getTime()
+  const current = plan.find(row => at(row.start_at) <= currentTime && currentTime < at(row.end_at))
   if (!current) return null
   const index = plan.indexOf(current), next = plan[index + 1]
   const saved = stale ? 0 : value.saved_kwh

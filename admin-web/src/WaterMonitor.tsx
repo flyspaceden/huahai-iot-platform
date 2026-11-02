@@ -32,12 +32,12 @@ export function verifyWaterSnapshot(v:WaterSnapshot,stationId:string):WaterSnaps
   return v
 }
 export function useWaterMonitor(stationId?:string,enabled=true){
-  const [snapshot,setSnapshot]=useState<WaterSnapshot|null>(null),[error,setError]=useState(''),[reload,setReload]=useState(0)
-  useEffect(()=>{let active=true;setSnapshot(null);setError('');if(!enabled||!stationId||adminApi.mode!=='api')return
+  const [snapshot,setSnapshot]=useState<WaterSnapshot|null>(null),[failure,setFailure]=useState({stationId:'',message:''}),[reload,setReload]=useState(0)
+  useEffect(()=>{let active=true;setSnapshot(previous=>enabled&&previous?.station_id===stationId?previous:null);if(!enabled||!stationId||adminApi.mode!=='api')return
     let loading=false
-    const read=async()=>{if(loading||document.hidden)return;loading=true;try{const next=verifyWaterSnapshot(await adminApi.read<WaterSnapshot>('/water-monitor?station_id='+encodeURIComponent(stationId)),stationId);if(active){setSnapshot(next);setError('')}}catch(e){if(active){setError(e instanceof Error?e.message:'真实水体读取失败')}}finally{loading=false}}
+    const read=async()=>{if(loading||document.hidden)return;loading=true;try{const next=verifyWaterSnapshot(await adminApi.read<WaterSnapshot>('/water-monitor?station_id='+encodeURIComponent(stationId)),stationId);if(active){setSnapshot(next);setFailure({stationId,message:''})}}catch(e){if(active){setFailure({stationId,message:e instanceof Error?e.message:'真实水体读取失败'})}}finally{loading=false}}
     void read();const timer=setInterval(()=>void read(),15000);return()=>{active=false;clearInterval(timer)}
-  },[stationId,enabled,reload]);return {snapshot,error,refresh:()=>setReload(x=>x+1)}
+  },[stationId,enabled,reload]);return {snapshot:enabled&&snapshot?.station_id===stationId?snapshot:null,error:enabled&&failure.stationId===stationId?failure.message:'',refresh:()=>setReload(x=>x+1)}
 }
 
 function RealChart({metric}:{metric?:Metric}){

@@ -8,6 +8,23 @@ const now = new Date(fixtures.high.generated_at)
 const copy = () => structuredClone(fixtures.high)
 
 describe('增氧建议只读卡', () => {
+  it('keeps the card visible when a fresh response is newer than the one-second display clock', () => {
+    const view = render(<AerationAdviceCard value={fixtures.high} stationId={id} now={new Date(now.getTime() - 800)} />)
+    expect(screen.getByRole('heading', { name: '现在建议开5台' })).toBeVisible()
+    view.rerender(<AerationAdviceCard value={fixtures.high} stationId={id} now={now} />)
+    expect(screen.getByRole('heading', { name: '现在建议开5台' })).toBeVisible()
+  })
+
+  it('does not apply a prediction outside the allowed future clock tolerance', () => {
+    render(<AerationAdviceCard value={fixtures.high} stationId={id} now={new Date(now.getTime() - 31000)} />)
+    expect(screen.queryByText('现在建议开5台')).not.toBeInTheDocument()
+  })
+
+  it('keeps the baseline visible on read failure even when the display clock lags the response', () => {
+    render(<AerationAdviceCard value={fixtures.high} stationId={id} now={new Date(now.getTime() - 800)} readError />)
+    expect(screen.getByRole('heading', { name: '现在建议开7台' })).toBeVisible()
+    expect(screen.getByText('未来24小时预计省0度')).toBeVisible()
+  })
   it('renders backend predictions, switch time and energy without controls', () => {
     render(<AerationAdviceCard value={fixtures.high} stationId={id} now={now} />)
     expect(screen.getByRole('heading', { name: '现在建议开5台' })).toBeVisible()
