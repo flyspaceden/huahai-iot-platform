@@ -39,6 +39,8 @@ it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR
  expect(market.closest('.command-outbound-links')).not.toBeNull()
  expect(market.closest('.command-context')).toBeNull()
  expect(screen.getByText('当前查看').closest('.command-context')).toHaveTextContent('授权基地')
+ expect(screen.getByText('当前查看').closest('.command-navigation')).toHaveTextContent('当前范围：仅 授权基地')
+ expect(screen.getByText('当前查看').closest('.command-brandbar')).toBeNull()
  expect(screen.getByRole('button',{name:'农事知识库'})).toBeInTheDocument()
  expect(screen.queryByRole('link',{name:'进入公司网站'})).not.toBeInTheDocument()
  expect(api.read.mock.calls.every(([path])=>String(path).startsWith('/screens/alpha/'))).toBe(true)

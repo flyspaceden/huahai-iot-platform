@@ -6,7 +6,7 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "huahai-single-viewport-20261101-r4"
+NAME = "huahai-single-viewport-20261101-r5"
 OUTPUT = ROOT / "outputs" / NAME
 BEFORE_INDEX = "fb1d3fddf685ccddcd9214d5952f0a175af934ab2ed229103b188ddbfd0eb185"
 BEFORE_VHOST = "fc7795b6bf2fde7a687885c8863e3b225cd7c4c0cd83cbb5abfc730860206a02"

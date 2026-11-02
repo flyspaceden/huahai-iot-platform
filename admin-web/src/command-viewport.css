@@ -8,6 +8,8 @@
 .screens-shell .command-single-viewport .command-brandbar{flex:none;padding-bottom:12px}
 .screens-shell .command-single-viewport .command-brand h1{font-size:clamp(21px,1.8vw,32px)}
 .screens-shell .command-single-viewport .command-navigation{padding:0;flex:none;gap:12px}
+.screens-shell .command-single-viewport .command-navigation .command-context{order:1;display:flex;padding:4px 10px;border-radius:8px;font-size:12px;gap:8px}
+.screens-shell .command-single-viewport .command-navigation>small{order:2;margin-left:auto}
 .screens-shell .command-single-viewport .command-kpis{flex:none;margin:0;gap:10px}
 .screens-shell .command-single-viewport .command-kpis article{padding:10px 14px;border-radius:10px}
 .screens-shell .command-single-viewport .command-kpis strong{font-size:28px;font-variant-numeric:tabular-nums}
@@ -88,7 +90,6 @@
   .screens-shell .command-single-viewport{padding:10px 16px;gap:8px}
   .screens-shell .command-single-viewport .command-brandbar{padding-bottom:8px;flex-wrap:nowrap}
   .screens-shell .command-single-viewport .command-brand>svg{width:38px;height:38px}
-  .screens-shell .command-single-viewport .command-context{display:none}
   .screens-shell .command-single-viewport .command-kpis article{padding:6px 12px}
   .screens-shell .command-single-viewport .command-kpis small{display:none}
   .screens-shell .command-single-viewport .command-kpis strong{font-size:24px}
