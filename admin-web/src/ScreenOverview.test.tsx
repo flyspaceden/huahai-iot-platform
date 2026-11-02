@@ -103,7 +103,8 @@ it('discovers an automatically published base without a manual reload', async ()
   const view=render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
   try {
     await act(async()=>{await Promise.resolve();await Promise.resolve()})
-    expect(screen.getAllByText(/DEMO 演示模式/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
+    expect(document.querySelectorAll('.command-sensor-value')).toHaveLength(0)
     published=true
     await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
     expect(screen.getByText(readingText('4.19 mg/L'))).toBeInTheDocument()
@@ -138,7 +139,7 @@ it('returns a viewer to the authorized directory without fetching the platform w
   expect(document.querySelector('.command-scope-platform')).toBeNull()
 })
 
-it('shows sensing only for the selected published base and uses labeled demo on an unpublished selection', async () => {
+it('shows sensing only for the selected published base and keeps an empty unpublished selection empty', async () => {
   api.read.mockImplementation((path: string) => {
     if (path.startsWith('/screens?')) return Promise.resolve({ items: [{ station_id: 'b', slug: 'b' }, { station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 2 })
     if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [{ station_id: 'b', station_name: '乙基地', province: '广东省' }, { station_id: 'a', station_name: '甲基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 })
@@ -151,7 +152,8 @@ it('shows sensing only for the selected published base and uses labeled demo on 
   expect(await screen.findByText(readingText('28.7 ℃'))).toBeInTheDocument()
   fireEvent.change(screen.getByRole('combobox', { name: '选择基地' }), { target: { value: 'b' } })
   expect(screen.queryByText(readingText('28.7 ℃'))).not.toBeInTheDocument()
-  expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
+  expect(await screen.findByText('当前基地暂无观测')).toBeInTheDocument()
+  expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
   expect(api.read).not.toHaveBeenCalledWith('/screens/b/bootstrap')
 })
 
@@ -210,7 +212,7 @@ it('keeps a published read failure visible instead of disguising it as demo', as
   expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
 })
 
-it('uses station-specific demo curves without querying production history', async () => {
+it('never generates readings or curves for an unpublished base with no collected data', async () => {
   api.read.mockImplementation((path:string)=>{
     if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'wuhan',slug:'wuhan'}],total:1})
     if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'wuhan',station_name:'武汉基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
@@ -218,15 +220,16 @@ it('uses station-specific demo curves without querying production history', asyn
     return Promise.reject(new Error('unexpected read'))
   })
   render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
-  expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
+  expect(await screen.findByText('当前基地暂无观测')).toBeInTheDocument()
+  expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button',{name:'全部指标与趋势'}))
- expect(await screen.findByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()
-  expect(screen.getAllByText('水温').length).toBeGreaterThan(0)
+  expect(screen.queryByRole('img',{name:'所选物理通道历史趋势'})).not.toBeInTheDocument()
+  expect(screen.queryByText('水温')).not.toBeInTheDocument()
   expect(api.read.mock.calls.some(([path])=>String(path).includes('/series?'))).toBe(false)
   expect(api.read.mock.calls.some(([path])=>String(path).includes('/wuhan/bootstrap'))).toBe(false)
 })
 
-it('fills only empty metrics while retaining published real alerts and disabled modules',async()=>{
+it('keeps empty metrics empty while retaining published real alerts and disabled modules',async()=>{
  api.read.mockImplementation((path:string)=>{
   if(path.startsWith('/screens?'))return Promise.resolve({items:[{station_id:'a',slug:'a',published_revision_id:'r',source_type:'DEVICE'}],total:1})
   if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
@@ -235,7 +238,8 @@ it('fills only empty metrics while retaining published real alerts and disabled 
   return Promise.reject(new Error('unexpected read'))
  })
  render(<ScreenWorkspace user={{displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>)
- expect(await screen.findByText(/DEMO 演示模式/)).toBeInTheDocument()
+ expect(await screen.findByText('当前基地暂无观测')).toBeInTheDocument()
+  expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()
  expect(screen.getByText('真实设备离线')).toBeInTheDocument()
  fireEvent.click(screen.getByRole('button',{name:'全部指标与趋势'}))
  expect(screen.getByText('当前基地未启用历史趋势')).toBeInTheDocument()

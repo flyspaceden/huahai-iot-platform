@@ -3,6 +3,7 @@
 .screens-shell .command-single-viewport.appearance-light{--pc-danger:#a72c28}
 .screens-shell:has(>.command-single-viewport){display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .screens-shell:has(>.command-single-viewport)>.screens-nav{flex:none}
+:fullscreen .screens-shell:has(>.command-single-viewport)>.screens-nav{display:flex}
 .screens-shell>.command-single-viewport{height:auto;flex:1}
 .screens-shell .command-single-viewport .command-brandbar{flex:none;padding-bottom:12px}
 .screens-shell .command-single-viewport .command-brand h1{font-size:clamp(21px,1.8vw,32px)}

@@ -70,7 +70,7 @@ export function unpublishedTelemetry(station: MappedStation, rows: Record<string
   })).values()]
   return { slug:station.slug ?? station.station_id,
     boot:{ revision:{ revision_id:'unpublished-collected',config:{modules:['metrics']} } },
-    snapshot:{observations,retrieved_at:new Date().toISOString(),truth_label:'已采集数据 · 独立大屏待发布',module_status:{metrics:'AVAILABLE',alerts:'DISABLED',advice:'DISABLED',inspections:'DISABLED'}},
+    snapshot:{observations,retrieved_at:new Date().toISOString(),truth_label:observations.length?'已采集数据 · 独立大屏待发布':'尚无已采集数据 · 独立大屏待发布',module_status:{metrics:observations.length?'AVAILABLE':'NO_DATA',alerts:'DISABLED',advice:'DISABLED',inspections:'DISABLED'}},
     metrics, channels:observations.flatMap(row=>row.channel_id?[{ gateway_id:String(row.gateway_id),channel_id:String(row.channel_id),metric_code:Number(row.metric_code),name:metrics.find(metric=>metric.code===Number(row.metric_code))?.name,unit:String(row.unit??''),point_name:typeof row.point_name==='string'?row.point_name:station.station_name+' · 已采集测点' }]:[]),
   }
 }

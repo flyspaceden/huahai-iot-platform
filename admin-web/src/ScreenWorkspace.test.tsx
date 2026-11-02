@@ -4,6 +4,25 @@ import ScreenWorkspace, { ScreenView } from './ScreenWorkspace'
 const api=vi.hoisted(()=>({mode:'api',read:vi.fn(),mutate:vi.fn()}))
 vi.mock('./api',()=>({adminApi:api}))
 const user={displayName:'基地查看者',roles:['VIEWER']}
+it.each(['PLATFORM_SUPER_ADMIN','VIEWER'])('keeps the account/navigation actions for %s and preserves the original permission gates',async role=>{
+ window.history.replaceState({},'','/screens/base/alpha')
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'正式基地'},station:{station_id:'ordinary-base'},revision:{revision_id:'r',config:{title:'正式基地',modules:['metrics'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'NO_DATA',alerts:'NO_DATA'}}))
+ const logout=vi.fn().mockResolvedValue(undefined)
+ render(<ScreenWorkspace user={{displayName:'当前账号',roles:[role]}} onLogout={logout}/>)
+ await screen.findByRole('heading',{name:'正式基地'})
+ const nav=document.querySelector('.screens-nav')!
+ expect(nav).toHaveTextContent('华海农业 · 基地大屏目录')
+ expect(nav).toHaveTextContent('当前账号')
+ expect(nav).toHaveTextContent('绑定/更换手机号')
+ expect(nav).toHaveTextContent('退出')
+ for(const label of ['平台总屏','管理后台','新增网关接入'])expect(nav.textContent?.includes(label)).toBe(role==='PLATFORM_SUPER_ADMIN')
+ fireEvent.click(screen.getByRole('button',{name:'绑定/更换手机号'}))
+ expect(screen.getByRole('region',{name:'手机号安全设置'})).toBeVisible()
+ fireEvent.click(screen.getByRole('button',{name:'关闭'}))
+ expect(screen.queryByRole('region',{name:'手机号安全设置'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'退出'}))
+ expect(logout).toHaveBeenCalledOnce()
+})
 it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR','INSPECTOR','AI_ANALYST','REVIEWER','CONTROL_OPERATOR'])('获授权的 %s 都能看到公开商城入口，顶部来源说明替换为AI农贸市场',async(role)=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'授权基地'},station:{station_id:'ordinary-base',province:'广东省'},revision:{revision_id:'r',config:{title:'授权基地',modules:[],theme:'forest',font_size:'normal',layout:'standard',refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{}}))

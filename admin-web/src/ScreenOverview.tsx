@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { MappedStation } from './ScreenMap'
-import { buildScreenDemo, unpublishedTelemetry } from './screenDemo'
+import { unpublishedTelemetry } from './screenDemo'
 import CommandScreen, { type CommandConfig } from './CommandScreen'
 import { buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
 
@@ -110,7 +110,7 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
           if (!Array.isArray(rows) || rows.some(row=>row.station_id !== selected.station_id || !row.original || typeof row.original !== 'object' || typeof (row.original as Row).value_text !== 'string' || !Number.isFinite(Date.parse(String(row.observed_at))) || !Number.isInteger(Number(row.metric_code)))) throw new Error('ADMIN_RESPONSE_INVALID')
           const collected = rows.filter(row=>(row.original as Row).source_type !== 'TEST_GENERATOR')
           if (active) {
-            const data = collected.length ? unpublishedTelemetry(selected,collected) : buildScreenDemo(selected)
+            const data = unpublishedTelemetry(selected,collected)
             const sensing = collected.length ? data.snapshot : { observations: [], module_status: { metrics: 'NO_DATA' } }
             setSelectedData(data); setCapabilityState({ key, snapshot: sensing }); capabilityCache.current.set(key, sensing); setSelectedError('')
           }
@@ -146,14 +146,8 @@ export default function ScreenOverview({ organizationId }: { organizationId?: st
         const metrics = [...(boot.metrics ?? [])]
         channels.forEach(channel => { if (channel.metric_code != null && !metrics.some(metric => metric.code === channel.metric_code)) metrics.push({ code: channel.metric_code, name: channel.name ?? String(channel.metric_code), unit: channel.unit ?? '' }) })
         if (current()) {
-          const metricStatus = snapshot.module_status?.metrics
           rememberCapabilities(snapshot)
-          const metricsEnabled = !boot.revision.config?.modules || boot.revision.config.modules.includes('metrics')
-          if (metricsEnabled && !['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED'].includes(metricStatus ?? '') && !snapshot.observations?.length) {
-            const demo = buildScreenDemo(selected)
-            // Only fill the empty metric panel. Preserve real alerts, rules and published settings.
-            setSelectedData({ ...demo, boot, snapshot: { ...snapshot, observations: demo.snapshot.observations, truth_label: 'DEMO 指标 · 非现场采样' } })
-          } else setSelectedData({ slug: selected.slug!, boot, snapshot, metrics, channels })
+          setSelectedData({ slug: selected.slug!, boot, snapshot, metrics, channels })
           setSelectedError('')
         }
       } catch (reason) { if (current()) { setSelectedData(null); if (!temporaryFailure(reason)) { capabilityCache.current.clear(); setCapabilityState({ key, snapshot: null }) } setSelectedError('本站数据暂不可用，请稍后重试。') } }
