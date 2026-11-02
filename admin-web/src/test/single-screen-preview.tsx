@@ -37,9 +37,9 @@ function forecast() {
 }
 function waterSnapshot(stationId: string): WaterSnapshot {
   const time = new Date().toISOString()
-  return {station_id:stationId,source_type:'DEVICE',data_truth:'FIELD_UNVERIFIED',purpose:'COMMISSIONING',version:1,state_version:1,config:{enabled:true,unit_name:'本地演示水体',note:'TEST_ONLY',rules:[]},candidates:[],events:[],checked_at:time,evaluation_mode:'ON_REFRESH',poll_seconds:15,
+  return {station_id:stationId,source_type:'DEVICE',data_truth:'FIELD_UNVERIFIED',purpose:'COMMISSIONING',version:1,state_version:1,config:{enabled:true,unit_name:'本地演示水体',note:'TEST_ONLY',rules:[]},candidates:[],events:Array.from({length:6},(_,index)=>({id:'demo-event-'+index,key:'demo-'+index,kind:'quality',label:'演示环境记录'+index,detail:'演示记录：核对采样时间与现场复测。',status:index<4?'OPEN':'RESOLVED',first_seen_at:time,resolved_at:index<4?undefined:time,context:'演示完整复核依据。'.repeat(120)})),checked_at:time,evaluation_mode:'ON_REFRESH',poll_seconds:15,
     aeration_advice:stationId === id ? forecast() : null,
-    metrics:[{key:'demo-do',label:'溶解氧',unit:'mg/L',value:scenario === 'normal' ? 6.8 : 4.8,observed_at:time,quality:'SUSPECT',calibration_state:'UNVERIFIED',status:scenario === 'normal' ? 'normal' : 'pending',detail:'演示读数接近参考下限，请核对探头并复测水样。',point_name:'1号塘 · 演示',rule:{metric_code:41206,channel_id:'demo-41206',minimum:5,maximum:null,duration_seconds:60,recovery_seconds:60,freshness_seconds:120,max_gap_seconds:90,min_samples:2,hysteresis:0.1},history:[]}],
+    metrics:metrics.slice(0,4).map((metric,index)=>({key:'demo-'+metric.code,label:metric.name,unit:metric.unit,value:[28.6,4.8,7.62,1260][index],observed_at:time,quality:'SUSPECT',calibration_state:'UNVERIFIED',status:scenario === 'normal' ? 'normal' : index===1?'pending':'quality',detail:'演示读数，请核对探头并复测水样。',point_name:'1号塘 · 演示',channel_id:'demo-'+metric.code,rule:{metric_code:metric.code,channel_id:'demo-'+metric.code,minimum:metric.code===41206?5:null,maximum:null,duration_seconds:60,recovery_seconds:60,freshness_seconds:120,max_gap_seconds:90,min_samples:2,hysteresis:0.1},history:[{at:time,value:[28.6,4.8,7.62,1260][index],quality:'SUSPECT',gap_before:false}]})),
   }
 }
 Object.assign(adminApi, {mode:'api',read:async (path: string) => {

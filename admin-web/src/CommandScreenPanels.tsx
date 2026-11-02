@@ -14,7 +14,7 @@ export function ScreenDetailDialog({ title, children, onClose, knowledge = false
   return <dialog ref={ref} className={'command-detail-dialog' + (knowledge ? ' kb-dialog' : '')} aria-label={title}
     onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
     <header><div><small>当前基地</small><h2>{title}</h2></div><button type="button" onClick={onClose} aria-label="关闭详情，返回大屏">返回大屏 ×</button></header>
-    <div className="command-detail-content">{children}</div>
+    <div className="command-detail-content" tabIndex={0} role="region" aria-label={title + '内容'}>{children}</div>
   </dialog>
 }
 

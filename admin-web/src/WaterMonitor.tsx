@@ -109,3 +109,5 @@ export default function WaterMonitorWorkbench({stationId,snapshot,error,refresh,
 }
 
 export function WaterMonitorAdmin({stationId,roles}:{stationId:string;roles:string[]}){const {snapshot,error,refresh}=useWaterMonitor(stationId);return <section className="water-monitor-admin screens-shell"><div className="platform-command appearance-light"><WaterMonitorWorkbench stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles}/></div></section>}
+
+export { RealChart, statuses as waterStatuses, time as waterTime }

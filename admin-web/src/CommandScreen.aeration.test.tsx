@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import CommandScreen from './CommandScreen'
 import fixtures from './test/aeration-fixtures.json'
 
-vi.mock('./WaterMonitor', () => ({ default: () => null, useWaterMonitor: () => ({ snapshot: { station_id: fixtures.high.station_id, aeration_advice: fixtures.high, metrics: [] }, error: '', refresh: vi.fn() }) }))
+vi.mock('./WaterMonitor', () => ({ default: () => null, useWaterMonitor: () => ({ snapshot: { station_id: fixtures.high.station_id, aeration_advice: fixtures.high, metrics: [], events: [] }, error: '', refresh: vi.fn() }) }))
 vi.mock('./CommandDiseasePreview', () => ({ default: () => null }))
 vi.mock('./RemoteSensing', () => ({ default: () => null, useRemoteCatalog: () => ({ items: [], jobs: [], status: 'ready' }) }))
 vi.mock('./ScreenMap', () => ({ default: () => null }))
