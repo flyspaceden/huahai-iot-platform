@@ -451,8 +451,8 @@ it('转塘作业摘要读取真实count_value，按34转出和35转入逐行显�
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   const rows = within(await screen.findByRole('region', { name: '作业主要信息' })).getAllByRole('listitem')
   expect(rows).toHaveLength(2)
-  expect(rows[0]).toHaveTextContent('34号塘'); expect(rows[0]).toHaveTextContent('转出'); expect(rows[0]).toHaveTextContent('数量10.125'); expect(rows[0]).toHaveTextContent('估数')
-  expect(rows[1]).toHaveTextContent('35号塘'); expect(rows[1]).toHaveTextContent('转入'); expect(rows[1]).toHaveTextContent('数量10.125'); expect(rows[1]).toHaveTextContent('估数')
+  expect(rows[0]).toHaveTextContent('34号塘'); expect(rows[0]).toHaveTextContent('转出'); expect(rows[0]).toHaveTextContent('尾数10.125'); expect(rows[0]).toHaveTextContent('估数')
+  expect(rows[1]).toHaveTextContent('35号塘'); expect(rows[1]).toHaveTextContent('转入'); expect(rows[1]).toHaveTextContent('尾数10.125'); expect(rows[1]).toHaveTextContent('估数')
   expect(rows[0]).not.toHaveTextContent('source-cycle'); expect(rows[1]).not.toHaveTextContent('target-cycle')
 })
 it.each([null, '0'])('数量明细count_value=%s时保留未知与零的区别，不做零值填充', async quantity => {

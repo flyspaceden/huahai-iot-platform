@@ -55,6 +55,24 @@ function fillTransfer() {
   fireEvent.change(screen.getByLabelText('目标塘1实际转入数量'), { target: { value: '7' } })
 }
 
+it('仅按重量转塘：每个去向至少录入一项，缺失尾数按未知提交', async () => {
+  const dialog = await openTransfer()
+  await selectSource()
+  fireEvent.change(dialog.getByLabelText('目标塘1'), { target: { value: 'pond-b' } })
+  fireEvent.change(dialog.getByLabelText('实际转出重量（公斤）'), { target: { value: '12.5' } })
+  const save = dialog.getByRole('button', { name: '记录分塘／转塘' })
+  fireEvent.click(save)
+  expect(await dialog.findByRole('alert')).toHaveTextContent('目标塘1实际转入的尾数与重量至少填写一项')
+  expect(posted).toHaveLength(0)
+  fireEvent.change(dialog.getByLabelText('目标塘1实际转入重量（公斤）'), { target: { value: '12.5' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(posted).toHaveLength(1))
+  expect(posted[0]).toMatchObject({
+    source: { cycle_id: 'pond-a-current', count: null, weight_kg: '12.5' },
+    destinations: [{ unit_id: 'pond-b', count: null, weight_kg: '12.5' }],
+  })
+})
+
 it('转塘目标行有独立窄屏单列样式，选择和数量保持同一行组且不提交', async () => {
   const dialog = await openTransfer()
   const row = dialog.getByLabelText('目标塘1').closest('.farm-transfer-target-row')
