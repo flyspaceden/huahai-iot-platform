@@ -352,6 +352,7 @@ def center(
     started_base = [
         row for row in base if row["evaluated_at"] >= settings_by_unit[str(row["unit_id"])]["updated_at"]
     ]
+    sensor_evaluations = [row for row in started_base if row["rule_count"] > 0]
     complex_rules = (
         tx.all(
             """SELECT r.rule_id,r.active_version,r.effective_at,target.unit_id::uuid AS unit_id,
@@ -398,11 +399,11 @@ def center(
             if len(fresh) == required
             else "STALE",
             "last_evaluated_at": max((r["evaluated_at"] for r in checked), default=None),
-            "monitored_units": sum(r["sensor_count"] > 0 for r in evaluations),
-            "units_without_sensors": sum(r["sensor_count"] == 0 for r in evaluations),
-            "unknown_sensor_units": len(health_ids) - len(evaluations),
+            "monitored_units": sum(r["sensor_count"] > 0 for r in sensor_evaluations),
+            "units_without_sensors": sum(r["sensor_count"] == 0 for r in sensor_evaluations),
+            "unknown_sensor_units": len(health_ids) - len(sensor_evaluations),
             "unconfigured_units": len(health_ids) - len(configured),
-            "stale_units": sum(r["stale_count"] > 0 for r in evaluations),
+            "stale_units": sum(r["stale_count"] > 0 for r in sensor_evaluations),
             "rule_count": rule_count,
             "started_rule_count": started_rule_count,
             "pending_rule_count": rule_count - started_rule_count,

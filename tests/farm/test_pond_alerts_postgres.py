@@ -439,6 +439,8 @@ def test_all_rules_disabled_is_not_a_stale_worker_or_missing_sensor(alerts_scene
         }
     )
     repo.run(ids["owner"], ids["org"], lambda tx: p.save_rules(tx, ids["a"], disabled))
+    after_disable = repo.run(ids["owner"], ids["org"], lambda tx: p.center(tx, now=now))
+    assert after_disable["health"]["units_without_sensors"] == 0
     repo.run(ids["owner"], ids["org"], lambda tx: p.evaluate(tx, now=now + timedelta(seconds=1)))
     view = repo.run(ids["owner"], ids["org"], lambda tx: p.center(tx, now=now + timedelta(seconds=120)))
     assert view["health"]["evaluation_state"] == "NOT_STARTED"
