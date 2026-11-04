@@ -16,10 +16,12 @@ const page = (items: unknown[]) => data({ items, has_more: false, next_cursor: n
 let permissions: string[], posted: Array<Record<string, unknown>>, requests: string[]
 let handle: (path: string, init: RequestInit) => Response | Promise<Response> | undefined
 beforeEach(() => {
+  sessionStorage.clear()
   permissions = ['production.transfer', 'structure.unit.read', 'structure.station.read']; posted = []; requests = []; handle = () => undefined
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     requests.push(path)
     const custom = handle(path, init); if (custom) return custom
+    if (path.includes('/sync/receipts/')) return data({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404)
     if (path.endsWith('/auth/session/bootstrap')) return data({ csrf_token: 'test-only' })
     if (path.split('?')[0].endsWith('/me/companies')) return page([{ organization_id: company, name: '转塘测试公司' }, { organization_id: 'company-b', name: '另一测试公司' }])
     if (path.endsWith('/auth/company-context')) return data({ access_token: 'test-only' })

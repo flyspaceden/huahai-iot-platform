@@ -19,6 +19,7 @@ function Fields({ client, onChange = vi.fn(), initial = { unit_id: unitA.unit_id
   const [values, setValues] = useState(initial)
   return <FarmSupplementFields client={client} company={company} allowed disabled={false} unitId={values.unit_id} cycleId={values.cycle_id} batchId={values.batch_id} onChange={patch => { onChange(patch); setValues(previous => ({ ...previous, ...patch })) }} />
 }
+beforeEach(() => sessionStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 it('必要目录完整翻页后显示已结束原批次，选择实际轮次可明确清空旧cycle且不改原批次', async () => {
@@ -76,6 +77,7 @@ function installFetch(extra: (path: string, init: RequestInit) => Response | Pro
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) : undefined })
     const supplied = extra(path, init); if (supplied !== undefined) return supplied
+    if (path.includes('/sync/receipts/')) return response({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404)
     if (path.endsWith('/auth/session/bootstrap')) return response({ csrf_token: 'csrf' })
     if (path.split('?')[0].endsWith('/me/companies')) return response(page([{ organization_id: company, name: '试用公司' }]))
     if (path.endsWith('/auth/company-context')) return response({ access_token: 'scoped' })
@@ -94,7 +96,7 @@ async function selectCompany() {
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
 
-it.each([401, 403, 409])('补苗未知结果后再遇%d仍锁定原UUID、body和全部输入，恢复后只重放原操作', async status => {
+it.each([401, 403, 409])('补苗未知结果后再遇%d保留原内容；会话故障可重试，明确冲突可关闭', async status => {
   const bodies: Array<Record<string, unknown>> = []
   const calls = installFetch((path, init) => {
     if (path.endsWith('/production/events') && init.method === 'POST') {
@@ -114,6 +116,13 @@ it.each([401, 403, 409])('补苗未知结果后再遇%d仍锁定原UUID、body�
   fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]')!)
   fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' }))
   await waitFor(() => expect(bodies).toHaveLength(2))
+  if (status === 409) {
+    expect(screen.getByRole('button', { name: '用原操作重试' })).toBeDisabled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+    expect(await screen.findByRole('button', { name: '保留原操作并关闭' })).toBeEnabled()
+    expect(bodies[1]).toEqual(bodies[0])
+    return
+  }
   expect(screen.getByRole('button', { name: '用原操作重试' })).toBeEnabled()
   expect(screen.getByLabelText('补苗塘口')).toBeDisabled()
   expect(screen.getByLabelText('数量')).toBeDisabled()

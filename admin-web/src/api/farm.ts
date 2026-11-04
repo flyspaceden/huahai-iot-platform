@@ -18,13 +18,14 @@ export class FarmClient {
   }
   reset() { this.token = ''; this.epoch += 1 }
   contextVersion() { return this.local ? 'local:' + this.epoch : this.epoch + ':' + sessionCoordinator.epoch }
-  async request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  async request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, expectedActor?: string): Promise<T> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('INVALID_FARM_PATH')
     const epoch = this.epoch
-    const init: RequestInit = { method, signal }
+    const init: RequestInit = { method, signal, headers: expectedActor ? { 'X-Farm-Expected-Actor': expectedActor } : undefined }
     if (body !== undefined) init.body = JSON.stringify(body)
     if (!this.local) return requestFarm<T>(path, init)
-    const headers = new Headers({ Accept: 'application/json' })
+    const headers = new Headers(init.headers)
+    headers.set('Accept', 'application/json')
     if (body !== undefined) headers.set('Content-Type', 'application/json')
     if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
     let response: Response

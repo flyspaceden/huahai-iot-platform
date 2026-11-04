@@ -7,6 +7,7 @@ const bootstrap = { organization: { organization_id: company, name: '测试公�
 const data = (value: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data: value } : { error: value }), { status, headers: { 'Content-Type': 'application/json' } })
 let calls: Array<{ path: string; body: unknown }>
 beforeEach(() => {
+  sessionStorage.clear()
   calls = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     calls.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined })
@@ -375,11 +376,16 @@ it('列表读取失败后点击重试重新GET并显示恢复结果', async () =
   expect(attempts).toBe(2)
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
-it('超时重试保留原命令和完整内容，成功后显示已生效待复核', async () => {
-  const bodies: unknown[] = []
+it('超时重试先读取已存在的原回执，不重发生产作业', async () => {
+  const bodies: Array<Record<string, unknown>> = []
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, role_code: 'FARMER' }, units: [{ unit_id: 'unit-a', name: '一号塘', version: 1 }], species: [{ species_id: 'species-a', name: '草鱼' }] })
+    if (path.includes('/sync/receipts/')) {
+      expect(path.endsWith(String(bodies[0].client_command_id))).toBe(true)
+      expect(new Headers(init.headers).get('X-Farm-Expected-Actor')).toBe(bootstrap.member.user_id)
+      return data({ record_id: 'record-a', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })
+    }
     if (path.endsWith('/production/events') && init.method === 'POST') {
       bodies.push(JSON.parse(String(init.body)))
       if (bodies.length === 1) throw new TypeError('connection lost after send')
@@ -396,8 +402,7 @@ it('超时重试保留原命令和完整内容，成功后显示已生效待复�
   fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]')!)
   fireEvent.click(await screen.findByRole('button', { name: '用原操作重试' }))
   await screen.findByText(/已记录，正式生效/)
-  expect(bodies).toHaveLength(2)
-  expect(bodies[0]).toEqual(bodies[1])
+  expect(bodies).toHaveLength(1)
   expect(bodies[0]).toMatchObject({ event_type: 'STOCK', unit_id: 'unit-a', count: '1000', species_id: 'species-a' })
 })
 it('普通公司成员可读其它塘和未归档照片，查看不会取得更正撤销权限', async () => {

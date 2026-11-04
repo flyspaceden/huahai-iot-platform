@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 
 const company = 'material-company'
@@ -16,10 +16,12 @@ const page = (items: unknown[], next: string | null = null) => response({ items,
 let posts: Array<{ path: string; body: Record<string, unknown> }>, paths: string[]
 let handle: (path: string, init: RequestInit) => Response | Promise<Response> | undefined
 beforeEach(() => {
+  sessionStorage.clear()
   posts = []; paths = []; handle = () => undefined
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     paths.push(path)
     const custom = handle(path, init); if (custom) return custom
+    if (path.includes('/sync/receipts/')) return response({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404)
     if (path.endsWith('/auth/session/bootstrap')) return response({ csrf_token: 'test-only' })
     if (path.split('?')[0].endsWith('/me/companies')) return page([{ organization_id: company, name: '操作验收公司' }])
     if (path.endsWith('/auth/company-context')) return response({ access_token: 'test-only' })
@@ -38,7 +40,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 function feedPage(rows: Array<Record<string, unknown>>, unitId = 'pond-a', next: string | null = null) { return response({ unit_id: unitId, items: rows.map(row => ({ issue_line_id: row.source_issue_line_id ?? row.line_id, source_binding_revision_id: row.source_binding_revision_id ?? row.revision_id, allocation_id: row.allocation_id ?? null, allocation_revision_id: row.allocation_id ? row.revision_id : null, lot_id: row.lot_id, feed_name: '配合饲料', brand: '品牌甲', lot_number: '六月饲料', source_quantity_kg: row.quantity_kg, occurred_at: '2026-10-23T10:00:00Z' })), has_more: Boolean(next), next_cursor: next }) }
-function save(path: string, init: RequestInit) { const body = JSON.parse(String(init.body)); posts.push({ path, body }); const record = path.match(/\/records\/([^/]+)\/corrections$/); return response(record ? { record_id: record[1], revision: body.expected_version + 1, revision_id: 'saved-revision', effect_status: 'POSTED', review_status: 'PENDING' } : path.endsWith('/material-allocations') ? { records: [{ record_id: 'saved', revision_id: 'saved-v1', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }] } : { record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+function save(path: string, init: RequestInit) { const body = JSON.parse(String(init.body)); posts.push({ path, body }); const record = path.match(/\/records\/([^/]+)\/corrections$/); return response(record ? { record_id: record[1], revision: body.expected_version + 1, revision_id: 'saved-revision', effect_status: 'POSTED', review_status: 'PENDING' } : path.endsWith('/material-allocations') ? { records: body.allocations.map((_: unknown, index: number) => ({ record_id: index ? 'saved-' + index : 'saved', revision_id: 'saved-v1-' + index, revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })) } : { record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
 async function open(tab: string, action: string) {
   render(<FarmWorkspace />)
   await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
@@ -429,8 +431,8 @@ it.each(['身份变化', '权限撤销', '记录不可更正'])('查无原回执
   }
   const form = await openAllocationCorrection(); await waitFor(() => expect(form.getByLabelText('领料来源')).toHaveValue('original')); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '保留原操作' } }); fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' })); fireEvent.click(await form.findByRole('button', { name: '用原操作重试' })); await form.findByRole('alert'); expect(sent).toHaveLength(1); expect(form.getByLabelText('分料公斤1')).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled()
 })
-it('查无原回执后重发遇版本冲突仍锁定同一命令，不把冲突当作成功', async () => {
-  const { sent } = allocationCorrectionFixture(attempt => response({ reason_code: attempt === 1 ? 'HTTP_503' : 'VERSION_CONFLICT', message: '暂不能确认' }, attempt === 1 ? 503 : 409)), form = await openAllocationCorrection(); await waitFor(() => expect(form.getByLabelText('领料来源')).toHaveValue('original')); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '冲突后保留' } }); fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' })); fireEvent.click(await form.findByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(sent).toHaveLength(2)); expect(sent[1]).toEqual(sent[0]); await form.findByRole('button', { name: '用原操作重试' }); expect(form.getByLabelText('分料公斤1')).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); expect(screen.queryByText(/已记录/)).not.toBeInTheDocument()
+it('查无原回执后重发遇版本冲突，可关闭并保留原提交，不重复重试', async () => {
+  const { sent } = allocationCorrectionFixture(attempt => response({ reason_code: attempt === 1 ? 'HTTP_503' : 'VERSION_CONFLICT', message: '暂不能确认' }, attempt === 1 ? 503 : 409)), form = await openAllocationCorrection(); await waitFor(() => expect(form.getByLabelText('领料来源')).toHaveValue('original')); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '冲突后保留' } }); fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' })); fireEvent.click(await form.findByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(sent).toHaveLength(2)); expect(sent[1]).toEqual(sent[0]); await form.findByRole('button', { name: '用原操作重试' }); expect(form.getByLabelText('分料公斤1')).toBeDisabled(); expect(form.getByRole('button', { name: '用原操作重试' })).toBeDisabled(); fireEvent.click(form.getByRole('button', { name: '关闭编辑' })); fireEvent.click(await screen.findByRole('button', { name: '保留原操作并关闭' })); expect(await screen.findByText(/上次未保存的原提交/)).toBeInTheDocument(); expect(sent).toHaveLength(2); expect(screen.queryByText(/已记录/)).not.toBeInTheDocument()
 })
 
 it.each([[401, 'AUTH_REQUIRED'], [403, 'SCOPE_FORBIDDEN'], [503, 'HTTP_503']])('查询原回执收到%d时不当作不存在或重新提交', async (status, reason_code) => {
@@ -467,4 +469,59 @@ it('查无回执后同一目标和公司完整匹配时仍可重发原命令', a
   const { sent, payload } = allocationCorrectionFixture(), previous = handle; let lookup = false
   handle = (path, init) => { if (path.includes('/sync/receipts/')) { lookup = true; return response({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404) } if (lookup && path.endsWith('/records/allocation-record')) return response({ record: { record_id: 'allocation-record', organization_id: company }, payload, revision: 2, allowed_actions: ['CORRECT'] }); return previous(path, init) }
   const form = await openAllocationCorrection(); await waitFor(() => expect(form.getByLabelText('领料来源')).toHaveValue('original')); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '核对原命令' } }); fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' })); fireEvent.click(await form.findByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(sent).toHaveLength(2)); expect(sent[1]).toEqual(sent[0]); await screen.findByText(/已记录/)
+})
+
+
+it('强制重挂工作台后从原回执恢复普通作业，不重复提交', async () => {
+  let original: Record<string, unknown> | undefined
+  const receiptPaths: string[] = []
+  handle = (path, init) => {
+    if (path.endsWith('/production/events') && init.method === 'POST') {
+      expect(original).toBeUndefined()
+      original = JSON.parse(String(init.body))
+      return response({ reason_code: 'HTTP_503', message: '结果未知' }, 503)
+    }
+    if (path.includes('/sync/receipts/')) {
+      receiptPaths.push(path)
+      return response({ record_id: 'feed-original', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })
+    }
+  }
+  const form = await feed()
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } })
+  fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '5' } })
+  fireEvent.click(form.getByRole('button', { name: '记录实际投喂' }))
+  await form.findByRole('button', { name: '用原操作重试' })
+  expect(original?.event_type).toBe('FEED')
+  cleanup()
+  render(<FarmWorkspace />)
+  await screen.findByRole('option', { name: '操作验收公司' })
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  expect(receiptPaths).toEqual([])
+  fireEvent.click(await screen.findByRole('button', { name: '核对原操作回执' }))
+  await screen.findByText(/已记录，正式生效/)
+  expect(receiptPaths).toHaveLength(1)
+  expect(receiptPaths[0]).toContain('/sync/receipts/' + original?.client_command_id)
+  expect(screen.queryByRole('button', { name: '继续本次保存' })).not.toBeInTheDocument()
+  expect(posts).toHaveLength(0)
+})
+
+it('本机不能保留待核对命令时不发送作业，输入仍可重试', async () => {
+  const form = await feed()
+  fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } })
+  fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '5' } })
+  const original = Storage.prototype.setItem
+  const failStore = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (key.startsWith('farm:ordinary-pending:')) throw new DOMException('quota', 'QuotaExceededError')
+    original.call(this, key, value)
+  })
+  try {
+    fireEvent.click(form.getByRole('button', { name: '记录实际投喂' }))
+    await form.findByText(/本机暂无法保留原操作/)
+    expect(posts).toHaveLength(0)
+    expect(form.getByLabelText('实际投喂（公斤）')).toHaveValue('5')
+  } finally {
+    failStore.mockRestore()
+  }
+  fireEvent.click(form.getByRole('button', { name: '记录实际投喂' }))
+  await waitFor(() => expect(posts).toHaveLength(1))
 })

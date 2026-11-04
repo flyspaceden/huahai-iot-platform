@@ -153,6 +153,9 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
     def run(request, org, callback, write=False, status=200, platform=False):
         actor = service.context(request, org, write)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
         if platform and (actor.get("platform_super_admin") is not True or not actor.get("admin_user_id")):
             fail("SCOPE_FORBIDDEN", "仅平台管理员可维护共享模板", 403)
 
