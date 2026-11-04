@@ -14,6 +14,7 @@ from .metadata_repository import MetadataRepositoryError
 class PointCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     station_id: UUID
+    unit_id: UUID | None = None
     name: str = Field(min_length=1, max_length=120)
 
 
@@ -27,7 +28,12 @@ class SensorWorkspaceRepository:
             raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "未找到基地。")
         return station
 
-    def points(self, station_id):
+    def points(self, station_id, unit_id=None):
+        if unit_id:
+            return self.repository._protected_rpc(
+                "sensor.read", "SELECT admin_rpc.measurement_points_for_pond(%s::uuid,%s::uuid)",
+                (station_id, unit_id),
+            )
         station = self._station(station_id)
         return self.repository._protected_rpc(
             "station.read",
@@ -37,7 +43,12 @@ class SensorWorkspaceRepository:
             station_id=station.station_id,
         )
 
-    def create_point(self, station_id, name):
+    def create_point(self, station_id, name, unit_id=None):
+        if unit_id:
+            return self.repository._protected_rpc(
+                "sensor.create", "SELECT admin_rpc.measurement_point_create_for_pond(%s::uuid,%s::uuid,%s,%s::uuid)",
+                (station_id, unit_id, name, str(uuid4())), write=True,
+            )
         station = self._station(station_id)
         return self.repository._protected_rpc(
             "sensor.create",
@@ -48,7 +59,12 @@ class SensorWorkspaceRepository:
             write=True,
         )
 
-    def observations(self, gateway_id, channel_id=None, since_ms=None, limit=200, until_ms=None):
+    def observations(self, gateway_id, channel_id=None, since_ms=None, limit=200, until_ms=None, unit_id=None):
+        if unit_id:
+            return self.repository._protected_rpc(
+                "telemetry.read", "SELECT admin_rpc.pond_channel_telemetry(%s::uuid,%s::uuid,%s,%s,%s,%s)",
+                (unit_id, gateway_id, channel_id, since_ms, limit, until_ms),
+            )
         gateway = self.repository.get_gateway(gateway_id)
         if gateway is None:
             raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "未找到网关。")
@@ -61,7 +77,12 @@ class SensorWorkspaceRepository:
             station_id=station.station_id,
         )
 
-    def reported(self, gateway_id):
+    def reported(self, gateway_id, unit_id=None):
+        if unit_id:
+            return self.repository._protected_rpc(
+                "gateway.read", "SELECT admin_rpc.sensor_report_get_for_pond(%s::uuid,%s::uuid)",
+                (gateway_id, unit_id),
+            )
         gateway = self.repository.get_gateway(gateway_id)
         if gateway is None:
             raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "未找到网关。")
@@ -76,9 +97,14 @@ class SensorWorkspaceRepository:
 
 
 def install_sensor_workspace_routes(
-    app, *, repository, authenticated_dependency, write_dependency, api_error, success
+    app, *, repository, authenticated_dependency, write_dependency, api_error, success,
+    require_pond_context=False,
 ):
     prefix = "/api/iot/admin/v1"
+
+    def require_unit(unit_id):
+        if require_pond_context and unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
 
     async def invoke(method, *args):
         try:
@@ -89,12 +115,14 @@ def install_sensor_workspace_routes(
             ) from error
 
     @app.get(prefix + "/measurement-points")
-    async def points(request: Request, station_id: UUID, principal=authenticated_dependency):
-        return success(request, await invoke(repository.points, str(station_id)))
+    async def points(request: Request, station_id: UUID, unit_id: UUID | None = None, principal=authenticated_dependency):
+        require_unit(unit_id)
+        return success(request, await invoke(repository.points, str(station_id), str(unit_id)) if unit_id else await invoke(repository.points, str(station_id)))
 
     @app.post(prefix + "/measurement-points")
     async def create_point(request: Request, body: PointCreate, principal=write_dependency):
-        return success(request, await invoke(repository.create_point, str(body.station_id), body.name))
+        require_unit(body.unit_id)
+        return success(request, await invoke(repository.create_point, str(body.station_id), body.name, str(body.unit_id)) if body.unit_id else await invoke(repository.create_point, str(body.station_id), body.name))
 
     @app.get(prefix + "/gateways/{gateway_id}/channel-telemetry")
     async def observations(
@@ -104,13 +132,17 @@ def install_sensor_workspace_routes(
         since_ms: int | None = None,
         until_ms: int | None = None,
         limit: int = Query(default=200, ge=1, le=1000),
+        unit_id: UUID | None = None,
         principal=authenticated_dependency,
     ):
+        require_unit(unit_id)
+        args = (str(gateway_id), channel_id, since_ms, limit, until_ms)
         return success(
             request,
-            await invoke(repository.observations, str(gateway_id), channel_id, since_ms, limit, until_ms),
+            await invoke(repository.observations, *args, str(unit_id)) if unit_id else await invoke(repository.observations, *args),
         )
 
     @app.get(prefix + "/gateways/{gateway_id}/runtime-status")
-    async def runtime_status(request: Request, gateway_id: UUID, principal=authenticated_dependency):
-        return success(request, await invoke(repository.reported, str(gateway_id)))
+    async def runtime_status(request: Request, gateway_id: UUID, unit_id: UUID | None = None, principal=authenticated_dependency):
+        require_unit(unit_id)
+        return success(request, await invoke(repository.reported, str(gateway_id), str(unit_id)) if unit_id else await invoke(repository.reported, str(gateway_id)))

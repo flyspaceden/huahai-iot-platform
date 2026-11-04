@@ -565,7 +565,8 @@ def test_cursor_pagination_is_stable_and_no_delete_or_control_routes_exist() -> 
     assert set(paths[f"{API_PREFIX}/metrics"]) == {"get"}
     metrics = client.get(f"{API_PREFIX}/metrics")
     assert metrics.status_code == 200
-    assert len(metrics.json()["data"]) == 48
+    assert len(metrics.json()["data"]) == 49
+    assert len({item["code"] for item in metrics.json()["data"]}) == 49
 
 
 def _create_gateway_with_credential(

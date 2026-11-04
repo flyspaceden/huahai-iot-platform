@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import SecurityAuditEvent, SystemRole
+from .permission_context import has_function_grant
 from .security import canonical_json_hash, token_hash, user_agent_hash
 
 PREFIX = "/api/iot/admin/v1/aquaculture-real"
@@ -311,10 +312,10 @@ def install_aquaculture_real_routes(
 
     def write(request, principal, identifier, station_id, payload, version):
         available()
-        if not principal.user.roles & MANAGERS:
-            raise api_error(403, "ROLE_FORBIDDEN", "Only administrators may edit real configuration drafts.")
         try:
             station = scope(principal, station_id)
+            if not (principal.user.roles & MANAGERS or has_function_grant(principal.user, station.organization_id)):
+                raise api_error(403, "ROLE_FORBIDDEN", "Administrator or explicit function grant required.")
             command = command_for(request, principal, station, payload, identifier, version)
             result = repo.aquaculture_real_write(identifier, station, payload, version, command)["value"]
             # Preserve the idempotent saved version, while readiness uses current qualification.

@@ -18,6 +18,7 @@ from huahai_iot_admin.disease_demo_engine import DemoRun, restore_demo_run
 from .disease_demo_scenarios import SCENARIOS
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import SecurityAuditEvent, SystemRole
+from .permission_context import has_function_grant
 from .security import canonical_json_hash, token_hash, user_agent_hash
 
 PREFIX = "/api/iot/admin/v1/disease-demo"
@@ -201,8 +202,8 @@ def _expected_version(request: Request) -> int:
     return int(matched.group(1))
 
 
-def _manager(principal, api_error):
-    if not principal.user.roles & MANAGER_ROLES:
+def _manager(principal, station, api_error):
+    if not (principal.user.roles & MANAGER_ROLES or has_function_grant(principal.user, station.organization_id)):
         raise api_error(
             403, "ROLE_FORBIDDEN",
             "Only platform or organization administrators may control demo scenarios.",
@@ -251,7 +252,7 @@ def install_disease_demo_routes(
 
     def write(request, principal, station, sector, operation, body):
         require_available()
-        _manager(principal, api_error)
+        _manager(principal, station, api_error)
         if sector not in SECTORS:
             raise api_error(404, "RESOURCE_NOT_FOUND", "Unknown demo sector.")
         try:
@@ -343,6 +344,7 @@ def install_disease_demo_routes(
         response.headers["ETag"] = f'"{value["version"]}"'
         return response
 
+    @app.get("/api/iot/admin/v1/screen-overview/disease-demo")
     @app.get(PREFIX)
     def read_demo(request: Request, station_id: Annotated[UUID, Query()], principal=authenticated_dependency):
         station_scope(principal, str(station_id))

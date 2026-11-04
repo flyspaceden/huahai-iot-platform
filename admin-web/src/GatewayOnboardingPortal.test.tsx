@@ -1,13 +1,13 @@
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import Portal from './GatewayOnboardingPortal'
 import { gcjToWgs } from './stationLocation'
 import { cityChoices, provinceKey } from './StationAddressFields'
 
-const { collection, mutate } = vi.hoisted(() => ({ collection: vi.fn(), mutate: vi.fn() }))
-vi.mock('./api', () => ({ adminApi: { mode: 'api', mutate } }))
-vi.mock('./api/http', () => ({ readAuthorizedCollection: collection }))
+const { collection, mutate, read, onboardingStations } = vi.hoisted(() => ({ collection: vi.fn(), onboardingStations:vi.fn(), mutate: vi.fn(),read:vi.fn() }))
+vi.mock('./api', () => ({ adminApi: { mode: 'api', mutate,read } }))
+vi.mock('./api/http', () => ({ readAuthorizedCollection: collection,readOnboardingStations:onboardingStations }))
 vi.mock('./GatewayOnboardingWorkspace', () => ({ default: ({ station }: { station: { name: string } }) => <div>接入基地：{station.name}</div> }))
 vi.mock('./SensorConfigurationWorkspace', () => ({ default: () => <div>采集配置</div> }))
 const manager = { displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }
@@ -16,7 +16,8 @@ const stations = [
   { station_id: 's2', station_code: 'S2', name: '乙基地', organization_id: 'org', status: 'ACTIVE', province: '广西', city: '桂林市', district: '临桂区', address_detail: '稻田路88号' },
 ]
 beforeEach(() => {
-  vi.clearAllMocks();vi.stubGlobal('crypto', webcrypto);window.history.replaceState({}, '', '/')
+  onboardingStations.mockReset().mockImplementation(()=>collection('/stations'))
+  read.mockReset().mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:new URLSearchParams(path.split('?')[1]).get('station_id'),items:[{unit_id:'81000000-0000-4000-8000-000000000001',station_id:new URLSearchParams(path.split('?')[1]).get('station_id'),organization_id:'org',code:'34',name:'34号塘',status:'ACTIVE'}],has_more:false,read_only:true}:{items:[],unit_id:'81000000-0000-4000-8000-000000000001',has_more:false,read_only:true}));vi.clearAllMocks();vi.stubGlobal('crypto', webcrypto);window.history.replaceState({}, '', '/')
   vi.stubGlobal('fetch',vi.fn(async (url:string) => ({ok:true,text:async()=>JSON.stringify({features:[{properties:{adcode:Number(url.split('/').at(-1)?.replace('.json','')),name:'所选地区',center:[112.01,21.86]},geometry:{type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]]}}]})})))
   collection.mockImplementation(async (path: string) => path === '/stations' ? stations : [{ organization_id: 'org', name: '华海', status: 'ACTIVE' }])
 })
@@ -31,7 +32,47 @@ it('多个基地先明确选择，按省市区与具体地址查找后接入', a
   fireEvent.change(screen.getByRole('combobox', { name: '按区县筛选' }), { target: { value: '阳东区' } })
   fireEvent.change(screen.getByRole('textbox', { name: '搜索基地或地址' }), { target: { value: '一号塘' } })
   expect(screen.getByText('找到 1 个授权基地。')).toBeInTheDocument()
-  fireEvent.click(selected); fireEvent.click(screen.getByRole('option', { name: /甲养殖场/ }));expect(screen.getByText('接入基地：甲养殖场')).toBeInTheDocument()
+  fireEvent.click(selected); fireEvent.click(screen.getByRole('option', { name: /甲养殖场/ }));expect(screen.queryByText('接入基地：甲养殖场')).not.toBeInTheDocument();await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:'81000000-0000-4000-8000-000000000001'}});expect(screen.getByText('接入基地：甲养殖场')).toBeInTheDocument()
+})
+it('共享导航不在加载时闪出全菜单，只用已授权基地和塘生成跳转', async () => {
+  let finish!: (rows: unknown[]) => void
+  onboardingStations.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  window.history.replaceState(null, '', '/gateway-onboarding?station_id=s1&unit_id=foreign-pond')
+  const access = { surface_mode: 'BACKEND_AND_SCREEN' as const,
+    effective_permissions: ['surface.backend.access', 'gateway:create'], route_permissions: [
+      { path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/gateways', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' },
+    ] }
+  render(<Portal user={{ displayName: '新增网关员工', roles: ['VIEWER'], functionAccess: access }} onLogout={vi.fn()} />)
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  expect(within(nav).queryAllByRole('link')).toHaveLength(0)
+  await act(async () => finish(stations))
+  await screen.findByRole('option', { name: '34号塘' })
+  const link = within(nav).getByRole('link', { name: '新增网关接入' })
+  expect(link).toHaveAttribute('aria-current', 'page')
+  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1')
+  expect(within(nav).queryByRole('link', { name: '网关' })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('当前塘口'), { target: { value: '81000000-0000-4000-8000-000000000001' } })
+  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001')
+  expect(link.getAttribute('href')).not.toContain('foreign')
+  fireEvent.click(screen.getByRole('combobox', { name: '所属基地' }))
+  fireEvent.click(screen.getByRole('option', { name: /甲养殖场/ }))
+  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001')
+  read.mockImplementation((path: string) => path.startsWith('/ponds?') ? new Promise(() => {}) : Promise.resolve({ items: [] }))
+  fireEvent.click(screen.getByRole('combobox', { name: '所属基地' }))
+  fireEvent.click(screen.getByRole('option', { name: /乙基地/ }))
+  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s2')
+})
+it('明确只看大屏时接入页和导航均不开放后台入口', async () => {
+  const access = { surface_mode: 'SCREEN_ONLY' as const,
+    effective_permissions: ['surface.screen.access', 'screen:read'], route_permissions: [
+      { path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/gateway-onboardings', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' },
+    ] }
+  render(<Portal user={{ displayName: '仅大屏员工', roles: ['VIEWER'], functionAccess: access }} onLogout={vi.fn()} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('没有查看或新增盒子接入记录的权限')
+  expect(within(screen.getByRole('navigation', { name: '主导航' })).queryAllByRole('link')).toHaveLength(0)
+  expect(onboardingStations).not.toHaveBeenCalled()
 })
 it('没有基地也可新建，联动地址保存并选中，保留默认未启用状态', async () => {
   collection.mockImplementation(async (path: string) => path === '/stations' ? [] : [{ organization_id: 'org', name: '华海', status: 'ACTIVE' }])
@@ -112,4 +153,56 @@ it('自定义基地选择支持键盘选择与 Escape 关闭', async () => {
   fireEvent.keyDown(selected, { key: 'ArrowDown' });fireEvent.keyDown(selected, { key: 'Enter' })
   expect(selected).toHaveTextContent('甲养殖场');expect(selected).toHaveAttribute('aria-expanded', 'false')
   fireEvent.click(selected);fireEvent.keyDown(selected, { key: 'Escape' });expect(selected).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('仅新增盒子权限使用必要基地目录，选择塘后进入首次接入，不要求基地档案权限', async () => {
+  const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'}]}
+  onboardingStations.mockResolvedValue([{station_id:'s1',station_code:'s1',organization_id:'org',name:'甲养殖场',status:'ACTIVE',selection_only:true}])
+  render(<Portal user={{displayName:'接入人员',roles:['VIEWER'],functionAccess:access}} onLogout={vi.fn()} />)
+  const selected=await screen.findByRole('combobox',{name:'所属基地'})
+  expect(onboardingStations).toHaveBeenCalledWith(access,'gateway:create')
+  expect(collection).not.toHaveBeenCalledWith('/stations')
+  expect(screen.queryByText('地址未填写')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('按省份筛选')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('搜索基地')).toBeInTheDocument()
+  expect(selected).toHaveTextContent('甲养殖场')
+  await screen.findByRole('option',{name:'34号塘'})
+  fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:'81000000-0000-4000-8000-000000000001'}})
+  expect(screen.getByText('接入基地：甲养殖场')).toBeInTheDocument()
+  expect(read.mock.calls.some(([path])=>String(path).includes('operation=gateway_create'))).toBe(true)
+  expect(screen.queryByRole('button',{name:'新建基地'})).not.toBeInTheDocument()
+})
+
+it('创建基地目录失败清除入口，不回退全基地档案，也不把旧响应带入新账号', async () => {
+  let finish!:(rows:unknown)=>void
+  onboardingStations.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockRejectedValueOnce(new Error('denied'))
+  const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'}]}
+  const view=render(<Portal user={{displayName:'甲',roles:[],functionAccess:access}} onLogout={vi.fn()} />)
+  view.rerender(<Portal user={{displayName:'乙',roles:[],functionAccess:access}} onLogout={vi.fn()} />)
+  await screen.findByRole('alert')
+  await act(async()=>finish(stations))
+  expect(screen.queryByRole('combobox',{name:'所属基地'})).not.toBeInTheDocument()
+  expect(collection).not.toHaveBeenCalledWith('/stations')
+  expect(read).not.toHaveBeenCalled()
+})
+it('只有查看与维护权限仍可选塘进入旧接入记录，不要求新增权限',async()=>{
+  const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:read','gateway:update'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'}]}
+  onboardingStations.mockResolvedValue([{station_id:'s1',station_code:'s1',organization_id:'org',name:'维护基地',status:'ACTIVE',selection_only:true}])
+  render(<Portal user={{displayName:'维护人员',roles:['VIEWER'],functionAccess:access}} onLogout={vi.fn()}/>)
+  await screen.findByRole('option',{name:'34号塘'})
+  fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:'81000000-0000-4000-8000-000000000001'}})
+  expect(screen.getByText('接入基地：维护基地')).toBeInTheDocument()
+  expect(read.mock.calls.some(([path])=>String(path).includes('operation=gateways'))).toBe(true)
+  expect(read.mock.calls.some(([path])=>String(path).includes('operation=gateway_create'))).toBe(false)
+})
+it('跨公司在甲公司可新增、乙公司只维护时，按所选公司切换塘目录能力',async()=>{
+  const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:create','gateway:read','gateway:update'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'}],organization_permissions:[{organization_id:'org-a',surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:create'],version:1,is_company_permission_owner:false},{organization_id:'org-b',surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:read','gateway:update'],version:1,is_company_permission_owner:false}]}
+  onboardingStations.mockResolvedValue([{station_id:'s-a',station_code:'A',organization_id:'org-a',name:'甲公司基地',status:'ACTIVE',selection_only:true},{station_id:'s-b',station_code:'B',organization_id:'org-b',name:'乙公司基地',status:'ACTIVE',selection_only:true}])
+  read.mockImplementation(async(path:string)=>{const id=new URLSearchParams(path.split('?')[1]).get('station_id');return {station_id:id,items:[{unit_id:'81000000-0000-4000-8000-000000000001',station_id:id,organization_id:id==='s-a'?'org-a':'org-b',code:'34',name:'34号塘',status:'ACTIVE'}],has_more:false,read_only:true}})
+  render(<Portal user={{displayName:'跨公司员工',roles:[],functionAccess:access}} onLogout={vi.fn()}/>)
+  const picker=await screen.findByRole('combobox',{name:'所属基地'});fireEvent.click(picker);fireEvent.click(screen.getByRole('option',{name:'甲公司基地'}))
+  await waitFor(()=>expect(read.mock.calls.some(([path])=>String(path).includes('station_id=s-a&operation=gateway_create'))).toBe(true))
+  fireEvent.click(picker);fireEvent.click(screen.getByRole('option',{name:'乙公司基地'}))
+  await waitFor(()=>expect(read.mock.calls.some(([path])=>String(path).includes('station_id=s-b&operation=gateways'))).toBe(true))
+  expect(read.mock.calls.some(([path])=>String(path).includes('station_id=s-b&operation=gateway_create'))).toBe(false)
 })

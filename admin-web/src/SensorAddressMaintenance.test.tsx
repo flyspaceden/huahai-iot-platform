@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import {renderPond as render,testPondQuery} from './test/pondScope'
+import { act, fireEvent, screen } from '@testing-library/react'
 import SensorAddressMaintenance from './SensorAddressMaintenance'
 import type { CollectionConfig } from './SensorConfigurationWorkspace'
 
@@ -26,13 +27,13 @@ it('HK requires power cycling before old/new readback and never treats the echo 
     error_code: 'ADDRESS_POWER_CYCLE_REQUIRED', write_echo_hex: '0106000a0004a80b',
     expires_at: new Date(Date.now() - 1000).toISOString(),
   }
-  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/address-changes')
+  read.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/address-changes')
     ? { ...hkJob, reconciled_address: reconciled ? 4 : null }
-    : path.endsWith('/old-hk-probe')
+    : path.split('?')[0].endsWith('/old-hk-probe')
       ? { request_id: 'old-hk-probe', status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT' }
       : { request_id: 'new-hk-probe', status: 'OK', raw_frame_hex: '0403020112' }))
   mutate.mockImplementation((path: string, _method: string, body: { address?: number }) => {
-    if (path.endsWith('/reconcile')) { reconciled = true; return Promise.resolve({ reconciled_address: 4 }) }
+    if (path.split('?')[0].endsWith('/reconcile')) { reconciled = true; return Promise.resolve({ reconciled_address: 4 }) }
     return Promise.resolve({ request_id: body.address === 1 ? 'old-hk-probe' : 'new-hk-probe' })
   })
   const onApplied = vi.fn()
@@ -57,7 +58,7 @@ it('HK requires power cycling before old/new readback and never treats the echo 
     fireEvent.click(screen.getByRole('button', { name: '提交只读证据并解除不确定状态' }))
     await Promise.resolve()
   })
-  expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes/hk-job/reconcile', 'POST',
+  expect(mutate).toHaveBeenCalledWith(testPondQuery('/gateways/gateway-1/address-changes/hk-job/reconcile'), 'POST',
     { old_probe_id: 'old-hk-probe', new_probe_id: 'new-hk-probe', isolation_confirmed: true })
   expect(screen.getByText(/目标探头当前地址为 4/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
@@ -93,7 +94,7 @@ it('selecting HK defaults to 04 but does not write until single-probe confirmati
 
 it('only sends a reviewed address change after explicit single-probe confirmation', async () => {
   vi.useFakeTimers()
-  read.mockImplementation((path: string) => Promise.resolve(path.endsWith('/address-changes') ? null : {
+  read.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/address-changes') ? null : {
     request_id: 'req-1', status: 'APPLIED', new_address: 3,
     before_hex: 'fa030200019c50', write_echo_hex: 'fa06006400039d9f',
     after_hex: 'fa030200031d91', probe_hex: '030302011e0b2c',
@@ -108,7 +109,7 @@ it('only sends a reviewed address change after explicit single-probe confirmatio
   fireEvent.change(screen.getByLabelText('改后硬件地址'), { target: { value: '3' } })
   fireEvent.click(screen.getByRole('checkbox'))
   await act(async () => { fireEvent.click(action); await Promise.resolve() })
-  expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes', 'POST',
+  expect(mutate).toHaveBeenCalledWith(testPondQuery('/gateways/gateway-1/address-changes'), 'POST',
     expect.objectContaining({ profile_id: 'LD758C_ID_0064_V1', old_address: 1,
       new_address: 3, isolation_confirmed: true }))
   expect(onApplied).not.toHaveBeenCalled()
@@ -148,7 +149,7 @@ it('offers only the corrected LD764C current-address profile for new EC jobs', a
   fireEvent.change(selector, { target: { value: 'LD764C_ID_0064_V2' } })
   fireEvent.click(screen.getByRole('checkbox'))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })); await Promise.resolve() })
-  expect(mutate).toHaveBeenCalledWith('/gateways/gateway-1/address-changes', 'POST',
+  expect(mutate).toHaveBeenCalledWith(testPondQuery('/gateways/gateway-1/address-changes'), 'POST',
     expect.objectContaining({ profile_id: 'LD764C_ID_0064_V2', old_address: 1,
       new_address: 2, isolation_confirmed: true }))
 })
@@ -169,15 +170,15 @@ it('requires old and new read-only evidence before reconciling uncertainty', asy
   vi.useFakeTimers()
   let reconciled = false
   read.mockImplementation((path: string) => Promise.resolve(
-    path.endsWith('/address-changes')
+    path.split('?')[0].endsWith('/address-changes')
       ? { request_id: 'address-job', status: 'UNCERTAIN', bus_id: 'rs485-1',
           old_address: 1, new_address: 3, reconciled_address: reconciled ? 3 : null }
-      : path.endsWith('/old-probe')
+      : path.split('?')[0].endsWith('/old-probe')
         ? { request_id: 'old-probe', status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT' }
         : { request_id: 'new-probe', status: 'OK', raw_frame_hex: '030302011e0b2c' },
   ))
   mutate.mockImplementation((path: string, _method: string, body: Record<string, unknown>) => {
-    if (path.endsWith('/reconcile')) { reconciled = true; return Promise.resolve({ status: 'UNCERTAIN' }) }
+    if (path.split('?')[0].endsWith('/reconcile')) { reconciled = true; return Promise.resolve({ status: 'UNCERTAIN' }) }
     return Promise.resolve({ request_id: body.address === 1 ? 'old-probe' : 'new-probe', status: 'PENDING' })
   })
   const onApplied = vi.fn()
@@ -202,7 +203,7 @@ it('requires old and new read-only evidence before reconciling uncertainty', asy
     await Promise.resolve()
   })
   expect(mutate).toHaveBeenCalledWith(
-    '/gateways/gateway-1/address-changes/address-job/reconcile', 'POST',
+    testPondQuery('/gateways/gateway-1/address-changes/address-job/reconcile'), 'POST',
     { old_probe_id: 'old-probe', new_probe_id: 'new-probe', isolation_confirmed: true },
   )
   expect(screen.getByText(/目标探头当前地址为 3/)).toBeInTheDocument()

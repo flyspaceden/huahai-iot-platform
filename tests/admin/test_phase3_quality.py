@@ -704,3 +704,49 @@ def test_test_generator_cannot_be_masqueraded_as_lab_and_alert_state_machine_is_
     denied, denied_headers = client(repo, "operator-b")
     assert denied.get(f"{API_PREFIX}/alerts/alert-a", headers=denied_headers).status_code == 403
     assert operator.delete(f"{API_PREFIX}/alerts/alert-a", headers=operator_headers).status_code == 405
+
+
+def test_legacy_batch_workflow_does_not_mutate_or_count_farm_managed_batches():
+    from huahai_iot_admin.models import ProductionBatchRecord, BatchStatus
+
+    repo = repository()
+    repo._batches['farm-source'] = ProductionBatchRecord('farm-source', 'station-a', 'FARM-SOURCE', '鲈鱼', None,
+                                                       status=BatchStatus.ACTIVE, farm_managed=True)
+    web, headers, _ = create_batch(repo)
+    response = web.post(f'{API_PREFIX}/batches/BATCH-A/transition',
+                        headers=post_headers(headers, 'legacy-activate'),
+                        json={'version': 1, 'target_status': 'ACTIVE'})
+    assert response.status_code == 200
+    response = web.post(f'{API_PREFIX}/batches/FARM-SOURCE/transition',
+                        headers=post_headers(headers, 'farm-close'),
+                        json={'version': 1, 'target_status': 'COMPLETED'})
+    assert response.status_code == 404
+    assert response.json()['error']['reason_code'] == 'RESOURCE_NOT_FOUND'
+
+
+def test_preexisting_generic_approval_cannot_cancel_a_farm_managed_batch():
+    from dataclasses import replace
+    import pytest
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError, WriteCommand
+    from huahai_iot_admin.models import SecurityAuditEvent
+
+    repo = repository()
+    maker, headers, batch = create_batch(repo)
+    assert maker.post(f"{API_PREFIX}/batches/BATCH-A/transition",
+                      headers=post_headers(headers, "activate"),
+                      json={"version": 1, "target_status": "ACTIVE"}).status_code == 200
+    checker, checker_headers = client(repo, "reviewer-a")
+    approval = approve_change(maker, headers, checker, checker_headers, key_prefix="cancel-farm",
+                              action="batch.cancel", object_type="batch", object_id="BATCH-A",
+                              base_version=2, payload={"target_status": "CANCELLED", "reason": "错误"})
+    repo._batches[batch["batch_id"]] = replace(repo._batches[batch["batch_id"]], farm_managed=True)
+    command = WriteCommand("reviewer-a", "batch.cancel", "test",
+                           SecurityAuditEvent(uuid4().hex, uuid4().hex, "reviewer-a", "batch.cancel",
+                                              "BATCH-A", "SUCCESS", "TEST", NOW))
+    with pytest.raises(MetadataRepositoryError) as rejected:
+        repo.apply_phase3_change_request(approval["request_id"], actor_id="reviewer-a",
+                                        supplied_payload_hash=approval["payload_hash"],
+                                        expected_action="batch.cancel", expected_object_id="BATCH-A",
+                                        at=NOW, command=command)
+    assert rejected.value.reason_code == "BATCH_FARM_WORKFLOW_REQUIRED"
+    assert repo.get_batch("BATCH-A").status.value == "ACTIVE"

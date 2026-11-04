@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from huahai_iot import remote_monitoring
 
 from .generated_codes import generated_code
+from .permission_context import has_function_grant
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import (
     ChangeRequestRecord,
@@ -340,6 +341,7 @@ def install_phase2_routes(
     record_event: Callable[..., None],
     can_access_organization: Callable[[Any, str], bool],
     can_access_station: Callable[[Any, StationRecord], bool],
+    require_pond_context: bool = False,
 ) -> None:
     """Register the Phase 2 vertical slices without coupling to public APIs."""
 
@@ -410,7 +412,7 @@ def install_phase2_routes(
         organization_id: str | None = None,
         station_id: str | None = None,
     ) -> None:
-        if principal.user.roles & roles:
+        if principal.user.roles & roles or has_function_grant(principal.user, organization_id):
             return
         record_event(
             request,
@@ -896,6 +898,8 @@ def install_phase2_routes(
 
     @app.post(f"{API_PREFIX}/gateways")
     async def create_gateway(request: Request, payload: GatewayCreate, principal=write_dependency):
+        if require_pond_context:
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用新增盒子接入流程。")
         station = repo.get_station(payload.station_id)
         if station is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
@@ -974,6 +978,37 @@ def install_phase2_routes(
         payload: GatewayPatch,
         principal=write_dependency,
     ):
+        changes = payload.model_dump(exclude_unset=True, exclude={"version"})
+        if not changes:
+            raise api_error(422, "PATCH_EMPTY", "请填写要修改的设备资料。")
+        if require_pond_context:
+            pond = getattr(request.state, "pond_request_context", None)
+            if pond is None:
+                raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            if changes.keys() != {"serial_no"}:
+                raise api_error(422, "POND_GATEWAY_SERIAL_ONLY", "塘口设备档案仅支持更正序列号。")
+            version = expected_version(request, payload.version)
+            try:
+                scope = repo.gateway_serial_context(gateway_code, pond.unit_id)
+            except MetadataRepositoryError as error:
+                fail(error)
+            organization_id, station_id = scope["organization_id"], scope["station_id"]
+            result = run_write(
+                request, principal, "gateway.update",
+                lambda: repo.update_gateway(
+                    scope["gateway_id"], expected_version=version, changes=changes, at=clock(),
+                    unit_id=pond.unit_id,
+                    command=command(
+                        request, principal, route_key="gateway.update",
+                        body={"version": version, **changes}, success_reason="GATEWAY_UPDATED",
+                        organization_id=organization_id, station_id=station_id,
+                        target_hint=gateway_code, idempotent=False,
+                    ),
+                ),
+                organization_id=organization_id, station_id=station_id, target_hint=gateway_code,
+            )
+            item = result.value
+            return resource_response(request, _gateway_json(item), status_code=200, version=item.version)
         gateway, station = gateway_and_station(gateway_code)
         require_roles(
             request,
@@ -984,9 +1019,6 @@ def install_phase2_routes(
             station_id=station.station_id,
         )
         require_station_scope(request, principal, station)
-        changes = payload.model_dump(exclude_unset=True, exclude={"version"})
-        if not changes:
-            raise api_error(422, "PATCH_EMPTY", "At least one mutable field is required.")
         version = expected_version(request, payload.version)
         result = run_write(
             request,
@@ -1151,6 +1183,8 @@ def install_phase2_routes(
 
     @app.post(f"{API_PREFIX}/sensors")
     async def create_sensor(request: Request, payload: SensorCreate, principal=write_dependency):
+        if require_pond_context:
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用传感器采集配置流程。")
         gateway, station = gateway_and_station(payload.gateway_id)
         require_roles(
             request,
@@ -1219,6 +1253,8 @@ def install_phase2_routes(
         payload: SensorPatch,
         principal=write_dependency,
     ):
+        if require_pond_context:
+            raise api_error(409, "POND_SENSOR_CONFIGURATION_REQUIRED", "请在当前塘的采集配置中编辑探头。")
         sensor, _gateway, station = sensor_gateway_station(sensor_code)
         require_roles(
             request,

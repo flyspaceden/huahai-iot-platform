@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
@@ -15,7 +16,7 @@ from .measurement_admission import admit_measurement
 from .metadata import MetadataResolutionError
 from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
 from .mqtt_payload_adapter import parse_mqtt_payload
-from .protocol import SourceType
+from .protocol import SourceType, parse_jsonl_line
 
 
 class MQTTStoreRejected(ValueError):
@@ -68,12 +69,30 @@ class PostgresMQTTStore:
     ).replace("FOR SHARE OF i,g,st,o,s,d,c", "FOR SHARE OF i,g,st,o,s,d")
 
     def __init__(
-        self, connection_factory, *, allow_device=False, allow_test=True, allow_uncalibrated_device=False
+        self, connection_factory, *, allow_device=False, allow_test=True, allow_uncalibrated_device=False,
+        metric_catalog_loader=None,
     ):
         self._factory = connection_factory
         self.allow_device = allow_device
         self.allow_test = allow_test
         self.allow_uncalibrated_device = allow_uncalibrated_device is True
+        self._metric_catalog_loader = metric_catalog_loader
+        self._catalog_pin = ContextVar("mqtt_transaction_catalog", default=None)
+
+    def _catalog(self, cursor):
+        from .metric_catalog import MetricCatalogError, MetricCatalogSnapshot, legacy_snapshot
+
+        if self._metric_catalog_loader is None:
+            return legacy_snapshot()
+        try:
+            snapshot = self._metric_catalog_loader(cursor)
+            if not isinstance(snapshot, MetricCatalogSnapshot):
+                raise MetricCatalogError("METRIC_CATALOG_SNAPSHOT_REQUIRED")
+            return snapshot
+        except MetricCatalogError:
+            raise
+        except Exception as error:
+            raise MetricCatalogError("METRIC_CATALOG_UNAVAILABLE") from error
 
     @contextmanager
     def _transaction(self):
@@ -150,12 +169,16 @@ class PostgresMQTTStore:
                 source = resolve_source(snapshot, node_id=node, now=datetime.now(UTC))
             except AdmissionRejected as exc:
                 raise MQTTStoreRejected("SOURCE_ADMISSION_DENIED") from exc
-            envelope = parse_mqtt_payload(topic, raw, source_type=source)
+            catalog = self._catalog(cursor)
+            envelope = parse_mqtt_payload(topic, raw, source_type=source, metric_catalog=catalog)
+            token = self._catalog_pin.set(catalog)
             try:
                 return self.accept(envelope, topic, _cursor=cursor)
             except MQTTStoreRejected as exc:
                 exc.envelope = envelope
                 raise
+            finally:
+                self._catalog_pin.reset(token)
 
     def accept(self, envelope, topic, *, _cursor=None):
         message = envelope.message
@@ -220,6 +243,27 @@ class PostgresMQTTStore:
                     cursor, previous[1], topic, envelope.message_id, status, str(previous[2])
                 )
                 return {**result, "duplicate": True}
+            from .metric_catalog import MetricCatalogError
+
+            catalog = self._catalog_pin.get() or self._catalog(cursor)
+            try:
+                binding = catalog.require_binding(
+                    message.code, wire_schema="HH-MQTT-v1", source_type=message.source_type.value
+                )
+            except MetricCatalogError as error:
+                raise MQTTStoreRejected(error.reason_code) from error
+            if self._metric_catalog_loader is not None:
+                locked = row[11].get("definition", {})
+                if (locked.get("current_version_id") != binding.version_id
+                        or locked.get("unit") != binding.definition.unit):
+                    raise MetricCatalogError("V1_METRIC_CATALOG_CHANGED")
+                parsed = parse_jsonl_line(
+                    message.raw_json + "\n", source_type=message.source_type, quality=message.quality,
+                    time_source=message.time_source, received_at=message.received_at, metric_catalog=catalog,
+                )
+                if message_fingerprint(parsed) != fingerprint:
+                    raise MetricCatalogError("V1_METRIC_CATALOG_CHANGED")
+                message = parsed
             cursor.execute(
                 """SELECT outbox_id,payload FROM iot.mqtt_receipts
                 WHERE rejection_gateway_id=%s AND payload->>'message_id'=%s AND status='REJECTED'
@@ -299,7 +343,7 @@ class PostgresMQTTStore:
                         row[6],
                         row[1],
                         json.dumps(asdict(tags)),
-                        json.dumps(row[11]),
+                        json.dumps({**row[11], "runtime_binding": binding.freeze()}),
                     ),
                 )
             cursor.execute(
@@ -494,3 +538,16 @@ class FrozenMQTTBindingResolver:
             return TelemetryTags(**row[0])
         except (TypeError, ValueError) as exc:
             raise MetadataResolutionError("invalid MQTT binding snapshot") from exc
+
+    def metric_catalog_for(self, claimed):
+        from .metric_catalog import restore_binding_snapshot
+
+        with self.store._transaction() as cursor:
+            cursor.execute(
+                "SELECT metric_snapshot FROM iot.mqtt_bindings WHERE inbox_id=%s", (claimed.message_id,)
+            )
+            row = cursor.fetchone()
+        # Only pre-catalog bindings retain their original legacy replay behavior.
+        if row is None or "runtime_binding" not in row[0]:
+            return None
+        return restore_binding_snapshot(row[0]["runtime_binding"])

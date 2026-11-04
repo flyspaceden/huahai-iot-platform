@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {renderPond as render,testPondQuery,testUnit} from './test/pondScope'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import MqttWorkspace from './MqttWorkspace'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -6,7 +7,7 @@ vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
 const station: Station = { id: 'station-a', code: 'A', name: '阳江基地', organization: '华海', status: 'ACTIVE', source: 'ADMIN_MANAGED', freshness: '', gatewayCount: 1, sensorCount: 1 }
 const gateway: Gateway = { id: 'gw-a', stationId: 'station-a', code: 'GW01', name: '鱼塘网关', stationCode: 'A', serialNo: '', status: '正常', firmware: '', lastSeen: '', source: 'ADMIN_MANAGED' }
 const roles = ['PLATFORM_SUPER_ADMIN']
-const snapshot = { identities: [], requests: [], actions: { request: true }, deployment_ready: false, endpoint: null }
+const snapshot = {unit_id:testUnit, identities: [], requests: [], actions: { request: true }, deployment_ready: false, endpoint: null }
 beforeEach(() => { read.mockReset().mockResolvedValue(snapshot); mutate.mockReset().mockResolvedValue({}) })
 function page(role = roles) { return render(<MqttWorkspace station={station} gateways={[gateway, { ...gateway, id: 'other', stationId: 'station-b', name: '其他基地网关' }]} roles={role} />) }
 async function fill() { await screen.findByLabelText('选择网关'); fireEvent.change(screen.getByLabelText('选择网关'), { target: { value: 'gw-a' } }); fireEvent.change(screen.getByLabelText('申请原因'), { target: { value: '首台网关联调' } }) }
@@ -25,7 +26,7 @@ it('选择现有网关而非手填内部ID，明确未部署边界', async () =>
   expect(screen.queryByLabelText(/密码|基地 ID|节点 ID/)).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
   await screen.findByText(/申请已提交/)
-  expect(mutate).toHaveBeenCalledWith('/mqtt/requests', 'POST', { station_id: 'station-a', gateway_id: 'gw-a', action: 'ENROLL', expected_version: 0, reason: '首台网关联调' }, { idempotencyKey: expect.any(String) })
+  expect(mutate).toHaveBeenCalledWith(testPondQuery('/mqtt/requests'), 'POST', { station_id: 'station-a', gateway_id: 'gw-a', action: 'ENROLL', expected_version: 0, reason: '首台网关联调' }, { idempotencyKey: expect.any(String) })
 })
 it('未知提交结果重试复用幂等键，忙时阻止重复提交', async () => {
   let reject!: (e: Error) => void
@@ -46,7 +47,7 @@ it('切换基地不显示旧响应或旧表单', async () => {
   await act(async () => resolve({ ...snapshot, identities: [{ gateway_id: 'old', gateway_code: '旧基地不可见', node_id: 'n', credential_version: 1, status: 'ACTIVE', sync_status: 'SYNCED' }] }))
   expect(screen.queryByText('旧基地不可见')).not.toBeInTheDocument()
   expect(screen.getByLabelText('申请原因')).toHaveValue('')
-  expect(read).toHaveBeenLastCalledWith('/mqtt/stations/station-b')
+  expect(read).toHaveBeenLastCalledWith(testPondQuery('/mqtt/stations/station-b'))
 })
 it('角色和服务器授权都必须允许才可申请', async () => {
   const { unmount } = page(['VIEWER']); await screen.findByText(/当前账号只能查看/); expect(screen.queryByLabelText('申请原因')).not.toBeInTheDocument(); unmount()
@@ -105,7 +106,7 @@ it('审批携带精确版本并重读服务器，不把批准显示为在线', a
   read.mockResolvedValueOnce({ ...snapshot, requests: [pending] }).mockResolvedValue({ ...snapshot, requests: [{ ...pending, status: 'APPROVED', version: 5, can_review: false, can_cancel: false }] })
   page(); await reviewForm(); fireEvent.click(screen.getByRole('button', { name: '提交审批' }))
   expect(await screen.findByText('等待配置')).toBeInTheDocument()
-  expect(mutate).toHaveBeenCalledWith('/mqtt/requests/request-1/review', 'POST', { decision: 'APPROVE', version: 4, note: '已核对现场设备' }, { version: 4, idempotencyKey: expect.any(String) })
+  expect(mutate).toHaveBeenCalledWith(testPondQuery('/mqtt/requests/request-1/review'), 'POST', { decision: 'APPROVE', version: 4, note: '已核对现场设备' }, { version: 4, idempotencyKey: expect.any(String) })
   expect(screen.getByText(/审批已通过，等待配置/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '审批' })).not.toBeInTheDocument()
 })
@@ -135,7 +136,7 @@ it('取消要求明确确认，发送版本且未知结果不乐观改列表', a
   expect(screen.getByText('待审批')).toBeInTheDocument()
   expect(screen.queryByText('申请已取消。')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '确认取消申请' })); await screen.findByText('申请已取消。')
-  expect(mutate.mock.calls[0]).toEqual(['/mqtt/requests/request-1/cancel', 'POST', { version: 4 }, { version: 4, idempotencyKey: expect.any(String) }])
+  expect(mutate.mock.calls[0]).toEqual([testPondQuery('/mqtt/requests/request-1/cancel'), 'POST', { version: 4 }, { version: 4, idempotencyKey: expect.any(String) }])
   expect(mutate.mock.calls[0][3]).toEqual(mutate.mock.calls[1][3])
 })
 it('切换基地清除审批意见并丢弃迟到的审批响应', async () => {
@@ -204,3 +205,7 @@ it.each([false, undefined])('明确撤销身份不能通过表单事件绕过续
   expect(await screen.findByRole('alert')).toHaveTextContent('请先选择可维护的已有接入身份')
   expect(mutate).not.toHaveBeenCalled()
 })
+
+it('盒子移出A塘后保留A塘操作史，目录外只标历史盒子且不能审批/取消旧任务',async()=>{read.mockResolvedValue({...snapshot,requests:[{...pending,gateway_id:'moved-to-B',can_review:true,can_cancel:true}]});render(<MqttWorkspace station={station} gateways={[]} roles={roles}/>);expect(await screen.findByText('历史盒子 · ved-to-B')).toBeVisible();expect(screen.getByText('申请编号：request-1')).toBeVisible();expect(screen.queryByRole('alert')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'审批'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'取消申请'})).not.toBeInTheDocument();expect(screen.queryByRole('option',{name:/moved-to-B/})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()})
+it('原塘审批表单打开后当前目录移走盒子，旧表单失效且不能再写',async()=>{read.mockResolvedValue({...snapshot,requests:[pending]});const view=page();await reviewForm();const form=screen.getByRole('form',{name:'审批接入申请'});view.rerender(<MqttWorkspace station={station} gateways={[]} roles={roles}/>);expect(screen.queryByRole('form',{name:'审批接入申请'})).not.toBeInTheDocument();expect(screen.getByText('历史盒子 · gw-a')).toBeVisible();fireEvent.submit(form);expect(mutate).not.toHaveBeenCalled()})
+it('错误unit回包拒绝显示，不把另一塘请求当作本塘历史',async()=>{read.mockResolvedValue({...snapshot,unit_id:'another-pond',requests:[{...pending,id:'其他塘私密任务'}]});page();expect(await screen.findByRole('alert')).toBeVisible();expect(screen.queryByText('申请编号：其他塘私密任务')).not.toBeInTheDocument()})

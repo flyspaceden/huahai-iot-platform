@@ -82,11 +82,17 @@ class PostgresMetadataResolver:
         WHERE node_id = %s AND auth_status = 'ACTIVE'
     """
     _BATCH_QUERY = """
-        SELECT batch_id::text, batch_code
-        FROM iot.production_batches
-        WHERE station_id = %s AND status = 'ACTIVE'
-        ORDER BY start_date DESC, batch_code
-        LIMIT 2
+        WITH farm_mode AS (
+            SELECT EXISTS(SELECT 1 FROM iot.production_batches history
+                WHERE history.station_id = %s
+                  AND coalesce((to_jsonb(history)->>'farm_managed')::boolean, false)) AS enabled
+        )
+        SELECT candidate.batch_id::text, candidate.batch_code, farm_mode.enabled
+        FROM farm_mode LEFT JOIN LATERAL (
+            SELECT batch_id, batch_code FROM iot.production_batches
+            WHERE station_id = %s AND status = 'ACTIVE'
+            ORDER BY start_date DESC, batch_code LIMIT 2
+        ) candidate ON true
     """
 
     def __init__(self, connection_factory: ConnectionFactory) -> None:
@@ -137,17 +143,22 @@ class PostgresMetadataResolver:
                     calibration_version = None
                 batch_id = None
                 batch_code = None
+                batch_context_status = None
                 if message.code // 100 in {422, 423, 424}:
-                    cursor.execute(self._BATCH_QUERY, (station_id,))
+                    cursor.execute(self._BATCH_QUERY, (station_id, station_id))
                     batch_rows = list(cursor.fetchall())
-                    if len(batch_rows) != 1:
+                    farm_managed = any(len(row) > 2 and row[2] is True for row in batch_rows)
+                    batch_rows = [row for row in batch_rows if row[0] is not None]
+                    if farm_managed:
+                        # V1 has no trusted unit identifier; preserve the raw fact without inventing source attribution.
+                        batch_context_status = "UNIT_CONTEXT_REQUIRED"
+                    elif len(batch_rows) != 1:
                         raise MetadataResolutionError(
                             "batch-scoped metric requires exactly one ACTIVE batch"
                         )
-                    batch_id = _uuid_text(batch_rows[0][0], "batch_id")
-                    batch_code = _required_text(
-                        batch_rows[0][1], "batch_code", 64
-                    )
+                    else:
+                        batch_id = _uuid_text(batch_rows[0][0], "batch_id")
+                        batch_code = _required_text(batch_rows[0][1], "batch_code", 64)
                 cursor.execute(
                     self._MARK_SEEN_SQL,
                     (
@@ -169,6 +180,7 @@ class PostgresMetadataResolver:
                 calibration_version=calibration_version,
                 batch_id=batch_id,
                 batch_code=batch_code,
+                batch_context_status=batch_context_status,
             )
         except Exception:
             connection.rollback()
@@ -211,6 +223,7 @@ class PostgresObservationEventWriter:
             {
                 "trace_id": trace_id,
                 "unit": message.metric.unit,
+                **({"batch_context_status": tags.batch_context_status} if tags.batch_context_status else {}),
                 "external_asset_status": (
                     "NOT_ATTACHED"
                     if StorageTarget.OSS in message.metric.storage

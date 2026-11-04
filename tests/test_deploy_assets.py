@@ -200,7 +200,7 @@ def test_postgresql_schema_has_required_reliable_and_domain_tables() -> None:
     assert POSTGRES_SQL.count("time_source VARCHAR(24) NOT NULL") == 2
     assert "PENDING_REVIEW" in POSTGRES_SQL
     assert "'INFO', 'WARNING', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'" in POSTGRES_SQL
-    assert POSTGRES_SQL.count("registry_status\":") == 48
+    assert POSTGRES_SQL.count("registry_status\":") == 49
     assert "ON CONFLICT (code) DO NOTHING" in POSTGRES_SQL
     assert "SET valid_min = ranges.valid_min" in POSTGRES_SQL
     assert "(41206, 0.0, 1000.0)" in POSTGRES_SQL
@@ -486,8 +486,8 @@ def test_database_foundation_verifier_covers_health_schema_secrets_and_ports() -
 def test_offline_python_runtime_provision_is_pinned_guarded_and_no_network() -> None:
     script_path = ROOT / "scripts" / "provision_python_runtime.sh"
     script = script_path.read_text(encoding="utf-8")
-    lock = (ROOT / "deploy" / "requirements-runtime.lock").read_text(encoding="utf-8")
-    manifest = (ROOT / "deploy" / "runtime-wheelhouse-manifest.tsv").read_text(
+    lock = (ROOT / "deploy/farm/requirements-report-runtime.candidate.lock").read_text(encoding="utf-8")
+    manifest = (ROOT / "deploy/farm/report-runtime-wheelhouse.candidate.tsv").read_text(
         encoding="utf-8"
     )
     assert "set -Eeuo pipefail" in script
@@ -495,10 +495,16 @@ def test_offline_python_runtime_provision_is_pinned_guarded_and_no_network() -> 
     assert "INSTALL_OFFLINE_PYTHON_3_12" in script
     assert "cpython-3.12.14-amd64.tar.gz" in script
     assert "7ce4a71285d913955a76053cc7605ea96da8ecada54dba9cf395245961816421" in script
-    assert "b0dcaf180694f547d0f7808a9e0a54d43e1782288dcbd32dab8b88c3302134b9" in script
-    assert "unexpected archive root" in script
+    assert "32ae5aefdb169b2b68f474c0fe74abc467e250ce3f60bc1e6f734b0c2a8bd9ef" in script
+    assert 'scripts/validate_candidate_runtime_archives.py' in script
+    assert 'deploy/farm/requirements-report-runtime.candidate.lock' in script
     assert "sha256sum --check SHA256SUMS" in script
     assert "--no-index" in script
+    assert "--require-hashes" in script
+    assert "/etc/ssl/certs/ca-certificates.crt" in script
+    assert 'cert_store_stats()["x509_ca"] > 0' in script
+    assert "/usr/share/zoneinfo/Asia/Shanghai" in script
+    assert 'ZoneInfo("Asia/Shanghai")' in script
     assert "--no-build-isolation" in script
     assert "--editable" in script
     assert "pip check" in script
@@ -513,16 +519,19 @@ def test_offline_python_runtime_provision_is_pinned_guarded_and_no_network() -> 
         "fastapi==0.141.1",
         "argon2-cffi==23.1.0",
         "argon2-cffi-bindings==21.2.0",
-        "cffi==1.17.1",
+        "cffi==2.1.1",
         "pydantic==2.13.5",
         "psycopg-binary==3.3.4",
         "pycparser==2.22",
         "uvicorn==0.52.4",
         "setuptools==84.0.0",
         "wheel==0.48.0",
+        "pillow==13.0.0",
+        "pypdf==6.21.4",
+        "cryptography==50.0.2",
     ):
         assert requirement in lock
-    assert len([line for line in manifest.splitlines() if line.strip()]) == 28
+    assert len([line for line in manifest.splitlines() if line.strip()]) == 36
     assert all(line.count("\t") == 2 for line in manifest.splitlines() if line.strip())
     assert all(
         line.split("\t")[2].startswith("https://files.pythonhosted.org/")

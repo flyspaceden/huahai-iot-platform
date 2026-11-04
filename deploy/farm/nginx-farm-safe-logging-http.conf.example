@@ -1,0 +1,24 @@
+# 候选：在http{}仅引入一次；不定义server/listen，不修改其他站点的日志。
+# $uri覆盖已解码路径，$request_uri保留普通请求的原路径和查询串。
+# 长hex载荷+签名形状另覆盖URL编码的私有链接；未匹配的普通内容保持原样。
+map "$uri|$request_uri" $huahai_farm_safe_request_uri {
+    "~*/api/iot/farm/v1/media/private" "/api/iot/farm/v1/media/private/[凭证已隐藏]";
+    "~*[0-9a-f]{128,4096}(?:[.]|%(?:25)*2e)[0-9a-f]{64}" "/api/iot/farm/v1/media/private/[凭证已隐藏]";
+    default $request_uri;
+}
+
+map $http_referer $huahai_farm_safe_referer {
+    "~*/api/iot/farm/v1/media/private" "/api/iot/farm/v1/media/private/[凭证已隐藏]";
+    "~*[0-9a-f]{128,4096}(?:[.]|%(?:25)*2e)[0-9a-f]{64}" "/api/iot/farm/v1/media/private/[凭证已隐藏]";
+    default $http_referer;
+}
+
+# 不使用$request或原始Referer；保留普通method/path/query/status/client及服务端trace。
+log_format huahai_farm_safe escape=json
+    '{"time":"$time_iso8601","client":"$remote_addr","request_id":"$request_id",'
+    '"method":"$request_method","uri":"$huahai_farm_safe_request_uri",'
+    '"protocol":"$server_protocol","status":$status,"bytes":$body_bytes_sent,'
+    '"trace":"$upstream_http_x_trace_id","referer":"$huahai_farm_safe_referer"}';
+
+# 兼容旧形状的日志脱敏保留，但旧URI不再可用于下载；新授权只在请求头。
+# 原生error_log保留；上线前仍须验证新协议与目标环境，不把请求头加入日志格式。

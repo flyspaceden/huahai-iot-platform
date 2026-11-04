@@ -1,11 +1,18 @@
 import catalog from '../../src/huahai_iot_admin/data/pathogen_knowledge.json'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
-import { KnowledgeWorkspace, type KnowledgeAssessment } from './PathogenKnowledge'
+import PathogenKnowledge, { KnowledgeWorkspace, type KnowledgeAssessment } from './PathogenKnowledge'
 import { knowledgeDemo } from './KnowledgeDemo'
 const assessment: KnowledgeAssessment = {
  knowledge_version:catalog.version,status:'review',summary:'发现待复核的环境风险线索',mode:'ENVIRONMENT_REFERENCE',evaluation_mode:'ON_REFRESH',checked_at:new Date().toISOString(),gaps:['尚未绑定养殖品种','标定待核验'],actions:['人工复测水样'],findings:[{id:'p1',kind:'pathogen',title:'候选条件命中',point_id:'a',point_name:'测试测点',pathogen_ids:['ich'],review_status:'REVIEW_REQUIRED',sources:['user-water'],detail:'仅供排查，不表示感染',evidence:[{key:'do',label:'溶解氧',value:3,unit:'mg/L',observed_at:new Date().toISOString(),quality:'SUSPECT',calibration_state:'UNVERIFIED',channel_id:'c',point_id:'a'}]}]
 }
+it('只读观测未提供环境评价时展示知识入口，不承诺等待自动分析',()=>{
+ render(<PathogenKnowledge stationId="station" stationName="测试基地" snapshot={null} error="" deviceSource onRefresh={()=>{}}/>)
+ expect(screen.getByText('浏览病原知识与风险依据')).toBeVisible()
+ expect(screen.queryByText('等待当前基地有效环境分析')).not.toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'打开知识库'})).toBeEnabled()
+ expect(screen.getByRole('button',{name:'独立模拟演示'})).toBeEnabled()
+})
 it('searches and filters structural pathogen entries and exposes limitations',()=>{
  render(<KnowledgeWorkspace stationName="测试基地"/>)
  fireEvent.change(screen.getByLabelText('类别'),{target:{value:'virus'}})

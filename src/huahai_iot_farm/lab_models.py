@@ -1,0 +1,136 @@
+"""多样本机构资料的新契约；旧 LabSave 及旧命令摘要保持原样。"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from . import models as m
+from .lab_document_evidence import EXTRACTOR_VERSION
+from .quality_report_models import LabResult, LabSample
+
+SAMPLE_FIELDS = tuple(LabSample.model_fields)
+SAMPLE_PATHS = tuple("sample." + field for field in SAMPLE_FIELDS)
+EDITABLE_PATHS = (*SAMPLE_PATHS, "results")
+MAX_SAMPLES = 1000
+MAX_RESULTS = 1000
+
+
+class LabSampleV2(m.Input):
+    sample_id: UUID
+    unit_id: UUID | None = None
+    batch_id: UUID | None = None
+    sample: LabSample
+    results: list[LabResult] = Field(max_length=MAX_RESULTS)
+    dirty_paths: list[str] = Field(default_factory=list, max_length=len(EDITABLE_PATHS))
+    candidate_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$"
+    )
+
+    @model_validator(mode="after")
+    def fixed_snapshot(self):
+        if bool(self.unit_id) == bool(self.batch_id):
+            raise ValueError("每个样本须明确关联一口塘或一个批次")
+        if self.sample.model_fields_set != set(SAMPLE_FIELDS):
+            raise ValueError("样本字段快照未完整提交，不能把缺失字段当作清空")
+        if len(set(self.dirty_paths)) != len(self.dirty_paths) or any(
+            path not in EDITABLE_PATHS for path in self.dirty_paths
+        ):
+            raise ValueError("人工修改路径不在允许的样本字段范围")
+        return self
+
+
+class LabSaveV2(m.Command):
+    schema_version: Literal[2]
+    expected_version: int = Field(strict=True, ge=0)
+    asset_id: UUID
+    title: str = Field(min_length=1, max_length=300)
+    filename: str | None = Field(max_length=300)
+    status: Literal["ACTIVE", "INACTIVE"]
+    samples: list[LabSampleV2] = Field(min_length=1, max_length=MAX_SAMPLES)
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def unique_samples(self):
+        identities = [row.sample_id for row in self.samples]
+        if len(identities) != len(set(identities)):
+            raise ValueError("样本标识重复，不能按数组顺序替换其他样本")
+        if sum(len(row.results) for row in self.samples) > MAX_RESULTS:
+            raise ValueError("整份资料的检测项目超过允许数量")
+        return self
+
+
+class SourceEvidence(BaseModel):
+    """由后端安全预检产生，通过函数参数传递；不是上传表单字段。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    asset_id: UUID
+    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    byte_size: int = Field(strict=True, gt=0, le=20_000_000)
+    content_type: Literal["application/pdf", "image/png", "image/jpeg"]
+    extractor_version: Literal[EXTRACTOR_VERSION]
+    state: Literal["READY", "VISUAL_REQUIRED"]
+    page_count: int = Field(strict=True, ge=1, le=50)
+    reference: str = Field(min_length=1, max_length=2048)
+    evidence_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @field_validator("reference")
+    @classmethod
+    def internal_reference(cls, value):
+        if not value.strip() or "\x00" in value or "://" in value:
+            raise ValueError("证据引用须为服务器生成的私有引用")
+        return value
+
+    @model_validator(mode="after")
+    def image_evidence_shape(self):
+        if self.content_type != "application/pdf" and (
+            self.page_count != 1 or self.state != "VISUAL_REQUIRED"
+        ):
+            raise ValueError("图片原件只能保留一个真实图像页并标记需要视觉提取")
+        return self
+
+
+class EvidenceLocator(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    page_no: int = Field(strict=True, ge=1, le=50)
+    quote: str = Field(min_length=1, max_length=5000)
+    basis: Literal["PDF_TEXT_LAYER", "PDF_CELL", "VISUAL"]
+    bbox: tuple[float, float, float, float] | None = None
+
+    @field_validator("bbox", mode="before")
+    @classmethod
+    def proven_geometry(cls, value):
+        if value is None:
+            return None
+        if (
+            type(value) not in {list, tuple}
+            or len(value) != 4
+            or any(type(n) not in {int, float} or not math.isfinite(n) for n in value)
+            or value[0] >= value[2]
+            or value[1] >= value[3]
+        ):
+            raise ValueError("证据坐标须为可证实的有限矩形，未知坐标应为空")
+        return tuple(value)
+
+
+class ExtractionMatch(BaseModel):
+    """内部已校验结果；仅指定稳定样本，不接受模型猜测塘或批次。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sample_id: UUID
+    fields: dict[str, Any]
+    evidence: dict[str, list[EvidenceLocator]]
+
+    @model_validator(mode="after")
+    def proven_fields(self):
+        if any(path not in EDITABLE_PATHS for path in self.fields):
+            raise ValueError("自动提取包含不允许的业务字段")
+        if set(self.evidence) != set(self.fields) or any(not refs for refs in self.evidence.values()):
+            raise ValueError("每个可应用提取字段都须有原文依据")
+        return self

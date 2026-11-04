@@ -6,7 +6,7 @@ import StationAddressFields from './StationAddressFields'
 import StationLocationPicker from './StationLocationPicker'
 import { defaultMonitoring, monitoringRequest, validMonitoring, type RemoteMonitoring } from './remoteMonitoring'
 
-export type GatewayStation = { id: string; code: string; name: string; organizationId: string; status?: string; province?: string; city?: string; district?: string; address_detail?: string }
+export type GatewayStation = { id: string; code: string; name: string; organizationId: string; status?: string; selectionOnly?: boolean; province?: string; city?: string; district?: string; address_detail?: string }
 type Row = Record<string, unknown>
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 const stationTypes = [

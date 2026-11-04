@@ -1,16 +1,18 @@
+import {PermissionContext} from './PermissionContext'
+import {renderPond as render,testUnit,testPondQuery} from './test/pondScope'
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import type { Station } from './types'
 
-const { read, mutate, select, serial } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn(), select: vi.fn(), serial: { probe: vi.fn(), install: vi.fn(), close: vi.fn() } }))
+const { read, mutate, select, serial } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn(), select: vi.fn(), serial: { activate:vi.fn(),probe: vi.fn(), install: vi.fn(), close: vi.fn() } }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
-vi.mock('./gatewaySerial', () => ({ GatewaySerial: { supported: () => true, select } }))
-const station = { id: 'station-1', code: 'S1', name: '甲基地' } as Station
-const base = { id: 'session-1', gateway_id: 'gw-1', station_id: 'station-1', name: '新盒子', install_position: '', phase: 'DRAFT', version: 1, error_code: null, ready_at: null }
+vi.mock('./gatewaySerial', () => ({ GatewaySerial: { supported: () => true, choosePort: select } }))
+const station = { id: 'station-1', code: 'S1', name: '甲基地',organizationId:'org-1' } as Station
+const base = {unit_id:testUnit,control_eligible:false,assignment_basis:'REGISTERED_PLAN', id: 'session-1', gateway_id: 'gw-1', station_id: 'station-1', name: '新盒子', install_position: '', phase: 'DRAFT', version: 1, error_code: null, ready_at: null }
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.clearAllMocks();read.mockReset();mutate.mockReset();select.mockReset();serial.activate.mockReset().mockImplementation(async(assertCurrent?:()=>void)=>{assertCurrent?.();return serial});serial.probe.mockReset();serial.close.mockReset()
   vi.stubGlobal('crypto', webcrypto)
   read.mockImplementation(async (path: string) => path.startsWith('/gateway-install') ? [{ bundle_id: 'bundle-1', version: '1.1.0' }] : [])
   select.mockResolvedValue(serial)
@@ -18,6 +20,27 @@ beforeEach(() => {
   serial.close.mockResolvedValue(undefined)
 })
 afterEach(() => vi.unstubAllGlobals())
+it.each([
+  ['choose', 'SecurityError', 'Blocked by permissions policy', '浏览器未允许访问盒子串口', ''],
+  ['activate', 'NetworkError', 'Device disappeared', '盒子连接已中断', ''],
+  ['activate', 'InvalidStateError', 'Failed to open serial port', '盒子连接已中断', ''],
+  ['choose', 'Error', 'Unexpected native failure', '操作结果尚未确认', ''],
+  ['choose', 'Error', 'Unexpected underlying failure', '操作结果尚未确认', 'constructor'],
+  ['choose', 'Error', 'Unexpected underlying failure', '操作结果尚未确认', '__proto__'],
+])('串口%s的%s在界面显示中文并保留原诊断', async (step, name, message, expected, code) => {
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings/session-1?') ? base : path.includes('initial=true') ? [] : path.startsWith('/gateway-install') ? [] : [base])
+  const original = Object.assign(new Error(message), { name, ...(code ? { reasonCode: code } : {}) })
+  if (step === 'choose') select.mockRejectedValueOnce(original)
+  else serial.activate.mockRejectedValueOnce(original)
+  render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
+  fireEvent.click(screen.getByRole('button', { name: '连接并检测盒子' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+  expect(screen.getByRole('alert')).not.toHaveTextContent(message)
+  expect(original.message).toBe(message); expect(original.name).toBe(name)
+  expect(mutate).not.toHaveBeenCalled(); expect(serial.probe).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.getByRole('button', { name: '连接并检测盒子' })).toBeEnabled())
+})
 it('普通管理员从名称建档，不输入节点或密钥', async () => {
   mutate.mockResolvedValue(base)
   render(<GatewayOnboardingWorkspace station={station} roles={['STATION_OPERATOR']} onReady={vi.fn()} />)
@@ -26,29 +49,30 @@ it('普通管理员从名称建档，不输入节点或密钥', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: '创建接入档案' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '创建接入档案' }))
   await screen.findByRole('button', { name: '连接并检测盒子' })
-  expect(mutate).toHaveBeenCalledWith('/gateway-onboardings', 'POST', expect.objectContaining({ name: '新盒子', station_id: 'station-1', serial_no: null }), expect.objectContaining({ idempotencyKey: expect.any(String) }))
+  expect(mutate).toHaveBeenCalledWith('/gateway-onboardings', 'POST', expect.objectContaining({ name: '新盒子', station_id: 'station-1', unit_id:testUnit, serial_no: null }), expect.objectContaining({ idempotencyKey: expect.any(String) }))
   expect(screen.queryByText('设备密码')).not.toBeInTheDocument()
 })
 it('设备检测后提交严格版本，并等待云端进度', async () => {
-  read.mockImplementation(async (path: string) => path.startsWith('/gateway-install') ? [] : [base])
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings/session-1?')?base:path.includes('initial=true')?[]:path.startsWith('/gateway-install') ? [] : [base])
   mutate.mockResolvedValue({ ...base, phase: 'DETECTED', version: 2 })
   render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
   fireEvent.click(screen.getByRole('button', { name: '连接并检测盒子' }))
-  await waitFor(() => expect(mutate).toHaveBeenCalledWith('/gateway-onboardings/session-1/probe', 'POST', expect.objectContaining({ expected_version: 1, hardware: 'ED1-V2' }), expect.objectContaining({ version: 1 })))
+  await waitFor(() => expect(mutate).toHaveBeenCalledWith(testPondQuery('/gateway-onboardings/session-1/probe'), 'POST', expect.objectContaining({ expected_version: 1, hardware: 'ED1-V2' }), expect.objectContaining({ version: 1 })))
 })
 it('已就绪由服务端状态显示，并进入新增传感器', async () => {
-  read.mockImplementation(async (path: string) => path.startsWith('/gateway-install') ? [] : [{ ...base, phase: 'READY' }])
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings/session-1?')?{...base,phase:'READY'}:path.includes('initial=true')?[]:path.startsWith('/gateway-install') ? [] : [{ ...base, phase: 'READY' }])
   const ready = vi.fn()
   render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={ready} />)
   fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
   expect(screen.getAllByText('网关已就绪').length).toBeGreaterThan(0)
-  fireEvent.click(screen.getByRole('button', { name: '添加传感器' }))
-  expect(ready).toHaveBeenCalledOnce()
+  const link=screen.getByRole('link', { name: '添加传感器' });const url=new URL(link.getAttribute('href')!,'http://local')
+  expect(url.pathname).toBe('/sensor-onboarding');expect(Object.fromEntries(url.searchParams)).toEqual({initial:'true',organization_id:'org-1',station_id:'station-1',unit_id:testUnit,gateway_id:'gw-1'})
+  expect(ready).not.toHaveBeenCalled()
   expect(select).not.toHaveBeenCalled()
 })
 it('换基地立即释放旧串口并丢弃延迟检测结果', async () => {
-  read.mockImplementation(async (path: string) => path.startsWith('/gateway-install') ? [] : [base])
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings/session-1?')?base:path.includes('initial=true')?[]:path.startsWith('/gateway-install') ? [] : [base])
   let resolve!: (v: unknown) => void
   serial.probe.mockImplementation(() => new Promise(r => { resolve = r }))
   const { rerender } = render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()} />)
@@ -66,4 +90,33 @@ it('只读账号不创建档案，服务未配置不显示接入成功', async (
   await screen.findByRole('alert')
   expect(screen.queryByRole('button', { name: '创建接入档案' })).not.toBeInTheDocument()
   expect(screen.queryByText('网关已就绪')).not.toBeInTheDocument()
+})
+
+const createAccess={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{gateway_id}',method:'PATCH',permission_code:'gateway:update',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{gateway_id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
+function initialPage(){return render(<PermissionContext.Provider value={createAccess}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={vi.fn()}/></PermissionContext.Provider>)}
+const q=(path:string)=>new URL(path,'http://local').searchParams
+it('仅新增权限从本人新建事实完成首次probe/prepare，不预取全包、不借旧盒update',async()=>{let current:typeof base|null=null;read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install-bundles')?[{bundle_id:'bundle-1',version:'1.1.0'}]:path.startsWith('/gateway-onboardings/session-1?')?{...current!,initial_access:true}:current?[{...current,initial_access:true}]:[]);mutate.mockImplementation(async(path:string)=>{if(path==='/gateway-onboardings')current={...base};else if(path.includes('/probe?'))current={...base,phase:'DETECTED',version:2};else if(path.includes('/prepare?'))current={...base,phase:'PROVISIONING',version:3};return current});initialPage();await screen.findByRole('button',{name:'创建接入档案'});await act(async()=>{});expect(read.mock.calls.some(([path])=>path.startsWith('/gateway-install-bundles'))).toBe(false);expect(read.mock.calls.every(([path])=>q(path).get('initial')==='true')).toBe(true);fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:'本人新盒'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await screen.findByRole('button',{name:'连接并检测盒子'});await waitFor(()=>expect(read.mock.calls.some(([path])=>path.startsWith('/gateway-install-bundles'))).toBe(true));for(const[path]of read.mock.calls.filter(([path])=>path.startsWith('/gateway-install-bundles'))){expect(q(path).get('session_id')).toBe(base.id);expect(q(path).get('unit_id')).toBe(testUnit);expect(q(path).get('initial')).toBe('true')}fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await screen.findByLabelText('安装版本');fireEvent.change(screen.getByLabelText('安装版本'),{target:{value:'bundle-1'}});fireEvent.click(screen.getByRole('button',{name:'准备设备身份'}));await waitFor(()=>expect(document.querySelector('.onboarding-state')).toHaveTextContent('正在准备设备身份'));const calls=mutate.mock.calls.filter(([path])=>path.includes('/probe?')||path.includes('/prepare?'));expect(calls).toHaveLength(2);for(const[path]of calls){expect(q(path).get('initial')).toBe('true');expect(q(path).get('unit_id')).toBe(testUnit)}expect(calls[0][2].expected_version).toBe(1);expect(calls[1][2].expected_version).toBe(2);expect(calls[0][3].version).toBe(1);expect(calls[1][3].version).toBe(2);expect(mutate.mock.calls[0][2]).toMatchObject({station_id:'station-1',unit_id:testUnit});expect(mutate.mock.calls.some(([path])=>path==='/gateways'||path.includes('DEPLOY'))).toBe(false);expect(serial.install).not.toHaveBeenCalled()})
+it('管理员重载本人初始会话也用server证明initial链，普通维护列表保留且不重复',async()=>{read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install-bundles')?[]:path.startsWith('/gateway-onboardings/session-1?')?{...base,initial_access:true}:path.includes('initial=true')?[{...base,initial_access:true}]:[base]);mutate.mockResolvedValue({...base,phase:'DETECTED',version:2});render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()}/>);expect(await screen.findAllByRole('button',{name:'查看并继续'})).toHaveLength(1);fireEvent.click(screen.getByRole('button',{name:'查看并继续'}));fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await waitFor(()=>expect(mutate).toHaveBeenCalledOnce());expect(q(mutate.mock.calls[0][0]).get('initial')).toBe('true');expect(q(mutate.mock.calls[0][0]).get('unit_id')).toBe(testUnit)})
+it('仅新增账号可读本人READY或取消历史，不能重开旧盒或进入无权采集配置',async()=>{read.mockResolvedValue([{...base,phase:'CANCELLED',initial_access:true}]);const ui=initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));expect(screen.queryByRole('button',{name:'重新开始本台接入'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'连接并检测盒子'})).not.toBeInTheDocument();ui.unmount();read.mockResolvedValue([{...base,phase:'READY',ready_at:new Date().toISOString(),initial_access:true}]);initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));expect(screen.queryByRole('link',{name:'添加传感器'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'安装并接入'})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled();expect(select).not.toHaveBeenCalled()})
+it('初始目录没有server初始证明时拒绝显示，不推断成可修改旧盒',async()=>{read.mockResolvedValue([base]);initialPage();expect(await screen.findByRole('alert')).toHaveTextContent('接入会话归属核验未通过');expect(screen.queryByRole('button',{name:'查看并继续'})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()})
+it('初始探测前重读发现READY则只读，不能停止已完成盒子的程序',async()=>{read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:path.startsWith('/gateway-onboardings/session-1?')?{...base,phase:'READY',version:2,initial_access:true}:[{...base,initial_access:true}]);initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await waitFor(()=>expect(screen.getAllByText('网关已就绪').length).toBeGreaterThan(0));expect(serial.probe).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();expect(serial.close).toHaveBeenCalled()})
+it('初始新建回执未核实保留原内容和原key，不另建对象后继续硬件流程',async()=>{read.mockResolvedValue([]);mutate.mockResolvedValueOnce({...base,version:0}).mockResolvedValueOnce(base);initialPage();await screen.findByRole('button',{name:'创建接入档案'});fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:'保留原内容'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));expect(await screen.findByRole('alert')).toHaveTextContent('接入回执尚未核实');expect(screen.getByLabelText('网关名称')).toHaveValue('保留原内容');fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await screen.findByRole('button',{name:'连接并检测盒子'});expect(mutate.mock.calls[1][3]).toEqual(mutate.mock.calls[0][3]);expect(serial.probe).not.toHaveBeenCalled()})
+it.each([false,true])('没有新增权限、维护=%s时按原管理权限看旧会话；read不授重开权限',async maintain=>{
+  const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:read',...maintain?['gateway:update']:[]],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}',method:'PATCH',permission_code:'gateway:update',surface:'BACKEND'}]}
+  read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:[{...base,phase:'CANCELLED'}]);mutate.mockResolvedValue(base)
+  render(<PermissionContext.Provider value={access}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={vi.fn()}/></PermissionContext.Provider>)
+  fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));expect(screen.queryByRole('button',{name:'创建接入档案'})).not.toBeInTheDocument()
+  expect(read.mock.calls.some(([path])=>q(path).get('initial')==='true')).toBe(false)
+  if(maintain){fireEvent.click(screen.getByRole('button',{name:'重新开始本台接入'}));await waitFor(()=>expect(mutate).toHaveBeenCalledOnce());expect(mutate.mock.calls[0][0]).toBe('/gateway-onboardings');expect(mutate.mock.calls[0][2]).toMatchObject({gateway_id:base.gateway_id,unit_id:testUnit})}
+  else{expect(screen.queryByRole('button',{name:'重新开始本台接入'})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()}
+  expect(select).not.toHaveBeenCalled()
+})
+it('盒子首次READY仅有gateway:create不提供新增探头入口，另有sensor:create才给本塘窄向导链接',async()=>{
+  read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:[{...base,phase:'READY',initial_access:true}])
+  const access={...createAccess,route_permissions:[...createAccess.route_permissions,{path:'/api/iot/admin/v1/sensors',method:'POST',permission_code:'sensor:create',surface:'BACKEND'}]}
+  const first=render(<PermissionContext.Provider value={access}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={vi.fn()}/></PermissionContext.Provider>)
+  fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));expect(screen.queryByRole('link',{name:'添加传感器'})).not.toBeInTheDocument();first.unmount()
+  const ready=vi.fn();render(<PermissionContext.Provider value={{...access,effective_permissions:[...access.effective_permissions,'sensor:create']}}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={ready}/></PermissionContext.Provider>)
+  fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));const href=screen.getByRole('link',{name:'添加传感器'}).getAttribute('href')!;const query=new URL(href,'http://local').searchParams
+  expect(query.get('initial')).toBe('true');expect(query.get('organization_id')).toBe('org-1');expect(query.get('unit_id')).toBe(testUnit);expect(query.get('gateway_id')).toBe(base.gateway_id);expect(ready).not.toHaveBeenCalled()
 })

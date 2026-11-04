@@ -14,7 +14,7 @@ from huahai_iot_admin.water_monitor import install_water_monitor_routes
 
 
 @pytest.fixture
-def monitor():
+def monitor(monkeypatch):
     station_id, organization_id, actor, channel, gateway = [str(uuid4()) for _ in range(5)]
     station = SimpleNamespace(
         station_id=station_id, organization_id=organization_id, status="ACTIVE", source_type="DEVICE"
@@ -22,15 +22,15 @@ def monitor():
     principal = SimpleNamespace(user=SimpleNamespace(user_id=actor, roles={SystemRole.ORG_ADMIN}))
     now = datetime(2026, 9, 29, 12, tzinfo=UTC)
     binding = {
-        "channel_id": channel,
-        "gateway_id": gateway,
-        "metric_code": 41206,
-        "unit": "mg/L",
-        "config_revision": 13,
-        "binding_revision": 1,
-        "asset_id": str(uuid4()),
-        "point_id": str(uuid4()),
+        "channel_id": channel, "gateway_id": gateway, "metric_code": 41206, "unit": "mg/L",
+        "config_revision": 13, "binding_revision": 1,
+        "asset_id": str(uuid4()), "point_id": str(uuid4()),
     }
+
+    def no_write(*args, **kwargs):
+        pytest.fail("旧联调读取或停用配置入口不得生成、初始化或写入任何预警")
+
+    monkeypatch.setattr("huahai_iot_admin.water_monitor.evaluate", no_write)
 
     class Repo:
         def get_station(self, key):
@@ -40,48 +40,43 @@ def monitor():
             return SimpleNamespace(status="ACTIVE") if key == organization_id else None
 
     class Store:
-        current = {"version": 0, "state_version": 0, "config": None, "state": {"channels": {}, "events": []}}
-        cached = {}
+        def __init__(self):
+            self.current = {
+                "version": 1, "state_version": 4,
+                "config": {
+                    "enabled": True, "unit_name": "联调水桶", "note": "历史规则",
+                    "rules": [{**payload(channel)["rules"][0], "binding": deepcopy(binding)}],
+                },
+                "state": {"channels": {"saved": {"history": [{"value": 99}]}}, "events": []},
+            }
+            self.events = [{
+                "id": "saved-open", "key": "do", "kind": "range", "status": "OPEN",
+                "label": "溶解氧", "detail": "历史异常",
+                "first_seen_at": "2026-09-28T12:00:00+00:00",
+            }]
 
         def read(self, station):
             return deepcopy(self.current)
 
-        def save(self, station, expected, config, command):
-            if command.idempotency_key_hash in self.cached:
-                return self.cached[command.idempotency_key_hash]
-            if self.current["version"] != expected:
-                raise MetadataRepositoryError(409, "VERSION_CONFLICT", "Conflict")
-            self.current = {
-                "version": expected + 1,
-                "state_version": 0,
-                "config": config,
-                "state": {"channels": {}, "events": []},
-            }
-            result = {"value": {"station_id": station_id, "version": expected + 1, "config": config}}
-            self.cached[command.idempotency_key_hash] = result
-            return result
+        def history(self, station):
+            return {"items": deepcopy(self.events), "has_more": False}
 
-        def state(self, station, config_version, version, state):
-            if self.current["version"] != config_version or self.current["state_version"] != version:
-                return False
-            self.current.update(state=state, state_version=version + 1)
-            return True
+        save = initialize = state = no_write
 
     class Reader:
+        channels = [binding]
+        row = {
+            **binding, "observed_at_ms": int(now.timestamp() * 1000), "value": 0.0,
+            "source_type": "DEVICE", "quality": "SUSPECT", "calibration_state": "UNVERIFIED",
+        }
+        calls = []
+
         def catalog(self, station):
-            return [binding]
+            return self.channels
 
         def observations(self, *args, **kwargs):
-            return [
-                {
-                    **binding,
-                    "observed_at_ms": int(now.timestamp() * 1000),
-                    "value": 4.0,
-                    "source_type": "DEVICE",
-                    "quality": "SUSPECT",
-                    "calibration_state": "UNVERIFIED",
-                }
-            ]
+            self.calls.append((args, kwargs))
+            return [self.row] if self.row else []
 
     def auth(request: Request):
         if request.headers.get("Authorization") != "test":
@@ -94,18 +89,15 @@ def monitor():
             raise HTTPException(403)
         return value
 
-    app = FastAPI()
-    store = Store()
+    app, store = FastAPI(), Store()
+    store.reader = Reader()
     install_water_monitor_routes(
-        app,
-        repo=Repo(),
-        clock=lambda: now,
-        store=store,
-        reader=Reader(),
-        authenticated_dependency=Depends(auth),
-        write_dependency=Depends(write),
+        app, repo=Repo(), clock=lambda: now, store=store, reader=store.reader,
+        authenticated_dependency=Depends(auth), write_dependency=Depends(write),
         success=lambda request, value, status_code: JSONResponse(value, status_code=status_code),
-        api_error=lambda code, reason, message: HTTPException(code, detail=reason),
+        api_error=lambda code, reason, message: HTTPException(
+            code, detail={"code": reason, "message": message}
+        ),
         can_access_station=lambda user, station: True,
     )
     with TestClient(app) as client:
@@ -118,77 +110,137 @@ def payload(channel):
 
 def headers():
     return {
-        "Authorization": "test",
-        "X-CSRF-Token": "csrf",
-        "If-Match": "0",
+        "Authorization": "test", "X-CSRF-Token": "csrf", "If-Match": "1",
         "Idempotency-Key": "configure-one",
     }
 
 
-def test_real_reads_scope_and_controls_permissions(monitor):
-    c, station, channel, principal, _, binding = monitor
-    url = "/api/iot/admin/v1/water-monitor"
-    assert c.get(url, params={"station_id": station}).status_code == 401
-    assert c.get(url, params={"station_id": str(uuid4())}, headers=headers()).status_code == 404
-    configure = url + "/" + station + "/configure"
-    assert c.post(configure, json=payload(channel), headers={"Authorization": "test"}).status_code == 403
-    assert c.post(configure, json=payload(str(uuid4())), headers=headers()).status_code == 422
-    principal.user.roles = {SystemRole.VIEWER}
-    assert c.post(configure, json=payload(channel), headers=headers()).status_code == 403
-    principal.user.roles = {SystemRole.ORG_ADMIN}
-    binding["unit"] = "mS/cm"
-    assert c.post(configure, json=payload(channel), headers=headers()).status_code == 422
+@pytest.mark.parametrize("url", [
+    "/api/iot/admin/v1/water-monitor", "/api/iot/admin/v1/screen-overview/water-monitor",
+])
+def test_refresh_only_reads_facts_and_preserves_old_event_state_without_evaluation(monitor, url):
+    client, station, _, _, store, _ = monitor
+    original = deepcopy(store.current)
+    for _ in range(2):
+        response = client.get(url, params={"station_id": station}, headers=headers())
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "private, no-store"
+        result = response.json()
+        assert result["source_type"] == "DEVICE" and result["data_truth"] == "FIELD_UNVERIFIED"
+        assert result["evaluation_mode"] == "HISTORICAL_ONLY"
+        assert result["read_only"] is True and result["current_evaluation_enabled"] is False
+        assert result["checked_at"] is None and result["retrieved_at"] == "2026-09-29T12:00:00+00:00"
+        assert result["metrics"] == []
+        assert result["readings"][0]["value"] == 0.0
+        assert result["readings"][0]["quality"] == "SUSPECT"
+        assert result["readings"][0]["calibration_state"] == "UNVERIFIED"
+        assert "rule" not in result["readings"][0] and "status" not in result["readings"][0]
+        assert "history" not in result["readings"][0]
+        assert result["events"] == store.events and "state" not in result
+        assert result["version"] == 1 and result["state_version"] == 4
+    assert store.current == original and store.events[0]["status"] == "OPEN"
 
 
-def test_live_read_is_provisional_and_refresh_does_not_duplicate_samples(monitor):
-    c, station, channel, _, store, _ = monitor
-    url = "/api/iot/admin/v1/water-monitor"
-    response = c.post(url + "/" + station + "/configure", json=payload(channel), headers=headers())
-    assert response.status_code == 200
-    assert (
-        c.post(url + "/" + station + "/configure", json=payload(channel), headers=headers()).json()
-        == response.json()
-    )
-    first = c.get(url, params={"station_id": station}, headers=headers())
-    assert first.status_code == 200
-    data = first.json()
-    assert data["source_type"] == "DEVICE" and data["purpose"] == "COMMISSIONING"
-    assert data["data_truth"] == "FIELD_UNVERIFIED"
-    assert data["metrics"][0]["value"] == 4.0 and data["metrics"][0]["quality"] == "SUSPECT"
-    assert data["metrics"][0]["status"] == "pending" and not data["events"]
-    assert len(data["metrics"][0]["history"]) == 1
-    second = c.get(url, params={"station_id": station}, headers=headers()).json()
-    assert second["state_version"] == data["state_version"]
-    assert next(iter(store.current["state"]["channels"].values()))["count"] == 1
+def test_scoped_history_never_returns_unfiltered_internal_windows(monitor):
+    client, station, _, _, store, _ = monitor
+    store.current["state"]["events"] = [{"id": "outside-scope", "detail": "PRIVATE_OTHER_UNIT"}]
+    store.current["state"]["channels"]["private"] = {"history": [{"value": "PRIVATE_WINDOW"}]}
+    original = deepcopy(store.current)
+    store.history = lambda _: {"items": [{"id": "scoped", "status": "OPEN"}], "has_more": True}
+    result = client.get(
+        "/api/iot/admin/v1/water-monitor", params={"station_id": station}, headers=headers(),
+    ).json()
+    assert result["events"] == [{"id": "scoped", "status": "OPEN"}]
+    assert result["history_has_more"] is True and "PRIVATE_" not in str(result)
+    assert store.current == original
 
 
-def test_new_base_initializes_once_and_preserves_paused_configuration(monitor):
-    c, station, channel, _, store, binding = monitor
-    calls = []
+def test_new_base_is_not_initialized_and_does_not_claim_current_safety(monitor):
+    client, station, _, _, store, _ = monitor
+    store.current.update(config=None, version=0, state_version=0)
+    result = client.get(
+        "/api/iot/admin/v1/water-monitor", params={"station_id": station}, headers=headers(),
+    ).json()
+    assert result["config"] is None and result["metrics"] == [] and result["readings"] == []
+    assert store.current["config"] is None and not store.reader.calls
 
-    def initialize(target):
-        calls.append(target.station_id)
-        store.current = {
-            'version': 1, 'state_version': 0,
-            'config': {**payload(channel), 'enabled': True, 'unit_name': '本基地水体预警',
-                       'note': '系统自动初始化',
-                       'configured_at': '2026-09-29T11:00:00+00:00',
-                       'rules': [{**payload(channel)['rules'][0], 'maximum': None,
-                                  'duration_seconds': 60, 'recovery_seconds': 60,
-                                  'freshness_seconds': 120, 'max_gap_seconds': 90,
-                                  'min_samples': 2, 'hysteresis': .1, 'binding': binding}]},
-            'state': {'channels': {}, 'events': []},
+
+@pytest.mark.parametrize("change", [
+    "removed", "binding_revision", "source", "future", "quality", "nonfinite",
+])
+def test_unusable_or_reassigned_samples_cannot_become_current_facts(monitor, change):
+    client, station, _, _, store, _ = monitor
+    if change == "removed":
+        store.reader.channels = []
+    elif change == "binding_revision":
+        store.reader.channels = [{**store.reader.channels[0], "binding_revision": 2}]
+    elif change == "source":
+        store.reader.row = {**store.reader.row, "source_type": "TEST_GENERATOR"}
+    elif change == "future":
+        store.reader.row = {**store.reader.row, "observed_at_ms": store.reader.row["observed_at_ms"] + 1000}
+    elif change == "quality":
+        store.reader.row = {**store.reader.row, "quality": "BAD"}
+    else:
+        store.reader.row = {**store.reader.row, "value": float("nan")}
+    result = client.get(
+        "/api/iot/admin/v1/water-monitor", params={"station_id": station}, headers=headers(),
+    ).json()
+    assert not result["readings"] or result["readings"][0]["value"] is None
+    assert result["metrics"] == [] and result["events"][0]["status"] == "OPEN"
+
+
+def test_unproven_collection_context_cannot_reuse_old_saved_sample(monitor):
+    client, station, _, _, store, binding = monitor
+    binding["collection_provenance"] = {"managed": True}
+    result = client.get(
+        "/api/iot/admin/v1/water-monitor", params={"station_id": station}, headers=headers(),
+    ).json()
+    assert result["readings"][0]["value"] is None
+    assert store.reader.calls[0][1]["station"].station_id == station
+
+
+def test_old_config_is_definitively_rejected_without_catalog_or_write(monitor):
+    client, station, channel, _, store, _ = monitor
+    original = deepcopy(store.current)
+    store.reader.catalog = lambda _: pytest.fail("停用入口不应查询候选或执行旧配置")
+    for _ in range(2):
+        response = client.post(
+            f"/api/iot/admin/v1/water-monitor/{station}/configure",
+            json=payload(channel), headers=headers(),
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"] == {
+            "code": "LEGACY_MONITOR_CONFIG_FORBIDDEN",
+            "message": "旧联调预警已停用，请在预警规则中心设置当前预警",
         }
-        return deepcopy(store.current)
+    assert store.current == original
 
-    store.initialize = initialize
-    url = '/api/iot/admin/v1/water-monitor'
-    first = c.get(url, params={'station_id': station}, headers=headers())
-    assert first.status_code == 200
-    assert first.json()['metrics'][0]['status'] == 'pending'
-    assert calls == [station]
-    store.current['config']['enabled'] = False
-    second = c.get(url, params={'station_id': station}, headers=headers())
-    assert second.status_code == 200
-    assert second.json()['metrics'][0]['status'] == 'disabled'
-    assert calls == [station]
+
+def test_retired_routes_keep_authentication_scope_write_permissions_and_preconditions(monitor):
+    client, station, channel, principal, _, _ = monitor
+    url = "/api/iot/admin/v1/water-monitor"
+    configure = f"{url}/{station}/configure"
+    assert client.get(url, params={"station_id": station}).status_code == 401
+    assert client.get(url, params={"station_id": str(uuid4())}, headers=headers()).status_code == 404
+    assert client.post(configure, json=payload(channel), headers={"Authorization": "test"}).status_code == 403
+    principal.user.roles = {SystemRole.VIEWER}
+    assert client.post(configure, json=payload(channel), headers=headers()).status_code == 403
+    principal.user.roles = {SystemRole.ORG_ADMIN}
+    for key in ("If-Match", "Idempotency-Key"):
+        assert client.post(
+            configure, json=payload(channel), headers={k: v for k, v in headers().items() if k != key},
+        ).status_code == 428
+    assert client.post(configure, json={"rules": []}, headers=headers()).status_code == 422
+
+
+def test_read_failure_does_not_fall_back_to_saved_sample_or_old_current_status(monitor):
+    client, station, _, _, store, _ = monitor
+
+    def unavailable(_):
+        raise MetadataRepositoryError(503, "MONITOR_UNAVAILABLE", "历史暂时无法读取")
+
+    store.history = unavailable
+    response = client.get(
+        "/api/iot/admin/v1/water-monitor", params={"station_id": station}, headers=headers(),
+    )
+    assert response.status_code == 503 and response.json()["detail"]["message"] == "历史暂时无法读取"

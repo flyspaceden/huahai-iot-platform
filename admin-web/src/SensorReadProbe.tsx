@@ -1,5 +1,6 @@
+import { uiError } from './uiError'
+import { useInstallationApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
-import { adminApi } from './api'
 import type { Gateway, ProtocolMetric } from './types'
 import type { SensorTemplate } from './SensorConfigurationWorkspace'
 import type { Connection } from './sensorOnboardingTask'
@@ -11,6 +12,7 @@ export type ProbeSelection = { raw: string; requestId: string; observedAtMs: num
 type Preview = { values: Record<string, number> }
 
 export default function SensorReadProbe({ block, gateways, candidate, metrics = [], disabledReason, onFrame, connection }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; disabledReason?: string; onFrame: (probe: ProbeSelection) => void | Promise<void>; connection?: Connection }) {
+  const pondApi=useInstallationApi()
   const [localGatewayId, setGatewayId] = useState('')
   const [busId, setBusId] = useState('')
   const [localAddress, setAddress] = useState(1)
@@ -40,7 +42,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
     const current = ++generation.current
     setError(''); setResult(null); setPreview(null); setPreviewError(''); setElapsed(0); setBusy(true); setStatus('核对盒子配置…')
     try {
-      const config = await adminApi.read<Config>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`)
+      const config = await pondApi.read<Config>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`)
       if (generation.current !== current) return
       if (config.desired_revision < 1 || config.reported_revision !== config.desired_revision || !config.payload) {
         throw new Error('盒子尚未应用当前采样配置。请先检查配置同步状态。')
@@ -49,7 +51,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
       const busId = connection ? body.buses?.find(b => b.bus_id === connection.busId)?.bus_id : body.buses?.[0]?.bus_id
       if (!busId) throw new Error('未找到已配置的 RS485 总线。')
       setBusId(busId)
-      const requested = await adminApi.mutate<Diagnostic>(
+      const requested = await pondApi.mutate<Diagnostic>(
         `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads`, 'POST',
         { request_id: crypto.randomUUID(), bus_id: busId, address, function: block.function, start: block.start, count: block.count },
       )
@@ -59,16 +61,16 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
         if (generation.current !== current) return
         await new Promise(resolve => window.setTimeout(resolve, 2000))
         if (generation.current !== current) return
-        const state = await adminApi.read<Diagnostic>(
+        const state = await pondApi.read<Diagnostic>(
           `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads/${encodeURIComponent(requested.request_id)}`,
         )
         if (generation.current !== current) return
         if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
           setResult(state)
-          setStatus(state.status === 'OK' ? '已收到本次真实报文。请核对探头身份与数值。' : state.status === 'EXPIRED' ? '等待超时。请检查盒子是否在线、是否已更新到支持后台试读的程序。' : `试读失败：${state.error_code ?? '原因待核对'}`)
+          setStatus(state.status === 'OK' ? '已收到本次真实报文。请核对探头身份与数值。' : state.status === 'EXPIRED' ? '等待超时。请检查盒子是否在线、是否已更新到支持后台试读的程序。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
           if (state.status === 'OK') {
             try {
-              const decoded = await adminApi.mutate<Preview>(
+              const decoded = await pondApi.mutate<Preview>(
                 `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads/${encodeURIComponent(requested.request_id)}/preview`,
                 'POST', { block_id: block.block_id, candidate },
               )
@@ -82,7 +84,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
       }
       setStatus('仍未收到结果。请稍后刷新设备状态，再重新发起一次试读。')
     } catch (reason) {
-      if (generation.current === current) setError(reason instanceof Error ? reason.message : '试读请求未完成，请核对盒子状态。')
+      if (generation.current === current) setError(uiError(reason, '试读请求未完成，请核对盒子状态。'))
     } finally {
       if (generation.current === current) setBusy(false)
     }

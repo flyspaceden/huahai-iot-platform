@@ -160,7 +160,9 @@ _STATUS_BY_REASON: dict[str, int] = {
     "AUTH_DATABASE_CALLER_FORBIDDEN": 403,
     "AUTH_SESSION_INVALID": 401,
     "ROLE_FORBIDDEN": 403,
+    "FUNCTION_FORBIDDEN": 403,
     "SCOPE_FORBIDDEN": 403,
+    "MEMBER_PRESET_NEEDS_RESET": 409,
     "RESOURCE_NOT_FOUND": 404,
     "REQUEST_INVALID": 422,
     "REMOTE_MONITORING_INVALID": 422,
@@ -319,6 +321,8 @@ _STATUS_BY_REASON: dict[str, int] = {
     "METRIC_ALREADY_REGISTERED": 409,
     "METRIC_DEBUG_DOMAIN_PRODUCTION_FORBIDDEN": 422,
     "METRIC_COMPATIBILITY_PLAN_REQUIRED": 422,
+    "METRIC_SEMANTIC_CHANGE_REQUIRES_NEW_CODE": 422,
+    "METRIC_EXECUTION_CONTRACT_INVALID": 422,
     "METRIC_REVIEW_ALREADY_CONSUMED": 409,
     "METRIC_SELF_REVIEW_FORBIDDEN": 403,
     "METRIC_REVIEW_APPLIER_SEPARATION_REQUIRED": 403,
@@ -421,7 +425,9 @@ class _PostgresAdminCore:
         raise MetadataRepositoryError(
             status,
             reason,
-            "The database rejected the operation; reload or review the request.",
+            ("请先在成员设置中保存本次职责或资源范围，再配置后台或大屏权限。"
+             if reason == "MEMBER_PRESET_NEEDS_RESET" else
+             "The database rejected the operation; reload or review the request."),
         ) from exc
 
     def _rpc(self, statement: str, params: tuple[object, ...] = (), *, write: bool = False) -> Any:
@@ -444,7 +450,30 @@ class _PostgresAdminCore:
         station_id: str | None = None,
         write: bool = False,
         statement_timeout_ms: int | None = None,
+        monitor_refresh: bool = False,
     ) -> Any:
+        from .permission_context import SCREEN_READ_ACTIONS, current_function_context
+
+        context = current_function_context.get()
+        if context is not None and context.surface == "SCREEN" and action != "function.permissions.self":
+            # 大屏只可刷新既有联调派生状态；固定RPC不允许修改用户阈值或设备。
+            refresh = (
+                write
+                and monitor_refresh
+                and action == "station.read"
+                and organization_id
+                and station_id
+                and params
+                and str(params[0]) == str(station_id)
+                and statement
+                in {
+                    "SELECT admin_rpc.water_monitor_initialize(%s::uuid)",
+                    "SELECT admin_rpc.water_monitor_state(%s::uuid,%s,%s,%s)",
+                }
+            )
+            if (write and not refresh) or action not in SCREEN_READ_ACTIONS:
+                raise MetadataRepositoryError(403, "SCREEN_ONLY", "大屏请求不能执行后台管理操作。")
+            action = "screen.read"
         token = self._current_token_hash.get()
         if token is None:
             raise MetadataRepositoryError(401, "AUTH_SESSION_REQUIRED", "Authentication is required.")
@@ -458,13 +487,51 @@ class _PostgresAdminCore:
                     "SELECT iam.authorize_request(%s, %s, %s, %s)",
                     (token, action, _uuid_or_none(organization_id), _uuid_or_none(station_id)),
                 ).fetchone()
+                if write and organization_id is not None:
+                    installed = connection.execute(
+                        "SELECT to_regprocedure('admin_rpc.member_write_fence(uuid,text)') IS NOT NULL"
+                    ).fetchone()[0]
+                    if installed:
+                        connection.execute(
+                            "SELECT admin_rpc.member_write_fence(%s,%s)", (organization_id, action),
+                        ).fetchone()
+                from .pond_request_context import current_pond_request
+                pond_request = None if action.startswith("function.permissions.") else current_pond_request.get()
+                pond_scope = None
+                if pond_request is not None:
+                    pond_scope = connection.execute(
+                        "SELECT admin_rpc.pond_request_guard(%s::uuid,%s,%s,%s,%s,%s::uuid)",
+                        (pond_request.unit_id, pond_request.resource_kind, pond_request.resource_id, action, write, pond_request.user_id),
+                    ).fetchone()[0]
+                    for related_kind, related_id in pond_request.related_operations:
+                        connection.execute(
+                            "SELECT admin_rpc.pond_request_guard(%s::uuid,%s,%s,%s,false,%s::uuid)",
+                            (pond_request.unit_id, related_kind, related_id, action, pond_request.user_id),
+                        ).fetchone()
                 if statement_timeout_ms is not None:
                     connection.execute(
                         "SELECT set_config('statement_timeout', %s, true)",
                         (f"{statement_timeout_ms}ms",),
                     )
                 row = connection.execute(statement, params).fetchone()
-                return None if row is None else row[0]
+                value = None if row is None else row[0]
+                if pond_request is not None and write and pond_request.created_operation_kind:
+                    if not isinstance(value, dict):
+                        raise MetadataRepositoryError(503, "POND_OPERATION_RESULT_INVALID", "设备操作回执暂不可确认。")
+                    operation_id = value.get("request_id") or value.get("deployment_id") or value.get("id")
+                    if pond_request.operation_id and str(operation_id) != pond_request.operation_id:
+                        raise MetadataRepositoryError(503, "POND_OPERATION_RESULT_INVALID", "设备操作回执身份不一致。")
+                    connection.execute(
+                        "SELECT admin_rpc.pond_record_operation(%s::uuid,%s,%s::uuid,%s::uuid)",
+                        (pond_request.unit_id, pond_request.created_operation_kind, operation_id,
+                         pond_request.gateway_id or (pond_scope or {}).get("gateway_id")),
+                    ).fetchone()
+                if pond_request is not None and pond_request.result_operation_kind and isinstance(value, dict) and value.get("request_id"):
+                    connection.execute(
+                        "SELECT admin_rpc.pond_request_guard(%s::uuid,%s,%s,%s,false,%s::uuid)",
+                        (pond_request.unit_id, pond_request.result_operation_kind, str(value["request_id"]), action, pond_request.user_id),
+                    ).fetchone()
+                return value
         except psycopg.Error as exc:
             self._raise_database_error(exc)
 
@@ -718,6 +785,7 @@ class _PostgresAdminCore:
                 value["demo_capabilities"] if isinstance(value.get("demo_capabilities"), list) else []
             ),
             remote_monitoring=value.get("remote_monitoring"),
+            selection_only=value.get("selection_only") is True,
         )
 
     @staticmethod
@@ -1023,6 +1091,17 @@ class _PostgresAdminCore:
         return [self._organization(item) for item in values]
 
     def get_organization(self, organization_id: str) -> OrganizationRecord | None:
+        from .permission_context import MODULE_READ_ACTIONS, current_function_context
+
+        context = current_function_context.get()
+        if context is not None and context.code in MODULE_READ_ACTIONS:
+            value = self._protected_rpc(
+                MODULE_READ_ACTIONS[context.code],
+                "SELECT admin_rpc.function_organization_context(%s,%s)",
+                (MODULE_READ_ACTIONS[context.code], organization_id),
+                organization_id=organization_id,
+            )
+            return self._organization(value) if isinstance(value, dict) else None
         value = self._protected_rpc(
             "organization.read",
             "SELECT admin_rpc.get_organization(%s)",
@@ -1036,6 +1115,16 @@ class _PostgresAdminCore:
         return [self._station(item) for item in values]
 
     def get_station(self, station_id: str) -> StationRecord | None:
+        from .permission_context import MODULE_READ_ACTIONS, current_function_context
+
+        context = current_function_context.get()
+        if context is not None and context.code in MODULE_READ_ACTIONS and context.code != "station:read":
+            value = self._protected_rpc(
+                MODULE_READ_ACTIONS[context.code],
+                "SELECT admin_rpc.function_station_context(%s,%s)",
+                (MODULE_READ_ACTIONS[context.code], station_id),
+            )
+            return self._station(value) if isinstance(value, dict) else None
         value = self._protected_rpc("station.read", "SELECT admin_rpc.get_station(%s)", (station_id,))
         return self._station(value) if isinstance(value, dict) else None
 
@@ -1222,6 +1311,12 @@ class _PostgresAdminCore:
         )
         return self._write_result(value, self._gateway)
 
+    def gateway_serial_context(self, identifier: str, unit_id: str) -> dict:
+        return self._protected_rpc(
+            "gateway.update", "SELECT admin_rpc.pond_gateway_serial_context(%s,%s::uuid)",
+            (identifier, unit_id),
+        )
+
     def update_gateway(
         self,
         identifier: str,
@@ -1230,12 +1325,18 @@ class _PostgresAdminCore:
         changes: dict[str, object],
         at: datetime,
         command: WriteCommand,
+        unit_id: str | None = None,
     ) -> WriteResult:
         del at
+        statement = "SELECT admin_rpc.update_gateway(%s, %s, %s, %s)"
+        params = (identifier, expected_version, Jsonb(_json_value(changes)), self._command(command))
+        if unit_id is not None:
+            statement = "SELECT admin_rpc.update_gateway_serial_for_pond(%s,%s::uuid,%s,%s,%s)"
+            params = (identifier, unit_id, *params[1:])
         value = self._protected_rpc(
             "gateway.update",
-            "SELECT admin_rpc.update_gateway(%s, %s, %s, %s)",
-            (identifier, expected_version, Jsonb(_json_value(changes)), self._command(command)),
+            statement,
+            params,
             organization_id=command.audit_event.organization_id,
             station_id=command.audit_event.station_id,
             write=True,

@@ -18,13 +18,12 @@ from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import Any, TypeVar
 
+from .metric_catalog import MetricCatalogError, MetricCatalogSnapshot, current_snapshot
 from .metrics import (
     MetricDefinition,
     MetricStatus,
     StorageTarget,
     ValueType,
-    get_metric,
-    physical_sanity_range,
 )
 
 DEFAULT_MAX_LINE_BYTES = 64 * 1024
@@ -317,11 +316,12 @@ def _normalize_value(raw_value: Any, metric: MetricDefinition) -> tuple[float | 
     )
 
 
-def _fails_physical_sanity(metric: MetricDefinition, value: float | str | bool) -> bool:
+def _fails_physical_sanity(metric: MetricDefinition, value: float | str | bool,
+                           catalog: MetricCatalogSnapshot) -> bool:
     if not metric.is_numeric or isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     numeric = float(value)
-    configured_range = physical_sanity_range(metric.code)
+    configured_range = catalog.physical_sanity_range(metric.code)
     if configured_range is None:
         return True
     minimum, maximum = configured_range
@@ -342,6 +342,7 @@ def parse_jsonl_line(
     quality: Quality | str = Quality.GOOD,
     future_tolerance_seconds: int = DEFAULT_FUTURE_TOLERANCE_SECONDS,
     max_line_bytes: int = DEFAULT_MAX_LINE_BYTES,
+    metric_catalog: MetricCatalogSnapshot | None = None,
 ) -> ProtocolMessage:
     """Parse one newline-terminated v2.1 station observation.
 
@@ -364,7 +365,8 @@ def parse_jsonl_line(
 
     direction = validate_code_direction(payload.get("code"), expected_direction)
     code = payload["code"]
-    metric = get_metric(code)
+    catalog = metric_catalog or current_snapshot()
+    metric = catalog.get_metric(code)
     if direction is Direction.SITE_TO_SERVER and metric is None:
         raise ProtocolValidationError(
             "unknown_production_code",
@@ -376,6 +378,12 @@ def parse_jsonl_line(
             f"code {code} has no message schema in this ingestion parser",
         )
     normalized_source_type = _coerce_enum(source_type, SourceType, "source_type")
+    try:
+        catalog.require_binding(code, wire_schema="V2.1_JSONL", source_type=normalized_source_type.value)
+    except MetricCatalogError as error:
+        raise ProtocolValidationError(
+            error.reason_code, "metric is not executable for this protocol"
+        ) from error
     if normalized_source_type is SourceType.DEVICE:
         if metric.status is MetricStatus.COMPUTED:
             raise ProtocolValidationError(
@@ -458,7 +466,7 @@ def parse_jsonl_line(
     normalized_quality = _coerce_enum(quality, Quality, "quality")
     if normalized_quality is Quality.GOOD and (timestamp_missing or compatibility_conversion):
         normalized_quality = Quality.SUSPECT
-    if _fails_physical_sanity(metric, value):
+    if _fails_physical_sanity(metric, value, catalog):
         normalized_quality = Quality.BAD
 
     return ProtocolMessage(

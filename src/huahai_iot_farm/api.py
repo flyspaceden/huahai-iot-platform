@@ -1,0 +1,2705 @@
+"""农户API可独立本地启动，也可显式安装至既有IAM后台。"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+import time
+from contextvars import Context
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from psycopg.types.json import Jsonb
+from pydantic import Field
+
+from . import (
+    alert_notifications,
+    alert_presentation,
+    alert_rule_center,
+    alert_rule_imports,
+    alert_simulations,
+    alert_weather,
+    formulas,
+    inventory_options,
+    media,
+    member_lifecycle,
+    overview,
+    photo_dates,
+    point_profiles,
+    pond_alerts,
+    production,
+    species_alerts,
+    stage_timeline,
+    structure_move,
+    template_catalog,
+    unit_profiles,
+    warehouse,
+    weather,
+)
+from . import models as m
+from .repository import can_manage_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
+from .service import FarmService
+
+PREFIX = "/api/iot/farm/v1"
+ORG_PATH = "/organizations/{organization_id}"
+
+
+class LocalSession(m.Input):
+    profile: str
+
+
+class WechatLogin(m.Input):
+    code: str = Field(min_length=1, max_length=512)
+
+
+class CompanyContext(m.Input):
+    organization_id: UUID
+
+
+class AccessPurpose(m.Input):
+    purpose: str = Field(default="VIEW", max_length=100)
+
+
+def install_farm_routes(app: FastAPI, *, service: FarmService):
+    router = APIRouter(prefix=PREFIX, tags=["farm"])
+    signing_key = secrets.token_bytes(32)
+
+    @app.middleware("http")
+    async def farm_trace(request, call_next):
+        if request.url.path.startswith(PREFIX):
+            request.state.trace_id = str(uuid4())
+            header = request.headers.get("if-match")
+            if header and request.headers.get("content-type", "").split(";")[0] == "application/json":
+                try:
+                    payload = json.loads(await request.body())
+                    expected = (
+                        payload.get("expected_version", payload.get("revision"))
+                        if isinstance(payload, dict)
+                        else None
+                    )
+                    text = header.strip()
+                    if text.startswith('"') and text.endswith('"'):
+                        text = text[1:-1]
+                    valid = (
+                        text.isdigit()
+                        and isinstance(expected, int)
+                        and not isinstance(expected, bool)
+                        and int(text) == expected
+                    )
+                except (ValueError, TypeError):
+                    valid = False
+                if not valid:
+                    return JSONResponse(
+                        status_code=422,
+                        content={
+                            "error": {
+                                "reason_code": "VALIDATION_FAILED",
+                                "message": "If-Match与请求版本不一致",
+                            },
+                            "trace_id": request.state.trace_id,
+                        },
+                    )
+        return await call_next(request)
+
+    @app.exception_handler(FarmError)
+    async def farm_error(request, exc):
+        return JSONResponse(
+            status_code=exc.status,
+            content={
+                "error": {"reason_code": exc.code, "message": exc.message},
+                "trace_id": getattr(request.state, "trace_id", str(uuid4())),
+            },
+        )
+
+    previous_validation = app.exception_handlers.get(RequestValidationError)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        if not request.url.path.startswith(PREFIX) and previous_validation:
+            return await previous_validation(request, exc)
+        from .quality_report_api import validation_fields
+
+        translated=validation_fields(request.url.path,exc.body,exc.errors())
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "reason_code": "VALIDATION_FAILED",
+                    "message": m.ACTUAL_TIME_MESSAGE if any(
+                        e["type"] == "actual_time_in_future" for e in exc.errors()
+                    ) else "请求字段不符合契约",
+                    "fields": translated if translated is not None else [
+                        {"loc": list(e["loc"]), "message": e["msg"]} for e in exc.errors()
+                    ],
+                },
+                "trace_id": getattr(request.state, "trace_id", str(uuid4())),
+            },
+        )
+
+    def result(request, data, status=200):
+        return JSONResponse(
+            status_code=status,
+            headers={"Cache-Control": "private, no-store"},
+            content={
+                "data": serializable(data),
+                "trace_id": getattr(request.state, "trace_id", str(uuid4())),
+            },
+        )
+
+    def run(request, org, callback, write=False, status=200, platform=False):
+        actor = service.context(request, org, write)
+        if platform and (actor.get("platform_super_admin") is not True or not actor.get("admin_user_id")):
+            fail("SCOPE_FORBIDDEN", "仅平台管理员可维护共享模板", 403)
+
+        def operation(tx):
+            tx.pagination = (
+                signing_key,
+                request.query_params.get("cursor"),
+                request.query_params.get("limit"),
+                {k: v for k, v in request.query_params.items() if k not in {"cursor", "limit"}},
+            )
+            return formulas.filter_response(tx, callback(tx))
+
+        data = service.run(actor, org, operation)
+        return result(request, data, status)
+
+    @router.get(ORG_PATH + "/alert-rule-import-options")
+    def import_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_imports.options)
+
+    @router.get(ORG_PATH + "/alert-rule-imports")
+    def imports_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_imports.list_imports)
+
+    @router.post(ORG_PATH + "/alert-rule-imports")
+    def import_create(
+        request: Request,
+        organization_id: UUID,
+        body: alert_rule_imports.ImportCreate,
+        background_tasks: BackgroundTasks,
+    ):
+        actor = service.context(request, organization_id, True)
+        job = service.run(actor, organization_id, lambda tx: alert_rule_imports.create_import(tx, body))
+        if job["state"] == "QUEUED":
+            background_tasks.add_task(
+                Context().run,
+                alert_rule_imports.execute_import,
+                service,
+                actor,
+                str(organization_id),
+                job["import_id"],
+            )
+        return result(request, job, 202)
+
+    @router.get(ORG_PATH + "/alert-rule-imports/{import_id}")
+    def import_detail(request: Request, organization_id: UUID, import_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_imports.get_import(tx, import_id))
+
+    @router.get(ORG_PATH + "/alert-rule-imports/{import_id}/pages")
+    def import_page(request: Request, organization_id: UUID, import_id: UUID, page_no: int = 1):
+        return run(request, organization_id, lambda tx: alert_rule_imports.get_page(tx, import_id, page_no))
+
+    @router.post(ORG_PATH + "/alert-rule-imports/{import_id}/extract")
+    def import_extract(
+        request: Request,
+        organization_id: UUID,
+        import_id: UUID,
+        body: alert_rule_imports.ImportAction,
+        background_tasks: BackgroundTasks,
+    ):
+        actor = service.context(request, organization_id, True)
+        job = service.run(
+            actor, organization_id, lambda tx: alert_rule_imports.queue_extract(tx, import_id, body)
+        )
+        if job["state"] == "QUEUED":
+            background_tasks.add_task(
+                Context().run,
+                alert_rule_imports.execute_import,
+                service,
+                actor,
+                str(organization_id),
+                job["import_id"],
+            )
+        return result(request, job, 202)
+
+    @router.post(ORG_PATH + "/alert-rule-imports/{import_id}/cancel")
+    def import_cancel(
+        request: Request, organization_id: UUID, import_id: UUID, body: alert_rule_imports.ImportAction
+    ):
+        return run(request, organization_id, lambda tx: alert_rule_imports.cancel(tx, import_id, body), True)
+
+    @router.post(ORG_PATH + "/alert-rule-imports/{import_id}/candidates")
+    def candidate_create(
+        request: Request, organization_id: UUID, import_id: UUID, body: alert_rule_imports.CandidateCreate
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: alert_rule_imports.create_candidate(tx, import_id, body),
+            True,
+            201,
+        )
+
+    @router.get(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}")
+    def candidate_detail(request: Request, organization_id: UUID, candidate_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_imports.get_candidate(tx, candidate_id))
+
+    @router.get(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/versions")
+    def candidate_history(request: Request, organization_id: UUID, candidate_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_imports.candidate_history(tx, candidate_id))
+
+    @router.get(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/versions/{version}")
+    def candidate_version(request: Request, organization_id: UUID, candidate_id: UUID, version: int):
+        return run(
+            request, organization_id, lambda tx: alert_rule_imports.candidate_version(tx, candidate_id, version)
+        )
+
+    @router.put(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}")
+    def candidate_update(
+        request: Request, organization_id: UUID, candidate_id: UUID, body: alert_rule_imports.CandidateSave
+    ):
+        return run(
+            request, organization_id, lambda tx: alert_rule_imports.update_candidate(tx, candidate_id, body), True
+        )
+
+    @router.post(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/skip")
+    def candidate_skip(
+        request: Request, organization_id: UUID, candidate_id: UUID, body: alert_rule_imports.ImportAction
+    ):
+        return run(
+            request, organization_id, lambda tx: alert_rule_imports.skip_candidate(tx, candidate_id, body), True
+        )
+
+    @router.post(ORG_PATH + "/alert-rule-import-candidates/{candidate_id}/create-draft")
+    def candidate_draft(
+        request: Request, organization_id: UUID, candidate_id: UUID, body: alert_rule_imports.ImportAction
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: alert_rule_imports.create_draft(tx, candidate_id, body),
+            True,
+            201,
+        )
+
+    @router.get("/platform/template-access")
+    def platform_template_access(request: Request):
+        actor = service.context(request)
+        return result(
+            request, {"allowed": actor.get("platform_super_admin") is True and bool(actor.get("admin_user_id"))}
+        )
+
+    @router.get("/platform/templates")
+    def platform_templates(request: Request):
+        return run(request, None, template_catalog.catalog, platform=True)
+
+    @router.post("/platform/templates")
+    def platform_template_create(request: Request, body: m.TemplateCreate):
+        return run(request, None, lambda tx: template_catalog.create(tx, body), True, 201, platform=True)
+
+    @router.get("/platform/templates/{template_id}/versions")
+    def platform_template_versions(request: Request, template_id: UUID):
+        return run(request, None, lambda tx: template_catalog.versions(tx, template_id), platform=True)
+
+    @router.post("/platform/templates/{template_id}/versions")
+    def platform_template_publish(request: Request, template_id: UUID, body: m.TemplateVersion):
+        return run(
+            request, None, lambda tx: template_catalog.publish(tx, template_id, body), True, 201, platform=True
+        )
+
+    @router.get(ORG_PATH + "/weather/stations")
+    def weather_stations(request: Request, organization_id: UUID):
+        return run(request, organization_id, weather.stations)
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather")
+    def station_weather(request: Request, organization_id: UUID, station_id: UUID):
+        actor = service.context(request, organization_id)
+        station = service.run(actor, organization_id, lambda tx: weather.target(tx, station_id))
+        proof = service.weather_coordinate_proof(station) if service.weather_coordinate_proof else None
+        value = weather.current(station, service.weather_provider, proof)
+        actor = service.context(request, organization_id)
+        current = service.run(actor, organization_id, lambda tx: weather.target(tx, station_id))
+        position = ("organization_id", "station_id", "latitude", "longitude", "version")
+        if any(current.get(key) != station.get(key) for key in position):
+            fail("VERSION_CONFLICT", "基地资料已变化，请重新读取天气", 409)
+        return result(request, value)
+
+    @router.get(ORG_PATH + "/overview")
+    def overview_get(
+        request: Request,
+        organization_id: UUID,
+        scope: str = "COMPANY",
+        unit_id: UUID | None = None,
+        station_id: UUID | None = None,
+        group_id: UUID | None = None,
+    ):
+        if scope not in {"COMPANY", "RESPONSIBLE", "FOLLOWING"}:
+            fail("VALIDATION_FAILED", "首页范围无效", 422)
+        return run(
+            request,
+            organization_id,
+            lambda tx: overview.read(
+                tx,
+                scope=scope,
+                unit_id=unit_id,
+                station_id=station_id,
+                group_id=group_id,
+                iot_enabled=service.iot_reader is not None,
+            ),
+        )
+
+    @router.get(ORG_PATH + "/alert-center")
+    def alert_center(request: Request, organization_id: UUID, unit_id: UUID | None = None,
+                     station_id: UUID | None = None, status: str = "ACTIVE"):
+        return run(request, organization_id, lambda tx: alert_presentation.present(
+            tx, alert_notifications.decorate_center(
+                tx, pond_alerts.center(tx, unit_id=unit_id, station_id=station_id, status=status))))
+
+    @router.get(ORG_PATH + "/alert-center/demo")
+    def alert_demo(request: Request, organization_id: UUID):
+        if not service.local_test_mode or not request.client or request.client.host not in {
+            "127.0.0.1", "::1", "localhost", "testclient"
+        }:
+            fail()
+        return run(request, organization_id, alert_presentation.demo)
+
+    @router.post(ORG_PATH + "/alert-center/{alert_id}/mute")
+    def alert_mute(request: Request, organization_id: UUID, alert_id: UUID,
+                   body: alert_notifications.AlertMute):
+        return run(request, organization_id, lambda tx: alert_notifications.mute(tx, alert_id, body), True)
+
+    @router.get(ORG_PATH + "/alert-overview")
+    def rule_center_overview(request: Request, organization_id: UUID, unit_id: UUID | None = None,
+                             station_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: alert_rule_center.overview(tx, unit_id=unit_id, station_id=station_id))
+
+    @router.get(ORG_PATH + "/alert-rules")
+    def company_rules(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_center.catalog)
+
+    @router.post(ORG_PATH + "/alert-rules")
+    def company_rule_create(request: Request, organization_id: UUID, body: alert_rule_center.RuleSave):
+        return run(request, organization_id, lambda tx: alert_rule_center.save(tx, body), True, 201)
+
+    @router.get(ORG_PATH + "/alert-rules/{rule_id}")
+    def company_rule_read(request: Request, organization_id: UUID, rule_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.read(tx, rule_id))
+
+    @router.put(ORG_PATH + "/alert-rules/{rule_id}")
+    def company_rule_save(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleSave):
+        return run(request, organization_id, lambda tx: alert_rule_center.save(tx, body, rule_id), True)
+
+    @router.get(ORG_PATH + "/alert-rules/{rule_id}/versions")
+    def company_rule_versions(request: Request, organization_id: UUID, rule_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.versions(tx, rule_id))
+
+    @router.get(ORG_PATH + "/alert-rules/{rule_id}/versions/{version}/sources")
+    def company_rule_sources(request: Request, organization_id: UUID, rule_id: UUID, version: int):
+        return run(request, organization_id, lambda tx: alert_rule_center.rule_sources(tx, rule_id, version))
+
+    @router.post(ORG_PATH + "/alert-rules/{rule_id}/check")
+    def company_rule_check(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleCheck):
+        return run(request, organization_id, lambda tx: alert_rule_center.check(tx, rule_id, body), True)
+
+    @router.post(ORG_PATH + "/alert-rules/{rule_id}/activate")
+    def company_rule_activate(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleAction):
+        return run(request, organization_id, lambda tx: alert_rule_center.action(tx, rule_id, body, enabled=True), True)
+
+    @router.post(ORG_PATH + "/alert-rules/{rule_id}/disable")
+    def company_rule_disable(request: Request, organization_id: UUID, rule_id: UUID, body: alert_rule_center.RuleAction):
+        return run(request, organization_id, lambda tx: alert_rule_center.action(tx, rule_id, body, enabled=False), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-plan")
+    def company_alert_plan(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.plan(tx, unit_id))
+
+    @router.get(ORG_PATH + "/alert-center/{alert_id}/explanation")
+    def alert_explanation(request: Request, organization_id: UUID, alert_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.explanation(tx, alert_id))
+
+    @router.get(ORG_PATH + "/alert-simulation-options")
+    def historical_simulation_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_simulations.options)
+
+    @router.post(ORG_PATH + "/alert-simulations")
+    def simulation_create(request: Request, organization_id: UUID, body: alert_rule_center.SimulationCreate | alert_simulations.HistoricalSimulationCreate):
+        return run(request, organization_id, lambda tx: alert_rule_center.create_simulation(tx, body), True, 201)
+
+    @router.get(ORG_PATH + "/alert-simulations")
+    def simulation_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_center.simulations)
+
+    @router.get(ORG_PATH + "/alert-simulations/{simulation_id}")
+    def simulation_read(request: Request, organization_id: UUID, simulation_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.simulations(tx, simulation_id))
+
+    @router.get(ORG_PATH + "/alert-baselines")
+    def baseline_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_rule_center.baselines)
+
+    @router.post(ORG_PATH + "/alert-baselines")
+    def baseline_create(request: Request, organization_id: UUID, body: alert_rule_center.BaselineCreate):
+        return run(request, organization_id, lambda tx: alert_rule_center.create_baseline(tx, body), True, 201)
+
+    @router.put(ORG_PATH + "/alert-baselines/{baseline_id}")
+    def baseline_version_save(request: Request, organization_id: UUID, baseline_id: UUID, body: alert_rule_center.BaselineCreate):
+        return run(request, organization_id, lambda tx: alert_rule_center.create_baseline(tx, body, baseline_id), True)
+
+    @router.get(ORG_PATH + "/alert-baselines/{baseline_id}/versions")
+    def baseline_versions(request: Request, organization_id: UUID, baseline_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.baseline_versions(tx, baseline_id))
+
+    @router.post(ORG_PATH + "/alert-baselines/{baseline_id}/confirm")
+    def baseline_confirm(request: Request, organization_id: UUID, baseline_id: UUID, body: alert_rule_center.RuleAction):
+        return run(request, organization_id, lambda tx: alert_rule_center.confirm_baseline(tx, baseline_id, body), True)
+
+    @router.get(ORG_PATH + "/weather-source-options")
+    def rule_weather_source_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_weather.source_options)
+
+    @router.get(ORG_PATH + "/alert-point-options")
+    def alert_point_options(request: Request, organization_id: UUID, unit_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: point_profiles.options(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-points")
+    def alert_points_read(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: point_profiles.read(tx, unit_id))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/alert-points")
+    def alert_points_save(request: Request, organization_id: UUID, unit_id: UUID, body: point_profiles.ProfileSave):
+        return run(request, organization_id, lambda tx: point_profiles.save(tx, unit_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-points/{point_id}/versions")
+    def alert_points_versions(request: Request, organization_id: UUID, unit_id: UUID, point_id: UUID):
+        return run(request, organization_id, lambda tx: point_profiles.versions(tx, unit_id, point_id))
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather-sources")
+    def rule_weather_sources(request: Request, organization_id: UUID, station_id: UUID):
+        return run(request, organization_id, lambda tx: alert_rule_center.weather_sources(tx, station_id))
+
+    @router.put(ORG_PATH + "/stations/{station_id}/weather-sources")
+    def rule_weather_sources_save(request: Request, organization_id: UUID, station_id: UUID, body: alert_weather.SourceSave):
+        actor = service.context(request, organization_id, True)
+        station = service.run(actor, organization_id, lambda tx: alert_weather.configuration_target(tx, station_id))
+        proof = service.weather_coordinate_proof(station) if service.weather_coordinate_proof else None
+        return run(request, organization_id, lambda tx: alert_weather.save(tx, station_id, body, proof), True)
+
+    @router.post(ORG_PATH + "/stations/{station_id}/weather-forecast/refresh")
+    def rule_weather_refresh(request: Request, organization_id: UUID, station_id: UUID, body: alert_weather.Refresh):
+        from .weather_forecast import for_station
+        actor = service.context(request, organization_id, True)
+        prepared = service.run(actor, organization_id, lambda tx: alert_weather.prepare_refresh(tx, station_id, body))
+        request_id = prepared["request"]["request_id"]
+        claim = service.run(actor, organization_id, lambda tx: alert_weather.claim_refresh(tx, request_id))
+        if not claim["claimed"]:
+            return result(request, {"request_id": request_id, "status": claim["status"], "forecast": claim.get("response"),
+                                    "replayed": True})
+        try:
+            value = for_station(prepared["station"], service.weather_provider, prepared["proof"], horizon_hours=24)
+        except Exception:
+            value = {"state": "ERROR", "reason_code": "WEATHER_PROVIDER_ERROR", "items": []}
+        # 身份、范围、绑定版本及坐标必须在transport之后重验，网络不占数据库事务锁。
+        actor = service.context(request, organization_id, True)
+        data = service.run(actor, organization_id, lambda tx: alert_weather.finish_refresh(tx, request_id, value))
+        return result(request, {**data, "replayed": False})
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather-forecast")
+    def rule_weather_forecast(request: Request, organization_id: UUID, station_id: UUID, horizon_hours: int = 24):
+        return run(request, organization_id, lambda tx: alert_rule_center.forecast(tx, station_id, horizon_hours))
+
+    @router.get(ORG_PATH + "/species-alert-standards")
+    def species_standards(request: Request, organization_id: UUID):
+        return run(request, organization_id, species_alerts.catalog)
+
+    @router.put(ORG_PATH + "/species-alert-standards")
+    def species_standards_save(request: Request, organization_id: UUID, body: species_alerts.StandardsSave):
+        return run(request, organization_id, lambda tx: species_alerts.save_catalog(tx, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/species-stage-changes")
+    def species_stage_read(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: species_alerts.stage_read(tx, unit_id))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/species-stage-changes")
+    def species_stage_save(
+        request: Request, organization_id: UUID, unit_id: UUID, body: stage_timeline.StageChangesSave
+    ):
+        return run(
+            request, organization_id, lambda tx: species_alerts.save_stage_changes(tx, unit_id, body), True
+        )
+
+    @router.get(ORG_PATH + "/species-alert-standards/history")
+    def species_standards_history(request: Request, organization_id: UUID):
+        return run(request, organization_id, species_alerts.history)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/species-alerts")
+    def species_protection(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: species_alerts.read(tx, unit_id))
+
+    @router.put(ORG_PATH + "/units/{unit_id}/species-alerts")
+    def species_protection_save(request: Request, organization_id: UUID, unit_id: UUID,
+                                body: species_alerts.ProtectionSave):
+        return run(request, organization_id, lambda tx: species_alerts.save(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/species-alerts/history")
+    def species_protection_history(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: species_alerts.history(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-rules")
+    def alert_rules(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: {
+            **pond_alerts.rules(tx, unit_id), "channels": {"screen": "AVAILABLE", "miniapp":
+                "AVAILABLE" if service.alert_notification_provider else "CONFIGURATION_REQUIRED"}})
+
+    @router.put(ORG_PATH + "/units/{unit_id}/alert-rules")
+    def alert_rules_save(request: Request, organization_id: UUID, unit_id: UUID,
+                         body: pond_alerts.AlertRulesSave):
+        return run(request, organization_id, lambda tx: pond_alerts.save_rules(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/alert-notifications/config")
+    def alert_notification_config(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: alert_notifications.read_config(
+            tx, service.alert_notification_provider))
+
+    @router.post(ORG_PATH + "/alert-notifications/subscriptions")
+    def alert_subscription(request: Request, organization_id: UUID, body: alert_notifications.SubscriptionSave):
+        return run(request, organization_id, lambda tx: alert_notifications.save_subscription(
+            tx, body, service.alert_notification_provider), True, 201)
+
+    @router.get(ORG_PATH + "/overview-settings")
+    def overview_settings_get(request: Request, organization_id: UUID):
+        return run(request, organization_id, overview.settings)
+
+    @router.put(ORG_PATH + "/overview-settings")
+    def overview_settings_put(request: Request, organization_id: UUID, body: overview.OverviewSettings):
+        return run(request, organization_id, lambda tx: overview.save_settings(tx, body), True)
+
+    @router.get(ORG_PATH + "/responsibility-resources")
+    def responsibility_resources(request: Request, organization_id: UUID):
+        return run(request, organization_id, overview.responsibility_resources)
+
+    @router.get(ORG_PATH + "/members/{membership_id}/responsibilities")
+    def responsibilities_get(request: Request, organization_id: UUID, membership_id: UUID):
+        return run(
+            request, organization_id, lambda tx: overview.unit_list(tx, "responsibilities", membership_id)
+        )
+
+    @router.put(ORG_PATH + "/members/{membership_id}/responsibilities")
+    def responsibilities_put(
+        request: Request, organization_id: UUID, membership_id: UUID, body: overview.UnitList
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: overview.save_list(tx, "responsibilities", body, membership_id),
+            True,
+        )
+
+    @router.get(ORG_PATH + "/me/follows")
+    def follows_get(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: overview.unit_list(tx, "follows"))
+
+    @router.put(ORG_PATH + "/me/follows")
+    def follows_put(request: Request, organization_id: UUID, body: overview.UnitList):
+        return run(request, organization_id, lambda tx: overview.save_list(tx, "follows", body), True)
+
+    @router.post("/auth/local-session")
+    def local_session(request: Request, body: LocalSession):
+        return result(request, service.local_session(request, body.profile))
+
+    @router.post("/auth/wechat")
+    def wechat(request: Request, body: WechatLogin):
+        if service.wechat_code_exchange is None:
+            fail("WECHAT_AUTH_UNAVAILABLE", "真实微信登录尚未配置", 503)
+        identity = service.wechat_code_exchange(body.code)
+        if not isinstance(identity, dict) or not identity.get("appid") or not identity.get("openid"):
+            fail("AUTH_REQUIRED", "微信服务端身份交换失败", 401)
+        user_id = service.repository.wechat_user(identity)
+        return result(request, service.repository.session(user_id))
+
+    @router.post("/auth/company-context")
+    def company_context(request: Request, body: CompanyContext):
+        actor = service.context(request, write=True)
+        if actor.get("admin_user_id"):
+            # 后台仅切换经过原IAM核验的业务上下文，不签发可绕过IAM范围的农户令牌。
+            actor = service.context(request, body.organization_id, True)
+            user = service.run(
+                actor,
+                body.organization_id,
+                lambda tx: tx.one(
+                    "SELECT user_id,display_name,version FROM farm.business_users WHERE user_id=%s",
+                    (tx.actor,),
+                ),
+            )
+            return result(
+                request,
+                {
+                    "user": user,
+                    "organization_id": body.organization_id,
+                    "scope_kind": "COMPANY",
+                    "token_type": "IAM_COOKIE",
+                },
+            )
+        return result(request, service.repository.session(actor["user_id"], body.organization_id))
+
+    @router.post("/auth/refresh")
+    def refresh(request: Request):
+        actor = service.context(request, write=True)
+        if not actor.get("session_id"):
+            fail("AUTH_REQUIRED", "后台会话使用原IAM续期", 401)
+        service.run(
+            actor,
+            actor.get("organization_id"),
+            lambda tx: (
+                tx.execute(
+                    "UPDATE farm.app_sessions SET revoked_at=now() WHERE session_id=%s",
+                    (actor["session_id"],),
+                )
+                and {}
+            ),
+        )
+        return result(
+            request,
+            service.repository.session(actor["user_id"], actor.get("organization_id"), actor["family_id"]),
+        )
+
+    @router.post("/auth/logout")
+    def logout(request: Request):
+        actor = service.context(request, write=True)
+        if actor.get("session_id"):
+            service.run(
+                actor,
+                actor.get("organization_id"),
+                lambda tx: (
+                    tx.execute(
+                        "UPDATE farm.app_sessions SET revoked_at=now() WHERE family_id=%s AND user_id=%s",
+                        (actor["family_id"], actor["user_id"]),
+                    )
+                    and {}
+                ),
+            )
+        return result(request, {"logged_out": True})
+
+    @router.get("/me")
+    def me(request: Request):
+        return run(
+            request,
+            None,
+            lambda tx: tx.one(
+                "SELECT user_id,display_name,version FROM farm.business_users WHERE user_id=%s", (tx.actor,)
+            ),
+        )
+
+    @router.patch("/me")
+    def me_patch(request: Request, body: m.ProfilePatch):
+        def apply(tx):
+            def update():
+                user = tx.one(
+                    """UPDATE farm.business_users SET display_name=%s,version=version+1 WHERE user_id=%s AND
+version=%s RETURNING user_id,display_name,version""",
+                    (body.display_name, tx.actor, body.expected_version),
+                )
+                if not user:
+                    fail("VERSION_CONFLICT", "本人资料已有新版", 409)
+                return user
+
+            return tx.command("me", body, update, True)
+
+        return run(request, None, apply, True)
+
+    @router.get("/companies/public-search")
+    def companies_search(request: Request, q: str = ""):
+        return run(
+            request,
+            None,
+            lambda tx: items(
+                tx.page(
+                    """SELECT d.organization_id,o.name,d.public_summary FROM farm.company_directory_settings d JOIN
+ iot.organizations o USING(organization_id) WHERE d.public_join_enabled AND
+o.status='ACTIVE' AND o.name ILIKE %s ORDER BY o.name LIMIT 200""",
+                    ("%" + q[:100] + "%",),
+                )
+            ),
+        )
+
+    @router.get("/me/companies")
+    def my_companies(request: Request):
+        actor = service.context(request)
+
+        def get(tx):
+            if actor.get("platform_super_admin"):
+                return items(
+                    tx.page(
+                        """SELECT organization_id,name,'PLATFORM_SUPER_ADMIN'::text AS role_code,'ALL_COMPANY'::text AS
+ scope_mode FROM iot.organizations ORDER BY name"""
+                    )
+                )
+            orgs = actor.get("iam_organizations")
+            return items(
+                tx.page(
+                    """SELECT m.organization_id,o.name,m.role_code,m.scope_mode FROM farm.company_memberships m
+JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status='ACTIVE' AND
+ (%s::uuid[] IS NULL OR m.organization_id=ANY(%s::uuid[]))
+ UNION ALL SELECT o.organization_id,o.name,'PERMISSION_OWNER'::text,'SCOPED'::text FROM iot.organizations o
+ WHERE o.organization_id=ANY(farm.current_admin_permission_company_ids())
+ AND (%s::uuid[] IS NULL OR o.organization_id=ANY(%s::uuid[]))
+ AND NOT EXISTS(SELECT 1 FROM farm.company_memberships m WHERE m.user_id=%s AND m.organization_id=o.organization_id AND m.status='ACTIVE')
+ ORDER BY name""",
+                    (tx.actor, orgs, orgs, orgs, orgs, tx.actor),
+                )
+            )
+
+        def operation(tx):
+            tx.pagination = (
+                signing_key,
+                request.query_params.get("cursor"),
+                request.query_params.get("limit"),
+                {},
+            )
+            return get(tx)
+
+        return result(request, service.run(actor, None, operation))
+
+    @router.post("/companies/{organization_id}/join-requests")
+    def join(request: Request, organization_id: UUID, body: m.JoinRequest):
+        def apply(tx):
+            def create():
+                directory = tx.one(
+                    "SELECT * FROM farm.company_directory_settings WHERE organization_id=%s AND public_join_enabled",
+                    (organization_id,),
+                )
+                if not directory:
+                    fail()
+                old = tx.one(
+                    """SELECT * FROM farm.company_join_requests WHERE organization_id=%s AND user_id=%s AND
+status='PENDING'""",
+                    (organization_id, tx.actor),
+                )
+                return old or tx.insert(
+                    "company_join_requests",
+                    {"organization_id": organization_id, "user_id": tx.actor, "note": body.note},
+                )
+
+            return tx.command(f"join:{organization_id}", body, create, True)
+
+        return run(request, None, apply, True, 201)
+
+    @router.get("/me/join-requests")
+    def joins(request: Request):
+        return run(
+            request,
+            None,
+            lambda tx: items(
+                tx.page(
+                    "SELECT * FROM farm.company_join_requests WHERE user_id=%s ORDER BY created_at DESC LIMIT 200",
+                    (tx.actor,),
+                )
+            ),
+        )
+
+    @router.post("/me/join-requests/{request_id}/withdraw")
+    def withdraw(request: Request, request_id: UUID, body: m.Void):
+        def apply(tx):
+            def update():
+                row = tx.one(
+                    """UPDATE farm.company_join_requests SET status='WITHDRAWN',version=version+1 WHERE
+request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
+                    (request_id, tx.actor, body.expected_version),
+                )
+                if not row:
+                    fail("VERSION_CONFLICT", "申请已处理或版本变化", 409)
+                return row
+
+            return tx.command(f"withdraw:{request_id}", body, update, True)
+
+        return run(request, None, apply, True)
+
+    @router.get(ORG_PATH + "/bootstrap")
+    def bootstrap(request: Request, organization_id: UUID):
+        return run(request, organization_id, service.bootstrap)
+
+    def catalog_get(kind):
+        def endpoint(request: Request, organization_id: UUID):
+            return run(request, organization_id, lambda tx: items(service.catalog(tx, kind, paginated=True)))
+
+        return endpoint
+
+    def catalog_post(kind, model):
+        def endpoint(request: Request, organization_id: UUID, body):
+            return run(request, organization_id, lambda tx: service.create_catalog(tx, kind, body), True, 201)
+
+        endpoint.__annotations__["body"] = model
+        return endpoint
+
+    for kind, model in [
+        ("groups", m.GroupCreate),
+        ("units", m.UnitCreate),
+        ("warehouses", m.WarehouseCreate),
+        ("species", m.SpeciesCreate),
+        ("feed-products", m.FeedProductCreate),
+        ("feed-lots", m.FeedLotCreate),
+        ("templates", m.TemplateCreate),
+    ]:
+        internal = kind.replace("-", "_")
+        router.add_api_route(
+            ORG_PATH + "/" + kind, catalog_get(internal), methods=["GET"], name=f"farm_{internal}_get"
+        )
+        router.add_api_route(
+            ORG_PATH + "/" + kind,
+            catalog_post(internal, model),
+            methods=["POST"],
+            name=f"farm_{internal}_create",
+        )
+    router.add_api_route(ORG_PATH + "/stations", catalog_get("stations"), methods=["GET"])
+
+    @router.get(ORG_PATH + "/units/{unit_id}")
+    def unit_profile(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: unit_profiles.detail(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
+    def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: unit_profiles.history(tx, unit_id))
+
+    @router.patch(ORG_PATH + "/units/{unit_id}")
+    def unit_profile_patch(
+        request: Request, organization_id: UUID, unit_id: UUID, body: unit_profiles.UnitPatch
+    ):
+        return run(request, organization_id, lambda tx: unit_profiles.patch(tx, unit_id, body), True)
+
+    def metadata_patch(kind, table, id_column):
+        def endpoint(request: Request, organization_id: UUID, resource_id: UUID, body: m.MetadataPatch):
+            def apply(tx):
+                tx.require(
+                    {
+                        "management_groups": "structure.group.update",
+                        "production_units": "structure.unit.update",
+                        "warehouses": "inventory.purchase",
+                        "species": "species.update",
+                        "feed_products": "inventory.purchase",
+                    }[table]
+                )
+                if kind:
+                    tx.resource(kind, resource_id)
+
+                def update():
+                    row = tx.one(
+                        f"UPDATE farm.{table} SET name=coalesce(%s,name),status=coalesce(%s,status),version=version+1 WHERE organization_id=%s AND {id_column}=%s AND version=%s RETURNING *",
+                        (body.name, body.status, tx.org, resource_id, body.expected_version),
+                    )
+                    if not row:
+                        fail("VERSION_CONFLICT", "档案已有新版或不存在", 409)
+                    return row
+
+                return tx.command(f"patch:{table}:{resource_id}", body, update)
+
+            return run(request, organization_id, apply, True)
+
+        return endpoint
+
+    for path, kind, table, col in [
+        ("groups", "group", "management_groups", "group_id"),
+        ("warehouses", "warehouse", "warehouses", "warehouse_id"),
+        ("species", None, "species", "species_id"),
+        ("feed-products", None, "feed_products", "product_id"),
+    ]:
+        router.add_api_route(
+            ORG_PATH + "/" + path + "/{resource_id}", metadata_patch(kind, table, col), methods=["PATCH"]
+        )
+
+    @router.get(ORG_PATH + "/join-requests")
+    def admin_joins(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.require("members.join_review")
+            tx.admin()
+            return items(
+                tx.page(
+                    """SELECT q.*,farm.current_company_join_request_display_name(q.request_id) AS display_name
+                    FROM farm.company_join_requests q WHERE q.organization_id=%s
+                    ORDER BY q.created_at DESC LIMIT 200""",
+                    (tx.org,),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.post(ORG_PATH + "/join-requests/{request_id}/decision")
+    def decide(request: Request, organization_id: UUID, request_id: UUID, body: m.JoinDecision):
+        def apply(tx):
+            tx.require("members.join_review")
+            tx.admin()
+
+            def update():
+                member_lifecycle.lock_company(tx)
+                row = tx.one(
+                    """UPDATE farm.company_join_requests SET
+status=%s,decided_by=%s,decided_at=now(),decision_note=%s,version=version+1 WHERE
+organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNING *""",
+                    (body.decision, tx.actor, body.reason, tx.org, request_id, body.expected_version),
+                )
+                if not row:
+                    fail("VERSION_CONFLICT", "申请已有新状态", 409)
+                if body.decision == "APPROVED":
+                    approved_member = member_lifecycle.approve(tx, row["user_id"], body)
+                    return {**row, "membership_id": approved_member["membership_id"]}
+                return row
+
+            return tx.command(f"decide:{request_id}", body, update)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/members")
+    def members(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.admin()
+            return items(
+                tx.page(
+                    """SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
+                    CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
+                    ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m JOIN farm.business_users u
+USING(user_id) WHERE m.organization_id=%s ORDER BY m.joined_at""",
+                    (tx.org,),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/members/{membership_id}")
+    def member_get(request: Request, organization_id: UUID, membership_id: UUID):
+        def get(tx):
+            tx.require("members.read")
+            tx.admin()
+            row = tx.one(
+                """SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
+                    CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
+                    ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m
+                    JOIN farm.business_users u USING(user_id)
+                    WHERE m.organization_id=%s AND m.membership_id=%s""",
+                (tx.org, membership_id),
+            )
+            if not row:
+                fail()
+            return row
+
+        return run(request, organization_id, get)
+
+    @router.patch(ORG_PATH + "/members/{membership_id}")
+    def member_patch(request: Request, organization_id: UUID, membership_id: UUID, body: m.MemberPatch):
+        def apply(tx):
+            tx.require("members.update")
+            tx.admin()
+
+            return tx.command(
+                f"member:{membership_id}", body, lambda: member_lifecycle.patch(tx, membership_id, body)
+            )
+
+        return run(request, organization_id, apply, True)
+
+    @router.post(ORG_PATH + "/members/from-admin")
+    def member_from_admin(request: Request, organization_id: UUID, body: m.MemberFromAdmin):
+        def apply(tx):
+            tx.require("members.update")
+
+            def create():
+                value = tx.one(
+                    "SELECT farm.add_current_company_admin_member(%s,%s,%s) AS value",
+                    (body.admin_user_id, body.role_code, body.scope_mode),
+                )["value"]
+                if value.get("error"):
+                    code = value["error"]
+                    fail(
+                        code,
+                        "目标不是本公司可纳入的有效IAM员工，或已有成员关系；已有成员请使用版本化成员编辑",
+                        403 if code == "SCOPE_FORBIDDEN" else 409,
+                    )
+                return value
+
+            return tx.command("members-from-admin", body, create)
+
+        return run(request, organization_id, apply, True, 201)
+
+    @router.get(ORG_PATH + "/members/{membership_id}/scopes")
+    def member_scopes(request: Request, organization_id: UUID, membership_id: UUID):
+        def get(tx):
+            tx.admin()
+            return items(
+                tx.all(
+                    """SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND
+(valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)""",
+                    (tx.org, membership_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.put(ORG_PATH + "/members/{membership_id}/scopes")
+    def set_scopes(request: Request, organization_id: UUID, membership_id: UUID, body: m.ScopesSet):
+        def apply(tx):
+            tx.require("members.scope_manage")
+            tx.admin()
+
+            def update():
+                prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+                member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
+                member = tx.one(
+                    """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
+membership_id=%s AND version=%s RETURNING *""",
+                    (tx.org, membership_id, body.expected_version),
+                )
+                if not member:
+                    fail("VERSION_CONFLICT", "成员范围已有新版本", 409)
+                current = tx.all(
+                    "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from) FOR UPDATE",
+                    (tx.org, membership_id),
+                )
+
+                def resource_key(value):
+                    return next(
+                        (kind, str(value[kind + "_id"]))
+                        for kind in ["station", "group", "unit", "warehouse"]
+                        if value.get(kind + "_id")
+                    )
+
+                existing = {}
+                for value in current:
+                    existing.setdefault(resource_key(value), []).append(value)
+                keep = []
+                new = []
+                for scope in body.scopes:
+                    values = scope.model_dump()
+                    kind, identifier = resource_key(values)
+                    table = {
+                        "station": "iot.stations",
+                        "group": "farm.management_groups",
+                        "unit": "farm.production_units",
+                        "warehouse": "farm.warehouses",
+                    }[kind]
+                    if not tx.one(
+                        f"SELECT 1 FROM {table} WHERE organization_id=%s AND {kind}_id=%s",
+                        (tx.org, identifier),
+                    ):
+                        fail()
+                    previous = existing.get((kind, identifier), [])
+                    if len(previous) > 1 and not ({"valid_from", "valid_until"} & scope.model_fields_set):
+                        fail("VERSION_CONFLICT", "同一资源存在多段授权计划，请逐项核对时间后保存", 409)
+                    if len(previous) == 1 and not ({"valid_from", "valid_until"} & scope.model_fields_set):
+                        keep.append(previous[0]["scope_id"])
+                        continue
+                    if "valid_from" not in scope.model_fields_set and previous:
+                        values["valid_from"] = previous[0]["valid_from"]
+                    unchanged = next(
+                        (
+                            old
+                            for old in previous
+                            if old["valid_from"] == values["valid_from"]
+                            and old["valid_until"] == values["valid_until"]
+                        ),
+                        None,
+                    )
+                    if unchanged:
+                        keep.append(unchanged["scope_id"])
+                        continue
+                    if values["valid_from"] is None:
+                        values.pop("valid_from")
+                    new.append(values)
+                tx.execute(
+                    "UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from) WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND NOT(scope_id=ANY(%s::uuid[]))",
+                    (tx.org, membership_id, keep),
+                )
+                for values in new:
+                    tx.insert(
+                        "member_scopes",
+                        {
+                            "organization_id": tx.org,
+                            "membership_id": membership_id,
+                            "granted_by": tx.actor,
+                            **values,
+                        },
+                    )
+                pond_changed = any(resource_key(scope)[0] != "warehouse" for scope in new) or any(
+                    scope["scope_id"] not in keep and resource_key(scope)[0] != "warehouse"
+                    for scope in current
+                )
+                if member["scope_mode"] == "SCOPED" and pond_changed:
+                    tx.execute(
+                        """UPDATE farm.company_memberships SET pond_scope_confirmed_at=now()
+                        WHERE organization_id=%s AND membership_id=%s""",
+                        (tx.org, membership_id),
+                    )
+                return {
+                    "membership_id": membership_id,
+                    "version": member["version"],
+                    "applied_scopes": [
+                        scope.model_dump(mode="json", exclude_unset=True) for scope in body.scopes
+                    ],
+                    "scopes": tx.all(
+                        "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)",
+                        (tx.org, membership_id),
+                    ),
+                }
+
+            return tx.command(f"scopes:{membership_id}", body, update)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/permission-resources")
+    def permission_resources(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.require("members.scope_manage")
+            result = {}
+            for key, query in {
+                "stations": "SELECT station_id,name,status FROM iot.stations WHERE organization_id=%s ORDER BY name,station_id LIMIT 10001",
+                "groups": "SELECT group_id,station_id,name,status FROM farm.management_groups WHERE organization_id=%s ORDER BY name,group_id LIMIT 10001",
+                "units": "SELECT unit_id,group_id,station_id,unit_type,name,status FROM farm.production_units WHERE organization_id=%s ORDER BY name,unit_id LIMIT 10001",
+                "warehouses": "SELECT warehouse_id,station_id,warehouse_type,name,status FROM farm.warehouses WHERE organization_id=%s ORDER BY name,warehouse_id LIMIT 10001",
+            }.items():
+                values = tx.all(query, (tx.org,))
+                if len(values) > 10000:
+                    fail("DIRECTORY_TOO_LARGE", "公司授权目录超过一次操作上限", 422)
+                result[key] = values
+            return result
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/permissions")
+    def permission_catalog(request: Request, organization_id: UUID):
+        from .permissions import PERMISSION_CATALOG
+
+        return run(request, organization_id, lambda tx: items(PERMISSION_CATALOG))
+
+    def member_permissions(tx, membership_id):
+        tx.require("members.permission_manage")
+        from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
+
+        member = tx.one(
+            "SELECT * FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
+            (tx.org, membership_id),
+        )
+        if not member:
+            fail()
+        grants = tx.all(
+            """SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE
+organization_id=%s AND membership_id=%s ORDER BY permission_code""",
+            (tx.org, membership_id),
+        )
+        allowed = baseline(member["role_code"])
+        for grant in grants:
+            if grant["permission_code"] in OWNER_ONLY:
+                continue
+            if grant["allowed"]:
+                allowed.add(grant["permission_code"])
+            else:
+                allowed.discard(grant["permission_code"])
+        if tx.one("SELECT to_regprocedure('farm.current_company_member_is_permission_owner(uuid)') AS fn")[
+            "fn"
+        ]:
+            owner = bool(
+                tx.one(
+                    "SELECT farm.current_company_member_is_permission_owner(%s) AS allowed", (membership_id,)
+                )["allowed"]
+            )
+        else:
+            owner = str(member["user_id"]) == str(tx.actor) and tx.is_company_permission_owner()
+        if owner:
+            allowed.update(PERMISSION_CODES)
+        else:
+            allowed.difference_update(OWNER_ONLY)
+        return {
+            "membership_id": membership_id,
+            "version": member["version"],
+            "grants": grants,
+            "effective_permissions": sorted(allowed),
+            "is_company_permission_owner": owner,
+        }
+
+    @router.get(ORG_PATH + "/members/{membership_id}/permissions")
+    def member_permission_get(request: Request, organization_id: UUID, membership_id: UUID):
+        return run(request, organization_id, lambda tx: member_permissions(tx, membership_id))
+
+    @router.put(ORG_PATH + "/members/{membership_id}/permissions")
+    def member_permission_set(
+        request: Request, organization_id: UUID, membership_id: UUID, body: m.PermissionsSet
+    ):
+        def apply(tx):
+            tx.require("members.permission_manage")
+            if not tx.is_company_permission_owner():
+                fail("SCOPE_FORBIDDEN", "仅本公司最高权限负责人可管理成员功能权限", 403)
+
+            def update():
+                prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+                member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
+                previous = member_permissions(tx, membership_id)
+                member = tx.one(
+                    """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
+membership_id=%s AND version=%s RETURNING *""",
+                    (tx.org, membership_id, body.expected_version),
+                )
+                if not member:
+                    fail("VERSION_CONFLICT", "成员权限已有新版本", 409)
+                from .permissions import OWNER_ONLY
+
+                if any(grant.permission_code in OWNER_ONLY for grant in body.grants):
+                    fail(
+                        "VALIDATION_FAILED",
+                        "最高权限管理资格由中央公司负责人绑定决定，不能用普通功能授权转授或取消",
+                        422,
+                    )
+                tx.execute(
+                    "DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
+                    (tx.org, membership_id),
+                )
+                grants = [g.model_dump() for g in body.grants]
+                for grant in grants:
+                    tx.insert(
+                        "member_permission_overrides",
+                        {
+                            "organization_id": tx.org,
+                            "membership_id": membership_id,
+                            "updated_by": tx.actor,
+                            **grant,
+                        },
+                    )
+                tx.insert(
+                    "member_permission_audits",
+                    {
+                        "organization_id": tx.org,
+                        "membership_id": membership_id,
+                        "actor_id": tx.actor,
+                        "member_version": member["version"],
+                        "previous_grants": Jsonb(previous["grants"]),
+                        "new_grants": Jsonb(grants),
+                    },
+                )
+                return member_permissions(tx, membership_id)
+
+            return tx.command(f"permissions:{membership_id}", body, update)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/reviewers")
+    def reviewers(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.admin()
+            return items(
+                tx.all(
+                    """SELECT * FROM farm.company_reviewers WHERE organization_id=%s AND (valid_until IS NULL OR
+valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)""",
+                    (tx.org,),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.put(ORG_PATH + "/reviewers")
+    def set_reviewers(request: Request, organization_id: UUID, body: m.ReviewersSet):
+        def apply(tx):
+            tx.require("members.reviewer_manage")
+            tx.admin()
+
+            def update():
+                member_lifecycle.lock_company(tx)
+                for user in body.user_ids:
+                    if not tx.one(
+                        """SELECT 1 FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s AND
+status='ACTIVE'""",
+                        (tx.org, user),
+                    ):
+                        fail()
+                tx.execute(
+                    """UPDATE farm.company_reviewers SET valid_until=greatest(now(),valid_from)
+                    WHERE organization_id=%s AND (valid_until IS NULL OR valid_until>now())
+                    AND (valid_until IS NULL OR valid_until>valid_from)""",
+                    (tx.org,),
+                )
+                for user in body.user_ids:
+                    tx.insert(
+                        "company_reviewers",
+                        {"organization_id": tx.org, "user_id": user, "assigned_by": tx.actor},
+                    )
+                return {"user_ids": body.user_ids}
+
+            return tx.command("reviewers", body, update)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/directory-settings")
+    def directory(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.admin()
+            return tx.one(
+                "SELECT * FROM farm.company_directory_settings WHERE organization_id=%s", (tx.org,)
+            ) or {
+                "organization_id": tx.org,
+                "public_join_enabled": False,
+                "public_summary": None,
+                "version": 1,
+            }
+
+        return run(request, organization_id, get)
+
+    @router.patch(ORG_PATH + "/directory-settings")
+    def set_directory(request: Request, organization_id: UUID, body: m.DirectoryPatch):
+        def apply(tx):
+            tx.require("company.directory.update")
+            tx.admin()
+
+            def update():
+                tx.execute(
+                    """INSERT INTO farm.company_directory_settings(organization_id,public_join_enabled)
+VALUES(%s,false) ON CONFLICT(organization_id) DO NOTHING""",
+                    (tx.org,),
+                )
+                row = tx.one(
+                    """UPDATE farm.company_directory_settings SET
+public_join_enabled=%s,public_summary=%s,updated_by=%s,version=version+1 WHERE
+organization_id=%s AND version=%s RETURNING *""",
+                    (body.public_join_enabled, body.public_summary, tx.actor, tx.org, body.expected_version),
+                )
+                if not row:
+                    fail("VERSION_CONFLICT", "公开申请设置已有新版", 409)
+                return row
+
+            return tx.command("directory", body, update)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/stations/{station_id}/settings")
+    def site_settings(request: Request, organization_id: UUID, station_id: UUID):
+        def get(tx):
+            tx.resource("station", station_id)
+            return tx.one(
+                "SELECT * FROM farm.site_settings WHERE organization_id=%s AND station_id=%s",
+                (tx.org, station_id),
+            ) or {
+                "station_id": station_id,
+                "organization_id": tx.org,
+                "version": 0,
+                "business_timezone": None,
+            }
+
+        return run(request, organization_id, get)
+
+    @router.put(ORG_PATH + "/stations/{station_id}/settings")
+    def site_settings_put(request: Request, organization_id: UUID, station_id: UUID, body: m.SiteSettingsSet):
+        def operation(tx):
+            tx.require("structure.station.configure")
+            tx.resource("station", station_id)
+
+            def update():
+                old = tx.one(
+                    "SELECT * FROM farm.site_settings WHERE organization_id=%s AND station_id=%s FOR UPDATE",
+                    (tx.org, station_id),
+                )
+                if (old["version"] if old else 0) != body.expected_version:
+                    fail("VERSION_CONFLICT", "基地业务时区已有新版本", 409)
+                if old:
+                    row = tx.one(
+                        """UPDATE farm.site_settings SET business_timezone=%s,version=version+1 WHERE station_id=%s
+RETURNING *""",
+                        (body.business_timezone, station_id),
+                    )
+                else:
+                    row = tx.insert(
+                        "site_settings",
+                        {
+                            "organization_id": tx.org,
+                            "station_id": station_id,
+                            "business_timezone": body.business_timezone,
+                            "farm_enabled_at": datetime.now(UTC),
+                        },
+                    )
+                return {**row, "historical_business_dates_recomputed": False}
+
+            return tx.command(f"site-settings:{station_id}", body, update)
+
+        return run(request, organization_id, operation, True)
+
+    @router.post(ORG_PATH + "/structure/preview")
+    def structure_preview(request: Request, organization_id: UUID, body: m.StructurePreview):
+        from .structure import preview
+
+        return run(request, organization_id, lambda tx: preview(tx, body), True)
+
+    @router.post(ORG_PATH + "/structure/apply")
+    def structure_apply(request: Request, organization_id: UUID, body: m.StructureApply):
+        from .structure import apply
+
+        return run(request, organization_id, lambda tx: apply(tx, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/source-intakes")
+    def source_intakes(
+        request: Request,
+        organization_id: UUID,
+        unit_id: UUID,
+        occurred_at: datetime,
+        cycle_id: UUID | None = None,
+    ):
+        return run(
+            request, organization_id, lambda tx: formulas.source_preview(tx, unit_id, occurred_at, cycle_id)
+        )
+
+    @router.post(ORG_PATH + "/units/{unit_id}/group-moves")
+    def move_unit_group(
+        request: Request, organization_id: UUID, unit_id: UUID, body: structure_move.UnitGroupMove
+    ):
+        return run(request, organization_id, lambda tx: structure_move.move(tx, unit_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/group-moves")
+    def unit_group_history(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: items(structure_move.history(tx, unit_id)))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/workspace")
+    def workspace(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: service.workspace(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/cycles")
+    def cycles(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.resource("unit", unit_id)
+            rows = tx.page(
+                "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s "
+                "ORDER BY opened_at DESC",
+                (tx.org, unit_id),
+            )
+            from . import cycle_lifecycle
+
+            events = cycle_lifecycle.read_events(tx, cycle_ids=[row["cycle_id"] for row in rows])
+            for row in rows:
+                row["lifecycle_events"] = [event for event in events if event["cycle_id"] == row["cycle_id"]]
+            return items(rows)
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/daily-totals")
+    def daily(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: items(service.daily(tx, unit_id)))
+
+    @router.post(ORG_PATH + "/production/events")
+    def post_event(request: Request, organization_id: UUID, body: m.ProductionEvent):
+        return run(
+            request,
+            organization_id,
+            lambda tx: tx.command("production/events", body, lambda: production.post(tx, body)),
+            True,
+            201,
+        )
+
+    @router.get(ORG_PATH + "/production/events")
+    def events(
+        request: Request, organization_id: UUID, unit_id: UUID | None = None, event_type: str | None = None
+    ):
+        def get(tx):
+            scope, params = tx.scope_sql("unit", "u")
+            primary_scope, primary_params = tx.scope_sql("unit", "primary_u")
+            return items(
+                tx.page(
+                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AS unit_id,primary_u.name AS unit_name,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
+                FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=r.revision_id
+                LEFT JOIN farm.production_units primary_u ON primary_u.unit_id=coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AND primary_u.organization_id=b.organization_id AND ({primary_scope})
+                JOIN farm.production_record_locations l ON l.revision_id=r.revision_id
+                JOIN farm.production_units u ON u.unit_id=l.unit_id WHERE b.organization_id=%s AND ({scope})
+                AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::text IS NULL OR e.event_type=%s) ORDER BY r.occurred_at DESC LIMIT 200""",
+                    (*primary_params, tx.org, *params, unit_id, unit_id, event_type, event_type),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    def production_unit_options(tx, permission):
+        tx.membership()
+        tx.require(permission)
+        scope, params = tx.scope_sql("unit", "u")
+        rows = tx.page(
+            f"""SELECT u.unit_id,u.name,u.station_id,s.name AS station_name,u.group_id,
+                g.name AS group_name,u.unit_type,u.status,t.business_timezone
+            FROM farm.production_units u
+            JOIN iot.stations s ON s.station_id=u.station_id AND s.organization_id=u.organization_id
+            JOIN farm.management_groups g ON g.group_id=u.group_id AND g.organization_id=u.organization_id
+            LEFT JOIN farm.site_settings t ON t.station_id=u.station_id
+                AND t.organization_id=u.organization_id
+            WHERE u.organization_id=%s AND ({scope}) ORDER BY u.unit_id""",
+            (tx.org, *params), id_key="unit_id",
+        )
+        required = {"unit_id", "name", "station_id", "station_name", "group_id", "group_name",
+                    "unit_type", "status", "business_timezone"}
+        mandatory = required - {"business_timezone"}
+        if any(set(row) != required or any(row[name] is None for name in mandatory) for row in rows):
+            fail("RESPONSE_INVALID", "作业塘口目录未完整读取，请重试", 503)
+        return items(rows)
+
+    @router.get(ORG_PATH + "/production/feed-unit-options")
+    def feed_unit_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: production_unit_options(tx, "production.feed"))
+
+    @router.get(ORG_PATH + "/production/supplement-unit-options")
+    def supplement_unit_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: production_unit_options(tx, "production.supplement"))
+
+    @router.get(ORG_PATH + "/production/supplement-options")
+    def supplement_options(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("production.supplement")
+            unit = tx.resource("unit", unit_id)
+            cycles = tx.all(
+                """SELECT cycle_id,unit_id,station_id,state,opened_at,closed_at FROM farm.unit_cycles
+                WHERE organization_id=%s AND unit_id=%s AND state<>'VOIDED' ORDER BY opened_at DESC""",
+                (tx.org, unit_id),
+            )
+            scope, params = tx.scope_sql("unit", "u")
+            rows = tx.page(
+                f"""SELECT p.batch_id,p.station_id,p.species_id,b.batch_code,b.species,
+                    b.start_date,b.end_date,b.status
+                FROM farm.batch_profiles p JOIN iot.production_batches b USING(batch_id)
+                WHERE p.organization_id=%s AND p.station_id=%s AND b.status<>'CANCELLED'
+                AND EXISTS(SELECT 1 FROM farm.cycle_batch_links l JOIN farm.unit_cycles c USING(cycle_id)
+                    JOIN farm.production_units u ON u.unit_id=c.unit_id
+                    WHERE l.organization_id=p.organization_id AND l.batch_id=p.batch_id AND ({scope}))
+                ORDER BY b.start_date DESC,p.batch_id DESC""",
+                (tx.org, unit["station_id"], *params), id_key="batch_id",
+            )
+            required = {
+                "batch_id", "station_id", "species_id", "batch_code", "species", "start_date", "end_date", "status"
+            }
+            if any(
+                set(row) != required or any(row[key] is None for key in required - {"end_date"}) for row in rows
+            ):
+                fail("RESPONSE_INVALID", "补苗原批次目录未完整读取，请重试", 503)
+            return {"unit_id": unit_id, "cycles": cycles, **items(rows)}
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/production/feed-sources")
+    def feed_sources(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("production.feed")
+            tx.resource("unit", unit_id)
+            # 分料沿用交接时的领料版本，不因原领料更正而自动换源。
+            query = """WITH sources AS (
+                SELECT 'ISSUE' AS source_kind,l.line_id AS source_id,l.line_id AS issue_line_id,
+                    l.revision_id AS source_binding_revision_id,NULL::uuid AS allocation_id,
+                    NULL::uuid AS allocation_revision_id,l.lot_id,l.quantity_kg AS source_quantity_kg,r.occurred_at
+                FROM farm.inventory_line_versions l
+                JOIN farm.inventory_documents d ON d.revision_id=l.revision_id
+                    AND d.organization_id=l.organization_id
+                JOIN farm.business_records b ON b.current_revision_id=l.revision_id
+                    AND b.organization_id=l.organization_id
+                JOIN farm.record_revisions r ON r.revision_id=l.revision_id
+                    AND r.organization_id=l.organization_id
+                WHERE l.organization_id=%s AND l.recipient_unit_id=%s AND l.recipient_group_id IS NULL
+                    AND d.document_type='ISSUE' AND r.operation<>'VOID'
+                UNION ALL
+                SELECT 'ALLOCATION',a.allocation_id,a.source_issue_line_id,a.source_binding_revision_id,
+                    a.allocation_id,a.revision_id,a.lot_id,a.quantity_kg,r.occurred_at
+                FROM farm.material_allocations a
+                JOIN farm.business_records b ON b.current_revision_id=a.revision_id
+                    AND b.organization_id=a.organization_id
+                JOIN farm.record_revisions r ON r.revision_id=a.revision_id
+                    AND r.organization_id=a.organization_id
+                JOIN farm.inventory_line_versions l ON l.line_id=a.source_issue_line_id
+                    AND l.revision_id=a.source_binding_revision_id AND l.organization_id=a.organization_id
+                JOIN farm.inventory_documents d ON d.revision_id=l.revision_id
+                    AND d.organization_id=a.organization_id
+                JOIN farm.record_revisions sr ON sr.revision_id=l.revision_id
+                    AND sr.organization_id=a.organization_id
+                WHERE a.organization_id=%s AND a.to_unit_id=%s AND r.operation<>'VOID'
+                    AND d.document_type='ISSUE' AND sr.operation<>'VOID' AND l.lot_id=a.lot_id
+                    AND l.recipient_group_id IS NOT NULL
+            ) SELECT s.*,p.name AS feed_name,p.brand,f.lot_number FROM sources s
+                JOIN farm.feed_lots f ON f.lot_id=s.lot_id AND f.organization_id=%s
+                JOIN farm.feed_products p ON p.product_id=f.product_id
+                    AND p.organization_id=f.organization_id"""
+            params = (tx.org, unit_id, tx.org, unit_id, tx.org)
+            key, limit, binding, after = tx.pagination_state(query, params)
+            keys = [("occurred_at", "timestamptz"), ("source_kind", "text"), ("source_id", "uuid")]
+            values = after.get("values") if after else None
+            if after and (not isinstance(values, list) or len(values) != len(keys)):
+                fail("CURSOR_INVALID", "来源游标无效，请重新读取", 409)
+            predicate = (
+                " WHERE (q.occurred_at,q.source_kind,q.source_id)<(%s::timestamptz,%s::text,%s::uuid)"
+                if after else ""
+            )
+            rows = tx.all(
+                "SELECT * FROM (" + query + ") q" + predicate
+                + " ORDER BY q.occurred_at DESC,q.source_kind DESC,q.source_id DESC LIMIT %s",
+                [*params, *(values or []), limit + 1],
+            )
+            required = {
+                "source_kind", "source_id", "issue_line_id", "source_binding_revision_id", "allocation_id",
+                "allocation_revision_id", "lot_id", "feed_name", "brand", "lot_number", "source_quantity_kg",
+                "occurred_at",
+            }
+            mandatory = required - {"allocation_id", "allocation_revision_id"}
+            if any(set(row) != required or any(row[name] is None for name in mandatory) for row in rows):
+                fail("RESPONSE_INVALID", "投喂来源未完整读取，请重试", 503)
+            return {"unit_id": unit_id, **items(tx.finish_page(rows, keys, key, limit, binding))}
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/batches")
+    def batches(request: Request, organization_id: UUID):
+        def get(tx):
+            scope, params = tx.scope_sql("unit", "u")
+            return items(
+                tx.page(
+                    f"""SELECT DISTINCT p.*,b.batch_code,b.species,b.start_date,b.end_date,b.status,NULL::numeric AS source_quantity
+                FROM farm.batch_profiles p JOIN iot.production_batches b USING(batch_id) JOIN farm.cycle_batch_links l USING(batch_id)
+                JOIN farm.unit_cycles c USING(cycle_id) JOIN farm.production_units u ON u.unit_id=c.unit_id
+                WHERE p.organization_id=%s AND ({scope}) ORDER BY b.start_date DESC LIMIT 200""",
+                    (tx.org, *params),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    def batch_detail(tx, batch_id):
+        scope, params = tx.scope_sql("unit", "u")
+        batch = tx.one(
+            f"""SELECT p.*,b.batch_code,b.species,b.start_date,b.end_date,b.status FROM farm.batch_profiles p JOIN iot.production_batches b USING(batch_id)
+            WHERE p.organization_id=%s AND p.batch_id=%s AND EXISTS(SELECT 1 FROM farm.cycle_batch_links l JOIN farm.unit_cycles c USING(cycle_id)
+            JOIN farm.production_units u ON u.unit_id=c.unit_id WHERE l.batch_id=p.batch_id AND ({scope}))""",
+            (tx.org, batch_id, *params),
+        )
+        if not batch:
+            fail()
+        # 来源图涉及范围必须全部获权，否则不返回其他塘的细节。
+        cycles = tx.all(
+            """SELECT DISTINCT c.* FROM farm.unit_cycles c JOIN farm.cycle_batch_links l USING(cycle_id)
+WHERE l.organization_id=%s AND l.batch_id=%s ORDER BY c.opened_at""",
+            (tx.org, batch_id),
+        )
+        for cycle in cycles:
+            tx.resource("unit", cycle["unit_id"])
+        return {
+            "batch": batch,
+            "cycles": cycles,
+            "edges": tx.all(
+                """SELECT DISTINCT e.*,r.record_id FROM farm.lineage_edges e JOIN farm.record_revisions r ON
+r.revision_id=e.revision_id JOIN farm.cycle_batch_links l ON l.cycle_id=e.from_cycle_id
+WHERE l.organization_id=%s AND l.batch_id=%s ORDER BY e.occurred_at""",
+                (tx.org, batch_id),
+            ),
+            "intakes": tx.all(
+                """SELECT i.*,r.record_id FROM farm.batch_intakes i JOIN farm.production_event_lines l ON
+l.line_id=i.source_line_id JOIN farm.record_revisions r ON r.revision_id=l.revision_id WHERE
+ i.organization_id=%s AND i.batch_id=%s ORDER BY i.arrival_at""",
+                (tx.org, batch_id),
+            ),
+            "lifecycle_events": tx.all(
+                """SELECT e.*,r.record_id AS trigger_record_id FROM farm.batch_lifecycle_events e JOIN
+farm.record_revisions r ON r.revision_id=e.trigger_revision_id WHERE e.organization_id=%s
+AND e.batch_id=%s ORDER BY e.computed_at""",
+                (tx.org, batch_id),
+            ),
+            "source_contexts": tx.all(
+                """SELECT cycle_id,batch_id,basis,interpretation_version,valid_from,valid_until FROM
+farm.cycle_batch_links WHERE organization_id=%s AND batch_id=%s ORDER BY
+interpretation_version,valid_from""",
+                (tx.org, batch_id),
+            ),
+            "source_precision": "UNIT_CYCLE_ONLY",
+        }
+
+    @router.get(ORG_PATH + "/batches/{batch_id}")
+    def batch(request: Request, organization_id: UUID, batch_id: UUID):
+        return run(request, organization_id, lambda tx: batch_detail(tx, batch_id))
+
+    @router.get(ORG_PATH + "/batches/{batch_id}/trace")
+    def trace(request: Request, organization_id: UUID, batch_id: UUID):
+        return run(request, organization_id, lambda tx: batch_detail(tx, batch_id))
+
+    @router.get(ORG_PATH + "/records/{record_id}")
+    def record(request: Request, organization_id: UUID, record_id: UUID):
+        return run(request, organization_id, lambda tx: service.record_detail(tx, record_id))
+
+    @router.get(ORG_PATH + "/records/{record_id}/revisions")
+    def revisions(request: Request, organization_id: UUID, record_id: UUID):
+        def get(tx):
+            record = tx.record(record_id)
+            query = """SELECT r.*,coalesce(c.source_intakes,'[]'::jsonb) AS source_intakes,
+coalesce(c.source_context,'{"state":"NOT_RECORDED"}'::jsonb) AS source_context,
+coalesce(c.calculation_snapshots,'[]'::jsonb) AS calculation_snapshots
+FROM farm.record_revisions r LEFT JOIN farm.reference_calculations c USING(revision_id)
+WHERE r.organization_id=%s AND r.record_id=%s"""
+            key, limit, binding, after = tx.pagination_state(query, (tx.org, record_id))
+            values = after.get("values") if after else None
+            if values is not None and (not isinstance(values, list) or len(values) != 2):
+                fail("CURSOR_INVALID", "版本游标无效", 409)
+            predicate = " AND (r.revision_no,r.revision_id)>(%s::bigint,%s::uuid)" if after else ""
+            rows = tx.all(
+                query + predicate + " ORDER BY r.revision_no,r.revision_id LIMIT %s",
+                [tx.org, record_id, *(values or []), limit + 1],
+            )
+            if record and record.get("record_kind") == "TRANSFER":
+                from . import cycle_lifecycle
+
+                events = cycle_lifecycle.read_events(
+                    tx, revision_ids=[row["revision_id"] for row in rows[:limit]],
+                )
+                for row in rows:
+                    row["cycle_lifecycle_events"] = [
+                        event for event in events if event["trigger_revision_id"] == row["revision_id"]
+                    ]
+            return items(
+                tx.finish_page(
+                    rows, [("revision_no", "bigint"), ("revision_id", "uuid")], key, limit, binding
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.post(ORG_PATH + "/records/{record_id}/corrections")
+    def correct(request: Request, organization_id: UUID, record_id: UUID, body: m.Correction):
+        return run(request, organization_id, lambda tx: service.correction(tx, record_id, body), True)
+
+    @router.post(ORG_PATH + "/records/{record_id}/voids")
+    def void(request: Request, organization_id: UUID, record_id: UUID, body: m.Void):
+        return run(request, organization_id, lambda tx: service.void(tx, record_id, body), True)
+
+    @router.post(ORG_PATH + "/records/{record_id}/reviews")
+    def review(request: Request, organization_id: UUID, record_id: UUID, body: m.Review):
+        return run(request, organization_id, lambda tx: service.review(tx, record_id, body), True)
+
+    @router.get(ORG_PATH + "/review-queue")
+    def review_queue(request: Request, organization_id: UUID):
+        def get(tx):
+            if not can_manage_records(tx):
+                fail("SCOPE_FORBIDDEN", "仅指定复核负责人可读取复核队列", 403)
+            acl, acl_params = tx.visible_record_sql("b")
+            return items(
+                tx.page(
+                    f"SELECT b.*,r.revision_no AS revision,r.occurred_at,r.received_at,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status FROM farm.business_records b JOIN farm.record_revisions r ON b.current_revision_id=r.revision_id WHERE b.organization_id=%s AND ({acl}) AND r.review_requirement='REQUIRED' AND NOT EXISTS(SELECT 1 FROM farm.record_reviews v WHERE v.revision_id=r.revision_id) ORDER BY r.received_at LIMIT 200",
+                    (tx.org, *acl_params),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/discrepancies")
+    def discrepancies(request: Request, organization_id: UUID):
+        def get(tx):
+            if not tx.permissions() & {"production.read", "inventory.read", "photos.read"}:
+                fail("SCOPE_FORBIDDEN", "没有相关业务差异的读取权限", 403)
+            acl, params = tx.visible_record_sql("b")
+            return items(
+                tx.page(
+                    f"""SELECT d.* FROM farm.record_discrepancies d JOIN farm.business_records b USING(record_id)
+                WHERE d.organization_id=%s AND (b.original_author_id=%s OR %s) AND ({acl})
+                ORDER BY d.created_at DESC LIMIT 200""",
+                    (tx.org, tx.actor, can_manage_records(tx), *params),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.post(ORG_PATH + "/inventory/documents")
+    def inventory_post(request: Request, organization_id: UUID, body: m.InventoryDocument):
+        return run(
+            request,
+            organization_id,
+            lambda tx: tx.command("inventory/documents", body, lambda: warehouse.post(tx, body)),
+            True,
+            201,
+        )
+
+    @router.get(ORG_PATH + "/inventory/operation-options")
+    def inventory_operation_options(
+        request: Request, organization_id: UUID, operation: str, kind: str
+    ):
+        return run(request, organization_id, lambda tx: inventory_options.options(tx, operation, kind))
+
+    @router.get(ORG_PATH + "/inventory/balances")
+    def inventory_balances(
+        request: Request, organization_id: UUID, warehouse_id: UUID | None = None, lot_id: UUID | None = None
+    ):
+        def get(tx):
+            scope, params = tx.scope_sql("warehouse", "w")
+            return items(
+                tx.page(
+                    f"""SELECT l.warehouse_id,l.lot_id,sum(l.quantity_delta_kg) AS quantity_kg FROM farm.inventory_ledger l
+                JOIN farm.warehouses w USING(warehouse_id) WHERE l.organization_id=%s AND ({scope}) AND (%s::uuid IS NULL OR l.warehouse_id=%s)
+                AND (%s::uuid IS NULL OR l.lot_id=%s) GROUP BY l.warehouse_id,l.lot_id ORDER BY l.warehouse_id,l.lot_id""",
+                    (tx.org, *params, warehouse_id, warehouse_id, lot_id, lot_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/inventory/ledger")
+    def ledger(
+        request: Request,
+        organization_id: UUID,
+        warehouse_id: UUID | None = None,
+        lot_id: UUID | None = None,
+        revision_id: UUID | None = None,
+    ):
+        def get(tx):
+            scope, params = tx.scope_sql("warehouse", "w")
+            return items(
+                tx.page(
+                    f"""SELECT l.* FROM farm.inventory_ledger l JOIN farm.warehouses w USING(warehouse_id)
+                WHERE l.organization_id=%s AND ({scope}) AND (%s::uuid IS NULL OR l.warehouse_id=%s)
+                AND (%s::uuid IS NULL OR l.lot_id=%s) AND (%s::uuid IS NULL OR l.revision_id=%s)
+                ORDER BY l.occurred_at DESC LIMIT 200""",
+                    (tx.org, *params, warehouse_id, warehouse_id, lot_id, lot_id, revision_id, revision_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/inventory/documents")
+    def documents(request: Request, organization_id: UUID):
+        def get(tx):
+            scope, params = tx.scope_sql("warehouse", "w")
+            return items(
+                tx.page(
+                    f"""SELECT DISTINCT b.*,d.document_type,r.occurred_at,r.revision_no AS revision,r.review_requirement,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
+                FROM farm.inventory_documents d JOIN farm.business_records b ON b.current_revision_id=d.revision_id
+                JOIN farm.record_revisions r ON r.revision_id=d.revision_id JOIN farm.inventory_line_versions l ON l.revision_id=d.revision_id
+                JOIN farm.warehouses w ON w.warehouse_id=coalesce(l.from_warehouse_id,l.to_warehouse_id)
+                WHERE d.organization_id=%s AND ({scope}) ORDER BY r.occurred_at DESC LIMIT 200""",
+                    (tx.org, *params),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/material-issues")
+    def issues(
+        request: Request,
+        organization_id: UUID,
+        unit_id: UUID | None = None,
+        group_id: UUID | None = None,
+        lot_id: UUID | None = None,
+    ):
+        def get(tx):
+            us, up = tx.scope_sql("unit", "u")
+            gs, gp = tx.scope_sql("group", "g")
+            return items(
+                tx.page(
+                    f"""SELECT l.*,k.record_id,r.occurred_at FROM farm.inventory_line_versions l JOIN farm.inventory_line_keys k USING(line_id)
+                JOIN farm.inventory_documents d USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=d.revision_id
+                JOIN farm.record_revisions r ON r.revision_id=d.revision_id LEFT JOIN farm.production_units u ON u.unit_id=l.recipient_unit_id
+                LEFT JOIN farm.management_groups g ON g.group_id=l.recipient_group_id WHERE l.organization_id=%s AND d.document_type='ISSUE'
+                AND r.operation<>'VOID' AND ((u.unit_id IS NOT NULL AND ({us})) OR (g.group_id IS NOT NULL AND ({gs})))
+                AND (%s::uuid IS NULL OR l.recipient_unit_id=%s)
+                AND (%s::uuid IS NULL OR l.recipient_group_id=%s)
+                AND (%s::uuid IS NULL OR l.lot_id=%s) ORDER BY l.line_id LIMIT 200""",
+                    (tx.org, *up, *gp, unit_id, unit_id, group_id, group_id, lot_id, lot_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.post(ORG_PATH + "/material-allocations")
+    def allocate(request: Request, organization_id: UUID, body: m.MaterialAllocation):
+        return run(
+            request,
+            organization_id,
+            lambda tx: tx.command("material-allocations", body, lambda: warehouse.allocate(tx, body)),
+            True,
+            201,
+        )
+
+    @router.get(ORG_PATH + "/material-allocations")
+    def allocations(request: Request, organization_id: UUID):
+        def get(tx):
+            scope, params = tx.scope_sql("unit", "u")
+            return items(
+                tx.page(
+                    f"""SELECT a.*,r.occurred_at FROM farm.material_allocations a JOIN farm.business_records b ON b.current_revision_id=a.revision_id
+                JOIN farm.record_revisions r ON r.revision_id=a.revision_id
+                JOIN farm.production_units u ON u.unit_id=a.to_unit_id WHERE a.organization_id=%s AND ({scope}) ORDER BY a.allocation_id LIMIT 200""",
+                    (tx.org, *params),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/material-destination-summary")
+    def destination_summary(request: Request, organization_id: UUID, issue_line_id: UUID | None = None):
+        def get(tx):
+            if issue_line_id:
+                return items([warehouse.summary(tx, issue_line_id, for_read=True)])
+            gs, gp = tx.scope_sql("group", "g")
+            us, up = tx.scope_sql("unit", "u")
+            lines = tx.all(
+                f"""SELECT l.line_id FROM farm.inventory_line_versions l JOIN farm.inventory_documents d USING(revision_id)
+                JOIN farm.business_records b ON b.current_revision_id=d.revision_id LEFT JOIN farm.management_groups g ON g.group_id=l.recipient_group_id
+                LEFT JOIN farm.production_units u ON u.unit_id=l.recipient_unit_id WHERE l.organization_id=%s AND d.document_type='ISSUE'
+                AND ((g.group_id IS NOT NULL AND ({gs})) OR (u.unit_id IS NOT NULL AND ({us})))""",
+                (tx.org, *gp, *up),
+            )
+            visible = []
+            for row in lines:
+                try:
+                    visible.append(warehouse.summary(tx, row["line_id"], for_read=True))
+                except FarmError as error:
+                    if error.status not in {403, 404}:
+                        raise
+            return items(visible)
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/geometry-versions")
+    def geometries(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.resource("unit", unit_id)
+            return items(
+                tx.page(
+                    """SELECT * FROM farm.unit_geometry_versions WHERE organization_id=%s AND unit_id=%s ORDER BY
+version""",
+                    (tx.org, unit_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/point-bindings")
+    def point_bindings(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.resource("unit", unit_id)
+            return items(
+                tx.page(
+                    """SELECT * FROM farm.unit_point_bindings WHERE organization_id=%s AND unit_id=%s ORDER BY
+valid_from""",
+                    (tx.org, unit_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.post(ORG_PATH + "/units/{unit_id}/geometry-versions")
+    @router.post(ORG_PATH + "/units/{unit_id}/geometry")
+    def geometry(request: Request, organization_id: UUID, unit_id: UUID, body: m.GeometryCreate):
+        def apply(tx):
+            tx.admin(structure=True)
+            tx.resource("unit", unit_id, True)
+
+            def create():
+                old = tx.one(
+                    """SELECT max(version) AS version FROM farm.unit_geometry_versions WHERE organization_id=%s AND
+ unit_id=%s""",
+                    (tx.org, unit_id),
+                )
+                current = old["version"] or 0
+                if current + 1 != body.expected_version:
+                    fail("VERSION_CONFLICT", "地理范围已有新版本", 409)
+                tx.execute(
+                    """UPDATE farm.unit_geometry_versions SET valid_until=%s WHERE organization_id=%s AND
+unit_id=%s AND valid_until IS NULL""",
+                    (body.valid_from, tx.org, unit_id),
+                )
+                row = tx.insert(
+                    "unit_geometry_versions",
+                    {
+                        "organization_id": tx.org,
+                        "unit_id": unit_id,
+                        "version": body.expected_version,
+                        "shape": Jsonb(body.polygon),
+                        "coordinate_system": body.coordinate_system,
+                        "source": body.source,
+                        "valid_from": body.valid_from,
+                        "accuracy_m": body.accuracy_m,
+                        "created_by": tx.actor,
+                    },
+                )
+                photos = tx.all(
+                    """SELECT p.*,c.effective_capture_at,c.time_basis,c.location_override
+FROM farm.photo_records p JOIN farm.business_records b USING(record_id)
+JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
+JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
+JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.state='UNASSIGNED' AND a.method='AUTO'""",
+                    (tx.org,),
+                )
+                for photo in photos:
+                    media.assign(tx, effective_photo(photo))
+                return row
+
+            return tx.command(f"geometry:{unit_id}", body, create)
+
+        return run(request, organization_id, apply, True)
+
+    @router.post(ORG_PATH + "/units/{unit_id}/point-bindings")
+    def point_binding(request: Request, organization_id: UUID, unit_id: UUID, body: m.PointBinding):
+        def apply(tx):
+            tx.admin(structure=True)
+            unit = tx.resource("unit", unit_id, True)
+
+            def create():
+                point = tx.one(
+                    "SELECT * FROM iot.measurement_points WHERE point_id=%s AND station_id=%s",
+                    (body.point_id, unit["station_id"]),
+                )
+                if not point:
+                    fail("VALIDATION_FAILED", "测点不属于该基地", 422)
+                if tx.one(
+                    """SELECT 1 FROM farm.unit_point_bindings WHERE point_id=%s AND (valid_until IS NULL OR
+valid_until>%s)""",
+                    (body.point_id, body.valid_from),
+                ):
+                    fail("VERSION_CONFLICT", "测点已有重叠单元绑定", 409)
+                return tx.insert(
+                    "unit_point_bindings",
+                    {
+                        "organization_id": tx.org,
+                        "station_id": unit["station_id"],
+                        "unit_id": unit_id,
+                        "point_id": body.point_id,
+                        "valid_from": body.valid_from,
+                    },
+                )
+
+            return tx.command(f"point-binding:{unit_id}", body, create)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/templates/{template_id}/versions")
+    def template_versions(request: Request, organization_id: UUID, template_id: UUID):
+        return run(
+            request,
+            organization_id,
+            lambda tx: items(
+                tx.page(
+                    "SELECT * FROM farm.form_template_versions WHERE template_id=%s ORDER BY version",
+                    (template_id,),
+                )
+            ),
+        )
+
+    @router.post(ORG_PATH + "/templates/{template_id}/versions")
+    def template_version(request: Request, organization_id: UUID, template_id: UUID, body: m.TemplateVersion):
+        def apply(tx):
+            tx.admin(structure=True)
+
+            def create():
+                template = tx.one(
+                    """UPDATE farm.form_templates SET current_version=current_version+1 WHERE organization_id=%s
+AND template_id=%s AND current_version=%s RETURNING *""",
+                    (tx.org, template_id, body.expected_version),
+                )
+                if not template:
+                    fail("VERSION_CONFLICT", "模板版本已变化或无权修改平台模板", 409)
+                fields = [f.model_dump() for f in body.fields]
+                current = tx.one(
+                    "SELECT fields FROM farm.form_template_versions WHERE template_id=%s AND version=%s",
+                    (template_id, body.expected_version),
+                )
+                previous_formulas = formulas.configuration(current["fields"]) if current else {}
+                next_formulas = formulas.configuration(fields)
+                if previous_formulas != next_formulas:
+                    tx.require("formulas.configure")
+                return tx.insert(
+                    "form_template_versions",
+                    {
+                        "template_id": template_id,
+                        "organization_id": tx.org,
+                        "version": template["current_version"],
+                        "sections": Jsonb(body.sections),
+                        "fields": Jsonb(fields),
+                        "required_attachments": body.required_attachments,
+                        "created_by": tx.actor,
+                        "content_hash": digest(fields),
+                    },
+                )
+
+            return tx.command(f"template-version:{template_id}", body, create)
+
+        return run(request, organization_id, apply, True, 201)
+
+    @router.post(ORG_PATH + "/templates/{template_id}/validate")
+    def template_validate(
+        request: Request, organization_id: UUID, template_id: UUID, body: m.TemplateValidate
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: formulas.validate([field.model_dump() for field in body.fields], body.sample_inputs),
+        )
+
+    @router.post(ORG_PATH + "/templates/{template_id}/calculate")
+    def formula_preview(request: Request, organization_id: UUID, template_id: UUID, body: m.FormulaCalculate):
+        return run(request, organization_id, lambda tx: formulas.preview(tx, template_id, body))
+
+    @router.post(ORG_PATH + "/media/upload-tickets")
+    def ticket(request: Request, organization_id: UUID, body: m.UploadTicket):
+        return run(request, organization_id, lambda tx: media.ticket(tx, body, service), True, 201)
+
+    @router.put(ORG_PATH + "/media/{asset_id}/content")
+    async def upload(request: Request, organization_id: UUID, asset_id: UUID):
+        actor = service.context(request, organization_id, True)
+        allowed = service.run(
+            actor,
+            organization_id,
+            media.may_upload,
+        )
+        if not allowed:
+            fail("SCOPE_FORBIDDEN", "上传对应功能权限已撤销", 403)
+        asset = service.run(
+            actor,
+            organization_id,
+            lambda tx: tx.one(
+                """SELECT * FROM farm.media_assets WHERE organization_id=%s AND uploaded_by=%s AND asset_id=%s
+AND upload_state IN ('PENDING','UPLOADED') AND upload_expires_at>now()""",
+                (tx.org, tx.actor, asset_id),
+            ),
+        )
+        if not asset:
+            fail("VERSION_CONFLICT", "上传票据不存在、已完成或不可访问", 409)
+        service.run(actor, organization_id, lambda tx: media.require_upload(tx, asset=asset))
+        if request.headers.get("content-type", "").split(";")[0] != asset["content_type"]:
+            fail("VALIDATION_FAILED", "上传类型与票据不同", 422)
+        temporary = service.private_storage_root / (str(asset_id) + "." + secrets.token_hex(8) + ".tmp")
+        size = 0
+        try:
+            with temporary.open("xb") as file:
+                temporary.chmod(0o600)
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    limit = m.POND_MAP_MAX_BYTES if asset.get("upload_purpose") == "POND_MAP" else media.MAX_BYTES
+                    if size > asset["byte_size"] or size > limit:
+                        fail("VALIDATION_FAILED", "文件超出声明大小", 422)
+                    file.write(chunk)
+            if size != asset["byte_size"]:
+                fail("VALIDATION_FAILED", "文件大小不完整", 422)
+            destination = service.private_storage_root / str(asset_id)
+            # 已验证文件绝不覆盖；并发上传同一票据仅接受相同字节。
+            if destination.exists():
+                if (
+                    hashlib.sha256(destination.read_bytes()).digest()
+                    != hashlib.sha256(temporary.read_bytes()).digest()
+                ):
+                    fail("COMMAND_PAYLOAD_CONFLICT", "相同资产上传了不同内容", 409)
+                temporary.unlink()
+            else:
+                import os
+
+                try:
+                    os.link(temporary, destination)
+                except FileExistsError:
+                    if (
+                        hashlib.sha256(destination.read_bytes()).digest()
+                        != hashlib.sha256(temporary.read_bytes()).digest()
+                    ):
+                        fail("COMMAND_PAYLOAD_CONFLICT", "并发上传原件不同", 409)
+                temporary.unlink()
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+        service.run(
+            actor,
+            organization_id,
+            lambda tx: (
+                tx.execute(
+                    """UPDATE farm.media_assets SET upload_state='UPLOADED' WHERE organization_id=%s AND
+asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
+                    (tx.org, asset_id, tx.actor),
+                )
+                and {}
+            ),
+        )
+        return result(request, {"asset_id": asset_id, "upload_state": "UPLOADED", "byte_size": size})
+
+    @router.post(ORG_PATH + "/media/{asset_id}/complete")
+    def complete(request: Request, organization_id: UUID, asset_id: UUID, body: m.MediaComplete):
+        return run(request, organization_id, lambda tx: media.complete(tx, asset_id, body, service), True)
+
+    @router.post(ORG_PATH + "/photos")
+    def photo_create(request: Request, organization_id: UUID, body: m.PhotoCreate):
+        return run(request, organization_id, lambda tx: media.create_photo(tx, body), True, 201)
+
+    @router.get(ORG_PATH + "/photo-assignment-units")
+    def photo_assignment_units(request: Request, organization_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("photos.rearchive")
+            scope, params = tx.scope_sql("unit", "u")
+            rows = tx.page(
+                f"""SELECT u.unit_id,u.code,u.name,u.station_id,s.name AS station_name,u.group_id,
+                    g.name AS group_name,u.unit_type,u.status,t.business_timezone
+                FROM farm.production_units u
+                JOIN iot.stations s ON s.station_id=u.station_id AND s.organization_id=u.organization_id
+                JOIN farm.management_groups g ON g.group_id=u.group_id AND g.organization_id=u.organization_id
+                LEFT JOIN farm.site_settings t ON t.station_id=u.station_id
+                    AND t.organization_id=u.organization_id
+                WHERE u.organization_id=%s AND ({scope}) ORDER BY u.unit_id""",
+                (tx.org, *params), id_key="unit_id",
+            )
+            fields = {"unit_id", "code", "name", "station_id", "station_name", "group_id", "group_name",
+                      "unit_type", "status", "business_timezone"}
+            mandatory = fields - {"code", "business_timezone"}
+            if any(set(row) != fields or any(row[key] is None for key in mandatory) for row in rows):
+                fail("RESPONSE_INVALID", "照片归档塘口选项未完整读取，请重试", 503)
+            return items(rows)
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photo-assignment-options")
+    def photo_assignment_options(request: Request, organization_id: UUID, unit_id: UUID):
+        def get(tx):
+            tx.membership()
+            tx.require("photos.rearchive")
+            tx.resource("unit", unit_id, True)
+            rows = tx.page(
+                """SELECT cycle_id,opened_at,closed_at,state FROM farm.unit_cycles
+                WHERE organization_id=%s AND unit_id=%s ORDER BY cycle_id""",
+                (tx.org, unit_id), id_key="cycle_id",
+            )
+            fields = {"cycle_id", "opened_at", "closed_at", "state"}
+            if any(set(row) != fields or any(row[key] is None for key in fields - {"closed_at"})
+                   for row in rows):
+                fail("RESPONSE_INVALID", "照片归档轮次选项未完整读取，请重试", 503)
+            return items(rows)
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photos")
+    def photos(
+        request: Request,
+        organization_id: UUID,
+        assignment_state: str | None = None,
+        unit_id: UUID | None = None,
+        category_code: str | None = None,
+        capture_from: datetime | None = None,
+        capture_to: datetime | None = None,
+        capture_date: str | None = None,
+    ):
+        states = media.assignment_states(assignment_state)
+        capture_date = photo_dates.validate_filter(capture_date)
+        if category_code and category_code not in {"NORMAL", "ABNORMAL", "FEED", "MORTALITY", "OTHER"}:
+            fail("VALIDATION_FAILED", "照片类别无效", 422)
+        if any(value and value.tzinfo is None for value in [capture_from, capture_to]):
+            fail("VALIDATION_FAILED", "照片日期筛选必须含时区", 422)
+        if capture_from and capture_to and capture_from > capture_to:
+            fail("VALIDATION_FAILED", "照片日期范围无效", 422)
+
+        def get(tx):
+            tx.require("photos.read")
+            rows = tx.page(
+                """SELECT p.photo_id,b.created_at FROM farm.photo_records p
+                JOIN farm.business_records b USING(record_id)
+                JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
+                JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+                LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
+                WHERE p.organization_id=%s AND (%s::text[] IS NULL OR a.state=ANY(%s::text[]))
+                AND (%s::uuid IS NULL OR a.unit_id=%s) AND (%s::text IS NULL OR c.category_code=%s)
+                AND (%s::timestamptz IS NULL OR c.effective_capture_at>=%s)
+                AND (%s::timestamptz IS NULL OR c.effective_capture_at<=%s)
+                AND (%s::text IS NULL OR (%s='UNKNOWN' AND fd.capture_local_date IS NULL)
+                  OR fd.capture_local_date::text=%s)
+                ORDER BY p.capture_at DESC NULLS LAST LIMIT 200""",
+                (
+                    tx.org,
+                    states,
+                    states,
+                    unit_id,
+                    unit_id,
+                    category_code,
+                    category_code,
+                    capture_from,
+                    capture_from,
+                    capture_to,
+                    capture_to,
+                    capture_date,
+                    capture_date,
+                    capture_date,
+                ),
+            )
+            response = items(rows)
+            response["items"] = [tx.photo(row["photo_id"]) for row in rows]
+            options = tx.all(
+                """SELECT DISTINCT u.unit_id,u.name FROM farm.photo_records p
+                JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+                JOIN farm.production_units u ON u.unit_id=a.unit_id WHERE p.organization_id=%s
+                ORDER BY u.name,u.unit_id LIMIT 10001""",
+                (tx.org,),
+            )
+            if len(options) > 10000:
+                fail("PHOTO_DIRECTORY_TOO_LARGE", "照片归属目录超过上限，请联系管理员", 422)
+            response["unit_options"] = options
+            dates = tx.all(
+                """SELECT DISTINCT fd.capture_local_date FROM farm.photo_records p
+                JOIN farm.photo_content_revisions c ON c.revision_id=(SELECT current_revision_id FROM farm.business_records WHERE record_id=p.record_id)
+                JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+                LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
+                WHERE p.organization_id=%s AND (%s::text[] IS NULL OR a.state=ANY(%s::text[]))
+                AND (%s::uuid IS NULL OR a.unit_id=%s) AND (%s::text IS NULL OR c.category_code=%s)
+                ORDER BY fd.capture_local_date DESC NULLS LAST LIMIT 10001""",
+                (tx.org, states, states, unit_id, unit_id, category_code, category_code),
+            )
+            if len(dates) > 10000:
+                fail("PHOTO_DATE_DIRECTORY_TOO_LARGE", "拍摄日期超过目录上限，请按单元缩小范围", 422)
+            response["date_options"] = [
+                {
+                    "date": day["capture_local_date"].isoformat() if day["capture_local_date"] else "UNKNOWN",
+                    "name": day["capture_local_date"].isoformat()
+                    if day["capture_local_date"]
+                    else "未知拍摄日期",
+                }
+                for day in dates
+            ]
+            return response
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photos/{photo_id}")
+    def photo(request: Request, organization_id: UUID, photo_id: UUID):
+        def get(tx):
+            p = tx.photo(photo_id)
+            p["batch_contexts"] = tx.all(
+                "SELECT * FROM farm.photo_batch_contexts WHERE assignment_id=%s",
+                (p["current_assignment_id"],),
+            )
+            can_edit = str(p["original_author_id"]) == str(tx.actor) or can_manage_records(tx)
+            p["allowed_actions"] = [
+                action
+                for action in ["CORRECT", "VOID"]
+                if can_edit and p["operation"] != "VOID" and "photos." + action.lower() in tx.permissions()
+            ]
+            return p
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photos/{photo_id}/capture-date-history")
+    def photo_capture_date_history(request: Request, organization_id: UUID, photo_id: UUID):
+        def get(tx):
+            tx.photo(photo_id)
+            return items(
+                tx.page(
+                    "SELECT * FROM farm.photo_capture_date_revisions WHERE organization_id=%s AND photo_id=%s ORDER BY date_version LIMIT 200",
+                    (tx.org, photo_id),
+                    id_key="capture_date_id",
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photos/{photo_id}/content-history")
+    def photo_content_history(request: Request, organization_id: UUID, photo_id: UUID):
+        def get(tx):
+            tx.photo(photo_id)
+            return items(
+                tx.page(
+                    """SELECT c.*,r.record_id,r.revision_no,r.operation,r.reason,r.submitted_by,r.received_at FROM
+farm.photo_content_revisions c JOIN farm.record_revisions r USING(revision_id) WHERE
+c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
+                    (tx.org, photo_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/photos/{photo_id}/assignment-history")
+    def photo_history(request: Request, organization_id: UUID, photo_id: UUID):
+        def get(tx):
+            tx.photo(photo_id)
+            return items(
+                tx.page(
+                    """SELECT * FROM farm.photo_assignment_revisions WHERE organization_id=%s AND photo_id=%s ORDER
+ BY assignment_version""",
+                    (tx.org, photo_id),
+                )
+            )
+
+        return run(request, organization_id, get)
+
+    @router.post(ORG_PATH + "/photos/{photo_id}/corrections")
+    def photo_correct(request: Request, organization_id: UUID, photo_id: UUID, body: m.PhotoCorrection):
+        return run(request, organization_id, lambda tx: media.correct_photo(tx, photo_id, body), True)
+
+    @router.post(ORG_PATH + "/photos/{photo_id}/voids")
+    def photo_void(request: Request, organization_id: UUID, photo_id: UUID, body: m.Void):
+        def apply(tx):
+            return service.void(tx, tx.photo(photo_id)["record_id"], body)
+
+        return run(request, organization_id, apply, True)
+
+    @router.post(ORG_PATH + "/media/{asset_id}/access-url")
+    def access_url(request: Request, organization_id: UUID, asset_id: UUID, body: AccessPurpose):
+        actor = service.context(request, organization_id, True)
+        service.run(actor, organization_id, lambda tx: media.asset_access(tx, asset_id, purpose=body.purpose))
+        if actor.get("admin_user_id") and not actor.get("admin_session_id"):
+            fail("AUTH_REQUIRED", "后台下载必须关联当前IAM会话", 401)
+        if not actor.get("admin_user_id") and not actor.get("session_id"):
+            fail("AUTH_REQUIRED", "文件访问必须关联当前有效会话", 401)
+        claims = {
+            "asset": str(asset_id),
+            "purpose": body.purpose,
+            "org": str(organization_id),
+            "actor": str(actor["user_id"]),
+            "session": str(actor["session_id"]) if actor.get("session_id") else None,
+            "admin_user_id": str(actor["admin_user_id"]) if actor.get("admin_user_id") else None,
+            "admin_session_id": str(actor["admin_session_id"]) if actor.get("admin_session_id") else None,
+            "exp": int(time.time()) + 120,
+        }
+        encoded = json.dumps(claims, separators=(",", ":")).encode().hex()
+        signature = hmac.new(signing_key, encoded.encode(), hashlib.sha256).hexdigest()
+        url = f"{PREFIX}/organizations/{organization_id}/media/{asset_id}/download"
+        return result(
+            request, {
+                "url": url, "access_url": url,
+                "headers": {"X-Farm-Media-Grant": f"{encoded}.{signature}"},
+                "expires_at": datetime.fromtimestamp(claims["exp"], UTC),
+            },
+        )
+
+    @router.get(ORG_PATH + "/media/{asset_id}/download")
+    def download(request: Request, organization_id: UUID, asset_id: UUID):
+        actor = service.context(request, organization_id)
+        try:
+            token = request.headers.get("X-Farm-Media-Grant", "")
+            if not token or len(token) > 4096:
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            encoded, signature = token.split(".")
+            if not hmac.compare_digest(
+                signature, hmac.new(signing_key, encoded.encode(), hashlib.sha256).hexdigest()
+            ):
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            claims = json.loads(bytes.fromhex(encoded))
+            if type(claims["exp"]) is not int:
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            if claims["exp"] <= time.time():
+                fail("MEDIA_ACCESS_EXPIRED", "文件访问授权已过期，请重新读取", 410)
+            if (claims["org"] != str(organization_id) or claims["asset"] != str(asset_id)
+                    or claims["actor"] != str(actor["user_id"])):
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            if claims.get("admin_user_id"):
+                if (
+                    str(actor.get("admin_user_id")) != str(claims["admin_user_id"])
+                    or str(actor.get("admin_session_id")) != str(claims.get("admin_session_id"))
+                    or not actor.get("admin_session_id")
+                    or claims.get("session") is not None
+                ):
+                    fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+            elif (actor.get("admin_user_id") or not actor.get("session_id")
+                  or str(actor["session_id"]) != str(claims.get("session"))
+                  or claims.get("admin_session_id") is not None):
+                fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+
+            def read(tx):
+                tx.membership()
+                if claims.get("session") and not tx.one(
+                    "SELECT 1 FROM farm.app_sessions s JOIN farm.business_users u USING(user_id) WHERE s.session_id=%s AND s.user_id=%s AND s.organization_id=%s AND s.revoked_at IS NULL AND s.expires_at>now() AND u.status='ACTIVE'",
+                    (claims["session"], tx.actor, tx.org),
+                ):
+                    fail("AUTH_REQUIRED", "会话已撤销", 401)
+                purpose = claims.get("purpose", "VIEW")
+                return media.asset_access(tx, asset_id, purpose=purpose)
+
+            asset = service.run(actor, organization_id, read)
+            path = service.private_storage_root / str(asset_id)
+            if asset.get("upload_purpose") == "REPORT_STANDARD_SOURCE":
+                from .quality_standard_source import original_bytes
+
+                return Response(original_bytes(path, asset), media_type="application/pdf", headers={
+                    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                    "Referrer-Policy": "no-referrer",
+                })
+            if not path.is_file():
+                fail()
+            return FileResponse(
+                path,
+                media_type=asset["content_type"],
+                headers={
+                    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                    "Referrer-Policy": "no-referrer",
+                },
+            )
+        except (ValueError, KeyError, TypeError):
+            fail("MEDIA_ACCESS_INVALID", "文件访问授权无效，请重新读取", 403)
+
+    @router.get("/media/private/{token}")
+    def retired_media_link(request: Request, token: str):
+        fail("MEDIA_LINK_RETIRED", "文件访问方式已更新，请重新打开", 410)
+
+    def job_create(kind, model):
+        def endpoint(request: Request, organization_id: UUID, body, background_tasks: BackgroundTasks):
+            actor = service.context(request, organization_id, True)
+            job = service.run(actor, organization_id, lambda tx: media.job_create(tx, body, kind, service))
+            if job["state"] == "QUEUED":
+                background_tasks.add_task(
+                    media.execute_job, service, actor, str(organization_id), job["job_id"], kind
+                )
+            return result(request, job, 202)
+
+        endpoint.__annotations__["body"] = model
+        return endpoint
+
+    def jobs_get(kind):
+        def endpoint(request: Request, organization_id: UUID):
+            return run(
+                request,
+                organization_id,
+                lambda tx: items(
+                    tx.page(
+                        f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s ORDER BY created_at DESC LIMIT 200",
+                        (tx.org, tx.actor),
+                    )
+                ),
+            )
+
+        return endpoint
+
+    def job_get(kind):
+        def endpoint(request: Request, organization_id: UUID, job_id: UUID):
+            def get(tx):
+                row = tx.one(
+                    f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s AND job_id=%s",
+                    (tx.org, tx.actor, job_id),
+                )
+                if not row:
+                    fail()
+                return row
+
+            return run(request, organization_id, get)
+
+        return endpoint
+
+    for kind, model in [("document", m.DocumentJob), ("counting", m.CountingJob)]:
+        router.add_api_route(ORG_PATH + f"/{kind}-jobs", job_create(kind, model), methods=["POST"])
+        router.add_api_route(ORG_PATH + f"/{kind}-jobs", jobs_get(kind), methods=["GET"])
+        router.add_api_route(ORG_PATH + f"/{kind}-jobs" + "/{job_id}", job_get(kind), methods=["GET"])
+
+    @router.get(ORG_PATH + "/sync/receipts/{command_id}")
+    def receipt(request: Request, organization_id: UUID, command_id: UUID):
+        def get(tx):
+            row = tx.one(
+                """SELECT receipt_id,response,committed_at,route_key FROM farm.command_receipts WHERE organization_id=%s
+AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
+                (tx.org, tx.actor, command_id),
+            )
+            if not row:
+                fail()
+            if row.get("route_key", "").startswith("alert-drill-step:"):
+                # 本地演练执行回执只供私有runner重放，公共sync不暴露其上下文。
+                fail()
+            authorize_command_receipt(tx, row.get('route_key', ''), row['response'])
+            if row.get("route_key", "").startswith("collection:configuration_import:"):
+                from .collection_configuration import authorize_import_receipt
+
+                factory = service.collection_configuration_factory
+                authorize_import_receipt(
+                    tx, row["response"], row["route_key"], factory(request) if callable(factory) else None,
+                )
+            elif row.get("route_key", "").startswith("collection:"):
+                from .collection_service import authorize_receipt
+
+                authorize_receipt(tx, row["response"], row["route_key"])
+            own_production_action = (
+                row.get("route_key") == "production/events"
+                and "production.read" not in tx.permissions()
+            )
+            own_inventory_action = (
+                row.get("route_key") in {"inventory/documents", "material-allocations"}
+                and "inventory.read" not in tx.permissions()
+            )
+            for record in tx.all(
+                "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
+                (row["receipt_id"],),
+            ):
+                # 本人操作回执沿原动作、提交者及资源范围核对，不开放完整业务详情。
+                tx.record(record["record_id"], edit=own_production_action or own_inventory_action)
+            return {**row["response"], "replayed": True}
+
+        return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/sync/changes")
+    def changes(request: Request, organization_id: UUID):
+        return run(
+            request,
+            organization_id,
+            lambda tx: {"snapshot_required": True, "bootstrap": service.bootstrap(tx), "cursor": None},
+        )
+
+    def iot_get(kind):
+        def endpoint(request: Request, organization_id: UUID, unit_id: UUID):
+            actor = service.context(request, organization_id)
+            unit = service.run(actor, organization_id, lambda tx: tx.resource("unit", unit_id))
+            if service.iot_reader is None:
+                fail("IOT_READ_UNAVAILABLE", "物联网读取适配尚未配置", 503)
+            return result(
+                request,
+                service.iot_reader(actor, str(organization_id), unit, kind, dict(request.query_params)),
+            )
+
+        return endpoint
+
+    for suffix, kind in [
+        ("iot/snapshot", "snapshot"),
+        ("iot/series", "series"),
+        ("alerts", "alerts"),
+        ("advice", "advice"),
+        ("water-monitor", "water_monitor"),
+    ]:
+        router.add_api_route(ORG_PATH + "/units/{unit_id}/" + suffix, iot_get(kind), methods=["GET"])
+
+    @router.get(ORG_PATH + "/stations/{station_id}/alerts")
+    def station_alerts(request: Request, organization_id: UUID, station_id: UUID):
+        actor = service.context(request, organization_id)
+        service.run(actor, organization_id, lambda tx: tx.resource("station", station_id))
+        if service.iot_reader is None:
+            fail("IOT_READ_UNAVAILABLE", "物联网读取适配尚未配置", 503)
+        return result(
+            request,
+            service.iot_reader(
+                actor,
+                str(organization_id),
+                None,
+                "station_alerts",
+                {**dict(request.query_params), "station_id": str(station_id)},
+            ),
+        )
+
+    @router.get(ORG_PATH + "/stations/{station_id}/water-monitor")
+    def station_water_monitor(request: Request, organization_id: UUID, station_id: UUID):
+        actor = service.context(request, organization_id)
+        service.run(actor, organization_id, lambda tx: tx.resource("station", station_id))
+        if service.iot_reader is None:
+            fail("IOT_READ_UNAVAILABLE", "物联网读取适配尚未配置", 503)
+        return result(
+            request,
+            service.iot_reader(
+                actor,
+                str(organization_id),
+                None,
+                "station_water_monitor",
+                {**dict(request.query_params), "station_id": str(station_id)},
+            ),
+        )
+
+    @router.get(ORG_PATH + "/knowledge")
+    def knowledge(request: Request, organization_id: UUID):
+        actor = service.context(request, organization_id)
+        if service.iot_reader is None:
+            fail("IOT_READ_UNAVAILABLE", "知识读取适配尚未配置", 503)
+        return result(
+            request,
+            service.iot_reader(actor, str(organization_id), None, "knowledge", dict(request.query_params)),
+        )
+
+    from .pond_map_api import install as install_pond_maps
+
+    install_pond_maps(router, run, service)
+    from .collection_api import install as install_collection
+
+    install_collection(router, run, service)
+    from .quality_report_api import install as install_quality_reports
+
+    install_quality_reports(router, run, service)
+    app.include_router(router)
+    app.state.farm_service = service
+    return app
+
+
+def create_farm_app(connect_factory, *, private_storage_root, **kwargs):
+    from .repository import PostgresFarmRepository
+
+    service = FarmService(
+        PostgresFarmRepository(connect_factory), private_storage_root=private_storage_root, **kwargs
+    )
+    return install_farm_routes(FastAPI(title="华海农户本地业务接口"), service=service)

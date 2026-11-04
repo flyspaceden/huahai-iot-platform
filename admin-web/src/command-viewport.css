@@ -123,3 +123,5 @@
   .screens-shell .command-single-viewport .screen-map-detail{position:static;width:100%;max-height:none}
   .screens-shell .command-single-viewport .screen-map-stage svg{padding:0}
 }
+
+.screens-shell .command-single-viewport .command-pond-notice{margin:0;color:var(--pc-muted);font-size:13px}

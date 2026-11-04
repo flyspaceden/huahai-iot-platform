@@ -1,0 +1,6 @@
+.quality-lab-v2 { font-size:17px; line-height:1.65; }
+.quality-lab-v2 label { font-size:16px; }
+.quality-lab-v2 input,.quality-lab-v2 select,.quality-lab-v2 textarea { width:100%; min-height:48px; box-sizing:border-box; font:inherit; }
+.quality-lab-v2 .quality-actions { flex-wrap:wrap; }
+.quality-lab-v2 .quality-actions button { min-height:48px; overflow-wrap:anywhere; }
+.quality-lab-v2 section { min-width:0; }

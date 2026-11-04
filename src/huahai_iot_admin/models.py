@@ -279,6 +279,7 @@ class StationRecord:
     version: int = 1
     demo_capabilities: list[dict[str, object]] = field(default_factory=list)
     remote_monitoring: dict[str, object] | None = None
+    selection_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,6 +350,7 @@ class ProductionBatchRecord:
     status: BatchStatus = BatchStatus.PLANNED
     source_type: str = "ADMIN_MANAGED"
     version: int = 1
+    farm_managed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

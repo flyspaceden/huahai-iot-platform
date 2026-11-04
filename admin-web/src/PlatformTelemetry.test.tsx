@@ -116,3 +116,14 @@ it('only shows an empty message when there are no observations, while retaining 
  expect(screen.getByRole('status')).toHaveTextContent('部分观测暂不可用')
  expect(screen.getAllByRole('button',{name:/趋势/})).toHaveLength(2)
 })
+
+
+it('演练历史来源用中文标记且不改变采样来源或数值', async () => {
+  const history = [{ observed_at: '2026-10-25T00:00:00Z', value: 27, quality: 'GOOD', source_type: 'TEST_GENERATOR' }, { observed_at: '2026-10-25T01:00:00Z', value: 28, quality: 'GOOD', source_type: 'TEST_GENERATOR' }]
+  read.mockResolvedValue({ revision_id: 'r', items: history })
+  render(<PlatformTelemetry {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: '选择测点甲的土壤温度趋势' }))
+  fireEvent.click(await screen.findByText('查看观测明细（2 条，最新在前）'))
+  expect(screen.getAllByRole('cell', { name: '演练数据' })).toHaveLength(2)
+  expect(history.map(row => row.source_type)).toEqual(['TEST_GENERATOR', 'TEST_GENERATOR']); expect(history.map(row => row.value)).toEqual([27, 28])
+})

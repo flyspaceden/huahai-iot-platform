@@ -1,4 +1,8 @@
-import { useEffect, useState } from 'react'
+import { PermissionContext } from './PermissionContext'
+import AdminSidebar from './AdminSidebar'
+import { companyFunctionAccess, operationAllowed } from './functionPermissions'
+import { useEffect, useMemo, useState } from 'react'
+import { AdminPondScope } from './AdminPondContext'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
 import GatewayStationCreate from './GatewayStationCreate'
@@ -6,23 +10,28 @@ import GatewayStationPicker from './GatewayStationPicker'
 import type { GatewayStation } from './GatewayStationCreate'
 import { addressText, cityChoices, districtChoices, normalizeArea, provinceChoices, provinceKey } from './StationAddressFields'
 import { adminApi } from './api'
-import { readAuthorizedCollection } from './api/http'
-import type { AuthenticatedUser, Gateway, ProtocolMetric } from './types'
+import { readAuthorizedCollection, readOnboardingStations } from './api/http'
+import type { AuthenticatedUser, ProtocolMetric } from './types'
 
 type StationContext = GatewayStation
 type Row = Record<string, unknown>
 const text = (v: unknown) => typeof v === 'string' ? v : ''
 
-export default function GatewayOnboardingPortal({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
-  const allowed = user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))
-  const canCreate = user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r))
+let portalScope=0
+export default function GatewayOnboardingPortal(props:{user:AuthenticatedUser;onLogout:()=>Promise<void>}){const scope=useMemo(()=>++portalScope,[props.user,JSON.stringify(props.user.functionAccess)]);return <GatewayPortalContent key={scope} {...props}/>}
+function GatewayPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
   const [stations, setStations] = useState<StationContext[]>([]), [selected, setSelected] = useState('')
-  const [configure, setConfigure] = useState(false), [gateways, setGateways] = useState<Gateway[]>([]), [metrics, setMetrics] = useState<ProtocolMetric[]>([])
+  const [unitId, setUnitId] = useState('')
+  const [configure, setConfigure] = useState(false), [metrics, setMetrics] = useState<ProtocolMetric[]>([])
   const [error, setError] = useState(''), [loading, setLoading] = useState(true)
   const [configurationError, setConfigurationError] = useState('')
   const [creating, setCreating] = useState(false), [notice, setNotice] = useState('')
   const [province, setProvince] = useState(''), [city, setCity] = useState(''), [district, setDistrict] = useState(''), [query, setQuery] = useState('')
   const station = stations.find(s => s.id === selected)
+  const access = companyFunctionAccess(user.functionAccess, station?.organizationId)
+  const canStart = operationAllowed(access, '/gateway-onboardings', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
+  const allowed = canStart || operationAllowed(access, '/gateway-onboardings', 'GET', true)
+  const canCreate = operationAllowed(access, '/stations', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r)))
   const inProvince = stations.filter(s => !province || provinceKey(s.province) === provinceKey(province))
   const inCity = inProvince.filter(s => !city || normalizeArea(s.city) === normalizeArea(city))
   const visible = inCity.filter(s => (!district || normalizeArea(s.district) === normalizeArea(district)) && (!query.trim() || `${s.name} ${s.code} ${addressText(s)}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
@@ -31,9 +40,9 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
   useEffect(() => {
     let live = true
     if (!allowed || adminApi.mode !== 'api') { setLoading(false); return }
-    void readAuthorizedCollection<Row>('/stations').then(rows => {
+    void readOnboardingStations(user.functionAccess, 'gateway:create').then(rows => {
       if (!live) return
-      const values = rows.map(r => ({ id: text(r.station_id), code: text(r.station_code), name: text(r.name), organizationId: text(r.organization_id), status: text(r.status), province: text(r.province), city: text(r.city), district: text(r.district), address_detail: text(r.address_detail) }))
+      const values = rows.map(r => ({ id: text(r.station_id), code: text(r.station_code), name: text(r.name), organizationId: text(r.organization_id), status: text(r.status), selectionOnly: r.selection_only === true, province: text(r.province), city: text(r.city), district: text(r.district), address_detail: text(r.address_detail) }))
       const requested = new URLSearchParams(window.location.search).get('station_id')
       setStations(values); setSelected(values.some(s => s.id === requested) ? requested! : values.length === 1 ? values[0].id : '')
     }).catch(() => { if (live) setError('授权基地暂时无法读取，请刷新页面重试。') }).finally(() => { if (live) setLoading(false) })
@@ -41,42 +50,41 @@ export default function GatewayOnboardingPortal({ user, onLogout }: { user: Auth
   }, [allowed])
   useEffect(() => {
     let live = true
-    setGateways([]); setMetrics([]); setConfigurationError('')
+    setMetrics([]); setConfigurationError('')
     if (!configure || !station?.id) return
-    void Promise.all([readAuthorizedCollection<Row>('/gateways'), readAuthorizedCollection<Row>('/metrics')]).then(([g, m]) => {
+    void readAuthorizedCollection<Row>('/metrics').then(m => {
       if (!live) return
-      setGateways(g.filter(r => r.station_id === station.id).map(r => ({ id: text(r.gateway_id), stationId: station.id, nodeId: text(r.node_id), code: text(r.gateway_code), name: text(r.display_name ?? r.gateway_code), stationCode: station.code, serialNo: text(r.serial_no), status: '离线', rawStatus: text(r.auth_status), firmware: text(r.firmware_version), lastSeen: '', source: 'UNKNOWN' })))
       setMetrics(m.map(r => ({ code: text(r.code), name: text(r.name), unit: text(r.unit), version: text(r.protocol_version), status: r.registry_status === 'ACTIVE' ? '生效' : '待变更', source: 'UNKNOWN' })))
     }).catch(() => { if (live) setConfigurationError('采集配置所需资料暂不可用，请返回接入页重试。') })
     return () => { live = false }
   }, [configure, station?.id])
-  const select = (id: string) => { setConfigure(false); setSelected(id) }
+  const select = (id: string) => { setConfigure(false); setSelected(id); if(id!==selected)setUnitId('');const q=new URLSearchParams(window.location.search);if(id!==selected||!unitId)q.delete('unit_id');if(id)q.set('station_id',id);else q.delete('station_id');window.history.replaceState(null,'',window.location.pathname+(q.size?'?'+q:'')) }
   const filter = (kind: 'province' | 'city' | 'district', value: string) => {
     select('')
     if (kind === 'province') { setProvince(value); setCity(''); setDistrict('') }
     else if (kind === 'city') { setCity(value); setDistrict('') }
     else setDistrict(value)
   }
-  return <main className="page-section" style={{ maxWidth: 1200, margin: '0 auto' }}>
+  return <PermissionContext.Provider value={access}><div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="gateway-onboarding" stationId={station?.id} unitId={unitId} ready={!loading && allowed && !error} /><div className="main-wrap"><main id="main" tabIndex={-1} className="page-section" style={{ maxWidth: 1200, margin: '0 auto' }}>
     <header className="page-title"><a href="/screens">返回基地大屏目录</a><span>{user.displayName}</span><button className="secondary" onClick={() => void onLogout()}>退出</button></header>
-    {!allowed ? <p role="alert">当前账号没有新增网关权限。</p> : <>
+    {!allowed ? <p role="alert">当前账号没有查看或新增盒子接入记录的权限。</p> : <>
       {loading && <p role="status">正在读取授权基地…</p>}
       {error && <p role="alert">{error}</p>}
       {configurationError && <p role="alert">{configurationError}</p>}
       <section className="gateway-base-picker" aria-label="选择所属基地">
-        <header><div><h1>先选择所属基地</h1><p>可以选已有基地，也可以新建基地。选定后再填写网关在基地内的安装位置。</p></div>{canCreate && <button className="secondary" onClick={() => setCreating(true)}>新建基地</button>}</header>
-        {!!stations.length && <><div className="gateway-base-filters">
+        <header><div><h1>选择基地与塘口</h1></div>{canCreate && <button className="secondary" onClick={() => setCreating(true)}>新建基地</button>}</header>
+        {!!stations.length && <><div className="gateway-base-filters">{stations.some(s => !s.selectionOnly) && <>
           <label>按省份筛选<select aria-label="按省份筛选" value={province} onChange={e => filter('province', e.target.value)}><option value="">全部省份</option>{provinceChoices.map(p => <option key={p.code} value={p.name}>{p.name}</option>)}{extra(provinceChoices.map(p => p.name), stations.map(s => s.province), provinceKey).map(p => <option key={p} value={p}>{p}</option>)}</select></label>
           <label>按地级市筛选<select aria-label="按地级市筛选" disabled={!province} value={city} onChange={e => filter('city', e.target.value)}><option value="">全部城市</option>{cities.map(c => <option key={c.code} value={c.name}>{c.name}</option>)}{extra(cities.map(c => c.name), inProvince.map(s => s.city)).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
           <label>按区县筛选<select aria-label="按区县筛选" disabled={!city} value={district} onChange={e => filter('district', e.target.value)}><option value="">全部区县</option>{districts.map(d => <option key={d.code} value={d.name}>{d.name}</option>)}{extra(districts.map(d => d.name), inCity.map(s => s.district)).map(d => <option key={d} value={d}>{d}</option>)}</select></label>
-          <label>搜索基地或地址<input aria-label="搜索基地或地址" value={query} placeholder="基地名称、村名、道路或门牌" onChange={e => { setQuery(e.target.value); select('') }} /></label>
+          </>}<label>{stations.every(s => s.selectionOnly) ? '搜索基地' : '搜索基地或地址'}<input aria-label={stations.every(s => s.selectionOnly) ? '搜索基地' : '搜索基地或地址'} value={query} placeholder={stations.every(s => s.selectionOnly) ? '基地名称' : '基地名称、村名、道路或门牌'} onChange={e => { setQuery(e.target.value); select('') }} /></label>
         </div><GatewayStationPicker stations={visible} selected={station} onSelect={select} /><p>找到 {visible.length} 个授权基地。</p></>}
       </section>
-      {station && <section className="gateway-selected-base" aria-label="当前选中基地"><div><small>当前选中基地</small><h2>{station.name}</h2><p>{addressText(station) || '地址未填写'}</p></div><span className={`gateway-selected-state ${station.status === 'INACTIVE' ? 'inactive' : ''}`}>{({ ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中' } as Record<string, string>)[station.status ?? ''] ?? '状态待核对'}</span></section>}
+      {station && <section className="gateway-selected-base" aria-label="当前选中基地"><div><small>当前选中基地</small><h2>{station.name}</h2>{!station.selectionOnly && <p>{addressText(station) || '地址未填写'}</p>}</div><span className={`gateway-selected-state ${station.status === 'INACTIVE' ? 'inactive' : ''}`}>{({ ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中' } as Record<string, string>)[station.status ?? ''] ?? '状态待核对'}</span></section>}
       {notice && <p role="status">{notice}</p>}
       {!loading && !stations.length && !error && <p>当前没有可管理的授权基地。</p>}
-      {station?.status === 'INACTIVE' ? <p className="boundary-note">“{station.name}”尚未启用。请先到<a href="/?workspace=stations">基地管理</a>启用并完成现场设备接入准备，再接入盒子。地址已保存，之后可以按地址找到这个基地。</p> : station && (configure ? <><button className="secondary" onClick={() => setConfigure(false)}>返回网关接入</button><SensorConfigurationWorkspace key={station.id} station={station} gateways={gateways} roles={user.roles} metrics={metrics} /></> : <GatewayOnboardingWorkspace station={station} roles={user.roles} onReady={() => setConfigure(true)} />)}
+      {station && <AdminPondScope station={{...station,status:station.status==='ACTIVE'?'ACTIVE':station.status==='MAINTENANCE'?'MAINTENANCE':'INACTIVE'}} account={user} operation={configure?'sensors':canStart?'gateway_create':'gateways'} loadGateways={configure} onUnitChange={setUnitId}>{pond=>!pond.unit?<p className="boundary-note">请选择塘口，再接入盒子</p>:configure ? <><button className="secondary" onClick={() => setConfigure(false)}>返回网关接入</button><SensorConfigurationWorkspace key={station.id} station={station} gateways={pond.gateways} roles={user.roles} metrics={metrics} /></> : <GatewayOnboardingWorkspace station={station} roles={user.roles} onReady={() => {setConfigure(true);pond.refresh()}} />}</AdminPondScope>}
       {creating && <GatewayStationCreate roles={user.roles} preferredOrganization={station?.organizationId} onClose={() => setCreating(false)} onCreated={created => { setStations(rows => [...rows.filter(s => s.id !== created.id), created]); setProvince(''); setCity(''); setDistrict(''); setQuery(''); select(created.id); setCreating(false); setNotice(`基地“${created.name}”已创建并选中。`) }} />}
     </>}
-  </main>
+  </main></div></div></PermissionContext.Provider>
 }

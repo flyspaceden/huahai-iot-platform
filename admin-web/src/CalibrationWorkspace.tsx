@@ -1,3 +1,6 @@
+import { timeZoneLabel } from './timeZoneLabel'
+import {useAdminPond,usePondApi} from './AdminPondContext'
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import type { Sensor } from './types'
@@ -19,9 +22,10 @@ const dateText = (value: string | null) => {
 }
 const displayValue = (value: unknown) => typeof value === 'boolean' ? value ? '是' : '否' : ['string', 'number'].includes(typeof value) ? String(value) : '复合参数，请由技术人员核对原始记录'
 export function CalibrationWorkspace(props: { sensor: Sensor; roles: string[]; onRefresh: () => void }) {
-  return <CalibrationContent key={props.sensor.code} {...props} />
+  const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p>请先选择塘口</p>;return <CalibrationContent key={(pond?.scopeKey??'')+props.sensor.code} {...props} />
 }
 function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; roles: string[]; onRefresh: () => void }) {
+  const pondApi=usePondApi()
   const [history, setHistory] = useState<Calibration[]>([])
   const [historyError, setHistoryError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -36,13 +40,14 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
   const [parameters, setParameters] = useState<Parameter[]>([{ key: '', type: 'number', value: '' }])
   const [error, setError] = useState('')
   const [checked, setChecked] = useState(false)
-  const canPrepare = roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))
+  const permission = usePermissionCheck()
+  const canPrepare = pondApi.context?.canWrite===true && permission(`/sensors/${sensor.code}/calibrations`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
   useEffect(() => {
     let active = true
     setHistory([]); setHistoryError('')
     if (adminApi.mode !== 'api') { setHistoryError('当前不是实际管理接口模式，不能读取真实标定档案。'); return }
     setLoading(true)
-    adminApi.read<Calibration[]>(`/sensors/${encodeURIComponent(sensor.code)}/calibrations?limit=50`).then(rows => {
+    pondApi.read<Calibration[]>(`/sensors/${encodeURIComponent(sensor.code)}/calibrations?limit=50`).then(rows => {
       if (!active) return
       if (!Array.isArray(rows)) throw new Error('invalid history')
       setHistory(rows)
@@ -85,7 +90,7 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
       <p>草稿仅保存在当前页面内存，关闭或切换传感器后会丢失；没有写入数据库。</p>
       <p>资料草稿标识：{versionLabel}（不代表完成标定）</p>
       <div className="mutation-grid"><label>实际标定人员<input required maxLength={256} value={operator} onChange={e => setOperator(e.target.value)} /></label><label>标定用途<select value={purpose} onChange={e => setPurpose(e.target.value)}>{Object.entries(purposes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><label>实际标定时间<input required type="datetime-local" value={calibratedAt} onChange={e => setCalibratedAt(e.target.value)} /></label><label>生效时间<input required type="datetime-local" value={validFrom} onChange={e => setValidFrom(e.target.value)} /></label><label>到期时间（选填）<input type="datetime-local" value={dueAt} onChange={e => setDueAt(e.target.value)} /></label><label>材料质量状态<select value={status} onChange={e => setStatus(e.target.value)}><option value="UNVERIFIED">未验证</option><option value="REJECTED">已拒绝</option></select></label></div>
-      <p>使用电脑时区：{Intl.DateTimeFormat().resolvedOptions().timeZone}。不预填当前登录人或当前时间作为实际标定事实。</p>
+      <p>使用电脑时区：{timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}。不预填当前登录人或当前时间作为实际标定事实。</p>
       <h4>实际标定参数</h4><p>按厂家或实验室实际资料填写名称、类型和值；系统不预设换算规则，不会自动应用这些草稿参数。</p>
       {parameters.map((row, i) => <div className="mutation-grid" key={i}><label>参数名称 {i + 1}<input maxLength={128} value={row.key} onChange={e => updateParameter(i, { key: e.target.value })} /></label><label>参数类型 {i + 1}<select value={row.type} onChange={e => updateParameter(i, { type: e.target.value as Parameter['type'], value: '' })}><option value="number">数值</option><option value="string">文本</option><option value="boolean">是或否</option></select></label><label>参数值 {i + 1}{row.type === 'boolean' ? <select value={row.value} onChange={e => updateParameter(i, { value: e.target.value })}><option value="">请选择</option><option value="true">是</option><option value="false">否</option></select> : <input maxLength={512} value={row.value} onChange={e => updateParameter(i, { value: e.target.value })} />}</label><button className="secondary" type="button" onClick={() => { setChecked(false); setParameters(rows => rows.filter((_, n) => n !== i)) }}>删除参数 {i + 1}</button></div>)}
       <button className="secondary" type="button" disabled={parameters.length >= 30} onClick={() => { setChecked(false); setParameters(rows => [...rows, { key: '', type: 'number', value: '' }]) }}>添加参数</button>

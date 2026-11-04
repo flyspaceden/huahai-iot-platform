@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -14,45 +12,19 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from huahai_iot_farm.runtime import protected_file as _protected_file
+
 from .api import AdminSettings, create_admin_app
 from .postgres_repository import PostgresAdminRepository, PostgresPgpTotpDecryptor
+from .request_paths import install_private_request_path_filter
+from .runtime_metric_catalog import (
+    install_runtime_metric_catalog,
+    load_admin_metric_catalog,
+)
 from .tdengine_read_proxy import AdminTDengineProxyQuery
 from .tdengine_repository import PostgresTdengineAdminRepository
 
 API_PREFIX = "/api/iot/admin/v1"
-
-
-def _protected_file(environment_name: str, *, maximum_bytes: int = 65_536) -> bytes:
-    raw_path = os.getenv(environment_name, "").strip()
-    if not raw_path:
-        # Keep the old deployment-candidate test fail closed while making the
-        # actual missing contract explicit.
-        raise RuntimeError(
-            f"POSTGRES_ADMIN_ADAPTER_NOT_IMPLEMENTED_FOR_CONFIGURATION: {environment_name} is required"
-        )
-    path = Path(raw_path)
-    if not path.is_absolute():
-        raise RuntimeError(f"{environment_name} must be an absolute path")
-    before = path.lstat()
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-        raise RuntimeError(f"{environment_name} must reference a regular non-symlink file")
-    if before.st_uid != os.geteuid() or before.st_nlink != 1:
-        raise RuntimeError(f"{environment_name} must be owned by the service user and have one link")
-    if before.st_mode & 0o077:
-        raise RuntimeError(f"{environment_name} permissions must be 0600 or stricter")
-    if before.st_size <= 0 or before.st_size > maximum_bytes:
-        raise RuntimeError(f"{environment_name} has an invalid size")
-    opened = path.open("rb")
-    try:
-        after = os.fstat(opened.fileno())
-        if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
-            raise RuntimeError(f"{environment_name} changed during validation")
-        value = opened.read(maximum_bytes + 1)
-    finally:
-        opened.close()
-    if not value or len(value) > maximum_bytes or b"\x00" in value:
-        raise RuntimeError(f"{environment_name} content is invalid")
-    return value
 
 
 def _load_connection_material() -> tuple[str, str, dict[str, str]]:
@@ -90,6 +62,35 @@ def _load_connection_material() -> tuple[str, str, dict[str, str]]:
     return dsn, password, keys_value
 
 
+def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provider_from_environment=True):
+    """后台会话RPC与受限农事连接分开，并坚持同库。"""
+    from huahai_iot_farm.runtime import build_farm_service
+
+    from .function_permissions import FunctionPermissionService
+
+    farm = build_farm_service(
+        admin_database_dsn=admin_database_dsn,
+        load_alert_provider_from_environment=load_alert_provider_from_environment,
+    )
+    if farm is None:
+        return None, None
+    permission_functions = [
+        "admin_rpc.get_function_permissions(uuid,uuid)",
+        "admin_rpc.set_function_permissions(uuid,uuid,bigint,jsonb,text,text,uuid)",
+        "admin_rpc.is_company_permission_owner(uuid,uuid)",
+        "admin_rpc.list_function_users(uuid,uuid,integer)",
+        "admin_rpc.list_company_permission_owners(uuid)",
+        "admin_rpc.set_company_permission_owner(uuid,uuid,bigint,text,text,uuid)",
+    ]
+    if repository._rpc(
+        "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
+        "has_function_privilege(current_user,to_regprocedure(name),'EXECUTE')),false) "
+        "FROM unnest(%s::text[]) AS required(name)", (permission_functions,),
+    ) is not True:
+        raise RuntimeError("FARM_FUNCTION_PERMISSION_CONTRACT_REQUIRED")
+    return farm, FunctionPermissionService(repository)
+
+
 def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -> None:
     disabled_paths = {
         f"{API_PREFIX}/telemetry/latest": "phase5.tdengine_read",
@@ -121,7 +122,7 @@ def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -
                 content={
                     "error": {
                         "reason_code": "ADMIN_CAPABILITY_DISABLED",
-                        "message": f"Production capability {capability} is not enabled.",
+                        "message": "此项功能尚未启用，请联系平台管理员。",
                     },
                     "trace_id": trace_id,
                 },
@@ -156,6 +157,7 @@ def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -
 
 
 def create_production_admin_app() -> FastAPI:
+    install_private_request_path_filter()
     if os.getenv("HUAI_ADMIN_REPOSITORY") != "postgresql":
         raise RuntimeError("HUAI_ADMIN_REPOSITORY=postgresql is required")
     dsn, postgres_password, totp_keys = _load_connection_material()
@@ -178,6 +180,11 @@ def create_production_admin_app() -> FastAPI:
     else:
         repository = PostgresAdminRepository(**repository_kwargs)
     contract = repository.validate_contract()
+    if repository._rpc(
+        "SELECT to_regprocedure('admin_rpc.runtime_metric_catalog()') IS NOT NULL AND "
+        "has_function_privilege(current_user,'admin_rpc.runtime_metric_catalog()','EXECUTE')"
+    ) is not True:
+        raise RuntimeError("RUNTIME_METRIC_CATALOG_CONTRACT_REQUIRED")
     aquaculture_enabled = repository.aquaculture_available()
     if aquaculture_enabled:
         repository.validate_aquaculture_contract()
@@ -238,16 +245,20 @@ def create_production_admin_app() -> FastAPI:
     onboarding_enabled = os.getenv("HUAI_GATEWAY_ONBOARDING_ENABLED") == "true"
     delivery_client = None
     if onboarding_enabled:
-        if not sensor_enabled or not repository._rpc("SELECT to_regprocedure('admin_rpc.gateway_onboarding_get(uuid)') IS NOT NULL"):
+        if not sensor_enabled or not repository._rpc(
+            "SELECT to_regprocedure('admin_rpc.gateway_onboarding_get(uuid)') IS NOT NULL"
+        ):
             raise RuntimeError("GATEWAY_ONBOARDING_CONTRACT_REQUIRED")
         from .gateway_delivery_client import GatewayDeliveryClient
         socket_path = os.getenv("HUAI_GATEWAY_DELIVERY_SOCKET", "")
         if not socket_path.startswith("/"):
             raise RuntimeError("GATEWAY_DELIVERY_SOCKET_REQUIRED")
         delivery_client = GatewayDeliveryClient(socket_path)
+    farm_service, function_permission_service = build_farm_runtime(repository, admin_database_dsn=dsn)
     app = create_admin_app(
         repository=repository,
-        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled, sensor_config_enabled=sensor_enabled,
+        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled,
+                               sensor_config_enabled=sensor_enabled,
                                sensor_diagnostic_enabled=diagnostic_enabled,
                                sensor_address_enabled=address_enabled,
                                screens_enabled=screens_enabled,
@@ -255,6 +266,8 @@ def create_production_admin_app() -> FastAPI:
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,
         gateway_delivery_client=delivery_client,
+        farm_service=farm_service,
+        function_permission_service=function_permission_service,
     )
     if screens_enabled:
         app.state.screen_store.validate_contract()
@@ -265,7 +278,11 @@ def create_production_admin_app() -> FastAPI:
     }
     app.state.admin_database_contract = contract
     _disable_unimplemented_routes(app, repository.capabilities)
+    install_runtime_metric_catalog(
+        app, admin_loader=lambda: load_admin_metric_catalog(repository),
+        farm_loader=farm_service.repository.runtime_metric_catalog if farm_service is not None else None,
+    )
     return app
 
 
-__all__ = ["create_production_admin_app"]
+__all__ = ["build_farm_runtime", "create_production_admin_app"]

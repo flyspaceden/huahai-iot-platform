@@ -26,6 +26,20 @@ LOG = logging.getLogger(__name__)
 TELEMETRY_FILTER = "huahai/v1/devices/+/telemetry"
 
 
+def load_ingest_metric_catalog(cursor):
+    from .metric_catalog import MetricCatalogError, load_snapshot
+
+    def read():
+        cursor.execute("SELECT iot.runtime_metric_catalog()")
+        row = cursor.fetchone()
+        value = row[0] if row else None
+        if not isinstance(value, list):
+            raise MetricCatalogError("METRIC_CATALOG_UNAVAILABLE")
+        return value
+
+    return load_snapshot(read, supported_source_families=("WATER", "WEATHER_OBSERVED"))
+
+
 class DurableMQTTHandler:
     def __init__(self, store, rate_limiter=None):
         self.store = store
@@ -281,6 +295,7 @@ def main():
         allow_device=_env_bool("HUAI_MQTT_ALLOW_DEVICE_SOURCE", False),
         allow_test=_env_bool("HUAI_ALLOW_TEST_SOURCE", False),
         allow_uncalibrated_device=_env_bool("HUAI_MQTT_ALLOW_UNCALIBRATED_DEVICE", False),
+        metric_catalog_loader=load_ingest_metric_catalog,
     )
     if _env_bool('HUAI_SENSOR_CONFIG_ENABLED', False):
         from huahai_iot_admin.config_dispatch_repository import ConfigDispatchRepository
@@ -291,7 +306,8 @@ def main():
         dispatch = ConfigDispatchRepository(connect)
         channels = ChannelMQTTStore(connect, authorize_offer=dispatch.authorize_offer,
                                     allow_device=_env_bool('HUAI_MQTT_ALLOW_DEVICE_SOURCE', False),
-                                    allow_test=_env_bool('HUAI_ALLOW_TEST_SOURCE', False))
+                                    allow_test=_env_bool('HUAI_ALLOW_TEST_SOURCE', False),
+                                    metric_catalog_loader=load_ingest_metric_catalog)
         store = VersionedMQTTStore(store, channels)
     runner = MQTTIngestRunner(client, store, PostgresMQTTRateLimiter(
         connect, channel_configuration=_env_bool('HUAI_SENSOR_CONFIG_ENABLED', False)))

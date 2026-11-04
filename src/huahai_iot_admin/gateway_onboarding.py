@@ -22,6 +22,7 @@ class Begin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     gateway_id: UUID | None = None
     station_id: UUID | None = None
+    unit_id: UUID | None = None
     serial_no: str | None = Field(default=None, max_length=128)
     name: str = Field(min_length=1, max_length=120)
     install_position: str = Field(default="", max_length=200)
@@ -97,18 +98,40 @@ class OnboardingRepository:
             write=True,
         )
 
-    def get(self, session):
-        return self.call("gateway.read", "gateway_onboarding_get(%s::uuid)", (session,))
+    def create_for_pond(self, station, unit, name, position, serial, key, trace):
+        return self.call(
+            "gateway.create",
+            "gateway_onboarding_create_for_pond(%s::uuid,%s::uuid,%s,%s,%s,%s,%s::uuid)",
+            (station, unit, name, position, serial, key, trace), write=True,
+        )
+
+    def begin_for_pond(self, gateway, unit, name, position, key, trace):
+        return self.call(
+            "gateway.update",
+            "gateway_onboarding_begin_for_pond(%s::uuid,%s::uuid,%s,%s,%s,%s::uuid)",
+            (gateway, unit, name, position, key, trace), write=True,
+        )
+
+    def get(self, session, initial=False):
+        return self.call("gateway.create" if initial else "gateway.read",
+                         "gateway_initial_onboarding_get(%s::uuid)" if initial else "gateway_onboarding_get(%s::uuid)", (session,))
 
     def list(self, station):
         return self.call("gateway.read", "gateway_onboarding_list(%s::uuid)", (station,))
 
-    def bundles(self):
-        return self.call("gateway.read", "gateway_install_bundles()")
+    def list_for_pond(self, station, unit, initial=False):
+        return self.call("gateway.create" if initial else "gateway.read",
+                         "gateway_initial_onboarding_list(%s::uuid,%s::uuid)" if initial else
+                         "gateway_onboarding_list_for_pond(%s::uuid,%s::uuid)", (station, unit))
 
-    def mutate(self, session, version, operation, body, key, trace):
+    def bundles(self, session=None):
+        return (self.call("gateway.create", "gateway_initial_install_bundles(%s::uuid)", (session,)) if session
+                else self.call("gateway.read", "gateway_install_bundles()"))
+
+    def mutate(self, session, version, operation, body, key, trace, initial=False):
         return self.call(
-            "gateway.update",
+            "gateway.create" if initial else "gateway.update",
+            "gateway_initial_onboarding_mutate(%s::uuid,%s,%s,%s::jsonb,%s,%s::uuid)" if initial else
             "gateway_onboarding_mutate(%s::uuid,%s,%s,%s::jsonb,%s,%s::uuid)",
             (session, version, operation, Jsonb(body), key, trace),
             write=True,
@@ -116,7 +139,8 @@ class OnboardingRepository:
 
 
 def install_onboarding_routes(
-    app, *, repository, delivery_client, authenticated_dependency, write_dependency, api_error, success
+    app, *, repository, delivery_client, authenticated_dependency, write_dependency, api_error, success,
+    require_pond_context=False,
 ):
     prefix = "/api/iot/admin/v1"
 
@@ -131,7 +155,7 @@ def install_onboarding_routes(
             raise api_error(503, "ONBOARDING_UNAVAILABLE", "网关接入服务暂不可用。") from error
 
     def context(request, principal):
-        if not principal.user.roles & ROLES:
+        if not principal.user.roles & ROLES and not getattr(request.state, "function_permission_granted", False):
             raise api_error(403, "ROLE_FORBIDDEN", "当前账号不能接入网关。")
         key = request.headers.get("Idempotency-Key", "")
         if not key or len(key) > 256 or any(ord(c) < 33 or ord(c) > 126 for c in key):
@@ -139,20 +163,42 @@ def install_onboarding_routes(
         return hashlib.sha256(key.encode()).hexdigest(), str(uuid4())
 
     @app.get(prefix + "/gateway-install-bundles")
-    async def bundles(request: Request, principal=authenticated_dependency):
+    async def bundles(request: Request, session_id: UUID | None = None, principal=authenticated_dependency):
+        if request.query_params.get("initial") == "true":
+            if session_id is None:
+                raise api_error(422, "ONBOARDING_SESSION_REQUIRED", "请先创建盒子的首次接入记录。")
+            return success(request, await invoke(repository.bundles, str(session_id)))
         return success(request, await invoke(repository.bundles))
 
     @app.get(prefix + "/gateway-onboardings")
-    async def listing(request: Request, station_id: UUID, principal=authenticated_dependency):
-        return success(request, await invoke(repository.list, str(station_id)))
+    async def listing(request: Request, station_id: UUID, unit_id: UUID | None = None, principal=authenticated_dependency):
+        if require_pond_context and unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+        if request.query_params.get("initial") == "true":
+            if unit_id is None:
+                raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            return success(request, await invoke(repository.list_for_pond, str(station_id), str(unit_id), True))
+        return success(request, await invoke(repository.list_for_pond, str(station_id), str(unit_id))
+                       if unit_id else await invoke(repository.list, str(station_id)))
 
     @app.get(prefix + "/gateway-onboardings/{session_id}")
     async def get(session_id: UUID, request: Request, principal=authenticated_dependency):
-        return success(request, await invoke(repository.get, str(session_id)))
+        return success(request, await invoke(repository.get, str(session_id), True)
+                       if request.query_params.get("initial") == "true" else await invoke(repository.get, str(session_id)))
 
     @app.post(prefix + "/gateway-onboardings")
     async def begin(body: Begin, request: Request, principal=write_dependency):
         key, trace = context(request, principal)
+        if require_pond_context and body.unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+        if body.unit_id is not None:
+            if body.station_id is not None:
+                state = await invoke(repository.create_for_pond, str(body.station_id), str(body.unit_id),
+                                     body.name, body.install_position, body.serial_no, key, trace)
+            else:
+                state = await invoke(repository.begin_for_pond, str(body.gateway_id), str(body.unit_id),
+                                     body.name, body.install_position, key, trace)
+            return success(request, state, status_code=201)
         if body.station_id is not None:
             state = await invoke(
                 repository.create,
@@ -174,9 +220,8 @@ def install_onboarding_routes(
         if request.headers.get("If-Match", "").strip('"') != str(body.expected_version):
             raise api_error(409, "VERSION_CONFLICT", "接入版本不一致，请刷新。")
         value = body.model_dump(mode="json", exclude={"expected_version"})
-        return await invoke(
-            repository.mutate, str(session_id), body.expected_version, operation, value, key, trace
-        )
+        arguments = (str(session_id), body.expected_version, operation, value, key, trace)
+        return await invoke(repository.mutate, *arguments, True) if request.query_params.get("initial") == "true" else await invoke(repository.mutate, *arguments)
 
     @app.post(prefix + "/gateway-onboardings/{session_id}/probe")
     async def probe(session_id: UUID, body: Probe, request: Request, principal=write_dependency):

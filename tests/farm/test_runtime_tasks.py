@@ -1,0 +1,412 @@
+"""显式运行门和真实天气状态机的纯测试；不连接数据库或外部服务。"""
+
+import importlib
+import threading
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from huahai_iot_farm import alert_weather
+from huahai_iot_farm import runtime_tasks as tasks
+from huahai_iot_farm.repository import FarmError
+
+ORG, ACTOR, STATION = uuid4(), uuid4(), uuid4()
+NOW = datetime(2026, 10, 27, 12, 1, tzinfo=UTC)
+
+
+def configured_service():
+    return SimpleNamespace(
+        iot_reader=object(), alert_notification_provider=object(), pond_map_provider=object(),
+        weather_provider=SimpleNamespace(configured=True, get_forecast=lambda **_: None),
+    )
+
+
+def arguments(task="evaluate", *extra):
+    result = ["--task", task, "--interval-seconds", "5"]
+    if task != "pond-map":
+        result += ["--company-id", str(ORG), "--actor-id", str(ACTOR)]
+    if task == "weather":
+        result += ["--station-id", str(STATION)]
+    return [*result, *extra]
+
+
+def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
+    for module, name in [
+        (tasks.pond_alert_worker, "run_once"), (tasks.alert_notifications, "dispatch_once"),
+        (tasks.pond_map_worker, "run_once"), (tasks.weather_forecast, "for_station"),
+        (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
+    ]:
+        monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
+    importlib.reload(tasks)
+    for task in tasks.TASKS:
+        assert tasks.main(arguments(task), service_factory=configured_service) == 0
+    assert "没有领取任务" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("task", list(tasks.TASKS))
+def test_default_factory_receives_only_selected_task(monkeypatch, task):
+    from huahai_iot_farm import runtime
+
+    calls = []
+
+    def build(**values):
+        calls.append(values)
+        return configured_service()
+
+    monkeypatch.setattr(runtime, "build_farm_service", build)
+    assert tasks.main(arguments(task)) == 0
+    assert calls == [{"task": task}]
+
+
+def test_default_evaluation_factory_ignores_unrelated_bad_supplier_settings(monkeypatch):
+    from huahai_iot_farm import runtime
+
+    monkeypatch.setenv("HUAI_FARM_TENCENT_WEATHER_KEY_FILE", "/bad-weather")
+    monkeypatch.setenv("HUAI_FARM_WECHAT_LOGIN_FILE", "/bad-wechat")
+    monkeypatch.setenv("HUAI_FARM_ALERT_SETTINGS_FILE", "/bad-alerts")
+    monkeypatch.setenv("HUAI_SENSOR_VISION_ENABLED", "true")
+    monkeypatch.setenv("HUAI_POND_MAP_EXTERNAL_PROCESSING_APPROVED", "true")
+    monkeypatch.setattr(runtime, "protected_file", lambda *_a, **_k: pytest.fail("预警评估不能读无关密钥"))
+
+    def build(*, task):
+        assert runtime.provider_options(task=task) == {}
+        return configured_service()
+
+    monkeypatch.setattr(runtime, "build_farm_service", build)
+    assert tasks.main(arguments()) == 0
+
+
+@pytest.mark.parametrize("task", list(tasks.TASKS))
+def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
+    calls = []
+    monkeypatch.setattr(tasks.pond_alert_worker, "run_once", lambda *a, **k: calls.append("evaluate") or {})
+    monkeypatch.setattr(
+        tasks.alert_notifications, "dispatch_once", lambda *a, **k: calls.append("notifications") or {}
+    )
+    monkeypatch.setattr(tasks.pond_map_worker, "run_once", lambda *a, **k: calls.append("pond-map") or False)
+    monkeypatch.setattr(tasks, "refresh_weather_once", lambda *a, **k: calls.append("weather") or {})
+    monkeypatch.setattr(
+        tasks.quality_report_worker, "run_once", lambda *a, **k: calls.append("quality-reports") or {}
+    )
+    monkeypatch.setattr(
+        tasks.lab_document_worker, "run_once", lambda *a, **k: calls.append("lab-documents") or {}
+    )
+    assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
+    assert calls == [task]
+
+
+def test_preflight_wait_is_incomplete_for_single_run_and_does_not_report_success(monkeypatch, capsys):
+    monkeypatch.setattr(tasks.lab_document_worker, "run_once", lambda *_: {
+        "processed": False, "state": "PREFLIGHT_WAIT"
+    })
+    result = tasks.main(arguments("lab-documents", "--execute", "--once"), service_factory=configured_service)
+    assert result == 1
+    output = capsys.readouterr().out
+    assert "未完成" in output and "任务一轮已结束" not in output
+
+
+@pytest.mark.parametrize("task,module,function", [
+    ("evaluate", tasks.pond_alert_worker, "run_once"),
+    ("notifications", tasks.alert_notifications, "dispatch_once"),
+    ("weather", tasks, "refresh_weather_once"),
+])
+def test_actor_tasks_explicitly_request_per_transaction_independent_identity_check(
+    monkeypatch, task, module, function
+):
+    actors = []
+
+    def run(service, actor, company, *args, **kwargs):
+        assert company == ORG
+        actors.append(actor)
+        return {}
+
+    monkeypatch.setattr(module, function, run)
+    assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
+    assert actors == [{"user_id": ACTOR, "_independent_runtime_task": True}]
+
+
+@pytest.mark.parametrize("task,attribute", [
+    ("evaluate", "iot_reader"), ("notifications", "alert_notification_provider"),
+    ("pond-map", "pond_map_provider"), ("weather", "weather_provider"),
+])
+def test_missing_dependency_fails_before_any_execution(monkeypatch, task, attribute):
+    service = configured_service()
+    setattr(service, attribute, None)
+    monkeypatch.setattr(tasks, "run_once", lambda *a, **k: pytest.fail("缺少配置不能领取或执行"))
+    assert tasks.main(arguments(task, "--execute", "--once"), service_factory=lambda: service) == 1
+
+
+def test_disabled_service_or_factory_error_is_private_and_fail_closed(capsys):
+    assert tasks.main(arguments(), service_factory=lambda: None) == 1
+
+    def broken():
+        raise RuntimeError("SECRET_DSN_AND_PROVIDER_KEY")
+
+    assert tasks.main(arguments("notifications", "--execute"), service_factory=broken) == 1
+    output = capsys.readouterr().out
+    assert "SECRET_DSN" not in output and "私密错误" in output
+
+
+@pytest.mark.parametrize("argv", [
+    ["--task", "evaluate", "--interval-seconds", "5"],
+    ["--task", "pond-map", "--interval-seconds", "0"],
+    ["--task", "pond-map", "--interval-seconds", "5", "--once"],
+])
+def test_invalid_parameters_do_not_even_load_factory(argv):
+    assert tasks.main(argv, service_factory=lambda: pytest.fail("参数错误不能读取运行配置或连接")) == 1
+
+
+@pytest.mark.parametrize("changes", [
+    {"interval_seconds": 0}, {"interval_seconds": True}, {"interval_seconds": 31},
+    {"company_id": None}, {"actor_id": None}, {"station_id": STATION},
+])
+def test_invalid_evaluation_settings_are_rejected(changes):
+    settings = {"actor_id": ACTOR, "company_id": ORG, "interval_seconds": 5} | changes
+    with pytest.raises(ValueError):
+        tasks.check_task(configured_service(), "evaluate", **settings)
+
+
+def test_weather_requires_base_and_map_cannot_pretend_company_filter():
+    with pytest.raises(ValueError, match="基地"):
+        tasks.check_task(configured_service(), "weather", actor_id=ACTOR, company_id=ORG, interval_seconds=5)
+    with pytest.raises(ValueError, match="过滤"):
+        tasks.check_task(configured_service(), "pond-map", company_id=ORG, interval_seconds=5)
+
+
+def test_forever_error_is_sanitized_and_waits_without_immediate_retry(monkeypatch, caplog):
+    stopping = threading.Event()
+    waits = []
+
+    def wait(delay):
+        waits.append(delay)
+        stopping.set()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("SECRET_HTTP_BODY")
+
+    monkeypatch.setattr(stopping, "wait", wait)
+    monkeypatch.setattr(tasks, "run_once", broken)
+    tasks.run_forever(
+        configured_service(), "notifications", actor_id=ACTOR, company_id=ORG,
+        interval_seconds=7, stop_event=stopping,
+    )
+    assert waits == [7] and "任务失败" in caplog.text and "SECRET_HTTP_BODY" not in caplog.text
+
+
+def test_stop_signal_finishes_current_iteration_and_restores_handlers(monkeypatch):
+    handlers, installed, calls = {}, {}, []
+    for sig in (tasks.signal.SIGTERM, tasks.signal.SIGINT):
+        handlers[sig] = object()
+    monkeypatch.setattr(tasks.signal, "getsignal", lambda sig: handlers[sig])
+
+    def register(sig, handler):
+        installed[sig] = handler
+
+    def finish(service, actor, company_id, *, interval_seconds, stop_event):
+        assert actor == {'user_id': ACTOR, '_independent_runtime_task': True}
+        assert company_id == ORG and interval_seconds == 5
+        assert not stop_event.is_set()
+        calls.append("started")
+        installed[tasks.signal.SIGTERM]()
+        assert stop_event.is_set()
+        calls.append("persisted")
+        return {}
+
+    monkeypatch.setattr(tasks.signal, "signal", register)
+    monkeypatch.setattr(tasks.pond_alert_worker, "run_forever", finish)
+    tasks.run_forever(configured_service(), "evaluate", actor_id=ACTOR, company_id=ORG, interval_seconds=5)
+    assert calls == ["started", "persisted"] and installed == handlers
+
+
+def test_once_stop_signal_allows_durable_finish_before_exit(monkeypatch):
+    installed, original, calls = {}, object(), []
+    monkeypatch.setattr(tasks.signal, "getsignal", lambda sig: original)
+    monkeypatch.setattr(tasks.signal, "signal", lambda sig, handler: installed.update({sig: handler}))
+
+    def finish(*args, **kwargs):
+        calls.append("started")
+        installed[tasks.signal.SIGTERM]()
+        calls.append("durable-finish")
+        return {}
+
+    monkeypatch.setattr(tasks, "run_once", finish)
+    result = tasks.main(arguments("notifications", "--execute", "--once"), service_factory=configured_service)
+    assert result == 0
+    assert calls == ["started", "durable-finish"]
+    assert set(installed.values()) == {original}
+
+
+class WeatherScene:
+    def __init__(self):
+        self.active = False
+        self.calls = 0
+        self.callback = None
+        self.codes = {"iot.weather.configure", "iot.weather.read"}
+        self.org, self.actor = ORG, ACTOR
+        self.station = {
+            "organization_id": ORG, "station_id": STATION, "name": "本地合成基地",
+            "latitude": 21.7, "longitude": 112.0, "version": 1,
+            "source_type": "MANUAL", "data_truth": "REAL", "status": "ACTIVE",
+        }
+        self.source = {
+            "version": 1, "provider": "TENCENT_LOCATION", "observed_point_ids": [],
+            "station_snapshot": alert_weather._position(self.station),
+            "location_proof": {**self.station, "coordinate_system": "WGS84"},
+        }
+        self.requests, self.receipts, self.batches = {}, {}, []
+        self.service = configured_service()
+        self.service.run = self.run
+        self.service.weather_provider = SimpleNamespace(configured=True, get_forecast=self.provider)
+
+    def provider(self, **params):
+        assert not self.active, "外部调用不可持有业务事务"
+        assert params["station_id"] == STATION and params["organization_id"] == ORG
+        self.calls += 1
+        if self.callback:
+            self.callback()
+        return {
+            "state": "AVAILABLE", "items": [{"temperature_c": "25"}],
+            "issued_at": NOW.isoformat(), "valid_from": NOW.isoformat(),
+            "valid_until": (NOW + timedelta(hours=24)).isoformat(),
+        }
+
+    def run(self, actor, organization, operation):
+        assert actor == {"user_id": ACTOR, "_independent_runtime_task": True}
+        assert organization == ORG and not self.active
+        self.active = True
+        try:
+            return operation(self)
+        finally:
+            self.active = False
+
+    def permissions(self):
+        return self.codes
+
+    def is_company_permission_owner(self):
+        return False
+
+    def require(self, permission):
+        if permission not in self.codes:
+            raise FarmError("SCOPE_FORBIDDEN", "权限已收回", 403)
+
+    def resource(self, kind, identifier):
+        assert kind == "station" and identifier == STATION
+        return self.station
+
+    def one(self, sql, params=()):
+        if "farm.alert_weather_sources" in sql:
+            return self.source
+        if "farm.alert_weather_refreshes" in sql:
+            return self.requests.get(params[1])
+        raise AssertionError(sql)
+
+    def insert(self, table, values):
+        row = {key: value.obj if hasattr(value, "obj") else value for key, value in values.items()}
+        if table == "alert_weather_refreshes":
+            self.requests[row["request_id"]] = row
+        elif table == "alert_weather_batches":
+            self.batches.append(row)
+        else:
+            raise AssertionError(table)
+        return row
+
+    def command(self, route, body, apply):
+        if body.client_command_id not in self.receipts:
+            self.receipts[body.client_command_id] = deepcopy(apply())
+        return deepcopy(self.receipts[body.client_command_id])
+
+    def execute(self, sql, params=()):
+        if "SET status='FETCHING'" in sql:
+            self.requests[params[1]]["status"] = "FETCHING"
+        elif "SET status=%s,response=%s" in sql:
+            self.requests[params[3]].update(status=params[0], response=params[1].obj)
+        elif "SET status='STALE'" in sql:
+            self.requests[params[1]]["status"] = "STALE"
+        else:
+            raise AssertionError(sql)
+
+    def refresh(self, now=NOW):
+        return tasks.run_once(
+            self.service, "weather", actor_id=ACTOR, company_id=ORG,
+            station_id=STATION, interval_seconds=3600, now=now,
+        )
+
+
+def test_weather_same_utc_slot_reuses_durable_command_after_restart():
+    scene = WeatherScene()
+    first = scene.refresh()
+    second = scene.refresh(NOW.astimezone(timezone(timedelta(hours=-4))) + timedelta(minutes=10))
+    assert first["status"] == "COMPLETED" and second["replayed"] is True
+    assert first["request_id"] == second["request_id"]
+    assert scene.calls == 1 and len(scene.receipts) == len(scene.batches) == 1
+
+
+def test_weather_concurrent_same_slot_does_not_call_provider_twice():
+    scene = WeatherScene()
+    nested = []
+    scene.callback = lambda: nested.append(scene.refresh())
+    first = scene.refresh()
+    assert first["status"] == "COMPLETED" and nested[0]["status"] == "FETCHING"
+    assert nested[0]["request_id"] == first["request_id"] and scene.calls == 1
+
+
+def test_weather_crash_after_claim_is_not_reissued_and_new_slot_is_new_capture():
+    scene = WeatherScene()
+
+    def crashed():
+        raise KeyboardInterrupt
+
+    scene.callback = crashed
+    with pytest.raises(KeyboardInterrupt):
+        scene.refresh()
+    old = next(iter(scene.requests.values()))
+    assert old["status"] == "FETCHING" and scene.calls == 1
+    assert scene.refresh()["status"] == "FETCHING" and scene.calls == 1
+    scene.callback = None
+    new = scene.refresh(NOW + timedelta(hours=1))
+    assert new["request_id"] != old["request_id"] and new["status"] == "COMPLETED"
+    assert old["status"] == "FETCHING" and scene.calls == 2 and len(scene.requests) == 2
+
+
+def test_weather_permission_removed_during_transport_cannot_save_or_retry_old_call():
+    scene = WeatherScene()
+    scene.callback = lambda: scene.codes.clear()
+    with pytest.raises(FarmError):
+        scene.refresh()
+    assert not scene.batches and scene.calls == 1
+    scene.codes = {"iot.weather.configure", "iot.weather.read"}
+    scene.callback = None
+    assert scene.refresh()["status"] == "FETCHING" and scene.calls == 1
+
+
+def test_weather_changed_source_discards_result_and_changes_next_command():
+    scene = WeatherScene()
+    scene.callback = lambda: scene.source.update(version=2)
+    first = scene.refresh()
+    assert first["status"] == "STALE" and not scene.batches
+    scene.callback = None
+    second = scene.refresh()
+    assert second["status"] == "COMPLETED" and first["request_id"] != second["request_id"]
+
+
+def test_weather_failed_transport_is_saved_without_private_exception(capsys):
+    scene = WeatherScene()
+
+    def failed():
+        raise RuntimeError("SECRET_WEATHER_URL")
+
+    scene.callback = failed
+    result = scene.refresh()
+    assert result["status"] == "FAILED" and not scene.batches
+    assert scene.requests[result["request_id"]]["response"]["reason_code"] == "WEATHER_PROVIDER_ERROR"
+    assert "SECRET_WEATHER_URL" not in capsys.readouterr().out
+
+
+def test_once_unfinished_result_is_nonzero_and_never_prints_response(monkeypatch, capsys):
+    monkeypatch.setattr(tasks, "run_once", lambda *a, **k: {"status": "FETCHING", "secret": "PRIVATE"})
+    assert tasks.main(arguments("weather", "--execute", "--once"), service_factory=configured_service) == 1
+    output = capsys.readouterr().out
+    assert "没有自动重发" in output and "PRIVATE" not in output

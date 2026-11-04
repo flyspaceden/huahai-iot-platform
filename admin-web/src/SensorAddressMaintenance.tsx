@@ -1,5 +1,6 @@
+import { uiError } from './uiError'
+import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
-import { adminApi } from './api'
 import type { CollectionConfig } from './SensorConfigurationWorkspace'
 
 type Profile = { id: string; label: string }
@@ -32,6 +33,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   ready: boolean
   onApplied: (address: number) => void
 }) {
+  const pondApi=usePondApi()
   const [profile, setProfile] = useState(profiles[0].id)
   const [bus, setBus] = useState(configuration.buses[0]?.bus_id ?? '')
   const [oldAddress, setOldAddress] = useState(1)
@@ -50,7 +52,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   useEffect(() => {
     let active = true
     setResult(null); setProbes({}); setIsolated(false); setHistoryReady(false); setPowerCycled(false)
-    void adminApi.read<Result | null>(`/gateways/${encodeURIComponent(gatewayId)}/address-changes`)
+    void pondApi.read<Result | null>(`/gateways/${encodeURIComponent(gatewayId)}/address-changes`)
       .then(value => { if (active) {
         setResult(value); setHistoryReady(true); setError('')
         if (value && profiles.some(item => item.id === value.profile_id)) {
@@ -94,7 +96,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     setBusy(true); setError(''); setResult(null)
     try {
       const base = `/gateways/${encodeURIComponent(gatewayId)}/address-changes`
-      const submitted = await adminApi.mutate<Result>(base, 'POST', {
+      const submitted = await pondApi.mutate<Result>(base, 'POST', {
         request_id: crypto.randomUUID(), bus_id: bus, profile_id: profile,
         old_address: oldAddress, new_address: newAddress, isolation_confirmed: true,
       })
@@ -102,7 +104,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       for (let attempt = 0; attempt < 50; attempt++) {
         await new Promise(resolve => window.setTimeout(resolve, 2000))
         if (generation.current !== current) return
-        const state = await adminApi.read<Result>(`${base}/${encodeURIComponent(submitted.request_id)}`)
+        const state = await pondApi.read<Result>(`${base}/${encodeURIComponent(submitted.request_id)}`)
         if (generation.current !== current) return
         setResult(state)
         if (['APPLIED', 'FAILED', 'UNCERTAIN', 'EXPIRED'].includes(state.status)) return
@@ -114,7 +116,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         ? '盒子尚未确认支持汇控改址规则。请先完成受控程序升级；本次未创建改址任务。'
         : reason && typeof reason === 'object' && 'reasonCode' in reason && reason.reasonCode === 'ADDRESS_DEVICE_OFFLINE'
           ? '盒子在线回报已过期。请恢复联网并刷新状态后再操作；本次未创建改址任务。'
-        : reason instanceof Error ? reason.message : '改址未完成。请勿盲目重试。')
+        : uiError(reason, '改址未完成。请勿盲目重试。'))
     } finally {
       if (generation.current === current) setBusy(false)
     }
@@ -129,14 +131,14 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     setBusy(true); setError('')
     try {
       const base = `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads`
-      const submitted = await adminApi.mutate<ReadProbe>(base, 'POST', {
+      const submitted = await pondApi.mutate<ReadProbe>(base, 'POST', {
         request_id: crypto.randomUUID(), bus_id: result.bus_id,
         address, function: 3, start: 0, count: 1,
       })
       for (let attempt = 0; attempt < 48; attempt++) {
         await new Promise(resolve => window.setTimeout(resolve, 2000))
         if (generation.current !== current) return
-        const state = await adminApi.read<ReadProbe>(`${base}/${encodeURIComponent(submitted.request_id)}`)
+        const state = await pondApi.read<ReadProbe>(`${base}/${encodeURIComponent(submitted.request_id)}`)
         if (generation.current !== current) return
         if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
           setProbes(value => ({ ...value, [which]: state }))
@@ -145,7 +147,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       }
       setError('只读核对未收到结果；不得以猜测的地址解除不确定状态。')
     } catch (reason) {
-      if (generation.current === current) setError(reason instanceof Error ? reason.message : '只读核对失败。')
+      if (generation.current === current) setError(uiError(reason, '只读核对失败。'))
     } finally {
       if (generation.current === current) setBusy(false)
     }
@@ -155,14 +157,14 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     if (!result || !probes.old || !probes.next || !isolated || busy || !hkReadbackReady) return
     setBusy(true); setError('')
     try {
-      await adminApi.mutate(
+      await pondApi.mutate(
         `/gateways/${encodeURIComponent(gatewayId)}/address-changes/${encodeURIComponent(result.request_id)}/reconcile`,
         'POST', { old_probe_id: probes.old.request_id, new_probe_id: probes.next.request_id,
           isolation_confirmed: true },
       )
       setLatestRefresh(value => value + 1)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '核对证据不足，未解除不确定状态。')
+      setError(uiError(reason, '核对证据不足，未解除不确定状态。'))
     } finally { setBusy(false) }
   }
 

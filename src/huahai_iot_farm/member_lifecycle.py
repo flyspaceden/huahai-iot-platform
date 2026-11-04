@@ -1,0 +1,127 @@
+"""公司成员在停用和恢复时只保留本次明确配置。"""
+
+from psycopg.types.json import Jsonb
+
+from .repository import fail
+
+
+def lock_company(tx):
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+        (f"company-permission-owner:{tx.org}",),
+    )
+
+
+def member_for_update(tx, member_id, expected):
+    lock_company(tx)
+    member = tx.one(
+        "SELECT * FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s FOR UPDATE",
+        (tx.org, member_id),
+    )
+    if not member or member["version"] != expected:
+        fail("VERSION_CONFLICT", "成员已有新版本，请重新读取后操作", 409)
+    return member
+
+
+def reset_access(tx, member, command_id):
+    result = tx.one(
+        "SELECT farm.reset_linked_member_access(%s,%s,%s,%s) AS error",
+        (
+            member["membership_id"],
+            member["version"],
+            command_id,
+            getattr(tx, "member_admin_session_id", None),
+        ),
+    )
+    if result["error"] == "LAST_COMPANY_PERMISSION_OWNER":
+        fail(result["error"], "请先指定接任负责人，再停用最后一位最高负责人", 409)
+    if result["error"]:
+        fail(result["error"], "当前账号不能清理这名成员在本公司的权限", 403)
+    bindings = (tx.org, member["membership_id"])
+    previous = tx.all(
+        """DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s
+        RETURNING permission_code,allowed""",
+        bindings,
+    )
+    tx.insert(
+        "member_permission_audits",
+        {
+            "organization_id": tx.org,
+            "membership_id": member["membership_id"],
+            "actor_id": tx.actor,
+            "member_version": member["version"] + 1,
+            "previous_grants": Jsonb(sorted(previous, key=lambda grant: grant["permission_code"])),
+            "new_grants": Jsonb([]),
+            "access_before": Jsonb({key: member[key] for key in ("status", "role_code", "scope_mode")}),
+        },
+    )
+    tx.execute(
+        """UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from)
+        WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now())
+        AND (valid_until IS NULL OR valid_until>valid_from)""",
+        bindings,
+    )
+    tx.execute(
+        """UPDATE farm.company_reviewers SET valid_until=greatest(now(),valid_from)
+        WHERE organization_id=%s AND user_id=%s AND (valid_until IS NULL OR valid_until>now())
+        AND (valid_until IS NULL OR valid_until>valid_from)""",
+        (tx.org, member["user_id"]),
+    )
+
+
+def is_legacy_inactive(member):
+    return member["status"] != "ACTIVE" and member["access_reset_at"] is None
+
+
+def prepare_inactive_preset(tx, member, command_id):
+    if is_legacy_inactive(member):
+        reset_access(tx, member, command_id)
+        tx.execute(
+            """UPDATE farm.company_memberships SET access_reset_at=now(),
+            role_code='FARMER',scope_mode='SCOPED'
+            WHERE organization_id=%s AND membership_id=%s""",
+            (tx.org, member["membership_id"]),
+        )
+
+
+def patch(tx, member_id, body):
+    member = member_for_update(tx, member_id, body.expected_version)
+    stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
+    reset = stopping or is_legacy_inactive(member)
+    if reset:
+        reset_access(tx, member, body.client_command_id)
+    role = "FARMER" if stopping else body.role_code or ("FARMER" if reset else member["role_code"])
+    scope = "SCOPED" if stopping else body.scope_mode or ("SCOPED" if reset else member["scope_mode"])
+    return tx.one(
+        """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),
+        access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,
+        revoked_at=CASE WHEN %s THEN now() WHEN %s='ACTIVE' THEN NULL ELSE revoked_at END,
+        version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING *""",
+        (role, scope, body.status, reset, stopping, body.status, tx.org, member_id),
+    )
+
+
+def approve(tx, user, body):
+    member = tx.one(
+        """SELECT * FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s FOR UPDATE""",
+        (tx.org, user),
+    )
+    if not member:
+        return tx.one(
+            """INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)
+            VALUES(%s,%s,%s,'SCOPED') RETURNING membership_id""",
+            (tx.org, user, body.role_code),
+        )
+    if member["status"] == "ACTIVE":
+        fail("VERSION_CONFLICT", "申请人已是有效成员，请在成员设置中调整职责", 409)
+    reset = is_legacy_inactive(member)
+    if reset:
+        reset_access(tx, member, body.client_command_id)
+    role = body.role_code if reset or "role_code" in body.model_fields_set else member["role_code"]
+    return tx.one(
+        """UPDATE farm.company_memberships SET status='ACTIVE',role_code=%s,
+        scope_mode=CASE WHEN %s THEN 'SCOPED' ELSE scope_mode END,
+        access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,revoked_at=NULL,
+        version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING membership_id""",
+        (role, reset, reset, tx.org, member["membership_id"]),
+    )

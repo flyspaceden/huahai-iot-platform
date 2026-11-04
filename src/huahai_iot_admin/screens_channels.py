@@ -31,12 +31,19 @@ class ScreenChannelReader:
             and isinstance(point.get("point_id"), str)
             and isinstance(point.get("name"), str)
         }
-        return [
-            {**channel, "point_name": names.get(str(channel.get("point_id")))}
-            for channel in channels
-        ]
+        return [{**channel, "point_name": names.get(str(channel.get("point_id")))} for channel in channels]
 
-    def observations(self, gateway_id, channel_id=None, since_ms=None, until_ms=None, limit=1000):
+    def observations(
+        self, gateway_id, channel_id=None, since_ms=None, until_ms=None, limit=1000, *, station=None
+    ):
+        if station is not None:
+            return self.repository._protected_rpc(
+                "station.read",
+                "SELECT admin_rpc.collection_channel_observations(%s::uuid,%s::uuid,%s,%s,%s,%s)",
+                (station.station_id, gateway_id, channel_id, since_ms, until_ms, limit),
+                organization_id=station.organization_id,
+                station_id=station.station_id,
+            )
         return self.workspace.observations(gateway_id, channel_id, since_ms, limit, until_ms)
 
     def summary(self, station, channel, since_ms, until_ms, buckets=48):
@@ -90,6 +97,7 @@ def channel_observation(row, channel, station):
         "unit": channel["unit"],
         "config_revision": channel["config_revision"],
         "binding_revision": channel["binding_revision"],
+        **({"config_epoch": row["config_epoch"]} if "config_epoch" in row else {}),
         "observed_at": datetime.fromtimestamp(row["observed_at_ms"] / 1000, UTC).isoformat(),
         "value": row.get("value"),
         "quality": row.get("quality", "MISSING"),
@@ -97,4 +105,5 @@ def channel_observation(row, channel, station):
         "field_verified": False,
         "calibration_state": row.get("calibration_state", "UNVERIFIED"),
         "invalidated": False,
+        **({"collection_provenance": row["collection_provenance"]} if "collection_provenance" in row else {}),
     }

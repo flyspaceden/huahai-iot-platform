@@ -1,0 +1,287 @@
+"""部署候选的静态契约；不安装Nginx/systemd、不连接数据库或供应商。"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from huahai_iot_farm import models as m
+from huahai_iot_farm.api import install_farm_routes
+from huahai_iot_farm.media import MAX_BYTES
+from huahai_iot_farm.runtime_tasks import TASKS
+
+ROOT = Path(__file__).resolve().parents[2]
+ASSETS = ROOT / "deploy" / "farm"
+UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+
+@pytest.fixture(scope="module")
+def schema():
+    return install_farm_routes(FastAPI(), service=SimpleNamespace()).openapi()
+
+
+def map_entries():
+    text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
+    return [line.strip() for line in text.splitlines() if line.strip().startswith('"~^')]
+
+
+def allowed(method, path):
+    return any(re.fullmatch(line.split('"')[1][2:-1], method + ":" + path) for line in map_entries())
+
+
+def test_farm_map_covers_only_current_formal_method_paths(schema):
+    expected = set()
+    for path, operations in schema["paths"].items():
+        if path.endswith("/auth/local-session") or path == "/api/iot/farm/v1/media/private/{token}":
+            # 已退役入口由Nginx直接拒绝，不代理到应用。
+            continue
+        for method, operation in operations.items():
+            pattern = path
+            for parameter in operation.get("parameters", []):
+                if parameter["in"] != "path":
+                    continue
+                name, value = parameter["name"], parameter["schema"]
+                if value.get("format") == "uuid":
+                    segment = UUID_PATTERN
+                elif name == "version" and value["type"] == "integer":
+                    segment = "[1-9][0-9]{0,9}"
+                else:
+                    assert name == "token" and value["type"] == "string"
+                    segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
+                pattern = pattern.replace("{" + name + "}", segment)
+            expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
+    assert len(expected) == 244
+    assert set(map_entries()) == expected
+    text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
+    assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
+    assert "default 0;" in text
+    assert "$request_uri" not in text
+    assert not any(entry.startswith('"~^DELETE:') for entry in map_entries())
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/iot/farm/v1/auth/local-session"),
+    ("POST", "/api/iot/farm/v1/auth/local-session/"),
+    ("GET", "/api/iot/farm/v1/openapi.json"),
+    ("OPTIONS", "/api/iot/farm/v1/auth/wechat"),
+    ("DELETE", "/api/iot/farm/v1/me"),
+    ("GET", "/api/iot/farm/v2/me"),
+    ("GET", "/api/iot/farm/v1/organizations/other/overview"),
+    ("GET", "/api/iot/farm/v1/organizations/" + str(uuid4()) + "/overview/extra"),
+    ("POST", "/api/iot/farm/v1/media/private/not-a-token"),
+])
+def test_unknown_methods_paths_and_test_login_are_not_proxied(method, path):
+    assert not allowed(method, path)
+
+
+@pytest.mark.parametrize("resource", ["photo-assignment-units", "photo-assignment-options"])
+def test_photo_assignment_metadata_has_only_its_exact_get_proxy_route(resource):
+    path = f"/api/iot/farm/v1/organizations/{uuid4()}/{resource}"
+    assert allowed("GET", path)
+    for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]:
+        assert not allowed(method, path)
+    for invalid in [path + "/", path + "/extra", path + "-extra", path.replace("/organizations/", "/companies/")]:
+        assert not allowed("GET", invalid)
+
+
+@pytest.mark.parametrize("resource", ["lab-documents", "quality-reports"])
+def test_report_versions_proxy_only_valid_exact_get_paths(resource):
+    path = f"/api/iot/farm/v1/organizations/{uuid4()}/{resource}/{uuid4()}/versions/1"
+    assert allowed("GET", path)
+    for invalid in [path + "/", path + "/extra", path[:-1] + "0", path[:-1] + "01"]:
+        assert not allowed("GET", invalid)
+    for method in ["POST", "PUT", "PATCH", "DELETE"]:
+        assert not allowed(method, path)
+
+
+def test_download_map_matches_real_nonsecret_url_and_keeps_grant_out_of_uri():
+    actor = {"user_id": str(uuid4()), "session_id": str(uuid4())}
+    service = SimpleNamespace(context=lambda *_a: actor, run=lambda *_a: None)
+    organization, asset = uuid4(), uuid4()
+    with TestClient(install_farm_routes(FastAPI(), service=service)) as client:
+        response = client.post(
+            f"/api/iot/farm/v1/organizations/{organization}/media/{asset}/access-url",
+            json={"purpose": "VIEW"},
+        )
+        assert response.status_code == 200
+        value = response.json()["data"]
+        url = f"/api/iot/farm/v1/organizations/{organization}/media/{asset}/download"
+        assert value["url"] == value["access_url"] == url
+        assert set(value["headers"]) == {"X-Farm-Media-Grant"}
+        assert value["headers"]["X-Farm-Media-Grant"] not in url and "?" not in url and "#" not in url
+        assert allowed("GET", url)
+        for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]:
+            assert not allowed(method, url)
+        assert not allowed("GET", url + "/extra")
+        assert not allowed("GET", url.replace("/media/", "/media/../"))
+        # URI不携带授权；请求头缺失时，即使路径合法也不能下载。
+        denied = client.get(url)
+        assert denied.status_code == 403
+        assert denied.json()["error"]["reason_code"] == "MEDIA_ACCESS_INVALID"
+
+
+def test_retired_private_prefix_is_rejected_locally_without_suppressing_diagnostics():
+    old = "/api/iot/farm/v1/media/private/" + "a" * 128 + "." + "b" * 64
+    assert not allowed("GET", old)
+    for hop in ["edge", "relay"]:
+        text = (ASSETS / f"nginx-farm-{hop}.locations.conf.example").read_text()
+        # JSON本身含花括号，按完整return语句核验，不能借字符串截取漏掉代理。
+        match = re.search(
+            r"location \^~ /api/iot/farm/v1/media/private \{\s*"
+            r"default_type application/json;\s*charset utf-8;\s*return 410 '([^']+)';\s*\}", text,
+        )
+        assert match
+        body = json.loads(match[1])
+        assert body == {
+            "error": {"reason_code": "MEDIA_LINK_RETIRED", "message": "文件访问方式已更新，请重新打开"},
+            "trace_id": "$request_id",
+        }
+        assert "proxy_pass" not in match.group(0)
+        assert "error_log /dev/null" not in text and "access_log off" not in text
+
+
+@pytest.mark.parametrize("hop,upstream", [
+    ("edge", "http://172.17.228.115:18081"), ("relay", "http://127.0.0.1:8081"),
+])
+def test_proxy_includes_keep_authentication_limits_and_existing_server_headers(hop, upstream):
+    text = (ASSETS / f"nginx-farm-{hop}.locations.conf.example").read_text()
+    assert not re.search(r"^\s*(server|listen|root|ssl_certificate)\b", text, re.M)
+    assert "location = /api/iot/farm/v1/auth/local-session { return 404; }" in text
+    assert "location /api/iot/farm/v1/" in text
+    # 退役前缀直接拒绝；整个v1不能跳过上传与下载的精确正则location。
+    assert not re.search(r"location\s+\^~\s+/api/iot/farm/v1/\s*\{", text)
+    assert "location ^~ /api/iot/farm/ { return 404; }" in text
+    assert text.count("if ($huahai_farm_route_allowed = 0) { return 404; }") == 3
+    assert text.count("proxy_pass " + upstream + ";") == 3
+    assert text.count("client_max_body_size 20m;") == 1
+    assert text.count("client_max_body_size 8m;") == 1
+    assert text.count("client_max_body_size 1k;") == 1
+    assert "limit_except PUT { deny all; }" in text
+    for header, value in [("Authorization", "$http_authorization"), ("Cookie", "$http_cookie"),
+                          ("Origin", "$http_origin"), ("X-CSRF-Token", "$http_x_csrf_token"),
+                          ("If-Match", "$http_if_match")]:
+        assert text.count(f"proxy_set_header {header} {value};") == 3
+    for directive in ["proxy_cache off;", "proxy_next_upstream off;", "proxy_request_buffering off;",
+                      "limit_req zone=huahai_admin_requests burst=40 nodelay;",
+                      "limit_conn huahai_admin_connections 30;", "proxy_connect_timeout 3s;"]:
+        assert text.count(directive) == 3
+    assert "access_log off;" not in text and "error_log /dev/null;" not in text
+    assert "proxy_buffering off;" in text
+    assert text.count("proxy_set_header X-Farm-Media-Grant $http_x_farm_media_grant;") == 1
+    download = text.split('/download$" {', 1)[1].split("\nlocation /api/iot/farm/v1/", 1)[0]
+    assert "limit_except GET { deny all; }" in download and "client_max_body_size 1k;" in download
+    assert "proxy_intercept_errors on;" in download and "proxy_hide_header Location;" in download
+    assert "error_page 301 302 303 307 308 =502 @huahai_farm_media_redirect_denied;" in download
+    denied = re.search(r"location @huahai_farm_media_redirect_denied \{\s*internal;\s*"
+                       r"default_type application/json;\s*charset utf-8;\s*return 502 '([^']+)';\s*\}", text)
+    assert denied and "proxy_pass" not in denied.group(0)
+    assert json.loads(denied[1]) == {
+        "error": {"reason_code": "MEDIA_REDIRECT_DENIED", "message": "文件下载地址异常，请重新打开"},
+        "trace_id": "$request_id",
+    }
+    # location级add_header会覆盖旧server的HSTS/CSP等继承，故不新增。
+    assert not re.search(r"^\s*add_header\b", text, re.M)
+    assert "Access-Control-Allow-Origin" not in text and "0.0.0.0" not in text
+    if hop == "relay":
+        assert text.count("allow 172.17.228.114;") == text.count("deny all;\n    if") == 3
+
+
+
+
+def test_json_limit_accepts_the_bounded_large_correction_dto_and_schema_rejects_excess():
+    # 本样本覆盖500条、每条2000字符的有界字段上限，不声称无界extra_values存在总上限。
+    body = {
+        "client_command_id": str(uuid4()), "occurred_at": "2026-10-27T12:00:00+00:00",
+        "event_type": "OBSERVATION", "unit_id": str(uuid4()),
+        "calculation_corrections": [{"field_key": "reference", "intake_id": str(uuid4()),
+                                    "corrected_value": "0", "reason": "𠀀" * 2000} for _ in range(500)],
+    }
+    value = m.ProductionEvent.model_validate(body)
+    encoded = value.model_dump_json().encode()
+    assert 256 * 1024 < len(encoded) < 8 * 1024 * 1024
+    with pytest.raises(ValidationError):
+        m.ProductionEvent.model_validate({
+            **body, "calculation_corrections": body["calculation_corrections"] * 2,
+        })
+
+
+@pytest.mark.parametrize("purpose,limit", [("PHOTO", MAX_BYTES), ("POND_MAP", m.POND_MAP_MAX_BYTES)])
+def test_actual_upload_api_keeps_file_bounds_under_larger_proxy_limit(tmp_path, purpose, limit):
+    calls = 0
+    def run(*_args):
+        nonlocal calls
+        calls += 1
+        return (True if calls == 1 else {"content_type": "image/jpeg", "byte_size": limit + 1,
+                                       "upload_purpose": purpose} if calls == 2 else None)
+    service = SimpleNamespace(context=lambda *_a: {"user_id": str(uuid4())}, run=run,
+                              private_storage_root=tmp_path)
+    with TestClient(install_farm_routes(FastAPI(), service=service)) as client:
+        response = client.put(
+            f"/api/iot/farm/v1/organizations/{uuid4()}/media/{uuid4()}/content",
+            content=b"0" * (limit + 1), headers={"Content-Type": "image/jpeg"},
+        )
+    assert response.status_code == 422
+    assert response.json()["error"]["reason_code"] == "VALIDATION_FAILED"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("task", list(TASKS))
+def test_explicit_task_units_are_separate_nonroot_candidates(task):
+    marker = "@" if task in {"weather", "quality-reports", "lab-documents"} else ""
+    text = (ASSETS / f"huahai-farm-{task}{marker}.service.example").read_text()
+    command = next(line[10:] for line in text.splitlines() if line.startswith("ExecStart="))
+    parts = shlex.split(command)
+    assert parts[:3] == ["/opt/huahai-iot-platform/.venv/bin/python", "-m", "huahai_iot_farm.runtime_tasks"]
+    assert parts[parts.index("--task") + 1] == task
+    assert parts[parts.index("--interval-seconds") + 1] == "${HUAI_FARM_TASK_INTERVAL_SECONDS}"
+    assert parts.count("--execute") == 1 and "--once" not in parts
+    for fragment in ["User=huahai-iot-admin", "Group=huahai-iot-admin", "Restart=on-failure",
+                     "TimeoutStopSec=660s", "KillSignal=SIGTERM", "NoNewPrivileges=true",
+                     "ProtectSystem=strict", "PrivateDevices=true", "UMask=0077",
+                     "StateDirectory=huahai-iot-admin", "StateDirectoryMode=0700",
+                     "EnvironmentFile=/etc/huahai-iot-admin/farm-common.env"]:
+        assert fragment in text
+    assert "HUAI_ADMIN_TOTP" not in text and "PASSWORD=" not in text
+    assert "systemctl " not in text and "--dsn " not in text and "/bin/sh" not in text
+    if task == "pond-map":
+        assert not any(flag in parts for flag in ["--company-id", "--actor-id", "--station-id"])
+    else:
+        assert "--company-id" in parts and "--actor-id" in parts
+        assert ("--station-id" in parts) == (task == "weather")
+    if task == "weather":
+        assert "farm-weather-%i.env" in text
+    if task in {"quality-reports", "lab-documents"}:
+        assert f"farm-{task}-%i.env" in text
+
+
+def test_environment_examples_contain_only_paths_switches_and_required_empty_parameters():
+    common = (ASSETS / "farm-common.env.example").read_text()
+    assert "HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media" in common
+    assert "HUAI_SENSOR_VISION_ENABLED=false" in common
+    assert "HUAI_POND_MAP_EXTERNAL_PROCESSING_APPROVED=false" in common
+    assert not re.search(r"^(?:.*SECRET|.*PASSWORD|.*TOKEN|.*APPID|.*OPENID)=", common, re.M)
+    for task in TASKS:
+        text = (ASSETS / f"farm-{task}.env.example").read_text()
+        assert "HUAI_FARM_TASK_INTERVAL_SECONDS=\n" in text
+        assert not re.search(r"^HUAI_FARM_TASK_INTERVAL_SECONDS=\d", text, re.M)
+    weather = (ASSETS / "farm-weather.env.example").read_text()
+    assert "副本共用身份" in weather and "改间隔先停旧调度" in weather and "手动刷新" in weather
+
+
+def test_document_tasks_keep_external_processing_disabled_until_explicitly_configured():
+    api = (ASSETS / "farm-api.env.example").read_text()
+    lab = (ASSETS / "farm-lab-documents.env.example").read_text()
+    report = (ASSETS / "farm-quality-reports.env.example").read_text()
+    for flag in ["HUAI_FARM_LAB_VISION_ENABLED", "HUAI_FARM_LAB_EXTERNAL_PROCESSING_APPROVED"]:
+        assert f"{flag}=false" in api and f"{flag}=false" in lab
+    for flag in ["HUAI_FARM_REPORT_LLM_ENABLED", "HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED"]:
+        assert f"{flag}=false" in report

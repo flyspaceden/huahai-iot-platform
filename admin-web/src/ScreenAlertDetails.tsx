@@ -17,11 +17,13 @@ export default function ScreenAlertDetails({ stationId, snapshot, error, refresh
   const [selectedEvent, setSelectedEvent] = useState(''), [page, setPage] = useState(0), [allEvents, setAllEvents] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const water = monitoringEnabled && snapshot?.station_id === stationId ? snapshot : null
+  const historical = water?.evaluation_mode === 'HISTORICAL_ONLY'
+  const readings = historical && !error ? water?.readings ?? [] : []
   const metrics = error ? [] : water?.metrics ?? []
   const selected = metrics.find(metric => metric.key === selectedKey)
   const records = [
     ...alerts.map((row, index) => ({ id: 'alert-' + show(row.alert_id, String(index)), title: show(row.title, show(row.message, '基地告警')), detail: show(row.message, show(row.content, '请核对告警记录')), state: show(row.status), source: '基地告警', open: true, at: show(row.first_seen_at, ''), ended: '', context: show(row.severity, ''), identity: '' })),
-    ...[...(water?.events ?? [])].reverse().map(row => ({ id: 'water-' + row.id, title: row.label, detail: row.detail, state: eventState(row.status), source: '环境联调记录', open: row.status === 'OPEN', at: row.first_seen_at, ended: row.resolved_at ?? '', context: row.context ?? '', identity: channelIdentity(row) })),
+    ...[...(water?.events ?? [])].reverse().map(row => ({ id: 'water-' + row.id, title: row.label, detail: row.detail, state: historical ? (row.status === 'OPEN' ? '原未恢复' : row.status === 'RESOLVED' ? '原已恢复' : '原状态待核对') : eventState(row.status), source: historical ? '环境历史记录' : '环境联调记录', open: !historical && row.status === 'OPEN', at: row.first_seen_at, ended: row.resolved_at ?? '', context: row.context ?? '', identity: channelIdentity(row) })),
   ]
   const filtered = records.filter(row => allEvents || row.open)
   const event = records.find(row => row.id === selectedEvent)
@@ -45,10 +47,11 @@ export default function ScreenAlertDetails({ stationId, snapshot, error, refresh
     {!water && !error && <p className="screen-alert-caution" role="status">{monitoringEnabled ? '正在读取当前基地的环境监测数据；未取得数据前不判断正常。' : '当前暂无可展示的真实水体监测数据，可查看基地告警与病害分析。'}</p>}
 
     {view === 'overview' && <>
-      <div className="screen-alert-summary"><button onClick={() => navigate('events')}><strong>{alertsAvailable ? alerts.length : '—'}</strong><span>待处置告警</span></button><button onClick={() => navigate('events')}><strong>{!error && water ? water.events.filter(row => row.status === 'OPEN').length : '—'}</strong><span>进行中环境记录</span></button><div><strong>{error || !water ? '—' : metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)).length}</strong><span>需复核通道</span></div></div>
-      <header className="screen-alert-section-heading"><h3>水体监测</h3><small>{metrics.length} 项通道</small></header>
+      <div className="screen-alert-summary"><button onClick={() => navigate('events')}><strong>{alertsAvailable ? alerts.length : '—'}</strong><span>待处置告警</span></button><button onClick={() => navigate('events')}><strong>{!error && water ? (historical ? water.events.length : water.events.filter(row => row.status === 'OPEN').length) : '—'}</strong><span>{historical ? '环境历史记录' : '进行中环境记录'}</span></button><div><strong>{error || !water ? '—' : metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)).length}</strong><span>需复核通道</span></div></div>
+      <header className="screen-alert-section-heading"><h3>水体监测</h3><small>{historical ? readings.length : metrics.length} 项通道</small></header>
       <div className="screen-alert-metrics">{shownMetrics.map(metric => <article key={metric.key} data-status={metric.status}><header><h3>{metric.label}</h3><span>{waterStatuses[metric.status] ?? metric.status}</span></header><strong>{metric.value ?? '—'} <small>{unit(metric.unit)}</small></strong><p className="screen-alert-point" title={channelIdentity(metric)}>{metric.point_name ?? '测点待登记'}</p><div><button aria-label={'查看' + channelIdentity(metric) + '的' + metric.label + '通道详情'} onClick={() => openMetric(metric.key, 'channel')}>通道详情</button><button aria-label={'查看' + channelIdentity(metric) + '的' + metric.label + '曲线'} onClick={() => openMetric(metric.key, 'trend')}>查看曲线</button></div></article>)}</div>
-      {!metrics.length && <p className="command-empty">{error ? '当前无法核对监测读数' : water?.config ? '当前没有可展示的监测通道' : '待接入水体探头或选择监测通道'}</p>}
+      {historical && readings.length>0 && <div className="screen-alert-metrics">{readings.slice(0,4).map(reading=><article key={reading.channel_id}><h3>{reading.label}</h3><strong>{reading.value ?? '—'} <small>{unit(reading.unit)}</small></strong><p>{show(reading.point_name, '测点待登记')}</p><small>{waterTime(reading.observed_at)}</small></article>)}</div>}
+      {!metrics.length && !readings.length && <p className="command-empty">{error ? '当前无法核对监测读数' : water?.config ? '当前没有可展示的监测通道' : '待接入水体探头或选择监测通道'}</p>}
       {pager}
       <p className="screen-alert-footnote">环境参考，标定状态以通道详情为准；不作感染诊断或设备控制。</p>
     </>}

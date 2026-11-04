@@ -1,3 +1,6 @@
+import { timeZoneLabel } from './timeZoneLabel'
+import {useAdminPond,usePondApi} from './AdminPondContext'
+import PondTelemetryExplorer from './PondTelemetryExplorer'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
 import type { ProtocolMetric, Station, TelemetryRecord } from './types'
@@ -43,7 +46,9 @@ const errorText = (code: string) => ({
   ADMIN_NETWORK_UNAVAILABLE: '网络连接失败，请检查网络后重试。',
 }[code] ?? '历史数据查询失败，请稍后重试；如持续失败，请联系管理员。')
 
-export default function TelemetryExplorer({ stations, telemetry, metrics, currentStationCode }: TelemetryExplorerProps) {
+export default function TelemetryExplorer(props:TelemetryExplorerProps){const pond=useAdminPond();if(adminApi.mode==='api')return <PondTelemetryExplorer station={pond?.station as Station|undefined} metrics={props.metrics}/>;return <LegacyTelemetryExplorer {...props}/>}
+function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationCode }: TelemetryExplorerProps) {
+  const pondApi=usePondApi()
   const [mode, setMode] = useState<'latest' | 'history'>('latest')
   const [stationCode, setStationCode] = useState(currentStationCode ?? stations[0]?.code ?? '')
   const [metric, setMetric] = useState('')
@@ -84,7 +89,7 @@ export default function TelemetryExplorer({ stations, telemetry, metrics, curren
     }
     setBusy(true)
     try {
-      const data = await adminApi.read<HistoryRow[]>(`/telemetry/series?${parameters}`)
+      const data = await pondApi.read<HistoryRow[]>(`/telemetry/series?${parameters}`)
       if (requestId !== serial.current) return
       if (!Array.isArray(data) || data.length > 200 || data.some(row => row.station_id !== requestedStation || !row.original || typeof row.original.value_text !== 'string' || !Number.isFinite(Date.parse(row.observed_at)) || (metric && String(row.metric_code) !== metric) || (selectedChannel && (row.gateway_id !== selectedChannel.gatewayId || row.channel_id !== selectedChannel.channelId)))) throw new Error('ADMIN_RESPONSE_INVALID')
       setRows(data); setQueried(true)
@@ -112,7 +117,7 @@ export default function TelemetryExplorer({ stations, telemetry, metrics, curren
       {channelOptions.length > 0 && <label>测点与通道<select value={channel} onChange={event => { setChannel(event.target.value); clearQuery() }}><option value="">全部测点与通道</option>{channelOptions.map(item => <option key={`${item.gatewayId}|${item.channelId}`} value={`${item.gatewayId}|${item.channelId}`}>{probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)} · {item.metric}</option>)}</select></label>}
       {mode === 'history' && <><label>开始时间<input required type="datetime-local" value={from} onChange={event => { setFrom(event.target.value); clearQuery() }} /></label><label>结束时间<input required type="datetime-local" value={to} onChange={event => { setTo(event.target.value); clearQuery() }} /></label><button type="submit" className="primary" disabled={busy || !station?.id || adminApi.mode !== 'api'}>{busy ? '正在查询…' : '查询历史数据'}</button></>}
     </form>
-    <p className="help">时间按当前浏览器时区显示：{zone}。{mode === 'history' && '查询包含开始时间，不包含结束时间；最长31天，单次展示最多200条。'}</p>
+    <p className="help">时间按当前浏览器时区显示：{timeZoneLabel(zone)}。{mode === 'history' && '查询包含开始时间，不包含结束时间；最长31天，单次展示最多200条。'}</p>
     {mode === 'history' && !station?.id && <p role="status">该基地缺少内部关联信息，暂时无法查询历史，请刷新页面或联系管理员。</p>}
     {mode === 'history' && adminApi.mode !== 'api' && <p role="status">离线演示不连接历史数据库，请在在线管理模式查询。</p>}
     {error && <p role="alert">{error}</p>}

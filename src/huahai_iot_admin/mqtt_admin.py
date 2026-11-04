@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .metadata_repository import MetadataRepositoryError
 from .models import SystemRole
+from .permission_context import has_function_grant
 
 REQUEST_ROLES = {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN, SystemRole.STATION_OPERATOR}
 
@@ -83,7 +84,11 @@ def install_mqtt_admin_routes(
         request_id: uuid.UUID, payload: ReviewRequest, request: Request, principal=write_dependency
     ):
         if not principal.user.roles & {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN}:
-            raise api_error(403, "ROLE_FORBIDDEN", "当前角色不能审批 MQTT 申请。")
+            if not callable(getattr(repository, "request_scope", None)):
+                raise api_error(403, "ROLE_FORBIDDEN", "当前角色不能审批 MQTT 申请。")
+            scope = await invoke(repository.request_scope, str(request_id))
+            if not has_function_grant(principal.user, scope["organization_id"]):
+                raise api_error(403, "ROLE_FORBIDDEN", "当前账号未获本公司 MQTT 审核权限。")
         key, trace = decision_context(request, payload.version)
         data = await invoke(
             repository.review, str(request_id), payload.decision, payload.version, payload.note, key, trace
@@ -101,8 +106,9 @@ def install_mqtt_admin_routes(
     @app.get("/api/iot/admin/v1/mqtt/stations/{station_id}")
     async def station(station_id: uuid.UUID, request: Request, principal=authenticated_dependency):
         data = await invoke(repository.station, str(station_id))
+        verified_actions = data.pop("permission_actions_verified", False) is True
         data["actions"] = {
-            "request": bool(principal.user.roles & REQUEST_ROLES)
+            "request": (verified_actions or bool(principal.user.roles & REQUEST_ROLES))
             and data.get("actions", {}).get("request", False) is True
         }
         data["deployment_ready"] = False
@@ -112,7 +118,11 @@ def install_mqtt_admin_routes(
     @app.post("/api/iot/admin/v1/mqtt/requests", status_code=202)
     async def submit(payload: MqttRequest, request: Request, principal=write_dependency):
         if not principal.user.roles & REQUEST_ROLES:
-            raise api_error(403, "ROLE_FORBIDDEN", "此角色不能申请 MQTT 配置变更。")
+            if not callable(getattr(repository, "station_scope", None)):
+                raise api_error(403, "ROLE_FORBIDDEN", "此角色不能申请 MQTT 配置变更。")
+            scope = await invoke(repository.station_scope, str(payload.station_id))
+            if not has_function_grant(principal.user, scope["organization_id"]):
+                raise api_error(403, "ROLE_FORBIDDEN", "当前账号未获本公司 MQTT 申请权限。")
         key = request.headers.get("Idempotency-Key", "").strip()
         if not key:
             raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "请提供幂等请求编号。")

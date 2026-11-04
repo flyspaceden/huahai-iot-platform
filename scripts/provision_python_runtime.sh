@@ -6,15 +6,15 @@ umask 077
 PROJECT_ROOT="${PROJECT_ROOT:-/opt/huahai-iot-platform}"
 IMPORT_ROOT="${IMPORT_ROOT:-/data/import/python-runtime-20260831}"
 PYTHON_ARCHIVE="$IMPORT_ROOT/cpython-3.12.14-amd64.tar.gz"
-WHEELHOUSE_ARCHIVE="$IMPORT_ROOT/runtime-wheelhouse-cp312-amd64.tar.gz"
+WHEELHOUSE_ARCHIVE="$IMPORT_ROOT/report-runtime-wheelhouse-cp312-amd64.tar.gz"
 WHEELHOUSE_DIR="$IMPORT_ROOT/wheelhouse"
 PYTHON_ROOT="${PYTHON_ROOT:-/opt/huahai-python-3.12.14}"
 VENV_ROOT="$PROJECT_ROOT/.venv"
-LOCK_FILE="$PROJECT_ROOT/deploy/requirements-runtime.lock"
+LOCK_FILE="$PROJECT_ROOT/deploy/farm/requirements-report-runtime.candidate.lock"
 CONFIRMATION="${CONFIRM_PYTHON_RUNTIME_INSTALL:-}"
 
 PYTHON_SHA256="7ce4a71285d913955a76053cc7605ea96da8ecada54dba9cf395245961816421"
-WHEELHOUSE_SHA256="b0dcaf180694f547d0f7808a9e0a54d43e1782288dcbd32dab8b88c3302134b9"
+WHEELHOUSE_SHA256="32ae5aefdb169b2b68f474c0fe74abc467e250ce3f60bc1e6f734b0c2a8bd9ef"
 
 die() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -31,6 +31,9 @@ require_preconditions() {
   [[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "22.04" ]] ||
     die "expected Ubuntu 22.04"
   [[ "$(dpkg --print-architecture)" == "amd64" ]] || die "expected amd64"
+  [[ -s /etc/ssl/certs/ca-certificates.crt ]] || die "请先准备系统可信根证书"
+  [[ -s /usr/share/zoneinfo/Asia/Shanghai && -s /usr/share/zoneinfo/Etc/UTC ]] ||
+    die "请先准备系统时区数据库"
   [[ -d "$PROJECT_ROOT" && -f "$PROJECT_ROOT/pyproject.toml" ]] || die "project is missing"
   [[ -f "$LOCK_FILE" ]] || die "runtime lock file is missing"
   [[ -f "$PYTHON_ARCHIVE" && -f "$WHEELHOUSE_ARCHIVE" ]] || die "runtime archives are missing"
@@ -45,23 +48,7 @@ verify_archives() {
   [[ "$(sha256sum "$WHEELHOUSE_ARCHIVE" | awk '{print $1}')" == "$WHEELHOUSE_SHA256" ]] ||
     die "wheelhouse archive checksum mismatch"
 
-  python3 - "$PYTHON_ARCHIVE" "$WHEELHOUSE_ARCHIVE" <<'PY'
-import pathlib
-import sys
-import tarfile
-
-for archive_path, prefix in ((sys.argv[1], "python/"), (sys.argv[2], "wheelhouse/")):
-    with tarfile.open(archive_path, "r:gz") as archive:
-        names = archive.getnames()
-    if not names:
-        raise SystemExit("empty archive")
-    for name in names:
-        member = pathlib.PurePosixPath(name)
-        if member.is_absolute() or ".." in member.parts:
-            raise SystemExit(f"unsafe archive member: {name}")
-    if not all(name == prefix.rstrip("/") or name.startswith(prefix) for name in names):
-        raise SystemExit(f"unexpected archive root: {archive_path}")
-PY
+  python3 "$PROJECT_ROOT/scripts/validate_candidate_runtime_archives.py" "$PYTHON_ARCHIVE" "$WHEELHOUSE_ARCHIVE"
 }
 
 extract_runtime() {
@@ -90,7 +77,7 @@ extract_runtime() {
   tar -xzf "$WHEELHOUSE_ARCHIVE" -C "$wheel_stage" --strip-components=1
   [[ -f "$wheel_stage/SHA256SUMS" ]] || die "wheel checksum manifest missing"
   (cd "$wheel_stage" && sha256sum --check SHA256SUMS >/dev/null)
-  [[ "$(find "$wheel_stage" -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 28 ]] ||
+  [[ "$(find "$wheel_stage" -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 36 ]] ||
     die "unexpected wheel count"
   mv "$wheel_stage" "$WHEELHOUSE_DIR"
 
@@ -101,7 +88,7 @@ install_application() {
   "$PYTHON_ROOT/bin/python3.12" -m venv "$VENV_ROOT"
   "$VENV_ROOT/bin/python" -m pip install \
     --disable-pip-version-check --no-index --find-links "$WHEELHOUSE_DIR" \
-    --requirement "$LOCK_FILE"
+    --require-hashes --requirement "$LOCK_FILE"
   "$VENV_ROOT/bin/python" -m pip install \
     --disable-pip-version-check --no-index --no-deps --no-build-isolation \
     --editable "$PROJECT_ROOT"
@@ -112,6 +99,9 @@ import argon2
 import psycopg
 import pydantic
 import uvicorn
+import ssl
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import huahai_iot
 from importlib.metadata import version
 
@@ -120,6 +110,14 @@ assert version("argon2-cffi") == "23.1.0"
 assert psycopg.__version__ == "3.3.4"
 assert pydantic.__version__ == "2.13.5"
 assert uvicorn.__version__ == "0.52.4"
+assert version("Pillow") == "13.0.0"
+assert version("pypdf") == "6.21.4"
+assert version("cryptography") == "50.0.2"
+assert ssl.create_default_context().cert_store_stats()["x509_ca"] > 0
+assert ZoneInfo("Asia/Shanghai").utcoffset(datetime(2026, 1, 1)) == timedelta(hours=8)
+assert ZoneInfo("Etc/UTC").utcoffset(datetime(2026, 1, 1)) == timedelta(0)
+import huahai_iot_farm.quality_report_pdf
+import huahai_iot_farm.lab_document_pages
 assert huahai_iot.__name__ == "huahai_iot"
 PY
   "$VENV_ROOT/bin/huahai-iot" --help >/dev/null

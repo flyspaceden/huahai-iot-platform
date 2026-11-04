@@ -1,3 +1,4 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
@@ -27,6 +28,7 @@ const errors: Record<string, string> = {
   SCOPE_FORBIDDEN: '该申请不在当前账号的授权范围内。',
   ADMIN_NETWORK_UNAVAILABLE: '网络连接失败；如果刚才提交过操作，请先重新读取详情确认结果。',
   VERSION_CONFLICT: '记录版本已变化，请重新读取详情后核对。',
+  BATCH_FARM_WORKFLOW_REQUIRED: '该批次由生产工作台的塘期与作业管理。',
 }
 const dateText = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '时间未获取'
 
@@ -77,13 +79,15 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       if (mounted.current && ticket === sequence.current) setError(errors[errorCode(reason)] ?? '申请详情读取失败，请重试；无法读取详情时不能审批。')
     } finally { if (mounted.current && ticket === sequence.current) setLoading(false) }
   }
-  const canCreate = roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'].includes(role))
-  const canReview = roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(role))
+  const permission = usePermissionCheck()
+  const canCreate = permission('/change-requests/object/submit', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'].includes(role)))
+  const canReview = permission('/change-requests/object/reviews', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(role)))
   const known = detail && Object.hasOwn(actions, detail.action)
   const operation = detail?.status === 'DRAFT' && canCreate ? 'submit' : detail?.status === 'PENDING_REVIEW' && canReview ? 'reviews' : detail?.status === 'APPROVED' && canReview ? 'apply' : null
   const validHash = detail && /^[0-9a-f]{64}$/.test(detail.payload_hash)
   const expired = !detail || !Number.isFinite(Date.parse(detail.expires_at)) || Date.parse(detail.expires_at) <= now
-  const allowed = Boolean(operation && known && validHash && !expired && !needsReload && detail && data.approvals.some(item => item.id === detail.request_id) && adminApi.mode === 'api' && data.moduleAvailability.approvals !== false)
+  const farmBatch = detail?.action === 'batch.cancel' && data.batches.some(batch => batch.farmManaged && [batch.id, batch.internalId, batch.name].includes(detail.object_id))
+  const allowed = Boolean(operation && known && validHash && !expired && !needsReload && !(farmBatch && operation === 'apply') && detail && data.approvals.some(item => item.id === detail.request_id) && adminApi.mode === 'api' && data.moduleAvailability.approvals !== false)
   const label = operation === 'submit' ? '提交审批' : operation === 'reviews' ? '提交审核决定' : '应用已批准申请'
   async function mutate() {
     if (!detail || !operation || !allowed || !confirmed || lock.current) return
@@ -134,6 +138,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       {!validHash && <p role="alert">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
       {expired && <p role="status">申请已过期或有效期未获取，不能操作。</p>}
       {!known && <p role="status">此变更类型暂不支持在本页面处理。</p>}
+      {farmBatch && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}
       {allowed ? <><p>请核对上述内容。提交后仍由服务端校验双人复核、对象版本及内容一致性，不会绕过审批。</p>{operation === 'reviews' && <label>审核决定<select disabled={busy} value={decision} onChange={event => { setDecision(event.target.value); setConfirmed(false) }}><option value="APPROVE">批准</option><option value="REJECT">拒绝</option></select></label>}<label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />我已核对本次申请内容和操作影响</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</button></> : <p>当前状态或权限下没有可执行操作。</p>}
       </>}
     </AssetDialog>}

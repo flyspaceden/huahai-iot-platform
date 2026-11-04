@@ -189,6 +189,28 @@ def test_batch_scoped_metric_resolves_unique_active_batch() -> None:
     assert tags.batch_code == "batch-01"
 
 
+@pytest.mark.parametrize("batches", [
+    [(str(uuid4()), "FARM-A", True), (str(uuid4()), "FARM-B", True)],
+    [(None, None, True)],
+])
+def test_farm_mode_preserves_v1_observations_without_guessing_a_source_batch(batches) -> None:
+    station_id = str(uuid4())
+    database = _Database([], rowcount=1, row_sets=[
+        [(station_id, "pond-base", "gateway-01", "AQUACULTURE")], batches,
+    ])
+    message = _message(42413, "adult")
+    tags = PostgresMetadataResolver(database.connect)(message)
+    assert tags.batch_id is None and tags.batch_code is None
+    assert tags.batch_context_status == "UNIT_CONTEXT_REQUIRED"
+    assert database.commits == 1
+    writer_db = _Database([], rowcount=1)
+    PostgresObservationEventWriter(writer_db.connect).write_event(message,
+        message_id=str(uuid4()), trace_id=str(uuid4()), tags=tags)
+    params = writer_db.executions[0][1]
+    assert params[3] is None
+    assert json.loads(params[-1])["batch_context_status"] == "UNIT_CONTEXT_REQUIRED"
+
+
 def test_event_writer_rejects_tdengine_only_metric() -> None:
     writer = PostgresObservationEventWriter(_Database([], rowcount=1).connect)
     with pytest.raises(ValueError, match="not targeted"):

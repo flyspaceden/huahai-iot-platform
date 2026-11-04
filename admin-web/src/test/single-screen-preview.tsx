@@ -37,14 +37,14 @@ function forecast() {
 }
 function waterSnapshot(stationId: string): WaterSnapshot {
   const time = new Date().toISOString()
-  return {station_id:stationId,source_type:'DEVICE',data_truth:'FIELD_UNVERIFIED',purpose:'COMMISSIONING',version:1,state_version:1,config:{enabled:true,unit_name:'本地演示水体',note:'TEST_ONLY',rules:[]},candidates:[],events:Array.from({length:6},(_,index)=>({id:'demo-event-'+index,key:'demo-'+index,kind:'quality',label:'演示环境记录'+index,detail:'演示记录：核对采样时间与现场复测。',status:index<4?'OPEN':'RESOLVED',first_seen_at:time,resolved_at:index<4?undefined:time,context:'演示完整复核依据。'.repeat(120)})),checked_at:time,evaluation_mode:'ON_REFRESH',poll_seconds:15,
+  return {station_id:stationId,source_type:'DEVICE',data_truth:'FIELD_UNVERIFIED',purpose:'COMMISSIONING',version:1,state_version:1,config:{enabled:true,unit_name:'本地演示水体',note:'TEST_ONLY',rules:[]},candidates:[],events:Array.from({length:6},(_,index)=>({id:'demo-event-'+index,key:'demo-'+index,kind:'quality',label:'演示环境记录'+index,detail:'演示记录：核对采样时间与现场复测。',status:index<4?'OPEN':'RESOLVED',first_seen_at:time,resolved_at:index<4?undefined:time,context:'演示完整复核依据。'.repeat(120)})),checked_at:null,retrieved_at:time,evaluation_mode:'HISTORICAL_ONLY',read_only:true,current_evaluation_enabled:false,poll_seconds:15,
     aeration_advice:stationId === id ? forecast() : null,
-    metrics:metrics.slice(0,4).map((metric,index)=>({key:'demo-'+metric.code,label:metric.name,unit:metric.unit,value:[28.6,4.8,7.62,1260][index],observed_at:time,quality:'SUSPECT',calibration_state:'UNVERIFIED',status:scenario === 'normal' ? 'normal' : index===1?'pending':'quality',detail:'演示读数，请核对探头并复测水样。',point_name:'1号塘 · 演示',channel_id:'demo-'+metric.code,rule:{metric_code:metric.code,channel_id:'demo-'+metric.code,minimum:metric.code===41206?5:null,maximum:null,duration_seconds:60,recovery_seconds:60,freshness_seconds:120,max_gap_seconds:90,min_samples:2,hysteresis:0.1},history:[{at:time,value:[28.6,4.8,7.62,1260][index],quality:'SUSPECT',gap_before:false}]})),
+    metrics:[], readings:metrics.slice(0,4).map((metric,index)=>({metric_code:metric.code,label:metric.name,unit:metric.unit,value:[28.6,4.8,7.62,1260][index],observed_at:time,quality:'SUSPECT',calibration_state:'UNVERIFIED',point_name:'1号塘 · 演示',channel_id:'demo-'+metric.code})),
   }
 }
 Object.assign(adminApi, {mode:'api',read:async (path: string) => {
   const url = new URL(path, location.origin)
-  if (url.pathname === '/water-monitor') {
+  if (url.pathname === '/water-monitor' || url.pathname === '/screen-overview/water-monitor') {
     await new Promise(resolve => setTimeout(resolve, 280))
     if (scenario === 'error') throw new Error('模拟读取失败，请稍后重试')
     return waterSnapshot(url.searchParams.get('station_id')!)

@@ -1,9 +1,12 @@
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 
 type Status = { status: string; version?: number }
 type Attempt = { target: string; version: number; key: string }
 export default function StationStatusToggle({ code, name, status, version, allowed, onRefresh }: { code: string; name: string; status: string; version?: number; allowed: boolean; onRefresh: () => void }) {
+  const permission = usePermissionCheck()
+  const canToggle = permission(`/stations/${code}/transition`, 'POST', allowed)
   const [current, setCurrent] = useState<Status>({ status, version })
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [uncertain, setUncertain] = useState(false)
   const latest = useRef(current), attempt = useRef<Attempt | null>(null), locked = useRef(false), alive = useRef(true)
@@ -15,7 +18,7 @@ export default function StationStatusToggle({ code, name, status, version, allow
     }
   }, [status, version])
   const toggle = async () => {
-    if (locked.current || !allowed || adminApi.mode !== 'api' || !latest.current.version || !['ACTIVE', 'INACTIVE'].includes(latest.current.status)) return
+    if (locked.current || !canToggle || adminApi.mode !== 'api' || !latest.current.version || !['ACTIVE', 'INACTIVE'].includes(latest.current.status)) return
     if (!attempt.current) attempt.current = { target: latest.current.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE', version: latest.current.version, key: crypto.randomUUID() }
     const request = attempt.current
     locked.current = true; setBusy(true); setMessage('')
@@ -42,7 +45,7 @@ export default function StationStatusToggle({ code, name, status, version, allow
   }
   const known = ['ACTIVE', 'INACTIVE'].includes(current.status)
   return <div className="station-status-control">
-    <div><button type="button" role="switch" aria-label={`${name}的启用状态`} aria-checked={current.status === 'ACTIVE'} aria-busy={busy} disabled={busy || !allowed || adminApi.mode !== 'api' || !current.version || !known} title={!known ? '维护状态请使用高级维护' : undefined} onClick={() => void toggle()} className={`station-status-switch ${current.status === 'ACTIVE' ? 'is-on' : ''}`}><span className="station-switch-track" aria-hidden="true"><i /></span></button><span>{current.status === 'ACTIVE' ? '已启用' : current.status === 'INACTIVE' ? '未启用' : current.status === 'MAINTENANCE' ? '维护中' : '状态待核对'}</span></div>
+    <div><button type="button" role="switch" aria-label={`${name}的启用状态`} aria-checked={current.status === 'ACTIVE'} aria-busy={busy} disabled={busy || !canToggle || adminApi.mode !== 'api' || !current.version || !known} title={!known ? '维护状态请使用高级维护' : undefined} onClick={() => void toggle()} className={`station-status-switch ${current.status === 'ACTIVE' ? 'is-on' : ''}`}><span className="station-switch-track" aria-hidden="true"><i /></span></button><span>{current.status === 'ACTIVE' ? '已启用' : current.status === 'INACTIVE' ? '未启用' : current.status === 'MAINTENANCE' ? '维护中' : '状态待核对'}</span></div>
     {message && <small role={uncertain ? 'alert' : 'status'}>{message}</small>}
   </div>
 }

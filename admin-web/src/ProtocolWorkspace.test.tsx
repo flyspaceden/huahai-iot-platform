@@ -105,4 +105,44 @@ describe('协议目录交互', () => {
     await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledOnce())
     expect(adminApi.mutate.mock.calls[0][2]).toMatchObject({ action: 'DEPRECATE', registry_status: 'DEPRECATED', code: 41201, base_version: 7 })
   })
+  it('新增4码用结构化五字段登记口径，只提交审批而不自动应用', async () => {
+    adminApi.read.mockResolvedValueOnce([])
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '依据协议新增指标' })); fireEvent.change(screen.getByLabelText('协议指标编码'), { target: { value: '41255' } }); fireEvent.click(screen.getByRole('button', { name: '核验编码与基线' })); await screen.findByLabelText('指标名称')
+    expect(screen.getByText('当前未具备受支持的数值采集适配，仅登记档案，不可执行。')).toBeVisible()
+    for (const [label, value] of [['指标名称', '专库合成数值'], ['计量单位', 'synthetic-unit'], ['值类型', 'NUMBER'], ['目录状态', 'PENDING_CONFIRMATION'], ['权威协议版本', '2.1'], ['权威资料引用（文档名称、章节或链接）', 'synthetic:catalog-review']]) fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    fireEvent.click(screen.getByLabelText('登记数值采集与预警口径')); fireEvent.change(screen.getByLabelText('测量对象'), { target: { value: 'SYNTHETIC_ONLY' } }); fireEvent.change(screen.getByLabelText('计量基准'), { target: { value: 'SYNTHETIC_BASIS' } }); fireEvent.change(screen.getByLabelText('数据来源'), { target: { value: 'WATER' } }); fireEvent.change(screen.getByLabelText('采集协议与解码'), { target: { value: 'V2_NUMERIC' } })
+    fireEvent.click(screen.getByLabelText('已核对权威资料及现有设备影响，本次不执行数据库结构变更')); fireEvent.click(screen.getByRole('button', { name: '提交指标变更审批' })); await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledOnce())
+    expect(adminApi.mutate.mock.calls[0][2]).toMatchObject({ action: 'ADD', base_version: 0, metadata: { execution_contract: { measurement_object: 'SYNTHETIC_ONLY', measurement_basis: 'SYNTHETIC_BASIS', source_family: 'WATER', wire_schema: 'HH-MQTT-v2', decoder: 'MODBUS_RTU_NUMERIC_V1' } } }); expect(Object.keys(adminApi.mutate.mock.calls[0][2].metadata.execution_contract)).toHaveLength(5); expect(adminApi.mutate.mock.calls[0][0]).toBe('/metric-change-requests')
+  })
+  it('修改保留原单位类型和无口径旧档案，不能就地补计量含义', async () => {
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '修改指标' })); await screen.findByDisplayValue('水温')
+    expect(screen.getByLabelText('计量单位')).toBeDisabled(); expect(screen.getByLabelText('值类型')).toBeDisabled(); expect(screen.getByLabelText('登记数值采集与预警口径')).toBeDisabled(); expect(screen.getByLabelText('登记数值采集与预警口径')).not.toBeChecked(); expect(screen.queryByLabelText('测量对象')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('指标名称')).not.toBeDisabled(); expect(screen.getByLabelText('建议采样间隔（秒）')).not.toBeDisabled()
+  })
+  it('已有五字段逐项只读并原样提交，其他元数据不丢失', async () => {
+    const contract = { measurement_object: '合成测量对象', measurement_basis: '合成计量基准', source_family: 'WATER', wire_schema: 'HH-MQTT-v2', decoder: 'MODBUS_RTU_NUMERIC_V1' }
+    adminApi.read.mockResolvedValueOnce([{ ...metric, metadata: { note: '保留规则', execution_contract: contract } }])
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '修改指标' })); expect(await screen.findByDisplayValue('合成测量对象')).toBeDisabled(); expect(screen.getByLabelText('计量基准')).toBeDisabled(); expect(screen.getByLabelText('数据来源')).toBeDisabled(); expect(screen.getByLabelText('采集协议与解码')).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('指标名称'), { target: { value: '新展示名称' } }); fireEvent.click(screen.getByLabelText('已核对权威资料及现有设备影响，本次不执行数据库结构变更')); fireEvent.click(screen.getByRole('button', { name: '提交指标变更审批' })); await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledOnce()); expect(adminApi.mutate.mock.calls[0][2]).toMatchObject({ unit: '℃', value_type: 'NUMBER', name: '新展示名称', metadata: { note: '保留规则', execution_contract: contract } })
+  })
+  it('显示或控制编码沿旧登记流程，不出现数值采集口径设置', async () => {
+    adminApi.read.mockResolvedValueOnce([])
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '依据协议新增指标' })); fireEvent.change(screen.getByLabelText('协议指标编码'), { target: { value: '31255' } }); fireEvent.click(screen.getByRole('button', { name: '核验编码与基线' })); await screen.findByLabelText('指标名称'); expect(screen.queryByLabelText('登记数值采集与预警口径')).not.toBeInTheDocument(); expect(screen.getByLabelText('计量单位')).not.toBeDisabled()
+  })
+  it('已有未适配协议明确不可执行，修改展示名不会悄悄转成当前解码', async () => {
+    const contract = { measurement_object: '合成对象', measurement_basis: '合成基准', source_family: 'WATER', wire_schema: 'FUTURE_PROTOCOL', decoder: 'MODBUS_RTU_NUMERIC_V1' }
+    adminApi.read.mockResolvedValueOnce([{ ...metric, metadata: { execution_contract: contract } }])
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '修改指标' })); expect(await screen.findByText('已有协议解码（当前未适配）')).toBeInTheDocument(); expect(screen.getByLabelText('采集协议与解码')).toHaveValue('UNSUPPORTED'); expect(screen.getByText('当前未具备受支持的数值采集适配，仅登记档案，不可执行。')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('指标名称'), { target: { value: '更新展示名' } }); fireEvent.click(screen.getByLabelText('已核对权威资料及现有设备影响，本次不执行数据库结构变更')); fireEvent.click(screen.getByRole('button', { name: '提交指标变更审批' })); await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledOnce()); expect(adminApi.mutate.mock.calls[0][2].metadata.execution_contract).toEqual(contract)
+  })
+  it('不能核实旧口径完整结构时不开放编辑提交', async () => {
+    adminApi.read.mockResolvedValueOnce([{ ...metric, metadata: { execution_contract: { measurement_object: '缺字段' } } }])
+    renderPage(); fireEvent.click(screen.getByRole('button', { name: '修改指标' })); expect(await screen.findByRole('alert')).toHaveTextContent('无法核实唯一生效版本'); expect(screen.queryByRole('button', { name: '提交指标变更审批' })).not.toBeInTheDocument(); expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+  it('非4编码修改仍保留原单位类型兼容流程，不按新数值合同解释旧metadata', async () => {
+    const controls = { ...data, protocolMetrics: [{ code: '31255', name: '合成控制档案', unit: 'old-unit' }] } as unknown as AdminSnapshot
+    adminApi.read.mockResolvedValueOnce([{ ...metric, code: 31255, direction_domain: 'CONTROL', unit: 'old-unit', metadata: { execution_contract: { legacy_domain_setting: true } } }])
+    renderPage(['REVIEWER'], controls); fireEvent.click(screen.getByRole('button', { name: '修改指标' })); await screen.findByDisplayValue('old-unit'); expect(screen.getByLabelText('计量单位')).not.toBeDisabled(); expect(screen.getByLabelText('值类型')).not.toBeDisabled(); expect(screen.queryByLabelText('登记数值采集与预警口径')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('计量单位'), { target: { value: 'new-unit' } }); fireEvent.change(screen.getByLabelText('值类型'), { target: { value: 'STRING' } }); fireEvent.click(screen.getByLabelText('已核对权威资料及现有设备影响，本次不执行数据库结构变更')); fireEvent.click(screen.getByRole('button', { name: '提交指标变更审批' })); await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledOnce()); expect(adminApi.mutate.mock.calls[0][2]).toMatchObject({ code: 31255, unit: 'new-unit', value_type: 'STRING', metadata: { execution_contract: { legacy_domain_setting: true } } })
+  })
 })

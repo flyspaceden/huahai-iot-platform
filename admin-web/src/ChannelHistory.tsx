@@ -1,5 +1,5 @@
+import { usePondApi } from './AdminPondContext'
 import { useEffect, useState } from 'react'
-import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import type { ProtocolMetric } from './types'
 
@@ -7,6 +7,7 @@ type RecordRow = { event_id: string; channel_id: string; metric_code: number; po
 const localInput = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
 export default function ChannelHistory({ gatewayId, channelId, metrics, pointName, onClose }: { gatewayId: string; channelId?: string; metrics: ProtocolMetric[]; pointName: (id: string) => string; onClose: () => void }) {
+  const pondApi=usePondApi()
   const [start, setStart] = useState(() => localInput(Date.now() - 6 * 3600000))
   const [end, setEnd] = useState(() => localInput(Date.now() + 60000))
   const [selected, setSelected] = useState(channelId ?? '')
@@ -22,9 +23,9 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
     setBusy(true); setError('')
     const parameters = new URLSearchParams({ since_ms: String(since), until_ms: String(until), limit: '1000' })
     if (query.channel) parameters.set('channel_id', query.channel)
-    adminApi.read<RecordRow[]>(`/gateways/${encodeURIComponent(gatewayId)}/channel-telemetry?${parameters}`)
+    pondApi.read<RecordRow[]>(`/gateways/${encodeURIComponent(gatewayId)}/channel-telemetry?${parameters}`)
       .then(value => { if (active) { setRows(value); setKnown(current => ({ ...current, ...Object.fromEntries(value.map(row => [row.channel_id, row])) })) } })
-      .catch(() => { if (active) setError('历史查询暂不可用；没有用模拟数据补齐。') })
+      .catch(() => { if (active) {setRows([]);setError('历史查询暂不可用；没有用模拟数据补齐。')} })
       .finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [gatewayId, query])
@@ -37,6 +38,6 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
     </fieldset>
     {busy && <p role="status">正在读取历史…</p>}{error && <p role="alert" className="form-error">{error}</p>}
     {!busy && !error && <p>本次显示 {rows.length} 条{rows.length === 1000 ? '，已达到展示上限' : ''}。</p>}
-    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td>{new Date(row.observed_at_ms).toLocaleString()}</td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>v{row.config_revision} / v{row.binding_revision}</td><td>{row.source_type === 'DEVICE' ? '设备采集' : row.source_type === 'TEST_GENERATOR' ? '联调模拟' : row.source_type}{row.quality === 'SUSPECT' ? '' : ' · ' + row.quality}</td></tr>)}</tbody></table></div>}
+    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td>{new Date(row.observed_at_ms).toLocaleString()}</td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>版本{row.config_revision} / 版本{row.binding_revision}</td><td>{row.source_type === 'DEVICE' ? '设备采集' : row.source_type === 'TEST_GENERATOR' ? '联调模拟' : row.source_type}{row.quality === 'SUSPECT' ? '' : ' · ' + row.quality}</td></tr>)}</tbody></table></div>}
   </AssetDialog>
 }

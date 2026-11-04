@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {renderPond as render} from './test/pondScope'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import SensorConfigurationWorkspace, { type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -26,7 +27,7 @@ async function fill() {
 }
 it('采集列表优先显示，硬件改地址默认收起且展开也不会自动写入', async () => {
   const original = read.getMockImplementation()!
-  read.mockImplementation(path => path.endsWith('/address-changes') ? Promise.resolve(null) : original(path))
+  read.mockImplementation(path => path.split('?')[0].endsWith('/address-changes') ? Promise.resolve(null) : original(path))
   render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} />)
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
   const heading = await screen.findByRole('heading', { name: '已配置传感器与测点' })
@@ -140,4 +141,15 @@ it('测点修改后把旧读数标成旧绑定采样，不冒充新测点数据'
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
   expect(await screen.findByText(/旧绑定采样（一号棚）/)).toHaveTextContent('不是当前目标绑定的新读数')
   expect(screen.getByText('二号棚')).toBeInTheDocument()
+})
+
+it.each(['FUTURE_QUALITY', 'constructor', '__proto__'])('已核验读数也使用中文质量状态，未知质量%s不冒充正常或改变原记录', async unknownQuality => {
+  const config = { node_id: 'node-1', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [{ asset_id: 'a1', point_id: 'point-1', bus_id: 'rs485-1', modbus_address: 1, interval_seconds: 30, enabled: true, template, channels: [{ channel_id: 'c1', channel_key: 'temperature', binding_revision: 1, enabled: true }, { channel_id: 'c2', channel_key: 'moisture', binding_revision: 1, enabled: true }] }] }
+  const readings = ['GOOD', unknownQuality].map((quality, i) => ({ channel_id: 'c' + (i + 1), point_id: 'point-1', asset_id: 'a1', value: 28.2, unit: '℃', observed_at_ms: Date.now(), binding_revision: 1, config_revision: 1, calibration_state: 'VERIFIED', quality }))
+  const original = read.getMockImplementation()!
+  read.mockImplementation(path => Promise.resolve(path.includes('/configuration') ? { ...state, desired_revision: 1, reported_revision: 1, sync_status: 'APPLIED', payload: JSON.stringify(config) } : path.includes('channel-telemetry') ? readings : path.endsWith('runtime-status') ? { channels: [] } : undefined).then(value => value ?? original(path)))
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={[]} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  expect(await screen.findByText(/质量标记良好/)).toBeVisible(); expect(screen.getByText(/质量待核验/)).toBeVisible()
+  expect(screen.queryByText(unknownQuality)).not.toBeInTheDocument(); expect(readings.map(r => r.quality)).toEqual(['GOOD', unknownQuality]); expect(mutate).not.toHaveBeenCalled()
 })

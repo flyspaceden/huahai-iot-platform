@@ -1,0 +1,667 @@
+"""首页只读投影。职责、关注和数据授权分别存储，每次读取重新求交。"""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import psycopg
+from psycopg.types.json import Jsonb
+from pydantic import Field, field_validator
+
+from huahai_iot.metric_catalog import current_snapshot
+
+from . import models as m
+from .repository import can_manage_records, fail, items, serializable
+
+
+def get_metric(code):
+    binding = current_snapshot().get(code)
+    return binding.definition if binding else None
+
+
+
+DEFAULT_METRICS = [41206, 41201, 41202, 41207]
+UNIT_READ_PERMISSIONS = {"production.read", "iot.telemetry.read", "iot.alerts.read", "structure.unit.read"}
+
+
+class UnitList(m.Command):
+    expected_version: int = Field(strict=True, ge=0)
+    unit_ids: list[UUID] = Field(max_length=2000)
+
+    @field_validator("unit_ids")
+    @classmethod
+    def unique_units(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("单元不能重复")
+        return value
+
+
+class OverviewSettings(m.Command):
+    expected_version: int = Field(strict=True, ge=0)
+    metric_codes: list[int] = Field(min_length=1, max_length=12)
+
+    @field_validator("metric_codes")
+    @classmethod
+    def registered(cls, value):
+        allowed = {row["code"] for row in metric_options()}
+        if len(set(value)) != len(value) or any(isinstance(c, bool) or c not in allowed for c in value):
+            raise ValueError("请选择不重复的已登记数值指标")
+        return value
+
+
+def metric_options():
+    return current_snapshot().metric_options()
+
+def settings(tx):
+    row = tx.one(
+        "SELECT version,metric_codes FROM farm.overview_settings WHERE organization_id=%s", (tx.org,)
+    )
+    return {**(row or {"version": 0, "metric_codes": DEFAULT_METRICS}), "metric_options": metric_options()}
+
+
+def _audit(tx, kind, target, before, after):
+    tx.insert(
+        "overview_configuration_audits",
+        {
+            "organization_id": tx.org,
+            "actor_id": tx.actor,
+            "kind": kind,
+            "target_id": target,
+            "previous_value": Jsonb(serializable(before)),
+            "new_value": Jsonb(serializable(after)),
+        },
+    )
+
+
+def _lock(tx, kind, target):
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-overview:{tx.org}:{kind}:{target}",)
+    )
+
+
+def save_settings(tx, body):
+    tx.require("overview.configure")
+
+    def save():
+        _lock(tx, "settings", tx.org)
+        old = settings(tx)
+        if old["version"] != body.expected_version:
+            fail("VERSION_CONFLICT", "首页指标设置已有新版，请刷新", 409)
+        row = tx.one(
+            """INSERT INTO farm.overview_settings(organization_id,version,metric_codes,updated_by)
+ VALUES(%s,1,%s,%s) ON CONFLICT(organization_id) DO UPDATE SET version=farm.overview_settings.version+1,
+ metric_codes=excluded.metric_codes,updated_by=excluded.updated_by,updated_at=now() RETURNING version,metric_codes""",
+            (tx.org, body.metric_codes, tx.actor),
+        )
+        _audit(tx, "METRICS", tx.org, {"version": old["version"], "metric_codes": old["metric_codes"]}, row)
+        return {**row, "metric_options": metric_options()}
+
+    return tx.command("overview-settings", body, save)
+
+
+def visible_units(tx, *, include_inactive=False):
+    if not tx.permissions() & UNIT_READ_PERMISSIONS:
+        return []
+    scope, params = tx.scope_sql("unit", "u")
+    activity = "" if include_inactive else "AND u.status='ACTIVE' AND st.status='ACTIVE'"
+    rows = tx.all(
+        f"""SELECT u.unit_id,u.station_id,u.group_id,u.name,u.code,u.area_value,u.area_unit,u.unit_type,u.status
+ FROM farm.production_units u JOIN iot.stations st ON st.station_id=u.station_id
+ WHERE u.organization_id=%s {activity} AND ({scope})
+ ORDER BY u.unit_id LIMIT 10001""",
+        [tx.org, *params],
+    )
+    if len(rows) > 10000:
+        fail("OVERVIEW_TOO_LARGE", "授权单元超过首页快照上限，请缩小授权范围", 422)
+    return rows
+
+
+def responsibility_resources(tx):
+    tx.require("members.read")
+    tx.require("members.responsibility_manage")
+    iam = getattr(tx, "iam_stations", None)
+    units = tx.all(
+        """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
+ WHERE organization_id=%s AND (%s::uuid[] IS NULL OR station_id=ANY(%s::uuid[])) ORDER BY name,unit_id LIMIT 10001""",
+        (tx.org, iam, iam),
+    )
+    members = tx.all(
+        """SELECT m.membership_id,m.user_id,u.display_name FROM farm.company_memberships m
+ JOIN farm.business_users u USING(user_id) WHERE m.organization_id=%s AND m.status='ACTIVE'
+ ORDER BY u.display_name,m.membership_id LIMIT 10001""",
+        (tx.org,),
+    )
+    if len(units) > 10000 or len(members) > 10000:
+        fail("DIRECTORY_TOO_LARGE", "职责目录超过读取上限", 422)
+    return {"units": units, "members": members}
+
+
+def unit_list(tx, kind, membership_id=None, *, raw=False):
+    if kind == "responsibilities":
+        tx.require("members.read")
+        tx.require("members.responsibility_manage")
+    target = membership_id or tx.membership()["membership_id"]
+    member = tx.one(
+        "SELECT membership_id FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s AND status='ACTIVE'",
+        (tx.org, target),
+    )
+    if not member:
+        fail()
+    table = "member_responsibilities" if kind == "responsibilities" else "member_follows"
+    row = tx.one(
+        f"SELECT version,unit_ids FROM farm.{table} WHERE organization_id=%s AND membership_id=%s",
+        (tx.org, target),
+    )
+    result = {"membership_id": target, **(row or {"version": 0, "unit_ids": []})}
+    if not raw:
+        available = responsibility_resources(tx)["units"] if kind == "responsibilities" else visible_units(tx)
+        allowed = {str(u["unit_id"]) for u in available}
+        result["unit_ids"] = [u for u in result["unit_ids"] if str(u) in allowed]
+    return result
+
+
+def save_list(tx, kind, body, membership_id=None):
+    if kind == "responsibilities":
+        tx.require("members.read")
+        tx.require("members.responsibility_manage")
+    target = membership_id or tx.membership()["membership_id"]
+    allowed = responsibility_resources(tx)["units"] if kind == "responsibilities" else visible_units(tx)
+    allowed_ids = {str(u["unit_id"]) for u in allowed}
+    if any(str(u) not in allowed_ids for u in body.unit_ids):
+        fail("RESOURCE_NOT_FOUND", "包含其他公司或当前不可选择的单元", 404)
+
+    def save():
+        _lock(tx, kind, target)
+        before = unit_list(tx, kind, target, raw=True)
+        if before["version"] != body.expected_version:
+            fail("VERSION_CONFLICT", "单元清单已有新版，请刷新", 409)
+        table = "member_responsibilities" if kind == "responsibilities" else "member_follows"
+        row = tx.one(
+            f"""INSERT INTO farm.{table}(organization_id,membership_id,version,unit_ids,updated_by)
+ VALUES(%s,%s,1,%s,%s) ON CONFLICT(organization_id,membership_id) DO UPDATE SET version=farm.{table}.version+1,
+ unit_ids=excluded.unit_ids,updated_by=excluded.updated_by,updated_at=now() RETURNING membership_id,version,unit_ids""",
+            (tx.org, target, body.unit_ids, tx.actor),
+        )
+        _audit(tx, kind.upper(), target, before, row)
+        return row
+
+    return tx.command(f"overview-{kind}:{target}", body, save)
+
+
+def _my_ids(tx, table):
+    row = tx.one(
+        f"SELECT unit_ids FROM farm.{table} WHERE organization_id=%s AND membership_id=%s",
+        (tx.org, tx.membership()["membership_id"]),
+    )
+    return {str(u) for u in row["unit_ids"]} if row else set()
+
+
+def unavailable(state="FORBIDDEN", **values):
+    return {"state": state, **{key: None for key in values}}
+
+
+def _current_alerts(tx, unit_ids, permissions):
+    if "iot.alerts.read" not in permissions:
+        return {**unavailable(total=None), "items": []}, {}
+    if not unit_ids:
+        return {"state": "AVAILABLE", "total": 0, "items": []}, {}
+    try:
+        with tx.connection.transaction():
+            totals = tx.all(
+                "SELECT unit_id,count(*) AS total FROM farm.pond_alert_events "
+                "WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) "
+                "AND status='ACTIVE' AND NOT test_only GROUP BY unit_id",
+                (tx.org, unit_ids),
+            )
+            alerts = tx.all(
+                "SELECT event_id AS alert_id,unit_id,station_id,metric_code,alert_type,severity,status,"
+                "title,message,triggered_at,source_type FROM farm.pond_alert_events "
+                "WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) "
+                "AND status='ACTIVE' AND NOT test_only "
+                "ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 ELSE 1 END,"
+                "triggered_at DESC,event_id DESC LIMIT 5",
+                (tx.org, unit_ids),
+            )
+    except psycopg.Error:
+        return {**unavailable("ERROR", total=None), "items": []}, {}
+    counts = {str(row["unit_id"]): row["total"] for row in totals}
+    for alert in alerts:
+        alert.update(unit_ids=[alert["unit_id"]], actual_scope="UNIT", read_only=True)
+    return {"state": "AVAILABLE", "total": sum(counts.values()), "items": alerts}, counts
+
+
+def reading_view(row, now):
+    row = dict(row)
+    definition = get_metric(row["metric_code"])
+    frozen = row.get('metric_binding') or {}
+    if not isinstance(frozen, dict) or frozen.get('metric_code') != row['metric_code']:
+        frozen = {}
+    row['metric_label'] = (frozen.get('metric_name') or row.get('metric_label')
+                           or (definition.name if definition else '指标未登记'))
+    when = row.get("observed_at")
+    if when and not isinstance(when, datetime):
+        when = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+    row["freshness_seconds"] = max(0, int((now - when).total_seconds())) if when else None
+    row["freshness_policy"] = "UNCONFIGURED"
+    # 采样时间不代表在线或正常；不擅自新增过期阈值和质量判定。
+    row["state"] = "AVAILABLE" if when is not None and row.get("value_text") is not None else "NO_DATA"
+    return row
+
+
+def read(
+    tx,
+    *,
+    scope: Literal["COMPANY", "RESPONSIBLE", "FOLLOWING"] = "COMPANY",
+    unit_id=None,
+    station_id=None,
+    group_id=None,
+    iot_enabled=False,
+    now=None,
+):
+    now = now or datetime.now(UTC)
+    day = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    permissions = tx.permissions()
+    authorized = visible_units(tx)
+    history_authorized = visible_units(tx, include_inactive=True)
+    responsible, followed = _my_ids(tx, "member_responsibilities"), _my_ids(tx, "member_follows")
+    selected = authorized
+    historical = history_authorized
+    if scope != "COMPANY":
+        allowed = responsible if scope == "RESPONSIBLE" else followed
+        selected = [u for u in selected if str(u["unit_id"]) in allowed]
+        historical = [u for u in historical if str(u["unit_id"]) in allowed]
+    for kind, identifier in (("unit", unit_id), ("station", station_id)):
+        if identifier:
+            tx.resource(kind, identifier)
+            selected = [u for u in selected if str(u[kind + "_id"]) == str(identifier)]
+            historical = [u for u in historical if str(u[kind + "_id"]) == str(identifier)]
+    history_ids = [u["unit_id"] for u in historical]
+    if group_id:
+        tx.resource("group", group_id)
+        selected = [u for u in selected if str(u["group_id"]) == str(group_id)]
+    selected_ids = [u["unit_id"] for u in selected]
+    whole_company = scope == "COMPANY" and not any((unit_id, station_id, group_id))
+    selected_station = station_id if scope == "COMPANY" and not any((unit_id, group_id)) else None
+    selected_by_id = {str(u["unit_id"]): u for u in selected}
+    configuration = settings(tx)
+    codes = configuration["metric_codes"]
+    page = tx.page(
+        """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
+ WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
+        (tx.org, selected_ids),
+        id_key="unit_id",
+    )
+    rows = [
+        {
+            **row,
+            "responsible": str(row["unit_id"]) in responsible,
+            "followed": str(row["unit_id"]) in followed,
+        }
+        for row in page
+    ]
+    modules = {}
+    production = {}
+    if "production.read" in permissions:
+        production = _production(tx, history_ids, day, group_id)
+        modules["production"] = {
+            "state": "AVAILABLE",
+            "aggregation_basis": "OCCURRENCE_GROUP" if group_id else "SELECTED_UNITS",
+            "active_cycle_basis": "CURRENT_GROUP" if group_id else "CURRENT_SELECTED_UNITS",
+            "unproven_group_excluded": bool(group_id),
+            "active_cycle_count": sum(r["active_cycle_count"] for r in production.values()),
+            "today_event_count": _event_count(tx, history_ids, day, group_id),
+            "today_feed_kg": sum(
+                (r["today_feed_kg"] for r in production.values() if r["today_feed_kg"] is not None),
+                Decimal(0),
+            )
+            if any(r["today_feed_kg"] is not None for r in production.values())
+            else None,
+            "today_feed_event_count": sum(r.get("today_feed_event_count", 0) for r in production.values()),
+        }
+    else:
+        modules["production"] = unavailable(
+            active_cycle_count=None, today_event_count=None, today_feed_kg=None
+        )
+    photos, photo_total = (
+        _photos(tx, history_ids, day, whole_company, group_id)
+        if "photos.read" in permissions
+        else ({}, unavailable(today_count=None, unarchived_count=None))
+    )
+    modules["photos"] = photo_total
+    modules["inventory"] = _inventory(tx, permissions, whole_company, selected, selected_station)
+    modules["review"] = _review(
+        tx, permissions, history_ids, whole_company, [selected_station] if selected_station else [], group_id
+    )
+    modules["alerts"], alert_counts = _current_alerts(tx, selected_ids, permissions)
+    reading_rows, iot_error = [], None
+    if iot_enabled and "iot.telemetry.read" in permissions:
+        try:
+            # SQL异常在独立savepoint内回滚，其他已授权模块仍能显示。
+            with tx.connection.transaction():
+                facts = tx.one(
+                    "SELECT farm.overview_iot(%s,%s,%s) AS facts", (selected_ids, [], codes)
+                )["facts"]
+            reading_rows = facts["readings"]
+        except psycopg.Error:
+            iot_error = "ERROR"
+    readings = [reading_view(row, now) for row in reading_rows]
+    state = (
+        "FORBIDDEN"
+        if "iot.telemetry.read" not in permissions
+        else "NOT_CONFIGURED"
+        if not iot_enabled
+        else iot_error or "AVAILABLE"
+    )
+    modules["telemetry"] = {
+        "state": state,
+        "point_count": len({r["point_id"] for r in readings}) if state == "AVAILABLE" else None,
+        "reading_count": sum(r["state"] == "AVAILABLE" for r in readings)
+        if state == "AVAILABLE"
+        else None,
+        "freshness_policy": "UNCONFIGURED",
+    }
+    if state == "AVAILABLE" and not any(r["state"] == "AVAILABLE" for r in readings):
+        modules["telemetry"]["state"] = "NO_DATA"
+    for row in rows:
+        identity = str(row["unit_id"])
+        row["production"] = (
+            {"state": "AVAILABLE", **production.get(identity, _empty_production())}
+            if "production.read" in permissions
+            else modules["production"]
+        )
+        row["photos"] = (
+            {"state": "AVAILABLE", "today_count": photos.get(identity, 0)}
+            if "photos.read" in permissions
+            else photo_total
+        )
+        row["alerts"] = {
+            "state": modules["alerts"]["state"],
+            "total": alert_counts.get(identity, 0)
+            if modules["alerts"]["state"] == "AVAILABLE"
+            else None,
+        }
+        selected_readings = [r for r in readings if str(r["unit_id"]) == identity]
+        if modules["telemetry"]["state"] in {"AVAILABLE", "NO_DATA"}:
+            for code in codes:
+                if not any(r["metric_code"] == code for r in selected_readings):
+                    definition = get_metric(code)
+                    selected_readings.append(
+                        {
+                            "metric_code": code,
+                            "metric_label": definition.name if definition else "指标未登记",
+                            "unit": definition.unit if definition else None,
+                            "state": "NOT_CONFIGURED",
+                            "value_text": None,
+                            "observed_at": None,
+                            "point_id": None,
+                            "point_name": None,
+                            "freshness_seconds": None,
+                            "freshness_policy": "UNCONFIGURED",
+                        }
+                    )
+            selected_readings.sort(
+                key=lambda r: (
+                    codes.index(r["metric_code"]),
+                    str(r.get("point_id")),
+                    str(r.get("channel_id")),
+                )
+            )
+        row["telemetry"] = {"state": modules["telemetry"]["state"], "items": selected_readings}
+    units_page = items(page)
+    units_page["items"] = rows
+    return {
+        "scope": scope,
+        "scope_label": {"COMPANY": "公司总览", "RESPONSIBLE": "我负责的塘", "FOLLOWING": "我关注的塘"}[scope],
+        "generated_at": now,
+        "business_date": day,
+        "timezone": "Asia/Shanghai",
+        "metric_codes": codes,
+        "coverage": {
+            "authorized_unit_count": len(authorized),
+            "history_authorized_unit_count": len(history_authorized),
+            "history_selected_unit_count": len(history_ids),
+            "selected_unit_count": len(selected_by_id),
+            "returned_unit_count": len(rows),
+            "complete": True,
+            "company_wide": ("members.permission_manage" in permissions or tx.membership()["scope_mode"] == "ALL_COMPANY")
+            and getattr(tx, "iam_stations", None) is None,
+        },
+        "modules": modules,
+        "units": units_page,
+        "read_only": True,
+    }
+
+
+def _empty_production():
+    return {
+        "active_cycle_count": 0,
+        "today_event_count": 0,
+        "today_feed_kg": None,
+        "today_feed_event_count": 0,
+    }
+
+
+def _group_expression(alias, unit, when):
+    # 旧NULL仅从有依据的有效区间派生；已冻结UNPROVEN仍不归入任一组。
+    return (
+        f"CASE WHEN {alias}.group_context_basis IS NULL THEN farm.unit_group_at({unit},{when}) "
+        f"ELSE {alias}.frozen_group_id END"
+    )
+
+
+def _production(tx, unit_ids, day, group_id=None):
+    acl, acl_params = tx.visible_record_sql("b")
+    event_group = _group_expression("l", "l.unit_id", "r.occurred_at")
+    feed_group = _group_expression("gl", "c.unit_id", "r.occurred_at")
+    rows = tx.all(
+        f"""WITH units AS (SELECT unnest(%s::uuid[]) unit_id),
+ cycles AS (SELECT c.unit_id,count(*) n FROM farm.unit_cycles c
+ JOIN farm.production_units cu ON cu.unit_id=c.unit_id
+ JOIN iot.stations cs ON cs.station_id=cu.station_id
+ WHERE cu.status='ACTIVE' AND cs.status='ACTIVE' AND c.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND (%s::uuid IS NULL OR cu.group_id=%s)
+ AND c.state IN ('OPEN','CONFLICT') GROUP BY c.unit_id),
+ events AS (SELECT DISTINCT l.unit_id,r.revision_id FROM farm.production_record_locations l
+ JOIN farm.record_revisions r ON r.revision_id=l.revision_id
+ JOIN farm.business_records b ON b.current_revision_id=r.revision_id
+ WHERE l.organization_id=%s AND l.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
+ AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
+ AND (%s::uuid IS NULL OR ({event_group})=%s)),
+ feeds AS (SELECT c.unit_id,sum(u.quantity_kg) kg,count(DISTINCT e.revision_id) feed_event_count FROM farm.material_uses u
+ JOIN farm.production_events e USING(revision_id) JOIN farm.unit_cycles c ON c.cycle_id=e.primary_cycle_id
+ JOIN farm.business_records b ON b.current_revision_id=e.revision_id
+ JOIN farm.record_revisions r ON r.revision_id=e.revision_id
+ WHERE e.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
+ AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
+ AND (%s::uuid IS NULL OR EXISTS(SELECT 1 FROM farm.production_event_lines gl
+ WHERE gl.revision_id=e.revision_id AND gl.cycle_id=e.primary_cycle_id AND ({feed_group})=%s)) GROUP BY c.unit_id)
+ SELECT u.unit_id,coalesce(c.n,0) active_cycle_count,(SELECT count(*) FROM events e WHERE e.unit_id=u.unit_id) today_event_count,
+ f.kg today_feed_kg,coalesce(f.feed_event_count,0) today_feed_event_count FROM units u LEFT JOIN cycles c USING(unit_id) LEFT JOIN feeds f USING(unit_id)""",
+        (
+            unit_ids,
+            tx.org,
+            unit_ids,
+            group_id,
+            group_id,
+            tx.org,
+            unit_ids,
+            day,
+            *acl_params,
+            group_id,
+            group_id,
+            tx.org,
+            unit_ids,
+            day,
+            *acl_params,
+            group_id,
+            group_id,
+        ),
+    )
+    return {str(row["unit_id"]): {k: v for k, v in row.items() if k != "unit_id"} for row in rows}
+
+
+def _event_count(tx, unit_ids, day, group_id=None):
+    acl, params = tx.visible_record_sql("b")
+    group = _group_expression("l", "l.unit_id", "r.occurred_at")
+    return tx.one(
+        f"""SELECT count(DISTINCT r.revision_id) n FROM farm.record_revisions r
+ JOIN farm.business_records b ON b.current_revision_id=r.revision_id JOIN farm.production_record_locations l USING(revision_id)
+ WHERE r.organization_id=%s AND l.unit_id=ANY(%s::uuid[])
+ AND r.operation<>'VOID' AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
+ AND (%s::uuid IS NULL OR ({group})=%s)""",
+        (tx.org, unit_ids, day, *params, group_id, group_id),
+    )["n"]
+
+
+def _photos(tx, unit_ids, day, company, group_id=None):
+    group = _group_expression("a", "a.unit_id", "pc.effective_capture_at")
+    rows = tx.all(
+        f"""SELECT a.unit_id,count(*) FILTER(WHERE fd.capture_local_date=%s) today_count,
+ count(*) FILTER(WHERE a.state='UNASSIGNED') unarchived_count FROM farm.photo_records p
+ JOIN farm.business_records b USING(record_id) JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
+ JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
+ JOIN farm.photo_content_revisions pc ON pc.revision_id=b.current_revision_id
+ LEFT JOIN farm.photo_capture_date_revisions fd ON fd.capture_date_id=p.current_capture_date_id
+ WHERE p.organization_id=%s AND r.operation<>'VOID' AND a.state<>'RETRACTED'
+ AND (%s OR a.unit_id=ANY(%s::uuid[])) AND (%s::uuid IS NULL OR ({group})=%s)
+ GROUP BY a.unit_id""",
+        (day, tx.org, company, unit_ids, group_id, group_id),
+    )
+    return (
+        {str(r["unit_id"]): r["today_count"] for r in rows},
+        {
+            "state": "AVAILABLE",
+            "today_count": sum(r["today_count"] for r in rows),
+            "aggregation_basis": "OCCURRENCE_GROUP"
+            if group_id
+            else "COMPANY_PHOTOS"
+            if company
+            else "SELECTED_UNITS",
+            "unproven_group_excluded": bool(group_id),
+            "unarchived_count": sum(r["unarchived_count"] for r in rows),
+        },
+    )
+
+
+def _inventory(tx, permissions, whole_company, selected, selected_station):
+    if "inventory.read" not in permissions:
+        return unavailable(warehouse_count=None, quantity_kg=None)
+    clause, params = tx.scope_sql("warehouse", "w")
+    stations = [selected_station] if selected_station else list({u["station_id"] for u in selected})
+    row = tx.one(
+        f"""SELECT count(DISTINCT w.warehouse_id) warehouse_count,count(l.entry_id) entry_count,
+ sum(l.quantity_delta_kg) quantity_kg FROM farm.warehouses w LEFT JOIN farm.inventory_ledger l USING(warehouse_id)
+ WHERE w.organization_id=%s AND w.status='ACTIVE' AND ({clause}) AND (%s OR w.station_id=ANY(%s::uuid[]))""",
+        [tx.org, *params, whole_company, stations],
+    )
+    return {
+        "state": "AVAILABLE" if row["entry_count"] else "NO_DATA",
+        "warehouse_count": row["warehouse_count"],
+        "actual_scope": "AUTHORIZED_WAREHOUSES",
+        "quantity_kg": row["quantity_kg"],
+    }
+
+
+def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None):
+    if not permissions & {"production.read", "inventory.read", "photos.read"}:
+        return unavailable(pending_count=None, discrepancy_count=None)
+    acl, params = tx.visible_record_sql("b")
+    reviewer = can_manage_records(tx)
+    # VOID没有新的typed行，按保留的原修订关联原塘/仓，仍复验整条记录的现授权。
+    selection = """(%s OR EXISTS(SELECT 1 FROM farm.production_record_locations sl
+ JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
+ WHERE sr.record_id=b.record_id AND (sr.revision_id=b.current_revision_id OR r.operation='VOID')
+ AND sl.unit_id=ANY(%s::uuid[]))
+ OR EXISTS(SELECT 1 FROM farm.photo_records sp JOIN farm.photo_assignment_revisions sa ON sa.photo_id=sp.photo_id
+ WHERE sp.record_id=b.record_id AND (sa.assignment_id=sp.current_assignment_id OR r.operation='VOID')
+ AND (sa.unit_id=ANY(%s::uuid[]) OR sa.station_id=ANY(%s::uuid[])))
+ OR EXISTS(SELECT 1 FROM farm.inventory_line_versions si
+ JOIN farm.record_revisions sr ON sr.revision_id=si.revision_id
+ WHERE sr.record_id=b.record_id AND (sr.revision_id=b.current_revision_id OR r.operation='VOID')
+ AND (si.recipient_unit_id=ANY(%s::uuid[])
+ OR EXISTS(SELECT 1 FROM farm.warehouses sw WHERE (sw.warehouse_id=si.from_warehouse_id OR sw.warehouse_id=si.to_warehouse_id)
+  AND sw.station_id=ANY(%s::uuid[]))
+ OR EXISTS(SELECT 1 FROM farm.management_groups sg WHERE sg.group_id=si.recipient_group_id AND sg.station_id=ANY(%s::uuid[]))))
+ OR EXISTS(SELECT 1 FROM farm.material_allocations sm JOIN farm.record_revisions sr ON sr.revision_id=sm.revision_id
+ WHERE sr.record_id=b.record_id AND (sr.revision_id=b.current_revision_id OR r.operation='VOID')
+ AND sm.to_unit_id=ANY(%s::uuid[])))"""
+    selection_params = [
+        whole_company,
+        unit_ids,
+        unit_ids,
+        station_ids,
+        unit_ids,
+        station_ids,
+        station_ids,
+        unit_ids,
+    ]
+    if group_id:
+        production_group = _group_expression("sl", "sl.unit_id", "sr.occurred_at")
+        photo_group = _group_expression("sa", "sa.unit_id", "pc.effective_capture_at")
+        inventory_group = _group_expression(
+            "si", "coalesce(ra.to_unit_id,ri.recipient_unit_id,si.recipient_unit_id)", "sr.occurred_at"
+        )
+        allocation_group = _group_expression("sm", "sm.to_unit_id", "sr.occurred_at")
+        effective = "sr.revision_id=CASE WHEN r.operation='VOID' THEN r.supersedes_revision_id ELSE b.current_revision_id END"
+        selection = f"""(EXISTS(SELECT 1 FROM farm.production_record_locations sl
+ JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id
+ WHERE sr.record_id=b.record_id AND ({effective}) AND sl.unit_id=ANY(%s::uuid[])
+ AND ({production_group})=%s)
+ OR EXISTS(SELECT 1 FROM farm.photo_records sp JOIN farm.photo_assignment_revisions sa ON sa.photo_id=sp.photo_id
+ JOIN farm.photo_content_revisions pc ON pc.revision_id=b.current_revision_id
+ WHERE sp.record_id=b.record_id AND sa.assignment_id=CASE WHEN r.operation='VOID' THEN
+  (SELECT old.assignment_id FROM farm.photo_assignment_revisions old WHERE old.photo_id=sp.photo_id
+   AND old.state<>'RETRACTED' ORDER BY old.assignment_version DESC LIMIT 1) ELSE sp.current_assignment_id END
+ AND sa.unit_id=ANY(%s::uuid[]) AND ({photo_group})=%s)
+ OR EXISTS(SELECT 1 FROM farm.inventory_line_versions si JOIN farm.record_revisions sr ON sr.revision_id=si.revision_id
+ LEFT JOIN farm.inventory_line_versions ri ON ri.line_id=si.return_issue_line_id
+  AND ri.revision_id=si.return_issue_revision_id AND ri.organization_id=si.organization_id
+ LEFT JOIN farm.material_allocations ra ON ra.allocation_id=si.return_allocation_id
+  AND ra.revision_id=si.return_allocation_revision_id AND ra.organization_id=si.organization_id
+ WHERE sr.record_id=b.record_id AND ({effective})
+ AND (si.recipient_unit_id=ANY(%s::uuid[]) OR si.recipient_group_id=%s
+  OR (si.return_allocation_id IS NOT NULL AND ra.to_unit_id=ANY(%s::uuid[]))
+  OR (si.return_allocation_id IS NULL AND (ri.recipient_unit_id=ANY(%s::uuid[]) OR ri.recipient_group_id=%s)))
+ AND coalesce(si.recipient_group_id,
+  CASE WHEN si.group_context_basis IS NULL AND si.return_allocation_id IS NULL THEN ri.recipient_group_id END,
+  ({inventory_group}))=%s)
+ OR EXISTS(SELECT 1 FROM farm.material_allocations sm JOIN farm.record_revisions sr ON sr.revision_id=sm.revision_id
+ WHERE sr.record_id=b.record_id AND ({effective}) AND sm.to_unit_id=ANY(%s::uuid[])
+ AND ({allocation_group})=%s))"""
+        selection_params = [
+            unit_ids,
+            group_id,
+            unit_ids,
+            group_id,
+            unit_ids,
+            group_id,
+            unit_ids,
+            unit_ids,
+            group_id,
+            group_id,
+            unit_ids,
+            group_id,
+        ]
+    pending = None
+    if "records.review" in permissions and reviewer:
+        pending = tx.one(
+            f"""SELECT count(*) n FROM farm.business_records b
+ JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id WHERE b.organization_id=%s AND ({acl})
+ AND r.review_requirement='REQUIRED' AND NOT EXISTS(SELECT 1 FROM farm.record_reviews v WHERE v.revision_id=r.revision_id) AND {selection}""",
+            [tx.org, *params, *selection_params],
+        )["n"]
+    discrepancy = tx.one(
+        f"""SELECT count(*) n FROM farm.record_discrepancies d JOIN farm.business_records b USING(record_id)
+ JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id
+ WHERE d.organization_id=%s AND d.status='OPEN' AND (b.original_author_id=%s OR %s) AND ({acl}) AND {selection}""",
+        [tx.org, tx.actor, reviewer, *params, *selection_params],
+    )["n"]
+    return {
+        "state": "AVAILABLE",
+        "pending_count": pending,
+        "discrepancy_count": discrepancy,
+        "visibility_scope": "AUTHORIZED_RECORDS" if reviewer else "OWN_RECORDS",
+        "aggregation_basis": "OCCURRENCE_GROUP" if group_id else "SELECTED_RECORDS",
+        "unproven_group_excluded": bool(group_id),
+    }

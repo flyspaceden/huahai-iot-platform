@@ -1,6 +1,9 @@
+import DiseaseDemoWorkbench, { type DemoEnvelope } from './DiseaseDemoWorkbench'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { adminApi } from './api'
 import CommandDiseasePreview from './CommandDiseasePreview'
+import { PermissionContext } from './PermissionContext'
+import type { FunctionAccess } from './functionPermissions'
 
 vi.mock('./api', () => ({
   adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn(), restoreSession: vi.fn() },
@@ -73,7 +76,7 @@ it('reads only the selected authorized station and writes through versioned admi
   render(<CommandDiseasePreview stationId={stationId} remoteEnabled />)
   fireEvent.click(screen.getByRole('button', { name: '模拟回放' }))
   expect(await screen.findByText(/灌溉水参数越界/)).toBeInTheDocument()
-  expect(adminApi.read).toHaveBeenCalledWith('/disease-demo?station_id=' + stationId)
+  expect(adminApi.read).toHaveBeenCalledWith('/screen-overview/disease-demo?station_id=' + stationId)
   fireEvent.click(screen.getByRole('button', { name: '查看预警详情' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '载入并重置场景' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '载入并重置场景' }))
@@ -118,18 +121,56 @@ it('shows a brief severe-event pulse and stays absent when disabled', async () =
   expect(screen.queryByText('水产与种植病害预警')).not.toBeInTheDocument()
 })
 
-it('shows the default warning entry for a new device base without a build flag', async () => {
+it('shows the old commissioning entry as read-only facts without a current risk judgment', async () => {
   vi.mocked(adminApi.restoreSession).mockResolvedValue({ displayName: '访客', roles: ['VIEWER'] })
   vi.stubGlobal('location', { hostname: 'iot-admin.huahainongke.com' })
-  vi.mocked(adminApi.read).mockImplementation(async (path: string) => path.startsWith('/water-monitor') ? {
+  vi.mocked(adminApi.read).mockImplementation(async (path: string) => path.startsWith('/screen-overview/water-monitor') ? {
     station_id: stationId, source_type: 'DEVICE', data_truth: 'FIELD_UNVERIFIED', purpose: 'COMMISSIONING',
-    version: 0, state_version: 0, config: null, candidates: [], metrics: [], events: [],
-    checked_at: '', evaluation_mode: 'ON_REFRESH', poll_seconds: 15,
+    version: 0, state_version: 0, config: null, candidates: [], metrics: [], readings: [], events: [],
+    checked_at: null, retrieved_at: '2026-10-27T12:00:00Z', evaluation_mode: 'HISTORICAL_ONLY', read_only: true, current_evaluation_enabled: false, poll_seconds: 15,
   } : remote())
   render(<CommandDiseasePreview stationId={stationId} deviceSource />)
-  expect(await screen.findByText('待接入水体探头或选择唯一测点')).toBeInTheDocument()
-  expect(screen.getByText('病害预警 · 水体环境')).toBeInTheDocument()
-  expect(adminApi.read).toHaveBeenCalledWith('/water-monitor?station_id=' + stationId)
-  fireEvent.click(screen.getByRole('button', { name: '查看预警详情' }))
-  expect(screen.getByText(/栏目已启用。接入本基地水体探头后自动加载初始规则/)).toBeInTheDocument()
+  expect(await screen.findByText('暂无原关联探头的可用观测')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '查看观测与历史' }).closest('section')).toHaveAttribute('data-risk', 'unknown')
+  expect(adminApi.read).toHaveBeenCalledWith('/screen-overview/water-monitor?station_id=' + stationId)
+  fireEvent.click(screen.getByRole('button', { name: '查看观测与历史' }))
+  expect(screen.getByText('旧联调评价已停用')).toBeInTheDocument()
+  expect(screen.queryByText('配置联调规则')).not.toBeInTheDocument()
+  expect(adminApi.mutate).not.toHaveBeenCalled()
+})
+it.each([
+  ['VIEWER', 'BACKEND_AND_SCREEN', true],
+  ['ORG_ADMIN', 'BACKEND_AND_SCREEN', false],
+  ['ORG_ADMIN', 'SCREEN_ONLY', false],
+] as const)('uses explicit permissions for %s on %s replay controls (allowed=%s)', async (role, surface, allowed) => {
+  vi.stubGlobal('location', { hostname: 'iot-admin.huahainongke.com' })
+  const access: FunctionAccess = { surface_mode: surface, effective_permissions: ['surface.backend.access', ...(allowed || surface === 'SCREEN_ONLY' ? ['station:update'] : [])], route_permissions: ['reset', 'advance', 'ack', 'complete-task'].map(operation => ({ path: '/api/iot/admin/v1/disease-demo/{station_id}/{sector}/' + operation, method: 'POST', permission_code: 'station:update', surface: 'BACKEND' })) }
+  vi.mocked(adminApi.read).mockResolvedValue(remote())
+  vi.mocked(adminApi.restoreSession).mockResolvedValue({ displayName: '测试成员', roles: [role], functionAccess: access })
+  vi.mocked(adminApi.mutate).mockResolvedValue({ station_id: stationId, sector: 'plant', version: 2, snapshot: fixture() })
+  render(<PermissionContext.Provider value={access}><CommandDiseasePreview stationId={stationId} remoteEnabled deviceSource={false} /></PermissionContext.Provider>)
+  const opener = screen.getByRole('button', { name: '查看预警详情' })
+  await waitFor(() => expect(opener).toBeEnabled())
+  fireEvent.click(opener)
+  const reset = await screen.findByRole('button', { name: '载入并重置场景' })
+  for (const name of ['载入并重置场景', '前进 1 小时', '自动播放', '确认事件', '完成任务']) {
+    const button = screen.getByRole('button', { name })
+    if (allowed) expect(button).toBeEnabled()
+    else expect(button).toBeDisabled()
+  }
+  fireEvent.click(reset)
+  if (allowed) await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/disease-demo/' + stationId + '/plant/reset', 'POST', { scenario_id: 'plant_irrigation', seed: 42 }, { version: 1 }))
+  else expect(adminApi.mutate).not.toHaveBeenCalled()
+})
+
+
+it('未知演练规则状态显示待核对，测试来源保留且原状态不改写', () => {
+  vi.mocked(adminApi.restoreSession).mockResolvedValue(null)
+  const current = remote() as unknown as DemoEnvelope
+  current.states.plant!.snapshot.rules[0].status = 'FUTURE_RULE_STATE'
+  current.states.plant!.snapshot.rules.push(...['constructor', '__proto__'].map(status => ({ ...current.states.plant!.snapshot.rules[0], id: status, label: '未知状态规则' + status, status })))
+  render(<DiseaseDemoWorkbench current={current} stationId={stationId} localPreview={false} onChange={() => {}} />)
+  expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.queryByText('FUTURE_RULE_STATE')).not.toBeInTheDocument()
+  expect(screen.getByText('模拟数据 · 仅测试')).toBeVisible(); expect(current.states.plant!.snapshot.rules[0].status).toBe('FUTURE_RULE_STATE')
+  expect(adminApi.mutate).not.toHaveBeenCalled()
 })

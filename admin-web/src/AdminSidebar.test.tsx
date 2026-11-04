@@ -1,10 +1,23 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import AdminSidebar, { adminNavGroups, adminPageHref, initialAdminPage } from './AdminSidebar'
+import { PermissionContext } from './PermissionContext'
+import type { FunctionAccess } from './functionPermissions'
+
+const pinnedKey = 'huahai.admin.navigation.pinned'
+beforeEach(() => window.localStorage.removeItem(pinnedKey))
+afterEach(() => { vi.restoreAllMocks(); window.localStorage.removeItem(pinnedKey) })
+const sidebar = () => screen.getByRole('complementary', { name: '管理导航' })
+function pointer(type: 'pointerover' | 'pointerout' | 'pointerdown', target = sidebar(), pointerType = 'mouse') {
+  const event = new MouseEvent(type, { bubbles: true, relatedTarget: document.body })
+  Object.defineProperty(event, 'pointerType', { value: pointerType })
+  fireEvent(target, event)
+}
 
 it('独立接入页保留完整菜单顺序、高亮及当前基地跳转', () => {
   render(<AdminSidebar page="sensor-templates" stationId="base-1" />)
   const nav = screen.getByRole('navigation', { name: '主导航' })
-  expect(within(nav).getAllByRole('link').slice(1).map(link => link.textContent)).toEqual(adminNavGroups.flatMap(group => group.entries.map(([, label]) => label)))
+  expect(within(nav).getAllByRole('link').slice(1).map(link => link.getAttribute('aria-label'))).toEqual(adminNavGroups.flatMap(group => group.entries.map(([, label]) => label)))
   expect(within(nav).getByRole('link', { name: '接入新传感器' })).toHaveAttribute('aria-current', 'page')
   expect(within(nav).getByRole('link', { name: '传感器' })).toHaveAttribute('href', '/?station_id=base-1&workspace=sensors')
   expect(within(nav).getByRole('link', { name: '传感器采集配置' })).toHaveAttribute('href', '/?station_id=base-1&workspace=sensor-config')
@@ -27,4 +40,211 @@ it('链接只使用已知页面，URL恢复页面不丢失菜单目标', () => {
   }
   expect(initialAdminPage('?workspace=made-up')).toBe('overview')
   expect(initialAdminPage('?workspace=https%3A%2F%2Fevil.test')).toBe('overview')
+})
+it('水质基地读取权保留水产入口，明确禁止和仅大屏均隐藏后台入口', () => {
+  const access: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:read'], route_permissions: [
+    { path: '/api/iot/admin/v1/aquaculture', method: 'GET', permission_code: 'alert:read', surface: 'BACKEND' },
+    { path: '/api/iot/admin/v1/water-monitor', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+    { path: '/api/iot/admin/v1/disease-demo', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+  ] }
+  const view = render(<PermissionContext.Provider value={access}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
+  expect(screen.getByRole('link', { name: '水体观测与历史' })).toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{ ...access, effective_permissions: ['surface.backend.access'] }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
+  expect(screen.queryByRole('link', { name: '水体观测与历史' })).not.toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{ ...access, surface_mode: 'SCREEN_ONLY' }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
+  expect(screen.queryByRole('link', { name: '水体观测与历史' })).not.toBeInTheDocument()
+})
+
+it('仅新增网关权限可以进入本人首次接入，不因此显示网关管理或采集配置', () => {
+  const access:FunctionAccess={surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
+  const view=render(<PermissionContext.Provider value={access}><AdminSidebar page="gateway-onboarding"/></PermissionContext.Provider>)
+  expect(screen.getByRole('link',{name:'新增网关接入'})).toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:/^网关$/})).not.toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:'传感器采集配置'})).not.toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{...access,surface_mode:'SCREEN_ONLY'}}><AdminSidebar page="gateway-onboarding"/></PermissionContext.Provider>)
+  expect(screen.queryByRole('link',{name:'新增网关接入'})).not.toBeInTheDocument()
+})
+it('只有新增探头权限可进入接入向导，不出现全型号资料或配置入口',()=>{
+  const access:FunctionAccess={surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','sensor:create'],route_permissions:[{path:'/api/iot/admin/v1/sensors',method:'POST',permission_code:'sensor:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/sensor-model-templates',method:'GET',permission_code:'template.read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
+  render(<PermissionContext.Provider value={access}><AdminSidebar page="sensor-templates"/></PermissionContext.Provider>)
+  expect(screen.getByRole('link',{name:'接入新传感器'})).toHaveAttribute('href','/sensor-onboarding')
+  expect(screen.queryByRole('link',{name:'传感器采集配置'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('link',{name:/^传感器$/})).not.toBeInTheDocument()
+})
+
+it('默认窄栏，悬停只临时覆盖展开，离开立即回窄栏且不存临时态', () => {
+  const store = vi.spyOn(Storage.prototype, 'setItem')
+  render(<AdminSidebar page="overview" />)
+  expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+  expect(screen.getByRole('button', { name: '固定展开导航' })).toHaveAttribute('aria-expanded', 'false')
+  pointer('pointerover')
+  expect(sidebar()).toHaveAttribute('data-state', 'preview')
+  expect(screen.getByRole('button', { name: '固定展开导航' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: '固定展开导航' })).toHaveAttribute('aria-pressed', 'false')
+  pointer('pointerout')
+  expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+  expect(store).not.toHaveBeenCalled()
+})
+
+it('同一按钮固定展开，再点时即使鼠标还在栏内也立即收起，离开重入才恢复悬停', () => {
+  render(<AdminSidebar page="overview" />)
+  pointer('pointerover')
+  const toggle = screen.getByRole('button', { name: '固定展开导航' })
+  pointer('pointerdown', toggle)
+  act(() => toggle.focus())
+  fireEvent.click(toggle)
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  expect(window.localStorage.getItem(pinnedKey)).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: '收起导航' }))
+  expect(sidebar()).toHaveAttribute('data-state', 'suppressed')
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
+  expect(window.localStorage.getItem(pinnedKey)).toBe('false')
+  fireEvent.pointerMove(sidebar())
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
+  pointer('pointerout')
+  pointer('pointerover')
+  expect(sidebar()).toHaveAttribute('data-state', 'preview')
+  expect(window.localStorage.getItem(pinnedKey)).toBe('false')
+})
+
+it('固定偏好跨普通页面和独立接入页重挂载共用，菜单点击本身不改偏好或基地塘链接', () => {
+  const select = vi.fn()
+  const view = render(<AdminSidebar page="overview" stationId="base-a" unitId="pond-a" onSelect={select} />)
+  fireEvent.click(screen.getByRole('button', { name: '固定展开导航' }))
+  const store = vi.spyOn(Storage.prototype, 'setItem')
+  fireEvent.click(screen.getByRole('button', { name: '传感器' }))
+  expect(select).toHaveBeenCalledWith('sensors')
+  expect(store).not.toHaveBeenCalled()
+  view.rerender(<AdminSidebar page="sensors" stationId="base-b" unitId="pond-b" onSelect={select} />)
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  expect(screen.getByRole('button', { name: '传感器' })).toHaveAttribute('aria-current', 'page')
+  view.unmount()
+  render(<AdminSidebar page="sensor-templates" stationId="base-b" unitId="pond-b" />)
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  expect(screen.getByRole('link', { name: '新增网关接入' })).toHaveAttribute('href', '/gateway-onboarding?station_id=base-b&unit_id=pond-b')
+  expect(screen.getByRole('link', { name: '传感器' })).toHaveAttribute('href', '/?station_id=base-b&unit_id=pond-b&workspace=sensors')
+})
+
+it('鼠标点菜单后焦点不把临时导航粘住，未固定时只保留本页选择', () => {
+  const select = vi.fn(), store = vi.spyOn(Storage.prototype, 'setItem')
+  render(<AdminSidebar page="overview" onSelect={select} />)
+  pointer('pointerover')
+  const item = screen.getByRole('button', { name: '传感器' })
+  pointer('pointerdown', item)
+  act(() => item.focus())
+  fireEvent.click(item)
+  pointer('pointerout')
+  expect(select).toHaveBeenCalledWith('sensors')
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
+  expect(store).not.toHaveBeenCalled()
+})
+
+it('键盘焦点展开，Escape只收临时态并回按钮，下一次Tab仍能进入导航', () => {
+  const store = vi.spyOn(Storage.prototype, 'setItem')
+  render(<><AdminSidebar page="overview" /><button>正文</button></>)
+  const toggle = screen.getByRole('button', { name: '固定展开导航' })
+  act(() => toggle.focus())
+  expect(sidebar()).toHaveAttribute('data-state', 'preview')
+  fireEvent.keyDown(toggle, { key: 'Escape' })
+  expect(sidebar()).toHaveAttribute('data-state', 'suppressed')
+  expect(toggle).toHaveFocus()
+  expect(store).not.toHaveBeenCalled()
+  fireEvent.keyDown(toggle, { key: 'Tab' })
+  act(() => screen.getByRole('link', { name: '运营总览' }).focus())
+  expect(sidebar()).toHaveAttribute('data-state', 'preview')
+  act(() => screen.getByRole('button', { name: '正文' }).focus())
+  expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+})
+
+it('固定态Escape不意外改掉用户偏好，只有显式收起按钮写回', () => {
+  window.localStorage.setItem(pinnedKey, 'true')
+  const store = vi.spyOn(Storage.prototype, 'setItem')
+  render(<AdminSidebar page="overview" />)
+  const toggle = screen.getByRole('button', { name: '收起导航' })
+  fireEvent.keyDown(toggle, { key: 'Escape' })
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  expect(store).not.toHaveBeenCalled()
+  fireEvent.click(toggle)
+  expect(store).toHaveBeenCalledExactlyOnceWith(pinnedKey, 'false')
+})
+
+it('触屏不触发假悬停，同一中文按钮可完成展开和收起', () => {
+  render(<AdminSidebar page="overview" />)
+  pointer('pointerover', sidebar(), 'touch')
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
+  fireEvent.click(screen.getByRole('button', { name: '固定展开导航' }))
+  expect(sidebar()).toHaveAttribute('data-expanded', 'true')
+  fireEvent.click(screen.getByRole('button', { name: '收起导航' }))
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
+})
+
+it.each(['{损坏', '1', '"true"', 'false'])('损坏或非布尔存储%s不会意外展开', value => {
+  window.localStorage.setItem(pinnedKey, value)
+  render(<AdminSidebar page="overview" />)
+  expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+})
+
+it('存储读取和写入不可用时仍能操作，且不访问其他本机业务资料', () => {
+  window.localStorage.setItem('其他业务草稿', '保留')
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+  const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+  const view = render(<AdminSidebar page="overview" />)
+  fireEvent.click(screen.getByRole('button', { name: '固定展开导航' }))
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  view.rerender(<AdminSidebar page="farm" />)
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  fireEvent.click(screen.getByRole('button', { name: '收起导航' }))
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
+  get.mockRestore(); set.mockRestore()
+  expect(window.localStorage.getItem('其他业务草稿')).toBe('保留')
+  window.localStorage.removeItem('其他业务草稿')
+})
+
+it('其他页面存储事件同步固定状态，不触发第二次持久写入', () => {
+  render(<AdminSidebar page="overview" />)
+  const store = vi.spyOn(Storage.prototype, 'setItem')
+  act(() => window.dispatchEvent(new StorageEvent('storage', { key: pinnedKey, newValue: 'true' })))
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  act(() => window.dispatchEvent(new StorageEvent('storage', { key: '其他业务', newValue: 'false' })))
+  expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+  act(() => window.dispatchEvent(new StorageEvent('storage', { key: pinnedKey, newValue: 'false' })))
+  expect(sidebar()).toHaveAttribute('data-state', 'suppressed')
+  expect(store).not.toHaveBeenCalled()
+})
+
+it('尚未核实上下文时没有菜单，之后仍按当前权限过滤并保留高亮', () => {
+  const access: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN',
+    effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [
+      { path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' },
+    ] }
+  const view = render(<AdminSidebar page="sensor-templates" ready={false} />)
+  expect(within(screen.getByRole('navigation', { name: '主导航' })).queryAllByRole('link')).toHaveLength(0)
+  view.rerender(<PermissionContext.Provider value={access}><AdminSidebar page="sensor-templates" /></PermissionContext.Provider>)
+  fireEvent.click(screen.getByRole('button', { name: '固定展开导航' }))
+  expect(screen.getByRole('link', { name: '接入新传感器' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('link', { name: '传感器采集配置' })).not.toBeInTheDocument()
+  view.rerender(<PermissionContext.Provider value={{ ...access, surface_mode: 'SCREEN_ONLY' }}><AdminSidebar page="sensor-templates" /></PermissionContext.Provider>)
+  expect(screen.queryByRole('link', { name: '接入新传感器' })).not.toBeInTheDocument()
+})
+
+it('窄屏与覆盖样式只作用直接含共享导航的shell，固定窄屏仍保留正文宽度', () => {
+  const css = readFileSync('src/AdminSidebar.css', 'utf8')
+  expect(css).toContain('.app-shell:has(> .admin-sidebar)')
+  expect(css).toContain('.app-shell:has(> .admin-sidebar[data-pinned="true"])')
+  expect(css).toContain('grid-template-columns: var(--admin-nav-wide) minmax(0, 1fr)')
+  expect(css).toContain('width: min(var(--admin-nav-wide, 248px), calc(100vw - 16px))')
+  expect(css).toContain('@media (max-width: 760px)')
+  expect(css).toContain('.app-shell:has(> .admin-sidebar[data-pinned])')
+  expect(css).not.toMatch(/(?:hover|focus-within)[^{]*\{[^}]*\bwidth\s*:/)
+})
+
+it('悬停只横向展开，品牌、分组标题和页脚占位不改变菜单纵向位置', () => {
+  const css = readFileSync('src/AdminSidebar.css', 'utf8')
+  const rules = (selector: string) => { const start = css.indexOf(selector + ' {'); expect(start).toBeGreaterThanOrEqual(0); return css.slice(start + selector.length + 2).split('}')[0] }
+  expect(rules('.app-shell .admin-sidebar .brand')).toContain('height: 68px')
+  const group = rules('.app-shell .admin-sidebar nav p')
+  expect(group).toContain('height: 18px'); expect(group).toContain('line-height: 18px'); expect(group).toContain('white-space: nowrap')
+  expect(rules('.app-shell .admin-sidebar[data-expanded="false"] nav p')).toContain('visibility: hidden')
+  expect(rules('.app-shell .admin-sidebar .sidebar-source')).toContain('height: 64px')
+  expect(rules('.app-shell .admin-sidebar[data-expanded="false"] .sidebar-source')).toContain('visibility: hidden')
 })

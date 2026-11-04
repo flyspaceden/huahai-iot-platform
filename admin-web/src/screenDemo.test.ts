@@ -3,6 +3,7 @@ import {buildScreenDemo,demoSeries} from './screenDemo'
 it('keeps every generated reading attributed and explicitly synthetic',()=>{
  const first=buildScreenDemo({station_id:'wuhan',station_name:'武汉水产基地',station_type:'AQUACULTURE'},1700000000000)
  const second=buildScreenDemo({station_id:'yangjiang',station_name:'阳江水产基地',station_type:'AQUACULTURE'},1700000000000)
+ expect(first.snapshot.truth_label).toBe('演练数据 · 非现场采样')
  expect(first.snapshot.observations).toHaveLength(4)
  expect(first.snapshot.observations?.every(row=>row.station_id==='wuhan'&&row.source_type==='TEST_GENERATOR'&&row.data_truth==='TEST_ONLY')).toBe(true)
  expect(first.snapshot.observations?.[0].value).not.toBe(second.snapshot.observations?.[0].value)

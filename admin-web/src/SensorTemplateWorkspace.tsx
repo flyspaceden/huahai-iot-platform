@@ -1,3 +1,5 @@
+import { uiError } from './uiError'
+import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
@@ -36,7 +38,7 @@ const describeError = (error: unknown) => {
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
   if (/DRAFT_SAMPLE_REQUIRED|DRAFT_SAMPLE_BLOCK_MISSING/.test(code)) return '每个读取块都需要样例。请只读试采、采用样例并保存草稿后再发布。'
   if (/SAMPLE_FRAME|TEMPLATE_INVALID/.test(code)) return '样例或候选规则未通过校验。请核对原始报文 CRC、读取块、字节顺序与倍率，再试采并保存。'
-  return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : `操作未完成，请核对来源、指标定义及样例报文。${code ? `（${code}）` : ''}`
+  return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : uiError(error, '操作未完成，请核对来源、指标定义及样例报文。')
 }
 // Only these exact, known parser reminders have a guided acknowledgment.
 // Unknown issues (CRC, units, missing definitions, etc.) remain hard blockers.
@@ -62,7 +64,8 @@ export default function SensorTemplateWorkspace({ station, metrics, roles, gatew
   const [editor, setEditor] = useState<{ published?: Published; draft?: Draft } | null>(null)
   const scopeGeneration = useRef(0)
   const editorRequest = useRef(0)
-  const canEdit = adminApi.mode === 'api' && roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
+  const permission = usePermissionCheck()
+  const canEdit = adminApi.mode === 'api' && permission('/sensor-model-templates/drafts', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   useEffect(() => {
     let active = true; setError('')
     if (!station?.organizationId || adminApi.mode !== 'api') return

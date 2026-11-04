@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-documents = ["pdfplumber>=0.11,<0.12"]
+documents = ["pdfplumber>=0.11,<0.12", "pypdf>=6,<7", "reportlab>=4,<5"]
 mqtt = ["paho-mqtt==2.1.0"]
 dev = [
   "pdfplumber>=0.11,<0.12",
@@ -39,6 +39,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 huahai_iot_admin = ["data/*.json", "data/remote_sensing/*.json", "data/remote_sensing/*.webp"]
+huahai_iot_farm = ["coordtransform-LICENSE.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

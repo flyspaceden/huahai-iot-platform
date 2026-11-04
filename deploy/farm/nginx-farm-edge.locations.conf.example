@@ -1,0 +1,107 @@
+# 候选：仅在原有HTTPS入口 server{} 内引入；不新增server、listen、域名或跨域规则。
+# 先在同一主机的http{}引入nginx-farm-route-map.conf；保留原有管理及控制入口。
+# 本文件没有安装、重载或启停行为。原有server安全响应头继续继承，不在location覆盖。
+
+location = /api/iot/farm/v1/auth/local-session { return 404; }
+
+location ~ "^/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/content$" {
+    if ($huahai_farm_route_allowed = 0) { return 404; }
+    limit_except PUT { deny all; }
+    client_max_body_size 20m;
+    client_body_timeout 120s;
+    limit_req zone=huahai_admin_requests burst=40 nodelay;
+    limit_conn huahai_admin_connections 30;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_pass http://172.17.228.115:18081;
+    proxy_http_version 1.1;
+    proxy_set_header Host iot-admin.huahainongke.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-CSRF-Token $http_x_csrf_token;
+    proxy_set_header If-Match $http_if_match;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_next_upstream off;
+}
+
+location ^~ /api/iot/farm/v1/media/private {
+    default_type application/json;
+    charset utf-8;
+    return 410 '{"error":{"reason_code":"MEDIA_LINK_RETIRED","message":"文件访问方式已更新，请重新打开"},"trace_id":"$request_id"}';
+}
+
+# 下载地址只含资源编号，授权在请求头与当前身份中；保留正常访问和错误诊断。
+location ~ "^/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/download$" {
+    if ($huahai_farm_route_allowed = 0) { return 404; }
+    limit_except GET { deny all; }
+    client_max_body_size 1k;
+    client_body_timeout 120s;
+    limit_req zone=huahai_admin_requests burst=40 nodelay;
+    limit_conn huahai_admin_connections 30;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_pass http://172.17.228.115:18081;
+    proxy_http_version 1.1;
+    proxy_set_header Host iot-admin.huahainongke.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Farm-Media-Grant $http_x_farm_media_grant;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-CSRF-Token $http_x_csrf_token;
+    proxy_set_header If-Match $http_if_match;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_next_upstream off;
+    proxy_buffering off;
+    proxy_intercept_errors on;
+    proxy_hide_header Location;
+    error_page 301 302 303 307 308 =502 @huahai_farm_media_redirect_denied;
+}
+
+location @huahai_farm_media_redirect_denied {
+    internal;
+    default_type application/json;
+    charset utf-8;
+    return 502 '{"error":{"reason_code":"MEDIA_REDIRECT_DENIED","message":"文件下载地址异常，请重新打开"},"trace_id":"$request_id"}';
+}
+
+location /api/iot/farm/v1/ {
+    if ($huahai_farm_route_allowed = 0) { return 404; }
+    limit_except GET POST PUT PATCH { deny all; }
+    client_max_body_size 8m;
+    client_body_timeout 120s;
+    limit_req zone=huahai_admin_requests burst=40 nodelay;
+    limit_conn huahai_admin_connections 30;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_pass http://172.17.228.115:18081;
+    proxy_http_version 1.1;
+    proxy_set_header Host iot-admin.huahainongke.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-CSRF-Token $http_x_csrf_token;
+    proxy_set_header If-Match $http_if_match;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_next_upstream off;
+}
+
+location ^~ /api/iot/farm/ { return 404; }

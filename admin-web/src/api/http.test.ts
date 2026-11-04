@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AdminRequestError, httpAdapter, request } from './http'
+import { AdminRequestError, httpAdapter, request, requestFarm,mapAdminSnapshotData } from './http'
 
 const response = (data: unknown, status = 200, extraHeaders: Record<string, string> = {}) => new Response(JSON.stringify(status < 400 ? { data, trace_id: 'trace-test' } : { error: data, trace_id: 'trace-test' }), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } })
 const requestPath = (input: string) => new URL(input, 'https://admin.test').pathname.replace('/api/iot/admin/v1', '')
 afterEach(() => vi.unstubAllGlobals())
+// 映射断言独立于全局预取；生产调用仍只经授权塘级reader取得这些原始行。
+function mappedRows(data:Record<string,unknown>){const paths={organizations:'/organizations',stations:'/stations',managedUsers:'/users',roleCatalog:'/roles',permissionCatalog:'/permissions',gateways:'/gateways',sensors:'/sensors',batches:'/batches',inspections:'/inspections',changeRequests:'/change-requests',alerts:'/alerts',advice:'/decision-advice',plans:'/feeding-plans',telemetry:'/telemetry/latest',corrections:'/telemetry-corrections',metrics:'/metrics',metricChanges:'/metric-change-requests',ingestMessages:'/ingest/messages',ingestRejections:'/ingest/rejections',systemHealth:'/system/health',jobs:'/system/jobs',audit:'/audit-logs'};return mapAdminSnapshotData(Object.fromEntries(Object.entries(paths).map(([name,path])=>[name,['organizations','stations'].includes(name)?data[path]??[]:{available:true,data:data[path]??[]}])) as Parameters<typeof mapAdminSnapshotData>[0])}
+
 
 describe('真实管理 API adapter', () => {
   it('映射已入库V2通道而不伪造旧sensor_id或可更正事件',async()=>{
@@ -14,7 +17,7 @@ describe('真实管理 API adapter', () => {
       '/telemetry/latest':[{telemetry_id:'channel-event',station_id:'base-v2',sensor_id:null,gateway_id:'gw-v2',channel_id:'do-v2',point_name:'鱼塘东侧',bus_id:'rs485-1',modbus_address:1,metric_code:41206,observed_at:'2026-10-04T05:35:00Z',original:{value_text:'4.19',source_type:'DEVICE'},correction_eligible:false}],
     }
     vi.stubGlobal('fetch',vi.fn((input:string)=>Promise.resolve(response(data[requestPath(input)]??[]))))
-    const snapshot=await httpAdapter.getSnapshot()
+    const snapshot=mappedRows(data)
     expect(snapshot.telemetry[0]).toMatchObject({id:'channel-event',stationCode:'YJ-V2',sensorCode:'鱼塘东侧',gatewayId:'gw-v2',channelId:'do-v2',modbusAddress:1,value:'4.19',correctionEligible:false})
     expect(snapshot.telemetry[0].observationEventId).toBeUndefined()
     expect(snapshot.sensors).toHaveLength(0)
@@ -42,7 +45,7 @@ describe('真实管理 API adapter', () => {
       '/telemetry/latest': [{ telemetry_id: 'td-1', station_id: 'station-1', metric_code: 41201, observed_at: '2026-09-05T11:55:00Z', original: { value_text: '24.8', source_type: 'TEST_GENERATOR' }, effective_overlay: { display_value: '30' } }],
     }
     vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(response(data[requestPath(input)] ?? []))))
-    const snapshot = await httpAdapter.getSnapshot()
+    const snapshot = mappedRows(data)
     expect(snapshot.stations[0].demoCapabilities).toEqual([capability])
     expect(snapshot.stations[0].sensorCount).toBe(12)
     expect(snapshot.stations[1].demoCapabilities).toEqual([])
@@ -54,14 +57,14 @@ describe('真实管理 API adapter', () => {
       '/stations': [{ station_id: 'station-internal', organization_id: 'org-internal', station_code: 'SITE-01', name: '基地', station_type: 'AQUACULTURE', subtype: '海水养殖', province: '广东省', city: '阳江市', district: '江城区', latitude: 0, longitude: 111.98, status: 'MAINTENANCE' }],
       '/gateways': [{ gateway_id: 'gateway-internal', station_id: 'station-internal', gateway_code: 'GW-01', node_id: 'node-device', auth_status: 'PENDING' }],
       '/sensors': [{ sensor_id: 'sensor-internal', gateway_id: 'gateway-internal', sensor_code: 'SENSOR-01', metric_code: 41206, modbus_address: 0, install_position: '一号塘', status: 'CALIBRATION_DUE' }],
-      '/batches': [{ batch_id: 'batch-internal', station_id: 'station-internal', batch_code: 'BATCH-01', planned_started_at: '2026-09-04T01:00:00Z' }],
+      '/batches': [{ batch_id: 'batch-internal', farm_managed: true, station_id: 'station-internal', batch_code: 'BATCH-01', planned_started_at: '2026-09-04T01:00:00Z' }],
     }
     vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(response(data[requestPath(input)] ?? []))))
-    const snapshot = await httpAdapter.getSnapshot()
+    const snapshot = mappedRows(data)
     expect(snapshot.stations[0]).toMatchObject({ id: 'station-internal', code: 'SITE-01', organizationId: 'org-internal', stationType: 'AQUACULTURE', subtype: '海水养殖', province: '广东省', city: '阳江市', district: '江城区', latitude: 0, longitude: 111.98, rawStatus: 'MAINTENANCE' })
     expect(snapshot.gateways[0]).toMatchObject({ id: 'gateway-internal', stationId: 'station-internal', nodeId: 'node-device', code: 'GW-01' })
     expect(snapshot.sensors[0]).toMatchObject({ id: 'sensor-internal', gatewayId: 'gateway-internal', metricCode: 41206, modbusAddress: 0, installPosition: '一号塘', rawStatus: 'CALIBRATION_DUE' })
-    expect(snapshot.batches[0]).toMatchObject({ internalId: 'batch-internal', stationId: 'station-internal', plannedStartedAt: '2026-09-04T01:00:00Z', name: 'BATCH-01' })
+    expect(snapshot.batches[0]).toMatchObject({ farmManaged: true, internalId: 'batch-internal', stationId: 'station-internal', plannedStartedAt: '2026-09-04T01:00:00Z', name: 'BATCH-01' })
   })
 
   it('缺失或占位内部 ID 不回退业务编码，空数字不变成零', async () => {
@@ -74,7 +77,7 @@ describe('真实管理 API adapter', () => {
       '/telemetry/latest': [{ telemetry_id: 'unbound', observed_at: '2026-09-04T01:00:00Z', original: { value_text: '99', source_type: 'DEVICE' } }],
     }
     vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(response(data[requestPath(input)] ?? []))))
-    const snapshot = await httpAdapter.getSnapshot()
+    const snapshot = mappedRows(data)
     expect(snapshot.organizations[0].id).toBe('')
     expect(snapshot.stations[0]).toMatchObject({ id: undefined, organizationId: undefined, latitude: undefined, longitude: undefined })
     expect(snapshot.gateways[0]).toMatchObject({ id: undefined, stationId: undefined, nodeId: undefined })
@@ -94,7 +97,7 @@ describe('真实管理 API adapter', () => {
       { observation_event_id: '-', telemetry_id: 'td-3', correction_eligible: true },
     ]
     vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(response(requestPath(input) === '/telemetry/latest' ? rows : []))))
-    const snapshot = await httpAdapter.getSnapshot()
+    const snapshot = mappedRows({'/telemetry/latest':rows})
     expect(snapshot.telemetry.map(row => row.correctionEligible)).toEqual([false, false, false, true, false])
     expect(snapshot.telemetry.map(row => row.observationEventId)).toEqual([undefined, undefined, 'obs-1', 'obs-2', undefined])
     expect(snapshot.telemetry.map(row => row.id)).toEqual(['td-1', 'td-2', 'obs-1', 'obs-2', 'td-3'])
@@ -117,7 +120,7 @@ describe('真实管理 API adapter', () => {
       '/audit-logs?limit=50': [{ event_id: 'audit-1', station_id: 'station-1', action: 'demo.fixture.loaded', result: 'SUCCESS', reason_code: 'TEST_GENERATOR_FIXTURE', occurred_at: '2026-09-02T12:00:00Z' }],
     }
     vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(response(data[requestPath(input)] ?? []))))
-    const snapshot = await httpAdapter.getSnapshot()
+    const snapshot = mappedRows(data)
     expect(snapshot.stations[0]).toMatchObject({ code: 'WH-AQ-01', source: 'TEST_GENERATOR' })
     expect(snapshot.sensors[0]).toMatchObject({ stationCode: 'WH-AQ-01', value: '6.8', source: 'TEST_GENERATOR' })
     expect(snapshot.gateways[0].source).toBe('TEST_GENERATOR')
@@ -141,7 +144,7 @@ describe('真实管理 API adapter', () => {
       if (path === '/sensors') return Promise.resolve(response([{ sensor_id: 'sensor-1', gateway_id: 'gateway-1', sensor_code: 'S-1', metric_code: 41206, status: 'ACTIVE', source_type: 'LAB' }]))
       return Promise.resolve(response([]))
     }))
-    const snapshot = await httpAdapter.getSnapshot()
+    const snapshot=mappedRows({'/organizations':[{organization_id:'org-1',name:'组织'}],'/stations':[{station_id:'station-1',organization_id:'org-1',station_code:'S-1',truth_label:'MANUAL'}],'/gateways':[{gateway_id:'gateway-1',station_id:'station-1',gateway_code:'GW-1',node_id:'node-1',source_type:'DEVICE'}],'/sensors':[{sensor_id:'sensor-1',gateway_id:'gateway-1',sensor_code:'S-1',metric_code:41206,source_type:'LAB'}]})
     expect(snapshot.stations[0].source).toBe('MANUAL')
     expect(snapshot.gateways[0].source).toBe('DEVICE')
     expect(snapshot.sensors[0].source).toBe('LAB')
@@ -156,9 +159,9 @@ describe('真实管理 API adapter', () => {
     }))
     const snapshot = await httpAdapter.getSnapshot()
     expect(snapshot.moduleAvailability.gateways).toBe(false)
-    expect(snapshot.moduleReasons?.gateways).toBe('无权限')
+    expect(snapshot.moduleReasons?.gateways).toBe('请先选择塘口')
     expect(snapshot.moduleAvailability.sensors).toBe(false)
-    expect(snapshot.moduleReasons?.sensors).toBe('模块暂不可用')
+    expect(snapshot.moduleReasons?.sensors).toBe('请先选择塘口')
     expect(snapshot.moduleAvailability.batches).toBe(true)
   })
 
@@ -362,4 +365,36 @@ it('reads bounded latest pages before deciding whether a base has device data',a
  const result=await httpAdapter.read<{station_id:string;original:{source_type:string}}[]>('/telemetry/latest?station_id=own&limit=200')
  expect(result.map(row=>row.original.source_type)).toEqual(['TEST_GENERATOR','DEVICE'])
  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('全局快照未选塘时绝不预取基地盒子、传感器或latest，不以空数组宣称安全',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(requestPath(input));return Promise.resolve(response([]))}));const snapshot=await httpAdapter.getSnapshot();expect(calls.some(p=>['/gateways','/sensors','/telemetry/latest'].includes(p))).toBe(false);expect(snapshot.gateways).toEqual([]);expect(snapshot.sensors).toEqual([]);expect(snapshot.telemetry).toEqual([]);expect(snapshot.moduleAvailability).toMatchObject({gateways:false,sensors:false,telemetry:false});expect(snapshot.moduleReasons?.telemetry).toBe('请先选择塘口')})
+
+it('塘内旧设备分页始终保留同一unit，不把第一页误当完整档案',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(input);const u=new URL(input,'http://local');expect(u.searchParams.get('unit_id')).toBe('selected-pond');return Promise.resolve(u.searchParams.has('cursor')?response([{sensor_code:'第二只'}]):response([{sensor_code:'第一只'}],200,{'X-Next-Cursor':'next'}))}));const rows=await httpAdapter.read<{sensor_code:string}[]>('/sensors?station_id=base&unit_id=selected-pond');expect(rows.map(r=>r.sensor_code)).toEqual(['第一只','第二只']);expect(calls).toHaveLength(2)})
+
+describe('响应错误保留HTTP状态', () => {
+  it('原三参数构造、trace及错误文案保持兼容，非响应错误状态为0', () => {
+    expect(new AdminRequestError('CODE', 'trace', '原文')).toMatchObject({ reasonCode: 'CODE', traceId: 'trace', message: '原文 · trace_id=trace', status: 0 })
+    expect(new AdminRequestError('NETWORK')).toMatchObject({ reasonCode: 'NETWORK', message: 'NETWORK', status: 0 })
+  })
+
+  it.each([401, 403, 408, 429, 503])('普通农事写入HTTP%s即使有合法业务错误码，也保留状态与trace', async status => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => path.endsWith('/auth/session/bootstrap') ? response({ csrf_token: 'fresh' }) : response({ reason_code: 'SERVICE_UNAVAILABLE', message: '请求待核对' }, status)))
+    await expect(requestFarm('/organizations/company/records/record/reviews', { method: 'POST', body: JSON.stringify({ client_command_id: 'command' }) })).rejects.toMatchObject({ reasonCode: 'SERVICE_UNAVAILABLE', status, traceId: 'trace-test', message: '请求待核对 · trace_id=trace-test' })
+  })
+
+  it.each([200, 204, 502])('无法解析HTTP%s响应时保留状态，成功空回执不冒充已保存', async status => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(status === 204 ? null : 'not-json', { status })))
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: status < 400 ? 'ADMIN_RESPONSE_INVALID' : 'ADMIN_HTTP_502', status })
+  })
+
+  it('网络失败无虚构HTTP状态，已解析的缺data成功响应仍保留真实200', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(new Response(JSON.stringify({ trace_id: 'missing-data' }), { status: 200 })))
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE', status: 0 })
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: 'ADMIN_HTTP_200', status: 200, traceId: 'missing-data' })
+  })
+
+  it.each([200, 401, 403, 503])('JSON为null的HTTP%s也保留真实状态，不抛无状态TypeError', async status => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('null', { status, headers: { 'Content-Type': 'application/json' } })))
+    await expect(request('/status-probe')).rejects.toMatchObject({ reasonCode: `ADMIN_HTTP_${status}`, status })
+  })
 })

@@ -35,6 +35,7 @@ from .models import (
     TelemetryCorrectionRecord,
     TelemetryCorrectionType,
 )
+from .permission_context import has_function_grant
 from .security import canonical_json_hash, token_hash, user_agent_hash
 
 _IF_MATCH = re.compile(r'^(?:W/)?"?(\d+)"?$')
@@ -219,6 +220,7 @@ def install_phase5_routes(
     record_event: Callable[..., None],
     can_access_organization: Callable[[Any, str], bool],
     can_access_station: Callable[[Any, StationRecord], bool],
+    farm_service: Any = None,
 ) -> None:
     """Install the governance routes; no external write adapter is registered."""
 
@@ -255,7 +257,7 @@ def install_phase5_routes(
         organization_id: str | None = None,
         station_id: str | None = None,
     ) -> None:
-        if principal.user.roles & roles:
+        if principal.user.roles & roles or has_function_grant(principal.user, organization_id):
             return
         record_event(
             request,
@@ -457,6 +459,12 @@ def install_phase5_routes(
         normalized = observed_at.astimezone(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
         return f"{normalized}|{item.get('observation_event_id') or item.get('telemetry_id')}"
 
+    def latest_cursor_key(item):
+        return (
+            f"{item['station_id']}|{item['sensor_id']}|{int(item['metric_code']):05d}|"
+            f"{item.get('observation_event_id') or item.get('telemetry_id')}"
+        )
+
     async def read_telemetry(operation, **parameters):
         try:
             return await asyncio.to_thread(operation, **parameters)
@@ -469,6 +477,44 @@ def install_phase5_routes(
         except (KeyError, ValueError) as exc:
             raise api_error(422, "TELEMETRY_QUERY_INVALID", "Invalid telemetry query.") from exc
 
+    async def read_pond(request, principal, station_id, unit_id, *, catalog=False, **parameters):
+        from huahai_iot_farm.repository import FarmError
+
+        from .pond_telemetry import channels, read
+
+        if station_id is None or unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择基地和塘口。")
+        visible_station_ids(request, principal, station_id)
+        station = repo.get_station(station_id)
+        if station is None:
+            raise api_error(404, "RESOURCE_NOT_FOUND", "资源不存在或当前不可访问。")
+        try:
+            return await asyncio.to_thread(
+                channels if catalog else read,
+                farm_service, principal.user, station, str(unit_id), **parameters,
+            )
+        except FarmError as error:
+            raise api_error(error.status, error.code, error.message) from error
+
+    @app.get(f"{API_PREFIX}/telemetry/channels")
+    async def pond_history_channels(
+        request: Request,
+        time_from: Annotated[datetime, Query()], time_to: Annotated[datetime, Query()],
+        station_id: Annotated[str, Query(min_length=1, max_length=128)],
+        unit_id: Annotated[uuid.UUID, Query()],
+        principal=authenticated_dependency,
+    ):
+        if farm_service is None:
+            raise api_error(503, "CAPABILITY_UNAVAILABLE", "塘口历史来源尚未启用。")
+        aware_query_time(time_from, "time_from")
+        aware_query_time(time_to, "time_to")
+        if not timedelta(0) < time_to - time_from <= timedelta(days=31):
+            raise api_error(422, "TELEMETRY_TIME_RANGE_INVALID", "请选择31天内的有效时间范围。")
+        items = await read_pond(
+            request, principal, station_id, unit_id, catalog=True, since=time_from, until=time_to,
+        )
+        return success(request, {"items": items, "complete": True, "read_only": True})
+
     @app.get(f"{API_PREFIX}/telemetry/latest")
     async def telemetry_latest(
         request: Request,
@@ -476,25 +522,26 @@ def install_phase5_routes(
         station_id: Annotated[str | None, Query(max_length=128)] = None,
         metric_code: Annotated[int | None, Query(ge=10_000, le=99_999)] = None,
         observed_since: Annotated[datetime | None, Query()] = None,
+        unit_id: Annotated[uuid.UUID | None, Query()] = None,
         limit: int = Query(default=50, ge=1, le=200),
         cursor: str | None = Query(default=None, max_length=256),
     ):
         if observed_since is not None:
             aware_query_time(observed_since, "observed_since")
-        values = await read_telemetry(
+        values = await read_pond(
+            request, principal, station_id, unit_id, latest=True, metric=metric_code, since=observed_since,
+        ) if farm_service is not None else await read_telemetry(
             repo.query_latest_telemetry,
             station_ids=visible_station_ids(request, principal, station_id),
             metric_code=metric_code,
             observed_since=observed_since,
         )
+        if farm_service is not None:
+            values.sort(key=latest_cursor_key)
         return page(
             request,
             values,
-            key=lambda item: (
-                f"{item['station_id']}|{item['sensor_id']}|"
-                f"{int(item['metric_code']):05d}|"
-                f"{item.get('observation_event_id') or item.get('telemetry_id')}"
-            ),
+            key=latest_cursor_key,
             cursor=cursor,
             limit=limit,
             serializer=lambda item: item,
@@ -514,6 +561,12 @@ def install_phase5_routes(
         channel_id: Annotated[
             str | None, Query(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
         ] = None,
+        unit_id: Annotated[uuid.UUID | None, Query()] = None,
+        point_id: Annotated[uuid.UUID | None, Query()] = None,
+        physical_asset_id: Annotated[uuid.UUID | None, Query()] = None,
+        asset_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+        output_unit: Annotated[str | None, Query(max_length=64)] = None,
+        unregistered_source: bool = False,
     ):
         aware_query_time(time_from, "time_from")
         aware_query_time(time_to, "time_to")
@@ -531,12 +584,18 @@ def install_phase5_routes(
             raise api_error(422, "TELEMETRY_QUERY_INVALID", "Select the channel's station.")
         operation = repo.query_telemetry_series
         extra = {}
-        if gateway_id is not None:
+        if gateway_id is not None and farm_service is None:
             operation = getattr(repo, "query_channel_telemetry_series", None)
             if not callable(operation):
                 raise api_error(503, "TELEMETRY_READ_UNAVAILABLE", "Channel history is unavailable.")
             extra = {"gateway_id": str(gateway_id), "channel_id": channel_id}
-        values = await read_telemetry(
+        values = await read_pond(
+            request, principal, station_id, unit_id, latest=False, metric=metric_code,
+            since=time_from, until=time_to, gateway=str(gateway_id) if gateway_id else None,
+            channel=channel_id, point=str(point_id) if point_id else None,
+            physical=str(physical_asset_id) if physical_asset_id else None,
+            asset=asset_id, output_unit=output_unit, unregistered_source=unregistered_source,
+        ) if farm_service is not None else await read_telemetry(
             operation,
             station_ids=visible_station_ids(request, principal, station_id),
             metric_code=metric_code,

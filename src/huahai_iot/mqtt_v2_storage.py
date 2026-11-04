@@ -6,12 +6,251 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from uuid import UUID
 
 from .database import TDengineRestWriter, TDengineWriteError, _sql_literal
+from .metric_catalog import MetricCatalogError
 from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
 from .mqtt_storage import MQTTStoreRejected, PostgresMQTTStore
 from .mqtt_v2 import parse_v2, resolve_sample
 from .sensor_configuration import ConfigurationError, GatewayConfiguration
+
+_COLLECTION_ARGUMENT_TYPES = "2950 20 20 25 25 25 20 1184 23"  # PostgreSQL 内建类型 OID。
+_COLLECTION_KEYS = (
+    "managed",
+    "resolution_state",
+    "reason_code",
+    "organization_id",
+    "technical_station_id",
+    "node_id",
+    "business_station_id",
+    "unit_id",
+    "physical_asset_id",
+    "deployment_period_id",
+    "deployment_version",
+    "installation_period_id",
+    "installation_version",
+    "channel_instance_id",
+    "effective_from",
+    "effective_until",
+    "is_current",
+    "control_generation",
+    "attribution_revision",
+)
+_COLLECTION_PLAN_KEYS = (
+    "basis",
+    "assignment_basis",
+    "target_id",
+    "target_registered_at",
+    "technical_asset_id",
+    "point_id",
+    "channel_id",
+    "binding_revision",
+    "metric_code",
+    "config_revision",
+    "config_hash",
+    "config_target",
+    "control_eligible",
+)
+_CONFIG_TARGET_KEYS = {
+    "target_id",
+    "gateway_id",
+    "technical_asset_id",
+    "physical_asset_id",
+    "config_revision",
+    "config_hash",
+    "point_id",
+    "recorded_at",
+    "channel_instance_ids",
+}
+
+
+def _collection_instant(value):
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.tzinfo is None:
+        raise ValueError()
+    return instant
+
+
+def _planned_collection(value, *, gateway, sample, frozen, config_hash, observed):
+    """计划仅证明本条读数的业务目标；不能补造实装期或控制资格。"""
+    if (
+        value["reason_code"] != "COLLECTION_TARGET_PLAN_PROVEN"
+        or value["assignment_basis"]
+        not in {
+            "REGISTERED_PLAN",
+            "LEGACY_CONFIRMED",
+            "EXPLICIT_POINT_BINDING",
+            "ACTUAL_DEPLOYMENT",
+        }
+        or value["control_eligible"] is not False
+        or value["technical_asset_id"] != frozen["asset_id"]
+        or value["point_id"] != frozen["point_id"]
+        or value["channel_id"] != sample.channel_id
+        or not isinstance(config_hash, str)
+        or len(config_hash) != 64
+        or any(char not in "0123456789abcdef" for char in config_hash)
+        or value["config_hash"] != config_hash
+        or _collection_instant(value["target_registered_at"]) > observed
+    ):
+        raise ValueError()
+    for key in ("target_id", "point_id"):
+        UUID(value[key])
+    for key, expected in (
+        ("binding_revision", sample.binding_revision),
+        ("metric_code", sample.metric_code),
+        ("config_revision", sample.config_revision),
+    ):
+        if type(value[key]) is not int or value[key] < 1 or value[key] != expected:
+            raise ValueError()
+    for key in ("control_generation", "attribution_revision"):
+        if type(value[key]) is not int or value[key] < 0:
+            raise ValueError()
+    for kind in ("deployment", "installation"):
+        identifier, version = value[kind + "_period_id"], value[kind + "_version"]
+        if identifier is None and version is None:
+            continue
+        UUID(identifier)
+        if type(version) is not int or version < 1:
+            raise ValueError()
+    if (value["assignment_basis"] == "ACTUAL_DEPLOYMENT") != (value["deployment_period_id"] is not None):
+        raise ValueError()
+    if value["deployment_period_id"] is not None and value["installation_period_id"] is not None:
+        raise ValueError()  # 两类实际期间俱全必须走原ACTUAL分支，不能借计划降低验证要求。
+    target = value["config_target"]
+    if target is None:
+        # RPC另一个已存在分支：实物探头已有安装期，盒子仍使用计划目标。
+        if value["installation_period_id"] is None or value["assignment_basis"] == "ACTUAL_DEPLOYMENT":
+            raise ValueError()
+        return
+    if not isinstance(target, dict) or set(target) != _CONFIG_TARGET_KEYS:
+        raise ValueError()
+    if (
+        str(target["gateway_id"]) != str(gateway)
+        or any(
+            target[key] != value[key]
+            for key in (
+                "target_id",
+                "technical_asset_id",
+                "physical_asset_id",
+                "config_revision",
+                "config_hash",
+                "point_id",
+            )
+        )
+        or type(target["config_revision"]) is not int
+        or _collection_instant(target["recorded_at"]) > observed
+        or _collection_instant(target["recorded_at"]) < _collection_instant(value["target_registered_at"])
+        or not isinstance(target["channel_instance_ids"], list)
+        or not target["channel_instance_ids"]
+        or len(set(target["channel_instance_ids"])) != len(target["channel_instance_ids"])
+        or value["channel_instance_id"] not in target["channel_instance_ids"]
+    ):
+        raise ValueError()
+    UUID(target["gateway_id"])
+    for identifier in target["channel_instance_ids"]:
+        UUID(identifier)
+
+
+def collection_provenance(cursor, *, gateway, station, packet, frozen, config_hash):
+    """技术准入已经通过；业务归属只另附证据，不改原技术标签或资格。"""
+    # 未安装 farm 扩展的旧采集角色不需要该 schema 的 USAGE，先只查公开系统目录。
+    cursor.execute(
+        "SELECT (SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n "
+        "ON n.oid=p.pronamespace WHERE n.nspname='farm' AND p.proname='resolve_collection_source' "
+        "AND p.proargtypes=%s::oidvector),(SELECT c.oid FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname='farm' AND c.relname='collection_resources')",
+        (_COLLECTION_ARGUMENT_TYPES,),
+    )
+    available, resources = cursor.fetchone()
+    if not available:
+        if resources:
+            raise MQTTStoreRejected("COLLECTION_RESOLVER_UNAVAILABLE")
+        return None
+    sample = packet.envelope.payload
+    observed = datetime.fromtimestamp(sample.observed_at_ms / 1000, UTC)
+    cursor.execute(
+        "SELECT farm.resolve_collection_source(%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s)",
+        (
+            gateway,
+            sample.config_epoch,
+            sample.config_revision,
+            config_hash,
+            frozen["asset_id"],
+            sample.channel_id,
+            sample.binding_revision,
+            observed,
+            sample.metric_code,
+        ),
+    )
+    value = cursor.fetchone()[0]
+    if not isinstance(value, dict) or type(value.get("managed")) is not bool:
+        raise MQTTStoreRejected("COLLECTION_PROVENANCE_INVALID")
+    if not value["managed"]:
+        return None
+    try:
+        if (
+            value["resolution_state"] not in {"RESOLVED", "UNPROVEN", "CONFLICT"}
+            or str(value["technical_station_id"]) != str(station)
+            or value["node_id"] != sample.node_id
+            or type(value["is_current"]) is not bool
+            or any(key in value for key in ("quality", "source_type", "calibration_state"))
+            or "control_eligible" in value
+            and value["control_eligible"] is not False
+        ):
+            raise ValueError()
+        UUID(value["organization_id"])
+        if value["resolution_state"] == "RESOLVED":
+            for key in (
+                "business_station_id",
+                "unit_id",
+                "physical_asset_id",
+                "channel_instance_id",
+            ):
+                UUID(value[key])
+            if value.get("basis") == "REGISTERED_PLAN":
+                _planned_collection(
+                    value,
+                    gateway=gateway,
+                    sample=sample,
+                    frozen=frozen,
+                    config_hash=config_hash,
+                    observed=observed,
+                )
+            else:
+                if value.get("basis") not in {None, "ACTUAL_DEPLOYMENT"} or "control_eligible" in value:
+                    raise ValueError()
+                for key in ("deployment_period_id", "installation_period_id"):
+                    UUID(value[key])
+                for key in (
+                    "deployment_version",
+                    "installation_version",
+                    "control_generation",
+                    "attribution_revision",
+                ):
+                    if type(value[key]) is not int or value[key] < 1:
+                        raise ValueError()
+            start = datetime.fromisoformat(value["effective_from"].replace("Z", "+00:00"))
+            end = (
+                datetime.fromisoformat(value["effective_until"].replace("Z", "+00:00"))
+                if value["effective_until"] is not None
+                else None
+            )
+            if (
+                start.tzinfo is None
+                or start > observed
+                or (end is not None and (end.tzinfo is None or observed >= end))
+            ):
+                raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise MQTTStoreRejected("COLLECTION_PROVENANCE_INVALID") from error
+    keys = _COLLECTION_KEYS
+    if value["resolution_state"] == "RESOLVED" and value.get("basis") == "REGISTERED_PLAN":
+        keys += _COLLECTION_PLAN_KEYS
+    elif "control_eligible" in value:
+        keys += ("control_eligible",)
+    return {key: value[key] for key in keys if key in value}
 
 
 def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
@@ -22,9 +261,9 @@ def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
     still gate ingress; raw decoding always forces SUSPECT/UNVERIFIED and
     disables control. Other pending protocol metrics remain unavailable.
     """
-    if metric is None or len(metric) != 3 or metric[0] != frozen["unit"]:
+    if metric is None or len(metric) not in (3, 4) or metric[0] != frozen["unit"]:
         return False
-    _, registry_status, station_truth = metric
+    _, registry_status, station_truth = metric[:3]
     if registry_status == "ACTIVE":
         return True
     if registry_status == "TEST_ONLY" and source == "TEST_GENERATOR":
@@ -41,8 +280,11 @@ def metric_admitted_for_frozen_sample(metric, *, source, metric_code, frozen):
 
 
 class ChannelMQTTStore(PostgresMQTTStore):
-    def __init__(self, factory, *, authorize_offer, allow_device=False, allow_test=True):
-        super().__init__(factory, allow_device=allow_device, allow_test=allow_test)
+    def __init__(
+        self, factory, *, authorize_offer, allow_device=False, allow_test=True, metric_catalog_loader=None
+    ):
+        super().__init__(factory, allow_device=allow_device, allow_test=allow_test,
+                         metric_catalog_loader=metric_catalog_loader)
         if not callable(authorize_offer):
             raise ValueError("trusted offered-configuration validator required")
         self.authorize_offer = authorize_offer
@@ -138,24 +380,34 @@ class ChannelMQTTStore(PostgresMQTTStore):
             body = json.loads(version[0])
             body.pop("schema")
             body.pop("revision")
+            catalog = self._catalog(cursor)
             try:
                 frozen = resolve_sample(
                     packet,
-                    GatewayConfiguration.model_validate(body),
+                    GatewayConfiguration.model_validate(body, context={"metric_catalog": catalog,
+                                                                      "catalog_archive": True}),
                     now_ms=int(datetime.now(UTC).timestamp() * 1000),
+                    metric_catalog=catalog,
                 )
+                binding = catalog.require_binding(sample.metric_code, source_type=source)
             except ConfigurationError as error:
                 raise MQTTStoreRejected(error.reason_code) from error
+            except (MetricCatalogError, ValueError) as error:
+                raise MQTTStoreRejected(getattr(error, "reason_code", "V2_METRIC_UNAVAILABLE")) from error
             # Registry availability and units remain server decisions. Station
             # category describes the business, not which sensors it can collect.
             cursor.execute(
-                """SELECT d.unit,d.registry_status,s.data_truth FROM iot.metric_definitions d
+                """SELECT d.unit,d.registry_status,s.data_truth,d.current_version_id::text
+              FROM iot.metric_definitions d
               JOIN iot.stations s ON s.station_id=%s
               WHERE d.code=%s
               FOR SHARE OF d""",
                 (station, sample.metric_code),
             )
             metric = cursor.fetchone()
+            if (self._metric_catalog_loader is not None and metric and len(metric) == 4
+                    and metric[3] != binding.version_id):
+                raise MetricCatalogError("V2_METRIC_CATALOG_CHANGED")
             if not metric_admitted_for_frozen_sample(
                 metric, source=source, metric_code=sample.metric_code, frozen=frozen
             ):
@@ -168,6 +420,11 @@ class ChannelMQTTStore(PostgresMQTTStore):
                 raw_frame_hex=sample.raw_frame_hex,
                 message_id=packet.envelope.message_id,
             )
+            attribution = collection_provenance(
+                cursor, gateway=gateway, station=station, packet=packet, frozen=frozen, config_hash=version[1]
+            )
+            if attribution is not None:
+                frozen["collection_provenance"] = attribution
             stream = hashlib.sha256(
                 f"{gateway}:{sample.channel_id}:{sample.binding_revision}".encode()
             ).hexdigest()

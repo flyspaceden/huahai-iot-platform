@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import {renderPond as render,testPondQuery} from './test/pondScope'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { CalibrationWorkspace } from './CalibrationWorkspace'
 import type { Sensor } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -48,7 +49,7 @@ it('切换传感器清除草稿，迟到历史不污染新对象', async () => {
   expect(screen.getByLabelText('实际标定人员')).toHaveValue('')
   await act(async () => resolve(history))
   expect(screen.queryByText('实验室原标定')).not.toBeInTheDocument()
-  expect(read).toHaveBeenLastCalledWith('/sensors/S-02/calibrations?limit=50')
+  expect(read).toHaveBeenLastCalledWith(testPondQuery('/sensors/S-02/calibrations?limit=50'))
 })
 it('只读用户看历史，不显示资料准备表单', async () => {
   render(<CalibrationWorkspace sensor={sensor} roles={['VIEWER']} onRefresh={vi.fn()} />)

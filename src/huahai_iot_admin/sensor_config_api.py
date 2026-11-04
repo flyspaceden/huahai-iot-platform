@@ -59,6 +59,7 @@ class ConfigurationRequest(BaseModel):
 
     desired: GatewayConfiguration
     expected_revision: StrictInt = Field(ge=0)
+    unit_id: UUID | None = Field(default=None, strict=False)
 
 
 def _safe_message(reason_code: str) -> str:
@@ -135,8 +136,9 @@ def install_sensor_config_routes(
     authenticated_dependency: Any,
     write_dependency: Any,
     api_error: Callable[[int, str, str], Exception],
-    published_template_validator: Callable[[GatewayConfiguration, str], object] | None = None,
+    published_template_validator: Callable[..., object] | None = None,
     success: Callable[..., Any] | None = None,
+    require_pond_context: bool = False,
 ) -> None:
     """Install the configuration journal routes into ``app``.
 
@@ -184,7 +186,7 @@ def install_sensor_config_routes(
             raise api_error(422, "IDEMPOTENCY_KEY_INVALID", _safe_message("IDEMPOTENCY_KEY_INVALID"))
         return value
 
-    async def require_published_templates(configuration: GatewayConfiguration, gateway_id: str) -> None:
+    async def require_published_templates(configuration: GatewayConfiguration, gateway_id: str, unit_id: str | None = None) -> None:
         if not callable(published_template_validator):
             raise api_error(
                 503,
@@ -192,7 +194,8 @@ def install_sensor_config_routes(
                 "已发布模板校验服务不可用，暂不能保存配置。",
             )
         try:
-            decision = await asyncio.to_thread(published_template_validator, configuration, gateway_id)
+            arguments = (configuration, gateway_id, unit_id) if unit_id else (configuration, gateway_id)
+            decision = await asyncio.to_thread(published_template_validator, *arguments)
             if inspect.isawaitable(decision):
                 decision = await decision
         except MetadataRepositoryError as error:
@@ -258,10 +261,13 @@ def install_sensor_config_routes(
     async def get_configuration(
         gateway_id: UUID,
         request: Request,
+        unit_id: UUID | None = None,
         principal=authenticated_dependency,
     ):
         del principal  # Dependency execution is the authentication boundary.
-        value = await invoke(repository.get, str(gateway_id))
+        if require_pond_context and unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+        value = await invoke(repository.get, str(gateway_id), str(unit_id)) if unit_id else await invoke(repository.get, str(gateway_id))
         return result(request, value)
 
     @app.post(CONFIGURATION_PATH + "/preview")
@@ -272,7 +278,10 @@ def install_sensor_config_routes(
         principal=write_dependency,
     ):
         del principal  # Dependency execution is the authentication/CSRF boundary.
-        plan = await invoke(repository.preview, str(gateway_id), payload.desired, payload.expected_revision)
+        if require_pond_context and payload.unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+        args = (str(gateway_id), payload.desired, payload.expected_revision)
+        plan = await invoke(repository.preview, *args, str(payload.unit_id)) if payload.unit_id else await invoke(repository.preview, *args)
         return result(request, preview_json(plan))
 
     @app.post(CONFIGURATION_PATH)
@@ -283,16 +292,18 @@ def install_sensor_config_routes(
         principal=write_dependency,
     ):
         del principal  # Dependency execution is the authentication/CSRF boundary.
-        await require_published_templates(payload.desired, str(gateway_id))
+        if require_pond_context and payload.unit_id is None:
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+        await require_published_templates(payload.desired, str(gateway_id), str(payload.unit_id) if payload.unit_id else None)
         key = idempotency_key(request)
-        value = await invoke(
-            repository.save,
+        args = (
             str(gateway_id),
             payload.desired,
             payload.expected_revision,
             key,
             _trace_id(request),
         )
+        value = await invoke(repository.save, *args, str(payload.unit_id)) if payload.unit_id else await invoke(repository.save, *args)
         return result(request, saved_json(value))
 
 
