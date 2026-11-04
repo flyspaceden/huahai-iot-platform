@@ -283,6 +283,9 @@ def test_real_route_without_provider_is_503_not_a_synthetic_success(tmp_path):
             assert code == "pond_maps.analyze"
 
         def one(self, query, params=()):
+            if "FROM farm.company_memberships" in query and query.endswith("FOR SHARE"):
+                assert tuple(map(str, params)) == (organization, actor)
+                return {"ok": 1}
             if "pond_map_member()" in query:
                 return {"allowed": True}
             if "current_setting" in query:

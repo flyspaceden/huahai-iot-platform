@@ -94,7 +94,7 @@ def test_company_and_app_identity_cannot_enter_platform_routes_or_publish():
         )
         with pytest.raises(FarmError) as denied:
             route.endpoint(
-                SimpleNamespace(),
+                SimpleNamespace(headers={}),
                 m.TemplateCreate(client_command_id=uuid4(), name="bad", category="AQUACULTURE"),
             )
         assert denied.value.status == 403

@@ -43,6 +43,9 @@ def scene(tmp_path):
             return state.codes
 
         def one(self, sql, params=()):
+            if 'FROM farm.company_memberships' in sql and sql.endswith('FOR SHARE'):
+                assert tuple(map(str, params)) == (str(self.org), str(self.actor))
+                return {'ok': 1} if state.member else None
             if 'FROM farm.app_sessions' in sql:
                 return {'ok': 1} if state.session_valid_in_read else None
             if 'FROM farm.media_assets' in sql:
