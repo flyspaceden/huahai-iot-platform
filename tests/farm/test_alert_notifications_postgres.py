@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import psycopg
+import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 from test_pond_alerts_postgres import ROOT, alerts_scene, configure  # noqa: F401, F811
@@ -256,6 +257,50 @@ def test_concurrent_workers_do_not_double_send_and_unknown_not_retried(alerts_sc
             ).fetchone()[0]
             == 2
         )
+
+
+def test_restart_keeps_unconfirmed_send_and_dispatches_remaining_recipient(alerts_scene, tmp_path):
+    ids, repo, interrupted, service, _, box, clients = fixture(
+        alerts_scene, tmp_path, error=SystemExit("本地模拟发送后进程退出")
+    )
+    subscribe(clients, ids)
+    actor = {"user_id": ids["owner"]}
+    with pytest.raises(SystemExit):
+        n.dispatch_once(service, actor, ids["org"])
+    assert len(interrupted.calls) == 1
+    resumed = Provider()
+    fresh = create_farm_app(repo.connect_factory, private_storage_root=tmp_path, local_test_mode=True,
+                            alert_notification_provider=resumed).state.farm_service
+    assert n.dispatch_once(fresh, actor, ids["org"])["sent"] == 1
+    assert n.dispatch_once(fresh, actor, ids["org"])["attempted"] == 0
+    assert len(resumed.calls) == 1 and interrupted.calls[0][0] != resumed.calls[0][0]
+    with owner_connection() as c:
+        deliveries = c.execute(
+            "SELECT status,reason,retryable FROM farm.pond_alert_deliveries "
+            "WHERE organization_id=%s AND outbox_id=%s ORDER BY status", (ids["org"], box)
+        ).fetchall()
+        assert deliveries == [("SENT", None, False), ("UNKNOWN", "SEND_RESULT_UNKNOWN", False)]
+        assert c.execute(
+            "SELECT status,last_error FROM farm.pond_alert_outbox WHERE outbox_id=%s", (box,)
+        ).fetchone() == ("FAILED", "CHECK_DELIVERY_RESULTS")
+
+
+def test_restart_after_confirmed_sends_preserves_sent_batch(alerts_scene, tmp_path):
+    ids, _, provider, service, _, box, clients = fixture(alerts_scene, tmp_path)
+    subscribe(clients, ids)
+    actor = {"user_id": ids["owner"]}
+    assert n.dispatch_once(service, actor, ids["org"])["sent"] == 2
+    # 模拟进程在两份回执提交后、批次状态提交前退出的数据库状态。
+    with owner_connection() as c:
+        c.execute(
+            "UPDATE farm.pond_alert_outbox SET status='PENDING',next_attempt_at=now() WHERE outbox_id=%s", (box,)
+        )
+    assert n.dispatch_once(service, actor, ids["org"])["attempted"] == 0
+    assert len(provider.calls) == 2
+    with owner_connection() as c:
+        assert c.execute(
+            "SELECT status,last_error FROM farm.pond_alert_outbox WHERE outbox_id=%s", (box,)
+        ).fetchone() == ("SENT", None)
 
 
 def test_demo_scope_and_configuration_and_unauthorized_mute(alerts_scene, tmp_path):

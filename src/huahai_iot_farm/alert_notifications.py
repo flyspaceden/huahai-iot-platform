@@ -321,6 +321,10 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
             box = next((row for row in current if row["outbox_id"] == box["outbox_id"]), None)
             if box is None:
                 continue
+            service.run(
+                actor, organization_id,
+                lambda tx: _recover_interrupted_deliveries(tx, box["outbox_id"], at),
+            )
             payload = box["payload"]
             # 已恢复的短时异常仍提醒；过时代和测试数据不会成为正式通知。
             generation = payload.get("notification_generation")
@@ -352,7 +356,6 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
             )
             box_attempted = 0
             retry_box = False
-            failed_box = False
             for recipient in recipients:
                 recipient_actor = {
                     "user_id": recipient["user_id"],
@@ -390,7 +393,6 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
                 except Exception:
                     receipt, status, reason, retryable = {}, "UNKNOWN", "SEND_RESULT_UNKNOWN", False
                 retry_box = retry_box or retryable
-                failed_box = failed_box or status != "SENT"
                 service.run(
                     recipient_actor,
                     organization_id,
@@ -404,13 +406,16 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
                         at=at,
                     ),
                 )
+            outcomes = service.run(
+                actor, organization_id, lambda tx: _delivery_outcomes(tx, box["outbox_id"]),
+            )
             # 新成员不补发旧批通知；之后的持续/升级批次会按届时权限重新选人。
             box_status = (
                 "PENDING"
                 if retry_box and box["attempts"] < 3
                 else "FAILED"
-                if failed_box
-                else ("SENT" if box_attempted else "SKIPPED")
+                if outcomes & {"UNKNOWN", "FAILED"}
+                else ("SENT" if "SENT" in outcomes else "SKIPPED")
             )
             service.run(
                 actor,
@@ -425,7 +430,7 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
                         None
                         if box_status == "SENT"
                         else "CHECK_DELIVERY_RESULTS"
-                        if box_attempted
+                        if box_attempted or box_status == "FAILED"
                         else "NO_ELIGIBLE_SUBSCRIBED_RECIPIENT",
                         organization_id,
                         box["outbox_id"],
@@ -433,6 +438,25 @@ def dispatch_once(service, actor, organization_id, *, provider=None, now=None, l
                 ),
             )
     return {"state": "COMPLETE", "attempted": attempted, "sent": sent, "delivery_is_read_receipt": False}
+
+
+def _recover_interrupted_deliveries(tx, outbox_id, at):
+    # 拿到该发件批次的会话锁后，遗留的 SENDING 已无执行者，送达结果无法确认。
+    tx.execute(
+        "UPDATE farm.pond_alert_deliveries SET status='UNKNOWN',reason='SEND_RESULT_UNKNOWN',"
+        "retryable=false,updated_at=%s WHERE organization_id=%s AND outbox_id=%s AND status='SENDING'",
+        (at, tx.org, outbox_id),
+    )
+
+
+def _delivery_outcomes(tx, outbox_id):
+    return {
+        row["status"] for row in tx.all(
+            "SELECT DISTINCT status FROM farm.pond_alert_deliveries "
+            "WHERE organization_id=%s AND outbox_id=%s",
+            (tx.org, outbox_id),
+        )
+    }
 
 
 @contextmanager
