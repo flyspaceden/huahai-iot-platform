@@ -24,14 +24,28 @@ def local_dsn(role: str) -> str:
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise RuntimeError("Local DSN must be a private, service-owned regular file")
     value = path.read_text().strip()
-    parsed = psycopg.conninfo.conninfo_to_dict(value)
-    if parsed.get("dbname") != DATABASE or parsed.get("host") != "127.0.0.1" or parsed.get("port") != "55461":
-        raise RuntimeError("This runner refuses any other database or address")
+    try:
+        parsed = psycopg.conninfo.conninfo_to_dict(value)
+    except psycopg.ProgrammingError:
+        raise RuntimeError("Local database connection settings are invalid") from None
+    if (
+        parsed.get("dbname") != DATABASE
+        or parsed.get("host") != "127.0.0.1"
+        or parsed.get("port") != "55461"
+        or parsed.get("hostaddr") not in {None, "127.0.0.1"}
+        or "service" in parsed
+        or "options" in parsed
+        or os.environ.get("PGHOSTADDR") not in {None, "127.0.0.1"}
+        or any(os.getenv(key) for key in (
+            "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"
+        ))
+    ):
+        raise RuntimeError("This runner refuses any other database, address, or connection override")
     if role == "runtime" and parsed.get("user") != "huahai_farm_runtime":
         raise RuntimeError("The API must use the restricted farm runtime role")
     if role == "admin" and parsed.get("user") != "huahai_admin_login":
         raise RuntimeError("The IAM API must use the restricted admin login role")
-    return value
+    return psycopg.conninfo.make_conninfo(value, hostaddr="127.0.0.1")
 
 
 def weather_options() -> dict:
@@ -123,41 +137,65 @@ def pond_map_options() -> dict:
     return {"pond_map_provider": provider}
 
 
+def local_migration_plan(base: Path, installed: set[str] | None = None) -> list[Path]:
+    def numbered(folder: str, first: int, last: int) -> list[Path]:
+        return sorted(path for path in (base / folder).glob("*.sql")
+                      if first <= int(path.name[:3]) <= last and "rollback" not in path.name)
+
+    owner_grants = [base / name for name in [
+        "permissions/004_company_owner_business_access.sql",
+        "permissions/005_company_owner_alert_recipients.sql",
+    ]]
+    files = [base / "001_schema.sql"]
+    files += numbered("migrations", 4, 15)
+    files += numbered("sensor_config", 1, 2)
+    files += numbered("mqtt", 1, 7)
+    files += numbered("sensor_config", 3, 20)
+    files += numbered("mqtt", 8, 10)
+    files += [base / "bootstrap/001_sensor_state_without_demo.sql"]
+    files += numbered("mqtt", 11, 14)
+    files += [base / "gateway_onboarding/005_closed_bootstrap.sql"]
+    files += numbered("gateway_onboarding", 1, 4)
+    files += numbered("screens", 0, 8)
+    files += numbered("migrations", 20, 26)
+    files += numbered("farm", 1, 16)
+    files += [path for path in numbered("permissions", 1, 7) if path not in owner_grants]
+    files += numbered("farm", 17, 105)
+    files += [base / "bootstrap/002_runtime_operations_policies.sql", base / "phone_auth/001_phone_auth.sql"]
+    files += numbered("remote_sensing", 1, 4)
+    files += numbered("screens", 9, 11)
+    files += numbered("farm", 106, 119)
+    # These grants replace functions introduced by the farm baseline. 124 in turn requires those definitions.
+    files += owner_grants
+    files += numbered("farm", 120, 999)
+    names = [str(path.relative_to(base)) for path in files]
+    installed = installed or set()
+    if installed != set(names[:len(installed)]):
+        raise RuntimeError("已有本地迁移记录与空库安装顺序不符，请使用独立新库或另行演练升级")
+    return files[len(installed):]
+
+
 def prepare() -> None:
     from local_admin_fixture import prepare_local_admin
 
     from huahai_iot_farm.local_fixture import seed_local_fixture
 
     base = ROOT / "sql" / "postgresql"
-    files = [base / "001_schema.sql"]
-    files += sorted(p for p in (base / "migrations").glob("*.sql")
-                    if 4 <= int(p.name[:3]) <= 15 and "rollback" not in p.name)
-    files += [base / name for name in [
-        "sensor_config/001_configuration_journal.sql", "sensor_config/002_template_catalog.sql", "mqtt/001_mqtt_ingress.sql",
-        "sensor_config/004_channel_telemetry.sql", "sensor_config/005_measurement_points.sql",
-        "sensor_config/009_channel_public_read.sql",
-        "screens/000_iam_isolation.sql", "screens/001_screens.sql",
-        "migrations/020_admin_advice_ingest_visibility.sql", "migrations/021_aquaculture_alerts.sql",
-        "migrations/022_aquaculture_live_configs.sql", "migrations/023_disease_demo_control.sql",
-        "migrations/024_water_monitor_commissioning.sql", "migrations/025_water_monitor_defaults.sql",
-        "migrations/026_water_sensor_channels.sql",
-    ]]
-    farm_migrations = sorted((base / "farm").glob("*.sql"))
-    files += [path for path in farm_migrations if int(path.name[:3]) < 17]
-    files += sorted((base / "permissions").glob("*.sql"))
-    # 设备移动的配置导入沿原严格配置/准入链；不以关闭资格校验替代依赖安装。
-    files += [base / name for name in [
-        "mqtt/003_identity_lifecycle.sql", "mqtt/004_receipt_delivery.sql",
-        "mqtt/005_admin_requests.sql", "mqtt/006_request_approval.sql", "mqtt/007_device_admission_records.sql",
-        "sensor_config/003_control_dispatch.sql", "sensor_config/006_sensor_documents.sql",
-        "sensor_config/007_app_releases.sql", "sensor_config/008_runtime_reports.sql",
-        "sensor_config/011_app_commissioning.sql", "sensor_config/012_sensor_document_batches.sql",
-        "sensor_config/019_configuration_metric_preflight.sql", "sensor_config/020_category_independent_collection.sql",
-        "screens/005_unified_channel_telemetry.sql", "screens/006_channel_query_generic_plan.sql",
-        "screens/007_channel_query_no_jit.sql", "screens/008_channel_summary_stream_index.sql",
-    ]]
-    files += [path for path in farm_migrations if int(path.name[:3]) >= 17]
     with psycopg.connect(local_dsn("owner")) as connection:
+        # Session lock survives the per-file commits in historical migrations.
+        acquired = connection.execute(
+            "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", ("huahai-farm-local-prepare",)
+        ).fetchone()[0]
+        if not acquired:
+            raise RuntimeError("该本地数据库正在执行安装，请等当前安装完成")
+        installed = set()
+        if connection.execute("SELECT to_regclass('public.farm_local_migrations')").fetchone()[0]:
+            installed = {row[0] for row in connection.execute("SELECT name FROM public.farm_local_migrations")}
+        if not installed and connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname IN ('iot', 'iam', 'farm'))"
+        ).fetchone()[0]:
+            raise RuntimeError("已有业务结构但缺少本地迁移记录，请使用独立新库或另行演练升级")
+        files = local_migration_plan(base, installed)
         connection.execute("""DO $$ BEGIN
             IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='huahai_farm_runtime') THEN
                 CREATE ROLE huahai_farm_runtime LOGIN NOINHERIT NOBYPASSRLS
@@ -170,8 +208,6 @@ def prepare() -> None:
         connection.commit()
         for path in files:
             name = str(path.relative_to(base))
-            if connection.execute("SELECT 1 FROM public.farm_local_migrations WHERE name=%s", (name,)).fetchone():
-                continue
             sql = "\n".join(line for line in path.read_text().splitlines() if not line.startswith("\\"))
             connection.execute(sql)
             connection.execute("INSERT INTO public.farm_local_migrations VALUES(%s)", (name,))

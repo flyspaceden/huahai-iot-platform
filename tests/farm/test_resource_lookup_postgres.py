@@ -2,6 +2,7 @@
 # ruff: noqa: F811
 
 from datetime import UTC, datetime, timedelta
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from uuid import uuid4
 
@@ -41,7 +42,7 @@ def lookup_scene(maps_scene):
             )
     scene.ids.update(alias=alias, upper=upper, foreign=foreign_station)
     _, actor, _ = iam_client(scene, role="STATION_OPERATOR", stations=("a", "alias", "upper"))
-    gateways = {key: str(uuid4()) for key in ["visible", "hidden", "alias", "upper", "foreign"]}
+    gateways = {key: str(uuid4()) for key in ["visible", "unassigned", "hidden", "alias", "upper", "foreign"]}
     gateway_alias = str(uuid4())
     with scene.owner() as c:
         for key, identifier in gateways.items():
@@ -58,6 +59,12 @@ def lookup_scene(maps_scene):
  VALUES(%s,%s,%s,%s)""",
                 (identifier, station, code, "lookup-" + identifier),
             )
+            if key in {"visible", "alias", "upper"}:
+                c.execute(
+                    """INSERT INTO farm.gateway_pond_targets
+(organization_id,station_id,unit_id,gateway_id,recorded_by) VALUES(%s,%s,%s,%s,%s)""",
+                    (scene.ids["org"], station, scene.ids["ua"], identifier, actor),
+                )
         version = c.execute("SELECT version FROM iam.admin_users WHERE user_id=%s", (actor,)).fetchone()[0]
         station_code = c.execute(
             "SELECT station_code FROM iot.stations WHERE station_id=%s", (scene.ids["a"],)
@@ -112,6 +119,8 @@ def test_gateway_native_id_code_alias_and_station_scope_are_unchanged(lookup_sce
     assert metadata.get_gateway("LOOKUP-" + gateways["visible"]).gateway_id == gateways["visible"]
     assert metadata.get_gateway(alias).gateway_id == gateways["alias"]
     assert metadata.get_gateway(gateways["visible"].upper()).gateway_id == gateways["upper"]
+    assert metadata.get_gateway(gateways["unassigned"]) is None
+    assert metadata.get_gateway("LOOKUP-" + gateways["unassigned"]) is None
     assert metadata.get_gateway(gateways["hidden"]) is None
     assert metadata.get_gateway("LOOKUP-" + gateways["hidden"]) is None
     assert metadata.get_gateway(gateways["foreign"]) is None
@@ -130,14 +139,75 @@ def test_direct_login_and_wrong_capability_cannot_bypass_lookup_guard(lookup_sce
     assert error.value.status_code == 403
 
 
-def test_lookup_migration_keeps_security_and_is_registered_by_permission_glob():
+@pytest.fixture
+def runner():
+    spec = spec_from_file_location("farm_local_runner", ROOT / "scripts/farm/run_local.py")
+    assert spec is not None and spec.loader is not None
+    runner = module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    return runner
+
+
+def test_lookup_migration_keeps_security_and_is_registered_in_local_install_order(runner):
     sql = (ROOT / "sql/postgresql/permissions/007_indexed_resource_lookup.sql").read_text()
     assert sql.count("SECURITY DEFINER") == 2
     assert "require_capability('station.read')" in sql and "require_capability('gateway.read')" in sql
     assert "station_id = identifier_uuid OR station_code = identifier" in sql
     assert "gateway_id = identifier_uuid OR gateway_code = identifier" in sql
     assert not any(word in sql.upper() for word in ["ALTER ROLE", "ALTER POLICY", "DISABLE ROW", "GRANT "])
-    assert (
-        'files += sorted((base / "permissions").glob("*.sql"))'
-        in (ROOT / "scripts/farm/run_local.py").read_text()
-    )
+    base = ROOT / "sql/postgresql"
+    files = runner.local_migration_plan(base)
+    names = [path.relative_to(base).as_posix() for path in files]
+    assert len(names) == len(set(names)) and all(path.is_file() for path in files)
+    for earlier, later in [
+        ("mqtt/007_device_admission_records.sql", "sensor_config/003_control_dispatch.sql"),
+        ("bootstrap/001_sensor_state_without_demo.sql", "mqtt/011_simple_management_mode.sql"),
+        ("gateway_onboarding/005_closed_bootstrap.sql", "gateway_onboarding/001_self_service.sql"),
+        ("gateway_onboarding/001_self_service.sql", "farm/084_pond_device_context.sql"),
+        ("permissions/007_indexed_resource_lookup.sql", "farm/017_admin_member_provisioning.sql"),
+        ("screens/011_channel_scope_initplan.sql", "farm/129_member_pond_scope.sql"),
+        ("farm/109_quality_report_weather_observed.sql", "permissions/004_company_owner_business_access.sql"),
+        ("permissions/005_company_owner_alert_recipients.sql", "farm/124_company_member_access_gate.sql"),
+    ]:
+        assert names.index(earlier) < names.index(later)
+    upgrade = [int(path.name[:3]) for path in files
+               if path.parent.name == "farm" and 120 <= int(path.name[:3]) <= 138]
+    assert upgrade == list(range(120, 139))
+    assert runner.local_migration_plan(base, set(names[:10])) == files[10:]
+    assert runner.local_migration_plan(base, set(names)) == []
+    with pytest.raises(RuntimeError, match="顺序不符"):
+        runner.local_migration_plan(base, {names[0], names[2]})
+
+
+
+@pytest.mark.parametrize("role,user", [
+    ("owner", "postgres"), ("runtime", "huahai_farm_runtime"), ("admin", "huahai_admin_login"),
+])
+def test_local_runner_refuses_connection_redirects_without_opening_socket(runner, monkeypatch, tmp_path, role, user):
+    monkeypatch.setattr(runner, "PRIVATE", tmp_path)
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: pytest.fail("连接设置检查不可触网"))
+    overrides = {
+        "PGHOSTADDR": "192.0.2.2", "PGHOST": "other", "PGPORT": "55555",
+        "PGDATABASE": "other", "PGUSER": "other", "PGSERVICE": "other",
+        "PGSERVICEFILE": "/tmp/alternate.conf", "PGOPTIONS": "-c search_path=public",
+    }
+    for key in overrides:
+        monkeypatch.delenv(key, raising=False)
+    path = tmp_path / f"{role}-dsn"
+    baseline = f"host=127.0.0.1 port=55461 dbname={runner.DATABASE} user={user}"
+    path.write_text(baseline)
+    path.chmod(0o600)
+    assert psycopg.conninfo.conninfo_to_dict(runner.local_dsn(role))["hostaddr"] == "127.0.0.1"
+    for suffix in (
+        "hostaddr=192.0.2.2", "hostaddr=127.0.0.1,192.0.2.2", "service=other",
+        "options='-c search_path=public'",
+    ):
+        path.write_text(f"{baseline} {suffix}")
+        with pytest.raises(RuntimeError, match="refuses"):
+            runner.local_dsn(role)
+    path.write_text(baseline)
+    for key, value in overrides.items():
+        with monkeypatch.context() as patch:
+            patch.setenv(key, value)
+            with pytest.raises(RuntimeError, match="refuses"):
+                runner.local_dsn(role)
