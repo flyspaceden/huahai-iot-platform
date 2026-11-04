@@ -12,6 +12,26 @@ function fixture(value = reportDetail(), custom?: (path: string) => unknown) {
   })
   return { request, client: { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path, mediaUrl: vi.fn().mockResolvedValue('blob:report') } as unknown as FarmClient }
 }
+it('报告显示已记转塘重量与缺失记录，原报告不增加虚构重量', async () => {
+  const detail = reportDetail()
+  Object.assign(detail.version!.summary.production, {
+    transfer_in_weight_kg: '12.5', transfer_in_missing_weight_lines: 1,
+    transfer_out_weight_kg: null, transfer_out_missing_weight_lines: 2,
+  })
+  const previous = reportDetail()
+  previous.version!.version = 1
+  previous.version!.title = '原正式报告'
+  const h = fixture(detail, path => path.endsWith('/versions/1') ? previous : undefined)
+  render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  const transferIn = await screen.findByText('已记转入重量（公斤）')
+  expect(transferIn.closest('tr')).toHaveTextContent('12.5（1 条未记录重量）')
+  expect(screen.getByText('已记转出重量（公斤）').closest('tr')).toHaveTextContent('未记录（2 条未记录重量）')
+  const summary = await screen.findByText('版本历史')
+  await act(async () => { const element = summary.closest('details')!; element.open = true; fireEvent(element, new Event('toggle')) })
+  fireEvent.click(await screen.findByRole('button', { name: '阅读第 1 版' }))
+  await screen.findByRole('heading', { name: '原正式报告' })
+  expect(screen.queryByText('已记转入重量（公斤）')).not.toBeInTheDocument()
+})
 it('报告读者保留条款页码，只有标准读取权限才可打开该版本的物理页', async () => {
   const detail = reportDetail(), assetId = '10000000-0000-4000-8000-000000000001'
   detail.permissions.can_read_standards = false

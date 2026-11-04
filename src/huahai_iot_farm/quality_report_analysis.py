@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 from .quality_standard_source import clause_source
 from .repository import digest, serializable
 
-ENGINE_VERSION = "quality-report-analysis-v5"
+ENGINE_VERSION = "quality-report-analysis-v6"
+TRANSFER_WEIGHT_FIELDS = (
+    ("transfer_in_weight_kg", "transfer_in_missing_weight_lines", "转入"),
+    ("transfer_out_weight_kg", "transfer_out_missing_weight_lines", "转出"),
+)
 
 
 def instant(value):
@@ -561,7 +565,16 @@ def production_summary(records):
         for line in row["lines"]:
             key = names.get(row["event_type"])
             if row["event_type"] == "TRANSFER":
-                key = "transfer_in_count" if line["direction"] == "IN" else "transfer_out_count"
+                incoming = line["direction"] == "IN"
+                key = "transfer_in_count" if incoming else "transfer_out_count"
+                weight_key, missing_key, _ = TRANSFER_WEIGHT_FIELDS[0 if incoming else 1]
+                weight = number(line.get("weight_kg"))
+                totals.setdefault(weight_key, None)
+                totals.setdefault(missing_key, 0)
+                if weight is None:
+                    totals[missing_key] += 1
+                else:
+                    totals[weight_key] = (totals[weight_key] or Decimal(0)) + weight
             if key:
                 count = number(line.get("count_value"))
                 if count is None:

@@ -52,6 +52,24 @@ def text(path):
     return "\n".join(page.extract_text() for page in PdfReader(path).pages)
 
 
+def test_pdf_shows_recorded_transfer_weight_and_marks_missing_without_replacing_old_version(tmp_path):
+    payload = sample_payload()
+    old = tmp_path / "previous.pdf"
+    render_report(payload, old)
+    original = old.read_bytes()
+    payload["version"] += 1
+    payload["summary"]["production"].update(
+        transfer_in_weight_kg="12.5", transfer_in_missing_weight_lines=1,
+        transfer_out_weight_kg=None, transfer_out_missing_weight_lines=2,
+    )
+    new = tmp_path / "transfer-weight.pdf"
+    render_report(payload, new)
+    result = text(new).replace("\n", "")
+    assert "已记转入重量（公斤）" in result and "12.5（1 条未记录重量）" in result
+    assert "已记转出重量（公斤）" in result and "未记录（2 条未记录重量）" in result
+    assert "已记转入重量" not in text(old) and old.read_bytes() == original
+
+
 def observed_weather_payload():
     payload = sample_payload()
     values = {"sample_count": 3, "valid_count": 2, "excluded_count": 1,

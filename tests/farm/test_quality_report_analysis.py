@@ -1,6 +1,23 @@
 from datetime import UTC, datetime, timedelta
 
-from huahai_iot_farm.quality_report_analysis import SamplingAnalysis, compare_lab, compare_water
+from huahai_iot_farm.quality_report_analysis import SamplingAnalysis, compare_lab, compare_water, production_summary
+
+
+def test_transfer_weight_summary_keeps_direction_and_missing_dimensions_separate():
+    rows = [
+        {"direction": "IN", "weight_kg": "12.500", "count_value": None},
+        {"direction": "IN", "weight_kg": "3.025", "count_value": "9"},
+        {"direction": "IN", "weight_kg": None, "count_value": "20"},
+        {"direction": "OUT", "weight_kg": None, "count_value": "5"},
+    ]
+    actual = production_summary([{"event_type": "TRANSFER", "lines": rows}])
+    assert actual["transfer_in_weight_kg"] == "15.525"
+    assert actual["transfer_in_missing_weight_lines"] == 1
+    assert actual["transfer_in_count"] is None
+    assert actual["transfer_out_weight_kg"] is None
+    assert actual["transfer_out_missing_weight_lines"] == 1
+    assert actual["transfer_out_count"] == "5"
+    assert "transfer_out_weight_kg" not in production_summary([])
 
 
 def reading(at, value="5", **fields):

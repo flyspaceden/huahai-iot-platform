@@ -346,6 +346,20 @@ def test_ready_evidence_contains_recorded_key_totals_and_matches_input_hash():
     assert next(row for row in value["evidence"] if row["id"] == "production:mortality_count")["value"] == "2"
 
 
+def test_partial_transfer_weight_enters_model_evidence_with_its_limit():
+    snapshot = evidence()
+    snapshot["summary"]["production"].update(
+        transfer_in_weight_kg="12.5", transfer_in_missing_weight_lines=1,
+        transfer_out_weight_kg="8", transfer_out_missing_weight_lines=0,
+    )
+    frozen, _ = worker.llm.evidence_input(worker.evidence_input(snapshot))
+    by_id = {row["id"]: row for row in frozen}
+    incoming = by_id["production:transfer_in_weight_kg"]
+    assert incoming["value"] == "12.5（1 条未记录重量）" and incoming["status"] == "UNKNOWN"
+    outgoing = by_id["production:transfer_out_weight_kg"]
+    assert outgoing["value"] == "8" and outgoing["unit"] == "公斤" and outgoing["status"] == "KNOWN"
+
+
 def test_cached_ready_is_rebuilt_with_current_validator_and_preserves_old_model_metadata():
     snapshot = evidence()
     _, sha = worker.llm.evidence_input(worker.evidence_input(snapshot))

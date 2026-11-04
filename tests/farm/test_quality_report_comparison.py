@@ -88,6 +88,26 @@ def run(current, reference):
     return compare_periods(current, reference, current_window=window(2), reference_window=window())
 
 
+def test_transfer_weights_compare_only_two_complete_directions():
+    first = snapshot(
+        transfer_in_weight_kg="12.500", transfer_in_missing_weight_lines=0,
+        transfer_out_weight_kg="5.5", transfer_out_missing_weight_lines=1,
+    )
+    previous = snapshot(
+        transfer_in_weight_kg="10", transfer_in_missing_weight_lines=0,
+        transfer_out_weight_kg="3", transfer_out_missing_weight_lines=0,
+    )
+    rows = {row["field"]: row for row in run(first, previous)["production"]}
+    assert rows["transfer_in_weight_kg"]["difference"] == "2.5"
+    assert rows["transfer_in_weight_kg"]["percentage"] == "25"
+    outgoing = rows["transfer_out_weight_kg"]
+    assert (outgoing["current"], outgoing["reference"], outgoing["unit"]) == ("5.5", "3", "公斤")
+    assert outgoing["difference"] is outgoing["percentage"] is None
+    assert outgoing["notes"][0]["code"] == "TRANSFER_WEIGHT_INCOMPLETE"
+    old = {row["field"]: row for row in run(first, snapshot())["production"]}
+    assert old["transfer_in_weight_kg"]["reference"] is old["transfer_in_weight_kg"]["difference"] is None
+
+
 def test_same_frozen_identity_and_cutoff_calculate_sample_differences_without_mutating_input():
     current, reference = snapshot([channel("5.5")]), snapshot([channel("4.5", key="different-derived-id")])
     before = deepcopy((current, reference))

@@ -10,6 +10,16 @@ import { timeZoneLabel } from './timeZoneLabel'
 
 const validComparison = (item: QualityStandardComparison) => Boolean(item && typeof item.reason === 'string' && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(item.outcome) && (item.source_evidence_state === undefined || ['INCOMPLETE', 'MANUALLY_VERIFIED'].includes(item.source_evidence_state)) && (item.source_attachment === undefined || validStandardAttachment(item.source_attachment) && item.clause_page !== null && Number.isSafeInteger(item.clause_page) && item.clause_page > 0 && item.clause_page <= item.source_attachment.page_count))
 const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0
+function transferWeightRows(production: QualityVersion['summary']['production']) {
+  return ([
+    ['transfer_in_weight_kg', 'transfer_in_missing_weight_lines', '已记转入重量（公斤）'],
+    ['transfer_out_weight_kg', 'transfer_out_missing_weight_lines', '已记转出重量（公斤）'],
+  ] as const).flatMap(([weightKey, missingKey, label]) => {
+    const weight = production[weightKey]
+    const missing = production[missingKey] ?? 0
+    return weight === undefined ? [] : [[label, (weight ?? '未记录') + (missing ? '（' + missing + ' 条未记录重量）' : '')]]
+  })
+}
 const labKey = (row: { document_id?: string; document_version?: number; sample_id?: string }) => row.document_id + ':' + row.document_version + (row.sample_id ? ':' + row.sample_id : '')
 const validSampleRef = (row: { document_id?: string; document_version?: number; sample_id?: string; sample_version?: number }) => Boolean(row && (row.sample_id === undefined && row.sample_version === undefined || typeof row.sample_id === 'string' && row.sample_id.length > 0 && typeof row.document_id === 'string' && count(row.document_version) && Number(row.document_version) > 0 && count(row.sample_version) && Number(row.sample_version) > 0))
 const validDetail = (data: QualityDetail) => {
@@ -108,7 +118,7 @@ export default function QualityReportDetail({ client, company, reportId, onBack,
         </details>
         <details className="quality-main-group"><summary>生产与饲料</summary>
         <details><summary>生产与投入</summary>{version.summary.production.statistics_scope === 'POND_CONTEXT_NOT_BATCH_ALLOCATION' && <p className="quality-note">以下为来源所经塘口的共同养殖资料，未分摊到本批次。</p>}<div className="quality-table-wrap"><table><tbody>{([
-          ['生产记录', version.summary.production.records + ' 笔'], ['已记投喂', version.summary.production.feeding_kg + ' 公斤'], ['已记放养数量', version.summary.production.stock_count ?? '未提供'], ['已记死亡数量', version.summary.production.mortality_count ?? '未提供'], ['捕捞登记数量', version.summary.production.harvest_count ?? '未提供'], ['已记转入数量', version.summary.production.transfer_in_count ?? '未提供'], ['已记转出数量', version.summary.production.transfer_out_count ?? '未提供'], ['含估算的记录', version.summary.production.estimated_records + ' 笔'], ['尚未复核', version.summary.production.unreviewed_records + ' 笔'],
+          ['生产记录', version.summary.production.records + ' 笔'], ['已记投喂', version.summary.production.feeding_kg + ' 公斤'], ['已记放养数量', version.summary.production.stock_count ?? '未提供'], ['已记死亡数量', version.summary.production.mortality_count ?? '未提供'], ['捕捞登记数量', version.summary.production.harvest_count ?? '未提供'], ['已记转入数量', version.summary.production.transfer_in_count ?? (version.summary.production.transfer_in_weight_kg === undefined ? '未提供' : '未知')], ['已记转出数量', version.summary.production.transfer_out_count ?? (version.summary.production.transfer_out_weight_kg === undefined ? '未提供' : '未知')], ...transferWeightRows(version.summary.production), ['含估算的记录', version.summary.production.estimated_records + ' 笔'], ['尚未复核', version.summary.production.unreviewed_records + ' 笔'],
         ]).map(([name, value]) => <tr key={name}><th scope="row">{name}</th><td>{value}</td></tr>)}</tbody></table></div></details>
         {version.summary.inventory && <details><summary>饲料领用与退料</summary><p className="quality-note">{version.summary.inventory.basis}</p><div className="quality-table-wrap"><table><thead><tr><th>期间流水</th><th>公斤</th></tr></thead><tbody>{([['company_direct_issue_kg', '公司仓直接领到塘'], ['base_direct_issue_kg', '基地仓直接领到塘'], ['allocated_kg', '管理组分到塘'], ['returned_kg', '退料'], ['current_unused_kg', '当前未用量']] as const).map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{version.summary.inventory![key] ?? '未知'}</td></tr>)}</tbody></table></div></details>}
         </details>

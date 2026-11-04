@@ -16,6 +16,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import CondPageBreak, LongTable, Paragraph, SimpleDocTemplate, TableStyle
 
+from .quality_report_analysis import TRANSFER_WEIGHT_FIELDS
+
 FONT = "STSong-Light"
 GREEN = colors.HexColor("#173b33")
 TEAL = colors.HexColor("#187b80")
@@ -325,13 +327,26 @@ def render_report(payload: dict, path: Path) -> None:
     heading("程序分析")
     if production.get("statistics_scope") == "POND_CONTEXT_NOT_BATCH_ALLOCATION":
         story.append(p("以下为来源所经塘口的共同养殖资料，未分摊到本批次。"))
-    rows = [[label, _text(production.get(key))] for key, label in [
+    rows = [[label, ("未知" if key in ("transfer_in_count", "transfer_out_count")
+                     and key.replace("_count", "_weight_kg") in production
+                     and production.get(key) is None else _text(production.get(key)))] for key, label in [
         ("records", "已记生产作业（笔）"), ("feeding_kg", "已记投喂（公斤）"),
         ("stock_count", "已记放养数量"), ("mortality_count", "已记死亡数量"),
         ("harvest_count", "捕捞登记数量"), ("transfer_in_count", "已记转入数量"),
-        ("transfer_out_count", "已记转出数量"), ("estimated_records", "含估算记录（笔）"),
-        ("unreviewed_records", "尚未复核记录（笔）"),
+        ("transfer_out_count", "已记转出数量"),
     ]]
+    for field, missing_field, direction in TRANSFER_WEIGHT_FIELDS:
+        if field in production:
+            weight = production[field]
+            missing = production.get(missing_field, 0)
+            value = "未记录" if weight is None else _text(weight)
+            if missing:
+                value += f"（{missing} 条未记录重量）"
+            rows.append(["已记" + direction + "重量（公斤）", value])
+    rows.extend([
+        ["含估算记录（笔）", _text(production.get("estimated_records"))],
+        ["尚未复核记录（笔）", _text(production.get("unreviewed_records"))],
+    ])
     story.append(table(["生产与投入", "系统记录合计"], rows, [WIDTH * .55, WIDTH * .45]))
     inventory = summary.get("inventory")
     if inventory:

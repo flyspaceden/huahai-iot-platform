@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from . import quality_report_facts as facts
 from . import quality_report_llm as llm
 from . import quality_reports as reports
-from .quality_report_analysis import ENGINE_VERSION
+from .quality_report_analysis import ENGINE_VERSION, TRANSFER_WEIGHT_FIELDS
 from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
@@ -160,6 +160,18 @@ def evidence_input(snapshot):
                 "status": "KNOWN" if value is not None else "UNKNOWN",
             }
         )
+    for field, missing_field, direction in TRANSFER_WEIGHT_FIELDS:
+        if field in summary["production"]:
+            weight = summary["production"][field]
+            missing = summary["production"].get(missing_field, 0)
+            values.append({
+                "id": "production:" + field,
+                "label": "区间已记" + direction + "重量",
+                "value": ("重量未记录" if weight is None else str(weight))
+                + (f"（{missing} 条未记录重量）" if missing else ""),
+                "unit": "公斤",
+                "status": "UNKNOWN" if missing or weight is None else "KNOWN",
+            })
     for outcome, label in [
         ("FAIL", "机构检测条款明确不符项"),
         ("INSUFFICIENT", "机构检测对照资料不足项"),

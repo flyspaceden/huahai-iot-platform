@@ -7,10 +7,10 @@ from decimal import Decimal, localcontext
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .quality_report_analysis import instant, number, text
+from .quality_report_analysis import TRANSFER_WEIGHT_FIELDS, instant, number, text
 from .repository import digest, serializable
 
-POLICY_VERSION = "same-pond-period-comparison-v1"
+POLICY_VERSION = "same-pond-period-comparison-v2"
 IDENTITY_TEXT = (
     "scope_id",
     "point_id",
@@ -237,7 +237,13 @@ def _production(current, reference):
         for side in (current, reference)
         for field in ("estimated_records", "unreviewed_records")
     )
-    for field, label, unit in PRODUCTION:
+    weights = {
+        field: (missing, direction)
+        for field, missing, direction in TRANSFER_WEIGHT_FIELDS
+        if field in current or field in reference
+    }
+    for field, label, unit in (*PRODUCTION, *((field, "已记" + direction + "重量", "公斤")
+                                              for field, (_, direction) in weights.items())):
         a, b = number(current.get(field)), number(reference.get(field))
         current_unit, reference_unit = (
             unit or current.get("quantity_unit"),
@@ -257,7 +263,15 @@ def _production(current, reference):
             "state": "UNKNOWN",
             "notes": [],
         }
-        if not a_records or not b_records:
+        if field in weights and (
+            a is None or b is None or current.get(weights[field][0]) != 0
+            or reference.get(weights[field][0]) != 0
+        ):
+            row["notes"].append(_note(
+                "TRANSFER_WEIGHT_INCOMPLETE",
+                label + "：至少一期缺少完整重量，只列各期已记小计，不计算差值或百分比。",
+            ))
+        elif not a_records or not b_records:
             row["state"] = "NO_RECORDS"
             row["notes"].append(
                 _note("NO_RECORDS", "至少一期没有已记作业，不能据此推定实际未投喂或未发生作业")
