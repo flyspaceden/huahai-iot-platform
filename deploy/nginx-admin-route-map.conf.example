@@ -196,10 +196,14 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/aquaculture-real$" 1;
     "~^PATCH:/api/iot/admin/v1/aquaculture-real/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
     "~^POST:/api/iot/admin/v1/aquaculture-real$" 1;
-    # 当前已注册的只读观测、遥感与塘口读取路径。
+    # 当前已注册的观测与遥感路径，塘口写入由应用层核权。
     "~^GET:/api/iot/admin/v1/remote-sensing$" 1;
     "~^GET:/api/iot/admin/v1/remote-sensing/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^GET:/api/iot/admin/v1/remote-sensing/[A-Za-z0-9_.:-]{1,128}/image$" 1;
+    "~^POST:/api/iot/admin/v1/remote-sensing/[A-Za-z0-9_.:-]{1,128}/pond-boundaries$" 1;
+    "~^POST:/api/iot/admin/v1/remote-sensing/[A-Za-z0-9_.:-]{1,128}/pond-profile$" 1;
+    "~^GET:/api/iot/admin/v1/remote-sensing/[A-Za-z0-9_.:-]{1,128}/pond-check/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/remote-sensing/[A-Za-z0-9_.:-]{1,128}/pond-history/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^GET:/api/iot/admin/v1/screen-overview/disease-demo$" 1;
     "~^GET:/api/iot/admin/v1/screen-overview/water-monitor$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_.:-]{1,128}/remote-sensing$" 1;
