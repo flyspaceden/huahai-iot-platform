@@ -9,14 +9,18 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 from test_mqtt_admin_postgres import db
-from test_sensor_config_journal import config, journal
 from test_screen_channel_summary_postgres import _migration
+from test_sensor_config_journal import config, journal
 
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.screens_channels import ScreenChannelReader
 
 
-def test_same_binding_survives_revision_change_without_mixing_other_evidence(db, journal):
+@pytest.mark.parametrize('history_migration', [
+    'sql/postgresql/screens/012_channel_history_same_binding.sql',
+    'sql/postgresql/screens/013_channel_history_equivalent_binding.sql',
+])
+def test_same_binding_survives_revision_change_without_mixing_other_evidence(db, journal, history_migration):
     repository, station, gateway, node = journal
     repository.save(gateway, config(node, 10), 0, 'initial-history')
     repository.save(gateway, config(node, 20), 1, 'sampling-interval-only')
@@ -83,8 +87,8 @@ def test_same_binding_survives_revision_change_without_mixing_other_evidence(db,
             "WHERE oid='admin_rpc.screen_channel_summary(uuid,uuid,text,bigint,bigint,integer)'::regprocedure"
         )
         before = connection.execute(contract_query).fetchone()
-        _migration(connection, 'sql/postgresql/screens/012_channel_history_same_binding.sql')
-        _migration(connection, 'sql/postgresql/screens/012_channel_history_same_binding.sql')
+        _migration(connection, history_migration)
+        _migration(connection, history_migration)
         assert connection.execute(contract_query).fetchone() == before
     result = reader.summary(station_record, channel, start, end, 48)
     assert len(result) == 48
