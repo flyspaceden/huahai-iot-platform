@@ -2634,6 +2634,7 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
 
     for suffix, kind in [
         ("iot/snapshot", "snapshot"),
+        ("iot/channels", "history_channels"),
         ("iot/series", "series"),
         ("alerts", "alerts"),
         ("advice", "advice"),

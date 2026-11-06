@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
 
 from huahai_iot_farm.iot_history import read_history
 from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
@@ -22,8 +26,50 @@ def _instant(value: Any, default: datetime) -> datetime:
         if parsed.tzinfo is None:
             raise ValueError("timezone required")
         return parsed.astimezone(UTC)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise FarmError("VALIDATION_FAILED", "查询时间必须包含时区", 422) from exc
+
+
+def _history_source(params):
+    def unique_object(pairs):
+        value = dict(pairs)
+        if len(value) != len(pairs):
+            raise ValueError("duplicate source field")
+        return value
+
+    try:
+        raw = params["source"]
+        if not isinstance(raw, str) or len(raw) > 4096:
+            raise ValueError("source JSON required")
+        value = json.loads(raw, object_pairs_hook=unique_object)
+        if not isinstance(value, dict) or set(value) != {
+            "gateway_id", "channel_id", "point_id", "metric_code", "physical_asset_id", "asset_id", "unit",
+        }:
+            raise ValueError("complete source required")
+        for key in ("gateway_id", "point_id", "physical_asset_id"):
+            if value[key] is None and key != "gateway_id":
+                continue
+            if not isinstance(value[key], str):
+                raise ValueError("UUID required")
+            value[key] = str(UUID(value[key]))
+        if not isinstance(value["channel_id"], str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", value["channel_id"],
+        ):
+            raise ValueError("channel required")
+        if type(value["metric_code"]) is not int or not 10000 <= value["metric_code"] <= 99999:
+            raise ValueError("metric required")
+        for key, maximum in (("asset_id", 128), ("unit", 64)):
+            if value[key] is not None:
+                if not isinstance(value[key], str) or len(value[key]) > maximum or "\x00" in value[key]:
+                    raise ValueError("source text invalid")
+                value[key].encode("utf-8")
+        if "gateway_id" in params and UUID(params["gateway_id"]) != UUID(value["gateway_id"]):
+            raise ValueError("gateway conflict")
+        if "channel_id" in params and params["channel_id"] != value["channel_id"]:
+            raise ValueError("channel conflict")
+        return value
+    except (ValueError, TypeError, KeyError) as exc:
+        raise FarmError("VALIDATION_FAILED", "历史来源信息无效，请刷新来源列表后重新选择", 422) from exc
 
 
 class FarmIotReader:
@@ -58,43 +104,96 @@ class FarmIotReader:
             return read_water_monitor(self.connect_factory, actor, organization_id, unit, params)
         now = datetime.now(UTC)
         if kind in {"alerts", "station_alerts", "advice"}:
-            history = read_history(self.connect_factory, self.pagination_key, actor, organization_id, unit, kind, params)
+            history = read_history(
+                self.connect_factory, self.pagination_key, actor, organization_id, unit, kind, params,
+            )
             return {**history, "unit_id": str(unit["unit_id"]) if unit else None,
                     "station_id": str(station_id), "as_of": now.isoformat(), "read_only": True,
                     "sampling": None, "storage_source": "IOT_RECORDS", "tdengine_queried": False}
         since = until = None
         gateway = channel = None
+        source = None
         try:
             buckets = int(params.get("buckets", 200))
         except (ValueError, TypeError) as exc:
             raise FarmError("VALIDATION_FAILED", "趋势分段数量不正确", 422) from exc
         if not 1 <= buckets <= 500:
             raise FarmError("VALIDATION_FAILED", "趋势最多500段", 422)
-        if kind == "series":
+        if kind in {"series", "history_channels"}:
             start = _instant(params.get("time_from"), now - timedelta(hours=24))
             end = _instant(params.get("time_to"), now)
             if not start < end or end - start > timedelta(days=31):
                 raise FarmError("VALIDATION_FAILED", "趋势时间范围应在31天以内", 422)
-            since, until = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
-            channel = params.get("channel_id")
-            try:
-                gateway = str(UUID(params["gateway_id"]))
-            except (ValueError, KeyError, TypeError) as exc:
-                raise FarmError("VALIDATION_FAILED", "请选择有效通道", 422) from exc
-            if not isinstance(channel, str) or not 1 <= len(channel) <= 128:
-                raise FarmError("VALIDATION_FAILED", "请选择有效通道", 422)
+            epoch = datetime(1970, 1, 1, tzinfo=UTC)
+            since, until = ((value - epoch) // timedelta(milliseconds=1) for value in (start, end))
+            if not 0 <= since < until <= 4102444800000:
+                raise FarmError("VALIDATION_FAILED", "请选择1970年至2100年内的有效查询时间", 422)
+            if kind == "series" and "source" in params:
+                source = _history_source(params)
+                gateway, channel = source["gateway_id"], source["channel_id"]
+            elif kind == "series" or "gateway_id" in params or "channel_id" in params:
+                channel = params.get("channel_id")
+                try:
+                    gateway = str(UUID(params["gateway_id"]))
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise FarmError("VALIDATION_FAILED", "请选择有效通道", 422) from exc
+                if not isinstance(channel, str) or not re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", channel,
+                ):
+                    raise FarmError("VALIDATION_FAILED", "请选择有效通道", 422)
         with self.connect_factory() as connection:
             connection.execute("SELECT set_config('farm.actor_id',%s,true),"
                                "set_config('farm.organization_id',%s,true)",
                                (str(actor["user_id"]), str(organization_id)))
-            if kind in {"snapshot", "series"}:
-                rows = connection.execute(
-                    "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (unit["unit_id"], None, since, until, kind == "snapshot", gateway, channel, buckets),
-                ).fetchone()[0]
-                maximum = 10000 if kind == "snapshot" else 1000
-            else:
-                raise FarmError("DEPENDENCY_NOT_READY", "该物联网读取接口尚未配置", 503)
+            try:
+                if kind == "history_channels":
+                    if gateway is None:
+                        rows = connection.execute(
+                            "SELECT farm.screen_pond_history_channels(%s,%s,%s)",
+                            (unit["unit_id"], since, until),
+                        ).fetchone()[0]
+                    else:
+                        rows = connection.execute(
+                            "SELECT farm.screen_pond_history_channels(%s,%s,%s,%s,%s)",
+                            (unit["unit_id"], since, until, gateway, channel),
+                        ).fetchone()[0]
+                    maximum = 1000
+                elif source is not None:
+                    rows = connection.execute(
+                        "SELECT farm.iot_unit_source_telemetry(%s,%s,%s,%s,%s)",
+                        (unit["unit_id"], Jsonb(source), since, until, buckets),
+                    ).fetchone()[0]
+                    maximum = 1000
+                elif kind in {"snapshot", "series"}:
+                    rows = connection.execute(
+                        "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (unit["unit_id"], None, since, until, kind == "snapshot", gateway, channel, buckets),
+                    ).fetchone()[0]
+                    maximum = 10000 if kind == "snapshot" else 1000
+                else:
+                    raise FarmError("DEPENDENCY_NOT_READY", "该物联网读取接口尚未配置", 503)
+            except psycopg.errors.RaiseException as error:
+                reason = error.diag.message_primary
+                errors = {
+                    "HUAI_REASON:SCREEN_SOURCE_IDENTITY_REQUIRED": (
+                        "SCREEN_SOURCE_IDENTITY_REQUIRED",
+                        "该通道在所选时段有多个历史来源，暂不能合并显示趋势", 409),
+                    "HUAI_REASON:RESOURCE_NOT_FOUND": ("RESOURCE_NOT_FOUND", "资源不存在或当前不可访问", 404),
+                    "HUAI_REASON:VALIDATION_FAILED": (
+                        "VALIDATION_FAILED", "历史来源或查询范围不符合要求", 422),
+                    "HUAI_REASON:SCREEN_POND_CHANNEL_LIMIT": (
+                        "SCREEN_POND_CHANNEL_LIMIT",
+                        "历史来源过多，暂无法完整读取，请联系管理员核对", 422),
+                }
+                if reason in errors:
+                    raise FarmError(*errors[reason]) from error
+                raise
+            except psycopg.errors.UndefinedFunction as error:
+                raise FarmError("DEPENDENCY_NOT_READY", "物联网历史来源接口尚未就绪", 503) from error
+            except psycopg.errors.QueryCanceled as error:
+                raise FarmError("TELEMETRY_READ_UNAVAILABLE", "历史数据读取超时，请稍后重试", 503) from error
+        if not isinstance(rows, list) or kind == "history_channels" and len(rows) > maximum:
+            raise FarmError("TELEMETRY_READ_UNAVAILABLE", "历史来源目录不完整，请重试", 503)
         readings = []
         for row in rows[:maximum]:
             if kind in {"snapshot", "series"}:
@@ -106,9 +205,12 @@ class FarmIotReader:
             else:
                 readings.append({**row, "read_only": True})
         return {"items": readings, "next_cursor": None, "has_more": False,
+                **({"complete": True} if kind == "history_channels" else {}),
                 "truncated": len(rows) > maximum,
                 "unit_id": str(unit["unit_id"]) if unit else None, "station_id": str(station_id),
                 "as_of": now.isoformat(), "read_only": True,
                 "sampling": "LAST_OBSERVATION_PER_BUCKET" if kind == "series" else None,
-                "storage_source": "CHANNEL_DURABLE_PROJECTION" if kind in {"snapshot", "series"} else "IOT_RECORDS",
+                "storage_source": (
+                    "CHANNEL_DURABLE_PROJECTION"
+                    if kind in {"snapshot", "series", "history_channels"} else "IOT_RECORDS"),
                 "tdengine_queried": False}
