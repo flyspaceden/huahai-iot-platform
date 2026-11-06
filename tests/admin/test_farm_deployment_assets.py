@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from huahai_iot_admin import AdminSettings, PostgresAdminRepository, create_admin_app
 from huahai_iot_farm import models as m
 from huahai_iot_farm.api import install_farm_routes
 from huahai_iot_farm.media import MAX_BYTES
@@ -29,9 +30,10 @@ def schema():
     return install_farm_routes(FastAPI(), service=SimpleNamespace()).openapi()
 
 
-def map_entries():
+def map_entries(variable="huahai_farm_route_allowed"):
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
-    return [line.strip() for line in text.splitlines() if line.strip().startswith('"~^')]
+    block = text.split(f'map "$request_method:$uri" ${variable} {{', 1)[1].split("\n}", 1)[0]
+    return [line.strip() for line in block.splitlines() if line.strip().startswith('"~^')]
 
 
 def allowed(method, path):
@@ -59,13 +61,48 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
                 pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 244
+    assert len(expected) == 245
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
     assert "default 0;" in text
     assert "$request_uri" not in text
     assert not any(entry.startswith('"~^DELETE:') for entry in map_entries())
+
+
+def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map():
+    repo = PostgresAdminRepository(connect_factory=lambda: None)
+    settings = {"sensor_config_enabled": True, "screens_enabled": True}
+    base = create_admin_app(repository=repo, settings=AdminSettings(**settings)).openapi()["paths"]
+    integrated = create_admin_app(
+        repository=repo,
+        settings=AdminSettings(**settings, gateway_onboarding_enabled=True),
+        farm_service=SimpleNamespace(), function_permission_service=SimpleNamespace(),
+    ).openapi()["paths"]
+    expected = set()
+    for path, operations in integrated.items():
+        if not path.startswith("/api/iot/admin/v1/"):
+            continue
+        for method, operation in operations.items():
+            if method in base.get(path, {}):
+                continue
+            pattern = path
+            for parameter in operation.get("parameters", []):
+                if parameter["in"] == "path":
+                    name = parameter["name"]
+                    assert parameter["schema"].get("format") == "uuid" or name == "slug"
+                    segment = "[A-Za-z0-9_-]+" if name == "slug" else UUID_PATTERN
+                    pattern = pattern.replace("{" + name + "}", segment)
+            expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
+    assert len(expected) == 29
+    assert set(map_entries("huahai_farm_admin_route_allowed")) == expected
+    assert "default $huahai_admin_route_allowed;" in (ASSETS / "nginx-farm-route-map.conf.example").read_text()
+    for hop in ("edge", "relay"):
+        vhost = (ASSETS / f"nginx-admin-{hop}-farm-vhost.conf.example").read_text()
+        assert "limit_except GET POST PATCH PUT { deny all; }" in vhost
+        assert "/delivery$" in vhost and "proxy_max_temp_file_size 0;" in vhost
+        assert "/series)$" in vhost and "proxy_read_timeout 40s;" in vhost
+        assert "$huahai_farm_admin_route_allowed" in vhost
 
 
 @pytest.mark.parametrize("method,path", [
