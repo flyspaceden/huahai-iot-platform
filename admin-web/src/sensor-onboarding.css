@@ -1,5 +1,18 @@
 .sensor-onboarding { --onboarding-ink: #173b33; --onboarding-action: #1d6a59; --onboarding-muted: #60766e; --onboarding-line: #d4dfd8; color: var(--onboarding-ink); }
 .sensor-onboarding p { max-width: 72ch; line-height: 1.7; }
+.sensor-onboarding > .page-title { gap: 16px; align-items: center; margin-bottom: 20px; }
+.sensor-onboarding > .page-title h1 { margin: 0; }
+.onboarding-form, .onboarding-installation { max-width: 860px; }
+.onboarding-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.onboarding-fields small { color: var(--onboarding-muted); font-weight: 400; }
+.onboarding-metrics { color: var(--onboarding-muted); margin: 0 0 16px; }
+.onboarding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.onboarding-form > .onboarding-actions { padding-bottom: 18px; }
+.onboarding-advanced { border-top: 1px solid var(--onboarding-line, #d4dfd8); padding: 12px 0; }
+.onboarding-advanced summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.onboarding-advanced .sensor-documents { padding: 12px 0; }
+.onboarding-probe { margin: 0 0 16px; }
+.onboarding-probe p { margin: 8px 0; }
 .onboarding-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--onboarding-line); margin: 12px 0 28px; }
 .onboarding-tabs button { padding: 12px 2px; border: 0; background: transparent; color: var(--onboarding-muted); border-bottom: 3px solid transparent; }
 .onboarding-tabs button[aria-selected="true"] { border-color: var(--onboarding-action); color: var(--onboarding-ink); font-weight: 700; }
@@ -42,6 +55,7 @@
 .onboarding-review-checks label { padding: 10px 0; line-height: 1.6; }
 .onboarding-review-checks h2 { margin-top: 0; }
 @media (max-width: 800px) { .onboarding-context { align-items: flex-start; flex-direction: column; } .sensor-onboarding .onboarding-steps { grid-template-columns: 1fr; gap: 10px; } }
+@media (max-width: 640px) { .onboarding-fields { grid-template-columns: 1fr; } }
 .sensor-onboarding .confirm-line { flex-direction: row; align-items: flex-start; }
 .sensor-onboarding .sensor-document-row { overflow-wrap: anywhere; }
 .onboarding-screen-link { display: inline-flex; align-items: center; padding: 10px 16px; text-decoration: none; border-radius: 4px; background: var(--onboarding-action); color: white; }

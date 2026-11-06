@@ -7,6 +7,8 @@ import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import ChannelHistory from './ChannelHistory'
 import SensorAddressMaintenance from './SensorAddressMaintenance'
+import SensorReadProbe from './SensorReadProbe'
+import { adminPageHref } from './AdminSidebar'
 import type { Gateway, ProtocolMetric, Station } from './types'
 import './sensor-configuration.css'
 
@@ -22,6 +24,7 @@ export type Reading = { channel_id: string; point_id: string; asset_id: string; 
 export type RuntimeStatus = { app_version: string | null; queue_pending: number | null; clock_valid: boolean | null; reported_at: string | null; channels: Array<{ channel_id: string; status: string; error_code?: string; reported_at?: string }> }
 type Edit = { configuration: CollectionConfig; revision: number; device?: PhysicalSensor; initialAddress?: number; initialPointId?: string; initialBusId?: string }
 type InstallationPreview = { target: CollectionConfig; added: string[]; changed: string[]; removed: string[] }
+const isProbeAddition = (plan: InstallationPreview, asset: string) => plan.added.length === 1 && plan.added[0] === asset && !plan.changed.length && !plan.removed.length
 export type InstallationCheckpoint = { assetId: string; requestKey: string; revision: number; pointId: string; newPoint: string; busId: string; address: number; interval: number; enabled: boolean; selected: string[]; preview: InstallationPreview | null }
 const key = () => crypto.randomUUID()
 const templateKey = (template: SensorTemplate) => `${template.template_id}:${template.version}`
@@ -78,6 +81,15 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
   const canReadSamples = permission('/gateways/object/channel-telemetry', 'GET', true)
   const canReadRuntime = permission('/gateways/object/runtime-status', 'GET', true)
   const canEdit = adminApi.mode === 'api' && pondApi.context?.canWrite===true && permission('/gateways/object/configuration', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
+  const canAdd = canEdit || (pondApi.context?.canWrite && permission('/sensor-initializations', 'POST', false))
+  const addHref = (address?: number, busId?: string) => {
+    const url = new URL(adminPageHref('sensor-templates', station?.id, pondApi.context?.unit?.unit_id), window.location.origin)
+    if (gatewayId) url.searchParams.set('gateway_id', gatewayId)
+    if (preferredTemplateKey) url.searchParams.set('template', preferredTemplateKey)
+    if (address !== undefined) url.searchParams.set('address', String(address))
+    if (busId) url.searchParams.set('bus_id', busId)
+    return url.pathname + url.search
+  }
   useEffect(() => { generation.current++; setGatewayId(''); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
     const current = ++generation.current
@@ -121,8 +133,7 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
   const editGeneration = generation.current
   for (const row of readings) if (!latest.has(row.channel_id)) latest.set(row.channel_id, row)
   return <section className="page-section collection-workspace">
-    <header className="page-title"><div><h1>传感器采集配置</h1><p>从“新增传感器”开始，选择型号、测点、实际地址和采样周期，保存后同步给盒子。</p></div>
-      <button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新配置状态</button></header>
+    <header className="page-title"><h1>已有传感器采集配置</h1><div className="onboarding-actions"><button className="secondary" onClick={() => setRefresh(v => v + 1)}>刷新配置状态</button>{canAdd && <a className="primary onboarding-screen-link" href={addHref()}>{preferredTemplateKey ? '接入刚发布的型号' : '新增传感器'}</a>}</div></header>
     {preferredTemplateKey && <p role="status" className="boundary-note">已从型号审核进入配置步骤。{onboardingModel ? `型号：${onboardingModel.model_name}（v${onboardingModel.template.version}）。` : '请选择盒子以载入刚发布的型号。'}选择盒子、测点和实际地址，保存后继续核对设备回执与真实入库；发布模板本身不会启动采集。</p>}
     <label className="collection-gateway">采集盒子<select value={gatewayId} onChange={e => { setGatewayId(e.target.value); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice('') }}><option value="">请选择当前塘口的盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
     {adminApi.mode !== 'api' && <p className="boundary-note">演示模式不下发采集配置。请使用在线管理模式。</p>}
@@ -133,18 +144,17 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
       <p className="boundary-note">{runtime?.reported_at ? `运行回报：${new Date(runtime.reported_at).toLocaleString()}；应用 ${runtime.app_version}；待入库队列 ${runtime.queue_pending} 条；${runtime.clock_valid ? '设备时钟有效' : '设备时钟待校准，不上传正式采样'}。` : !canReadRuntime ? '当前账号无权查看设备运行回报。' : monitoringUnavailable ? '设备运行回报暂未读取。' : '尚未收到设备运行回报。'}运行回报与配置生效、数据入库是不同状态。</p>
       <button className="secondary" disabled={!canEdit || !configuration || !snapshot.binding_current} onClick={() => configuration && setBusEditing({ configuration, revision: snapshot.desired_revision })}>设置总线通信参数</button>
       <button className="secondary" onClick={() => setHistory({})}>查看通道历史</button>
-      <div className="collection-heading"><div><h2>已配置传感器与测点</h2><p>在这里新增探头，或编辑已有探头的采样设置。</p></div><button className="primary" disabled={!canEdit || !configuration || !snapshot.binding_current || !models.length} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision })}>{onboardingModel ? '新增并选择刚发布的型号' : '新增传感器'}</button></div>
-      {!models.length && <p className="boundary-note">当前没有已发布的型号模板。先到型号模板中上传说明书或手工填写并确认。</p>}
+      <div className="collection-heading"><h2>已配置传感器与测点</h2></div>
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>总线 / 地址</th><th>采样周期</th><th>指标与最近入库</th><th>操作</th></tr></thead><tbody>{configuration?.devices.map(device => <tr key={device.asset_id}>
         <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? device.template.template_id} · 版本{device.template.version}</small></td>
         <td>{device.bus_id} / {device.modbus_address}</td><td>{device.enabled ? `${device.interval_seconds} 秒` : '目标已停用'}</td>
         <td>{device.channels.map(channel => { const reading = latest.get(channel.channel_id); const state = runtime?.channels?.find(c => c.channel_id === channel.channel_id); const code = device.template.outputs.find(o => o.channel_key === channel.channel_key)?.metric_code; const oldBinding = reading && (reading.binding_revision !== channel.binding_revision || reading.point_id !== device.point_id); return <div key={channel.channel_id}>{metrics.find(m => Number(m.code) === code)?.name ?? `指标 ${code}`}：{reading ? `${reading.value} ${reading.unit}` : !canReadSamples ? '无权查看读数' : monitoringUnavailable ? '读数待核对' : '尚未入库'}{reading && <small className="asset-code">{new Date(reading.observed_at_ms).toLocaleString()} · {reading.calibration_state === 'UNVERIFIED' ? '待核验' : Object.hasOwn(readingQualityText, reading.quality) ? readingQualityText[reading.quality] : '质量待核验'} · 采样配置版本{reading.config_revision}</small>}{oldBinding && <small className="form-error">旧绑定采样（{pointName(reading.point_id)}），不是当前目标绑定的新读数。</small>}<small className="asset-code">{state ? (readStatusText[state.status] ?? '状态待核对') : '尚未回报读取状态'}{state?.reported_at && ` · ${new Date(state.reported_at).toLocaleString()}`}</small></div> })}</td>
-        <td><button className="secondary" disabled={!canEdit || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑并同步</button></td>
+        <td><button className="secondary" disabled={!canEdit || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑此探头</button></td>
       </tr>)}</tbody></table></div>
       {configuration?.devices.length === 0 && <p>还没有通用采集配置。旧版盒子的固定程序不在这里自动迁移，首次安装通用程序前原采集保持不变。</p>}
       {canEdit && configuration && <details className="collection-hardware-maintenance" open={maintenanceOpen} onToggle={event => setMaintenanceOpen(event.currentTarget.open)}>
         <summary><span><strong>修改探头硬件地址</strong><small>仅在地址重复或需要更改探头地址时使用</small></span><span className="maintenance-disclosure">{maintenanceOpen ? '收起工具' : '展开改地址工具'}</span></summary>
-        {maintenanceOpen && <SensorAddressMaintenance gatewayId={gatewayId} configuration={configuration} ready={snapshot.binding_current && snapshot.sync_status === 'APPLIED' && snapshot.reported_revision === snapshot.desired_revision} onApplied={address => setEditing({ configuration, revision: snapshot.desired_revision, initialAddress: address })} />}
+        {maintenanceOpen && <SensorAddressMaintenance gatewayId={gatewayId} configuration={configuration} ready={snapshot.binding_current && snapshot.sync_status === 'APPLIED' && snapshot.reported_revision === snapshot.desired_revision} onApplied={(address, busId) => window.location.assign(addHref(address, busId))} />}
       </details>}
     </>}
     {editing && gateway && station?.id && <CollectionEditor edit={editing} gatewayId={gatewayId} stationId={station.id} models={models} points={points} metrics={metrics} preferredTemplateKey={preferredTemplateKey} onClose={() => setEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setEditing(null); setNotice('目标配置已保存，等待盒子同步。请核对设备实际版本和新采样时间。'); setRefresh(v => v + 1) }} />}
@@ -190,9 +200,10 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
 
 function InlineInstallation({ children }: { children: ReactNode; title: string; onClose: () => void }) { return <div className="onboarding-installation">{children}</div> }
 
-export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved, inline = false, checkpoint, onCheckpoint, fixedContext = false }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: (assetId: string) => void; inline?: boolean; checkpoint?: InstallationCheckpoint; onCheckpoint?: (value: InstallationCheckpoint) => void; fixedContext?: boolean }) {
+export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved, inline = false, checkpoint, onCheckpoint, fixedContext = false, probeGateway, onRefresh }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: (assetId: string) => void; inline?: boolean; checkpoint?: InstallationCheckpoint; onCheckpoint?: (value: InstallationCheckpoint) => void; fixedContext?: boolean; probeGateway?: Gateway; onRefresh?: () => void }) {
   const pondApi=useInstallationApi()
   const original = edit.device
+  const addOnly = inline && fixedContext && !original
   const preferred = models.find(model => templateKey(model.template) === preferredTemplateKey)
   const [modelKey, setModelKey] = useState(original ? templateKey(original.template) : preferred ? preferredTemplateKey : '')
   const [pointId, setPointId] = useState(checkpoint?.pointId ?? original?.point_id ?? edit.initialPointId ?? '')
@@ -210,11 +221,14 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
   const requestKey = useRef(checkpoint?.requestKey ?? key())
   const baseRevision = useRef(checkpoint?.preview ? checkpoint.revision : edit.revision)
   const lock = useRef(false)
+  const active = useRef(true)
+  useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   const template = models.find(m => templateKey(m.template) === modelKey)?.template ?? (original && templateKey(original.template) === modelKey ? original.template : undefined)
   const invalidated = () => { setPreview(null); setError(''); requestKey.current = key() }
   const checkpointCallback = useRef(onCheckpoint)
   checkpointCallback.current = onCheckpoint
-  useEffect(() => { checkpointCallback.current?.({ assetId: stableAsset.current, requestKey: requestKey.current, revision: baseRevision.current, pointId, newPoint, busId, address, interval, enabled, selected, preview }) }, [pointId, newPoint, busId, address, interval, enabled, selected, preview])
+  const remember = (plan: InstallationPreview | null) => checkpointCallback.current?.({ assetId: stableAsset.current, requestKey: requestKey.current, revision: baseRevision.current, pointId, newPoint, busId, address, interval, enabled, selected, preview: plan })
+  useEffect(() => { remember(preview) }, [pointId, newPoint, busId, address, interval, enabled, selected, preview])
   const createPoint = async () => {
     if (lock.current || !newPoint.trim()) return
     lock.current = true; setBusy(true); setError('')
@@ -223,53 +237,70 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
       setCreatedPoints(current => current.some(point => point.point_id === created.point_id) ? current : [...current, created]); setPointId(created.point_id); invalidated()
     } catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
   }
-  const buildPreview = async () => {
-    if (lock.current || !template || preview) return
+  const submit = async (publish: boolean) => {
+    if (lock.current || !template || (publish ? !preview && !addOnly : !!preview)) return
     lock.current = true; setBusy(true); setError('')
+    let writing = false
     try {
-      const targetPoint = pointId
-      if (!targetPoint || targetPoint === 'new' || !selected.length) throw new Error('point and channels required')
-      const mappingChanged = !!original && (original.point_id !== targetPoint || original.modbus_address !== address || original.bus_id !== busId || templateKey(original.template) !== templateKey(template))
-      const channels = template.outputs.map(output => {
-        const prior = original?.channels.find(c => c.channel_key === output.channel_key && original.template.outputs.find(o => o.channel_key === c.channel_key)?.metric_code === output.metric_code)
-        return { channel_id: prior?.channel_id ?? key(), channel_key: output.channel_key, binding_revision: prior ? prior.binding_revision + (mappingChanged ? 1 : 0) : 1, enabled: selected.includes(output.channel_key) }
-      })
-      const device: PhysicalSensor = { asset_id: stableAsset.current, point_id: targetPoint, bus_id: busId, modbus_address: address, interval_seconds: interval, enabled, template, channels }
-      const target = { ...edit.configuration, devices: original ? edit.configuration.devices.map(d => d.asset_id === original.asset_id ? device : d) : [...edit.configuration.devices, device] }
-      baseRevision.current = edit.revision
-      const result = await pondApi.mutate<{ added: string[]; changed: string[]; removed: string[] }>(`/gateways/${gatewayId}/configuration/preview`, 'POST', { desired: target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current + '-preview' })
-      setPreview({ target, ...result })
-    } catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
-  }
-  const save = async () => {
-    if (!preview || lock.current) return
-    lock.current = true; setBusy(true); setError('')
-    try { await pondApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: preview.target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current }); onSaved(stableAsset.current) }
-    catch (reason) {
+      let plan = preview
+      if (!plan) {
+        const mappingChanged = !!original && (original.point_id !== pointId || original.modbus_address !== address || original.bus_id !== busId || templateKey(original.template) !== templateKey(template))
+        const channels = template.outputs.map(output => {
+          const prior = original?.channels.find(c => c.channel_key === output.channel_key && original.template.outputs.find(o => o.channel_key === c.channel_key)?.metric_code === output.metric_code)
+          return { channel_id: prior?.channel_id ?? key(), channel_key: output.channel_key, binding_revision: prior ? prior.binding_revision + (mappingChanged ? 1 : 0) : 1, enabled: selected.includes(output.channel_key) }
+        })
+        const device: PhysicalSensor = { asset_id: stableAsset.current, point_id: pointId, bus_id: busId, modbus_address: address, interval_seconds: interval, enabled, template, channels }
+        const devices = original ? edit.configuration.devices.map(d => d.asset_id === original.asset_id ? device : d) : [...edit.configuration.devices, device]
+        const target = { ...edit.configuration, devices }
+        baseRevision.current = edit.revision
+        const diff = await pondApi.mutate<Omit<InstallationPreview, 'target'>>(`/gateways/${gatewayId}/configuration/preview`, 'POST', { desired: target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current + '-preview' })
+        if (!active.current) return
+        plan = { target, added: diff.added, changed: diff.changed, removed: diff.removed }
+        if (addOnly && !isProbeAddition(plan, stableAsset.current)) throw new Error('本次配置涉及已有探头，请刷新配置后核对。')
+        setPreview(plan)
+      }
+      if (addOnly && !isProbeAddition(plan, stableAsset.current)) { setPreview(null); throw new Error('本次配置涉及已有探头，请刷新配置后核对。') }
+      if (publish) {
+        if (addOnly) remember(plan)
+        writing = true
+        await pondApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', { desired: plan.target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current })
+        if (active.current) onSaved(stableAsset.current)
+      }
+    } catch (reason) {
+      if (!active.current) return
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
-      const admissionRejected = ['CONFIG_METRIC_STATION_MISMATCH', 'CONFIG_METRIC_UNAVAILABLE', 'CONFIG_METRIC_UNIT_MISMATCH'].includes(code)
-      setError(errorText(reason) + (admissionRejected ? '' : '结果不确定时请使用同一保存按钮重试，不要另建传感器。'))
+      const status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0
+      const rejected = (status >= 400 && status < 500 && status !== 408 && code !== 'IDEMPOTENCY_CONFLICT') || code === 'CONFIG_VERSION_CONFLICT' || code.startsWith('CONFIG_METRIC_')
+      if (addOnly && writing && rejected) { setPreview(null); requestKey.current = key() }
+      setError(errorText(reason) + (writing && !rejected ? '请核对本次保存结果。' : ''))
     }
-    finally { lock.current = false; setBusy(false) }
+    finally { lock.current = false; if (active.current) setBusy(false) }
   }
   const Wrapper = inline ? InlineInstallation : AssetDialog
   const addressConflict = enabled && edit.configuration.devices.some(d => d.enabled && d.asset_id !== original?.asset_id && d.bus_id === busId && d.modbus_address === address)
   const blocker = !template ? '先选择已发布型号。' : !pointId || pointId === 'new' || (fixedContext && !points.some(p => p.point_id === pointId)) ? '先选择安装测点，或填写名称并创建测点档案。' : !edit.configuration.buses.some(b => b.bus_id === busId) ? '总线配置已变化，请重新核对安装信息。' : !selected.length ? '至少选择一个采集指标。' : !Number.isInteger(address) || address < 1 || address > 247 ? '填写 1–247 的实际通信地址。' : addressConflict ? '该总线地址已被另一只探头配置占用；请核对实际地址，必要时使用单探头改地址工具。' : !Number.isInteger(interval) || interval < 10 || interval > 86400 ? '采样周期应为 10–86400 秒。' : ''
+  const sampling = <><label>采样周期（秒）<input type="number" min={10} max={86400} value={interval} onChange={e => setInterval(Number(e.target.value))} /></label>
+    <label className="confirm-line"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />启用采集</label>
+    <fieldset><legend>采集指标</legend>{template?.outputs.map(output => <label key={output.channel_key} className="confirm-line"><input type="checkbox" checked={selected.includes(output.channel_key)} onChange={e => setSelected(current => e.target.checked ? [...current, output.channel_key] : current.filter(v => v !== output.channel_key))} />{metrics.find(m => Number(m.code) === output.metric_code)?.name ?? `指标 ${output.metric_code}`}（{output.unit}）</label>)}</fieldset></>
+  const block = template?.blocks.find(b => b.count <= 16 && template.outputs.some(o => o.block_id === b.block_id && selected.includes(o.channel_key)))
   return <Wrapper title={original ? '编辑采集配置' : '新增实体传感器'} onClose={() => { if (!busy) onClose() }}>
-    <p className="boundary-note">一个探头可以有多个指标。这里只改变盒子的读取配置，不修改传感器内部地址。</p>
-    <fieldset disabled={busy} className="collection-fields" onChange={invalidated}>
+    {!addOnly && <p className="boundary-note">这里设置盒子读取的地址。改写探头硬件地址请使用维护工具。</p>}
+    <fieldset disabled={busy || addOnly && !!preview} className="collection-fields" onChange={invalidated}>
       {!fixedContext && <><label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · v{m.template.version}</option>)}</select></label>
       <label>安装测点<select value={pointId} onChange={e => setPointId(e.target.value)}><option value="">请选择测点</option>{[...points, ...createdPoints.filter(p => !points.some(old => old.point_id === p.point_id))].map(p => <option key={p.point_id} value={p.point_id}>{p.name}</option>)}{original && !points.some(p => p.point_id === original.point_id) && <option value={original.point_id}>原测点（{original.point_id}）</option>}<option value="new">新建测点</option></select></label></>}
       {pointId === 'new' && <><label>新测点名称<input maxLength={120} value={newPoint} onChange={e => setNewPoint(e.target.value)} placeholder="例如：一号棚东侧" /></label><p className="help">测点是独立档案，创建后可以重复使用；不会开始采集。</p><button className="secondary" type="button" disabled={busy || !newPoint.trim()} onClick={() => { void createPoint() }}>创建测点档案</button></>}
       {!fixedContext && <><label>RS485 总线<select value={busId} onChange={e => setBusId(e.target.value)}>{edit.configuration.buses.map(bus => <option key={bus.bus_id} value={bus.bus_id}>{bus.bus_id} · {bus.baudrate} / 8{bus.parity}{bus.stop_bits}</option>)}</select></label>
       <label>传感器实际地址<input type="number" min={1} max={247} value={address} onChange={e => setAddress(Number(e.target.value))} /></label></>}
-      <label>采样周期（秒）<input type="number" min={10} max={86400} value={interval} onChange={e => setInterval(Number(e.target.value))} /></label>
-      <label className="confirm-line"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />启用此实体的采集</label>
-      <fieldset><legend>采集指标</legend>{template?.outputs.map(output => <label key={output.channel_key} className="confirm-line"><input type="checkbox" checked={selected.includes(output.channel_key)} onChange={e => setSelected(current => e.target.checked ? [...current, output.channel_key] : current.filter(v => v !== output.channel_key))} />{metrics.find(m => Number(m.code) === output.metric_code)?.name ?? `指标 ${output.metric_code}`}（{output.unit}）</label>)}</fieldset>
+      {addOnly ? <details className="onboarding-advanced"><summary>采样设置　{interval} 秒 · {selected.length} 项指标</summary><div className="collection-fields">{sampling}</div></details> : sampling}
     </fieldset>
-    {error && <p role="alert" className="form-error">{error}</p>}
-    {preview && <div className="boundary-note"><strong>变更核对</strong><p>新增 {preview.added.length} 台，修改 {preview.changed.length} 台，移除 {preview.removed.length} 台。</p><p>目标基于版本 {edit.revision}。设备离线时会等待联网；配置保存不代表探头已读取成功。</p></div>}
-    {blocker && <p className="help" role="status">下一步：{blocker}</p>}
-    <div className="mutation-footer"><button className="secondary" disabled={busy} onClick={onClose}>{inline ? '返回型号选择' : '取消'}</button><button className={inline ? 'primary' : 'secondary'} disabled={busy || !!blocker || !!preview} onClick={() => { void buildPreview() }}>{busy ? '检查变更中…' : '检查变更'}</button><button className="primary" disabled={busy || !preview || !!blocker} onClick={() => { void save() }}>{busy ? '保存并同步中…' : '保存并同步'}</button></div>
+    {addOnly && !preview && probeGateway && block && template && <SensorReadProbe block={block} gateways={[probeGateway]} candidate={template} metrics={metrics} connection={{ gatewayId, busId, address }} disabledReason={busy ? '正在保存采集配置。' : addressConflict ? '该地址已用于另一只探头。' : undefined} />}
+    {error && <div role="alert" className="form-error">{error}{addOnly && !preview && onRefresh && <button type="button" className="text-button" onClick={onRefresh}>刷新配置</button>}</div>}
+    {preview && !addOnly && <div className="boundary-note"><strong>变更核对</strong><p>新增 {preview.added.length} 台，修改 {preview.changed.length} 台，移除 {preview.removed.length} 台。</p><p>目标基于版本 {edit.revision}。</p></div>}
+    {blocker && !(addOnly && preview) && <p className="help" role="status">{blocker}</p>}
+    <div className="mutation-footer onboarding-actions">
+      <button className="secondary" disabled={busy || addOnly && !!preview} onClick={onClose}>{addOnly ? '返回安装资料' : '取消'}</button>
+      {!addOnly && <button className="secondary" disabled={busy || !!blocker || !!preview} onClick={() => { void submit(false) }}>检查变更</button>}
+      <button className="primary" disabled={busy || (!addOnly && !preview) || !!blocker && !(addOnly && preview)} onClick={() => { void submit(true) }}>{busy ? '正在保存…' : addOnly ? preview ? '核对本次保存' : '新增并下发' : '保存并同步'}</button>
+    </div>
   </Wrapper>
 }

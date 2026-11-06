@@ -1,6 +1,6 @@
 import {renderPond as render} from './test/pondScope'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import SensorConfigurationWorkspace, { type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
+import SensorConfigurationWorkspace, { CollectionEditor, type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -13,11 +13,9 @@ beforeEach(() => {
   read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('configuration') ? state : path.includes('sensor-model') ? { published: [{ organization_id: 'org-1', model_name: '土壤温湿度探头', template }] } : path.includes('measurement-points') ? points : []))
   mutate.mockReset().mockResolvedValue({ added: ['asset-1'], changed: [], removed: [] })
 })
-async function openEditor(roles = ['PLATFORM_SUPER_ADMIN']) {
-  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={roles} />)
-  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
-  const button = await screen.findByRole('button', { name: '新增传感器' })
-  if (roles[0] !== 'VIEWER') fireEvent.click(button)
+function openEditor(onSaved = vi.fn()) {
+  render(<CollectionEditor edit={{ configuration: { node_id: 'node-1', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }, revision: 0 }} gatewayId={gateway.id!} stationId={station.id!} models={[{ organization_id: 'org-1', model_name: '土壤温湿度探头', template }]} points={points} metrics={[]} preferredTemplateKey="" onClose={() => {}} onSaved={onSaved} />)
+  return onSaved
 }
 async function fill() {
   fireEvent.change(screen.getByLabelText('已发布型号'), { target: { value: 'soil:1' } })
@@ -47,27 +45,31 @@ it('采集列表优先显示，硬件改地址默认收起且展开也不会自�
   expect(screen.queryByLabelText('改地址规则（支持的型号）')).not.toBeInTheDocument()
 })
 it('按实体创建多个通道，不要求用户写JSON，保存不假称设备已生效', async () => {
-  await openEditor(); await fill()
+  const saved = openEditor(); await fill()
   fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
-  await screen.findByText(/目标配置已保存，等待盒子同步/)
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
   const save = mutate.mock.calls.find(call => call[0] === '/gateways/gateway-1/configuration')!
   expect(save[2].desired.devices).toHaveLength(1)
   expect(save[2].desired.devices[0].channels).toHaveLength(2)
   expect(save[2].expected_revision).toBe(0)
-  expect(screen.getByText('尚未回报')).toBeInTheDocument()
+  expect(saved).toHaveBeenCalledWith(save[2].desired.devices[0].asset_id)
 })
-it('从模板发布跳转后预选同一型号，但仍须选择盒子测点并核对变更', async () => {
+it('配置页把新增导向独立接入页并带入盒子和刚发布的型号', async () => {
   render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']} preferredTemplateKey="soil:1" />)
-  expect(screen.getByRole('status')).toHaveTextContent('选择盒子、测点和实际地址')
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
-  fireEvent.click(await screen.findByRole('button', { name: '新增并选择刚发布的型号' }))
-  expect(screen.getByLabelText('已发布型号')).toHaveValue('soil:1')
-  expect(screen.getByRole('button', { name: '保存并同步' })).toBeDisabled()
+  const link = await screen.findByRole('link', { name: '接入刚发布的型号' })
+  const url = new URL((link as HTMLAnchorElement).href)
+  expect(url.pathname).toBe('/sensor-onboarding')
+  expect(url.searchParams.get('gateway_id')).toBe(gateway.id)
+  expect(url.searchParams.get('template')).toBe('soil:1')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(mutate).not.toHaveBeenCalled()
 })
 it('查看者不能新增或编辑配置', async () => {
-  await openEditor(['VIEWER'])
-  expect(screen.getByRole('button', { name: '新增传感器' })).toBeDisabled()
+  render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['VIEWER']} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: gateway.id } })
+  await screen.findByText('后台目标版本')
+  expect(screen.queryByRole('link', { name: '新增传感器' })).not.toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 it('保存结果未知时重试同一个幂等键，字段改动使预览失效', async () => {

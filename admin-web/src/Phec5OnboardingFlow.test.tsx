@@ -62,7 +62,7 @@ it('an operator onboards all five PHEC5 values using only the backend UI, with K
       published = [{ organization_id: 'test-org', manufacturer: draft.manufacturer, model_name: draft.model_name, template: draft.candidate! }]
       return { template_id: draft.template_id, version: 1 }
     }
-    if (path.endsWith('/configuration/preview')) return { added: ['new'], changed: [], removed: [] }
+    if (path.endsWith('/configuration/preview')) return { added: [(body.desired as CollectionConfig).devices.at(-1)!.asset_id], changed: [], removed: [] }
     if (path.endsWith('/configuration')) {
       const target = body.desired as CollectionConfig
       expect(target.buses).toEqual(config.buses)
@@ -78,8 +78,10 @@ it('an operator onboards all five PHEC5 values using only the backend UI, with K
   const props = { station, gateways: [gateway], roles: ['STATION_OPERATOR'], metrics: phec5Metrics, accountId: 'qa-operator' }
   const view = render(<SensorOnboardingWorkspace {...props} />)
   fireEvent.change(await screen.findByLabelText('安装测点'), { target: { value: 'qa-point' } })
-  fireEvent.change(screen.getByLabelText('传感器实际地址'), { target: { value: '9' } })
-  fireEvent.click(screen.getByRole('button', { name: '下一步：选择型号或说明书' }))
+  fireEvent.change(screen.getByLabelText('探头实际地址'), { target: { value: '9' } })
+  const tools = screen.getByText('找不到型号？添加型号资料').closest('details')!
+  tools.open = true
+  fireEvent(tools, new Event('toggle'))
   fireEvent.change(await screen.findByLabelText('选择说明书文件'), { target: { files: [new File(['LOCAL_QA_ONLY'], 'PHEC5-test.pdf', { type: 'application/pdf' })] } })
   fireEvent.click(screen.getByRole('button', { name: '上传并解析说明书' }))
   fireEvent.change(await screen.findByLabelText('水体电导率实物量程'), { target: { value: '1-2000' } })
@@ -93,9 +95,7 @@ it('an operator onboards all five PHEC5 values using only the backend UI, with K
   await waitFor(() => expect(screen.getByLabelText(/我已核对原文、地址/)).toBeEnabled())
   fireEvent.click(screen.getByLabelText(/我已核对原文、地址/))
   fireEvent.click(screen.getByRole('button', { name: '确认并发布模板' }))
-  fireEvent.click(await screen.findByRole('button', { name: '检查变更' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '保存并同步' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
+  fireEvent.click(await screen.findByRole('button', { name: '新增并下发' }))
   await screen.findByText(/等待设备确认：目标 12/)
   const writes = calls.filter(c => c.method !== 'GET').length
   view.unmount(); render(<SensorOnboardingWorkspace {...props} />)

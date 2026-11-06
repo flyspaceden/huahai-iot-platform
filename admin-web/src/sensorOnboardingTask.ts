@@ -6,7 +6,7 @@ export type OnboardingTask = Connection & {
   step: number; draftId: string; modelKey: string; pointId: string; newPoint: string
   pointRequestKey: string; assetId: string; installation?: InstallationCheckpoint; document?: DocumentCheckpoint
 }
-export const emptyTask = (gatewayId = ''): OnboardingTask => ({ step: 0, gatewayId, busId: '', address: 1,
+export const emptyTask = (gatewayId = ''): OnboardingTask => ({ step: 0, gatewayId, busId: '', address: 0,
   pointId: '', newPoint: '', draftId: '', modelKey: '', assetId: '', pointRequestKey: crypto.randomUUID() })
 const bounded = (value: unknown, max = 200): value is string => typeof value === 'string' && value.length <= max
 
@@ -21,7 +21,7 @@ export function restoreTask(key: string | undefined): OnboardingTask | undefined
     if (!raw || raw.length > 200000) return
     const { task, at } = JSON.parse(raw)
     if (!Number.isFinite(at) || Date.now() - at > 7 * 86400000 || at > Date.now() + 30000 || !task || ![0, 1, 2, 3].includes(task.step)) return
-    if (!['gatewayId', 'busId', 'draftId', 'modelKey', 'pointId', 'newPoint', 'assetId', 'pointRequestKey'].every(k => bounded(task[k])) || !Number.isInteger(task.address) || task.address < 1 || task.address > 247) return
+    if (!['gatewayId', 'busId', 'draftId', 'modelKey', 'pointId', 'newPoint', 'assetId', 'pointRequestKey'].every(k => bounded(task[k])) || !Number.isInteger(task.address) || task.address < (task.step < 2 ? 0 : 1) || task.address > 247) return
     const doc = task.document
     if (doc && (!bounded(doc.organizationId) || !Array.isArray(doc.ids) || doc.ids.length > 9 || !doc.ids.every((v: unknown) => bounded(v)) || !['parseKeys', 'extractionKeys'].every(k => Array.isArray(doc[k]) && doc[k].length <= 32 && doc[k].every((pair: unknown) => Array.isArray(pair) && pair.length === 2 && pair.every(v => bounded(v)))))) return
     const install = task.installation

@@ -6,38 +6,76 @@ import type {Gateway,Station} from './types'
 import {initialComplete,initialFailureCode,initialFailureText,initialModelKey,initialReadinessText,initialSyncText,initialUncertain,parseCreatedInitialPoint,parseInitialJob,parseInitialOptions,parseInitialPage,parseInitialPreview,parseInitialSaved,parseOwnInitialPage,sameInitialDevice,type InitialUnitScope,type InitialJob,type InitialOptions,type InitialPage,type InitialPoint,type InitialPreview,type InitialRequest,type InitialScope} from './sensorInitialization'
 import './sensor-onboarding.css'
 
-type Props={station?:Station;gateways:Gateway[];onInventory?:()=>void}
-export default function SensorInitialOnboarding({station,gateways,onInventory}:Props){
- const pond=useAdminPond(),permission=usePermissionCheck(),[gatewayId,setGatewayId]=useState(()=>new URLSearchParams(window.location.search).get('gateway_id')??''),[locked,setLocked]=useState(false),[view,setView]=useState<'new'|'history'>('new')
- const choices=gateways.filter(g=>g.id&&g.stationCode===station?.code),gateway=choices.find(g=>g.id===gatewayId)
+type Props={station?:Station;gateways:Gateway[];accountId?:string;onInventory?:()=>void}
+type WriteAction='point'|'create'|'save'
+type Attempt={path:string;body:string;key:string}
+type Recovery={scope:InitialScope;action:WriteAction;attempt:Attempt;form:{modelKey:string;name:string;pointId:string;pointName:string;busId:string;address:string;interval:string;channels:string[]};job:InitialJob|null;preview:InitialPreview|null}
+const storageFailure='无法保存本次接入恢复记录，请保持此页面并重试'
+function readRecovery(key:string|undefined,scope:InitialUnitScope):Recovery|null{
+ if(!key)return null
+ const raw=sessionStorage.getItem(key);if(!raw)return null
+ if(raw.length>200000)throw new Error('INVALID_RECOVERY')
+ const value=JSON.parse(raw) as Recovery,form=value?.form,attempt=value?.attempt
+ if(!value?.scope||(['organization_id','station_id','unit_id'] as const).some(part=>value.scope[part]!==scope[part])||typeof value.scope.gateway_id!=='string'||!['point','create','save'].includes(value.action)||!form||!['modelKey','name','pointId','pointName','busId','address','interval'].every(part=>typeof form[part as keyof typeof form]==='string')||!Array.isArray(form.channels)||!form.channels.every(item=>typeof item==='string')||!attempt||typeof attempt.path!=='string'||typeof attempt.body!=='string'||typeof attempt.key!=='string'||!attempt.key)throw new Error('INVALID_RECOVERY')
+ const body=JSON.parse(attempt.body)
+ if(!body||body.unit_id!==scope.unit_id)throw new Error('INVALID_RECOVERY')
+ if(value.action==='save'){
+  value.job=parseInitialJob(value.job,value.scope);value.preview=parseInitialPreview(value.preview,value.scope,value.job,body)
+  if(attempt.path!=='/sensor-initializations/'+encodeURIComponent(value.job.initialization_id)+'/save')throw new Error('INVALID_RECOVERY')
+ }else if(value.job!==null||value.preview!==null||value.action==='point'&&(attempt.path!=='/measurement-points'||body.station_id!==scope.station_id)||value.action==='create'&&(attempt.path!=='/sensor-initializations'||body.gateway_id!==value.scope.gateway_id))throw new Error('INVALID_RECOVERY')
+ return value
+}
+export default function SensorInitialOnboarding(props:Props){
+ const pond=useAdminPond()
+ return <InitialWorkspace key={[props.accountId,props.station?.organizationId,props.station?.id,pond?.unit?.unit_id,pond?.scopeKey].join(':')} {...props}/>
+}
+function InitialWorkspace({station,gateways,accountId,onInventory}:Props){
+ const pond=useAdminPond(),permission=usePermissionCheck()
+ const storageKey=accountId&&station?.organizationId&&station.id&&pond?.unit?`hh-sensor-initial:v1:${encodeURIComponent(accountId)}:${station.organizationId}:${station.id}:${pond.unit.unit_id}`:undefined
+ const [recovery,setRecovery]=useState(()=>{try{return {value:readRecovery(storageKey,{organization_id:station?.organizationId??'',station_id:station?.id??'',unit_id:pond?.unit?.unit_id??''}),error:''}}catch{return {value:null,error:'本次接入恢复记录无法读取，请联系管理员核对'}}})
+ const [gatewayId,setGatewayId]=useState(()=>recovery.value?.scope.gateway_id??new URLSearchParams(window.location.search).get('gateway_id')??''),[locked,setLocked]=useState(false),[view,setView]=useState<'new'|'history'>('new')
+ const choices=gateways.filter(g=>g.id&&g.stationCode===station?.code),gateway=choices.find(g=>g.id===(gatewayId||(choices.length===1?choices[0].id:'')))
  const canCreate=permission('/sensor-initializations','POST',false)
  return <section className="page-section collection-workspace sensor-onboarding">
   <header className="page-title"><div><h1>接入新传感器</h1><p>{station?.name} · {pond?.unit?.name??'请选择塘口'}</p></div>{onInventory&&permission('/sensors')&&<button className="secondary" onClick={onInventory}>查看已有传感器</button>}</header>
   {!pond?.unit?<p className="boundary-note">请先选择塘口</p>:!canCreate?<p role="alert">当前账号不能读取或新增接入任务</p>:<>
    <div className="onboarding-tabs" role="tablist" aria-label="新探头与接入记录"><button role="tab" aria-selected={view==='new'} disabled={locked} onClick={()=>setView('new')}>新增探头</button><button role="tab" aria-selected={view==='history'} disabled={locked} onClick={()=>setView('history')}>本塘接入记录</button></div>
    {view==='history'&&station?.id&&station.organizationId?<InitialHistory key={pond.scopeKey+':history'} scope={{organization_id:station.organizationId,station_id:station.id,unit_id:pond.unit.unit_id}}/>:<>
-    <label className="onboarding-gateway">探头连接的盒子<select value={gateway?.id??''} disabled={locked} onChange={event=>setGatewayId(event.target.value)}><option value="">请选择盒子</option>{choices.map(item=><option key={item.id} value={item.id}>{item.name||item.code}</option>)}</select></label>
-    {!choices.length&&<p className="boundary-note">本塘尚无已登记盒子</p>}
-    {gateway&&station?.id&&station.organizationId?<InitialTask key={pond.scopeKey+':'+gateway.id} scope={{organization_id:station.organizationId,station_id:station.id,unit_id:pond.unit.unit_id,gateway_id:gateway.id!}} onLock={setLocked}/>:choices.length>0&&<p className="boundary-note">请选择本塘的盒子，再填写新探头</p>}
+    <label className="onboarding-gateway">探头连接的盒子<select value={gateway?.id??''} disabled={locked||recovery.value!==null} onChange={event=>setGatewayId(event.target.value)}><option value="">请选择盒子</option>{choices.map(item=><option key={item.id} value={item.id}>{item.name||item.code}</option>)}</select></label>
+    {!choices.length&&<p className="boundary-note">本塘尚无已登记盒子</p>}{recovery.value&&!gateway&&<p role="alert">待确认任务的盒子已不在本塘，请联系管理员核对</p>}
+    {recovery.error?<p role="alert">{recovery.error}</p>:gateway&&station?.id&&station.organizationId?<InitialTask key={pond.scopeKey+':'+gateway.id} storageKey={storageKey} recovery={recovery.value} onPending={value=>setRecovery({value,error:''})} onRecovered={()=>setRecovery({value:null,error:''})} scope={{organization_id:station.organizationId,station_id:station.id,unit_id:pond.unit.unit_id,gateway_id:gateway.id!}} onLock={setLocked}/>:choices.length>0&&<p className="boundary-note">请选择本塘的盒子，再填写新探头</p>}
    </>}
   </>}
  </section>
 }
-const steps=['选择型号','确定位置','设置采样','核对设备同步']
+const defaultInterval=(options:InitialOptions|null)=>String(options?Math.max(options.limits.min_interval_seconds,Math.min(30,options.limits.max_interval_seconds)):30)
 const phaseText=(job:InitialJob)=>initialComplete(job)?'首次接入完成':job.phase==='DRAFT'?'待设置采样':'尚未完成'
-function InitialTask({scope,onLock}:{scope:InitialScope;onLock:(value:boolean)=>void}){
+function InitialTask({scope,onLock,storageKey,recovery,onPending,onRecovered}:{scope:InitialScope;onLock:(value:boolean)=>void;storageKey:string|undefined;recovery:Recovery|null;onPending:(value:Recovery)=>void;onRecovered:()=>void}){
  const pondApi=usePondApi(),identity=useMemo(()=>JSON.stringify(scope),[scope.organization_id,scope.station_id,scope.unit_id,scope.gateway_id])
  const [options,setOptions]=useState<InitialOptions|null>(null),[page,setPage]=useState<InitialPage|null>(null),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
- const [step,setStep]=useState(0),[modelKey,setModelKey]=useState(''),[name,setName]=useState(''),[pointId,setPointId]=useState(''),[pointName,setPointName]=useState(''),[createdPoints,setCreatedPoints]=useState<InitialPoint[]>([])
- const [job,setJob]=useState<InitialJob|null>(null),[busId,setBusId]=useState(''),[address,setAddress]=useState(''),[interval,setInterval]=useState(''),[channels,setChannels]=useState<string[]>([]),[preview,setPreview]=useState<InitialPreview|null>(null),[statusUnavailable,setStatusUnavailable]=useState(false),[notice,setNotice]=useState('')
- const [uncertain,setUncertain]=useState<'point'|'create'|'save'|null>(null)
- const alive=useRef(true),locked=useRef(false),loads=useRef(0),jobReads=useRef(0),attempts=useRef(new Map<string,{path:string;body:string;key:string}>()),currentJob=useRef(job);currentJob.current=job
+ const [modelKey,setModelKey]=useState(recovery?.form.modelKey??''),[name,setName]=useState(recovery?.form.name??''),[pointId,setPointId]=useState(recovery?.form.pointId??''),[pointName,setPointName]=useState(recovery?.form.pointName??''),[createdPoints,setCreatedPoints]=useState<InitialPoint[]>([])
+ const [job,setJob]=useState<InitialJob|null>(recovery?.job??null),[busId,setBusId]=useState(recovery?.form.busId??''),[address,setAddress]=useState(recovery?.form.address??''),[interval,setInterval]=useState(recovery?.form.interval??''),[channels,setChannels]=useState<string[]>(recovery?.form.channels??[]),[preview,setPreview]=useState<InitialPreview|null>(recovery?.preview??null),[statusUnavailable,setStatusUnavailable]=useState(false),[notice,setNotice]=useState('')
+ const [uncertain,setUncertain]=useState<WriteAction|null>(recovery?.action??null),[storageWarning,setStorageWarning]=useState('')
+ const alive=useRef(true),locked=useRef(false),loads=useRef(0),jobReads=useRef(0),attempts=useRef(new Map<string,Attempt>(recovery?[[recovery.action,recovery.attempt]]:[])),currentJob=useRef(job);currentJob.current=job
  const model=options?.models.find(item=>initialModelKey(item)===modelKey),points=[...(options?.points??[]),...createdPoints.filter(item=>!options?.points.some(point=>point.point_id===item.point_id))]
+ const chosenModel=job?.model??model,defaultName=[pointId==='new'?pointName.trim():points.find(item=>item.point_id===pointId)?.name,model?.model_name].filter(Boolean).join(' · ').slice(0,120)
  const canWrite=pondApi.context?.canWrite===true,canStart=canWrite&&options?.can_create===true&&options.readiness.state==='READY'
  const canEdit=canWrite&&job?.can_edit===true&&!job.read_only
  const listPath='/sensor-initializations?'+new URLSearchParams({gateway_id:scope.gateway_id,limit:'100'})
  const assertCurrent=()=>{pondApi.assert();if(!alive.current)throw new Error('POND_CONTEXT_CHANGED')}
- const command=async(path:string,body:Record<string,unknown>,action:string)=>{const encoded=JSON.stringify(body),prior=attempts.current.get(action);if(!prior||prior.path!==path||prior.body!==encoded)attempts.current.set(action,{path,body:encoded,key:crypto.randomUUID()});const value=await pondApi.mutate<unknown>(path,'POST',body,{idempotencyKey:attempts.current.get(action)!.key});assertCurrent();return value}
+ const clearRecovery=()=>{if(storageKey)try{sessionStorage.removeItem(storageKey);setStorageWarning('')}catch{setStorageWarning('结果已确认，但恢复记录尚未清理，请保持此页面')};onRecovered()}
+ const command=async(path:string,body:Record<string,unknown>,action:WriteAction|'preview',proof?:{job:InitialJob;preview:InitialPreview})=>{
+  assertCurrent();pondApi.assert(true)
+  const encoded=JSON.stringify(body),prior=attempts.current.get(action)
+  if(uncertain===action&&prior&&(prior.path!==path||prior.body!==encoded))throw new Error('SENSOR_INITIAL_RESPONSE_INVALID')
+  if(!prior||prior.path!==path||prior.body!==encoded)attempts.current.set(action,{path,body:encoded,key:crypto.randomUUID()})
+  const attempt=attempts.current.get(action)!
+  if(action!=='preview'){
+   const record:Recovery={scope,action,attempt,form:{modelKey,name:action==='create'?String(body.name):name||defaultName,pointId:action==='create'?String(body.point_id):pointId,pointName,busId,address,interval,channels},job:proof?.job??null,preview:proof?.preview??null}
+   try{if(!storageKey)throw new Error();sessionStorage.setItem(storageKey,JSON.stringify(record));onPending(record)}catch{throw new Error('SENSOR_INITIAL_STORAGE_UNAVAILABLE')}
+  }
+  const value=await pondApi.mutate<unknown>(path,'POST',body,{idempotencyKey:attempt.key});assertCurrent();return value
+ }
  // 整页刷新和轮询共用任务读取代际，禁止同版本旧ACK倒灌。
  const load=async()=>{
   const ticket=++loads.current,jobTicket=++jobReads.current,prior=currentJob.current;setLoading(true);setLoadError('');setOptions(null)
@@ -45,50 +83,79 @@ function InitialTask({scope,onLock}:{scope:InitialScope;onLock:(value:boolean)=>
    const [rawOptions,rawPage,rawJob]=await Promise.all([pondApi.read<unknown>('/sensor-initialization-options?'+new URLSearchParams({gateway_id:scope.gateway_id})),pondApi.read<unknown>(listPath),prior?pondApi.read<unknown>('/sensor-initializations/'+encodeURIComponent(prior.initialization_id)):Promise.resolve(null)])
    assertCurrent();const next=parseInitialOptions(rawOptions,scope),jobs=parseInitialPage(rawPage,scope),fresh=rawJob===null?null:parseInitialJob(rawJob,scope)
    if(fresh&&prior&&(fresh.initialization_id!==prior.initialization_id||fresh.asset_id!==prior.asset_id||fresh.version<prior.version))throw new Error('SENSOR_INITIAL_RESPONSE_INVALID')
-   if(ticket===loads.current){setOptions(next);setPage(jobs);if(fresh&&jobTicket===jobReads.current&&currentJob.current?.initialization_id===prior?.initialization_id)restore(fresh,true)}
+   if(ticket===loads.current){setOptions(next);setPage(jobs);setBusId(value=>value||(next.buses.length===1?next.buses[0].bus_id:''));setInterval(value=>value||defaultInterval(next));if(fresh&&!uncertain&&jobTicket===jobReads.current&&currentJob.current?.initialization_id===prior?.initialization_id)restore(fresh,true)}
   }catch(reason){if(alive.current&&ticket===loads.current){setOptions(null);setPage(null);setLoadError(initialFailureText(reason))}}
   finally{if(alive.current&&ticket===loads.current)setLoading(false)}
  }
  useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;loads.current++;jobReads.current++;attempts.current.clear();onLock(false)}},[identity])
  useEffect(()=>{onLock(busy||uncertain!==null)},[busy,uncertain,onLock])
- const restore=(value:InitialJob,keepInputs=false)=>{jobReads.current++;setJob(value);currentJob.current=value;setStep(value.phase==='DRAFT'?2:3);setPreview(null);setStatusUnavailable(false);setNotice('');if(!(keepInputs&&(value.phase==='DRAFT'||value.can_edit&&!value.read_only))){setBusId(value.new_device_config?.bus_id??'');setAddress(value.new_device_config?String(value.new_device_config.modbus_address):'');setInterval(value.new_device_config?String(value.new_device_config.interval_seconds):'');setChannels(value.new_device_config?.enabled_channel_keys??value.model.outputs.map(item=>item.channel_key))}setError('')}
+ const restore=(value:InitialJob,keepInputs=false)=>{jobReads.current++;setJob(value);currentJob.current=value;setPreview(null);setStatusUnavailable(false);setNotice('');if(!(keepInputs&&(value.phase==='DRAFT'||value.can_edit&&!value.read_only))){setBusId(value.new_device_config?.bus_id??(options?.buses.length===1?options.buses[0].bus_id:''));setAddress(value.new_device_config?String(value.new_device_config.modbus_address):'');setInterval(value.new_device_config?String(value.new_device_config.interval_seconds):defaultInterval(options));setChannels(value.new_device_config?.enabled_channel_keys??value.model.outputs.map(item=>item.channel_key))}setError('')}
  const open=async(value:InitialJob)=>{if(locked.current||uncertain)return;locked.current=true;setBusy(true);setError('');const ticket=++jobReads.current;try{const next=parseInitialJob(await pondApi.read<unknown>('/sensor-initializations/'+encodeURIComponent(value.initialization_id)),scope);assertCurrent();if(ticket!==jobReads.current)return;if(next.initialization_id!==value.initialization_id)throw new Error('SENSOR_INITIAL_RESPONSE_INVALID');restore(next)}catch(reason){if(alive.current)setError(initialFailureText(reason))}finally{locked.current=false;if(alive.current)setBusy(false)}}
  const refreshJob=async()=>{const prior=currentJob.current;if(!prior)return;const ticket=++jobReads.current;try{const next=parseInitialJob(await pondApi.read<unknown>('/sensor-initializations/'+encodeURIComponent(prior.initialization_id)),scope);assertCurrent();if(next.initialization_id!==prior.initialization_id||next.asset_id!==prior.asset_id||next.version<prior.version)throw new Error('SENSOR_INITIAL_RESPONSE_INVALID');if(ticket===jobReads.current&&currentJob.current?.initialization_id===prior.initialization_id){setJob(next);currentJob.current=next;setStatusUnavailable(false)}}catch(reason){if(alive.current&&ticket===jobReads.current&&currentJob.current?.initialization_id===prior.initialization_id){setStatusUnavailable(true);setError(initialFailureText(reason))}}}
- useEffect(()=>{if(job?.phase!=='CONFIGURED')return;let inFlight=false;const timer=window.setInterval(()=>{if(!inFlight&&!locked.current){inFlight=true;void refreshJob().finally(()=>{inFlight=false})}},10000);return()=>clearInterval(timer)},[job?.initialization_id,job?.phase])
- const run=async(action:'point'|'create'|'preview'|'save',work:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;setBusy(true);setError('');try{pondApi.assert(true);await work();if(alive.current)setUncertain(null)}catch(reason){if(alive.current){setError(initialFailureText(reason));if(action!=='preview'&&initialUncertain(reason))setUncertain(action);if(action==='preview'||action==='save'&&!initialUncertain(reason))setPreview(null)}}finally{locked.current=false;if(alive.current)setBusy(false)}}
- const createPoint=()=>void run('point',async()=>{const value=await command('/measurement-points',{station_id:scope.station_id,unit_id:scope.unit_id,name:pointName.trim()},'point'),created=parseCreatedInitialPoint(value,scope,pointName.trim());setCreatedPoints(old=>old.some(item=>item.point_id===created.point_id)?old:[...old,created]);setPointId(created.point_id);attempts.current.delete('point')})
- const create=()=>{if(!model||!points.some(item=>item.point_id===pointId)||!name.trim()||!canStart)return;void run('create',async()=>{const body={unit_id:scope.unit_id,gateway_id:scope.gateway_id,point_id:pointId,name:name.trim(),template_id:model.template_id,template_version:model.version},value=parseInitialJob(await command('/sensor-initializations',body,'create'),scope);if(value.point.point_id!==body.point_id||value.name!==body.name||initialModelKey(value.model)!==initialModelKey(model))throw new Error('SENSOR_INITIAL_RESPONSE_INVALID');restore(value);setPage(old=>old?{...old,items:[value,...old.items.filter(item=>item.initialization_id!==value.initialization_id)]}:null)})}
+ useEffect(()=>{if(job?.phase!=='CONFIGURED'||uncertain)return;let inFlight=false;const timer=window.setInterval(()=>{if(!inFlight&&!locked.current){inFlight=true;void refreshJob().finally(()=>{inFlight=false})}},10000);return()=>clearInterval(timer)},[job?.initialization_id,job?.phase,uncertain])
+ const run=async(action:'point'|'create'|'preview'|'save'|(()=> 'point'|'create'|'preview'|'save'),work:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;jobReads.current++;setBusy(true);setError('');try{pondApi.assert(true);await work();if(alive.current)setUncertain(null)}catch(reason){const stage=typeof action==='function'?action():action;if(alive.current){setError(reason instanceof Error&&reason.message==='SENSOR_INITIAL_STORAGE_UNAVAILABLE'?storageFailure:initialFailureText(reason));const pending=stage!=='preview'&&(initialUncertain(reason)||uncertain===stage);setUncertain(pending?stage:null);if(!pending){clearRecovery();setPreview(null)}}}finally{locked.current=false;if(alive.current)setBusy(false)}}
+ const add=()=>{
+  if(!options||(!uncertain&&(blocker||!(job?canEdit:canStart))))return
+  let stage:'point'|'create'|'preview'|'save'='preview'
+  void run(()=>stage,async()=>{
+   let target=currentJob.current
+   if(!target){
+    let targetPoint=pointId
+    if(targetPoint==='new'&&uncertain!=='create'){
+     stage='point';const pointBody={station_id:scope.station_id,unit_id:scope.unit_id,name:pointName.trim()}
+     const created=parseCreatedInitialPoint(await command('/measurement-points',pointBody,'point'),scope,pointBody.name);clearRecovery()
+     setCreatedPoints(old=>old.some(item=>item.point_id===created.point_id)?old:[...old,created]);setPointId(created.point_id);targetPoint=created.point_id;attempts.current.delete('point')
+     if(!canStart||blocker){setError('测点已保存。'+(blocker||'请重新读取盒子状态后继续接入'));return}
+    }
+    stage='create';const creation=uncertain==='create'?JSON.parse(attempts.current.get('create')!.body) as {unit_id:string;gateway_id:string;point_id:string;name:string;template_id:string;template_version:number}:{unit_id:scope.unit_id,gateway_id:scope.gateway_id,point_id:targetPoint,name:(name||defaultName).trim(),template_id:model!.template_id,template_version:model!.version}
+    const created=parseInitialJob(await command('/sensor-initializations',creation,'create'),scope)
+    if(created.point.point_id!==creation.point_id||created.name!==creation.name||created.model.template_id!==creation.template_id||created.model.version!==creation.template_version)throw new Error('SENSOR_INITIAL_RESPONSE_INVALID')
+    clearRecovery();target=created;restore(created,true);setPage(old=>old?{...old,items:[created,...old.items.filter(item=>item.initialization_id!==created.initialization_id)]}:null)
+    if(created.phase!=='DRAFT'||!created.can_edit||created.read_only){restore(created);return}
+   }
+   stage='preview'
+   const body:InitialRequest={unit_id:scope.unit_id,expected_task_version:target.version,expected_revision:options.configuration.revision,bus_id:busId,modbus_address:addressNumber,interval_seconds:intervalNumber,enabled_channel_keys:target.model.outputs.filter(item=>channels.includes(item.channel_key)).map(item=>item.channel_key)}
+   const checked=parseInitialPreview(await command('/sensor-initializations/'+encodeURIComponent(target.initialization_id)+'/preview',body,'preview'),scope,target,body)
+   setPreview(checked);stage='save';await persist(target,body,checked)
+  })
+ }
  const selectedBus=options?.buses.find(item=>item.bus_id===busId),addressNumber=Number(address),intervalNumber=Number(interval)
- const blocker=!job?'':!selectedBus?'请选择已有总线':!address.trim()||!Number.isInteger(addressNumber)||addressNumber<1||addressNumber>247?'请填写1–247的实际通信地址':selectedBus.occupied_addresses.includes(addressNumber)&&!(job.new_device_config?.bus_id===busId&&job.new_device_config.modbus_address===addressNumber)?'该地址已被现有探头占用':!interval.trim()||!Number.isInteger(intervalNumber)||intervalNumber<(options?.limits.min_interval_seconds??1)||intervalNumber>(options?.limits.max_interval_seconds??0)?'请按允许范围填写采样周期':!channels.length?'至少选择一个指标':''
+ const blocker=!job&&!model?'请选择已发布型号':!job&&(pointId==='new'?!pointName.trim():!points.some(item=>item.point_id===pointId))?'请选择测点或填写新测点名称':!job&&!(name||defaultName).trim()?'请填写探头名称':!selectedBus?'请选择已有总线':!address.trim()||!Number.isInteger(addressNumber)||addressNumber<1||addressNumber>247?'请填写1–247的实际通信地址':selectedBus.occupied_addresses.includes(addressNumber)&&!(job?.new_device_config?.bus_id===busId&&job.new_device_config.modbus_address===addressNumber)?'该地址已被现有探头占用':!interval.trim()||!Number.isInteger(intervalNumber)||intervalNumber<(options?.limits.min_interval_seconds??1)||intervalNumber>(options?.limits.max_interval_seconds??0)?'请按允许范围填写采样周期':!channels.length?'至少选择一个指标':''
  const request=():InitialRequest=>({unit_id:scope.unit_id,expected_task_version:job!.version,expected_revision:options!.configuration.revision,bus_id:busId,modbus_address:addressNumber,interval_seconds:intervalNumber,enabled_channel_keys:job!.model.outputs.filter(item=>channels.includes(item.channel_key)).map(item=>item.channel_key)})
  const invalidate=()=>{setPreview(null);setError('');setNotice('')}
  const check=()=>{if(!job||!options||blocker||!canEdit)return;void run('preview',async()=>{const body=request(),value=parseInitialPreview(await command('/sensor-initializations/'+encodeURIComponent(job.initialization_id)+'/preview',body,'preview'),scope,job,body);setPreview(value)})}
- const save=()=>{if(!job||!preview||!options||!canEdit||(!uncertain&&blocker))return;void run('save',async()=>{const body=uncertain==='save'?JSON.parse(attempts.current.get('save')!.body) as InitialRequest:request(),value=parseInitialSaved(await command('/sensor-initializations/'+encodeURIComponent(job.initialization_id)+'/save',body,'save'),scope,job,body,preview);restore(value);await load();const displayed=currentJob.current??value;setNotice(displayed.new_device_config&&!sameInitialDevice(displayed.new_device_config,body)?'本次提交已保存，以下为当前最新设置':'本次提交已保存')})}
+ const persist=async(target:InitialJob,body:InitialRequest,checked:InitialPreview)=>{const value=parseInitialSaved(await command('/sensor-initializations/'+encodeURIComponent(target.initialization_id)+'/save',body,'save',{job:target,preview:checked}),scope,target,body,checked);clearRecovery();restore(value);await load();const displayed=currentJob.current??value;setNotice(displayed.new_device_config&&!sameInitialDevice(displayed.new_device_config,body)?'本次提交已保存，以下为当前最新设置':'本次提交已保存')}
+ const save=()=>{if(!job||!preview||!options||!canEdit||(!uncertain&&blocker))return;void run('save',async()=>{const body=uncertain==='save'?JSON.parse(attempts.current.get('save')!.body) as InitialRequest:request();await persist(job,body,preview)})}
  const more=async()=>{if(!page?.has_more||!page.next_cursor||locked.current)return;locked.current=true;setBusy(true);try{const next=parseInitialPage(await pondApi.read<unknown>(listPath+'&cursor='+encodeURIComponent(page.next_cursor)),scope);assertCurrent();setPage({...next,items:[...page.items,...next.items.filter(item=>!page.items.some(prior=>prior.initialization_id===item.initialization_id))]})}catch(reason){if(alive.current)setError(initialFailureText(reason))}finally{locked.current=false;if(alive.current)setBusy(false)}}
- const reset=()=>{if(busy||uncertain)return;setJob(null);currentJob.current=null;setStep(0);setModelKey('');setName('');setPointId('');setPointName('');setPreview(null);setError('');setNotice('');attempts.current.clear();jobReads.current++;void load()}
+ const reset=()=>{if(busy||uncertain)return;setJob(null);currentJob.current=null;setModelKey('');setName('');setPointId('');setPointName('');setBusId('');setAddress('');setInterval('');setChannels([]);setPreview(null);setError('');setNotice('');attempts.current.clear();jobReads.current++;void load()}
+ const retryText=uncertain==='point'?'重试确认测点':uncertain==='create'?'重试确认接入任务':uncertain==='save'?'重试确认保存结果':'新增并下发'
+ const busField=<label>已有总线<select value={busId} onChange={event=>setBusId(event.target.value)}><option value="">请选择总线</option>{options?.buses.map(item=><option key={item.bus_id} value={item.bus_id}>{item.bus_id} · {item.baudrate} / {item.data_bits}{item.parity}{item.stop_bits}</option>)}</select></label>
  return <>
-  <ol className="onboarding-steps" aria-label="新探头接入进度">{steps.map((label,index)=><li key={label} aria-current={step===index?'step':undefined} data-complete={index<step}><span>{index<step?'✓':index+1}</span>{label}</li>)}</ol>
-  {loading&&<p role="status">正在读取本次接入所需资料…</p>}{loadError&&<p role="alert" className="form-error">{loadError}<button className="secondary" onClick={()=>void load()}>重新读取</button></p>}{error&&<p role="alert" className="form-error">{error}</p>}{notice&&<p className="success-copy" role="status">{notice}</p>}
+  {loading&&<p role="status">正在读取本次接入所需资料…</p>}{loadError&&<p role="alert" className="form-error">{loadError}<button className="secondary" onClick={()=>void load()}>重新读取</button></p>}{error&&<p role="alert" className="form-error">{error}</p>}{notice&&<p className="success-copy" role="status">{notice}</p>}{storageWarning&&<p role="alert">{storageWarning}</p>}{uncertain&&<p role="status">有一项接入结果待确认，请继续原请求</p>}
   {options&&<>
-   <div className="mutation-footer"><button className="secondary" disabled={busy||uncertain!==null} onClick={()=>void load()}>重新读取接入资料</button></div>
+   <div className="onboarding-actions"><button className="secondary" disabled={busy||uncertain!==null} onClick={()=>void load()}>重新读取接入资料</button></div>
    {!canStart&&!job&&<p className="boundary-note">{!canWrite?'该塘已停用，不能新增探头':initialReadinessText(options.readiness.reason_code)}</p>}
-   {!job&&step===0&&<section className="onboarding-known"><h2>选择已发布型号</h2><label>探头型号<select value={modelKey} disabled={busy||uncertain!==null} onChange={event=>setModelKey(event.target.value)}><option value="">请选择型号</option>{options.models.map(item=><option key={initialModelKey(item)} value={initialModelKey(item)}>{item.manufacturer?item.manufacturer+' · ':''}{item.model_name}（版本 {item.version}）</option>)}</select></label>{model&&<p>{model.outputs.map(item=>`${item.metric_name}（${item.unit}）`).join('、')}</p>}{!options.models.length&&<p>暂无可用的已发布型号</p>}<button className="primary" disabled={!canStart||!model||busy||uncertain!==null} onClick={()=>setStep(1)}>下一步</button></section>}
-   {!job&&step===1&&<section className="onboarding-installation"><h2>{model?.model_name}</h2><fieldset className="collection-fields" disabled={busy||uncertain!==null}>
-    <label>新探头名称<input maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></label><label>安装测点<select value={pointId} onChange={event=>setPointId(event.target.value)}><option value="">请选择测点</option>{points.map(item=><option key={item.point_id} value={item.point_id}>{item.name}</option>)}<option value="new">新建测点</option></select></label>
-    {pointId==='new'&&<><label>新测点名称<input value={pointName} maxLength={120} onChange={event=>setPointName(event.target.value)}/></label><button className="secondary" type="button" disabled={!pointName.trim()||!canStart} onClick={createPoint}>创建测点</button></>}
-   </fieldset>{uncertain==='point'&&<button className="primary" disabled={busy} onClick={createPoint}>重试确认测点</button>}<div className="mutation-footer"><button className="secondary" disabled={busy||uncertain!==null} onClick={()=>setStep(0)}>上一步</button><button className="primary" disabled={busy||!canStart||!model||!name.trim()||!points.some(item=>item.point_id===pointId)||uncertain==='point'} onClick={create}>{uncertain==='create'?'重试确认接入任务':'建立接入任务'}</button></div></section>}
-   {job&&<section className="onboarding-installation"><h2>{job.name}</h2><p>{job.model.model_name} · {job.point.name}</p>
-    {job.phase!=='DRAFT'&&<><InitialResult job={job} unavailable={statusUnavailable}/><button className="secondary" disabled={busy||uncertain!==null} onClick={()=>void refreshJob()}>刷新本次同步状态</button></>}
-    {job.phase==='DRAFT'||job.can_edit&&!job.read_only?<><fieldset className="collection-fields" disabled={busy||uncertain!==null||!canEdit} onChange={invalidate}>
-     <label>已有总线<select value={busId} onChange={event=>setBusId(event.target.value)}><option value="">请选择总线</option>{options.buses.map(item=><option key={item.bus_id} value={item.bus_id}>{item.bus_id} · {item.baudrate} / {item.data_bits}{item.parity}{item.stop_bits}</option>)}</select></label>
-     <label>新探头实际地址<input type="number" min={1} max={247} value={address} onChange={event=>setAddress(event.target.value)}/></label><label>采样周期（秒，{options.limits.min_interval_seconds}–{options.limits.max_interval_seconds}）<input type="number" min={options.limits.min_interval_seconds} max={options.limits.max_interval_seconds} value={interval} onChange={event=>setInterval(event.target.value)}/></label>
-     <fieldset><legend>本次采集指标</legend>{job.model.outputs.map(item=><label className="confirm-line" key={item.channel_key}><input type="checkbox" checked={channels.includes(item.channel_key)} onChange={event=>setChannels(prior=>event.target.checked?[...prior,item.channel_key]:prior.filter(key=>key!==item.channel_key))}/>{item.metric_name}（{item.unit}）</label>)}</fieldset>
-    </fieldset>{!canEdit&&<p className="boundary-note">本次接入任务仅可查看</p>}{blocker&&canEdit&&<p role="status">{blocker}</p>}{preview&&<div className="boundary-note"><strong>{job.phase==='DRAFT'?'仅新增这只探头':'仅调整本次新探头'}</strong><p>目标配置版本 {preview.revision} · 等待设备确认后生效</p></div>}
-    <div className="mutation-footer"><button className="secondary" disabled={busy||uncertain!==null} onClick={reset}>返回型号选择</button><button className="secondary" disabled={busy||uncertain!==null||!canEdit||!!blocker} onClick={check}>{job.phase==='DRAFT'?'检查本次新增':'检查本次调整'}</button><button className="primary" disabled={busy||!canEdit||!preview||uncertain==='point'||uncertain==='create'||(!uncertain&&!!blocker)} onClick={save}>{uncertain==='save'?'重试确认保存结果':'保存并同步'}</button></div></>:<>
-
-     <p>{job.new_device_config?.bus_id} · 地址 {job.new_device_config?.modbus_address} · {job.new_device_config?.interval_seconds} 秒</p><div className="mutation-footer"><button className="secondary" disabled={busy||uncertain!==null} onClick={reset}>接入下一只探头</button></div>
-    </>}
-   </section>}
+   {job&&<><h2>{job.name}</h2><p>{job.model.model_name} · {job.point.name}</p>{job.phase!=='DRAFT'&&<><InitialResult job={job} unavailable={statusUnavailable}/><button className="secondary" disabled={busy||uncertain!==null} onClick={()=>void refreshJob()}>刷新本次同步状态</button></>}</>}
+   {!job||job.can_edit&&!job.read_only?<section className="onboarding-form">
+    <fieldset className="collection-fields" disabled={busy||uncertain!==null||!(job?canEdit:canStart)} onChange={invalidate}>
+     {!job&&<><label>探头型号<select value={modelKey} onChange={event=>{setModelKey(event.target.value);setChannels(options.models.find(item=>initialModelKey(item)===event.target.value)?.outputs.map(item=>item.channel_key)??[])}}><option value="">请选择已发布型号</option>{options.models.map(item=><option key={initialModelKey(item)} value={initialModelKey(item)}>{item.manufacturer?item.manufacturer+' · ':''}{item.model_name}（版本 {item.version}）</option>)}</select></label>{!options.models.length&&<p>暂无可用的已发布型号</p>}
+      <label>安装测点<select value={pointId} onChange={event=>setPointId(event.target.value)}><option value="">请选择测点</option>{points.map(item=><option key={item.point_id} value={item.point_id}>{item.name}</option>)}<option value="new">新建测点</option></select></label>
+      {pointId==='new'&&<label>新测点名称<input value={pointName} maxLength={120} onChange={event=>setPointName(event.target.value)}/></label>}
+     </>}
+     <label>新探头实际地址<input type="number" min={1} max={247} value={address} onChange={event=>setAddress(event.target.value)}/></label>
+     {options.buses.length>1&&busField}
+     <details className="onboarding-advanced"><summary>高级设置</summary>
+      {!job&&<label>新探头名称<input maxLength={120} value={name||defaultName} onChange={event=>setName(event.target.value)}/></label>}
+      {options.buses.length===1&&busField}
+      <label>采样周期（秒，{options.limits.min_interval_seconds}–{options.limits.max_interval_seconds}）<input type="number" min={options.limits.min_interval_seconds} max={options.limits.max_interval_seconds} value={interval} onChange={event=>setInterval(event.target.value)}/></label>
+      <fieldset><legend>本次采集指标</legend>{chosenModel?.outputs.map(item=><label className="confirm-line" key={item.channel_key}><input type="checkbox" checked={channels.includes(item.channel_key)} onChange={event=>setChannels(prior=>event.target.checked?[...prior,item.channel_key]:prior.filter(key=>key!==item.channel_key))}/>{item.metric_name}（{item.unit}）</label>)}</fieldset>
+     </details>
+    </fieldset>
+    {blocker&&!busy&&!uncertain&&<p role="status">{blocker}</p>}
+    <div className="onboarding-actions"><button className="secondary" disabled={busy||uncertain!==null} onClick={reset}>重新填写</button>
+     {!job||job.phase==='DRAFT'?<button className="primary" disabled={busy||!canWrite||(!uncertain&&(!!blocker||!(job?canEdit:canStart)))} onClick={uncertain==='save'?save:add}>{busy?'正在提交…':retryText}</button>:<><button className="secondary" disabled={busy||uncertain!==null||!canEdit||!!blocker} onClick={check}>检查本次调整</button><button className="primary" disabled={busy||!canEdit||!preview||(!uncertain&&!!blocker)} onClick={save}>{uncertain==='save'?'重试确认保存结果':'保存并同步'}</button></>}
+    </div>
+   </section>:<>{job.new_device_config?<p>{job.new_device_config.bus_id} · 地址 {job.new_device_config.modbus_address} · {job.new_device_config.interval_seconds} 秒</p>:<p>本次接入任务仅可查看</p>}<div className="onboarding-actions"><button className="secondary" disabled={busy||uncertain!==null} onClick={reset}>接入下一只探头</button></div></>}
   </>}
   {!!page?.items.length&&<details className="onboarding-resume"><summary>本人的接入任务</summary>{page.items.map(item=><div key={item.initialization_id}><span>{item.name} · {phaseText(item)}</span><button className="secondary" disabled={busy||uncertain!==null} onClick={()=>void open(item)}>查看本次任务</button></div>)}{page.has_more&&<button className="secondary" disabled={busy||uncertain!==null} onClick={()=>void more()}>读取更多记录</button>}</details>}
  </>

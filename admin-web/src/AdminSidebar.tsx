@@ -39,10 +39,11 @@ export function initialAdminPage(search: string): AdminPage {
   return adminNavGroups.flatMap(group => group.entries).find(([key]) => key === requested)?.[0] ?? 'overview'
 }
 
-export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string): string {
+export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string, gatewayId?: string): string {
   const params = new URLSearchParams()
   if (stationId) params.set('station_id', stationId)
   if (stationId && unitId) params.set('unit_id',unitId)
+  if (page === 'sensor-templates' && gatewayId) params.set('gateway_id', gatewayId)
   const path = page === 'sensor-templates' ? '/sensor-onboarding' : page === 'gateway-onboarding' ? '/gateway-onboarding' : '/'
   if (path === '/') params.set('workspace', page)
   return path + (params.size ? '?' + params.toString() : '')

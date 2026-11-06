@@ -34,7 +34,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   gatewayId: string
   configuration: CollectionConfig
   ready: boolean
-  onApplied: (address: number) => void
+  onApplied: (address: number, busId: string) => void
 }) {
   const pondApi=usePondApi()
   const [profile, setProfile] = useState(profiles[0].id)
@@ -82,6 +82,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     return () => window.clearInterval(timer)
   }, [hkPowerCycleRequired])
   const selectedBus = configuration.buses.find(item => item.bus_id === bus)
+  const confirmedBus = configuration.buses.find(item => item.bus_id === result?.bus_id)?.bus_id
   const supportedBus = selectedBus?.baudrate === 9600 && selectedBus.data_bits === 8
     && selectedBus.parity === 'N' && selectedBus.stop_bits === 1
   const occupied = configuration.devices.some(item => item.enabled && item.bus_id === bus
@@ -200,7 +201,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       {result.write_echo_hex && <p>写入回显：<code>{result.write_echo_hex}</code></p>}
       {result.after_hex && <p>写后地址读回：<code>{result.after_hex}</code></p>}
       {result.probe_hex && <p>新地址试读：<code>{result.probe_hex}</code></p>}
-      {result.status === 'APPLIED' && <><p>现在可接回其他探头，再使用新地址 {result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。</p><button className="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address)}>用新地址新增采样配置</button></>}
+      {result.status === 'APPLIED' && <><p>现在可接回其他探头，再使用新地址 {result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。</p>{confirmedBus && <button className="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address, confirmedBus)}>用新地址新增采样配置</button>}</>}
       {result.status === 'APPLIED' && <button className="secondary" type="button" onClick={() => { setResult(null); setIsolated(false) }}>开始另一只探头</button>}
       {result.status === 'UNCERTAIN' && result.reconciled_address == null && <div>
         {hkPowerCycleRequired ? <><p role="alert"><strong>{result.error_code === 'ADDRESS_POWER_CYCLE_REQUIRED' ? '地址写入已有回显，等待重新上电核对。' : '本次写入结果尚未确认，需重新上电后核对地址。'}</strong> 保持只连接汇控探头。断电后重新上电，再确认旧、新地址；现在不能算改址完成，也不得再次写入。</p><label className="confirm-line"><input type="checkbox" checked={powerCycled} disabled={busy} onChange={event => setPowerCycled(event.target.checked)} />我已给目标汇控探头断电并重新上电，仍只连接这一只探头。</label>{!hkReadbackReady && <p role="status">重新上电后，待原控制任务窗口结束，再只读核对；不会自动重复写地址。</p>}</> : <p role="alert">本次可能已写入硬件。保持只有目标探头接线，用后台分别只读旧、新地址；一边读通、另一边超时才可审计地解除不确定状态。不得直接重试写入。</p>}
@@ -211,7 +212,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         <button className="secondary" type="button" disabled={!complementary || !isolated || busy || !hkReadbackReady} onClick={() => { void reconcile() }}>提交只读证据并解除不确定状态</button>
       </div>}
       {result.status === 'UNCERTAIN' && result.reconciled_address != null && <div><p role="status">已用两次只读任务核对：目标探头当前地址为 {result.reconciled_address}。原改址结果仍保留“不确定”历史，不伪装成写入成功。</p>
-        {result.reconciled_address === result.new_address && <button className="primary" type="button" onClick={() => result.reconciled_address && onApplied(result.reconciled_address)}>用核对后的地址新增采样配置</button>}
+        {confirmedBus && result.reconciled_address === result.new_address && <button className="primary" type="button" onClick={() => result.reconciled_address && onApplied(result.reconciled_address, confirmedBus)}>用核对后的地址新增采样配置</button>}
         <button className="secondary" type="button" onClick={() => { setResult(null); setProbes({}); setIsolated(false) }}>开始另一笔维护任务</button>
       </div>}
     </div>}

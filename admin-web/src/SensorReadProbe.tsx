@@ -11,7 +11,7 @@ type Config = { desired_revision: number; reported_revision: number | null; payl
 export type ProbeSelection = { raw: string; requestId: string; observedAtMs: number | null; gatewayId: string; busId: string; address: number }
 type Preview = { values: Record<string, number> }
 
-export default function SensorReadProbe({ block, gateways, candidate, metrics = [], disabledReason, onFrame, connection }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; disabledReason?: string; onFrame: (probe: ProbeSelection) => void | Promise<void>; connection?: Connection }) {
+export default function SensorReadProbe({ block, gateways, candidate, metrics = [], disabledReason, onFrame, connection }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; disabledReason?: string; onFrame?: (probe: ProbeSelection) => void | Promise<void>; connection?: Connection }) {
   const pondApi=useInstallationApi()
   const [localGatewayId, setGatewayId] = useState('')
   const [busId, setBusId] = useState('')
@@ -67,7 +67,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
         if (generation.current !== current) return
         if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
           setResult(state)
-          setStatus(state.status === 'OK' ? '已收到本次真实报文。请核对探头身份与数值。' : state.status === 'EXPIRED' ? '等待超时。请检查盒子是否在线、是否已更新到支持后台试读的程序。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
+          setStatus(state.status === 'OK' ? '探头有回复，请核对读数。' : state.status === 'EXPIRED' ? '盒子未回报试读结果，请核对在线状态。' : state.error_code === 'SENSOR_RESPONSE_TIMEOUT' ? '探头没有回复，请核对供电、接线和实际地址。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
           if (state.status === 'OK') {
             try {
               const decoded = await pondApi.mutate<Preview>(
@@ -90,14 +90,14 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
     }
   }
 
-  return <div className="boundary-note" aria-label={`读取块 ${block.block_id} 现场试读`}>
-    <strong>检测这只探头的连接与读数</strong>
-    <p>只读当前盒子已配置的 RS485 总线：功能码 {String(block.function).padStart(2, '0')}、起始地址 {block.start}、寄存器 {block.count} 个。若有多只探头共用地址，请先在现场隔离目标探头。</p>
-    {connection ? <p>沿用本次安装信息：{gateways.find(g => g.id === gatewayId)?.name ?? gatewayId} · {connection.busId} · 地址 {address}</p> : <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => setGatewayId(e.target.value)}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+  return <div className={onFrame ? 'boundary-note' : 'onboarding-probe'} aria-label={`读取块 ${block.block_id} 现场试读`}>
+    {onFrame && <><strong>检测这只探头的连接与读数</strong>
+      <p>读取功能码 {String(block.function).padStart(2, '0')}、起始地址 {block.start}、寄存器 {block.count} 个。若有多只探头共用地址，请先隔离目标探头。</p></>}
+    {connection ? onFrame && <p>{gateways.find(g => g.id === gatewayId)?.name ?? gatewayId} · {connection.busId} · 地址 {address || '待填'}</p> : <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => setGatewayId(e.target.value)}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
       <label>探头实际地址<input type="number" min={1} max={247} value={address} disabled={busy} onChange={e => setAddress(Number(e.target.value))} /></label></div>}
     <button className="secondary" type="button" disabled={!!disabledReason || busy || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>{busy ? `等待盒子回复（${elapsed} 秒）` : '只读试采一次'}</button>
     {disabledReason && <p role="status">{disabledReason}</p>}
-    {!busy && !gatewayId && <p className="help">先选择探头连接的采集盒子。</p>}{status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
-    {result?.raw_frame_hex && <div><details><summary>查看原始报文与 CRC</summary><code>{result.raw_frame_hex}</code></details><p>收到时间：{result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p>{preview && <div><strong>按当前候选规则解码</strong>{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <p key={channel}>{name}：{value} {output?.unit ?? ''}</p> })}</div>}{previewError && <p role="status">{previewError}</p>}{result.status === 'OK' && <button className="secondary" type="button" disabled={adopting || adopted || !!disabledReason} onClick={async () => { const current = generation.current; setAdopting(true); try { await onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address }); if (current === generation.current) setAdopted(true) } catch { if (current === generation.current) setError('样例尚未采用，请重试。') } finally { if (current === generation.current) setAdopting(false) } }}>{adopting ? '正在保留样例证据…' : adopted ? '已采用此样例，请保存草稿' : '核对后填入样例'}</button>}</div>}
+    {!busy && (!gatewayId || !address) && <p className="help">先填写盒子和探头的实际地址。</p>}{status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
+    {result?.raw_frame_hex && <div>{preview && <div>{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <p key={channel}>{name}：{value} {output?.unit ?? ''}</p> })}</div>}{previewError && <p role="status">{previewError}</p>}<details><summary>查看原始报文与 CRC</summary><code>{result.raw_frame_hex}</code><p>收到时间 {result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p></details>{onFrame && result.status === 'OK' && <button className="secondary" type="button" disabled={adopting || adopted || !!disabledReason} onClick={async () => { const current = generation.current; setAdopting(true); try { await onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address }); if (current === generation.current) setAdopted(true) } catch { if (current === generation.current) setError('样例尚未采用，请重试。') } finally { if (current === generation.current) setAdopting(false) } }}>{adopting ? '正在保留样例证据…' : adopted ? '已采用此样例，请保存草稿' : '核对后填入样例'}</button>}</div>}
   </div>
 }

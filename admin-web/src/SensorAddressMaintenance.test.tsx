@@ -66,7 +66,7 @@ it('HK requires power cycling before old/new readback and never treats the echo 
     { old_probe_id: 'old-hk-probe', new_probe_id: 'new-hk-probe', isolation_confirmed: true })
   expect(screen.getByText(/目标探头当前地址为 4/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
-  expect(onApplied).toHaveBeenCalledWith(4)
+  expect(onApplied).toHaveBeenCalledWith(4, 'rs485-1')
 })
 
 it('HK readback remains disabled until the original command window has ended', async () => {
@@ -99,7 +99,7 @@ it('selecting HK defaults to 04 but does not write until single-probe confirmati
 it('only sends a reviewed address change after explicit single-probe confirmation', async () => {
   vi.useFakeTimers()
   read.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/address-changes') ? null : {
-    request_id: 'req-1', status: 'APPLIED', new_address: 3,
+    request_id: 'req-1', status: 'APPLIED', new_address: 3, bus_id: 'rs485-1',
     before_hex: 'fa030200019c50', write_echo_hex: 'fa06006400039d9f',
     after_hex: 'fa030200031d91', probe_hex: '030302011e0b2c',
   }))
@@ -121,7 +121,7 @@ it('only sends a reviewed address change after explicit single-probe confirmatio
   expect(screen.getByText('fa06006400039d9f')).toBeInTheDocument()
   expect(onApplied).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '用新地址新增采样配置' }))
-  expect(onApplied).toHaveBeenCalledWith(3)
+  expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1')
 })
 
 it('disables a target address already occupied by an enabled device', async () => {
@@ -212,5 +212,5 @@ it('requires old and new read-only evidence before reconciling uncertainty', asy
   )
   expect(screen.getByText(/目标探头当前地址为 3/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
-  expect(onApplied).toHaveBeenCalledWith(3)
+  expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1')
 })

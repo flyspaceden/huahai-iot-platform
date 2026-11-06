@@ -7,7 +7,7 @@ it('isolates account/base keys, tolerates unavailable storage, and rejects malfo
   expect(restoreTask('account-b:base-1')).toBeUndefined()
   expect(restoreTask('account-a:base-2')).toBeUndefined()
   expect(restoreTask(undefined)).toBeUndefined()
-  for (const value of ['{', JSON.stringify({ at: Date.now(), task: { ...task, address: 0 } }), JSON.stringify({ at: Date.now() - 8 * 86400000, task }), JSON.stringify({ at: Date.now(), task: { ...task, installation: { preview: { target: 'bad' } } } })]) {
+  for (const value of ['{', JSON.stringify({ at: Date.now(), task: { ...task, step: 2, address: 0 } }), JSON.stringify({ at: Date.now() - 8 * 86400000, task }), JSON.stringify({ at: Date.now(), task: { ...task, installation: { preview: { target: 'bad' } } } })]) {
     sessionStorage.setItem('bad', value); expect(restoreTask('bad')).toBeUndefined()
   }
 })
