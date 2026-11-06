@@ -158,12 +158,13 @@ def local_migration_plan(base: Path, installed: set[str] | None = None) -> list[
     files += numbered("gateway_onboarding", 1, 4)
     files += numbered("screens", 0, 8)
     files += numbered("migrations", 20, 26)
+    # 066保存当前大屏历史实现，先安装已上线的同绑定/确认恢复规则，避免后来覆盖包装。
+    files += numbered("screens", 9, 13)
     files += numbered("farm", 1, 16)
     files += [path for path in numbered("permissions", 1, 7) if path not in owner_grants]
     files += numbered("farm", 17, 105)
     files += [base / "bootstrap/002_runtime_operations_policies.sql", base / "phone_auth/001_phone_auth.sql"]
     files += numbered("remote_sensing", 1, 4)
-    files += numbered("screens", 9, 11)
     files += numbered("farm", 106, 119)
     # These grants replace functions introduced by the farm baseline. 124 in turn requires those definitions.
     files += owner_grants
