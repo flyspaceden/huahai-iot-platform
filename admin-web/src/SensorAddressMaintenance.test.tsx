@@ -40,6 +40,7 @@ it('HK requires power cycling before old/new readback and never treats the echo 
   render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration} ready onApplied={onApplied} />)
   await act(async () => { await Promise.resolve() })
   expect(screen.getByText(/地址写入已有回显，等待重新上电核对/)).toBeInTheDocument()
+  expect(screen.queryByText(/ADDRESS_POWER_CYCLE_REQUIRED/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '用新地址新增采样配置' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByLabelText(/我已现场确认/))
   expect(screen.getByRole('button', { name: '只读核对旧地址 1' })).toBeDisabled()
@@ -54,6 +55,9 @@ it('HK requires power cycling before old/new readback and never treats the echo 
     await vi.advanceTimersByTimeAsync(2000)
   })
   expect(onApplied).not.toHaveBeenCalled()
+  expect(screen.getByText('旧地址：未收到探头回复')).toBeInTheDocument()
+  expect(screen.getByText('新地址：已收到有效回复')).toBeInTheDocument()
+  expect(screen.queryByText(/SENSOR_RESPONSE_TIMEOUT/)).not.toBeInTheDocument()
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '提交只读证据并解除不确定状态' }))
     await Promise.resolve()
