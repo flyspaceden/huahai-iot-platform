@@ -27,7 +27,7 @@ def complete_source(cursor):
         yield item
 
 
-def candidates(c, station, cutoff):
+def candidates(c, station, cutoff, *, include_events=True):
     rows = []
 
     def add(kind, identifier, identity, sql_hash=False):
@@ -91,30 +91,33 @@ def candidates(c, station, cutoff):
         (station,),
     ):
         add("POINT", point, {"point_id": str(point), "station_id": str(base), "name": name})
-    for event, identity in complete_source(
-        c.execute(
-            "SELECT e.event_id,farm.screen_pond_channel_identity(e.event_id) FROM iot.channel_ingest e "
-            "WHERE e.station_id=%s AND e.gateway_id=ANY(%s::uuid[]) AND e.state='STORED' AND e.stored_at<=%s "
-            "AND e.observed_at_ms<=extract(epoch FROM %s::timestamptz)*1000 ORDER BY e.event_id LIMIT 10001",
-            (station, gateway_ids, cutoff, cutoff),
-        )
-    ):
-        if identity:
-            add("CHANNEL_EVENT", event, identity, True)
-    for event, identity in complete_source(
-        c.execute(
-            "SELECT e.event_id,jsonb_build_object('schema_version',1,'kind','LEGACY_OBSERVATION',"
-            "'observation',to_jsonb(e),'ingest',to_jsonb(i)) FROM iot.observation_events e "
-            "JOIN iot.ingest_messages i ON i.message_id=e.ingest_message_id WHERE e.station_id=%s "
-            "AND (i.gateway_id IS NULL OR i.gateway_id=ANY(%s::uuid[])) AND i.status='PROCESSED' "
-            "AND i.processed_at<=%s AND e.created_at<=%s AND e.observed_at<=%s "
-            "AND e.metadata->>'unit_id' IS NULL AND e.metadata->>'point_id' IS NULL "
-            "AND NOT EXISTS(SELECT 1 FROM farm.batch_profiles b WHERE b.batch_id=e.batch_id) "
-            "ORDER BY e.event_id LIMIT 10001",
-            (station, gateway_ids, cutoff, cutoff, cutoff),
-        )
-    ):
-        add("LEGACY_OBSERVATION", event, identity, True)
+    if include_events:
+        for event, identity in complete_source(
+            c.execute(
+                "SELECT e.event_id,farm.screen_pond_channel_identity(e.event_id) FROM iot.channel_ingest e "
+                "WHERE e.station_id=%s AND e.gateway_id=ANY(%s::uuid[]) "
+                "AND e.state='STORED' AND e.stored_at<=%s "
+                "AND e.observed_at_ms<=extract(epoch FROM %s::timestamptz)*1000 "
+                "ORDER BY e.event_id LIMIT 10001",
+                (station, gateway_ids, cutoff, cutoff),
+            )
+        ):
+            if identity:
+                add("CHANNEL_EVENT", event, identity, True)
+        for event, identity in complete_source(
+            c.execute(
+                "SELECT e.event_id,jsonb_build_object('schema_version',1,'kind','LEGACY_OBSERVATION',"
+                "'observation',to_jsonb(e),'ingest',to_jsonb(i)) FROM iot.observation_events e "
+                "JOIN iot.ingest_messages i ON i.message_id=e.ingest_message_id WHERE e.station_id=%s "
+                "AND (i.gateway_id IS NULL OR i.gateway_id=ANY(%s::uuid[])) AND i.status='PROCESSED' "
+                "AND i.processed_at<=%s AND e.created_at<=%s AND e.observed_at<=%s "
+                "AND e.metadata->>'unit_id' IS NULL AND e.metadata->>'point_id' IS NULL "
+                "AND NOT EXISTS(SELECT 1 FROM farm.batch_profiles b WHERE b.batch_id=e.batch_id) "
+                "ORDER BY e.event_id LIMIT 10001",
+                (station, gateway_ids, cutoff, cutoff, cutoff),
+            )
+        ):
+            add("LEGACY_OBSERVATION", event, identity, True)
     batches = {
         str(row["batch_id"]): PostgresPhase3Mixin._batch(row)
         for (row,) in c.execute(
