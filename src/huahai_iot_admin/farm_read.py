@@ -113,6 +113,7 @@ class FarmIotReader:
         since = until = None
         gateway = channel = None
         source = None
+        metric_names = {}
         try:
             buckets = int(params.get("buckets", 200))
         except (ValueError, TypeError) as exc:
@@ -170,6 +171,9 @@ class FarmIotReader:
                         (unit["unit_id"], None, since, until, kind == "snapshot", gateway, channel, buckets),
                     ).fetchone()[0]
                     maximum = 10000 if kind == "snapshot" else 1000
+                    if kind == "snapshot" and rows:
+                        definitions = connection.execute("SELECT iot.runtime_metric_catalog()").fetchone()[0]
+                        metric_names = {metric["code"]: metric["name"] for metric in definitions}
                 else:
                     raise FarmError("DEPENDENCY_NOT_READY", "该物联网读取接口尚未配置", 503)
             except psycopg.errors.RaiseException as error:
@@ -199,6 +203,8 @@ class FarmIotReader:
             if kind in {"snapshot", "series"}:
                 original = row["original"]
                 observed = _instant(row["observed_at"], now)
+                if kind == "snapshot" and row.get("metric_code") in metric_names:
+                    row = {**row, "metric_name": metric_names[row["metric_code"]]}
                 readings.append({**row, **original, "value": original["value_text"],
                                  "freshness_seconds": max(0, int((now - observed).total_seconds())),
                                  "read_only": True})

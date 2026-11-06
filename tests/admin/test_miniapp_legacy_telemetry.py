@@ -59,7 +59,11 @@ def database():
           OWNER TO huahai_farm_iot_read_owner;
         REVOKE ALL ON FUNCTION farm.screen_pond_channel_rows(uuid,bigint,bigint,boolean,uuid,text,integer)
           FROM PUBLIC;
-        GRANT USAGE ON SCHEMA farm TO huahai_farm_runtime;
+        CREATE FUNCTION iot.runtime_metric_catalog() RETURNS jsonb LANGUAGE sql AS
+          $$SELECT '[{"code":41206,"name":"已登记溶解氧"}]'::jsonb$$;
+        REVOKE ALL ON FUNCTION iot.runtime_metric_catalog() FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION iot.runtime_metric_catalog() TO huahai_farm_runtime;
+        GRANT USAGE ON SCHEMA farm,iot TO huahai_farm_runtime;
         GRANT USAGE ON SCHEMA farm,iot TO huahai_farm_iot_read_owner;
         GRANT SELECT ON ALL TABLES IN SCHEMA farm,iot TO huahai_farm_iot_read_owner;
         """)
@@ -255,6 +259,8 @@ def test_reader_preserves_snapshot_and_series_response_contract(db):
         assert row["source_type"] == "DEVICE" and row["quality"] == "SUSPECT"
         assert row["calibration_state"] == "UNVERIFIED" and not row["control_eligible"]
         assert row["freshness_seconds"] >= 0 and row["modbus_address"] == 17
+        if kind == "snapshot":
+            assert row["metric_name"] == "已登记溶解氧"
 
 
 @pytest.mark.parametrize(
