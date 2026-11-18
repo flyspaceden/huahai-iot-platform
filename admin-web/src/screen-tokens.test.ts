@@ -76,5 +76,27 @@ describe('大屏亮 / 暗令牌', () => {
       })
     }
   })
+
+  it('大屏样式里同一条规则同时设定文字色与底色时，亮 / 暗两种模式对比度都 ≥ 4.5', () => {
+    const files = ['platform-command', 'command-viewport', 'screens', 'screen-alert-details', 'screen-alert-explanation', 'screen-pond-documents', 'screen-pond-legacy',
+      'alert-rule-center', 'pond-alerts', 'risk-presentation', 'remote-sensing', 'disease-workbench', 'pathogen-knowledge', 'command-disease-preview', 'identifier', 'aeration-advice']
+    const roots = files.map(file => ({ file, root: postcss.parse(readFileSync(`src/${file}.css`, 'utf8')) }))
+    // 旧变量（--pc-* / --screen-* / --kb-* …）→ 指向的 --sc-* 令牌
+    const alias: Record<string, string> = {}
+    for (const { root } of roots) root.walkDecls(decl => { const m = decl.prop.startsWith('--') && decl.value.match(/^var\((--[\w-]+)/); if (m && !decl.prop.startsWith('--sc-')) alias[decl.prop] = m[1] })
+    const token = (value: string) => { let name = value.match(/^var\((--[\w-]+)(?:,[^()]*(?:\([^()]*\))?[^()]*)?\)$/)?.[1]; for (let i = 0; name && !name.startsWith('--sc-') && i < 6; i += 1) name = alias[name]; return name?.startsWith('--sc-') ? name : undefined }
+    let checked = 0
+    for (const { file, root } of roots) root.walkRules(rule => {
+      let fg: string | undefined, bg: string | undefined
+      rule.each(node => { if (node.type !== 'decl') return; if (node.prop === 'color') fg = token(node.value); if (node.prop === 'background' || node.prop === 'background-color') bg = token(node.value) })
+      if (!fg || !bg) return
+      checked += 1
+      for (const [mode, tokens] of [['light', light], ['dark', dark]] as const) {
+        const where = `${file}: ${rule.selector} (${mode}: ${fg} on ${bg})`
+        expect({ where, ok: contrast(tokens[fg], tokens[bg]) >= 4.5 }).toEqual({ where, ok: true })
+      }
+    })
+    expect(checked).toBeGreaterThan(20)
+  })
 })
 

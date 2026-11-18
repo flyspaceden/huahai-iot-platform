@@ -94,7 +94,7 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh, embedd
 
 export function WaterMonitorAdmin({ stationId, roles }: { stationId: string; roles: string[] }) {
   const { snapshot, error, refresh } = useWaterMonitor(stationId)
-  return <section className="water-monitor-admin screens-shell"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
+  return <section className="water-monitor-admin screens-shell" data-appearance="light"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
 }
 
 function RealChart({metric}:{metric?:Metric}){

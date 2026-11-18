@@ -4,10 +4,11 @@
  *   所以这里用独立前缀 --sc-*；字号 / 字重 / 行高 / 间距 / 圆角直接沿用后台令牌（--fs-* --fw-* --lh-* --sp-* --r-*）。
  * - 亮色 = “清透数据”后台同值；暗色为同结构的深色版本。状态色 --sc-crit / --sc-warn / --sc-ok 两种模式与后台完全一致，
  *   深色底上承载文字的状态色用 --sc-*-ink（提亮），保证文字对比度 ≥ 4.5:1（screen-tokens.test.ts 逐对计算）。
- * - 作用域：大屏外壳 .screens-shell 默认亮色（目录、配置页）；带 .appearance-dark 的大屏主体及其外壳切到暗色。
+ * - 作用域：大屏外壳 .screens-shell 默认亮色（目录、配置页）；持有模式的大屏组件把模式写到外壳的 data-appearance 上（useShellAppearance），外壳及其内容（含顶部导航条）按它切换；大屏主体自身的 .appearance-* 类与挂到 body 上的 .sc-portal 弹层同样生效。
  * - 4K：≥2560 宽按 1920 的版面等比放大（zoom），大屏内部的 vw/vh 统一除以 --sc-zoom，避免放大后超出视口。
  */
 .screens-shell,
+.screens-shell[data-appearance="light"],
 .screens-shell .appearance-light,
 .sc-portal.appearance-light {
   color-scheme: light;
@@ -53,7 +54,7 @@
   --sc-map-marker-selected: #B86E00;
 }
 
-.screens-shell:has(> .appearance-dark),
+.screens-shell[data-appearance="dark"],
 .screens-shell .appearance-dark,
 .sc-portal.appearance-dark {
   color-scheme: dark;

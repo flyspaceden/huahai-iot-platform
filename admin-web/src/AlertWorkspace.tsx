@@ -46,7 +46,7 @@ export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityA
   ]
   return <section className="sys-page">
     <PageHeader title="安全告警" description="查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。" />
-    <Toolbar label="告警筛选" end={<span className="sys-count" role="status">{`当前已加载范围内 ${filtered.length} 条`}</span>}>
+    <Toolbar label="告警筛选" end={<span className="sys-count">{`当前已加载范围内 ${filtered.length} 条`}</span>}>
       <TextField label="搜索告警" type="search" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="内容、基地编号或严重程度" />
     </Toolbar>
     {notice && <p className="sys-notice" role="status">{notice}</p>}
