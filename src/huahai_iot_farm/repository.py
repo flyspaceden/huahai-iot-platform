@@ -73,6 +73,9 @@ def authorize_command_receipt(tx, route, response):
         "alert-defaults": "iot.alerts.configure",
         "alert-items:": "iot.alerts.configure",
         "alert-recipients:": "iot.alerts.configure",
+        "alert-claim:": "iot.alerts.read",
+        "alert-handle:": "iot.alerts.read",
+        "alert-note:": "iot.alerts.read",
     }
     action = next((code for prefix, code in actions.items() if route.startswith(prefix)), None)
     if action:
@@ -81,7 +84,7 @@ def authorize_command_receipt(tx, route, response):
         for key in ("draft_definition", "active_definition"):
             for unit_id in (response.get(key) or {}).get("unit_ids", []):
                 tx.resource("unit", unit_id)
-        if route.startswith(("alert-items:", "alert-recipients:")) and response.get("unit_id"):
+        if route.startswith(("alert-items:", "alert-recipients:", "alert-claim:", "alert-handle:", "alert-note:")) and response.get("unit_id"):
             tx.resource("unit", response["unit_id"])
         if route.startswith("alert-baseline-") and response.get("unit_id"):
             tx.resource("unit", response["unit_id"])

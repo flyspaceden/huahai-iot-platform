@@ -114,18 +114,23 @@ def list_orders(tx, *, status=None, device_id=None):
     return {"items": [_order_view(r) for r in rows]}
 
 
-def create_order(tx, body):
-    def apply():
-        tx.require("collection.read")
-        device, unit_id = _device_unit(tx, body.device_kind, body.device_id)
-        row = tx.insert("device_work_orders", {
-            "organization_id": tx.org, "device_kind": body.device_kind, "device_id": body.device_id,
-            "unit_id": unit_id, "title": body.title, "detail": body.detail,
-            "created_by": tx.actor, "updated_by": tx.actor,
-        })
-        return _order_view(row)
+def create_order_row(tx, device_kind, device_id, title, detail):
+    """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。"""
+    tx.require("collection.read")
+    _device, unit_id = _device_unit(tx, device_kind, device_id)
+    row = tx.insert("device_work_orders", {
+        "organization_id": tx.org, "device_kind": device_kind, "device_id": device_id,
+        "unit_id": unit_id, "title": title, "detail": detail,
+        "created_by": tx.actor, "updated_by": tx.actor,
+    })
+    return _order_view(row)
 
-    return tx.command("device-work-orders", body, apply)
+
+def create_order(tx, body):
+    return tx.command(
+        "device-work-orders", body,
+        lambda: create_order_row(tx, body.device_kind, body.device_id, body.title, body.detail),
+    )
 
 
 def update_order(tx, order_id, body):

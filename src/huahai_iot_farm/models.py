@@ -891,3 +891,26 @@ class AlertRecipientsSave(Command):
         if len(set(value)) != len(value):
             raise ValueError("接收人不能重复")
         return value
+
+
+AlertMeasure = Literal[
+    "AERATOR_ON", "WATER_CHANGE", "STOP_FEED", "REDUCE_FEED", "MEDICATE", "DEVICE_REPAIR", "FALSE_ALARM", "OTHER"
+]
+
+
+class AlertClaim(Command):
+    """“我来处理”：revision 是页面上看到的预警版本，别人先点了就会被拒绝。"""
+
+    revision: int = Field(strict=True, ge=1)
+
+
+class AlertHandle(Command):
+    revision: int = Field(strict=True, ge=1)
+    measures: list[AlertMeasure] = Field(min_length=1, max_length=8)
+    note: str | None = Field(default=None, max_length=500)
+    photo_ids: list[UUID] = Field(default_factory=list, max_length=6)
+    create_work_order: bool = False
+
+
+class AlertNote(Command):
+    note: str = Field(min_length=1, max_length=500)

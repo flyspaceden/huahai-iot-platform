@@ -1,0 +1,662 @@
+"""预警重做：预警列表、详情、认领、处理（含两人同时认领）。"""
+
+import io
+import threading
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from PIL import Image
+from psycopg.types.json import Jsonb
+from test_alert_settings_postgres import new_member, owner
+from test_collection_postgres import collection_scene  # noqa: F401
+from test_farm_postgres import ORG_PATH, I, clients, command, database, post, unit, upload  # noqa: F401
+from test_pond_maps_postgres import guarded_connections, iam_client, isolated_scene, maps_scene  # noqa: F401
+
+from huahai_iot_farm import alert_cases, device_board
+from huahai_iot_farm import models as m
+from huahai_iot_farm.local_fixture import LOCAL_PROFILES
+from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
+
+ADMIN, FARMER = LOCAL_PROFILES["admin"], LOCAL_PROFILES["farmer"]
+NOW = datetime.now(UTC)
+
+
+def make_alert(
+    unit_id,
+    *,
+    org=None,
+    kind="WATER",
+    metric=41206,
+    severity="WARNING",
+    condition="ACTIVE",
+    handling="NONE",
+    opened_ago=timedelta(minutes=30),
+    recovered_at=None,
+    gateway_id=None,
+    claimed_by=None,
+    last="3.2",
+    peak="2.8",
+    threshold="低于 4 mg/L",
+    conn=None,
+):
+    org = org or I["organization_id"]
+    with (conn or owner)() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (org,))
+        station = c.execute(
+            "SELECT station_id FROM farm.production_units WHERE unit_id=%s", (unit_id,)
+        ).fetchone()[0]
+        return str(
+            c.execute(
+                """INSERT INTO farm.alerts(organization_id,unit_id,station_id,kind,metric_code,severity,condition,handling,
+ claimed_by,claimed_at,peak_value,last_value,threshold_text,opened_at,recovered_at,gateway_id)
+ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING alert_id""",
+                (
+                    org,
+                    unit_id,
+                    station,
+                    kind,
+                    metric if kind == "WATER" else None,
+                    severity,
+                    condition,
+                    handling,
+                    claimed_by,
+                    NOW if claimed_by else None,
+                    peak,
+                    last,
+                    threshold,
+                    NOW - opened_ago,
+                    recovered_at,
+                    gateway_id,
+                ),
+            ).fetchone()[0]
+        )
+
+
+def add_log(alert_id, kind, *, org=None, actor=None, note=None, payload=None, at=None, conn=None):
+    org = org or I["organization_id"]
+    with (conn or owner)() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (org,))
+        c.execute(
+            """INSERT INTO farm.alert_logs(organization_id,alert_id,at,kind,actor_id,note,payload)
+ VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+            (org, alert_id, at or NOW, kind, actor, note, Jsonb(payload) if payload else None),
+        )
+
+
+def svc(database, user, fn):
+    return PostgresFarmRepository(database).run(UUID(user), UUID(I["organization_id"]), fn)
+
+
+def claim(alert_id, revision, **kw):
+    return m.AlertClaim(client_command_id=uuid4(), revision=revision, **kw)
+
+
+def handle_body(revision, measures=("AERATOR_ON",), **kw):
+    return m.AlertHandle(client_command_id=uuid4(), revision=revision, measures=list(measures), **kw)
+
+
+def row_of(result, alert_id):
+    return next(i for i in result["items"] if i["alert_id"] == alert_id)
+
+
+def test_list_counts_and_order(database, clients):
+    u = unit(clients)
+    warn_old = make_alert(u, metric=41206, opened_ago=timedelta(hours=3))
+    crit = make_alert(
+        u,
+        metric=41201,
+        severity="CRITICAL",
+        opened_ago=timedelta(hours=1),
+        last="35",
+        peak="36",
+        threshold="高于 34 ℃",
+    )
+    warn_new = make_alert(u, metric=41202, opened_ago=timedelta(minutes=30), last="9.2")
+    claimed = make_alert(u, metric=41207, handling="CLAIMED", claimed_by=FARMER, last="0.6")
+    handled = make_alert(u, metric=41208, handling="HANDLED", claimed_by=FARMER, last="0.3")
+    today = make_alert(
+        u,
+        metric=41206,
+        condition="RECOVERED",
+        handling="CLAIMED",
+        claimed_by=FARMER,
+        opened_ago=timedelta(hours=2),
+        recovered_at=NOW - timedelta(minutes=5),
+    )
+    auto = make_alert(
+        u,
+        metric=41201,
+        condition="RECOVERED",
+        opened_ago=timedelta(hours=2),
+        recovered_at=NOW - timedelta(minutes=10),
+    )
+    old = make_alert(
+        u,
+        metric=41202,
+        condition="RECOVERED",
+        handling="HANDLED",
+        claimed_by=FARMER,
+        opened_ago=timedelta(days=3),
+        recovered_at=NOW - timedelta(days=2),
+    )
+    closed = make_alert(u, metric=41207, condition="CLOSED", opened_ago=timedelta(hours=5))
+    add_log(closed, "RULE_CHANGED", at=NOW - timedelta(hours=4), note="因修改提醒设置关闭")
+
+    def lst(**kw):
+        return svc(database, ADMIN, lambda tx: alert_cases.list_alerts(tx, unit_id=u, **kw))
+
+    active = lst(status="active")
+    assert [i["alert_id"] for i in active["items"]] == [crit, warn_new, warn_old]
+    assert active["counts"] == {"active": 3, "handling": 2, "recovered_today": 2}
+    top = active["items"][0]
+    assert top["severity"] == "CRITICAL" and top["display_state"] == "OPEN" and top["metric_name"] == "水温"
+    assert top["unit"] == "℃" and top["unit_name"] and top["station_name"] and top["last_value"] == "35"
+    assert top["threshold_text"] == "高于 34 ℃" and top["handling"] == "NONE" and top["revision"] == 1
+    assert 59 <= top["duration_minutes"] <= 62 and top["claimed_by_name"] is None
+    handling = lst(status="handling")
+    assert {i["alert_id"]: i["display_state"] for i in handling["items"]} == {
+        claimed: "CLAIMED",
+        handled: "HANDLED",
+    }
+    assert all(i["claimed_by_name"] == "现场员工" for i in handling["items"])
+    ended = lst(status="ended")
+    states = {i["alert_id"]: i["display_state"] for i in ended["items"]}
+    assert states == {today: "RECOVERED", auto: "AUTO_RECOVERED", old: "RECOVERED", closed: "CLOSED"}
+    assert row_of(ended, today)["duration_minutes"] == pytest.approx(115, abs=2)  # 恢复时刻 - 开始时刻
+    assert row_of(ended, closed)["duration_minutes"] == pytest.approx(60, abs=2)  # 以关闭日志为终点
+    only_device = lst(status="active", kind="DEVICE")
+    assert only_device["items"] == []
+    # 分页：每页 1 条，顺序与整页一致
+    seen, cursor = [], None
+    while True:
+        page = lst(status="active", limit=1, cursor=cursor)
+        seen += [i["alert_id"] for i in page["items"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert seen == [crit, warn_new, warn_old]
+    with pytest.raises(FarmError) as bad:
+        lst(status="active", cursor="not-a-cursor")
+    assert bad.value.status == 409
+    with pytest.raises(FarmError) as bad_status:
+        lst(status="whatever")
+    assert bad_status.value.status == 422
+
+
+def test_claim_then_handle_states(database, clients):
+    u = unit(clients)
+    a = make_alert(u)
+    got = svc(database, FARMER, lambda tx: alert_cases.claim(tx, a, claim(a, 1)))
+    assert got["handling"] == "CLAIMED" and got["display_state"] == "CLAIMED" and got["revision"] == 2
+    assert got["claimed_by_name"] == "现场员工"
+    done = svc(
+        database,
+        FARMER,
+        lambda tx: alert_cases.handle(
+            tx, a, handle_body(2, ["AERATOR_ON", "STOP_FEED", "AERATOR_ON"], note="已开增氧机")
+        ),
+    )
+    assert done["handling"] == "HANDLED" and done["display_state"] == "HANDLED" and done["revision"] == 3
+    assert [(x["kind"], x["actor_name"]) for x in done["logs"]] == [
+        ("CLAIMED", "现场员工"),
+        ("HANDLED", "现场员工"),
+    ]
+    last = done["logs"][-1]
+    assert (
+        last["measures"] == ["AERATOR_ON", "STOP_FEED"]
+        and last["note"] == "已开增氧机"
+        and last["photo_ids"] == []
+    )
+    listed = svc(database, ADMIN, lambda tx: alert_cases.list_alerts(tx, status="handling", unit_id=u))
+    assert [i["alert_id"] for i in listed["items"]] == [a]
+    # 补充一条备注：不改版本，只加日志
+    noted = svc(
+        database,
+        ADMIN,
+        lambda tx: alert_cases.add_note(
+            tx, a, m.AlertNote(client_command_id=uuid4(), note="水色偏绿，明早再看")
+        ),
+    )
+    assert noted["revision"] == 3 and noted["logs"][-1]["kind"] == "NOTE"
+    assert (
+        noted["logs"][-1]["actor_name"] == "公司管理员" and noted["logs"][-1]["note"] == "水色偏绿，明早再看"
+    )
+    # 别人不能接着“处理”别人认领的预警；本人可以再补一次措施
+    with pytest.raises(FarmError) as other:
+        svc(database, ADMIN, lambda tx: alert_cases.handle(tx, a, handle_body(3)))
+    assert (
+        other.value.status == 409
+        and other.value.code == "ALREADY_CLAIMED"
+        and "现场员工" in other.value.message
+    )
+    again = svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(3, ["WATER_CHANGE"])))
+    assert again["handling"] == "HANDLED" and again["revision"] == 4
+    # 已恢复的预警不能再认领或处理，但仍可补备注
+    with svc_owner() as c:
+        c.execute("UPDATE farm.alerts SET condition='RECOVERED',recovered_at=now() WHERE alert_id=%s", (a,))
+    with pytest.raises(FarmError) as ended:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(4)))
+    assert ended.value.status == 409 and ended.value.code == "ALERT_ENDED"
+    shown = svc(database, FARMER, lambda tx: alert_cases.alert_detail(tx, a))
+    assert shown["display_state"] == "RECOVERED"
+
+
+def svc_owner():
+    c = owner()
+    c.execute("SELECT set_config('farm.organization_id',%s,false)", (I["organization_id"],))
+    return c
+
+
+@pytest.mark.parametrize("round_", range(4))
+def test_concurrent_claim_one_wins(database, clients, round_):
+    u = unit(clients)
+    a = make_alert(u, severity="CRITICAL")
+    barrier = threading.Barrier(2)
+    outcomes = {}
+
+    def go(name, user):
+        def body(tx):
+            return alert_cases.claim(tx, a, claim(a, 1))
+
+        barrier.wait()
+        try:
+            outcomes[name] = ("ok", svc(database, user, body))
+        except FarmError as error:
+            outcomes[name] = ("err", error)
+
+    threads = [threading.Thread(target=go, args=pair) for pair in (("farmer", FARMER), ("admin", ADMIN))]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    kinds = sorted(v[0] for v in outcomes.values())
+    assert kinds == ["err", "ok"], outcomes
+    winner = next(k for k, v in outcomes.items() if v[0] == "ok")
+    loser = next(v[1] for v in outcomes.values() if v[0] == "err")
+    winner_name = {"farmer": "现场员工", "admin": "公司管理员"}[winner]
+    assert (
+        loser.status == 409 and loser.code == "ALREADY_CLAIMED" and loser.message == f"已由{winner_name}处理"
+    )
+    with svc_owner() as c:
+        logs = c.execute(
+            "SELECT count(*) FROM farm.alert_logs WHERE alert_id=%s AND kind='CLAIMED'", (a,)
+        ).fetchone()[0]
+        row = c.execute(
+            "SELECT handling,revision,claimed_by FROM farm.alerts WHERE alert_id=%s", (a,)
+        ).fetchone()
+    assert logs == 1 and row[0] == "CLAIMED" and row[1] == 2
+    assert str(row[2]) == {"farmer": FARMER, "admin": ADMIN}[winner]
+
+
+def test_handle_without_claim_autoclaims(database, clients):
+    u = unit(clients)
+    a = make_alert(u)
+    done = svc(
+        database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, ["REDUCE_FEED"], note="  "))
+    )
+    assert done["handling"] == "HANDLED" and done["claimed_by_name"] == "现场员工" and done["revision"] == 2
+    kinds = [x["kind"] for x in done["logs"]]
+    assert kinds == ["CLAIMED", "HANDLED"] and done["logs"][0]["payload"] == {"auto": True}
+    assert done["logs"][1]["note"] is None
+    # 两人同时直接“处理”：只有一人成功
+    b = make_alert(u, metric=41201)
+    svc(database, ADMIN, lambda tx: alert_cases.handle(tx, b, handle_body(1)))
+    with pytest.raises(FarmError) as lost:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, b, handle_body(1)))
+    assert lost.value.code == "ALREADY_CLAIMED" and lost.value.message == "已由公司管理员处理"
+
+
+def test_revision_conflict(database, clients):
+    u = unit(clients)
+    a = make_alert(u)
+    with pytest.raises(FarmError) as stale:
+        svc(database, FARMER, lambda tx: alert_cases.claim(tx, a, claim(a, 7)))
+    assert stale.value.status == 409 and stale.value.code == "VERSION_CONFLICT"
+    svc(database, FARMER, lambda tx: alert_cases.claim(tx, a, claim(a, 1)))
+    with pytest.raises(FarmError) as stale_handle:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1)))
+    assert stale_handle.value.status == 409 and stale_handle.value.code == "VERSION_CONFLICT"
+    # 评价器升级后版本变化：持旧版本的人必须刷新后再处理
+    b = make_alert(u, metric=41201)
+    with svc_owner() as c:
+        c.execute("UPDATE farm.alerts SET severity='CRITICAL',revision=revision+1 WHERE alert_id=%s", (b,))
+    with pytest.raises(FarmError) as escalated:
+        svc(database, FARMER, lambda tx: alert_cases.claim(tx, b, claim(b, 1)))
+    assert escalated.value.code == "VERSION_CONFLICT"
+    ok = svc(database, FARMER, lambda tx: alert_cases.claim(tx, b, claim(b, 2)))
+    assert ok["revision"] == 3
+
+
+def test_no_access_unit_hidden(database, clients):
+    mine, theirs = unit(clients), unit(clients)
+    member = new_member(unit_scope=mine)
+    a_mine, a_theirs = make_alert(mine), make_alert(theirs)
+    got = svc(database, member, lambda tx: alert_cases.list_alerts(tx, status="active"))
+    ids = {i["alert_id"] for i in got["items"]}
+    assert a_mine in ids and a_theirs not in ids
+    assert svc(database, member, lambda tx: alert_cases.alert_detail(tx, a_mine))["unit_id"] == mine
+    for fn in (
+        lambda tx: alert_cases.alert_detail(tx, a_theirs),
+        lambda tx: alert_cases.claim(tx, a_theirs, claim(a_theirs, 1)),
+        lambda tx: alert_cases.handle(tx, a_theirs, handle_body(1)),
+        lambda tx: alert_cases.add_note(tx, a_theirs, m.AlertNote(client_command_id=uuid4(), note="x")),
+        lambda tx: alert_cases.list_alerts(tx, status="active", unit_id=theirs),
+    ):
+        with pytest.raises(FarmError) as hidden:
+            svc(database, member, fn)
+        assert hidden.value.status == 404
+    with svc_owner() as c:
+        assert (
+            c.execute("SELECT handling FROM farm.alerts WHERE alert_id=%s", (a_theirs,)).fetchone()[0]
+            == "NONE"
+        )
+    # 范围被收回后，旧回执也不能再被重放出来
+    body = claim(a_mine, 1)
+    first = svc(database, member, lambda tx: alert_cases.claim(tx, a_mine, body))
+    assert first["handling"] == "CLAIMED"
+    with svc_owner() as c:
+        c.execute("DELETE FROM farm.member_scopes WHERE unit_id=%s", (mine,))
+    with pytest.raises(FarmError) as revoked:
+        svc(database, member, lambda tx: alert_cases.claim(tx, a_mine, body))
+    assert revoked.value.status in {403, 404}
+
+
+def test_counts_only_cover_visible_units(database, clients):
+    mine, theirs = unit(clients), unit(clients)
+    member = new_member(unit_scope=mine)
+    make_alert(mine, severity="CRITICAL")
+    make_alert(theirs, severity="CRITICAL")
+    make_alert(theirs, metric=41201)
+    seen = svc(database, member, lambda tx: alert_cases.list_alerts(tx, status="active", unit_id=mine))
+    assert seen["counts"]["active"] == 1
+    whole = svc(database, member, lambda tx: alert_cases.list_alerts(tx, status="active"))
+    everyone = svc(database, ADMIN, lambda tx: alert_cases.list_alerts(tx, status="active"))
+    assert whole["counts"]["active"] < everyone["counts"]["active"]
+    assert all(i["unit_id"] == mine for i in whole["items"] if i["unit_id"] in {mine, theirs})
+
+
+def test_detail_renders_evaluator_logs_deliveries_and_suggestion(database, clients, monkeypatch):
+    u = unit(clients)
+    a = make_alert(u, severity="CRITICAL", last="2.6", peak="2.4", threshold="低于 3 mg/L")
+    t0 = NOW - timedelta(minutes=50)
+    add_log(
+        a,
+        "OPENED",
+        at=t0,
+        payload={
+            "kind": "WATER",
+            "metric_code": 41206,
+            "value": "3.8",
+            "severity": "WARNING",
+            "threshold_text": "低于 4 mg/L",
+            "notes": ["探头未校准"],
+        },
+    )
+    add_log(
+        a, "ESCALATED", at=t0 + timedelta(minutes=20), payload={"from": "WARNING", "severity": "CRITICAL"}
+    )
+    add_log(
+        a,
+        "NOTE",
+        at=t0 + timedelta(minutes=25),
+        note="数据中断，最后读数 10:20",
+        payload={"reason": "DATA_INTERRUPTED", "text": "x"},
+    )
+    add_log(a, "RECOVERED", at=t0 + timedelta(minutes=30), payload={"kind": "WATER"})
+    add_log(
+        a,
+        "RULE_CHANGED",
+        at=t0 + timedelta(minutes=31),
+        note="因修改提醒设置关闭",
+        payload={"reason": "ITEM_DISABLED"},
+    )
+    with svc_owner() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (I["organization_id"],))
+        for user, channel, status, reason in [
+            (FARMER, "MINIAPP", "SENT", None),
+            (ADMIN, "MINIAPP", "SKIPPED", "没有订阅次数"),
+            (ADMIN, "WECHAT_OA", "SKIPPED", "未绑定服务号"),
+            (ADMIN, "SMS", "SKIPPED", "短信未配置"),
+        ]:
+            c.execute(
+                """INSERT INTO farm.alert_deliveries(organization_id,alert_id,user_id,channel,purpose,status,reason)
+ VALUES(%s,%s,%s,%s,'OPEN',%s,%s)""",
+                (I["organization_id"], a, user, channel, status, reason),
+            )
+    monkeypatch.setattr(
+        alert_cases,
+        "_telemetry_rows",
+        lambda tx, unit_id, since_ms, until_ms: [
+            {
+                "metric_code": 41206,
+                "observed_at": "2026-11-18T10:00:00+00:00",
+                "quality": "GOOD",
+                "source_type": "DEVICE",
+                "original": {"value_text": "3.50"},
+            },
+            {
+                "metric_code": 41206,
+                "observed_at": "2026-11-18T09:55:00+00:00",
+                "quality": "GOOD",
+                "original": {"value_text": "3.9"},
+            },
+            {
+                "metric_code": 41206,
+                "observed_at": "2026-11-18T10:05:00+00:00",
+                "quality": "BAD",
+                "original": {"value_text": "1"},
+            },
+            {
+                "metric_code": 41201,
+                "observed_at": "2026-11-18T10:05:00+00:00",
+                "quality": "GOOD",
+                "original": {"value_text": "26"},
+            },
+            {
+                "metric_code": 41206,
+                "observed_at": "2026-11-18T10:06:00+00:00",
+                "quality": "GOOD",
+                "source_type": "MANUAL",
+                "original": {"value_text": "9"},
+            },
+        ],
+    )
+    d = svc(database, FARMER, lambda tx: alert_cases.alert_detail(tx, a))
+    assert [x["kind"] for x in d["logs"]] == ["OPENED", "ESCALATED", "NOTE", "RECOVERED", "RULE_CHANGED"]
+    assert (
+        d["logs"][0]["payload"]["notes"] == ["探头未校准"]
+        and d["logs"][2]["note"] == "数据中断，最后读数 10:20"
+    )
+    assert d["logs"][0]["actor_name"] is None and set(d["logs"][0]) == {
+        "log_id",
+        "at",
+        "kind",
+        "actor_name",
+        "measures",
+        "note",
+        "photo_ids",
+        "payload",
+    }
+    assert d["series"] == [
+        {"t": "2026-11-18T09:55:00+00:00", "v": "3.9"},
+        {"t": "2026-11-18T10:00:00+00:00", "v": "3.5"},
+    ]
+    assert d["suggestion"] == "开增氧机，暂停投喂，30 分钟后复看读数"
+    assert sorted((x["user_name"], x["channel"], x["status"]) for x in d["deliveries"]) == sorted(
+        [
+            ("现场员工", "MINIAPP", "SENT"),
+            ("公司管理员", "MINIAPP", "SKIPPED"),
+            ("公司管理员", "WECHAT_OA", "SKIPPED"),
+            ("公司管理员", "SMS", "SKIPPED"),
+        ]
+    )
+    assert next(x for x in d["deliveries"] if x["channel"] == "SMS")["reason"] == "短信未配置"
+    assert d["no_channel_users"] == ["公司管理员"]
+    assert d["last_value"] == "2.6" and d["peak_value"] == "2.4" and d["severity"] == "CRITICAL"
+
+
+def test_series_needs_telemetry_permission_and_degrades(database, clients):
+    u = unit(clients)
+    a = make_alert(u)
+    # 真实读数接口在本地库里没有数据：返回空列表，不报错
+    assert svc(database, ADMIN, lambda tx: alert_cases.alert_detail(tx, a))["series"] == []
+    assert svc(database, FARMER, lambda tx: alert_cases.alert_detail(tx, a))["series"] == []
+    # 读数接口本身在事务里可调用（函数存在、授权可执行）
+    rows = svc(database, ADMIN, lambda tx: alert_cases._telemetry_rows(tx, u, 0, 1000))
+    assert rows == []
+
+
+def test_suggestions_per_metric():
+    s = alert_cases.suggestion
+    assert s("WATER", 41201) == "加注新水或遮阴，减少投喂"
+    assert s("WATER", 41202) == "少量换水，检查水色和藻相"
+    assert s("WATER", 41207) == s("WATER", 41208) == "换水并减少投喂，必要时用水质改良剂"
+    assert s("DEVICE", None) == "检查网关供电和网络，必要时报修"
+    assert s("WATER", 41999) == "现场核实后处理"
+
+
+def test_handle_validation_and_photos(database, clients):
+    u = unit(clients)
+    a = make_alert(u)
+    with pytest.raises(ValueError):
+        m.AlertHandle(client_command_id=uuid4(), revision=1, measures=[])
+    with pytest.raises(ValueError):
+        m.AlertHandle(client_command_id=uuid4(), revision=1, measures=["NOPE"])
+    with pytest.raises(ValueError):
+        m.AlertHandle(
+            client_command_id=uuid4(), revision=1, measures=["OTHER"], photo_ids=[uuid4() for _ in range(7)]
+        )
+    with pytest.raises(ValueError):
+        m.AlertHandle(client_command_id=uuid4(), revision=1, measures=["OTHER"], note="x" * 501)
+    with pytest.raises(FarmError) as only_device:
+        svc(
+            database,
+            FARMER,
+            lambda tx: alert_cases.handle(tx, a, handle_body(1, ["DEVICE_REPAIR"], create_work_order=True)),
+        )
+    assert only_device.value.status == 422
+    with pytest.raises(FarmError) as ghost:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[uuid4()])))
+    assert ghost.value.status == 422 and ghost.value.code == "PHOTO_INVALID"
+    # 失败的处理没有留下半截记录
+    with svc_owner() as c:
+        assert c.execute("SELECT handling FROM farm.alerts WHERE alert_id=%s", (a,)).fetchone()[0] == "NONE"
+        assert c.execute("SELECT count(*) FROM farm.alert_logs WHERE alert_id=%s", (a,)).fetchone()[0] == 0
+    image = io.BytesIO()
+    Image.new("RGB", (10, 10), "teal").save(image, format="PNG")
+    asset = upload(clients["farmer"], image.getvalue())
+    photo = post(clients["farmer"], "/photos", command(asset_id=asset, capture_kind="CAMERA"))["photo_id"]
+    done = svc(
+        database,
+        FARMER,
+        lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[UUID(photo), UUID(photo)])),
+    )
+    assert done["logs"][-1]["photo_ids"] == [photo]
+
+
+def test_device_handle_creates_work_order(collection_scene):
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway)
+    org, ua = c.s.ids["org"], c.s.ids["ua"]
+    alert = make_alert(
+        ua,
+        org=org,
+        kind="DEVICE",
+        severity="WARNING",
+        gateway_id=gateway,
+        threshold="超过 30 分钟没有数据",
+        last=None,
+        peak=None,
+        conn=c.s.owner,
+    )
+    shown = c.run(lambda tx: alert_cases.alert_detail(tx, alert))
+    assert (
+        shown["kind"] == "DEVICE"
+        and shown["metric_name"]
+        and shown["suggestion"] == "检查网关供电和网络，必要时报修"
+    )
+    assert shown["series"] == [] and shown["last_value"] is None
+    done = c.run(
+        lambda tx: alert_cases.handle(
+            tx, alert, handle_body(1, ["DEVICE_REPAIR"], note="盒子没电", create_work_order=True)
+        )
+    )
+    assert done["handling"] == "HANDLED"
+    handled = done["logs"][-1]
+    order_id = handled["payload"]["work_order_id"]
+    orders = c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE", device_id=gateway))["items"]
+    assert [str(o["order_id"]) for o in orders] == [order_id]
+    assert (
+        orders[0]["detail"] == "盒子没电" and "预警" in orders[0]["title"] and str(orders[0]["unit_id"]) == ua
+    )
+    # 再处理一次不会重复开单
+    c.run(lambda tx: alert_cases.handle(tx, alert, handle_body(2, ["DEVICE_REPAIR"], create_work_order=True)))
+    orders = c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE", device_id=gateway))["items"]
+    assert len(orders) == 1
+    # 没有勾选“同时报修”时不开单
+    other = make_alert(
+        ua,
+        org=org,
+        kind="DEVICE",
+        gateway_id=c.gateways[1],
+        threshold="x",
+        last=None,
+        peak=None,
+        conn=c.s.owner,
+    )
+    c.deploy(c.gateways[1], ua)
+    c.run(lambda tx: alert_cases.handle(tx, other, handle_body(1, ["DEVICE_REPAIR"])))
+    assert (
+        c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE", device_id=c.gateways[1]))["items"]
+        == []
+    )
+
+
+def test_http_routes_roundtrip_and_replay(clients):
+    farmer, admin = clients["farmer"], clients["admin"]
+    u = unit(clients)
+    a = make_alert(u, severity="CRITICAL")
+    listed = farmer.get(ORG_PATH + "/alerts", params={"status": "active", "unit_id": u})
+    assert listed.status_code == 200, listed.text
+    data = listed.json()["data"]
+    assert [i["alert_id"] for i in data["items"]] == [a] and data["counts"]["active"] == 1
+    assert farmer.get(ORG_PATH + "/alerts", params={"status": "bogus"}).status_code == 422
+    detail = farmer.get(ORG_PATH + f"/alerts/{a}")
+    assert detail.status_code == 200 and detail.json()["data"]["logs"] == []
+    assert farmer.get(ORG_PATH + f"/alerts/{uuid4()}").status_code == 404
+    body = command(revision=1)
+    first = farmer.post(ORG_PATH + f"/alerts/{a}/claim", json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["handling"] == "CLAIMED" and first.json()["data"]["replayed"] is False
+    replay = farmer.post(ORG_PATH + f"/alerts/{a}/claim", json=body)
+    assert replay.status_code == 200 and replay.json()["data"]["replayed"] is True
+    loser = admin.post(ORG_PATH + f"/alerts/{a}/claim", json=command(revision=1))
+    assert loser.status_code == 409 and loser.json()["error"]["reason_code"] == "ALREADY_CLAIMED"
+    assert loser.json()["error"]["message"] == "已由现场员工处理"
+    handled = farmer.post(
+        ORG_PATH + f"/alerts/{a}/handle",
+        json=command(
+            revision=2,
+            measures=["AERATOR_ON", "STOP_FEED"],
+            note="开了两台",
+            photo_ids=[],
+            create_work_order=False,
+        ),
+    )
+    assert handled.status_code == 200, handled.text
+    assert handled.json()["data"]["display_state"] == "HANDLED"
+    note = admin.post(ORG_PATH + f"/alerts/{a}/notes", json=command(note="我晚上再来看"))
+    assert note.status_code == 200 and note.json()["data"]["logs"][-1]["kind"] == "NOTE"
+    assert (
+        farmer.post(ORG_PATH + f"/alerts/{a}/handle", json=command(revision=3, measures=[])).status_code
+        == 422
+    )
+    assert farmer.post(ORG_PATH + f"/alerts/{a}/notes", json=command(note="")).status_code == 422
+    assert (
+        farmer.post(
+            ORG_PATH + f"/alerts/{a}/claim", json={**command(revision=1), "actor_id": ADMIN}
+        ).status_code
+        == 422
+    )
+    ended = farmer.get(ORG_PATH + "/alerts", params={"status": "handling", "unit_id": u}).json()["data"]
+    assert [i["alert_id"] for i in ended["items"]] == [a]

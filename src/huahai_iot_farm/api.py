@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    alert_cases,
     alert_settings,
     join_requests,
     alert_notifications,
@@ -1386,6 +1387,40 @@ RETURNING *""",
         return run(
             request, organization_id, lambda tx: alert_settings.save_unit_recipients(tx, unit_id, body), True
         )
+
+    @router.get(ORG_PATH + "/alerts")
+    def alerts_list(
+        request: Request,
+        organization_id: UUID,
+        status: Literal["active", "handling", "ended"] = "active",
+        unit_id: UUID | None = None,
+        kind: Literal["WATER", "DEVICE"] | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+    ):
+        return run(
+            request,
+            organization_id,
+            lambda tx: alert_cases.list_alerts(
+                tx, status=status, unit_id=unit_id, kind=kind, limit=limit, cursor=cursor
+            ),
+        )
+
+    @router.get(ORG_PATH + "/alerts/{alert_id}")
+    def alert_get(request: Request, organization_id: UUID, alert_id: UUID):
+        return run(request, organization_id, lambda tx: alert_cases.alert_detail(tx, alert_id))
+
+    @router.post(ORG_PATH + "/alerts/{alert_id}/claim")
+    def alert_claim(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertClaim):
+        return run(request, organization_id, lambda tx: alert_cases.claim(tx, alert_id, body), True)
+
+    @router.post(ORG_PATH + "/alerts/{alert_id}/handle")
+    def alert_handle(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertHandle):
+        return run(request, organization_id, lambda tx: alert_cases.handle(tx, alert_id, body), True)
+
+    @router.post(ORG_PATH + "/alerts/{alert_id}/notes")
+    def alert_note(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertNote):
+        return run(request, organization_id, lambda tx: alert_cases.add_note(tx, alert_id, body), True)
 
     @router.get(ORG_PATH + "/device-board")
     def device_board_list(request: Request, organization_id: UUID):
