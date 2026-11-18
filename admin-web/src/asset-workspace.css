@@ -27,10 +27,10 @@
 .asset-editor input[type="checkbox"] { width: auto; flex: 0 0 auto; margin-top: var(--sp-4); }
 .station-status-control > div { display: flex; align-items: center; gap: var(--sp-8); }
 .station-status-switch { display: inline-flex; align-items: center; width: 46px; min-width: 46px; height: var(--control-touch); min-height: var(--control-touch); padding: 0; border: 0; background: transparent; cursor: pointer; }
-.station-switch-track { display: flex; align-items: center; width: 46px; height: 26px; padding: 3px; box-sizing: border-box; border-radius: var(--r-pill); background: var(--line-strong); }
+.station-switch-track { display: flex; align-items: center; width: 46px; height: 28px; padding: var(--sp-4); box-sizing: border-box; border-radius: var(--r-pill); background: var(--line-strong); }
 .station-switch-track > i { display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-1); transition: transform .15s; }
 .station-status-switch.is-on .station-switch-track { background: var(--ok); }
-.station-status-switch.is-on i { transform: translateX(20px); }
+.station-status-switch.is-on i { transform: translateX(18px); }
 .station-status-switch:disabled { cursor: not-allowed; opacity: .55; }
 .station-status-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .station-status-control small { display: block; max-width: 16rem; margin-top: var(--sp-4); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }

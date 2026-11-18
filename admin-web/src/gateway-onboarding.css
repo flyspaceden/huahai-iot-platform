@@ -52,7 +52,7 @@
 .gateway-station-menu { display: flex; flex-direction: column; box-sizing: border-box; position: absolute; z-index: 30; top: calc(100% + var(--sp-8)); left: 0; right: 0; border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); box-shadow: var(--shadow-2); overflow: hidden; }
 .opens-above .gateway-station-menu { top: auto; bottom: calc(100% + var(--sp-8)); }
 .gateway-station-menu [role="listbox"] { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-8); }
-.gateway-station-option { display: flex; gap: var(--sp-16); justify-content: space-between; align-items: center; padding: var(--sp-12); margin: 2px 0; border-radius: var(--r-6); cursor: pointer; }
+.gateway-station-option { display: flex; gap: var(--sp-16); justify-content: space-between; align-items: center; padding: var(--sp-12); margin: 0 0; border-radius: var(--r-6); cursor: pointer; }
 .gateway-station-option > div { min-width: 0; }
 .gateway-station-option strong { display: block; color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
 .gateway-station-option small { display: block; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); margin-top: var(--sp-4); overflow-wrap: anywhere; }
