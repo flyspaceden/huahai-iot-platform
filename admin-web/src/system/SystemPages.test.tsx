@@ -1,0 +1,73 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { AuditPage, HealthPage, RecoveryPage } from './SystemPages'
+import type { AdminSnapshot } from '../types'
+
+const { read } = vi.hoisted(() => ({ read: vi.fn() }))
+vi.mock('../api', () => ({ adminApi: { mode: 'api', read } }))
+beforeEach(() => read.mockReset())
+
+const health: AdminSnapshot['systemHealth'] = Array.from({ length: 23 }, (_, i) => ({ component: `组件${i}`, status: i % 2 ? '离线' : '正常', checkedAt: `2026-11-18 0${i % 10}:00`, evidence: `探测返回 ${200 + i}`, source: 'DEVICE' }))
+
+describe('系统健康', () => {
+  it('标题、来源、状态标签与每页 20 条分页', () => {
+    render(<HealthPage health={health} />)
+    expect(screen.getByRole('heading', { name: '系统健康' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('已加载 23 条')
+    const table = screen.getByRole('table', { name: '系统健康' })
+    expect(within(table).getAllByRole('row')).toHaveLength(21)
+    expect(within(table).getAllByText('离线').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(within(screen.getByRole('table', { name: '系统健康' })).getAllByRole('row')).toHaveLength(4)
+    expect(screen.getByText('第 2/2 页')).toBeInTheDocument()
+  })
+
+  it('搜索按组件、状态、证据匹配，清除后恢复；无结果时提示', () => {
+    render(<HealthPage health={health} />)
+    fireEvent.change(screen.getByLabelText('搜索系统健康'), { target: { value: '探测返回 222' } })
+    expect(screen.getByRole('status')).toHaveTextContent('本次加载匹配 1 条')
+    expect(screen.getByText('组件22')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('搜索系统健康'), { target: { value: '不存在' } })
+    expect(screen.getByText('没有匹配结果，请调整搜索条件。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '清除搜索' }))
+    expect(screen.getByRole('status')).toHaveTextContent('已加载 23 条')
+  })
+
+  it('没有记录时显示空状态', () => {
+    render(<HealthPage health={[]} />)
+    expect(screen.getByText('当前范围暂无记录。')).toBeInTheDocument()
+  })
+})
+
+describe('系统审计', () => {
+  it('显示时间、操作人、对象与结果', () => {
+    render(<AuditPage audit={[{ id: 'a1', at: '2026-11-18 01:00', action: '登录', actor: '欧阳慕容', target: '公司成员权限', result: '拒绝', reasonCode: '', source: 'ADMIN_MANAGED' }]} />)
+    expect(screen.getByRole('heading', { name: '系统审计' })).toBeInTheDocument()
+    const row = within(screen.getByRole('table', { name: '系统审计' })).getAllByRole('row')[1]
+    for (const text of ['2026-11-18 01:00', '欧阳慕容', '公司成员权限', '拒绝']) expect(within(row).getByText(text)).toBeInTheDocument()
+  })
+})
+
+describe('备份恢复与外部对接', () => {
+  const items: AdminSnapshot['recoveryIntegrations'] = [{ id: 'rec-1', type: '备份', target: '主库每日全量备份', status: '已验证', checkedAt: '2026-11-18 02:00', source: 'ADMIN_MANAGED' }]
+  const jobs = [{ id: 'job-1', type: 'AUDIT', status: '待处理', createdAt: '2026-11-18 03:00', source: 'ADMIN_MANAGED' as const, version: 2 }]
+
+  it('点类型打开证据详情，导出面板由调用方提供', () => {
+    const onDetail = vi.fn()
+    render(<RecoveryPage items={items} jobs={jobs} onDetail={onDetail} exportPanel={<p>导出面板</p>} />)
+    expect(screen.getByText('导出面板')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^备份/ }))
+    expect(onDetail).toHaveBeenCalledWith(expect.objectContaining({ title: '备份', subtitle: 'rec-1', facts: [['对象', '主库每日全量备份'], ['状态', '已验证'], ['检查时间', '2026-11-18 02:00'], ['来源', expect.any(String)]] }))
+  })
+
+  it('任务详情读取服务端摘要；读取失败给出可读错误', async () => {
+    const onDetail = vi.fn()
+    read.mockResolvedValueOnce({ status: 'SUCCEEDED', input_hash: 'abc', version: 3 }).mockRejectedValueOnce(new Error('ADMIN_HTTP_403'))
+    render(<RecoveryPage items={items} jobs={jobs} onDetail={onDetail} exportPanel={null} />)
+    expect(screen.getByRole('heading', { name: '导出任务状态' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
+    await waitFor(() => expect(onDetail).toHaveBeenCalledWith(expect.objectContaining({ title: '任务详情', subtitle: 'job-1', facts: expect.arrayContaining([['输入哈希', 'abc'], ['版本', '3']]) })))
+    expect(read).toHaveBeenCalledWith('/system/jobs/job-1')
+    fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
+    await waitFor(() => expect(onDetail).toHaveBeenLastCalledWith(expect.objectContaining({ title: '任务详情读取失败' })))
+  })
+})

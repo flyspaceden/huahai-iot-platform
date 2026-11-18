@@ -1,0 +1,40 @@
+/*
+ * 系统 4 页（安全告警 / 系统健康 / 备份恢复与外部对接 / 系统审计）的版面：清透数据令牌，断点只用 640。
+ * 组件外观（按钮、表格、字段、抽屉）由 design 组件提供，这里只排版。
+ */
+.sys-page { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
+.sys-page > * { min-width: 0; }
+.sys-stack { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }
+.sys-wrap { display: block; min-width: 0; overflow-wrap: anywhere; word-break: normal; }
+.sys-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sys-count { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.sys-muted { margin: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); }
+.sys-note {
+  margin: 0; padding: var(--sp-8) var(--sp-12); border-left: 3px solid var(--line-strong); border-radius: var(--r-6);
+  background: var(--surface-sunken); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere;
+}
+.sys-notice { margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--ok-weak); color: var(--ok-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.sys-error { margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--crit-weak); color: var(--crit-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.sys-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-12); }
+.sys-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); align-items: center; }
+.sys-fieldset { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; margin: 0; padding: 0; border: 0; }
+.sys-detail-title { margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.sys-lines { display: flex; flex-direction: column; gap: var(--sp-4); }
+.sys-lines > p { margin: 0; color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .sys-pagination { justify-content: space-between; }
+}
+.sys-section-title { margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
+.sys-code { font-family: var(--font-mono); font-size: var(--fs-13); }
+/* 类型列：名称按钮 + 编号工具（与旧 identified-row 同结构），名称可换行 */
+.sys-identified { display: flex; align-items: flex-start; gap: var(--sp-4); min-width: 0; max-width: 100%; }
+.sys-identified > .identifier-tools-only { flex: none; }
+.sys-row-link {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); flex: 1 1 auto; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; border: 0; border-radius: var(--r-6); background: transparent; color: var(--accent-strong);
+  font: inherit; font-weight: var(--fw-semibold); text-align: left; cursor: pointer;
+}
+.sys-row-link > span { overflow-wrap: anywhere; }
+.sys-row-link > small { max-width: 100%; overflow: hidden; color: var(--muted); font-size: var(--fs-12); font-weight: var(--fw-regular); text-overflow: ellipsis; white-space: nowrap; }
+.sys-row-link:hover > span { text-decoration: underline; }
+.sys-row-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

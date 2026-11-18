@@ -4,6 +4,7 @@ import { uiError } from './uiError'
 import { channelIdentity, type ChannelIdentity } from './channelIdentity'
 import type { AerationAdvice } from './AerationAdviceCard'
 import type { KnowledgeAssessment } from './PathogenKnowledge'
+import './screen-tokens.css'
 import './disease-workbench.css'
 
 type Metric = ChannelIdentity & {key:string;label:string;unit:string;value:number|null;observed_at:string|null;quality:string;calibration_state:string;status:string;detail:string;rule:WaterRule;point_name?:string;history:{at:string;value:number;quality:string;gap_before:boolean}[]}

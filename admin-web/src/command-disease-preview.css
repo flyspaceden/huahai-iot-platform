@@ -13,11 +13,11 @@
 .screens-shell .command-disease-preview[data-risk=critical]{border-top:3px solid #e36c63}.screens-shell .command-disease-preview[data-risk=critical]>header strong{color:#f08378}
 @keyframes command-disease-pulse{50%{box-shadow:0 0 0 4px rgba(227,108,99,.35)}}
 @media(prefers-reduced-motion:no-preference){.screens-shell .command-disease-preview[data-risk=critical]{animation:command-disease-pulse 1.2s ease-in-out 3}}
-.command-disease-dialog{width:min(2000px,calc(100vw - 40px));max-width:none;height:min(1060px,calc(100vh - 48px));max-height:calc(100vh - 48px);padding:0;color:#e5f1ed;background:#0c2730;border:1px solid #527079;border-radius:10px;overflow:hidden}
+.command-disease-dialog{width:min(2000px,calc(calc(100vw / var(--sc-zoom, 1)) - 40px));max-width:none;height:min(1060px,calc(calc(100vh / var(--sc-zoom, 1)) - 48px));max-height:calc(calc(100vh / var(--sc-zoom, 1)) - 48px);padding:0;color:#e5f1ed;background:#0c2730;border:1px solid #527079;border-radius:10px;overflow:hidden}
 .command-disease-dialog[open]{display:flex;flex-direction:column}
 .command-disease-dialog::backdrop{background:rgba(0,14,18,.78)}
 .command-disease-dialog>header{flex:none;min-height:54px;display:flex;align-items:center;gap:12px;padding:8px 15px;background:#12343c}
 .command-disease-dialog>header strong{margin-right:auto}
 .screens-shell .platform-command .command-disease-dialog>header .command-disease-scroll-hint{color:#b7d4cc;font-size:12px;white-space:nowrap}
 .command-disease-dialog>.disease-workbench{flex:1;min-height:0}
-@media(max-width:760px){.command-disease-dialog{width:calc(100vw - 12px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}.command-disease-dialog>header{min-height:48px}.command-disease-dialog>header .command-disease-scroll-hint{display:none}}
+@media(max-width:760px){.command-disease-dialog{width:calc(calc(100vw / var(--sc-zoom, 1)) - 12px);height:calc(calc(100vh / var(--sc-zoom, 1)) - 24px);max-height:calc(calc(100vh / var(--sc-zoom, 1)) - 24px)}.command-disease-dialog>header{min-height:48px}.command-disease-dialog>header .command-disease-scroll-hint{display:none}}
