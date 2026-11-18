@@ -281,6 +281,13 @@ class Correction(Void):
         return value
 
 
+class ConfirmDay(Command):
+    """按塘×天批量确认：只确认用户看到的那些修订；期间被改动的记录不会被顺带确认。"""
+
+    revision_ids: list[UUID] = Field(min_length=1, max_length=500)
+    note: str | None = Field(default=None, max_length=2000)
+
+
 class Review(Command):
     revision: int = Field(strict=True, ge=1)
     decision: Literal["VERIFIED", "NEEDS_CORRECTION"]

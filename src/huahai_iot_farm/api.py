@@ -8,7 +8,7 @@ import json
 import secrets
 import time
 from contextvars import Context
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
@@ -39,6 +39,7 @@ from . import (
     photo_dates,
     point_profiles,
     pond_alerts,
+    pond_board,
     production,
     species_alerts,
     stage_timeline,
@@ -1306,6 +1307,31 @@ RETURNING *""",
             return items(rows)
 
         return run(request, organization_id, get)
+
+    @router.get(ORG_PATH + "/pond-board")
+    def pond_board_cards(request: Request, organization_id: UUID, station_id: UUID | None = None,
+                         group_id: UUID | None = None, mine: bool = False, day: date | None = None):
+        return run(request, organization_id, lambda tx: pond_board.cards(
+            tx, station_id=station_id, group_id=group_id, mine=mine, day=day))
+
+    @router.get(ORG_PATH + "/pond-board/units/{unit_id}")
+    def pond_board_detail(request: Request, organization_id: UUID, unit_id: UUID, limit: int = 60):
+        return run(request, organization_id, lambda tx: pond_board.detail(tx, unit_id, limit=limit))
+
+    @router.get(ORG_PATH + "/pond-board/unreconciled-feeds")
+    def pond_board_unreconciled(request: Request, organization_id: UUID, station_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: pond_board.unreconciled_feeds(tx, station_id=station_id))
+
+    @router.get(ORG_PATH + "/pond-board/review-days")
+    def pond_board_review_days(request: Request, organization_id: UUID, station_id: UUID | None = None,
+                               days: int = 7, until: date | None = None):
+        return run(request, organization_id, lambda tx: pond_board.review_days(
+            tx, station_id=station_id, days=days, until=until))
+
+    @router.post(ORG_PATH + "/pond-board/units/{unit_id}/days/{day}/confirm")
+    def pond_board_confirm_day(request: Request, organization_id: UUID, unit_id: UUID, day: date,
+                               body: m.ConfirmDay):
+        return run(request, organization_id, lambda tx: pond_board.confirm_day(tx, unit_id, day, body), True)
 
     @router.get(ORG_PATH + "/units/{unit_id}/daily-totals")
     def daily(request: Request, organization_id: UUID, unit_id: UUID):
