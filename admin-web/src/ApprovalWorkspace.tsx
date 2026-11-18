@@ -3,8 +3,10 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import Identifier from './Identifier'
 import { isOpaqueIdentifier } from './identifierText'
 import { adminApi } from './api'
-import { AssetDialog } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
+import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Toolbar } from './design'
+import { statusTone } from './statusTone'
+import './governance.css'
 
 interface RequestDetail {
   request_id: string; action: string; object_id: string; object_type: string
@@ -131,28 +133,34 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
   }
   const filtered = data.approvals.filter(item => `${item.id} ${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), activePage = Math.min(page, pages - 1)
-  return <section className="workspace-block"><div className="section-heading"><div><h1>待审批</h1></div></div>
+  const pageRows = filtered.slice(activePage * 20, (activePage + 1) * 20)
+  return <section className="workspace-block"><PageHeader title="待审批" />
     {notice && <p role="status">{notice}</p>}
-    <label>搜索申请<input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></label>
-    <div className="table-frame" tabIndex={0} aria-label="审批列表"><table><thead><tr><th>申请</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead><tbody>{filtered.slice(activePage * 20, (activePage + 1) * 20).map(item => <tr key={item.id}><td data-label="申请">{actions[item.action ?? item.type] ?? '其他变更申请'}</td><td data-label="对象">{displayName(item.objectId ?? item.target)}</td><td data-label="申请人">{displayName(item.applicant)}</td><td data-label="状态">{statuses[item.rawStatus ?? ''] ?? '状态待核验'}</td><td data-label="操作"><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</button></td></tr>)}</tbody></table></div>
-    {!filtered.length && <p>当前筛选范围没有申请。</p>}
+    <Toolbar><TextField label="搜索申请" type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></Toolbar>
+    <Table caption="审批列表" rows={pageRows} rowKey="id" state={pageRows.length ? 'ready' : 'empty'} emptyText="当前筛选范围没有申请。" columns={[
+      { key: 'type', title: '申请', minWidth: 160, render: item => actions[item.action ?? item.type] ?? '其他变更申请' },
+      { key: 'object', title: '对象', minWidth: 200, render: item => displayName(item.objectId ?? item.target) },
+      { key: 'applicant', title: '申请人', minWidth: 160, render: item => displayName(item.applicant) },
+      { key: 'status', title: '状态', minWidth: 120, render: item => { const label = statuses[item.rawStatus ?? ''] ?? '状态待核验'; return <Pill tone={statusTone(label)}>{label}</Pill> } },
+      { key: 'op', title: '操作', width: 120, render: item => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</Button> },
+    ]} />
     {adminApi.mode !== 'api' && <p>离线演示仅展示申请列表，不能执行审批。</p>}
-    {pages > 1 && <nav aria-label="审批列表分页"><button className="secondary" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}>上一页</button><span>第{activePage + 1}/{pages}页，共{filtered.length}条</span><button className="secondary" disabled={activePage + 1 === pages} onClick={() => setPage(activePage + 1)}>下一页</button></nav>}
-    {selected && <AssetDialog title="申请详情与处理" onClose={() => { if (!lock.current) { sequence.current += 1; setSelected(null); setDetail(null) } }}>
-      {loading && <p role="status">正在读取申请详情…</p>}{error && <p role="alert">{error}</p>}
+    {pages > 1 && <nav className="gov-pager" aria-label="审批列表分页"><Button size="sm" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}>上一页</Button><span>第{activePage + 1}/{pages}页，共{filtered.length}条</span><Button size="sm" disabled={activePage + 1 === pages} onClick={() => setPage(activePage + 1)}>下一页</Button></nav>}
+    {selected && <Drawer open size="lg" title="申请详情与处理" closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) { sequence.current += 1; setSelected(null); setDetail(null) } }}>
+      {loading && <p role="status">正在读取申请详情…</p>}{error && <p role="alert" className="gov-note gov-note--error">{error}</p>}
       {needsReload && <p role="status">上次操作结果尚未确认。审核决定已锁定，请先重新读取详情核验状态，再决定下一步。</p>}
-      <button className="secondary" disabled={busy || loading} onClick={() => { void load(selected) }}>重新读取详情</button>
-      {detail && <><dl><dt>变更类型</dt><dd>{actions[detail.action] ?? '未知变更类型'}</dd><dt>业务对象</dt><dd>{displayName(detail.object_id)}</dd><dt>申请人</dt><dd>{displayName(detail.created_by)}</dd><dt>当前状态</dt><dd>{statuses[detail.status] ?? '状态待核验'}</dd><dt>有效期至（浏览器本地时间）</dt><dd>{dateText(detail.expires_at)}</dd></dl>
+      <Button size="sm" disabled={busy || loading} onClick={() => { void load(selected) }}>重新读取详情</Button>
+      {detail && <><dl className="gov-dl"><dt>变更类型</dt><dd>{actions[detail.action] ?? '未知变更类型'}</dd><dt>业务对象</dt><dd>{displayName(detail.object_id)}</dd><dt>申请人</dt><dd>{displayName(detail.created_by)}</dd><dt>当前状态</dt><dd>{statuses[detail.status] ?? '状态待核验'}</dd><dt>有效期至（浏览器本地时间）</dt><dd>{dateText(detail.expires_at)}</dd></dl>
       {detail.action === 'sensor.calibrate' && (detail.payload.parameters as { calibration_archive?: boolean } | undefined)?.calibration_archive === true &&
-        <a className="secondary" href={`/api/iot/admin/v1/change-requests/${encodeURIComponent(detail.request_id)}/calibration-evidence`} download>下载标定原件</a>}
-      <h3>{detail.status === 'DRAFT' ? '待提交内容' : '冻结申请内容'}</h3><dl>{Object.entries(detail.payload).map(([key, value]) => <div key={key}><dt>{/hash|secret|token|password/i.test(key) ? '安全校验关联' : fields[key] ?? `附加字段（${key}）`}</dt><dd>{/hash|secret|token|password/i.test(key) ? '由系统保管并核验，无需填写' : renderValue(value)}</dd></div>)}</dl>
-      {detail.reviews && detail.reviews.length > 0 && <><h3>已记录审核</h3><ul>{detail.reviews.map((review, index) => <li key={index}>{displayName(review.reviewer_id ?? '人员待核验')}：{statuses[review.decision ?? ''] ?? '决定待核验'}，{dateText(review.reviewed_at ?? '')}</li>)}</ul></>}
-      {!validHash && <p role="alert">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
+        <a className="ds-btn ds-btn--secondary" href={`/api/iot/admin/v1/change-requests/${encodeURIComponent(detail.request_id)}/calibration-evidence`} download><span className="ds-btn__label">下载标定原件</span></a>}
+      <h3 className="gov-section-title">{detail.status === 'DRAFT' ? '待提交内容' : '冻结申请内容'}</h3><dl className="gov-dl">{Object.entries(detail.payload).map(([key, value]) => <div key={key}><dt>{/hash|secret|token|password/i.test(key) ? '安全校验关联' : fields[key] ?? `附加字段（${key}）`}</dt><dd>{/hash|secret|token|password/i.test(key) ? '由系统保管并核验，无需填写' : renderValue(value)}</dd></div>)}</dl>
+      {detail.reviews && detail.reviews.length > 0 && <><h3 className="gov-section-title">已记录审核</h3><ul className="gov-reasons">{detail.reviews.map((review, index) => <li key={index}>{displayName(review.reviewer_id ?? '人员待核验')}：{statuses[review.decision ?? ''] ?? '决定待核验'}，{dateText(review.reviewed_at ?? '')}</li>)}</ul></>}
+      {!validHash && <p role="alert" className="gov-note gov-note--error">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
       {expired && <p role="status">申请已过期或有效期未获取，不能操作。</p>}
       {!known && <p role="status">此变更类型暂不支持在本页面处理。</p>}
       {farmBatch && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}
-      {allowed ? <>{operation === 'reviews' && <label>审核决定<select disabled={busy} value={decision} onChange={event => { setDecision(event.target.value); setConfirmed(false) }}><option value="APPROVE">批准</option><option value="REJECT">拒绝</option></select></label>}<label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />我已核对本次申请内容和操作影响</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</button></> : <p>{detail.status === 'APPLIED' ? '申请已应用。' : '当前没有可执行操作。'}</p>}
+      {allowed ? <>{operation === 'reviews' && <Select label="审核决定" disabled={busy} value={decision} options={[{ value: 'APPROVE', label: '批准' }, { value: 'REJECT', label: '拒绝' }]} onChange={event => { setDecision(event.target.value); setConfirmed(false) }} />}<Checkbox label="我已核对本次申请内容和操作影响" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /><Button variant="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</Button></> : <p>{detail.status === 'APPLIED' ? '申请已应用。' : '当前没有可执行操作。'}</p>}
       </>}
-    </AssetDialog>}
+    </Drawer>}
   </section>
 }

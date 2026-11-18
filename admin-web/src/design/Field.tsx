@@ -190,14 +190,14 @@ export interface CheckboxProps extends Omit<ComponentPropsWithRef<'input'>, 'typ
   fieldClassName?: string
 }
 
-/** 复选框：整行文字可点；标签过长省略并有 title。 */
+/** 复选框：整行文字可点；标签过长时多行换行（不省略），复选框与第一行对齐。 */
 export function Checkbox({ label, hint, fieldClassName, id, className, ...rest }: CheckboxProps) {
   const ids = useFieldIds(id)
   return (
     <div className={cx('ds-check-field', fieldClassName)}>
       <label className="ds-check" htmlFor={ids.id}>
         <input {...rest} id={ids.id} type="checkbox" className={cx('ds-check__input', className)} aria-describedby={shown(hint) ? ids.hintId : undefined} />
-        <Truncate text={label} />
+        <span className="ds-check__label">{label}</span>
       </label>
       {shown(hint) && <p className="ds-hint" id={ids.hintId}>{hint}</p>}
     </div>

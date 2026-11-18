@@ -339,28 +339,37 @@
 
 .ds-check {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sp-8);
   min-width: 0;
   max-width: 100%;
   min-height: var(--control-sm);
+  padding-block: calc((var(--control-sm) - var(--sp-20)) / 2);
   margin: 0;
   color: var(--ink);
   font-size: var(--fs-14);
   font-weight: var(--fw-regular);
-  line-height: 20px;
+  line-height: var(--sp-20);
   cursor: pointer;
 }
 
 .ds-check input.ds-check__input {
-  flex: 0 0 16px;
-  width: 16px;
-  min-width: 16px;
-  height: 16px;
-  min-height: 16px;
-  margin: 0;
+  flex: 0 0 var(--sp-16);
+  width: var(--sp-16);
+  min-width: var(--sp-16);
+  height: var(--sp-16);
+  min-height: var(--sp-16);
+  margin: calc((var(--sp-20) - var(--sp-16)) / 2) 0 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+/* 标签文字：长标签换行，不裁切；复选框与第一行对齐 */
+.ds-check .ds-check__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ds-check-field > .ds-hint {

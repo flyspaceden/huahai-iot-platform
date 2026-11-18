@@ -5,6 +5,8 @@ import PondTelemetryExplorer from './PondTelemetryExplorer'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
 import type { ProtocolMetric, Station, TelemetryRecord } from './types'
+import { Button, PageHeader, Select, Table, TextField } from './design'
+import './governance.css'
 import './TelemetryExplorer.css'
 
 export interface TelemetryExplorerProps {
@@ -105,18 +107,22 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
   const count = mode === 'latest' ? latest.length : rows.length
   const pageCount = Math.max(1, Math.ceil(count / 20))
   const visiblePage = Math.min(page, pageCount - 1)
-  return <section className="workspace-block telemetry-explorer" aria-labelledby="telemetry-heading">
-    <div className="section-heading"><div><h1 id="telemetry-heading">实时与历史遥测</h1><p>查看基地读数和采样时间。历史视图展示原始读数，不在此修改测量事实。</p></div></div>
-    {mode === 'latest' && adminApi.mode === 'api' && <p>页面每30秒自动刷新；采样时间来自设备，刷新不会生成新读数。</p>}
+  const pageStart = visiblePage * 20
+  const tableRows = mode === 'latest'
+    ? latest.slice(pageStart, pageStart + 20).map((item, index) => ({ key: `${item.id}-${index}`, probe: probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode), metric: item.metric, value: String(item.value), observedAt: item.observedAt, source: item.source }))
+    : rows.slice(pageStart, pageStart + 20).map((item, index) => { const definition = metrics.find(entry => entry.code === String(item.metric_code)); return { key: `${item.telemetry_id ?? item.observation_event_id ?? ''}-${index}`, probe: probeLabel(item.point_name, item.bus_id, item.modbus_address, item.sensor_id ?? '未命名测点'), metric: definition?.name ?? `指标 ${item.metric_code}`, value: `${item.original.value_text} ${definition?.unit ?? ''}`, observedAt: item.observed_at, source: item.original.source_type } })
+  return <section className="workspace-block telemetry-explorer" aria-label="实时与历史遥测">
+    <PageHeader title="实时与历史遥测" description="查看基地读数和采样时间。历史视图展示原始读数，不在此修改测量事实。" />
+    {mode === 'latest' && adminApi.mode === 'api' && <p className="gov-note">页面每30秒自动刷新；采样时间来自设备，刷新不会生成新读数。</p>}
     <div className="telemetry-modes" role="group" aria-label="数据视图">
-      <button className={mode === 'latest' ? 'primary' : 'secondary'} aria-pressed={mode === 'latest'} onClick={() => { setMode('latest'); clearQuery() }}>最新数据</button>
-      <button className={mode === 'history' ? 'primary' : 'secondary'} aria-pressed={mode === 'history'} onClick={() => { setMode('history'); clearQuery() }}>历史查询</button>
+      <Button variant={mode === 'latest' ? 'primary' : 'secondary'} aria-pressed={mode === 'latest'} onClick={() => { setMode('latest'); clearQuery() }}>最新数据</Button>
+      <Button variant={mode === 'history' ? 'primary' : 'secondary'} aria-pressed={mode === 'history'} onClick={() => { setMode('history'); clearQuery() }}>历史查询</Button>
     </div>
     <form onSubmit={query} className="telemetry-filters">
-      <label>查询基地<select value={stationCode} onChange={event => { setStationCode(event.target.value); setChannel(''); clearQuery() }}>{stations.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
-      <label>查询指标<select value={metric} onChange={event => { setMetric(event.target.value); clearQuery() }}><option value="">全部指标</option>{metrics.map(item => <option key={item.code} value={item.code}>{item.name}（{abbreviateIdentifier(String(item.code??'—'))}）{item.unit}</option>)}</select></label>
-      {channelOptions.length > 0 && <label>测点与通道<select value={channel} onChange={event => { setChannel(event.target.value); clearQuery() }}><option value="">全部测点与通道</option>{channelOptions.map(item => <option key={`${item.gatewayId}|${item.channelId}`} value={`${item.gatewayId}|${item.channelId}`}>{probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)} · {item.metric}</option>)}</select></label>}
-      {mode === 'history' && <><label>开始时间<input required type="datetime-local" value={from} onChange={event => { setFrom(event.target.value); clearQuery() }} /></label><label>结束时间<input required type="datetime-local" value={to} onChange={event => { setTo(event.target.value); clearQuery() }} /></label><button type="submit" className="primary" disabled={busy || !station?.id || adminApi.mode !== 'api'}>{busy ? '正在查询…' : '查询历史数据'}</button></>}
+      <Select label="查询基地" value={stationCode} options={stations.map(item => ({ value: item.code, label: item.name }))} onChange={event => { setStationCode(event.target.value); setChannel(''); clearQuery() }} />
+      <Select label="查询指标" value={metric} placeholder="全部指标" options={metrics.map(item => ({ value: item.code, label: `${item.name}（${abbreviateIdentifier(String(item.code ?? '—'))}）${item.unit}` }))} onChange={event => { setMetric(event.target.value); clearQuery() }} />
+      {channelOptions.length > 0 && <Select label="测点与通道" value={channel} placeholder="全部测点与通道" options={channelOptions.map(item => ({ value: `${item.gatewayId}|${item.channelId}`, label: `${probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)} · ${item.metric}` }))} onChange={event => { setChannel(event.target.value); clearQuery() }} />}
+      {mode === 'history' && <><TextField label="开始时间" required type="datetime-local" value={from} onChange={event => { setFrom(event.target.value); clearQuery() }} /><TextField label="结束时间" required type="datetime-local" value={to} onChange={event => { setTo(event.target.value); clearQuery() }} /><div className="telemetry-submit"><Button type="submit" variant="primary" disabled={busy || !station?.id || adminApi.mode !== 'api'}>{busy ? '正在查询…' : '查询历史数据'}</Button></div></>}
     </form>
     <p className="help">时间按当前浏览器时区显示：{timeZoneLabel(zone)}。{mode === 'history' && '查询包含开始时间，不包含结束时间；最长31天，单次展示最多200条。'}</p>
     {mode === 'history' && !station?.id && <p role="status">该基地缺少内部关联信息，暂时无法查询历史，请刷新页面或联系管理员。</p>}
@@ -124,8 +130,13 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
     {error && <p role="alert">{error}</p>}
     {mode === 'history' && !queried && !busy && !error && <p role="status">选择基地、指标和时间范围后查询历史数据。</p>}
     {mode === 'history' && queried && rows.length >= 200 && <p role="status">已展示200条，可能还有更多记录；这不是完整历史总数，请缩短时间范围后查询。</p>}
-    {(mode === 'latest' || queried) && <><p role="status">{mode === 'latest' ? '当前最新数据' : '本次查询返回'}：{mode === 'latest' ? latest.length : rows.length} 条。</p><div className="table-frame" tabIndex={0} aria-label="读数表格，可横向滚动"><table><thead><tr><th>基地</th><th>测点 / 探头</th><th>指标</th><th>{mode === 'history' ? '原始读数' : '当前读数'}</th><th>采样时间</th><th>数据来源</th></tr></thead><tbody>
-      {mode === 'latest' ? latest.slice(visiblePage * 20, (visiblePage + 1) * 20).map((item, index) => <tr key={`${item.id}-${index}`}><td>{station?.name}</td><td>{probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)}</td><td>{item.metric}</td><td>{item.value}</td><td>{timestamp(item.observedAt)}</td><td>{sourceLabel(item.source)}</td></tr>) : rows.slice(visiblePage * 20, (visiblePage + 1) * 20).map((item, index) => { const definition = metrics.find(entry => entry.code === String(item.metric_code)); return <tr key={`${item.telemetry_id ?? item.observation_event_id ?? ''}-${index}`}><td>{station?.name}</td><td>{probeLabel(item.point_name, item.bus_id, item.modbus_address, item.sensor_id ?? '未命名测点')}</td><td>{definition?.name ?? `指标 ${item.metric_code}`}</td><td>{item.original.value_text} {definition?.unit ?? ''}</td><td>{timestamp(item.observed_at)}</td><td>{sourceLabel(item.original.source_type)}</td></tr> })}
-    </tbody></table></div>{count === 0 && <p>当前条件下暂无读数；这不代表设备已在线。</p>}{pageCount > 1 && <nav className="telemetry-modes" aria-label="已加载读数分页"><button type="button" className="secondary" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>上一页</button><span>已加载结果 第{visiblePage + 1}/{pageCount}页，每页20条</span><button type="button" className="secondary" disabled={visiblePage === pageCount - 1} onClick={() => setPage(visiblePage + 1)}>下一页</button></nav>}</>}
+    {(mode === 'latest' || queried) && <><p role="status">{mode === 'latest' ? '当前最新数据' : '本次查询返回'}：{mode === 'latest' ? latest.length : rows.length} 条。</p><Table caption="读数表格" rows={tableRows} rowKey="key" state="ready" columns={[
+      { key: 'station', title: '基地', minWidth: 140, render: () => station?.name },
+      { key: 'probe', title: '测点 / 探头', minWidth: 200, render: row => row.probe },
+      { key: 'metric', title: '指标', minWidth: 140, render: row => row.metric },
+      { key: 'value', title: mode === 'history' ? '原始读数' : '当前读数', minWidth: 130, align: 'right', render: row => row.value },
+      { key: 'at', title: '采样时间', minWidth: 170, render: row => timestamp(row.observedAt) },
+      { key: 'source', title: '数据来源', minWidth: 130, render: row => sourceLabel(row.source) },
+    ]} />{count === 0 && <p>当前条件下暂无读数；这不代表设备已在线。</p>}{pageCount > 1 && <nav className="gov-pager" aria-label="已加载读数分页"><Button size="sm" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>上一页</Button><span>已加载结果 第{visiblePage + 1}/{pageCount}页，每页20条</span><Button size="sm" disabled={visiblePage === pageCount - 1} onClick={() => setPage(visiblePage + 1)}>下一页</Button></nav>}</>}
   </section>
 }
