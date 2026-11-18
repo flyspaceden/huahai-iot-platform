@@ -6,7 +6,8 @@ import { Truncate } from './Truncate'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 
-function focusables(root: HTMLElement): HTMLElement[] {
+/** 面板内可聚焦的元素（弹层、手机导航抽屉的 Tab 循环共用）。 */
+export function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(node => !node.hasAttribute('inert') && node.getAttribute('aria-hidden') !== 'true')
 }
 

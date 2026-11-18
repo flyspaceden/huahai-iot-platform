@@ -1,4 +1,5 @@
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { focusables } from './design/overlay'
 import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
@@ -57,13 +58,25 @@ const shortLabels: Record<AdminPage, string> = {
   telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '告警',
   health: '健康', recovery: '恢复', audit: '审计',
 }
+// 窄屏（≤1100）不采用“固定展开”偏好：只保留窄栏 + 临时展开，避免固定的侧栏长期盖住正文。
+const compactQuery = '(max-width: 1100px)'
+function subscribeCompact(notify: () => void) {
+  // 同时听 resize：部分浏览器（含开发者工具的尺寸模拟）不一定派发媒体查询 change 事件
+  window.addEventListener('resize', notify)
+  const list = typeof window.matchMedia === 'function' ? window.matchMedia(compactQuery) : null
+  list?.addEventListener?.('change', notify)
+  return () => { window.removeEventListener('resize', notify); list?.removeEventListener?.('change', notify) }
+}
+const compactNow = () => typeof window.matchMedia === 'function' && window.matchMedia(compactQuery).matches
 function storedPinned() {
   try { return window.localStorage.getItem(pinnedKey) === 'true' } catch { return false }
 }
 
 export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[] }) {
   const access = useContext(PermissionContext)
-  const [pinned, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
+  const [storedPin, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
+  const compact = useSyncExternalStore(subscribeCompact, compactNow, () => false)
+  const pinned = storedPin && !compact
   const [focusPreview, setFocusPreview] = useState(false), [suppressed, setSuppressed] = useState(false)
   const pointerFocus = useRef(false), toggle = useRef<HTMLButtonElement>(null), navId = useId()
   // 手机（≤640）上导航是抽屉：由页面左上角的“菜单”按钮打开，选中页面、点遮罩或按 Esc 关闭。
@@ -105,7 +118,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
     </button>
     {mobileOpen && <div className="admin-nav-scrim" aria-hidden="true" onClick={() => closeMobile(true)} />}
-    <aside ref={asideRef} aria-label="管理导航" className="sidebar admin-sidebar" data-state={state} data-expanded={expanded} data-pinned={pinned} data-mobile-open={mobileOpen}
+    <aside ref={asideRef} aria-label="管理导航" className="sidebar admin-sidebar" role={mobileOpen ? 'dialog' : undefined} aria-modal={mobileOpen || undefined} data-state={state} data-expanded={expanded} data-pinned={pinned} data-mobile-open={mobileOpen}
     onPointerEnter={event => { if (event.pointerType !== 'touch') { setHovered(true); setSuppressed(false) } }}
     onPointerLeave={() => { pointerFocus.current = false; setHovered(false); setSuppressed(false) }}
     onPointerDownCapture={() => { pointerFocus.current = true; setFocusPreview(false) }}
@@ -115,6 +128,13 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
       if (event.key === 'Tab') pointerFocus.current = false
       if (event.key === 'Escape' && mobileOpen) {
         event.preventDefault(); event.stopPropagation(); closeMobile(true); return
+      }
+      // 手机抽屉打开时 Tab 只在抽屉内循环
+      if (event.key === 'Tab' && mobileOpen) {
+        const items = focusables(event.currentTarget)
+        const first = items[0], last = items[items.length - 1]
+        if (items.length && event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+        else if (items.length && !event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
       }
       if (event.key === 'Escape' && !pinned && expanded) {
         event.preventDefault(); event.stopPropagation(); collapsePreview(); toggle.current?.focus()

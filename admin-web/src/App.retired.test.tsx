@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync, readdirSync } from 'node:fs'
 import { adminNavGroups, initialAdminPage } from './AdminSidebar'
 
 // 整页测试需要演示模式（npm test 设置 VITE_ADMIN_MODE=demo）；未设置时 App 模块按设计拒绝加载，只跑不需要 App 的导航断言。
@@ -25,6 +26,14 @@ it('导航定义里不再有旧版功能分组和四个下线页面', () => {
     expect(keys).not.toContain(key)
     expect(labels).not.toContain(label)
   }
+})
+
+it('源码里没有任何指向下线页面的链接或跳转', () => {
+  const files: string[] = []
+  const walk = (dir: string) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = `${dir}/${entry.name}`; if (entry.isDirectory()) walk(path); else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) files.push(path) } }
+  walk('src')
+  const pattern = /workspace=(batches|feeding|aquaculture|aquacultureReal)\b|(?:adminPageHref|setPage|onPage|selectPage)\(\s*'(batches|feeding|aquaculture|aquacultureReal)'/
+  expect(files.filter(file => pattern.test(readFileSync(file, 'utf8')))).toEqual([])
 })
 
 it.each(retired)('直接访问下线页面 %s 回到运营总览', page => {

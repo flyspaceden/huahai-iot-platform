@@ -187,7 +187,7 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
         {editing && (
           <form id={formId} className="board-form" onSubmit={save} noValidate>
             {editing.kind === 'reject' ? (
-              <TextField label="不通过的原因" value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" hint="申请人能看到这句话。" />
+              <TextField label="不通过的原因" value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" />
             ) : (
               <>
                 <Select label="职责" value={role} onChange={e => setRole(e.target.value as Role)}

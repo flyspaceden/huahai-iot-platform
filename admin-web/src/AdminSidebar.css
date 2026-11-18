@@ -2,7 +2,8 @@
  * 侧栏导航（清透数据）：白底、细线分隔，强调色只用于当前页指示条与固定按钮的按下态。
  * 三档宽度（设计说明 §6.2 断点）：
  *   > 1100：窄栏 64px，悬停/键盘聚焦临时展开覆盖正文；“固定展开”后占 240px 推开正文。
- *   641–1100：只保留窄栏（图标位显示两字简称），展开（含已固定）时覆盖在正文上，正文宽度不变。
+ *   ≤ 1100：不采用“固定展开”偏好（AdminSidebar 用媒体查询忽略它，并隐藏固定按钮），只保留窄栏，
+ *           悬停/键盘聚焦时临时展开覆盖在正文上，移开或按 Esc 收起；正文宽度不变。
  *   ≤ 640：侧栏变成抽屉，由左上角“菜单”按钮打开。
  * 菜单文字一律单行，放不下省略，悬停 title 显示全文；分组标题、品牌区、页脚高度固定，展开收起不跳动。
  */
@@ -101,10 +102,12 @@
 .admin-nav-mobile-trigger,
 .admin-nav-scrim { display: none; }
 
-/* 641–1100：正文列固定为窄栏宽度；展开（含已固定）时侧栏浮在正文上方 */
+/* ≤1100：正文列固定为窄栏宽度；临时展开时侧栏浮在正文上方；不提供“固定展开” */
 @media (max-width: 1100px) {
   .app-shell:has(> .admin-sidebar[data-pinned]) { grid-template-columns: var(--admin-nav-rail) minmax(0, 1fr); }
   .app-shell .admin-sidebar[data-expanded="true"] { position: fixed; left: 0; top: 0; z-index: 30; box-shadow: var(--shadow-2); }
+  .app-shell .admin-sidebar .admin-nav-toggle { display: none; }
+  .admin-sidebar .admin-sidebar-head { gap: 0; }
 }
 
 /* ≤640：侧栏成为抽屉，正文占满整行 */
@@ -119,8 +122,6 @@
     transition: transform .2s ease, visibility 0s linear .2s;
   }
   .app-shell .admin-sidebar[data-mobile-open="true"] { transform: none; visibility: visible; box-shadow: var(--shadow-2); transition: transform .2s ease; }
-  /* 抽屉里总是显示完整菜单，不需要“固定展开” */
-  .app-shell .admin-sidebar .admin-nav-toggle { display: none; }
   .app-shell .admin-sidebar nav :is(button, .admin-nav-entry, .screen-directory-link) { height: var(--control-touch); min-height: var(--control-touch); }
   .app-shell > .admin-nav-mobile-trigger {
     position: fixed; top: 8px; left: 8px; z-index: 20;

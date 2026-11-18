@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import AdminSidebar, { adminNavGroups, adminPageHref, initialAdminPage } from './AdminSidebar'
 import { PermissionContext } from './PermissionContext'
+import { focusables } from './design/overlay'
 import type { FunctionAccess } from './functionPermissions'
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
@@ -251,6 +252,7 @@ it('本地体验只显示可体验页面，默认完整导航不受影响',()=>{
 it('手机抽屉：菜单按钮打开，选中页面、按 Esc 或点遮罩都会关闭，焦点回到菜单按钮', () => {
   const select = vi.fn()
   const { container } = render(<AdminSidebar page="overview" onSelect={select} />)
+  const sidebar = () => container.querySelector('aside.admin-sidebar')!
   const trigger = screen.getByRole('button', { name: '打开导航菜单' })
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
   expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
@@ -259,6 +261,14 @@ it('手机抽屉：菜单按钮打开，选中页面、按 Esc 或点遮罩都�
   expect(sidebar()).toHaveAttribute('data-expanded', 'true')
   expect(trigger).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByRole('navigation', { name: '主导航' }).querySelector('a, button')).toHaveFocus()
+  // 打开时是模态对话框，Tab 在抽屉内循环
+  expect(screen.getByRole('dialog', { name: '管理导航' })).toHaveAttribute('aria-modal', 'true')
+  const inside = focusables(sidebar() as HTMLElement)
+  act(() => inside[inside.length - 1].focus())
+  fireEvent.keyDown(inside[inside.length - 1], { key: 'Tab' })
+  expect(inside[0]).toHaveFocus()
+  fireEvent.keyDown(inside[0], { key: 'Tab', shiftKey: true })
+  expect(inside[inside.length - 1]).toHaveFocus()
   fireEvent.click(screen.getByRole('button', { name: '传感器' }))
   expect(select).toHaveBeenCalledWith('sensors')
   expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
@@ -271,6 +281,24 @@ it('手机抽屉：菜单按钮打开，选中页面、按 Esc 或点遮罩都�
   expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
   expect(container.querySelector('.admin-nav-scrim')).toBeNull()
   expect(window.localStorage.getItem(pinnedKey)).toBeNull()
+  expect(sidebar()).not.toHaveAttribute('role')
+  expect(sidebar()).not.toHaveAttribute('aria-modal')
+})
+
+it('窄屏（≤1100）不采用已保存的固定展开，只保留窄栏和临时展开', () => {
+  window.localStorage.setItem(pinnedKey, 'true')
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({ matches: query === '(max-width: 1100px)', media: query, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia
+  try {
+    render(<AdminSidebar page="overview" />)
+    expect(sidebar()).toHaveAttribute('data-pinned', 'false')
+    expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+    pointer('pointerover')
+    expect(sidebar()).toHaveAttribute('data-state', 'preview')
+    pointer('pointerout')
+    expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+    expect(window.localStorage.getItem(pinnedKey)).toBe('true')
+  } finally { window.matchMedia = original }
 })
 
 it('菜单文字单行省略并保留全文提示，分组标题也有全文提示', () => {

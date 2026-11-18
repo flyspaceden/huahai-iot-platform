@@ -71,6 +71,7 @@
 .board-timeline .board-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-4); min-width: 0; }
 .board-timeline .board-tags > .ds-pill, .board-row__tags > .ds-pill, .board-pond__tags > .ds-pill { flex-shrink: 0; max-width: 100%; }
 .board-timeline .board-note { grid-column: 2 / -1; margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.board-timeline .board-flag { grid-column: 2 / -1; margin: 0; color: var(--crit-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 
 /* —— 待确认 / 饲料核销 —— */
 .board-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); margin: 0; padding: 0; list-style: none; }
@@ -88,7 +89,7 @@
   .board-form-two { grid-template-columns: minmax(0, 1fr); }
   .board-timeline > li { grid-template-columns: minmax(0, 1fr); }
   .board-timeline .board-tags { justify-content: flex-start; }
-  .board-timeline .board-note { grid-column: 1 / -1; }
+  .board-timeline :is(.board-note, .board-flag) { grid-column: 1 / -1; }
   .board-reconcile { grid-template-columns: minmax(0, 1fr); }
   .board-review__foot > .ds-btn { flex: 1 1 100%; }
 }

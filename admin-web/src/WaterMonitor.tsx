@@ -73,7 +73,7 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh, embedd
   return <div className="disease-workbench water-monitor"><div className="app-shell">
     <header className="masthead"><div className="identity"><div className="brand-mark">华</div><div><strong>华海农科</strong><small>水体观测与历史</small></div></div><span className="simulation-label">只读</span></header>
     <div className="body-layout"><aside className="control-shelf">
-      <p className="shelf-title">旧联调评价已停用</p><p className="helper-copy">当前预警请在预警规则中心查看和设置。</p>
+      <p className="shelf-title">旧联调评价已停用</p><p className="helper-copy">当前预警请在预警设置中查看。</p>
       <button className="outline-button" onClick={refresh}>刷新观测与历史</button>
       <details><summary>历史配置</summary>{snapshot?.config ? <><p>{snapshot.config.unit_name}</p><p>{snapshot.config.note}</p><div className="rule-list">{snapshot.config.rules.map(rule => <article key={rule.channel_id}><strong>{names[rule.metric_code] ?? '指标待核对'}</strong><p>{channelIdentity(rule.binding ?? { channel_id: rule.channel_id })}</p><p>{rule.minimum ?? '未设下限'} ～ {rule.maximum ?? '未设上限'}</p></article>)}</div></> : <p>没有保存的旧联调配置。</p>}</details>
     </aside><main className="workbench-main">

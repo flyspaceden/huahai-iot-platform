@@ -36,7 +36,7 @@ it('保留零值、原采样时间和历史原状态，旧配置不再可编辑'
   expect(screen.getByText('标定 待核验')).toBeInTheDocument()
   expect(screen.getByText('原未恢复')).toBeInTheDocument()
   expect(screen.getByText('旧联调评价已停用')).toBeInTheDocument()
-  expect(screen.getByText(/当前预警请在预警规则中心/)).toBeInTheDocument()
+  expect(screen.getByText(/当前预警请在预警设置中查看/)).toBeInTheDocument()
   expect(screen.queryByText('正常')).not.toBeInTheDocument()
   expect(screen.queryByText(/进行中/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /配置联调规则|保存联调规则/ })).not.toBeInTheDocument()

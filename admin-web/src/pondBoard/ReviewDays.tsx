@@ -66,7 +66,9 @@ export default function ReviewDays({ client, org, stationId, onChanged }: Props)
                     <li key={r.revision_id} className={r.flags.length ? 'is-flagged' : undefined}>
                       <span className="board-time">{shortTime(r.occurred_at)}</span>
                       <span className="board-what"><b>{kindNames[r.record_kind] ?? r.record_kind}</b><span>{amount(r)}</span></span>
-                      <span className="board-tags">{r.flags.map(f => <Pill key={f.code} tone="crit">{f.message}</Pill>)}</span>
+                      <span className="board-tags">{r.flags.length > 0 && <Pill tone="crit">需要留意</Pill>}</span>
+                      {/* 标红原因审核人必须读完：整句换行显示，不截断 */}
+                      {r.flags.map(f => <p key={f.code} className="board-flag">{f.message}</p>)}
                       {r.note && <p className="board-note">{r.note}</p>}
                     </li>
                   ))}
