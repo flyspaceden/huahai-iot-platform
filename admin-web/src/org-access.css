@@ -47,9 +47,9 @@
 
 @media (max-width: 640px) {
   .acc-card, .acc-create { padding: var(--sp-12); }
-  .acc-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .acc-facts > div { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
 }
 
 /* 公司成员列表：姓名与申请名换行显示 */
-.acc-member-name { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.acc-member-name { display: grid; gap: var(--sp-4); min-width: 0; overflow-wrap: anywhere; }
 .acc-member-name small { color: var(--muted); font-size: var(--fs-13); }

@@ -1,12 +1,13 @@
 import { useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 import CompanyCreateForm from '../CompanyCreateForm'
 import { adminApi } from '../api'
-import { Button, PageHeader, Pill, Select, Table, TextField, Toolbar, type TableColumn, type Tone } from '../design'
+import { Button, PageHeader, Pill, Select, Table, TextField, Toolbar, type TableColumn } from '../design'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
 import type { AdminSnapshot } from '../types'
 import { useManagedCompanies } from '../useManagedCompanies'
 import { sourceLabel, uiText } from '../uiText'
+import { statusTone } from '../statusTone'
 import '../org-access.css'
 import './organizations.css'
 
@@ -15,7 +16,6 @@ type OrganizationDetail = { title: string; subtitle: string; facts: Array<[strin
 type CompanyRow = AdminSnapshot['organizations'][number]
 
 const canRole = (roles: string[], allowed: string[]) => adminApi.mode === 'api' && allowed.some((role) => roles.includes(role))
-const statusTone = (status: string): Tone => status === 'ACTIVE' ? 'ok' : status === 'INACTIVE' ? 'neutral' : 'warn'
 
 type OrganizationPageProps = {
   actorId?: string
@@ -67,7 +67,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
     {key:'owner',title:'负责人',minWidth:140,render:item=>ownerText(item)||(item.status==='INACTIVE'?'—':management.page?'未指定负责人':'—')},
     {key:'size',title:'成员／基地',width:150,render:item=>summary(item.id)?<span className="acc-num">{`${summary(item.id)!.active_member_count} 人 / ${summary(item.id)!.station_count} 个基地`}</span>:'—'},
     {key:'join',title:'加入申请',width:110,render:item=>summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'—'},
-    {key:'status',title:'状态',width:110,render:item=><Pill tone={statusTone(item.status)}>{uiText(item.status)}</Pill>},
+    {key:'status',title:'状态',width:110,render:item=><Pill tone={statusTone(uiText(item.status))}>{uiText(item.status)}</Pill>},
     {key:'action',title:'操作',width:280,render:item=><div className="org-actions" ref={item.id===createdCompany?.organization_id?createdCompanyActions:undefined}><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button><details className="org-more"><summary>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
   ]
   return <section className="acc-page org-page">
@@ -76,7 +76,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
     {createdCompany&&managed(createdCompany.organization_id)&&<div className="acc-card org-created" role="status"><strong className="org-created__title">{createdCompany.name}已创建</strong>{!createdStatus&&<p className="acc-muted">新公司状态暂未读取。</p>}<div className="acc-actions">{!createdStatus&&!management.loading&&<Button onClick={management.reload}>重新读取新公司状态</Button>}{createdStatus==='INACTIVE'&&canManage&&<Button variant="primary" onClick={enableCreatedCompany}>启用公司</Button>}{createdStatus==='ACTIVE'&&(createdRow?.management_summary.station_count===0?<><Button variant="primary" onClick={()=>bases(createdCompany.organization_id)}>创建基地</Button><Button onClick={()=>people(createdCompany.organization_id)}>人员与权限</Button></>:<><Button variant="primary" onClick={()=>people(createdCompany.organization_id)}>人员与权限</Button><Button onClick={()=>bases(createdCompany.organization_id)}>管理基地</Button></>)}</div></div>}
     <Toolbar label="公司筛选" end={<span className="acc-muted acc-num">{`${management.page?'当前页':'已加载档案'} ${shown.length} 家`}</span>}><TextField label="查找公司" value={query} placeholder="公司名称或编号" onChange={e=>{setCreatedCompany(null);setLocateCompany('');setQuery(e.target.value)}}/><Select label="状态" value={status} onChange={e=>{setCreatedCompany(null);setLocateCompany('');setStatus(e.target.value)}} options={[{value:'',label:'全部状态'},{value:'ACTIVE',label:'已启用'},{value:'INACTIVE',label:'已停用'}]}/><Select label="排序" value={sort} onChange={e=>setSort(e.target.value)} options={[{value:'name',label:'名称升序'},{value:'-name',label:'名称降序'}]}/></Toolbar>
     {management.loading&&<p className="acc-muted" role="status">正在读取公司概况…</p>}{management.error&&<p className="acc-error" role="alert">{management.error}<Button size="sm" onClick={management.reload}>重新读取概况</Button></p>}
-    {shown.length>0&&<Table columns={columns} rows={shown} rowKey="id"/>}{!shown.length&&!management.loading&&<p className="acc-muted">没有匹配的公司。</p>}
+    {(shown.length>0||!management.loading)&&<Table columns={columns} rows={shown} rowKey="id" emptyText="没有匹配的公司。"/>}
     {management.page&&(management.hasPrevious||management.page.has_more)&&<div className="acc-pagination"><Button disabled={!management.hasPrevious||management.loading} onClick={management.previous}>上一页</Button><span className="acc-muted">{`本页 ${management.page.items.length} 家`}</span><Button disabled={!management.page.has_more||management.loading} onClick={management.next}>下一页</Button></div>}
   </section>
 }

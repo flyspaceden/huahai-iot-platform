@@ -34,8 +34,13 @@ export interface TableProps<T> {
   errorText?: string
   onRetry?: () => void
   loadingText?: string
-  /** 表格的读屏名称（也作为滚动区域名称）。 */
+  /** 表格的读屏名称（也作为滚动区域名称：外框会成为 role=region）。 */
   caption?: string
+  /**
+   * 只给 <table> 本身起读屏名称（aria-label），外框不成为 region。
+   * 用于外层已有同名 region 的场景（例如 <section aria-label="公司成员"> 里的成员表）。
+   */
+  label?: string
   /** 设置后表格在框内纵向滚动，表头吸顶。 */
   maxHeight?: number | string
   /** 行左侧 3px 色条（例如严重预警标红）。 */
@@ -84,7 +89,7 @@ const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="
  * 数据表：外层容器自己横向滚动（页面不出现横向滚动条），固定布局 + 列宽；
  * 表头吸顶；数字列右对齐等宽；加载/出错/空三态都保留表头。
  */
-export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText = '暂无数据', emptyAction, errorText = '数据读取失败，请稍后重试。', onRetry, loadingText = '正在加载…', caption, maxHeight, rowTone, className }: TableProps<T>) {
+export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText = '暂无数据', emptyAction, errorText = '数据读取失败，请稍后重试。', onRetry, loadingText = '正在加载…', caption, label, maxHeight, rowTone, className }: TableProps<T>) {
   const effective: TableState = state ?? (rows.length === 0 ? 'empty' : 'ready')
   const keyOf = (row: T, index: number) => (typeof rowKey === 'function' ? rowKey(row, index) : String(row[rowKey]))
   const wrapStyle: CSSProperties | undefined = maxHeight != null ? { maxHeight: cssLength(maxHeight) } : undefined
@@ -147,7 +152,7 @@ export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText =
       // 只有真的需要横向滚动时才成为键盘可达的滚动区，避免多出无意义的 Tab 停留
       tabIndex={scrollsX ? 0 : undefined}
     >
-      <table className="ds-table" style={{ minWidth: tableMinWidth(columns) }} aria-busy={effective === 'loading' || undefined}>
+      <table className="ds-table" style={{ minWidth: tableMinWidth(columns) }} aria-busy={effective === 'loading' || undefined} aria-label={caption ? undefined : label}>
         {caption && <caption className="ds-visually-hidden">{caption}</caption>}
         <colgroup>
           {columns.map(column => <col key={column.key} style={column.width != null ? { width: cssLength(column.width) } : undefined} />)}

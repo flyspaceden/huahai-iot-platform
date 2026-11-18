@@ -4,20 +4,13 @@ import { Button, Card, EmptyState, PageHeader, Pill, Truncate, type Tone } from 
 import type { AdminPage } from '../AdminSidebar'
 import type { AdminSnapshot } from '../types'
 import { sourceLabel, uiText } from '../uiText'
+import { statusTone } from '../statusTone'
 import './overview.css'
 
 /** 与 App 证据抽屉相同的结构（App 传入 setDetail）。 */
 type OverviewDetail = { title: string; subtitle: string; facts: Array<[string, string]>; technicalFacts?: Array<[string, string]>; actions?: ReactNode; note?: string } | null
 
 const pondSelectionRequired = (data: AdminSnapshot, module: keyof AdminSnapshot['moduleAvailability']) => !data.moduleAvailability[module] && data.moduleReasons?.[module] === '请先选择塘口'
-
-/** 状态文字的颜色与旧 Status 组件一致：异常红、待办/测试橙、正常绿。 */
-function statusTone(label: string): Tone {
-  if (label === '高' || label.includes('拒绝') || label.includes('离线') || label.includes('隔离') || label.includes('故障')) return 'crit'
-  if (label === '中' || label.includes('测试') || label.includes('待') || label === '数据较早' || label.includes('关注') || label.includes('维护')) return 'warn'
-  if (label.includes('正常') || label.includes('在线') || label.includes('批准')) return 'ok'
-  return 'neutral'
-}
 
 function SourcePill({ source }: { source: string }) {
   const title = source === 'TEST_GENERATOR'
@@ -97,9 +90,9 @@ export default function OverviewPage({ data, hasStation, canCreateStation, onPag
           : !hasObservations ? <p className="ov-text">当前尚未读取到本站观测，请在传感器采集配置中核对通道和采样情况。</p>
           : <><p className="ov-text">本站已读取 {data.telemetry.length} 项观测，可在传感器或采样数据页面查看测点与质量详情。</p>
             <ul className="ov-todo">
-              {needsAttention && <li><Pill tone="warn">需关注</Pill><span>{needsAttention.name}：{needsAttention.calibration}</span><Button variant="text" size="sm" onClick={() => onPage('sensors')}>查看</Button></li>}
-              {pendingApprovals.length > 0 && <li><Pill tone="warn">待审批</Pill><span>{pendingApprovals[0].type}需要按审批策略处理</span><Button variant="text" size="sm" onClick={() => onPage('approvals')}>查看</Button></li>}
-              {data.advice.length > 0 && <li><Pill tone="warn">待审批</Pill><span>AI 建议证据集尚未审核</span><Button variant="text" size="sm" onClick={() => onPage('advice')}>核验</Button></li>}
+              {needsAttention && <li><Pill tone={statusTone('需关注')}>需关注</Pill><span>{needsAttention.name}：{needsAttention.calibration}</span><Button variant="text" size="sm" onClick={() => onPage('sensors')}>查看</Button></li>}
+              {pendingApprovals.length > 0 && <li><Pill tone={statusTone('待审批')}>待审批</Pill><span>{pendingApprovals[0].type}需要按审批策略处理</span><Button variant="text" size="sm" onClick={() => onPage('approvals')}>查看</Button></li>}
+              {data.advice.length > 0 && <li><Pill tone={statusTone('待审批')}>待审批</Pill><span>AI 建议证据集尚未审核</span><Button variant="text" size="sm" onClick={() => onPage('advice')}>核验</Button></li>}
             </ul></>}
       </Card>
     </div>

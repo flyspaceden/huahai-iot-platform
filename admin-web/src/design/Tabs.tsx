@@ -30,6 +30,8 @@ export interface TabsProps {
   items: TabItem[]
   value: string
   onChange: (key: string) => void
+  /** 点击当前已选中的标签时调用（默认什么也不做）。 */
+  onReselect?: (key: string) => void
   /** 读屏用名称，例如“预警分类”。 */
   label: string
   /** 提供后，每个标签的 aria-controls 指向 `${idPrefix}-panel-${key}`，配合 tabPanelProps 使用。 */
@@ -38,7 +40,7 @@ export interface TabsProps {
 }
 
 /** 页内标签页：单行，放不下时横向滚动；←/→/Home/End 切换。 */
-export function Tabs({ items, value, onChange, label, idPrefix, className }: TabsProps) {
+export function Tabs({ items, value, onChange, onReselect, label, idPrefix, className }: TabsProps) {
   const refs = useRef<Array<HTMLButtonElement | null>>([])
   const activeIndex = items.findIndex(item => item.key === value)
   const focusIndex = activeIndex >= 0 ? activeIndex : Math.max(0, items.findIndex(item => !item.disabled))
@@ -66,7 +68,7 @@ export function Tabs({ items, value, onChange, label, idPrefix, className }: Tab
             tabIndex={index === focusIndex ? 0 : -1}
             disabled={item.disabled}
             className={cx('ds-tab', selected && 'is-active')}
-            onClick={() => { if (!selected) onChange(item.key) }}
+            onClick={() => { if (selected) onReselect?.(item.key); else onChange(item.key) }}
           >
             <Truncate text={item.label} />
             {item.count != null && <span className="ds-tab__count">{item.count}</span>}

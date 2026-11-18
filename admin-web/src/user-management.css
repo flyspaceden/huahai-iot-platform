@@ -16,7 +16,7 @@
 
 /* 列表单元格 */
 .um-identity { display: flex; align-items: center; gap: var(--sp-12); min-width: 0; }
-.um-identity > div { display: grid; gap: 2px; min-width: 0; }
+.um-identity > div { display: grid; gap: var(--sp-4); min-width: 0; }
 .um-identity strong { color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .um-identity > div > span { color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
 .um-identity--lg { padding: var(--sp-4) 0 var(--sp-8); }
@@ -24,7 +24,7 @@
 .um-identity--lg > .ds-pill { margin-left: auto; flex: none; }
 .um-avatar { display: inline-flex; flex: 0 0 36px; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--r-10); background: var(--accent-weak); color: var(--accent-strong); font-size: var(--fs-16); font-weight: var(--fw-semibold); }
 .um-tags { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); min-width: 0; }
-.um-range { display: grid; gap: 2px; min-width: 0; color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.um-range { display: grid; gap: var(--sp-4); min-width: 0; color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
 .um-range small { color: var(--muted); font-size: var(--fs-13); }
 .um-pagination, .um-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
 
@@ -40,7 +40,7 @@
 
 /* 勾选项：名称来自数据，换行显示，不裁切 */
 .um-choice { display: flex; align-items: flex-start; gap: var(--sp-8); min-width: 0; margin: 0; padding: var(--sp-8) var(--sp-4); color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; cursor: pointer; border-radius: var(--r-6); }
-.um-choice > input { flex: none; margin-top: 3px; }
+.um-choice > input { flex: none; margin-top: var(--sp-4); }
 .um-picker .um-choice:has(input:checked) { background: var(--accent-weak); }
 .um-picker { display: grid; align-content: start; gap: var(--sp-4); min-width: 0; max-height: 300px; margin: 0; padding: var(--sp-12); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-10); }
 .um-picker > legend { padding: 0 var(--sp-4); color: var(--ink); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
@@ -74,7 +74,7 @@
   .um-block { padding: var(--sp-12); }
   .um-grid, .um-scope-grid { grid-template-columns: minmax(0, 1fr); }
   .um-summary > span, .um-scope > summary > span { margin-left: 0; }
-  .um-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .um-facts { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
   .um-facts dd { margin-bottom: var(--sp-8); }
   .um-footer { flex-direction: column; align-items: stretch; }
   .um-confirm { flex: none; }

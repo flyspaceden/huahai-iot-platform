@@ -329,6 +329,29 @@ describe('Drawer / Dialog', () => {
     expect(done).toHaveFocus()
   })
 
+  it('table label names the <table> without turning the wrapper into a second region; caption keeps the region', () => {
+    const { unmount } = render(<section aria-label="公司成员"><Table columns={columns} rows={rows} rowKey="id" label="公司成员" /></section>)
+    expect(screen.getByRole('table', { name: '公司成员' })).toBeInTheDocument()
+    expect(screen.getAllByRole('region', { name: '公司成员' })).toHaveLength(1)
+    expect(document.querySelector('.ds-table-wrap')).not.toHaveAttribute('role')
+    expect(document.querySelector('caption')).toBeNull()
+    unmount()
+    render(<Table columns={columns} rows={rows} rowKey="id" caption="塘列表" />)
+    expect(screen.getByRole('region', { name: '塘列表' })).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: '塘列表' })).toBeInTheDocument()
+  })
+
+  it('tabs report a click on the already selected tab through onReselect only', () => {
+    const onChange = vi.fn(), onReselect = vi.fn()
+    render(<Tabs label="分区" value="a" onChange={onChange} onReselect={onReselect} items={[{ key: 'a', label: '甲' }, { key: 'b', label: '乙' }]} />)
+    fireEvent.click(screen.getByRole('tab', { name: '甲' }))
+    expect(onReselect).toHaveBeenCalledWith('a')
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: '乙' }))
+    expect(onChange).toHaveBeenCalledWith('b')
+    expect(onReselect).toHaveBeenCalledTimes(1)
+  })
+
   it('closeDisabled blocks the close button, Esc and scrim on drawer and dialog, then re-enables', () => {
     for (const Overlay of [Drawer, Dialog]) {
       const onClose = vi.fn()

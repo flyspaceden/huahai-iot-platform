@@ -51,7 +51,7 @@ export default function CompanyMemberDirectory({client,company,refresh,onSelect,
     <Select label="账号关联" value={identity} onChange={e=>setIdentity(e.target.value)} options={[{value:'',label:'全部成员'},{value:'APP_SEPARATE',label:'未关联后台账号'},{value:'IAM_SEPARATE',label:'已关联后台账号'}]}/>
     <Select label="排序" value={sort} onChange={e=>setSort(e.target.value)} options={[{value:'-joined_at',label:'最近加入'},{value:'joined_at',label:'最早加入'},{value:'name',label:'姓名升序'},{value:'-name',label:'姓名降序'}]}/>
   </Toolbar>{loading&&<p className="acc-muted" role="status">正在读取成员…</p>}{error&&<p role="alert" className="acc-error">{error}<Button size="sm" onClick={()=>setRetry(v=>v+1)}>重新读取</Button></p>}
-  {active&&<>{active.items.length>0&&<Table columns={columns} rows={active.items} rowKey="membership_id"/>}{!active.items.length&&<p className="acc-muted">没有匹配的成员。</p>}
+  {active&&<><Table label="公司成员" columns={columns} rows={active.items} rowKey="membership_id" emptyText="没有匹配的成员。"/>
   <div className="acc-pagination"><Button disabled={!back.length||loading} onClick={()=>{setCursor(back.at(-1)??'');setBack(v=>v.slice(0,-1))}}>上一页</Button><span className="acc-muted">{`本页 ${active.items.length} 人`}</span><Button disabled={!active.has_more||loading} onClick={()=>{if(cursor!==active.next_cursor)setBack(v=>[...v,cursor]);setCursor(active.next_cursor??'');setRetry(value=>value+1)}}>下一页</Button></div></>}
   </section>
 }
