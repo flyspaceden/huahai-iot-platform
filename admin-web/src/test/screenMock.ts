@@ -115,3 +115,12 @@ export function waterSnapshot(stationId: string): WaterSnapshot {
   } as unknown as WaterSnapshot
 }
 export const adviceStationId = adviceFixtures.low.station_id
+
+// 遥感：每个基地一份候选（名称与结论刻意取长），详情含多块候选水体
+export function remoteSummary(stationId: string, index = 0) {
+  return { dataset_id: `rs-${stationId}`, version: 'v3', name: `平冈镇沿海高位池真实遥感样区（Sentinel-2 L2A · 第 ${index + 1} 期）`, station_id: stationId, association: 'BASE_CLIPPED', ownership_status: index % 2 ? 'UNCONFIRMED' : 'CONFIRMED', observed_at: '2026-11-10T03:11:53Z', source: 'Sentinel-2 L2A', analysis_pixel_m: 20, valid_area_pct: 90.81, candidate_count: 6, water_area_mu: 125.4, water_area_m2: 83600, bbox_wgs84: [111.85, 21.68, 111.95, 21.78], image_size: [100, 100], conclusions: ['影像当日识别有水，候选待核验；云量 8%，东北角有薄云遮挡，面积可能偏小。', '与上一期相比，3 号与 5 号候选水体面积减少超过 15%，建议现场核对是否排水晒塘。'], credit: 'Copernicus Sentinel (2026)', automatic_refresh: true, last_checked_at: '2026-11-15T01:30:00Z', next_check_at: '2026-11-20T01:30:00Z', update_status: 'NO_USABLE_IMAGE', update_message: '最近一次检查没有合格影像（云量过高），保留上一期影像与候选。' }
+}
+export function remoteDetail(stationId: string) {
+  const summary = remoteSummary(stationId)
+  return { ...summary, image_url: `/api/iot/admin/v1/remote-sensing/${encodeURIComponent(summary.dataset_id)}/image`, features: Array.from({ length: 6 }, (_, i) => ({ id: `water-${i}`, label: `PG-0${i + 21}（东北角高位池候选）`, path: `M${10 + i * 12},10 L${20 + i * 12},10 L${20 + i * 12},30 L${10 + i * 12},30 Z`, area_m2: 3600 + i * 900, area_mu: 5.4 + i * 1.35, longitude: 111.9, latitude: 21.73, mndwi: .3, status: 'WATER_OBSERVED', verification: 'UNVERIFIED' })), method: { grid: '20 米分析网格，每像元 400 平方米；MNDWI 阈值 0.1，连通面积小于 3 像元的候选不计入。', cloud: '使用 SCL 云掩膜，云、云影与雪像元不参与识别。' } }
+}

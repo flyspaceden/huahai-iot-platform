@@ -8,7 +8,8 @@
  * - 4K：≥2560 宽按 1920 的版面等比放大（zoom），大屏内部的 vw/vh 统一除以 --sc-zoom，避免放大后超出视口。
  */
 .screens-shell,
-.screens-shell .appearance-light {
+.screens-shell .appearance-light,
+.sc-portal.appearance-light {
   color-scheme: light;
   --sc-bg: #F5F7F8;
   --sc-glow: transparent;
@@ -53,7 +54,8 @@
 }
 
 .screens-shell:has(> .appearance-dark),
-.screens-shell .appearance-dark {
+.screens-shell .appearance-dark,
+.sc-portal.appearance-dark {
   color-scheme: dark;
   --sc-bg: #0A1419;
   --sc-glow: #10303A;
@@ -112,8 +114,22 @@
   --sc-line: #34414D;
 }
 
+/* 挂到 body 上的大屏弹层（遥感、编号提示）不在 .screens-shell 内：由组件带上 sc-portal + 当前模式，补上大屏的旧变量别名 */
+.sc-portal {
+  --pc-bg: var(--sc-bg);
+  --pc-panel: var(--sc-surface);
+  --pc-raised: var(--sc-raised);
+  --pc-line: var(--sc-line);
+  --pc-ink: var(--sc-ink);
+  --pc-muted: var(--sc-muted);
+  --pc-green: var(--sc-accent-strong);
+  --pc-cyan: var(--sc-info);
+  --pc-amber: var(--sc-warn-ink);
+}
+
 /* 4K：按 1920 的版面等比放大。只作用于独立大屏外壳，后台里嵌入的水质监测（.water-monitor-admin）不放大。 */
-.screens-shell {
+.screens-shell,
+.sc-portal {
   --sc-zoom: 1;
   /* 大屏专用的流式字号：在 1920 以上达到上限，配合 zoom 在 4K 下等比放大 */
   --sc-fs-title: clamp(20px, calc(1.7vw / var(--sc-zoom)), 32px);
@@ -123,13 +139,15 @@
   --sc-lh-relaxed: 1.7;
 }
 @media (min-width: 2560px) and (min-height: 1300px) {
-  .screens-shell:not(.water-monitor-admin) {
+  .screens-shell:not(.water-monitor-admin),
+  .sc-portal:not(.identifier-popover) {
     --sc-zoom: 1.3333;
     zoom: var(--sc-zoom);
   }
 }
 @media (min-width: 3600px) and (min-height: 1700px) {
-  .screens-shell:not(.water-monitor-admin) {
+  .screens-shell:not(.water-monitor-admin),
+  .sc-portal:not(.identifier-popover) {
     --sc-zoom: 2;
   }
 }

@@ -73,7 +73,7 @@ export function useRemoteCatalog(enabled: boolean, scopeKey: string, path = '/re
   return { items: enabled && state.key === key ? state.items : [], jobs:enabled&&state.key===key?state.jobs:[], status: !enabled ? 'ready' : state.key === key ? state.status : 'loading', retry: () => setRetry(value => value + 1) }
 }
 
-export default function RemoteSensingDialog({ summary, stationName, unavailable, onClose, job }: { summary?: RemoteSummary; stationName: string; unavailable?: string; onClose: () => void; job?:RemoteJob }) {
+export default function RemoteSensingDialog({ summary, stationName, unavailable, onClose, job, appearance }: { summary?: RemoteSummary; stationName: string; unavailable?: string; onClose: () => void; job?:RemoteJob; appearance?: 'light' | 'dark' }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [result, setResult] = useState<RemoteDetail | null>(null)
   const [error, setError] = useState('')
@@ -96,7 +96,7 @@ export default function RemoteSensingDialog({ summary, stationName, unavailable,
     }).catch(() => { if (active) setError('遥感数据暂不可用，或当前账号已无查看权限。') })
     return () => { active = false }
   }, [summary?.dataset_id, summary?.version, retry])
-  return createPortal(<dialog ref={dialog} className="rs-dialog" aria-labelledby="rs-title" onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+  return createPortal(<dialog ref={dialog} className={'rs-dialog' + (appearance ? ' sc-portal appearance-' + appearance : '')} aria-labelledby="rs-title" onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
     <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>塘面识别</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions"><span className="rs-status">{result?.pond_catalog_version?'档案与逐期观测':summary?'候选待核验':job?.status==='WAITING_OWNERSHIP'?'归属待确认':'等待影像'}</span><button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
     {error ? <div className="rs-empty" role="alert"><h3>暂时无法读取遥感</h3><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新读取</button></div> : !summary && job ? <div className="rs-empty"><RemoteJobStatus job={job}/><p>只有通过质量检查的真实影像才会显示塘面分布和面积，影像日期以实际拍摄时间为准。</p></div> : !summary ? <div className="rs-empty" role="status"><h3>暂无可查看的遥感数据</h3><p>{unavailable || '公司账号仅查看已确认归属的基地数据；待核验区域样区仅平台管理员可见。'}</p></div> : !currentResult ? <div className="rs-empty" role="status">正在读取真实遥感影像与候选水面…</div> : <RemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} selectedId={selectedId} onSelect={setSelectedId} imageError={imageError} onImageError={() => setImageError(true)} />}
   </dialog>, document.body)

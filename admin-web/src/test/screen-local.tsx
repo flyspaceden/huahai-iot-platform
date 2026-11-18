@@ -7,7 +7,8 @@ import { createRoot } from 'react-dom/client'
 import { adminApi } from '../api'
 import ScreenWorkspace from '../ScreenWorkspace'
 import { PermissionContext } from '../PermissionContext'
-import { alerts, adviceStationId, channels, config, devices, inspections, metrics, observations, screenCompanies, screenStations, waterSnapshot } from './screenMock'
+import { alerts, adviceStationId, channels, config, devices, inspections, metrics, observations, remoteDetail, remoteSummary, screenCompanies, screenStations, waterSnapshot } from './screenMock'
+import { installScreenPondMock, pondStationOrganization } from './screenPondMock'
 import '../design/tokens.css'
 import '../styles.css'
 import '../admin-responsive.css'
@@ -57,7 +58,9 @@ Object.assign(adminApi, { mode: 'api', read: async (raw: string) => {
     if (scenario === 'error') throw new Error('模拟读取失败，请稍后重试')
     return waterSnapshot(url.searchParams.get('station_id') ?? adviceStationId)
   }
-  if (url.pathname.includes('remote-sensing')) return { items: [], jobs: [] }
+  if (url.pathname === '/remote-sensing') return { items: screenStations.slice(0, 8).map((station, i) => remoteSummary(station.station_id, i)), jobs: [] }
+  if (parts[0] === 'screens' && parts[2] === 'remote-sensing') { const station = screenStations.find(item => item.slug === decodeURIComponent(parts[1])); return { items: [remoteSummary(station?.station_id ?? decodeURIComponent(parts[1]))], jobs: [] } }
+  if (parts[0] === 'remote-sensing' && parts[1]) return remoteDetail(decodeURIComponent(parts[1]).replace(/^rs-/, ''))
   if (url.pathname.startsWith('/telemetry/latest')) return []
   if (parts[0] === 'screens' && parts[2] === 'bootstrap') return bootstrap(stationBySlug(decodeURIComponent(parts[1])))
   if (parts[0] === 'screens' && parts[2] === 'snapshot') return snapshot(stationBySlug(decodeURIComponent(parts[1])))
@@ -74,8 +77,12 @@ Object.assign(adminApi, { mode: 'api', read: async (raw: string) => {
   throw new Error('本机样张未提供此接口：' + url.pathname)
 }, mutate: async () => { throw new Error('本机样张不支持写入') } })
 
-const user = { userId: 'local-user', displayName: '华海农科平台运营值班长（夜班）· 欧阳慕容', roles: ['PLATFORM_SUPER_ADMIN'] }
-const access = { organization_id: 'org-huahai', surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'surface.screen.access'] }
+// ?pond=1：塘口模式（需 VITE_ADMIN_MODE=api 启动 vite），path 用 /screens/base/<塘口夹具基地 id>
+const pond = params.has('pond')
+if (pond) installScreenPondMock()
+const user = { userId: 'local-user', displayName: '华海农科平台运营值班长（夜班）· 欧阳慕容', roles: ['PLATFORM_SUPER_ADMIN'], farmEnabled: pond }
+const screenGrant = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'surface.screen.access', 'screen:read'], version: 1, is_company_permission_owner: false }
+const access = { organization_id: 'org-huahai', ...screenGrant, organization_permissions: [pondStationOrganization, ...screenCompanies.map(company => company.organization_id)].map(organization_id => ({ organization_id, ...screenGrant })) }
 createRoot(document.getElementById('root')!).render(
   <PermissionContext.Provider value={access as never}><ScreenWorkspace user={user} onLogout={async () => undefined} /></PermissionContext.Provider>,
 )

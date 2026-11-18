@@ -16,9 +16,9 @@
 .pond-alert-health { gap:12px 24px; padding:18px 0; margin-bottom:8px; color:var(--risk-muted); }
 .pond-alert-health > span:last-child { margin-left:auto; }
 .pond-alert-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:18px; align-items:stretch; }
-.pond-alert-list > .pond-alert-item { display:flex; flex-direction:column; padding:24px; border:1px solid var(--risk-line); border-top:4px solid #bd8a2c; border-radius:12px; background:var(--risk-panel); color:var(--risk-ink); }
-.pond-alert-list > .pond-alert-item.severity-critical { border-top-color:#b33c30; }
-.pond-alert-list > .pond-alert-item.is-recovered { border-top-color:#3f8765; }
+.pond-alert-list > .pond-alert-item { display:flex; flex-direction:column; padding:24px; border:1px solid var(--risk-line); border-top:4px solid var(--sc-warn, #bd8a2c); border-radius:12px; background:var(--risk-panel); color:var(--risk-ink); }
+.pond-alert-list > .pond-alert-item.severity-critical { border-top-color:var(--sc-crit, #b33c30); }
+.pond-alert-list > .pond-alert-item.is-recovered { border-top-color:var(--sc-ok, #3f8765); }
 .pond-alert-list > .pond-alert-item.is-retired { border-top-color:var(--risk-muted); }
 .pond-alert-item.is-retired .pond-alert-location span { background:var(--risk-raised); color:var(--risk-muted); }
 .pond-alert-item .pond-alert-location { align-items:center; gap:8px; }
@@ -31,7 +31,7 @@
 .pond-alert-item .pond-alert-times { border-top:1px solid var(--risk-line); padding-top:14px; margin-top:auto; gap:6px; flex-direction:column; color:var(--risk-muted); font-size:12px; }
 .pond-alert-item .pond-alert-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:18px; }
 .pond-alert-item .pond-alert-local-mute { margin-top:0; }
-.pond-alert-center .pond-alert-explain { background:#226b50; color:white; border-color:#226b50; min-height:42px; padding:9px 15px; }
+.pond-alert-center .pond-alert-explain { background:var(--sc-accent-strong, #226b50); color:white; border-color:var(--sc-accent, #226b50); min-height:42px; padding:9px 15px; }
 .pond-alert-item .pond-alert-local-mute button { background:transparent; border-color:transparent; color:var(--risk-muted); padding-inline:0; font-size:13px; }
 .pond-alert-center--screen { padding:0; background:transparent; border:0; color:var(--risk-ink); }
 .alert-explanation-view { color:var(--risk-ink); }
@@ -47,7 +47,7 @@
 .risk-interpretation h4 { font-size:14px; color:var(--risk-muted); font-weight:600; margin:0 0 14px; }
 .risk-reason { padding:18px 0; }
 .risk-reason p { font-size:19px; line-height:1.85; margin:0; }
-.risk-next-step { padding:22px 24px; background:color-mix(in srgb,var(--risk-panel) 91%,#407d90); border-left:3px solid #407d90; border-radius:0 10px 10px 0; }
+.risk-next-step { padding:22px 24px; background:color-mix(in srgb,var(--risk-panel) 91%,var(--sc-accent-strong, #407d90)); border-left:3px solid var(--sc-accent, #407d90); border-radius:0 10px 10px 0; }
 .risk-next-step svg { width:34px; height:34px; float:right; margin:0 0 12px 16px; color:var(--pc-cyan,#407d90); }
 .risk-next-step p { font-size:18px; line-height:1.8; margin:0; }
 .risk-interpretation .risk-limitation { grid-column:1/-1; padding:14px 0; margin:22px 0 0; color:var(--risk-amber); font-size:14px; line-height:1.8; }

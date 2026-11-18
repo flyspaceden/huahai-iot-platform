@@ -62,4 +62,19 @@ describe('大屏亮 / 暗令牌', () => {
       })
     }
   })
+
+  it('大屏里渲染的组件样式：颜色都走 --sc-* 令牌，原值只作为大屏外的兜底', () => {
+    // 大屏外（后台页面）--sc-* 未定义，回落到原值，外观不变；大屏内随亮 / 暗切换
+    const stripFallbacks = (value: string) => { let previous = ''; let next = value; while (previous !== next) { previous = next; next = next.replace(/var\(--[\w-]+,[^()]*(?:\([^()]*\)[^()]*)*\)/g, 'X') } return next }
+    const color = /#[0-9a-fA-F]{3,8}\b|rgba?\(/
+    for (const file of ['alert-rule-center', 'pond-alerts', 'risk-presentation', 'remote-sensing', 'disease-workbench', 'pathogen-knowledge', 'command-disease-preview', 'identifier', 'aeration-advice']) {
+      const css = readFileSync(`src/${file}.css`, 'utf8')
+      expect({ file, modeOverrides: /appearance-dark|kb-dark/.test(css) }).toEqual({ file, modeOverrides: false })
+      postcss.parse(css).walkDecls(decl => {
+        const where = `${file}: ${decl.parent && 'selector' in decl.parent ? decl.parent.selector : ''} { ${decl.prop}: ${decl.value} }`
+        expect({ where, literal: color.test(stripFallbacks(decl.value)) }).toEqual({ where, literal: false })
+      })
+    }
+  })
 })
+
