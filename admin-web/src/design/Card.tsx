@@ -54,10 +54,10 @@ export function KPI({ label, value, unit, tone, hint, size = 'md', className }: 
   return (
     <div className={cx('ds-kpi', size === 'lg' && 'ds-kpi--lg', className)} data-tone={tone} role="group" aria-label={label}>
       <span className="ds-kpi__label"><Truncate text={label} /></span>
-      <p className="ds-kpi__value">
+      <div className="ds-kpi__value">
         <span className="ds-kpi__num" title={text != null ? `${text}${unit ? ` ${unit}` : ''}` : undefined}>{value}</span>
         {unit && <span className="ds-kpi__unit">{unit}</span>}
-      </p>
+      </div>
       {hint != null && hint !== false && <p className="ds-kpi__hint">{hint}</p>}
     </div>
   )

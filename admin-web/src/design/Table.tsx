@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { cx, plainText, type Tone } from './cx'
 import { EmptyState, ErrorState, Loading } from './EmptyState'
 import { Truncate } from './Truncate'
@@ -61,6 +61,23 @@ function cellValue<T>(row: T, column: TableColumn<T>, index: number): ReactNode 
   return typeof raw === 'string' || typeof raw === 'number' ? raw : String(raw)
 }
 
+/** 容器当前是否需要横向滚动（随容器尺寸变化更新）。 */
+function useHorizontalScroll(ref: { current: HTMLElement | null }): boolean {
+  const [scrolls, setScrolls] = useState(false)
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const measure = () => setScrolls(node.scrollWidth > node.clientWidth + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    if (node.firstElementChild) observer.observe(node.firstElementChild)
+    return () => observer.disconnect()
+  }, [ref])
+  return scrolls
+}
+
 const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="switch"], [role="checkbox"]'
 
 /**
@@ -72,8 +89,13 @@ export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText =
   const keyOf = (row: T, index: number) => (typeof rowKey === 'function' ? rowKey(row, index) : String(row[rowKey]))
   const wrapStyle: CSSProperties | undefined = maxHeight != null ? { maxHeight: cssLength(maxHeight) } : undefined
 
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const scrollsX = useHorizontalScroll(wrapRef)
+
   const activate = (event: MouseEvent<HTMLTableRowElement> | KeyboardEvent<HTMLTableRowElement>, row: T, index: number) => {
     const target = event.target as HTMLElement
+    // React 事件会穿过 portal 冒泡：行内打开的对话框/抽屉里的点击不在这一行的 DOM 里，忽略
+    if (!event.currentTarget.contains(target)) return
     // 行内的按钮/链接/输入框自己处理点击，不触发整行点击
     const interactive = target.closest(INTERACTIVE)
     if (interactive && interactive !== event.currentTarget && event.currentTarget.contains(interactive)) return
@@ -116,7 +138,15 @@ export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText =
   }
 
   return (
-    <div className={cx('ds-table-wrap', className)} style={wrapStyle} role="region" aria-label={caption} tabIndex={0}>
+    <div
+      ref={wrapRef}
+      className={cx('ds-table-wrap', className)}
+      style={wrapStyle}
+      role={caption ? 'region' : undefined}
+      aria-label={caption}
+      // 只有真的需要横向滚动时才成为键盘可达的滚动区，避免多出无意义的 Tab 停留
+      tabIndex={scrollsX ? 0 : undefined}
+    >
       <table className="ds-table" style={{ minWidth: tableMinWidth(columns) }} aria-busy={effective === 'loading' || undefined}>
         {caption && <caption className="ds-visually-hidden">{caption}</caption>}
         <colgroup>

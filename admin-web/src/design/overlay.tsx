@@ -84,7 +84,8 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
 
   const hasDescription = description != null && description !== false
   return createPortal(
-    <div className={cx('admin-app', 'ds-layer', kind === 'dialog' && 'ds-layer--center')} onKeyDown={onKeyDown}>
+    // 阻止点击沿 React 树冒泡到打开它的组件（例如表格行的整行点击）
+    <div className={cx('admin-app', 'ds-layer', kind === 'dialog' && 'ds-layer--center')} onKeyDown={onKeyDown} onClick={event => event.stopPropagation()}>
       <div className="ds-scrim" aria-hidden="true" onClick={closeOnScrim ? onClose : undefined} />
       <div
         ref={panel}

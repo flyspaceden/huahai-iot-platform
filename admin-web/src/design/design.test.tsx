@@ -30,6 +30,28 @@ function injectCss(css: string) {
   document.head.append(style)
 }
 
+/** 从 tokens.css 读出 :root 中的十六进制颜色（解析一层 var() 引用）。 */
+function tokenColors(): Record<string, string> {
+  const values: Record<string, string> = {}
+  postcss.parse(tokensCss).walkRules(':root', rule => rule.walkDecls(decl => { values[decl.prop] = decl.value }))
+  for (const [name, value] of Object.entries(values)) {
+    const ref = /^var\((--[\w-]+)\)$/.exec(value)
+    if (ref) values[name] = values[ref[1]]
+  }
+  return values
+}
+
+/** WCAG 2.x 对比度。 */
+function contrast(foreground: string, background: string): number {
+  const luminance = (hex: string) => {
+    const channels = hex.replace('#', '').match(/../g)!.map(part => parseInt(part, 16) / 255)
+    const [r, g, b] = channels.map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [light, dark] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+  return (light + 0.05) / (dark + 0.05)
+}
+
 afterEach(() => {
   document.head.querySelectorAll('style').forEach(style => style.remove())
   vi.useRealTimers()
@@ -132,6 +154,42 @@ describe('Table', () => {
     fireEvent.click(within(firstRow).getByRole('button', { name: '处理' }))
     expect(onInner).toHaveBeenCalledTimes(1)
     expect(onRow).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Table 与弹层、键盘', () => {
+  it('clicks inside a dialog opened from a cell do not trigger the row click', () => {
+    const onRow = vi.fn()
+    function ClaimCell() {
+      const [open, setOpen] = useState(false)
+      return <>
+        <Button size="sm" onClick={() => setOpen(true)}>我来处理</Button>
+        <Dialog open={open} onClose={() => setOpen(false)} title="确认认领" footer={<Button onClick={() => setOpen(false)}>取消</Button>}>认领后由你负责处理。</Dialog>
+      </>
+    }
+    const withDialog: TableColumn<PondRow>[] = [...columns, { key: 'op', title: '操作', width: 112, render: () => <ClaimCell /> }]
+    render(<Table columns={withDialog} rows={rows.slice(0, 1)} rowKey="id" onRowClick={onRow} />)
+    fireEvent.click(screen.getByRole('button', { name: '我来处理' }))
+    const dialog = screen.getByRole('dialog', { name: '确认认领' })
+    fireEvent.click(within(dialog).getByText('认领后由你负责处理。'))
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: '取消' }), { key: 'Enter' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onRow).not.toHaveBeenCalled()
+  })
+
+  it('table wrapper is a tab stop only when it scrolls horizontally', () => {
+    const { unmount } = render(<Table columns={columns} rows={rows} rowKey="id" />)
+    const wrap = document.querySelector('.ds-table-wrap')!
+    expect(wrap).not.toHaveAttribute('tabindex')
+    expect(wrap).not.toHaveAttribute('role')
+    unmount()
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900)
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(375)
+    render(<Table columns={columns} rows={rows} rowKey="id" caption="塘列表" />)
+    expect(screen.getByRole('region', { name: '塘列表' })).toHaveAttribute('tabindex', '0')
+    scrollWidth.mockRestore()
+    clientWidth.mockRestore()
   })
 })
 
@@ -357,6 +415,53 @@ describe('样式约束', () => {
       })
     })
     expect(count).toBeGreaterThan(5)
+  })
+
+  it('text-bearing color pairs meet 4.5:1 contrast', () => {
+    const tokens = tokenColors()
+    const pairs: Array<[string, string]> = [
+      ['--on-accent', '--accent-strong'], ['--on-accent', '--accent-deep'], ['--on-accent', '--crit'], ['--on-accent', '--crit-ink'],
+      ['--accent-strong', '--surface'], ['--accent-strong', '--accent-weak'], ['--crit-ink', '--crit-weak'], ['--warn-ink', '--warn-weak'],
+      ['--ok-ink', '--ok-weak'], ['--muted', '--surface'], ['--muted', '--bg'], ['--muted', '--surface-sunken'], ['--muted', '--neutral-weak'], ['--ink', '--surface'],
+    ]
+    for (const [fg, bg] of pairs) expect({ pair: `${fg} on ${bg}`, ratio: contrast(tokens[fg], tokens[bg]) >= 4.5 }).toEqual({ pair: `${fg} on ${bg}`, ratio: true })
+    // 原值 --accent 与白字只有约 4.45:1，所以带文字的强调色底面不得直接用 --accent
+    expect(contrast(tokens['--on-accent'], tokens['--accent'])).toBeLessThan(4.5)
+  })
+
+  it('accent surfaces that carry text use --accent-strong', () => {
+    const backgrounds = new Map<string, string>()
+    postcss.parse(componentsCss).walkRules(rule => rule.walkDecls('background', decl => { for (const sel of rule.selectors) backgrounds.set(sel, decl.value) }))
+    expect(backgrounds.get('.ds-btn--primary')).toBe('var(--accent-strong)')
+    expect(backgrounds.get('.ds-btn--primary:hover:not(:disabled)')).toBe('var(--accent-deep)')
+    expect(backgrounds.get('.ds-segmented__opt.is-active')).toBe('var(--accent-strong)')
+  })
+
+  it('css is loaded only from main.tsx, before App, in cascade order', () => {
+    const index = readFileSync('src/design/index.ts', 'utf8')
+    expect(index).not.toMatch(/import\s+['"][^'"]+\.css['"]/)
+    for (const file of ['Button', 'Field', 'Table', 'Pill', 'Card', 'PageHeader', 'Toolbar', 'Tabs', 'overlay', 'Drawer', 'Dialog', 'EmptyState', 'Toast', 'Truncate']) {
+      expect(readFileSync(`src/design/${file}.tsx`, 'utf8')).not.toMatch(/\.css['"]/)
+    }
+    const imports = [...readFileSync('src/main.tsx', 'utf8').matchAll(/^import\s+(?:.+\s+from\s+)?['"]([^'"]+)['"]/gm)].map(match => match[1])
+    const order = ['./design/tokens.css', './styles.css', './admin-responsive.css', './design/base.css', './design/components.css', './App']
+    const positions = order.map(name => imports.indexOf(name))
+    expect(positions.every(position => position >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+  })
+
+  it('screens reset the generic token names so the big screen keeps its old look', () => {
+    let reset: postcss.Rule | undefined
+    postcss.parse(tokensCss).walkRules(rule => { if (rule.selectors.includes('.screens-shell')) reset = rule })
+    expect(reset?.selectors).toEqual(['.screens-shell', '.platform-command'])
+    for (const name of ['--bg', '--surface', '--line', '--ink', '--muted', '--accent', '--accent-weak', '--crit', '--warn', '--ok']) {
+      const decl = reset!.nodes.find(node => node.type === 'decl' && node.prop === name) as postcss.Declaration | undefined
+      expect(decl?.value).toBe('initial')
+    }
+    // 旧文件里以 var(--x, 兜底值) 读取通用名的地方已改为写死兜底值，外观不受新令牌影响
+    for (const file of ['src/station-location.css', 'src/pathogen-knowledge.css']) {
+      expect(readFileSync(file, 'utf8')).not.toMatch(/var\(--(bg|surface|line|ink|muted)\b/)
+    }
   })
 
   it('base.css applies in the admin shell but not inside an embedded screen', () => {

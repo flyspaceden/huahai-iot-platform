@@ -2,7 +2,12 @@
  * 清透数据（方向 B）设计令牌 —— 后台所有颜色、字号、间距、圆角、阴影的唯一来源。
  * 组件样式（components.css）与全局兜底（base.css）只能引用这里的变量，不得再写颜色值。
  * 前 10 个颜色是设计说明 §6.2 的原值；其余为派生值（加深的文字色保证对比度 ≥ 4.5:1）。
- * 这些变量只是定义，不会改变任何现有页面或大屏的外观；页面使用后才生效。
+ * 注意：--bg/--surface/--line/--ink/--muted 这类通用名在本文件之前已被旧代码以
+ * var(--x, 兜底值) 或 var(--x) 的形式读取过（station-location.css、pathogen-knowledge.css、
+ * WaterMonitor/DiseaseDemoWorkbench 的 SVG）。为保证旧页面外观不变：
+ * - 后台旧文件里的 var(--x, 兜底值) 已改为直接写兜底值；
+ * - 大屏（.screens-shell / .platform-command）内把这 10 个颜色名重置为 initial，
+ *   大屏里的 var() 回到“未定义”状态，与引入令牌前完全一致（大屏有自己的 --pc-* 令牌）。
  */
 :root {
   /* —— 颜色：设计说明原值 —— */
@@ -19,7 +24,8 @@
 
   /* —— 颜色：派生 —— */
   --on-accent: #FFFFFF;
-  --accent-strong: #0B6E6F;      /* 主按钮悬停、链接文字（对白底 6:1） */
+  --accent-strong: #0B6E6F;      /* 主按钮底色、选中分段底色、链接文字（与白色 6.1:1） */
+  --accent-deep: #085556;        /* 主按钮悬停（与白色 8.6:1） */
   --line-strong: #A9B4BB;        /* 输入框边框，比分隔线更清楚 */
   --surface-sunken: #F0F3F5;     /* 表头、禁用输入框底色 */
   --row-hover: #F3F8F8;
@@ -34,7 +40,7 @@
   --focus-ring: var(--accent);
 
   /* —— 字体：不加载外网字体，Inter 未安装时回落系统字体 —— */
-  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* —— 字号 6 级 + 大数字 —— */
@@ -86,4 +92,19 @@
   --bp-sm: 640px;
   --bp-md: 1100px;
   --bp-lg: 1440px;
+}
+
+/* 大屏不使用后台令牌：把旧代码可能读取的通用颜色名重置为“未定义”，保持大屏外观不变 */
+.screens-shell,
+.platform-command {
+  --bg: initial;
+  --surface: initial;
+  --line: initial;
+  --ink: initial;
+  --muted: initial;
+  --accent: initial;
+  --accent-weak: initial;
+  --crit: initial;
+  --warn: initial;
+  --ok: initial;
 }

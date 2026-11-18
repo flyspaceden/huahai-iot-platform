@@ -10,6 +10,8 @@
 (function (global) {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'SVG', 'PATH', 'BR', 'HTML', 'BODY', 'OPTION', 'OPTGROUP'])
   const CONTROL_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'IMG', 'VIDEO', 'CANVAS', 'IFRAME'])
+  // 这些元素的 scrollWidth 不反映文字是否放得下（或没有文字），不做溢出检查；按钮、链接、标签、单元格都要检查
+  const NO_OVERFLOW_CHECK = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'IMG', 'VIDEO', 'CANVAS', 'IFRAME'])
   const SCROLLABLE = new Set(['auto', 'scroll'])
   const CLIPPING = new Set(['hidden', 'clip'])
 
@@ -27,6 +29,22 @@
       node = node.parentElement
     }
     return parts.join(' > ')
+  }
+
+  /** 标出含有可见文字（任意深度）的元素：一次遍历文字节点，向上标记祖先。 */
+  function elementsWithText(root) {
+    const marked = new Set()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent.trim()) continue
+      for (let el = node.parentElement; el && !marked.has(el); el = el === root ? null : el.parentElement) marked.add(el)
+    }
+    return marked
+  }
+
+  /** 只保留最深的问题元素：祖先因为子元素溢出而一起“溢出”时，不重复报告祖先。 */
+  function deepest(items) {
+    return items.filter(item => !items.some(other => other !== item && item.element.contains(other.element)))
   }
 
   function ownText(element) {
@@ -76,10 +94,17 @@
     root = root || document.body
     options = options || {}
     const limit = options.maxItems || 200
-    const overflowing = []
-    const clippedNoTitle = []
-    const overlaps = []
+    const wide = []
+    const clipped = []
     const leaves = []
+    const withText = elementsWithText(root)
+    const seen = new Set()
+    const record = (element, style) => {
+      if (seen.has(element)) return
+      seen.add(element)
+      if (CLIPPING.has(style.overflowX) || CLIPPING.has(style.overflowY)) { if (!hasFullText(element)) clipped.push({ element }) }
+      else wide.push({ element })
+    }
     const elements = [root, ...root.querySelectorAll('*')]
 
     for (const element of elements) {
@@ -87,21 +112,38 @@
       const style = getComputedStyle(element)
       const rect = element.getBoundingClientRect()
       if (!visible(element, style, rect)) continue
-      const text = ownText(element)
-      const isControl = CONTROL_TAGS.has(element.tagName)
-      if ((text || isControl) && !inLayer(element)) leaves.push({ element, rect })
-      if (!text || style.display === 'inline' || isControl) continue
-
-      const scrollable = SCROLLABLE.has(style.overflowX) || SCROLLABLE.has(style.overflowY)
-      if (scrollable) continue // 自己能滚动（如表格外框），不是问题
-      const wide = element.scrollWidth > element.clientWidth + 1
-      const tall = element.scrollHeight > element.clientHeight + 1 && CLIPPING.has(style.overflowY)
-      if (!wide && !tall) continue
-      const clipped = CLIPPING.has(style.overflowX) || CLIPPING.has(style.overflowY)
-      const entry = { selector: selectorOf(element), text: shortText(element) }
-      if (!clipped) { if (overflowing.length < limit) overflowing.push(entry) }
-      else if (!hasFullText(element) && clippedNoTitle.length < limit) clippedNoTitle.push(entry)
+      if ((ownText(element) || CONTROL_TAGS.has(element.tagName)) && !inLayer(element)) leaves.push({ element, rect })
+      // 内联元素没有自己的宽度（clientWidth=0），由其块级祖先代为检查
+      if (!withText.has(element) || style.display === 'inline' || style.display === 'contents' || NO_OVERFLOW_CHECK.has(element.tagName)) continue
+      // 自己能滚动（如表格外框、标签页条）不是问题；它会裁剪内容，所以内部溢出也不会冒到祖先
+      if (SCROLLABLE.has(style.overflowX) || SCROLLABLE.has(style.overflowY)) continue
+      const overX = element.scrollWidth > element.clientWidth + 1
+      const overY = element.scrollHeight > element.clientHeight + 1 && CLIPPING.has(style.overflowY)
+      if (!overX && !overY) continue
+      record(element, style)
     }
+    // 第二道检查：逐个文字节点量出文字实际占的矩形，超出所在块的边框内侧即为溢出。
+    // 表格单元格等元素的 scrollWidth 不一定反映文字溢出，这一步把它们补上。
+    const range = document.createRange()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent.trim()) continue
+      let box = node.parentElement
+      while (box && box !== root && ['inline', 'contents'].includes(getComputedStyle(box).display)) box = box.parentElement
+      if (!box || seen.has(box) || SKIP_TAGS.has(box.tagName) || box.closest('svg') || NO_OVERFLOW_CHECK.has(box.tagName)) continue
+      const style = getComputedStyle(box)
+      const rect = box.getBoundingClientRect()
+      if (!visible(box, style, rect) || SCROLLABLE.has(style.overflowX) || SCROLLABLE.has(style.overflowY)) continue
+      range.selectNodeContents(node)
+      const text = range.getBoundingClientRect()
+      if (text.width === 0) continue
+      const inner = { left: rect.left + parseFloat(style.borderLeftWidth), right: rect.right - parseFloat(style.borderRightWidth) }
+      if (text.right > inner.right + 1 || text.left < inner.left - 1) record(box, style)
+    }
+    const toEntry = item => ({ selector: selectorOf(item.element), text: shortText(item.element) })
+    const overflowing = deepest(wide).slice(0, limit).map(toEntry)
+    const clippedNoTitle = deepest(clipped).slice(0, limit).map(toEntry)
+    const overlaps = []
 
     // 重叠：只比较文字叶子与控件，且两者互不包含；按 top 排序后做扫描线，避免 O(n²) 全量比较
     leaves.sort((a, b) => a.rect.top - b.rect.top)

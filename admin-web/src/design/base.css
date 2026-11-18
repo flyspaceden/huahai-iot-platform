@@ -5,7 +5,7 @@
  * 1. 每条规则都以 :where(.admin-app) 开头，只作用于后台（App 外壳、登录页、新组件弹层）。
  * 2. 每条规则都带 :not(:where(.screens-shell, .platform-command, .screen-root) *)，
  *    后台页面里嵌入的大屏组件（如水质监测里的 platform-command）不受影响。
- * 3. 选择器权重只有一个元素（0,0,1；焦点框为 0,1,1）：页面自己的 class 样式一律优先，这里只补缺省值。
+ * 3. 选择器权重只有一个元素（0,0,1；焦点框为 0）：页面自己的 class 样式一律优先，这里只补缺省值。
  * 4. 不写颜色值（焦点框只用令牌），不改 display，不隐藏溢出——只管字体、换行、数字对齐、焦点框。
  */
 
@@ -75,8 +75,8 @@
   max-width: 100%;
 }
 
-/* 键盘焦点：始终可见 */
-:where(.admin-app) :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+/* 键盘焦点：始终可见。整条选择器权重为 0，页面已有的焦点样式优先 */
+:where(.admin-app) :where(button, a, input, select, textarea, summary, [tabindex]):where(:focus-visible):not(:where(.screens-shell, .platform-command, .screen-root) *) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

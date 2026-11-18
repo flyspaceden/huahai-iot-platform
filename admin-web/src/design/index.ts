@@ -1,8 +1,9 @@
 /*
  * 清透数据设计底子：后台页面统一从这里引用基础组件。
- * 样式：tokens.css / base.css 由 main.tsx 全局引入；components.css 在此引入（main.tsx 也引入一次以固定顺序）。
+ * 本文件不引入任何 CSS：tokens.css → 现有样式 → base.css → components.css 只在 main.tsx 中按此顺序引入，
+ * 并且排在 `import App` 之前。若在这里引入 CSS，页面一旦 import './design'，Vite 会把 components.css
+ * 排到 styles.css 前面，styles.css 中较重的全局规则就会盖过组件样式（design.test.tsx 会检查）。
  */
-import './components.css'
 
 export { cx, type Tone } from './cx'
 export { Truncate, type TruncateProps } from './Truncate'

@@ -4,6 +4,7 @@ import './design/tokens.css'
 import './styles.css'
 import './admin-responsive.css'
 import './design/base.css'
+import './design/components.css'
 import {
   Button, Card, Checkbox, Dialog, Drawer, EmptyState, ErrorState, IconButton, KPI, KPIGrid, Loading, NumberField, PageHeader, Pill, Segmented, Select, Switch, Table, Tabs, TextField, Textarea, ToastProvider, Toolbar, useToast,
   type TableColumn, type TableState, type Tone,
