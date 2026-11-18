@@ -64,7 +64,7 @@
    */
   function notRendered(element) {
     for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
-      if (node.hasAttribute('hidden') && node.getAttribute('hidden') !== 'until-found') return true
+      if (node.hasAttribute('hidden') && node.getAttribute('hidden') !== 'until-found' && getComputedStyle(node).display === 'none') return true
       const parent = node.parentElement
       if (parent && parent.tagName === 'DETAILS' && !parent.open && node.tagName !== 'SUMMARY') return true
       if (node !== element && getComputedStyle(node).contentVisibility === 'hidden') return true
