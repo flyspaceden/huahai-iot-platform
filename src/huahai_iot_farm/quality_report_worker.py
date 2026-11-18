@@ -128,14 +128,6 @@ organization_id=%s AND job_id=%s AND lease_token=%s""",
 
 def evidence_input(snapshot):
     summary = snapshot["summary"]
-    labels = summary.get("business_labels")
-    from .quality_report_labels import production_action
-    environment_label = ("环境实测（非塘水质）" if not labels or labels["unit"] == "塘口"
-                         else "基地共享环境实测")
-    shared_environment_label = (
-        "基地" + environment_label if not labels or labels["unit"] == "塘口" else environment_label
-    )
-
     values = [
         {"id": "coverage", "label": "有效现场采样数", "value": str(summary["monitoring"]["valid_samples"])},
         {
@@ -174,13 +166,10 @@ def evidence_input(snapshot):
         if field == "supplement_count" and field not in summary["production"]:
             continue
         value = summary["production"].get(field)
-        if labels and field in {"stock_count", "supplement_count", "harvest_count"}:
-            label = "区间已记" + labels[field.split("_", 1)[0]] + "数量"
         values.append(
             {
                 "id": "production:" + field,
                 "label": label,
-                **({"unit": labels["count_unit"]} if labels and labels.get("count_unit") else {}),
                 "value": str(value) if value is not None else "数量未完整记录",
                 "status": "KNOWN" if value is not None else "UNKNOWN",
             }
@@ -189,8 +178,7 @@ def evidence_input(snapshot):
         if field in summary["production"]:
             production = summary["production"]
             values.append({
-                "id": "production:" + field,
-                "label": "区间已记" + production_action(field, direction, labels) + "重量",
+                "id": "production:" + field, "label": "区间已记" + direction + "重量",
                 "value": production_weight_text(production, field, missing_field), "unit": "公斤",
                 "status": "KNOWN" if production[field] is not None else "UNKNOWN",
             })
@@ -253,7 +241,7 @@ def evidence_input(snapshot):
                         {
                             "id": prefix + ":" + key,
                             "label": (station.get("station_name") or "基地")
-                            + environment_label
+                            + "环境实测（非塘水质）"
                             + channel["label"]
                             + label,
                             "value": str(value),
@@ -323,7 +311,7 @@ def evidence_input(snapshot):
                 if value is not None:
                     values.append({
                         "id": "comparison:" + family + ":" + row["key"] + ":" + key,
-                        "label": (shared_environment_label if family == "environment" else "")
+                        "label": ("基地环境实测（非塘水质）" if family == "environment" else "")
                         + row["label"] + "两期" + label + "差（本期减对比期）",
                         "value": str(value), "unit": row["unit"],
                     })
@@ -380,7 +368,7 @@ def _prepare(tx, job, storage, *, heartbeat=None):
         fail("DEPENDENCY_NOT_READY", "报告资料截止尚未冻结", 409)
     batch = (
         tx.one(
-            """SELECT b.batch_code,b.status,p.lifecycle_issue_state,s.name AS species_name,s.quantity_unit
+            """SELECT b.batch_code,b.status,p.lifecycle_issue_state,s.name AS species_name
         FROM iot.production_batches b
         JOIN farm.batch_profiles p USING(batch_id) LEFT JOIN farm.species s ON s.species_id=p.species_id
         WHERE p.organization_id=%s AND b.batch_id=%s""",
@@ -418,8 +406,6 @@ def _prepare(tx, job, storage, *, heartbeat=None):
         report["period_reference_sample_refs"] = previous_sample_references(
             (previous or {}).get("payload", {})
         )
-    if report["report_type"] == "BATCH":
-        report["batch_quantity_unit"] = (batch or {}).get("quantity_unit")
     snapshot = facts.extract(tx, report, row, storage, heartbeat=heartbeat)
     from .quality_report_comparison_snapshot import attach_comparison
 
@@ -429,8 +415,7 @@ def _prepare(tx, job, storage, *, heartbeat=None):
     )
     org = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
     units = tx.all(
-        """SELECT u.unit_id,u.name,u.unit_type,s.name AS base_name
-FROM farm.production_units u JOIN iot.stations s
+        """SELECT u.unit_id,u.name,s.name AS base_name FROM farm.production_units u JOIN iot.stations s
 USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER BY u.unit_id""",
         (tx.org, report["unit_ids"]),
     )
@@ -446,11 +431,6 @@ USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER
         "batch_lifecycle_issue_state": batch["lifecycle_issue_state"] if batch else None,
         "period_correction_only": report["period_correction_only"],
     }
-    if report["report_type"] == "BATCH":
-        snapshot["scope"]["unit_types"] = sorted(
-            {str(unit.get("unit_type")) for unit in units if unit.get("unit_type")}
-        )
-        snapshot["scope"]["quantity_unit"] = (batch or {}).get("quantity_unit")
     if report.get("comparison_spec") is not None:
         snapshot["scope"]["comparison"] = report["comparison_spec"]
     snapshot["content_sha256"] = digest(

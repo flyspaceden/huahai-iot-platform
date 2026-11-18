@@ -64,3 +64,16 @@ it.each(['错误成员', '重复范围', '错误版本'])('保存回执%s不当�
   fireEvent.click(screen.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
   expect(request.mock.calls[2][2]).toEqual(request.mock.calls[1][2]); expect(request.mock.calls[3][2]).toEqual(request.mock.calls[1][2])
 })
+
+it('搜索范围不清空已有选择，按类型显示已选摘要',async()=>{
+ const request=vi.fn().mockResolvedValueOnce(directory).mockImplementationOnce(async(_path,_method,body)=>({membership_id:'member',version:8,scopes:body.scopes}))
+ const client={request,organizationPath:(company:string,path:string)=>`/organizations/${company}${path}`} as unknown as FarmClient
+ render(<FarmScopeEditor client={client} company="company" member={member} onClose={vi.fn()} onSaved={vi.fn()}/>)
+ await screen.findByRole('checkbox',{name:'青山基地'})
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'饲料仓'}})
+ expect(screen.queryByRole('checkbox',{name:/一号塘/})).not.toBeInTheDocument()
+ expect(screen.getByLabelText('资源范围摘要')).toHaveTextContent('已选 1 项')
+ fireEvent.click(screen.getByRole('button',{name:'保存成员资源范围'}))
+ await waitFor(()=>expect(request).toHaveBeenCalledTimes(2))
+ expect(request.mock.calls[1][2].scopes).toEqual([{unit_id:'pond',valid_until:member.scopes[0].valid_until}])
+})

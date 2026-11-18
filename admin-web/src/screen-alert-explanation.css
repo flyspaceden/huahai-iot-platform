@@ -9,3 +9,5 @@
   border-color: var(--pc-line);
 }
 .screen-alert-explanation .alert-row-actions { margin-bottom: 22px; }
+
+.screen-alert-explanation .risk-detail-heading h3{font-size:24px;margin:14px 0}.screen-alert-explanation .risk-kind{font-size:13px;color:var(--pc-muted)}.screen-alert-explanation .risk-interpretation{padding:18px;margin:18px 0;background:var(--pc-raised);border:1px solid var(--pc-line);border-radius:10px}.screen-alert-explanation .risk-interpretation h4{margin:8px 0}.screen-alert-explanation .risk-interpretation p{line-height:1.7}.screen-alert-explanation .risk-next-step{margin:18px 0}.screen-alert-explanation .risk-next-step svg{width:28px;height:28px;float:left;margin-right:10px;color:var(--pc-green)}.screen-alert-explanation .risk-limitation,.screen-alert-explanation .risk-recovery-note{margin-top:14px;color:var(--pc-amber)}.screen-alert-explanation details{padding:14px 0}.screen-alert-explanation summary{cursor:pointer;min-height:36px}

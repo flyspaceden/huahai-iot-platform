@@ -41,7 +41,6 @@ READING_FIELDS = (
     "binding_revision",
 )
 ALERT_FIELDS = (
-    "risk_assessment",
     "alert_id",
     "organization_id",
     "unit_id",
@@ -449,6 +448,16 @@ def _milliseconds(value):
     return (value - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
 
 
+def _history_index_items(result):
+    if result["state"] == "READY":
+        return result["items"]
+    if result["state"] == "UNAVAILABLE" and result.get("reason_code") == "HISTORY_INDEX_NOT_INSTALLED":
+        return None
+    updating = result["state"] in {"BUILDING", "STALE"}
+    fail("HISTORY_INDEX_UPDATING" if updating else "HISTORY_INDEX_UNAVAILABLE",
+         "历史资料正在更新，请稍后重试" if updating else "历史资料暂不可用，请稍后重试", 503)
+
+
 def _telemetry(
     tx,
     unit,
@@ -467,7 +476,7 @@ def _telemetry(
 ):
     try:
         if start is not None:
-            rows = history_projection.complete_items(history_projection.read_series(
+            rows = _history_index_items(history_projection.read_series(
                 tx, unit["unit_id"], metric, _milliseconds(start), _milliseconds(end),
                 gateway=gateway, channel=channel, point=point, physical=physical,
                 asset=asset, buckets=buckets, output_unit=output_unit,
@@ -581,7 +590,7 @@ def _history_channels(tx, unit, config, now, *, allow_synthetic, start=None, end
         _milliseconds(start if start is not None else now - timedelta(hours=config.get("trend_hours", 24))),
         _milliseconds(end if end is not None else now),
     )
-    rows = history_projection.complete_items(history_projection.read_catalog(tx, *params))
+    rows = _history_index_items(history_projection.read_catalog(tx, *params))
     if rows is None:
         if params[2] - params[1] > 24 * 60 * 60 * 1000:
             fail("HISTORY_INDEX_UNAVAILABLE", "历史查询暂不可用，请稍后重试", 503)

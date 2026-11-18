@@ -82,7 +82,7 @@ it('预警总览使用真实塘health，未设置不会冒充持续监测且保�
  await waitFor(()=>expect(overview).toHaveAttribute('data-level','unknown'))
  expect(overview).toHaveTextContent('预警未设置')
  expect(overview).not.toHaveTextContent('持续监测')
- expect(screen.getByRole('region',{name:'实时传感器数据'})).toHaveTextContent('6.25')
+ expect(screen.getByRole('region',{name:'传感器最近读数'})).toHaveTextContent('6.25')
 })
 it('预警权限未知不清实时读数、不把缺失health解释成正常',async()=>{
  const value=pondSnapshot();value.module_status.alerts='FORBIDDEN';value.alert_page=null;value.alerts=[]
@@ -92,7 +92,7 @@ it('预警权限未知不清实时读数、不把缺失health解释成正常',as
  await waitFor(()=>expect(overview).toHaveAttribute('data-level','unknown'))
  expect(overview).toHaveTextContent('当前无权查看此栏目')
  expect(overview).not.toHaveTextContent('持续监测')
- expect(screen.getByRole('region',{name:'实时传感器数据'})).toHaveTextContent('6.25')
+ expect(screen.getByRole('region',{name:'传感器最近读数'})).toHaveTextContent('6.25')
 })
 
 it('大屏列表打开完整原因并可返回，保留本次静音，切塘后关闭旧原因',async()=>{

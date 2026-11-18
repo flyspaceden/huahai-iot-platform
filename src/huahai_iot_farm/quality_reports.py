@@ -764,13 +764,16 @@ def list_lab(tx, params):
         WHERE ({scope}))""",
     ]
     values = [tx.org, *args]
-    for key in ("unit_id", "batch_id"):
-        if params.get(key):
-            where.append(f"""((d.model_version=1 AND d.{key}=%s) OR
-                EXISTS(SELECT 1 FROM farm.lab_document_samples s WHERE
-                s.organization_id=d.organization_id AND s.document_id=d.document_id
-                AND s.active AND s.{key}=%s))""")
-            values.extend([params[key], params[key]])
+    if params.get("unit_id"):
+        # 包含批次样本保存时的塘覆盖；移出样本后使用新的当前聚合范围。
+        where.append("%s::uuid=ANY(d.unit_ids)")
+        values.append(params["unit_id"])
+    if params.get("batch_id"):
+        where.append("""((d.model_version=1 AND d.batch_id=%s) OR
+            EXISTS(SELECT 1 FROM farm.lab_document_samples s WHERE
+            s.organization_id=d.organization_id AND s.document_id=d.document_id
+            AND s.active AND s.batch_id=%s))""")
+        values.extend([params["batch_id"], params["batch_id"]])
     rows = tx.page(
         "SELECT d.* FROM farm.lab_documents d WHERE "
         + " AND ".join(where)

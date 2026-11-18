@@ -7,7 +7,7 @@ export type AdminPage = 'permissions' | 'farm' | 'gateway-onboarding' | 'overvie
 
 export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
-  { group: '组织与权限', entries: [['permissions', '权限管理'], ['identity', '用户、角色与会话'], ['organizations', '经营主体']] },
+  { group: '组织与权限', entries: [['permissions', '人员管理'], ['identity', '后台登录账号'], ['organizations', '公司管理']] },
   { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['gateway-onboarding', '新增网关接入'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '接入新传感器'], ['gateway-apps', '采集程序升级']] },
   { group: '生产管理', entries: [['farm', '农户与生产工作台']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
@@ -51,7 +51,7 @@ export function adminPageHref(page: AdminPage, stationId?: string, unitId?: stri
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
 const shortLabels: Record<AdminPage, string> = {
-  overview: '总览', permissions: '权限', identity: '用户', organizations: '主体', stations: '基地',
+  overview: '总览', permissions: '人员', identity: '账号', organizations: '公司', stations: '基地',
   gateways: '网关', 'gateway-onboarding': '新增', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
   'sensor-templates': '接入', 'gateway-apps': '升级', farm: '农事', batches: '批次', inspections: '检测',
   approvals: '审批', aquaculture: '水质', aquacultureReal: '草稿', advice: '建议', feeding: '投喂',
@@ -62,7 +62,7 @@ function storedPinned() {
   try { return window.localStorage.getItem(pinnedKey) === 'true' } catch { return false }
 }
 
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean }) {
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[] }) {
   const access = useContext(PermissionContext)
   const [pinned, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
   const [focusPreview, setFocusPreview] = useState(false), [suppressed, setSuppressed] = useState(false)
@@ -86,7 +86,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
     window.addEventListener('storage', synchronize)
     return () => window.removeEventListener('storage', synchronize)
   }, [])
-  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => adminPageAllowed(key, access)) })).filter(group => group.entries.length) : []
+  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, access)) })).filter(group => group.entries.length) : []
   return <aside aria-label="管理导航" className="sidebar admin-sidebar" data-state={state} data-expanded={expanded} data-pinned={pinned}
     onPointerEnter={event => { if (event.pointerType !== 'touch') { setHovered(true); setSuppressed(false) } }}
     onPointerLeave={() => { pointerFocus.current = false; setHovered(false); setSuppressed(false) }}

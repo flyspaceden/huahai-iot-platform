@@ -5,6 +5,8 @@ from psycopg.types.json import Jsonb
 
 from .repository import fail
 
+TRIAL_UNIT_ID = "1327ab79-6d23-4164-8217-cd583fa8b3cf"
+
 CATALOG_SIGNATURE = "farm.history_index_catalog(uuid,bigint,bigint)"
 SERIES_SIGNATURE = (
     "farm.history_index_series(uuid,integer,bigint,bigint,boolean,uuid,text,"

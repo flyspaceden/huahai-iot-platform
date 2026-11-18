@@ -431,11 +431,16 @@ class ProfilePatch(Command):
 
 class JoinRequest(Command):
     note: str | None = Field(default=None, max_length=2000)
+    applicant_name: str | None = None
+    contact_phone: str | None = None
 
 
-class JoinDecision(Void):
-    decision: Literal["APPROVED", "REJECTED"]
-    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"] = "FARMER"
+class JoinRequestPatch(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    applicant_name: str
+    contact_phone: str | None = None
+
+
 
 
 class MemberPatch(Command):
@@ -623,6 +628,32 @@ class PermissionsSet(Command):
     @model_validator(mode="after")
     def unique(self):
         if len({g.permission_code for g in self.grants}) != len(self.grants):
+            raise ValueError("功能权限不可重复")
+        return self
+
+
+class JoinDecision(Void):
+    expected_member_version: int | None = Field(default=None, strict=True, ge=1)
+    decision: Literal["APPROVED", "REJECTED"]
+    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"] = "FARMER"
+    reason: str | None = Field(default=None, max_length=2000)
+    scope_mode: Literal["SCOPED", "ALL_COMPANY"] | None = None
+    scopes: list[Scope] | None = Field(default=None, max_length=200)
+    grants: list[PermissionGrant] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def approval_configuration(self):
+        fields = {"scope_mode", "scopes", "grants"} & self.model_fields_set
+        if self.decision == "REJECTED":
+            if not self.reason:
+                raise ValueError("暂不通过请填写处理理由")
+            if fields:
+                raise ValueError("拒绝申请不能同时修改成员授权")
+        if any(getattr(self, key) is None for key in fields):
+            raise ValueError("开通配置不能为null；清空范围或权限请使用空数组")
+        if self.decision == "APPROVED" and (self.grants is not None or self.scope_mode == "ALL_COMPANY") and not self.reason:
+            raise ValueError("特殊功能授权或全公司范围请填写处理理由")
+        if self.grants is not None and len({g.permission_code for g in self.grants}) != len(self.grants):
             raise ValueError("功能权限不可重复")
         return self
 

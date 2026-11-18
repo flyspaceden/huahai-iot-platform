@@ -919,8 +919,7 @@ def execute_job(service, actor, org, job_id, kind):
                     width, height = image.getSize()
                     scale = min(535 / width, 760 / height)
                     pdf.drawImage(
-                        image, 30, 40, width=width * scale, height=height * scale,
-                        preserveAspectRatio=True, mask="auto",
+                        image, 30, 40, width=width * scale, height=height * scale, preserveAspectRatio=True
                     )
                     pdf.showPage()
                     pdf.save()

@@ -102,6 +102,25 @@ def _current(payload, received_at):
     }
 
 
+def _address(payload, received_at):
+    if not isinstance(payload, dict) or type(payload.get("status")) is not int:
+        return _failure("LOCATION_RESPONSE_INVALID")
+    if payload["status"] != 0:
+        return _failure("LOCATION_PROVIDER_UNAVAILABLE")
+    result = payload.get("result")
+    parts = result.get("address_component") if isinstance(result, dict) else None
+    if not isinstance(parts, dict):
+        return _failure("LOCATION_RESPONSE_INVALID")
+    address = {key: parts.get(key, "") for key in ("province", "city", "district", "street")}
+    if any(not isinstance(value, str) or len(value) > 100 for value in address.values()):
+        return _failure("LOCATION_RESPONSE_INVALID")
+    title = "".join(dict.fromkeys(value.strip() for value in address.values() if value.strip()))
+    if not title:
+        return _failure("LOCATION_RESPONSE_INVALID")
+    return {"state": "AVAILABLE", "provider": dict(SOURCE), "address": address,
+            "address_text": title, "received_at": received_at.isoformat()}
+
+
 class TencentCurrentWeather:
     def __init__(self, *, key=None, transport=None, clock=None):
         if key is not None and (
@@ -127,6 +146,11 @@ class TencentCurrentWeather:
             longitude=longitude,
             coordinate_system=coordinate_system,
         )
+
+    def get_address(self, *, organization_id, user_id, latitude, longitude):
+        return self._get_weather(kind="address", parser=_address, organization_id=organization_id,
+                                 station_id="user:" + str(user_id), latitude=latitude,
+                                 longitude=longitude, coordinate_system="GCJ02")
 
     def get_forecast(self, *, horizon_hours=24, **position):
         from .weather_forecast import empty_forecast, parse_hourly
@@ -174,11 +198,12 @@ class TencentCurrentWeather:
                 {
                     "key": self._key,
                     "location": f"{converted[1]:.6f},{converted[0]:.6f}",
-                    "type": kind,
+                    **({"get_poi": "0"} if kind == "address" else {"type": kind}),
                     "output": "json",
                 }
             )
-            payload = self._transport(ENDPOINT + "?" + query, timeout=8)
+            endpoint = "https://apis.map.qq.com/ws/geocoder/v1/" if kind == "address" else ENDPOINT
+            payload = self._transport(endpoint + "?" + query, timeout=8)
             value = parser(payload, self._clock())
         except HTTPError as error:
             value = _failure(

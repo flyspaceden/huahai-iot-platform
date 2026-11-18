@@ -65,3 +65,5 @@ export interface PondAlertSettings {
   channels: { screen: string; miniapp: string }
 }
 export const pondAlertTime = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(value)) : '时间未提供'
+
+export const alertLabel = (typeLabel: string, metricLabel?: string | null) => metricLabel && !typeLabel.includes(metricLabel) ? metricLabel + ' · ' + typeLabel : typeLabel

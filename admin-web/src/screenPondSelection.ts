@@ -1,4 +1,4 @@
-export type ScreenPondOption = { unit_id: string; code: string; name: string }
+export type ScreenPondOption = { unit_id: string; code: string | null; name: string }
 export const screenPondUuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 export const pondName = (unit: ScreenPondOption) => unit.name || (unit.code ? unit.code + '号塘' : '塘口')
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>

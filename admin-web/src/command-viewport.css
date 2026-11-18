@@ -35,7 +35,7 @@
 .screens-shell .command-single-viewport .command-sensor-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:15px 7px 13px}
 .screens-shell .command-single-viewport .command-sensor-value{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:0;border-right:1px solid var(--pc-line);border-radius:0;background:transparent;padding:0 13px;min-width:0;gap:6px}
 .screens-shell .command-single-viewport .command-sensor-value:last-child{border-right:0}
-.screens-shell .command-single-viewport .command-sensor-value>span{font-size:14px;color:var(--pc-muted)}
+.screens-shell .command-single-viewport .command-sensor-value>span{font-size:14px;color:var(--pc-muted);line-height:1.4;width:100%;height:2.8em;min-height:2.8em;flex-shrink:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .screens-shell .command-single-viewport .command-sensor-value>strong{font-size:clamp(24px,2.1vw,38px);line-height:1.35;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
 .screens-shell .command-single-viewport .command-sensor-value strong small{font-size:12px;font-weight:400}
 .screens-shell .command-single-viewport .command-sensor-value>small{font-size:11px;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

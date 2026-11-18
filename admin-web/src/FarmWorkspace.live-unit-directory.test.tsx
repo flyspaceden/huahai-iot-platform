@@ -59,7 +59,7 @@ function openProduction(transfer = false) {
   fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
   const title = transfer ? '记录分塘／转塘' : '记录生产作业'
   fireEvent.click(screen.getByRole('button', { name: title }))
-  return within(screen.getByRole('dialog', { name: title }))
+  const dialog=within(screen.getByRole('dialog', { name: title })); if(!transfer)fireEvent.change(dialog.getByLabelText('作业类型'),{target:{value:'OBSERVATION'}}); return dialog
 }
 
 it('塘图确认后延迟目录到达，同一已填作业表单得到新塘且保留备注', async () => {

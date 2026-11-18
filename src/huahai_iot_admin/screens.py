@@ -8,6 +8,7 @@ from hashlib import sha256
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 from typing import Annotated, Literal
+from secrets import token_bytes
 from uuid import UUID, uuid4
 
 from fastapi import Query, Request
@@ -205,7 +206,8 @@ def install_screen_routes(
 
     def remote_stations(user, roles):
         organizations = {o.organization_id: o for o in call(repo.list_organizations)}
-        return [s for s in call(repo.list_stations) if visible(user, roles, s, organizations=organizations)]
+        station_source = store.directory_stations if farm_service is not None and isinstance(store, PostgresScreenStore) else repo.list_stations
+        return [s for s in call(station_source) if visible(user, roles, s, organizations=organizations)]
 
     install_remote_sensing_routes(
         app, actor=actor, reply=reply, fail=fail,
@@ -416,6 +418,23 @@ def install_screen_routes(
             "hash": sha256(json.dumps(config, sort_keys=True).encode()).hexdigest(),
         }
 
+    def overview_value(page, total, limit, offset):
+        return {
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "items": [public_station(s) for s in page],
+                "aggregation_scope": "filtered_page",
+                "station_count": len(page),
+                "test_station_count": sum(s.data_truth == "TEST_ONLY" for s in page),
+                "field_station_count": sum(s.data_truth == "FIELD_VERIFIED" for s in page),
+                "unknown_station_count": sum(
+                    s.data_truth not in ("TEST_ONLY", "FIELD_VERIFIED") for s in page
+                ),
+                "gateway_count": None if farm_service is not None else sum(s.gateway_count for s in page),
+                "sensor_count": None if farm_service is not None else sum(s.sensor_count for s in page),
+            }
+
     @app.get(prefix + "/screens")
     def directory(
         request: Request,
@@ -424,6 +443,7 @@ def install_screen_routes(
         organization_id: str | None = None,
         station_type: str | None = None,
         source_type: str | None = None,
+        include_overview: bool = False,
     ):
         principal, roles = actor(request)
         rows = []
@@ -436,6 +456,7 @@ def install_screen_routes(
                       if (not organization_id or s.organization_id == organization_id)
                       and (not station_type or s.station_type == station_type)
                       and (not source_type or s.source_type == source_type)]
+        station_by_id = {station.station_id: station for station in candidates}
         states = call(lambda: store.directory_states(candidates)) if isinstance(store, PostgresScreenStore) else None
         for station in candidates:
             can_configure = bool(roles & WRITE_ROLES) and visible(
@@ -466,10 +487,9 @@ def install_screen_routes(
                     }
                 )
         rows.sort(key=lambda r: r["station_id"])
-        return reply(
-            request,
-            {
-                "items": rows[offset : offset + limit],
+        page_rows = rows[offset : offset + limit]
+        data = {
+                "items": page_rows,
                 "total": len(rows),
                 "offset": offset,
                 "limit": limit,
@@ -482,8 +502,11 @@ def install_screen_routes(
                     "station_types": sorted({s.station_type for s in authorized}),
                     "source_types": sorted({s.source_type for s in authorized}),
                 },
-            },
-        )
+            }
+        if include_overview:
+            page = [station_by_id[row["station_id"]] for row in page_rows]
+            data["overview"] = overview_value(page, len(rows), limit, offset)
+        return reply(request, data)
 
     @app.get(prefix + "/screens/{slug}/bootstrap")
     def bootstrap(slug: str, request: Request):
@@ -864,29 +887,14 @@ def install_screen_routes(
         stations = eligible
         stations.sort(key=lambda s: s.station_id)
         page = stations[offset : offset + limit]
-        return reply(
-            request,
-            {
-                "total": len(stations),
-                "offset": offset,
-                "limit": limit,
-                "items": [public_station(s) for s in page],
-                "aggregation_scope": "filtered_page",
-                "station_count": len(page),
-                "test_station_count": sum(s.data_truth == "TEST_ONLY" for s in page),
-                "field_station_count": sum(s.data_truth == "FIELD_VERIFIED" for s in page),
-                "unknown_station_count": sum(
-                    s.data_truth not in ("TEST_ONLY", "FIELD_VERIFIED") for s in page
-                ),
-                "gateway_count": None if farm_service is not None else sum(s.gateway_count for s in page),
-                "sensor_count": None if farm_service is not None else sum(s.sensor_count for s in page),
-            },
-        )
+        return reply(request, overview_value(page, len(stations), limit, offset))
 
     if farm_service is not None:
         from huahai_iot_farm.repository import FarmError
 
-        from . import screen_ponds
+        from . import screen_ponds, screen_pond_documents
+
+        document_page_key = token_bytes(32)
 
         def pond_frame(request, slug):
             principal, roles = actor(request)
@@ -944,6 +952,43 @@ def install_screen_routes(
             return pond_reply(request, lambda: screen_ponds.alert_explanation(
                 farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id, alert_id,
             ))
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/documents")
+        def pond_documents(slug: str, unit_id: UUID, request: Request,
+                           limit: int = Query(20, ge=1, le=50), cursor: str | None = Query(None, max_length=4096)):
+            principal, station, rev, _ = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_pond_documents.list_documents(
+                farm_service, principal.user, station, rev["revision_id"], unit_id,
+                page_key=document_page_key, cursor=cursor, limit=limit,
+            ))
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/documents/{document_id}/versions/{version}/original")
+        def pond_document_original(slug: str, unit_id: UUID, document_id: UUID, version: int, request: Request):
+            from fastapi.responses import Response
+
+            if version < 1:
+                fail(422, "VALIDATION_FAILED")
+            principal, station, rev, _ = pond_frame(request, slug)
+            def read():
+                metadata = screen_pond_documents.original_metadata(
+                    farm_service, principal.user, station, rev["revision_id"], unit_id, document_id, version,
+                )
+                content = screen_pond_documents.original_bytes(farm_service, metadata)
+                current_principal, current_station, current_rev, _ = pond_frame(request, slug)
+                current = screen_pond_documents.original_metadata(
+                    farm_service, current_principal.user, current_station, current_rev["revision_id"],
+                    unit_id, document_id, version,
+                )
+                if any(current[key] != metadata[key] for key in (
+                    "scope_fingerprint", "unit_id", "document_id", "version", "asset_id", "sha256", "byte_size", "content_type",
+                )):
+                    raise FarmError("SCREEN_POND_SCOPE_CHANGED", "资料或塘口权限已变化，请重新读取", 409)
+                return Response(content, media_type=current["content_type"],
+                                headers=screen_pond_documents.original_headers(current))
+            try:
+                return read()
+            except FarmError as error:
+                raise api_error(error.status, error.code, error.message) from error
 
         @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/history-channels")
         def pond_history_channels(

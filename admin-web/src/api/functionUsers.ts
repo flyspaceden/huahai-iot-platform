@@ -13,3 +13,13 @@ export async function companyUsers(company: string, signal: AbortSignal): Promis
   }
   throw new Error('人员分页过多，请刷新后重试。')
 }
+
+export type FunctionUserQuery = { q?: string; status?: string; roleCode?: string; sort?: 'name' | '-name' | 'created_at' | '-created_at' | 'user_id' | '-user_id'; cursor?: string }
+export type FunctionUserPage = { items: FunctionUser[]; next_cursor: string | null; has_more: boolean }
+export async function companyUsersPage(company: string, filters: FunctionUserQuery, signal?: AbortSignal): Promise<FunctionUserPage> {
+  const query = new URLSearchParams({ limit: '20', sort: filters.sort ?? 'name' })
+  for (const [key, value] of Object.entries({ q: filters.q?.trim(), status: filters.status, role_code: filters.roleCode, cursor: filters.cursor })) if (value) query.set(key, value)
+  const result = await request<FunctionUserPage>(`/organizations/${encodeURIComponent(company)}/function-users?${query}`, { signal })
+  if (!result || !Array.isArray(result.items) || result.items.length > 20 || result.items.some(row => !row || typeof row.user_id !== 'string' || !row.user_id || typeof row.display_name !== 'string') || new Set(result.items.map(row => row.user_id)).size !== result.items.length || typeof result.has_more !== 'boolean' || result.has_more && (typeof result.next_cursor !== 'string' || !result.next_cursor || result.next_cursor === filters.cursor)) throw new Error('人员分页资料不完整，请重新读取。')
+  return { ...result, next_cursor: result.has_more ? result.next_cursor : null }
+}

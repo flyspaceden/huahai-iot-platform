@@ -34,6 +34,6 @@ export default function StationAddressFields({ value, onChange, required = false
         <option value="">请选择</option>{value[field] && !options[field].some(r => r.name === value[field]) && <option value={value[field]}>{value[field]}（已保存）</option>}{options[field].map(r => <option key={r.code} value={r.name}>{r.name}</option>)}
       </select>}
     </label>)}<label className="station-address-detail">详细地址{required && ' *'}<input aria-label="详细地址" maxLength={512} required={required} placeholder="乡镇、村名、道路、门牌或塘区" value={value.address_detail ?? ''} onChange={e => onChange({ ...value, address_detail: e.target.value })} /></label></div>
-    <small>省市区为参考选项；行政区有调整时可手动补充现行地址。选好地址后，可在下方地图确认位置，无需填写坐标。</small>
+    <small>选好地址后，在下方地图确认位置。</small><details><summary>地址说明</summary><small>省市区为参考选项；行政区有调整时可手动补充现行地址。选好地址后，可在下方地图确认位置，无需填写坐标。</small></details>
   </div>
 }

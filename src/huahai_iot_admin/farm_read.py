@@ -74,43 +74,6 @@ def _history_source(params):
         raise FarmError("VALIDATION_FAILED", "历史来源信息无效，请刷新来源列表后重新选择", 422) from exc
 
 
-def _point_key(value):
-    try:
-        return str(UUID(str(value)))
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
-def _point_name(value):
-    return value if isinstance(value, str) and value.strip() else None
-
-
-def current_point_names(connection, organization_id, station_id, unit_id, rows):
-    """Read current names once for already-authorized point IDs."""
-    points = sorted({
-        point for row in rows
-        if not _point_name(row.get("point_name"))
-        and not _point_name((row.get("original") or {}).get("point_name"))
-        and (point := _point_key(row.get("point_id"))) is not None
-    })
-    if not points:
-        return {}
-    try:
-        with connection.transaction():
-            result = connection.execute(
-                "SELECT p.point_id,p.name FROM iot.measurement_points p "
-                "JOIN farm.production_units u ON u.station_id=p.station_id "
-                "WHERE u.organization_id=%s AND p.station_id=%s "
-                "AND p.point_id=ANY(%s::uuid[]) AND u.unit_id=%s",
-                (str(organization_id), str(station_id), points, unit_id),
-            ).fetchall()
-        names = ((row["point_id"], row["name"]) if isinstance(row, dict) else row for row in result)
-        return {str(point): name for point, name in names if _point_name(name)}
-    except psycopg.errors.InsufficientPrivilege:
-        # 缺少显示元数据的权限不影响已授权的原始采样。
-        return {}
-
-
 class FarmIotReader:
     def __init__(self, connect_factory):
         self.connect_factory = connect_factory
@@ -153,7 +116,6 @@ class FarmIotReader:
         gateway = channel = None
         source = None
         metric_names = {}
-        point_names = {}
         try:
             buckets = int(params.get("buckets", 200))
         except (ValueError, TypeError) as exc:
@@ -188,7 +150,7 @@ class FarmIotReader:
                                "set_config('farm.organization_id',%s,true)",
                                (str(actor["user_id"]), str(organization_id)))
             try:
-                if kind == "history_channels" or source is not None:
+                if (kind == "history_channels" or source is not None) and str(unit["unit_id"]) == history_projection.TRIAL_UNIT_ID:
                     try:
                         with connection.transaction(), connection.cursor(row_factory=dict_row) as cursor:
                             tx = Tx(cursor)
@@ -236,10 +198,6 @@ class FarmIotReader:
                     if kind == "snapshot" and rows:
                         definitions = connection.execute("SELECT iot.runtime_metric_catalog()").fetchone()[0]
                         metric_names = {metric["code"]: metric["name"] for metric in definitions}
-                        point_names = current_point_names(
-                            connection, organization_id, station_id, unit["unit_id"], rows,
-                        )
-
                 else:
                     raise FarmError("DEPENDENCY_NOT_READY", "该物联网读取接口尚未配置", 503)
             except psycopg.errors.RaiseException as error:
@@ -274,17 +232,9 @@ class FarmIotReader:
                 observed = _instant(row["observed_at"], now)
                 if kind == "snapshot" and row.get("metric_code") in metric_names:
                     row = {**row, "metric_name": metric_names[row["metric_code"]]}
-                item = {**row, **original, "value": original["value_text"],
-                        "freshness_seconds": max(0, int((now - observed).total_seconds())),
-                        "read_only": True}
-                if (kind == "snapshot" and not _point_name(item.get("point_name"))
-                        and item.get("point_id") == row.get("point_id")):
-                    name = _point_name(row.get("point_name")) or point_names.get(
-                        _point_key(row.get("point_id"))
-                    )
-                    if name:
-                        item["point_name"] = name
-                readings.append(item)
+                readings.append({**row, **original, "value": original["value_text"],
+                                 "freshness_seconds": max(0, int((now - observed).total_seconds())),
+                                 "read_only": True})
             else:
                 readings.append({**row, "read_only": True})
         return {"items": readings, "next_cursor": None, "has_more": False,

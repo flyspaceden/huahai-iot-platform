@@ -53,7 +53,7 @@ it('有报告汇总权限即可看列表，不借用生产原始明细', async (
 it('选塘和当地日期生成，带时区版本且不造UTC边界', async () => {
   const h = fixture()
   render(<QualityReportCenter client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />); fill()
-  expect(screen.getByText(/北京时间，含起止日期/)).toBeVisible()
+  expect(screen.getByLabelText('报告开始日期')).toHaveValue('2026-10-01')
   fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
   await screen.findByText('正在生成')
   expect(h.request).toHaveBeenCalledWith('/organizations/A/quality-reports', 'POST', expect.objectContaining({ client_command_id: expect.any(String), report_type: 'POND_PERIOD', unit_id: 'pond', date_from: '2026-10-01', date_to: '2026-10-20', expected_timezone_version: 2 }))
@@ -138,4 +138,13 @@ it.each(['PENDING', 'FAILED'] as const)('恢复养殖但已有正式版时列表
   expect(screen.getByText(/合成更正状态说明/)).toBeVisible()
   expect(screen.getByText('第 1 版')).toBeVisible()
   expect(screen.getByRole('button', { name: '阅读报告' })).toBeEnabled()
+})
+
+it('生成主操作在资料核对之后，仍关联原表单并只提交一次', async () => {
+ const h=fixture();render(<QualityReportCenter client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()}/>);fill()
+ await screen.findByLabelText('生成前资料核对')
+ const button=screen.getByRole('button',{name:'开始生成'}) as HTMLButtonElement
+ expect(button.form).toBe(screen.getByRole('form',{name:'生成塘口报告'}))
+ expect(screen.getByLabelText('生成前资料核对').compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+ fireEvent.click(button);await waitFor(()=>expect(h.request.mock.calls.filter(([,method])=>method==='POST')).toHaveLength(1))
 })

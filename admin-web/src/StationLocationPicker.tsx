@@ -22,7 +22,7 @@ export default function StationLocationPicker({ value, onChange, disabled = fals
   const saved = value.latitude?.trim() && value.longitude?.trim() && validPosition(Number(value.longitude), Number(value.latitude))
   return <section className="station-location" aria-label="基地地图定位"><header><div><h3>地图定位</h3><p>选好省市区后，点击地图确定位置，系统自动记录坐标。</p></div><span className={saved ? 'is-selected' : ''}>{saved ? '已选位置 · 待核验' : '尚未选定位置'}</span></header>
     {!code ? <p role="status">先选择省市区，再定位基地。</p> : state.error ? <p role="alert">{state.error}<button type="button" onClick={() => setRetry(n => n + 1)}>重新读取区域图</button></p> : !map ? <p role="status">正在读取地址所在区域…</p> : <LocationMap key={code} map={map} value={value} onChange={onChange} disabled={disabled} {...monitoring} />}
-    <small>行政区示意图不含道路和门牌。可以先使用区域定位，之后核验实际基地位置；详细地址用于描述基地，不能据此判定基地边界。</small>
+    <details><summary>定位说明</summary><small>行政区示意图不含道路和门牌。可以先使用区域定位，之后核验实际基地位置；详细地址用于描述基地，不能据此判定基地边界。</small></details>
   </section>
 }
 function LocationMap({ map, value, onChange, disabled, monitoring, onMonitoringChange, canConfirm }: { map: RegionMap; value: LocationValues; disabled: boolean; onChange: (position: { latitude: string; longitude: string }) => void } & MonitoringProps) {

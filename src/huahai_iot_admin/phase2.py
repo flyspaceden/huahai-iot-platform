@@ -1684,7 +1684,7 @@ def install_phase2_routes(
                 repo.calibration_evidence(request_id, include_content=False)
             except MetadataRepositoryError as error:
                 fail(error)
-        if item.object_type == "admin_user" and item.action == "iam.role.assign":
+        if (item.object_type, item.action) in {("admin_user", "iam.role.assign"), ("admin_user_access", "iam.access.maintain")}:
             return item, None
         station = repo.get_station(item.station_id)
         if station is None:
@@ -1753,7 +1753,7 @@ def install_phase2_routes(
                         idempotent=True,
                     ),
                 )
-                if item.action == "iam.role.assign"
+                if item.action in {"iam.role.assign", "iam.access.maintain"}
                 else repo.submit_change_request(
                     request_id,
                     actor_id=principal.user.user_id,
@@ -1825,7 +1825,7 @@ def install_phase2_routes(
                         idempotent=True,
                     ),
                 )
-                if item.action == "iam.role.assign"
+                if item.action in {"iam.role.assign", "iam.access.maintain"}
                 else repo.review_change_request(
                     request_id,
                     reviewer_id=principal.user.user_id,
@@ -1904,7 +1904,7 @@ def install_phase2_routes(
                         idempotent=True,
                     ),
                 )
-                if item.action == "iam.role.assign"
+                if item.action in {"iam.role.assign", "iam.access.maintain"}
                 else repo.apply_change_request(
                     request_id,
                     actor_id=principal.user.user_id,
@@ -1930,7 +1930,7 @@ def install_phase2_routes(
             target_hint=request_id,
         )
         updated_request, target = result.value
-        if item.action == "iam.role.assign":
+        if item.action in {"iam.role.assign", "iam.access.maintain"}:
             from .api import _managed_user_json
 
             return resource_response(

@@ -1,0 +1,2 @@
+export function abbreviateIdentifier(value:string){const chars=Array.from(value);return chars.length>=20?chars.slice(0,6).join('')+'…'+chars.slice(-6).join(''):value}
+export function isOpaqueIdentifier(value:unknown):value is string{return typeof value==='string'&&(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)||/^[a-f0-9]{24,}$/i.test(value)||/^(?:HH-(?:GW|SENSOR)-|sms_)[a-z0-9_-]{16,}$/i.test(value))}

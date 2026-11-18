@@ -248,3 +248,7 @@ it('旧号检索展示当前塘并保同一ID，不读取生产资料', async ()
   expect(h.request.mock.calls.some(([path]) => path.endsWith('/units/pond-a'))).toBe(true)
   expect(h.request.mock.calls.some(([path]) => /workspace|cycles|telemetry/.test(path))).toBe(false)
 })
+
+it('首次parents仍在读取时不可新增，完成后才允许编辑且不被初始化覆盖',async()=>{
+ let finish!:(value:unknown)=>void;const h=fixture(path=>path.endsWith('/pond-maps/options')?new Promise(resolve=>{finish=resolve}):undefined);render(<FarmUnitRegistry client={h.client} company="A" permissions={permissions}/>);await waitFor(()=>expect(finish).toBeTypeOf('function'));const add=screen.getByRole('button',{name:'新增塘'});expect(add).toBeDisabled();fireEvent.click(add);expect(screen.queryByLabelText('塘号')).not.toBeInTheDocument();await act(async()=>finish({stations:[{station_id:'base',name:'青禾基地'}],groups:[{group_id:'group',station_id:'base',name:'一组'}]}));await waitFor(()=>expect(add).toBeEnabled());fireEvent.click(add);change('塘号','0009');expect(screen.getByLabelText('塘号')).toHaveValue('0009');expect(h.request.mock.calls.some(([,method])=>method==='POST')).toBe(false)
+})

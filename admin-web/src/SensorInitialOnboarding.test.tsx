@@ -144,7 +144,7 @@ it('本人未接通任务按servercan_edit可修正，不被新建readiness阻�
 it('不同本人任务即使参数相同也不共用preview命令key',async()=>{
  const other={...initialJob,initialization_id:'91000000-0000-4000-8000-000000000099',asset_id:'another-own-new',name:'另一任务'};jobs=[other];const originalRead=api.read.getMockImplementation()!,originalWrite=api.mutate.getMockImplementation()!
  api.read.mockImplementation(async(path:string)=>base(path)==='/sensor-initializations/'+other.initialization_id?other:originalRead(path));api.mutate.mockImplementation(async(...args)=>{if(base(args[0]).endsWith('/save'))throw {reasonCode:'CONFIG_VERSION_CONFLICT'};const value=await originalWrite(...args);return base(args[0])==='/sensor-initializations/'+other.initialization_id+'/preview'?{...value,initialization_id:other.initialization_id}:value})
- render(tree());await draftStep();await checked();fireEvent.click(screen.getByRole('button',{name:'新增并下发'}));await screen.findByRole('alert');fireEvent.click(screen.getByText('本人的接入任务'));const row=screen.getByText('另一任务 · 待设置采样').closest('div')!;fireEvent.click(within(row).getByRole('button',{name:'查看本次任务'}));await screen.findByRole('heading',{name:'另一任务'});await checked();fireEvent.click(screen.getByRole('button',{name:'新增并下发'}));await screen.findByRole('alert')
+ render(tree());await draftStep();await checked();fireEvent.click(screen.getByRole('button',{name:'新增并下发'}));await screen.findByRole('alert');fireEvent.click(screen.getByText('本人的接入任务'));const row=screen.getByText('另一任务').closest<HTMLElement>('.onboarding-task-row')!;fireEvent.click(within(row).getByRole('button',{name:'查看本次任务'}));await screen.findByRole('heading',{name:'另一任务'});await checked();fireEvent.click(screen.getByRole('button',{name:'新增并下发'}));await screen.findByRole('alert')
  const calls=api.mutate.mock.calls.filter(([path])=>base(path).endsWith('/preview'));expect(calls).toHaveLength(2);expect(calls[0][2]).toEqual(calls[1][2]);expect(calls[0][0]).not.toBe(calls[1][0]);expect(calls[0][3].idempotencyKey).not.toBe(calls[1][3].idempotencyKey)
 })
 it('acceptedACK但无本probe合法采样时不结束首次权限，不把旧probe入库当完成',async()=>{current={...configuredInitialJob,acceptance:{...configuredInitialJob.acceptance,accepted_ack:true,ack_at:'2026-10-24T12:01:00Z'},configuration:{...configuredInitialJob.configuration,application_state:'APPLIED',reported_revision:5}};jobs=[current];render(tree());fireEvent.change(screen.getByLabelText('探头连接的盒子'),{target:{value:initialScope.gateway_id}});await screen.findByText('本人的接入任务');fireEvent.click(screen.getByText('本人的接入任务'));fireEvent.click(screen.getByRole('button',{name:'查看本次任务'}));await screen.findByText(/设备已确认/);expect(screen.queryByText('本次首次接入已完成')).not.toBeInTheDocument();expect(screen.getByLabelText('探头当前实际地址')).toBeEnabled();expect(screen.getByText('等待本探头有效采样')).toBeInTheDocument()})
@@ -278,3 +278,15 @@ it('本塘历史同名探头展示各自原接入地址',async()=>{
 })
 
 vi.mock('./baseSampleTime', async () => ({ ...await vi.importActual<typeof import('./baseSampleTime')>('./baseSampleTime'), useBaseBusinessTimezone: () => 'Asia/Shanghai' }))
+
+it('保存后自动跟进同一任务直到有效采样，轮询不重发保存且完成后停止',async()=>{
+ let poll:(()=>void)|undefined
+ const timer=vi.spyOn(window,'setInterval').mockImplementation(handler=>{poll=handler as ()=>void;return 731}),clear=vi.spyOn(window,'clearInterval')
+ try{
+  current=clone(configuredInitialJob);jobs=[current];render(tree());fireEvent.change(screen.getByLabelText('探头连接的盒子'),{target:{value:initialScope.gateway_id}})
+  await screen.findByText('本人的接入任务');fireEvent.click(screen.getByText('本人的接入任务'));fireEvent.click(screen.getByRole('button',{name:'查看本次任务'}));await screen.findByText(/等待设备同步/)
+  current={...clone(completeInitialJob),version:current.version+1}
+  await act(async()=>{poll!();await Promise.resolve()})
+  expect(await screen.findByText('本次首次接入已完成')).toBeInTheDocument();expect(api.mutate).not.toHaveBeenCalled();expect(clear).toHaveBeenCalledWith(731)
+ }finally{timer.mockRestore();clear.mockRestore()}
+})

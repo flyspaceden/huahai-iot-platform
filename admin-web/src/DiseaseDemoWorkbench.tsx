@@ -1,3 +1,4 @@
+import Identifier from './Identifier'
 import { uiError } from './uiError'
 import { useContext, useEffect, useState } from 'react'
 import { adminApi } from './api'
@@ -308,7 +309,7 @@ export default function DiseaseDemoWorkbench({ current, stationId, localPreview,
             <section className="trace-section"><TraceChart state={state} /></section>
             <section className="rule-section" aria-label="标准规则">
               <div className="section-heading"><div><h2>标准规则</h2><p className="section-caption">仅展示本演练已核对的部分条款</p></div></div>
-              <div className="rule-list">{state.rules.map(rule => <article className={'rule-row ' + rule.status} key={rule.id}><div><span className="state-chip">{Object.hasOwn(statusNames, rule.status) ? statusNames[rule.status] : '状态待核对'}</span><h3>{rule.label}</h3><small>{rule.source?.id} · {rule.source?.clause}</small></div><div><p>{rule.detail}</p>{safeUrl(rule.source?.url) && <a href={safeUrl(rule.source?.url)} target="_blank" rel="noopener noreferrer">核对标准原文</a>}</div></article>)}</div>
+              <div className="rule-list">{state.rules.map(rule => <article className={'rule-row ' + rule.status} key={rule.id}><div><span className="state-chip">{Object.hasOwn(statusNames, rule.status) ? statusNames[rule.status] : '状态待核对'}</span><h3>{rule.label}</h3><small><Identifier value={String(rule.source?.id??'—')}/> · {rule.source?.clause}</small></div><div><p>{rule.detail}</p>{safeUrl(rule.source?.url) && <a href={safeUrl(rule.source?.url)} target="_blank" rel="noopener noreferrer">核对标准原文</a>}</div></article>)}</div>
               <p className="section-footnote">{state.scope_note} {state.simulation_note}</p>
             </section>
             <section className="model-section" aria-label="病害环境线索">

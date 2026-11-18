@@ -1,3 +1,4 @@
+import Identifier from './Identifier'
 import type { ReactNode } from 'react'
 import { collectionTime } from './FarmCollectionEquipment'
 import './batch-trace-detail.css'
@@ -71,7 +72,7 @@ export default function BatchTraceDetail({ value, names, timezones = {} }: { val
     if (key === 'status') return state(value, batchStates)
     if (enumKeys.has(key)) return term(value)
     if (/_at$/.test(key) || ['valid_from', 'valid_until'].includes(key)) return time(value)
-    if (/_id$/.test(key)) return <>{names.get(text(value)) || (key.includes('cycle') ? cycleName(value) : null)}<span className="batch-trace-id">{text(value)}</span></>
+    if (/(?:_id|_hash)$/.test(key)) return <>{names.get(text(value)) || (key.includes('cycle') ? cycleName(value) : null)}<span className="batch-trace-id"><Identifier value={text(value)} label={labels[key] ?? '编号'}/></span></>
     return typeof value === 'boolean' ? value ? '是' : '否' : text(value)
   }
   return <div className="batch-trace">

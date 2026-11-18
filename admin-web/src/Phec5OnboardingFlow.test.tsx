@@ -88,11 +88,11 @@ it('an operator onboards all five PHEC5 values using only the backend UI, with K
   for (const note of [...reminders, temperatureReview]) fireEvent.click(screen.getByLabelText(note))
   expect(screen.getByRole('region', { name: '当前识别结果' })).toHaveTextContent('5 个测量指标')
   expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: '只读试采一次' }))
+  fireEvent.click(screen.getByRole('button', { name: '检查连接' }))
   fireEvent.click(await screen.findByRole('button', { name: '采用这次读数' }, { timeout: 5000 }))
   await screen.findByRole('button', { name: '已采用这次读数' })
   fireEvent.click(screen.getByRole('button', { name: '确认读数并继续接入' }))
-  fireEvent.click(await screen.findByRole('button', { name: '新增并下发' }))
+  fireEvent.click(await screen.findByRole('button', { name: '开始接入' }))
   await screen.findByText(/等待设备确认：目标 12/)
   const writes = calls.filter(c => c.method !== 'GET').length
   view.unmount(); render(<SensorOnboardingWorkspace {...props} />)

@@ -1,25 +1,25 @@
-.farm-workspace { --farm-green:#12745a; --farm-ink:#173e3b; --farm-paper:#f3f7f6; color:var(--farm-ink); }
+.farm-workspace { --farm-green:#14805d; --farm-ink:#173e36; --farm-paper:#f3f7f8; color:var(--farm-ink); }
 .farm-workspace h1,.farm-workspace h2,.farm-workspace h3 { color:var(--farm-ink); }
 .farm-workspace .page-title { display:flex; align-items:center; gap:16px; padding-bottom:12px; margin-bottom:14px; }
 .farm-workspace .page-title h1 { margin:0; font-size:28px; line-height:1.3; }
 .farm-workspace .page-title p { margin:6px 0 0; color:#52695a; font-size:14px; line-height:1.5; }
-.farm-workspace .page-title > button { flex-shrink:0; border-radius:10px; min-height:42px; }
+.farm-workspace .page-title > button { flex-shrink:0; border-radius:10px; min-height:44px; }
 .farm-workspace h2 { font-size:19px; margin:0 0 14px; }
 .farm-workspace h3 { font-size:16px; }
 .farm-company { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; padding:12px 16px; background:#fff; border:1px solid #d3ded6; border-radius:14px; margin:14px 0; }
-.farm-company label { display:flex; align-items:center; gap:12px; min-width:0; flex:1 1 340px; max-width:480px; font-size:14px; font-weight:600; white-space:nowrap; }
+.farm-company label { display:flex; align-items:center; gap:12px; min-width:0; flex:1 1 260px; max-width:560px; font-size:14px; font-weight:600; white-space:nowrap; }
 .farm-company label select { min-width:0; flex:1; font-size:16px; }
-.farm-company p { flex:1 1 260px; margin:0; color:#52695a; font-size:14px; line-height:1.5; }
+.farm-company p { flex:0 0 auto; margin:0; padding:5px 9px; border-radius:6px; background:#edf6f2; color:#52695a; font-size:14px; line-height:1.5; }
 /* 农事导航使用完整换行，隔离全局侧栏的宽度、高度和颜色。 */
 .farm-tabs { display:flex; flex-wrap:wrap; height:auto; overflow:visible; border-bottom:1px solid #c9d7ce; gap:6px; margin:14px 0 18px; padding:0 0 12px; }
-.farm-tabs button { display:inline-flex; flex:0 1 auto; align-items:center; justify-content:center; width:auto; min-width:0; height:auto; min-height:42px; border:1px solid #d3ded6; border-radius:10px; background:#fff; padding:9px 10px; color:#425a4c; font:inherit; font-size:14px; line-height:1.4; text-align:center; white-space:normal; cursor:pointer; }
+.farm-tabs button { display:inline-flex; flex:0 1 auto; align-items:center; justify-content:center; width:auto; min-width:0; height:auto; min-height:44px; border:1px solid #d3ded6; border-radius:10px; background:#fff; padding:9px 10px; color:#425a4c; font:inherit; font-size:14px; line-height:1.4; text-align:center; white-space:normal; cursor:pointer; }
 .farm-tabs button:hover:not(.active) { border-color:#95b7a5; background:#eaf3ed; color:#205b47; }
 .farm-tabs button.active { border-color:var(--farm-green,#205b47); background:var(--farm-green,#205b47); color:#fff; font-weight:700; }
-.farm-section { margin:24px 0; padding:20px; border:1px solid #d3ded6; border-radius:14px; background:#fff; }
+.farm-section { margin:18px 0; padding:18px; border:1px solid #d3ded6; border-radius:12px; background:#fff; }
 .farm-section-head { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
 .farm-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:12px 0; }
 .farm-search { display:grid; gap:6px; flex:1 1 200px; min-width:0; max-width:360px; font-size:14px; margin:12px 0; }
-.farm-workspace input,.farm-workspace select,.farm-workspace textarea,.farm-form-grid input,.farm-form-grid select,.farm-form-grid textarea { min-height:42px; width:100%; border:1px solid #b7c7bd; border-radius:8px; padding:9px 10px; background:#fff; color:#1d2b26; font:inherit; box-sizing:border-box; }
+.farm-workspace input:not([type=checkbox]):not([type=radio]),.farm-workspace select,.farm-workspace textarea,.farm-form-grid input:not([type=checkbox]):not([type=radio]),.farm-form-grid select,.farm-form-grid textarea { min-height:44px; width:100%; border:1px solid #b7c7bd; border-radius:10px; padding:10px 12px; background:#fff; color:#1d2b26; font:inherit; box-sizing:border-box; }
 .farm-workspace button:focus-visible,.farm-workspace input:focus-visible,.farm-workspace select:focus-visible,.farm-form-grid :focus-visible { outline:3px solid #43866a; outline-offset:3px; }
 .farm-overview { padding:6px 0; line-height:1.5; }
 .farm-pagination { display:flex; gap:14px; justify-content:flex-end; align-items:center; flex-wrap:wrap; margin-top:16px; }
@@ -44,7 +44,7 @@
 .farm-form-grid small { color:#52695a; line-height:1.5; }
 .farm-facts { margin:8px 0; }
 .farm-facts > div { display:grid; grid-template-columns:minmax(90px,1fr) minmax(0,3fr); gap:12px; padding:8px 0; border-bottom:1px solid #e5ebe7; }
-.farm-facts dt { color:#52695a; overflow-wrap:anywhere; }
+.farm-facts dt { margin:0; color:#52695a; overflow-wrap:anywhere; }
 .farm-facts dd { margin:0; overflow-wrap:anywhere; }
 .farm-fact-list { margin:4px 0; padding-left:22px; }
 .farm-fact-list li { padding:5px 0; }
@@ -66,7 +66,7 @@
 .farm-optional .farm-section { margin:12px 0; padding:14px; }
 .farm-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 @media(max-width:520px) { .farm-allocation-row { grid-template-columns:minmax(0,1fr) 100px; }.farm-allocation-row > button { grid-column:2; }.farm-source-summary { grid-template-columns:1fr; } }
-@media(max-width:800px) { .farm-structure { grid-template-columns:1fr; }.farm-section { padding:14px; }.farm-section .table-frame { max-width:100%; overflow-x:auto; }.farm-facts > div { grid-template-columns:1fr; gap:5px; }.farm-pagination { justify-content:flex-start; } }
+@media(max-width:800px) { .farm-structure { grid-template-columns:1fr; }.farm-section { padding:14px; }.farm-section .table-frame { max-width:100%; overflow-x:auto; }.farm-facts > div { grid-template-columns:minmax(86px,1fr) minmax(0,2fr); gap:10px; } .farm-facts .farm-facts > div { grid-template-columns:1fr; gap:4px; }.farm-pagination { justify-content:flex-start; } }
 @media(max-width:520px) { .farm-workspace .page-title h1 { font-size:24px; }.farm-workspace .page-title > button { padding:8px 10px; font-size:14px; }.farm-local { gap:10px; padding:12px; }.farm-local-actions { width:100%; }.farm-local-actions > label { flex:1; min-width:0; }.farm-local select { width:100%; min-width:0; }.farm-company { padding:12px; gap:10px; }.farm-company label { flex-basis:100%; }.farm-company p { flex-basis:100%; }.farm-tabs { gap:6px; }.farm-tabs button { flex:1 1 calc(33.333% - 6px); min-height:48px; padding:10px 8px; font-size:14px; } }
 .farm-photo-preview { display:block; max-width:100%; max-height:55vh; object-fit:contain; margin:16px auto; }
 .farm-permission-editor fieldset { border:0; padding:0; }
@@ -94,7 +94,7 @@
 .farm-workspace .farm-tabs{padding:8px;background:#e9f0ed;border:0;border-radius:14px;gap:6px}
 .farm-workspace .farm-tabs>button{border-color:transparent;background:transparent;color:#49685d;padding:10px 14px}
 .farm-workspace .farm-tabs>button.active{background:#12745a;border-color:#12745a;color:#fff}
-.farm-workspace .farm-actions>button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border-radius:9px;line-height:1.4}
+.farm-workspace .farm-actions>button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:9px;line-height:1.4}
 .farm-workspace .form-error{padding:12px 16px;background:#fff6f3;border:1px solid #ecd8d0;border-radius:10px;line-height:1.5}
 .farm-workspace .form-error>button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;margin:0 0 0 12px;vertical-align:middle}
 .farm-workspace .farm-notice{border:1px solid #d8e7e0;border-radius:10px;background:#edf5f1;line-height:1.5}
@@ -105,7 +105,21 @@
 .farm-overview-basis{font-size:14px;color:#58746b}.farm-overview-basis summary{cursor:pointer;width:fit-content;padding:8px 0}.farm-overview-basis p{margin:4px 0 12px}
 @media(max-width:520px){.farm-overview-counts{gap:8px}.farm-overview-counts>div{flex-direction:column;align-items:flex-start;padding:16px 12px;gap:12px}.farm-overview-counts strong{font-size:26px}}
 
-@media(max-width:520px) {
-  .farm-workspace nav[aria-label="生产管理分区"] { flex-wrap:nowrap; overflow-x:auto; }
-  .farm-workspace nav[aria-label="生产管理分区"] > button { flex:0 0 auto; white-space:nowrap; }
-}
+
+
+/* 普通工作台与弹窗都使用同一套可达的控件尺寸。 */
+.farm-workspace button,.farm-operation-form button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:10px;line-height:1.4}
+.farm-workspace input[type=checkbox],.farm-workspace input[type=radio],.farm-operation-form input[type=checkbox],.farm-operation-form input[type=radio]{width:18px;min-height:18px;height:18px;padding:0;margin:0;flex:none;accent-color:var(--farm-green,#14805d)}
+.farm-section-switch{display:none}
+.farm-empty-state,.farm-empty-selection{padding:24px 0;color:#60766f;font-size:14px;line-height:1.6}
+.farm-operation-hint{margin:0 0 16px;color:#59726b;font-size:14px;line-height:1.6;max-width:72ch}
+.farm-operation-form>.farm-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 20px;margin:20px 0}
+.farm-operation-form>.farm-form-grid>*:not(label),.farm-operation-form>.farm-form-grid>label:has(textarea){grid-column:1/-1}
+.farm-operation-form .farm-optional[open]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px}
+.farm-operation-form .farm-optional>*:not(label){grid-column:1/-1}
+.farm-operation-form .drawer-actions{position:sticky;bottom:0;z-index:2;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:12px;margin-top:18px;padding:16px 0;background:#fff;border-top:1px solid #d3e3dd}
+.farm-operation-form .drawer-actions .primary{min-width:150px}
+@media(max-width:900px){.farm-section-switch{display:flex;align-items:center;gap:12px;margin:16px 0;font-size:14px;font-weight:550}.farm-section-switch select{flex:1;max-width:460px;min-width:0}.farm-workspace nav[aria-label="生产管理分区"]{display:none}.farm-section-head{gap:10px}.farm-section-head .farm-search{margin:0;max-width:none}.farm-section-head .farm-actions{margin:0}}
+@media(max-width:700px){.farm-operation-form>.farm-form-grid,.farm-operation-form .farm-optional[open]{grid-template-columns:1fr}.farm-workspace .farm-section .table-frame:has(td[data-label]) tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;padding:16px;border-radius:12px}.farm-workspace .farm-section .table-frame:has(td[data-label]) td{display:flex;align-items:flex-start;flex-direction:column;gap:4px;padding:0;border:0;min-width:0}.farm-workspace .farm-section .table-frame:has(td[data-label]) td[data-label=操作]{grid-column:1/-1}.farm-workspace .farm-section .table-frame:has(td[data-label]) td[data-label=操作] button{width:100%}.farm-operation-form .drawer-actions{gap:8px}.farm-operation-form .drawer-actions button{flex:1}}
+
+.farm-submit-guide{margin-right:auto;color:#60766f;font-size:13px;line-height:1.5;align-self:center}

@@ -13,7 +13,13 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from . import pond_map_service as maps
-from .pond_map_provider import PROCESSING_VERSION, QUALITY_REVIEW_REQUIRED, PondMapProviderError
+from .pond_map_provider import (
+    PROCESSING_VERSION,
+    QUALITY_REVIEW_REQUIRED,
+    PondMapProviderError,
+    PondMapVisionProvider,
+)
+from .pond_map_response_archive import PondMapResponseArchive, ResponseArchiveError
 from .repository import FarmError, fail, serializable
 
 
@@ -205,12 +211,20 @@ def run_once(service, *, job_id=None):
 
             _as_initiator(service, job, commit)
 
-        result = provider.extract(
-            content=content,
-            content_type=asset["content_type"],
-            sha256=job["image_sha256"],
-            on_attempt_started=started,
-        )
+        archive = (PondMapResponseArchive(service.private_storage_root, job)
+                   if isinstance(provider, PondMapVisionProvider) else None)
+        try:
+            result = provider.extract(
+                content=content,
+                content_type=asset["content_type"],
+                sha256=job["image_sha256"],
+                on_attempt_started=started,
+                **({"response_sink": archive} if archive is not None else {}),
+            )
+        finally:
+            # 关闭、落盘失败不能被业务成功回执掩盖；原响应不因后续SQL异常丢失。
+            if archive is not None:
+                archive.close()
         if (result.image_sha256, result.provider_code, result.model, result.processing_version) != (
             job["image_sha256"],
             job["provider_code"],
@@ -244,7 +258,9 @@ def run_once(service, *, job_id=None):
             isinstance(error, PondMapProviderError) and error.attempt_started
         )
         code = (
-            error.code if isinstance(error, (PondMapProviderError, FarmError)) else "POND_MAP_WORKER_FAILED"
+            error.code
+            if isinstance(error, (PondMapProviderError, FarmError, ResponseArchiveError))
+            else "POND_MAP_WORKER_FAILED"
         )
         _rpc(service, job, "UNKNOWN" if began else "FAILED_BEFORE_ATTEMPT", {"error_code": code})
         return True

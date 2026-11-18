@@ -24,9 +24,7 @@ it('retains a previously authorized directory on temporary failure, retries, and
   api.read.mockImplementation((path: string) => {
     if (path.startsWith('/screens?') || path.startsWith('/screen-overview?')) {
       if (failure) return Promise.reject(new Error(failure))
-      return Promise.resolve(path.startsWith('/screens?')
-        ? { items: [{status:'ACTIVE', station_id: 'retry-base', slug: 'retry-base' }], total: 1 }
-        : { items: [{status:'ACTIVE', station_id: 'retry-base', station_name: '重试基地' }], total: 1, station_count: 1 })
+      return Promise.resolve({...{ items: [{status:'ACTIVE', station_id: 'retry-base', slug: 'retry-base' }], total: 1 },overview:{ items: [{status:'ACTIVE', station_id: 'retry-base', station_name: '重试基地' }], total: 1, station_count: 1 }})
     }
     if (path.startsWith('/telemetry/latest?')) return Promise.resolve([])
     return Promise.reject(new Error('unexpected read'))
@@ -54,7 +52,7 @@ it('automatically recovers an initial timeout without a manual reload', async ()
   let available = false
   api.read.mockImplementation((path: string) => {
     if (!available) return Promise.reject(new Error('ADMIN_HTTP_504'))
-    if (path.startsWith('/screens?')) return Promise.resolve({ items: [], total: 0 })
+    if (path.startsWith('/screens?')) return Promise.resolve({...{ items: [], total: 0 },overview:{ items: [], total: 0, station_count: 0 }})
     if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [], total: 0, station_count: 0 })
     return Promise.reject(new Error('unexpected read'))
   })
@@ -70,20 +68,17 @@ it('automatically recovers an initial timeout without a manual reload', async ()
 
 it('clears cached authorization when a later 403 follows an earlier 504', async () => {
   vi.useFakeTimers()
-  let refresh = false
-  let rejectSummary: (reason: Error) => void = () => undefined
-  api.read.mockImplementation((path: string) => {
-    if (path.startsWith('/screens?')) return refresh ? Promise.reject(new Error('ADMIN_HTTP_504')) : Promise.resolve({ items: [], total: 0 })
-    if (path.startsWith('/screen-overview?')) return refresh ? new Promise((_, reject) => { rejectSummary = reject }) : Promise.resolve({ items: [], total: 0, station_count: 0 })
-    return Promise.reject(new Error('unexpected read'))
-  })
+  let failure = ''
+  api.read.mockImplementation(() => failure ? Promise.reject(new Error(failure)) : Promise.resolve({items:[],total:0,overview:{items:[],total:0,station_count:0}}))
   const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
   try {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
-    refresh = true
+    failure = 'ADMIN_HTTP_504'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
-    await act(async () => { rejectSummary(new Error('ADMIN_HTTP_403')); await Promise.resolve() })
+    expect(screen.getByText(/目录更新暂未成功/)).toBeVisible()
+    failure = 'ADMIN_HTTP_403'
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
@@ -93,7 +88,7 @@ it('discovers an automatically published base without a manual reload', async ()
   vi.useFakeTimers()
   let published=false
   api.read.mockImplementation((path:string) => {
-    if(path.startsWith('/screens?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'new',slug:'new',published_revision_id:published?'auto-r1':undefined}],total:1})
+    if(path.startsWith('/screens?'))return Promise.resolve({...{items:[{status:'ACTIVE',station_id:'new',slug:'new',published_revision_id:published?'auto-r1':undefined}],total:1},overview:{items:[{status:'ACTIVE',station_id:'new',station_name:'新水产基地'}],total:1,station_count:1,gateway_count:1,sensor_count:1}})
     if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'new',station_name:'新水产基地'}],total:1,station_count:1,gateway_count:1,sensor_count:1})
     if(path==='/screens/new/bootstrap')return Promise.resolve({revision:{revision_id:'auto-r1'},metrics:[{code:41206,name:'溶解氧',unit:'mg/L'}]})
     if(path==='/screens/new/snapshot')return Promise.resolve({revision_id:'auto-r1',observations:[{metric_code:41206,value:4.19,unit:'mg/L',observed_at:new Date().toISOString(),source_type:'DEVICE'}]})
@@ -113,21 +108,18 @@ it('discovers an automatically published base without a manual reload', async ()
 })
 
 it('uses only the intersected authorized page for the platform wallboard', async () => {
-  api.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/screens?')
-    ? { items: [{status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 1 }
-    : { items: [
+  api.read.mockImplementation((_path: string) => Promise.resolve({...{ items: [{status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 1 },overview:{ items: [
       {status:'ACTIVE', station_id: 'a', station_name: '甲基地', province: '广东省', station_type: 'CROP', latitude: 22.1, longitude: 113.2 },
       {status:'ACTIVE', station_id: 'unexpected', station_name: '目录外基地', province: '广东省', latitude: 23, longitude: 114 },
     ], total: 1, station_count: 1, test_station_count: 0, field_station_count: 0,
-      unknown_station_count: 1, gateway_count: 1, sensor_count: 2 }))
+      unknown_station_count: 1, gateway_count: 1, sensor_count: 2 }}))
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
   expect(await screen.findByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('已发布大屏')
   expect(screen.getByRole('navigation', { name: '已发布基地大屏快捷入口' }).querySelector('a')).toHaveAttribute('href', '/screens/base/a')
   await waitFor(() => expect(document.querySelectorAll('.screen-map-marker')).toHaveLength(1))
   expect(screen.queryByText('目录外基地')).not.toBeInTheDocument()
-  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0',expect.any(AbortSignal))
-  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0',expect.any(AbortSignal))
+  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&include_overview=true',expect.any(AbortSignal))
 })
 
 it('returns a viewer to the authorized directory without fetching the platform wallboard', async () => {
@@ -141,7 +133,7 @@ it('returns a viewer to the authorized directory without fetching the platform w
 
 it('shows sensing only for the selected published base and keeps an empty unpublished selection empty', async () => {
   api.read.mockImplementation((path: string) => {
-    if (path.startsWith('/screens?')) return Promise.resolve({ items: [{status:'ACTIVE', station_id: 'b', slug: 'b' }, {status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 2 })
+    if (path.startsWith('/screens?')) return Promise.resolve({...{ items: [{status:'ACTIVE', station_id: 'b', slug: 'b' }, {status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 2 },overview:{ items: [{status:'ACTIVE', station_id: 'b', station_name: '乙基地', province: '广东省' }, {status:'ACTIVE', station_id: 'a', station_name: '甲基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 }})
     if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [{status:'ACTIVE', station_id: 'b', station_name: '乙基地', province: '广东省' }, {status:'ACTIVE', station_id: 'a', station_name: '甲基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 })
     if (path === '/screens/a/bootstrap') return Promise.resolve({ revision: { revision_id: 'r' }, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }] })
     if (path === '/screens/a/snapshot') return Promise.resolve({ revision_id: 'r', observations: [{ metric_code: 41301, value: 28.7, unit: '℃', observed_at: new Date().toISOString(), source_type: 'DEVICE' }] })
@@ -161,7 +153,7 @@ it('does not show a late response from the previously selected base', async () =
   let resolveOld: (value: unknown) => void = () => {}
   const oldSnapshot = new Promise(resolve => { resolveOld = resolve })
   api.read.mockImplementation((path: string) => {
-    if (path.startsWith('/screens?')) return Promise.resolve({ items: [{status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'a-r' }, {status:'ACTIVE', station_id: 'b', slug: 'b', published_revision_id: 'b-r' }], total: 2 })
+    if (path.startsWith('/screens?')) return Promise.resolve({...{ items: [{status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'a-r' }, {status:'ACTIVE', station_id: 'b', slug: 'b', published_revision_id: 'b-r' }], total: 2 },overview:{ items: [{status:'ACTIVE', station_id: 'a', station_name: '甲基地', province: '广东省' }, {status:'ACTIVE', station_id: 'b', station_name: '乙基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 }})
     if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: [{status:'ACTIVE', station_id: 'a', station_name: '甲基地', province: '广东省' }, {status:'ACTIVE', station_id: 'b', station_name: '乙基地', province: '广东省' }], total: 2, station_count: 2, test_station_count: 0, field_station_count: 0, unknown_station_count: 2, gateway_count: 0, sensor_count: 0 })
     if (path === '/screens/a/bootstrap') return Promise.resolve({ revision: { revision_id: 'a-r' }, metrics: [{ code: 41301, name: '土壤温度', unit: '℃' }] })
     if (path === '/screens/b/bootstrap') return Promise.resolve({ revision: { revision_id: 'b-r' }, metrics: [{ code: 41206, name: '溶解氧', unit: 'mg/L' }] })
@@ -179,31 +171,28 @@ it('does not show a late response from the previously selected base', async () =
 })
 
 it('filters companies on the server and exposes a scoped directory link', async () => {
-  api.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/screens?')
-    ? { items: [{status:'ACTIVE', station_id: 'a', slug: 'a', organization_id: 'company-a' }], total: 1, filters: { organizations: [{ organization_id: 'company-a', name: '甲公司' }] } }
-    : { items: [{status:'ACTIVE', station_id: 'a', station_name: '甲基地' }], total: 1, station_count: 1, gateway_count: 0, sensor_count: 0 }))
+  api.read.mockImplementation((_path: string) => Promise.resolve({...{ items: [{status:'ACTIVE', station_id: 'a', slug: 'a', organization_id: 'company-a' }], total: 1, filters: { organizations: [{ organization_id: 'company-a', name: '甲公司' }] } },overview:{ items: [{status:'ACTIVE', station_id: 'a', station_name: '甲基地' }], total: 1, station_count: 1, gateway_count: 0, sensor_count: 0 }}))
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
   await screen.findByRole('option', { name: '甲公司' })
   fireEvent.change(screen.getByRole('combobox', { name: '筛选公司' }), { target: { value: 'company-a' } })
-  await waitFor(() => expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a',expect.any(AbortSignal)))
+  await waitFor(() => expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&include_overview=true&organization_id=company-a',expect.any(AbortSignal)))
   expect(screen.getByRole('link', { name: '公司基地目录 →' })).toHaveAttribute('href', '/screens?organization_id=company-a')
   expect(screen.queryByRole('link', { name: '进入当前基地大屏 ↗' })).not.toBeInTheDocument()
 })
 
 it('offers a company screen using company-filtered protected endpoints for a scoped viewer', async () => {
   window.history.replaceState({}, '', '/screens/company/company-a')
-  api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{status:'ACTIVE',station_id:'a',slug:'a',organization_id:'company-a'}],total:1,filters:{organizations:[{organization_id:'company-a',name:'甲公司'}]}}:{items:[{status:'ACTIVE',station_id:'a',station_name:'甲基地',province:'广东省'}],total:1,station_count:1,gateway_count:0,sensor_count:0}))
+  api.read.mockImplementation((_path:string)=>Promise.resolve({...{items:[{status:'ACTIVE',station_id:'a',slug:'a',organization_id:'company-a'}],total:1,filters:{organizations:[{organization_id:'company-a',name:'甲公司'}]}},overview:{items:[{status:'ACTIVE',station_id:'a',station_name:'甲基地',province:'广东省'}],total:1,station_count:1,gateway_count:0,sensor_count:0}}))
   render(<ScreenWorkspace user={{displayName:'公司用户',roles:['VIEWER']}} onLogout={vi.fn()}/>)
   expect(await screen.findByRole('heading',{name:'甲公司 · 农业指挥大屏'})).toBeInTheDocument()
-  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a',expect.any(AbortSignal))
-  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0&organization_id=company-a',expect.any(AbortSignal))
+  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&include_overview=true&organization_id=company-a',expect.any(AbortSignal))
   expect(screen.queryByRole('combobox',{name:'筛选公司'})).not.toBeInTheDocument()
   expect(screen.queryByRole('link',{name:'平台总屏'})).not.toBeInTheDocument()
 })
 
 it('keeps a published read failure visible instead of disguising it as demo', async () => {
   api.read.mockImplementation((path:string)=>{
-    if(path.startsWith('/screens?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'a',slug:'a',published_revision_id:'r'}],total:1})
+    if(path.startsWith('/screens?'))return Promise.resolve({...{items:[{status:'ACTIVE',station_id:'a',slug:'a',published_revision_id:'r'}],total:1},overview:{items:[{status:'ACTIVE',station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1}})
     if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
     return Promise.reject(new Error('ADMIN_HTTP_504'))
   })
@@ -214,7 +203,7 @@ it('keeps a published read failure visible instead of disguising it as demo', as
 
 it('never generates readings or curves for an unpublished base with no collected data', async () => {
   api.read.mockImplementation((path:string)=>{
-    if(path.startsWith('/screens?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'wuhan',slug:'wuhan'}],total:1})
+    if(path.startsWith('/screens?'))return Promise.resolve({...{items:[{status:'ACTIVE',station_id:'wuhan',slug:'wuhan'}],total:1},overview:{items:[{status:'ACTIVE',station_id:'wuhan',station_name:'武汉基地',station_type:'AQUACULTURE'}],total:1,station_count:1}})
     if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'wuhan',station_name:'武汉基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
     if(path.startsWith('/telemetry/latest?'))return Promise.resolve([])
     return Promise.reject(new Error('unexpected read'))
@@ -231,7 +220,7 @@ it('never generates readings or curves for an unpublished base with no collected
 
 it('keeps empty metrics empty while retaining published real alerts and disabled modules',async()=>{
  api.read.mockImplementation((path:string)=>{
-  if(path.startsWith('/screens?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'a',slug:'a',published_revision_id:'r',source_type:'DEVICE'}],total:1})
+  if(path.startsWith('/screens?'))return Promise.resolve({...{items:[{status:'ACTIVE',station_id:'a',slug:'a',published_revision_id:'r',source_type:'DEVICE'}],total:1},overview:{items:[{status:'ACTIVE',station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1}})
   if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'a',station_name:'真实基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
   if(path.endsWith('/bootstrap'))return Promise.resolve({revision:{revision_id:'r',config:{modules:['metrics','alerts']}},metrics:[]})
   if(path.endsWith('/snapshot'))return Promise.resolve({revision_id:'r',observations:[],alerts:[{title:'真实设备离线',severity:'HIGH',status:'OPEN'}],module_status:{metrics:'AVAILABLE',alerts:'AVAILABLE',inspections:'DISABLED'}})
@@ -247,7 +236,7 @@ it('keeps empty metrics empty while retaining published real alerts and disabled
 
 it('shows ingested data before automatic publication instead of substituting demo',async()=>{
  api.read.mockImplementation((path:string)=>{
-  if(path.startsWith('/screens?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'pending',slug:'pending',source_type:'DEVICE'}],total:1})
+  if(path.startsWith('/screens?'))return Promise.resolve({...{items:[{status:'ACTIVE',station_id:'pending',slug:'pending',source_type:'DEVICE'}],total:1},overview:{items:[{status:'ACTIVE',station_id:'pending',station_name:'待发布水产基地',station_type:'AQUACULTURE'}],total:1,station_count:1}})
   if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[{status:'ACTIVE',station_id:'pending',station_name:'待发布水产基地',station_type:'AQUACULTURE'}],total:1,station_count:1})
   if(path.startsWith('/telemetry/latest?'))return Promise.resolve([{station_id:'pending',gateway_id:'g',channel_id:'c',metric_code:41206,unit:'mg/L',observed_at:new Date().toISOString(),original:{value_text:'5.37',source_type:'DEVICE',quality:'SUSPECT'}}])
   return Promise.reject(new Error('unexpected read'))
@@ -266,7 +255,7 @@ it('keeps the original five stats and binds remote imagery to the current base t
   const detail = (summary: ReturnType<typeof remote>) => ({ ...summary, image_url: `/api/iot/admin/v1/remote-sensing/${summary.dataset_id}/image`, features: [{ id: 'water', label: summary.station_id, path: 'M10,10L30,10L30,30Z', area_m2: 3600, area_mu: 5.4 }], method: {} })
   let deliverMaoming: (value: unknown) => void = () => undefined
   api.read.mockImplementation((path: string) => {
-    if (path.startsWith('/screens?')) return Promise.resolve({ items: bases, total: 3 })
+    if (path.startsWith('/screens?')) return Promise.resolve({...{ items: bases, total: 3 },overview:{ items: bases, total: 3, station_count: 3, gateway_count: 17, sensor_count: 131 }})
     if (path.startsWith('/screen-overview?')) return Promise.resolve({ items: bases, total: 3, station_count: 3, gateway_count: 17, sensor_count: 131 })
     if (path.endsWith('/bootstrap')) return Promise.resolve({ revision: { revision_id: 'r', config: { modules: [] } } })
     if (path.endsWith('/snapshot')) return Promise.resolve({ revision_id: 'r', observations: [], alerts: [], module_status: { metrics: 'DISABLED' } })
@@ -303,7 +292,7 @@ it('keeps the original five stats and binds remote imagery to the current base t
 
 const sensingRemote = {dataset_id:'remote-a',version:'1',name:'甲样区',station_id:'a',association:'TEMPORARY',ownership_status:'UNCONFIRMED',observed_at:'2026-10-10T00:00:00Z',source:'Sentinel-2',analysis_pixel_m:20,valid_area_pct:90,candidate_count:1,water_area_m2:400,water_area_mu:.6,bbox_wgs84:[111,21,112,22],image_size:[100,100],conclusions:[],credit:'Copernicus'}
 function sensingDirectory(path:string,revision='r-a') {
-  if(path.startsWith('/screens?'))return {items:[{status:'ACTIVE',station_id:'a',slug:'a',published_revision_id:revision},{status:'ACTIVE',station_id:'b',slug:'b',published_revision_id:'r-b'}],total:2}
+  if(path.startsWith('/screens?'))return {...{items:[{status:'ACTIVE',station_id:'a',slug:'a',published_revision_id:revision},{status:'ACTIVE',station_id:'b',slug:'b',published_revision_id:'r-b'}],total:2},overview:{items:[{status:'ACTIVE',station_id:'a',station_name:'甲基地'},{status:'ACTIVE',station_id:'b',station_name:'乙基地'}],total:2,station_count:2,gateway_count:15,sensor_count:130}}
   if(path.startsWith('/screen-overview?'))return {items:[{status:'ACTIVE',station_id:'a',station_name:'甲基地'},{status:'ACTIVE',station_id:'b',station_name:'乙基地'}],total:2,station_count:2,gateway_count:15,sensor_count:130}
   if(path==='/remote-sensing')return {items:[sensingRemote]}
 }

@@ -28,8 +28,8 @@ async function selectKnownProbe(address = 4) {
   await fillContext(address)
   await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
   fireEvent.change(screen.getByLabelText('探头型号'), { target: { value: 'air:1' } })
-  fireEvent.click(screen.getByRole('button', { name: '继续试读与下发' }))
-  return screen.findByRole('button', { name: '新增并下发' })
+  fireEvent.click(screen.getByRole('button', { name: '下一步：检查连接' }))
+  return screen.findByRole('button', { name: '开始接入' })
 }
 const addition = (body: { desired: CollectionConfig }) => ({ added: [body.desired.devices.at(-1)!.asset_id], changed: [], removed: [] })
 beforeEach(() => {
@@ -63,7 +63,7 @@ it('上传和本地解析后立即打开本次草稿，展示指标及阻塞，�
   fireEvent.click(screen.getByRole('button', { name: '上传并解析说明书' }))
   expect(await screen.findByRole('region', { name: '当前识别结果' })).toHaveTextContent('新空气探头')
   expect(screen.getByRole('region', { name: '当前识别结果' })).toHaveTextContent('2 个测量指标')
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
   expect(screen.getByText(/仍有待解决问题/)).toBeInTheDocument()
   expect(mutate.mock.calls.map(call => call[0])).toEqual(['/sensor-documents', '/sensor-documents/newdoc/parse'])
 })
@@ -130,14 +130,14 @@ it('切换基地后忽略迟到的草稿，不展示或配置另一基地资料'
   rerender(<SensorOnboardingWorkspace {...props} station={{ ...station, id: 's2', code: 'S2', organizationId: 'org2' }} />)
   await act(async () => resolveDraft({ organization_id: 'org1', status: 'DRAFT', model_name: '迟到的秘密资料', candidate: template }))
   expect(screen.queryByText('迟到的秘密资料')).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '确认并发布模板' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '确认读数并继续接入' })).not.toBeInTheDocument()
 })
 
 it('权限不足没有上传、发布或修改设备的可执行入口', async () => {
   render(<SensorOnboardingWorkspace {...props} roles={['VIEWER']} />)
   await screen.findByLabelText('安装测点')
   expect(screen.queryByLabelText('选择说明书文件')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '继续试读与下发' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '下一步：检查连接' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
 
@@ -162,14 +162,14 @@ it.each([true, false])('地址冲突提示仅匹配已启用配置，保留原�
   render(<SensorOnboardingWorkspace {...props} />)
   await fillContext(4)
   fireEvent.change(await screen.findByLabelText('探头型号'), { target: { value: 'air:1' } })
-  const button = screen.getByRole('button', { name: '继续试读与下发' })
+  const button = screen.getByRole('button', { name: '下一步：检查连接' })
   if (existingEnabled) {
     expect(button).toBeDisabled()
     expect(screen.getByRole('alert')).toHaveTextContent('地址 4 已用于一号棚')
     expect(mutate).not.toHaveBeenCalled()
   } else {
     fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: '新增并下发' }))
+    fireEvent.click(await screen.findByRole('button', { name: '开始接入' }))
     await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
     expect(mutate.mock.calls[1][2].desired.devices[0]).toEqual(existing)
     expect(mutate.mock.calls[1][2].desired.devices).toHaveLength(2)
@@ -184,7 +184,7 @@ it('遥测和运行查询失败不阻挡安装，也不宣称无数据或成功'
   const save = await selectKnownProbe(7)
   expect(save).toBeEnabled()
   fireEvent.click(save)
-  expect(await screen.findByText('暂时无法读取设备状态或新数据。')).toBeInTheDocument()
+  expect(await screen.findByText('更新未完成，显示上次读取结果。')).toBeInTheDocument()
   expect(screen.queryByText('已收到这只探头的新数据')).not.toBeInTheDocument()
 })
 
@@ -217,7 +217,7 @@ it('刷新后恢复安装信息，不重复填写；另一账号不会恢复本�
   await selectKnownProbe(7)
   view.unmount()
   const next = render(<SensorOnboardingWorkspace {...props} />)
-  expect(await screen.findByRole('button', { name: '新增并下发' })).toBeEnabled()
+  expect(await screen.findByRole('button', { name: '开始接入' })).toBeEnabled()
   expect(screen.getByLabelText('本次安装信息')).toHaveTextContent('地址 7')
   expect(mutate).not.toHaveBeenCalled()
   next.rerender(<SensorOnboardingWorkspace {...props} accountId="another-user" />)
@@ -316,7 +316,7 @@ it('仅采集配置权限可使用既有型号，不要求编辑公司型号资�
 })
 it('仅公司型号编辑权限不能借此修改任何塘内盒子的采集配置',async()=>{
  render(<PermissionContext.Provider value={featureAccess(['template.edit'])}><SensorOnboardingWorkspace {...props}/></PermissionContext.Provider>)
- expect(await screen.findByRole('button',{name:'继续试读与下发'})).toBeDisabled()
+ expect(await screen.findByRole('button',{name:'下一步：检查连接'})).toBeDisabled()
  expect(screen.getByLabelText('连接的盒子')).toBeDisabled()
  expect(mutate).not.toHaveBeenCalled()
 })

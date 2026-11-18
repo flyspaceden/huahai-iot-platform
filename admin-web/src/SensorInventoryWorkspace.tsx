@@ -1,3 +1,4 @@
+import Identifier from './Identifier'
 import { baseSampleTime, sampleInstant, useBaseBusinessTimezone } from './baseSampleTime'
 import { useAdminPond,usePondApi } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
@@ -126,7 +127,7 @@ function SensorInventoryWorkspaceContent({ station, data, roles, onRefresh, lega
       {errors.map(message => <p role="alert" key={message} className="form-error">{message}</p>)}{notice && <p role="status" className="success-copy">{notice}</p>}
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>网关 / 通信地址</th><th>采集状态</th><th>指标与最新读数</th><th>操作</th></tr></thead><tbody>{visible.map(({ pack, device }) => <tr key={`${pack.gateway.id}:${device.asset_id}`}>
         <td>{pointName(device.point_id)}<small className="asset-code">{modelName(device)} · 型号版本 {device.template.version}</small></td>
-        <td>{pack.gateway.name || pack.gateway.code}<small className="asset-code">{device.bus_id} · 地址 {device.modbus_address}</small></td>
+        <td>{pack.gateway.name || pack.gateway.code}<small className="asset-code"><Identifier value={String(device.bus_id??'—')}/> · 地址 {device.modbus_address}</small></td>
         <td>{enabled(device) ? `目标采样周期 ${device.interval_seconds} 秒` : '已停用'}<small className="asset-code">{syncLabels[pack.snapshot.sync_status] ?? '同步状态待核对'} · 目标 {pack.snapshot.desired_revision} / 实际 {pack.snapshot.reported_revision ?? '未回报'}</small></td>
         <td>{device.channels.filter(c => view === 'inactive' || c.enabled).map(channel => {
           const output = device.template.outputs.find(o => o.channel_key === channel.channel_key)

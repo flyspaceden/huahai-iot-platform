@@ -1,3 +1,4 @@
+import Identifier from './Identifier'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { AssetDialog } from './AssetWorkspace'
@@ -23,7 +24,7 @@ export function ReviewWorkspace({ kind, data, roles, onRefresh }: { kind: Kind; 
   useEffect(() => { if (selected && !rows.some(r => r.id === selected)) setSelected(null) }, [rows, selected])
   return <section className="page-section asset-workspace"><header className="page-title"><div><h1>{config[kind].title}</h1><p>先读取最新内容与证据，再进行有权限的操作。原始观测不覆盖，设备指令不下发。</p></div></header>
     <div className="asset-toolbar"><label>搜索记录<input value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label></div>{notice && <p role="status">{notice}</p>}
-    <div className="table-frame"><table><thead><tr><th>记录</th><th>状态</th><th>来源</th><th>操作</th></tr></thead><tbody>{filtered.slice(current * 20, current * 20 + 20).map(r => <tr key={r.id}><td>{r.name}<small className="asset-code">{r.id}</small></td><td>{statusLabel[r.status] ?? '状态待核验'}</td><td>{sourceLabel[r.source] ?? '来源待核验'}</td><td><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</button></td></tr>)}</tbody></table></div>
+    <div className="table-frame"><table><thead><tr><th>记录</th><th>状态</th><th>来源</th><th>操作</th></tr></thead><tbody>{filtered.slice(current * 20, current * 20 + 20).map(r => <tr key={r.id}><td>{r.name}<small className="asset-code"><Identifier value={String(r.id??'—')}/></small></td><td>{statusLabel[r.status] ?? '状态待核验'}</td><td>{sourceLabel[r.source] ?? '来源待核验'}</td><td><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</button></td></tr>)}</tbody></table></div>
     {!filtered.length && <p className="boundary-note">当前范围暂无记录。</p>}
     {pages > 1 && <div className="asset-pagination"><button disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</button><span>{current + 1}/{pages}</span><button disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</button></div>}
     {kind === 'feeding' && <p className="boundary-note">新投喂草案需要已批准且可核验的完整证据、策略版本、设备及批次限额。目前尚无这些信息的完整选择接口，因此不再要求操作人员拼写证据编号。完成前置证据与策略配置后再开放创建。已有计划可查看、审核和准备草案；不会连接投饵机。</p>}

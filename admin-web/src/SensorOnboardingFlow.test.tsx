@@ -21,12 +21,12 @@ it('one task carries address 07 from trial through publish/install/refresh/ACK/c
   expect(screen.getByLabelText('尚未解决的问题（一行一项）')).toHaveValue('')
   expect(screen.queryByLabelText('采集盒子')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('探头实际地址')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '只读试采一次' }))
+  fireEvent.click(screen.getByRole('button', { name: '检查连接' }))
   fireEvent.click(await screen.findByRole('button', { name: '采用这次读数' }, { timeout: 5000 }))
   await screen.findByRole('button', { name: '已采用这次读数' })
   expect(f.log.find(c => c.path.endsWith('/diagnostic-reads'))?.body).toMatchObject({ address: 7, bus_id: 'rs485-1' })
   fireEvent.click(screen.getByRole('button', { name: '确认读数并继续接入' }))
-  const save = await screen.findByRole('button', { name: '新增并下发' })
+  const save = await screen.findByRole('button', { name: '开始接入' })
   expect(screen.getByLabelText('本次安装信息')).toHaveTextContent('地址 7')
   expect(screen.queryByLabelText('探头实际地址')).not.toBeInTheDocument()
   fireEvent.click(save)
@@ -42,3 +42,5 @@ it('one task carries address 07 from trial through publish/install/refresh/ACK/c
   expect(await screen.findByRole('link', { name: '查看基地大屏' })).toHaveAttribute('href', '/screens/base/qa-station')
   expect(screen.getAllByText(/质量：存疑/)).toHaveLength(2)
 }, 15000)
+
+

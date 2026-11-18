@@ -2,7 +2,7 @@ import { uiError } from './uiError'
 import { useEffect, useRef, useState } from 'react'
 import { FarmClient, farmError } from './api/farm'
 import { PondAlarmSound } from './pondAlarmSound'
-import { pondAlertTime, type PondAlert, type PondAlertPage, type PondAlertHealth } from './pondAlertTypes'
+import { alertLabel, pondAlertTime, type PondAlert, type PondAlertPage, type PondAlertHealth } from './pondAlertTypes'
 import type { FarmResource } from './farmTypes'
 import './pond-alerts.css'
 import './risk-presentation.css'
@@ -13,7 +13,6 @@ const runtimeHealthName = (health: PondAlertHealth) => [
 ].filter(Boolean).join(' · ')
 const str = (value: unknown) => typeof value === 'string' ? value : ''
 const healthNames = { NOT_STARTED: '监测尚未启动', RUNNING: '后台监测运行中', STALE: '后台监测已中断' }
-const alertLabel = (typeLabel: string, metricLabel?: string | null) => metricLabel && !typeLabel.includes(metricLabel) ? metricLabel + ' · ' + typeLabel : typeLabel
 const knownCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
 function valid(page: PondAlertPage) {
   return page && Array.isArray(page.items) && page.items.length <= 200 && typeof page.has_more === 'boolean' && page.health && Object.hasOwn(healthNames, page.health.evaluation_state) && [page.health.monitored_units, page.health.units_without_sensors, page.health.stale_units, page.health.rule_count].every(value => Number.isInteger(value) && value >= 0) && [page.health.started_rule_count,page.health.pending_rule_count,page.health.unknown_rule_count].every(value => value == null || knownCount(value)) && page.items.every(item => item && typeof item.alert_id === 'string' && typeof item.unit_id === 'string' && typeof item.base_name === 'string' && typeof item.pond_code === 'string' && typeof item.alert_type === 'string' && typeof item.type_label === 'string' && ['WARNING', 'CRITICAL'].includes(item.severity) && ['ACTIVE', 'RECOVERED', 'RETIRED'].includes(item.status) && typeof item.test_only === 'boolean')

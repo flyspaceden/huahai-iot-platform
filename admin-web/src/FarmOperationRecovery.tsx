@@ -23,6 +23,7 @@ function operationTarget(company: string, path: string) {
   const prefix = basePath(company)
   if (!idPattern.test(company) || !path.startsWith(prefix + '/')) return null
   const suffix = path.slice(prefix.length)
+  if (suffix === '/groups') return { kind: 'group' as const, title: '新增管理组' }
   if (suffix === '/production/events') return { kind: 'production' as const, title: '生产作业' }
   if (suffix === '/inventory/documents') return { kind: 'inventory' as const, title: '库存记录' }
   if (suffix === '/material-allocations') return { kind: 'allocation' as const, title: '分料' }
@@ -133,6 +134,10 @@ export function validateFarmOperationReceipt(scope: FarmOperationScope, operatio
   const target = operationTarget(scope.company, operation.path)
   const invalid = () => new FarmRequestError('RESPONSE_INVALID', '保存回执尚未确认，请重新核对原操作。')
   if (!target || !isRow(result)) throw invalid()
+  if(target.kind==='group'){
+    if(!nonEmpty(result.group_id)||!commandPattern.test(result.group_id)||result.organization_id!==scope.company||result.created_by!==scope.actorId||result.station_id!==operation.body.station_id||typeof operation.body.name!=='string'||result.name!==operation.body.name.trim()||result.version!==1)throw invalid()
+    return result
+  }
   if (target.kind === 'correction' && (result.record_id !== target.recordId ||
       !positiveInteger(operation.body.expected_version) || !positiveInteger(result.revision) ||
       result.revision !== operation.body.expected_version + 1 || !nonEmpty(result.revision_id) || 'records' in result)) throw invalid()
@@ -151,6 +156,7 @@ export function validateFarmOperationReceipt(scope: FarmOperationScope, operatio
 }
 
 function requiredPermission(target: NonNullable<ReturnType<typeof operationTarget>>, body: Row) {
+  if (target.kind === 'group') return 'structure.group.create'
   if (target.kind === 'allocation') return 'allocations.create'
   if (target.kind === 'correction') return 'records.correct'
   if (target.kind === 'production' && typeof body.event_type === 'string' && Object.hasOwn(productionKinds, body.event_type)) return 'production.' + body.event_type.toLowerCase()
@@ -197,7 +203,7 @@ function SummaryRows({ body, names }: { body: Row; names?: Map<string, string> }
   return <dl>{operationSummary(body, names).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
 }
 
-type Props = { scope: FarmOperationScope; client: FarmClient; names?: Map<string, string>; onSaved: (result: Row) => void; onBusyChange?: (busy: boolean) => void }
+type Props = { scope: FarmOperationScope; client: FarmClient; names?: Map<string, string>; onSaved: (result: Row, operation?: FarmPendingOperation, currentPermissions?: string[]) => void; onBusyChange?: (busy: boolean) => void }
 
 export function FarmOperationRecovery(props: Props) {
   return <Recovery key={JSON.stringify([props.scope.company, props.scope.actorId, props.scope.local])} {...props} />
@@ -245,17 +251,27 @@ function Recovery({ scope, client, names, onSaved, onBusyChange }: Props) {
     lock.current = true; setBusy(true); onBusy.current?.(true); setError(''); setCheckedMissing(false); setNotice('')
     try {
       current()
+      let groupBootstrap:Row|undefined
+      if(target.kind==='group'){
+        groupBootstrap=await client.request<Row>(client.organizationPath(scope.company,'/bootstrap'),'GET',undefined,undefined,scope.actorId);current()
+        const member=groupBootstrap?.member,organization=groupBootstrap?.organization,stations=groupBootstrap?.stations,permissions=isRow(member)?member.permissions:undefined
+        if(!isRow(member)||member.user_id!==scope.actorId||!isRow(organization)||organization.organization_id!==scope.company||!Array.isArray(permissions)||permissions.some(code=>typeof code!=='string')||!permissions.includes('structure.group.create')||!nonEmpty(operation.body.station_id)||!Array.isArray(stations)||!stations.some(row=>isRow(row)&&row.station_id===operation.body.station_id))deny('当前没有原基地的管理组创建资格，原内容仍保留。')
+      }
       let { found, result } = await lookup()
       current()
-      const bootstrap = await client.request<Row>(client.organizationPath(scope.company, '/bootstrap'))
+      const bootstrap = groupBootstrap??await client.request<Row>(client.organizationPath(scope.company, '/bootstrap'))
       current()
       const member = bootstrap?.member, organization = bootstrap?.organization
       if (!isRow(member) || member.user_id !== scope.actorId || !isRow(organization) || organization.organization_id !== scope.company) {
         deny('当前身份或公司已变化，请在原账号和原公司核对。')
       }
+      if(target.kind==='group'){
+        const permissions=isRow(member)?member.permissions:undefined,stations=bootstrap.stations
+        if(!Array.isArray(permissions)||!permissions.includes('structure.group.create')||!Array.isArray(stations)||!stations.some(row=>isRow(row)&&row.station_id===operation.body.station_id))deny('当前没有原基地的管理组创建资格，原内容仍保留。')
+      }
       if (!found) {
         if (confirmed.current) throw new Error('原操作曾确认保存，当前回执暂不可核对，未重复提交。')
-        if (!resume) { setCheckedMissing(true); setNotice('尚未查到原回执，可以继续本次保存。'); return }
+        if (!resume) { setCheckedMissing(true); setNotice(target.kind==='group'?'尚未查到原回执，不代表未保存；继续将复用原编号和内容。':'尚未查到原回执，可以继续本次保存。'); return }
         const permission = requiredPermission(target, operation.body)
         const permissions = isRow(member) ? member.permissions : undefined
         if (!permission || !Array.isArray(permissions) || !permissions.includes(permission)) deny('当前已没有原操作权限，原内容仍保留。')
@@ -292,7 +308,7 @@ function Recovery({ scope, client, names, onSaved, onBusyChange }: Props) {
       try { clearFarmOperation(scope, operation) }
       catch { setError('服务器已确认保存。本机暂无法清理原操作，请重新核对回执。'); return }
       setStored(null)
-      onSaved(receipt)
+      if(target.kind==='group')onSaved(receipt,operation,isRow(member)&&Array.isArray(member.permissions)?member.permissions:undefined);else onSaved(receipt)
     } catch (failure) {
       if (alive.current) {
         if (!active()) { setError('账号或公司已变化，原操作仍保留。'); return }
@@ -327,7 +343,7 @@ function Recovery({ scope, client, names, onSaved, onBusyChange }: Props) {
   if (!target && !error && !notice && !archived && !archiveLoad.error) return null
   return <section className="farm-section" aria-label="普通作业保存恢复">
     {target && <strong>{target.title} · {stored?.rejected ? '保存被拒绝' : '保存结果待核对'}</strong>}
-    {target && operation && <details><summary>原提交摘要</summary><SummaryRows body={operation.body} names={names} /></details>}
+    {target && target.kind!=='group' && operation && <details><summary>原提交摘要</summary><SummaryRows body={operation.body} names={names} /></details>}
     {stored?.rejected && !error && <p role="status">{stored.rejected === 'VERSION_CONFLICT' ? '记录已有新版本，请核对后另行保存。' : '原提交未通过服务器校验，请核对后另行保存。'}</p>}
     {target && <div className="farm-actions">
       {!stored?.rejected && <button type="button" className="secondary" disabled={busy} onClick={() => { void reconcile(false) }}>{busy ? '正在核对…' : '核对原操作回执'}</button>}
@@ -336,7 +352,7 @@ function Recovery({ scope, client, names, onSaved, onBusyChange }: Props) {
     </div>}
     {archived && <details>
       <summary>上次未保存的原提交 · {operationTarget(scope.company, archived.operation.path)?.title}</summary>
-      <SummaryRows body={archived.operation.body} names={names} />
+      {operationTarget(scope.company,archived.operation.path)?.kind!=='group'&&<SummaryRows body={archived.operation.body} names={names} />}
     </details>}
     {!archived && archiveLoad.error && <p role="alert" className="form-error">{archiveLoad.error}</p>}
     {notice && <p role="status">{notice}</p>}

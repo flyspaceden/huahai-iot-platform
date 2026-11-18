@@ -250,6 +250,26 @@ class MemoryPhoneIdentityStore:
         self.used_stepups = set()
         self.proof_store = None
         self.repo._phone_role_apply_guard = self.guard_role_apply
+        self.repo._phone_access_maintenance_guard = self.guard_access_maintenance
+        self.verified_phone_changes = set()
+        self.password_enabled_identities = set()
+
+    def guard_access_maintenance(self, user_id):
+        target = self.repo.get_user(user_id)
+        if not target:
+            return False
+        if not target.login_name.startswith("sms_"):
+            return True
+        phones = {phone for phone, user in self.identities.copy().items() if user == user_id}
+        if any((user_id, phone) in self.verified_phone_changes for phone in phones):
+            return True
+        for row in tuple(self.invitations.values()):
+            change = self.repo._change_requests.get(row["change_request_id"])
+            if (row["user_id"] == user_id and row["phone_hash"] in phones and row["accepted"]
+                and change and change.status.value == "APPLIED" and change.action == "iam.role.assign"
+                and change.object_type == "admin_user" and change.object_id == user_id):
+                return True
+        return False
 
     def guard_role_apply(self, request_id):
         change = self.repo._change_requests.get(request_id)
@@ -296,6 +316,13 @@ class MemoryPhoneIdentityStore:
                 previous = self.identities.get(p["phone_hash"])
                 if previous and previous != p["user_id"]:
                     return {"error": "PHONE_IDENTITY_CONFLICT"}
+                old_phones = {key for key, value in self.identities.items() if value == p["user_id"]}
+                if not old_phones or p["user_id"] in self.password_enabled_identities or p["user_id"] in self.trusted_legacy_users:
+                    self.password_enabled_identities.add(p["user_id"])
+                    self.verified_phone_changes.add((p["user_id"], p["phone_hash"]))
+                for invitation in self.invitations.values():
+                    if invitation["user_id"] == p["user_id"] and invitation["phone_hash"] in old_phones:
+                        invitation["phone_hash"] = p["phone_hash"]
                 self.identities = {k: v for k, v in self.identities.items() if v != p["user_id"]}
                 self.identities[p["phone_hash"]] = p["user_id"]
                 for t in self.tokens.values():

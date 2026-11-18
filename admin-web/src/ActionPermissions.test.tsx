@@ -35,7 +35,7 @@ it('同一权限内容失败重试保留命令编号，恢复基线不写额外�
 it('身份限定权限不能编辑，保存时不会作为普通功能授权转授', async () => {
   const save = vi.fn(async (_grants: PermissionGrant[], _commandId: string) => {})
   render(<ActionPermissions catalog={[...catalog, { code: 'iam:permissions:manage', label: '公司最高负责人', group: 'iam', delegable: false }]} current={{ version: 1, grants: [{ permission_code: 'iam:permissions:manage', allowed: true }], effective_permissions: ['iam:permissions:manage'] }} onSave={save} />)
-  expect(screen.getByLabelText('公司最高负责人')).toBeDisabled()
+  expect(screen.queryByLabelText('公司最高负责人')).not.toBeInTheDocument(); expect(screen.getByText('公司最高负责人：当前可用')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
   await screen.findByRole('button', { name: '保存功能权限' })
   expect(save.mock.calls[0][0]).toEqual([])
@@ -88,4 +88,25 @@ it('授权回执比较仅核permission code及布尔值，顺序无关、重复�
   expect(samePermissionGrants([...expected].reverse(), expected)).toBe(true); expect(JSON.stringify(expected)).toBe(before)
   for (const actual of [null, {}, [{ permission_code: 'a.read', allowed: 'true' }], [expected[0], expected[0]], [{ permission_code: ' a.read', allowed: true }], [{ permission_code: '', allowed: false }], [{ permission_code: 'a.read', allowed: false }, expected[1]]]) expect(samePermissionGrants(actual, expected)).toBe(false)
   expect(samePermissionGrants([], [])).toBe(true); expect(samePermissionGrants([], [{ permission_code: 'a', allowed: 1 }])).toBe(false)
+})
+
+it('搜索仅筛选显示，摘要与保存保留隐藏功能的选择',async()=>{
+ const save=vi.fn().mockResolvedValue(undefined)
+ render(<ActionPermissions catalog={catalog} current={{version:1,grants:[{permission_code:'sensor.configure',allowed:false}],effective_permissions:[]}} onSave={save}/>)
+ fireEvent.change(screen.getByLabelText('仓库饲料 · 领料'),{target:{value:'allow'}})
+ fireEvent.change(screen.getByRole('searchbox',{name:'查找功能权限'}),{target:{value:'领料'}})
+ expect(screen.queryByLabelText('传感器 · 修改配置')).not.toBeInTheDocument()
+ expect(screen.getByLabelText('功能授权摘要')).toHaveTextContent('单独允许 1')
+ expect(screen.getByLabelText('功能授权摘要')).toHaveTextContent('单独禁止 1')
+ fireEvent.click(screen.getByRole('button',{name:'保存功能权限'}))
+ await waitFor(()=>expect(save).toHaveBeenCalledWith([{permission_code:'sensor.configure',allowed:false},{permission_code:'inventory.issue',allowed:true}],expect.any(String)))
+})
+
+it('目录默认按业务折叠，搜索展开定位；身份能力和重复入口不出现普通授权下拉', () => {
+  render(<ActionPermissions catalog={[{ code: 'iam:role:read', label: '人员与权限 · 查看', group: 'iam' }, { code: 'iam:user:read', label: '人员与权限 · 查看', group: 'iam', delegable: false }, { code: 'surface.backend.access', label: '进入管理后台', group: 'surface' }, { code: 'change_request:read', label: 'change_request · 查看', group: 'change_request' }]} hiddenCodes={['surface.backend.access']} current={{ version: 1, grants: [], effective_permissions: ['iam:role:read'] }} onSave={vi.fn()} />)
+  expect(screen.getByLabelText('后台角色目录 · 查看').closest('details')).not.toHaveAttribute('open')
+  expect(screen.queryByLabelText('后台账号资料 · 查看')).not.toBeInTheDocument(); expect(screen.getByText('后台账号资料 · 查看：当前不可用')).toBeInTheDocument()
+  expect(screen.queryByLabelText('进入管理后台')).not.toBeInTheDocument(); expect(screen.queryByText('change_request · 查看')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('查找功能权限'), { target: { value: '变更申请' } })
+  expect(screen.getByLabelText('变更申请 · 查看').closest('details')).toHaveAttribute('open')
 })

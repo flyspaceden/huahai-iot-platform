@@ -207,3 +207,5 @@ it('历史天气的部分时段及供应商未提供字段按服务端限制展�
   expect(screen.getByText(/未补零或推算/)).toBeInTheDocument()
   expect(screen.getByText('22')).toBeInTheDocument()
 })
+
+

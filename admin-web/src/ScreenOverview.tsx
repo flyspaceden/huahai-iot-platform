@@ -9,7 +9,7 @@ import type { AuthenticatedUser } from './types'
 
 type Row = Record<string, unknown>
 type Station = MappedStation & { organization_id?: string; can_configure?: boolean; status?: string }
-type DirectoryResult = { items: Station[]; total: number; filters?: { organizations: { organization_id: string; name: string }[] } }
+type DirectoryResult = { items: Station[]; total: number; overview?: OverviewResult; filters?: { organizations: { organization_id: string; name: string }[] } }
 type OverviewResult = { items: MappedStation[]; total: number; station_count: number; test_station_count: number; field_station_count: number; unknown_station_count: number; gateway_count: number; sensor_count: number }
 type Bootstrap = { revision: { revision_id: string; config?: CommandConfig }; metrics?: PlatformMetric[]; available_channels?: PlatformChannel[] }
 type Snapshot = { truth_label?: string; revision_id?: string; observations?: Row[]; alerts?: Row[]; inspections?: Row[]; advice?: Row[]; module_status?: Record<string, string>; retrieved_at?: string }
@@ -45,7 +45,7 @@ export default function ScreenOverview({ organizationId, account }: { organizati
     let failures = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     setDirectoryFallback(null); setStations([]); setOverview(null); setLoading(true); setError(''); setSelectedData(null); capabilityCache.current.clear(); setCapabilityState(null)
-    const query = new URLSearchParams({ limit: '100', offset: String(offset) })
+    const query = new URLSearchParams({ limit: '100', offset: String(offset), include_overview: 'true' })
     if (organization) query.set('organization_id', organization)
     const failClosed = (reason: unknown): never => {
       if (active && !temporaryFailure(reason)) {
@@ -66,13 +66,10 @@ export default function ScreenOverview({ organizationId, account }: { organizati
       if(active&&!denied&&temporaryFailure(reason)){setLoading(false);setError('服务暂未响应，正在自动重试。')}
       return failClosed(reason)
     })
-    void Promise.allSettled([directoryRead, adminApi.read<OverviewResult>('/screen-overview?' + query,controller.signal).catch(failClosed)]).then(([directoryResult, summaryResult]) => {
+    void directoryRead.then(directory => {
       if (!active || denied) return
-      if (directoryResult.status === 'rejected' || summaryResult.status === 'rejected') {
-        const failures = [directoryResult, summaryResult].filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-        throw (failures.find(result => !temporaryFailure(result.reason)) ?? failures[0]).reason
-      }
-      const directory = directoryResult.value, summary = summaryResult.value
+      const summary = directory.overview
+      if (!summary || !Array.isArray(summary.items)) throw new Error('ADMIN_RESPONSE_INVALID')
       if (directory.total !== summary.total) throw new Error('基地目录正在更新，请重试')
       const screens = new Map(directory.items.map(item => [item.station_id, item]))
       const authorized = summary.items.flatMap(station => { const item = screens.get(station.station_id); return item ? [{ ...station, source_type: item.source_type ?? station.source_type, slug: item.slug, screen_status: item.status, published_revision_id: item.status === 'ACTIVE' ? item.published_revision_id : undefined, organization_id: item.organization_id, can_configure: item.can_configure }] : [] })

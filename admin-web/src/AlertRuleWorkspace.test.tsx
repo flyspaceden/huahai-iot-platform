@@ -423,3 +423,17 @@ it('未来试算发送前给出可纠正的时间原因，不生成未知请求'
   expect(request.mock.calls.some(call => call[1] === 'POST')).toBe(false)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
+
+it('总览实测与预测同时标出塘口和指标，已有指标的类型标题不重复',async()=>{
+ const measured={alert_id:'measured-label',unit_id:'pond-a',station_id:'station-a',base_name:'东海基地',pond_code:'34',pond_name:'34号塘',alert_type:'LOW',type_label:'数值偏低',metric_label:'溶氧',title:'冻结原事件标题',severity:'WARNING',status:'ACTIVE',source_type:'DEVICE',test_only:false,value:'3.7',unit:'mg/L',threshold_text:'低于5',triggered_at:'2026-10-22T00:00:00Z'}
+ const already={...measured,alert_id:'already-label',type_label:'溶氧数值偏低'}
+ const forecast={...measured,alert_id:'forecast-label',alert_type:'FORECAST',type_label:'未来偏高',metric_label:'水温',source_type:'WEATHER_FORECAST',threshold_text:'高于32'}
+ const rows=[measured,already,forecast],before=JSON.stringify(rows)
+ request.mockResolvedValue({summary:{abnormal_units:1,forecast_risk_units:1},units:[unit],rules:[],active_alerts:rows,evaluated_at:null})
+ mount(['iot.alerts.read'])
+ const heading=await screen.findByRole('heading',{name:'溶氧 · 数值偏低'})
+ expect(heading.closest('li')).toHaveTextContent('34号塘');expect(heading.closest('li')).toHaveTextContent('3.7 mg/L 低于5')
+ expect(screen.getByRole('heading',{name:'溶氧数值偏低'})).toBeVisible();expect(screen.queryByText('溶氧 · 溶氧数值偏低')).not.toBeInTheDocument()
+ expect(screen.getByText('水温 · 未来偏高 高于32').closest('li')).toHaveTextContent('34号塘')
+ expect(JSON.stringify(rows)).toBe(before);expect(request.mock.calls.every(([,method])=>!method||method==='GET')).toBe(true)
+})

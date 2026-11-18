@@ -6,10 +6,8 @@ import base64
 import hashlib
 import hmac
 import json
-import random
 import re
 import secrets
-import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -33,6 +31,10 @@ def fail(code="RESOURCE_NOT_FOUND", message="资源不存在或当前不可访�
 
 
 def authorize_command_receipt(tx, route, response):
+    if route.startswith("member-configuration:"):
+        tx.require("members.update")
+    if route.startswith("decide:"):
+        tx.require("members.join_review")
     if route == "quality-reports" or route.startswith(("lab-document", "report-standard:")):
         from .quality_reports import authorize_receipt
 
@@ -468,6 +470,18 @@ AS is_reviewer
     def command(self, route, payload, callback, identity=False):
         command_id = payload.client_command_id
         binding = {"route": route, "payload": payload.model_dump(mode="json")}
+        if route.startswith("join:"):
+            # 旧038命令缺少新增资料字段，保持原hash才能重放既有成功回执。
+            for field in ("applicant_name", "contact_phone"):
+                if field not in payload.model_fields_set:
+                    binding["payload"].pop(field, None)
+        if route.startswith("decide:"):
+            for field in ("scope_mode", "scopes", "grants", "expected_member_version"):
+                if field not in payload.model_fields_set:
+                    binding["payload"].pop(field, None)
+        if route.startswith("member-configuration:"):
+            # 本轮早期候选将未提交的分工参数null计入hash；退役API字段后仍保留原命令回放。
+            binding["payload"]["responsibility_unit_ids"] = None
         legacy_hash = digest(binding)
         body_hash = legacy_hash
         if route.startswith("decide:") and payload.decision == "APPROVED":
@@ -961,7 +975,6 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
             except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
                 if attempt == 2:
                     fail("RETRYABLE_UNAVAILABLE", "并发写入繁忙，请使用原命令重试", 503)
-                time.sleep(random.uniform(0.1, 0.2) * 2**attempt)
             except psycopg.OperationalError:
                 fail("RETRYABLE_UNAVAILABLE", "数据服务暂时不可用，请使用原命令重试", 503)
             except psycopg.errors.UniqueViolation:

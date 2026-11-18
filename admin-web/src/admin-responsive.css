@@ -1,0 +1,123 @@
+/* 后台内容按容器收缩；大屏不在.app-shell内，保留其独立布局。 */
+.app-shell > .main-wrap,
+.app-shell :is(main, .evidence-drawer, .password-dialog),
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(section, article, form, fieldset, details, .workspace-block, .table-frame, .quality-table-wrap, .kb-table-scroll, .farm-table-scroll, .mqtt-table, .species-range-scroll, .rs-history-table, .demo-capability-table) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(label, input, select, textarea, h1, h2, h3, p, dt, dd) {
+  min-inline-size: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(input, select, textarea) { max-inline-size: 100%; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(label, legend, summary) { white-space: normal; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(button, a[role="button"]) {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.primary, .secondary, .text-button, .farm-actions > button, .drawer-actions > button) {
+  min-inline-size: min(100%, 6rem);
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.icon-button, .identifier-action, .password-toggle) { flex-shrink: 0; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading, .drawer-head, .evidence-title, .collection-equipment > header, .unit-registry > header) {
+  flex-wrap: wrap;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading) > :is(h1, h2, div) {
+  flex: 1 1 12rem;
+  min-inline-size: min(100%, 12rem);
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) .drawer-head > h2 { flex: 1 1 12rem; }
+.app-shell :is(.topbar, .status-band, .context, .user-menu) { flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; }
+.app-shell .topbar .user-menu > :is(span, small) { min-inline-size: 0; max-inline-size: 100%; white-space: normal; word-break: normal; overflow-wrap: anywhere; flex: 0 1 auto; }
+.app-shell .topbar .user-menu button { flex-shrink: 0; max-inline-size: 100%; white-space: normal; word-break: keep-all; overflow-wrap: break-word; }
+.app-shell .topbar > .context { flex: 1 1 12rem; }
+.app-shell .topbar select { min-inline-size: min(100%, 10rem); max-inline-size: 100%; }
+.app-shell .admin-pond-picker select { min-inline-size: 0; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar, .farm-actions, .page-actions, .drawer-actions, .mutation-footer, .readonly-actions, .onboarding-actions, .collection-tabs, .farm-tabs, .permission-tabs) {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar) > label {
+  flex: 1 1 12rem;
+  min-inline-size: min(100%, 11rem);
+  max-inline-size: 100%;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .farm-form-grid) > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.fact-strip, .farm-overview-counts, .quality-facts, .onboarding-probe-readings, .onboarding-checks) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+/* 固定表格压缩操作列会把中文按钮挤成竖排；由表格自身决定列宽并在外框内滚动。 */
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.table-frame, .quality-table-wrap, .kb-table-scroll, .farm-table-scroll, .mqtt-table, .species-range-scroll, .rs-history-table, .demo-capability-table) {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.table-frame, .quality-table-wrap, .kb-table-scroll, .farm-table-scroll, .mqtt-table, .species-range-scroll, .rs-history-table, .demo-capability-table) > table { table-layout: auto; }
+/* 绝对定位的读屏表头随表格外框定位，避免滚动列撑开根页面。 */
+.app-shell .user-table { position: relative; }
+.app-shell .user-editor-identity { flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; }
+.app-shell .user-editor-identity > div { flex: 1 1 12rem; min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+.app-shell .user-editor-identity > .user-status { flex: 0 0 auto; }
+.app-shell :is(.user-identity, .user-editor-identity) strong { word-break: keep-all; overflow-wrap: anywhere; }
+.app-shell .user-role-tags > span { white-space: nowrap; word-break: keep-all; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) table th { white-space: nowrap; word-break: keep-all; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) table td { word-break: normal; overflow-wrap: break-word; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) .identifier .identifier-value { overflow-wrap: break-word; }
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(code, pre, .asset-code, .identifier-full) {
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-shell :is(main, .evidence-drawer, .password-dialog) pre { overflow-x: auto; }
+@media (max-width: 1280px) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns) > * { min-inline-size: 0; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading) { gap: 12px; }
+}
+@media (max-width: 1024px) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns, .farm-structure, .alert-rule-workspace, .rs-layout, .kb-layout, .kb-browser, .approval-row, .feeding-row) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.approval-row dl, .plan-actions) { grid-column: auto; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.onboarding-selection, .pond-map-detail) { position: static; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .species-limit-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .app-shell > .main-wrap > main { padding-inline: 16px; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-block, .farm-section, .mutation-panel, .quality-document, .unit-registry-editor) { padding-inline: 16px; }
+  .app-shell :is(.evidence-drawer, .password-dialog) { padding: 20px; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.farm-permission-row, .permission-actions-editor .farm-permission-row) { grid-template-columns: minmax(0, 1fr); }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .permission-actions-editor .farm-permission-row > select { grid-column: 1; grid-row: auto; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.alert-rule-workspace .alert-tabs, .onboarding-steps) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-tabs button { flex: 0 1 auto; min-inline-size: min(100%, 7rem); }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-allocation-row { grid-template-columns: minmax(0, 1fr); }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-allocation-row > button { grid-column: auto; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-source-summary { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .managed-join-inbox table { min-inline-size: 0; }
+}
+@media (max-width: 480px) {
+  .app-shell > .main-wrap > main { padding-inline: 12px; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset, .onboarding-steps, .species-limit-row) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.farm-facts > div, .join-request-summary, .user-existing-scope dl, .alert-result-facts > div) { grid-template-columns: minmax(0, 1fr); }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar) > label { flex-basis: 100%; }
+  .app-shell :is(.evidence-drawer, .password-dialog) { padding: 16px; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-workspace .farm-section .table-frame:has(td[data-label]) tr { grid-template-columns: minmax(0, 1fr); }
+}

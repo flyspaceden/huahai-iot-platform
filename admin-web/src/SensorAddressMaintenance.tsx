@@ -1,3 +1,5 @@
+import {abbreviateIdentifier} from './identifierText'
+import Identifier from './Identifier'
 import { uiError } from './uiError'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
@@ -185,7 +187,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     <p className="address-rules-note">下面是平台支持的改地址规则，不是扫描或自动识别出的传感器列表。采集型号请在“新增传感器”表单中选择。</p>
     <div className="mutation-grid">
       <label>改地址规则（支持的型号）<select value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }}>{profiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-      <label>盒子总线<select value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }}>{configuration.buses.map(item => <option key={item.bus_id} value={item.bus_id}>{item.bus_id}</option>)}</select></label>
+      <label>盒子总线<select value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }}>{configuration.buses.map(item => <option key={item.bus_id} value={item.bus_id}>{abbreviateIdentifier(String(item.bus_id??'—'))}</option>)}</select></label>
       <label>改前硬件地址<input type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} /></label>
       <label>改后硬件地址<input type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} /></label>
     </div>
@@ -198,7 +200,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     <button className="secondary" type="button" disabled={!valid || busy} onClick={() => { void start() }}>{profile === 'HK_TH_ID_000A_V1' ? '写入一次地址，随后重新上电核对' : '执行一次硬件改地址并核验'}</button>
     <button className="secondary" type="button" disabled={busy} onClick={() => { setError(''); setLatestRefresh(value => value + 1) }}>刷新上一笔任务</button>
     </div>
-    {result && <div role="status"><p>请求编号：<code>{result.request_id}</code>；状态：{result.status === 'APPLIED' ? '写入及读回均已验证' : result.status === 'UNCERTAIN' ? '写入可能已发生，结果不确定，禁止直接重试' : result.status === 'FAILED' ? '写入前失败，请先排查接线和型号' : result.status === 'EXPIRED' ? '未执行或未收到可靠回报，请核对设备' : '等待盒子回报'}</p>
+    {result && <div role="status"><p>请求编号：<code><Identifier value={String(result.request_id??'—')}/></code>；状态：{result.status === 'APPLIED' ? '写入及读回均已验证' : result.status === 'UNCERTAIN' ? '写入可能已发生，结果不确定，禁止直接重试' : result.status === 'FAILED' ? '写入前失败，请先排查接线和型号' : result.status === 'EXPIRED' ? '未执行或未收到可靠回报，请核对设备' : '等待盒子回报'}</p>
       {result.before_hex && <p>写前地址回复：<code>{result.before_hex}</code></p>}
       {result.write_echo_hex && <p>写入回显：<code>{result.write_echo_hex}</code></p>}
       {result.after_hex && <p>写后地址读回：<code>{result.after_hex}</code></p>}

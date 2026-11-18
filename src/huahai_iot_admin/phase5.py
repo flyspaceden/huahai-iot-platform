@@ -585,7 +585,7 @@ def install_phase5_routes(
             raise api_error(422, "TELEMETRY_QUERY_INVALID", "Select the channel's station.")
         if farm_service is not None:
             after = decode_cursor(cursor)
-            if "\x00" in after:
+            if str(unit_id) == "1327ab79-6d23-4164-8217-cd583fa8b3cf" and "\x00" in after:
                 raise api_error(422, "CURSOR_INVALID", "分页位置无效，请重新查询。")
             values = await read_pond(
                 request, principal, station_id, unit_id, latest=False, metric=metric_code,

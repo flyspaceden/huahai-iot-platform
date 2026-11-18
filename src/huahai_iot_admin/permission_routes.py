@@ -35,8 +35,10 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
                                any(part in {"screen-publish", "screen-rollback", "screen-status", "publish"}
                                    for part in parts) else "screen:template-manage" if "screen-profile" in parts else "screen:configure")
     if head in {"users", "roles", "permissions"}:
+        if head == "users" and len(parts) > 2 and parts[2] == "command-results":
+            return RoutePermission("iam:role:assign")
         code = ("iam:role:read" if head != "users" else "iam:user:read") if read else (
-            "iam:role:assign" if "roles" in parts else "iam:user:create" if relative == "/users" else "iam:user:update")
+            "iam:role:assign" if "roles" in parts or "access-changes" in parts else "iam:user:create" if relative == "/users" else "iam:user:update")
         return RoutePermission(code)
     if head == "organizations":
         return RoutePermission("organization:read" if read else "organization:update")

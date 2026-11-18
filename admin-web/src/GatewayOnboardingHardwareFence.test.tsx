@@ -57,3 +57,5 @@ it('真实塘scope同步撤权使待返回会话失效，选过端口仍0open/0w
   await act(async()=>finish(session))
   expect(port.open).not.toHaveBeenCalled();expect(port.writer.write).not.toHaveBeenCalled();expect(api.mutate).not.toHaveBeenCalled()
 })
+
+

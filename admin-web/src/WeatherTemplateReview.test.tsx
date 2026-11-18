@@ -28,7 +28,7 @@ it('makes ambiguous weather modules readable and opens the review fields without
   fireEvent.change(within(variant).getByLabelText('平台指标'), { target: { value: '41111' } })
   expect(screen.queryByRole('region', { name: '气象选配待确认' })).not.toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: '当前识别结果' })).getByText('PM2.5（μg/m³）')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
 
@@ -39,6 +39,6 @@ it('allows an uninstalled optional module to be removed while retaining the sour
   expect(screen.queryByRole('region', { name: '气象选配待确认' })).not.toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: '当前识别结果' })).getByText('风速（m/s）')).toBeInTheDocument()
   expect(screen.getByLabelText('尚未解决的问题（一行一项）')).toHaveValue('寄存器507的PM/CO2选配待确认')
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })

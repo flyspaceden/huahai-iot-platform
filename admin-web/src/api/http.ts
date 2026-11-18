@@ -41,7 +41,7 @@ async function requestPage<T>(path: string, init: RequestInit = {}, requestPrefi
     if (!sessionCoordinator.isCurrent(epoch)) throw new SessionEpochChangedError()
     init.signal?.throwIfAborted()
     return sessionCoordinator.runShared(run)
-  }) : sessionCoordinator.runExclusive(run)
+  }, init.signal ?? undefined) : sessionCoordinator.runExclusive(run)
 }
 
 async function rawRequestPage<T>(path: string, init: RequestInit, context: SessionTaskContext, requestPrefix = prefix): Promise<PageResult<T>> {
@@ -63,7 +63,8 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
   context.assertCurrent()
   init.signal?.throwIfAborted()
   if (!response.ok || payload?.data === undefined) {
-    if ([403,404].includes(response.status) && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
+    const missingPondDocuments = response.status === 404 && /^\/screens\/[^/]+\/ponds\/[^/]+\/documents(?:\?|$)/.test(path)
+    if ([403,404].includes(response.status) && !missingPondDocuments && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
     if (response.status === 401 && (!path.startsWith('/auth/') || ['/auth/session/bootstrap','/auth/refresh','/auth/phone/change'].includes(path))) window.dispatchEvent(new Event('huahai-admin-session-ended'))
     const reason = payload?.error?.reason_code ?? ''
     throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users)(\/|$)/.test(path) ? payload?.error?.message : undefined, response.status)
@@ -112,7 +113,32 @@ export async function requestFarmBlob(path: string, grant: string, signal?: Abor
     signal?.throwIfAborted()
     return blob
     })
-  })
+  }, signal)
+}
+
+export async function requestScreenDocumentBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
+  const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+  if (!new RegExp('^/screens/' + uuid + '/ponds/' + uuid + '/documents/' + uuid + '/versions/[1-9][0-9]*/original$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于当前塘口资料。')
+  const epoch = sessionCoordinator.epoch
+  return readQueue.run(() => sessionCoordinator.runShared(async context => {
+    if (!sessionCoordinator.isCurrent(epoch)) throw new SessionEpochChangedError()
+    context.assertCurrent(); signal?.throwIfAborted()
+    let response: Response
+    try { response = await fetch(prefix + path, { method: 'GET', signal, credentials: 'include', redirect: 'error', headers: { Accept: 'image/jpeg, image/png, application/pdf' } }) }
+    catch (error) { context.assertCurrent(); if (signal?.aborted) throw error; throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE', undefined, '原件读取失败，请重试。') }
+    context.assertCurrent(); signal?.throwIfAborted()
+    if (response.redirected) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件地址发生跳转，已停止读取。')
+    if (response.status !== 200) {
+      const payload = await response.json().catch(() => ({})) as Envelope<unknown>
+      context.assertCurrent(); signal?.throwIfAborted()
+      if (response.status === 401) window.dispatchEvent(new Event('huahai-admin-session-ended'))
+      if (response.status === 403) window.dispatchEvent(new Event('huahai-screen-access-ended'))
+      throw new AdminRequestError(payload.error?.reason_code ?? `ADMIN_HTTP_${response.status}`, payload.trace_id, payload.error?.message ?? '当前塘口资料暂不可访问，请重新读取。', response.status)
+    }
+    const blob = await response.blob()
+    context.assertCurrent(); signal?.throwIfAborted()
+    return { blob, headers: response.headers }
+  }), signal)
 }
 
 function pagePath(path: string, cursor: string | null): string {

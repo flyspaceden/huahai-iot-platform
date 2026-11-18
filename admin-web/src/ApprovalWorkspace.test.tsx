@@ -10,7 +10,7 @@ const renderPage = (roles = ['REVIEWER'], snapshot = data, onRefresh = vi.fn()) 
 const open = async () => { fireEvent.click(screen.getAllByRole('button', { name: '查看申请' })[0]); return screen.findByText('冻结申请内容') }
 describe('审批工作区', () => {
   beforeEach(() => { adminApi.read.mockReset(); adminApi.read.mockResolvedValue(detail); adminApi.mutate.mockReset(); adminApi.mutate.mockResolvedValue({}); adminApi.mode = 'api' })
-  afterEach(() => { cleanup(); vi.restoreAllMocks() })
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
   it('读取详情后自动绑定冻结hash，只有一个抽屉且不暴露技术校验码输入', async () => {
     const refresh = vi.fn(); renderPage(['REVIEWER'], data, refresh); await open()
     expect(adminApi.read).toHaveBeenCalledWith('/change-requests/request-1')
@@ -132,5 +132,28 @@ describe('审批工作区', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '重新读取详情' })).toBeEnabled())
     expect(screen.queryByLabelText('审核决定')).not.toBeInTheDocument()
     expect(adminApi.mutate).toHaveBeenCalledOnce()
+  })
+  it('已有账号维护family用中文说明共用范围影响，保留原审批入口', async () => {
+    adminApi.read.mockResolvedValue({ ...detail, action: 'iam.access.maintain', object_type: 'admin_user_access', status: 'DRAFT', payload: { operation: 'REVOKE_ROLE', role_code: 'VIEWER', reason: '岗位调整' } })
+    renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, approvals: [{ ...data.approvals[0], action: 'iam.access.maintain', rawStatus: 'DRAFT' }] } as AdminSnapshot); fireEvent.click(screen.getByRole('button', { name: '查看申请' })); await screen.findByText('待提交内容')
+    expect(screen.getAllByText('维护已有账号访问').length).toBeGreaterThan(0); expect(screen.getByText('撤销选中既有角色（共用范围保留）')).toBeVisible(); expect(screen.getByRole('button', { name: '提交审批' })).toBeInTheDocument()
+  })
+
+  it('只读长对象编号默认简写并复制原值，冻结hash和真实审批payload不缩改', async () => {
+    const id='11111111-1111-4111-8111-111111111111', applicant='22222222-2222-4222-8222-222222222222', copy=vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:copy}})
+    adminApi.read.mockResolvedValue({ ...detail, object_id:id, created_by:applicant, payload:{ organization_ids:[id] } })
+    renderPage(['REVIEWER'], { ...data, approvals:[{...data.approvals[0],objectId:id,target:id,applicant}], identityUsers:[] } as AdminSnapshot)
+    expect(screen.queryByText(id)).not.toBeInTheDocument(); const cell=screen.getAllByRole('row')[1].querySelectorAll('td')[1]
+    expect(cell).toHaveTextContent('…'); expect(cell).not.toHaveTextContent(id); fireEvent.click(within(cell).getByRole('button',{name:'复制完整编号'})); await waitFor(()=>expect(copy).toHaveBeenCalledWith(id))
+    await open(); expect(screen.queryByText(detail.payload_hash)).not.toBeInTheDocument(); expect(document.querySelector('button button')).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button',{name:'提交审核决定'})); await waitFor(()=>expect(adminApi.mutate).toHaveBeenCalled())
+    expect(adminApi.mutate.mock.calls[0][2]).toEqual({decision:'APPROVE',payload_hash:detail.payload_hash})
+  })
+
+  it('原IAM申请链接按真实GET定位并继续原审批，不依赖当前目录页包含该记录', async () => {
+    window.history.replaceState(null,'','/?workspace=approvals&request_id=original-iam')
+    adminApi.read.mockResolvedValue({...detail,request_id:'original-iam',action:'iam.access.maintain',object_type:'admin_user_access',status:'DRAFT',payload:{operation:'REVOKE_ROLE',role_code:'VIEWER',reason:'原申请原因'}})
+    renderPage(['PLATFORM_SUPER_ADMIN'], {...data,approvals:[]} as AdminSnapshot);await screen.findByText('待提交内容');expect(adminApi.read).toHaveBeenCalledWith('/change-requests/original-iam');fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(screen.getByRole('button',{name:'提交审批'}));await waitFor(()=>expect(adminApi.mutate).toHaveBeenCalledWith('/change-requests/original-iam/submit','POST',{},{idempotencyKey:expect.any(String)}))
   })
 })

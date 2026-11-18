@@ -26,3 +26,14 @@ it('历史目录绑定账号、配置、塘和完整时间窗，不接受截断�
  expect(parseScreenPondHistoryChannels(r,c,pondIds.a,window)).toBe(r)
  for(const bad of [{...r,unit_id:pondIds.b},{...r,viewer_id:pondIds.viewerB},{...r,revision_id:pondIds.asset},{...r,time_to:'2026-11-02T01:00:00Z'},{...r,complete:false},{...r,items:Array(1001).fill(r.items[0])},{...r,module_status:'FORBIDDEN'},{...r,items:[]}])expect(()=>parseScreenPondHistoryChannels(bad,c,pondIds.a,window)).toThrow()
 })
+
+
+it('8954真实目录允许空塘编号，仍核对身份与必需字段', async () => {
+ const raw=(await import('./test/fixtures/screen-pond-null-code.json')).default
+ const value=parseScreenPondCatalog(raw,raw.station_id)
+ expect(value.items.map(item=>item.name)).toEqual(['演练A塘','演练B塘','演练C塘'])
+ expect(value.items.every(item=>item.code===null)).toBe(true)
+ for(const patch of [{code:7},{code:undefined},{unit_id:'wrong'},{name:null}])expect(()=>parseScreenPondCatalog({...raw,items:[{...raw.items[0],...patch}],total:1},raw.station_id)).toThrow()
+ expect(()=>parseScreenPondCatalog({...raw,station_id:'20000000-0000-4000-8000-000000000002'},raw.station_id)).toThrow()
+ expect(()=>parseScreenPondCatalog({...raw,items:[raw.items[0],raw.items[0]],total:2},raw.station_id)).toThrow()
+})

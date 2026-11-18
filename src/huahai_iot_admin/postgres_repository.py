@@ -16,9 +16,7 @@ from contextvars import ContextVar
 from dataclasses import asdict
 from datetime import datetime
 from enum import Enum
-from functools import cached_property
 from typing import Any, Protocol
-from uuid import UUID
 
 import psycopg
 from psycopg import Connection
@@ -1118,26 +1116,6 @@ class _PostgresAdminCore:
 
     def list_stations(self) -> list[StationRecord]:
         values = self._protected_rpc("station.read", "SELECT admin_rpc.list_stations()")
-        return [self._station(item) for item in values]
-
-    @cached_property
-    def _scoped_station_directory_installed(self) -> bool:
-        return bool(self._rpc(
-            "SELECT to_regprocedure('admin_rpc.list_stations_for_organizations(uuid[])') IS NOT NULL"
-        ))
-
-    def list_stations_for_organizations(self, organization_ids: tuple[str, ...]) -> list[StationRecord]:
-        if not self._scoped_station_directory_installed:
-            return self.list_stations()
-        ids = []
-        for identifier in organization_ids:
-            try:
-                ids.append(UUID(identifier))
-            except ValueError:
-                continue
-        values = self._protected_rpc(
-            "station.read", "SELECT admin_rpc.list_stations_for_organizations(%s::uuid[])", (ids,),
-        )
         return [self._station(item) for item in values]
 
     def get_station(self, station_id: str) -> StationRecord | None:

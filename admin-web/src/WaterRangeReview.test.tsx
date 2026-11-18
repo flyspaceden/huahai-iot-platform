@@ -35,8 +35,8 @@ it('makes physical range explicit and blocks read/auto publication before select
   expect(screen.getByRole('region', { name: '实物量程核对' })).toHaveTextContent('不会修改探头硬件量程、地址或标定')
   expect(screen.getByLabelText('氨氮实物量程')).toHaveValue('')
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway' } })
-  expect(screen.getByRole('button', { name: '只读试采一次' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '检查连接' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
 
@@ -68,7 +68,7 @@ it('retains the choices and required issue when saving an unknown range, even af
   expect(mutate.mock.calls[0][2].candidate.range_options).toEqual(ranges)
   expect(mutate.mock.calls[0][2].candidate.outputs[0].scale).toBe(0)
   expect(mutate.mock.calls[0][2].unresolved_issues).toContain(issue)
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
 })
 
 it('requires a new choice after a manual scale change or withdrawal', () => {
@@ -104,20 +104,20 @@ it('known reminders become explicit audited checks, not arbitrary issue deletion
   await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
   expect(mutate.mock.calls[0][2].unresolved_issues).toEqual(['CRC冲突待解决'])
   for (const note of notes) expect(mutate.mock.calls[0][2].evidence.at(-1).excerpt).toContain(`已人工核对：${note}`)
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
 })
 
 it('no sample or an invalid sample cannot enable publication even after all issues were cleared', async () => {
   render(<TemplateEditor {...props} draft={{ ...draft, unresolved_issues: [], sample_frames: [], candidate: { ...draft.candidate!, ...{ range_options: [] } } }} />)
   expect(screen.getByText(/尚无通过校验的完整样例/)).toBeInTheDocument()
-  expect(screen.getByLabelText(/我已核对原文、地址/)).toBeDisabled()
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.queryByLabelText(/我已核对原文、地址/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
   expect(mutate).not.toHaveBeenCalled()
 })
 
 it('requires successful saved decoding for every block, not just one sample', () => {
   const candidate = { ...draft.candidate!, blocks: [...draft.candidate!.blocks, { block_id: 'second', function: 3, start: 10, count: 1 }], ...{ range_options: [] } }
   render(<TemplateEditor {...props} draft={{ ...draft, candidate, unresolved_issues: [], sample_preview: [{ sample_id: 'old-frame', status: 'DECODED', values: { ammonia: 1 } }] }} />)
-  expect(screen.getByLabelText(/我已核对原文、地址/)).toBeDisabled()
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.queryByLabelText(/我已核对原文、地址/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
 })

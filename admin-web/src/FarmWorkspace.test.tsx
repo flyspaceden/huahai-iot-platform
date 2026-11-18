@@ -152,8 +152,8 @@ it.each([false, true])('P9只读展示：记录参考默认折叠并保留完整
 })
 
 it.each([
-  ['PERMISSION_OWNER', true, true, '公司最高负责人 · 复核负责人'],
-  ['COMPANY_ADMIN', true, false, '公司最高负责人'],
+  ['PERMISSION_OWNER', true, true, '可管理本公司 · 复核负责人'],
+  ['COMPANY_ADMIN', true, false, '可管理本公司'],
   ['COMPANY_ADMIN', false, true, '业务管理人员 · 复核负责人'],
 ])('P9只读展示：身份文案精简但保留复核资格 %s/%s/%s', async (role, owner, reviewer, expected) => {
   const original = globalThis.fetch
@@ -438,7 +438,7 @@ it('成员和物种状态使用中文，真实名称中的字母与提交枚举�
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: ['members.read', 'members.permission_manage', 'members.update'] } })
-    if (path.endsWith('/members')) return data({ items: [{ membership_id: 'worker', display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 }], has_more: false })
+    if (path.split('?')[0].endsWith('/members')) return data({ items: [{ membership_id: 'worker', display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 }], has_more: false })
     if (path.endsWith('/members/worker')) return data({ membership_id: 'worker', organization_id: company, display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 })
     if (path.endsWith('/species')) return data({ items: [{ species_id: 'species', name: 'A型草鱼', category: 'AQUACULTURE', quantity_unit: '尾', status: 'INACTIVE' }], has_more: false })
     return original(path, init)
@@ -446,11 +446,11 @@ it('成员和物种状态使用中文，真实名称中的字母与提交枚举�
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
   expect(await screen.findByText('已停用')).toBeVisible()
   expect(screen.getByText('A组张师傅')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
-  fireEvent.click(await screen.findByRole('button', { name: '保存成员职责' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看与设置' }))
+  expect(await within(await screen.findByRole('dialog')).findByText('已停用')).toBeVisible()
   expect(screen.queryByLabelText('成员状态')).not.toBeInTheDocument()
   expect(screen.queryByRole('option', { name: '已暂停' })).not.toBeInTheDocument()
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
   fireEvent.click(screen.getByRole('button', { name: '物种与模板' }))
   expect(await screen.findByRole('cell', { name: 'A型草鱼' })).toBeVisible()
   expect(screen.getByRole('columnheader', { name: '类别' })).toBeVisible()
@@ -748,7 +748,7 @@ it('库存摘要继续按原quantity_kg显示公斤和饲料批号，不新增�
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' })); fireEvent.click(within(screen.getByRole('navigation', { name: '仓库资料分类' })).getByRole('button', { name: '仓库单据' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   const row = within(await screen.findByRole('region', { name: '作业主要信息' })).getByRole('listitem')
-  expect(row).toHaveTextContent('饲料2026'); expect(row).toHaveTextContent('公斤12.500'); expect(row).toHaveTextContent('行用途领料')
+  expect(row).toHaveTextContent('饲料2026'); expect(row).toHaveTextContent('公斤12.5'); expect(row).toHaveTextContent('行用途领料')
   expect(within(row).queryByText('数量', { exact: true })).not.toBeInTheDocument(); expect(within(row).queryByText('方向', { exact: true })).not.toBeInTheDocument()
 })
 it('最高负责人按姓名纳入本公司IAM员工，默认SCOPED且提交真实后台用户ID', async () => {
@@ -784,7 +784,7 @@ it('参考计算与人工校正随作业保存，参考值不会替换本次实�
   fireEvent.change(screen.getByLabelText('作业类型 *'), { target: { value: 'MORTALITY' } })
   fireEvent.change(screen.getByLabelText('生产单元 *'), { target: { value: 'pond' } })
   fireEvent.change(screen.getByLabelText('数量'), { target: { value: '5' } })
-  fireEvent.change(screen.getByLabelText('公司字段模板（选填）'), { target: { value: 'template' } })
+  fireEvent.change(templateSelection(), { target: { value: 'template' } })
   fireEvent.change(await screen.findByLabelText('人工测量 *'), { target: { value: '10' } })
   expect(screen.queryByLabelText('参考计算量')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '计算参考值' }))
@@ -807,7 +807,7 @@ it('超过50个版本时读完分页并准确使用当前发布版本', async ()
   }))
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '记一笔生产作业' }))
-  fireEvent.change(screen.getByLabelText('公司字段模板（选填）'), { target: { value: 'template' } })
+  fireEvent.change(templateSelection(), { target: { value: 'template' } })
   expect(await screen.findByLabelText('新版人工字段')).toBeVisible()
   expect(pages).toHaveLength(2)
 })
@@ -1618,4 +1618,26 @@ it('明确清空公司只移除本地资料，不以空UUID申请上下文，之
   fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
   await screen.findByRole('navigation', { name: '生产管理分区' })
   expect(calls.filter(call => call.path.endsWith('/auth/company-context')).map(call => call.body)).toEqual([{ organization_id: company }, { organization_id: company }])
+})
+
+it('全量库存权限领料仅可选已知基地仓，不能选择公司仓或类型未知仓库',async()=>{
+ const original=globalThis.fetch
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init:RequestInit={})=>{
+  if(path.includes('/organizations/')&&path.endsWith('/bootstrap'))return data({...bootstrap,member:{...bootstrap.member,permissions:['inventory.read','inventory.issue']},warehouses:[{warehouse_id:'company-wh',name:'公司总仓',warehouse_type:'COMPANY'},{warehouse_id:'base-wh',name:'塘口基地仓',warehouse_type:'BASE',station_id:'base'},{warehouse_id:'unknown-wh',name:'类型待核仓库'}],feed_lots:[{lot_id:'lot',lot_number:'已授权批号'}]})
+  return original(path,init)
+ }))
+ render(<FarmWorkspace/>);await screen.findByRole('option',{name:'测试公司'});fireEvent.change(screen.getByLabelText('当前公司'),{target:{value:company}})
+ fireEvent.click(await screen.findByRole('button',{name:'饲料与仓库'}));fireEvent.click(await screen.findByRole('button',{name:'记录仓库单据'}))
+ const warehouse=screen.getByLabelText('发出仓库')
+ expect(within(warehouse).getByRole('option',{name:'塘口基地仓'})).toHaveValue('base-wh')
+ expect(within(warehouse).queryByRole('option',{name:'公司总仓'})).not.toBeInTheDocument();expect(within(warehouse).queryByRole('option',{name:'类型待核仓库'})).not.toBeInTheDocument()
+ fireEvent.change(warehouse,{target:{value:'base-wh'}});expect(warehouse).toHaveValue('base-wh')
+ expect(within(screen.getByLabelText('批号')).getByRole('option',{name:'已授权批号'})).toHaveValue('lot')
+ expect(calls.some(call=>call.path.includes('/inventory/documents')&&call.body)).toBe(false)
+})
+
+function templateSelection() { if (!screen.queryByLabelText('公司字段模板（选填）')) fireEvent.change(screen.getByLabelText('作业类型'), {target:{value:'STOCK'}}); return screen.getByLabelText('公司字段模板（选填）') }
+
+it('结构深链未知公司不扩大名单或换取公司上下文',async()=>{
+ window.history.replaceState(null,'','/?workspace=farm&company_id=foreign&station_id=foreign-base&farm-section=structure');const view=render(<FarmWorkspace/>);await screen.findByRole('option',{name:'测试公司'});expect(screen.getByLabelText('当前公司')).toHaveValue('');expect(calls.some(call=>call.path.endsWith('/auth/company-context'))).toBe(false);expect(calls.some(call=>call.path.includes('/organizations/foreign/'))).toBe(false);view.unmount();window.history.replaceState(null,'','/')
 })

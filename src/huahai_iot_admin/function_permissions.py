@@ -1012,6 +1012,8 @@ class FunctionPermissionService:
             else MemoryFunctionPermissionStore()
         )
         self.clock = clock or (lambda: datetime.now(UTC))
+        if isinstance(self.store, MemoryFunctionPermissionStore):
+            repository._iam_company_permission_owner_store = self.store
 
     @staticmethod
     def catalog():

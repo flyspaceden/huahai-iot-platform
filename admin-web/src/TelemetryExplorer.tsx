@@ -1,3 +1,4 @@
+import {abbreviateIdentifier} from './identifierText'
 import { timeZoneLabel } from './timeZoneLabel'
 import {useAdminPond,usePondApi} from './AdminPondContext'
 import PondTelemetryExplorer from './PondTelemetryExplorer'
@@ -113,7 +114,7 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
     </div>
     <form onSubmit={query} className="telemetry-filters">
       <label>查询基地<select value={stationCode} onChange={event => { setStationCode(event.target.value); setChannel(''); clearQuery() }}>{stations.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
-      <label>查询指标<select value={metric} onChange={event => { setMetric(event.target.value); clearQuery() }}><option value="">全部指标</option>{metrics.map(item => <option key={item.code} value={item.code}>{item.name}（{item.code}）{item.unit}</option>)}</select></label>
+      <label>查询指标<select value={metric} onChange={event => { setMetric(event.target.value); clearQuery() }}><option value="">全部指标</option>{metrics.map(item => <option key={item.code} value={item.code}>{item.name}（{abbreviateIdentifier(String(item.code??'—'))}）{item.unit}</option>)}</select></label>
       {channelOptions.length > 0 && <label>测点与通道<select value={channel} onChange={event => { setChannel(event.target.value); clearQuery() }}><option value="">全部测点与通道</option>{channelOptions.map(item => <option key={`${item.gatewayId}|${item.channelId}`} value={`${item.gatewayId}|${item.channelId}`}>{probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)} · {item.metric}</option>)}</select></label>}
       {mode === 'history' && <><label>开始时间<input required type="datetime-local" value={from} onChange={event => { setFrom(event.target.value); clearQuery() }} /></label><label>结束时间<input required type="datetime-local" value={to} onChange={event => { setTo(event.target.value); clearQuery() }} /></label><button type="submit" className="primary" disabled={busy || !station?.id || adminApi.mode !== 'api'}>{busy ? '正在查询…' : '查询历史数据'}</button></>}
     </form>

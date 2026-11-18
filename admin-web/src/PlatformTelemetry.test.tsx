@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import PlatformTelemetry, {buildReadings} from './PlatformTelemetry'
+import PlatformTelemetry, {buildReadings,readingTiming} from './PlatformTelemetry'
 const read=vi.hoisted(()=>vi.fn())
 vi.mock('./api',()=>({adminApi:{read}}))
 const channels=[{gateway_id:'g',channel_id:'c1',point_id:'p1',point_name:'测点甲',metric_code:41301,name:'土壤温度',unit:'℃'},{gateway_id:'g',channel_id:'c2',point_id:'p1',point_name:'测点甲',metric_code:41302,name:'土壤湿度',unit:'%VWC'}]
@@ -47,6 +47,11 @@ it('selects a trend without opening details and opens only the explicit card det
  expect(screen.getByRole('dialog',{name:'读数详情'})).toHaveTextContent('c1')
  expect(screen.getByRole('dialog',{name:'读数详情'})).not.toHaveTextContent('c2')
  expect(screen.getByRole('button',{name:'查看测点甲的土壤温度更多细节'}).closest('.telemetry-reading')).toBeNull()
+ const card=temperatureDetails.closest('.telemetry-compactcard')!
+ expect(card).toHaveAttribute('data-selected','true')
+ expect(temperatureDetails.parentElement).toHaveClass('telemetry-card-footer')
+ expect(temperatureDetails.parentElement?.querySelector('time')).not.toBeNull()
+ expect(card.querySelector('button button')).toBeNull()
  const close=screen.getByRole('button',{name:'收起读数详情'})
  close.focus()
  fireEvent.click(close)
@@ -126,4 +131,44 @@ it('演练历史来源用中文标记且不改变采样来源或数值', async (
   fireEvent.click(await screen.findByText('查看观测明细（2 条，最新在前）'))
   expect(screen.getAllByRole('cell', { name: '演练数据' })).toHaveLength(2)
   expect(history.map(row => row.source_type)).toEqual(['TEST_GENERATOR', 'TEST_GENERATOR']); expect(history.map(row => row.value)).toEqual([27, 28])
+})
+
+it('20分钟GOOD样本常显真实采样与年龄，不把聚合age或质量当新鲜度',()=>{
+ const now=Date.parse('2026-11-13T08:00:00+08:00'),clock=vi.spyOn(Date,'now').mockReturnValue(now)
+ try{
+  const row={gateway_id:'g',channel_id:'c',metric_code:41201,value:22.6,quality:'GOOD',observed_at:'2026-11-13T07:40:00+08:00',freshness_seconds:0}
+  const before=JSON.stringify(row)
+  render(<PlatformTelemetry observations={[row]} channels={[]} metrics={[{code:41201,name:'水温',unit:'℃'}]} trendEnabled={false}/>)
+  const card=document.querySelector('.telemetry-compactcard')!
+  expect(card).toHaveTextContent('采样 07:40:00');expect(card).toHaveTextContent('距今20分0秒');expect(card).not.toHaveTextContent('时效未核');expect(card).toHaveTextContent('样本质量良好')
+  expect(card.querySelector('time')).toHaveAttribute('datetime',row.observed_at);expect(JSON.stringify(row)).toBe(before)
+ }finally{clock.mockRestore()}
+})
+
+it('采样日期跨日保留日期，缺失或无时区的时刻不猜测，未来时间明确标出',()=>{
+ const now=Date.parse('2026-11-13T08:00:00+08:00')
+ expect(readingTiming('2026-11-12T23:59:01+08:00',now).sample).toBe('采样 2026-11-12 23:59:01')
+ for(const value of [null,undefined,'not-a-time','2026-11-13T07:40:00'])expect(readingTiming(value,now)).toMatchObject({sample:'采样时间待核验',age:'距今未知',uncertainTime:true})
+ expect(readingTiming('2026-11-13T08:01:00+08:00',now)).toMatchObject({age:'时间超前1分0秒',uncertainTime:true})
+})
+it('相对年龄每15秒更新，固定采样秒和原始观测不变化且不新增读取',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-13T08:00:00+08:00'))
+ try{
+  const row={gateway_id:'g',channel_id:'c',metric_code:41201,value:22.6,quality:'GOOD',observed_at:'2026-11-13T07:40:00+08:00'}
+  render(<PlatformTelemetry observations={[row]} channels={[]} metrics={[]} trendEnabled={false}/>)
+  expect(screen.getByText('距今20分0秒')).toBeVisible();const calls=read.mock.calls.length
+  await act(async()=>{await vi.advanceTimersByTimeAsync(14000)});expect(screen.getByText('距今20分0秒')).toBeVisible()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1000)});expect(screen.getByText('距今20分15秒')).toBeVisible();expect(screen.getByText('采样 07:40:00')).toBeVisible();expect(read).toHaveBeenCalledTimes(calls)
+ }finally{vi.useRealTimers()}
+})
+
+it('两个显示tick之间到达的正常新样本使用当前时间，不误报未来',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-13T08:00:00+08:00'))
+ try{
+  const row={gateway_id:'g',channel_id:'c',metric_code:41201,value:22.6,quality:'GOOD',observed_at:'2026-11-13T07:59:00+08:00'}
+  const ui=render(<PlatformTelemetry observations={[row]} channels={[]} metrics={[]} trendEnabled={false}/>)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(8000)})
+  ui.rerender(<PlatformTelemetry observations={[{...row,observed_at:'2026-11-13T08:00:07+08:00'}]} channels={[]} metrics={[]} trendEnabled={false}/>)
+  expect(screen.getByText('距今1秒')).toBeVisible();expect(screen.queryByText(/时间超前/)).not.toBeInTheDocument()
+ }finally{vi.useRealTimers()}
 })

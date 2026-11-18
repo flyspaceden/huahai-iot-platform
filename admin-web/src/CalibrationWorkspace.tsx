@@ -1,3 +1,4 @@
+import Identifier from './Identifier'
 import { timeZoneLabel } from './timeZoneLabel'
 import {useAdminPond,usePondApi} from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
@@ -135,7 +136,7 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
     }
   }
   return <section className="asset-workspace">
-    <h2>{sensor.metric}标定资料</h2><span className="asset-code">{sensor.code}</span>
+    <h2>{sensor.metric}标定资料</h2><span className="asset-code"><Identifier value={String(sensor.code??'—')}/></span>
     {history.length === 50 && <p>显示最近读取的 50 条标定记录。</p>}
     <button className="secondary" disabled={loading} onClick={() => { setReload(n => n + 1); onRefresh() }}>刷新标定历史</button>
     {loading && <p role="status">正在读取历史…</p>}{historyError && <p role="alert">{historyError}</p>}

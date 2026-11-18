@@ -233,7 +233,7 @@ it('窄屏与覆盖样式只作用直接含共享导航的shell，固定窄屏�
   expect(css).toContain('.app-shell:has(> .admin-sidebar)')
   expect(css).toContain('.app-shell:has(> .admin-sidebar[data-pinned="true"])')
   expect(css).toContain('grid-template-columns: var(--admin-nav-wide) minmax(0, 1fr)')
-  expect(css).toContain('width: min(var(--admin-nav-wide, 248px), calc(100vw - 16px))')
+  expect(css).toContain('width: min(var(--admin-nav-wide, 252px), calc(100vw - 16px))')
   expect(css).toContain('@media (max-width: 760px)')
   expect(css).toContain('.app-shell:has(> .admin-sidebar[data-pinned])')
   expect(css).not.toMatch(/(?:hover|focus-within)[^{]*\{[^}]*\bwidth\s*:/)
@@ -251,4 +251,14 @@ it('悬停只横向展开，品牌、分组标题和页脚占位不改变菜单�
 })
 it('补充配置草稿仍使用原路由，不与当前塘口养殖主档混名',()=>{
  render(<AdminSidebar page="aquacultureReal" stationId="base-a" unitId="pond-a"/>);const entry=screen.getByRole('link',{name:'补充配置草稿'});expect(entry).toHaveAttribute('href','/?station_id=base-a&unit_id=pond-a&workspace=aquacultureReal');expect(entry).toHaveTextContent('草稿');expect(screen.queryByRole('link',{name:'真实养殖配置'})).not.toBeInTheDocument()
+})
+
+it('本地体验只显示可体验页面，默认完整导航不受影响',()=>{
+ const onSelect=vi.fn()
+ render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity','sensor-templates']}/>)
+ const nav=screen.getByRole('navigation',{name:'主导航'})
+ expect(within(nav).getAllByRole('button').map(button=>button.getAttribute('aria-label'))).toEqual(['后台登录账号','接入新传感器'])
+ fireEvent.click(screen.getByRole('button',{name:'后台登录账号'}))
+ expect(onSelect).toHaveBeenCalledWith('identity')
+ expect(screen.queryByRole('button',{name:'权限管理'})).not.toBeInTheDocument()
 })

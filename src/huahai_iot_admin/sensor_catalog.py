@@ -369,6 +369,7 @@ def draft_payload(draft: TemplateDraftInput) -> dict[str, object]:
     # boundaries.  Never let their optimistic or persisted bookkeeping fields
     # leak into the write RPC payload.
     value = {key: dumped[key] for key in _DRAFT_INPUT_FIELDS}
+    value["unresolved_issues"] = [issue for issue in value["unresolved_issues"] if issue.strip() != "无"]
     # A valid candidate is stored canonically, so publication can compare the
     # exact bytes/hash without allowing list ordering to become mutable state.
     if draft.candidate is not None:

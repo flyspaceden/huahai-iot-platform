@@ -73,7 +73,7 @@ it('修改职责及资源范围后仍停在同一成员，后续保存带最新�
 })
 
 it('批准申请直接进入该成员设置，但不自动授功能、资源范围或负责塘', async () => {
-  await start(); fireEvent.click(screen.getByRole('button', { name: '公司与成员' })); fireEvent.click(await within(screen.getByRole('region', { name: '加入申请' })).findByRole('button', { name: '查看详情' })); const dialog = within(await screen.findByRole('dialog', { name: '处理公司加入申请' })); fireEvent.change(dialog.getByLabelText('处理决定'), { target: { value: 'APPROVED' } }); fireEvent.change(dialog.getByLabelText('更正／撤销原因'), { target: { value: '核对后批准' } }); fireEvent.click(dialog.getByRole('button', { name: '处理公司加入申请' })); await screen.findByRole('dialog', { name: '成员设置：王师傅' }); expect(writes.filter(row => /\/(permissions|scopes|responsibilities)$/.test(row.path))).toHaveLength(0)
+  await start(); fireEvent.click(screen.getByRole('button', { name: '公司与成员' })); fireEvent.click(await within(screen.getByRole('region', { name: '加入申请' })).findByRole('button', { name: '查看详情' })); const dialog = within(await screen.findByRole('dialog', { name: '处理公司加入申请' })); fireEvent.change(dialog.getByLabelText('处理决定'), { target: { value: 'APPROVED' } }); fireEvent.change(dialog.getByLabelText('处理说明'), { target: { value: '核对后批准' } }); fireEvent.click(dialog.getByRole('button', { name: '处理公司加入申请' })); await screen.findByRole('dialog', { name: '成员设置：王师傅' }); expect(writes.filter(row => /\/(permissions|scopes|responsibilities)$/.test(row.path))).toHaveLength(0)
 })
 
 it('补苗从同基地授权批次选择，结束批次仍可用；不要求手填编号，允许按实际时间匹配轮次', async () => {

@@ -9,7 +9,7 @@ beforeEach(() => { mutate.mockReset(); mutate.mockResolvedValue({ authorization_
 function fill() { fireEvent.change(screen.getByLabelText('姓名'), { target: { value: '测试人员' } }); fireEvent.change(screen.getByLabelText('公司'), { target: { value: 'org-a' } }); fireEvent.click(screen.getByLabelText('阳江基地')) }
 it('默认手机号与只读角色，公司不会自动全选基地；一次提交包含全部授权', async () => {
  const refresh = vi.fn(); render(<UserOnboarding data={data} onRefresh={refresh} />)
- expect(screen.getByLabelText('手机号验证码（推荐）')).toBeChecked()
+ expect(screen.getByLabelText('手机号邀请')).toBeChecked()
  expect(screen.getByLabelText('角色')).toHaveValue('VIEWER')
  fireEvent.change(screen.getByLabelText('公司'), { target: { value: 'org-a' } })
  expect(screen.getByLabelText('阳江基地')).not.toBeChecked()
@@ -62,4 +62,20 @@ it('重复点击只提交一次，高权限账号引导手机号验证', async (
  fireEvent.click(screen.getByLabelText('账号密码'))
  fireEvent.change(screen.getByLabelText('角色'), { target: { value: 'ORG_ADMIN' } })
  expect(screen.getByRole('button', { name: '创建并开通' })).toBeDisabled()
+})
+
+it('多公司基地搜索保留已选范围，隐藏已选项后仍提交原选择',async()=>{const many={...data,organizations:[...data.organizations,...Array.from({length:5},(_,i)=>({id:`org-${i}`,name:`新公司${i}`}))],stations:[...data.stations,...Array.from({length:6},(_,i)=>({id:`a-${i}`,organizationId:'org-a',name:`备用基地${i}`}))]} as AdminSnapshot;render(<UserOnboarding data={many} onRefresh={vi.fn()}/>);fill();fireEvent.change(screen.getByLabelText('查找公司'),{target:{value:'新公司'}});expect(screen.getByRole('option',{name:'甲公司'})).toBeInTheDocument();fireEvent.change(screen.getByLabelText('查找基地'),{target:{value:'备用'}});expect(screen.queryByLabelText('阳江基地')).not.toBeInTheDocument();fireEvent.change(screen.getByLabelText('手机号'),{target:{value:'13800138000'}});fireEvent.click(screen.getByRole('button',{name:'创建邀请'}));await waitFor(()=>expect(mutate.mock.calls[0][2]).toMatchObject({organization_id:'org-a',station_ids:['site-a']}))})
+
+it('草稿与未知命令仅驻留内存，页面卸载前提示且卸载清除父状态', async () => {
+  const state = vi.fn(), storage = vi.spyOn(Storage.prototype, 'setItem')
+  mutate.mockRejectedValueOnce({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' })
+  const view = render(<UserOnboarding data={data} onRefresh={vi.fn()} onStateChange={state} />)
+  fireEvent.click(screen.getByLabelText('账号密码')); fill(); fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'test-viewer' } }); fireEvent.change(screen.getByLabelText('初始密码'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: '创建并开通' })); await screen.findByRole('alert')
+  expect(state).toHaveBeenLastCalledWith({ dirty: true, locked: true })
+  const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); expect(event.defaultPrevented).toBe(true)
+  expect(storage).not.toHaveBeenCalled(); view.unmount(); expect(state).toHaveBeenLastCalledWith({ dirty: false, locked: false }); storage.mockRestore()
+})
+it('首次开户无基地时明确新标签建基地路径并保表单，不默扩大开户资格',()=>{
+ render(<UserOnboarding data={{...data,stations:[]}} onRefresh={vi.fn()}/>); fireEvent.change(screen.getByLabelText('姓名'),{target:{value:'新公司管理员'}}); fireEvent.change(screen.getByLabelText('公司'),{target:{value:'org-a'}}); expect(screen.getByRole('link',{name:'创建该公司基地'})).toHaveAttribute('href','/?workspace=stations&company_id=org-a'); expect(screen.getByRole('link',{name:'创建该公司基地'})).toHaveAttribute('target','_blank'); expect(screen.getByLabelText('姓名')).toHaveValue('新公司管理员'); expect(screen.getByText(/不会自动任命公司最高负责人/)).toBeVisible()
 })

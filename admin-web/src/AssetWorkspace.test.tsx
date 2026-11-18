@@ -133,11 +133,11 @@ it('长基地编号缩略显示，复制仍写入完整原编号', async () => {
   data.stations[0].code = code
   try {
     render(<AssetWorkspace kind="stations" data={data} currentStationCode={code} roles={roles} onRefresh={vi.fn()} />)
-    expect(screen.getByTitle(code)).toHaveTextContent('…')
+    expect(screen.getByText('HH-ST-…c87950')).toBeVisible()
     expect(screen.queryByText(code, { exact: true })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '复制甲基地的基地编号' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(code))
-    expect(await screen.findByText('已复制')).toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent('已复制完整编号')
     expect(mutate).not.toHaveBeenCalled()
   } finally { vi.unstubAllGlobals() }
 })
@@ -146,7 +146,7 @@ it('复制被拒绝时提供完整编号手动复制，不显示已复制', asyn
   try {
     render(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: '复制甲基地的基地编号' }))
-    expect(await screen.findByRole('textbox', { name: '甲基地的完整基地编号' })).toHaveValue('S0')
+    expect(await screen.findByLabelText('甲基地的基地编号全文')).toHaveTextContent('S0')
     expect(screen.queryByText('已复制')).not.toBeInTheDocument()
   } finally { vi.unstubAllGlobals() }
 })
@@ -199,4 +199,14 @@ it('关闭保护变化后Escape和关闭按钮都使用最新状态，不卸载�
 })
 it('重复SN与版本冲突分开提示，保留输入供直接更正',async()=>{
  mutate.mockRejectedValueOnce({reasonCode:'GATEWAY_SERIAL_CONFLICT'});renderPond(<AssetWorkspace kind="gateways" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()}/>);fireEvent.click(screen.getByRole('button',{name:'更正序列号'}));fireEvent.change(screen.getByLabelText('设备序列号'),{target:{value:'EXISTING-SN'}});fireEvent.click(screen.getByRole('button',{name:'保存修改'}));expect(await screen.findByRole('alert')).toHaveTextContent('该序列号已被其他盒子使用，请核对机身序列号');expect(screen.queryByText('记录已被修改，请关闭编辑并刷新后重新核对。')).not.toBeInTheDocument();expect(screen.getByLabelText('设备序列号')).toHaveValue('EXISTING-SN');expect(screen.getByLabelText('设备序列号')).toBeEnabled();expect(mutate).toHaveBeenCalledTimes(1)
+})
+
+it('从公司进入基地时只列本公司并在新建时预填公司，清除筛选恢复授权基地',()=>{
+ const data=fixture();data.organizations.push({id:'other-org',name:'其他公司',status:'ACTIVE',source:'ADMIN_MANAGED'});data.stations[1].organizationId='other-org';data.stations[1].organization='其他公司'
+ render(<AssetWorkspace kind="stations" data={data} organizationId="org-id" currentStationCode="S1" roles={roles} onRefresh={vi.fn()}/>);expect(screen.getByText('甲基地')).toBeVisible();expect(screen.queryByText('乙基地')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'新建基地'}));expect(screen.getByRole('combobox',{name:/经营主体/})).toHaveValue('org-id');expect(screen.queryByRole('option',{name:'其他公司'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'关闭编辑'}));fireEvent.click(screen.getByRole('button',{name:'查看全部授权基地'}));expect(screen.getByText('乙基地')).toBeVisible();
+})
+it('明确公司已失权或未加载时不退成其他公司基地，也不能误建',()=>{const data=fixture();render(<AssetWorkspace kind="stations" data={data} organizationId="not-readable" roles={roles} onRefresh={vi.fn()}/>);expect(screen.queryByText('甲基地')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'新建基地'})).not.toBeInTheDocument();expect(screen.getByRole('alert')).toHaveTextContent('当前公司未加载或访问范围已变化')})
+
+it('塘口快捷入口只按平台或本公司真实最高显示，不从设备或IAM普通角色猜生产权限',()=>{
+ const data=fixture(),view=render(<PermissionContext value={{surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','station:update'],route_permissions:[{path:'/api/iot/admin/v1/stations/{id}',method:'PATCH',permission_code:'station:update',surface:'BACKEND'}]}}><AssetWorkspace kind="stations" data={data} roles={['ORG_ADMIN','STATION_OPERATOR']} onRefresh={vi.fn()}/></PermissionContext>);expect(screen.queryByRole('link',{name:'塘口/地块'})).not.toBeInTheDocument();view.rerender(<PermissionContext value={{surface_mode:'BACKEND_AND_SCREEN',effective_permissions:[],organization_id:'org-id',is_company_permission_owner:true}}><AssetWorkspace kind="stations" data={data} roles={['VIEWER']} onRefresh={vi.fn()}/></PermissionContext>);expect(screen.getAllByRole('link',{name:'塘口/地块'})).toHaveLength(2)
 })

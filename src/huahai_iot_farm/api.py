@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    join_requests,
     alert_notifications,
     alert_presentation,
     alert_rule_center,
@@ -28,6 +29,12 @@ from . import (
     inventory_options,
     media,
     member_lifecycle,
+    member_access,
+    member_directory,
+    member_configuration,
+    member_preview,
+    managed_directory,
+    company_owners,
     overview,
     photo_dates,
     point_profiles,
@@ -126,6 +133,11 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         from .quality_report_api import validation_fields
 
         translated=validation_fields(request.url.path,exc.body,exc.errors())
+        if "join-requests" in request.url.path:
+            translated = [
+                {"loc": list(error["loc"]), "message": "申请字段缺失、类型或格式不正确，请核对后重试"}
+                for error in exc.errors()
+            ]
         return JSONResponse(
             status_code=422,
             content={
@@ -161,6 +173,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             fail("SCOPE_FORBIDDEN", "仅平台管理员可维护共享模板", 403)
 
         def operation(tx):
+            tx.iam_organizations = actor.get("iam_organizations")
             tx.pagination = (
                 signing_key,
                 request.query_params.get("cursor"),
@@ -770,33 +783,22 @@ JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status=
 
     @router.post("/companies/{organization_id}/join-requests")
     def join(request: Request, organization_id: UUID, body: m.JoinRequest):
-        def apply(tx):
-            def create():
-                directory = tx.one(
-                    "SELECT * FROM farm.company_directory_settings WHERE organization_id=%s AND public_join_enabled",
-                    (organization_id,),
-                )
-                if not directory:
-                    fail()
-                if tx.one(
-                    """SELECT membership_id FROM farm.company_memberships
-WHERE organization_id=%s AND user_id=%s AND status='ACTIVE'""",
-                    (organization_id, tx.actor),
-                ):
-                    fail("ALREADY_COMPANY_MEMBER", "您已加入该公司，无需重复申请", 409)
-                old = tx.one(
-                    """SELECT * FROM farm.company_join_requests WHERE organization_id=%s AND user_id=%s AND
-status='PENDING'""",
-                    (organization_id, tx.actor),
-                )
-                return old or tx.insert(
-                    "company_join_requests",
-                    {"organization_id": organization_id, "user_id": tx.actor, "note": body.note},
-                )
+        return run(request, None, lambda tx: join_requests.create(tx, organization_id, body), True, 201)
 
-            return tx.command(f"join:{organization_id}", body, create, True)
+    @router.get("/me/managed-join-requests")
+    def managed_joins(request: Request, status: str = "PENDING", q: str | None = None, organization_id: UUID | None = None, sort: str | None = None):
+        return run(request, None, lambda tx: join_requests.managed(tx, status)
+            if status == "PENDING" and q is None and organization_id is None and sort is None
+            else managed_directory.join_requests(tx, status, q, organization_id, sort or "-created_at"))
 
-        return run(request, None, apply, True, 201)
+    @router.get("/me/managed-members")
+    def managed_members(request: Request, q: str | None = None, status: str | None = None, role_code: str | None = None,
+                        identity_kind: str | None = None, organization_id: UUID | None = None, sort: str = "name"):
+        return run(request, None, lambda tx: managed_directory.members(tx, q, status, role_code, identity_kind, organization_id, sort))
+
+    @router.patch("/me/join-requests/{request_id}")
+    def join_profile_patch(request: Request, request_id: UUID, body: m.JoinRequestPatch):
+        return run(request, None, lambda tx: join_requests.patch(tx, request_id, body), True)
 
     @router.get("/me/join-requests")
     def joins(request: Request):
@@ -806,8 +808,8 @@ status='PENDING'""",
             lambda tx: items(
                 tx.page(
                     """SELECT q.*,o.name AS organization_name FROM farm.company_join_requests q
-LEFT JOIN iot.organizations o USING(organization_id)
-WHERE q.user_id=%s ORDER BY q.created_at DESC LIMIT 200""",
+                    LEFT JOIN iot.organizations o USING(organization_id)
+                    WHERE q.user_id=%s ORDER BY q.created_at DESC,q.request_id DESC""",
                     (tx.actor,),
                 )
             ),
@@ -923,16 +925,19 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         )
 
     @router.get(ORG_PATH + "/join-requests")
-    def admin_joins(request: Request, organization_id: UUID):
+    def admin_joins(request: Request, organization_id: UUID, status: str | None = None):
         def get(tx):
             tx.require("members.join_review")
             tx.admin()
+            if status is not None and status not in {"PENDING", "APPROVED", "REJECTED", "WITHDRAWN"}:
+                fail("VALIDATION_FAILED", "申请筛选值无效", 422)
             return items(
                 tx.page(
-                    """SELECT q.*,farm.current_company_join_request_display_name(q.request_id) AS display_name
-                    FROM farm.company_join_requests q WHERE q.organization_id=%s
-                    ORDER BY q.created_at DESC LIMIT 200""",
-                    (tx.org,),
+                    """SELECT q.*,coalesce(q.applicant_name,nullif(farm.current_company_join_request_display_name(q.request_id),'新用户')) AS display_name
+                    FROM farm.company_join_requests q WHERE q.organization_id=%s"""
+                    + (" AND q.status=%s" if status else "")
+                    + " ORDER BY q.created_at DESC,q.request_id DESC LIMIT 200",
+                    (tx.org, status) if status else (tx.org,),
                 )
             )
 
@@ -950,13 +955,17 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
                     """UPDATE farm.company_join_requests SET
 status=%s,decided_by=%s,decided_at=now(),decision_note=%s,version=version+1 WHERE
 organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNING *""",
-                    (body.decision, tx.actor, body.reason, tx.org, request_id, body.expected_version),
+                    (body.decision, tx.actor, body.reason or "通过加入申请", tx.org, request_id, body.expected_version),
                 )
                 if not row:
                     fail("VERSION_CONFLICT", "申请已有新状态", 409)
                 if body.decision == "APPROVED":
                     approved_member = member_lifecycle.approve(tx, row["user_id"], body)
-                    return {**row, "membership_id": approved_member["membership_id"]}
+                    onboarding = join_requests.configure_approved(tx, approved_member["membership_id"], body)
+                    if not body.reason:
+                        row["decision_note"] = f"通过加入申请，实际职责：{onboarding['role_code']}，范围模式：{onboarding['scope_mode']}"
+                        tx.execute("UPDATE farm.company_join_requests SET decision_note=%s WHERE organization_id=%s AND request_id=%s", (row["decision_note"], tx.org, request_id))
+                    return {**row, "membership_id": approved_member["membership_id"], "onboarding_result": onboarding}
                 return row
 
             return tx.command(f"decide:{request_id}", body, update)
@@ -964,40 +973,37 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
         return run(request, organization_id, apply, True)
 
     @router.get(ORG_PATH + "/members")
-    def members(request: Request, organization_id: UUID):
-        def get(tx):
-            tx.admin()
-            return items(
-                tx.page(
-                    f"""SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
-                    CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
-                    ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m JOIN farm.business_users u
-USING(user_id) WHERE m.organization_id=%s AND ({task_scopes.human_member_sql(tx)}) ORDER BY m.joined_at""",
-                    (tx.org,),
-                )
-            )
+    def members(request: Request, organization_id: UUID, q: str | None = None, status: str | None = None,
+                role_code: str | None = None, identity_kind: str | None = None,
+                station_id: UUID | None = None, unit_id: UUID | None = None, sort: str = "joined_at"):
+        return run(request, organization_id, lambda tx: member_directory.list_members(
+            tx, q=q, status=status, role_code=role_code, identity_kind=identity_kind,
+            station_id=station_id, unit_id=unit_id, sort=sort,
+        ))
 
-        return run(request, organization_id, get)
+    @router.post(ORG_PATH + "/members/configuration-preview")
+    def member_configuration_preview(request: Request, organization_id: UUID, body: member_preview.Preview):
+        return run(request, organization_id, lambda tx: member_preview.read(tx, body))
 
     @router.get(ORG_PATH + "/members/{membership_id}")
     def member_get(request: Request, organization_id: UUID, membership_id: UUID):
-        def get(tx):
-            tx.require("members.read")
-            tx.admin()
-            row = tx.one(
-                f"""SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
-                    CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
-                    ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m
-                    JOIN farm.business_users u USING(user_id)
-                    WHERE m.organization_id=%s AND m.membership_id=%s
-                    AND ({task_scopes.human_member_sql(tx)})""",
-                (tx.org, membership_id),
-            )
-            if not row:
-                fail()
-            return row
+        return run(request, organization_id, lambda tx: member_directory.get(tx, membership_id))
 
-        return run(request, organization_id, get)
+    @router.get(ORG_PATH + "/members/{membership_id}/company-owner")
+    def company_owner_get(request: Request, organization_id: UUID, membership_id: UUID):
+        return run(request, organization_id, lambda tx: company_owners.details(tx, membership_id))
+
+    @router.put(ORG_PATH + "/members/{membership_id}/company-owner")
+    def company_owner_put(request: Request, organization_id: UUID, membership_id: UUID, body: company_owners.OwnerSet):
+        return run(request, organization_id, lambda tx: company_owners.replace(tx, membership_id, body), True)
+
+    @router.patch(ORG_PATH + "/members/{membership_id}/profile")
+    def admin_member_profile_patch(request: Request, organization_id: UUID, membership_id: UUID, body: company_owners.AdminProfilePatch):
+        return run(request, organization_id, lambda tx: company_owners.replace_profile(tx, membership_id, body), True)
+
+    @router.post(ORG_PATH + "/members/{membership_id}/configuration")
+    def member_configuration_post(request: Request, organization_id: UUID, membership_id: UUID, body: member_configuration.Configuration):
+        return run(request, organization_id, lambda tx: member_configuration.replace(tx, membership_id, body), True)
 
     @router.patch(ORG_PATH + "/members/{membership_id}")
     def member_patch(request: Request, organization_id: UUID, membership_id: UUID, body: m.MemberPatch):
@@ -1055,104 +1061,7 @@ USING(user_id) WHERE m.organization_id=%s AND ({task_scopes.human_member_sql(tx)
             tx.admin()
 
             def update():
-                prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
-                member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
-                member = tx.one(
-                    """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
-membership_id=%s AND version=%s RETURNING *""",
-                    (tx.org, membership_id, body.expected_version),
-                )
-                if not member:
-                    fail("VERSION_CONFLICT", "成员范围已有新版本", 409)
-                current = tx.all(
-                    "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from) FOR UPDATE",
-                    (tx.org, membership_id),
-                )
-
-                def resource_key(value):
-                    return next(
-                        (kind, str(value[kind + "_id"]))
-                        for kind in ["station", "group", "unit", "warehouse"]
-                        if value.get(kind + "_id")
-                    )
-
-                existing = {}
-                for value in current:
-                    existing.setdefault(resource_key(value), []).append(value)
-                keep = []
-                new = []
-                for scope in body.scopes:
-                    values = scope.model_dump()
-                    kind, identifier = resource_key(values)
-                    table = {
-                        "station": "iot.stations",
-                        "group": "farm.management_groups",
-                        "unit": "farm.production_units",
-                        "warehouse": "farm.warehouses",
-                    }[kind]
-                    if not tx.one(
-                        f"SELECT 1 FROM {table} WHERE organization_id=%s AND {kind}_id=%s",
-                        (tx.org, identifier),
-                    ):
-                        fail()
-                    previous = existing.get((kind, identifier), [])
-                    if len(previous) > 1 and not ({"valid_from", "valid_until"} & scope.model_fields_set):
-                        fail("VERSION_CONFLICT", "同一资源存在多段授权计划，请逐项核对时间后保存", 409)
-                    if len(previous) == 1 and not ({"valid_from", "valid_until"} & scope.model_fields_set):
-                        keep.append(previous[0]["scope_id"])
-                        continue
-                    if "valid_from" not in scope.model_fields_set and previous:
-                        values["valid_from"] = previous[0]["valid_from"]
-                    unchanged = next(
-                        (
-                            old
-                            for old in previous
-                            if old["valid_from"] == values["valid_from"]
-                            and old["valid_until"] == values["valid_until"]
-                        ),
-                        None,
-                    )
-                    if unchanged:
-                        keep.append(unchanged["scope_id"])
-                        continue
-                    if values["valid_from"] is None:
-                        values.pop("valid_from")
-                    new.append(values)
-                tx.execute(
-                    "UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from) WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND NOT(scope_id=ANY(%s::uuid[]))",
-                    (tx.org, membership_id, keep),
-                )
-                for values in new:
-                    tx.insert(
-                        "member_scopes",
-                        {
-                            "organization_id": tx.org,
-                            "membership_id": membership_id,
-                            "granted_by": tx.actor,
-                            **values,
-                        },
-                    )
-                pond_changed = any(resource_key(scope)[0] != "warehouse" for scope in new) or any(
-                    scope["scope_id"] not in keep and resource_key(scope)[0] != "warehouse"
-                    for scope in current
-                )
-                if member["scope_mode"] == "SCOPED" and pond_changed:
-                    tx.execute(
-                        """UPDATE farm.company_memberships SET pond_scope_confirmed_at=now()
-                        WHERE organization_id=%s AND membership_id=%s""",
-                        (tx.org, membership_id),
-                    )
-                return {
-                    "membership_id": membership_id,
-                    "version": member["version"],
-                    "applied_scopes": [
-                        scope.model_dump(mode="json", exclude_unset=True) for scope in body.scopes
-                    ],
-                    "scopes": tx.all(
-                        "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)",
-                        (tx.org, membership_id),
-                    ),
-                }
+                return member_access.replace_scopes(tx, membership_id, body)
 
             return tx.command(f"scopes:{membership_id}", body, update)
 
@@ -1183,54 +1092,10 @@ membership_id=%s AND version=%s RETURNING *""",
 
         return run(request, organization_id, lambda tx: items(PERMISSION_CATALOG))
 
-    def member_permissions(tx, membership_id):
-        tx.require("members.permission_manage")
-        from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
-
-        member = tx.one(
-            "SELECT * FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
-            (tx.org, membership_id),
-        )
-        if not member:
-            fail()
-        grants = tx.all(
-            """SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE
-organization_id=%s AND membership_id=%s ORDER BY permission_code""",
-            (tx.org, membership_id),
-        )
-        allowed = baseline(member["role_code"])
-        for grant in grants:
-            if grant["permission_code"] in OWNER_ONLY:
-                continue
-            if grant["allowed"]:
-                allowed.add(grant["permission_code"])
-            else:
-                allowed.discard(grant["permission_code"])
-        if tx.one("SELECT to_regprocedure('farm.current_company_member_is_permission_owner(uuid)') AS fn")[
-            "fn"
-        ]:
-            owner = bool(
-                tx.one(
-                    "SELECT farm.current_company_member_is_permission_owner(%s) AS allowed", (membership_id,)
-                )["allowed"]
-            )
-        else:
-            owner = str(member["user_id"]) == str(tx.actor) and tx.is_company_permission_owner()
-        if owner:
-            allowed.update(PERMISSION_CODES)
-        else:
-            allowed.difference_update(OWNER_ONLY)
-        return {
-            "membership_id": membership_id,
-            "version": member["version"],
-            "grants": grants,
-            "effective_permissions": sorted(allowed),
-            "is_company_permission_owner": owner,
-        }
 
     @router.get(ORG_PATH + "/members/{membership_id}/permissions")
     def member_permission_get(request: Request, organization_id: UUID, membership_id: UUID):
-        return run(request, organization_id, lambda tx: member_permissions(tx, membership_id))
+        return run(request, organization_id, lambda tx: member_access.permissions(tx, membership_id))
 
     @router.put(ORG_PATH + "/members/{membership_id}/permissions")
     def member_permission_set(
@@ -1242,51 +1107,7 @@ organization_id=%s AND membership_id=%s ORDER BY permission_code""",
                 fail("SCOPE_FORBIDDEN", "仅本公司最高权限负责人可管理成员功能权限", 403)
 
             def update():
-                prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
-                member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
-                previous = member_permissions(tx, membership_id)
-                member = tx.one(
-                    """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
-membership_id=%s AND version=%s RETURNING *""",
-                    (tx.org, membership_id, body.expected_version),
-                )
-                if not member:
-                    fail("VERSION_CONFLICT", "成员权限已有新版本", 409)
-                from .permissions import OWNER_ONLY
-
-                if any(grant.permission_code in OWNER_ONLY for grant in body.grants):
-                    fail(
-                        "VALIDATION_FAILED",
-                        "最高权限管理资格由中央公司负责人绑定决定，不能用普通功能授权转授或取消",
-                        422,
-                    )
-                tx.execute(
-                    "DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
-                    (tx.org, membership_id),
-                )
-                grants = [g.model_dump() for g in body.grants]
-                for grant in grants:
-                    tx.insert(
-                        "member_permission_overrides",
-                        {
-                            "organization_id": tx.org,
-                            "membership_id": membership_id,
-                            "updated_by": tx.actor,
-                            **grant,
-                        },
-                    )
-                tx.insert(
-                    "member_permission_audits",
-                    {
-                        "organization_id": tx.org,
-                        "membership_id": membership_id,
-                        "actor_id": tx.actor,
-                        "member_version": member["version"],
-                        "previous_grants": Jsonb(previous["grants"]),
-                        "new_grants": Jsonb(grants),
-                    },
-                )
-                return member_permissions(tx, membership_id)
+                return member_access.replace_permissions(tx, membership_id, body)
 
             return tx.command(f"permissions:{membership_id}", body, update)
 
@@ -2719,6 +2540,8 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .quality_report_api import install as install_quality_reports
 
     install_quality_reports(router, run, service)
+    from .location import install_location_routes
+    install_location_routes(router, service, result)
     app.include_router(router)
     app.state.farm_service = service
     return app

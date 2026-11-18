@@ -135,15 +135,21 @@ def install_function_permission_routes(
         request: Request,
         organization_id: UUID,
         limit: int = Query(50, ge=1, le=200),
-        cursor: str | None = Query(None, max_length=2048),
+        cursor: str | None = Query(None, max_length=8192),
+        q: str | None = Query(None, max_length=200),
+        status: str | None = None,
+        role_code: str | None = None,
+        sort: str | None = None,
         principal=authenticated_dependency,
     ):
-        return reply(
-            request,
-            lambda: service.list_company_users(
-                principal.user.user_id, str(organization_id), limit=limit, cursor=cursor
-            ),
-        )
+        from .iam_directory_query import query_users
+
+        return reply(request, lambda: query_users(
+            service, principal.user.user_id, str(organization_id), limit=limit, cursor=cursor,
+            q=q, status=status, role_code=role_code, sort=sort or "name",
+        ) if any(value is not None for value in (q,status,role_code,sort)) else service.list_company_users(
+            principal.user.user_id, str(organization_id), limit=limit, cursor=cursor,
+        ))
 
     @app.get(prefix + "/organizations/{organization_id}/permission-owners")
     def owners(request: Request, organization_id: UUID, principal=authenticated_dependency):

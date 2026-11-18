@@ -1,5 +1,7 @@
 import { usePermissionCheck } from './PermissionContext'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import Identifier from './Identifier'
+import { isOpaqueIdentifier } from './identifierText'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
@@ -10,12 +12,13 @@ interface RequestDetail {
   created_by: string; expires_at: string; version: number
   reviews?: Array<{ reviewer_id?: string; decision?: string; reviewed_at?: string }>
 }
-const actions: Record<string, string> = { 'gateway.activate': '激活网关', 'gateway.revoke': '永久撤销网关', 'inspection.finalize': '检测档案定稿', 'batch.cancel': '取消生产批次', 'sensor.calibrate': '登记传感器标定', 'iam.role.assign': '调整用户角色' }
+const actions: Record<string, string> = { 'gateway.activate': '激活网关', 'gateway.revoke': '永久撤销网关', 'inspection.finalize': '检测档案定稿', 'batch.cancel': '取消生产批次', 'sensor.calibrate': '登记传感器标定', 'iam.role.assign': '新增后台角色授权', 'iam.access.maintain': '维护已有账号访问' }
 const statuses: Record<string, string> = { DRAFT: '草稿', PENDING_REVIEW: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', APPLIED: '已应用', EXPIRED: '已过期', CANCELLED: '已取消', REVOKED: '已撤销', ACTIVE: '已启用', INACTIVE: '已停用', VERIFIED: '已验证', APPROVE: '批准', REJECT: '拒绝' }
-const fields: Record<string, string> = { target_status: '目标状态', reason: '变更原因', remarks: '备注', role: '角色', role_code: '角色', roles: '角色范围', organization_id: '经营主体', organization_ids: '经营主体范围', station_id: '基地', station_ids: '基地范围', calibrated_at: '标定时间', valid_until: '有效期至', calibration_version: '标定版本', operator_id: '标定执行人员', parameters: '标定参数', credential_version_no: '凭证版本', source_type: '数据来源', coefficient: '系数', offset: '偏移值', slope: '斜率', version: '版本', scope: '授权范围', intended_applier_id: '指定执行人员', user_id: '用户', metadata: '附加说明' }
+const fields: Record<string, string> = { operation: '维护操作', target_status: '目标状态', reason: '变更原因', remarks: '备注', role: '角色', role_code: '角色', roles: '角色范围', organization_id: '经营主体', organization_ids: '经营主体范围', station_id: '基地', station_ids: '基地范围', calibrated_at: '标定时间', valid_until: '有效期至', calibration_version: '标定版本', operator_id: '标定执行人员', parameters: '标定参数', credential_version_no: '凭证版本', source_type: '数据来源', coefficient: '系数', offset: '偏移值', slope: '斜率', version: '版本', scope: '授权范围', intended_applier_id: '指定执行人员', user_id: '用户', metadata: '附加说明' }
 const rolesText: Record<string, string> = { PLATFORM_SUPER_ADMIN: '平台超级管理员', ORG_ADMIN: '机构管理员', REVIEWER: '审核人员', STATION_OPERATOR: '基地操作员', INSPECTOR: '检测人员', VIEWER: '只读用户', AUDITOR: '审计人员', CONTROL_OPERATOR: '设备控制员', AI_ANALYST: 'AI分析人员' }
 const errorCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : reason instanceof Error ? reason.message : ''
 const errors: Record<string, string> = {
+  COMPANY_OWNER_REQUIRES_HANDOFF: '该账号保留公司最高任命，请先核对最高资格，再变更该公司的账号范围。',
   CHANGE_REQUEST_SELF_REVIEW_FORBIDDEN: '申请人与审核人不能是同一人，请由另一位有权限的人员审核。',
   CHANGE_REQUEST_MAKER_REQUIRED: '只有申请人可以提交此草稿。',
   CHANGE_REQUEST_APPROVING_CHECKER_REQUIRED: '只有符合审批规则的批准人员可以应用此申请。',
@@ -34,6 +37,8 @@ const dateText = (value: string) => Number.isFinite(Date.parse(value)) ? new Dat
 
 export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot; roles: string[]; onRefresh: () => void }) {
   const [search, setSearch] = useState(''), [page, setPage] = useState(0)
+  const rawRequestId = new URLSearchParams(window.location.search).get('request_id') ?? ''
+  const linkedRequestId = /^[A-Za-z0-9_.:-]{1,128}$/.test(rawRequestId) ? rawRequestId : ''
   const [selected, setSelected] = useState<string | null>(null)
   const [detail, setDetail] = useState<RequestDetail | null>(null)
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false)
@@ -45,20 +50,22 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
   const retryKey = useRef<{ signature: string; key: string } | null>(null)
   useEffect(() => { mounted.current = true; const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => { mounted.current = false; sequence.current += 1; window.clearInterval(timer) } }, [])
   useEffect(() => {
-    if (selected && !data.approvals.some(item => item.id === selected)) {
+    if (selected && selected !== linkedRequestId && !data.approvals.some(item => item.id === selected)) {
       sequence.current += 1
       setSelected(null); setDetail(null); setConfirmed(false); setLoading(false); setBusy(false); setError(''); setNotice(''); setNeedsReload(false)
     }
-  }, [data.approvals, selected])
-  const nameFor = (id: string) => data.stations.find(item => item.id === id || item.code === id)?.name ?? data.organizations.find(item => item.id === id)?.name ?? data.gateways.find(item => item.id === id || item.code === id)?.name ?? data.sensors.find(item => item.id === id || item.code === id)?.name ?? data.batches.find(item => item.internalId === id || item.id === id)?.name ?? data.identityUsers.find(item => item.id === id)?.name ?? id
-  function renderValue(value: unknown, depth = 0): string {
+  }, [data.approvals, selected, linkedRequestId])
+  const knownNameFor = (id: string) => data.stations.find(item => item.id === id || item.code === id)?.name ?? data.organizations.find(item => item.id === id)?.name ?? data.gateways.find(item => item.id === id || item.code === id)?.name ?? data.sensors.find(item => item.id === id || item.code === id)?.name ?? data.batches.find(item => item.internalId === id || item.id === id)?.name ?? data.identityUsers.find(item => item.id === id)?.name
+  const nameFor = (id: string) => knownNameFor(id) ?? id
+  const displayName = (id: string): ReactNode => knownNameFor(id) ?? (isOpaqueIdentifier(id) ? <Identifier value={id} label="关联编号" /> : id)
+  function renderValue(value: unknown, depth = 0): ReactNode {
     if (depth > 4) return '内容层级较深，请联系管理员核对'
     if (value === null) return '未设置'
-    if (Array.isArray(value)) return value.map(item => renderValue(item, depth + 1)).join('、') || '无'
-    if (typeof value === 'object') return Object.entries(value as Record<string, unknown>).map(([key, item]) => /hash|secret|token|password/i.test(key) ? `${fields[key] ?? '安全关联信息'}：由系统保管` : `${fields[key] ?? `附加字段（${key}）`}：${renderValue(item, depth + 1)}`).join('；')
+    if (Array.isArray(value)) return value.length ? value.map((item, index) => <Fragment key={index}>{index > 0 ? '、' : ''}{renderValue(item, depth + 1)}</Fragment>) : '无'
+    if (typeof value === 'object') return Object.entries(value as Record<string, unknown>).map(([key, item], index) => <Fragment key={key}>{index > 0 ? '；' : ''}{/hash|secret|token|password/i.test(key) ? `${fields[key] ?? '安全关联信息'}：由系统保管` : <>{fields[key] ?? `附加字段（${key}）`}：{renderValue(item, depth + 1)}</>}</Fragment>)
     if (typeof value === 'boolean') return value ? '是' : '否'
     const text = String(value)
-    return statuses[text] ?? rolesText[text] ?? nameFor(text)
+    return ({ REVOKE_ROLE: '撤销选中既有角色（共用范围保留）', REPLACE_SCOPES: '替换账号共用范围（影响全部范围受限角色）' } as Record<string, string>)[text] ?? statuses[text] ?? rolesText[text] ?? displayName(text)
   }
   const sessionError = (reason: unknown) => {
     const code = errorCode(reason)
@@ -83,12 +90,14 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
   const routePrefix = detail?.action === 'sensor.calibrate' ? 'calibration-' : ''
   const canCreate = permission('/change-requests/object/' + routePrefix + 'submit', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'].includes(role)))
   const canReview = permission('/change-requests/object/' + routePrefix + 'reviews', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(role)))
+  useEffect(() => { if (adminApi.mode === 'api' && linkedRequestId) void load(linkedRequestId) }, [linkedRequestId])
+  const linkedIam = detail && selected === linkedRequestId && (detail.action === 'iam.role.assign' && detail.object_type === 'admin_user' || detail.action === 'iam.access.maintain' && detail.object_type === 'admin_user_access')
   const known = detail && Object.hasOwn(actions, detail.action)
   const operation = detail?.status === 'DRAFT' && canCreate ? 'submit' : detail?.status === 'PENDING_REVIEW' && canReview ? 'reviews' : detail?.status === 'APPROVED' && canReview ? 'apply' : null
   const validHash = detail && /^[0-9a-f]{64}$/.test(detail.payload_hash)
   const expired = !detail || !Number.isFinite(Date.parse(detail.expires_at)) || Date.parse(detail.expires_at) <= now
   const farmBatch = detail?.action === 'batch.cancel' && data.batches.some(batch => batch.farmManaged && [batch.id, batch.internalId, batch.name].includes(detail.object_id))
-  const allowed = Boolean(operation && known && validHash && !expired && !needsReload && !(farmBatch && operation === 'apply') && detail && data.approvals.some(item => item.id === detail.request_id) && adminApi.mode === 'api' && data.moduleAvailability.approvals !== false)
+  const allowed = Boolean(operation && known && validHash && !expired && !needsReload && !(farmBatch && operation === 'apply') && detail && (data.approvals.some(item => item.id === detail.request_id) || linkedIam) && adminApi.mode === 'api' && data.moduleAvailability.approvals !== false)
   const label = operation === 'submit' ? '提交审批' : operation === 'reviews' ? '提交审核决定' : '应用已批准申请'
   async function mutate() {
     if (!detail || !operation || !allowed || !confirmed || lock.current) return
@@ -103,7 +112,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       await adminApi.mutate(`/change-requests/${encodeURIComponent(current.request_id)}/${routePrefix}${route}`, 'POST', payload, { idempotencyKey: retryKey.current.key })
       if (!mounted.current || ticket !== sequence.current) return
       succeeded = true; retryKey.current = null
-      setNotice(route === 'submit' ? '申请已提交审批，尚未生效。' : route === 'reviews' ? '审核决定已记录，最终状态以申请详情为准。' : '申请已应用。设备是否在线仍需实际通信验证。')
+      setNotice(route === 'submit' ? '申请已提交审批，尚未生效。' : route === 'reviews' ? '审核决定已记录，最终状态以申请详情为准。' : detail.action === 'iam.access.maintain' ? '账号访问维护已生效，原登录会话已结束。' : detail.action === 'iam.role.assign' ? '后台角色授权已生效。' : '申请已应用。设备是否在线仍需实际通信验证。')
       setDetail(null); setConfirmed(false)
       onRefresh()
     } catch (reason) {
@@ -120,12 +129,12 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       if (mounted.current && ticket === sequence.current) { setBusy(false); if (succeeded) void load(current.request_id) }
     }
   }
-  const filtered = data.approvals.filter(item => `${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
+  const filtered = data.approvals.filter(item => `${item.id} ${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), activePage = Math.min(page, pages - 1)
   return <section className="workspace-block"><div className="section-heading"><div><h1>待审批</h1></div></div>
     {notice && <p role="status">{notice}</p>}
     <label>搜索申请<input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></label>
-    <div className="table-frame" tabIndex={0} aria-label="审批列表"><table><thead><tr><th>申请</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead><tbody>{filtered.slice(activePage * 20, (activePage + 1) * 20).map(item => <tr key={item.id}><td data-label="申请">{actions[item.action ?? item.type] ?? '其他变更申请'}</td><td data-label="对象">{nameFor(item.objectId ?? item.target)}</td><td data-label="申请人">{nameFor(item.applicant)}</td><td data-label="状态">{statuses[item.rawStatus ?? ''] ?? '状态待核验'}</td><td data-label="操作"><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</button></td></tr>)}</tbody></table></div>
+    <div className="table-frame" tabIndex={0} aria-label="审批列表"><table><thead><tr><th>申请</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead><tbody>{filtered.slice(activePage * 20, (activePage + 1) * 20).map(item => <tr key={item.id}><td data-label="申请">{actions[item.action ?? item.type] ?? '其他变更申请'}</td><td data-label="对象">{displayName(item.objectId ?? item.target)}</td><td data-label="申请人">{displayName(item.applicant)}</td><td data-label="状态">{statuses[item.rawStatus ?? ''] ?? '状态待核验'}</td><td data-label="操作"><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</button></td></tr>)}</tbody></table></div>
     {!filtered.length && <p>当前筛选范围没有申请。</p>}
     {adminApi.mode !== 'api' && <p>离线演示仅展示申请列表，不能执行审批。</p>}
     {pages > 1 && <nav aria-label="审批列表分页"><button className="secondary" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}>上一页</button><span>第{activePage + 1}/{pages}页，共{filtered.length}条</span><button className="secondary" disabled={activePage + 1 === pages} onClick={() => setPage(activePage + 1)}>下一页</button></nav>}
@@ -133,11 +142,11 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       {loading && <p role="status">正在读取申请详情…</p>}{error && <p role="alert">{error}</p>}
       {needsReload && <p role="status">上次操作结果尚未确认。审核决定已锁定，请先重新读取详情核验状态，再决定下一步。</p>}
       <button className="secondary" disabled={busy || loading} onClick={() => { void load(selected) }}>重新读取详情</button>
-      {detail && <><dl><dt>变更类型</dt><dd>{actions[detail.action] ?? '未知变更类型'}</dd><dt>业务对象</dt><dd>{nameFor(detail.object_id)}</dd><dt>申请人</dt><dd>{nameFor(detail.created_by)}</dd><dt>当前状态</dt><dd>{statuses[detail.status] ?? '状态待核验'}</dd><dt>有效期至（浏览器本地时间）</dt><dd>{dateText(detail.expires_at)}</dd></dl>
+      {detail && <><dl><dt>变更类型</dt><dd>{actions[detail.action] ?? '未知变更类型'}</dd><dt>业务对象</dt><dd>{displayName(detail.object_id)}</dd><dt>申请人</dt><dd>{displayName(detail.created_by)}</dd><dt>当前状态</dt><dd>{statuses[detail.status] ?? '状态待核验'}</dd><dt>有效期至（浏览器本地时间）</dt><dd>{dateText(detail.expires_at)}</dd></dl>
       {detail.action === 'sensor.calibrate' && (detail.payload.parameters as { calibration_archive?: boolean } | undefined)?.calibration_archive === true &&
         <a className="secondary" href={`/api/iot/admin/v1/change-requests/${encodeURIComponent(detail.request_id)}/calibration-evidence`} download>下载标定原件</a>}
       <h3>{detail.status === 'DRAFT' ? '待提交内容' : '冻结申请内容'}</h3><dl>{Object.entries(detail.payload).map(([key, value]) => <div key={key}><dt>{/hash|secret|token|password/i.test(key) ? '安全校验关联' : fields[key] ?? `附加字段（${key}）`}</dt><dd>{/hash|secret|token|password/i.test(key) ? '由系统保管并核验，无需填写' : renderValue(value)}</dd></div>)}</dl>
-      {detail.reviews && detail.reviews.length > 0 && <><h3>已记录审核</h3><ul>{detail.reviews.map((review, index) => <li key={index}>{nameFor(review.reviewer_id ?? '人员待核验')}：{statuses[review.decision ?? ''] ?? '决定待核验'}，{dateText(review.reviewed_at ?? '')}</li>)}</ul></>}
+      {detail.reviews && detail.reviews.length > 0 && <><h3>已记录审核</h3><ul>{detail.reviews.map((review, index) => <li key={index}>{displayName(review.reviewer_id ?? '人员待核验')}：{statuses[review.decision ?? ''] ?? '决定待核验'}，{dateText(review.reviewed_at ?? '')}</li>)}</ul></>}
       {!validHash && <p role="alert">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
       {expired && <p role="status">申请已过期或有效期未获取，不能操作。</p>}
       {!known && <p role="status">此变更类型暂不支持在本页面处理。</p>}

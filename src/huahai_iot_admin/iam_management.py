@@ -453,6 +453,10 @@ class IamManagementMemoryMixin:
 
         return self._write(command, operation)
 
+    def create_user_access_change_request(self, user_id, **kwargs):
+        from .access_maintenance import create_memory_request
+        return create_memory_request(self, user_id, **kwargs)
+
     def create_user_role_change_request(
         self,
         user_id: str,
@@ -566,7 +570,10 @@ class IamManagementMemoryMixin:
 
         return self._write(command, operation)
 
-    def _assert_iam_binding(self, item: ChangeRequestRecord) -> tuple[AdminUser, SystemRole, frozenset[str]]:
+    def _assert_iam_binding(self, item: ChangeRequestRecord, *, at: datetime | None = None) -> tuple[AdminUser, SystemRole, frozenset[str]]:
+        if item.action == 'iam.access.maintain' or 'operation' in item.payload:
+            from .access_maintenance import assert_binding
+            return assert_binding(self, item, at)
         target = self._users.get(item.object_id)
         if target is None:
             raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The user was not found.")
@@ -594,7 +601,7 @@ class IamManagementMemoryMixin:
     ) -> WriteResult:
         def operation() -> ChangeRequestRecord:
             item = self._change_requests.get(request_id)
-            if item is None or item.action != "iam.role.assign":
+            if item is None or item.action not in {"iam.role.assign", "iam.access.maintain"}:
                 raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The request was not found.")
             if item.created_by != actor_id:
                 raise MetadataRepositoryError(
@@ -604,7 +611,7 @@ class IamManagementMemoryMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_STATE_CONFLICT", "The request cannot be submitted."
                 )
-            _target, role, organizations = self._assert_iam_binding(item)
+            _target, role, organizations = self._assert_iam_binding(item, at=at)
             stations = frozenset(str(value) for value in item.payload.get("station_ids", []))
             valid_until = (
                 datetime.fromisoformat(str(item.payload["valid_until"]))
@@ -636,7 +643,7 @@ class IamManagementMemoryMixin:
     ) -> WriteResult:
         def operation() -> ChangeRequestRecord:
             item = self._change_requests.get(request_id)
-            if item is None or item.action != "iam.role.assign":
+            if item is None or item.action not in {"iam.role.assign", "iam.access.maintain"}:
                 raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The request was not found.")
             if item.status is not ChangeRequestStatus.PENDING_REVIEW or item.expires_at <= at:
                 raise MetadataRepositoryError(
@@ -650,7 +657,7 @@ class IamManagementMemoryMixin:
                 raise MetadataRepositoryError(
                     409, "CHANGE_REQUEST_HASH_MISMATCH", "The frozen request binding differs."
                 )
-            _target, role, organizations = self._assert_iam_binding(item)
+            _target, role, organizations = self._assert_iam_binding(item, at=at)
             stations = frozenset(str(value) for value in item.payload.get("station_ids", []))
             valid_until = (
                 datetime.fromisoformat(str(item.payload["valid_until"]))
@@ -697,9 +704,14 @@ class IamManagementMemoryMixin:
         at: datetime,
         command: WriteCommand,
     ) -> WriteResult:
+        existing = self._change_requests.get(request_id)
+        if existing is not None and (existing.action == 'iam.access.maintain' or 'operation' in existing.payload):
+            from .access_maintenance import apply_memory_request
+            return apply_memory_request(self, existing, actor_id=actor_id,
+                supplied_payload_hash=supplied_payload_hash, at=at, command=command)
         def operation() -> tuple[ChangeRequestRecord, ManagedUserRecord]:
             item = self._change_requests.get(request_id)
-            if item is None or item.action != "iam.role.assign":
+            if item is None or item.action not in {"iam.role.assign", "iam.access.maintain"}:
                 raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The request was not found.")
             if item.status is ChangeRequestStatus.APPLIED:
                 raise MetadataRepositoryError(
@@ -717,7 +729,7 @@ class IamManagementMemoryMixin:
                 raise MetadataRepositoryError(
                     403, "CHANGE_REQUEST_APPROVING_CHECKER_REQUIRED", "The approving checker must apply."
                 )
-            target, role, organizations = self._assert_iam_binding(item)
+            target, role, organizations = self._assert_iam_binding(item, at=at)
             phone_guard = getattr(self, "_phone_role_apply_guard", None)
             if (phone_guard is not None and not phone_guard(item.request_id)) or (
                 target.login_name.startswith("sms_") and phone_guard is None

@@ -6,19 +6,19 @@ import asyncio
 import base64
 import binascii
 import hmac
+import re
 import secrets
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
-from itertools import islice
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -198,6 +198,17 @@ class UserRoleRequest(StrictRequest):
     expires_at: datetime | None = None
 
 
+class UserAccessRequest(StrictRequest):
+    operation: Literal['REVOKE_ROLE', 'REPLACE_SCOPES']
+    role_code: SystemRole | None = None
+    organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+    station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+    valid_until: AwareDatetime | None = None
+    reason: str = Field(min_length=1, max_length=1024)
+    base_version: int = Field(strict=True, ge=1)
+    expires_at: AwareDatetime | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class Principal:
     user: AdminUser
@@ -219,7 +230,6 @@ def _cursor_page(
     key: Callable[[Any], str],
     cursor: str | None,
     limit: int,
-    include: Callable[[Any], bool] | None = None,
 ) -> tuple[list[Any], str | None]:
     after = ""
     if cursor:
@@ -228,10 +238,7 @@ def _cursor_page(
             after = base64.urlsafe_b64decode(cursor + padding).decode("utf-8")
         except (ValueError, UnicodeDecodeError, binascii.Error) as exc:
             raise AdminApiError(422, "CURSOR_INVALID", "The pagination cursor is invalid.") from exc
-    eligible = list(islice(
-        (item for item in items if key(item) > after and (include is None or include(item))),
-        limit + 1,
-    ))
+    eligible = [item for item in items if key(item) > after]
     page = eligible[:limit]
     if len(eligible) <= limit or not page:
         return page, None
@@ -456,8 +463,24 @@ def create_admin_app(
     async def trace_and_origin_boundary(request: Request, call_next):
         request.state.trace_id = uuid.uuid4().hex
 
+        trace_history = (
+            request.headers.get("X-Huahai-History-Trace") == "1"
+            and request.url.path.startswith((API_PREFIX + "/", "/api/iot/farm/v1/"))
+            and (request.method == "GET" or (
+                request.method == "POST" and request.url.path in {
+                    f"{API_PREFIX}/auth/session/bootstrap", "/api/iot/farm/v1/auth/company-context",
+                }
+            ))
+        )
+        if trace_history:
+            from time import perf_counter
+
+            started = perf_counter()
+
         def secure_admin_response(response: Response) -> Response:
             response.headers["X-Trace-Id"] = request.state.trace_id
+            if trace_history:
+                response.headers["Server-Timing"] = f"app;dur={(perf_counter() - started) * 1000:.1f}"
             if request.url.path.startswith(API_PREFIX):
                 response.headers["Cache-Control"] = "no-store"
                 response.headers["Pragma"] = "no-cache"
@@ -513,7 +536,33 @@ def create_admin_app(
                 reason_code=exc.reason_code,
                 target_hint=request.url.path,
             )
+        match = re.fullmatch(API_PREFIX + r"/users/([^/]+)/(roles|access-changes)", request.url.path)
+        if exc.status_code == 409 and exc.reason_code == "IDEMPOTENCY_KEY_REUSED" and match:
+            response = _error_response(request, 409, exc.reason_code, "该操作编号已有持久化原记录，请先核对原结果；不会按当前输入再次创建申请。")
+            kind = "role-grant" if match[2] == "roles" else "access-maintenance"
+            response.headers["X-Command-Result-Path"] = API_PREFIX + "/users/" + quote(match[1], safe="") + "/command-results/" + kind
+            return response
         return _error_response(request, exc.status_code, exc.reason_code, exc.message)
+
+    @app.exception_handler(MetadataRepositoryError)
+    async def metadata_error_handler(request: Request, exc: MetadataRepositoryError):
+        if not getattr(request.state, "failure_audited", False):
+            record_event(
+                request,
+                action="request.metadata",
+                result="CONFLICT" if exc.status_code == 409 else "FAILED" if exc.status_code >= 500 else "DENIED",
+                reason_code=exc.reason_code,
+                target_hint=request.url.path,
+            )
+        message = {
+            401: "登录状态已失效，请重新登录。",
+            403: "当前账号无权访问此资源。",
+            404: "资源不存在或当前不可访问。",
+            409: "资料或状态已变化，请重新读取后核对。",
+            422: "请求参数未通过校验，请检查后重试。",
+            503: "服务暂不可用，请稍后核对当前状态。",
+        }.get(exc.status_code, "操作未能完成，请核对当前状态。")
+        return _error_response(request, exc.status_code, exc.reason_code, message)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, _exc: RequestValidationError):
@@ -729,12 +778,14 @@ def create_admin_app(
                     effective_user(principal.user, clock()), permission.code, organization_id,
                     surface=permission.surface,
                 )
+                function_permission_service.require(principal.user,
+                    "surface.screen.access" if permission.surface == "SCREEN" else "surface.backend.access",
+                    organization_id, surface=permission.surface)
                 contexts = [state, *state.get("organization_permissions", [])]
                 request.state.function_permission_granted = any(
-                    permission.code in context.get("effective_permissions", []) and (
-                        context.get("is_company_permission_owner") is True or any(
-                            item["permission_code"] == permission.code and item["allowed"]
-                            for item in context.get("grants", []))) for context in contexts
+                    permission.code in context.get("effective_permissions", []) and any(
+                        item["permission_code"] == permission.code and item["allowed"]
+                        for item in context.get("grants", [])) for context in contexts
                 )
                 request.state.function_permission_code = permission.code
                 request.state.function_permission_context = (
@@ -805,7 +856,7 @@ def create_admin_app(
     def can_access_organization(user: AdminUser, organization_id: str) -> bool:
         from .permission_context import permits_resource
 
-        return (user.has_global_read_scope or organization_id in user.organization_scopes) and permits_resource(user, organization_id)
+        return permits_resource(user, organization_id) and (user.has_global_read_scope or organization_id in user.organization_scopes)
 
     def can_access_station(user: AdminUser, station: StationRecord) -> bool:
         from .permission_context import has_company_full_access, pond_station_access
@@ -1548,13 +1599,21 @@ def create_admin_app(
         request: Request,
         principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),
-        cursor: str | None = Query(default=None, max_length=256),
+        cursor: str | None = Query(default=None, max_length=8192),
         organization_id: str | None = Query(default=None, max_length=128),
         status: Annotated[UserStatus | None, Query()] = None,
+        q: str | None = Query(default=None, max_length=200),
+        role_code: str | None = None,
+        sort: str | None = None,
     ):
         require_iam_admin(request, principal, action="iam.user.read")
         if organization_id and not can_access_organization(principal.user, organization_id):
             deny_scope(request, principal, organization_id=organization_id)
+        if any(value is not None for value in (q, role_code, sort)):
+            from .directory_queries import query
+            return _success(request, run_iam(lambda: query(repo, principal.user, "users", q=q,
+                status=status.value if status else None, role_code=role_code, organization_id=organization_id,
+                sort=sort or "name", limit=limit, cursor=cursor)))
         after_user_id: str | None = None
         if cursor:
             try:
@@ -1685,13 +1744,43 @@ def create_admin_app(
         response.headers["ETag"] = f'"{result.value.version}"'
         return response
 
+    @app.get(f"{API_PREFIX}/users/{{user_id}}/command-results/{{kind}}")
+    def user_command_result(user_id: str, kind: Literal["role-grant", "access-maintenance"], request: Request, principal=authenticated_dependency):
+        require_iam_admin(request, principal, action="iam.role.assign")
+        if not principal.session.mfa_assurance:
+            raise AdminApiError(403, "AUTH_MFA_REQUIRED", "请完成原安全身份验证后核对申请。")
+        from .user_command_results import read
+        return _success(request, run_iam(lambda: read(repo, principal.user.user_id, user_id, kind, idempotency_hash(request), clock())))
+
+    @app.post(f"{API_PREFIX}/users/{{user_id}}/access-changes")
+    async def request_user_access_change(user_id: str, request: Request, payload: UserAccessRequest, principal=write_dependency):
+        require_iam_admin(request, principal, action='iam.role.assign')
+        if (payload.operation == 'REVOKE_ROLE' and (payload.role_code is None or payload.organization_ids or payload.station_ids or payload.valid_until is not None)
+            or payload.operation == 'REPLACE_SCOPES' and payload.role_code is not None):
+            raise AdminApiError(422, 'REQUEST_INVALID', '角色撤销与账号共用范围调整必须分开提交。')
+        safe_body = {**payload.model_dump(mode='json'),
+            'organization_ids': sorted(payload.organization_ids), 'station_ids': sorted(payload.station_ids)}
+        result = run_iam(lambda: repo.create_user_access_change_request(user_id, actor_id=principal.user.user_id,
+            operation=payload.operation, role=payload.role_code, organization_ids=payload.organization_ids,
+            station_ids=payload.station_ids, valid_until=payload.valid_until, reason=payload.reason,
+            base_version=payload.base_version, expires_at=payload.expires_at or clock()+timedelta(hours=1),
+            command=iam_command(request, principal, route_key='iam.access.maintain', safe_body=safe_body,
+                reason_code='IAM_ACCESS_MAINTENANCE_REQUEST_CREATED', target_hint=user_id, idempotent=True)))
+        from .phase2 import _change_request_json
+        response = _success(request, _change_request_json(result.value), status_code=201)
+        response.headers['ETag'] = f'"{result.value.version}"'
+        if result.replayed:
+            response.headers['Idempotency-Replayed'] = 'true'
+        return response
+
     @app.post(f"{API_PREFIX}/users/{{user_id}}/roles")
     async def request_user_role(
         user_id: str, request: Request, payload: UserRoleRequest, principal=write_dependency
     ):
         require_iam_admin(request, principal, action="iam.role.assign")
         expires_at = payload.expires_at or (clock() + timedelta(hours=1))
-        safe_body = payload.model_dump(mode="json")
+        safe_body = {**payload.model_dump(mode="json"),
+            "organization_ids": sorted(payload.organization_ids), "station_ids": sorted(payload.station_ids)}
         result = run_iam(
             lambda: repo.create_user_role_change_request(
                 user_id,
@@ -1779,16 +1868,27 @@ def create_admin_app(
         request: Request,
         principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),
-        cursor: str | None = Query(default=None, max_length=256),
+        cursor: str | None = Query(default=None, max_length=8192),
         status: Annotated[OrganizationStatus | None, Query()] = None,
+        management_summary: bool = False,
+        q: str | None = Query(default=None, max_length=200),
+        sort: str | None = None,
     ):
+        if management_summary:
+            from .directory_queries import query
+            return _success(request, run_iam(lambda: query(repo, principal.user, "companies",
+                q=q, status=status.value if status else None, sort=sort or "name", limit=limit, cursor=cursor)))
+        visible = [
+            item
+            for item in repo.list_organizations()
+            if can_access_organization(principal.user, item.organization_id)
+            and (status is None or item.status == status)
+        ]
         page, next_cursor = _cursor_page(
-            repo.list_organizations(),
+            visible,
             key=lambda item: item.organization_id,
             cursor=cursor,
             limit=limit,
-            include=lambda item: (status is None or item.status == status)
-            and can_access_organization(principal.user, item.organization_id),
         )
         return _page_success(request, [_organization_json(item) for item in page], next_cursor)
 
@@ -1814,26 +1914,20 @@ def create_admin_app(
         cursor: str | None = Query(default=None, max_length=256),
         status: Annotated[StationStatus | None, Query()] = None,
     ):
-        user = principal.user
-        if organization_id and not can_access_organization(user, organization_id):
+        if organization_id and not can_access_organization(principal.user, organization_id):
             deny_scope(request, principal, organization_id=organization_id)
-        organization_ids = None if user.has_global_read_scope else tuple(sorted(user.organization_scopes))
-        if organization_id is not None:
-            organization_ids = (organization_id,)
-        scoped_directory = getattr(repo, "list_stations_for_organizations", None)
-        stations = (
-            scoped_directory(organization_ids)
-            if organization_ids is not None and scoped_directory is not None
-            else repo.list_stations()
-        )
+        visible = [
+            item
+            for item in repo.list_stations()
+            if (organization_id is None or item.organization_id == organization_id)
+            and (status is None or item.status == status)
+            and can_access_station(principal.user, item)
+        ]
         page, next_cursor = _cursor_page(
-            stations,
+            visible,
             key=lambda item: item.station_id,
             cursor=cursor,
             limit=limit,
-            include=lambda item: (organization_id is None or item.organization_id == organization_id)
-            and (status is None or item.status == status)
-            and can_access_station(user, item),
         )
         return _page_success(request, [_station_json(item) for item in page], next_cursor)
 
@@ -1911,15 +2005,6 @@ def create_admin_app(
         limit: int = Query(default=50, ge=1, le=200),
     ):
         require_global_auditor(request, principal)
-        from .permission_context import has_company_full_access
-
-        company_access = {}
-
-        def full_company_access(organization_id):
-            if organization_id not in company_access:
-                company_access[organization_id] = has_company_full_access(principal.user, organization_id)
-            return company_access[organization_id]
-
         events = [
             event
             for event in repo.list_audit_events()
@@ -1928,8 +2013,7 @@ def create_admin_app(
             and (
                 (event.organization_id is None and principal.user.has_global_read_scope)
                 or (event.organization_id is not None and can_access_organization(principal.user, event.organization_id)
-                    and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes
-                         or full_company_access(event.organization_id)))
+                    and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes))
             )
         ][:limit]
         return _success(

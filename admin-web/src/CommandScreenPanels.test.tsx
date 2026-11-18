@@ -106,3 +106,34 @@ it('按实际探头筛选同名指标，换探头重置分页并保留采样来�
  expect(select).toHaveValue('')
  expect(screen.getByText('7 项读数')).toBeVisible()
 })
+
+it('传感器读数每卡可见采样时间和年龄，未知及未来时刻不会假装实时正常',()=>{
+ const now=Date.parse('2026-11-13T08:00:00+08:00'),clock=vi.spyOn(Date,'now').mockReturnValue(now)
+ try{
+  const observations=[{gateway_id:'g',channel_id:'old',metric_code:41201,value:22.6,quality:'GOOD',observed_at:'2026-11-13T07:40:00+08:00'},{gateway_id:'g',channel_id:'unknown',metric_code:41202,value:7.2,quality:'GOOD',observed_at:null},{gateway_id:'g',channel_id:'future',metric_code:41204,value:100,quality:'GOOD',observed_at:'2026-11-13T08:01:00+08:00'}]
+  render(<ScreenSensorOverview observations={observations} channels={[]} metrics={[]} message="" onDetails={vi.fn()}/>)
+  expect(screen.getByRole('heading',{name:'传感器最近读数'})).toBeVisible()
+  const cards=['old','unknown','future'].map(id=>screen.getByRole('button',{name:new RegExp(id)}))
+  expect(cards[0]).toHaveTextContent('采样 07:40:00');expect(cards[0]).toHaveTextContent('距今20分0秒');expect(cards[0]).not.toHaveTextContent('时效未核')
+  expect(cards[1]).toHaveTextContent('采样时间待核验');expect(cards[1]).toHaveTextContent('距今未知')
+  expect(cards[2]).toHaveTextContent('采样 08:01:00');expect(cards[2]).toHaveTextContent('时间超前1分0秒');expect(cards[2]).toHaveTextContent('时间待核验')
+  expect(cards[0]).toHaveTextContent('样本质量良好')
+ }finally{clock.mockRestore()}
+})
+
+it.each([
+ ['测试1号塘','基地 · 测试1号塘 · 溶氧中断','基地 · 测试1号塘 · 溶氧中断'],
+ ['基地 · 测试1号塘','基地 / 测试1号塘 / 溶氧中断','基地 / 测试1号塘 / 溶氧中断'],
+ ['1塘','11塘 · 溶氧中断','1塘 · 11塘 · 溶氧中断'],
+ ['35号塘','溶氧中断','35号塘 · 溶氧中断'],
+])('预警标题按完整位置分段去重且不吞其他塘：%s', (location_label,title,expected)=>{
+ const row={alert_id:'event',location_label,title,severity:'CRITICAL'},before=JSON.stringify(row)
+ render(<ScreenAlertOverview snapshot={{alerts:[]}} water={null} readError="" unavailable="" otherAlerts={{items:[row],available:true,message:'',hasMore:false}} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('heading',{name:expected})).toBeVisible();expect(screen.getByText('其他塘紧急 · 优先')).toBeVisible();expect(JSON.stringify(row)).toBe(before)
+})
+it('两行指标名称保留完整可访问文本与真实数值',()=>{
+ const name='总溶解固体（TDS）（地址20）'
+ render(<ScreenSensorOverview observations={[{gateway_id:'g',channel_id:'tds',metric_code:41211,value:4737,observed_at:'2026-11-13T07:32:47+08:00',quality:'GOOD'}]} channels={[{gateway_id:'g',channel_id:'tds',name,point_name:'测试1号塘'}]} metrics={[]} message="" onDetails={vi.fn()}/>)
+ const button=screen.getByRole('button',{name:'查看 测试1号塘 '+name+' 趋势'})
+ expect(button.querySelector(':scope > span')).toHaveAttribute('title',name);expect(button).toHaveTextContent('4737');expect(button.querySelector(':scope > span')).toHaveTextContent(name)
+})

@@ -1,0 +1,212 @@
+"""成员范围与功能授权共享实现；原独立命令与审批事务复用相同校验和审计。"""
+
+from psycopg.types.json import Jsonb
+
+from . import member_lifecycle
+from .repository import fail
+
+
+def permissions(tx, membership_id):
+    tx.require("members.permission_manage")
+    from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
+
+    member = tx.one(
+        "SELECT * FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
+        (tx.org, membership_id),
+    )
+    if not member:
+        fail()
+    grants = tx.all(
+        """SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE
+organization_id=%s AND membership_id=%s ORDER BY permission_code""",
+        (tx.org, membership_id),
+    )
+    allowed = baseline(member["role_code"])
+    for grant in grants:
+        if grant["permission_code"] in OWNER_ONLY:
+            continue
+        if grant["allowed"]:
+            allowed.add(grant["permission_code"])
+        else:
+            allowed.discard(grant["permission_code"])
+    if tx.one("SELECT to_regprocedure('farm.current_company_member_is_permission_owner(uuid)') AS fn")[
+        "fn"
+    ]:
+        owner = bool(
+            tx.one(
+                "SELECT farm.current_company_member_is_permission_owner(%s) AS allowed", (membership_id,)
+            )["allowed"]
+        )
+    else:
+        owner = str(member["user_id"]) == str(tx.actor) and tx.is_company_permission_owner()
+    if owner:
+        allowed.update(PERMISSION_CODES)
+    else:
+        allowed.difference_update(OWNER_ONLY)
+    return {
+        "membership_id": membership_id,
+        "version": member["version"],
+        "grants": grants,
+        "effective_permissions": sorted(allowed),
+        "is_company_permission_owner": owner,
+    }
+
+
+def replace_scopes(tx, membership_id, body):
+    tx.require("members.scope_manage")
+    tx.admin()
+    prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+    member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
+    member = tx.one(
+        """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
+    membership_id=%s AND version=%s RETURNING *""",
+        (tx.org, membership_id, body.expected_version),
+    )
+    if not member:
+        fail("VERSION_CONFLICT", "成员范围已有新版本", 409)
+    current, keep, new = plan_scopes(tx, membership_id, body.scopes, lock=True)
+    tx.execute(
+        "UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from) WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND NOT(scope_id=ANY(%s::uuid[]))",
+        (tx.org, membership_id, keep),
+    )
+    for values in new:
+        tx.insert(
+            "member_scopes",
+            {
+                "organization_id": tx.org,
+                "membership_id": membership_id,
+                "granted_by": tx.actor,
+                **values,
+            },
+        )
+    pond_changed = any(resource_key(scope)[0] != "warehouse" for scope in new) or any(
+        scope["scope_id"] not in keep and resource_key(scope)[0] != "warehouse"
+        for scope in current
+    )
+    if member["scope_mode"] == "SCOPED" and pond_changed:
+        tx.execute(
+            """UPDATE farm.company_memberships SET pond_scope_confirmed_at=now()
+            WHERE organization_id=%s AND membership_id=%s""",
+            (tx.org, membership_id),
+        )
+    return {
+        "membership_id": membership_id,
+        "version": member["version"],
+        "applied_scopes": [
+            scope.model_dump(mode="json", exclude_unset=True) for scope in body.scopes
+        ],
+        "scopes": tx.all(
+            "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)",
+            (tx.org, membership_id),
+        ),
+    }
+
+
+def replace_permissions(tx, membership_id, body):
+    tx.require("members.permission_manage")
+    if not tx.is_company_permission_owner():
+        fail("SCOPE_FORBIDDEN", "仅本公司最高权限负责人可管理成员功能权限", 403)
+    prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+    member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
+    previous = permissions(tx, membership_id)
+    member = tx.one(
+        """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
+    membership_id=%s AND version=%s RETURNING *""",
+        (tx.org, membership_id, body.expected_version),
+    )
+    if not member:
+        fail("VERSION_CONFLICT", "成员权限已有新版本", 409)
+    from .permissions import OWNER_ONLY
+
+    if any(grant.permission_code in OWNER_ONLY for grant in body.grants):
+        fail(
+            "VALIDATION_FAILED",
+            "最高权限管理资格由中央公司负责人绑定决定，不能用普通功能授权转授或取消",
+            422,
+        )
+    tx.execute(
+        "DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
+        (tx.org, membership_id),
+    )
+    grants = [g.model_dump() for g in body.grants]
+    for grant in grants:
+        tx.insert(
+            "member_permission_overrides",
+            {
+                "organization_id": tx.org,
+                "membership_id": membership_id,
+                "updated_by": tx.actor,
+                **grant,
+            },
+        )
+    tx.insert(
+        "member_permission_audits",
+        {
+            "organization_id": tx.org,
+            "membership_id": membership_id,
+            "actor_id": tx.actor,
+            "member_version": member["version"],
+            "previous_grants": Jsonb(previous["grants"]),
+            "new_grants": Jsonb(grants),
+        },
+    )
+    return permissions(tx, membership_id)
+
+
+def resource_key(value):
+    return next((kind, str(value[kind + "_id"])) for kind in ["station", "group", "unit", "warehouse"] if value.get(kind + "_id"))
+
+
+def plan_scopes(tx, membership_id, scopes, *, lock=False):
+    current = tx.all(
+        "SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now()) AND (valid_until IS NULL OR valid_until>valid_from)" + (" FOR UPDATE" if lock else ""),
+        (tx.org, membership_id),
+    )
+
+    existing = {}
+    for value in current:
+        existing.setdefault(resource_key(value), []).append(value)
+    keep = []
+    new = []
+    for scope in scopes:
+        values = scope.model_dump()
+        kind, identifier = resource_key(values)
+        table = {
+            "station": "iot.stations",
+            "group": "farm.management_groups",
+            "unit": "farm.production_units",
+            "warehouse": "farm.warehouses",
+        }[kind]
+        if not tx.one(
+            f"SELECT 1 FROM {table} WHERE organization_id=%s AND {kind}_id=%s",
+            (tx.org, identifier),
+        ):
+            fail()
+        previous = existing.get((kind, identifier), [])
+        if len(previous) > 1 and not ({"valid_from", "valid_until"} & scope.model_fields_set):
+            fail("VERSION_CONFLICT", "同一资源存在多段授权计划，请逐项核对时间后保存", 409)
+        if len(previous) == 1 and not ({"valid_from", "valid_until"} & scope.model_fields_set):
+            keep.append(previous[0]["scope_id"])
+            continue
+        if "valid_from" not in scope.model_fields_set and previous:
+            values["valid_from"] = previous[0]["valid_from"]
+        unchanged = next(
+            (
+                old
+                for old in previous
+                if old["valid_from"] == values["valid_from"]
+                and old["valid_until"] == values["valid_until"]
+            ),
+            None,
+        )
+        if unchanged:
+            keep.append(unchanged["scope_id"])
+            continue
+        if values["valid_from"] is None:
+            values.pop("valid_from")
+        if values.get("valid_until") is not None:
+            effective_from = values.get("valid_from") or tx.one("SELECT now() AS at")["at"]
+            if values["valid_until"] <= effective_from:
+                fail("VALIDATION_FAILED", "授权结束时间必须晚于实际生效时间", 422)
+        new.append(values)
+    return current, keep, new

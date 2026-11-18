@@ -7,8 +7,6 @@ import psycopg
 from huahai_iot_farm import history_projection
 from huahai_iot_farm.repository import fail
 
-from .farm_read import _point_key, _point_name, current_point_names
-
 
 def _run(service, user, station, unit_id, operation):
     linked = service.repository.linked_actor(user.user_id)
@@ -73,7 +71,7 @@ def read(
         ]
 
     def query(tx):
-        if not latest:
+        if not latest and str(unit_id) == history_projection.TRIAL_UNIT_ID:
             pagination = {"page": (after, limit, synthetic)} if limit is not None else {}
             result = history_projection.read_series(
                 tx, unit_id, metric, since_ms, until_ms, gateway=gateway, channel=channel,
@@ -102,26 +100,7 @@ def read(
         )["items"]
         if not latest:
             return {"state": "READY", "items": values}
-        rows = visible_rows(values)
-        candidates = [
-            row for row in rows
-            if _point_key(row.get("point_id"))
-            and _point_key((row.get("original") or {}).get("point_id", row.get("point_id")))
-            == _point_key(row.get("point_id"))
-        ]
-        if not candidates:
-            return rows
-        names = current_point_names(
-            tx.connection, station.organization_id, station.station_id, unit_id, candidates,
-        )
-        for row in candidates:
-            if not _point_name(row.get("point_name")):
-                name = _point_name((row.get("original") or {}).get("point_name")) or names.get(
-                    _point_key(row.get("point_id"))
-                )
-                if name:
-                    row["point_name"] = name
-        return rows
+        return visible_rows(values)
 
     result = _run(service, user, station, unit_id, query)
     if latest:
@@ -133,12 +112,13 @@ def channels(service, user, station, unit_id, *, since, until):
     params = (unit_id, milliseconds(since), milliseconds(until))
 
     def query(tx):
-        result = history_projection.read_catalog(tx, *params)
-        if result.get("reason_code") == "HISTORY_INDEX_NOT_INSTALLED":
-            return {"state": "READY", "items": tx.one(
-                "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", params,
-            )["items"]}
-        return result
+        if str(unit_id) == history_projection.TRIAL_UNIT_ID:
+            result = history_projection.read_catalog(tx, *params)
+            if result.get("reason_code") != "HISTORY_INDEX_NOT_INSTALLED":
+                return result
+        return {"state": "READY", "items": tx.one(
+            "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", params,
+        )["items"]}
 
     # 先提交可能排入的派生任务，再将未就绪状态反馈给页面。
     values = history_projection.complete_items(_run(service, user, station, unit_id, query))

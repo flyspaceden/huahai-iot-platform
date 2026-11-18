@@ -1,3 +1,5 @@
+import {abbreviateIdentifier} from './identifierText'
+import Identifier from './Identifier'
 import { baseSampleTime, sampleInstant, useBaseBusinessTimezone } from './baseSampleTime'
 import { uiError } from './uiError'
 import { useAdminPond,useInstallationApi,usePondApi,pondAccessEnded,pondContextError } from './AdminPondContext'
@@ -169,7 +171,7 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
       <div className="collection-heading"><h2>已配置传感器与测点</h2></div>
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>总线 / 地址</th><th>采样周期</th><th>指标与最近入库</th><th>操作</th></tr></thead><tbody>{configuration?.devices.map(device => <tr key={device.asset_id}>
         <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? (detailsLoading ? '型号资料读取中…' : device.template.template_id)} · 版本{device.template.version}</small></td>
-        <td>{device.bus_id} / {device.modbus_address}</td><td>{device.enabled ? `${device.interval_seconds} 秒` : '目标已停用'}</td>
+        <td><Identifier value={String(device.bus_id??'—')}/> / {device.modbus_address}</td><td>{device.enabled ? `${device.interval_seconds} 秒` : '目标已停用'}</td>
         <td>{device.channels.map(channel => { const reading = latest.get(channel.channel_id); const state = runtime?.channels?.find(c => c.channel_id === channel.channel_id); const code = device.template.outputs.find(o => o.channel_key === channel.channel_key)?.metric_code; const oldBinding = reading && (reading.binding_revision !== channel.binding_revision || reading.point_id !== device.point_id); return <div key={channel.channel_id}>{metrics.find(m => Number(m.code) === code)?.name ?? `指标 ${code}`}：{reading ? `${reading.value} ${reading.unit}` : !canReadSamples ? '无权查看读数' : monitoringUnavailable ? '读数待核对' : monitoringPending ? '正在读取当前读数…' : '尚未入库'}{reading && <small className="asset-code"><time dateTime={sampleInstant(reading.observed_at_ms)} title={sampleInstant(reading.observed_at_ms)}>{baseSampleTime(reading.observed_at_ms, businessTimezone)}</time> · {reading.calibration_state === 'AUTO_CHECKED' ? '自动检查通过' : reading.calibration_state === 'UNVERIFIED' ? '待核验' : Object.hasOwn(readingQualityText, reading.quality) ? readingQualityText[reading.quality] : '质量待核验'} · 采样配置版本{reading.config_revision}</small>}{oldBinding && <small className="form-error">旧绑定采样（{pointName(reading.point_id)}），不是当前目标绑定的新读数。</small>}<small className="asset-code">{state ? (readStatusText[state.status] ?? '状态待核对') : monitoringPending ? '正在读取运行状态…' : '尚未回报读取状态'}{state?.reported_at && ` · ${baseSampleTime(state.reported_at,businessTimezone)}`}</small></div> })}</td>
         <td><button className="secondary" disabled={!canEdit || !detailsReady || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑此探头</button></td>
       </tr>)}</tbody></table></div>
@@ -213,7 +215,7 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
   }
   return <AssetDialog title="总线通信参数" onClose={() => { if (!busy) onClose() }}><p className="boundary-note">同一总线上的所有探头必须使用相同通信参数。这里只改网关，不会改传感器内部参数。</p>
     <fieldset className="collection-fields" disabled={busy} onChange={() => { nonce.current = key(); setError('') }}>
-      <label>选择总线<select value={busId} onChange={e => { const bus = edit.configuration.buses.find(b => b.bus_id === e.target.value)!; setBusId(bus.bus_id); setBaudrate(bus.baudrate); setParity(bus.parity); setStopBits(bus.stop_bits); setConfirmed(false) }}>{edit.configuration.buses.map(b => <option key={b.bus_id}>{b.bus_id}</option>)}</select></label>
+      <label>选择总线<select value={busId} onChange={e => { const bus = edit.configuration.buses.find(b => b.bus_id === e.target.value)!; setBusId(bus.bus_id); setBaudrate(bus.baudrate); setParity(bus.parity); setStopBits(bus.stop_bits); setConfirmed(false) }}>{edit.configuration.buses.map(b => <option key={b.bus_id} value={b.bus_id}>{abbreviateIdentifier(String(b.bus_id??'—'))}</option>)}</select></label>
       <label>波特率<select value={baudrate} onChange={e => { setBaudrate(Number(e.target.value)); setConfirmed(false) }}>{[1200,2400,4800,9600,19200,38400,57600,115200].map(v => <option key={v}>{v}</option>)}</select></label>
       <label>校验位<select value={parity} onChange={e => { setParity(e.target.value); setConfirmed(false) }}><option value="N">无校验</option><option value="E">偶校验</option><option value="O">奇校验</option></select></label>
       <label>停止位<select value={stopBits} onChange={e => { setStopBits(Number(e.target.value)); setConfirmed(false) }}><option>1</option><option>2</option></select></label>
@@ -310,9 +312,9 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     {!addOnly && <p className="boundary-note">这里设置盒子读取的地址。改写探头硬件地址请使用维护工具。</p>}
     <fieldset disabled={busy || addOnly && !!preview} className="collection-fields" onChange={invalidated}>
       {!fixedContext && <><label>已发布型号<select value={modelKey} onChange={e => { setModelKey(e.target.value); setSelected(models.find(m => templateKey(m.template) === e.target.value)?.template.outputs.map(o => o.channel_key) ?? []) }}><option value="">请选择型号</option>{models.map(m => <option key={templateKey(m.template)} value={templateKey(m.template)}>{m.model_name} · v{m.template.version}</option>)}</select></label>
-      <label>安装测点<select value={pointId} onChange={e => setPointId(e.target.value)}><option value="">请选择测点</option>{[...points, ...createdPoints.filter(p => !points.some(old => old.point_id === p.point_id))].map(p => <option key={p.point_id} value={p.point_id}>{p.name}</option>)}{original && !points.some(p => p.point_id === original.point_id) && <option value={original.point_id}>原测点（{original.point_id}）</option>}<option value="new">新建测点</option></select></label></>}
+      <label>安装测点<select value={pointId} onChange={e => setPointId(e.target.value)}><option value="">请选择测点</option>{[...points, ...createdPoints.filter(p => !points.some(old => old.point_id === p.point_id))].map(p => <option key={p.point_id} value={p.point_id}>{p.name}</option>)}{original && !points.some(p => p.point_id === original.point_id) && <option value={original.point_id}>原测点（{abbreviateIdentifier(String(original.point_id??'—'))}）</option>}<option value="new">新建测点</option></select></label></>}
       {pointId === 'new' && <><label>新测点名称<input maxLength={120} value={newPoint} onChange={e => setNewPoint(e.target.value)} placeholder="例如：一号棚东侧" /></label><p className="help">测点是独立档案，创建后可以重复使用；不会开始采集。</p><button className="secondary" type="button" disabled={busy || !newPoint.trim()} onClick={() => { void createPoint() }}>创建测点档案</button></>}
-      {!fixedContext && <><label>RS485 总线<select value={busId} onChange={e => setBusId(e.target.value)}>{edit.configuration.buses.map(bus => <option key={bus.bus_id} value={bus.bus_id}>{bus.bus_id} · {bus.baudrate} / 8{bus.parity}{bus.stop_bits}</option>)}</select></label>
+      {!fixedContext && <><label>RS485 总线<select value={busId} onChange={e => setBusId(e.target.value)}>{edit.configuration.buses.map(bus => <option key={bus.bus_id} value={bus.bus_id}>{abbreviateIdentifier(String(bus.bus_id??'—'))} · {bus.baudrate} / 8{bus.parity}{bus.stop_bits}</option>)}</select></label>
       <label>传感器实际地址<input type="number" min={1} max={247} value={address} onChange={e => setAddress(Number(e.target.value))} /></label></>}
       {addOnly ? <details className="onboarding-advanced"><summary>采样设置　{interval} 秒 · {selected.length} 项指标</summary><div className="collection-fields">{sampling}</div></details> : sampling}
     </fieldset>
@@ -323,7 +325,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     <div className="mutation-footer onboarding-actions">
       <button className="secondary" disabled={busy || addOnly && !!preview} onClick={onClose}>{addOnly ? '返回安装资料' : '取消'}</button>
       {!addOnly && <button className="secondary" disabled={busy || !!blocker || !!preview} onClick={() => { void submit(false) }}>检查变更</button>}
-      <button className="primary" disabled={busy || (!addOnly && !preview) || !!blocker && !(addOnly && preview)} onClick={() => { void submit(true) }}>{busy ? '正在保存…' : addOnly ? preview ? '核对本次保存' : '新增并下发' : '保存并同步'}</button>
+      <button className="primary" disabled={busy || (!addOnly && !preview) || !!blocker && !(addOnly && preview)} onClick={() => { void submit(true) }}>{busy ? '正在保存…' : addOnly ? preview ? '核对本次保存' : '开始接入' : '保存并同步'}</button>
     </div>
   </Wrapper>
 }

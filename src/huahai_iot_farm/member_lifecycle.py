@@ -24,6 +24,8 @@ def member_for_update(tx, member_id, expected):
 
 
 def reset_access(tx, member, command_id):
+    from .company_owners import revoke_stopping
+
     result = tx.one(
         "SELECT farm.reset_linked_member_access(%s,%s,%s,%s) AS error",
         (
@@ -35,6 +37,8 @@ def reset_access(tx, member, command_id):
     )
     if result["error"] == "LAST_COMPANY_PERMISSION_OWNER":
         fail(result["error"], "请先指定接任负责人，再停用最后一位最高负责人", 409)
+    if result["error"] == "COMPANY_OWNER_ADMIN_AUTH_REQUIRED":
+        fail(result["error"], "该成员仍有后台最高资格，请先由已安全验证的后台管理员处理最高任命", 403)
     if result["error"]:
         fail(result["error"], "当前账号不能清理这名成员在本公司的权限", 403)
     bindings = (tx.org, member["membership_id"])
@@ -68,6 +72,7 @@ def reset_access(tx, member, command_id):
         (tx.org, member["user_id"]),
     )
 
+    revoke_stopping(tx, member["membership_id"], command_id)
 
 def is_legacy_inactive(member):
     return member["status"] != "ACTIVE" and member["access_reset_at"] is None
@@ -106,6 +111,8 @@ def approve(tx, user, body):
         """SELECT * FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s FOR UPDATE""",
         (tx.org, user),
     )
+    if body.expected_member_version is not None and (not member or member["version"] != body.expected_member_version):
+        fail("VERSION_CONFLICT", "成员预设已有新版本，请重新读取职责、范围和权限后核对", 409)
     if not member:
         return tx.one(
             """INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)

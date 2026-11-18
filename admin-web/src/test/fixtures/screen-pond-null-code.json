@@ -1,0 +1,97 @@
+{
+  "station": {
+    "station_id": "20000000-0000-4000-8000-000000000001",
+    "organization_id": "10000000-0000-4000-8000-000000000001",
+    "station_code": "FARM-LOCAL-01",
+    "data_truth": "TEST_ONLY",
+    "truth_label": "管理建档（现场遥测未验收）",
+    "source_type": "TEST_GENERATOR",
+    "station_type": "AQUACULTURE",
+    "province": null,
+    "city": null,
+    "district": null,
+    "latitude": null,
+    "longitude": null,
+    "station_name": "本地演练基地"
+  },
+  "screen": {
+    "station_id": "20000000-0000-4000-8000-000000000001",
+    "organization_id": "10000000-0000-4000-8000-000000000001",
+    "station_name": "本地演练基地",
+    "slug": "20000000-0000-4000-8000-000000000001",
+    "status": "ACTIVE",
+    "version": 3,
+    "published_revision_id": "cd682682-ee15-437d-a238-86b5ba63f1ab"
+  },
+  "revision": {
+    "revision_id": "cd682682-ee15-437d-a238-86b5ba63f1ab",
+    "revision_no": 3,
+    "published_at": "2026-11-12T22:58:48.761804+00:00"
+  },
+  "config": {
+    "theme": "ocean",
+    "title": "本地演练基地",
+    "footer": "",
+    "layout": "standard",
+    "modules": [
+      "trends",
+      "overview",
+      "metrics",
+      "devices",
+      "alerts"
+    ],
+    "font_size": "normal",
+    "trend_hours": 24,
+    "company_name": "",
+    "metric_codes": [],
+    "schema_version": 1,
+    "refresh_seconds": 30
+  },
+  "viewer_id": "91000000-0000-4000-8000-000000000002",
+  "organization_id": "10000000-0000-4000-8000-000000000001",
+  "station_id": "20000000-0000-4000-8000-000000000001",
+  "revision_id": "cd682682-ee15-437d-a238-86b5ba63f1ab",
+  "membership_version": 1,
+  "scope_checked_at": "2026-11-12T23:08:45.864921+00:00",
+  "data_truth": "TEST_ONLY",
+  "source_type": "TEST_GENERATOR",
+  "test_only": true,
+  "synthetic_observations_allowed": true,
+  "truth_label": "本地合成数据，不代表现场测量",
+  "scope_fingerprint": "ff63f958659d8e610577bcd314bd61807587dbb5fa5820806dbef319e349c0bc",
+  "items": [
+    {
+      "unit_id": "40000000-0000-4000-8000-000000000001",
+      "station_id": "20000000-0000-4000-8000-000000000001",
+      "code": null,
+      "name": "演练A塘",
+      "unit_type": "POND",
+      "status": "ACTIVE",
+      "area_value": null,
+      "area_unit": null
+    },
+    {
+      "unit_id": "40000000-0000-4000-8000-000000000002",
+      "station_id": "20000000-0000-4000-8000-000000000001",
+      "code": null,
+      "name": "演练B塘",
+      "unit_type": "POND",
+      "status": "ACTIVE",
+      "area_value": null,
+      "area_unit": null
+    },
+    {
+      "unit_id": "40000000-0000-4000-8000-000000000003",
+      "station_id": "20000000-0000-4000-8000-000000000001",
+      "code": null,
+      "name": "演练C塘",
+      "unit_type": "POND",
+      "status": "ACTIVE",
+      "area_value": null,
+      "area_unit": null
+    }
+  ],
+  "total": 3,
+  "complete": true,
+  "read_only": true
+}

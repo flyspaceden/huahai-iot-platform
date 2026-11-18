@@ -282,6 +282,14 @@ class PostgresIamManagementMixin:
             raise RuntimeError("POSTGRES_ADMIN_RPC_RESPONSE_INVALID")
         return WriteResult(int(value["value"]), replayed=bool(value.get("replayed")))
 
+    def create_user_access_change_request(self, user_id, *, actor_id, operation, role,
+            organization_ids, station_ids, valid_until, reason, base_version, expires_at, command):
+        value = self._protected_rpc('iam.role.assign',
+            'SELECT admin_rpc.create_user_access_change_request(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+            (user_id, operation, role.value if role else None, sorted(organization_ids), sorted(station_ids),
+             valid_until, reason, base_version, expires_at, self._command(command)), write=True)
+        return self._write_result(value, self._change_request)
+
     def create_user_role_change_request(
         self,
         user_id: str,

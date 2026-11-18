@@ -9,7 +9,7 @@ function mount(client = new FarmClient()) { const request = vi.spyOn(client, 're
 beforeEach(() => { vi.stubEnv('VITE_ADMIN_MODE', 'api'); vi.stubEnv('VITE_ADMIN_LOCAL_API', 'http://127.0.0.1:8960'); vi.stubEnv('VITE_FARM_LOCAL_TEST', 'false'); window.history.replaceState({}, '', '/?drill_run_id=' + run) })
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); window.history.replaceState({}, '', '/') })
 it('本地和服务器双门；卡片展示位置类型等级及模拟时间，只有GET刷新', async () => {
- const { request } = mount(); await screen.findByRole('heading', { name: '预警演练' }); expect(screen.getByText('34号塘')).toBeVisible(); expect(screen.getByText('组合条件演练')).toBeVisible(); expect(screen.getByText('紧急')).toBeVisible(); expect(screen.getByText('模拟时间（北京时间）：10/23 10:12:00')).toBeVisible(); expect(screen.getByText('模拟采样 10/23 10:12:00')).toBeVisible()
+ const { request } = mount(); await screen.findByRole('heading', { name: '预警演练' }); expect(screen.getByText('34号塘')).toBeVisible(); expect(screen.getByText('组合条件演练')).toBeVisible(); expect(screen.getByText('紧急')).toBeVisible(); expect(screen.getByText('模拟时间：10/23 10:12:00')).toBeVisible(); expect(screen.getByText('模拟采样 10/23 10:12:00')).toBeVisible()
  expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['重新读取']); expect(document.body.textContent).not.toContain('drill:' + 'a'.repeat(64)); expect(document.body.textContent).not.toContain(run); expect(request).toHaveBeenCalledWith('/organizations/company-a/alert-drills/' + run, 'GET', undefined, expect.any(AbortSignal)); fireEvent.click(screen.getByRole('button', { name: '重新读取' })); await waitFor(() => expect(request).toHaveBeenCalledTimes(2)); expect(request.mock.calls.every(call => call[1] === 'GET')).toBe(true)
 })
 it.each(['capability', 'mode', 'test', 'source', 'company', 'run', 'policy', 'readOnly', 'observed', 'phase'] as const)('隔离标记%s不匹配拒绝，不退回正式预警或静态病害演练', async bad => {
@@ -39,3 +39,5 @@ it('本地正式API代理false可用；拒绝旧8941标记、非本地API、非D
  for (const other of [{ ...env, DEV: false }, { ...env, VITE_FARM_LOCAL_TEST: 'true' }, { ...env, VITE_ADMIN_MODE: 'demo' }, { ...env, VITE_ADMIN_LOCAL_API: 'https://live.invalid' }, { ...env, VITE_ADMIN_LOCAL_API: 'http://127.0.0.1.evil:8960' }]) expect(localAlertDrillEnabled(other, 'localhost')).toBe(false)
  expect(localAlertDrillEnabled(env, 'live.invalid')).toBe(false)
 })
+
+

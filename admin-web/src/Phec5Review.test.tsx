@@ -12,7 +12,7 @@ it('shows five values but requires physical EC range and temperature-source revi
   expect(screen.getByRole('region', { name: '当前识别结果' })).toHaveTextContent('5 个测量指标')
   expect(screen.getByRole('region', { name: '当前识别结果' })).toHaveTextContent('总溶解固体（TDS）（ppm）')
   expect(screen.getByLabelText('水体电导率实物量程')).toHaveValue('')
-  expect(screen.getByRole('button', { name: '只读试采一次' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '检查连接' })).toBeDisabled()
   fireEvent.change(screen.getByLabelText('水体电导率实物量程'), { target: { value: '1-2000' } })
   expect(screen.getAllByLabelText('倍率')[1]).toHaveValue(.1)
   fireEvent.change(screen.getByLabelText('水体电导率实物量程'), { target: { value: '10-20000' } })
@@ -81,4 +81,29 @@ it('保存期间退出编辑器，保存完成后停止自动发布', async () =
   await act(async () => finish({ ...ready, revision: 2, unresolved_issues: [] }))
   expect(mutate).toHaveBeenCalledTimes(1)
   expect(published).not.toHaveBeenCalled()
+})
+
+function readyIssueDraft(): Draft {
+ const source=phec5Draft()
+ return {...source,unresolved_issues:[],candidate:{template_id:source.template_id,version:1,source_ref:source.source_ref,blocks:source.candidate!.blocks,outputs:source.candidate!.outputs.map(o=>({...o,scale:o.metric_code===41204?1:o.scale}))},evidence:[...source.evidence,{evidence_id:'review',kind:'MANUAL',source_ref:source.source_ref,sha256:'b'.repeat(64),locator:'用户确认',excerpt:'实物与连接已核对'}],sample_frames:[{sample_id:'sample-read-1',block_id:'read-1',raw_hex:'14030a0287074600f703a30400914e'}],sample_preview:[{sample_id:'sample-read-1',status:'DECODED',values:{water_41202_3_0:6.47}}]}
+}
+it.each(['无','  无  ','\n无\n'])('新填写占位“%s”也能直接继续，不需手动删除',async value=>{
+ const ready=readyIssueDraft(),published=vi.fn()
+ mutate.mockImplementation(async(path:string,_method:string,body:object)=>path.endsWith('/publish')?{template_id:ready.template_id,version:1}:{...ready,...body,revision:2})
+ render(<TemplateEditor inline organizationId="test-org" draft={ready} gateways={[]} metrics={phec5Metrics} onClose={()=>{}} onDone={()=>{}} onPublished={published}/> )
+ fireEvent.change(screen.getByLabelText('尚未解决的问题（一行一项）'),{target:{value}})
+ const next=screen.getByRole('button',{name:'确认读数并继续接入'})
+ expect(next).toBeEnabled();fireEvent.click(next)
+ await waitFor(()=>expect(published).toHaveBeenCalledWith('phec5:1'))
+ expect(mutate.mock.calls[0][2].unresolved_issues).toEqual([])
+ expect(mutate.mock.calls[1][2]).toEqual({expected_revision:2,confirmed:true})
+})
+it('无响应等真实问题不能当占位删除，明确提示并停止发布',()=>{
+ const ready=readyIssueDraft()
+ render(<TemplateEditor inline organizationId="test-org" draft={ready} gateways={[]} metrics={phec5Metrics} onClose={()=>{}} onDone={()=>{}} onPublished={()=>{}}/> )
+ fireEvent.change(screen.getByLabelText('尚未解决的问题（一行一项）'),{target:{value:'无\n无响应\n无法读取'}})
+ expect(screen.getByRole('button',{name:'确认读数并继续接入'})).toBeDisabled()
+ expect(screen.getByRole('region',{name:'当前识别结果'})).toHaveTextContent('无响应')
+ expect(screen.getByRole('region',{name:'当前识别结果'})).toHaveTextContent('无法读取')
+ expect(mutate).not.toHaveBeenCalled()
 })

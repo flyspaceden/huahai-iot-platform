@@ -102,17 +102,16 @@ it('keeps a weekly history selection through a temporary live snapshot failure, 
 describe('authorized screens',()=>{
  it('shows only server directory and no configuration controls for viewers',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',station_name:'甲基地',slug:'alpha',status:'ACTIVE',published_revision_id:'r',source_type:'ADMIN_MANAGED'}],total:1});render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'甲基地',level:2})).toBeInTheDocument();expect(screen.queryByText('配置大屏')).not.toBeInTheDocument();expect(screen.getAllByText('打开基地大屏 →')[0]).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByRole('navigation',{name:'当前页已发布基地快捷入口'}).querySelector('a')).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByText(/管理建档/)).toBeInTheDocument()})
  it('does not offer a broken big-screen link before publication',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',organization_id:'org-a',station_name:'待发布基地',slug:'alpha',status:'ACTIVE',can_configure:true}],total:1});render(<ScreenWorkspace user={{displayName:'公司管理员',roles:['ORG_ADMIN']}} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'待发布基地',level:2})).toBeInTheDocument();expect(screen.queryByText('打开基地大屏 →')).not.toBeInTheDocument();expect(screen.getByText('尚未发布，配置并发布后可打开大屏。')).toBeInTheDocument();expect(screen.getByText('配置大屏')).toHaveAttribute('href','/screen-settings/stations/one')})
- it('clears old directory before loading another page that fails',async()=>{api.read.mockResolvedValueOnce({items:[{status:'ACTIVE',station_id:'one',station_name:'甲基地',slug:'alpha'}],total:21}).mockResolvedValueOnce({station_count:1}).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN')).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await screen.findByRole('heading',{name:'甲基地',level:2});fireEvent.click(screen.getByText('下一页'));await screen.findByRole('alert');expect(screen.queryAllByText('甲基地')).toHaveLength(0)})
+ it('clears old directory before loading another page that fails',async()=>{api.read.mockResolvedValueOnce({items:[{status:'ACTIVE',station_id:'one',station_name:'甲基地',slug:'alpha'}],total:21}).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await screen.findByRole('heading',{name:'甲基地',level:2});fireEvent.click(screen.getByText('下一页'));await screen.findByRole('alert');expect(screen.queryAllByText('甲基地')).toHaveLength(0)})
  it('does not read shared legacy stream or admin snapshot for a fixed screen',async()=>{window.history.replaceState({},'','/screens/base/alpha');api.read.mockRejectedValue(new Error('SCREEN_NOT_FOUND'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('资料不存在或当前不可访问'));expect(api.read).toHaveBeenCalledTimes(1);expect(api.read).toHaveBeenCalledWith('/screens/alpha/bootstrap',expect.any(AbortSignal));expect(screen.queryByText('甲基地')).not.toBeInTheDocument()})
 })
 
-it('sends directory filters to both protected endpoints and resets paging',async()=>{
- api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[],total:0,filters:{organizations:[{organization_id:'org-a',name:'甲公司'}],station_types:['CROP'],source_types:['DEVICE']}}:{station_count:0,test_station_count:0,field_station_count:0,gateway_count:0,sensor_count:0}))
+it('sends directory filters to one atomic endpoint and resets paging',async()=>{
+ api.read.mockImplementation((_path:string)=>Promise.resolve({...{items:[],total:0,filters:{organizations:[{organization_id:'org-a',name:'甲公司'}],station_types:['CROP'],source_types:['DEVICE']}},overview:{station_count:0,test_station_count:0,field_station_count:0,gateway_count:0,sensor_count:0}}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
  await screen.findByText('甲公司')
  fireEvent.change(screen.getByLabelText('公司'),{target:{value:'org-a'}})
- await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens?limit=20&offset=0&organization_id=org-a',expect.any(AbortSignal)))
- expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=20&offset=0&organization_id=org-a',expect.any(AbortSignal))
+ await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens?limit=20&offset=0&include_overview=true&organization_id=org-a',expect.any(AbortSignal)))
 })
 it('keeps V2 channels with the same metric separate in history requests',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
@@ -231,7 +230,8 @@ it('keeps a stable metric order and marks old readings without claiming devices 
  fireEvent.click(await screen.findByRole('button',{name:'全部指标与趋势'}))
  await screen.findByRole('button',{name:/新测点趋势/})
  expect([...document.querySelectorAll('.telemetry-reading-name')].map(node=>node.textContent)).toEqual(['旧测点','新测点'])
- expect(screen.getByText(/超过 1 小时未更新/)).toBeInTheDocument()
+ expect(document.querySelector('.telemetry-compactcard')).toHaveTextContent('距今2小时')
+ expect(screen.getAllByText(/^采样 /).length).toBeGreaterThan(0)
  expect(screen.getByLabelText('当前基地运营概览')).toHaveTextContent('1 项近 1 小时 · 1 项较早读数')
 })
 
@@ -256,19 +256,21 @@ it('identifies each physical probe by its reviewed point name, not by metric or 
  expect(screen.getByLabelText('本站通道')).toHaveTextContent('阳江五插针桌面测点 · 土壤温度')
 })
 
-it('shows only the published physical channels under their own gateway',async()=>{
+it('omits device status from sensor history while preserving the published screen',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'甲基地'},station:{gateway_count:2},revision:{revision_id:'r',config:{title:'甲基地',theme:'forest',font_size:'normal',layout:'standard',modules:['devices'],channel_refs:[{gateway_id:'g1',channel_id:'c1'}],refresh_seconds:30,trend_hours:6}},available_channels:[{gateway_id:'g1',channel_id:'c1',name:'土壤温度',unit:'℃'},{gateway_id:'g2',channel_id:'c2',name:'其他通道'}]}:{revision_id:'r',observations:[],alerts:[],devices:[{gateway_id:'g1',gateway_code:'网关一',online_status:'UNKNOWN'},{gateway_id:'g2',gateway_code:'网关二',online_status:'UNKNOWN'}],module_status:{devices:'OK'}}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
  fireEvent.click(await screen.findByRole('button',{name:'全部指标与趋势'}))
- expect(await screen.findByText('网关一')).toBeInTheDocument()
- expect(screen.getByText('土壤温度')).toBeInTheDocument()
+ const modal=screen.getByRole('dialog')
+ expect(modal.querySelector('.telemetry-device-panel')).toBeNull()
+ expect(modal.querySelector('.telemetry-lower')).toHaveClass('telemetry-lower--solo')
+ expect(screen.queryByText('网关一')).not.toBeInTheDocument()
  expect(screen.queryByText('其他通道')).not.toBeInTheDocument()
- expect(screen.getAllByText('已应用通道，不代表网关在线')).toHaveLength(2)
+ expect(screen.queryByText('已应用通道，不代表网关在线')).not.toBeInTheDocument()
 })
 
 it('combined global-reader/company-admin identity sees configuration only for server-approved bases',async()=>{
- api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{status:'ACTIVE',station_id:'own',organization_id:'own-org',station_name:'本公司基地',slug:'own',can_configure:true},{status:'ACTIVE',station_id:'other',organization_id:'other-org',station_name:'其他公司基地',slug:'other',can_configure:false}],total:2}:{station_count:2}))
+ api.read.mockImplementation((_path:string)=>Promise.resolve({...{items:[{status:'ACTIVE',station_id:'own',organization_id:'own-org',station_name:'本公司基地',slug:'own',can_configure:true},{status:'ACTIVE',station_id:'other',organization_id:'other-org',station_name:'其他公司基地',slug:'other',can_configure:false}],total:2},overview:{station_count:2}}))
  render(<ScreenWorkspace user={{displayName:'组合身份',roles:['ORG_ADMIN','AUDITOR']}} onLogout={vi.fn()}/>)
  await screen.findByRole('heading',{name:'其他公司基地',level:2})
  expect(screen.getAllByText('配置大屏')).toHaveLength(1)

@@ -1,3 +1,4 @@
+import Identifier from './Identifier'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
@@ -103,7 +104,7 @@ function UnitEditor({ unit, scenarios, roles, refresh }: { unit: Unit; scenarios
   }
   const disabled = busy || blocked || uncertain
   const evaluation = unit.evaluation
-  return <section className="page-section aqua-unit"><h2>{unit.unit_name} · {unit.species_name}</h2><p>{unit.growth_stage} · 版本 {unit.version} · 规则版本 {unit.rule_version} · 回放 {unit.run_id}</p>
+  return <section className="page-section aqua-unit"><h2>{unit.unit_name} · {unit.species_name}</h2><p>{unit.growth_stage} · 版本 {unit.version} · 规则版本 {unit.rule_version} · 回放 <Identifier value={String(unit.run_id??'—')}/></p>
     <p>风险状态：{statuses[evaluation.status] ?? evaluation.status} · {unit.ack ? '已确认，确认不改变水质状态' : evaluation.recovered_at_seconds != null ? '事件已恢复，未登记确认' : evaluation.event_id ? '尚未确认' : '当前无已触发事件'}</p>
     <div className="table-frame"><table><thead><tr><th>指标</th><th>演示读数</th><th>单位</th></tr></thead><tbody>{unit.metrics.map(metric => <tr key={metric.key}><td>{metric.name}</td><td>{metric.value ?? '暂无有效数据'}</td><td>{metric.unit}</td></tr>)}</tbody></table></div>
     <p>当前规则：{unit.rule.metric_name}（{unit.rule.unit || '无量纲'}） · {unit.rule.basis_note}</p>

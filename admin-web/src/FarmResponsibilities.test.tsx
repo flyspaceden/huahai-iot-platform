@@ -174,7 +174,7 @@ it('未知分配重试失权仍锁原操作，恢复入口拒绝其他账号后�
   await screen.findByText('负责单元已保存。')
   expect(request.mock.calls[2][2]).toEqual(request.mock.calls[3][2])
   expect(request.mock.calls[7][2]).toEqual(request.mock.calls[2][2])
-  expect(callback).toHaveBeenLastCalledWith(false)
+  await waitFor(() => expect(callback).toHaveBeenLastCalledWith(false))
 })
 
 it('保存中失权后的迟到成功仍待核对，恢复后复用原UUID，不把旧回包当当前授权确认', async () => {

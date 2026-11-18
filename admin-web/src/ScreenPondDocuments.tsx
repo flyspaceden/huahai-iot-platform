@@ -1,0 +1,95 @@
+import { useEffect, useRef, useState } from 'react'
+import { request } from './api/http'
+import type { ScreenPondFrame } from './screenPondData'
+import { documentFilename, documentPath, loadPondOriginal, parsePondDocuments, type PondDocument } from './pondDocumentData'
+import './screen-pond-documents.css'
+
+type Preview = { item: PondDocument; url: string }
+type View = { scope: string; rows: PondDocument[]; cursor: string | null; more: boolean; loading: boolean; error: string; notice: string; operation: string; preview: Preview | null; blocked: boolean }
+const initial = (scope: string): View => ({ scope, rows: [], cursor: null, more: false, loading: true, error: '', notice: '', operation: '', preview: null, blocked: false })
+const errorText = (error: unknown) => error instanceof Error && /[\u3400-\u9fff]/.test(error.message) ? error.message : '本塘资料读取失败，请刷新资料重试。'
+const when = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
+
+export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: { frame: ScreenPondFrame; unitId: string; onScopeChanged?: (fingerprint: string) => void }) {
+  const scope = JSON.stringify([frame.viewer_id, frame.organization_id, frame.station_id, frame.revision_id, frame.membership_version, frame.scope_fingerprint, frame.data_truth, frame.source_type, frame.test_only, frame.synthetic_observations_allowed, frame.truth_label, unitId])
+  const scopeRef = useRef(scope); scopeRef.current = scope
+  const sequence = useRef(0), listAbort = useRef<AbortController | null>(null), fileAbort = useRef<AbortController | null>(null), urls = useRef(new Set<string>()), cursors = useRef(new Set<string>()), releaseTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  const [view, setView] = useState(() => initial(scope)), [refresh, setRefresh] = useState(0)
+  const shown = view.scope === scope ? view : initial(scope)
+  const releaseUrls = () => { for (const timer of releaseTimers.current) clearTimeout(timer); releaseTimers.current.clear(); for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear() }
+  const update = (patch: Partial<View>) => { if (scopeRef.current === scope) setView(value => ({ ...(value.scope === scope ? value : initial(scope)), ...patch })) }
+  const stop = (message: string) => {
+    sequence.current++; listAbort.current?.abort(); fileAbort.current?.abort(); releaseUrls()
+    if (scopeRef.current === scope) setView({ ...initial(scope), loading: false, blocked: true, error: message })
+  }
+  const failed = (error: unknown, item?: PondDocument) => {
+    if (error instanceof Error && error.message === 'SCREEN_POND_SCOPE_CHANGED') { stop('本塘授权范围已变化，请重新进入授权目录。'); onScopeChanged?.(frame.scope_fingerprint) }
+    else if (error && typeof error === 'object' && 'status' in error && [401,403].includes(Number(error.status))) { stop('当前无权查看本塘资料，请重新进入授权目录。'); onScopeChanged?.(frame.scope_fingerprint) }
+    else if (error && typeof error === 'object' && 'status' in error && Number(error.status) === 404) {
+      if (!item) { releaseUrls(); update({ ...initial(scope), loading: false, error: '本塘资料暂不可访问，请刷新资料重试。' }) }
+      else {
+        const preview = shown.preview?.item.document_id === item.document_id ? null : shown.preview
+        if (shown.preview && !preview) { URL.revokeObjectURL(shown.preview.url); urls.current.delete(shown.preview.url) }
+        update({ rows: shown.rows.filter(row => row.document_id !== item.document_id), preview, operation: '', error: '文件已更正、停用或不可访问，请刷新资料。' })
+      }
+    }
+    else update({ error: errorText(error) })
+  }
+  async function read(cursor: string | null, append: boolean) {
+    if (cursor && (cursors.current.has(cursor) || cursors.current.size >= 100)) { update({ error: '资料分页未继续，请刷新资料重新读取。' }); return }
+    listAbort.current?.abort()
+    const controller = new AbortController(), ticket = ++sequence.current; listAbort.current = controller
+    const active = () => !controller.signal.aborted && ticket === sequence.current && scopeRef.current === scope
+    update({ loading: true, error: '' })
+    try {
+      const query = new URLSearchParams({ limit: '20' }); if (cursor) query.set('cursor', cursor)
+      const page = parsePondDocuments(await request(documentPath(frame, unitId) + '?' + query, { signal: controller.signal }), frame, unitId)
+      if (!active()) return
+      if (page.has_more && (page.next_cursor === cursor || cursors.current.has(page.next_cursor!))) throw new Error('资料分页未继续，请刷新资料重新读取。')
+      if (cursor) cursors.current.add(cursor)
+      setView(value => {
+        if (!active()) return value
+        const existing = append && value.scope === scope ? value.rows : []
+        return { ...(value.scope === scope ? value : initial(scope)), rows: existing.concat(page.items.filter(item => !existing.some(old => old.document_id === item.document_id))), cursor: page.next_cursor, more: page.has_more, loading: false, blocked: false, error: '' }
+      })
+    } catch (error) { if (active()) failed(error) }
+    finally { if (active()) update({ loading: false }) }
+  }
+  useEffect(() => {
+    listAbort.current?.abort(); fileAbort.current?.abort(); releaseUrls(); cursors.current.clear()
+    setView(initial(scope)); void read(null, false)
+    const invalidated = () => stop('当前资料访问权限已变化，请重新进入授权目录。')
+    for (const event of ['huahai-admin-session-ended','huahai-screen-access-ended','huahai-permissions-changed']) window.addEventListener(event, invalidated)
+    return () => { sequence.current++; listAbort.current?.abort(); fileAbort.current?.abort(); releaseUrls(); for (const event of ['huahai-admin-session-ended','huahai-screen-access-ended','huahai-permissions-changed']) window.removeEventListener(event, invalidated) }
+    // 同授权的轮询帧只更新时间，不重复读取文件目录。
+  }, [scope, refresh])
+  async function original(item: PondDocument, mode: 'preview' | 'download') {
+    if (shown.blocked || shown.loading || shown.operation || view.scope !== scope) return
+    const controller = new AbortController(), ticket = sequence.current; fileAbort.current = controller
+    const active = () => !controller.signal.aborted && ticket === sequence.current && scopeRef.current === scope
+    update({ operation: item.document_id + ':' + mode, error: '', notice: '' })
+    try {
+      const result = await loadPondOriginal(frame, unitId, item, controller.signal)
+      if (!active()) return
+      const url = URL.createObjectURL(result.blob); urls.current.add(url)
+      if (mode === 'preview') { if (shown.preview) { URL.revokeObjectURL(shown.preview.url); urls.current.delete(shown.preview.url) }; update({ preview: { item, url } }) }
+      else { const anchor = document.createElement('a'); anchor.href = url; anchor.download = documentFilename(item); anchor.click(); const timer = setTimeout(() => { URL.revokeObjectURL(url); urls.current.delete(url); releaseTimers.current.delete(timer) }, 1000); releaseTimers.current.add(timer) }
+      if (result.currentVersion > item.version) update({ notice: '资料已有新版本，本次为已选版本原件；可刷新资料查看最新版。' })
+    } catch (error) { if (active()) failed(error, item) }
+    finally { if (active()) update({ operation: '' }) }
+  }
+  function closePreview() { if (shown.preview) { URL.revokeObjectURL(shown.preview.url); urls.current.delete(shown.preview.url) }; update({ preview: null }) }
+  return <section className="screen-pond-documents" aria-label="本塘资质与检测资料">
+    <header><h3>资质与检测资料</h3><button type="button" onClick={() => setRefresh(value => value + 1)} disabled={shown.loading || !!shown.operation || shown.blocked}>刷新资料</button></header>
+    {shown.loading && <p className="command-empty" role="status">正在读取本塘资料…</p>}
+    {shown.error && <p className="pond-documents-error" role="alert">{shown.error}</p>}
+    {shown.notice && <p role="status">{shown.notice}</p>}
+    {!shown.loading && !shown.error && !shown.rows.length && <p className="command-empty">本塘暂无资质或检测资料</p>}
+    <div className="pond-documents-list">{shown.rows.map(item => <article key={item.document_id}>
+      <div className="pond-document-copy"><h4>{item.title}</h4>{item.filename && item.filename !== item.title && <p>{item.filename}</p>}<time dateTime={item.created_at}>{when(item.created_at)}</time></div>
+      <div className="pond-document-actions"><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'preview')}>{shown.operation === item.document_id + ':preview' ? '正在校验原件…' : '查看原件'}</button><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'download')}>{shown.operation === item.document_id + ':download' ? '正在校验原件…' : '下载原件'}</button></div>
+    </article>)}</div>
+    {shown.more && <button className="pond-documents-more" type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void read(shown.cursor, true)}>更多资料</button>}
+    {shown.preview && <section className="pond-document-preview" aria-label="资料原件预览"><header><h4>{shown.preview.item.filename || shown.preview.item.title}</h4><button type="button" onClick={closePreview}>关闭预览</button></header>{shown.preview.item.content_type === 'application/pdf' ? <iframe title="PDF资料原件" src={shown.preview.url} /> : <img alt={shown.preview.item.title + '原件'} src={shown.preview.url} />}</section>}
+  </section>
+}

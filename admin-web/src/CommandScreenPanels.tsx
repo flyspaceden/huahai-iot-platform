@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ReadingTiming, useReadingClock, buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
 import type { CommandSnapshot } from './CommandScreen'
 import type { WaterSnapshot } from './WaterMonitor'
 import type { PondAlertHealth } from './pondAlertTypes'
 
-export function ScreenDetailDialog({ title, children, onClose, knowledge = false, open = true }: { title: string; children: ReactNode; onClose: () => void; knowledge?: boolean; open?: boolean }) {
+export function ScreenDetailDialog({ title, children, onClose, knowledge = false, open = true, contextLabel = '当前基地' }: { contextLabel?: string; title: string; children: ReactNode; onClose: () => void; knowledge?: boolean; open?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (!open) return
@@ -15,15 +15,16 @@ export function ScreenDetailDialog({ title, children, onClose, knowledge = false
   }, [open])
   return <dialog ref={ref} className={'command-detail-dialog' + (knowledge ? ' kb-dialog' : '')} aria-label={title}
     onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <header><div><small>当前基地</small><h2>{title}</h2></div><button type="button" onClick={onClose} aria-label="关闭详情，返回大屏">返回大屏 ×</button></header>
+    <header><div><small>{contextLabel}</small><h2>{title}</h2></div><button type="button" onClick={onClose} aria-label="关闭详情，返回大屏">返回大屏 ×</button></header>
     <div className="command-detail-content" tabIndex={0} role="region" aria-label={title + '内容'}>{children}</div>
   </dialog>
 }
 
-export function ScreenSensorOverview({ title = '实时传感器', observations, metrics, channels, message, onDetails }: { title?: string; observations: Record<string, unknown>[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; message: string; onDetails: () => void }) {
+export function ScreenSensorOverview({ title = '传感器最近读数', observations, metrics, channels, message, onDetails }: { title?: string; observations: Record<string, unknown>[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; message: string; onDetails: () => void }) {
   const [page, setPage] = useState(0)
   const [probe, setProbe] = useState('')
-  const allEntries = buildReadings(observations, metrics, channels)
+  const now = useReadingClock()
+  const allEntries = useMemo(()=>buildReadings(observations, metrics, channels),[observations,metrics,channels,now])
   const probeKey = (entry: typeof allEntries[number]) => {
     const channel = channels.find(item => item.gateway_id === entry.row.gateway_id && item.channel_id === entry.row.channel_id)
     const source: Record<string, unknown> = {...entry.row, ...channel}
@@ -39,18 +40,26 @@ export function ScreenSensorOverview({ title = '实时传感器', observations, 
   const activeProbe = probes.some(([key]) => key === probe) ? probe : ''
   const entries = allEntries.filter(entry => !activeProbe || probeKey(entry) === activeProbe)
   const pages = Math.max(1, Math.ceil(entries.length / 6)), current = Math.min(page, pages - 1)
-  return <section className="command-panel command-sensor-overview" aria-label="实时传感器数据">
-    <header><h2>{title}</h2><div className="command-sensor-actions"><select aria-label="按探头筛选" value={activeProbe} onChange={event => { setProbe(event.target.value); setPage(0) }}><option value="">全部探头</option>{probes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><span>{entries.length} 项读数</span>{pages > 1 && <nav aria-label="传感器分页"><button aria-label="上一组传感器" disabled={!current} onClick={() => setPage(current - 1)}>‹</button><span>{current + 1} / {pages}</span><button aria-label="下一组传感器" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>›</button></nav>}<button onClick={onDetails}>全部指标与趋势</button></div></header>
+  return <section className="command-panel command-sensor-overview" aria-label="传感器最近读数">
+    <header><h2 title="样本质量只描述该次采样，不代表当前安全；请结合采样时间和现行预警规则判断。">{title}</h2><div className="command-sensor-actions"><select aria-label="按探头筛选" value={activeProbe} onChange={event => { setProbe(event.target.value); setPage(0) }}><option value="">全部探头</option>{probes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><span>{entries.length} 项读数</span>{pages > 1 && <nav aria-label="传感器分页"><button aria-label="上一组传感器" disabled={!current} onClick={() => setPage(current - 1)}>‹</button><span>{current + 1} / {pages}</span><button aria-label="下一组传感器" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>›</button></nav>}<button onClick={onDetails}>全部指标与趋势</button></div></header>
     <div className="command-sensor-grid">{entries.slice(current * 6, current * 6 + 6).map(entry => <button type="button" key={entry.key} aria-label={`查看 ${entry.point} ${entry.name} 趋势`} onClick={onDetails} className="command-sensor-value" data-attention={entry.attention}>
-      <span>{entry.name}</span><strong>{entry.row.invalidated === true ? '—' : typeof entry.row.value === 'number' ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6, useGrouping: false }).format(entry.row.value) : String(entry.row.value ?? entry.row.value_text ?? '—')} <small>{entry.unit}</small></strong>
+      <span title={entry.name}>{entry.name}</span><strong>{entry.row.invalidated === true ? '—' : typeof entry.row.value === 'number' ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6, useGrouping: false }).format(entry.row.value) : String(entry.row.value ?? entry.row.value_text ?? '—')} <small>{entry.unit}</small></strong>
       <small title={[entry.point, entry.sensor].filter(Boolean).join(' · ')}>{[entry.point, entry.sensor].filter(Boolean).join(' · ')}</small>
-      <small>{entry.row.invalidated === true ? '观测已作废' : entry.old ? '较早读数 · 待核验' : entry.row.source_type === 'TEST_GENERATOR' ? '演示数据' : ({ GOOD: '质量标记良好', SUSPECT: '测量待核验', BAD: '质量异常', MISSING: '观测缺失' } as Record<string, string>)[String(entry.row.quality ?? entry.row.quality_status)] ?? '质量待核验'}</small>
+      <ReadingTiming timing={entry.timing}/>
+      <small>{entry.row.invalidated === true ? '观测已作废' : entry.row.source_type === 'TEST_GENERATOR' ? '演示数据' : ({ GOOD: '样本质量良好', SUSPECT: '测量待核验', BAD: '质量异常', MISSING: '观测缺失' } as Record<string, string>)[String(entry.row.quality ?? entry.row.quality_status)] ?? '质量待核验'}</small>
     </button>)}</div>
     {!entries.length && <p className="command-empty">{message}</p>}
   </section>
 }
 
 const text = (value: unknown, fallback: string) => typeof value === 'string' && value ? value : fallback
+// 只按完整分段识别位置；不把“1塘”当成“11塘”，也不改写事件原题。
+function alertLocationTitle(title: string, location: string) {
+  const parts = (value: string) => value.split(/[·•|｜/／:：\s]+/).filter(Boolean)
+  const locationParts = parts(location), titleParts = parts(title)
+  const included = locationParts.length > 0 && titleParts.some((_, index) => locationParts.every((part, offset) => titleParts[index + offset] === part))
+  return !locationParts.length || included ? title : location + ' · ' + title
+}
 const severe = (value: unknown) => /^(CRITICAL|HIGH|FATAL|严重|严重预警|紧急)$/i.test(String(value))
 type OtherAlertSummary = { items: NonNullable<CommandSnapshot['alerts']>; available: boolean; message: string; hasMore: boolean }
 
@@ -79,7 +88,7 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const alertStatus = snapshot?.module_status?.alerts
   const alerts = alertStatus === 'FORBIDDEN' ? [] : snapshot?.alerts ?? []
   const environment = water?.metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)) ?? []
-  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false) => ({ id: 'alert-' + String(row.alert_id ?? index), title: [row.location_label || row.pond_name || (row.pond_code ? String(row.pond_code) + '号塘' : ''), text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警'))))].filter(Boolean).join(' · '), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: other ? '其他塘紧急' : '待处置告警', critical: severe(row.severity) })
+  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false) => ({ id: 'alert-' + String(row.alert_id ?? index), title: alertLocationTitle(text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警')))), String(row.location_label || row.pond_name || (row.pond_code ? String(row.pond_code) + '号塘' : ''))), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: other ? '其他塘紧急' : '待处置告警', critical: severe(row.severity) })
   const rows = [
     ...alerts.map((row, index) => describe(row, index)),
     ...environment.map(metric => ({ id: 'environment-' + metric.key, title: metric.label + ' · ' + ({ breach: '持续越界', pending: '越界待确认', quality: '数据待核对', stale: '数据过期', recovering: '恢复观察' } as Record<string, string>)[metric.status], detail: metric.detail, label: '环境复核', critical: metric.status === 'breach' })),

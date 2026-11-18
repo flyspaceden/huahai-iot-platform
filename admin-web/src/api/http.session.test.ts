@@ -1,4 +1,4 @@
-import { httpAdapter } from './http'
+import { httpAdapter, request, requestFarmBlob } from './http'
 import { waitFor } from '@testing-library/react'
 const reply = (data: unknown, status = 200) => new Response(JSON.stringify(status === 200 ? { data } : { error: data }), { status, headers: { 'Content-Type': 'application/json' } })
 const auth = { csrf_token: 'login-csrf', user: { display_name: 'admin', roles: ['PLATFORM_SUPER_ADMIN'] }, status: 'AUTHENTICATED' }
@@ -135,4 +135,24 @@ it('读取截止后释放名额',async()=>{
   timeout.abort()
   expect(await read).toMatchObject({reasonCode:'ADMIN_NETWORK_UNAVAILABLE'})
  }finally{clock.mockRestore()}
+})
+
+it('共享四槽占满时，JSON和文件排队取消立即返回且不发网络请求',async()=>{
+ const pendingResponses:Array<(response:Response)=>void>=[]
+ const fetcher=vi.fn(()=>new Promise<Response>(resolve=>pendingResponses.push(resolve)))
+ vi.stubGlobal('fetch',fetcher)
+ const running=Array.from({length:4},(_,i)=>request('/occupied-'+i))
+ const jsonController=new AbortController(),blobController=new AbortController()
+ let jsonError:unknown,blobError:unknown
+ try {
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(4))
+  const json=request('/queued-json',{signal:jsonController.signal}).catch(error=>{jsonError=error})
+  const blob=requestFarmBlob('/organizations/org/media/file/download','a'.repeat(32)+'.'+'b'.repeat(64),blobController.signal).catch(error=>{blobError=error})
+  jsonController.abort();blobController.abort()
+  await waitFor(()=>{expect(jsonError).toMatchObject({name:'AbortError'});expect(blobError).toMatchObject({name:'AbortError'})})
+  await Promise.all([json,blob]);expect(fetcher).toHaveBeenCalledTimes(4)
+ } finally {
+  pendingResponses.forEach(resolve=>resolve(reply([])));await Promise.allSettled(running)
+ }
+ expect(fetcher).toHaveBeenCalledTimes(4)
 })

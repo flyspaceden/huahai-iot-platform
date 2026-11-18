@@ -63,7 +63,7 @@ function AuthorizedScreenHome({ onOpen }: { onOpen: (path: string) => void }) {
 }
 function Directory({ user }: { user: AuthenticatedUser }) {
   type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}
-  type Overview = {items:MappedStation[];station_count:number;test_station_count:number;field_station_count:number;unknown_station_count?:number;gateway_count:number;sensor_count:number}
+  type Overview = {items:MappedStation[];total:number;station_count:number;test_station_count:number;field_station_count:number;unknown_station_count?:number;gateway_count:number;sensor_count:number}
   const [items,setItems] = useState<Screen[]>([])
   const [total,setTotal] = useState<number|null>(null)
   const [retry,setRetry] = useState(0)
@@ -80,7 +80,7 @@ function Directory({ user }: { user: AuthenticatedUser }) {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     setItems([]);setOverview(null);setTotal(null);setLoading(true);setError('')
-    const query=new URLSearchParams({limit:'20',offset:String(offset)})
+    const query=new URLSearchParams({limit:'20',offset:String(offset),include_overview:'true'})
     if(organization)query.set('organization_id',organization)
     if(stationType)query.set('station_type',stationType)
     if(source)query.set('source_type',source)
@@ -96,17 +96,9 @@ function Directory({ user }: { user: AuthenticatedUser }) {
       }
       setError(message(reason))
     }
-    const directory = adminApi.read<{items:Screen[];total:number;filters?:Filters}>(`/screens?${query}`,controller.signal)
-      .then(r => {if(active&&!denied){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setError('')}})
-      .catch(failed).finally(()=>{if(active)setLoading(false)})
-    const summary = adminApi.read<Overview>(`/screen-overview?${query}`,controller.signal)
-      .then(r => {if(active&&!denied)setOverview(r)})
-      .catch(reason=>{
-        if (!active) return
-        setOverview(null)
-        if (!/ADMIN_HTTP_5\d\d|ADMIN_NETWORK_UNAVAILABLE|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT/.test(reason instanceof Error ? reason.message : '')) failed(reason)
-      })
-    void Promise.allSettled([directory,summary]).then(()=>{if(active)timer=setTimeout(loadDirectory,30000)})
+    void adminApi.read<{items:Screen[];total:number;filters?:Filters;overview?:Overview}>(`/screens?${query}`,controller.signal)
+      .then(r => {if(active&&!denied){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setOverview(r.overview&&Array.isArray(r.overview.items)&&r.overview.total===r.total?r.overview:null);setError('')}})
+      .catch(failed).finally(()=>{if(active){setLoading(false);timer=setTimeout(loadDirectory,30000)}})
     }
     loadDirectory()
     return ()=>{active=false;controller.abort();if(timer)clearTimeout(timer)}

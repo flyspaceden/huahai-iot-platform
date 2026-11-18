@@ -107,6 +107,8 @@ class FarmService:
                 fail("SCOPE_FORBIDDEN", "不在后台公司授权范围", 403)
             linked = self.repository.linked_actor(principal["admin_user_id"])
             if not linked:
+                if request.url.path.endswith("/members/configuration-preview"):
+                    fail("IDENTITY_CONTEXT_REQUIRED", "请先进入公司初始化业务身份，再预览成员配置", 409)
                 linked = self.repository.ensure_admin_actor(principal["admin_user_id"], organization_id)
             tail = request.url.path.split("/organizations/", 1)[-1].split("/", 1)
             permission_admin_path = (
