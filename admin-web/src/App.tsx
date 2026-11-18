@@ -42,6 +42,7 @@ const routeCode = {
   GatewayOnboardingPortal: () => import('./GatewayOnboardingPortal'),
   PermissionWorkspace: () => import('./PermissionWorkspace'),
   FarmWorkspace: () => import('./FarmWorkspace'),
+  PondBoardWorkspace: () => import('./pondBoard/PondBoardWorkspace'),
   UserWorkspace: () => import('./UserWorkspace').then(module => ({ default: module.UserWorkspace })),
   ProtocolWorkspace: () => import('./ProtocolWorkspace'),
   CalibrationWorkspace: () => import('./CalibrationWorkspace').then(module => ({ default: module.CalibrationWorkspace })),
@@ -64,6 +65,7 @@ const GatewayOnboardingWorkspace = lazy(routeCode.GatewayOnboardingWorkspace)
 const GatewayOnboardingPortal = lazy(routeCode.GatewayOnboardingPortal)
 const PermissionWorkspace = lazy(routeCode.PermissionWorkspace)
 const FarmWorkspace = lazy(routeCode.FarmWorkspace)
+const PondBoardWorkspace = lazy(routeCode.PondBoardWorkspace)
 const UserWorkspace = lazy(routeCode.UserWorkspace)
 const ProtocolWorkspace = lazy(routeCode.ProtocolWorkspace)
 const CalibrationWorkspace = lazy(routeCode.CalibrationWorkspace)
@@ -83,7 +85,7 @@ function RouteContent({ children }: { children: React.ReactNode }) {
 
 type Page = AdminPage
 const pageCode: Partial<Record<Page, Array<() => Promise<unknown>>>> = {
-  permissions: [routeCode.PermissionWorkspace], farm: [routeCode.FarmWorkspace],
+  permissions: [routeCode.PermissionWorkspace], farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace],
   identity: [routeCode.UserWorkspace], stations: [routeCode.AssetWorkspace], gateways: [routeCode.AssetWorkspace], batches: [routeCode.AssetWorkspace],
   'gateway-onboarding': [routeCode.GatewayOnboardingWorkspace], mqtt: [routeCode.MqttWorkspace],
   'sensor-config': [routeCode.SensorConfigurationWorkspace], 'sensor-templates': [routeCode.SensorOnboardingWorkspace],
@@ -901,6 +903,8 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     selectedStation ? <Overview data={scopedData} onPage={setPage} onDetail={setDetail} /> : <section className="page-section"><h1>运营总览</h1><p>当前暂无基地</p>{operationAllowed(access, '/stations', 'POST', canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'])) && <button className="primary" onClick={() => setPage('stations')}>创建基地</button>}</section>
   ) : page === 'permissions' ? (
     <PermissionWorkspace key={user.userId} actorId={user.userId}/>
+  ) : page === 'ponds' ? (
+    adminApi.mode === 'api' ? <PondBoardWorkspace /> : <section className="page-section"><h1>塘总览</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'farm' ? (
     adminApi.mode === 'api' ? <FarmWorkspace /> : <section className="page-section"><h1>生产管理</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
   ) : page === 'identity' ? (
@@ -960,7 +964,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   )
   const previewWindow = data.collectionWindows?.[page === 'ingress' ? 'ingress' : page === 'audit' ? 'audit' : 'jobs']
   const content = <>{adminApi.mode === 'api' && sessionCoordinator.coordinationScope === 'tab' && <p className="boundary-note" role="status">当前浏览器不支持跨标签会话协调，请只保留一个管理后台标签页。</p>}{['audit','recovery'].includes(page) && previewWindow && <p className="boundary-note" role="status">此页面仅预载最新 {previewWindow.limit} 条以内的记录窗口，当前已加载 {previewWindow.loaded} 条（再按授权基地筛选）。{previewWindow.hasMore ? '还有更早记录未加载；本页搜索和分页不是全历史查询。' : '不会在打开后台时自动扫描全部历史。'}</p>}{adminApi.mode==='api'&&pondPages.has(page)&&adminPageAllowed(page,access)?<AdminPondScope station={selectedStation} account={user} operation={page==='telemetry'?'telemetry':page==='gateway-onboarding'?'gateway_create':page==='sensor-templates'&&!operationAllowed(access,'/sensors')?'sensor_create':['sensors','sensor-config','sensor-templates'].includes(page)?'sensors':'gateways'} loadGateways={page!=='gateway-onboarding'} onUnitChange={setPondId}>{pond=><PondDeviceContent key={pond.scopeKey} page={page} station={selectedStation} data={data} user={user} pond={pond} onPage={setPage} onRefresh={onRefresh}/>}</AdminPondScope>:contentBody}</>
-  if (!selectedStation && ['farm', 'permissions'].includes(page)) return <AuthenticatedDataShell initialPage={page} page={page} onPage={setPage} user={user} error="" onRetry={onRefresh} onLogout={onLogout} />
+  if (!selectedStation && ['farm', 'ponds', 'permissions'].includes(page)) return <AuthenticatedDataShell initialPage={page} page={page} onPage={setPage} user={user} error="" onRetry={onRefresh} onLogout={onLogout} />
   if (!selectedStation && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} /><RouteContent><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /></RouteContent><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
   const deviceContextPending = (['gateways', 'telemetry'] as const).some(module => pondSelectionRequired(data, module)) && (['gateways', 'telemetry'] as const).every(module => data.moduleAvailability[module] || pondSelectionRequired(data, module))
   const activity = selectedStation?.status === 'ACTIVE' && deviceContextPending ? { label: pondId ? '按塘查看' : '请选择塘口', detail: '进入设备或采样页面选择塘口后查看数据。' } : selectedStation ? stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow) : { detail: '当前没有可访问的基地', label: '无可访问基地' }
@@ -984,8 +988,8 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
     <AdminSidebar page={page} stationId={stationId} onSelect={selectPage} />
     <div className="main-wrap">
       <header className="topbar"><div className="context"><span>华海AI农业</span><strong>已登录</strong></div><div className="user-menu"><span>{user.displayName}</span><button className="text-button" onClick={() => { void onLogout().catch(() => setNotice('退出未完成，请重试。')) }}>退出</button></div></header>
-      <main id="main" tabIndex={-1} className={['farm', 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={!['farm', 'permissions'].includes(page) && !error}>
-        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>{notice && <p role="alert">{notice}</p>}
+      <main id="main" tabIndex={-1} className={['farm', 'ponds', 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={!['farm', 'ponds', 'permissions'].includes(page) && !error}>
+        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>{notice && <p role="alert">{notice}</p>}
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <button className="primary" onClick={onRetry}>重新加载数据</button>}</>}
@@ -1002,7 +1006,7 @@ export default function App() {
   const gatewayRoute = window.location.pathname === '/gateway-onboarding'
   const sensorOnboardingRoute = window.location.pathname === '/sensor-onboarding'
   const lightweightPage = initialAdminPage(window.location.search)
-  const lightweightRoute = adminApi.mode === 'api' && ['permissions', 'farm'].includes(lightweightPage)
+  const lightweightRoute = adminApi.mode === 'api' && ['permissions', 'farm', 'ponds'].includes(lightweightPage)
   const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.functionAccess ? user.functionAccess.surface_mode === 'SCREEN_ONLY' || user.functionAccess.route_permissions && !user.functionAccess.effective_permissions.includes('surface.backend.access') : !gatewayRoute && !sensorOnboardingRoute && user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
   const forbiddenEntry = Boolean(user && !user.functionAccess?.route_permissions && (
     ((gatewayRoute || sensorOnboardingRoute) && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))
