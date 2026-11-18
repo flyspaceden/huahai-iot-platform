@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button, Select, TextField } from './design'
 import { AssetDialog } from './AssetWorkspace'
 import { adminApi } from './api'
 import { readAuthorizedCollection } from './api/http'
@@ -84,23 +85,23 @@ export default function GatewayStationCreate({ preferredOrganization, onCreated,
       }
     } finally { locked.current = false; if (alive.current) setBusy(false) }
   }
-  const input = (name: string, label: string, maxLength: number, type = 'text') => <label>{label}<input aria-label={label} type={type} maxLength={maxLength} step={type === 'number' ? 'any' : undefined} value={values[name] ?? ''} onChange={e => setValues(v => ({ ...v, [name]: e.target.value }))} /></label>
+  const input = (name: string, label: string, maxLength: number) => <TextField label={label} maxLength={maxLength} value={values[name] ?? ''} onChange={e => setValues(v => ({ ...v, [name]: e.target.value }))} />
   return <AssetDialog title="新建基地" onClose={close}>
     <p>先创建基地档案，再将网关归到这个基地。基地编号由系统生成；创建和启用是两个步骤。</p>
     {loading && <p role="status">正在读取可选经营主体…</p>}
     {!loading && !organizations.length && !error && <p role="alert">没有可用的经营主体，请先核对主体状态和账号权限。</p>}
-    {!loading && !organizations.length && error && <button type="button" className="secondary" onClick={() => { setLoading(true); setError(''); setLoadAttempt(n => n + 1) }}>重新读取经营主体</button>}
+    {!loading && !organizations.length && error && <Button onClick={() => { setLoading(true); setError(''); setLoadAttempt(n => n + 1) }}>重新读取经营主体</Button>}
     {uncertain && <p role="status">上次结果尚未确认，资料暂时锁定；重试会沿用原请求。</p>}
     <form onSubmit={submit}>
       <fieldset disabled={loading || busy || uncertain} className="asset-fields"><div className="mutation-grid">
-        <label>经营主体 *<select aria-label="经营主体" required value={values.organization_id ?? ''} onChange={e => setValues(v => ({ ...v, organization_id: e.target.value }))}><option value="">请选择经营主体</option>{organizations.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
-        <label>基地名称 *<input aria-label="基地名称" required maxLength={256} value={values.name ?? ''} onChange={e => setValues(v => ({ ...v, name: e.target.value }))} /></label>
-        <label>基地类型 *<select aria-label="基地类型" required value={values.station_type ?? ''} onChange={e => setValues(v => ({ ...v, station_type: e.target.value }))}><option value="">请选择基地类型</option>{stationTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <Select label="经营主体" required value={values.organization_id ?? ''} onChange={e => setValues(v => ({ ...v, organization_id: e.target.value }))} placeholder="请选择经营主体" options={organizations.map(o => ({ value: o.id, label: o.name }))} />
+        <TextField label="基地名称" required maxLength={256} value={values.name ?? ''} onChange={e => setValues(v => ({ ...v, name: e.target.value }))} />
+        <Select label="基地类型" required value={values.station_type ?? ''} onChange={e => setValues(v => ({ ...v, station_type: e.target.value }))} placeholder="请选择基地类型" options={stationTypes.map(([value, label]) => ({ value, label }))} />
         {input('subtype', '具体用途（选填）', 128)}
       </div><StationAddressFields value={values} onChange={address => {setMonitoring(undefined);setValues(v => ({ ...v, ...address, latitude: '', longitude: '' }))}} required manual={manualAddress} onManualChange={setManualAddress} /><StationLocationPicker disabled={loading || busy || uncertain} value={values} monitoring={monitoring} canConfirm={roles.includes('PLATFORM_SUPER_ADMIN')} onMonitoringChange={setMonitoring} onChange={position => {setValues(v => ({ ...v, ...position }));setMonitoring(defaultMonitoring(Number(position.longitude),Number(position.latitude)))}} /></fieldset>
       <p>地图位置由系统记录；区域定位仍需核验，不代表基地真实边界。</p>
       {error && <p role="alert" className="form-error">{error}</p>}
-      <div className="drawer-actions"><button type="button" className="secondary" disabled={busy || uncertain} onClick={close}>取消</button><button type="submit" disabled={busy || loading || !organizations.length}>{busy ? '正在创建…' : uncertain ? '重试确认创建结果' : '创建基地'}</button></div>
+      <div className="drawer-actions"><Button disabled={busy || uncertain} onClick={close}>取消</Button><Button type="submit" variant="primary" disabled={busy || loading || !organizations.length}>{busy ? '正在创建…' : uncertain ? '重试确认创建结果' : '创建基地'}</Button></div>
     </form>
   </AssetDialog>
 }

@@ -1,10 +1,8 @@
-.inventory-tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid #d4dfd8; margin-bottom: 24px; }
-.inventory-tabs button { flex: 0 1 auto; line-height: 1.4; background: transparent; color: #60766e; border: 0; border-bottom: 3px solid transparent; padding: 12px 20px; }
-.inventory-tabs button[aria-selected="true"] { color: #173b33; border-bottom-color: #1d8588; font-weight: 700; }
-.sensor-inventory td { vertical-align: top; }
-.inventory-reading { padding: 8px 0; }
-.inventory-reading + .inventory-reading { border-top: 1px solid #d4dfd8; }
-.inventory-reading strong { display: block; font-weight: 600; }
-.inventory-reading small { display: block; color: #60766e; margin-top: 4px; }
-.sensor-inventory .asset-toolbar { flex-wrap: wrap; }
-@media (max-width: 680px) { .inventory-tabs button { padding: 10px 12px; } .sensor-inventory .asset-toolbar label { width: 100%; } }
+/* 传感器档案页：只使用设计令牌。 */
+.sensor-inventory{display:grid;gap:var(--sp-16);min-width:0}
+.inventory-reading{padding:var(--sp-8) 0;min-width:0}
+.inventory-reading + .inventory-reading{border-top:1px solid var(--line)}
+.inventory-reading strong{display:block;font-weight:var(--fw-semibold);overflow-wrap:anywhere}
+.inventory-reading small{display:block;color:var(--muted);font-size:var(--fs-13);margin-top:var(--sp-4);overflow-wrap:anywhere}
+.sensor-inventory .asset-count{color:var(--muted);font-size:var(--fs-13);white-space:nowrap}
+.sensor-inventory td small.asset-code{overflow-wrap:anywhere}

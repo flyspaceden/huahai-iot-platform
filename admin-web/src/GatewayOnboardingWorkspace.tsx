@@ -8,6 +8,7 @@ import type { DeviceProbe, Installation } from './gatewaySerial'
 import { uiError } from './uiError'
 import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
 import './gateway-onboarding.css'
+import { Button, PageHeader, Select, Table, TextField } from './design'
 
 async function readWithDeadline<T>(read:(signal:AbortSignal)=>Promise<T>):Promise<T>{
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),12000)
@@ -250,7 +251,7 @@ function Onboarding({ station, roles,accountId }: Props) {
     }
   })
   return <section className="page-section gateway-onboarding">
-    <header className="page-title"><div><h1>新增网关接入</h1><p>{station?.name ?? '请先选择基地'}：连接一次 USB，后台引导安装；完成一次初始化后，新增探头配置可通过网络下发。</p></div><button className="secondary" disabled={busy || loading} onClick={() => void refresh()}>刷新进度</button></header>
+    <PageHeader title="新增网关接入" description={`${station?.name ?? '请先选择基地'}：连接一次 USB，后台引导安装；完成一次初始化后，新增探头配置可通过网络下发。`} actions={<Button disabled={busy || loading} onClick={() => void refresh()}>刷新进度</Button>} />
     {!enabled&&!canOperate&&<p className="boundary-note">当前仅可查看接入记录</p>}
     {loading && <p role="status">正在读取接入会话…</p>}
     {error && <p role="alert" className="form-error">{error}</p>}{readError && <p role="alert" className="form-error">{readError}</p>}
@@ -259,27 +260,27 @@ function Onboarding({ station, roles,accountId }: Props) {
     {recovery.pending&&<p role="status">上次创建结果待确认，资料已锁定。确认原请求不会重复创建，也不会自动安装盒子程序。</p>}
     {!accountId&&!session&&<p className="help">此入口尚未取得账号恢复标识，请保持页面；如需离开，请先确认创建结果。</p>}
     {enabled && !session && <form onSubmit={e => { e.preventDefault(); void act(async () => { const s = await request<Session>('/gateway-onboardings', { station_id: station!.id!, name: name.trim(), install_position: position.trim(), serial_no: sn.trim() || null }); if (alive.current) {ownCreated.current.add(s.id);setBundles([]);setSession(s); state.current = s } }) }}>
-      <div className="onboarding-fields"><label>网关名称<input required maxLength={120} value={name} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setName(e.target.value)} /></label><label>塘口内安装位置（选填）<input maxLength={200} placeholder="如：塘边设备柜" value={position} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setPosition(e.target.value)} /></label><label>机身序列号（选填）<input maxLength={128} value={sn} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setSn(e.target.value)} /></label></div><button className="primary" disabled={busy || !name.trim()||!!recovery.error}>{recovery.pending?'确认上次创建':'创建接入档案'}</button>
+      <div className="onboarding-fields"><TextField label="网关名称" required maxLength={120} value={name} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setName(e.target.value)} /><TextField label="塘口内安装位置（选填）" maxLength={200} placeholder="如：塘边设备柜" value={position} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setPosition(e.target.value)} /><TextField label="机身序列号（选填）" maxLength={128} value={sn} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setSn(e.target.value)} /></div><Button type="submit" variant="primary" disabled={busy || !name.trim()||!!recovery.error}>{recovery.pending?'确认上次创建':'创建接入档案'}</Button>
     </form>}
     {session && <div className="onboarding-current"><h2>{session.name}</h2><p>所属基地：{station?.name}；塘口：{pondApi.context?.unit?.name}；位置：{session.install_position || '尚未填写'}</p><p role="status" className="onboarding-state">{labels[session.phase] ?? '状态待核对'}</p>
       <ol className="onboarding-steps"><li>创建档案</li><li>连接并检测盒子</li><li>准备独立身份</li><li>安装并自动上线</li></ol>
       {session.error_code && <p role="alert">上一步尚未完成，请保留本次会话继续处理。</p>}{session.phase === 'WAITING_DEVICE' && <div className="boundary-note" role="status"><strong>安装已提交，正在自动核对盒子上线</strong><p>请保持盒子供电和网络。每5秒读取一次进度；未收到平台确认前，不会显示已就绪，也不会自动重复安装。</p></div>}
-      {busy && <button className="secondary" onClick={() => { activations.current++; const serial=driver.current;driver.current=null;void serial?.close();setProbe(null);setConfirmed(false); setProgress('现场操作正在停止；保留本次会话后可继续。') }}>停止现场操作</button>}
+      {busy && <Button onClick={() => { activations.current++; const serial=driver.current;driver.current=null;void serial?.close();setProbe(null);setConfirmed(false); setProgress('现场操作正在停止；保留本次会话后可继续。') }}>停止现场操作</Button>}
       {!final.has(session.phase) && session.phase !== 'CANCEL_PENDING' && <><details open={session.phase !== 'WAITING_DEVICE'}><summary>{session.phase === 'WAITING_DEVICE' ? '长时间未上线？检查连接或继续原安装' : '首次初始化操作'}</summary>
         <p>为新盒子准备供电、SIM 和 4G 天线。选择串口前关闭 Thonny 的设备连接；检测会短暂停止盒子当前程序。</p>
-        <button className="secondary" disabled={busy || !canOperate || !GatewaySerial.supported()} onClick={connect}>连接并检测盒子</button>
+        <Button disabled={busy || !canOperate || !GatewaySerial.supported()} onClick={connect}>连接并检测盒子</Button>
         {GatewaySerial.supported() && !probe && ['DRAFT', 'DETECTED'].includes(session.phase) && <p>点击后，请在 Chrome 的设备选择窗口中选中盒子串口，再点击“连接”。没有看到窗口时可退出浏览器全屏检查；此时无需重新创建档案。</p>}
         {!GatewaySerial.supported() && <p>当前浏览器不支持设备串口，请使用桌面 Chrome 打开后台。</p>}
         {probe && <p>已检测：ED1 V2，厂商固件 {probe.vendor_firmware}；剩余存储 {Math.floor(probe.free_bytes / 1024)} KiB。</p>}
         {session.phase==='DETECTED'&&!bundles.length&&!loading&&<p>暂无已核验的安装版本，请联系管理员</p>}
-        {session.phase === 'DETECTED' && <div className="onboarding-fields"><label>安装版本<select value={bundleId} disabled={busy} onChange={e => setBundleId(e.target.value)}><option value="">请选择已核验版本</option>{bundles.map(b => <option key={b.bundle_id} value={b.bundle_id}>{b.version} · ED1 V2 / 4G</option>)}</select></label></div>}
-        {['DETECTED', 'INSTALL_READY', 'INSTALLING', 'WAITING_DEVICE'].includes(session.phase) && <><label className="onboarding-confirm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />已核对目标盒子及所属基地、塘口，同意安装通用程序。</label><button className="primary" disabled={busy || !probe || !confirmed || session.phase === 'DETECTED' && !bundleId} onClick={install}>安装并接入</button></>}
+        {session.phase === 'DETECTED' && <div className="onboarding-fields"><Select label="安装版本" value={bundleId} disabled={busy} onChange={e => setBundleId(e.target.value)} placeholder="请选择已核验版本" options={bundles.map(b => ({ value: b.bundle_id, label: `${b.version} · ED1 V2 / 4G` }))} /></div>}
+        {['DETECTED', 'INSTALL_READY', 'INSTALLING', 'WAITING_DEVICE'].includes(session.phase) && <><label className="onboarding-confirm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />已核对目标盒子及所属基地、塘口，同意安装通用程序。</label><Button variant="primary" disabled={busy || !probe || !confirmed || session.phase === 'DETECTED' && !bundleId} onClick={install}>安装并接入</Button></>}
         {progress && <p role="status">{progress}</p>}
-        <button className="text-button" disabled={busy || !canOperate} onClick={() => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })}>取消本次接入</button></details>
+        <Button variant="text" disabled={busy || !canOperate} onClick={() => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })}>取消本次接入</Button></details>
       </>}
-      {session.phase === 'READY' && <><p>平台已确认网关身份及程序健康。本塘归属以有效采样入库为准，尚无传感器时不会生成读数。</p>{canAddSensors&&sensorHref&&<a className="primary" href={sensorHref}>添加传感器</a>}</>}
-      {final.has(session.phase) && <><button className="secondary" onClick={() => { setSession(null); state.current = null }}>返回接入列表</button>{canMaintain&&['CANCELLED','EXPIRED'].includes(session.phase) && <button className="primary" disabled={busy || !canMaintain} onClick={() => void act(async () => { const s = await request<Session>('/gateway-onboardings', { gateway_id: session.gateway_id, name: session.name, install_position: session.install_position }); if (alive.current) { setSession(s); state.current = s } },true)}>重新开始本台接入</button>}</>}
+      {session.phase === 'READY' && <><p>平台已确认网关身份及程序健康。本塘归属以有效采样入库为准，尚无传感器时不会生成读数。</p>{canAddSensors&&sensorHref&&<a className="ds-btn ds-btn--primary" href={sensorHref}><span className="ds-btn__label">添加传感器</span></a>}</>}
+      {final.has(session.phase) && <><Button onClick={() => { setSession(null); state.current = null }}>返回接入列表</Button>{canMaintain&&['CANCELLED','EXPIRED'].includes(session.phase) && <Button variant="primary" disabled={busy || !canMaintain} onClick={() => void act(async () => { const s = await request<Session>('/gateway-onboardings', { gateway_id: session.gateway_id, name: session.name, install_position: session.install_position }); if (alive.current) { setSession(s); state.current = s } },true)}>重新开始本台接入</Button>}</>}
     </div>}
-    {!!sessions.length && <div className="table-frame"><table><thead><tr><th>网关</th><th>位置</th><th>接入状态</th><th>操作</th></tr></thead><tbody>{sessions.map(s => <tr key={s.id}><td>{s.name}</td><td>{s.install_position || '—'}</td><td>{labels[s.phase] ?? '状态待核对'}</td><td><button className="secondary" disabled={busy||!!recovery.pending||!!recovery.error} onClick={() => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false);setBundles([]);setBundleId(''); setSession(s); state.current = s;void refresh() }}>查看并继续</button></td></tr>)}</tbody></table></div>}
+    {!!sessions.length && <Table caption="接入会话" rows={sessions} rowKey="id" columns={[{ key: 'name', title: '网关', minWidth: 160 }, { key: 'pos', title: '位置', minWidth: 160, render: s => s.install_position || '—' }, { key: 'phase', title: '接入状态', minWidth: 140, render: s => labels[s.phase] ?? '状态待核对' }, { key: 'act', title: '操作', width: 140, render: s => <Button disabled={busy||!!recovery.pending||!!recovery.error} onClick={() => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false);setBundles([]);setBundleId(''); setSession(s); state.current = s;void refresh() }}>查看并继续</Button> }]} />}
   </section>
 }
