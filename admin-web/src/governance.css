@@ -1,0 +1,19 @@
+/* 生产质量 / AI 与控制 / 数据治理页面共用的少量排版（只用设计令牌，断点只用 640） */
+.gov-pager { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); margin-top: var(--sp-12); min-width: 0; color: var(--muted); font-size: var(--fs-14); }
+.gov-pager > span { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.gov-stack { display: grid; gap: var(--sp-16); min-width: 0; }
+.gov-section-title { margin: var(--sp-24) 0 var(--sp-12); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); color: var(--ink); }
+.gov-note { margin: 0; color: var(--muted); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.gov-note--error { color: var(--crit-ink); }
+.gov-dl { display: grid; grid-template-columns: minmax(7rem, 14rem) minmax(0, 1fr); gap: var(--sp-8) var(--sp-16); margin: 0; min-width: 0; }
+.gov-dl > div { display: contents; }
+.gov-dl > dt { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.gov-dl > dd { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; min-width: 0; }
+.gov-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.gov-fieldset { margin: 0; padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-10); min-width: 0; display: grid; gap: var(--sp-8); }
+.gov-fieldset > legend { padding: 0 var(--sp-4); color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.gov-reasons { margin: 0; padding-left: var(--sp-24); display: grid; gap: var(--sp-4); font-size: var(--fs-14); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .gov-dl { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .gov-dl > dd { margin-bottom: var(--sp-8); }
+}
