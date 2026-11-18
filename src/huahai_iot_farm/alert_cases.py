@@ -186,14 +186,11 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
             " OR (a.opened_at=%s::timestamptz AND a.alert_id<%s::uuid))))"
         )
         args += [rank, rank, opened_at, opened_at, alert_id]
-    try:
-        rows = tx.all(
-            f"SELECT {_COLUMNS} {_FROM} WHERE {' AND '.join(where)}"
-            f" ORDER BY {SEVERITY_RANK}, a.opened_at DESC, a.alert_id DESC LIMIT %s",
-            [*args, limit + 1],
-        )
-    except psycopg.errors.InvalidTextRepresentation:
-        fail("CURSOR_INVALID", "游标已失效，请重新读取", 409)
+    rows = tx.all(
+        f"SELECT {_COLUMNS} {_FROM} WHERE {' AND '.join(where)}"
+        f" ORDER BY {SEVERITY_RANK}, a.opened_at DESC, a.alert_id DESC LIMIT %s",
+        [*args, limit + 1],
+    )
     next_cursor = _encode_cursor(rows[limit - 1]) if len(rows) > limit else None
     metrics, now = alert_settings._metric_lookup(), datetime.now(UTC)
     return {
@@ -210,14 +207,14 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
 # ---------------------------------------------------------------- 详情
 
 
-def _telemetry_rows(tx, unit_id, since_ms, until_ms):
+def _telemetry_rows(tx, unit_id, metric_code, since_ms, until_ms):
     """近两小时读数，用现有的读数函数（与旧塘口趋势同源）；出错时返回空，详情页照常打开。"""
     try:
         with tx.connection.transaction():
             return (
                 tx.one(
-                    "SELECT farm.iot_unit_telemetry(%s,NULL,%s,%s,false,NULL::uuid,NULL::text,%s) AS rows",
-                    (unit_id, since_ms, until_ms, SERIES_BUCKETS),
+                    "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,NULL::uuid,NULL::text,%s) AS rows",
+                    (unit_id, metric_code, since_ms, until_ms, SERIES_BUCKETS),
                 )["rows"]
                 or []
             )
@@ -235,18 +232,19 @@ def _series(tx, row, now):
         return []
     until = row["recovered_at"] or row.get("closed_at") or now
     since = until - SERIES_WINDOW
-    rows = _telemetry_rows(tx, row["unit_id"], int(since.timestamp() * 1000), int(until.timestamp() * 1000))
+    rows = _telemetry_rows(
+        tx, row["unit_id"], row["metric_code"], int(since.timestamp() * 1000), int(until.timestamp() * 1000)
+    )
     points = []
     for reading in rows if isinstance(rows, list) else []:
-        # 与提醒一致：只看设备读数，且只画质量合格的点。
-        if reading.get("metric_code") != row["metric_code"] or reading.get("source_type") not in (
-            None,
-            "DEVICE",
-        ):
-            continue
-        if reading.get("quality") not in (None, "GOOD"):
-            continue
         original = reading.get("original") if isinstance(reading.get("original"), dict) else {}
+        if reading.get("metric_code") != row["metric_code"]:
+            continue
+        # 质量与来源在 original 里（与旧塘口趋势读取一致）；只画设备来源、质量合格的点。
+        source = original.get("source_type", reading.get("source_type"))
+        quality = original.get("quality", reading.get("quality"))
+        if source not in (None, "DEVICE") or quality not in (None, "GOOD"):
+            continue
         value = original.get("value_text", reading.get("value_text", reading.get("value")))
         try:
             number = Decimal(str(value))
@@ -371,6 +369,8 @@ def claim(tx, alert_id, body):
         row = _load(tx, alert_id, lock=True)
         _ensure_open(row)
         if row["handling"] != "NONE":
+            if str(row["claimed_by"]) == str(tx.actor):
+                return _fresh(tx, alert_id)  # 自己已认领：重复点击不报错
             raise _taken(row)
         _ensure_revision(row, body.revision)
         _advance(
@@ -386,7 +386,7 @@ def _now(tx):
     return tx.one("SELECT clock_timestamp() AS now")["now"]
 
 
-def _photos(tx, photo_ids):
+def _photos(tx, photo_ids, unit_id):
     seen = list(dict.fromkeys(str(p) for p in photo_ids))
     for photo_id in seen:
         try:
@@ -395,15 +395,22 @@ def _photos(tx, photo_ids):
             if error.status in {403, 404}:
                 fail("PHOTO_INVALID", "照片不存在或当前账号不能查看", 422)
             raise
+        if photo.get("unit_id") is not None and str(photo["unit_id"]) != str(unit_id):
+            fail("PHOTO_INVALID", "照片属于其他塘，不能作为这条预警的处理凭证", 422)
         if photo.get("operation") == "VOID":
             fail("PHOTO_INVALID", "照片已作废，不能作为处理凭证", 422)
     return seen
 
 
+NO_WORK_ORDER = {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
+
+
 def _repair_order(tx, row, measures, note):
-    """设备预警处理时同时报修：与处理在同一个事务里，同一台设备已有未完成报修单时沿用它。"""
+    """设备预警处理时同时报修，与处理在同一事务；没有报修权限时跳过（处理本身照常成功）。"""
     if row["kind"] != "DEVICE" or row["gateway_id"] is None or "DEVICE_REPAIR" not in measures:
         fail("VALIDATION_FAILED", "只有选择“设备检修”的设备预警才能同时生成报修工单", 422)
+    if "collection.read" not in tx.permissions():
+        return dict(NO_WORK_ORDER)
     existing = tx.one(
         """SELECT order_id FROM farm.device_work_orders
  WHERE organization_id=%s AND device_id=%s AND status<>'DONE'
@@ -411,12 +418,22 @@ def _repair_order(tx, row, measures, note):
         (tx.org, row["gateway_id"]),
     )
     if existing:
-        return {"work_order_id": str(existing["order_id"]), "work_order_reused": True}
+        return {"created": False, "reused": True, "work_order_id": str(existing["order_id"])}
     name = row["unit_name"] or "设备"
-    order = device_board.create_order_row(
-        tx, "GATEWAY", row["gateway_id"], f"预警报修：{name}设备离线"[:100], note
-    )
-    return {"work_order_id": str(order["order_id"]), "work_order_reused": False}
+    try:
+        order = device_board.create_order_row(
+            tx, "GATEWAY", row["gateway_id"], f"预警报修：{name}设备离线"[:100], note
+        )
+    except FarmError as error:
+        if error.status in {403, 404}:
+            return dict(NO_WORK_ORDER)
+        raise
+    return {"created": True, "work_order_id": str(order["order_id"])}
+
+
+def _name(tx, user_id):
+    found = tx.one("SELECT display_name FROM farm.business_users WHERE user_id=%s", (user_id,))
+    return (found or {}).get("display_name") or "其他人"
 
 
 def handle(tx, alert_id, body):
@@ -424,26 +441,45 @@ def handle(tx, alert_id, body):
         tx.require(READ)
         row = _load(tx, alert_id, lock=True)
         _ensure_open(row)
-        if row["handling"] != "NONE" and str(tx.actor) not in {
-            str(row["claimed_by"]),
-            str(row["handled_by"]),
-        }:
-            raise _taken(row)
-        _ensure_revision(row, body.revision)
+        mine = str(tx.actor)
+        if row["revision"] != body.revision:
+            # 刚被别人处理/接手：告诉用户是谁；评价器升级等其他变化只提示刷新。
+            who = row["handled_by_name"] or row["claimed_by_name"]
+            if (
+                row["handling"] != "NONE"
+                and who
+                and mine not in {str(row["claimed_by"]), str(row["handled_by"])}
+            ):
+                fail("ALREADY_CLAIMED", f"已由{who}处理，请刷新后再看", 409)
+            _ensure_revision(row, body.revision)
         measures = list(dict.fromkeys(body.measures))
         note = (body.note or "").strip() or None
-        photos = _photos(tx, body.photo_ids)
-        payload = None
-        if body.create_work_order:
-            payload = _repair_order(tx, row, measures, note)
+        photos = _photos(tx, body.photo_ids, row["unit_id"])
+        order = _repair_order(tx, row, measures, note) if body.create_work_order else None
+        payload = {k: v for k, v in (order or {}).items() if k == "work_order_id"} or None
+        if payload and order.get("reused"):
+            payload["work_order_reused"] = True
         now = _now(tx)
         changes = {"handling": "HANDLED", "handled_by": tx.actor, "handled_at": now}
         if row["handling"] == "NONE":
             changes.update(claimed_by=tx.actor, claimed_at=now)
             _log(tx, alert_id, "CLAIMED", payload={"auto": True})
+        elif str(row["claimed_by"]) != mine:
+            # 夜班等情况下原认领人联系不上：允许别人接手，并留下记录。
+            changes.update(claimed_by=tx.actor, claimed_at=now)
+            _log(
+                tx,
+                alert_id,
+                "CLAIMED",
+                note=f"改由{_name(tx, tx.actor)}处理",
+                payload={"takeover": True, "from": str(row["claimed_by"]) if row["claimed_by"] else None},
+            )
         _advance(tx, row, body.revision, changes)
         _log(tx, alert_id, "HANDLED", measures=measures, note=note, photo_ids=photos, payload=payload)
-        return _fresh(tx, alert_id)
+        result = _fresh(tx, alert_id)
+        if order is not None:
+            result["work_order"] = order
+        return result
 
     return tx.command(f"alert-handle:{alert_id}", body, apply)
 

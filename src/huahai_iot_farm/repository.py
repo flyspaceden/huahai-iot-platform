@@ -84,8 +84,16 @@ def authorize_command_receipt(tx, route, response):
         for key in ("draft_definition", "active_definition"):
             for unit_id in (response.get(key) or {}).get("unit_ids", []):
                 tx.resource("unit", unit_id)
-        if route.startswith(("alert-items:", "alert-recipients:", "alert-claim:", "alert-handle:", "alert-note:")) and response.get("unit_id"):
+        if route.startswith(("alert-items:", "alert-recipients:")) and response.get("unit_id"):
             tx.resource("unit", response["unit_id"])
+        if route.startswith(("alert-claim:", "alert-handle:", "alert-note:")):
+            if response.get("unit_id"):
+                tx.resource("unit", response["unit_id"])
+            elif getattr(tx, "iam_stations", None) is not None or not (
+                tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY"
+            ):
+                # 没有所属塘的预警只有全公司范围的人能看，回放时同样核验。
+                fail()
         if route.startswith("alert-baseline-") and response.get("unit_id"):
             tx.resource("unit", response["unit_id"])
         if route.startswith("alert-point-profile:") and response.get("unit_id"):

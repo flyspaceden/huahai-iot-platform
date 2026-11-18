@@ -222,21 +222,31 @@ def test_claim_then_handle_states(database, clients):
     assert (
         noted["logs"][-1]["actor_name"] == "公司管理员" and noted["logs"][-1]["note"] == "水色偏绿，明早再看"
     )
-    # 别人不能接着“处理”别人认领的预警；本人可以再补一次措施
+    # 别人可以接手处理（夜班）：留下“改由…处理”记录，认领人换成接手的人
+    took = svc(database, ADMIN, lambda tx: alert_cases.handle(tx, a, handle_body(3, ["WATER_CHANGE"])))
+    assert took["handling"] == "HANDLED" and took["claimed_by_name"] == "公司管理员" and took["revision"] == 4
+    claimed_logs = [x for x in took["logs"] if x["kind"] == "CLAIMED"]
+    assert claimed_logs[-1]["note"] == "改由公司管理员处理"
+    assert claimed_logs[-1]["payload"] == {"takeover": True, "from": FARMER}
+    # 原认领人拿着旧版本再提交：被拒绝并告知是谁处理的
+    with pytest.raises(FarmError) as stale:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(3)))
+    assert stale.value.status == 409 and stale.value.message == "已由公司管理员处理，请刷新后再看"
+    # 认领本身仍然独占：别人不能“认领”已被认领的预警；本人重复认领是空操作
     with pytest.raises(FarmError) as other:
-        svc(database, ADMIN, lambda tx: alert_cases.handle(tx, a, handle_body(3)))
-    assert (
-        other.value.status == 409
-        and other.value.code == "ALREADY_CLAIMED"
-        and "现场员工" in other.value.message
-    )
-    again = svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(3, ["WATER_CHANGE"])))
-    assert again["handling"] == "HANDLED" and again["revision"] == 4
+        svc(database, FARMER, lambda tx: alert_cases.claim(tx, a, claim(a, 4)))
+    assert other.value.code == "ALREADY_CLAIMED" and "公司管理员" in other.value.message
+    same = svc(database, ADMIN, lambda tx: alert_cases.claim(tx, a, claim(a, 1)))
+    assert same["revision"] == 4 and same["claimed_by_name"] == "公司管理员"
+    again = svc(database, ADMIN, lambda tx: alert_cases.handle(tx, a, handle_body(4, ["STOP_FEED"])))
+    assert again["handling"] == "HANDLED" and again["revision"] == 5
+    again_logs = [x for x in again["logs"] if x["kind"] == "CLAIMED"]
+    assert len(again_logs) == len(claimed_logs)  # 本人再处理不算接手
     # 已恢复的预警不能再认领或处理，但仍可补备注
     with svc_owner() as c:
         c.execute("UPDATE farm.alerts SET condition='RECOVERED',recovered_at=now() WHERE alert_id=%s", (a,))
     with pytest.raises(FarmError) as ended:
-        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(4)))
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(5)))
     assert ended.value.status == 409 and ended.value.code == "ALERT_ENDED"
     shown = svc(database, FARMER, lambda tx: alert_cases.alert_detail(tx, a))
     assert shown["display_state"] == "RECOVERED"
@@ -302,7 +312,7 @@ def test_handle_without_claim_autoclaims(database, clients):
     svc(database, ADMIN, lambda tx: alert_cases.handle(tx, b, handle_body(1)))
     with pytest.raises(FarmError) as lost:
         svc(database, FARMER, lambda tx: alert_cases.handle(tx, b, handle_body(1)))
-    assert lost.value.code == "ALREADY_CLAIMED" and lost.value.message == "已由公司管理员处理"
+    assert lost.value.status == 409 and lost.value.message == "已由公司管理员处理，请刷新后再看"
 
 
 def test_revision_conflict(database, clients):
@@ -425,38 +435,31 @@ def test_detail_renders_evaluator_logs_deliveries_and_suggestion(database, clien
     monkeypatch.setattr(
         alert_cases,
         "_telemetry_rows",
-        lambda tx, unit_id, since_ms, until_ms: [
+        lambda tx, unit_id, metric, since_ms, until_ms: [
             {
                 "metric_code": 41206,
                 "observed_at": "2026-11-18T10:00:00+00:00",
-                "quality": "GOOD",
-                "source_type": "DEVICE",
-                "original": {"value_text": "3.50"},
+                "original": {"value_text": "3.50", "quality": "GOOD", "source_type": "DEVICE"},
             },
             {
                 "metric_code": 41206,
                 "observed_at": "2026-11-18T09:55:00+00:00",
-                "quality": "GOOD",
-                "original": {"value_text": "3.9"},
+                "original": {"value_text": "3.9", "quality": "GOOD"},
             },
             {
                 "metric_code": 41206,
                 "observed_at": "2026-11-18T10:05:00+00:00",
-                "quality": "BAD",
-                "original": {"value_text": "1"},
+                "original": {"value_text": "1", "quality": "BAD"},
             },
             {
                 "metric_code": 41201,
                 "observed_at": "2026-11-18T10:05:00+00:00",
-                "quality": "GOOD",
-                "original": {"value_text": "26"},
+                "original": {"value_text": "26", "quality": "GOOD"},
             },
             {
                 "metric_code": 41206,
                 "observed_at": "2026-11-18T10:06:00+00:00",
-                "quality": "GOOD",
-                "source_type": "MANUAL",
-                "original": {"value_text": "9"},
+                "original": {"value_text": "9", "quality": "GOOD", "source_type": "MANUAL"},
             },
         ],
     )
@@ -501,7 +504,7 @@ def test_series_needs_telemetry_permission_and_degrades(database, clients):
     assert svc(database, ADMIN, lambda tx: alert_cases.alert_detail(tx, a))["series"] == []
     assert svc(database, FARMER, lambda tx: alert_cases.alert_detail(tx, a))["series"] == []
     # 读数接口本身在事务里可调用（函数存在、授权可执行）
-    rows = svc(database, ADMIN, lambda tx: alert_cases._telemetry_rows(tx, u, 0, 1000))
+    rows = svc(database, ADMIN, lambda tx: alert_cases._telemetry_rows(tx, u, 41206, 0, 1000))
     assert rows == []
 
 
@@ -660,3 +663,65 @@ def test_http_routes_roundtrip_and_replay(clients):
     )
     ended = farmer.get(ORG_PATH + "/alerts", params={"status": "handling", "unit_id": u}).json()["data"]
     assert [i["alert_id"] for i in ended["items"]] == [a]
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_concurrent_handles_one_wins(database, clients, round_):
+    u = unit(clients)
+    a = make_alert(u, severity="CRITICAL")
+    barrier = threading.Barrier(2)
+    outcomes = {}
+
+    def go(name, user):
+        barrier.wait()
+        try:
+            outcomes[name] = ("ok", svc(database, user, lambda tx: alert_cases.handle(tx, a, handle_body(1))))
+        except FarmError as error:
+            outcomes[name] = ("err", error)
+
+    threads = [threading.Thread(target=go, args=pair) for pair in (("farmer", FARMER), ("admin", ADMIN))]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    assert sorted(v[0] for v in outcomes.values()) == ["err", "ok"], outcomes
+    winner = next(k for k, v in outcomes.items() if v[0] == "ok")
+    loser = next(v[1] for v in outcomes.values() if v[0] == "err")
+    name = {"farmer": "现场员工", "admin": "公司管理员"}[winner]
+    assert loser.status == 409 and loser.message == f"已由{name}处理，请刷新后再看"
+    with svc_owner() as c:
+        n = c.execute(
+            "SELECT count(*) FROM farm.alert_logs WHERE alert_id=%s AND kind='HANDLED'", (a,)
+        ).fetchone()[0]
+    assert n == 1
+
+
+def test_note_whitespace_and_photo_other_unit(database, clients, monkeypatch):
+    with pytest.raises(ValueError):
+        m.AlertNote(client_command_id=uuid4(), note="   ")
+    assert m.AlertNote(client_command_id=uuid4(), note="  好  ").note == "好"
+    u = unit(clients)
+    a = make_alert(u)
+    from huahai_iot_farm.repository import Tx
+
+    other = uuid4()
+    monkeypatch.setattr(Tx, "photo", lambda self, photo_id=None, record_id=None: {"unit_id": other})
+    with pytest.raises(FarmError) as wrong:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[uuid4()])))
+    assert wrong.value.code == "PHOTO_INVALID"
+    monkeypatch.setattr(Tx, "photo", lambda self, photo_id=None, record_id=None: {"unit_id": u})
+    ok = svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[uuid4()])))
+    assert ok["handling"] == "HANDLED"
+
+
+def test_farmer_device_handle_without_work_order_permission(database, clients):
+    u = unit(clients)
+    gateway = str(uuid4())
+    a = make_alert(
+        u, kind="DEVICE", gateway_id=gateway, threshold="超过 30 分钟没有数据", last=None, peak=None
+    )
+    done = svc(
+        database,
+        FARMER,
+        lambda tx: alert_cases.handle(tx, a, handle_body(1, ["DEVICE_REPAIR"], create_work_order=True)),
+    )
+    assert done["handling"] == "HANDLED"
+    assert done["work_order"] == {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
