@@ -1,7 +1,7 @@
 .quality-workspace { --quality-ink:var(--ink); --quality-green:var(--ink); --quality-teal:var(--accent-strong); --quality-line:var(--line); color:var(--quality-ink); min-width:0; }
 .quality-workspace > header { display:flex; justify-content:space-between; align-items:center; gap:var(--sp-16); flex-wrap:wrap; margin:var(--sp-24) 0 var(--sp-20); }
 .quality-workspace > header h2 { margin:0; font-size:var(--fs-28); line-height:1.4; }
-.quality-workspace button { min-height:42px; display:inline-flex; align-items:center; justify-content:center; line-height:1.4; }
+.quality-workspace button { min-height: var(--control-md); display:inline-flex; align-items:center; justify-content:center; line-height:1.4; }
 .quality-workspace :is(input,select,textarea) { width:100%; min-width:0; min-height: var(--control-md); box-sizing:border-box; padding:var(--sp-8) var(--sp-12); border:1px solid var(--line-strong); border-radius:var(--r-6); background:var(--surface); color:var(--quality-ink); font:inherit; }
 .quality-workspace textarea { resize:vertical; min-height:88px; }
 .quality-workspace :is(button,input,select,textarea,a):focus-visible { outline:3px solid var(--accent-strong); outline-offset:3px; }
@@ -19,7 +19,7 @@
 .quality-state { display:inline-flex; align-items:center; min-height:28px; padding:var(--sp-4) var(--sp-8); border-radius:var(--r-6); background:var(--accent-weak); color:var(--ink); font-size:var(--fs-14); font-weight:600; }
 .quality-state--warning { color:var(--warn-ink); background:var(--warn-weak); }
 .quality-state--danger { color:var(--crit-ink); background:var(--crit-weak); }
-.quality-actions > a { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-height:42px; padding:var(--sp-8) var(--sp-12); border:1px solid var(--line-strong); border-radius:var(--r-6); color:var(--quality-green); text-decoration:none; }
+.quality-actions > a { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-height: var(--control-md); padding:var(--sp-8) var(--sp-12); border:1px solid var(--line-strong); border-radius:var(--r-6); color:var(--quality-green); text-decoration:none; }
 .quality-workspace > header > .quality-actions { margin:0; }
 .quality-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-8); margin:var(--sp-16) 0; }
 .quality-document { background:var(--surface); padding:var(--sp-24); border:1px solid var(--quality-line); border-top:4px solid var(--quality-teal); border-radius:var(--r-6); min-width:0; }

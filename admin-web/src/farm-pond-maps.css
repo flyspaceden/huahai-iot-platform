@@ -1,6 +1,6 @@
 .pond-maps { --pond-green:var(--ink); --pond-muted:var(--muted); color:var(--ink); }
 .pond-map-layout { display:grid; grid-template-columns:250px minmax(0,1fr); gap:var(--sp-16); align-items:start; }
-.pond-map-library { position:sticky; top:16px; }
+.pond-map-library { position:sticky; top:var(--sp-16); }
 .pond-map-link { display:flex; flex-direction:column; gap:var(--sp-4); width:100%; background:var(--surface-sunken); border:1px solid transparent; border-radius:var(--r-6); padding:var(--sp-12); text-align:left; margin-bottom:var(--sp-8); color:inherit; }
 .pond-map-link span { font-size:var(--fs-14); color:var(--pond-muted); }
 .pond-map-link.active { background:var(--accent-weak); border-color:var(--line-strong); }
