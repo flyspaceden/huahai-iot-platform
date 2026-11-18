@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { Gateway, Station } from './types'
 import './sensor-configuration.css'
+import { Button, PageHeader, Select } from './design'
 
 type Release = { version: string; target_hardware: string; package_sha256: string; registered_at: string }
 type AppState = { deployment_version: number; deployment_id: string | null; status: string; active_version: string | null; previous_version: string | null; desired_version: string | null; local_health: string; cloud_confirmation: boolean | null; capability_ready: boolean; hardware: string | null; vendor_firmware: string | null; launcher_version: string | null }
@@ -55,17 +56,17 @@ function GatewayApplicationWorkspaceContent({ station, gateways, roles }: { stat
       if (scope === generation.current) setError(/VERSION|CONFLICT/.test(code) ? '应用目标已变化，请刷新核对。' : uiError(reason, '未能确认升级请求结果，可使用相同按钮重试。'))
     } finally { locked.current = false; setBusy(false) }
   }
-  return <section className="page-section collection-workspace"><header className="page-title"><div><h1>采集程序升级</h1><p>只选择已登记的测试版本，不上传任意 Python 文件，不刷写厂商底层固件。</p></div><button className="secondary" disabled={busy} onClick={() => setRefresh(v => v + 1)}>刷新升级状态</button></header>
-    <label className="collection-gateway">采集盒子<select disabled={busy} value={gatewayId} onChange={e => { setGatewayId(e.target.value); setState(null); setSelected(''); setConfirmed(false); setNotice('') }}><option value="">请选择当前塘口的盒子</option>{gateways.filter(g => g.id && g.stationCode === station?.code).map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+  return <section className="page-section collection-workspace"><PageHeader title="采集程序升级" description="只选择已登记的测试版本，不上传任意 Python 文件，不刷写厂商底层固件。" actions={<Button disabled={busy} onClick={() => setRefresh(v => v + 1)}>刷新升级状态</Button>} />
+    <Select fieldClassName="collection-gateway" label="采集盒子" disabled={busy} value={gatewayId} onChange={e => { setGatewayId(e.target.value); setState(null); setSelected(''); setConfirmed(false); setNotice('') }} placeholder="请选择当前塘口的盒子" options={gateways.filter(g => g.id && g.stationCode === station?.code).map(g => ({ value: g.id!, label: g.name || g.code }))} />
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="success-copy">{notice}</p>}
     {state && <><div className="collection-state"><div><span>当前已报告应用</span><strong>{state.active_version ?? '尚未确认'}</strong></div><div><span>目标应用</span><strong>{state.desired_version ?? '未选择'}</strong></div><div><span>执行状态</span><strong>{names[state.status] ?? '状态待核对'}</strong></div></div>
       <p>云端连接确认：{state.cloud_confirmation === true ? '设备已回报确认' : '尚未确认'}。本地健康与云端确认分开记录。</p>
       {!state.capability_ready && <p className="boundary-note">尚未登记这台盒子的升级兼容性。需先完成通用启动器首次安装、固件与存储核验；不能直接给旧程序下发升级包。</p>}
       <p>硬件：{state.hardware ?? '待核验'}；厂商固件：{state.vendor_firmware ?? '待核验'}；启动器：{state.launcher_version ?? '待核验'}。</p>
-      <label>已登记程序版本<select disabled={busy || !canEdit || !state.capability_ready} value={selected} onChange={e => { setSelected(e.target.value); setConfirmed(false); nonce.current = crypto.randomUUID() }}><option value="">请选择版本</option>{releases.map(release => <option key={release.version} value={release.version}>{release.version} · {release.target_hardware}</option>)}</select></label>
+      <Select label="已登记程序版本" disabled={busy || !canEdit || !state.capability_ready} value={selected} onChange={e => { setSelected(e.target.value); setConfirmed(false); nonce.current = crypto.randomUUID() }} placeholder="请选择版本" options={releases.map(release => ({ value: release.version, label: `${release.version} · ${release.target_hardware}` }))} />
       {!releases.length && <p>还没有通过发布端登记的程序包。当前不会自动升级。</p>}
       <label className="confirm-line"><input type="checkbox" checked={confirmed} disabled={busy || !canEdit || !state.capability_ready || !terminal.has(state.status)} onChange={e => setConfirmed(e.target.checked)} />已核对目标盒子，理解切换应用会短暂中断采集，但不删除队列和历史。</label>
-      <div className="mutation-footer"><button className="primary" disabled={busy || !canEdit || !confirmed || !selected || !state.capability_ready || !terminal.has(state.status)} onClick={() => { void submit() }}>升级采集程序</button><button className="secondary" disabled={busy || !canEdit || !confirmed || !state.previous_version || !state.deployment_id || !terminal.has(state.status)} onClick={() => { void submit(true) }}>回退上一健康版本</button></div>
+      <div className="mutation-footer"><Button variant="primary" disabled={busy || !canEdit || !confirmed || !selected || !state.capability_ready || !terminal.has(state.status)} onClick={() => { void submit() }}>升级采集程序</Button><Button disabled={busy || !canEdit || !confirmed || !state.previous_version || !state.deployment_id || !terminal.has(state.status)} onClick={() => { void submit(true) }}>回退上一健康版本</Button></div>
       <p className="help">上一健康版本：{state.previous_version ?? '尚未建立回退记录'}。物理断电、底层固件或存储损坏仍可能需要现场恢复。</p>
     </>}
   </section>
