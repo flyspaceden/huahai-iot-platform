@@ -789,3 +789,21 @@ class WorkOrderUpdate(Command):
         if self.action == "START" and self.resolution:
             raise ValueError("开始维修时不需要处理结果")
         return self
+
+
+class PhoneCodeRequest(Input):
+    phone: str = Field(min_length=11, max_length=20)
+
+
+class PhoneBind(Input):
+    phone: str = Field(min_length=11, max_length=20)
+    challenge_id: str = Field(min_length=32, max_length=128)
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+    display_name: str = Field(min_length=1, max_length=40)
+
+    @field_validator("display_name")
+    @classmethod
+    def real_name(cls, value):
+        if value.strip() in {"新用户", "微信用户"}:
+            raise ValueError("请填写真实姓名")
+        return value.strip()

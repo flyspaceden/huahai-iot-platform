@@ -8,6 +8,13 @@ from .repository import fail, items
 
 
 def profile(tx, body):
+    me = tx.one(
+        "SELECT display_name,phone,phone_verified_at,linked_admin_user_id FROM farm.business_users WHERE user_id=%s",
+        (tx.actor,),
+    )
+    if me and me["linked_admin_user_id"] is None and me["phone_verified_at"] is None:
+        # 一个手机号对应一个人：先短信验证手机号，才能申请加入公司。
+        fail("PHONE_REQUIRED", "请先填写并验证手机号，再申请加入公司", 409)
     name = body.applicant_name
     if name is None and "applicant_name" not in body.model_fields_set:
         user = tx.one("SELECT display_name FROM farm.business_users WHERE user_id=%s", (tx.actor,))
@@ -19,6 +26,8 @@ def profile(tx, body):
     if phone and (len(phone) > 40 or not re.fullmatch(r"[+0-9()（）\- ]+", phone)
                   or not re.search(r"[0-9]", phone)):
         fail("VALIDATION_FAILED", "联系电话格式不正确，请使用数字、加号、空格、括号或短横线（最多40字）", 422)
+    if me and me["phone_verified_at"] is not None:
+        phone = me["phone"]  # 以验证过的手机号为准，不能改填别人的号码
     return {"applicant_name": name, "contact_phone": phone}
 
 

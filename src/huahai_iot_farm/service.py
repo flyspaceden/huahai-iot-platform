@@ -52,6 +52,7 @@ class FarmService:
         lab_dispatch_authority=False,
         lab_dispatch_receipts=False,
         lab_dispatch_status=None,
+        phone_binding=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -85,6 +86,12 @@ class FarmService:
 
             alert_notification_provider = build_from_environment()
         self.alert_notification_provider = alert_notification_provider
+        if phone_binding is None:
+            from . import phone_binding as pb
+
+            # 本机演练不发真实短信；正式环境复用后台已开通的短信配置。
+            phone_binding = pb.PhoneBinding(pb.LocalTestSender(), b"local-test-only-" * 4) if local_test_mode else pb.from_environment()
+        self.phone_binding = phone_binding
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")

@@ -41,6 +41,7 @@ from . import (
     photo_dates,
     point_profiles,
     pond_alerts,
+    phone_binding,
     pond_board,
     production,
     species_alerts,
@@ -713,6 +714,22 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
                 "SELECT user_id,display_name,version FROM farm.business_users WHERE user_id=%s", (tx.actor,)
             ),
         )
+
+    @router.get("/me/phone")
+    def me_phone(request: Request):
+        return run(request, None, phone_binding.status)
+
+    @router.post("/me/phone/codes")
+    def me_phone_code(request: Request, body: m.PhoneCodeRequest):
+        return run(request, None, lambda tx: phone_binding.request_code(tx, service.phone_binding, body.phone), True)
+
+    @router.post("/me/phone")
+    def me_phone_bind(request: Request, body: m.PhoneBind):
+        actor = service.context(request, write=True)
+        value = service.run(actor, None, lambda tx: phone_binding.bind(tx, service.phone_binding, body))
+        if isinstance(value, dict) and value.get("_error"):
+            fail(*value["_error"])
+        return result(request, value)
 
     @router.patch("/me")
     def me_patch(request: Request, body: m.ProfilePatch):
