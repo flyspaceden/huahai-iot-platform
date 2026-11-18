@@ -1,12 +1,13 @@
 import {abbreviateIdentifier} from './identifierText'
 import {isOpaqueIdentifier} from './identifierText'
-import {useManagedCompanies} from './useManagedCompanies'
-import CompanyCreateForm from './CompanyCreateForm'
+import OverviewPage from './overview/OverviewPage'
+import OrganizationPage from './organizations/OrganizationPage'
 import './people-management.css'
 import './asset-workspace.css'
 import Identifier from './Identifier'
 import { timeZoneLabel } from './timeZoneLabel'
 import { uiError } from './uiError'
+import { sourceLabel, uiText } from './uiText'
 import {AdminPondScope,usePondApi,type AdminPondValue} from './AdminPondContext'
 import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import { PermissionContext, usePermissionCheck } from './PermissionContext'
@@ -143,82 +144,6 @@ const sessionEnded = (reason: unknown) => {
 }
 
 
-const UI_TEXT: Record<string, string> = {
-  TEST_GENERATOR: '测试生成数据',
-  DEVICE: '现场设备',
-  MANUAL: '人工录入',
-  LAB: '实验室检测',
-  AI_DERIVED: 'AI分析结果',
-  ADMIN_MANAGED: '管理建档',
-  LEGACY_IMPORT: '历史数据导入',
-  UNKNOWN: '来源待补充',
-  UNAVAILABLE: '当前不适用',
-  ACTIVE: '已启用',
-  INACTIVE: '未启用',
-  MAINTENANCE: '维护中',
-  PENDING: '待处理',
-  PLANNED: '计划中',
-  COMPLETED: '已完成',
-  CANCELLED: '已取消',
-  LOCKED: '已锁定',
-  DISABLED: '已停用',
-  CALIBRATION_DUE: '待标定',
-  FAULT: '故障',
-  QUARANTINED: '已隔离',
-  REVOKED: '已撤销',
-  PASS: '通过',
-  FAIL: '不通过',
-  INCONCLUSIVE: '结论不确定',
-  APPROVED: '已批准',
-  REJECTED: '已拒绝',
-  APPROVE: '批准',
-  REJECT: '拒绝',
-  DRAFT: '草稿',
-  PENDING_REVIEW: '待审核',
-  APPLIED: '已应用',
-  GOOD: '正常',
-  SUSPECT: '',
-  BAD: '异常',
-  MISSING: '缺失',
-  ADD: '新增',
-  CHANGE: '修改',
-  DEPRECATE: '停用',
-  DISPLAY: '展示数据',
-  CONTROL: '控制指令',
-  STATION_REPORT: '基地上报',
-  TERMINAL_REPORT: '终端上报',
-  RUNNING: '执行中',
-  SUCCEEDED: '已成功',
-  SUCCESS: '成功',
-  FAILED: '已失败',
-  EXPIRED: '已过期',
-  AUDIT_EXPORT: '审计导出',
-  TEST_DATA_CLEANUP: '测试数据清理',
-  INVALIDATE: '标记无效',
-  RECLASSIFY_QUALITY: '重新判定质量',
-  REPLACE_DISPLAY_VALUE: '替换展示值',
-  AUDIT: '审计导出',
-  CREDIT_EVIDENCE: '确权证据',
-  CROP: '种植',
-  LIVESTOCK: '畜牧',
-  POULTRY: '禽类养殖',
-  AQUACULTURE: '水产养殖',
-  MIXED: '综合种养',
-  SENSOR_MEASUREMENT: '传感器测量',
-  FEEDER_DURATION_TO_KG: '投喂时长换算重量',
-  VERIFIED: '已核验',
-  UNVERIFIED: '待核验',
-  PLATFORM_SUPER_ADMIN: '平台超级管理员',
-  ORG_ADMIN: '机构管理员',
-  STATION_OPERATOR: '基地操作员',
-  INSPECTOR: '检测人员',
-  AI_ANALYST: 'AI分析人员',
-  REVIEWER: '审核人员',
-  CONTROL_OPERATOR: '设备控制员',
-  AUDITOR: '审计人员',
-  VIEWER: '只读用户',
-}
-const uiText = (value: string) => UI_TEXT[value] ?? value
 const ERROR_TEXT: Record<string, string> = {
   ADMIN_NETWORK_UNAVAILABLE: '无法连接管理服务，请检查网络后重试',
   ADMIN_RESPONSE_INVALID: '管理服务返回内容异常，请稍后重试',
@@ -242,10 +167,6 @@ const errorText = (reason: unknown, fallback = '操作失败，请稍后重试')
   const raw = reason instanceof Error ? reason.message : String(reason ?? '')
   const code = raw.match(/\b[A-Z][A-Z0-9_]{2,63}\b/)?.[0]
   return code ? (ERROR_TEXT[code] ?? uiError(reason, fallback)) : uiError(reason, fallback)
-}
-const sourceLabel = (source: string | undefined) => {
-  const normalized = source || 'UNKNOWN'
-  return normalized === 'MIXED' ? '多种数据来源' : uiText(normalized)
 }
 const sourceSummary = (items: Array<{ source: string }>) => {
   const sources = new Set(items.map((item) => item.source))
@@ -464,27 +385,6 @@ function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onC
 
 const pondSelectionRequired = (data: AdminSnapshot, module: keyof AdminSnapshot['moduleAvailability']) => !data.moduleAvailability[module] && data.moduleReasons?.[module] === '请先选择塘口'
 
-function Overview({ data, onPage, onDetail }: { data: AdminSnapshot; onPage: (page: Page) => void; onDetail: (detail: Detail) => void }) {
-  const station = data.stations[0]
-  const pendingApprovals = data.moduleAvailability.approvals ? data.approvals.filter(item => item.rawStatus === 'PENDING_REVIEW') : []
-  const pendingCount = data.moduleAvailability.approvals ? pendingApprovals.length : '—'
-  const normalGateways = data.gateways.filter((item) => item.status === '正常').length
-  const isolatedGateways = data.gateways.filter((item) => item.status === '已隔离').length
-  const needsAttention = data.sensors.find((item) => item.status === '需关注')
-  const source = station?.source ?? 'UNAVAILABLE'
-  const hasObservations = data.moduleAvailability.telemetry && data.telemetry.length > 0
-  const gatewayNeedsPond = pondSelectionRequired(data, 'gateways'), telemetryNeedsPond = pondSelectionRequired(data, 'telemetry')
-  const gatewayUnavailable = data.moduleReasons?.gateways === '无权限' ? '无权查看' : '详情模块暂不可用'
-  const telemetryUnavailable = data.moduleReasons?.telemetry === '无权限' ? '无权查看观测' : '观测暂不可用'
-  if (!station) return <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
-  return <section className="page-section"><header className="page-title"><div><h1>运营总览</h1></div><SourceTag source={source} /></header>
-    <div className="fact-strip" aria-label="当前状态"><button onClick={() => onPage('stations')}><span>当前基地</span><strong>{station.name}</strong><em>{uiText(station.status)}</em></button><button onClick={() => onPage('gateways')}><span>网关状态</span><strong>{gatewayNeedsPond ? '请先选择塘口' : !data.moduleAvailability.gateways ? gatewayUnavailable : data.gateways.length === 0 ? '尚未接入' : `${normalGateways} 正常 / ${isolatedGateways} 已隔离`}</strong><em>{gatewayNeedsPond ? '进入设备页选塘查看' : !data.moduleAvailability.gateways ? data.moduleReasons?.gateways === '无权限' ? '当前账号无网关查看权限' : `站点元数据：${station.gatewayCount ?? '未提供'} 台，待核验` : `网关 ${data.gateways.length} 台`}</em></button><button onClick={() => onPage('approvals')}><span>待审批</span><strong>{pendingCount}</strong><em>{data.moduleAvailability.approvals ? '需要双人复核' : '审批模块暂不可用'}</em></button><button onClick={() => onPage('telemetry')}><span>数据新鲜度</span><strong>{telemetryNeedsPond ? '请先选择塘口' : data.moduleAvailability.telemetry ? station.freshness : data.moduleReasons?.telemetry === '无权限' ? '无权查看' : '新鲜度不可用'}</strong><em>{telemetryNeedsPond ? '进入采样页选塘查看' : `来源：${sourceLabel(source)}`}</em></button></div>
-    <div className="workspace-grid"><section className="workspace-block"><div className="section-heading"><div><h2>{station.name}</h2></div><button className="text-button" onClick={() => onDetail({ title: station.name, subtitle: station.code, facts: [['组织', station.organization], ['状态', station.status], ['数据来源', sourceLabel(source)], ['最新观测', telemetryNeedsPond ? '选塘后查看' : !data.moduleAvailability.telemetry ? telemetryUnavailable : station.freshness]], note: source === 'TEST_GENERATOR' ? '当前仅为隔离测试数据，不能据此认定为现场设备接入。' : '所有操作仍需服务端权限、范围和状态机校验。' })}>查看基地证据</button></div>
-      <ol className="thread"><li><b>基地</b><span><Identifier value={String(station.code??'—')}/></span></li><li><b>网关</b><span>{gatewayNeedsPond ? '选塘后查看设备' : !data.moduleAvailability.gateways ? gatewayUnavailable : data.gateways.length === 0 ? '尚未建档或接入' : `${data.gateways.length} 台已建档`}</span></li><li><b>事实</b><span>{telemetryNeedsPond ? '选塘后查看采样' : !data.moduleAvailability.telemetry ? telemetryUnavailable : `${data.telemetry.length} 项已读取观测 · ${station.freshness} · ${sourceLabel(source)}`}</span></li><li><b>建议</b><span>{data.advice.length} 项建议记录</span></li><li><b>审批</b><span>{pendingCount} 个申请待审核</span></li></ol>
-    </section><section className="workspace-block"><div className="section-heading"><div><h2>{telemetryNeedsPond ? '塘口采样' : !data.moduleAvailability.telemetry ? telemetryUnavailable : hasObservations ? '数据已接入' : '等待观测接入'}</h2></div></div>{telemetryNeedsPond ? <button className="text-button" onClick={() => onPage('telemetry')}>选择塘口查看采样</button> : !data.moduleAvailability.telemetry ? <p className="empty-copy">{data.moduleReasons?.telemetry === '无权限' ? '当前账号无采样查看权限。' : '当前未完整读取采样模块，请核对权限或稍后刷新。'}</p> : !hasObservations ? <p className="empty-copy">当前尚未读取到本站观测，请在传感器采集配置中核对通道和采样情况。</p> : <><p className="empty-copy">本站已读取 {data.telemetry.length} 项观测，可在传感器或采样数据页面查看测点与质量详情。</p><ul className="next-list">{needsAttention && <li><Status>需关注</Status><span>{needsAttention.name}：{needsAttention.calibration}</span><button className="text-button" onClick={() => onPage('sensors')}>查看</button></li>}{pendingApprovals.length > 0 && <li><Status>待审批</Status><span>{pendingApprovals[0].type}需要按审批策略处理</span><button className="text-button" onClick={() => onPage('approvals')}>查看</button></li>}{data.advice.length > 0 && <li><Status>待审批</Status><span>AI 建议证据集尚未审核</span><button className="text-button" onClick={() => onPage('advice')}>核验</button></li>}</ul></>}</section></div>
-  </section>
-}
-
 function EmptyState({ title, description, onRetry }: { title: string; description: string; onRetry?: () => void }) {
   return <main className="empty-state"><h1>{title}</h1><p>{description}</p>{onRetry && <button className="primary" onClick={onRetry}>重新加载</button>}</main>
 }
@@ -617,6 +517,8 @@ function MutationPanel({ initialOpen = false, title, path, method = 'POST', fiel
 }
 
 const canRole = (roles: string[], allowed: string[]) => adminApi.mode === 'api' && allowed.some((role) => roles.includes(role))
+// 公司管理页“更多”里的启用/停用面板（页面已拆到 organizations/OrganizationPage.tsx）。
+export const organizationTransition = (item: AdminSnapshot['organizations'][number], onSuccess: () => void, enabled: boolean) => <MutationPanel title={item.status==='INACTIVE'?'启用公司':'停用公司'} path={'/organizations/'+encodeURIComponent(item.id)+'/transition'} version={item.version} fields={[]} fixedPayload={{target_status:item.status==='INACTIVE'?'ACTIVE':'INACTIVE'}} enabled={enabled} stateAllowed={['ACTIVE','INACTIVE'].includes(item.status)} submitLabel={item.status==='INACTIVE'?'启用':'确认停用'} highRisk={item.status==='ACTIVE'} confirmationText={'我确认停用“'+item.name+'”，公司成员将无法访问，历史资料保留。'} impact={'变更“'+item.name+'”的启用状态'} onSuccess={onSuccess}/>
 
 export function SensorPage({ sensors, roles, onRefresh, onDetail }: { sensors: Sensor[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
   const contextRoles = useContext(AdminRoleContext)
@@ -630,46 +532,6 @@ export function SensorPage({ sensors, roles, onRefresh, onDetail }: { sensors: S
     return item.name.includes('演示数据源') && metricName ? metricName + '传感器' : item.name
   }
   return <><ListPage title="传感器" source={sourceSummary(sensors)} headers={['传感器', '指标', '当前值', '标定', '状态', '数据来源']} rows={sensors.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: displayName(item), subtitle: item.code, facts: [['所属基地', item.stationCode], ['指标', item.metric], ['当前值', item.value], ['标定', item.calibration], ['状态', item.status], ['数据来源', sourceLabel(item.source)]] })}>{displayName(item)}<small>{abbreviateIdentifier(String(item.code??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.code??'—')}/></span>, item.metric, item.value, item.calibration, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack"><MutationPanel title="新建传感器" path="/sensors" fields={[{ name: 'gateway_id', label: '网关编号', required: true }, { name: 'sensor_code', label: '传感器编号', required: true }, { name: 'metric_code', label: '指标编码', kind: 'number', required: true }, { name: 'modbus_address', label: '通信地址', kind: 'number' }, { name: 'install_position', label: '安装位置' }]} impact="新增未启用传感器档案" enabled={canManage} onSuccess={onRefresh} />{selected && <div className="workspace-block"><label>选择需要维护的传感器<select value={selected.code} onChange={(event) => setSelectedCode(event.target.value)}>{sensors.map((item) => <option key={item.code} value={item.code}>{displayName(item)}（{abbreviateIdentifier(String(item.code??'—'))}）</option>)}</select></label><div className="mutation-pair"><MutationPanel title="修改传感器资料" path={'/sensors/' + selected.code} method="PATCH" version={selected.version} fields={[{ name: 'metric_code', label: '指标编码', kind: 'number' }, { name: 'modbus_address', label: '通信地址', kind: 'number' }, { name: 'install_position', label: '安装位置' }]} impact="修改所选传感器资料" enabled={canManage} onSuccess={onRefresh} /><MutationPanel title="变更传感器状态" path={'/sensors/' + selected.code + '/transition'} version={selected.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="变更所选传感器生产状态" enabled={canManage} onSuccess={onRefresh} /><MutationPanel title="登记传感器标定" path={'/sensors/' + selected.code + '/calibrations'} fields={[{ name: 'version_label', label: '标定版本', required: true }, { name: 'calibrated_by', label: '标定人员', required: true }, { name: 'calibrated_at', label: '标定时间', required: true }, { name: 'valid_from', label: '生效时间', required: true }, { name: 'source_type', label: '标定来源', kind: 'select', required: true, options: ['LAB', 'MANUAL', 'LEGACY_IMPORT'] }, { name: 'calibration_purpose', label: '标定用途', kind: 'select', required: true, options: ['SENSOR_MEASUREMENT', 'FEEDER_DURATION_TO_KG'] }, { name: 'quality_status', label: '标定质量', kind: 'select', required: true, options: ['VERIFIED', 'UNVERIFIED', 'REJECTED'] }, { name: 'evidence_hash', label: '证据校验码', required: true }, { name: 'parameters', label: '标定参数', kind: 'json', required: true, placeholder: '{"offset":0}' }]} highRisk impact="建立不可变标定版本" enabled={canCalibrate} onSuccess={onRefresh} /></div></div>}</section></>
-}
-
-function OrganizationPage({ organizations, roles, onRefresh, onDetail, onPeople, onStations, actorId }: { actorId?:string;onPeople?:(id:string)=>void;onStations?:(id:string)=>void; organizations: AdminSnapshot['organizations']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const currentRoles = roles ?? useContext(AdminRoleContext)
-  const canManage = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN'])
-  const [locateCompany,setLocateCompany]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[sort,setSort]=useState('name'),[creating,setCreating]=useState(false),[creationKey,setCreationKey]=useState(0),[creationPending,setCreationPending]=useState(false),[creationLocked,setCreationLocked]=useState(false),[createdCompany,setCreatedCompany]=useState<{organization_id:string;status:string;name:string}|null>(null)
-  const createdCompanyActions=useRef<HTMLDivElement>(null)
-  const companyAccess=useContext(PermissionContext)
-  const managedAllowed=canManage||Boolean(companyAccess?.is_company_permission_owner||companyAccess?.organization_permissions?.some(item=>item.is_company_permission_owner))
-  const authorizationFrame=JSON.stringify([currentRoles,companyAccess])
-  const management=useManagedCompanies(managedAllowed,locateCompany||query,status,sort,organizations,authorizationFrame)
-  const managed=(id:string)=>!management.denied&&(canManage||Boolean(companyAccess?.is_company_permission_owner&&companyAccess.organization_id===id||companyAccess?.organization_permissions?.some(item=>item.organization_id===id&&item.is_company_permission_owner)))
-  const readable=(id:string)=>operationAllowed(companyFunctionAccess(companyAccess,id),'/organizations','GET',!companyAccess?.route_permissions)
-  const companyRows=management.denied?[]:management.page?management.page.items.filter(row=>managed(row.organization_id)).map(row=>({id:row.organization_id,name:row.name,status:row.status,version:row.version,creditSubjectRef:row.credit_subject_ref,source:(row.source_type??'ADMIN_MANAGED') as AdminSnapshot['organizations'][number]['source']})):organizations.filter(item=>managedAllowed?managed(item.id):readable(item.id))
-  const summary=(id:string)=>managed(id)?management.page?.items.find(row=>row.organization_id===id)?.management_summary:undefined
-
-  const locatedRows=locateCompany?companyRows.filter(item=>item.id===locateCompany):companyRows
-  const shown=management.page?locatedRows:locatedRows.filter(item=>(!status||item.status===status)&&`${item.name} ${item.id}`.includes(query.trim())).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'zh-CN'):b.name.localeCompare(a.name,'zh-CN'))
-  const createdRow=management.loading||management.error?undefined:management.page?.items.find(row=>row.organization_id===createdCompany?.organization_id)
-  const createdStatus=createdRow?.status
-  const enableCreatedCompany=()=>{
-    if(!canManage||createdStatus!=='INACTIVE')return
-    const more=createdCompanyActions.current?.querySelector<HTMLDetailsElement>('details')
-    const panel=more?.querySelector<HTMLDetailsElement>('.mutation-panel')
-    if(!more||!panel)return
-    more.open=true;panel.open=true
-    const submit=panel.querySelector<HTMLButtonElement>('button[type="submit"]')
-    submit?.scrollIntoView?.({block:'nearest'});submit?.focus()
-  }
-  const refreshCompanies=()=>{management.reload();onRefresh?.()}
-  const creationState=useCallback((pending:boolean,locked?:boolean)=>{setCreationPending(pending);setCreationLocked(Boolean(locked))},[])
-  const people=(id:string)=>{ if(onPeople){onPeople(id);return}; const url=new URL(window.location.href);url.searchParams.set('workspace','permissions');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search) }
-  const bases=(id:string)=>{if(onStations){onStations(id);return};const url=new URL(window.location.href);url.searchParams.set('workspace','stations');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search)}
-  return <section className="page-section company-management"><header className="page-title"><h1>公司管理</h1>{canManage&&<button className="primary" disabled={creationLocked||management.denied} onClick={()=>{if(creating&&creationPending){if(!window.confirm('放弃尚未保存的公司资料？'))return;setCreationKey(value=>value+1)}setCreating(value=>!value)}}>{creating?'收起新建':'新建公司'}</button>}</header>
-    <div hidden={!creating}><CompanyCreateForm key={creationKey} enabled={canManage&&!management.denied} actorId={actorId} onPendingChange={creationState} onCreated={row=>{setCreatedCompany(row);setCreating(false);setLocateCompany(row.organization_id);setQuery(row.name);setStatus('');refreshCompanies()}}/></div>
-    {createdCompany&&managed(createdCompany.organization_id)&&<div className="workspace-block" role="status"><strong>{createdCompany.name}已创建</strong>{!createdStatus&&<p>新公司状态暂未读取。</p>}{!createdStatus&&!management.loading&&<button onClick={management.reload}>重新读取新公司状态</button>}{createdStatus==='INACTIVE'&&canManage&&<button className="primary" onClick={enableCreatedCompany}>启用公司</button>}{createdStatus==='ACTIVE'&&<div className="farm-actions">{createdRow?.management_summary.station_count===0?<><button className="primary" onClick={()=>bases(createdCompany.organization_id)}>创建基地</button><button className="secondary" onClick={()=>people(createdCompany.organization_id)}>人员与权限</button></>:<><button className="primary" onClick={()=>people(createdCompany.organization_id)}>人员与权限</button><button className="secondary" onClick={()=>bases(createdCompany.organization_id)}>管理基地</button></>}</div>}</div>}
-    <div className="asset-toolbar"><label>查找公司<input value={query} placeholder="公司名称或编号" onChange={e=>{setCreatedCompany(null);setLocateCompany('');setQuery(e.target.value)}}/></label><label>状态<select value={status} onChange={e=>{setCreatedCompany(null);setLocateCompany('');setStatus(e.target.value)}}><option value="">全部状态</option><option value="ACTIVE">已启用</option><option value="INACTIVE">已停用</option></select></label><label>排序<select value={sort} onChange={e=>setSort(e.target.value)}><option value="name">名称升序</option><option value="-name">名称降序</option></select></label><span>{management.page?'当前页':'已加载档案'} {shown.length} 家</span></div>
-    {management.loading&&<p role="status">正在读取公司概况…</p>}{management.error&&<p role="alert">{management.error}<button onClick={management.reload}>重新读取概况</button></p>}<div className="table-frame"><table><thead><tr><th>公司名称</th><th>负责人</th><th>成员／基地</th><th>加入申请</th><th>状态</th><th>操作</th></tr></thead><tbody>{shown.map(item=><tr key={item.id}><td><button className="row-link" onClick={()=>onDetail({title:item.name,subtitle:'公司资料',facts:[['状态',item.status],['负责人',summary(item.id)?.permission_owners.map(person=>person.display_name).join('、')||(item.status==='INACTIVE'?'—':management.page?'未指定负责人':'概况未读取')],['成员',summary(item.id)?String(summary(item.id)!.active_member_count)+' 人':'未读取'],['基地',summary(item.id)?String(summary(item.id)!.station_count)+' 个':'未读取'],['加入申请',summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'未读取']],technicalFacts:[['公司编号',item.id],['确权引用',item.creditSubjectRef??'未提供'],['来源',sourceLabel(item.source)]],actions:managed(item.id)?<><button className="primary" onClick={()=>{onDetail(null);people(item.id)}}>人员与权限</button><button className="secondary" onClick={()=>{onDetail(null);bases(item.id)}}>管理基地</button></>:undefined})}>{item.name}</button></td><td>{summary(item.id)?.permission_owners.map(person=>person.display_name).join('、')||(item.status==='INACTIVE'?'—':management.page?'未指定负责人':'—')}</td><td>{summary(item.id)?`${summary(item.id)!.active_member_count} 人 / ${summary(item.id)!.station_count} 个基地`:'—'}</td><td>{summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'—'}</td><td><Status>{item.status}</Status></td><td><div className="farm-actions" ref={item.id===createdCompany?.organization_id?createdCompanyActions:undefined}><button className="secondary" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</button><details><summary>更多</summary><MutationPanel title={item.status==='INACTIVE'?'启用公司':'停用公司'} path={'/organizations/'+encodeURIComponent(item.id)+'/transition'} version={item.version} fields={[]} fixedPayload={{target_status:item.status==='INACTIVE'?'ACTIVE':'INACTIVE'}} enabled={canManage} stateAllowed={['ACTIVE','INACTIVE'].includes(item.status)} submitLabel={item.status==='INACTIVE'?'启用':'确认停用'} highRisk={item.status==='ACTIVE'} confirmationText={'我确认停用“'+item.name+'”，公司成员将无法访问，历史资料保留。'} impact={'变更“'+item.name+'”的启用状态'} onSuccess={refreshCompanies}/></details></div></td></tr>)}</tbody></table></div>{!shown.length&&!management.loading&&<p>没有匹配的公司。</p>}
-    {management.page&&(management.hasPrevious||management.page.has_more)&&<div className="asset-pagination"><button disabled={!management.hasPrevious||management.loading} onClick={management.previous}>上一页</button><span>本页 {management.page.items.length} 家</span><button disabled={!management.page.has_more||management.loading} onClick={management.next}>下一页</button></div>}
-  </section>
 }
 
 export function LegacyApprovals({ approvals, roles, onRefresh, onDetail }: { approvals: AdminSnapshot['approvals']; roles: string[]; onRefresh: () => void; onDetail: (detail: Detail) => void }) {
@@ -857,7 +719,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   const contentBody = !adminPageAllowed(page, access) ? <ModuleUnavailable name="当前功能" reason="无权限" /> : unavailableName ? (
     <ModuleUnavailable name={unavailableName} reason={data.moduleReasons?.[unavailableModule[page]!]} />
   ) : page === 'overview' ? (
-    selectedStation ? <Overview data={scopedData} onPage={setPage} onDetail={setDetail} /> : <section className="page-section"><h1>运营总览</h1><p>当前暂无基地</p>{operationAllowed(access, '/stations', 'POST', canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'])) && <button className="primary" onClick={() => setPage('stations')}>创建基地</button>}</section>
+    <OverviewPage data={scopedData} hasStation={Boolean(selectedStation)} canCreateStation={operationAllowed(access, '/stations', 'POST', canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN']))} onPage={setPage} onDetail={setDetail} />
   ) : page === 'permissions' ? (
     <PermissionWorkspace key={user.userId} actorId={user.userId}/>
   ) : page === 'people' ? (
@@ -871,7 +733,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   ) : page === 'identity' ? (
     <UserWorkspace accountId={user.userId} data={data} roles={user.roles} onRefresh={onRefresh} onPendingChange={setAccountPending} />
   ) : page === 'organizations' ? (
-    <OrganizationPage actorId={user.userId} organizations={scopedData.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} onPeople={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.set('people_section','farm');window.history.replaceState(window.history.state,'',url.pathname+url.search);setPage('permissions')}} onStations={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);setContextCompany(id);setPage('stations')}} />
+    <OrganizationPage actorId={user.userId} organizations={scopedData.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} onPeople={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.set('people_section','farm');window.history.replaceState(window.history.state,'',url.pathname+url.search);setPage('permissions')}} onStations={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);setContextCompany(id);setPage('stations')}} />
   ) : page === 'stations' ? (
     <AssetWorkspace key={`stations-${selectedStation?.code}`} kind="stations" data={data} onStructure={(companyId,stationId)=>{const station=data.stations.find(row=>row.id===stationId&&row.organizationId===companyId);if(!station)return;const url=new URL(window.location.href);url.searchParams.set('company_id',companyId);url.searchParams.set('station_id',stationId);url.searchParams.set('farm-section','structure');url.searchParams.delete('unit_id');url.searchParams.delete('people_member_id');setStationCode(station.code);setPondId('');window.history.replaceState(window.history.state,'',url.pathname+url.search);setPage('farm')}} organizationId={contextCompany||undefined} onCompanyClear={()=>setContextCompany('')} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} maintenance={key => <MutationPanel title="变更基地状态" path={`/stations/${encodeURIComponent(key)}/transition`} version={data.stations.find(s => s.code === key)?.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'MAINTENANCE'] }]} highRisk impact="更改所选基地档案状态，不代表设备已在线" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} />} />
   ) : page === 'gateways' ? (
@@ -916,7 +778,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   const previewWindow = data.collectionWindows?.[page === 'ingress' ? 'ingress' : page === 'audit' ? 'audit' : 'jobs']
   const content = <>{adminApi.mode === 'api' && sessionCoordinator.coordinationScope === 'tab' && <p className="boundary-note" role="status">当前浏览器不支持跨标签会话协调，请只保留一个管理后台标签页。</p>}{['audit','recovery'].includes(page) && previewWindow && <p className="boundary-note" role="status">此页面仅预载最新 {previewWindow.limit} 条以内的记录窗口，当前已加载 {previewWindow.loaded} 条（再按授权基地筛选）。{previewWindow.hasMore ? '还有更早记录未加载；本页搜索和分页不是全历史查询。' : '不会在打开后台时自动扫描全部历史。'}</p>}{adminApi.mode==='api'&&pondPages.has(page)&&adminPageAllowed(page,access)?<AdminPondScope station={selectedStation} account={user} operation={page==='telemetry'?'telemetry':page==='gateway-onboarding'?'gateway_create':page==='sensor-templates'&&!operationAllowed(access,'/sensors')?'sensor_create':['sensors','sensor-config','sensor-templates'].includes(page)?'sensors':'gateways'} loadGateways={page!=='gateway-onboarding'} onUnitChange={setPondId}>{pond=><PondDeviceContent key={pond.scopeKey} page={page} station={selectedStation} data={data} user={user} pond={pond} onPage={setPage} onRefresh={onRefresh}/>}</AdminPondScope>:contentBody}</>
   if (!selectedStation && ['farm', 'ponds', 'devices', 'people', 'permissions'].includes(page)) return <AuthenticatedDataShell initialPage={page} page={page} onPage={setPage} user={user} error="" onRetry={onRefresh} onLogout={onLogout} />
-  if (!selectedStation && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} /><RouteContent><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /></RouteContent><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
+  if (!selectedStation && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} /><RouteContent><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /></RouteContent><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
   const deviceContextPending = (['gateways', 'telemetry'] as const).some(module => pondSelectionRequired(data, module)) && (['gateways', 'telemetry'] as const).every(module => data.moduleAvailability[module] || pondSelectionRequired(data, module))
   const activity = selectedStation?.status === 'ACTIVE' && deviceContextPending ? { label: pondId ? '按塘查看' : '请选择塘口', detail: '进入设备或采样页面选择塘口后查看数据。' } : selectedStation ? stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow) : { detail: '当前没有可访问的基地', label: '无可访问基地' }
   return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} unitId={pondId} onSelect={key => { if (accountPending && key !== page) { setNotice('请先保存或放弃当前账号修改；结果未确认时先核对原操作。'); return }; if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id ?? new URLSearchParams(window.location.search).get('station_id') ?? undefined,pondId || new URLSearchParams(window.location.search).get('unit_id') || undefined)); return }; setPage(key) }} footer={<><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><header className="topbar"><div className="context"><span className="context-brand">华海AI农业</span>{!globalContext && <><span aria-hidden="true">/</span><select aria-label="当前基地" title={selectedStation?.name} value={stationCode} onChange={(event) => {setPondId('');const q=new URLSearchParams(window.location.search);q.delete('unit_id');q.set('station_id',data.stations.find(s=>s.code===event.target.value)?.id??'');window.history.replaceState(null,'',window.location.pathname+'?'+q);setStationCode(event.target.value)}}>{data.stations.length === 0 && <option value="" disabled>暂无基地</option>}{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select></>}</div><div className="user-menu"><span className="user-name" title={user.displayName}>{user.displayName}</span>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</button></div></header>{!globalContext && <div className="status-band"><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.freshness && !pondSelectionRequired(data, 'telemetry') && <span>{selectedStation.freshness}</span>}<SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} /></span></div>}<main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}<RouteContent key={page}>{content}</RouteContent></main></div><Drawer detail={detail} onClose={closeDetail} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div></PermissionContext.Provider>

@@ -1,0 +1,19 @@
+/*
+ * 公司管理（清透数据）：其余版面沿用 org-access.css；这里只写公司表格内的名称链接与“更多”展开区。
+ * 只用 tokens.css 变量与设计断点 640。
+ */
+.org-page .org-link {
+  display: inline; min-height: 0; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--r-6);
+  background: transparent; color: var(--accent-strong); font: inherit; font-weight: var(--fw-semibold); text-align: left; cursor: pointer;
+}
+.org-page .org-link > span { word-break: normal; overflow-wrap: anywhere; }
+.org-page .org-link:hover { text-decoration: underline; }
+.org-page .org-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.org-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-8); min-width: 0; }
+.org-more { flex: 1 1 100%; min-width: 0; }
+.org-more > summary { cursor: pointer; width: fit-content; padding: var(--sp-4) 0; color: var(--muted); font-size: var(--fs-13); }
+.org-more[open] > summary { margin-bottom: var(--sp-8); }
+.org-created { gap: var(--sp-8); }
+.org-created__title { color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+/* 收起时内容不占版面（Chrome 对收起的 details 仍保留子元素几何位置，会与同格按钮重叠） */
+.org-actions details:not([open]) > :not(summary) { display: none; }

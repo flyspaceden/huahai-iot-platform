@@ -329,6 +329,27 @@ describe('Drawer / Dialog', () => {
     expect(done).toHaveFocus()
   })
 
+  it('closeDisabled blocks the close button, Esc and scrim on drawer and dialog, then re-enables', () => {
+    for (const Overlay of [Drawer, Dialog]) {
+      const onClose = vi.fn()
+      const { rerender, unmount } = render(<Overlay open closeDisabled onClose={onClose} title="提交中" closeLabel="关闭编辑"><TextField label="原因" /></Overlay>)
+      const close = screen.getByRole('button', { name: '关闭编辑' })
+      expect(close).toBeDisabled()
+      fireEvent.click(close)
+      fireEvent.keyDown(screen.getByLabelText('原因'), { key: 'Escape' })
+      fireEvent.click(document.querySelector('.ds-scrim')!)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog', { name: '提交中' })).toBeVisible()
+      rerender(<Overlay open onClose={onClose} title="提交中" closeLabel="关闭编辑"><TextField label="原因" /></Overlay>)
+      expect(screen.getByRole('button', { name: '关闭编辑' })).toBeEnabled()
+      fireEvent.keyDown(screen.getByLabelText('原因'), { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      fireEvent.click(document.querySelector('.ds-scrim')!)
+      expect(onClose).toHaveBeenCalledTimes(2)
+      unmount()
+    }
+  })
+
   it('alert dialog ignores scrim clicks, normal dialog closes', () => {
     const onClose = vi.fn()
     const { rerender } = render(<Dialog open role="alertdialog" onClose={onClose} title="删除提醒项？" footer={<Button variant="danger">删除</Button>}>删除后不再提醒。</Dialog>)
@@ -390,6 +411,20 @@ describe('版面组件', () => {
 
 describe('样式约束', () => {
   const colorPattern = /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/
+
+  it('phones (≤640) raise --control-md to the 44px touch size; the big-screen reset leaves control tokens alone', () => {
+    const root = postcss.parse(tokensCss)
+    const desktop = root.nodes.find((node): node is postcss.Rule => node.type === 'rule' && node.selector === ':root')!
+    const decl = (rule: postcss.Container, prop: string) => rule.nodes?.find((node): node is postcss.Declaration => node.type === 'decl' && node.prop === prop)?.value
+    expect(decl(desktop, '--control-md')).toBe('36px')
+    expect(decl(desktop, '--control-touch')).toBe('44px')
+    const mobile = root.nodes.filter((node): node is postcss.AtRule => node.type === 'atrule' && node.name === 'media' && /max-width:\s*640px/.test(node.params))
+    const mobileRoot = mobile.flatMap(rule => rule.nodes ?? []).find((node): node is postcss.Rule => node.type === 'rule' && node.selector === ':root')
+    expect(mobileRoot).toBeDefined()
+    expect(decl(mobileRoot!, '--control-md')).toBe('var(--control-touch)')
+    const screenReset = root.nodes.find((node): node is postcss.Rule => node.type === 'rule' && node.selector.includes('.screens-shell'))!
+    expect(screenReset.nodes.some(node => node.type === 'decl' && node.prop.startsWith('--control'))).toBe(false)
+  })
 
   it('colors live only in tokens.css', () => {
     expect(tokensCss).toMatch(/--accent:\s*#0E8586/)

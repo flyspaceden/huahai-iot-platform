@@ -40,6 +40,25 @@ const users = [
 ]
 const roles = ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR', 'REVIEWER', 'VIEWER', 'AUDITOR'].map(role_code => ({ role_code, name: role_code, status: 'ACTIVE', is_system: true }))
 
+const managedCompanies = [
+  { organization_id: 'org-1', name: LONG_COMPANY, status: 'ACTIVE', version: 3, credit_subject_ref: 'CR-91440300MA5F000X', source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [{ user_id: 'u-1', display_name: LONG_NAME, identity_kind: 'PHONE' }, { user_id: 'u-2', display_name: '王师傅', identity_kind: 'WECHAT' }], active_member_count: 128, station_count: 12, public_join_enabled: true } },
+  { organization_id: 'org-2', name: '河口试验站', status: 'INACTIVE', version: 1, source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [], active_member_count: 0, station_count: 0, public_join_enabled: false } },
+  { organization_id: 'org-3', name: '永兴镇水产服务中心', status: 'ACTIVE', version: 2, source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [], active_member_count: 3, station_count: 1, public_join_enabled: false } },
+]
+
+/** 运营总览样张：超长基地名、混合网关状态、待审批与需关注事项。 */
+export const overviewSnapshot = {
+  organizations: [{ id: 'org-1', name: LONG_COMPANY, status: 'ACTIVE', version: 3, source: 'ADMIN_MANAGED' }, { id: 'org-2', name: '河口试验站', status: 'INACTIVE', version: 1, source: 'ADMIN_MANAGED' }, { id: 'org-3', name: '永兴镇水产服务中心', status: 'ACTIVE', version: 2, source: 'ADMIN_MANAGED' }],
+  stations: [{ id: 'st-1', code: 'YX-E-2026-HIGH-POND-CLUSTER-03', name: LONG_STATION, organization: LONG_COMPANY, organizationId: 'org-1', status: 'ACTIVE', source: 'DEVICE', freshness: '3 分钟前更新（最近一次上报 2026-11-18 09:42:17）', gatewayCount: 6, sensorCount: 48 }],
+  gateways: [{ code: 'gw-1', status: '正常' }, { code: 'gw-2', status: '正常' }, { code: 'gw-3', status: '已隔离' }],
+  sensors: [{ code: 's-1', name: '东区三号高位养殖塘溶解氧传感器（底层 1.5 米处）', status: '需关注', calibration: '标定已过期 41 天，读数可能偏高，请尽快安排现场复核' }],
+  approvals: [{ id: 'cr-1', rawStatus: 'PENDING_REVIEW', type: '网关激活申请（东区高位养殖区新增 4G 采集网关）' }, { id: 'cr-2', rawStatus: 'PENDING_REVIEW', type: '传感器标定' }],
+  advice: [{ id: 'adv-1' }],
+  telemetry: [{ id: 't-1' }, { id: 't-2' }, { id: 't-3' }],
+  moduleAvailability: { gateways: true, sensors: true, telemetry: true, approvals: true, advice: true },
+  moduleReasons: {},
+} as unknown as AdminSnapshot
+
 export const accessSnapshot = {
   organizations: [{ id: 'org-1', name: LONG_COMPANY }, { id: 'org-2', name: '河口试验站' }],
   stations: [{ id: 'st-1', code: 'YX-E', name: LONG_STATION, organizationId: 'org-1' }, { id: 'st-2', code: 'HK', name: '河口试验站一号基地', organizationId: 'org-2' }],
@@ -54,7 +73,7 @@ function adminRoute(method: string, path: string): unknown {
     { code: 'sensor:update', label: '修改传感器', group: 'sensor', delegable: true },
     { code: 'gateway:create', label: '新增网关', group: 'gateway', delegable: true },
   ]
-  if (base === '/organizations') return companies
+  if (base === '/organizations') return path.includes('management_summary') ? { items: managedCompanies, has_more: true, next_cursor: 'next-page' } : companies
   if (/^\/organizations\/[^/]+\/function-users$/.test(base)) return { items: functionUsers, has_more: false, next_cursor: null }
   if (/^\/organizations\/[^/]+\/permission-owners$/.test(base)) return owners
   const fp = base.match(/^\/organizations\/([^/]+)\/users\/([^/]+)\/function-permissions$/)

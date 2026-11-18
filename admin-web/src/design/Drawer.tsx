@@ -15,14 +15,16 @@ export interface DrawerProps {
   closeLabel?: string
   /** 打开后优先聚焦的元素；默认聚焦面板内第一个可操作元素。 */
   initialFocus?: RefObject<HTMLElement | null>
+  /** 为 true 时关闭按钮禁用，Esc 与点遮罩都不关闭。 */
+  closeDisabled?: boolean
   children?: ReactNode
 }
 
 /** 右侧抽屉：role=dialog + aria-modal；Esc 关闭，焦点限制在抽屉内，关闭后回到原处。 */
-export function Drawer({ open, onClose, title, description, footer, size = 'md', closeOnScrim = true, closeLabel = '关闭', initialFocus, children }: DrawerProps) {
+export function Drawer({ open, onClose, title, description, footer, size = 'md', closeOnScrim = true, closeLabel = '关闭', initialFocus, closeDisabled, children }: DrawerProps) {
   if (!open) return null
   return (
-    <OverlayFrame kind="drawer" role="dialog" title={title} description={description} footer={footer} onClose={onClose} closeOnScrim={closeOnScrim} closeLabel={closeLabel} sizeClass={size === 'md' ? undefined : `ds-drawer--${size}`} initialFocus={initialFocus}>
+    <OverlayFrame kind="drawer" role="dialog" title={title} description={description} footer={footer} onClose={onClose} closeOnScrim={closeOnScrim} closeLabel={closeLabel} sizeClass={size === 'md' ? undefined : `ds-drawer--${size}`} initialFocus={initialFocus} closeDisabled={closeDisabled}>
       {children}
     </OverlayFrame>
   )

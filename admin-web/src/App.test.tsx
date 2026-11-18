@@ -19,7 +19,7 @@ describe('管理后台演示', () => {
     await signIn()
     expect(screen.getAllByText(/测试生成数据/).length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { name: '武汉水产养殖基地' })).toBeInTheDocument()
-    expect(document.querySelector('.fact-strip button:nth-child(3) strong')).toHaveTextContent('2')
+    expect(document.querySelector('.ov-kpis button:nth-child(3) strong')).toHaveTextContent('2')
     expect(screen.getByText('2 个申请待审核')).toBeVisible()
   })
 

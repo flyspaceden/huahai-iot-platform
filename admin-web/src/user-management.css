@@ -57,8 +57,7 @@
 .um-facts dt { color: var(--muted); font-size: var(--fs-13); }
 .um-facts dd { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
 
-/* 用户详情抽屉（沿用原 AssetDialog 外框） */
-.asset-editor:has(.um-editor) { width: min(760px, 100vw); max-width: 100vw; }
+/* 用户详情抽屉（design Drawer，lg 宽） */
 .um-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); min-width: 0; }
 .um-editor form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); min-width: 0; }
 .um-scope { padding-bottom: var(--sp-8); border-bottom: 1px solid var(--line); }

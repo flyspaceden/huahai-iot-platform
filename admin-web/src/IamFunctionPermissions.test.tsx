@@ -110,7 +110,7 @@ it('IAM未保存编辑锁关闭与切公司／人员，仍可填原因；明确�
   const writes = permissionFixture(); await openPermissions()
   fireEvent.change(screen.getByLabelText('可进入的界面'), { target: { value: 'SCREEN_ONLY' } }); fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } }); fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '待保存原因' } })
   expect(screen.getByLabelText('权限所属公司')).toBeDisabled(); expect(screen.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); expect(screen.getByLabelText('权限变更原因')).toBeEnabled()
-  fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: '放弃未保存权限' })); expect(screen.getByLabelText('可进入的界面')).toHaveValue(''); expect(screen.getByLabelText('权限变更原因')).toHaveValue(''); expect(screen.getByLabelText('传感器 · 修改')).toHaveValue('baseline'); expect(screen.getByLabelText('权限所属公司')).toBeEnabled(); expect(writes).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: '关闭编辑' })); expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
@@ -120,7 +120,7 @@ it('IAM未知权限写入不能ESC或换公司／人员，界面和原因冻结�
   fireEvent.change(screen.getByLabelText('可进入的界面'), { target: { value: 'SCREEN_ONLY' } }); fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '原始操作原因' } }); fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
   const retry = await screen.findByRole('button', { name: '用原操作重试权限' }); expect(pending).toHaveBeenLastCalledWith(true)
   expect(screen.getByLabelText('可进入的界面')).toBeDisabled(); expect(screen.getByLabelText('权限变更原因')).toBeDisabled(); expect(screen.getByRole('button', { name: '放弃未保存权限' })).toBeDisabled(); expect(screen.getByLabelText('权限所属公司')).toBeDisabled()
-  fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
   fireEvent.click(retry); await screen.findByText('功能权限已保存。'); expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]); expect(writes[1].path).toContain('/company-a/users/a/function-permissions'); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
 })
 

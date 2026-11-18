@@ -49,10 +49,12 @@ export interface OverlayFrameProps {
   role: 'dialog' | 'alertdialog'
   sizeClass?: string
   initialFocus?: RefObject<HTMLElement | null>
+  /** 为 true 时关闭按钮禁用，Esc 与点遮罩都不关闭（例如提交中、结果未确认）。 */
+  closeDisabled?: boolean
 }
 
 /** Drawer 与 Dialog 共用的结构：遮罩 + 面板（标题、说明、关闭按钮、内容、底部操作）。渲染到 body。 */
-export function OverlayFrame({ kind, title, description, footer, children, onClose, closeOnScrim, closeLabel, role, sizeClass, initialFocus }: OverlayFrameProps) {
+export function OverlayFrame({ kind, title, description, footer, children, onClose, closeOnScrim, closeLabel, role, sizeClass, initialFocus, closeDisabled = false }: OverlayFrameProps) {
   const panel = useRef<HTMLDivElement>(null)
   const auto = useId().replace(/:/g, '')
   const titleId = `ds-${auto}-title`
@@ -62,7 +64,7 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.stopPropagation()
-      onClose()
+      if (!closeDisabled) onClose()
       return
     }
     if (event.key !== 'Tab' || !panel.current) return
@@ -87,7 +89,7 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
   return createPortal(
     // 阻止点击沿 React 树冒泡到打开它的组件（例如表格行的整行点击）
     <div className={cx('admin-app', 'ds-layer', kind === 'dialog' && 'ds-layer--center')} onKeyDown={onKeyDown} onClick={event => event.stopPropagation()}>
-      <div className="ds-scrim" aria-hidden="true" onClick={closeOnScrim ? onClose : undefined} />
+      <div className="ds-scrim" aria-hidden="true" onClick={closeOnScrim && !closeDisabled ? onClose : undefined} />
       <div
         ref={panel}
         className={cx(kind === 'drawer' ? 'ds-drawer' : 'ds-dialog', sizeClass)}
@@ -102,7 +104,7 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
             <h2 className="ds-overlay__title" id={titleId}><Truncate text={title} lines={2} /></h2>
             {hasDescription && <p className="ds-overlay__desc" id={descId}>{description}</p>}
           </div>
-          <IconButton className="ds-overlay__close" label={closeLabel} icon="×" onClick={onClose} />
+          <IconButton className="ds-overlay__close" label={closeLabel} icon="×" disabled={closeDisabled} onClick={onClose} />
         </header>
         {children != null && children !== false && <div className="ds-overlay__body">{children}</div>}
         {footer != null && footer !== false && <footer className="ds-overlay__foot">{footer}</footer>}

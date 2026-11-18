@@ -94,6 +94,13 @@
   --bp-lg: 1440px;
 }
 
+/* 手机（≤640）：常规控件高度统一到手指点按尺寸（与 --control-touch 相同） */
+@media (max-width: 640px) {
+  :root {
+    --control-md: var(--control-touch);
+  }
+}
+
 /* 大屏不使用后台令牌：把旧代码可能读取的通用颜色名重置为“未定义”，保持大屏外观不变 */
 .screens-shell,
 .platform-command {

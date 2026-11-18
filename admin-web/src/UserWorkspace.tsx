@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import Identifier from './Identifier'
 import { lookupUserCommand, assertUserCommandReceipt, type UserCommandResult } from './api/userCommandResults'
-import { AssetDialog } from './AssetWorkspace'
 import UserOnboarding from './UserOnboarding'
 import type { AdminSnapshot, IdentityUser } from './types'
 import './user-management.css'
-import { Button, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar, type TableColumn, type Tone } from './design'
+import { Button, Drawer, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar, type TableColumn, type Tone } from './design'
 
 const statusTone = (status?: string): Tone => status === 'ACTIVE' ? 'ok' : status === 'LOCKED' || status === 'DISABLED' ? 'crit' : status === 'PENDING' ? 'warn' : 'neutral'
 
@@ -258,7 +257,7 @@ function UserEditor({ id, data, onClose, onSaved, onPendingChange, canWrite, cur
       else if (/VERSION|CONFLICT|STATE_TRANSITION|FORBIDDEN|SCOPE/.test(codeOf(e))) setBlocked(true)
     } finally { lock.current = false; if (alive.current) setBusy(false) }
   }
-  return <AssetDialog title={canWrite ? "用户详情与维护" : "账号详情"} closeDisabled={busy || uncertain} onClose={dismiss}><div className="um-editor">
+  return <Drawer open size="lg" title={canWrite ? "用户详情与维护" : "账号详情"} closeLabel="关闭编辑" closeOnScrim={false} closeDisabled={busy || uncertain} onClose={dismiss}><div className="um-editor">
     {error && !detail && <p role="alert" className="um-error">{error}</p>}
     {lookupResult?.result_state === 'SUCCEEDED' && <section className="um-block" aria-label="持久化原申请"><h3>已找到原申请记录</h3><p className="um-muted">以下是原创建回执与当前申请记录；当前表单草稿未另行保存或应用。</p><dl className="um-facts"><dt>原申请编号</dt><dd><Identifier value={lookupResult.request_id} label="原申请编号" /></dd><dt>原创建状态</dt><dd>{commandStatusNames[lookupResult.original_request.status] ?? '状态待核对'}</dd><dt>当前申请状态</dt><dd>{lookupResult.current_request ? commandStatusNames[lookupResult.current_request.status] ?? '状态待核对' : '当前记录暂不可读'}</dd></dl>{lookupResult.original_request.expires_at && Number.isFinite(Date.parse(lookupResult.original_request.expires_at)) && Date.parse(lookupResult.original_request.expires_at) <= Date.now() && <p>原申请审批窗口已到期，历史创建回执仍保留；这不改写已应用的记录。</p>}<details className="um-details"><summary>原申请内容</summary><dl className="um-facts">{Object.entries(lookupResult.original_request.payload).filter(([key]) => !/hash|secret|token|password/i.test(key)).map(([key, value]) => <div key={key}><dt>{commandFieldNames[key] ?? '原记录附加信息'}</dt><dd>{Array.isArray(value) ? value.map((item, index) => <span key={index}><Identifier value={String(item)} label="原范围编号" /> </span>) : value == null ? '未设置' : key === 'operation' ? value === 'REVOKE_ROLE' ? '撤销既有角色' : '替换账号共用范围（不新增角色）' : key === 'role_code' ? roleNames[String(value)] ?? '原角色待核对' : String(value)}</dd></div>)}</dl></details><div className="um-actions"><a className="ds-btn ds-btn--secondary" href={'/?workspace=approvals&request_id=' + encodeURIComponent(lookupResult.request_id)} target="_blank" rel="noreferrer"><span className="ds-btn__label">查看原审批</span></a><Button onClick={() => onSaved('已核对原申请记录，当前表单未另行保存或应用。')}>关闭当前草稿</Button></div></section>}
     {accessDenied && <Button disabled={busy} onClick={() => { void verifyAccess() }}>重新核验账号访问</Button>}
@@ -281,5 +280,5 @@ function UserEditor({ id, data, onClose, onSaved, onPendingChange, canWrite, cur
         <div className="um-footer">{error && <p role="alert" className="um-error">{error}</p>}<label className="um-choice um-confirm"><input type="checkbox" disabled={busy || blocked || uncertain} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对目标用户、操作影响与授权范围</label>{uncertain && accessAction && lookupMissing && !keyConflict && <Button disabled={busy} onClick={event => { void submit(event, true) }}>用原编号恢复提交</Button>}<Button variant="primary" disabled={busy || blocked && !(uncertain && accessAction)} type="submit">{busy ? lookingUp ? '正在核对原结果…' : '正在提交…' : uncertain ? accessAction ? action === 'role' ? '确认原角色申请结果' : '确认原维护申请结果' : '请先核验上次操作' : action === 'role' ? '保存角色授权' : action === 'scope' ? '保存共用范围调整' : action === 'revoke' ? '保存角色撤销申请' : action === 'sessions' ? '确认撤销会话' : '保存账户修改'}</Button></div>
       </form> : <p className="um-muted">当前为只读查看，资料与范围由服务器按当前资格读取。</p>}</>}
     {!canWrite && uncertain && retry.current && <Button disabled={busy} onClick={() => { void lookupOnly() }}>核对原申请</Button>}
-  </div></AssetDialog>
+  </div></Drawer>
 }
