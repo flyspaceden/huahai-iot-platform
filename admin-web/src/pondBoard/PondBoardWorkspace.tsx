@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FarmClient } from '../api/farm'
-import type { FarmBootstrap, FarmOrganization, FarmPage } from '../farmTypes'
+import { useCallback, useEffect, useState } from 'react'
 import { plainError, pondApi, type PondCard } from './api'
 import FeedReconcile from './FeedReconcile'
 import PondCards from './PondCards'
@@ -8,72 +6,20 @@ import PondDetailDrawer from './PondDetailDrawer'
 import QuickRecordDialog, { type QuickKind } from './QuickRecordDialog'
 import ReviewDays from './ReviewDays'
 import './pondBoard.css'
+import { useFarmCompany } from './useFarmCompany'
 
 type Tab = 'ponds' | 'review' | 'feed'
 
-async function loadCompanies(client: FarmClient) {
-  const companies: FarmOrganization[] = []
-  let cursor = ''
-  for (let page = 0; page < 20; page += 1) {
-    const query = new URLSearchParams({ limit: '200' })
-    if (cursor) query.set('cursor', cursor)
-    const result = await client.request<FarmPage<FarmOrganization>>('/me/companies?' + query)
-    companies.push(...result.items)
-    if (!result.has_more || !result.next_cursor) break
-    cursor = result.next_cursor
-  }
-  return companies
-}
-
 export default function PondBoardWorkspace({ local = false }: { local?: boolean }) {
-  const client = useMemo(() => new FarmClient(local), [local])
-  const [companies, setCompanies] = useState<FarmOrganization[] | null>(null)
-  const [org, setOrg] = useState('')
-  const [bootstrap, setBootstrap] = useState<FarmBootstrap | null>(null)
+  const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
   const [stationId, setStationId] = useState('')
   const [mine, setMine] = useState(false)
   const [tab, setTab] = useState<Tab>('ponds')
   const [cards, setCards] = useState<PondCard[] | null>(null)
-  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [quick, setQuick] = useState<{ pond: PondCard; kind: QuickKind } | null>(null)
   const [opened, setOpened] = useState<PondCard | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
-
-  useEffect(() => {
-    const profile = new URLSearchParams(window.location.search).get('profile')
-    const session = local
-      ? client.localSession(profile === 'farmer' || profile === 'reviewer' ? profile : 'admin')
-      : Promise.resolve(null)
-    session.then(() => loadCompanies(client))
-      .then(list => {
-        setCompanies(list)
-        const requested = new URLSearchParams(window.location.search).get('company_id')
-        const initial = list.find(c => c.organization_id === requested) ?? (list.length === 1 ? list[0] : undefined)
-        if (initial) void choose(initial.organization_id)
-      })
-      .catch(reason => setError(plainError(reason, '公司列表没有读取成功，请刷新页面。')))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, local])
-
-  async function choose(id: string) {
-    setOrg('')
-    setBootstrap(null)
-    setCards(null)
-    setError('')
-    if (!id) return
-    try {
-      await client.companyContext(id)
-      const data = await client.request<FarmBootstrap>(client.organizationPath(id, '/bootstrap'))
-      setBootstrap(data)
-      setOrg(id)
-      const url = new URL(window.location.href)
-      url.searchParams.set('company_id', id)
-      window.history.replaceState(window.history.state, '', url.pathname + url.search)
-    } catch (reason) {
-      setError(plainError(reason, '这家公司的资料没有读取成功。'))
-    }
-  }
 
   const loadCards = useCallback(async () => {
     if (!org) return
@@ -86,7 +32,6 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   }, [client, org, stationId, mine])
   useEffect(() => { void loadCards() }, [loadCards, refreshKey])
 
-  const permissions = new Set(bootstrap?.member.permissions ?? [])
   const canRecord = ['production.feed', 'production.mortality', 'production.harvest', 'production.stock'].some(p => permissions.has(p))
   const canReview = permissions.has('records.review') && (Boolean(bootstrap?.member.is_reviewer) || permissions.has('members.permission_manage'))
   const canReconcile = permissions.has('records.correct') && permissions.has('inventory.read')
