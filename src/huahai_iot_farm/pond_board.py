@@ -214,7 +214,8 @@ SELECT b.record_id,b.record_kind,r.revision_id,r.revision_no,r.occurred_at,r.bus
   (SELECT sum(x.quantity_kg) FROM (SELECT revision_id,quantity_kg FROM farm.material_uses
      UNION ALL SELECT revision_id,quantity_kg FROM farm.feed_record_lines) x WHERE x.revision_id=r.revision_id) feed_kg,
   EXISTS(SELECT 1 FROM farm.feed_record_lines f WHERE f.revision_id=r.revision_id) unreconciled,
-  EXISTS(SELECT 1 FROM farm.record_media_links m WHERE m.revision_id=r.revision_id) has_photo
+  EXISTS(SELECT 1 FROM farm.record_media_links m WHERE m.revision_id=r.revision_id) has_photo,
+  EXISTS(SELECT 1 FROM farm.record_reviews v WHERE v.revision_id=r.revision_id) reviewed
 FROM farm.production_record_locations pl
 JOIN farm.record_revisions r ON r.revision_id=pl.revision_id
 JOIN farm.business_records b ON b.current_revision_id=r.revision_id
@@ -241,7 +242,7 @@ def detail(tx, unit_id, *, limit=60):
         {
             **{k: row[k] for k in ("record_id", "record_kind", "revision_no", "occurred_at", "business_date",
                                    "note", "opening_balance", "unreconciled", "has_photo")},
-            "review_required": row["review_requirement"] == "REQUIRED",
+            "review_required": row["review_requirement"] == "REQUIRED" and not row["reviewed"],
             **{k: (None if row[k] is None else str(row[k])) for k in ("count", "weight_kg", "feed_kg")},
         }
         for row in tx.all(TIMELINE, {"org": tx.org, "unit": unit_id, "limit": max(1, min(int(limit), 200))})
@@ -359,8 +360,12 @@ def _pending(tx, units, since, until):
 
 
 def review_days(tx, *, station_id=None, days=7, until=None):
-    """待确认：按塘×天分组，异常记录单独标出。"""
+    """待确认：按塘×天分组，异常记录单独标出。只给能确认的人看，避免出现点了也不能用的按钮。"""
+    from .repository import can_manage_records
+
     tx.require("records.review")
+    if not can_manage_records(tx):
+        fail("SCOPE_FORBIDDEN", "仅公司指定负责人可确认", 403)
     units = visible_units(tx)
     if station_id:
         tx.resource("station", station_id)

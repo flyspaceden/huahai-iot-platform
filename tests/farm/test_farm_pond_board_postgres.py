@@ -138,3 +138,22 @@ def test_farmer_cannot_confirm(clients):
         ORG_PATH + f"/pond-board/units/{u}/days/{DAY}/confirm", json=command(revision_ids=[str(I["unit_a_id"])])
     )
     assert response.status_code == 403, response.text
+
+
+def test_timeline_pending_flag_clears_after_confirm(clients):
+    u = unit(clients)
+    post(
+        clients["farmer"], "/production/events",
+        command(event_type="STOCK", occurred_at=DAY + "T08:00:00+08:00", unit_id=u, species_id=I["species_id"], count="10"),
+    )
+    timeline = clients["farmer"].get(ORG_PATH + f"/pond-board/units/{u}").json()["data"]["timeline"]
+    assert timeline[0]["review_required"] is True
+    seen = [r["revision_id"] for r in group_for(clients, u)["records"]]
+    post(clients["reviewer"], f"/pond-board/units/{u}/days/{DAY}/confirm", command(revision_ids=seen), 200)
+    timeline = clients["farmer"].get(ORG_PATH + f"/pond-board/units/{u}").json()["data"]["timeline"]
+    assert timeline[0]["review_required"] is False
+
+
+def test_review_days_hidden_from_non_reviewers(clients):
+    response = clients["farmer"].get(ORG_PATH + "/pond-board/review-days", params={"until": DAY})
+    assert response.status_code == 403
