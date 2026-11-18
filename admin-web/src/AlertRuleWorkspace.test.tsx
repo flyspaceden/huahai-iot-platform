@@ -2,6 +2,7 @@ import type { MockInstance } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import AlertRuleWorkspace from './AlertRuleWorkspace'
 import { FarmClient, FarmRequestError } from './api/farm'
+import { AdminRequestError } from './api/http'
 import { conditionPreview } from './alertRuleCenterTypes'
 import type { AlertLibraryRule, AlertRuleDefinition } from './alertRuleCenterTypes'
 
@@ -25,6 +26,7 @@ beforeEach(() => {
     if (path.endsWith('/check')) return { valid: true, issues: [], dependencies: [], impact: { unit_count: 1 }, can_activate: true }
     if (path.endsWith('/activate')) { const next = { ...stored[0], version: Number(body.expected_version) + 1, status: 'ENABLED' as const, active_version: Number(body.expected_version) + 1, active_definition: stored[0].draft_definition }; stored = [next]; return next }
     if (path.endsWith('/alert-rules') && method === 'POST' || path.endsWith('/alert-rules/rule-a') && method === 'PUT') { savedBodies.push(body); const next = { ...rule, version: Number(body.expected_version) + 1, title: (body.definition as AlertRuleDefinition).title, draft_definition: body.definition as AlertRuleDefinition }; stored = [next]; return next }
+    if (path.endsWith('/weather/stations')) return { items: [station] }
     if (path.includes('/weather-sources')) return { station_id: 'station-a', station_name: '东海基地', version: 0, state: 'CONFIGURATION_REQUIRED', observed: { state: 'NOT_CONFIGURED', point_ids: [] }, forecast: { state: 'NOT_CONFIGURED', provider: null }, permissions: { can_configure: false }, point_options: [], issues: [{ message: '气象来源尚未配置' }] }
     if (path.includes('/weather-forecast')) return { station_id: 'station-a', state: 'CONFIGURATION_REQUIRED', horizon_hours: 24, items: [], issued_at: null, valid_from: null, issues: [{ message: '天气预报来源尚未配置' }] }
     if (path.endsWith('/alert-simulation-options')) return { items: stored.map(row => ({ rule_id: row.rule_id, title: row.title, unit_ids: row.draft_definition.unit_ids })), unit_options: [unit], permissions: { can_run: true } }
@@ -92,7 +94,7 @@ async function newDraft() {
   fireEvent.change(screen.getByLabelText('规则名称'), { target: { value: '试验规则' } }); fireEvent.click(screen.getByLabelText('34号塘')); fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '核对试用' } })
 }
 it('总览分开配置、可判断和真实异常，缺口及无权限数量不补零', async () => {
-  mount(); expect(await screen.findByText('底层测点未确认')).toBeVisible(); expect(screen.queryByText('有预测风险塘数')).not.toBeInTheDocument(); expect(screen.getByRole('columnheader', { name: '可判断塘数／适用塘数' })).toBeVisible(); expect(screen.getByText('0／1')).toBeVisible(); expect(screen.getByText('时间未提供', { exact: false })).toBeVisible(); expect(screen.getByText('当前范围暂无实际异常记录。')).toBeVisible()
+  mount(); expect(await screen.findByText('底层测点未确认')).toBeVisible(); expect(screen.queryByText('有天气预测风险塘数')).not.toBeInTheDocument(); expect(screen.getByRole('columnheader', { name: '可判断塘数／适用塘数' })).toBeVisible(); expect(screen.getByText('0／1')).toBeVisible(); expect(screen.getByText('时间未提供', { exact: false })).toBeVisible(); expect(screen.getByText('当前范围暂无水质与组合预警记录。')).toBeVisible()
 })
 it('仅编辑规则权限进入规则库，不把它当成预警读取权限', async () => {
   mount(['iot.alert_rules.edit']); expect(await screen.findByRole('region', { name: '规则库' })).toBeVisible(); expect(screen.queryByRole('heading', { name: '规则库' })).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: '规则库' })).toHaveAttribute('aria-current', 'page'); expect(screen.queryByRole('button', { name: '预警记录' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '总览' })).not.toBeInTheDocument()
@@ -129,7 +131,7 @@ it('当日振幅要求时区，窗口首末变化不冒充日变，基线使用�
   mount(); await newDraft(); fireEvent.change(screen.getByLabelText('统计方式'), { target: { value: 'DAY_RANGE' } }); expect(screen.getByLabelText('基地时区')).toHaveValue(''); expect(screen.queryByLabelText('窗口（秒）')).not.toBeInTheDocument(); expect(screen.getByRole('option', { name: '窗口首末变化' })).toBeInTheDocument(); fireEvent.change(screen.getByLabelText('统计方式'), { target: { value: 'DEVIATION_PERCENT' } }); expect(screen.getByLabelText('已确认基线版本')).toHaveValue(''); expect(screen.queryByLabelText('最少样本数')).not.toBeInTheDocument()
 })
 it('只呈现24小时预报，并保留未配置和来源缺口', async () => {
-  mount(); fireEvent.click(screen.getByRole('button', { name: '气象与预报' })); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'station-a' } }); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); expect(await screen.findByText('未来24小时预报尚未配置。')).toBeVisible(); expect(screen.queryByRole('button', { name: '未来48小时' })).not.toBeInTheDocument(); expect(request.mock.calls.some(call => String(call[0]).endsWith('horizon_hours=24'))).toBe(true)
+  mount(); fireEvent.click(screen.getByRole('button', { name: '气象与预报' })); await screen.findByRole('option', { name: '东海基地' }); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'station-a' } }); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); expect(await screen.findByText('未来24小时预报尚未配置。')).toBeVisible(); expect(screen.queryByRole('button', { name: '未来48小时' })).not.toBeInTheDocument(); expect(request.mock.calls.some(call => String(call[0]).endsWith('horizon_hours=24'))).toBe(true)
 })
 it('试算提交当前历史假设并明确缺数，不写正式事件', async () => {
   mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' })); await screen.findByRole('option', { name: '已核对溶氧规则 · 第1版' }); fireEvent.change(screen.getByLabelText('规则草稿'), { target: { value: 'rule-a' } }); fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-10-19T01:00' } }); fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:00' } }); fireEvent.click(screen.getByLabelText('34号塘')); fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '检查数据覆盖' } }); fireEvent.click(screen.getByRole('button', { name: '开始试算' })); expect(await screen.findByText('样本不足')).toBeVisible(); expect(screen.getByText('无法判断')).toBeVisible(); expect(request.mock.calls.find(call => call[1] === 'POST')?.[2]).toMatchObject({ mode: 'CURRENT_HYPOTHESIS', unit_ids: ['pond-a'] })
@@ -174,7 +176,7 @@ it('统计下钻保留基地和塘，只有预警读取权也能切预测记录'
   const measured = { alert_id: 'measured-a', unit_id: 'pond-a', station_id: 'station-a', base_name: '东海基地', pond_code: '34', pond_name: '34号塘', alert_type: 'RULE', type_label: '实测低氧', severity: 'WARNING', status: 'ACTIVE', source_type: 'DEVICE', test_only: false, triggered_at: '2026-10-22T00:00:00Z' }
   const predicted = { ...measured, alert_id: 'forecast-a', alert_type: 'FORECAST', type_label: '未来温度风险', source_type: 'WEATHER_FORECAST' }
   request.mockImplementation(async path => path.includes('/alert-overview') ? { summary: { abnormal_units: 1, forecast_risk_units: 1 }, units: [unit], rules: [], active_alerts: [measured, predicted], evaluated_at: null } : { items: [measured, predicted], has_more: false, health: { evaluation_state: 'RUNNING', last_evaluated_at: null, monitored_units: 1, units_without_sensors: 0, stale_units: 0, rule_count: 1 } })
-  mount(['iot.alerts.read']); await screen.findByText('实测低氧'); fireEvent.change(screen.getByLabelText('基地'), { target: { value: 'station-a' } }); fireEvent.change(screen.getByLabelText('塘口'), { target: { value: 'pond-a' } }); fireEvent.click(await screen.findByRole('button', { name: /正在异常塘数/ })); expect(await screen.findByLabelText('预警塘口')).toHaveValue('pond-a'); expect(screen.getByLabelText('预警基地')).toHaveValue('station-a'); expect(await screen.findByText('实测低氧')).toBeVisible(); expect(screen.queryByText('未来温度风险')).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '预测风险' })); expect(await screen.findByText('未来温度风险')).toBeVisible(); expect(screen.queryByText('实测低氧')).not.toBeInTheDocument(); expect(request.mock.calls.some(call => String(call[0]).includes('station_id=station-a') && String(call[0]).includes('unit_id=pond-a'))).toBe(true)
+  mount(['iot.alerts.read']); await screen.findByText('实测低氧'); fireEvent.change(screen.getByLabelText('基地'), { target: { value: 'station-a' } }); fireEvent.change(screen.getByLabelText('塘口'), { target: { value: 'pond-a' } }); fireEvent.click(await screen.findByRole('button', { name: /正在预警塘数/ })); expect(await screen.findByLabelText('预警塘口')).toHaveValue('pond-a'); expect(screen.getByLabelText('预警基地')).toHaveValue('station-a'); expect(await screen.findByText('实测低氧')).toBeVisible(); expect(screen.queryByText('未来温度风险')).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '预测风险' })); expect(await screen.findByText('未来温度风险')).toBeVisible(); expect(screen.queryByText('实测低氧')).not.toBeInTheDocument(); expect(request.mock.calls.some(call => String(call[0]).includes('station_id=station-a') && String(call[0]).includes('unit_id=pond-a'))).toBe(true)
 })
 it('基线读取失败保留具体错误，气象来源不作硬编码未配置结论', async () => {
   const base = request.getMockImplementation()!; request.mockImplementation(async (path, method, body, signal) => { if (path.endsWith('/alert-baselines')) throw new Error('基线服务暂不可用'); return base(path, method, body, signal) })
@@ -364,4 +366,60 @@ it('标准保存结果未知时留在原分区，重试确认后才可切换', a
   for (const name of ['规则库', '人工基线', '指标与探头']) { const navigation = screen.getByRole('button', { name }); expect(navigation).toBeDisabled(); fireEvent.click(navigation) }
   expect(screen.getByRole('region', { name: '公司鱼种预警标准' })).toBeVisible(); expect(request.mock.calls.some(call => String(call[0]).endsWith('/alert-rules'))).toBe(false)
   fireEvent.click(retry); expect(await screen.findByText('公司鱼种标准已保存，引用塘口已更新。')).toBeVisible(); await waitFor(() => expect(screen.getByRole('button', { name: '塘内鱼种' })).toBeEnabled()); expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]); expect(screen.getByRole('button', { name: '规则库' })).toBeEnabled(); fireEvent.click(screen.getByRole('button', { name: '规则库' })); expect(await screen.findByRole('region', { name: '规则库' })).toBeVisible(); expect(onPendingChange).toHaveBeenLastCalledWith(false); view.unmount(); expect(onPendingChange).toHaveBeenLastCalledWith(false)
+})
+
+it.each([
+  { status: 409, unknown: false }, { status: 422, unknown: false },
+  { status: 408, unknown: true }, { status: 429, unknown: true }, { status: 503, unknown: true },
+])('真实IAM试算HTTP$status按契约处理，未知=$unknown', async ({ status, unknown }) => {
+  const base = request.getMockImplementation()!, bodies: Record<string, unknown>[] = []
+  request.mockImplementation(async (path, method, body, signal) => {
+    if (path.endsWith('/alert-simulations') && method === 'POST') {
+      bodies.push(body as Record<string, unknown>)
+      if (bodies.length === 1) throw new AdminRequestError('ADMIN_HTTP_' + status, undefined, '本次服务反馈', status)
+    }
+    return base(path, method, body, signal)
+  })
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' }))
+  await screen.findByRole('option', { name: '已核对溶氧规则 · 第1版' })
+  fireEvent.change(screen.getByLabelText('规则草稿'), { target: { value: 'rule-a' } })
+  fireEvent.click(screen.getByLabelText('34号塘'))
+  fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-10-19T01:00' } })
+  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:00' } })
+  fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '正常IAM错误分类验收' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始试算' }))
+  if (unknown) {
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    expect(screen.getByLabelText('结束时间')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '用原操作重试' }))
+  } else {
+    expect(await screen.findByRole('alert')).toHaveTextContent('本次服务反馈')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('结束时间')).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-19T02:01' } })
+    fireEvent.click(screen.getByRole('button', { name: '开始试算' }))
+  }
+  await screen.findByText('样本不足')
+  expect(bodies).toHaveLength(2)
+  if (unknown) expect(bodies[1]).toEqual(bodies[0])
+  else {
+    expect(bodies[1].client_command_id).not.toBe(bodies[0].client_command_id)
+    expect(bodies[1].end_at).not.toBe(bodies[0].end_at)
+  }
+})
+
+it('未来试算发送前给出可纠正的时间原因，不生成未知请求', async () => {
+  const wall = (ms: number) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) }
+  mount(); fireEvent.click(screen.getByRole('button', { name: '方案试算' }))
+  await screen.findByRole('option', { name: '已核对溶氧规则 · 第1版' })
+  fireEvent.change(screen.getByLabelText('规则草稿'), { target: { value: 'rule-a' } })
+  fireEvent.click(screen.getByLabelText('34号塘'))
+  fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: wall(Date.now() - 3600000) } })
+  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: wall(Date.now() + 3600000) } })
+  fireEvent.change(screen.getByLabelText('试算目的'), { target: { value: '未来时间不得回放' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始试算' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('历史试算结束时间不能晚于当前时间。')
+  expect(screen.getByLabelText('结束时间')).toBeEnabled()
+  expect(request.mock.calls.some(call => call[1] === 'POST')).toBe(false)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })

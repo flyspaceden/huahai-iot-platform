@@ -1,4 +1,4 @@
-"""只解释本次转塘记录引入的轮次；事实、照片及批次历史不回写。"""
+"""只解释本次放养或转塘记录引入的轮次；事实、照片及批次历史不回写。"""
 
 from datetime import UTC, datetime
 
@@ -8,7 +8,7 @@ from .repository import fail, serializable
 from .stage_timeline import resolve_stage_at
 
 
-def _known_transfer_origin(tx, cycle, record_id):
+def _known_opening_origin(tx, cycle, record_id, kind):
     if str(cycle["open_record_id"]) != str(record_id):
         return False
     return bool(
@@ -18,10 +18,10 @@ def _known_transfer_origin(tx, cycle, record_id):
         JOIN farm.business_records b ON b.record_id=r.record_id AND b.organization_id=r.organization_id
         JOIN farm.production_event_lines l ON l.revision_id=e.revision_id
           AND l.organization_id=e.organization_id
-        WHERE e.organization_id=%s AND r.record_id=%s AND b.record_kind='TRANSFER'
-        AND e.event_type='TRANSFER' AND l.cycle_id=%s AND l.direction='IN'
+        WHERE e.organization_id=%s AND r.record_id=%s AND b.record_kind=%s
+        AND e.event_type=%s AND l.cycle_id=%s AND l.direction='IN'
         AND (l.count_value>0 OR l.weight_kg>0) LIMIT 1""",
-            (tx.org, record_id, cycle["cycle_id"]),
+            (tx.org, record_id, kind, kind, cycle["cycle_id"]),
         )
     )
 
@@ -100,8 +100,8 @@ def _change(tx, cycle, revision, *, state, action, reason):
     return updated
 
 
-def reconcile_removed_transfer_cycles(tx, record_id, revision):
-    """只凭明确首次转入证据判断；零余额、照片或不明历史都不是作废依据。"""
+def reconcile_removed_opening_cycles(tx, record_id, revision, *, kind="TRANSFER"):
+    """只凭明确开轮证据判断；零余额、照片或不明历史都不是作废依据。"""
     if str(revision["record_id"]) != str(record_id):
         fail("VALIDATION_FAILED", "轮次状态与触发记录不一致", 422)
     cycles = tx.all(
@@ -111,23 +111,23 @@ def reconcile_removed_transfer_cycles(tx, record_id, revision):
     )
     touched = set()
     for cycle in cycles:
-        if cycle["state"] == "VOIDED" or not _known_transfer_origin(tx, cycle, record_id):
+        if cycle["state"] == "VOIDED" or not _known_opening_origin(tx, cycle, record_id, kind):
             continue
         tx.resource("unit", cycle["unit_id"], True)
         touched.add(cycle["cycle_id"])
         if _current_reference(tx, cycle["cycle_id"], record_id, own=True):
             continue
         if _current_reference(tx, cycle["cycle_id"], record_id, own=False):
-            tx.discrepancy(revision, "CYCLE", cycle["cycle_id"], "INITIAL_TRANSFER_SOURCE_REMOVED_WITH_FACTS")
+            tx.discrepancy(revision, "CYCLE", cycle["cycle_id"], f"INITIAL_{kind}_SOURCE_REMOVED_WITH_FACTS")
             continue
         _change(
-            tx, cycle, revision, state="VOIDED", action="AUTO_VOID", reason="INITIAL_TRANSFER_SOURCE_REMOVED"
+            tx, cycle, revision, state="VOIDED", action="AUTO_VOID", reason=f"INITIAL_{kind}_SOURCE_REMOVED"
         )
     return touched
 
 
-def restore_transfer_cycle(tx, cycle_id, unit_id, when, record_id, revision):
-    """只有同一更正记录明确作废过的首次转入轮次，才允许按原ID恢复。"""
+def restore_opening_cycle(tx, cycle_id, unit_id, when, record_id, revision, *, kind="TRANSFER"):
+    """只有同一更正记录明确作废过的原轮次，才允许按原ID恢复。"""
     if str(revision["record_id"]) != str(record_id):
         fail("VALIDATION_FAILED", "恢复轮次的更正依据不一致", 422)
     if cycle_id:
@@ -147,7 +147,7 @@ def restore_transfer_cycle(tx, cycle_id, unit_id, when, record_id, revision):
         if unit_id and str(cycle["unit_id"]) != str(unit_id):
             fail("VALIDATION_FAILED", "塘期不属于所选单元", 422)
         tx.resource("unit", cycle["unit_id"], True)
-        if not _known_transfer_origin(tx, cycle, record_id):
+        if not _known_opening_origin(tx, cycle, record_id, kind):
             continue
         evidence = tx.one(
             """SELECT e.* FROM farm.cycle_lifecycle_events e JOIN farm.record_revisions r
@@ -159,18 +159,16 @@ def restore_transfer_cycle(tx, cycle_id, unit_id, when, record_id, revision):
         if evidence and str(cycle.get("void_record_id")) == str(record_id):
             proven.append((cycle, evidence))
     if len(proven) > 1:
-        fail("VERSION_CONFLICT", "原转入轮次不唯一，请先核对历史", 409)
+        fail("VERSION_CONFLICT", "原始轮次不唯一，请先核对历史", 409)
     if not proven and candidates and not cycle_id:
-        fail("VERSION_CONFLICT", "原转入轮次的作废依据尚未确认，不能自动新建替代轮次", 409)
+        fail("VERSION_CONFLICT", "原始轮次的作废依据尚未确认，不能自动新建替代轮次", 409)
     if not proven:
         return None
     cycle, evidence = proven[0]
-    if when < cycle["opened_at"]:
-        fail("VALIDATION_FAILED", "作业早于本轮开始，请先核对原始日期", 422)
     newer = tx.all(
         """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s AND cycle_id<>%s
         AND state<>'VOIDED' AND (closed_at IS NULL OR closed_at>=%s) ORDER BY cycle_id FOR UPDATE""",
-        (tx.org, cycle["unit_id"], cycle["cycle_id"], cycle["opened_at"]),
+        (tx.org, cycle["unit_id"], cycle["cycle_id"], when),
     )
     conflict = bool(newer)
     restored = _change(
@@ -179,16 +177,16 @@ def restore_transfer_cycle(tx, cycle_id, unit_id, when, record_id, revision):
         revision,
         state="CONFLICT" if conflict else "OPEN",
         action="RESTORE_CONFLICT" if conflict else "AUTO_RESTORE",
-        reason="INITIAL_TRANSFER_RESTORE_NEW_CYCLE_CONFLICT"
+        reason=f"INITIAL_{kind}_RESTORE_NEW_CYCLE_CONFLICT"
         if conflict
-        else "INITIAL_TRANSFER_SOURCE_RESTORED",
+        else f"INITIAL_{kind}_SOURCE_RESTORED",
     )
     restoring = getattr(tx, "_restored_transfer_cycles", {})
     restoring[str(cycle["cycle_id"])] = evidence
     tx._restored_transfer_cycles = restoring
     if conflict:
         for row in [cycle, *newer]:
-            tx.discrepancy(revision, "CYCLE", row["cycle_id"], "INITIAL_TRANSFER_RESTORE_NEW_CYCLE_CONFLICT")
+            tx.discrepancy(revision, "CYCLE", row["cycle_id"], f"INITIAL_{kind}_RESTORE_NEW_CYCLE_CONFLICT")
     return restored
 
 

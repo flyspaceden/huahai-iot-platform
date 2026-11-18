@@ -20,6 +20,7 @@
 .quality-state--warning { color:#805619; background:#fff2d7; }
 .quality-state--danger { color:#a34134; background:#fae8e2; }
 .quality-actions > a { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-height:42px; padding:9px 14px; border:1px solid #a8c2b4; border-radius:6px; color:var(--quality-green); text-decoration:none; }
+.quality-workspace > header > .quality-actions { margin:0; }
 .quality-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0; }
 .quality-document { background:#fff; padding:24px; border:1px solid var(--quality-line); border-top:4px solid var(--quality-teal); border-radius:8px; min-width:0; }
 .quality-document > h2 { margin:0 0 10px; font-size:24px; line-height:1.4; overflow-wrap:anywhere; }

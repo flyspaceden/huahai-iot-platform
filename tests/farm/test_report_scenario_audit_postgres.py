@@ -20,22 +20,27 @@ def report_pg_scene(request):
     if not any(os.environ.get(name) for name in names):
         pytest.skip("仅在显式指定的本轮独立审计库运行")
     assert all(os.environ.get(name) for name in names), "必须提供两个私密连接文件"
-    assert os.environ.get("HUAI_FARM_REHEARSAL_PORT") == "53425"
+    current_audit = os.environ.get("HUAI_REPORT_SCENARIO_CURRENT_AUDIT") == "1"
+    port, database_name = (
+        ("55492", "huahai_farm_audit_full_20261108") if current_audit
+        else ("53425", "huahai_farm_audit_20261031_f8f0bead")
+    )
+    assert os.environ.get("HUAI_FARM_REHEARSAL_PORT") == port
     assert not os.environ.get("PGSERVICE") and not os.environ.get("PGOPTIONS")
     assert os.environ.get("PGHOSTADDR") in {None, "", "127.0.0.1"}
     settings = [conninfo_to_dict(Path(os.environ[name]).read_text().strip()) for name in names]
     for setting in settings:
-        assert setting.get("host") == "127.0.0.1" and setting.get("port") == "53425"
+        assert setting.get("host") == "127.0.0.1" and setting.get("port") == port
         assert setting.get("hostaddr") in {None, "", "127.0.0.1"}
-        assert setting.get("dbname") == "huahai_farm_audit_20261031_f8f0bead"
+        assert setting.get("dbname") == database_name
         assert not setting.get("service") and not setting.get("options")
     assert settings[1].get("user") == "huahai_farm_runtime"
     assert settings[0].get("user") != settings[1].get("user")
     for name in names:
         with psycopg.connect(Path(os.environ[name]).read_text().strip(), hostaddr="127.0.0.1") as c:
             database = c.execute("SELECT current_database()").fetchone()[0]
-            assert database == "huahai_farm_audit_20261031_f8f0bead"
-            assert c.info.hostaddr == "127.0.0.1" and c.info.port == 53425
+            assert database == database_name
+            assert c.info.hostaddr == "127.0.0.1" and c.info.port == int(port)
     return request.getfixturevalue("isolated_scene")
 
 

@@ -68,3 +68,19 @@ def test_weather_permission_is_independent_and_denial_does_not_read_base():
         weather.stations(tx)
     with pytest.raises(FarmError):
         weather.read(tx, "base-a")
+
+
+def test_regional_weather_retains_reference_source_and_declared_accuracy():
+    station = {"organization_id": "company", "station_id": "base", "name": "参考基地",
+               "latitude": 21.73, "longitude": 111.9}
+    proof = {**station, "coordinate_system": "WGS84", "basis": "REGIONAL_REFERENCE",
+             "source": "平冈区域参考位置", "accuracy_m": 1200}
+    calls = []
+    provider = SimpleNamespace(configured=True, get_current=lambda **kwargs: calls.append(kwargs)
+                               or {"state": "AVAILABLE", "current": {"temperature_c": 25}})
+    result = weather.current(station, provider, proof)
+    assert result["location_basis"] == "REGIONAL_REFERENCE"
+    assert result["location_source"] == "平冈区域参考位置" and result["location_accuracy_m"] == 1200
+    assert calls[0]["latitude"] == 21.73 and "accuracy_m" not in calls[0]
+    assert weather.position_metadata({"not_field_location_proof": True})["location_basis"] == "REGIONAL_REFERENCE"
+    assert "location_accuracy_m" not in weather.position_metadata({"accuracy_m": -1})

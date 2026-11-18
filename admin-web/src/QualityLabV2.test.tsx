@@ -12,6 +12,38 @@ vi.mock('./FarmFiles', () => ({ default: ({ onUploaded, disabled }: { onUploaded
 function detail(partial = false): LabV2Detail { return { document: { document_id: id(10), current_version: 1 }, version: { schema_version: 2, document_id: id(10), version: 1, title: '机构资料', filename: null, asset_id: id(8), status: 'ACTIVE', source: { generation: id(11) }, asset: { asset_id: id(8), filename: null, content_type: 'application/pdf', byte_size: 10, sha256: 'a'.repeat(64) }, samples: [{ sample_id: id(20), unit_id: id(1), batch_id: null, sample: { ...emptyLabSample(), institution: '原机构', sample_number: '甲' }, results: [], dirty_paths: [], can_edit: true }, { sample_id: id(21), unit_id: id(2), batch_id: null, sample: { ...emptyLabSample(), sampled_at: '2026-10-20T01:00:00.123456Z', sample_number: '乙' }, results: [], dirty_paths: [], can_edit: !partial }] }, is_historical: false, can_open_original: true, extraction_job: null, permissions: { can_read_lab: true, can_edit_lab: !partial, can_edit_document: !partial, can_edit_any_sample: true } } }
 function fixture(value = detail(), custom?: (path: string, method: string, body: unknown) => unknown) { const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: unknown) => { const result = custom?.(path, method, body); if (result !== undefined) return result; if (path.endsWith('/bootstrap')) return { member: { user_id: 'owner' } }; if (path.includes('quality-report-options')) return options; if (method === 'POST' || path.includes('/sync/receipts/')) return { schema_version: 2, document_id: id(10), version: 2, current_version: 2, review_status: 'NONE', replayed: false }; return value }); return { request, client: { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path, contextVersion: () => 'epoch1' } as unknown as FarmClient } }
 function props(h: ReturnType<typeof fixture>, original: LabV2Detail | null = detail()) { return { client: h.client, company: 'A', userId: 'owner', options, original, onClose: vi.fn(), onSaved: vi.fn(), onPendingChange: vi.fn(), onCommandChange: vi.fn() } }
+it.each(['UNIT', 'BATCH'] as const)('新资料先选%s归属再上传，未选择时解释禁用原因', kind => {
+  const h = fixture(), p = props(h, null)
+  p.options = { ...options, batch_options: [{ batch_id: id(3), batch_code: '合成批次', species_name: null, status: 'ACTIVE', unit_ids: [id(1)], start_date: null, end_date: null, can_generate: true, can_edit_lab: true }] }
+  render(<QualityLabV2Editor {...p} />)
+  const target = screen.getByLabelText('样本归属'), upload = screen.getByRole('button', { name: '选择新原件' })
+  expect(target).toBeEnabled(); expect(upload).toBeDisabled()
+  expect(target.compareDocumentPosition(upload) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.getByText('先选择样本归属，再上传检测原件。')).toBeVisible()
+  fireEvent.change(target, { target: { value: kind + ':' + id(kind === 'UNIT' ? 1 : 3) } })
+  expect(upload).toBeEnabled()
+  expect(screen.queryByText('先选择样本归属，再上传检测原件。')).not.toBeInTheDocument()
+  expect(h.request).not.toHaveBeenCalled()
+})
+it('增加和切换第二样本保留同一上传控件与已选原件，一份原件随两个样本保存', async () => {
+  const h = fixture(detail(), (_, method) => method === 'POST' ? { schema_version: 2, document_id: id(10), version: 1, current_version: 1, review_status: 'NONE' } : undefined), p = props(h, null)
+  render(<QualityLabV2Editor {...p} />)
+  fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:' + id(1) } })
+  const upload = screen.getByRole('button', { name: '选择新原件' })
+  fireEvent.click(upload)
+  expect(screen.getByText('已选原件：新原件.pdf')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '增加样本' }))
+  expect(screen.getByRole('button', { name: '选择新原件' })).toBe(upload)
+  fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:' + id(1) } })
+  fireEvent.click(screen.getByRole('button', { name: '样本 1' }))
+  expect(screen.getByRole('button', { name: '选择新原件' })).toBe(upload)
+  fireEvent.click(screen.getByRole('button', { name: '保存并引用' }))
+  await waitFor(() => expect(p.onSaved).toHaveBeenCalledOnce())
+  const writes = h.request.mock.calls.filter(([, method]) => method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][2].asset_id).toBe(id(9)); expect(writes[0][2].samples).toHaveLength(2)
+  expect(new Set(writes[0][2].samples.map((sample: { sample_id: string }) => sample.sample_id)).size).toBe(2)
+})
 it('完整字段快照与稳定样本ID保持，手动清空也记dirty_path，重排不换样本', () => { const row = detail().version.samples[0], edit = markSample(editableSample(row), 'institution', null), wire = inputSample(edit); expect(wire.sample_id).toBe(row.sample_id); expect(Object.keys(wire.sample)).toEqual([...sampleFields]); expect(wire.dirty_paths).toEqual(['sample.institution']); expect(wire).not.toHaveProperty('can_edit'); expect(wire.sample.institution).toBeNull(); const rows = detail().version.samples.reverse().map(inputSample); expect(rows.map(r => r.sample_id)).toEqual([id(21), id(20)]) })
 it('原文候选只带candidate_id和原值，不给样本猜塘或添加人工保护', () => { const candidate = { candidate_id: 'c1', fields: { 'sample.sample_number': '01', 'sample.sample_date': '2026-10-20', results: [] }, evidence: {} }, row = addCandidate(candidate, id(90)); expect(row.unit_id).toBeNull(); expect(row.batch_id).toBeNull(); expect(row.dirty_paths).toEqual([]); expect(inputSample(row).candidate_id).toBe('c1'); expect(row.sample.sample_date).toBe('2026-10-20'); expect(row.sample.sampled_at).toBeNull(); expect(() => addCandidate({ ...candidate, fields: { unit_id: id(1) } }, id(90))).toThrow('不支持字段') })
 it('旧V1升级必须使用服务器legacy_sample_id，不能按数组或随机ID替旧样本', () => { const v = detail(), old = { document: v.document, version: { document_id: id(10), version: 1, asset_id: id(8), title: '旧', unit_id: id(1), batch_id: null, sample: emptyLabSample(), results: [], status: 'ACTIVE', asset: v.version.asset }, permissions: { can_edit_lab: true }, legacy_sample_id: id(99), can_open_original: true }; const next = upgradeLegacy(old as never); expect(next.version.samples[0].sample_id).toBe(id(99)); expect(() => upgradeLegacy({ ...old, legacy_sample_id: undefined } as never)).toThrow('标识'); expect(validLabV2({ ...v, version: { ...v.version, samples: [v.version.samples[0], v.version.samples[0]] } })).toBe(false) })

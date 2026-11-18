@@ -1,12 +1,15 @@
+import { baseSampleTime, sampleInstant } from './baseSampleTime'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useState } from 'react'
 import { AssetDialog } from './AssetWorkspace'
 import type { ProtocolMetric } from './types'
 
 type RecordRow = { event_id: string; channel_id: string; metric_code: number; point_id: string; value: number; unit: string; observed_at_ms: number; config_revision: number; binding_revision: number; quality: string; source_type: string }
+const qualityText:Record<string,string>={GOOD:'正常',SUSPECT:'待核实',BAD:'异常',UNVERIFIED:'未核验'}
+const sourceText:Record<string,string>={DEVICE:'设备采集',TEST_GENERATOR:'联调模拟',IMPORT:'导入资料',MANUAL:'人工记录',LAB:'机构检测'}
 const localInput = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
-export default function ChannelHistory({ gatewayId, channelId, metrics, pointName, onClose }: { gatewayId: string; channelId?: string; metrics: ProtocolMetric[]; pointName: (id: string) => string; onClose: () => void }) {
+export default function ChannelHistory({ gatewayId, channelId, metrics, pointName, onClose, timeZone }: { timeZone?: string | null; gatewayId: string; channelId?: string; metrics: ProtocolMetric[]; pointName: (id: string) => string; onClose: () => void }) {
   const pondApi=usePondApi()
   const [start, setStart] = useState(() => localInput(Date.now() - 6 * 3600000))
   const [end, setEnd] = useState(() => localInput(Date.now() + 60000))
@@ -38,6 +41,6 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
     </fieldset>
     {busy && <p role="status">正在读取历史…</p>}{error && <p role="alert" className="form-error">{error}</p>}
     {!busy && !error && <p>本次显示 {rows.length} 条{rows.length === 1000 ? '，已达到展示上限' : ''}。</p>}
-    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td>{new Date(row.observed_at_ms).toLocaleString()}</td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>版本{row.config_revision} / 版本{row.binding_revision}</td><td>{row.source_type === 'DEVICE' ? '设备采集' : row.source_type === 'TEST_GENERATOR' ? '联调模拟' : row.source_type}{row.quality === 'SUSPECT' ? '' : ' · ' + row.quality}</td></tr>)}</tbody></table></div>}
+    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td><time dateTime={sampleInstant(row.observed_at_ms)} title={sampleInstant(row.observed_at_ms)}>{baseSampleTime(row.observed_at_ms, timeZone)}</time></td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>版本{row.config_revision} / 版本{row.binding_revision}</td><td><span title={'原始来源标记：'+row.source_type}>{sourceText[row.source_type]??'来源待核对'}</span> · <span title={'原始质量标记：'+row.quality}>{qualityText[row.quality]??'状态待核对'}</span></td></tr>)}</tbody></table></div>}
   </AssetDialog>
 }

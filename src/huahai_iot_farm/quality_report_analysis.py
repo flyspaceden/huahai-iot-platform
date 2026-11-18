@@ -11,11 +11,32 @@ from zoneinfo import ZoneInfo
 from .quality_standard_source import clause_source
 from .repository import digest, serializable
 
-ENGINE_VERSION = "quality-report-analysis-v6"
+ENGINE_VERSION = "quality-report-analysis-v7"
+PRODUCTION_WEIGHT_FIELDS = (
+    ("stock_weight_kg", "stock_missing_weight_lines", "放养"),
+    ("supplement_weight_kg", "supplement_missing_weight_lines", "补苗"),
+    ("mortality_weight_kg", "mortality_missing_weight_lines", "死亡"),
+    ("harvest_weight_kg", "harvest_missing_weight_lines", "捕捞"),
+)
 TRANSFER_WEIGHT_FIELDS = (
     ("transfer_in_weight_kg", "transfer_in_missing_weight_lines", "转入"),
     ("transfer_out_weight_kg", "transfer_out_missing_weight_lines", "转出"),
 )
+REPORT_WEIGHT_FIELDS = (*PRODUCTION_WEIGHT_FIELDS, *TRANSFER_WEIGHT_FIELDS)
+
+
+def production_weight_text(production, field, missing_field):
+    if field not in production:
+        return "本版未统计"
+    total = production[field]
+    if total is not None:
+        return str(total)
+    known = production.get(field.replace("_weight_kg", "_known_weight_kg"))
+    missing = production.get(missing_field, 0)
+    if not missing:
+        return "本期无此类作业记录"
+    return ("总量未知" + ("；已记小计 " + str(known) if known is not None else "")
+            + f"（{missing} 条未记录重量）")
 
 
 def instant(value):
@@ -105,6 +126,7 @@ class SamplingAnalysis:
         self.zone, self.starts, self.ends = ZoneInfo(zone), instant(starts), instant(ends)
         self.channels, self.count, self.valid, self.excluded = {}, 0, 0, 0
         self.comparison = comparison
+        self.automatically_checked = 0
 
     @staticmethod
     def _bucket():
@@ -229,7 +251,7 @@ class SamplingAnalysis:
             else "采集质量待核"
             if frozen.get("quality") != "GOOD"
             else "标定未确认"
-            if frozen.get("calibration_state") not in {"VALID", "CALIBRATED", "VERIFIED"}
+            if frozen.get("calibration_state") not in {"VALID", "CALIBRATED", "VERIFIED", "AUTO_CHECKED"}
             else "非有效数值"
             if value is None
             else None
@@ -241,6 +263,8 @@ class SamplingAnalysis:
             self.excluded += 1
             return
         self.valid += 1
+        if frozen.get("calibration_state") == "AUTO_CHECKED":
+            self.automatically_checked += 1
         channel["first_at"] = channel["first_at"] or at
         channel["last_at"] = at
         channel["valid_count"] += 1
@@ -331,6 +355,8 @@ class SamplingAnalysis:
             {
                 "sample_count": self.count,
                 "valid_samples": self.valid,
+                "automatically_checked_samples": self.automatically_checked,
+                "automatic_check_basis": "设备身份、报文、换算及物理范围检查；未据此认定人工校准合格",
                 "excluded_samples": self.excluded,
                 "channels": rows,
                 "sampling": "FULL_STORED_OBSERVATIONS",
@@ -548,7 +574,13 @@ def production_summary(records):
         "estimated_records": 0,
         "unreviewed_records": 0,
     }
-    names = {"STOCK": "stock_count", "MORTALITY": "mortality_count", "HARVEST": "harvest_count"}
+    names = {"STOCK": "stock_count", "SUPPLEMENT": "supplement_count",
+             "MORTALITY": "mortality_count", "HARVEST": "harvest_count"}
+    weights = dict(zip(names, PRODUCTION_WEIGHT_FIELDS, strict=True))
+    for field, missing, _ in PRODUCTION_WEIGHT_FIELDS:
+        totals[field] = None
+        totals[field.replace("_weight_kg", "_known_weight_kg")] = None
+        totals[missing] = 0
     for name in [*names.values(), "transfer_in_count", "transfer_out_count"]:
         totals[name] = Decimal(0)
     for row in records:
@@ -564,6 +596,16 @@ def production_summary(records):
                 )
         for line in row["lines"]:
             key = names.get(row["event_type"])
+            if row["event_type"] in weights:
+                weight_key, missing_key, _ = weights[row["event_type"]]
+                known_key = weight_key.replace("_weight_kg", "_known_weight_kg")
+                weight = number(line.get("weight_kg"))
+                if weight is None:
+                    totals[missing_key] += 1
+                else:
+                    with localcontext() as context:
+                        context.prec = 60
+                        totals[known_key] = (totals[known_key] or Decimal(0)) + weight
             if row["event_type"] == "TRANSFER":
                 incoming = line["direction"] == "IN"
                 key = "transfer_in_count" if incoming else "transfer_out_count"
@@ -581,6 +623,9 @@ def production_summary(records):
                     totals[key] = None
                 elif totals[key] is not None:
                     totals[key] += count
+    for field, missing, _ in PRODUCTION_WEIGHT_FIELDS:
+        if totals[missing] == 0:
+            totals[field] = totals[field.replace("_weight_kg", "_known_weight_kg")]
     return {key: text(value) if isinstance(value, Decimal) else value for key, value in totals.items()}
 
 

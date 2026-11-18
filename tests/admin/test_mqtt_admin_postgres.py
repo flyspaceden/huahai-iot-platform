@@ -19,7 +19,7 @@ from huahai_iot_admin.security import hash_admin_password
 
 
 @pytest.fixture
-def db(request):
+def mqtt_legacy_db(request, mqtt_base_schema):
     dsn = os.getenv("HUAI_MQTT_TEST_DSN")
     if not dsn:
         pytest.skip("requires disposable HUAI_MQTT_TEST_DSN")
@@ -38,19 +38,7 @@ def db(request):
     request.addfinalizer(cleanup)
     owner_dsn = make_conninfo(dsn, dbname=name)
     root = Path(__file__).resolve().parents[2]
-    paths = [root / "sql/postgresql/001_schema.sql", root / "sql/postgresql/002_demo_seed.sql"]
-    paths += [
-        p
-        for p in sorted((root / "sql/postgresql/migrations").glob("*.sql"))
-        # Feature fixtures load 026/027/028 after their template/screen/phone prerequisites.
-        if not p.name.endswith("_rollback.sql")
-        and p.name
-        not in {
-            "026_water_sensor_channels.sql",
-            "027_admin_direct_role_assignment.sql",
-            "028_unified_user_onboarding.sql",
-        }
-    ]
+    paths = list(mqtt_base_schema)
     paths += sorted((root / "sql/postgresql/mqtt").glob("*.sql"))
     with psycopg.connect(owner_dsn) as c:
         for p in paths:
@@ -58,6 +46,25 @@ def db(request):
         c.execute("ALTER ROLE huahai_admin_login LOGIN PASSWORD 'mqtt-admin-test-only'")
     values = conninfo_to_dict(owner_dsn) | {"user": "huahai_admin_login", "password": "mqtt-admin-test-only"}
     return owner_dsn, make_conninfo(**values)
+
+
+db = mqtt_legacy_db
+
+
+@pytest.fixture
+def mqtt_admin_db(mqtt_legacy_db):
+    db = mqtt_legacy_db
+    root = Path(__file__).resolve().parents[2]
+    paths = [root / "sql/postgresql/screens" / name for name in ("000_iam_isolation.sql", "001_screens.sql")]
+    paths += [
+        root / "sql/postgresql/permissions" / name for name in (
+            "001_function_permissions.sql", "002_action_grants.sql", "006_mqtt_function_grants.sql",
+        )
+    ]
+    with psycopg.connect(db[0]) as c:
+        for path in paths:
+            c.execute("\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("\\")))
+    return db
 
 
 def actor_repo(db, role="STATION_OPERATOR"):
@@ -80,13 +87,14 @@ def actor_repo(db, role="STATION_OPERATOR"):
             "INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)", (uid, org)
         )
         c.execute("INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)", (uid, station))
+        user_version = c.execute("SELECT version FROM iam.admin_users WHERE user_id=%s", (uid,)).fetchone()[0]
     repo = PostgresPhase2Repository(connect_factory=lambda: psycopg.connect(login))
     now = datetime.now(UTC)
     session = AdminSession(
         session_id=str(uuid4()),
         family_id=str(uuid4()),
         user_id=str(uid),
-        user_version=1,
+        user_version=user_version,
         token_hash=uuid4().hex * 2,
         csrf_hash=uuid4().hex * 2,
         issued_at=now,
@@ -101,7 +109,8 @@ def actor_repo(db, role="STATION_OPERATOR"):
     return MqttAdminRepository(repo), str(station), str(gateway)
 
 
-def test_real_role_request_is_scoped_audited_idempotent_and_non_provisioning(db):
+def test_real_role_request_is_scoped_audited_idempotent_and_non_provisioning(mqtt_admin_db):
+    db = mqtt_admin_db
     repo, station, gateway = actor_repo(db)
     data = repo.station(station)
     assert any(i["gateway_id"] == gateway and i["credential_version"] == 0 for i in data["identities"])
@@ -133,7 +142,8 @@ def test_real_role_request_is_scoped_audited_idempotent_and_non_provisioning(db)
         c.execute("SELECT * FROM iot.mqtt_admin_requests")
 
 
-def test_expired_identity_and_stale_version(db):
+def test_expired_identity_and_stale_version(mqtt_admin_db):
+    db = mqtt_admin_db
     repo, station, gateway = actor_repo(db)
     with psycopg.connect(db[0]) as c:
         c.execute(
@@ -151,7 +161,8 @@ def test_expired_identity_and_stale_version(db):
     assert error.value.reason_code == "VERSION_CONFLICT"
 
 
-def test_real_viewer_and_unauthorized_sql_cannot_submit(db):
+def test_real_viewer_and_unauthorized_sql_cannot_submit(mqtt_admin_db):
+    db = mqtt_admin_db
     repo, station, gateway = actor_repo(db, "VIEWER")
     payload = dict(
         station_id=station, gateway_id=gateway, action="ENROLL", expected_version=0, reason="不允许"
@@ -171,7 +182,8 @@ def test_real_viewer_and_unauthorized_sql_cannot_submit(db):
         assert c.execute("SELECT count(*) FROM iot.mqtt_admin_requests").fetchone()[0] == 0
 
 
-def test_real_scope_source_and_gateway_validation(db):
+def test_real_scope_source_and_gateway_validation(mqtt_admin_db):
+    db = mqtt_admin_db
     repo, station, gateway = actor_repo(db)
     payload = dict(
         station_id=station, gateway_id=str(uuid4()), action="ENROLL", expected_version=0, reason="验证"
@@ -186,7 +198,8 @@ def test_real_scope_source_and_gateway_validation(db):
     assert error.value.reason_code == "MQTT_SOURCE_POLICY_FORBIDDEN"
 
 
-def test_missing_migration_is_disabled_not_empty_success(db):
+def test_missing_migration_is_disabled_not_empty_success(mqtt_admin_db):
+    db = mqtt_admin_db
     repo, station, _ = actor_repo(db)
     with psycopg.connect(db[0]) as c:
         c.execute("DROP FUNCTION admin_rpc.mqtt_station(uuid)")

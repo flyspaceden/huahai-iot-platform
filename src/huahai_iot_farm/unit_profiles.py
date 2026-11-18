@@ -9,7 +9,7 @@ from pydantic import Field, field_validator, model_validator
 
 from . import models as m
 from . import pond_map_service as maps
-from .repository import fail, items, serializable
+from .repository import PageRows, fail, items, serializable
 
 STATIC_FIELDS = (
     "unit_id",
@@ -64,10 +64,36 @@ def static_value(row):
     return {key: row[key] for key in STATIC_FIELDS}
 
 
+def with_code_aliases(tx, rows):
+    """只投影已经获准读取的塘；旧号来自既有更正历史，不回填档案。"""
+    ponds = {str(row["unit_id"]): row for row in rows if row["unit_type"] == "POND"}
+    if not ponds:
+        return rows
+    aliases = {identity: set() for identity in ponds}
+    for history in tx.all(
+        """SELECT unit_id::text AS unit_id,before_value->>'code' AS code
+        FROM farm.unit_profile_revisions WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])
+        UNION
+        SELECT before_value->'unit_static'->>'unit_id',before_value->'unit_static'->>'code'
+        FROM farm.pond_map_decisions WHERE organization_id=%s AND decision='CORRECT_CODE'
+        AND before_value->'unit_static'->>'unit_id'=ANY(%s::text[])""",
+        (tx.org, [row["unit_id"] for row in ponds.values()], tx.org, list(ponds)),
+    ):
+        identity, code = str(history["unit_id"]), history["code"]
+        if identity in ponds and isinstance(code, str) and code.strip() and code != ponds[identity]["code"]:
+            aliases[identity].add(code)
+    projected = [
+        {**row, "code_aliases": sorted(aliases[str(row["unit_id"])])}
+        if str(row["unit_id"]) in aliases else row
+        for row in rows
+    ]
+    return PageRows(projected, rows.next_cursor, rows.has_more) if isinstance(rows, PageRows) else projected
+
+
 def detail(tx, unit_id):
     maps.member(tx)
     tx.require("structure.unit.read")
-    return static_value(tx.resource("unit", unit_id))
+    return with_code_aliases(tx, [static_value(tx.resource("unit", unit_id))])[0]
 
 
 def history(tx, unit_id):
@@ -103,6 +129,10 @@ def patch(tx, unit_id, body: UnitPatch):
             for key in ("name", "status", "code", "area_value", "area_unit")
             if getattr(body, key) is not None
         }
+        if "code" in changes:
+            changes["code"] = maps.recognition_code(changes["code"])
+            if not changes["code"]:
+                fail("VALIDATION_FAILED", "请填写有效塘号，#仅表示号", 422)
         assignments = [key + "=%s" for key in changes]
         assignments.extend(["version=version+1", "updated_at=now()"])
         updated = tx.one(

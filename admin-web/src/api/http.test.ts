@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AdminRequestError, httpAdapter, request, requestFarm,mapAdminSnapshotData } from './http'
+import { waitFor } from '@testing-library/react'
 
 const response = (data: unknown, status = 200, extraHeaders: Record<string, string> = {}) => new Response(JSON.stringify(status < 400 ? { data, trace_id: 'trace-test' } : { error: data, trace_id: 'trace-test' }), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } })
 const requestPath = (input: string) => new URL(input, 'https://admin.test').pathname.replace('/api/iot/admin/v1', '')
@@ -9,6 +10,118 @@ function mappedRows(data:Record<string,unknown>){const paths={organizations:'/or
 
 
 describe('真实管理 API adapter', () => {
+  it.each([false, true])('原必读基地与权限选项并行请求，完整档案优先且公司身份冲突拒绝：%s', async conflict => {
+    const access = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:read', 'organization:read', 'gateway:create', 'sensor:create'], route_permissions: [
+      { path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/organizations', method: 'GET', permission_code: 'organization:read', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' },
+    ] }
+    let release!: (value: Response) => void
+    const full = new Promise<Response>(resolve => { release = resolve }), options: string[] = []
+    const fetchMock = vi.fn((input: string) => {
+      const url = new URL(input, 'https://admin.test'), path = requestPath(input)
+      if (path === '/auth/session/bootstrap') return Promise.resolve(response({ csrf_token: 'fixture-csrf', user: { display_name: '目录账号', roles: ['ORG_ADMIN'], function_access: access } }))
+      if (path === '/stations') return full
+      if (path === '/resource-options/stations') {
+        const permission = url.searchParams.get('for_permission')!; options.push(permission)
+        return Promise.resolve(response({ items: [{ station_id: 'shared-base', organization_id: conflict ? 'org-conflict' : 'org-a', name: '选项名字' }, { station_id: permission, organization_id: 'org-a', name: permission }], has_more: false, next_cursor: null }))
+      }
+      return Promise.resolve(response([]))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await httpAdapter.restoreSession()
+    const read = httpAdapter.getSnapshot({ modules: [] })
+    const outcome = read.then(data => ({ data }), error => ({ error }))
+    try {
+      await waitFor(() => expect(options).toEqual(['gateway:create', 'sensor:create']))
+      release(response([{ station_id: 'shared-base', organization_id: 'org-a', station_code: 'FULL', name: '完整档案名字' }]))
+      const result = await outcome
+      if (conflict) {
+        expect(result).toMatchObject({ error: { reasonCode: 'ADMIN_RESPONSE_INVALID' } })
+        expect('data' in result).toBe(false)
+      } else {
+        if ('error' in result) throw result.error
+        expect(result.data.stations).toHaveLength(3)
+        expect(result.data.stations.find(row => row.id === 'shared-base')).toMatchObject({ name: '完整档案名字', code: 'FULL' })
+      }
+      expect(fetchMock.mock.calls.map(([path]) => requestPath(path))).toEqual(['/auth/session/bootstrap', '/organizations', '/stations', '/resource-options/stations', '/resource-options/stations'])
+    } finally { release(response([{ station_id: 'shared-base', organization_id: 'org-a', name: '完整档案名字' }])); await outcome; httpAdapter.clearLocalSession() }
+  })
+
+  it('公司基础快照不请求悬挂的无关批次，未读取模块不能冒充空数据', async () => {
+    let finishBatches!: (value: Response) => void
+    const pending = new Promise<Response>(resolve => { finishBatches = resolve })
+    const fetchMock = vi.fn((input: string) => requestPath(input) === '/batches' ? pending : Promise.resolve(response(requestPath(input) === '/organizations' ? [{ organization_id: 'org-test', name: '已保存公司', version: 2 }] : [])))
+    vi.stubGlobal('fetch', fetchMock)
+    const read = httpAdapter.getSnapshot({ modules: [] })
+    try {
+      const result = await Promise.race([read, new Promise<null>(resolve => setTimeout(() => resolve(null), 100))])
+      expect(result).not.toBeNull()
+      expect(result?.organizations[0]).toMatchObject({ name: '已保存公司', version: 2 })
+      expect(result?.moduleAvailability.batches).toBe(false)
+      expect(result?.moduleReasons?.batches).toBe('当前页面未读取')
+      expect(fetchMock.mock.calls.map(([path]) => requestPath(path))).not.toContain('/batches')
+    } finally { finishBatches(response([])); await read }
+  })
+
+  it('所选批次模块读取真实集合，其它模块不预取', async () => {
+    const fetchMock = vi.fn((input: string) => Promise.resolve(response(requestPath(input) === '/batches' ? [{ batch_id: 'batch-test', batch_code: '当前批次', status: 'ACTIVE' }] : [])))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await httpAdapter.getSnapshot({ modules: ['batches'] })
+    expect(result.batches[0]).toMatchObject({ id: 'batch-test', name: '当前批次' })
+    expect(result.moduleAvailability.batches).toBe(true)
+    expect(result.moduleReasons?.inspections).toBe('当前页面未读取')
+    expect(fetchMock.mock.calls.map(([path]) => requestPath(path))).toEqual(expect.arrayContaining(['/organizations', '/stations', '/batches']))
+    expect(fetchMock.mock.calls.map(([path]) => requestPath(path))).not.toContain('/inspections')
+  })
+
+  it('取消旧页面读取会释放请求，不能降级为已读空集合', async () => {
+    const controller = new AbortController()
+    let entered!: () => void
+    const started = new Promise<void>(resolve => { entered = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: string, init: RequestInit) => requestPath(input) === '/batches' ? new Promise<Response>((_resolve, reject) => {
+      entered(); init.signal?.addEventListener('abort', () => reject(new DOMException('取消读取', 'AbortError')), { once: true })
+    }) : Promise.resolve(response([]))))
+    const read = httpAdapter.getSnapshot({ modules: ['batches'], signal: controller.signal })
+    const outcome = read.catch(error => error)
+    await started
+    controller.abort()
+    expect(await outcome).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('可选模块暂时失败只影响本模块，不阻断其余后台页面', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: string) => {
+      const path = requestPath(input)
+      if (path === '/organizations') return Promise.resolve(response([{ organization_id: 'org-test', name: '测试公司' }]))
+      if (path === '/stations') return Promise.resolve(response([{ station_id: 'site-test', organization_id: 'org-test', station_code: 'TEST', name: '测试基地' }]))
+      if (path === '/system/health') return Promise.resolve(response({ error: { reason_code: 'HEALTH_DEPENDENCY_UNAVAILABLE' } }, 503))
+      return Promise.resolve(response([]))
+    }))
+    const result = await httpAdapter.getSnapshot()
+    expect(result.stations).toHaveLength(1)
+    expect(result.moduleAvailability.health).toBe(false)
+    expect(result.moduleReasons?.health).toBe('模块暂不可用')
+    expect(result.moduleAvailability.batches).toBe(true)
+  })
+
+  it.each(['ADMIN_NETWORK_UNAVAILABLE', 'ROLE_FORBIDDEN', 'ADMIN_CAPABILITY_DISABLED'])('可选模块401不能被错误码%s降级', async reason => {
+    vi.stubGlobal('fetch', vi.fn((input: string) => {
+      if (requestPath(input) === '/system/health') return Promise.resolve({ ok: false, status: 401, headers: new Headers(), json: async () => ({ error: { reason_code: reason } }) })
+      return Promise.resolve(response([]))
+    }))
+    await expect(httpAdapter.getSnapshot()).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('健康探针未知状态显示中文原因，不当成正常', () => {
+    const snapshot = mappedRows({ '/system/health': [
+      { component: 'postgresql', status: 'UNVERIFIED', reason_code: 'HEALTH_PROBE_TIMEOUT', message: '健康检查超时，请重试' },
+      { component: 'worker', status: 'ATTENTION', reason_code: 'WORKER_QUEUE_BLOCKED' },
+    ] })
+    expect(snapshot.systemHealth[0]).toMatchObject({ status: '需关注', evidence: '健康检查超时，请重试' })
+    expect(snapshot.systemHealth[1].evidence).toBe('后台任务队列需要检查')
+  })
+
   it('映射已入库V2通道而不伪造旧sensor_id或可更正事件',async()=>{
     const data:Record<string,unknown>={
       '/organizations':[{organization_id:'org-v2',name:'华海'}],
@@ -276,7 +389,7 @@ describe('真实管理 API adapter', () => {
     expect(snapshot.telemetryCorrections[0]).toMatchObject({ payloadHash: 'd'.repeat(64), objectHash: 'e'.repeat(64), scopeHash: 'f'.repeat(64), leafHash: '1'.repeat(64) })
     expect(snapshot.protocolChanges[0]).toMatchObject({ payloadHash: '2'.repeat(64), objectHash: '3'.repeat(64), scopeHash: '4'.repeat(64), baseVersion: 1 })
     expect(snapshot.ingressMessages[0]).toMatchObject({ id: 'msg-1', outcome: '需重试', reasonCode: 'TDENGINE_WRITE_FAILED', source: 'DEVICE' })
-    expect(snapshot.systemHealth).toEqual(expect.arrayContaining([expect.objectContaining({ component: 'postgresql', status: '正常' }), expect.objectContaining({ component: 'tdengine', status: '需关注' })]))
+    expect(snapshot.systemHealth).toEqual(expect.arrayContaining([expect.objectContaining({ component: '业务数据库', status: '正常' }), expect.objectContaining({ component: '时序数据库', status: '需关注' })]))
   })
 
   it('准备投喂命令调用真实草案路由并携带版本与证据哈希', async () => {

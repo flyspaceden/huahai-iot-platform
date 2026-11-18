@@ -112,6 +112,40 @@ def test_draft_create_idempotency_evidence_retention_and_publish(catalog):
         ).fetchone()[0] == 3
 
 
+def test_catalog_summary_preserves_selection_and_detail_access(catalog):
+    repository, organization, _station, _gateway, db = catalog
+    with psycopg.connect(db[0]) as connection:
+        connection.execute((ROOT / "sql/postgresql/farm/165_sensor_template_catalog_summary.sql").read_text())
+    source = draft(organization_id=organization)
+    created = repository.create_draft(source, idempotency_key="summary-draft")
+    draft_id = created["draft_id"]
+
+    summary = repository.list_summary(organization)
+    assert summary == {
+        "published": [],
+        "drafts": [{
+            key: created[key] for key in (
+                "draft_id", "organization_id", "manufacturer", "model_name", "status", "unresolved_issues"
+            )
+        }],
+    }
+    assert repository.get_draft(draft_id)["evidence"] == created["evidence"]
+
+    published = repository.publish_draft(
+        draft_id, expected_revision=1, confirmed=True, idempotency_key="summary-publish"
+    )
+    assert repository.list_summary(organization) == {
+        "published": [{
+            key: published[key] for key in ("organization_id", "manufacturer", "model_name", "template")
+        }],
+        "drafts": [],
+    }
+    assert repository.list_templates(organization)["drafts"][0]["status"] == "PUBLISHED"
+    with pytest.raises(MetadataRepositoryError) as error:
+        repository.list_summary(UUID(int=organization.int + 1))
+    assert error.value.status_code in (403, 404)
+
+
 def test_update_preserves_evidence_and_rejects_removal_or_mutation(catalog):
     repository, organization, _station, _gateway, _db = catalog
     source = draft(organization_id=organization)

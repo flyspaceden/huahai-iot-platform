@@ -158,7 +158,7 @@ export interface IdentityUser { id: string; name: string; login: string; station
 export interface Batch { farmManaged?: boolean; id: string; internalId?: string; stationId?: string; plannedStartedAt?: string; stationCode: string; name: string; species: string; status: '进行中' | '计划中' | '待结案' | '已归档' | '已取消'; rawStatus?: string; startedAt: string; source: SourceType; version?: number }
 export interface InspectionRecord { id: string; stationCode: string; batchId: string; item: string; status: '待复核' | '已定稿' | '未通过' | '结论不确定' | '已取消' | '已隔离'; rawStatus?: string; attachment: string; quarantine: '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载'; source: SourceType; version?: number; payloadHash?: string }
 export interface TelemetryRecord { unitId?: string; unit?: string; physicalAssetId?: string; technicalAssetId?: string; id: string; correctionEligible?: boolean; observationEventId?: string; stationCode: string; sensorCode: string; metric: string; metricCode?: number; rawValue?: string; value: string; observedAt: string; kind: '实时' | '历史'; source: SourceType; gatewayId?: string; channelId?: string; assetId?: string; pointId?: string; pointName?: string; gatewayName?: string; busId?: string; modbusAddress?: number }
-export interface IngressMessage { id: string; stationCode: string; gateway: string; receivedAt: string; outcome: '已接收' | '已拒绝' | '处理中' | '需重试'; reasonCode: string; source: SourceType }
+export interface IngressMessage { id: string; stationId?: string; stationCode: string; gateway: string; receivedAt: string; outcome: '已接收' | '已拒绝' | '处理中' | '需重试'; reasonCode: string; source: SourceType }
 export interface SecurityAlert { id: string; stationCode?: string; severity: '高' | '中' | '低'; title: string; status: '待核验' | '已缓解'; detectedAt: string; source: SourceType; version?: number }
 export interface TelemetryCorrection { id: string; stationCode: string; telemetryId: string; originalValue: string; proposedValue: string; reason: string; applicant: string; status: ReviewStatus; rawStatus?: string; operation?: string; source: SourceType; version?: number; payloadHash?: string; objectHash?: string; scopeHash?: string; leafHash?: string }
 export interface ProtocolMetric { code: string; name: string; unit: string; version: string; status: '生效' | '待变更'; source: SourceType; versionNumber?: number }
@@ -211,7 +211,18 @@ export interface AdminSnapshot {
     recovery: boolean
   }
   /** A disabled module must explain authorization/route state rather than look empty. */
-  moduleReasons?: Partial<Record<keyof AdminSnapshot['moduleAvailability'], '无权限' | '模块暂不可用' | '请先选择塘口'>>
+  moduleReasons?: Partial<Record<keyof AdminSnapshot['moduleAvailability'], '无权限' | '模块暂不可用' | '请先选择塘口' | '当前页面未读取'>>
+}
+
+export interface AdminSnapshotOptions {
+  modules?: Array<keyof AdminSnapshot['moduleAvailability']>
+  stationDetails?: boolean | 'management'
+  directory?: 'none' | 'organizations' | 'stations' | 'station-only'
+  includeSetupStations?: boolean
+  includeUserNames?: boolean
+  scopedIngress?: boolean
+  historicalStations?: boolean
+  signal?: AbortSignal
 }
 
 export interface AdminAdapter {
@@ -221,13 +232,14 @@ export interface AdminAdapter {
   restoreSession(): Promise<AuthenticatedUser | null>
   refreshSession(): Promise<void>
   logout(): Promise<void>
-  getSnapshot(): Promise<AdminSnapshot>
+  getSnapshot(options?: AdminSnapshotOptions): Promise<AdminSnapshot>
   startMfaEnrollment(password: string): Promise<MfaEnrollmentStart>
   confirmMfaEnrollment(code: string): Promise<MfaEnrollmentConfirm>
   verifyMfaRecovery(code: string): Promise<AuthenticatedUser>
   changePassword(input: { currentPassword: string; newPassword: string }): Promise<void>
   clearLocalSession(): void
-  read<T = unknown>(path: string): Promise<T>
+  read<T = unknown>(path: string, signal?: AbortSignal): Promise<T>
+  readPage<T = unknown>(path: string, signal?: AbortSignal): Promise<{data: T; nextCursor: string | null}>
   mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options?: { version?: number; idempotencyKey?: string }): Promise<T>
   prepareFeedingCommand(plan: FeedingPlan): Promise<FeedingPlan>
 }

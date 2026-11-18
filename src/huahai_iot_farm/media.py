@@ -417,9 +417,14 @@ def assign(
         if photo.get("current_assignment_id")
         else None
     )
+    explicit_pond_change = bool(manual and old and old.get("unit_id")
+                               and unit_id and str(unit_id) != str(old["unit_id"]))
+    if manual and old and old.get("unit_id") and (time_context_changed or explicit_pond_change):
+        # 改塘/时间重判当时唯一轮次，不能沿用表单里原来的轮次。
+        cycle_id = None
     resolve_known_pond = bool(
         old and revision_id is not None and unit_id and not cycle_id
-        and (time_context_changed or unit_only_origin(tx, photo["photo_id"], old))
+        and (time_context_changed or explicit_pond_change or unit_only_origin(tx, photo["photo_id"], old))
         and not (position_changed and old["method"] == "AUTO")
     )
     if resolve_known_pond and not manual and str(unit_id) != str(old["unit_id"]):
@@ -719,6 +724,7 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
                 revision_id=revision["revision_id"],
                 reason=body.reason,
                 capture_date_cause=capture_date_cause,
+                time_context_changed=time_context_changed,
             )
         if capture_date_cause == "EXPLICIT_CORRECTION":
             photo_dates.freeze(tx, photo_id, capture_date_cause)
@@ -815,6 +821,18 @@ def job_create(tx, body, kind, service):
     return {**job, "replayed": False}
 
 
+def expire_interrupted_jobs(tx, kind, job_id=None):
+    table = "document_jobs" if kind == "document" else "counting_jobs"
+    tx.membership()
+    tx.execute(
+        f"""UPDATE farm.{table} SET state='FAILED',error_code='JOB_INTERRUPTED'
+        WHERE organization_id=%s AND created_by=%s AND state='RUNNING'
+        AND (%s::uuid IS NULL OR job_id=%s::uuid)
+        AND coalesce(started_at,created_at)<now()-interval '15 minutes'""",
+        (tx.org, tx.actor, job_id, job_id),
+    )
+
+
 def execute_job(service, actor, org, job_id, kind):
     table = "document_jobs" if kind == "document" else "counting_jobs"
 
@@ -836,13 +854,18 @@ def execute_job(service, actor, org, job_id, kind):
             else [{"asset_id": job["input_asset_id"]}]
         )
         assets = [asset_access(tx, a["asset_id"]) for a in inputs]
-        tx.execute(f"UPDATE farm.{table} SET state='RUNNING' WHERE job_id=%s", (job_id,))
-        return assets
+        started = tx.one(
+            f"UPDATE farm.{table} SET state='RUNNING',started_at=clock_timestamp() WHERE job_id=%s RETURNING started_at",
+            (job_id,),
+        )["started_at"]
+        return {"assets": assets, "started_at": started}
 
+    started = None
     try:
-        assets = service.run(actor, org, begin)
-        if not assets:
+        claimed = service.run(actor, org, begin)
+        if not claimed:
             return
+        assets, started = claimed["assets"], claimed["started_at"]
         if kind == "counting":
             result = service.counting_provider.count(
                 service.private_storage_root / assets[0]["asset_id"], assets[0]["content_type"]
@@ -863,8 +886,9 @@ def execute_job(service, actor, org, job_id, kind):
                 tx.processing_job = kind, str(job_id)
                 asset_access(tx, assets[0]["asset_id"])
                 tx.execute(
-                    "UPDATE farm.counting_jobs SET state='SUCCEEDED',model_version=%s,result=%s WHERE job_id=%s",
-                    (result["model_version"], Jsonb(result), job_id),
+                    "UPDATE farm.counting_jobs SET state='SUCCEEDED',model_version=%s,result=%s "
+                    "WHERE job_id=%s AND state='RUNNING' AND started_at=%s",
+                    (result["model_version"], Jsonb(result), job_id, started),
                 )
 
             service.run(actor, org, finish_count)
@@ -895,7 +919,8 @@ def execute_job(service, actor, org, job_id, kind):
                     width, height = image.getSize()
                     scale = min(535 / width, 760 / height)
                     pdf.drawImage(
-                        image, 30, 40, width=width * scale, height=height * scale, preserveAspectRatio=True
+                        image, 30, 40, width=width * scale, height=height * scale,
+                        preserveAspectRatio=True, mask="auto",
                     )
                     pdf.showPage()
                     pdf.save()
@@ -919,6 +944,11 @@ def execute_job(service, actor, org, job_id, kind):
                 tx.membership()
                 tx.require("documents.create")
                 tx.processing_job = kind, str(job_id)
+                if not tx.one(
+                    "SELECT 1 FROM farm.document_jobs WHERE job_id=%s AND state='RUNNING' AND started_at=%s FOR UPDATE",
+                    (job_id, started),
+                ):
+                    return False
                 for asset in assets:
                     asset_access(tx, asset["asset_id"])
                 tx.insert(
@@ -939,8 +969,10 @@ def execute_job(service, actor, org, job_id, kind):
                     "UPDATE farm.document_jobs SET state='SUCCEEDED',result_asset_id=%s WHERE job_id=%s",
                     (asset_id, job_id),
                 )
+                return True
 
-            service.run(actor, org, finish_doc)
+            if service.run(actor, org, finish_doc) is False:
+                path.unlink(missing_ok=True)
     except Exception as exc:
         code = (
             exc.code
@@ -955,8 +987,9 @@ def execute_job(service, actor, org, job_id, kind):
                 org,
                 lambda tx: (
                     tx.execute(
-                        f"UPDATE farm.{table} SET state='FAILED',error_code=%s WHERE job_id=%s AND created_by=%s",
-                        (code, job_id, tx.actor),
+                        f"UPDATE farm.{table} SET state='FAILED',error_code=%s WHERE job_id=%s AND created_by=%s "
+                        "AND ((state='QUEUED' AND %s::timestamptz IS NULL) OR (state='RUNNING' AND started_at=%s))",
+                        (code, job_id, tx.actor, started, started),
                     )
                     and {"state": "FAILED"}
                 ),

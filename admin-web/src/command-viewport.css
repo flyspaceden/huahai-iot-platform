@@ -56,6 +56,8 @@
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical] .command-alert-totals strong{color:var(--pc-danger)}
 .screens-shell .command-single-viewport .command-alert-totals span{font-size:13px;color:var(--pc-muted)}
 .screens-shell .command-single-viewport .command-alert-items{display:grid;align-content:start;gap:10px;padding:14px;flex:1;min-height:0;overflow:hidden}
+.screens-shell .command-single-viewport .command-alert-group{display:grid;gap:8px;min-width:0}
+.screens-shell .command-single-viewport .command-alert-source-note{margin:0;font-size:13px;color:var(--pc-muted)}
 .screens-shell .command-single-viewport .command-alert-item{display:block;width:100%;text-align:left;padding:13px 14px;border-radius:8px;border-left:3px solid var(--pc-amber);background:var(--pc-raised);min-width:0}
 .screens-shell .command-single-viewport .command-alert-item[data-critical=true]{border-left-color:var(--pc-danger)}
 .screens-shell .command-single-viewport .command-alert-item>span{color:var(--pc-amber);font-size:11px}
@@ -125,3 +127,7 @@
 }
 
 .screens-shell .command-single-viewport .command-pond-notice{margin:0;color:var(--pc-muted);font-size:13px}
+
+.screens-shell .command-single-viewport .command-sensor-actions select{max-width:240px;min-width:110px;min-height:32px;padding:4px 28px 4px 10px;font:inherit;color:var(--pc-text);background:var(--pc-panel,#fff);border:1px solid var(--pc-border,#bdd2cc);border-radius:8px}
+
+@media(max-width:600px){.screens-shell .command-single-viewport .command-sensor-overview>header{flex-wrap:wrap;gap:8px}.screens-shell .command-single-viewport .command-sensor-actions{flex-wrap:wrap;max-width:100%;gap:6px}.screens-shell .command-single-viewport .command-sensor-actions select{max-width:100%;min-width:0}}

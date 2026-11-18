@@ -1,0 +1,74 @@
+/* 共用三端信息层级；颜色跟随大屏主题，不改变风险判定。 */
+.alert-explanation-view,.pond-alert-center {
+  --risk-ink:var(--pc-ink,#173e32); --risk-muted:var(--pc-muted,#64786f);
+  --risk-line:var(--pc-line,#d9e5df); --risk-panel:var(--pc-panel,#fff);
+  --risk-raised:var(--pc-raised,#f3f7f5); --risk-green:var(--pc-green,#226b50);
+  --risk-amber:var(--pc-amber,#976615);
+}
+.risk-kind { display:inline-flex; align-items:center; gap:7px; color:var(--risk-muted,#64786f); font-size:13px; line-height:1.6; }
+.risk-kind::before { content:''; width:6px; height:6px; border:1.5px solid currentColor; border-radius:50%; }
+.pond-alert-center { border-color:var(--risk-line); border-radius:18px; padding:28px; background:var(--risk-panel); }
+.pond-alert-toolbar { padding-bottom:22px; margin-bottom:20px; border-bottom:1px solid var(--risk-line); }
+.pond-alert-toolbar h2 { font-size:26px; letter-spacing:-.5px; }
+.pond-alert-toolbar p[role=status] { color:var(--risk-muted); font-size:13px; }
+.pond-alert-audio { padding:6px 10px; border:1px solid var(--risk-line); border-radius:10px; }
+.pond-alert-filters { gap:16px; margin-bottom:24px; }
+.pond-alert-health { gap:12px 24px; padding:18px 0; margin-bottom:8px; color:var(--risk-muted); }
+.pond-alert-health > span:last-child { margin-left:auto; }
+.pond-alert-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:18px; align-items:stretch; }
+.pond-alert-list > .pond-alert-item { display:flex; flex-direction:column; padding:24px; border:1px solid var(--risk-line); border-top:4px solid #bd8a2c; border-radius:12px; background:var(--risk-panel); color:var(--risk-ink); }
+.pond-alert-list > .pond-alert-item.severity-critical { border-top-color:#b33c30; }
+.pond-alert-list > .pond-alert-item.is-recovered { border-top-color:#3f8765; }
+.pond-alert-list > .pond-alert-item.is-retired { border-top-color:var(--risk-muted); }
+.pond-alert-item.is-retired .pond-alert-location span { background:var(--risk-raised); color:var(--risk-muted); }
+.pond-alert-item .pond-alert-location { align-items:center; gap:8px; }
+.pond-alert-item .pond-alert-location .pond-alert-pond-name { font-size:22px; }
+.pond-alert-item .pond-alert-location span { border-radius:999px; font-size:12px; padding:3px 9px; }
+.pond-alert-item .pond-alert-location > span:first-of-type { margin-left:auto; }
+.pond-alert-item h3 { font-size:23px; line-height:1.4; margin:20px 0 8px; letter-spacing:-.4px; }
+.pond-alert-risk-summary { flex:1; }
+.pond-alert-risk-summary p { font-size:15px; line-height:1.85; color:var(--risk-muted); margin:12px 0 20px; }
+.pond-alert-item .pond-alert-times { border-top:1px solid var(--risk-line); padding-top:14px; margin-top:auto; gap:6px; flex-direction:column; color:var(--risk-muted); font-size:12px; }
+.pond-alert-item .pond-alert-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:18px; }
+.pond-alert-item .pond-alert-local-mute { margin-top:0; }
+.pond-alert-center .pond-alert-explain { background:#226b50; color:white; border-color:#226b50; min-height:42px; padding:9px 15px; }
+.pond-alert-item .pond-alert-local-mute button { background:transparent; border-color:transparent; color:var(--risk-muted); padding-inline:0; font-size:13px; }
+.pond-alert-center--screen { padding:0; background:transparent; border:0; color:var(--risk-ink); }
+.alert-explanation-view { color:var(--risk-ink); }
+.is-inferred .risk-detail-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px 20px; padding:28px 0; margin-bottom:26px; border-bottom:1px solid var(--risk-line); }
+.risk-detail-heading h3 { margin:8px 0 0; color:inherit; }
+.is-inferred .risk-detail-heading h3 { grid-column:1/-1; font-size:clamp(28px,3vw,40px); line-height:1.3; letter-spacing:-1px; }
+.risk-detail-heading .pond-alert-location { font-size:16px; color:var(--risk-muted); }
+.risk-status { align-self:center; display:inline-flex; gap:7px; align-items:center; color:var(--risk-amber); border:1px solid currentColor; border-radius:999px; padding:4px 12px; font-size:13px; }
+.risk-status::before { content:''; width:6px; height:6px; background:currentColor; border-radius:50%; }
+.risk-status[data-state=RECOVERED] { color:var(--risk-green); }
+.risk-status[data-state=RETIRED] { color:var(--risk-muted); }
+.risk-interpretation { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:0 32px; }
+.risk-interpretation h4 { font-size:14px; color:var(--risk-muted); font-weight:600; margin:0 0 14px; }
+.risk-reason { padding:18px 0; }
+.risk-reason p { font-size:19px; line-height:1.85; margin:0; }
+.risk-next-step { padding:22px 24px; background:color-mix(in srgb,var(--risk-panel) 91%,#407d90); border-left:3px solid #407d90; border-radius:0 10px 10px 0; }
+.risk-next-step svg { width:34px; height:34px; float:right; margin:0 0 12px 16px; color:var(--pc-cyan,#407d90); }
+.risk-next-step p { font-size:18px; line-height:1.8; margin:0; }
+.risk-interpretation .risk-limitation { grid-column:1/-1; padding:14px 0; margin:22px 0 0; color:var(--risk-amber); font-size:14px; line-height:1.8; }
+.risk-recovery-note,.risk-parameter-basis { grid-column:1/-1; }
+.risk-recovery-note { margin:0; color:var(--risk-green); }
+.risk-event-facts { padding:18px 0; margin:8px 0; border-block:1px solid var(--risk-line); }
+.risk-event-facts > .alert-result-facts { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:32px; }
+.risk-event-facts > .alert-result-facts > div { display:block; border:0; padding:10px 0; }
+.risk-event-facts dt { font-size:13px; color:var(--risk-muted); margin-bottom:4px; }
+.risk-event-facts dd { font-size:16px; font-variant-numeric:tabular-nums; }
+.risk-evidence-section { border-bottom:1px solid var(--risk-line); }
+@media(max-width:650px) {
+ .pond-alert-center { padding:18px; border-radius:12px; }
+ .pond-alert-center--screen { padding:0; }
+ .pond-alert-list { grid-template-columns:1fr; }
+ .pond-alert-toolbar { gap:18px; }
+ .pond-alert-health > span:last-child { margin-left:0; width:100%; }
+ .is-inferred .risk-detail-heading { gap:12px; padding:22px 0; }
+ .is-inferred .risk-detail-heading h3 { font-size:29px; }
+ .risk-interpretation { grid-template-columns:1fr; gap:18px; }
+ .risk-reason { padding:0; }.risk-reason p { font-size:18px; }
+ .risk-next-step { padding:20px; }.risk-interpretation .risk-limitation { margin:0; padding:0; }
+ .risk-event-facts > .alert-result-facts { grid-template-columns:1fr; }
+}

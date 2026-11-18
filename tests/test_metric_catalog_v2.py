@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -16,6 +17,7 @@ from huahai_iot.mqtt_storage import MQTTStoreRejected
 from huahai_iot.mqtt_v2 import crc16, parse_v2, resolve_sample
 from huahai_iot.mqtt_v2_storage import ChannelMQTTStore
 from huahai_iot.sensor_configuration import ConfigurationError, GatewayConfiguration
+from huahai_iot_farm import pond_alerts
 
 GATEWAY, STATION = "gateway", "station"
 NOW = int(datetime.now(UTC).timestamp() * 1000)
@@ -68,9 +70,12 @@ def packet(value=42):
 
 
 class Cursor:
-    def __init__(self, *, version_id=VERSION, registry_status="ACTIVE"):
+    def __init__(self, *, version_id=VERSION, registry_status="ACTIVE", calibration=(), channel_calibration=None):
         self.version_id, self.registry_status = version_id, registry_status
         self.result, self.frozen, self.writes = None, None, []
+        self.channel_calibration = channel_calibration
+        self.calibration = calibration
+        self.calibration_query = None
 
     def execute(self, sql, params=()):
         if "SELECT canonical_payload,payload_hash,station_id" in sql:
@@ -82,6 +87,13 @@ class Cursor:
             )
         elif "SELECT d.unit,d.registry_status,s.data_truth" in sql:
             self.result = ("synthetic-unit", self.registry_status, "TEST_ONLY", self.version_id)
+        elif "to_regclass" in sql:
+            self.result = ("iot.channel_calibrations" if self.channel_calibration else None,) if "iot.channel_calibrations" in sql else ("iot.sensor_calibration_evidence",)
+        elif "FROM iot.channel_calibrations" in sql:
+            self.result = self.channel_calibration
+        elif "FROM iot.sensor_calibrations" in sql:
+            self.calibration_query = params
+            self.result = self.calibration
         elif "INSERT INTO iot.channel_stream_clock" in sql:
             self.result = (NOW,)
             self.writes.append("clock")
@@ -102,6 +114,9 @@ class Cursor:
             raise AssertionError(sql)
 
     def fetchone(self):
+        return self.result
+
+    def fetchall(self):
         return self.result
 
 
@@ -232,9 +247,9 @@ def test_updated_sanity_applies_to_future_decode_and_does_not_mutate_frozen_old_
     old = dict(cursor.frozen)
     stricter = build_snapshot([row(valid_max=40, version_no=2)])
     target, cursor, _ = store(monkeypatch, stricter)
-    with pytest.raises(MQTTStoreRejected, match="DECODED_VALUE_INVALID"):
-        target.accept_raw(TOPIC, packet())
-    assert cursor.writes == [] and old["value"] == 42 and old["metric_version"] == 1
+    target.accept_raw(TOPIC, packet())
+    assert cursor.frozen["quality"] == "BAD" and cursor.frozen["value"] == 42
+    assert old["value"] == 42 and old["metric_version"] == 1
 
 
 def test_archived_unselected_disabled_channel_does_not_grant_current_publish_or_sample_access():
@@ -253,3 +268,89 @@ def test_archived_unselected_disabled_channel_does_not_grant_current_publish_or_
     )
     with pytest.raises(ConfigurationError):
         resolve_sample(parse_v2(TOPIC, packet()), archived, now_ms=NOW, metric_catalog=disabled)
+
+@pytest.mark.parametrize(("binding", "records", "quality"), [
+    ("ACTUAL_DEPLOYMENT", [("cal-1", "现场一号")], "GOOD"),
+    ("ACTUAL_DEPLOYMENT", [], "GOOD"),
+    ("ACTUAL_DEPLOYMENT", [("cal-1", "现场一号"), ("cal-2", "现场二号")], "SUSPECT"),
+    ("REGISTERED_PLAN", [("cal-1", "现场一号")], "GOOD"),
+])
+def test_auto_checks_allow_monitoring_and_preserve_manual_calibration_state(
+    monkeypatch, binding, records, quality
+):
+    import huahai_iot.mqtt_v2_storage as module
+
+    snapshot = build_snapshot([row()])
+    target, cursor, _ = store(monkeypatch, snapshot, cursor=Cursor(calibration=records))
+    monkeypatch.setattr(target, "_source", lambda *_: (GATEWAY, STATION, "DEVICE"))
+    placement = dict(channel_instance_id="channel-one", deployment_period_id="pond-one",
+                     installation_period_id="mount-one")
+    monkeypatch.setattr(module, "collection_provenance", lambda *args, **kwargs: {
+        **placement, "resolution_state": "RESOLVED", "basis": binding,
+    })
+
+    target.accept_raw(TOPIC, packet(2))
+    assert cursor.frozen["quality"] == quality
+    assert cursor.frozen["control_eligible"] is False
+    if binding == "REGISTERED_PLAN":
+        assert cursor.calibration_query is None
+    else:
+        observed = datetime.fromtimestamp(NOW / 1000, UTC)
+        assert cursor.calibration_query[:-1] == (GATEWAY, CODE, observed, observed, observed)
+        assert json.loads(cursor.calibration_query[-1]) == placement
+    sampled_at = datetime.fromtimestamp(NOW / 1000, UTC)
+    reading = {**cursor.frozen, "observed_at": sampled_at.isoformat(), "value_text": "2",
+               "metric_binding": cursor.frozen}
+    with catalog_scope(snapshot):
+        rule = pond_alerts.AlertRule(
+            rule_id=uuid4(), metric_code=CODE, lower="4", severity="CRITICAL",
+            sustain_seconds=0, recovery_seconds=0, stale_after_seconds=60,
+        )
+        _, changes = pond_alerts.transition(rule, {}, reading, sampled_at)
+    assert ("OPEN", "LOW" if quality == "GOOD" else "DATA_QUALITY") in changes
+    if binding == "ACTUAL_DEPLOYMENT" and len(records) == 1:
+        assert cursor.frozen["calibration_id"] == "cal-1"
+        assert cursor.frozen["calibration_state"] == "VERIFIED"
+    else:
+        assert "calibration_id" not in cursor.frozen
+        assert cursor.frozen["calibration_state"] == ("AUTO_CHECKED" if quality == "GOOD" else "CONFLICT")
+
+@pytest.mark.parametrize("outcome,expected", [("PASS", "LOW"), ("FAIL", "DATA_QUALITY")])
+def test_direct_channel_registration_reaches_alert_without_approval(monkeypatch, outcome, expected):
+    import huahai_iot.mqtt_v2_storage as module
+    at = datetime.fromtimestamp(NOW / 1000, UTC)
+    snapshot = build_snapshot([row()])
+    target, cursor, _ = store(monkeypatch, snapshot, cursor=Cursor(
+        channel_calibration=("direct-calibration", 1, outcome, at, None, True),
+    ))
+    monkeypatch.setattr(target, "_source", lambda *_: (GATEWAY, STATION, "DEVICE"))
+    monkeypatch.setattr(module, "collection_provenance", lambda *a, **kw: {
+        "resolution_state": "RESOLVED", "basis": "REGISTERED_PLAN", "target_id": "target", "unit_id": "pond",
+    })
+    target.accept_raw(TOPIC, packet(2))
+    reading = {**cursor.frozen, "observed_at": at.isoformat(), "value_text": "2", "metric_binding": cursor.frozen}
+    with catalog_scope(snapshot):
+        rule = pond_alerts.AlertRule(rule_id=uuid4(), metric_code=CODE, lower="4", severity="CRITICAL",
+                                    sustain_seconds=0, recovery_seconds=0, stale_after_seconds=60)
+        _, changes = pond_alerts.transition(rule, {}, reading, at)
+    assert ("OPEN", expected) in changes
+    assert cursor.frozen["control_eligible"] is False
+    if outcome == "PASS":
+        assert cursor.frozen["calibration_id"] == "direct-calibration"
+
+def test_impossible_reading_is_preserved_and_triggers_data_quality(monkeypatch):
+    import huahai_iot.mqtt_v2_storage as module
+    snapshot = build_snapshot([row()])
+    target, cursor, _ = store(monkeypatch, snapshot)
+    monkeypatch.setattr(target, "_source", lambda *_: (GATEWAY, STATION, "DEVICE"))
+    monkeypatch.setattr(module, "collection_provenance", lambda *a, **kw: {"resolution_state": "RESOLVED"})
+    target.accept_raw(TOPIC, packet(101))
+    assert cursor.frozen["value"] == 101 and cursor.frozen["quality"] == "BAD"
+    at = datetime.fromtimestamp(NOW / 1000, UTC)
+    reading = {**cursor.frozen, "observed_at": at.isoformat(), "value_text": "101", "metric_binding": cursor.frozen}
+    with catalog_scope(snapshot):
+        rule = pond_alerts.AlertRule(rule_id=uuid4(), metric_code=CODE, upper="90", severity="WARNING",
+                                    sustain_seconds=0, recovery_seconds=0, stale_after_seconds=60)
+        _, changes = pond_alerts.transition(rule, {}, reading, at)
+    assert ("OPEN", "DATA_QUALITY") in changes
+    assert cursor.frozen["control_eligible"] is False

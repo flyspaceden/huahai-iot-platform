@@ -1,6 +1,6 @@
 from uuid import uuid4
 import psycopg
-from test_mqtt_admin_postgres import db  # noqa: F401
+from test_mqtt_admin_postgres import mqtt_admin_db as db, mqtt_legacy_db  # noqa: F401
 from test_mqtt_device_requests import actors_and_field_base
 from test_mqtt_provision_worker import FakeBroker, connect_worker
 from huahai_iot.mqtt_provision_worker import MQTTProvisionWorker, FileCredentialVault

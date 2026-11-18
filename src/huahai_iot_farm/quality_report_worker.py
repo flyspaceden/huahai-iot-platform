@@ -14,10 +14,17 @@ from psycopg.types.json import Jsonb
 from . import quality_report_facts as facts
 from . import quality_report_llm as llm
 from . import quality_reports as reports
-from .quality_report_analysis import ENGINE_VERSION, TRANSFER_WEIGHT_FIELDS
+from .quality_report_analysis import (
+    ENGINE_VERSION,
+    PRODUCTION_WEIGHT_FIELDS,
+    TRANSFER_WEIGHT_FIELDS,
+    production_weight_text,
+)
 from .repository import FarmError, digest, fail, serializable
 
 LEASE_SECONDS = 600
+MAX_ATTEMPTS = 3
+RETRY_SECONDS = 30
 TEMPLATE_VERSION = "quality-report-template-v9"
 COMPARISON_TEMPLATE_VERSION = "quality-report-template-v10"
 
@@ -54,12 +61,13 @@ def claim(tx, job_id=None):
 USING(organization_id,report_id)
         WHERE j.organization_id=%s AND j.target_generation=r.expected_generation
         AND (j.status='PENDING' OR j.status='RUNNING' AND
-        j.lease_until<clock_timestamp())
+        j.lease_until<clock_timestamp() OR j.status='FAILED' AND j.attempts<%s
+        AND j.lease_until<=clock_timestamp())
         AND NOT(r.report_type='BATCH' AND r.latest_version IS NULL AND EXISTS(
           SELECT 1 FROM iot.production_batches b WHERE b.batch_id=r.batch_id AND b.status='ACTIVE'))"""
         + (" AND j.job_id=%s" if job_id else "")
         + " ORDER BY j.created_at,j.job_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
-        (tx.org, job_id) if job_id else (tx.org,),
+        (tx.org, MAX_ATTEMPTS, job_id) if job_id else (tx.org, MAX_ATTEMPTS),
     )
     if not row:
         return None
@@ -120,6 +128,14 @@ organization_id=%s AND job_id=%s AND lease_token=%s""",
 
 def evidence_input(snapshot):
     summary = snapshot["summary"]
+    labels = summary.get("business_labels")
+    from .quality_report_labels import production_action
+    environment_label = ("环境实测（非塘水质）" if not labels or labels["unit"] == "塘口"
+                         else "基地共享环境实测")
+    shared_environment_label = (
+        "基地" + environment_label if not labels or labels["unit"] == "塘口" else environment_label
+    )
+
     values = [
         {"id": "coverage", "label": "有效现场采样数", "value": str(summary["monitoring"]["valid_samples"])},
         {
@@ -135,6 +151,9 @@ def evidence_input(snapshot):
             "status": "PENDING" if summary["production"]["unreviewed_records"] else "CURRENT",
         },
     ]
+    if summary["monitoring"].get("automatically_checked_samples"):
+        values.append({"id": "automatic_checks", "label": "自动检查通过的采样数（未据此认定人工校准合格）",
+                       "value": str(summary["monitoring"]["automatically_checked_samples"])})
     lab_results = summary.get("lab", {}).get("results", [])
     values.append(
         {
@@ -146,20 +165,35 @@ def evidence_input(snapshot):
     )
     for field, label in [
         ("stock_count", "区间已记放养数量"),
+        ("supplement_count", "区间已记补苗数量"),
         ("mortality_count", "区间已记死亡数量"),
         ("harvest_count", "区间已记捕捞或出栏数量"),
         ("transfer_in_count", "区间已记转入数量"),
         ("transfer_out_count", "区间已记转出数量"),
     ]:
+        if field == "supplement_count" and field not in summary["production"]:
+            continue
         value = summary["production"].get(field)
+        if labels and field in {"stock_count", "supplement_count", "harvest_count"}:
+            label = "区间已记" + labels[field.split("_", 1)[0]] + "数量"
         values.append(
             {
                 "id": "production:" + field,
                 "label": label,
+                **({"unit": labels["count_unit"]} if labels and labels.get("count_unit") else {}),
                 "value": str(value) if value is not None else "数量未完整记录",
                 "status": "KNOWN" if value is not None else "UNKNOWN",
             }
         )
+    for field, missing_field, direction in PRODUCTION_WEIGHT_FIELDS:
+        if field in summary["production"]:
+            production = summary["production"]
+            values.append({
+                "id": "production:" + field,
+                "label": "区间已记" + production_action(field, direction, labels) + "重量",
+                "value": production_weight_text(production, field, missing_field), "unit": "公斤",
+                "status": "KNOWN" if production[field] is not None else "UNKNOWN",
+            })
     for field, missing_field, direction in TRANSFER_WEIGHT_FIELDS:
         if field in summary["production"]:
             weight = summary["production"][field]
@@ -219,7 +253,7 @@ def evidence_input(snapshot):
                         {
                             "id": prefix + ":" + key,
                             "label": (station.get("station_name") or "基地")
-                            + "环境实测（非塘水质）"
+                            + environment_label
                             + channel["label"]
                             + label,
                             "value": str(value),
@@ -289,7 +323,7 @@ def evidence_input(snapshot):
                 if value is not None:
                     values.append({
                         "id": "comparison:" + family + ":" + row["key"] + ":" + key,
-                        "label": ("基地环境实测（非塘水质）" if family == "environment" else "")
+                        "label": (shared_environment_label if family == "environment" else "")
                         + row["label"] + "两期" + label + "差（本期减对比期）",
                         "value": str(value), "unit": row["unit"],
                     })
@@ -346,7 +380,7 @@ def _prepare(tx, job, storage, *, heartbeat=None):
         fail("DEPENDENCY_NOT_READY", "报告资料截止尚未冻结", 409)
     batch = (
         tx.one(
-            """SELECT b.batch_code,b.status,p.lifecycle_issue_state,s.name AS species_name
+            """SELECT b.batch_code,b.status,p.lifecycle_issue_state,s.name AS species_name,s.quantity_unit
         FROM iot.production_batches b
         JOIN farm.batch_profiles p USING(batch_id) LEFT JOIN farm.species s ON s.species_id=p.species_id
         WHERE p.organization_id=%s AND b.batch_id=%s""",
@@ -384,6 +418,8 @@ def _prepare(tx, job, storage, *, heartbeat=None):
         report["period_reference_sample_refs"] = previous_sample_references(
             (previous or {}).get("payload", {})
         )
+    if report["report_type"] == "BATCH":
+        report["batch_quantity_unit"] = (batch or {}).get("quantity_unit")
     snapshot = facts.extract(tx, report, row, storage, heartbeat=heartbeat)
     from .quality_report_comparison_snapshot import attach_comparison
 
@@ -393,7 +429,8 @@ def _prepare(tx, job, storage, *, heartbeat=None):
     )
     org = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
     units = tx.all(
-        """SELECT u.unit_id,u.name,s.name AS base_name FROM farm.production_units u JOIN iot.stations s
+        """SELECT u.unit_id,u.name,u.unit_type,s.name AS base_name
+FROM farm.production_units u JOIN iot.stations s
 USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER BY u.unit_id""",
         (tx.org, report["unit_ids"]),
     )
@@ -409,6 +446,11 @@ USING(station_id) WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) ORDER
         "batch_lifecycle_issue_state": batch["lifecycle_issue_state"] if batch else None,
         "period_correction_only": report["period_correction_only"],
     }
+    if report["report_type"] == "BATCH":
+        snapshot["scope"]["unit_types"] = sorted(
+            {str(unit.get("unit_type")) for unit in units if unit.get("unit_type")}
+        )
+        snapshot["scope"]["quantity_unit"] = (batch or {}).get("quantity_unit")
     if report.get("comparison_spec") is not None:
         snapshot["scope"]["comparison"] = report["comparison_spec"]
     snapshot["content_sha256"] = digest(
@@ -726,24 +768,35 @@ organization_id=%s AND report_id=%s""",
         )
         return {"processed": True, "job_id": claimed["job_id"], "status": "SUCCEEDED", "version": version}
     except Exception as error:
+        retryable = isinstance(error, (OSError, psycopg.OperationalError, psycopg.InterfaceError)) or (
+            isinstance(error, FarmError) and error.status >= 500
+        )
+        retry_delay = (
+            RETRY_SECONDS * claimed["attempts"] if retryable and claimed["attempts"] < MAX_ATTEMPTS else 0
+        )
         message = (
             error.message
             if isinstance(error, FarmError)
             else "报告生成未完成，请检查服务端诊断；原资料与旧版仍保留"
         )
+        if retry_delay:
+            message = "报告生成暂未完成，将自动重试；原资料与旧版仍保留"
 
         def failure(tx):
+            # FAILED 保留退避时间，避免与来源变更新建的唯一 PENDING 行冲突。
             tx.execute(
                 """UPDATE farm.quality_report_jobs SET
-status='FAILED',error=%s,lease_until=NULL,updated_at=clock_timestamp() WHERE organization_id=%s
+status='FAILED',error=%s,lease_until=CASE WHEN %s>0 THEN clock_timestamp()+%s*interval '1 second'
+ELSE NULL END,updated_at=clock_timestamp() WHERE organization_id=%s
 AND job_id=%s AND lease_token=%s AND status='RUNNING'""",
-                (message, tx.org, claimed["job_id"], claimed["lease_token"]),
+                (message, retry_delay, retry_delay, tx.org, claimed["job_id"], claimed["lease_token"]),
             )
 
         _run(service, actor, organization_id, failure, admin_id=admin_id)
         if raise_errors:
             raise
-        return {"processed": True, "job_id": claimed["job_id"], "status": "FAILED", "error": message}
+        return {"processed": True, "job_id": claimed["job_id"],
+                "status": "PENDING" if retry_delay else "FAILED", "error": message}
 
 
 def run_forever(service, actor_id, organization_id, *, interval_seconds=2, stop_event=None):

@@ -122,6 +122,8 @@ class MemoryTx:
 
     def one(self, query, params=()):
         rows = self.all(query, params)
+        if rows and rows[0].get("source_occurred_at"):
+            rows[0]["source_occurred_at"] = datetime.fromisoformat(rows[0]["source_occurred_at"])
         return rows[0] if rows else None
 
     def execute(self, query, params=()):

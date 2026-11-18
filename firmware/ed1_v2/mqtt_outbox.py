@@ -4,8 +4,7 @@ The queue is deliberately independent from the ED1 V1 queue file.  Message
 IDs use a persisted stream ID and monotonically increasing sequence, while
 each payload freezes channel identity, binding/configuration revisions, the
 observed timestamp, engineering value, and the complete Modbus frame.  A
-publish/PUBACK is transport evidence only; only an application ``STORED``
-receipt removes an item.
+publish/PUBACK is transport evidence only; only an application receipt of storage or durable expiry archive removes an item.
 
 All file operations are local and bounded.  The MQTT client is injected and
 must enforce TLS, hostname verification, QoS 1, and ``retain=False`` itself.
@@ -345,7 +344,7 @@ class Outbox:
         A single injected MQTT publish remains bounded by the network adapter;
         the clock check prevents a batch of eight sequential 10-second socket
         timeouts from monopolizing the cooperative acquisition loop.  No
-        publish/PUBACK removes an item; only a matching STORED receipt does.
+        publish/PUBACK removes an item; only a matching application receipt does.
         """
         if self.failed:
             raise OSError("queue state uncertain; reload required")
@@ -401,7 +400,7 @@ class Outbox:
         return published
 
     def receipt(self, topic, raw):
-        """Remove exactly one item only after a matching ``STORED`` receipt."""
+        """Remove exactly one item after a matching storage or durable archive receipt."""
         expected = ("huahai/v1/devices/" + self.node_id + "/receipts").encode()
         if topic != expected or type(raw) is not bytes or len(raw) > MAX_PAYLOAD_BYTES:
             return False
@@ -411,13 +410,22 @@ class Outbox:
             return False
         if type(receipt) is not dict:
             return False
-        if receipt.get("status") != "STORED":
+        status = receipt.get("status")
+        if status not in ("STORED", "ARCHIVED"):
             return False
         message_id = receipt.get("message_id")
         try:
             _message_identifier(message_id)
         except OutboxError:
             return False
+        if status == "ARCHIVED":
+            if (receipt.get("reason_code") != "OFFLINE_WINDOW_EXPIRED"
+                    or type(receipt.get("observed_at_ms")) is not int
+                    or not receipt.get("trace_id")
+                    or not any(item["message_id"] == message_id
+                               and item["payload"]["observed_at_ms"] == receipt["observed_at_ms"]
+                               for item in self.items)):
+                return False
         remaining = [item for item in self.items if item["message_id"] != message_id]
         if len(remaining) == len(self.items):
             return False

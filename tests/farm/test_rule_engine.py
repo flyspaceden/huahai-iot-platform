@@ -380,3 +380,10 @@ def test_parser_is_bounded_and_does_not_accept_unregistered_metric_or_expression
         node = {"op": "all", "conditions": [node], "alignment_seconds": 0}
     with pytest.raises(ValueError):
         e.validate_condition(node)
+
+
+def test_automatic_checks_allow_low_oxygen_without_manual_calibration():
+    result = evaluate(condition(), [row("2", calibration_state="AUTO_CHECKED")])
+    assert result["truth"] == "TRUE"
+    assert result["values"][0]["value"] == "2"
+    assert evaluate(condition(), [row("2", calibration_state="AUTO_CHECKED", quality="BAD")])["truth"] == "UNKNOWN"

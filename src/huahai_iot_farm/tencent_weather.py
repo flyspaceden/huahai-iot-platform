@@ -13,6 +13,8 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
+from huahai_iot.controlled_https_proxy import controlled_https_proxy_handler
+
 from .coordinates import convert_point
 
 ENDPOINT = "https://apis.map.qq.com/ws/weather/v1/"
@@ -28,7 +30,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def _request_json(url, *, timeout):
     request = Request(url, headers={"Accept": "application/json"})
-    with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+    with build_opener(controlled_https_proxy_handler(), _NoRedirect()).open(request, timeout=timeout) as response:
         data = response.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("天气响应过大")

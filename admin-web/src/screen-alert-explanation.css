@@ -1,0 +1,11 @@
+.screens-shell .command-single-viewport .screen-alert-explanation {
+  color: var(--pc-ink);
+  overflow-wrap: anywhere;
+}
+.screens-shell .command-single-viewport .screen-alert-explanation .alert-result-facts dt {
+  color: var(--pc-muted);
+}
+.screens-shell .command-single-viewport .screen-alert-explanation .alert-result-facts > div {
+  border-color: var(--pc-line);
+}
+.screen-alert-explanation .alert-row-actions { margin-bottom: 22px; }

@@ -8,7 +8,7 @@ type LocalParseSummary = { source_kind: 'PDF' | 'DOCX'; page_count: number; tabl
 export type LocalParseResult = { draft_id: string; revision: number; processing_mode: 'LOCAL_TEXT'; parse_summary: LocalParseSummary }
 export type DocumentCheckpoint = { organizationId: string; ids: string[]; parseKeys: Array<[string, string]>; extractionKeys: Array<[string, string]> }
 type Page = { file: File; key: string }
-const fileBase64 = (file: File) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(new Error('file read failed')); reader.readAsDataURL(file) })
+export const fileBase64 = (file: File) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(new Error('file read failed')); reader.readAsDataURL(file) })
 const jobText: Record<string, string> = { PENDING: '等待识别', RUNNING: '正在识别', SUCCEEDED: '候选草稿已生成，待人工核对', FAILED: '识别失败', UNSUPPORTED: '此格式尚未支持安全解析', CANCELLED: '已取消' }
 const reasonCode = (error: unknown) => {
   if (!error || typeof error !== 'object') return ''

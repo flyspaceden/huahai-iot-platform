@@ -14,6 +14,20 @@ const fixture = (): ReturnType<typeof verifyWaterSnapshot> => ({
   checked_at: null, retrieved_at: '2026-10-27T12:00:00Z', evaluation_mode: 'HISTORICAL_ONLY', read_only: true, current_evaluation_enabled: false, poll_seconds: 15,
 })
 beforeEach(() => { vi.mocked(adminApi.read).mockReset(); vi.mocked(adminApi.mutate).mockReset(); vi.mocked(adminApi.restoreSession).mockReset() })
+it('精简时间旁时区小字，保留时分秒、空值和非法时间保护', () => {
+  const data = fixture()
+  data.retrieved_at = '2026-11-08T04:34:56Z'
+  data.readings[0].observed_at = null
+  data.events[0].first_seen_at = 'invalid-time'
+  data.events[0].resolved_at = '2026-11-08T04:35:57Z'
+  render(<WaterMonitorWorkbench stationId={station} snapshot={data} error="" refresh={() => {}} />)
+  expect(screen.getByText(/读取 .*12:34:56/)).toBeVisible()
+  expect(screen.getByText('采样 时间未确认')).toBeVisible()
+  expect(screen.getByText('原开始 时间未确认')).toBeVisible()
+  expect(screen.getByText(/原结束 .*12:35:57/)).toBeVisible()
+  expect(screen.queryByText(/（北京）/)).not.toBeInTheDocument()
+  expect(adminApi.mutate).not.toHaveBeenCalled()
+})
 it('保留零值、原采样时间和历史原状态，旧配置不再可编辑', () => {
   const data = fixture(), original = structuredClone(data)
   const refresh = vi.fn()

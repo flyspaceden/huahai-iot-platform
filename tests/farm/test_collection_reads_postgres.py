@@ -794,8 +794,18 @@ def test_restricted_ingress_crc_signed_offer_stored_and_late_sample_use_same_res
     # 原期望配置仍WAITING_DEVICE，不能把本例存储成功冒充配置ACK或实时资格。
     assert saved["sync_status"] == "WAITING_DEVICE"
     assert scene.configurations.get(gateway)["reported_revision"] is None
+    expired = packet(before - timedelta(days=8))
+    archive = ingress.accept_raw(*expired)
+    assert archive["status"] == "ARCHIVED" and archive["reason_code"] == "OFFLINE_WINDOW_EXPIRED"
+    assert ingress.accept_raw(*expired) == archive
+    with scene.s.owner() as connection:
+        state, stored_at, canonical = connection.execute(
+            "SELECT state,stored_at,canonical_payload FROM iot.channel_ingest WHERE event_id=%s",
+            (archive["trace_id"],),
+        ).fetchone()
+    assert (state, stored_at, canonical) == ("DEAD", None, parse_v2(*expired).canonical)
     for sample, reason in [
-        (packet(before - timedelta(days=8)), "V2_TIMESTAMP_OUTSIDE_WINDOW"),
+        (packet(datetime.now(UTC) + timedelta(minutes=2)), "V2_TIMESTAMP_OUTSIDE_WINDOW"),
         (packet(after, epoch=99), "V2_CONFIGURATION_NOT_OFFERED"),
         (
             packet(after, raw_frame=frame[:-2] + ("00" if frame[-2:] != "00" else "01")),

@@ -11,6 +11,14 @@ const snapshot = {unit_id:testUnit, identities: [], requests: [], actions: { req
 beforeEach(() => { read.mockReset().mockResolvedValue(snapshot); mutate.mockReset().mockResolvedValue({}) })
 function page(role = roles) { return render(<MqttWorkspace station={station} gateways={[gateway, { ...gateway, id: 'other', stationId: 'station-b', name: '其他基地网关' }]} roles={role} />) }
 async function fill() { await screen.findByLabelText('选择网关'); fireEvent.change(screen.getByLabelText('选择网关'), { target: { value: 'gw-a' } }); fireEvent.change(screen.getByLabelText('申请原因'), { target: { value: '首台网关联调' } }) }
+it('精简时区说明后保留秒和未知时间保护', async () => {
+  read.mockResolvedValue({ ...snapshot, identities: [{ gateway_id: 'gw-a', gateway_code: 'GW01', node_id: 'node-1', status: 'ACTIVE', sync_status: 'SYNCED', credential_version: 7, expires_at: null, latest_received_at: '2026-11-08T04:34:56Z', latest_stored_at: 'invalid-time' }] })
+  page()
+  expect(await screen.findByText(/12:34:56/)).toBeVisible()
+  expect(screen.getAllByText('尚未获取')).toHaveLength(2)
+  expect(screen.queryByText(/北京时间|UTC\+8/)).not.toBeInTheDocument()
+  expect(mutate).not.toHaveBeenCalled()
+})
 it('直接管理模式不声称设备已经在线或等待第二人审批', async () => {
   read.mockResolvedValue({ ...snapshot, direct_management: true })
   mutate.mockResolvedValue({ status: 'APPROVED', review_policy: 'DIRECT_LOGIN' })
@@ -47,7 +55,7 @@ it('切换基地不显示旧响应或旧表单', async () => {
   await act(async () => resolve({ ...snapshot, identities: [{ gateway_id: 'old', gateway_code: '旧基地不可见', node_id: 'n', credential_version: 1, status: 'ACTIVE', sync_status: 'SYNCED' }] }))
   expect(screen.queryByText('旧基地不可见')).not.toBeInTheDocument()
   expect(screen.getByLabelText('申请原因')).toHaveValue('')
-  expect(read).toHaveBeenLastCalledWith(testPondQuery('/mqtt/stations/station-b'))
+  expect(read).toHaveBeenLastCalledWith(testPondQuery('/mqtt/stations/station-b'), expect.any(AbortSignal))
 })
 it('角色和服务器授权都必须允许才可申请', async () => {
   const { unmount } = page(['VIEWER']); await screen.findByText(/当前账号只能查看/); expect(screen.queryByLabelText('申请原因')).not.toBeInTheDocument(); unmount()
@@ -207,5 +215,11 @@ it.each([false, undefined])('明确撤销身份不能通过表单事件绕过续
 })
 
 it('盒子移出A塘后保留A塘操作史，目录外只标历史盒子且不能审批/取消旧任务',async()=>{read.mockResolvedValue({...snapshot,requests:[{...pending,gateway_id:'moved-to-B',can_review:true,can_cancel:true}]});render(<MqttWorkspace station={station} gateways={[]} roles={roles}/>);expect(await screen.findByText('历史盒子 · ved-to-B')).toBeVisible();expect(screen.getByText('申请编号：request-1')).toBeVisible();expect(screen.queryByRole('alert')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'审批'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'取消申请'})).not.toBeInTheDocument();expect(screen.queryByRole('option',{name:/moved-to-B/})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()})
-it('原塘审批表单打开后当前目录移走盒子，旧表单失效且不能再写',async()=>{read.mockResolvedValue({...snapshot,requests:[pending]});const view=page();await reviewForm();const form=screen.getByRole('form',{name:'审批接入申请'});view.rerender(<MqttWorkspace station={station} gateways={[]} roles={roles}/>);expect(screen.queryByRole('form',{name:'审批接入申请'})).not.toBeInTheDocument();expect(screen.getByText('历史盒子 · gw-a')).toBeVisible();fireEvent.submit(form);expect(mutate).not.toHaveBeenCalled()})
+it('原塘审批表单打开后当前目录移走盒子，旧表单失效且不能再写',async()=>{read.mockResolvedValue({...snapshot,requests:[pending]});const view=page();await reviewForm();const form=screen.getByRole('form',{name:'审批接入申请'});view.rerender(<MqttWorkspace station={station} gateways={[]} roles={roles}/>);expect(screen.queryByRole('form',{name:'审批接入申请'})).not.toBeInTheDocument();expect(await screen.findByText('历史盒子 · gw-a')).toBeVisible();fireEvent.submit(form);expect(mutate).not.toHaveBeenCalled()})
 it('错误unit回包拒绝显示，不把另一塘请求当作本塘历史',async()=>{read.mockResolvedValue({...snapshot,unit_id:'another-pond',requests:[{...pending,id:'其他塘私密任务'}]});page();expect(await screen.findByRole('alert')).toBeVisible();expect(screen.queryByText('申请编号：其他塘私密任务')).not.toBeInTheDocument()})
+it('塘口盒子目录迟于接入记录到达时自动重新核对，不把合法身份停在读取失败',async()=>{
+ read.mockResolvedValue({...snapshot,identities:[{gateway_id:'gw-a',gateway_code:'GW01',node_id:'n',credential_version:1,status:'ACTIVE',sync_status:'SYNCED'}]})
+ const view=render(<MqttWorkspace station={station} gateways={[]} roles={roles}/>);await screen.findByRole('alert')
+ view.rerender(<MqttWorkspace station={station} gateways={[gateway]} roles={roles}/>)
+ await screen.findByText('服务器已同步');expect(screen.queryByRole('alert')).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()
+})

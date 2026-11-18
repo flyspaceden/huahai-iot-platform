@@ -14,6 +14,7 @@ from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
 from .repository import can_manage_records, fail, items, serializable
+from .task_scopes import human_member_sql
 
 
 def get_metric(code):
@@ -128,9 +129,9 @@ def responsibility_resources(tx):
         (tx.org, iam, iam),
     )
     members = tx.all(
-        """SELECT m.membership_id,m.user_id,u.display_name FROM farm.company_memberships m
+        f"""SELECT m.membership_id,m.user_id,u.display_name FROM farm.company_memberships m
  JOIN farm.business_users u USING(user_id) WHERE m.organization_id=%s AND m.status='ACTIVE'
- ORDER BY u.display_name,m.membership_id LIMIT 10001""",
+ AND ({human_member_sql(tx)}) ORDER BY u.display_name,m.membership_id LIMIT 10001""",
         (tx.org,),
     )
     if len(units) > 10000 or len(members) > 10000:

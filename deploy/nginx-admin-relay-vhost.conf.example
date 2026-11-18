@@ -30,6 +30,12 @@ server {
     }
 
     location ^~ /api/iot/admin/v1/ {
+        location ~ "^/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}$" {
+            client_max_body_size 12m;
+        }
+        location ~ "^/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibrations$" {
+            client_max_body_size 12m;
+        }
         if ($huahai_admin_route_allowed = 0) { return 404; }
         limit_except GET POST PATCH { deny all; }
         client_max_body_size 256k;

@@ -130,6 +130,38 @@ def test_unlisted_environment_point_cannot_be_saved_or_audited(tx):
     assert error.value.status == 422 and not tx.writes
 
 
+def test_saved_regional_reference_is_not_stripped_from_version_or_forecast(tx, monkeypatch):
+    from huahai_iot_farm import alert_rule_center
+
+    monkeypatch.setattr(alert_rule_center, "_audit", lambda *args: (
+        uuid4(), {"revision_id": uuid4()}, {"record_id": uuid4()},
+    ))
+    original = tx.one
+
+    def one(sql, params=()):
+        if "INSERT INTO farm.alert_weather_sources" in sql:
+            return {"organization_id": params[0], "station_id": params[1], "version": params[2],
+                    "provider": params[3], "location_proof": params[4].obj,
+                    "station_snapshot": params[5].obj, "record_id": params[6],
+                    "updated_by": params[7], "observed_point_ids": params[8]}
+        return original(sql, params)
+
+    tx.one = one
+    proof = {**PROOF, "basis": "REGIONAL_REFERENCE", "source": "平冈区域参考", "accuracy_m": 1000,
+             "private_key": "must-not-enter-version"}
+    row = w.save(tx, STATION, w.SourceSave(client_command_id=uuid4(), expected_version=1,
+                 provider="TENCENT_LOCATION", reason="启用区域天气"), proof)
+    assert row["location_proof"]["basis"] == "REGIONAL_REFERENCE"
+    assert row["location_proof"]["source"] == "平冈区域参考" and row["location_proof"]["accuracy_m"] == 1000
+    assert row["location_proof"]["not_field_location_proof"] is True
+    assert "private_key" not in row["location_proof"]
+    tx.source = row
+    assert w.sources(tx, STATION)["forecast"]["location_basis"] == "REGIONAL_REFERENCE"
+    tx.batch = {"batch_id": uuid4(), "valid_until": NOW + timedelta(hours=2),
+                "payload": {"state": "PARTIAL", "items": []}}
+    assert w.forecast(tx, STATION)["location_source"] == "平冈区域参考"
+
+
 def test_refresh_claim_prevents_concurrent_or_unknown_result_duplicate_external_call(tx):
     body = w.Refresh(client_command_id=uuid4(), expected_version=1, reason="合成读取")
     first = w.prepare_refresh(tx, STATION, body)

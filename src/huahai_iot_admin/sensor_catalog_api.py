@@ -212,13 +212,19 @@ def install_sensor_catalog_routes(
     async def list_templates(
         request: Request,
         organization_id: UUID | None = None,
+        summary: bool = False,
         principal=authenticated_dependency,
     ):
         del principal
-        value = await invoke(
-            repository.list_templates,
-            str(organization_id) if organization_id is not None else None,
-        )
+        if summary:
+            if organization_id is None:
+                raise api_error(422, "ORGANIZATION_ID_INVALID", "请选择要查看型号的公司。")
+            value = await invoke(repository.list_summary, organization_id)
+        else:
+            value = await invoke(
+                repository.list_templates,
+                str(organization_id) if organization_id is not None else None,
+            )
         return result(request, value)
 
     @app.get(TEMPLATE_CATALOG_PATH + "/drafts/{draft_id}")

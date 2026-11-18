@@ -1,6 +1,7 @@
 """仅一次性预警审计库内全新UUID数据；事务、CAS、范围、持久事件和发件箱联测。"""
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -16,17 +17,29 @@ from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def alert_databases():
+    if any(os.environ.get(name) for name in (
+        "HUAI_FARM_REHEARSAL_OWNER_DSN_FILE", "HUAI_FARM_REHEARSAL_RUNTIME_DSN_FILE",
+    )):
+        from test_stock_summary_rehearsal_postgres import rehearsal_dsns
+
+        owner, runtime = rehearsal_dsns()
+    else:
+        paths = [ROOT / ".local/pond-alerts" / name for name in ["owner-dsn", "runtime-dsn"]]
+        if not all(path.exists() for path in paths):
+            pytest.skip("一次性预警专库未配置")
+        owner, runtime = [path.read_text().strip() for path in paths]
+        for dsn in [owner, runtime]:
+            cfg = conninfo_to_dict(dsn)
+            assert cfg["dbname"].startswith("huahai_farm_audit_pond_alerts_")
+            assert cfg["host"] == "127.0.0.1" and cfg["port"] == "55461"
+    assert conninfo_to_dict(runtime)["user"] == "huahai_farm_runtime"
+    return owner, runtime
+
+
 @pytest.fixture
 def alerts_scene():
-    paths = [ROOT / ".local/pond-alerts" / name for name in ["owner-dsn", "runtime-dsn"]]
-    if not all(path.exists() for path in paths):
-        pytest.skip("一次性预警专库未配置")
-    owner, runtime = [path.read_text().strip() for path in paths]
-    for dsn in [owner, runtime]:
-        cfg = conninfo_to_dict(dsn)
-        assert cfg["dbname"].startswith("huahai_farm_audit_pond_alerts_")
-        assert cfg["host"] == "127.0.0.1" and cfg["port"] == "55461"
-    assert conninfo_to_dict(runtime)["user"] == "huahai_farm_runtime"
+    owner, runtime = alert_databases()
     ids = {key: uuid4() for key in ["org", "owner", "peer", "station", "group", "a", "b"]}
     with psycopg.connect(owner) as c:
         c.execute(
@@ -80,7 +93,7 @@ def alerts_scene():
     return ids, repo
 
 
-def configure(repo, ids, unit="a", **values):
+def configure(repo, ids, unit="a", *, rule_changes=None, **values):
     rule = {
         "rule_id": str(uuid4()),
         "metric_code": 41206,
@@ -90,6 +103,7 @@ def configure(repo, ids, unit="a", **values):
         "recovery_seconds": 0,
         "stale_after_seconds": 120,
     }
+    rule.update(rule_changes or {})
     body = p.AlertRulesSave(
         client_command_id=uuid4(),
         expected_version=0,
@@ -212,13 +226,12 @@ def test_postgres_no_probes_and_test_only_cannot_claim_normal_or_send(alerts_sce
     )
 
 
-def legacy_source(ids, samples):
+def legacy_source(ids, samples, *, received_at=None):
     """仅专用本地库合成既有V2来源，不接MQTT或物理设备。"""
-    path = ROOT / ".local/pond-alerts/owner-dsn"
     actor, gateway, point = uuid4(), uuid4(), uuid4()
     key = uuid4().hex
     start = min(at for at, _ in samples) - timedelta(seconds=1)
-    with psycopg.connect(path.read_text().strip()) as c:
+    with psycopg.connect(alert_databases()[0]) as c:
         c.execute(
             """INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash)
  VALUES(%s,%s,'预警合成来源','$argon2id$unusable-fixture')""",
@@ -295,8 +308,8 @@ def legacy_source(ids, samples):
             eid = uuid4()
             c.execute(
                 """INSERT INTO iot.channel_ingest(event_id,gateway_id,station_id,message_id,
- payload_hash,canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state,stored_at)
- VALUES(%s,%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED',clock_timestamp())""",
+ payload_hash,canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state,stored_at,received_at)
+ VALUES(%s,%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED',clock_timestamp(),coalesce(%s,clock_timestamp()))""",
                 (
                     eid,
                     gateway,
@@ -307,6 +320,7 @@ def legacy_source(ids, samples):
                     key.ljust(64, "0"),
                     int(at.timestamp() * 1000) + index,
                     int(at.timestamp() * 1000),
+                    received_at,
                 ),
             )
             event_ids.append(eid)
@@ -350,6 +364,75 @@ def test_durable_stream_catches_short_low_and_recovery_between_polls(alerts_scen
     assert len(repo.run(ids["owner"], ids["org"], lambda tx: p.center(tx, status="ALL"))["items"]) == 1
 
 
+@pytest.mark.parametrize("case", ["reversed", "across_pages", "late_sustain_across_pages"])
+def test_recovered_offline_upload_is_history_only(alerts_scene, case):
+    ids, repo = alerts_scene
+    configure(repo, ids, rule_changes={"sustain_seconds": 2} if case == "late_sustain_across_pages" else None)
+    start = datetime.now(UTC) + timedelta(seconds=1)
+    low = (start, "2")
+    normal = (start + timedelta(seconds=3), "8")
+    if case == "reversed":
+        samples = [normal, low]
+    elif case == "late_sustain_across_pages":
+        samples = [normal] * 199 + [low, (start + timedelta(seconds=2), "2")]
+    else:
+        samples = [(start + timedelta(milliseconds=i), "2") for i in range(200)] + [normal]
+    legacy_source(ids, samples, received_at=start + timedelta(seconds=10))
+
+    def poll():
+        return repo.run(
+            ids["owner"], ids["org"], lambda tx: p.evaluate(tx, now=start + timedelta(seconds=12))
+        )
+
+    def outbox():
+        return repo.run(ids["owner"], ids["org"], lambda tx: tx.all(
+            "SELECT event_id FROM farm.pond_alert_outbox WHERE organization_id=%s", (ids["org"],)
+        ))
+
+    result = poll()
+    assert outbox() == []
+    if case != "reversed":
+        assert result["has_more"]
+        assert not poll()["has_more"]
+        assert outbox() == []
+    history = repo.run(ids["owner"], ids["org"], lambda tx: p.center(tx, status="ALL"))["items"]
+    assert [(item["alert_type"], item["status"]) for item in history] == [("LOW", "RECOVERED")]
+    assert not poll()["has_more"]
+    assert outbox() == []
+
+
+def test_unavailable_late_replay_records_review_without_blocking_live_poll(alerts_scene, monkeypatch):
+    from huahai_iot_farm import alert_rule_center
+
+    ids, repo = alerts_scene
+    configure(repo, ids, rule_changes={"sustain_seconds": 2})
+    start = datetime.now(UTC) + timedelta(seconds=1)
+    normal = (start + timedelta(seconds=3), "8")
+    events = legacy_source(
+        ids, [normal] * 199 + [(start, "2"), (start + timedelta(seconds=2), "2")],
+        received_at=start + timedelta(seconds=10),
+    )
+    monkeypatch.setattr(alert_rule_center, "live_observations", lambda *a: ([], True))
+    for expected in (True, False):
+        result = repo.run(
+            ids["owner"], ids["org"], lambda tx: p.evaluate(tx, now=start + timedelta(seconds=12))
+        )
+        assert result["has_more"] is expected
+
+    def stored(tx):
+        outcome = tx.one(
+            "SELECT outcome FROM farm.pond_alert_consumed_observations "
+            "WHERE organization_id=%s AND event_id=%s",
+            (ids["org"], events[-1]),
+        )
+        evaluation = tx.one(
+            "SELECT evaluation_state FROM farm.pond_alert_evaluations WHERE unit_id=%s", (ids["a"],)
+        )
+        return outcome["outcome"], evaluation["evaluation_state"]
+
+    assert repo.run(ids["owner"], ids["org"], stored) == ["HISTORY_REVIEW_REQUIRED", "UNKNOWN"]
+
+
 def test_stream_batch_does_not_advance_to_latest_before_pending_low(alerts_scene):
     ids, repo = alerts_scene
     configure(repo, ids)
@@ -371,7 +454,7 @@ def test_device_rebinding_does_not_send_old_pond_observation_to_new_pond(alerts_
     configure(repo, ids, "b")
     now = datetime.now(UTC)
     events = legacy_source(ids, [(now, "3")])
-    with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+    with psycopg.connect(alert_databases()[0]) as c:
         # 当前归属RPC使用数据库时钟，夹具也据此证明换塘已经生效。
         moved_at = c.execute("SELECT clock_timestamp()").fetchone()[0]
         point = c.execute(
@@ -475,7 +558,7 @@ def test_inactive_units_or_stations_do_not_make_worker_health_stale(alerts_scene
     configure(repo, ids)
     now = datetime.now(UTC)
     repo.run(ids["owner"], ids["org"], lambda tx: p.evaluate(tx, now=now))
-    with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+    with psycopg.connect(alert_databases()[0]) as c:
         if inactive_kind == "unit":
             c.execute("UPDATE farm.production_units SET status='INACTIVE' WHERE unit_id=%s", (ids["a"],))
         else:
@@ -497,7 +580,7 @@ def test_previously_monitored_source_moved_out_does_not_open_old_pond_offline(al
         ids["org"],
         lambda tx: tx.all("SELECT * FROM farm.pond_alert_outbox WHERE organization_id=%s", (ids["org"],)),
     )
-    with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+    with psycopg.connect(alert_databases()[0]) as c:
         # 以RPC使用的数据库时钟登记已完成迁出，避免宿主机时钟的毫秒偏差。
         moved_at = c.execute("SELECT clock_timestamp()").fetchone()[0]
         point = c.execute(
@@ -719,7 +802,7 @@ def test_rule_changed_away_and_back_cannot_resurrect_old_sustain_timer(alerts_sc
 
 def publish_latest(event_id):
     """专用新库中发布合成持久事实的最新投影，不mock业务读取RPC。"""
-    with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+    with psycopg.connect(alert_databases()[0]) as c:
         c.execute(
             """INSERT INTO iot.channel_public_latest
  (gateway_id,station_id,channel_id,config_revision,event_id,observed_at_ms,storage_ts_ms,frozen)
@@ -732,7 +815,7 @@ def publish_latest(event_id):
 
 
 def append_observation(event_id, at, value):
-    with psycopg.connect((ROOT / ".local/pond-alerts/owner-dsn").read_text().strip()) as c:
+    with psycopg.connect(alert_databases()[0]) as c:
         new_id = uuid4()
         c.execute(
             """INSERT INTO iot.channel_ingest(event_id,gateway_id,station_id,message_id,

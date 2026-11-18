@@ -1,5 +1,6 @@
 """后台塘级读取必须同时保留功能、塘、原始来源和单位边界。"""
 
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -11,7 +12,8 @@ from huahai_iot_admin.pond_telemetry import read
 from huahai_iot_farm.repository import FarmError, fail
 
 
-def scene(*, linked=True, permission=True, same_base=True, synthetic=False, error=None):
+def scene(*, linked=True, permission=True, same_base=True, synthetic=False, error=None,
+          values=None, point_names=None, names_error=None):
     ids = [str(uuid4()) for _ in range(4)]
     user = SimpleNamespace(user_id=ids[0])
     station = SimpleNamespace(
@@ -21,7 +23,7 @@ def scene(*, linked=True, permission=True, same_base=True, synthetic=False, erro
         source_type="TEST_GENERATOR" if synthetic else "DEVICE",
     )
     calls = []
-    values = [
+    default_values = [
         {"original": {"source_type": source, "value_text": value}, "unit": unit}
         for source, value, unit in [("DEVICE", "1.20", "mg/L"), ("TEST_GENERATOR", "2.10", "ppm")]
     ]
@@ -35,12 +37,21 @@ def scene(*, linked=True, permission=True, same_base=True, synthetic=False, erro
         calls.append((sql, params))
         if error:
             raise error
-        return {"items": values}
+        return {"items": default_values if values is None else values}
+
+    def names(sql, params):
+        calls.append((sql, params))
+        if names_error:
+            raise names_error
+        return SimpleNamespace(fetchall=lambda: [
+            {"point_id": point, "name": name} for point, name in (point_names or {}).items()
+        ])
 
     tx = SimpleNamespace(
         require=require,
         resource=lambda kind, unit: {"station_id": ids[1] if same_base else str(uuid4())},
         one=one,
+        connection=SimpleNamespace(transaction=nullcontext, execute=names),
     )
     service = SimpleNamespace(
         repository=SimpleNamespace(linked_actor=lambda uid: {"user_id": ids[3]} if linked else None),
@@ -139,3 +150,34 @@ def test_database_errors_are_scoped_and_do_not_expose_private_details(reason, st
         read(service, user, station, str(uuid4()), latest=False)
     assert caught.value.status == status
     assert "private database detail" not in str(caught.value)
+
+def test_latest_only_fills_missing_name_for_same_point_without_changing_raw_identity():
+    point, other, unit = [str(uuid4()) for _ in range(3)]
+    original = {"source_type": "DEVICE", "value_text": "1.20", "point_id": point}
+    row = {"point_id": point, "point_name": None, "original": original, "config_revision": 4}
+    other_rows = [
+        {**row, "point_name": "原名称"},
+        {**row, "point_id": other},
+        {**row, "original": {**original, "source_type": "TEST_GENERATOR"}},
+    ]
+    service, user, station, calls = scene(
+        values=[row, *other_rows], point_names={point: "当前测点", other: "另一个测点"},
+    )
+    expected = [{**row, "point_name": "当前测点"}, *other_rows[:2]]
+    result = read(service, user, station, unit, latest=True)
+    assert result == expected
+    assert result[0]["original"] == original and "point_name" not in original
+    sql, params = calls[-1]
+    assert "u.organization_id=%s" in sql and "p.station_id=%s" in sql and "u.unit_id=%s" in sql
+    assert params == (station.organization_id, station.station_id, [point], unit)
+
+
+@pytest.mark.parametrize("latest", [True, False])
+def test_history_or_metadata_denial_does_not_change_reading(latest):
+    point = str(uuid4())
+    row = {"point_id": point, "original": {"source_type": "DEVICE", "value_text": "1.20"}}
+    service, user, station, calls = scene(
+        values=[row], names_error=psycopg.errors.InsufficientPrivilege("private metadata"),
+    )
+    assert read(service, user, station, str(uuid4()), latest=latest) == [row]
+    assert any("measurement_points" in call[0] for call in calls) is latest

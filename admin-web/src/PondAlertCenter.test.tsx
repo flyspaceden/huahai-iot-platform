@@ -31,16 +31,19 @@ it('位置、塘号、类型优先显示，未接探头单列；不提供确认�
 it.each([
   { name: '组合规则没有单一值时引导查看条件', alertType: 'RULE', value: null, expected: '查看条件计算结果', hasUnit: false },
   { name: '组合规则的零值保留数值和单位', alertType: 'RULE', value: 0, expected: '0', hasUnit: true },
+  { name: '有效预报没有单一值时引导查看预报，不误写当前读数不可用', alertType: 'FORECAST', value: null, expected: '查看预报计算结果', hasUnit: false },
+  { name: '预报零值保留数值和摄氏单位', alertType: 'FORECAST', value: 0, expected: '0', hasUnit: true },
   { name: '普通实测空值仍提示读数不可用', alertType: 'METRIC_LOW', value: null, expected: '当前读数不可用', hasUnit: false },
   { name: '普通实测缺失值仍提示读数不可用', alertType: 'METRIC_LOW', value: undefined, expected: '当前读数不可用', hasUnit: false },
 ])('预警卡摘要：$name', async ({ alertType, value, expected, hasUnit }) => {
-  const payload = { ...sample, items: [{ ...sample.items[0], alert_type: alertType, value }] }, before = structuredClone(payload), request = vi.fn().mockResolvedValue(payload), explanation = vi.fn()
+  const unit = alertType === 'FORECAST' ? '℃' : 'mg/L'
+  const payload = { ...sample, items: [{ ...sample.items[0], alert_type: alertType, value, unit }] }, before = structuredClone(payload), request = vi.fn().mockResolvedValue(payload), explanation = vi.fn()
   render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed onExplanation={explanation} />)
   const article = (await screen.findByText('34号塘')).closest('article')!
   const summary = article.querySelector('.pond-alert-value')!
   expect(summary.querySelector('strong')).toHaveTextContent(expected)
   expect(summary).toHaveTextContent('低于设置下限')
-  expect(summary.textContent?.includes('mg/L')).toBe(hasUnit)
+  expect(summary.textContent?.includes(unit)).toBe(hasUnit)
   if (alertType === 'RULE') expect(summary).not.toHaveTextContent('当前读数不可用')
   fireEvent.click(screen.getByRole('button', { name: '查看原因' }))
   expect(explanation).toHaveBeenCalledWith('event-a')

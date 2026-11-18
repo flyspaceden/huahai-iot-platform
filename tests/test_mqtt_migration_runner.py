@@ -27,7 +27,7 @@ def bundle(tmp_path):
 
 
 @pytest.fixture
-def target(request):
+def target(request, mqtt_base_schema):
     dsn = os.getenv("HUAI_MQTT_TEST_DSN")
     if not dsn:
         pytest.skip("requires isolated loopback HUAI_MQTT_TEST_DSN")
@@ -46,12 +46,7 @@ def target(request):
 
     request.addfinalizer(cleanup)
     target_dsn = make_conninfo(dsn, dbname=name)
-    files = [ROOT / "sql/postgresql/001_schema.sql", ROOT / "sql/postgresql/002_demo_seed.sql"]
-    files += [
-        p
-        for p in sorted((ROOT / "sql/postgresql/migrations").glob("*.sql"))
-        if not p.name.endswith("_rollback.sql")
-    ]
+    files = mqtt_base_schema
     with psycopg.connect(target_dsn) as c:
         for path in files:
             c.execute(

@@ -1,11 +1,12 @@
 """已发布大屏的塘级只读适配；身份、当前塘权限和历史归属仍由 Farm 核验。"""
 
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import psycopg
 
-from huahai_iot_farm import alert_presentation, point_profiles, pond_alerts
-from huahai_iot_farm.repository import digest, fail
+from huahai_iot_farm import alert_presentation, alert_rule_center, history_projection, point_profiles, pond_alerts
+from huahai_iot_farm.repository import FarmError, digest, fail
 
 from . import screen_legacy_alerts, screen_pond_legacy
 
@@ -13,6 +14,9 @@ MAX_CHANNELS = 256
 MAX_DEVICES = 2000
 MAX_HISTORY_CHANNELS = 1000
 CHANNEL_FIELDS = (
+    "gateway_code",
+    "bus_id",
+    "modbus_address",
     "gateway_id",
     "channel_id",
     "point_id",
@@ -37,6 +41,7 @@ READING_FIELDS = (
     "binding_revision",
 )
 ALERT_FIELDS = (
+    "risk_assessment",
     "alert_id",
     "organization_id",
     "unit_id",
@@ -137,6 +142,41 @@ def _context(tx, user, station, revision_id, unit_id=None):
     return scope, rows, chosen, permissions
 
 
+def _run_history_read(service, user, station, revision_id, config, unit_id, operation):
+    actor = _actor(service, user, station)
+    pending = []
+
+    def read(tx):
+        tx.history_bootstrap_requests = []
+        result = operation(tx)
+        pending[:] = tx.history_bootstrap_requests
+        return result
+
+    options = {"admin_id": user.user_id, "iam_stations": actor["iam_stations"]}
+    result = service.repository.run(
+        actor["user_id"], station.organization_id, read, read_only=True, **options,
+    )
+    if pending:
+        actor = _actor(service, user, station)
+
+        def queue(tx):
+            _, _, _, permissions = _context(tx, user, station, revision_id, unit_id)
+            if "trends" not in config["modules"] or "iot.telemetry.read" not in permissions:
+                fail("SCOPE_FORBIDDEN", "历史资料读取权限已变化，请重新读取", 403)
+            tx.one("SELECT set_config('lock_timeout','250ms',true),"
+                   "set_config('statement_timeout','5s',true)")
+            for context in pending:
+                history_projection.request_window(tx, *context)
+
+        try:
+            service.repository.run(actor["user_id"], station.organization_id, queue, **options)
+        except FarmError as error:
+            if error.code != "RETRYABLE_UNAVAILABLE" or error.status != 503:
+                raise
+            # 仍是未完成的UPDATING；下一次同窗口读取会重新尝试初始化。
+    return result
+
+
 def catalog(service, user, station, revision_id):
     actor = _actor(service, user, station)
 
@@ -235,15 +275,110 @@ def _matches_channel(row, point, unit_id, station_id):
     return anchor.get("managed") is False and str(anchor.get("unit_id")) == str(unit_id)
 
 
-def _channels(tx, unit, raw_channels, config):
+def _proof_identity_matches(row, proof, unit):
+    if proof.get("managed") is not True:
+        return True
+    if (proof.get("organization_id") is not None
+            and str(proof["organization_id"]) != str(unit["organization_id"])):
+        return False
+    expected = {
+        "technical_asset_id": row.get("asset_id"),
+        "point_id": row.get("point_id"),
+        "channel_id": row.get("channel_id"),
+        "metric_code": row.get("metric_code"),
+        "config_revision": row.get("config_revision"),
+        "binding_revision": row.get("binding_revision"),
+    }
+    return all(key not in proof or proof[key] == value for key, value in expected.items())
+
+
+def _canonical_point(row, unit):
+    """仅供本次SQL自产的当前通道；不把测点水层冲突改成已解决。"""
+    proof = row.get("collection_provenance") or {}
+    if (proof.get("managed") is not True or proof.get("basis") not in {"REGISTERED_PLAN", "ACTUAL_DEPLOYMENT"}
+            or proof.get("resolution_state") != "RESOLVED" or proof.get("is_current") is not True
+            or str(proof.get("unit_id")) != str(unit["unit_id"])
+            or str(proof.get("business_station_id")) != str(unit["station_id"])
+            or str(proof.get("organization_id")) != str(unit["organization_id"])
+            or proof.get("control_eligible") is True
+            or not proof.get("channel_instance_id") or not proof.get("physical_asset_id")):
+        return None
+    if (any(not row.get(key) for key in ("gateway_id", "asset_id", "channel_id"))
+            or type(row.get("metric_code")) is not int or not 10000 <= row["metric_code"] <= 99999
+            or any(type(row.get(key)) is not int or row[key] < 1
+                   for key in ("config_revision", "binding_revision"))):
+        return None
+    try:
+        UUID(str(row["point_id"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if proof["basis"] == "ACTUAL_DEPLOYMENT" and any(
+        type(proof.get(key)) is not int or proof[key] < 1
+        for key in ("deployment_version", "installation_version")
+    ):
+        return None
+    point = {
+        "attribution_state": "RESOLVED", "attribution": proof,
+        "channel_options": [{"channel_id": row.get("channel_id"), "metric_code": row.get("metric_code")}],
+    }
+    return point if _matches_channel(row, point, unit["unit_id"], unit["station_id"]) else None
+
+
+def _channels(tx, unit, raw_channels, config, *, canonical=False):
     if not isinstance(raw_channels, list) or len(raw_channels) > MAX_CHANNELS:
         fail("SCREEN_CHANNEL_LIMIT_EXCEEDED", "大屏当前通道目录不完整", 503)
-    metadata = point_profiles.metadata(tx, unit["unit_id"])
-    points = {str(row["point_id"]): row for row in metadata}
+    canonical_points = {
+        index: point for index, row in enumerate(raw_channels)
+        if canonical and _proof_identity_matches(row, row.get("collection_provenance") or {}, unit)
+        and (point := _canonical_point(row, unit)) is not None
+    }
+    names = {}
+    if canonical_points:
+        ids = sorted({str(raw_channels[index]["point_id"]) for index in canonical_points})
+        names = {
+            str(row["point_id"]): row.get("name") for row in tx.all(
+                "SELECT p.point_id,p.name FROM iot.measurement_points p "
+                "JOIN iot.stations s ON s.station_id=p.station_id "
+                "WHERE s.organization_id=%s AND p.point_id=ANY(%s::uuid[])",
+                (tx.org, ids),
+            )
+        }
+    points = None
     eligible = []
-    for row in raw_channels:
-        point = points.get(str(row.get("point_id")))
-        if point and _matches_channel(row, point, unit["unit_id"], unit["station_id"]):
+    for index, row in enumerate(raw_channels):
+        proof = row.get("collection_provenance") or {}
+        if not _proof_identity_matches(row, proof, unit):
+            continue
+        verified = index in canonical_points
+        if verified:
+            if str(row["point_id"]) not in names:
+                continue
+            point = {**canonical_points[index], "name": names[str(row["point_id"])]}
+        else:
+            if points is None:
+                points = {
+                    str(item["point_id"]): item for item in point_profiles.metadata(tx, unit["unit_id"])
+                }
+            point = points.get(str(row.get("point_id")))
+        if (not verified and point and point.get("attribution_state") == "CONFLICT"
+                and point.get("attribution") is None and proof.get("managed") is True
+                and proof.get("basis") in {"REGISTERED_PLAN", "ACTUAL_DEPLOYMENT"}):
+            # 共用旧测点时逐通道重核归属，不改变水层档案的冲突状态。
+            current = tx.one(
+                "SELECT farm.resolve_collection_source(%s,1,%s,coalesce(%s,"
+                "farm.collection_gateway_evidence(%s,%s)->>'config_hash'),"
+                "%s,%s,%s,clock_timestamp(),%s) AS proof",
+                (row["gateway_id"], row["config_revision"], proof.get("config_hash"),
+                 row["gateway_id"], row["config_revision"],
+                 row["asset_id"], row["channel_id"], row["binding_revision"], row["metric_code"]),
+            )["proof"]
+            if not (current and current.get("managed") is True
+                    and current.get("resolution_state") == "RESOLVED" and current.get("is_current") is True
+                    and str(current.get("unit_id")) == str(unit["unit_id"])
+                    and str(current.get("business_station_id")) == str(unit["station_id"])):
+                continue
+            point = {**point, "attribution_state": "RESOLVED", "attribution": current}
+        if point and (verified or _matches_channel(row, point, unit["unit_id"], unit["station_id"])):
             proof = point["attribution"]
             eligible.append(
                 {
@@ -331,6 +466,17 @@ def _telemetry(
     unregistered_source=False,
 ):
     try:
+        if start is not None:
+            rows = history_projection.complete_items(history_projection.read_series(
+                tx, unit["unit_id"], metric, _milliseconds(start), _milliseconds(end),
+                gateway=gateway, channel=channel, point=point, physical=physical,
+                asset=asset, buckets=buckets, output_unit=output_unit,
+                unregistered_source=unregistered_source,
+            ))
+            if rows is not None:
+                return rows
+            if end - start > timedelta(hours=24):
+                fail("HISTORY_INDEX_UNAVAILABLE", "历史查询暂不可用，请稍后重试", 503)
         return tx.one(
             "SELECT farm.screen_pond_telemetry(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) AS items",
             (
@@ -429,16 +575,17 @@ def _legacy_observations(tx, unit, config, now, *, telemetry, allow_synthetic, t
     return chosen, "OK" if chosen else "NO_DATA"
 
 
-def _history_channels(tx, unit, config, now, *, allow_synthetic):
-    rows = _bounded_history(
-        tx,
-        "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items",
-        (
-            unit["unit_id"],
-            _milliseconds(now - timedelta(hours=config.get("trend_hours", 24))),
-            _milliseconds(now),
-        ),
+def _history_channels(tx, unit, config, now, *, allow_synthetic, start=None, end=None):
+    params = (
+        unit["unit_id"],
+        _milliseconds(start if start is not None else now - timedelta(hours=config.get("trend_hours", 24))),
+        _milliseconds(end if end is not None else now),
     )
+    rows = history_projection.complete_items(history_projection.read_catalog(tx, *params))
+    if rows is None:
+        if params[2] - params[1] > 24 * 60 * 60 * 1000:
+            fail("HISTORY_INDEX_UNAVAILABLE", "历史查询暂不可用，请稍后重试", 503)
+        rows = _bounded_history(tx, "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", params)
     if not isinstance(rows, list) or len(rows) > MAX_HISTORY_CHANNELS:
         fail("SCREEN_HISTORY_CHANNEL_LIMIT_EXCEEDED", "历史测点目录不完整，请缩小时间范围", 503)
     refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
@@ -610,6 +757,27 @@ def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critic
     return {**page, "items": [{key: row.get(key) for key in ALERT_FIELDS} for row in page["items"]]}
 
 
+def alert_explanation(service, user, station, revision_id, config, unit_id, alert_id):
+    """只看屏身份沿原已发布基地/塘权限读取冻结依据，不取得后台权限。"""
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, _, _, permissions = _context(tx, user, station, revision_id, unit_id)
+        if "alerts" not in config["modules"] or "iot.alerts.read" not in permissions:
+            fail("SCOPE_FORBIDDEN", "当前塘口预警详情不可查看", 403)
+        event = tx.one(
+            "SELECT event_id FROM farm.pond_alert_events WHERE organization_id=%s "
+            "AND station_id=%s AND unit_id=%s AND event_id=%s AND NOT test_only "
+            "AND source_type<>'TEST_GENERATOR'",
+            (tx.org, station.station_id, unit_id, alert_id),
+        )
+        if not event:
+            fail()
+        return {**scope, **alert_rule_center.explanation(tx, alert_id)}
+
+    return service.run(actor, station.organization_id, get)
+
+
 def critical(service, user, station, revision_id, config, excluded_unit_id=None):
     actor = _actor(service, user, station)
 
@@ -640,7 +808,12 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
     return service.run(actor, station.organization_id, get)
 
 
-def snapshot(service, user, station, revision_id, config, unit_id, channel_catalog=None, *, repository=None):
+def snapshot(
+    service, user, station, revision_id, config, unit_id, channel_catalog=None,
+    *, repository=None, include_history=True, advice_reader=None,
+):
+    if type(include_history) is not bool:
+        fail("VALIDATION_FAILED", "历史目录选项必须为布尔值", 422)
     actor = _actor(service, user, station)
 
     def get(tx):
@@ -660,7 +833,9 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
                     tx, "SELECT farm.screen_pond_current_channels(%s) AS items", (unit["unit_id"],)
                 )
             )
-            selected, unpublished = _channels(tx, unit, raw_channels, config)
+            selected, unpublished = _channels(
+                tx, unit, raw_channels, config, canonical=channel_catalog is None,
+            )
         statuses["trends"] = (
             "DISABLED"
             if "trends" not in config["modules"]
@@ -675,17 +850,18 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
         if telemetry and set(config["modules"]) & {"metrics", "trends"}:
             channels = [_channel_view(row) for row in selected]
         history_channels = []
-        if telemetry and "trends" in config["modules"]:
-            history_channels, history_unpublished = _history_channels(
-                tx,
-                unit,
-                config,
-                now,
-                allow_synthetic=scope["synthetic_observations_allowed"],
-            )
-            statuses["trends"] = (
-                "OK" if history_channels else "NOT_PUBLISHED" if history_unpublished else "NO_DATA"
-            )
+        if include_history and telemetry and "trends" in config["modules"]:
+            try:
+                history_channels, history_unpublished = _history_channels(
+                    tx, unit, config, now, allow_synthetic=scope["synthetic_observations_allowed"],
+                )
+                statuses["trends"] = (
+                    "OK" if history_channels else "NOT_PUBLISHED" if history_unpublished else "NO_DATA"
+                )
+            except FarmError as error:
+                if error.code != "HISTORY_INDEX_UPDATING":
+                    raise
+                statuses["trends"] = "UPDATING"
         if "metrics" not in config["modules"]:
             statuses["metrics"] = "DISABLED"
         elif not telemetry:
@@ -739,6 +915,19 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
             }
             for row in selected
         }
+        aeration_advice = None
+        if telemetry and advice_reader is not None and "metrics" in config["modules"]:
+            from .metadata_repository import MetadataRepositoryError
+            from huahai_iot.database import TDengineQueryError
+            from .aeration_advice import DO_ASSET, DO_CHANNEL, DO_GATEWAY, DO_POINT, YONGXING_STATION, predict_from_reported_channels
+            matching = [row for row in selected if row.get("channel_id") == DO_CHANNEL
+                and row.get("gateway_id") == DO_GATEWAY and row.get("asset_id") == DO_ASSET
+                and row.get("point_id") == DO_POINT and row.get("metric_code") == 41206]
+            if str(station.station_id) == YONGXING_STATION and len(matching) == 1:
+                try:
+                    aeration_advice = predict_from_reported_channels(station, selected, {}, advice_reader, now)
+                except (MetadataRepositoryError, TDengineQueryError, TimeoutError, ConnectionError, OSError):
+                    statuses["aeration_advice"] = "UNAVAILABLE"
         legacy = screen_pond_legacy.read(tx, unit, repository, config, now)
         statuses.update(legacy["module_status"])
         legacy_alerts, statuses["legacy_alerts"] = screen_legacy_alerts.read(tx, unit, config)
@@ -763,6 +952,7 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
             "legacy_alerts": legacy_alerts,
             "inspections": legacy["inspections"],
             "advice": legacy["advice"],
+            "aeration_advice": aeration_advice,
             "devices": devices,
             "metrics": list(metrics.values())
             if telemetry and set(config["modules"]) & {"metrics", "trends"}
@@ -797,6 +987,41 @@ def snapshot(service, user, station, revision_id, config, unit_id, channel_catal
     return service.run(actor, station.organization_id, get)
 
 
+def history_channels(service, user, station, revision_id, config, unit_id, *, start=None, end=None):
+    if (start is None) != (end is None):
+        fail("VALIDATION_FAILED", "请同时填写历史来源的开始和结束时间", 422)
+    if start is not None:
+        start, end = _instant(start), _instant(end)
+        if not timedelta(0) < end - start <= timedelta(days=31):
+            fail("VALIDATION_FAILED", "历史来源范围须在31天以内", 422)
+    def get(tx):
+        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        now = scope["scope_checked_at"]
+        window_start = start if start is not None else now - timedelta(hours=config.get("trend_hours", 24))
+        window_end = end if end is not None else now
+        state = (
+            "DISABLED" if "trends" not in config["modules"]
+            else "FORBIDDEN" if "iot.telemetry.read" not in permissions else None
+        )
+        try:
+            items, unpublished = ([], False) if state else _history_channels(
+                tx, unit, config, now, allow_synthetic=scope["synthetic_observations_allowed"],
+                start=window_start, end=window_end,
+            )
+        except FarmError as error:
+            if error.code != "HISTORY_INDEX_UPDATING":
+                raise
+            items, unpublished, state = [], False, "UPDATING"
+        return {
+            **scope, "unit_id": str(unit_id), "retrieved_at": now,
+            "time_from": window_start, "time_to": window_end,
+            "items": items, "complete": state != "UPDATING", "read_only": True,
+            "module_status": state or ("OK" if items else "NOT_PUBLISHED" if unpublished else "NO_DATA"),
+        }
+
+    return _run_history_read(service, user, station, revision_id, config, unit_id, get)
+
+
 def series(
     service,
     user,
@@ -820,10 +1045,8 @@ def series(
     if unregistered_source and physical is not None:
         fail("VALIDATION_FAILED", "未登记实物的历史来源不能同时指定实物编号", 422)
     start, end = _instant(start), _instant(end)
-    if not timedelta(0) < end - start <= timedelta(hours=24) or not 12 <= buckets <= 96:
-        fail("VALIDATION_FAILED", "大屏趋势范围须在24小时以内，分段为12至96", 422)
-    actor = _actor(service, user, station)
-
+    if not timedelta(0) < end - start <= timedelta(days=7) or not 12 <= buckets <= 96:
+        fail("VALIDATION_FAILED", "大屏趋势范围须在7天以内，分段为12至96", 422)
     def get(tx):
         scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
         state = (
@@ -839,25 +1062,16 @@ def series(
             or (config["metric_codes"] and metric not in config["metric_codes"])
         ):
             state = "NOT_PUBLISHED"
-        rows = (
-            []
-            if state
-            else _telemetry(
-                tx,
-                unit,
-                start=start,
-                end=end,
-                gateway=gateway,
-                channel=channel,
-                metric=metric,
-                point=point,
-                physical=physical,
-                asset=asset,
-                output_unit=output_unit,
-                unregistered_source=unregistered_source,
-                buckets=buckets,
+        try:
+            rows = [] if state else _telemetry(
+                tx, unit, start=start, end=end, gateway=gateway, channel=channel, metric=metric,
+                point=point, physical=physical, asset=asset, output_unit=output_unit,
+                unregistered_source=unregistered_source, buckets=buckets,
             )
-        )
+        except FarmError as error:
+            if error.code != "HISTORY_INDEX_UPDATING":
+                raise
+            rows, state = [], "UPDATING"
         if not isinstance(rows, list) or len(rows) > buckets:
             fail("SCREEN_TELEMETRY_TOO_LARGE", "本塘趋势过多，不能截断显示", 422)
         now = scope["scope_checked_at"]
@@ -909,6 +1123,7 @@ def series(
                 "unregistered_source": unregistered_source,
             },
             "module_status": state or ("OK" if values else "NO_DATA"),
+            "complete": state != "UPDATING",
             "sampling": "LAST_OBSERVATION_PER_BUCKET",
             "aggregation_method": "LAST_OBSERVATION_PER_BUCKET",
             "aggregated": False,
@@ -918,4 +1133,4 @@ def series(
             "tdengine_queried": False,
         }
 
-    return service.run(actor, station.organization_id, get)
+    return _run_history_read(service, user, station, revision_id, config, unit_id, get)

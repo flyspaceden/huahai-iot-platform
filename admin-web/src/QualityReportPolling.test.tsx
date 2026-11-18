@@ -88,3 +88,31 @@ it('批次冷列表等待再结批不冒充失败或排队，不快轮询并在�
   const view = render(<QualityReportCenter client={createClient(request)} company="A" options={reportOptions} onOpen={vi.fn()} onPendingChange={vi.fn()} />); await flush(); fireEvent.click(screen.getByRole('button', { name: '批次报告' })); await flush()
   expect(screen.getByText('等待再次结批')).toBeVisible(); expect(screen.queryByText('生成失败')).not.toBeInTheDocument(); expect(screen.queryByText('旧任务失败不作当前结论')).not.toBeInTheDocument(); await advance(3000); expect(batchReads).toBe(1); await advance(27000); expect(batchReads).toBe(2); expect(screen.getByText('第 1 版')).toBeVisible(); await advance(60000); expect(batchReads).toBe(2); expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true); view.unmount(); expect(vi.getTimerCount()).toBe(0)
 })
+
+it.each(['PENDING', 'RUNNING'] as const)('J1处于%s后被J2接替并成功，旧任务回执停止轮询', async initialState => {
+  let writes = 0, jobs = 0
+  const request = vi.fn(async (path: string, method = 'GET') => {
+    if (method === 'POST') { writes++; return { report_id: 'report', job_id: 'j1', status: 'PENDING', replayed: false } }
+    if (path.includes('/quality-report-jobs/')) {
+      expect(path).toContain('/j1')
+      return { job_id: 'j1', report_id: 'report', status: ++jobs === 1 ? initialState : 'FAILED', version: null, error: jobs === 1 ? '将自动重试' : '已有较新资料，本任务已被新任务接替，请查看最新报告' }
+    }
+    if (path.includes('/quality-report-preview?')) return { available: true, counts: { production_records: 0, photos: 0, lab_documents: 0, valid_samples: null }, issues: [], data_cutoff_at: '' }
+    return { items: jobs >= 2 ? [{ ...reportDetail().report, latest_version: 2, pending_update: false, update_state: 'CURRENT', current_job_id: 'j2' }] : [], has_more: false, next_cursor: null }
+  })
+  const view = render(<QualityReportCenter client={createClient(request)} company="A" options={reportOptions} onOpen={vi.fn()} onPendingChange={vi.fn()} />)
+  await flush(); fireEvent.click(screen.getByRole('button', { name: '生成报告' }))
+  fireEvent.change(screen.getByLabelText('生成报告塘口'), { target: { value: 'pond' } })
+  fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-01' } })
+  fireEvent.change(screen.getByLabelText('报告结束日期'), { target: { value: '2026-10-20' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始生成' })); await flush()
+  expect(jobs).toBe(1)
+  await advance(3000)
+  expect(screen.getByText('已有较新资料，本任务已被新任务接替，请查看最新报告')).toBeVisible()
+  expect(screen.getByText('第 2 版')).toBeVisible()
+  expect(jobs).toBe(2)
+  const settled = request.mock.calls.length
+  await advance(15000)
+  expect(request).toHaveBeenCalledTimes(settled); expect(writes).toBe(1)
+  view.unmount(); expect(vi.getTimerCount()).toBe(0)
+})

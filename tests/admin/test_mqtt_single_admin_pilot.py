@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from test_mqtt_admin_postgres import db  # noqa: F401
+from test_mqtt_admin_postgres import mqtt_admin_db as db, mqtt_legacy_db  # noqa: F401
 from test_mqtt_approval_postgres import actor_repo
 from test_mqtt_provision_worker import FakeBroker, connect_worker
 

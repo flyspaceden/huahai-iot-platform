@@ -23,7 +23,11 @@ interface Options { permissions: Access; metric_options: RuleMetricOption[]; uni
 interface Segment { segment_id: string; page_no: number; quote: string; position: number }
 interface Page { import_id: string; page_no: number; page_count: number; segments: Segment[] }
 const states: Record<string, string> = { QUEUED: '等待文字提取', RUNNING: '正在提取文字', READY: '原文已就绪', TEXT_REQUIRED: '缺少文字层', FAILED: '文字提取未完成', CANCELLED: '已取消提取', NEEDS_REVIEW: '待逐条核对', SKIPPED: '已跳过', DRAFT_CREATED: '已生成草稿' }
-const uncertain = (error: unknown) => error instanceof SyntaxError || error instanceof FarmRequestError && (error.status >= 500 || [408, 429].includes(error.status) || /NETWORK|HTTP_2|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(error.reasonCode))
+const errorCode = (error: unknown) => error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
+const uncertain = (error: unknown) => {
+  const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0
+  return error instanceof SyntaxError || status >= 500 || [408, 429].includes(status) || /NETWORK|HTTP_2|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(errorCode(error))
+}
 const validImport = (value: ImportRow) => Boolean(value && typeof value.import_id === 'string' && Number.isInteger(value.version) && states[value.state])
 const invalidReceipt = () => new FarmRequestError('RESPONSE_INVALID', '操作回执未确认，请继续原请求。')
 const str = (value: unknown) => typeof value === 'string' ? value : ''
@@ -154,7 +158,7 @@ function TaskDialog({ client, company, item, cancelling, onClose, onSaved }: { c
       if (!alive.current) return
       if (!validImport(row) || row.import_id !== item.import_id || row.version !== item.version + 1) throw invalidReceipt()
       pending.current = null; setUnknown(false); onSaved()
-    } catch (caught) { if (alive.current) { if (invalidateAlertAccess(caught)) return; setError(farmError(caught)); setUnknown(Boolean(pending.current) && uncertain(caught)); setConflict(caught instanceof FarmRequestError && caught.reasonCode === 'VERSION_CONFLICT'); if (!uncertain(caught)) pending.current = null } }
+    } catch (caught) { if (alive.current) { if (invalidateAlertAccess(caught)) return; setError(farmError(caught)); setUnknown(Boolean(pending.current) && uncertain(caught)); setConflict(errorCode(caught) === 'VERSION_CONFLICT'); if (!uncertain(caught)) pending.current = null } }
     finally { if (alive.current) { setBusy(false); lock.current = false } }
   }
   return <AssetDialog title={cancelling ? '取消文字提取' : '继续文字提取'} closeDisabled={busy || unknown} onClose={() => { if (!busy && !unknown) onClose() }}><div className="alert-rule-editor"><p>{item.title} · 第 {item.version} 版</p><label>操作原因<textarea disabled={busy || unknown || conflict} value={reason} onChange={event => setReason(event.target.value)} /></label>{error && <p role="alert" className="alert-message">{error}</p>}{unknown && <p role="status">结果未确认，请继续原请求。</p>}<div className="alert-editor-actions"><button type="button" className="secondary" disabled={busy || unknown} onClick={onClose}>返回</button><button type="button" className="primary" disabled={busy || conflict} onClick={() => { void save() }}>{unknown ? '继续原请求' : cancelling ? '确认取消' : '继续提取'}</button></div></div></AssetDialog>
@@ -232,7 +236,7 @@ function CandidateDialog({ client, company, candidateId, options, onClose, onCha
       if (!alive.current) return
       if (invalidateAlertAccess(caught)) return
       setError(farmError(caught)); setUnknown(Boolean(pending.current) && uncertain(caught))
-      if (caught instanceof FarmRequestError && caught.reasonCode === 'VERSION_CONFLICT') void client.request<Candidate>(path).then(value => { if (alive.current && value?.candidate_id === candidateId && Number.isInteger(value.version)) setConflict(value) }).catch(failed => { if (alive.current) { invalidateAlertAccess(failed); setError(farmError(failed)) } })
+      if (errorCode(caught) === 'VERSION_CONFLICT') void client.request<Candidate>(path).then(value => { if (alive.current && value?.candidate_id === candidateId && Number.isInteger(value.version)) setConflict(value) }).catch(failed => { if (alive.current) { invalidateAlertAccess(failed); setError(farmError(failed)) } })
       if (!uncertain(caught)) pending.current = null
     } finally { if (alive.current) { setBusy(false); lock.current = false } }
   }

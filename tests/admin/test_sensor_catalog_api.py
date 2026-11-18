@@ -44,6 +44,10 @@ class FakeCatalogRepository:
             "password": "must-not-leak",
         }
 
+    def list_summary(self, organization_id):
+        self.calls.append(("summary", organization_id))
+        return {"published": [], "drafts": [{"draft_id": str(DRAFT_ID), "status": "DRAFT"}]}
+
     def get_draft(self, draft_id):
         self.calls.append(("get_draft", draft_id))
         return self.draft | {"control_key": "must-not-leak"}
@@ -134,6 +138,19 @@ def test_catalog_list_get_and_published_get_require_auth_and_redact_secrets():
     )
     assert version.status_code == 200
     assert repo.calls[-1] == ("get_template", "USR-SS010-TH", 1, str(ORG))
+
+
+def test_catalog_summary_is_opt_in_and_requires_an_organization():
+    client, repo = make_client()
+    assert client.get(TEMPLATE_CATALOG_PATH, params={"summary": "true"}, headers=headers()).status_code == 422
+    result = client.get(
+        TEMPLATE_CATALOG_PATH,
+        params={"summary": "true", "organization_id": str(ORG)},
+        headers=headers(),
+    )
+    assert result.status_code == 200
+    assert result.json()["data"]["drafts"] == [{"draft_id": str(DRAFT_ID), "status": "DRAFT"}]
+    assert repo.calls[-1] == ("summary", ORG)
 
 
 def test_create_draft_requires_write_dependency_and_idempotency_key():

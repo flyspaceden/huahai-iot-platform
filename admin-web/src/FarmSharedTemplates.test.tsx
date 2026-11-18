@@ -16,6 +16,7 @@ it('公司账号不显示共享模板写入口，也不请求平台目录', asyn
 it('平台维护共享模板分组，以原版本发布，不写公司路径', async () => {
   const request = vi.fn(async (path: string, method = 'GET') => path.endsWith('template-access') ? { allowed: true } : method === 'POST' ? { ...version, version: 2 } : path.includes('/versions') ? { items: [version], has_more: false } : { items: [template], has_more: false })
   render(<FarmSharedTemplates client={clientFor(request)} />)
+  fireEvent.click(await screen.findByText('平台共享模板', { exact: true }))
   await screen.findByRole('option', { name: '共享水产 · 版本1' })
   fireEvent.change(screen.getByLabelText('编辑共享模板'), { target: { value: 'shared' } })
   await waitFor(() => expect(screen.getByLabelText('共享模板分组')).toHaveValue('水质'))
@@ -36,6 +37,7 @@ it('空回执锁定原发布内容，同命令重试，不当作成功', async (
     return path.includes('/versions') ? { items: [version], has_more: false } : { items: [template], has_more: false }
   })
   render(<FarmSharedTemplates client={clientFor(request)} />)
+  fireEvent.click(await screen.findByText('平台共享模板', { exact: true }))
   await screen.findByRole('option', { name: '共享水产 · 版本1' })
   fireEvent.change(screen.getByLabelText('编辑共享模板'), { target: { value: 'shared' } })
   await waitFor(() => expect(screen.getByLabelText('共享模板分组')).toHaveValue('水质'))
@@ -43,4 +45,19 @@ it('空回执锁定原发布内容，同命令重试，不当作成功', async (
   fireEvent.click(await screen.findByRole('button', { name: '用原操作重试共享模板保存' }))
   await waitFor(() => expect(writes).toHaveLength(2))
   expect(writes[1]).toEqual(writes[0])
+})
+
+it('平台表单默认收起，展开填写后再次收起不会丢失输入', async () => {
+  const request = vi.fn(async (path: string) => path.endsWith('template-access') ? { allowed: true } : { items: [], has_more: false })
+  render(<FarmSharedTemplates client={clientFor(request)} />)
+  const summary = await screen.findByText('平台共享模板', { exact: true })
+  expect(screen.getByRole('button', { name: '创建共享模板' })).not.toBeVisible()
+  fireEvent.click(summary)
+  expect(screen.getByRole('button', { name: '创建共享模板' })).toBeVisible()
+  fireEvent.change(screen.getByLabelText('共享模板名称'), { target: { value: '现场记录' } })
+  fireEvent.click(summary)
+  expect(screen.getByRole('button', { name: '创建共享模板' })).not.toBeVisible()
+  fireEvent.click(summary)
+  expect(screen.getByLabelText('共享模板名称')).toHaveValue('现场记录')
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/platform/template-access', '/platform/templates?limit=200'])
 })

@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from huahai_iot import remote_monitoring
@@ -35,7 +35,9 @@ from .models import (
     StationStatus,
     SystemRole,
 )
+from .pond_request_context import current_pond_request
 from .security import canonical_json_hash, token_hash, user_agent_hash
+from .sensor_documents import DocumentUploadRequest, validate_upload
 
 API_PREFIX = "/api/iot/admin/v1"
 _IF_MATCH = re.compile(r'^(?:W/)?"?([1-9][0-9]*)"?$')
@@ -144,6 +146,11 @@ class SensorTransition(VersionedRequest):
     target_status: SensorStatus
 
 
+class CalibrationEvidence(StrictRequest):
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=8, max_length=12_000_000)
+
+
 class CalibrationCreate(StrictRequest):
     version_label: str = Field(min_length=1, max_length=64)
     parameters: dict[str, object]
@@ -154,7 +161,9 @@ class CalibrationCreate(StrictRequest):
     source_type: Literal["LAB", "MANUAL", "LEGACY_IMPORT"] = "MANUAL"
     calibration_purpose: Literal["SENSOR_MEASUREMENT", "FEEDER_DURATION_TO_KG"] = "SENSOR_MEASUREMENT"
     quality_status: Literal["VERIFIED", "UNVERIFIED", "REJECTED"] = "UNVERIFIED"
-    evidence_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    evidence_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    channel_instance_id: uuid.UUID | None = None
+    evidence_file: CalibrationEvidence | None = None
 
 
 class ChangeRequestCreate(StrictRequest):
@@ -966,7 +975,7 @@ def install_phase2_routes(
         return gateway, station
 
     @app.get(f"{API_PREFIX}/gateways/{{gateway_code}}")
-    async def gateway_detail(gateway_code: str, request: Request, principal=authenticated_dependency):
+    def gateway_detail(gateway_code: str, request: Request, principal=authenticated_dependency):
         gateway, station = gateway_and_station(gateway_code)
         require_station_scope(request, principal, station)
         return resource_response(request, _gateway_json(gateway), status_code=200, version=gateway.version)
@@ -1142,7 +1151,7 @@ def install_phase2_routes(
         return resource_response(request, _credential_json(result.value), status_code=201)
 
     @app.get(f"{API_PREFIX}/gateways/{{gateway_code}}/credential-versions")
-    async def list_credentials(gateway_code: str, request: Request, principal=authenticated_dependency):
+    def list_credentials(gateway_code: str, request: Request, principal=authenticated_dependency):
         gateway, station = gateway_and_station(gateway_code)
         require_station_scope(request, principal, station)
         return success(
@@ -1241,7 +1250,7 @@ def install_phase2_routes(
         return sensor, gateway, station
 
     @app.get(f"{API_PREFIX}/sensors/{{sensor_code}}")
-    async def sensor_detail(sensor_code: str, request: Request, principal=authenticated_dependency):
+    def sensor_detail(sensor_code: str, request: Request, principal=authenticated_dependency):
         sensor, _gateway, station = sensor_gateway_station(sensor_code)
         require_station_scope(request, principal, station)
         return resource_response(request, _sensor_json(sensor), status_code=200, version=sensor.version)
@@ -1326,32 +1335,69 @@ def install_phase2_routes(
         calibrated_at = aware(payload.calibrated_at, "calibrated_at")
         valid_from = aware(payload.valid_from, "valid_from")
         due_at = aware(payload.due_at, "due_at") if payload.due_at else None
-        body = stable_body(payload)
+        body = payload.model_dump(mode="json", exclude={"channel_instance_id", "evidence_file"})
+        pond = current_pond_request.get()
+        evidence = None
+        if payload.channel_instance_id or payload.evidence_file:
+            if not (pond and payload.channel_instance_id and payload.evidence_file
+                    and hasattr(repo, "create_bound_calibration_request")):
+                raise api_error(422, "CALIBRATION_REQUEST_INVALID", "请选择实装通道并上传标定原件。")
+            if (payload.calibration_purpose != "SENSOR_MEASUREMENT" or due_at is None
+                    or calibrated_at > clock() or not calibrated_at <= valid_from < due_at
+                    or due_at <= clock() or payload.source_type == "LEGACY_IMPORT"):
+                raise api_error(422, "CALIBRATION_REQUEST_INVALID", "请核对实际标定时间、有效期和资料来源。")
+            try:
+                evidence = validate_upload(DocumentUploadRequest(
+                    organization_id=station.organization_id,
+                    template_id="calibration",
+                    **payload.evidence_file.model_dump(),
+                ))
+            except ValueError as error:
+                raise api_error(422, "CALIBRATION_EVIDENCE_INVALID", "请上传清晰的 PNG 或 JPG 标定原件。") from error
+            if evidence.state != "READY":
+                raise api_error(422, "CALIBRATION_EVIDENCE_INVALID", "请上传 PNG 或 JPG 标定原件。")
+            body.update(evidence_hash=evidence.sha256, quality_status="VERIFIED")
+        elif not payload.evidence_hash:
+            raise api_error(422, "CALIBRATION_EVIDENCE_INVALID", "缺少标定证据。")
         if getattr(repo, "capabilities", {}).get("phase2.calibration_maker_checker", False):
             expires_at = clock() + timedelta(hours=1)
-            result = run_write(
+            command_body = {"sensor_code": sensor.sensor_code, **body}
+            if evidence is not None:
+                command_body.update(
+                    unit_id=pond.unit_id,
+                    channel_instance_id=str(payload.channel_instance_id),
+                    filename=evidence.request.filename,
+                    media_type=evidence.media_type,
+                )
+            write_command = command(
                 request,
                 principal,
-                "sensor.calibrate.request",
-                lambda: repo.create_change_request(
+                route_key="sensor.calibrate.request",
+                body=command_body,
+                success_reason="SENSOR_CALIBRATION_CHANGE_REQUEST_CREATED",
+                organization_id=station.organization_id,
+                station_id=station.station_id,
+                target_hint=sensor.sensor_code,
+                idempotent=True,
+            )
+            def create_request():
+                if evidence is not None:
+                    return repo.create_bound_calibration_request(
+                        sensor.sensor_id, pond.unit_id, payload.channel_instance_id,
+                        sensor.version, body, expires_at, write_command, evidence,
+                    )
+                return repo.create_change_request(
                     action="sensor.calibrate",
                     object_type="sensor",
                     object_id=sensor.sensor_code,
                     base_version=sensor.version,
                     payload=body,
                     expires_at=expires_at,
-                    command=command(
-                        request,
-                        principal,
-                        route_key="sensor.calibrate.request",
-                        body={"sensor_code": sensor.sensor_code, **body},
-                        success_reason="SENSOR_CALIBRATION_CHANGE_REQUEST_CREATED",
-                        organization_id=station.organization_id,
-                        station_id=station.station_id,
-                        target_hint=sensor.sensor_code,
-                        idempotent=True,
-                    ),
-                ),
+                    command=write_command,
+                )
+
+            result = run_write(
+                request, principal, "sensor.calibrate.request", create_request,
                 organization_id=station.organization_id,
                 station_id=station.station_id,
                 target_hint=sensor.sensor_code,
@@ -1394,8 +1440,26 @@ def install_phase2_routes(
         )
         return resource_response(request, _calibration_json(result.value), status_code=201)
 
+    @app.get(f"{API_PREFIX}/sensors/{{sensor_code}}/calibration-targets")
+    def calibration_targets(sensor_code: str, request: Request, principal=authenticated_dependency):
+        sensor, _gateway, station = sensor_gateway_station(sensor_code)
+        require_roles(
+            request, principal, {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN},
+            action="sensor.calibrate", organization_id=station.organization_id, station_id=station.station_id,
+        )
+        require_station_scope(request, principal, station)
+        pond = current_pond_request.get()
+        if not pond or not hasattr(repo, "calibration_targets"):
+            return success(request, [])
+        try:
+            return success(request, repo.calibration_targets(
+                sensor.sensor_id, pond.unit_id, station.organization_id, station.station_id,
+            ))
+        except MetadataRepositoryError as error:
+            fail(error)
+
     @app.get(f"{API_PREFIX}/sensors/{{sensor_code}}/calibrations")
-    async def list_calibrations(
+    def list_calibrations(
         sensor_code: str,
         request: Request,
         principal=authenticated_dependency,
@@ -1465,7 +1529,7 @@ def install_phase2_routes(
         return resource_response(request, _sensor_json(item), status_code=200, version=item.version)
 
     @app.get(f"{API_PREFIX}/metrics")
-    async def list_metrics(
+    def list_metrics(
         request: Request,
         _principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),
@@ -1487,7 +1551,7 @@ def install_phase2_routes(
         )
 
     @app.get(f"{API_PREFIX}/change-requests")
-    async def list_change_requests_route(
+    def list_change_requests_route(
         request: Request,
         principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),
@@ -1607,10 +1671,19 @@ def install_phase2_routes(
         item = result.value
         return resource_response(request, _change_request_json(item), status_code=201, version=item.version)
 
-    def request_with_scope(request_id: str):
+    def request_with_scope(request_id: str, request: Request):
         item = repo.get_change_request(request_id)
+        if request.url.path.rsplit("/", 1)[-1] in {"calibration-submit", "calibration-reviews", "calibration-apply"} and (
+            item is None or item.action != "sensor.calibrate"
+        ):
+            raise api_error(404, "RESOURCE_NOT_FOUND", "找不到标定申请。")
         if item is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
+        if item.action == "sensor.calibrate" and item.payload.get("parameters", {}).get("calibration_archive") is True:
+            try:
+                repo.calibration_evidence(request_id, include_content=False)
+            except MetadataRepositoryError as error:
+                fail(error)
         if item.object_type == "admin_user" and item.action == "iam.role.assign":
             return item, None
         station = repo.get_station(item.station_id)
@@ -1627,17 +1700,34 @@ def install_phase2_routes(
             raise api_error(403, "SCOPE_FORBIDDEN", "The request is outside the assigned scope.")
 
     @app.get(f"{API_PREFIX}/change-requests/{{request_id}}")
-    async def change_request_detail(request_id: str, request: Request, principal=authenticated_dependency):
-        item, station = request_with_scope(request_id)
+    def change_request_detail(request_id: str, request: Request, principal=authenticated_dependency):
+        item, station = request_with_scope(request_id, request)
         if station is not None:
             require_station_scope(request, principal, station)
         else:
             require_iam_request_scope(item, principal)
         return resource_response(request, _change_request_json(item), status_code=200, version=item.version)
 
+    @app.get(f"{API_PREFIX}/change-requests/{{request_id}}/calibration-evidence")
+    def calibration_evidence(request_id: uuid.UUID, _principal=authenticated_dependency):
+        if not hasattr(repo, "calibration_evidence"):
+            raise api_error(404, "RESOURCE_NOT_FOUND", "找不到标定原件。")
+        try:
+            original = repo.calibration_evidence(request_id)
+        except MetadataRepositoryError as error:
+            fail(error)
+        extension = "png" if original["media_type"] == "image/png" else "jpg"
+        return Response(
+            base64.b64decode(original["content_base64"]),
+            media_type=original["media_type"],
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                     "Content-Disposition": f'attachment; filename="calibration.{extension}"'},
+        )
+
     @app.post(f"{API_PREFIX}/change-requests/{{request_id}}/submit")
+    @app.post(f"{API_PREFIX}/change-requests/{{request_id}}/calibration-submit")
     async def submit_change_request_route(request_id: str, request: Request, principal=write_dependency):
-        item, station = request_with_scope(request_id)
+        item, station = request_with_scope(request_id, request)
         if station is not None:
             require_station_scope(request, principal, station)
         else:
@@ -1691,13 +1781,14 @@ def install_phase2_routes(
         )
 
     @app.post(f"{API_PREFIX}/change-requests/{{request_id}}/reviews")
+    @app.post(f"{API_PREFIX}/change-requests/{{request_id}}/calibration-reviews")
     async def review_change_request_route(
         request_id: str,
         request: Request,
         payload: ChangeReview,
         principal=write_dependency,
     ):
-        item, station = request_with_scope(request_id)
+        item, station = request_with_scope(request_id, request)
         require_roles(
             request,
             principal,
@@ -1772,7 +1863,7 @@ def install_phase2_routes(
         expected_action: str | None,
         expected_object_id: str | None,
     ):
-        item, station = request_with_scope(request_id)
+        item, station = request_with_scope(request_id, request)
         require_roles(
             request,
             principal,
@@ -1872,6 +1963,7 @@ def install_phase2_routes(
         )
 
     @app.post(f"{API_PREFIX}/change-requests/{{request_id}}/apply")
+    @app.post(f"{API_PREFIX}/change-requests/{{request_id}}/calibration-apply")
     async def apply_change_request_route(
         request_id: str,
         request: Request,

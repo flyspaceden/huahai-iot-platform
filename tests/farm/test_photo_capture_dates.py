@@ -395,7 +395,8 @@ def test_unique_frozen_geometry_can_confirm_base_before_a_cycle_exists(scene):
         "2026-10-15T16:30:00Z", latitude=30.001, longitude=120.001, coordinate_system="WGS84", accuracy_m="1"
     )
     first = clients[0].get(base + "/photos/" + pid).json()["data"]
-    assert first["assignment_state"] == "UNASSIGNED" and first["cycle_id"] is None
+    assert first["assignment_state"] == "UNIT_ONLY" and first["cycle_id"] is None
+    assert first["unit_id"] == u
     assert first["capture_date_station_id"] == ids["a"] and first["capture_local_date"] == "2026-10-16"
     changed = clients[0].put(
         base + "/stations/" + ids["a"] + "/settings",
@@ -418,7 +419,8 @@ def test_unique_frozen_geometry_can_confirm_base_before_a_cycle_exists(scene):
         },
     )
     final = clients[0].get(base + "/photos/" + pid).json()["data"]
-    assert final["assignment_state"] == "UNIT_CYCLE" and final["unit_id"] == u
+    assert final["assignment_state"] == "UNIT_ONLY" and final["unit_id"] == u
+    assert final["cycle_id"] is None and final["current_assignment_id"] == first["current_assignment_id"]
     assert final["time_zone"] == "Asia/Shanghai" and final["capture_local_date"] == "2026-10-16"
     assert final["date_version"] == first["date_version"]
 

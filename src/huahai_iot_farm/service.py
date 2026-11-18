@@ -309,7 +309,12 @@ station_id=ANY(%s::uuid[])""",
         if paginated:
             if kind == "templates":
                 return tx.page(query, [tx.org, *params], id_key="template_id")
-            return tx.page(query, [tx.org, *params])
+            rows = tx.page(query, [tx.org, *params])
+            if kind == "units":
+                from .unit_profiles import with_code_aliases
+
+                return with_code_aliases(tx, rows)
+            return rows
         rows = tx.all(query + " LIMIT 10001", [tx.org, *params])
         if len(rows) > 10000:
             fail("DIRECTORY_TOO_LARGE", "授权目录超过快照上限，请使用分页目录缩小范围", 422)
@@ -364,7 +369,16 @@ station_id=ANY(%s::uuid[])""",
             "feed_lots": "feed_lots",
             "templates": "form_templates",
         }[kind]
-        return tx.command(f"create:{kind}", body, lambda: tx.insert(table, values))
+        def apply():
+            if kind == "units" and body.unit_type == "POND" and body.code is not None:
+                from .pond_map_service import recognition_code
+
+                values["code"] = recognition_code(body.code)
+                if not values["code"]:
+                    fail("VALIDATION_FAILED", "请填写有效塘号，#仅表示号", 422)
+            return tx.insert(table, values)
+
+        return tx.command(f"create:{kind}", body, apply)
 
     def workspace(self, tx, unit_id):
         unit = tx.resource("unit", unit_id)
@@ -418,7 +432,11 @@ r.operation<>'VOID' """,
         return tx.all(
             """SELECT r.business_date,e.event_type,l.direction,count(DISTINCT r.revision_id) AS
 event_count,
-            sum(l.count_value) AS count,sum(l.weight_kg) AS weight_kg,
+            CASE WHEN count(l.count_value)=count(*) THEN sum(l.count_value) END AS count,
+            CASE WHEN count(l.weight_kg)=count(*) THEN sum(l.weight_kg) END AS weight_kg,
+            sum(l.count_value) AS known_count,sum(l.weight_kg) AS known_weight_kg,
+            count(l.count_value)=count(*) AS count_is_complete,
+            count(l.weight_kg)=count(*) AS weight_is_complete,
             CASE WHEN e.event_type='FEED' THEN (SELECT sum(u.quantity_kg) FROM
 farm.material_uses u JOIN farm.record_revisions ur USING(revision_id)
              JOIN farm.business_records ub ON ub.current_revision_id=ur.revision_id
@@ -436,11 +454,15 @@ DESC,e.event_type""",
             (unit_id, tx.org, unit_id),
         )
 
-    def record_detail(self, tx, record_id):
-        record = tx.record(record_id)
-        revision = tx.one(
-            "SELECT * FROM farm.record_revisions WHERE revision_id=%s", (record["current_revision_id"],)
-        )
+    def record_detail(self, tx, record_id, revision_id=None):
+        historical = revision_id is not None
+        if historical:
+            record, revision = tx.record_revision(record_id, revision_id)
+        else:
+            record = tx.record(record_id)
+            revision = tx.one(
+                "SELECT * FROM farm.record_revisions WHERE revision_id=%s", (record["current_revision_id"],)
+            )
         author = tx.one(
             "SELECT display_name FROM farm.business_users WHERE user_id=%s", (record["original_author_id"],)
         )
@@ -479,14 +501,14 @@ reviewed_at DESC""",
         detail = {
             "record": record,
             "current_revision": revision,
-            "revision": record["current_version"],
+            "revision": revision["revision_no"] if historical else record["current_version"],
             "review_status": reviews[0]["decision"]
             if reviews
             else "PENDING"
             if revision["review_requirement"] == "REQUIRED"
             else revision["review_requirement"],
             "reviews": reviews,
-            "allowed_actions": allowed,
+            "allowed_actions": [] if historical else allowed,
             "production_lines": tx.all(
                 """SELECT l.*,u.name AS unit_name,g.name AS frozen_group_name FROM farm.production_record_locations l
                 LEFT JOIN farm.production_units u ON u.unit_id=l.unit_id AND u.organization_id=l.organization_id
@@ -499,8 +521,9 @@ reviewed_at DESC""",
                 WHERE l.revision_id=%s""", (revision["revision_id"],)
             ),
             "discrepancies": tx.all(
-                "SELECT * FROM farm.record_discrepancies WHERE organization_id=%s AND record_id=%s",
-                (tx.org, record_id),
+                "SELECT * FROM farm.record_discrepancies WHERE organization_id=%s AND record_id=%s"
+                + (" AND revision_id=%s" if historical else ""),
+                (tx.org, record_id, revision["revision_id"]) if historical else (tx.org, record_id),
             ),
             "media": tx.all(
                 "SELECT asset_id,purpose,position FROM farm.record_media_links WHERE revision_id=%s",
@@ -508,7 +531,11 @@ reviewed_at DESC""",
             ),
         }
         detail.update(formulas.read_snapshot(tx, revision["revision_id"]))
-        detail["payload"] = self.original_payload(tx, record) if record["operation"] != "VOID" else None
+        if historical:
+            detail["is_historical"] = True
+        detail["payload"] = self.original_payload(
+            tx, {**record, "current_revision_id": revision["revision_id"]}
+        ) if revision["operation"] != "VOID" else None
         if record["record_kind"] == "ALLOCATION":
             allocation = tx.one(
                 """SELECT a.*,u.name AS unit_name,u.station_id,g.name AS from_group_name,
@@ -520,7 +547,7 @@ reviewed_at DESC""",
                 JOIN farm.feed_lots l ON l.lot_id=a.lot_id AND l.organization_id=a.organization_id
                 JOIN farm.feed_products p ON p.product_id=l.product_id AND p.organization_id=l.organization_id
                 WHERE a.organization_id=%s AND a.revision_id=%s""",
-                (tx.org, record["current_revision_id"]),
+                (tx.org, revision["revision_id"]),
             )
             if allocation:
                 detail["allocation"] = {
@@ -690,7 +717,7 @@ reviewed_at DESC""",
             tx.require("photos.void" if old["record_kind"] == "PHOTO" else "records.void")
             if old["current_version"] != body.expected_version or old["operation"] == "VOID":
                 fail("VERSION_CONFLICT", "记录版本已变化", 409)
-            if old["record_kind"] == "TRANSFER":
+            if old["record_kind"] in {"STOCK", "TRANSFER"}:
                 tx.execute(
                     "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-production:{tx.org}",),
                 )
@@ -717,7 +744,7 @@ reviewed_at DESC""",
             if old["record_kind"] == "TRANSFER":
                 from . import cycle_lifecycle
 
-                lifecycle_cycles = cycle_lifecycle.reconcile_removed_transfer_cycles(tx, record_id, revision)
+                lifecycle_cycles = cycle_lifecycle.reconcile_removed_opening_cycles(tx, record_id, revision)
             issue_lines = (
                 {
                     r["line_id"]

@@ -31,3 +31,78 @@ it('pages physical readings, preserves small values and hides invalidated measur
   expect(screen.getByText('2 / 2')).toBeVisible()
   expect(screen.queryByText('0.000123')).not.toBeInTheDocument()
 })
+
+const runningHealth = { evaluation_state:'RUNNING' as const,last_evaluated_at:'2026-11-08T01:23:14Z',monitored_units:1,units_without_sensors:0,unknown_sensor_units:0,unconfigured_units:0,stale_units:0,rule_count:1,started_rule_count:1,pending_rule_count:0,unknown_rule_count:0,standard_incomplete_units:0,standard_conflict_units:0 }
+const actualUnconfiguredHealth = { evaluation_state:'NOT_STARTED' as const,last_evaluated_at:null,monitored_units:0,units_without_sensors:0,unknown_sensor_units:1,unconfigured_units:1,stale_units:0,rule_count:0,started_rule_count:0,pending_rule_count:0,unknown_rule_count:0,standard_incomplete_units:1,standard_conflict_units:0 }
+const noOtherAlerts = {items:[],available:true,message:'',hasMore:false}
+it('真实未设置且未启动的health不能显示绿色持续监测',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getAllByText('预警未设置').length).toBeGreaterThan(0)
+ expect(screen.queryByText('持续监测')).not.toBeInTheDocument()
+})
+it('配置和覆盖齐全、正常运行且无告警时才显示持续监测',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={runningHealth} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','quiet')
+ expect(screen.getByText('持续监测')).toBeVisible()
+})
+it.each([
+ [{...runningHealth,evaluation_state:'NOT_STARTED' as const},'监测未启动'],
+ [{...runningHealth,evaluation_state:'STALE' as const},'监测中断'],
+ [{...runningHealth,standard_incomplete_units:1},'标准未齐'],
+ [{...runningHealth,standard_conflict_units:1},'标准冲突'],
+ [{...runningHealth,stale_units:1},'数据中断'],
+ [{...runningHealth,units_without_sensors:1},'探头未接入'],
+ [{...runningHealth,unknown_sensor_units:1},'探头状态待核验'],
+ [{...runningHealth,unknown_rule_count:1},'预警依据不足'],
+ [{...runningHealth,pending_rule_count:1},'部分监测未启动'],
+ [{...runningHealth,last_evaluated_at:null},'监测状态待核验'],
+ [{...runningHealth,evaluation_state:'UNKNOWN' as typeof runningHealth.evaluation_state},'监测状态待核验'],
+ [{...runningHealth,standard_incomplete_units:undefined},'监测覆盖待核验'],
+ [null,'监测状态待核验'],
+])('异常或未知的health保留非正常状态 %s', (pondHealth,label)=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={pondHealth} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getAllByText(label).length).toBeGreaterThan(0)
+ expect(screen.queryByText('持续监测')).not.toBeInTheDocument()
+})
+it('本塘已有紧急预警时健康状态不佳也不降低红色优先级',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[{alert_id:'a',title:'溶氧偏低',severity:'CRITICAL'}],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','critical')
+ expect(screen.getByText('优先关注')).toBeVisible()
+ expect(screen.getByText('预警未设置')).toBeVisible()
+ expect(screen.getByRole('heading',{name:'溶氧偏低'})).toBeVisible()
+})
+it('其他塘紧急保持红色，不因本塘监测尚未启动而遗漏',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={{...noOtherAlerts,items:[{alert_id:'b',pond_name:'35号塘',title:'缺氧',severity:'CRITICAL'}]}} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','critical')
+ expect(screen.getByRole('heading',{name:'35号塘 · 缺氧'})).toBeVisible()
+})
+it('旧非塘口大屏没有health合同仍保留原显示逻辑',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','quiet')
+ expect(screen.getByText('持续监测')).toBeVisible()
+})
+
+it('塘口预警模块状态未知，即使health运行中也不标正常',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'UNKNOWN'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={runningHealth} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.queryByText('持续监测')).not.toBeInTheDocument()
+ expect(screen.getByLabelText('本塘预警数量')).toHaveTextContent('—')
+})
+
+it('按实际探头筛选同名指标，换探头重置分页并保留采样来源', () => {
+ const observations = Array.from({length:8},(_,i)=>({gateway_id:'g',channel_id:String(i),metric_code:i,value:100+i,quality:'GOOD',observed_at:new Date().toISOString()}))
+ const channels = observations.map((row,i)=>({gateway_id:'g',channel_id:row.channel_id,asset_id:i<7?'a':'b',bus_id:'rs485-1',modbus_address:i<7?4:20,name:'水温',point_name:'东侧'}))
+ const {rerender}=render(<ScreenSensorOverview observations={observations} channels={channels} metrics={[]} message="暂无数据" onDetails={vi.fn()}/> )
+ const select=screen.getByRole('combobox',{name:'按探头筛选'})
+ expect(select.querySelectorAll('option')).toHaveLength(3)
+ fireEvent.click(screen.getByRole('button',{name:'下一组传感器'}))
+ fireEvent.change(select,{target:{value:JSON.stringify(['g','b'])}})
+ expect(screen.getByText('1 项读数')).toBeVisible()
+ expect(screen.getByText('水温（地址20）')).toBeVisible()
+ expect(screen.queryByText('水温（地址4）')).not.toBeInTheDocument()
+ rerender(<ScreenSensorOverview observations={observations.slice(0,7)} channels={channels.slice(0,7)} metrics={[]} message="暂无数据" onDetails={vi.fn()}/> )
+ expect(select).toHaveValue('')
+ expect(screen.getByText('7 项读数')).toBeVisible()
+})

@@ -9,6 +9,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from huahai_iot.metric_catalog import legacy_snapshot
 from test_mqtt_admin_postgres import actor_repo, db  # noqa: F401
 
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
@@ -309,6 +310,7 @@ def test_real_db_worker_uses_explicit_test_only_provider_and_stores_draft_proven
         SensorDocumentWorkerRepository(service_connection),
         provider=TestOnlyProvider(),
         worker_id="test-only-worker",
+        metric_catalog_loader=legacy_snapshot,
     ).run_once()
     assert result["status"] == "SUCCEEDED"
     assert result["draft_payload"]["source_ref"].startswith("sensor-document:")
@@ -353,6 +355,7 @@ def test_dedicated_service_worker_claims_content_and_completes_without_admin_ses
         service,
         provider=TestOnlyProvider(),
         worker_id="service-worker",
+        metric_catalog_loader=legacy_snapshot,
     ).run_once()
     assert result["status"] == "SUCCEEDED"
     assert result["draft_id"] is None

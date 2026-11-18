@@ -147,6 +147,11 @@ class ExplanationTx(Tx):
         self.location_reads = 0
 
     def one(self, sql, params=()):
+        if "FROM farm.pond_alert_mutes" in sql:
+            assert tuple(params) == (
+                ORG, self.event["event_id"], self.actor, self.event["notification_generation"],
+            )
+            return {"exists": True} if getattr(self, "has_personal_mute", False) else None
         assert "WHERE organization_id=%s AND event_id=%s AND NOT test_only" in sql
         if (self.event["organization_id"], self.event["event_id"]) != tuple(params):
             return None
@@ -177,6 +182,16 @@ def test_explanation_uses_full_authorized_location_scope_and_frozen_event(bases,
     assert value["base_name"] == "事件当时基地"
     assert tx.event == before and not tx.writes
     assert not {"organization_id", "test_only"} & value.keys()
+
+
+@pytest.mark.parametrize("muted", [True, False])
+def test_explanation_exposes_only_viewers_mute_for_this_event_generation(muted):
+    tx = ExplanationTx()
+    tx.event["notification_generation"] = 2
+    tx.has_personal_mute = muted
+    value = c.explanation(tx, tx.event["event_id"])
+    assert value["notification_generation"] == 2 and value["muted"] is muted
+    assert not tx.writes
 
 
 @pytest.mark.parametrize("denied", ["function", "unit", "company", "test_only"])
@@ -296,7 +311,7 @@ def test_isolated_simulation_replays_fact_times_without_formal_side_effects(tx, 
         }
         for i in range(2)
     ]
-    monkeypatch.setattr(c, "observations", lambda *args: (rows, False))
+    monkeypatch.setattr(c, "live_observations", lambda *args: (rows, False))
     result = c.create_simulation(
         tx,
         c.SimulationCreate(
@@ -662,3 +677,36 @@ def test_explicit_confirm_permission_uses_existing_revision_chain_without_author
     assert receipt["review_status"] == "NONE"
     with pytest.raises(FarmError):
         c.require(tx, "iot.alert_baselines.edit")
+
+
+@pytest.mark.parametrize("risk_code", ["AMMONIA", "NITRITE", "NUTRIENTS"])
+def test_nutrient_draft_hypothesis_uses_shared_simulation_without_live_side_effects(tx, monkeypatch, risk_code):
+    from huahai_iot_farm import nutrient_risk
+
+    tx.codes.add("iot.telemetry.read")
+    value = next(t["definition"] for t in nutrient_risk.templates() if t["code"] == risk_code)
+    value.update(unit_ids=[str(UNIT)], risk_basis="仅合成历史试算", sustain_seconds=60,
+                 recovery_seconds=60, stale_after_seconds=120)
+    value["condition"]["alignment_seconds"] = 30
+    rows = []
+    for leaf in value["condition"]["conditions"]:
+        code = leaf["metric_code"]
+        leaf["value"] = "8" if code == 41202 else "25"
+        if leaf["statistic"] != "LATEST":
+            leaf.update(value="2", window_seconds=300, minimum_samples=5, max_gap_seconds=60,
+                        minimum_coverage_percent="80")
+        for offset in range(0, 721, 60):
+            number = ("8.5" if code == 41202 else "28") if risk_code == "AMMONIA" else "1" if risk_code == "NITRITE" else "6" if offset % 120 else "3"
+            rows.append({"unit_id": UNIT, "metric_code": code, "value_text": number,
+                         "observed_at": (NOW + timedelta(seconds=offset)).isoformat(),
+                         "quality": "GOOD", "calibration_state": "VERIFIED", "source_type": "DEVICE",
+                         "current_source": True, "source": "WATER", "point_id": "p", "channel_id": str(code)})
+    monkeypatch.setattr(c, "live_observations", lambda *args: (rows, False))
+    result = c.create_simulation(tx, c.SimulationCreate(
+        client_command_id=uuid4(), definition=value, unit_ids=[UNIT], start_at=NOW,
+        end_at=NOW + timedelta(seconds=721), mode="CURRENT_HYPOTHESIS", reason="合成风险草稿试算"))
+    report = result["report"]
+    assert report["units"][0]["result"]["risk_assessment"]["nature"] == "INDIRECT_RISK"
+    assert any(segment["action"] == "OPEN" for segment in report["units"][0]["segments"])
+    assert report["formal_events_written"] == report["outbox_written"] == 0
+    assert [table for table, _ in tx.writes] == ["alert_simulations"]

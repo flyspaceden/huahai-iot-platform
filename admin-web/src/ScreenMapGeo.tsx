@@ -18,6 +18,7 @@ export type MappedStation = {
   data_truth?: string
   slug?: string
   published_revision_id?: string | null
+  screen_status?: string // 大屏配置状态，独立于基地档案状态。
 }
 
 type Point = [number, number]

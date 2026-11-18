@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 
+beforeEach(() => window.history.replaceState(null, '', '/'))
+
 async function signIn(loginName = 'reviewer') {
   fireEvent.change(screen.getByLabelText('登录名'), { target: { value: loginName } })
   fireEvent.click(screen.getByRole('button', { name: '继续验证' }))
@@ -14,10 +16,10 @@ describe('管理后台演示', () => {
   it('保留真实养殖配置入口并在演示模式下阻止写入', async () => {
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '真实养殖配置' }))
-    expect(await screen.findByRole('heading', { name: '真实养殖配置' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '补充配置草稿' }))
+    expect(await screen.findByRole('heading', { name: '补充配置草稿' })).toBeInTheDocument()
     expect(screen.getByText('基地或管理接口不可用。')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '新建养殖草稿' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新增补充草稿' })).not.toBeInTheDocument()
   })
 
   it('完成 MFA 演示并始终标记测试数据', async () => {
@@ -26,6 +28,8 @@ describe('管理后台演示', () => {
     await signIn()
     expect(screen.getAllByText(/测试生成数据/).length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { name: '武汉水产养殖基地' })).toBeInTheDocument()
+    expect(document.querySelector('.fact-strip button:nth-child(3) strong')).toHaveTextContent('2')
+    expect(screen.getByText('2 个申请待审核')).toBeVisible()
   })
 
   it('仅将已批准的计划准备为未下发草案', async () => {
@@ -78,7 +82,7 @@ describe('管理后台演示', () => {
     render(<App />)
     await signIn()
     fireEvent.click(screen.getByRole('button', { name: '传感器' }))
-    fireEvent.click(screen.getByRole('tab', { name: '旧版档案' }))
+    fireEvent.click(await screen.findByRole('tab', { name: '旧版档案' }))
     expect(await screen.findByText('41206 · mg/L')).toBeInTheDocument()
     expect(screen.getByText('41201 · °C')).toBeInTheDocument()
     expect(screen.getByText('41202 · —')).toBeInTheDocument()

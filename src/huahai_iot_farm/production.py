@@ -23,14 +23,24 @@ def effective_links(tx, cycle_id, when=None):
 
 def cycle_for(
     tx, cycle_id, unit_id, when, record_id, create=False, close_correction=False, opening_correction=False,
-    transfer_revision=None,
+    opening_revision=None, opening_kind="TRANSFER",
 ):
-    if transfer_revision is not None:
-        restored = cycle_lifecycle.restore_transfer_cycle(
-            tx, cycle_id, unit_id, when, record_id, transfer_revision,
+    if opening_revision is not None:
+        restored = cycle_lifecycle.restore_opening_cycle(
+            tx, cycle_id, unit_id, when, record_id, opening_revision, kind=opening_kind,
         )
         if restored is not None:
             return restored
+    if opening_correction and not cycle_id and unit_id:
+        own = tx.all(
+            """SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s
+            AND open_record_id=%s AND state<>'VOIDED' ORDER BY cycle_id FOR UPDATE""",
+            (tx.org, unit_id, record_id),
+        )
+        if len(own) > 1:
+            fail("VERSION_CONFLICT", "原始轮次不唯一，请指定并核对塘期", 409)
+        if own:
+            cycle_id = own[0]["cycle_id"]
     if cycle_id:
         found = tx.one(
             "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND cycle_id=%s FOR UPDATE",
@@ -265,16 +275,24 @@ def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only
     tx.require("production." + body.event_type.lower())
     tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-production:{tx.org}",))
     record_id = old["record_id"] if old else body.record_id or uuid4()
+    if old and old["record_kind"] != body.event_type:
+        fail("VALIDATION_FAILED", "不能改变记录类型", 422)
     template = validate_template(tx, body)
     primary_id = body.source.cycle_id if body.source else body.cycle_id
     primary_unit = body.source.unit_id if body.source else body.unit_id
-    if old and body.event_type == "STOCK" and not primary_id:
+    correcting_stock = old and body.event_type == "STOCK"
+    if correcting_stock:
         original_event = tx.one(
             "SELECT primary_cycle_id FROM farm.production_events WHERE revision_id=%s",
             (old["current_revision_id"],),
         )
-        primary_id = original_event["primary_cycle_id"] if original_event else None
-    if body.event_type == "OBSERVATION":
+        primary = tx.cycle(original_event["primary_cycle_id"], True)
+        if primary_id is None or str(primary_id) == str(primary["cycle_id"]):
+            # 改塘时丢弃表单沿用的旧轮次；未改塘则保留原轮，避免重新匹配历史。
+            primary_id = None if primary_unit and primary_unit != primary["unit_id"] else primary["cycle_id"]
+        if primary_unit and tx.resource("unit", primary_unit)["station_id"] != primary["station_id"]:
+            fail("CROSS_STATION_TRANSFER_NOT_SUPPORTED", "放养更正仅支持同一基地", 422)
+    elif body.event_type == "OBSERVATION":
         primary = observation_context(tx, primary_id, primary_unit, body.occurred_at, record_id, old)
     else:
         primary = cycle_for(
@@ -287,10 +305,7 @@ def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only
             close_correction=bool(
                 old and old["record_kind"] == "CLOSE_CYCLE" and body.event_type == "CLOSE_CYCLE"
             ),
-            opening_correction=bool(old and old["record_kind"] == "STOCK" and body.event_type == "STOCK"),
         )
-    if old and old["record_kind"] != body.event_type:
-        fail("VALIDATION_FAILED", "不能改变记录类型", 422)
     previous_batches = (
         {
             r["batch_id"]
@@ -334,6 +349,14 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
         reason=reason,
         station_id=primary["station_id"],
     )
+    if correcting_stock:
+        original_station = primary["station_id"]
+        primary = cycle_for(
+            tx, primary_id, primary_unit, body.occurred_at, record_id, True,
+            opening_correction=True, opening_revision=revision, opening_kind="STOCK",
+        )
+        if primary["station_id"] != original_station:
+            fail("CROSS_STATION_TRANSFER_NOT_SUPPORTED", "放养更正仅支持同一基地", 422)
     rid = revision["revision_id"]
     apply_reversals(tx, revision)
     tx.insert(
@@ -494,12 +517,15 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
         for dest in body.destinations:
             target = cycle_for(
                 tx, dest.cycle_id, dest.unit_id, body.occurred_at, record_id, True,
-                **({"transfer_revision": revision} if old and old["record_kind"] == "TRANSFER" else {}),
+                opening_correction=bool(old),
+                **({"opening_revision": revision} if old and old["record_kind"] == "TRANSFER" else {}),
             )
             if target["station_id"] != primary["station_id"]:
                 fail("CROSS_STATION_TRANSFER_NOT_SUPPORTED", "转塘仅支持同一基地", 422)
             if target["cycle_id"] == primary["cycle_id"]:
                 fail("VALIDATION_FAILED", "源塘期不能等于目标塘期", 422)
+            if old:
+                change_cycle_start(tx, target, revision, body.occurred_at)
             target_line = add_line(target, "IN", dest.count, dest.weight_kg, dest.measurement_basis)
             tx.insert(
                 "lineage_edges",
@@ -577,8 +603,10 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             },
         )
     response = tx.finish(record_id, revision)
-    if old and old["record_kind"] == "TRANSFER":
-        touched_cycles.update(cycle_lifecycle.reconcile_removed_transfer_cycles(tx, record_id, revision))
+    if old and old["record_kind"] in {"STOCK", "TRANSFER"}:
+        touched_cycles.update(cycle_lifecycle.reconcile_removed_opening_cycles(
+            tx, record_id, revision, kind=old["record_kind"],
+        ))
     if body.event_type == "STOCK" and old and previous:
         change_cycle_start(tx, primary, revision, body.occurred_at)
         tx.execute(
@@ -621,7 +649,7 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
     if dates_changed or body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
         from .media import retry_auto_archive
 
-        retry_auto_archive(tx, touched_cycles if old and old["record_kind"] == "TRANSFER" else ())
+        retry_auto_archive(tx, touched_cycles if old and old["record_kind"] in {"STOCK", "TRANSFER"} else ())
     cycle_lifecycle.flush(tx, revision)
     response["discrepancies"] = tx.all("SELECT * FROM farm.record_discrepancies WHERE revision_id=%s", (rid,))
     response.update(formulas.persist(tx, body, template, primary, revision))
@@ -1043,6 +1071,8 @@ def void_initial_stock(tx, old, revision):
         (tx.org, old["record_id"]),
     )
     for cycle in cycles:
+        if cycle["state"] == "VOIDED":
+            continue
         downstream = tx.one(
             """SELECT 1 FROM farm.production_event_lines l JOIN farm.record_revisions r USING(revision_id)
             JOIN farm.business_records b ON b.current_revision_id=r.revision_id WHERE

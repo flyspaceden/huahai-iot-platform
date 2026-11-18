@@ -23,7 +23,11 @@ export interface RuleCondition {
   alignment_seconds?: number
   conditions?: RuleCondition[]
 }
+export interface RiskAssessment { nature: 'INDIRECT_RISK'; title: string; targets: string[]; summary: string; recommendation: string; limitation: string; basis: string }
+export interface RiskTemplate { code: string; title: string; summary: string; limitation: string; definition: AlertRuleDefinition }
 export interface AlertRuleDefinition {
+  risk_profile?: string
+  risk_basis?: string
   title: string
   condition: RuleCondition
   severity: 'WARNING' | 'CRITICAL'

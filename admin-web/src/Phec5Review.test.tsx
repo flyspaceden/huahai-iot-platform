@@ -1,5 +1,5 @@
 import { webcrypto } from 'node:crypto'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TemplateEditor, type Draft } from './SensorTemplateWorkspace'
 import { phec5Draft, phec5Metrics, temperatureReview } from './test/phec5-fixture'
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
@@ -24,6 +24,61 @@ it('shows five values but requires physical EC range and temperature-source revi
   expect(payload.unresolved_issues).toEqual([])
   expect(payload.evidence.at(-1)?.excerpt).toContain(`已人工核对：${temperatureReview}`)
   expect(payload.candidate?.outputs.map(o => o.metric_code)).toEqual([41202, 41204, 41201, 41210, 41211])
-  expect(screen.getByLabelText(/我已核对原文、地址/)).toBeDisabled()
-  expect(screen.getByRole('button', { name: '确认并发布模板' })).toBeDisabled()
+  expect(screen.queryByLabelText(/我已核对原文、地址/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
+})
+
+it('继续接入先保存已采用读数，保存失败用原操作重试，成功后才发布', async () => {
+  const source = phec5Draft()
+  const candidate = {
+    template_id: source.template_id, version: 1, source_ref: source.source_ref,
+    blocks: source.candidate!.blocks,
+    outputs: source.candidate!.outputs.map(output => ({ ...output, scale: output.metric_code === 41204 ? 1 : output.scale })),
+  }
+  const ready: Draft = {
+    ...source, candidate, unresolved_issues: ['无'],
+    evidence: [...source.evidence, { evidence_id: 'review', kind: 'MANUAL', source_ref: source.source_ref, sha256: 'b'.repeat(64), locator: '用户确认', excerpt: 'K=10，地址20，9600。' }],
+    sample_frames: [{ sample_id: 'sample-read-1', block_id: 'read-1', raw_hex: '14030a0287074600f703a30400914e' }],
+    sample_preview: [{ sample_id: 'sample-read-1', status: 'DECODED', values: { water_41202_3_0: 6.47 } }],
+  }
+  const published = vi.fn()
+  mutate.mockRejectedValueOnce(new Error('network'))
+    .mockImplementationOnce(async (_path: string, _method: string, body: object) => ({ ...body, draft_id: ready.draft_id, revision: 2, status: 'DRAFT', sample_preview: ready.sample_preview }))
+    .mockResolvedValueOnce({ template_id: ready.template_id, version: 1 })
+  render(<TemplateEditor inline organizationId="test-org" draft={ready} gateways={[]} metrics={phec5Metrics} onClose={() => {}} onDone={() => {}} onPublished={published} />)
+  expect(screen.getByLabelText('尚未解决的问题（一行一项）')).toHaveValue('')
+  expect(screen.queryByLabelText(/我已核对原文、地址/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '确认读数并继续接入' }))
+  await screen.findByRole('alert')
+  expect(mutate).toHaveBeenCalledTimes(1)
+  expect(published).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认读数并继续接入' }))
+  await waitFor(() => expect(published).toHaveBeenCalledWith('phec5:1'))
+  expect(mutate.mock.calls[0].slice(0, 4)).toEqual(mutate.mock.calls[1].slice(0, 4))
+  expect(mutate.mock.calls[1][2].unresolved_issues).toEqual([])
+  expect(mutate.mock.calls[2][0]).toBe('/sensor-model-templates/drafts/phec5/publish')
+  expect(mutate.mock.calls[2][2]).toEqual({ expected_revision: 2, confirmed: true })
+})
+
+
+it('保存期间退出编辑器，保存完成后停止自动发布', async () => {
+  const source = phec5Draft()
+  const ready: Draft = {
+    ...source, unresolved_issues: ['无'],
+    candidate: { template_id: source.template_id, version: 1, source_ref: source.source_ref,
+      blocks: source.candidate!.blocks, outputs: source.candidate!.outputs.map(output => ({ ...output, scale: output.metric_code === 41204 ? 1 : output.scale })) },
+    evidence: [...source.evidence, { evidence_id: 'review', kind: 'MANUAL', source_ref: source.source_ref, sha256: 'b'.repeat(64), locator: '用户确认', excerpt: 'K=10，地址20，9600。' }],
+    sample_frames: [{ sample_id: 'sample-read-1', block_id: 'read-1', raw_hex: '14030a0287074600f703a30400914e' }],
+    sample_preview: [{ sample_id: 'sample-read-1', status: 'DECODED', values: { water_41202_3_0: 6.47 } }],
+  }
+  let finish!: (value: unknown) => void
+  mutate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const published = vi.fn()
+  const view = render(<TemplateEditor inline organizationId="test-org" draft={ready} gateways={[]} metrics={phec5Metrics} onClose={() => {}} onDone={() => {}} onPublished={published} />)
+  fireEvent.click(screen.getByRole('button', { name: '确认读数并继续接入' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  view.unmount()
+  await act(async () => finish({ ...ready, revision: 2, unresolved_issues: [] }))
+  expect(mutate).toHaveBeenCalledTimes(1)
+  expect(published).not.toHaveBeenCalled()
 })

@@ -36,3 +36,6 @@ outputs/
 
 # 独立本地预览配置及缓存，不进入交付源码。
 /admin-web/.local/
+
+# 前端工具缓存
+/.cache/

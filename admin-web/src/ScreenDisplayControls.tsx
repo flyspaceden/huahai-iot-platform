@@ -11,6 +11,7 @@ function savedAppearance(): Appearance {
 export function useScreenDisplay() {
   const [appearance, setAppearance] = useState<Appearance>(savedAppearance)
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement))
+  const [error, setError] = useState('')
   useEffect(() => {
     const syncFullscreen = () => setFullscreen(Boolean(document.fullscreenElement))
     const syncAppearance = (event: StorageEvent) => {
@@ -29,15 +30,19 @@ export function useScreenDisplay() {
     try { window.localStorage.setItem(storageKey, next) } catch { /* 私密模式仍可在当前页面切换 */ }
   }
   const toggleFullscreen = async () => {
-    if (document.fullscreenElement) await document.exitFullscreen?.()
-    else await document.documentElement.requestFullscreen?.()
+    setError('')
+    const perform = document.fullscreenElement ? document.exitFullscreen?.bind(document) : document.documentElement.requestFullscreen?.bind(document.documentElement)
+    if (!perform) { setError('当前浏览器不支持全屏'); return }
+    try { await perform() }
+    catch { setError('全屏切换失败，请重试') }
   }
-  return { appearance, fullscreen, toggleAppearance, toggleFullscreen }
+  return { appearance, fullscreen, error, toggleAppearance, toggleFullscreen }
 }
 
-export function ScreenDisplayControls({ fullscreen, appearance, onFullscreen, onAppearance }: {
+export function ScreenDisplayControls({ fullscreen, appearance, error, onFullscreen, onAppearance }: {
   fullscreen: boolean
   appearance: Appearance
+  error?: string
   onFullscreen: () => void
   onAppearance: () => void
 }) {
@@ -52,5 +57,6 @@ export function ScreenDisplayControls({ fullscreen, appearance, onFullscreen, on
         ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v6H3m12-6v6h6M3 15h6v6m12-6h-6v6"/></svg>
         : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg>}
     </button>
+    {error && <span role="alert" className="screen-display-error">{error}</span>}
   </div>
 }

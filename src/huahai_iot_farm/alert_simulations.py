@@ -12,7 +12,7 @@ from . import alert_rule_center as center
 from . import alert_rule_history as history
 from . import alert_weather, alert_weather_observed, models
 from .repository import digest, fail, serializable
-from .rule_engine import instant
+from .rule_engine import MAX_OBSERVATIONS, instant
 
 
 class HistoricalSimulationCreate(models.Command):
@@ -84,9 +84,18 @@ def _inputs(tx, bundle, starts, last):
     if weather_families:
         tx.require("iot.weather.read")
     if "WATER" in families:
-        values, truncated = center._simulation_inputs(
-            lambda start, end: center.observations(tx, unit_id, start, end), starts["WATER"], last
+        selectors = center.observation_selectors(
+            (leaf for definition in bundle["input_definitions"] for leaf in center.leaves(definition["condition"])),
+            "WATER",
         )
+        metric_codes = sorted({code for code, _point, _channel in selectors})
+        if len(metric_codes) > 64:
+            values, truncated = [], True
+        else:
+            values, truncated = center._simulation_inputs(
+                lambda start, end: center.live_observations(tx, unit_id, start, end, metric_codes, selectors),
+                starts["WATER"], last, limit=MAX_OBSERVATIONS,
+            )
         rows.extend(values)
         if truncated:
             unavailable.add("WATER")

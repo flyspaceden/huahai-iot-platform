@@ -93,6 +93,29 @@ def test_archive_name_does_not_change_content_identity(tmp_path):
     assert "file" not in first["basis"]
 
 
+def test_report_keeps_regional_reference_in_visible_basis_and_frozen_source(tmp_path):
+    proof = {"basis": "REGIONAL_REFERENCE", "source": "平冈区域参考", "accuracy_m": 1000}
+    transaction = tx([{**batch(), "source_version_snapshot": {"location_proof": proof}}])
+    original = transaction.all
+
+    def all_rows(query, params):
+        rows = original(query, params)
+        if "WITH versioned AS" in query:
+            rows[0]["source"]["location_proof"] = proof
+        return rows
+
+    transaction.all = all_rows
+    start = datetime(2026, 10, 20, tzinfo=UTC)
+    path = tmp_path / "regional.gz"
+    result = extract(transaction, ["unit"], start, start + timedelta(days=1),
+                     start + timedelta(days=3), archive_path=path)
+    assert "区域参考位置" in result["summary"]["basis"]
+    assert result["summary"]["regional_reference_station_ids"] == ["base"]
+    rows = [json.loads(line) for line in gzip.decompress(path.read_bytes()).splitlines()]
+    proof = rows[0]["value"]["location_proof"]
+    assert proof["basis"] == "REGIONAL_REFERENCE" and proof["source"] == "平冈区域参考"
+
+
 def test_no_forecast_does_not_invent_weather_and_observed_gap_is_explicit(tmp_path):
     result = run(tmp_path, [], observed=True)
     assert result["summary"]["state"] == "NO_SAVED_FORECAST"
@@ -212,3 +235,61 @@ def test_forecast_and_full_environment_samples_are_frozen_separately(tmp_path):
     assert result["basis"]["observed"]["version"] == "configured-environment-observed-v2"
     assert any(item["kind"] == "WEATHER_OBSERVED" for item in result["evidence"])
     assert all(item["code"] != "WEATHER_OBSERVED_NOT_AGGREGATED" for item in result["summary"]["issues"])
+
+
+def test_partial_22_hours_and_provider_missing_fields_survive_report_pdf_and_llm(tmp_path):
+    from copy import deepcopy
+
+    from test_quality_report_pdf import sample_payload, text
+
+    from huahai_iot_farm.quality_report_pdf import render_report
+    from huahai_iot_farm.quality_report_worker import evidence_input
+
+    row = batch()
+    start = datetime(2026, 10, 20, tzinfo=UTC)
+    row['payload'] = {'state': 'PARTIAL', 'horizon_hours': 24,
+        'coverage': {'available_points': 22, 'requested_hours': 24, 'has_gaps': False, 'complete': False},
+        'missing_fields': ['pressure_hpa', 'rainfall_mm', 'wind_speed_ms', 'humidity_pct'],
+        'items': [{'valid_at': (start + timedelta(hours=i)).isoformat(), 'temperature_c': '20'}
+                  for i in range(22)]}
+    original = deepcopy(row)
+    result = run(tmp_path, [row])
+    summary = result['summary']
+    assert (summary['forecast_points'], summary['invalid_fields'], summary['forecast_partial_batches']) == (
+        22, 0, 1,
+    )
+    assert summary['forecast_missing_fields'] == sorted(row['payload']['missing_fields'])
+    assert summary['forecast_coverage_unknown_batches'] == 0
+    messages = [item['message'] for item in summary['issues']]
+    assert any('部分时段' in item and '24／48小时' in item for item in messages)
+    assert any(all(label in item for label in ['气压', '降水量', '风速', '湿度', '未补零'])
+               for item in messages)
+    payload = sample_payload()
+    payload['summary']['weather'] = summary
+    payload['summary']['issues'] = summary['issues']
+    facts = evidence_input({'summary': payload['summary']})
+    assert all(any(item['value'] == message for item in facts) for message in messages)
+    path = tmp_path / 'partial-weather.pdf'
+    render_report(payload, path)
+    document = text(path)
+    assert '不代表完整24／48小时预报' in document and '未补零或推算' in document
+    assert row == original
+    archived = [json.loads(line) for line in gzip.decompress(
+        (tmp_path / 'weather.gz').read_bytes()).splitlines()]
+    assert archived[-1]['value']['payload'] == original['payload']
+    assert result['basis']['version'] == 'saved-weather-v2'
+
+
+@pytest.mark.parametrize('metadata,partial,unknown', [
+    ({}, 0, 1),
+    ({'state': 'AVAILABLE'}, 0, 1),
+    ({'state': 'AVAILABLE', 'coverage': {'complete': False}}, 1, 0),
+    ({'state': 'AVAILABLE', 'coverage': {'complete': True, 'has_gaps': True}}, 1, 0),
+    ({'state': 'AVAILABLE', 'coverage': {'complete': True, 'has_gaps': False}}, 0, 0),
+])
+def test_saved_completeness_is_not_inferred_from_combined_point_count(tmp_path, metadata, partial, unknown):
+    row = batch()
+    row['payload'].update(metadata)
+    summary = run(tmp_path, [row])['summary']
+    assert summary['forecast_partial_batches'] == partial
+    assert summary['forecast_coverage_unknown_batches'] == unknown

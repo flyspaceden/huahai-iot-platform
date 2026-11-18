@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { AdminSnapshot } from './types'
+import type { AdminSnapshot, AuthenticatedUser } from './types'
+import * as http from './api/http'
 import App from './App'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,6 +16,7 @@ const { adminApi } = vi.hoisted(() => ({
     changePassword: vi.fn(),
     getSnapshot: vi.fn(),
     read: vi.fn(),
+    readPage: vi.fn(),
     mutate: vi.fn(),
     prepareFeedingCommand: vi.fn(),
     clearLocalSession: vi.fn(),
@@ -30,6 +32,11 @@ const snapshot = (name: string): AdminSnapshot => ({
 })
 
 const pondUnit='30000000-0000-4000-8000-000000000001'
+const createOnlyUser: AuthenticatedUser = {
+  userId: 'create-only-user', displayName: '仅新增盒子账号', roles: ['VIEWER'],
+  functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:create'],
+    route_permissions: [{ path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' }] },
+}
 function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unknown>[]=[]){adminApi.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:'10000000-0000-4000-8000-000000000001',items:[{unit_id:pondUnit,station_id:'10000000-0000-4000-8000-000000000001',organization_id:'20000000-0000-4000-8000-000000000001',code:'34',name:'34号塘',status:'ACTIVE'}],read_only:true,has_more:false}:path.startsWith('/ponds/')?{items:[],unit_id:pondUnit,has_more:false,read_only:true,operation:'sensor.read',minimal_relation:true}:path.startsWith('/sensors?')?sensors:path.startsWith('/telemetry/latest?')?latest:path.startsWith('/sensor-model-templates')?{published:[]}:[]))}
 async function selectPond(){await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:pondUnit}})}
 
@@ -40,7 +47,7 @@ async function signIn() {
   fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
   await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
   fireEvent.change(screen.getByLabelText('6 位验证代码'), { target: { value: '123456' } })
-  fireEvent.click(screen.getByRole('button', { name: '验证并进入' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '验证并进入' })) })
   await screen.findByRole('heading', { name: '运营总览' })
 }
 
@@ -58,6 +65,7 @@ describe('API 快照刷新', () => {
     adminApi.prepareFeedingCommand.mockRejectedValue(new Error('CONTROL_ROUTE_NOT_REGISTERED'))
     adminApi.mutate.mockResolvedValue({})
     adminApi.read.mockResolvedValue({})
+    adminApi.readPage.mockResolvedValue({data:[],nextCursor:null})
     adminApi.getSnapshot.mockReset()
     adminApi.getSnapshot.mockResolvedValue(snapshot('基地一'))
   })
@@ -67,7 +75,402 @@ describe('API 快照刷新', () => {
     vi.clearAllMocks()
   })
 
-  it('会话成功后先显示后台框架，数据未完成也能导航且不重复请求', async () => {
+  it.each(['activate', 'revoke'] as const)('塘级网关%s应用使用冻结code和当前版本，正文严格保持原审批绑定', async action => {
+    const gatewayId = '40000000-0000-4000-8000-000000000001'
+    const data = snapshot('网关版本基地')
+    data.approvals = [{ id: 'approved-gateway-request', stationCode: 'S-1', type: '网关申请', target: 'DISPLAY-GATEWAY-CODE', applicant: '审批申请人', submittedAt: '', policy: '', status: '已批准', rawStatus: 'APPROVED', action: 'gateway.' + action, objectId: 'DISPLAY-GATEWAY-CODE', payloadHash: 'a'.repeat(64), source: 'ADMIN_MANAGED' }]
+    data.moduleAvailability.approvals = true
+    window.history.replaceState(null, '', '/?workspace=gateways&station_id=' + data.stations[0].id + '&unit_id=' + pondUnit)
+    adminApi.restoreSession.mockResolvedValue({ displayName: '网关管理员', roles: ['ORG_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(data)
+    adminApi.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/ponds?')
+      ? { station_id: data.stations[0].id, items: [{ unit_id: pondUnit, station_id: data.stations[0].id, organization_id: data.stations[0].organizationId, name: '版本塘', code: '1', status: 'ACTIVE' }], has_more: false, read_only: true }
+      : path.startsWith('/ponds/') ? { operation: 'gateway.read', minimal_relation: false, unit_id: pondUnit, items: [{ gateway_id: gatewayId, unit_id: pondUnit, gateway_code: 'DISPLAY-GATEWAY-CODE', display_name: '已读版本网关', auth_status: 'ACTIVE', assignment_basis: 'REGISTERED_PLAN', assignment_state: 'HAS_DATA', control_eligible: false, version: 37 }], has_more: false, read_only: true } : []))
+    await act(async () => { render(<App />) })
+    fireEvent.click(await screen.findByRole('button', { name: '状态与高级维护' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '状态与高级维护' }))
+    const title = action === 'activate' ? '应用网关激活申请' : '应用网关撤销申请'
+    const summary = await dialog.findByText(title, { selector: 'summary' })
+    fireEvent.click(summary)
+    const panel = within(summary.closest('details')!)
+    fireEvent.click(panel.getByRole('checkbox'))
+    fireEvent.click(panel.getByRole('button', { name: '提交申请' }))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledTimes(1))
+    expect(adminApi.mutate).toHaveBeenCalledWith('/gateways/DISPLAY-GATEWAY-CODE/' + action + '?unit_id=' + pondUnit, 'POST', { change_request_id: 'approved-gateway-request', payload_hash: 'a'.repeat(64) }, expect.objectContaining({ version: 37, idempotencyKey: expect.any(String) }))
+  })
+
+  it.each(['missing-version', 'invalid-version', 'missing-approval', 'other-object', 'bad-hash', 'not-approved', 'uuid-not-code'] as const)('网关%s不开放激活撤销应用，也不猜版本或审批绑定', async missing => {
+    const data = snapshot('网关版本基地'), gatewayId = '40000000-0000-4000-8000-000000000001'
+    data.moduleAvailability.approvals = true
+    if (missing !== 'missing-approval') data.approvals = ['activate', 'revoke'].map(action => ({ id: 'request-' + action, stationCode: 'S-1', type: '网关申请', target: 'DISPLAY-GATEWAY-CODE', applicant: '申请人', submittedAt: '', policy: '', status: '已批准', rawStatus: missing === 'not-approved' ? 'REJECTED' : 'APPROVED', action: 'gateway.' + action, objectId: missing === 'other-object' ? 'ANOTHER-GATEWAY-CODE' : missing === 'uuid-not-code' ? gatewayId : 'DISPLAY-GATEWAY-CODE', payloadHash: 'a'.repeat(missing === 'bad-hash' ? 63 : 64), source: 'ADMIN_MANAGED' }))
+    window.history.replaceState(null, '', '/?workspace=gateways&station_id=' + data.stations[0].id + '&unit_id=' + pondUnit)
+    adminApi.restoreSession.mockResolvedValue({ displayName: '网关管理员', roles: ['ORG_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(data)
+    adminApi.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/ponds?')
+      ? { station_id: data.stations[0].id, items: [{ unit_id: pondUnit, station_id: data.stations[0].id, organization_id: data.stations[0].organizationId, name: '版本塘', code: '1', status: 'ACTIVE' }], has_more: false, read_only: true }
+      : path.startsWith('/ponds/') ? { operation: 'gateway.read', minimal_relation: false, unit_id: pondUnit, items: [{ gateway_id: gatewayId, unit_id: pondUnit, gateway_code: 'DISPLAY-GATEWAY-CODE', display_name: '已读版本网关', auth_status: 'ACTIVE', assignment_basis: 'REGISTERED_PLAN', assignment_state: 'HAS_DATA', control_eligible: false, ...(missing === 'missing-version' ? {} : { version: missing === 'invalid-version' ? 0 : 37 }) }], has_more: false, read_only: true } : []))
+    await act(async () => { render(<App />) })
+    fireEvent.click(await screen.findByRole('button', { name: '状态与高级维护' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '状态与高级维护' }))
+    expect(dialog.queryByRole('button', { name: /应用网关(激活|撤销)申请/ })).not.toBeInTheDocument()
+    expect(dialog.getAllByText(['missing-version', 'invalid-version'].includes(missing) ? '对象版本不可用' : /尚未取得完整的审批绑定信息/).length).toBeGreaterThan(0)
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+
+  it.each([[403, 'SCOPE_FORBIDDEN'], [404, 'RESOURCE_NOT_FOUND'], [0, 'FUNCTION_PERMISSION_FORBIDDEN']] as const)('基础范围拒绝%s/%s清除私域行和已打开详情，保登录和明确重读入口', async (status, code) => {
+    window.history.replaceState(null, '', '/?workspace=organizations')
+    const before = snapshot('旧范围基地')
+    before.organizations = [{ id: 'private-org', name: '权限前私域公司', status: 'ACTIVE', source: 'ADMIN_MANAGED', version: 1 }]
+    adminApi.restoreSession.mockResolvedValue({ displayName: '当前账号', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(before)
+    await act(async () => { render(<App />) })
+    fireEvent.click(await screen.findByRole('button', { name: /权限前私域公司/ }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    adminApi.getSnapshot.mockRejectedValueOnce(new http.AdminRequestError(code, undefined, undefined, status))
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    await screen.findByRole('heading', { name: '管理数据暂不可用' })
+    expect(screen.queryByRole('button', { name: /权限前私域公司/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('当前公司或基地访问范围已变化')
+    expect(screen.getByText('当前账号')).toBeVisible()
+    expect(adminApi.clearLocalSession).not.toHaveBeenCalled()
+    expect(adminApi.logout).not.toHaveBeenCalled()
+    adminApi.getSnapshot.mockResolvedValue({ ...before, organizations: [{ ...before.organizations[0], id: 'permitted-org', name: '重新授权公司' }] })
+    fireEvent.click(screen.getByRole('button', { name: '重新加载数据' }))
+    await screen.findByRole('button', { name: /重新授权公司/ })
+    expect(screen.queryByText('权限前私域公司')).not.toBeInTheDocument()
+    expect(adminApi.restoreSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('基础集合500仍保留旧公司行和详情，并提示刷新失败', async () => {
+    window.history.replaceState(null, '', '/?workspace=organizations')
+    const before = snapshot('基地一')
+    before.organizations = [{ id: 'retained-org', name: '网络失败保留公司', status: 'ACTIVE', source: 'ADMIN_MANAGED', version: 1 }]
+    adminApi.restoreSession.mockResolvedValue({ displayName: '当前账号', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(before)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /网络失败保留公司/ }))
+    adminApi.getSnapshot.mockRejectedValueOnce(new http.AdminRequestError('ADMIN_HTTP_500', undefined, undefined, 500))
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    expect(await screen.findByText(/数据刷新失败，当前仍保留上一次数据/)).toBeVisible()
+    expect(screen.getByRole('button', { name: /网络失败保留公司/ })).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(adminApi.clearLocalSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['success', 'denied'] as const)('换账号后旧范围刷新迟到%s不能恢复旧私域或清空新用户', async outcome => {
+    window.history.replaceState(null, '', '/?workspace=organizations')
+    const old = snapshot('旧范围基地'), fresh = snapshot('新范围基地')
+    old.organizations = [{ id: 'old-private', name: '旧用户私域公司', status: 'ACTIVE', source: 'ADMIN_MANAGED', version: 1 }]
+    fresh.organizations = [{ ...old.organizations[0], id: 'new-private', name: '新用户授权公司' }]
+    let resolveOld!: (value: AdminSnapshot) => void, rejectOld!: (error: Error) => void
+    adminApi.restoreSession.mockResolvedValue({ displayName: '旧用户', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValueOnce(old).mockImplementationOnce(() => new Promise<AdminSnapshot>((resolve, reject) => { resolveOld = resolve; rejectOld = reject })).mockResolvedValue(fresh)
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user: { displayName: '新用户', roles: ['ORG_ADMIN'] } })
+    render(<App />)
+    await screen.findByRole('button', { name: /旧用户私域公司/ })
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    act(() => window.dispatchEvent(new Event('huahai-admin-session-ended')))
+    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+    fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+    await screen.findByRole('button', { name: /新用户授权公司/ })
+    await act(async () => { if (outcome === 'success') resolveOld(old); else rejectOld(new http.AdminRequestError('SCOPE_FORBIDDEN', undefined, undefined, 403)) })
+    expect(screen.getByRole('button', { name: /新用户授权公司/ })).toBeVisible()
+    expect(screen.queryByText('旧用户私域公司')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '管理数据暂不可用' })).not.toBeInTheDocument()
+    expect(adminApi.clearLocalSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('批次切到公司同步URL，重载和重新登录保留当前页及基地塘口', async () => {
+    const query = 'station_id=10000000-0000-4000-8000-000000000001&unit_id=' + pondUnit
+    window.history.replaceState(null, '', '/?workspace=batches&' + query + '#detail')
+    const user = { displayName: '导航验收账号', roles: ['PLATFORM_SUPER_ADMIN'] }
+    adminApi.restoreSession.mockResolvedValue(user)
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user })
+    const view = render(<App />)
+    await screen.findByRole('heading', { name: '生产批次' })
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    await screen.findByRole('heading', { name: '经营主体' })
+    expect(new URLSearchParams(window.location.search).get('workspace')).toBe('organizations')
+    expect(new URLSearchParams(window.location.search).get('station_id')).toBe('10000000-0000-4000-8000-000000000001')
+    expect(new URLSearchParams(window.location.search).get('unit_id')).toBe(pondUnit)
+    expect(window.location.hash).toBe('#detail')
+    const companyUrl = window.location.href
+    view.unmount()
+    render(<App />)
+    await screen.findByRole('heading', { name: '经营主体' })
+    act(() => window.dispatchEvent(new Event('huahai-admin-session-ended')))
+    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+    fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+    await screen.findByRole('heading', { name: '经营主体' })
+    expect(window.location.href).toBe(companyUrl)
+  })
+
+  it('浏览器后退和前进按URL重读当前页，不留在旧公司页面', async () => {
+    window.history.replaceState(null, '', '/?workspace=batches&unit_id=' + pondUnit)
+    adminApi.restoreSession.mockResolvedValue({ displayName: '导航账号', roles: ['PLATFORM_SUPER_ADMIN'] })
+    render(<App />)
+    await screen.findByRole('heading', { name: '生产批次' })
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    await screen.findByRole('heading', { name: '经营主体' })
+    act(() => window.history.back())
+    await screen.findByRole('heading', { name: '生产批次' })
+    expect(new URLSearchParams(window.location.search).get('workspace')).toBe('batches')
+    expect(new URLSearchParams(window.location.search).get('unit_id')).toBe(pondUnit)
+    act(() => window.history.forward())
+    await screen.findByRole('heading', { name: '经营主体' })
+    expect(new URLSearchParams(window.location.search).get('workspace')).toBe('organizations')
+  })
+
+  it('同页保存刷新不增加导航记录或改动基地塘口参数', async () => {
+    window.history.replaceState(null, '', '/?workspace=organizations&station_id=base-context&unit_id=pond-context')
+    const before = snapshot('基地一')
+    before.organizations = [{ id: 'nav-company', name: '导航保存公司', status: 'INACTIVE', source: 'ADMIN_MANAGED', version: 1 }]
+    adminApi.restoreSession.mockResolvedValue({ displayName: '导航账号', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(before)
+    adminApi.mutate.mockImplementation(async () => {
+      adminApi.getSnapshot.mockResolvedValue({ ...before, organizations: [{ ...before.organizations[0], status: 'ACTIVE', version: 2 }] })
+      return { status: 'ACTIVE', version: 2 }
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByText('启用公司'))
+    const url = window.location.href, length = window.history.length
+    fireEvent.click(screen.getByRole('button', { name: '启用' }))
+    await screen.findByText('停用公司')
+    expect(window.location.href).toBe(url)
+    expect(window.history.length).toBe(length)
+    expect(adminApi.mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('后退到新账号无权的旧栏目时降级且丢弃旧账号基地塘口上下文', async () => {
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.restoreSession.mockResolvedValue(createOnlyUser)
+    try {
+      render(<App />)
+      await screen.findByRole('heading', { name: '选择基地与塘口' })
+      window.history.replaceState(null, '', '/?workspace=batches&station_id=old-user-base&unit_id=old-user-pond')
+      act(() => window.dispatchEvent(new PopStateEvent('popstate')))
+      await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding'))
+      await screen.findByRole('heading', { name: '选择基地与塘口' })
+      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+      expect(screen.queryByText('旧用户公司')).not.toBeInTheDocument()
+    } finally { options.mockRestore() }
+  })
+
+  it.each([true, false])('仅新增账号登录保留有权深链；无链接时默认进入可用接入入口：%s', async deepLink => {
+    const path = deepLink ? '/gateway-onboarding?station_id=base-deep&unit_id=pond-deep' : '/'
+    window.history.replaceState(null, '', path)
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user: createOnlyUser })
+    try {
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+      await screen.findByRole('heading', { name: '选择基地与塘口' })
+      expect(window.location.pathname + window.location.search).toBe(deepLink ? path : '/gateway-onboarding')
+      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+      expect(createOnlyUser.roles).toEqual(['VIEWER'])
+    } finally { options.mockRestore() }
+  })
+
+  it('仅新增账号不能保留无权探头目标，也不继承其旧基地塘口参数', async () => {
+    window.history.replaceState(null, '', '/sensor-onboarding?station_id=old-base&unit_id=old-pond')
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user: createOnlyUser })
+    try {
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+      await screen.findByRole('heading', { name: '选择基地与塘口' })
+      expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
+      expect(options).toHaveBeenCalledWith(createOnlyUser.functionAccess, 'gateway:create')
+      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+    } finally { options.mockRestore() }
+  })
+
+  it('有新增探头权限的登录保留探头深链与塘口参数', async () => {
+    const path = '/sensor-onboarding?station_id=base-deep&unit_id=pond-deep'
+    window.history.replaceState(null, '', path)
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user: { ...createOnlyUser, displayName: '仅新增探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } } })
+    try {
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+      await screen.findByText('探头所属基地')
+      expect(window.location.pathname + window.location.search).toBe(path)
+      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+      expect(options).toHaveBeenCalledWith(expect.objectContaining({ effective_permissions: ['surface.backend.access', 'sensor:create'] }), 'sensor:create')
+    } finally { options.mockRestore() }
+  })
+
+  it('有权大屏登录保留原基地深链，仍由bootstrap正常读取', async () => {
+    const path = '/screens/base/linked-base?unit_id=linked-pond'
+    window.history.replaceState(null, '', path)
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user: { displayName: '大屏深链账号', roles: ['VIEWER'] } })
+    adminApi.read.mockImplementation((url: string) => Promise.resolve(url.endsWith('/bootstrap')
+      ? { screen: { station_name: '深链基地' }, station: { station_id: 'linked-base' }, revision: { revision_id: 'r', config: { title: '深链基地', modules: [], refresh_seconds: 30, trend_hours: 6 } } }
+      : { revision_id: 'r', observations: [], alerts: [], module_status: {} }))
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+    fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+    await screen.findByRole('link', { name: '爱买买（新标签打开）' })
+    expect(window.location.pathname + window.location.search).toBe(path)
+    expect(adminApi.read).toHaveBeenCalledWith('/screens/linked-base/bootstrap')
+    expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('农事登录保留原章节和公司上下文，不触发全局快照', async () => {
+    const path = '/?workspace=farm&farm-section=reports&company_id=linked-company'
+    window.history.replaceState(null, '', path)
+    const farmRead = vi.spyOn(http, 'requestFarm').mockResolvedValue({})
+    adminApi.login.mockResolvedValue({ mfaRequired: false, user: { displayName: '农事深链账号', roles: ['ORG_ADMIN'] } })
+    try {
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
+      await screen.findByRole('heading', { name: '生产管理' })
+      expect(window.location.pathname + window.location.search).toBe(path)
+      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+    } finally { farmRead.mockRestore() }
+  })
+
+  it('禁止旧角色接入目标时只降级一次，不让forbidden effect重复克隆用户', async () => {
+    adminApi.restoreSession.mockResolvedValue({ displayName: '审计账号', roles: ['AUDITOR'] })
+    const view = render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    window.history.replaceState(null, '', '/gateway-onboarding?station_id=old-base')
+    const replace = vi.spyOn(window.history, 'replaceState')
+    try {
+      view.rerender(<App />)
+      await waitFor(() => expect(window.location.pathname).toBe('/'))
+      await screen.findByRole('heading', { name: '运营总览' })
+      expect(replace).toHaveBeenCalledTimes(1)
+      expect(adminApi.restoreSession).toHaveBeenCalledTimes(1)
+    } finally { replace.mockRestore() }
+  })
+
+  it('账号切换清除旧公司数据和草稿，不保留旧页上下文到新增账号', async () => {
+    const channels: Array<{ onmessage: ((event: { data: unknown }) => void) | null }> = []
+    vi.stubGlobal('BroadcastChannel', class { onmessage: ((event: { data: unknown }) => void) | null = null; constructor() { channels.push(this) } postMessage() {} close() {} })
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.restoreSession.mockResolvedValueOnce({ displayName: '旧平台账号', roles: ['PLATFORM_SUPER_ADMIN'] }).mockResolvedValue(createOnlyUser)
+    try {
+      render(<App />)
+      await screen.findByRole('heading', { name: '运营总览' })
+      fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+      fireEvent.click(await screen.findByText('新建经营主体'))
+      fireEvent.change(screen.getByLabelText('名称'), { target: { value: '旧账户未提交草稿' } })
+      await act(async () => { channels.find(channel => channel.onmessage)?.onmessage?.({ data: { type: 'auth-changed', tabId: 'other-tab' } }) })
+      await screen.findByRole('heading', { name: '选择基地与塘口' })
+      expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
+      expect(screen.queryByDisplayValue('旧账户未提交草稿')).not.toBeInTheDocument()
+      expect(screen.queryByText('旧平台账号')).not.toBeInTheDocument()
+      expect(adminApi.mutate).not.toHaveBeenCalled()
+    } finally { options.mockRestore(); vi.unstubAllGlobals() }
+  })
+
+  it('VIEWER另获新增权限时顶部不标只读，原角色和授权保持', async () => {
+    const user: AuthenticatedUser = { ...createOnlyUser, displayName: '可新增盒子的用户', functionAccess: { ...createOnlyUser.functionAccess!, effective_permissions: [...createOnlyUser.functionAccess!.effective_permissions, 'station:read'], route_permissions: [...createOnlyUser.functionAccess!.route_permissions!, { path: '/api/iot/admin/v1/overview', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' }] } }
+    adminApi.restoreSession.mockResolvedValue(user)
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    expect(screen.getByText('可新增盒子的用户')).toBeVisible()
+    expect(screen.queryByText('只读用户', { exact: true })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新增网关接入' })).toBeInTheDocument()
+    expect(user.roles).toEqual(['VIEWER'])
+    expect(user.functionAccess?.effective_permissions).toContain('gateway:create')
+  })
+
+  it('批次读取悬挂后切回公司立即发起所需读取，旧页回晚不能覆盖公司', async () => {
+    const current = snapshot('当前公司基地')
+    current.organizations = [{ id: 'org-current', name: '刚保存公司', status: 'ACTIVE', source: 'ADMIN_MANAGED', version: 2 }]
+    let finishBatch!: (value: AdminSnapshot) => void
+    let batchSignal: AbortSignal | undefined
+    adminApi.restoreSession.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockImplementation((options?: { modules?: string[]; signal?: AbortSignal }) => {
+      if (options?.modules?.includes('batches')) { batchSignal = options.signal; return new Promise<AdminSnapshot>(resolve => { finishBatch = resolve }) }
+      return Promise.resolve(current)
+    })
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    fireEvent.click(screen.getByRole('button', { name: '生产批次' }))
+    await waitFor(() => expect(finishBatch).toBeTypeOf('function'))
+    expect(screen.queryByText('没有符合条件的生产批次')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    expect(await screen.findByRole('button', { name: /刚保存公司 org-current/ })).toBeVisible()
+    expect(batchSignal?.aborted).toBe(true)
+    expect(adminApi.getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ modules: [] }))
+    await act(async () => { finishBatch(snapshot('迟到的旧基地')) })
+    expect(screen.getByRole('button', { name: /刚保存公司 org-current/ })).toBeVisible()
+    expect(screen.queryByText('迟到的旧基地')).not.toBeInTheDocument()
+  })
+
+  it('切页请求失败显示当前页错误，重试不回到旧页或显示空集合', async () => {
+    adminApi.restoreSession.mockResolvedValue({ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(snapshot('基地一'))
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    adminApi.getSnapshot.mockRejectedValueOnce(new Error('ADMIN_NETWORK_UNAVAILABLE'))
+    fireEvent.click(screen.getByRole('button', { name: '生产批次' }))
+    expect(await screen.findByRole('heading', { name: '管理数据暂不可用' })).toBeVisible()
+    expect(screen.queryByText('没有符合条件的生产批次')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新加载数据' }))
+    expect(await screen.findByRole('heading', { name: '生产批次' })).toBeVisible()
+    expect(adminApi.getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ modules: expect.arrayContaining(['batches']) }))
+  })
+
+  it('当前批次权限撤回后清除旧列表和维护入口', async () => {
+    const before = snapshot('基地一')
+    before.batches = [{ id: 'batch-revoked', name: '旧授权批次', stationCode: 'S-1', species: '鱼', status: '进行中', startedAt: '', source: 'ADMIN_MANAGED', version: 1 }]
+    adminApi.restoreSession.mockResolvedValue({ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    adminApi.getSnapshot.mockResolvedValue(before)
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    fireEvent.click(screen.getByRole('button', { name: '生产批次' }))
+    await screen.findByRole('cell', { name: '旧授权批次' })
+    adminApi.getSnapshot.mockResolvedValue({ ...before, batches: [], moduleAvailability: { ...before.moduleAvailability, batches: false }, moduleReasons: { batches: '无权限' } })
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    await waitFor(() => expect(screen.queryByRole('cell', { name: '旧授权批次' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '新建生产批次' })).not.toBeInTheDocument()
+    expect(screen.getByText('当前账号无权查看此模块。')).toBeVisible()
+  })
+
+  it.each(['mixed', 'applied', 'unavailable'] as const)('总览待审批只计真实待审，且两处口径一致：%s', async scenario => {
+    const data = snapshot('审批测试基地')
+    const approval = { id: 'applied', stationCode: 'S-1', type: '已应用申请', target: 'GW-1', applicant: '测试员', submittedAt: '', policy: '', status: '已应用' as const, rawStatus: 'APPLIED', source: 'ADMIN_MANAGED' as const }
+    data.approvals = [approval]
+    if (scenario !== 'applied') data.approvals.push({ ...approval, id: 'pending', type: '真正待审申请', status: '待审批', rawStatus: 'PENDING_REVIEW' })
+    data.approvals.push({ ...approval, id: 'unknown', type: '未知状态申请', status: '待审批', rawStatus: 'FUTURE_STATE' })
+    data.moduleAvailability.approvals = scenario !== 'unavailable'
+    data.telemetry = [{ id: 'reading', stationCode: 'S-1', sensorCode: 'sensor', metric: '溶氧', value: '5.2', observedAt: '', kind: '实时', source: 'DEVICE' }]
+    adminApi.getSnapshot.mockResolvedValue(data)
+    render(<App />)
+    await signIn()
+    const count = scenario === 'unavailable' ? '—' : scenario === 'mixed' ? '1' : '0'
+    const fact = within(document.querySelector('.fact-strip') as HTMLElement).getByRole('button', { name: /^待审批/ })
+    expect(within(fact).getByText(count, { selector: 'strong' })).toBeVisible()
+    expect(screen.getByText(`${count} 个申请待审核`)).toBeVisible()
+    expect(screen.queryByText('已应用申请需要按审批策略处理')).not.toBeInTheDocument()
+    expect(screen.queryByText('真正待审申请需要按审批策略处理') !== null).toBe(scenario === 'mixed')
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+
+  it('审计成功状态使用中文，保留事件和对象原编号', async () => {
+    const data = snapshot('审计测试基地')
+    data.audit = [{ id: 'audit-1', at: '2026-11-08 12:34:56', action: 'auth.session.custom', actor: '测试员', target: 'custom-target-01', result: 'SUCCESS', reasonCode: 'PROCESSED', source: 'ADMIN_MANAGED' }]
+    adminApi.getSnapshot.mockResolvedValue(data)
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '系统审计' }))
+    expect(await screen.findByText('成功', { selector: '.status' })).toBeVisible()
+    expect(screen.queryByText('SUCCESS')).not.toBeInTheDocument()
+    expect(screen.getByText('auth.session.custom')).toBeVisible()
+    expect(screen.getByText('custom-target-01')).toBeVisible()
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+
+  it('会话成功后先显示框架，切页立即读取新范围，同一页不重复请求', async () => {
     let finish!: (value: AdminSnapshot) => void
     adminApi.restoreSession.mockResolvedValue({ displayName: '管理员', roles: ['AUDITOR'] })
     adminApi.getSnapshot.mockImplementation(() => new Promise<AdminSnapshot>(resolve => { finish = resolve }))
@@ -79,7 +482,8 @@ describe('API 快照刷新', () => {
     fireEvent.click(screen.getByRole('button', { name: '实时与历史遥测' }))
     expect(screen.getByRole('button', { name: '实时与历史遥测' })).toHaveAttribute('aria-current', 'page')
     await act(async () => { vi.advanceTimersByTime(60_000); await Promise.resolve() })
-    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1)
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(2)
+    expect(adminApi.getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ modules: ['protocol'] }))
     await act(async () => { finish(snapshot('基地一')); await Promise.resolve() })
     expect(screen.queryByRole('heading', { name: '已登录，正在更新管理数据' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '实时与历史遥测' })).toHaveAttribute('aria-current', 'page')
@@ -128,6 +532,61 @@ describe('API 快照刷新', () => {
     expect(screen.getByText(/数据刷新失败，当前仍保留上一次数据/)).toBeInTheDocument()
   })
 
+  it('切回标签时仅在页面资料超过刷新间隔后读取，保留已有内容', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      render(<App />)
+      await signIn()
+      await screen.findByRole('heading', { name: '基地一' })
+      const initial = adminApi.getSnapshot.mock.calls.length
+
+      fireEvent(document, new Event('visibilitychange'))
+      expect(adminApi.getSnapshot).toHaveBeenCalledTimes(initial)
+
+      visibility.mockReturnValue('hidden')
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+      expect(adminApi.getSnapshot).toHaveBeenCalledTimes(initial)
+
+      visibility.mockReturnValue('visible')
+      now += 31_000
+      fireEvent(document, new Event('visibilitychange'))
+      await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(initial + 1))
+      expect(screen.getByRole('heading', { name: '基地一' })).toBeVisible()
+      expect(screen.queryByText('正在更新当前页面资料…')).not.toBeInTheDocument()
+    } finally {
+      visibility.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
+  it('接入消息按所选基地翻页，切换基地重置页码和旧页', async () => {
+    const data = snapshot('基地一')
+    const firstId = data.stations[0].id!
+    const secondId = '10000000-0000-4000-8000-000000000002'
+    data.stations.push({ ...data.stations[0], id: secondId, code: 'S-2', name: '基地二' })
+    adminApi.getSnapshot.mockResolvedValue(data)
+    const row = (id: string, station: string) => ({ message_id: id, station_id: station, station_code: station === firstId ? 'S-1' : 'S-2' })
+    adminApi.readPage.mockImplementation(async (path: string) => {
+      const args = new URL('http://test'+path).searchParams
+      expect(args.get('limit')).toBe('20')
+      if(args.get('station_id') === secondId) return { data: [row('message-b',secondId)], nextCursor: null }
+      return args.has('cursor') ? { data:[row('message-next',firstId)],nextCursor:null } : {data:[row('message-first',firstId)],nextCursor:'next-page'}
+    })
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button',{name:'接入消息与拒绝'}))
+    await screen.findByRole('button',{name:'message-first'})
+    fireEvent.click(screen.getByRole('button',{name:'下一页'}))
+    await screen.findByRole('button',{name:'message-next'})
+    expect(screen.getByRole('button',{name:'下一页'})).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('当前基地'),{target:{value:'S-2'}})
+    await screen.findByRole('button',{name:'message-b'})
+    expect(screen.queryByRole('button',{name:'message-next'})).not.toBeInTheDocument()
+    expect(screen.getByRole('button',{name:'上一页'})).toBeDisabled()
+  })
+
   it('同一刷新请求未完成时不并发发起下一次请求', async () => {
     let resolveRefresh!: (value: AdminSnapshot) => void
     adminApi.getSnapshot.mockReset()
@@ -140,6 +599,73 @@ describe('API 快照刷新', () => {
     expect(adminApi.getSnapshot).toHaveBeenCalledTimes(2)
     await act(async () => { resolveRefresh(snapshot('基地二')); await Promise.resolve() })
     expect(screen.getByRole('heading', { name: '基地二' })).toBeInTheDocument()
+  })
+
+  it('查看历史时暂停后台刷新，退出后恢复定时读取', async () => {
+    pondReads()
+    render(<App />)
+    await signIn()
+    fireEvent.click(screen.getByRole('button', { name: /数据新鲜度/ }))
+    await selectPond()
+    fireEvent.click(await screen.findByRole('button', { name: /^历史查询$/ }))
+
+    const pausedAt = adminApi.getSnapshot.mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(pausedAt)
+
+    fireEvent.click(screen.getByRole('button', { name: /^最新数据$/ }))
+    await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(pausedAt + 1))
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(adminApi.getSnapshot).toHaveBeenCalledTimes(pausedAt + 2)
+  })
+
+  it('尚未选塘是选择态，不把未请求的设备和采样误报失败或零数据', async () => {
+    const data=snapshot('阳江永兴水产')
+    data.stations[0]={...data.stations[0],freshness:'尚无观测记录',gatewayCount:17,sensorCount:15}
+    data.moduleAvailability={...data.moduleAvailability,gateways:false,sensors:false,telemetry:false}
+    data.moduleReasons={gateways:'请先选择塘口',sensors:'请先选择塘口',telemetry:'请先选择塘口'}
+    adminApi.getSnapshot.mockResolvedValue(data)
+    pondReads()
+    render(<App />)
+    await signIn()
+    expect(screen.getByText('请选择塘口',{selector:'.status-band .status'})).toBeVisible()
+    expect(screen.getByRole('heading',{name:'塘口采样'})).toBeVisible()
+    expect(screen.getByRole('button',{name:'选择塘口查看采样'})).toBeVisible()
+    for(const text of ['详情模块暂不可用','观测暂不可用','新鲜度不可用','尚未接入','尚未建档或接入','待核验'])expect(screen.queryByText(text)).not.toBeInTheDocument()
+    expect(screen.queryByText(/0 项已读取观测/)).not.toBeInTheDocument()
+    expect(document.querySelector('.status-band')).not.toHaveTextContent('尚无观测记录')
+    expect(adminApi.read.mock.calls.every(([path])=>!/^\/(?:gateways|sensors|telemetry)(?:[/?]|$)/.test(String(path)))).toBe(true)
+    fireEvent.click(screen.getByRole('button',{name:'选择塘口查看采样'}))
+    expect(await screen.findByLabelText('当前塘口')).toHaveValue('')
+    expect(adminApi.read.mock.calls.every(([path])=>!String(path).startsWith('/telemetry/latest'))).toBe(true)
+    await selectPond()
+    await waitFor(()=>expect(adminApi.read.mock.calls.some(([path])=>String(path).startsWith('/telemetry/latest?')&&String(path).includes('unit_id='+pondUnit))).toBe(true))
+    expect(screen.getByText('按塘查看',{selector:'.status-band .status'})).toBeVisible()
+    expect(adminApi.mutate).not.toHaveBeenCalled()
+  })
+
+  it.each(['无权限','模块暂不可用'] as const)('真实%s不被尚未选塘引导覆盖',async reason=>{
+    const data=snapshot('基地一')
+    data.moduleAvailability={...data.moduleAvailability,gateways:false,telemetry:false}
+    data.moduleReasons={gateways:'请先选择塘口',telemetry:reason}
+    adminApi.getSnapshot.mockResolvedValue(data)
+    render(<App />)
+    await signIn()
+    expect(screen.getByRole('heading',{name:reason==='无权限'?'无权查看观测':'观测暂不可用'})).toBeVisible()
+    expect(screen.queryByRole('button',{name:'选择塘口查看采样'})).not.toBeInTheDocument()
+    expect(screen.getByText('待核验',{selector:'.status-band .status'})).toBeVisible()
+    expect(screen.queryByText(/0 项已读取观测/)).not.toBeInTheDocument()
+  })
+
+  it('选择态不覆盖基地停用状态',async()=>{
+    const data=snapshot('已停用基地')
+    data.stations[0].status='INACTIVE'
+    data.moduleAvailability={...data.moduleAvailability,gateways:false,telemetry:false}
+    data.moduleReasons={gateways:'请先选择塘口',telemetry:'请先选择塘口'}
+    adminApi.getSnapshot.mockResolvedValue(data)
+    render(<App />)
+    await signIn()
+    expect(screen.getByText('已停用',{selector:'.status-band .status'})).toBeVisible()
   })
 
   it('基地来源缺失时显示来源不可用，不回退为测试数据', async () => {
@@ -162,6 +688,58 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '新组织' } })
     fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
     await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations', 'POST', { name: '新组织' }, expect.objectContaining({ version: undefined })))
+  })
+
+  it('新建后未启用的公司可直接在维护页启用，携带原版本', async () => {
+    adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
+    const before = snapshot('基地一')
+    before.organizations = [{ id: 'new-company', name: '功能验收公司', status: 'INACTIVE', version: 1, source: 'ADMIN_MANAGED' }]
+    const after = { ...before, organizations: [{ ...before.organizations[0], status: 'ACTIVE', version: 2 }] }
+    adminApi.getSnapshot.mockReset().mockResolvedValue(before)
+    adminApi.mutate.mockImplementation(async () => {
+      adminApi.getSnapshot.mockResolvedValue(after)
+      return { status: 'ACTIVE', version: 2 }
+    })
+    render(<App />); await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    const enable = await screen.findByText('启用公司')
+    let finishOldRefresh!: (value: AdminSnapshot) => void
+    adminApi.getSnapshot.mockImplementationOnce(() => new Promise<AdminSnapshot>(resolve => { finishOldRefresh = resolve }))
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    expect(adminApi.getSnapshot.mock.calls.length).toBeGreaterThan(2)
+    expect(screen.queryByText('正在更新当前页面资料…')).not.toBeInTheDocument()
+    expect(enable).toBeVisible()
+    fireEvent.click(enable)
+    fireEvent.click(screen.getByRole('button', { name: '启用' }))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/new-company/transition', 'POST', { target_status: 'ACTIVE', version: 1 }, expect.objectContaining({ version: 1, idempotencyKey: expect.any(String) })))
+    expect(await screen.findByText('停用公司')).toBeVisible()
+    expect(adminApi.getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ modules: [] }))
+    await act(async () => { finishOldRefresh(before) })
+    expect(screen.queryByText('启用公司')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('停用公司'))
+    fireEvent.click(screen.getByRole('button', { name: '确认停用' }))
+    expect(adminApi.mutate).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('alert')).toHaveTextContent('请先确认')
+  })
+
+  it('新权限模式尚无基地时仍能看公司并进入首次基地建档', async () => {
+    const empty = snapshot('基地一'); empty.stations = []
+    empty.organizations = [{ id: 'new-company', name: '新公司', status: 'ACTIVE', version: 2, source: 'ADMIN_MANAGED' }]
+    const functionAccess = { surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', 'organization:read', 'station:read', 'station:create'], route_permissions: [
+      { path: '/api/iot/admin/v1/overview', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/organizations', method: 'GET', permission_code: 'organization:read', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/stations', method: 'POST', permission_code: 'station:create', surface: 'BACKEND' },
+    ] }
+    adminApi.restoreSession.mockResolvedValue({ displayName: '公司负责人', roles: ['ORG_ADMIN'], functionAccess })
+    adminApi.getSnapshot.mockReset().mockResolvedValue(empty)
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: '运营总览' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '经营主体' }))
+    expect(await screen.findByRole('button', { name: /新公司 new-company/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '基地' }))
+    fireEvent.click(await screen.findByRole('button', { name: '新建基地' }))
+    expect(await screen.findByRole('option', { name: '新公司' })).toBeInTheDocument()
   })
 
   it('MFA 登录可以切换到恢复码且错误文案不泄露服务端原因码', async () => {
@@ -251,7 +829,7 @@ describe('API 快照刷新', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '状态与高级维护' })[0])
     expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
     expect(await screen.findAllByText('变更传感器状态')).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: '正式提交（证据服务待接入）' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '核对资料格式' })).toHaveLength(1)
   })
 
   it('提交操作时会话失效也立即返回登录页', async () => {

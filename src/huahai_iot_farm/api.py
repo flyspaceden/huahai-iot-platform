@@ -36,6 +36,7 @@ from . import (
     species_alerts,
     stage_timeline,
     structure_move,
+    task_scopes,
     template_catalog,
     unit_profiles,
     warehouse,
@@ -777,6 +778,12 @@ JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status=
                 )
                 if not directory:
                     fail()
+                if tx.one(
+                    """SELECT membership_id FROM farm.company_memberships
+WHERE organization_id=%s AND user_id=%s AND status='ACTIVE'""",
+                    (organization_id, tx.actor),
+                ):
+                    fail("ALREADY_COMPANY_MEMBER", "您已加入该公司，无需重复申请", 409)
                 old = tx.one(
                     """SELECT * FROM farm.company_join_requests WHERE organization_id=%s AND user_id=%s AND
 status='PENDING'""",
@@ -798,7 +805,9 @@ status='PENDING'""",
             None,
             lambda tx: items(
                 tx.page(
-                    "SELECT * FROM farm.company_join_requests WHERE user_id=%s ORDER BY created_at DESC LIMIT 200",
+                    """SELECT q.*,o.name AS organization_name FROM farm.company_join_requests q
+LEFT JOIN iot.organizations o USING(organization_id)
+WHERE q.user_id=%s ORDER BY q.created_at DESC LIMIT 200""",
                     (tx.actor,),
                 )
             ),
@@ -960,10 +969,10 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
             tx.admin()
             return items(
                 tx.page(
-                    """SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
+                    f"""SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
                     CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
                     ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m JOIN farm.business_users u
-USING(user_id) WHERE m.organization_id=%s ORDER BY m.joined_at""",
+USING(user_id) WHERE m.organization_id=%s AND ({task_scopes.human_member_sql(tx)}) ORDER BY m.joined_at""",
                     (tx.org,),
                 )
             )
@@ -976,11 +985,12 @@ USING(user_id) WHERE m.organization_id=%s ORDER BY m.joined_at""",
             tx.require("members.read")
             tx.admin()
             row = tx.one(
-                """SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
+                f"""SELECT m.*,u.display_name,u.linked_admin_user_id AS admin_user_id,
                     CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE'
                     ELSE 'APP_SEPARATE' END AS identity_kind FROM farm.company_memberships m
                     JOIN farm.business_users u USING(user_id)
-                    WHERE m.organization_id=%s AND m.membership_id=%s""",
+                    WHERE m.organization_id=%s AND m.membership_id=%s
+                    AND ({task_scopes.human_member_sql(tx)})""",
                 (tx.org, membership_id),
             )
             if not row:
@@ -1716,8 +1726,8 @@ interpretation_version,valid_from""",
         return run(request, organization_id, lambda tx: batch_detail(tx, batch_id))
 
     @router.get(ORG_PATH + "/records/{record_id}")
-    def record(request: Request, organization_id: UUID, record_id: UUID):
-        return run(request, organization_id, lambda tx: service.record_detail(tx, record_id))
+    def record(request: Request, organization_id: UUID, record_id: UUID, revision_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: service.record_detail(tx, record_id, revision_id))
 
     @router.get(ORG_PATH + "/records/{record_id}/revisions")
     def revisions(request: Request, organization_id: UUID, record_id: UUID):
@@ -2354,10 +2364,15 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
     def photo(request: Request, organization_id: UUID, photo_id: UUID):
         def get(tx):
             p = tx.photo(photo_id)
-            p["batch_contexts"] = tx.all(
-                "SELECT * FROM farm.photo_batch_contexts WHERE assignment_id=%s",
-                (p["current_assignment_id"],),
-            )
+            p["batch_contexts"] = []
+            if p.get("unit_id") and "production.read" in tx.permissions():
+                scope, params = tx.scope_sql("unit", "u")
+                p["batch_contexts"] = tx.all(
+                    f"""SELECT c.* FROM farm.photo_batch_contexts c
+                    JOIN farm.production_units u ON u.organization_id=c.organization_id AND u.unit_id=%s
+                    WHERE c.organization_id=%s AND c.assignment_id=%s AND ({scope})""",
+                    (p["unit_id"], tx.org, p["current_assignment_id"], *params),
+                )
             can_edit = str(p["original_author_id"]) == str(tx.actor) or can_manage_records(tx)
             p["allowed_actions"] = [
                 action
@@ -2533,34 +2548,43 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
         endpoint.__annotations__["body"] = model
         return endpoint
 
-    def jobs_get(kind):
-        def endpoint(request: Request, organization_id: UUID):
-            return run(
-                request,
-                organization_id,
-                lambda tx: items(
-                    tx.page(
-                        f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s ORDER BY created_at DESC LIMIT 200",
-                        (tx.org, tx.actor),
-                    )
-                ),
-            )
+    def job_read(kind, request, organization_id, background_tasks, job_id=None):
+        pending = []
 
+        def read(tx):
+            media.expire_interrupted_jobs(tx, kind, job_id)
+            if job_id is None:
+                page = items(tx.page(
+                    f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s "
+                    "ORDER BY created_at DESC LIMIT 200",
+                    (tx.org, tx.actor),
+                ))
+                pending[:] = [row["job_id"] for row in page["items"] if row["state"] == "QUEUED"][:3]
+                return page
+            row = tx.one(
+                f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s AND job_id=%s",
+                (tx.org, tx.actor, job_id),
+            )
+            if not row:
+                fail()
+            pending[:] = [row["job_id"]] if row["state"] == "QUEUED" else []
+            return row
+
+        response = run(request, organization_id, read)
+        if pending:
+            actor = service.context(request, organization_id)
+            for pending_id in pending:
+                background_tasks.add_task(media.execute_job, service, actor, str(organization_id), pending_id, kind)
+        return response
+
+    def jobs_get(kind):
+        def endpoint(request: Request, organization_id: UUID, background_tasks: BackgroundTasks):
+            return job_read(kind, request, organization_id, background_tasks)
         return endpoint
 
     def job_get(kind):
-        def endpoint(request: Request, organization_id: UUID, job_id: UUID):
-            def get(tx):
-                row = tx.one(
-                    f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s AND job_id=%s",
-                    (tx.org, tx.actor, job_id),
-                )
-                if not row:
-                    fail()
-                return row
-
-            return run(request, organization_id, get)
-
+        def endpoint(request: Request, organization_id: UUID, job_id: UUID, background_tasks: BackgroundTasks):
+            return job_read(kind, request, organization_id, background_tasks, job_id)
         return endpoint
 
     for kind, model in [("document", m.DocumentJob), ("counting", m.CountingJob)]:

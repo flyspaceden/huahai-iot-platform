@@ -139,8 +139,17 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/roles$" 1;
     "~^GET:/api/iot/admin/v1/sensors$" 1;
     "~^POST:/api/iot/admin/v1/sensors$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}/[A-Za-z0-9_.:-]{1,128}/evidence$" 1;
     "~^GET:/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^PATCH:/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibration-targets$" 1;
+    "~^POST:/api/iot/admin/v1/change-requests/[A-Za-z0-9_.:-]{1,128}/calibration-submit$" 1;
+    "~^POST:/api/iot/admin/v1/change-requests/[A-Za-z0-9_.:-]{1,128}/calibration-reviews$" 1;
+    "~^POST:/api/iot/admin/v1/change-requests/[A-Za-z0-9_.:-]{1,128}/calibration-apply$" 1;
+    "~^GET:/api/iot/admin/v1/change-requests/[A-Za-z0-9_.:-]{1,128}/calibration-evidence$" 1;
     "~^GET:/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibrations$" 1;
     "~^POST:/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibrations$" 1;
     "~^POST:/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/transition$" 1;

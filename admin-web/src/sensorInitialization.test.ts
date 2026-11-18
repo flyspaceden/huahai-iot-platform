@@ -1,5 +1,19 @@
 import {expect,it} from 'vitest'
 import {parseInitialJob,parseInitialOptions,parseInitialPage,parseInitialPreview,parseInitialSaved,parseCreatedInitialPoint,initialUncertain,initialFailureText,parseOwnInitialPage} from './sensorInitialization'
+
+it('首次样本固定到完成证据，拒绝其它指标、错时刻、布尔数值和冒充真实来源',()=>{
+ const sample={channel_key:'oxygen',metric_code:41206,value:0,unit:'mg/L',observed_at:'2026-10-24T12:02:00Z',quality:'SUSPECT',calibration_state:'AUTO_CHECKED',source_type:'TEST_GENERATOR',test_only:true,private_key:'stripped'}
+ const parsed=parseInitialJob({...completeInitialJob,first_sample:sample},initialScope)
+ expect(parsed.first_sample?.value).toBe(0);expect(parsed.first_sample).not.toHaveProperty('private_key')
+ for(const patch of [{channel_key:'old-probe'},{metric_code:41204},{value:true},{value:Infinity},{unit:'ppm'},{observed_at:'2026-10-24T12:02:01Z'},{source_type:'DEVICE'},{test_only:false}])expect(()=>parseInitialJob({...completeInitialJob,first_sample:{...sample,...patch}},initialScope)).toThrow()
+ expect(()=>parseInitialJob({...configuredInitialJob,first_sample:sample},initialScope)).toThrow()
+})
+it('任务诊断只接受本型号通道，保留明确拒绝并剔除私密字段',()=>{
+ const diagnostics={checked_at:'2026-10-24T12:00:00Z',ack_status:'REJECTED',ack_error_code:'CONFIG_APPLY_REJECTED',channels:[{channel_key:'oxygen',status:'TIMEOUT',error_code:'SENSOR_RESPONSE_TIMEOUT',reported_at:'2026-10-24T12:00:00Z',node_id:'private'}],payload:'private'}
+ const parsed=parseInitialJob({...configuredInitialJob,diagnostics},initialScope)
+ expect(parsed.diagnostics?.ack_status).toBe('REJECTED');expect(parsed.diagnostics).not.toHaveProperty('payload');expect(parsed.diagnostics?.channels[0]).not.toHaveProperty('node_id')
+ for(const channels of [[{...diagnostics.channels[0],channel_key:'other'}],[diagnostics.channels[0],diagnostics.channels[0]]])expect(()=>parseInitialJob({...configuredInitialJob,diagnostics:{...diagnostics,channels}},initialScope)).toThrow()
+})
 import {configuredInitialJob,initialJob,initialOptions,initialPoint,initialPreview,initialRequest,initialScope,initialSubmission,completeInitialJob} from './test/sensorInitializationFixtures'
 const copy=<T,>(value:T):T=>JSON.parse(JSON.stringify(value)) as T
 it('窄目录与本人任务接收必要关系及原单位，不需要完整盒子payload',()=>{expect(parseInitialOptions(initialOptions,initialScope)).toEqual(initialOptions);expect(parseInitialJob(initialJob,initialScope)).toEqual(initialJob);expect(parseInitialPage({unit_id:initialScope.unit_id,items:[initialJob],has_more:false,next_cursor:null},initialScope).items).toHaveLength(1)})

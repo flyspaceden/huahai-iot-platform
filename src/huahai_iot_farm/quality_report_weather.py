@@ -58,8 +58,11 @@ def extract(
     ]
     digest = hashlib.sha256()
     count = points = invalid = 0
+    partial_batches = unknown_coverage_batches = 0
+    missing_fields = set()
     minimum = maximum = None
     refs = []
+    regional_stations = set()
     archive = None
     path = Path(archive_path) if archive_path is not None else None
     raw = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") if path else None
@@ -96,6 +99,10 @@ def extract(
         ):
             freeze("SAVED_FORECAST_BATCH", row)
             count += 1
+            location = (row.get("source_version_snapshot") or {}).get("location_proof") or {}
+            if (location.get("basis") == "REGIONAL_REFERENCE"
+                    or location.get("not_field_location_proof") is True):
+                regional_stations.add(str(row["station_id"]))
             refs.append(
                 {
                     "id": "weather:" + str(row["batch_id"]),
@@ -110,6 +117,16 @@ def extract(
             if not isinstance(items, list):
                 invalid += 1
                 continue
+            coverage = payload.get("coverage")
+            coverage = coverage if isinstance(coverage, dict) else {}
+            if (payload.get("state") == "PARTIAL" or coverage.get("complete") is False
+                    or coverage.get("has_gaps") is True):
+                partial_batches += 1
+            elif payload.get("state") != "AVAILABLE" or coverage.get("complete") is not True:
+                unknown_coverage_batches += 1
+            declared_missing = payload.get("missing_fields")
+            if isinstance(declared_missing, list):
+                missing_fields.update(field for field in declared_missing if isinstance(field, str) and field)
             for item in items:
                 try:
                     at = instant(item["valid_at"])
@@ -149,6 +166,19 @@ def extract(
         )
     if invalid:
         issues.append({"code": "WEATHER_FORECAST_FIELDS_MISSING", "message": "部分历史预报字段不完整"})
+    if partial_batches:
+        issues.append({"code": "WEATHER_FORECAST_COVERAGE_PARTIAL", "message":
+                       f"{partial_batches} 批已保存预报仅覆盖部分时段或有缺口，不代表完整24／48小时预报"})
+    if unknown_coverage_batches:
+        issues.append({"code": "WEATHER_FORECAST_COVERAGE_UNKNOWN", "message":
+                       f"{unknown_coverage_batches} 批已保存预报未记录可核对的完整性，"
+                       "不能据时点总数推定连续覆盖"})
+    if missing_fields:
+        labels = {"pressure_hpa": "气压", "rainfall_mm": "降水量", "wind_speed_ms": "风速",
+                  "humidity_pct": "湿度"}
+        missing = "、".join(sorted({labels.get(field, "其他字段") for field in missing_fields}))
+        issues.append({"code": "WEATHER_FORECAST_PROVIDER_FIELDS_MISSING",
+                       "message": "部分已保存预报未提供" + missing + "，未补零或推算"})
     if count and not archive:
         issues.append({"code": "WEATHER_ARCHIVE_NOT_FROZEN", "message": "历史预报原始资料尚未冻结"})
     result = {
@@ -157,15 +187,20 @@ def extract(
             "station_count": len(station_ids),
             "forecast_batches": count,
             "forecast_points": points,
+            "forecast_partial_batches": partial_batches,
+            "forecast_coverage_unknown_batches": unknown_coverage_batches,
+            "forecast_missing_fields": sorted(missing_fields),
             "invalid_fields": invalid,
             "temperature_min_c": text(minimum),
             "temperature_max_c": text(maximum),
-            "basis": "已保存预报的数值范围，不代表实际发生的天气",
+            "basis": "已保存预报的数值范围，不代表实际发生的天气"
+            + ("；包含区域参考位置的预报，不代表塘口现场测量" if regional_stations else ""),
+            "regional_reference_station_ids": sorted(regional_stations),
             "observed_state": "NOT_AGGREGATED" if observed else "NO_CONFIGURED_SOURCE",
             "issues": issues,
         },
         "basis": {
-            "version": "saved-weather-v1",
+            "version": "saved-weather-v2",
             "content_sha256": digest.hexdigest(),
             "time_from": start.isoformat(),
             "time_to": end.isoformat(),

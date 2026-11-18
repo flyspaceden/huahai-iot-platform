@@ -132,7 +132,8 @@ it('鼠标点菜单后焦点不把临时导航粘住，未固定时只保留本�
   const item = screen.getByRole('button', { name: '传感器' })
   pointer('pointerdown', item)
   act(() => item.focus())
-  fireEvent.click(item)
+  fireEvent.click(item, { detail: 1 })
+  expect(sidebar()).toHaveAttribute('data-expanded', 'false')
   pointer('pointerout')
   expect(select).toHaveBeenCalledWith('sensors')
   expect(sidebar()).toHaveAttribute('data-expanded', 'false')
@@ -247,4 +248,7 @@ it('悬停只横向展开，品牌、分组标题和页脚占位不改变菜单�
   expect(rules('.app-shell .admin-sidebar[data-expanded="false"] nav p')).toContain('visibility: hidden')
   expect(rules('.app-shell .admin-sidebar .sidebar-source')).toContain('height: 64px')
   expect(rules('.app-shell .admin-sidebar[data-expanded="false"] .sidebar-source')).toContain('visibility: hidden')
+})
+it('补充配置草稿仍使用原路由，不与当前塘口养殖主档混名',()=>{
+ render(<AdminSidebar page="aquacultureReal" stationId="base-a" unitId="pond-a"/>);const entry=screen.getByRole('link',{name:'补充配置草稿'});expect(entry).toHaveAttribute('href','/?station_id=base-a&unit_id=pond-a&workspace=aquacultureReal');expect(entry).toHaveTextContent('草稿');expect(screen.queryByRole('link',{name:'真实养殖配置'})).not.toBeInTheDocument()
 })

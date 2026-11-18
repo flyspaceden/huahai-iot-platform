@@ -35,7 +35,7 @@ const emptyJob = (job: Job | null | undefined) => !job ? '暂无塘号与面积'
 const failureCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
 const accessFailure = (reason: unknown) => { if (isMediaGrantError(reason)) return false; const status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0; return [401, 403].includes(status) || /FORBIDDEN|^AUTH_|HTTP_(?:401|403)/.test(failureCode(reason)) }
 
-export default function FarmPondMaps({ client, company, userId, onOpenUnit, onPendingChange }: { client: FarmClient; company: string; userId: string; onOpenUnit?: (unitId: string) => void; onPendingChange?: (pending: boolean) => void }) {
+export default function FarmPondMaps({ client, company, userId, onOpenUnit, onPendingChange, onSaved }: { client: FarmClient; company: string; userId: string; onOpenUnit?: (unitId: string) => void; onPendingChange?: (pending: boolean) => void; onSaved?: () => void }) {
   const [reload, setReload] = useState(0), [options, setOptions] = useState<Options | null>(null), [maps, setMaps] = useState<PondMap[]>([]), [detail, setDetail] = useState<Detail | null>(null)
   const [boundCompany, setBoundCompany] = useState(''), [station, setStation] = useState(''), [group, setGroup] = useState(''), [title, setTitle] = useState(''), [file, setFile] = useState<FarmUploadedFile | null>(null)
   const [selected, setSelected] = useState(''), [draft, setDraft] = useState<ReviewDraft>({ code: '', area: '', unit: '', group: '', reason: '' }), [resolved, setResolved] = useState(''), [draftCount, setDraftCount] = useState(0)
@@ -143,7 +143,7 @@ export default function FarmPondMaps({ client, company, userId, onOpenUnit, onPe
       const mapId = frozen.kind === 'create' ? result.map_id : context.mapId
       if (!mapId || (frozen.kind === 'create' && result.station_id !== frozen.body.station_id) || (frozen.kind === 'analyze' && (result.map_id !== mapId || !result.job_id)) || (frozen.kind === 'resolve' && result.item?.item_id !== context.itemId)) throw new FarmRequestError('RESPONSE_INVALID', '回执尚未确认，请用原操作重试。')
       pending.current = null; pendingContext.current = null; setUncertain(false); setConflict(false); setNotice(frozen.kind === 'create' ? '基地图已保存。' : frozen.kind === 'analyze' ? '已加入识别队列。' : '核对结果已保存。')
-      if (frozen.kind === 'resolve') { drafts.current.delete(mapId + ':' + context.itemId); setDraftCount(drafts.current.size); setSelected(context.itemId); setResolved(context.itemId) }
+      if (frozen.kind === 'resolve') { drafts.current.delete(mapId + ':' + context.itemId); setDraftCount(drafts.current.size); setSelected(context.itemId); setResolved(context.itemId); if (['CREATE', 'CORRECT_CODE', 'CORRECT_AREA'].some(decision => decision === frozen.body.decision)) onSaved?.() }
       if (frozen.kind === 'create') { setMaps(previous => previous.some(row => row.map_id === mapId) ? previous : [result, ...previous]); setFile(null) }
       await readMap(mapId, frozen.kind === 'resolve')
     } catch (failure) {

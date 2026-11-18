@@ -67,7 +67,7 @@ export function useWaterMonitor(stationId?: string, enabled = true, surface: 'ba
   return { snapshot, error, refresh: () => setReload(value => value + 1) }
 }
 
-export default function WaterMonitorWorkbench({ snapshot, error, refresh }: { stationId: string; snapshot: WaterSnapshot | null; error: string; refresh: () => void; roles?: string[] }) {
+export default function WaterMonitorWorkbench({ snapshot, error, refresh, embedded = false }: { embedded?: boolean; stationId: string; snapshot: WaterSnapshot | null; error: string; refresh: () => void; roles?: string[] }) {
   const readings = error ? [] : snapshot?.readings ?? []
   const events = error ? [] : snapshot?.events ?? []
   return <div className="disease-workbench water-monitor"><div className="app-shell">
@@ -77,14 +77,14 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh }: { st
       <button className="outline-button" onClick={refresh}>刷新观测与历史</button>
       <details><summary>历史配置</summary>{snapshot?.config ? <><p>{snapshot.config.unit_name}</p><p>{snapshot.config.note}</p><div className="rule-list">{snapshot.config.rules.map(rule => <article key={rule.channel_id}><strong>{names[rule.metric_code] ?? '指标待核对'}</strong><p>{channelIdentity(rule.binding ?? { channel_id: rule.channel_id })}</p><p>{rule.minimum ?? '未设下限'} ～ {rule.maximum ?? '未设上限'}</p></article>)}</div></> : <p>没有保存的旧联调配置。</p>}</details>
     </aside><main className="workbench-main">
-      <section className="overview-strip"><div><h1>水体观测与历史</h1><p className="subcopy">原关联探头的最近读数 · 不作当前预警判断</p></div><div className="overview-state insufficient"><strong>{error ? '读取失败' : !snapshot ? '正在读取' : '历史只读'}</strong><span>读取（北京） {time(snapshot?.retrieved_at)}</span></div></section>
+      <section className="overview-strip"><div>{embedded ? <h2>探头读数与历史</h2> : <h1>水体观测与历史</h1>}<p className="subcopy">原关联探头的最近读数 · 不作当前预警判断</p></div><div className="overview-state insufficient"><strong>{error ? '读取失败' : !snapshot ? '正在读取' : '历史只读'}</strong><span>读取 {time(snapshot?.retrieved_at)}</span></div></section>
       {error && <p className="error-banner" role="alert">{error}</p>}
       <section className="signal-section"><div className="section-heading"><h2>探头最近读数</h2><span>{readings.length} 路</span></div>
-        <div className="metric-grid aquaculture">{readings.map(row => <article key={row.channel_id} className="metric real-status-unconfigured"><small>{row.label}</small><strong>{row.value ?? '—'}</strong><span className="unit">{row.unit === '—' ? '' : row.unit}</span><small>采样（北京） {time(row.observed_at)}</small><small>{channelIdentity(row)}</small><small>{row.value === null ? '暂无有效读数' : quality(row.quality)}</small><small>标定 {row.calibration_state === 'VERIFIED' ? '已核验' : '待核验'}</small></article>)}</div>
+        <div className="metric-grid aquaculture">{readings.map(row => <article key={row.channel_id} className="metric real-status-unconfigured"><small>{row.label}</small><strong>{row.value ?? '—'}</strong><span className="unit">{row.unit === '—' ? '' : row.unit}</span><small>采样 {time(row.observed_at)}</small><small>{channelIdentity(row)}</small><small>{row.value === null ? '暂无有效读数' : quality(row.quality)}</small><small>标定 {row.calibration_state === 'VERIFIED' ? '已核验' : '待核验'}</small></article>)}</div>
         {!readings.length && !error && snapshot && <p className="empty-copy">暂无原关联探头的可用观测。</p>}
       </section>
     </main><aside className="incident-rail"><header className="rail-heading"><h2>旧联调事件</h2><span>{events.length} 条保存记录</span></header>
-      <div className="event-list">{[...events].reverse().map(event => <article key={event.id} className="event resolved"><header><strong>{event.label}</strong><small>{originalStatus(event.status)}</small></header><small>{channelIdentity(event)}</small><p>{event.detail}</p>{event.context && <p>{event.context}</p>}<time>原开始（北京） {time(event.first_seen_at)}</time>{event.resolved_at && <p>原结束（北京） {time(event.resolved_at)}</p>}</article>)}</div>
+      <div className="event-list">{[...events].reverse().map(event => <article key={event.id} className="event resolved"><header><strong>{event.label}</strong><small>{originalStatus(event.status)}</small></header><small>{channelIdentity(event)}</small><p>{event.detail}</p>{event.context && <p>{event.context}</p>}<time>原开始 {time(event.first_seen_at)}</time>{event.resolved_at && <p>原结束 {time(event.resolved_at)}</p>}</article>)}</div>
       {!events.length && !error && snapshot && <p className="empty-copy">没有保存的旧联调事件。</p>}
       {snapshot?.history_has_more && <p className="helper-copy">这里只显示最近保存的历史，完整记录请按塘查询。</p>}
     </aside></div><footer className="site-footer"><span>探头事实与历史原状态分别展示</span><span>历史事件不代表当前塘口风险</span></footer>
@@ -93,7 +93,7 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh }: { st
 
 export function WaterMonitorAdmin({ stationId, roles }: { stationId: string; roles: string[] }) {
   const { snapshot, error, refresh } = useWaterMonitor(stationId)
-  return <section className="water-monitor-admin screens-shell"><div className="platform-command appearance-light"><WaterMonitorWorkbench stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
+  return <section className="water-monitor-admin screens-shell"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
 }
 
 function RealChart({metric}:{metric?:Metric}){

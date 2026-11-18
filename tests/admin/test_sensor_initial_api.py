@@ -12,6 +12,100 @@ from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.sensor_initial_api import install_sensor_initial_routes
 
 
+def complete_with_sample(repo):
+    repo.job.update(phase="COMPLETE", can_edit=False, read_only=True)
+    repo.job["acceptance"].update(
+        state="COMPLETE",
+        accepted_ack=True,
+        valid_sample=True,
+        ack_at="2026-10-24T00:00:01Z",
+        sample_observed_at="2026-10-24T00:00:02Z",
+        completed_at="2026-10-24T00:00:03Z",
+        source_type="TEST_GENERATOR",
+        test_only=True,
+    )
+    repo.job["first_sample"] = dict(
+        channel_key="oxygen",
+        metric_code=41206,
+        value=0,
+        unit="mg/L",
+        observed_at="2026-10-24T00:00:02Z",
+        quality="SUSPECT",
+        calibration_state="AUTO_CHECKED",
+        source_type="TEST_GENERATOR",
+        test_only=True,
+    )
+
+
+def test_first_completion_returns_only_the_frozen_sample_and_safe_task_diagnostics(scene):
+    client, repo, ids, _ = scene
+    complete_with_sample(repo)
+    repo.job["first_sample"].update(private_key="never-return", node_id="other-node")
+    response = client.get(
+        f"/api/iot/admin/v1/sensor-initializations/{ids['task']}",
+        params={"unit_id": ids["unit"]},
+        headers=headers(),
+    )
+    assert response.status_code == 200
+    sample = response.json()["data"]["first_sample"]
+    assert sample["value"] == 0 and sample["quality"] == "SUSPECT"
+    assert not {"private_key", "node_id"} & sample.keys()
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        dict(channel_key="other-probe"),
+        dict(metric_code=41204),
+        dict(unit="ppm"),
+        dict(observed_at="2026-10-24T00:00:04Z"),
+        dict(source_type="DEVICE"),
+        dict(test_only=False),
+        dict(value=True),
+        dict(value="6.5"),
+        dict(quality="BAD"),
+    ],
+)
+def test_sample_must_match_this_completed_proof_not_latest_other_probe_or_test_source(scene, patch):
+    client, repo, ids, _ = scene
+    complete_with_sample(repo)
+    repo.job["first_sample"].update(patch)
+    response = client.get(
+        f"/api/iot/admin/v1/sensor-initializations/{ids['task']}",
+        params={"unit_id": ids["unit"]},
+        headers=headers(),
+    )
+    assert response.status_code == 503
+
+
+def test_rejection_and_probe_timeout_feedback_are_scoped_and_unknown_fields_are_removed(scene):
+    client, repo, ids, _ = scene
+    repo.job["configuration"].update(sync_status="FAILED", application_state="FAILED")
+    repo.job["diagnostics"] = dict(
+        checked_at="2026-10-24T00:00:10Z",
+        ack_status="REJECTED",
+        ack_error_code="CONFIG_APPLY_REJECTED",
+        channels=[
+            dict(
+                channel_key="oxygen",
+                status="TIMEOUT",
+                error_code="SENSOR_RESPONSE_TIMEOUT",
+                reported_at="2026-10-24T00:00:09Z",
+                node_id="private-node",
+            )
+        ],
+        payload="private-old-target",
+    )
+    route = f"/api/iot/admin/v1/sensor-initializations/{ids['task']}"
+    result = client.get(route, params={"unit_id": ids["unit"]}, headers=headers())
+    assert result.status_code == 200
+    assert result.json()["data"]["configuration"]["sync_status"] == "FAILED"
+    assert result.json()["data"]["diagnostics"]["channels"][0]["status"] == "TIMEOUT"
+    assert "private-node" not in result.text and "private-old-target" not in result.text
+    repo.job["diagnostics"]["channels"][0]["channel_key"] = "other-existing-probe"
+    assert client.get(route, params={"unit_id": ids["unit"]}, headers=headers()).status_code == 503
+
+
 @pytest.fixture
 def scene():
     ids = {key: str(uuid4()) for key in ["org", "base", "unit", "gateway", "point", "task"]}

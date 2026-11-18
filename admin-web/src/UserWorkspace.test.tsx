@@ -50,7 +50,7 @@ it('拒绝空基地和更新后失效scope，不隐式授权机构全部基地',
   const { rerender } = render(<UserWorkspace data={fixture()} roles={roles} onRefresh={vi.fn()} />); await open(); roleForm()
   fireEvent.click(screen.getByLabelText('阳江基地')); confirm()
   fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('明确选择机构与基地')
+  expect(await screen.findByRole('alert')).toHaveTextContent('请选择机构和授权基地')
   fireEvent.click(screen.getByLabelText('阳江基地')); confirm()
   rerender(<UserWorkspace data={{ ...fixture(), stations: [] }} roles={roles} onRefresh={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
@@ -109,3 +109,5 @@ it('服务端已应用时直接确认角色生效，不引导重复审批', asyn
   fireEvent.click(screen.getByRole('button', { name: '保存角色授权' }))
   expect(await screen.findByRole('status')).toHaveTextContent('角色授权已生效，无需再审批')
 })
+
+it('无基地的新机构允许分配机构管理员，明确提交零基地而非全范围',async()=>{const empty={...fixture(),stations:[],organizations:[{id:'org-new',name:'阳江永兴农业'}]};read.mockImplementation((path:string)=>Promise.resolve(path==='/roles'?[...catalog.filter(r=>r.role_code!=='ORG_ADMIN'),{role_code:'ORG_ADMIN',name:'机构管理员',status:'ACTIVE',is_system:true}]:path==='/me'?{user_id:'current-admin'}:{...user,organization_scopes:[],station_scopes:[]}));render(<UserWorkspace data={empty} roles={roles} onRefresh={vi.fn()}/>);await open();expect(screen.getByText('未分配具体基地范围')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'分配角色'}));fireEvent.change(screen.getByLabelText('角色'),{target:{value:'ORG_ADMIN'}});fireEvent.click(screen.getByLabelText('阳江永兴农业'));fireEvent.change(screen.getByLabelText('授权原因'),{target:{value:'先建立机构管理身份'}});expect(screen.getByText('未选择基地时，本次不新增基地访问权限。')).toBeVisible();confirm();fireEvent.click(screen.getByRole('button',{name:'保存角色授权'}));await waitFor(()=>expect(mutate).toHaveBeenCalledWith('/users/user-1/roles','POST',expect.objectContaining({role_code:'ORG_ADMIN',organization_ids:['org-new'],station_ids:[]}),expect.anything()))})

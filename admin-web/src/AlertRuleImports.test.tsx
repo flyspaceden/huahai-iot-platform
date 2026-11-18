@@ -2,6 +2,7 @@ import type { MockInstance } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import AlertRuleImports from './AlertRuleImports'
 import { FarmClient, FarmRequestError } from './api/farm'
+import { AdminRequestError } from './api/http'
 import type { FarmUploadedFile } from './FarmFiles'
 
 vi.mock('./FarmFiles', () => ({ default: ({ onUploaded }: { onUploaded: (value: FarmUploadedFile) => void }) => <div><button onClick={() => onUploaded({ asset_id: 'asset-a', name: '合成资料甲.pdf', content_type: 'application/pdf' })}>校验PDF甲</button><button onClick={() => onUploaded({ asset_id: 'asset-b', name: '合成资料乙.pdf', content_type: 'application/pdf' })}>校验PDF乙</button></div> }))
@@ -61,9 +62,9 @@ it('核对后先保存候选再按新CAS生成DRAFT，不自动check或activate'
 it('未解决的待核对项不产生规则草稿，也不发起隐含保存或模型请求', async () => {
   mount(); const modal = await openCandidate(); fireEvent.change(modal.getByLabelText('待核对项（每行一项）'), { target: { value: '夜间范围与TDS计量口径未明确' } }); fireEvent.change(modal.getByLabelText('核对或修改原因'), { target: { value: '保留疑点' } }); fireEvent.click(modal.getByRole('button', { name: '核对并生成草稿' })); expect(await screen.findByText('请先解决待核对项，再生成规则草稿。')).toBeVisible(); expect(request.mock.calls.every(call => !['POST', 'PUT'].includes(String(call[1])))).toBe(true)
 })
-it('409保留本地输入与原因，对照远端条件后明确使用新CAS继续', async () => {
+it.each(['farm', 'admin'])('%s 409保留本地输入与原因，对照远端条件后明确使用新CAS继续', async kind => {
   let first = true; const bodies: Array<Record<string, unknown>> = [], base = request.getMockImplementation()!
-  request.mockImplementation(async (path, method, input, signal) => { if (method === 'PUT') { bodies.push(input as Record<string, unknown>); if (first) { first = false; candidate = { ...candidate, version: 5, definition: { ...definition, title: '同事的新候选', condition: { ...definition.condition, value: '7' } } }; throw new FarmRequestError('VERSION_CONFLICT', '候选已有新版本', 409) } }; return base(path, method, input, signal) })
+  request.mockImplementation(async (path, method, input, signal) => { if (method === 'PUT') { bodies.push(input as Record<string, unknown>); if (first) { first = false; candidate = { ...candidate, version: 5, definition: { ...definition, title: '同事的新候选', condition: { ...definition.condition, value: '7' } } }; throw kind === 'admin' ? new AdminRequestError('VERSION_CONFLICT', undefined, '候选已有新版本', 409) : new FarmRequestError('VERSION_CONFLICT', '候选已有新版本', 409) } }; return base(path, method, input, signal) })
   mount(); const modal = await openCandidate(); fireEvent.change(modal.getByLabelText('规则名称'), { target: { value: '本地待保存候选' } }); fireEvent.change(modal.getByLabelText('核对或修改原因'), { target: { value: '我的核对原因' } }); fireEvent.click(modal.getByRole('button', { name: '保存候选' })); expect(await screen.findByText('当前服务器第 5 版')).toBeVisible(); expect(screen.getByText(/溶氧 最新值 低于 7 mg\/L/)).toBeVisible(); expect(modal.getByLabelText('规则名称')).toHaveValue('本地待保存候选'); expect(modal.getByLabelText('核对或修改原因')).toHaveValue('我的核对原因'); fireEvent.click(modal.getByRole('button', { name: '按当前版本继续核对' })); fireEvent.click(modal.getByRole('button', { name: '保存候选' })); expect(await screen.findByText('候选已保存。')).toBeVisible(); expect(bodies.map(body => body.expected_version)).toEqual([1, 5]); expect((bodies[1].definition as { title: string }).title).toBe('本地待保存候选')
 })
 it('公司切换立即隐藏旧原文与选择，迟到的旧页响应不会复活', async () => {
@@ -167,4 +168,31 @@ it.each([['MEDIA_ACCESS_INVALID', 403], ['MEDIA_ACCESS_EXPIRED', 410]] as const)
   mount(); await openDocument(); fireEvent.click(screen.getByRole('button', { name: '查看PDF原件' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('文件访问授权失效')
   expect(screen.queryByText('访问权限已变化，请重新读取公司资料。')).not.toBeInTheDocument()
+})
+
+it.each([
+  { status: 0, code: 'ADMIN_NETWORK_UNAVAILABLE' },
+  { status: 200, code: 'HTTP_200' },
+  { status: 408, code: 'REQUEST_TIMEOUT' },
+  { status: 429, code: 'RATE_LIMITED' },
+  { status: 503, code: 'DEPENDENCY_UNAVAILABLE' },
+])('正常IAM候选保存结果未知保留原请求：$status $code', async ({ status, code }) => {
+  let first = true
+  const bodies: unknown[] = [], base = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body, signal) => {
+    if (method === 'PUT') {
+      bodies.push(body)
+      if (first) { first = false; throw new AdminRequestError(code, undefined, '保存回执未确认', status) }
+    }
+    return base(path, method, body, signal)
+  })
+  mount(); const modal = await openCandidate()
+  fireEvent.change(modal.getByLabelText('核对或修改原因'), { target: { value: '保留原操作' } })
+  fireEvent.click(modal.getByRole('button', { name: '保存候选' }))
+  expect(await screen.findByText('结果未确认，内容已锁定，请继续原请求。')).toBeVisible()
+  expect(modal.getByLabelText('规则名称')).toBeDisabled()
+  expect(modal.getByRole('button', { name: '返回资料' })).toBeDisabled()
+  fireEvent.click(modal.getByRole('button', { name: '继续原请求' }))
+  expect(await screen.findByText('候选已保存。')).toBeVisible()
+  expect(bodies).toHaveLength(2); expect(bodies[1]).toEqual(bodies[0])
 })

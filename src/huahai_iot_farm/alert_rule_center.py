@@ -9,12 +9,13 @@ from heapq import heappop, heappush
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
 
 from huahai_iot.metric_catalog import current_snapshot
 
-from . import alert_presentation, pond_alerts, species_alerts
+from . import alert_presentation, nutrient_risk, pond_alerts, species_alerts
 from . import models as m
 from .repository import digest, fail, serializable
 
@@ -198,6 +199,8 @@ def draft(tx, value, rule_id):
         "species_ids",
         "standard_ids",
         "time_window",
+        "risk_profile",
+        "risk_basis",
     }
     if not isinstance(value, dict) or set(value) - allowed or len(json.dumps(value)) > 65536:
         fail("VALIDATION_FAILED", "草稿字段或大小不符合契约", 422)
@@ -351,6 +354,7 @@ def catalog(tx):
         ],
         "permissions": permissions(tx),
         "capabilities": CAPABILITIES,
+        "risk_templates": nutrient_risk.templates(),
     }
 
 
@@ -683,6 +687,17 @@ def action(tx, rule_id, body, *, enabled):
     return tx.command(f"alert-rule-{'activate' if enabled else 'disable'}:{rule_id}", body, apply)
 
 
+def observation_selectors(leaves, source):
+    selected = set()
+    for leaf in leaves:
+        if leaf["source"] != source:
+            continue
+        selected.add((leaf["metric_code"], leaf.get("point_id", ""), leaf.get("channel_id", "")))
+        if leaf["statistic"] == "SPATIAL_DIFFERENCE":
+            selected.add((leaf["metric_code"], leaf["reference_point_id"], leaf.get("reference_channel_id", "")))
+    return tuple(sorted(selected))
+
+
 def observations(tx, unit_id, start_at, end_at):
     from .point_profiles import project_inputs
 
@@ -848,6 +863,7 @@ def _result(
         result.setdefault("missing", []).append("部分采样的指标版本或语义待核对")
     if unavailable:
         result.setdefault("missing", []).append("部分来源样本超过上限，未使用不完整窗口")
+    result = nutrient_risk.complete_result(definition, result)
     if "supporting_input_indices" in result:
         indices = result["supporting_input_indices"]
         if not isinstance(indices, list) or (result.get("truth") in {"TRUE", "FALSE"} and not indices):
@@ -917,7 +933,7 @@ def _simulation_context_start(definition, start_at, source=None):
     return first
 
 
-def _simulation_inputs(read, start_at, end_at):
+def _simulation_inputs(read, start_at, end_at, *, limit=2000):
     """最多两段窄读取；区间端点重复不当成新事实。"""
     rows, seen = [], set()
     first, end_at = pond_alerts.instant(start_at), pond_alerts.instant(end_at)
@@ -929,8 +945,8 @@ def _simulation_inputs(read, start_at, end_at):
             if key not in seen:
                 seen.add(key)
                 rows.append(row)
-                if len(rows) > 2000:
-                    return rows[:2000], True
+                if len(rows) > limit:
+                    return rows[:limit], True
         if truncated or last == end_at:
             return rows, truncated
         first = last
@@ -1512,8 +1528,31 @@ def rule_baselines(tx, definition):
 
 def weather_sources(tx, station_id):
     from .alert_weather import sources
+    from .alert_weather_observed import PREVIEW_WINDOW_MINUTES, latest_saved
+    from .repository import FarmError
 
-    return sources(tx, station_id)
+    value = sources(tx, station_id)
+    observed = value["observed"]
+    if value["permissions"]["can_read_weather"] and observed["point_ids"]:
+        observed.update(preview_window_minutes=PREVIEW_WINDOW_MINUTES, items=[])
+        try:
+            # Preview SQL errors must roll back without discarding the authorized source metadata.
+            with tx.connection.transaction():
+                observed["items"] = latest_saved(tx, station_id, value["point_options"], observed["point_ids"])
+        except FarmError as exc:
+            if exc.status != 503:
+                raise
+            observed["preview_error"] = exc.message
+        except psycopg.errors.RaiseException as exc:
+            if exc.diag.message_primary == "HUAI_REASON:RESOURCE_NOT_FOUND":
+                fail()
+            raise
+        except psycopg.errors.InsufficientPrivilege:
+            fail("SCOPE_FORBIDDEN", "当前账号无权读取气象实测。", 403)
+        except (psycopg.errors.QueryCanceled, psycopg.errors.UndefinedFunction,
+                psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn):
+            observed["preview_error"] = "气象实测预览暂不可读，请稍后重试。"
+    return value
 
 
 def forecast(tx, station_id, horizon_hours):
@@ -1534,9 +1573,18 @@ def explanation(tx, event_id):
     presentation = alert_presentation.present(tx, {"items": [row]})
     location = presentation["items"][0]
     evidence = row.get("evidence", {})
+    generation = row.get("notification_generation")
+    muted = generation is not None and bool(tx.one(
+        "SELECT 1 FROM farm.pond_alert_mutes WHERE organization_id=%s AND event_id=%s "
+        "AND user_id=%s AND notification_generation=%s",
+        (tx.org, row["event_id"], tx.actor, generation),
+    ))
     return {
         "alert_id": row["event_id"],
-        "type_label": pond_alerts.TYPE_LABELS.get(row.get("alert_type"), "预警类型待核对"),
+        "notification_generation": generation,
+        "muted": muted,
+        "type_label": nutrient_risk.event_label(row, pond_alerts.TYPE_LABELS.get(row.get("alert_type"), "预警类型待核对")),
+        "risk_assessment": nutrient_risk.event_assessment(row),
         **{
             key: location.get(key)
             for key in ("base_name", "pond_code", "pond_name", "show_base_name", "location_label")
@@ -1702,7 +1750,8 @@ def overview(tx, *, unit_id=None, station_id=None):
         else []
     )
     for event in events:
-        event["type_label"] = pond_alerts.TYPE_LABELS[event["alert_type"]]
+        event["type_label"] = nutrient_risk.event_label(event, pond_alerts.TYPE_LABELS[event["alert_type"]])
+        event["risk_assessment"] = nutrient_risk.event_assessment(event)
     by_unit = []
     for row in units:
         active = [

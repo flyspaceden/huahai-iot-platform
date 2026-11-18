@@ -139,8 +139,8 @@ def test_current_reference_query_uses_effective_revision_and_primary_without_a_q
     tx = Tx()
     tx.org = org
     try:
-        assert cycle_lifecycle._known_transfer_origin(
-            tx, {"open_record_id": creator, "cycle_id": cycle}, creator
+        assert cycle_lifecycle._known_opening_origin(
+            tx, {"open_record_id": creator, "cycle_id": cycle}, creator, "TRANSFER"
         )
         assert not cycle_lifecycle._current_reference(tx, cycle, creator, own=True)
         assert cycle_lifecycle._current_reference(tx, cycle, creator, own=False)
@@ -202,8 +202,8 @@ class LifecycleTx:
 
     def one(self, query, params=()):
         self.queries.append((query, params))
-        if "b.record_kind='TRANSFER'" in query:
-            assert params == (self.org, self.record_id, self.cycle_id)
+        if "b.record_kind=%s" in query:
+            assert params == (self.org, self.record_id, "TRANSFER", "TRANSFER", self.cycle_id)
             return {"revision_id": uuid4()} if self.known else None
         if "e.primary_cycle_id=" in query:
             assert "EXISTS(" in query and "b.current_revision_id=r.revision_id" in query
@@ -277,7 +277,7 @@ class LifecycleTx:
 def test_removed_known_initial_transfer_voids_cycle_and_appends_one_immutable_state_event():
     tx = LifecycleTx()
     original = deepcopy(tx.row)
-    assert cycle_lifecycle.reconcile_removed_transfer_cycles(tx, tx.record_id, tx.revision) == {tx.cycle_id}
+    assert cycle_lifecycle.reconcile_removed_opening_cycles(tx, tx.record_id, tx.revision) == {tx.cycle_id}
     assert tx.row["state"] == "VOIDED" and tx.row["void_record_id"] == tx.record_id
     cycle_lifecycle.flush(tx, tx.revision)
     cycle_lifecycle.flush(tx, tx.revision)
@@ -296,14 +296,14 @@ def test_removed_known_initial_transfer_voids_cycle_and_appends_one_immutable_st
 
 def test_zero_balance_or_unknown_opening_without_historical_inbound_proof_never_voids_cycle():
     tx = LifecycleTx(known=False)
-    cycle_lifecycle.reconcile_removed_transfer_cycles(tx, tx.record_id, tx.revision)
+    cycle_lifecycle.reconcile_removed_opening_cycles(tx, tx.record_id, tx.revision)
     assert tx.row["state"] == "OPEN" and tx.updates == tx.events == []
 
 
 @pytest.mark.parametrize("reference", ["IN", "OUT", "PRIMARY_ONLY"])
 def test_current_creator_revision_still_referencing_cycle_never_voids_it(reference):
     tx = LifecycleTx(own=reference)
-    cycle_lifecycle.reconcile_removed_transfer_cycles(tx, tx.record_id, tx.revision)
+    cycle_lifecycle.reconcile_removed_opening_cycles(tx, tx.record_id, tx.revision)
     assert tx.row["state"] == "OPEN" and tx.updates == tx.events == tx.discrepancies == []
 
 
@@ -312,7 +312,7 @@ def test_current_creator_revision_still_referencing_cycle_never_voids_it(referen
 )
 def test_any_later_valid_production_fact_preserved_even_without_quantity_line(later):
     tx = LifecycleTx(downstream=later)
-    cycle_lifecycle.reconcile_removed_transfer_cycles(tx, tx.record_id, tx.revision)
+    cycle_lifecycle.reconcile_removed_opening_cycles(tx, tx.record_id, tx.revision)
     assert tx.row["state"] == "OPEN" and tx.updates == tx.events == []
     assert tx.discrepancies[0][3] == "INITIAL_TRANSFER_SOURCE_REMOVED_WITH_FACTS"
 
@@ -321,7 +321,7 @@ def test_lifecycle_derivation_cannot_update_old_target_after_its_scope_is_revoke
     tx = LifecycleTx()
     tx.denied = True
     with pytest.raises(FarmError) as failure:
-        cycle_lifecycle.reconcile_removed_transfer_cycles(tx, tx.record_id, tx.revision)
+        cycle_lifecycle.reconcile_removed_opening_cycles(tx, tx.record_id, tx.revision)
     assert failure.value.status == 403 and tx.updates == tx.events == []
 
 
@@ -329,7 +329,7 @@ def test_lifecycle_derivation_cannot_update_old_target_after_its_scope_is_revoke
 def test_same_transfer_restores_original_cycle_id_or_preserves_both_rounds_as_conflict(newer):
     tx = LifecycleTx(state="VOIDED", newer=newer)
     other = deepcopy(tx.other)
-    result = cycle_lifecycle.restore_transfer_cycle(
+    result = cycle_lifecycle.restore_opening_cycle(
         tx, None, tx.unit_id, tx.revision["occurred_at"], tx.record_id, tx.revision
     )
     assert result["cycle_id"] == tx.cycle_id and result["state"] == ("CONFLICT" if newer else "OPEN")
@@ -346,7 +346,7 @@ def test_same_transfer_restores_original_cycle_id_or_preserves_both_rounds_as_co
 def test_unproven_old_voided_cycle_is_not_inferred_as_a_restorable_transfer_round(missing):
     tx = LifecycleTx(state="VOIDED", known=missing != "origin", journal=missing != "journal")
     assert (
-        cycle_lifecycle.restore_transfer_cycle(
+        cycle_lifecycle.restore_opening_cycle(
             tx, tx.cycle_id, tx.unit_id, tx.revision["occurred_at"], tx.record_id, tx.revision
         )
         is None
@@ -371,7 +371,7 @@ def test_unknown_implicit_original_cycle_blocks_automatic_replacement_round_crea
             tx.revision["occurred_at"],
             tx.record_id,
             True,
-            transfer_revision=tx.revision,
+            opening_revision=tx.revision,
         )
     assert failure.value.code == "VERSION_CONFLICT" and tx.updates == tx.events == []
 
@@ -379,9 +379,9 @@ def test_unknown_implicit_original_cycle_blocks_automatic_replacement_round_crea
 def test_wrong_trigger_record_or_revision_cannot_bind_lifecycle_audit():
     tx = LifecycleTx()
     with pytest.raises(FarmError):
-        cycle_lifecycle.reconcile_removed_transfer_cycles(tx, uuid4(), tx.revision)
+        cycle_lifecycle.reconcile_removed_opening_cycles(tx, uuid4(), tx.revision)
     assert tx.updates == []
-    cycle_lifecycle.reconcile_removed_transfer_cycles(tx, tx.record_id, tx.revision)
+    cycle_lifecycle.reconcile_removed_opening_cycles(tx, tx.record_id, tx.revision)
     with pytest.raises(FarmError):
         cycle_lifecycle.flush(tx, {**tx.revision, "revision_id": uuid4()})
     assert tx.events == []
@@ -405,7 +405,8 @@ def test_transfer_post_reconciles_opening_after_revision_finish_before_lineage_a
         destination_contexts.append(kwargs)
         return target
 
-    def reconcile(_tx, _record, _revision):
+    def reconcile(_tx, _record, _revision, *, kind):
+        assert kind == "TRANSFER"
         order.append("reconcile")
         assert order[0] == "finish"
         return set()
@@ -424,7 +425,7 @@ def test_transfer_post_reconciles_opening_after_revision_finish_before_lineage_a
     monkeypatch.setattr(production, "reverse", lambda *_args: None)
     monkeypatch.setattr(production, "effective_links", lambda *_args: [{"batch_id": batch_id}])
     monkeypatch.setattr(production, "reconcile_cycle_dates", lambda *_args: False)
-    monkeypatch.setattr(cycle_lifecycle, "reconcile_removed_transfer_cycles", reconcile)
+    monkeypatch.setattr(cycle_lifecycle, "reconcile_removed_opening_cycles", reconcile)
     monkeypatch.setattr(cycle_lifecycle, "flush", lambda *_args: order.append("audit"))
     monkeypatch.setattr(production, "rebuild_lineage", lambda *_args: order.append("lineage"))
     monkeypatch.setattr(production, "recompute", lambda *_args: order.append("batch"))
@@ -444,7 +445,7 @@ def test_transfer_post_reconciles_opening_after_revision_finish_before_lineage_a
         tx, body, old={"record_id": tx.record_id, "record_kind": "TRANSFER", "current_revision_id": uuid4()}
     )
     assert order == ["finish", "reconcile", "lineage", "stage", "batch", "audit"]
-    assert destination_contexts[0]["transfer_revision"] is tx.revision
+    assert destination_contexts[0]["opening_revision"] is tx.revision
 
 
 def test_void_transfer_uses_company_lock_single_finish_related_cycles_and_final_discrepancies(monkeypatch):
@@ -480,7 +481,7 @@ def test_void_transfer_uses_company_lock_single_finish_related_cycles_and_final_
     monkeypatch.setattr(warehouse, "balance_checks", lambda *_args: None)
     monkeypatch.setattr(
         cycle_lifecycle,
-        "reconcile_removed_transfer_cycles",
+        "reconcile_removed_opening_cycles",
         lambda *_args: order.append("reconcile") or {tx.cycle_id},
     )
     monkeypatch.setattr(production, "rebuild_lineage", lambda *_args: order.append("lineage"))

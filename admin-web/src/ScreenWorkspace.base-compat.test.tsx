@@ -23,6 +23,14 @@ it.each(['PLATFORM_SUPER_ADMIN','VIEWER'])('keeps the account/navigation actions
  fireEvent.click(screen.getByRole('button',{name:'退出'}))
  expect(logout).toHaveBeenCalledOnce()
 })
+it('只有大屏授权时隐藏管理后台入口', async () => {
+ window.history.replaceState({}, '', '/screens')
+ api.read.mockResolvedValue({ items: [], total: 0 })
+ render(<ScreenWorkspace user={{ displayName: '值班员', roles: ['ORG_ADMIN'],
+  functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.screen.access'] } }} onLogout={vi.fn()} />)
+ expect(screen.queryByRole('link', { name: '管理后台' })).not.toBeInTheDocument()
+ expect(screen.queryByRole('link', { name: '新增网关接入' })).not.toBeInTheDocument()
+})
 it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR','INSPECTOR','AI_ANALYST','REVIEWER','CONTROL_OPERATOR'])('获授权的 %s 都能看到公开商城入口，顶部来源说明替换为AI农贸市场',async(role)=>{
  window.history.replaceState({},'','/screens/base/alpha')
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'授权基地'},station:{station_id:'ordinary-base',province:'广东省'},revision:{revision_id:'r',config:{title:'授权基地',modules:[],theme:'forest',font_size:'normal',layout:'standard',refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{}}))
@@ -94,8 +102,8 @@ it('keeps a weekly history selection through a temporary live snapshot failure, 
 describe('authorized screens',()=>{
  it('shows only server directory and no configuration controls for viewers',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',station_name:'甲基地',slug:'alpha',status:'ACTIVE',published_revision_id:'r',source_type:'ADMIN_MANAGED'}],total:1});render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'甲基地',level:2})).toBeInTheDocument();expect(screen.queryByText('配置大屏')).not.toBeInTheDocument();expect(screen.getAllByText('打开基地大屏 →')[0]).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByRole('navigation',{name:'当前页已发布基地快捷入口'}).querySelector('a')).toHaveAttribute('href','/screens/base/alpha');expect(screen.getByText(/管理建档/)).toBeInTheDocument()})
  it('does not offer a broken big-screen link before publication',async()=>{api.read.mockResolvedValue({items:[{station_id:'one',organization_id:'org-a',station_name:'待发布基地',slug:'alpha',status:'ACTIVE',can_configure:true}],total:1});render(<ScreenWorkspace user={{displayName:'公司管理员',roles:['ORG_ADMIN']}} onLogout={vi.fn()}/>);expect(await screen.findByRole('heading',{name:'待发布基地',level:2})).toBeInTheDocument();expect(screen.queryByText('打开基地大屏 →')).not.toBeInTheDocument();expect(screen.getByText('尚未发布，配置并发布后可打开大屏。')).toBeInTheDocument();expect(screen.getByText('配置大屏')).toHaveAttribute('href','/screen-settings/stations/one')})
- it('clears old directory before loading another page that fails',async()=>{api.read.mockResolvedValueOnce({items:[{station_id:'one',station_name:'甲基地',slug:'alpha'}],total:21}).mockResolvedValueOnce({station_count:1}).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN')).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await screen.findByRole('heading',{name:'甲基地',level:2});fireEvent.click(screen.getByText('下一页'));await screen.findByRole('alert');expect(screen.queryAllByText('甲基地')).toHaveLength(0)})
- it('does not read shared legacy stream or admin snapshot for a fixed screen',async()=>{window.history.replaceState({},'','/screens/base/alpha');api.read.mockRejectedValue(new Error('SCREEN_NOT_FOUND'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('资料不存在或当前不可访问'));expect(api.read).toHaveBeenCalledTimes(1);expect(api.read).toHaveBeenCalledWith('/screens/alpha/bootstrap');expect(screen.queryByText('甲基地')).not.toBeInTheDocument()})
+ it('clears old directory before loading another page that fails',async()=>{api.read.mockResolvedValueOnce({items:[{status:'ACTIVE',station_id:'one',station_name:'甲基地',slug:'alpha'}],total:21}).mockResolvedValueOnce({station_count:1}).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN')).mockRejectedValueOnce(new Error('ROLE_FORBIDDEN'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await screen.findByRole('heading',{name:'甲基地',level:2});fireEvent.click(screen.getByText('下一页'));await screen.findByRole('alert');expect(screen.queryAllByText('甲基地')).toHaveLength(0)})
+ it('does not read shared legacy stream or admin snapshot for a fixed screen',async()=>{window.history.replaceState({},'','/screens/base/alpha');api.read.mockRejectedValue(new Error('SCREEN_NOT_FOUND'));render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('资料不存在或当前不可访问'));expect(api.read).toHaveBeenCalledTimes(1);expect(api.read).toHaveBeenCalledWith('/screens/alpha/bootstrap',expect.any(AbortSignal));expect(screen.queryByText('甲基地')).not.toBeInTheDocument()})
 })
 
 it('sends directory filters to both protected endpoints and resets paging',async()=>{
@@ -103,8 +111,8 @@ it('sends directory filters to both protected endpoints and resets paging',async
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
  await screen.findByText('甲公司')
  fireEvent.change(screen.getByLabelText('公司'),{target:{value:'org-a'}})
- await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens?limit=20&offset=0&organization_id=org-a'))
- expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=20&offset=0&organization_id=org-a')
+ await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens?limit=20&offset=0&organization_id=org-a',expect.any(AbortSignal)))
+ expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=20&offset=0&organization_id=org-a',expect.any(AbortSignal))
 })
 it('keeps V2 channels with the same metric separate in history requests',async()=>{
  window.history.replaceState({},'','/screens/base/alpha')
@@ -260,7 +268,7 @@ it('shows only the published physical channels under their own gateway',async()=
 })
 
 it('combined global-reader/company-admin identity sees configuration only for server-approved bases',async()=>{
- api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{station_id:'own',organization_id:'own-org',station_name:'本公司基地',slug:'own',can_configure:true},{station_id:'other',organization_id:'other-org',station_name:'其他公司基地',slug:'other',can_configure:false}],total:2}:{station_count:2}))
+ api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{status:'ACTIVE',station_id:'own',organization_id:'own-org',station_name:'本公司基地',slug:'own',can_configure:true},{status:'ACTIVE',station_id:'other',organization_id:'other-org',station_name:'其他公司基地',slug:'other',can_configure:false}],total:2}:{station_count:2}))
  render(<ScreenWorkspace user={{displayName:'组合身份',roles:['ORG_ADMIN','AUDITOR']}} onLogout={vi.fn()}/>)
  await screen.findByRole('heading',{name:'其他公司基地',level:2})
  expect(screen.getAllByText('配置大屏')).toHaveLength(1)

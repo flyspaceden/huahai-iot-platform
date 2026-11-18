@@ -985,10 +985,11 @@ class Application:
                 ("huahai/v1/devices/" + self.node_id + "/receipts").encode("ascii"), raw
             )
             message_id = body.get("message_id")
-            if stored and body.get("status") == "STORED" and message_id in self._current_boot_message_ids:
+            if stored and message_id in self._current_boot_message_ids:
                 self._current_boot_message_ids.remove(message_id)
-                self._cloud_evidence_seen = True
-                self._maybe_queue_cloud_confirmation()
+                if body.get("status") == "STORED":
+                    self._cloud_evidence_seen = True
+                    self._maybe_queue_cloud_confirmation()
             return
         required = {"status", "scope", "node_id", "reason_code", "retry_after_seconds", "retry_until"}
         if set(body.keys()) not in (required, required | {"trace_id"}):

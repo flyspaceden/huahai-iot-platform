@@ -78,6 +78,18 @@ def test_no_key_no_coordinate_proof_or_48_hour_request_never_calls_provider():
     )
 
 
+def test_regional_forecast_keeps_position_basis_beside_forecast_not_as_observed_weather():
+    from types import SimpleNamespace
+
+    station = {**POSITION, "source_type": "ADMIN_MANAGED", "data_truth": "FIELD_UNVERIFIED"}
+    proof = {**POSITION, "basis": "REGIONAL_REFERENCE", "source": "平冈区域参考", "accuracy_m": 1000}
+    provider = SimpleNamespace(configured=True, get_forecast=lambda **kwargs: parse_hourly(payload(), NOW))
+    result = for_station(station, provider, proof)
+    assert result["location_basis"] == "REGIONAL_REFERENCE" and result["location_source"] == "平冈区域参考"
+    assert result["location_accuracy_m"] == 1000 and result["resolution"] == "HOURLY"
+    assert "current" not in result
+
+
 def test_hours_request_is_cached_separately_from_now_without_exposing_key():
     calls = []
 

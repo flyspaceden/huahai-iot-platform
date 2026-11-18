@@ -14,6 +14,23 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture
+def frozen_ed1_launcher():
+    import subprocess
+
+    return subprocess.check_output(["git", "show", "5a2951c:firmware/ed1_v2/main.py"], cwd=ROOT)
+
+
+@pytest.fixture
+def mqtt_base_schema():
+    base = ROOT / "sql/postgresql"
+    # The later channel and unified-onboarding migrations need separate screen/catalog fixtures.
+    return [base / "001_schema.sql", base / "002_demo_seed.sql", *(
+        path for path in sorted((base / "migrations").glob("*.sql"))
+        if path.name[:3].isdigit() and int(path.name[:3]) <= 25 and not path.name.endswith("_rollback.sql")
+    )]
+
+
+@pytest.fixture
 def pond_entry():
     import base64
     import io

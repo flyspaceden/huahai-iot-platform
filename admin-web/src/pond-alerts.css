@@ -72,7 +72,7 @@
 .species-standard-history article { padding:8px 0; border-bottom:1px solid var(--pond-line); }
 .species-standard-history h4 { margin:12px 0 8px; }
 .species-standard-history li { margin:8px 0; }
-.pond-alert-center--screen { margin:0; padding:0; border:0; background:transparent; color:var(--command-ink,#ddf3e7); }
+.pond-alert-center--screen { margin:0; padding:0; border:0; background:transparent; color:var(--pc-ink,#173e32); }
 .pond-alert-center--screen .pond-alert-toolbar h2 { display:none; }
 .pond-alert-center--screen .pond-alert-toolbar p { font-size:13px; }
 .pond-alert-center--screen .pond-alert-audio { gap:6px; }
@@ -89,3 +89,8 @@
 @media(max-width:520px) { .pond-alert-center { padding:14px; }.pond-alert-filters,.pond-rule-grid { grid-template-columns:1fr; }.pond-alert-location .pond-alert-pond-name { font-size:24px; }.pond-alert-center--screen { padding:0; } }
 @media(max-width:520px) { .species-standard-center .pond-rule-grid { grid-template-columns:1fr; }.species-standard-center form > button.primary { justify-self:stretch; min-width:0; width:100%; }.species-standard-center .pond-alert-toolbar { align-items:flex-start; gap:10px; } }
 .screen-other-critical{padding:16px;margin:14px 0 20px;border:2px solid #bc392e;border-radius:8px;background:#fff1ed;color:#8f2c23}.screen-other-critical h3{margin:0;font-size:20px}.screen-other-critical article{padding:14px 0;border-top:1px solid #e6b7ae}.screen-other-critical article strong{font-size:23px;margin-right:12px}.screen-other-critical article b{font-size:18px}.screen-other-critical article p{font-size:18px;margin:8px 0}.screen-other-critical article>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}.screen-other-critical button{border-color:#b55b4f;background:#fff8f5;color:#8f2c23}.appearance-dark .screen-other-critical{background:#361f1d;border-color:#e36c5c;color:#ffd2c8}.appearance-dark .screen-other-critical button{background:#402b26;color:#ffd2c8;border-color:#ca796a}
+
+/* 空态不冒充紧急预警；主题变量来自当前大屏。 */
+.screen-other-critical[data-state="quiet"] { border:1px solid var(--pc-line,#cbdcd3); background:var(--pc-raised,#f3f7f5); color:var(--pc-muted,#4c6a5c); }
+.screen-other-critical[data-state="unknown"] { border:1px solid #dcad51; background:#fff4d9; color:#774709; }
+.pond-alert-center--screen .pond-alert-toolbar p,.pond-alert-center--screen .pond-alert-health { color:var(--pc-muted,#4c6a5c); }

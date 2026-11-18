@@ -7,7 +7,14 @@ from decimal import Decimal, localcontext
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .quality_report_analysis import TRANSFER_WEIGHT_FIELDS, instant, number, text
+from .quality_report_analysis import (
+    PRODUCTION_WEIGHT_FIELDS,
+    REPORT_WEIGHT_FIELDS,
+    instant,
+    number,
+    production_weight_text,
+    text,
+)
 from .repository import digest, serializable
 
 POLICY_VERSION = "same-pond-period-comparison-v2"
@@ -239,10 +246,13 @@ def _production(current, reference):
     )
     weights = {
         field: (missing, direction)
-        for field, missing, direction in TRANSFER_WEIGHT_FIELDS
+        for field, missing, direction in REPORT_WEIGHT_FIELDS
         if field in current or field in reference
     }
-    for field, label, unit in (*PRODUCTION, *((field, "已记" + direction + "重量", "公斤")
+    supplement = (("supplement_count", "已记补苗数量", None),) if (
+        "supplement_count" in current or "supplement_count" in reference
+    ) else ()
+    for field, label, unit in (*PRODUCTION, *supplement, *((field, "已记" + direction + "重量", "公斤")
                                               for field, (_, direction) in weights.items())):
         a, b = number(current.get(field)), number(reference.get(field))
         current_unit, reference_unit = (
@@ -267,10 +277,18 @@ def _production(current, reference):
             a is None or b is None or current.get(weights[field][0]) != 0
             or reference.get(weights[field][0]) != 0
         ):
-            row["notes"].append(_note(
-                "TRANSFER_WEIGHT_INCOMPLETE",
-                label + "：至少一期缺少完整重量，只列各期已记小计，不计算差值或百分比。",
-            ))
+            if field in {entry[0] for entry in PRODUCTION_WEIGHT_FIELDS}:
+                missing = weights[field][0]
+                row["notes"].append(_note(
+                    "PRODUCTION_WEIGHT_INCOMPLETE",
+                    label + "不计算差值或百分比。本期：" + production_weight_text(current, field, missing)
+                    + "；对比期：" + production_weight_text(reference, field, missing),
+                ))
+            else:
+                row["notes"].append(_note(
+                    "TRANSFER_WEIGHT_INCOMPLETE",
+                    label + "：至少一期缺少完整重量，只列各期已记小计，不计算差值或百分比。",
+                ))
         elif not a_records or not b_records:
             row["state"] = "NO_RECORDS"
             row["notes"].append(

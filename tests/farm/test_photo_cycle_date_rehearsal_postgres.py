@@ -136,7 +136,9 @@ def test_photo_only_outside_changed_round_preserves_assignment_without_inventing
     assert after["cycle_date_state"] == "NEEDS_REVIEW"
     assert after["cycle_date_issue_codes"] == ["ASSIGNMENT_TIME_OUTSIDE_CURRENT_CYCLE"]
     pending = create_photo(photo, "2026-10-15T08:00:00Z")
-    assert read(clients[0], base, pending)["assignment_state"] == "UNASSIGNED"
+    pond_only = read(clients[0], base, pending)
+    assert pond_only["assignment_state"] == "UNIT_ONLY" and pond_only["cycle_id"] is None
+    assert pond_only["unit_id"] == ids["ua"]
     correct(
         post,
         cycle["open_record_id"],
@@ -147,7 +149,7 @@ def test_photo_only_outside_changed_round_preserves_assignment_without_inventing
     restored = read(clients[0], base, pid)
     unchanged_assignment(before, restored)
     assert restored["cycle_date_state"] == "CLEAR"
-    assert read(clients[0], base, pending)["cycle_id"] == cycle["cycle_id"]
+    unchanged_assignment(pond_only, read(clients[0], base, pending))
 
 
 def test_voiding_conflicting_round_retries_new_unassigned_photo(photo_cycle_scene):

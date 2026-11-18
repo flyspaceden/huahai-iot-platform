@@ -66,6 +66,12 @@ server {
     }
 
     location ^~ /api/iot/admin/v1/ {
+        location ~ "^/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}$" {
+            client_max_body_size 12m;
+        }
+        location ~ "^/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibrations$" {
+            client_max_body_size 12m;
+        }
         location ~ "^/api/iot/admin/v1/gateway-onboardings/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/delivery$" {
             if ($huahai_farm_admin_route_allowed = 0) { return 404; }
             limit_except POST { deny all; }
@@ -79,7 +85,7 @@ server {
             proxy_send_timeout 30s;
         }
 
-        location ~ "^/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/(series|ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/series)$" {
+        location ~ "^/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/(series|ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(series|snapshot|history-channels))$" {
             if ($huahai_farm_admin_route_allowed = 0) { return 404; }
             limit_except GET { deny all; }
             proxy_pass http://172.17.228.115:18081;
@@ -125,6 +131,7 @@ server {
         proxy_send_timeout 15s;
         proxy_cache off;
         proxy_set_header Accept-Encoding "";
+        proxy_hide_header X-Content-Type-Options;
     }
 
     location /api/iot/control/ { return 404; }

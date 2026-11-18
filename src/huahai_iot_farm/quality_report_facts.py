@@ -114,6 +114,9 @@ def extract(tx, report, job, storage_root, *, heartbeat=None, selected_window="C
     )
     if len(units) != len(unit_ids):
         fail("DEPENDENCY_NOT_READY", "报告对象资料未完整读取", 409)
+    from .quality_report_labels import business_labels
+
+    labels = business_labels(report, units)
     arrivals, lineage = (
         ({}, [])
         if report["report_type"] == "POND_PERIOD"
@@ -187,7 +190,8 @@ r.record_id,r.revision_id,r.occurred_at,r.received_at,r.business_date,r.review_r
         ORDER BY v.reviewed_at DESC LIMIT 1),CASE WHEN r.review_requirement='REQUIRED'
         THEN 'PENDING'
         ELSE r.review_requirement END) AS review_state,
-        coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM farm.production_record_locations l
+        coalesce((SELECT jsonb_agg(to_jsonb(l)||jsonb_build_object('weight_kg',l.weight_kg::text))
+        FROM farm.production_record_locations l
         WHERE l.revision_id=r.revision_id AND l.unit_id=ANY(%s::uuid[])),'[]') AS lines,
         coalesce((SELECT jsonb_agg(to_jsonb(m)) FROM farm.material_uses m
         WHERE m.feeding_event_revision_id=r.revision_id),'[]') AS feeds
@@ -476,6 +480,9 @@ standard_id,version""",
                 "code": "MIXED_BATCH_NOT_APPORTIONED",
                 "message": (
                     "转入混养后，死亡、捕捞和投喂按涉及塘口的现场记录列示；不分摊为该原批次的精确数量"
+                     if not labels or labels["unit"] == "塘口" else
+                     "混合养殖后，死亡、" + labels["harvest"] + "和投喂按涉及" + labels["unit"]
+                     + "的现场记录列示；不分摊为该原批次的精确数量"
                 ),
                 "evidence_ids": [],
             }
@@ -487,6 +494,25 @@ standard_id,version""",
         lab, report, standards, uncertain_lab, future_lab, cutoff_uncertain_lab,
         source_available=source_available,
     )
+    if labels and labels["unit"] != "塘口":
+        notes = {
+            "塘级样本": labels["unit"] + "样本",
+            "本塘所列样本，不保证整塘全部产品": ("本" + labels["unit"] + "所列样本，不保证"
+                                           + labels["whole_unit"] + "全部产品"),
+            "批次关联资料，未证明采自本塘": "批次关联资料，未证明采自本" + labels["unit"],
+        }
+        for item in [*lab_summary.get("documents", []), *lab_summary.get("results", [])]:
+            note = item.get("scope_note")
+            if isinstance(note, str):
+                for old, new in notes.items():
+                    if note.startswith(old):
+                        updated = new + note[len(old):]
+                        if item.get("reason") == note and item.get("subject_scope") in {
+                            "POND_CONTEXT_SAMPLE", "BATCH_CONTEXT_SAMPLE",
+                        }:
+                            item["reason"] = updated
+                        item["scope_note"] = updated
+                        break
     comparisons = lab_summary["results"]
     if any(
         clause.get("source_evidence_state") == "INCOMPLETE"
@@ -521,7 +547,8 @@ standard_id,version""",
                 "code": "SAMPLE_RESULTS_FAILED",
                 "message": "所引样本有"
                 + str(lab_summary["failed_sample_results"])
-                + "个项目不符合所匹配条款；不扩展为整塘或整批结论",
+                + "个项目不符合所匹配条款；不扩展为"
+                + ("整塘" if not labels or labels["unit"] == "塘口" else labels["whole_unit"]) + "或整批结论",
                 "evidence_ids": [],
             }
         )
@@ -594,7 +621,8 @@ standard_id,version""",
         issues.append(
             {
                 "code": "SOURCE_STAGE_STANDARD_UNKNOWN",
-                "message": "部分来源的鱼种阶段标准未明确；未据此推断适用保护线",
+                "message": ("部分来源的" + (labels or {}).get("species", "鱼种")
+                            + "阶段标准未明确；未据此推断适用保护线"),
                 "evidence_ids": [],
             }
         )
@@ -620,11 +648,15 @@ standard_id,version""",
     monitoring = stats.finish()
     if monitoring["valid_samples"] == 0:
         issues.append(
-            {"code": "NO_VALID_SAMPLES", "message": "暂无有效现场采样，不能评价水质", "evidence_ids": []}
+            {"code": "NO_VALID_SAMPLES",
+             "message": "暂无有效现场采样，不能评价" + (labels or {}).get("monitoring_subject", "水质"),
+             "evidence_ids": []}
         )
     from .quality_report_analysis import compare_water
 
-    monitoring["standard_comparisons"] = compare_water(monitoring["channels"], standards, source_available=source_available)
+    monitoring["standard_comparisons"] = compare_water(
+        monitoring["channels"], standards, source_available=source_available
+    )
     from .quality_report_context import recorded_sources
 
     summary = {
@@ -698,6 +730,9 @@ standard_id,version""",
     from .quality_report_inventory import extract as extract_inventory
 
     inventory = extract_inventory(tx, unit_ids, report["time_from"], report["time_to"], within=within)
+    if labels and labels["unit"] != "塘口":
+        inventory["summary"]["basis"] = ("分别列示区间内直接发到" + labels["unit"] + "、组分到"
+            + labels["unit"] + "及退料；投喂量另列。期间差额不作为库存余额")
     summary["inventory"] = inventory["summary"]
     evidence.extend(inventory["evidence"])
     from .quality_report_weather import extract as extract_weather
@@ -716,6 +751,13 @@ standard_id,version""",
         / ("report-weather-observed-" + str(job["job_id"]) + "-" + uuid4().hex + ".gz"),
         heartbeat=heartbeat,
     )
+    if labels is not None:
+        summary["business_labels"] = labels
+    if labels and labels["unit"] != "塘口" and weather["summary"].get("observed"):
+        weather["summary"]["observed"]["basis"] = (
+            "各基地配置生效窗内可证归属的共享环境实测，不等同本" + labels["unit"]
+            + "全部位置的环境或预报"
+        )
     summary["weather"] = weather["summary"]
     for item in weather["summary"].get("issues", []):
         (limitations if item["code"] == "WEATHER_OBSERVED_NOT_AGGREGATED" else issues).append(
@@ -758,6 +800,8 @@ standard_id,version""",
             },
         }
     )
+    if labels is not None:
+        basis["business_labels"] = labels
     return {
         "summary": summary,
         "evidence": evidence,

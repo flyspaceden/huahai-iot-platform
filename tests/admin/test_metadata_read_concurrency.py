@@ -29,7 +29,7 @@ from huahai_iot_admin import (
     create_admin_app,
     hash_admin_password,
 )
-from huahai_iot_admin.api import API_PREFIX, SESSION_COOKIE
+from huahai_iot_admin.api import API_PREFIX, SESSION_COOKIE, _cursor_page
 from huahai_iot_admin.models import GatewayRecord, SensorRecord
 from huahai_iot_admin.security import token_hash
 
@@ -228,6 +228,22 @@ def test_binding_catalogs_are_read_once_per_request(path, monkeypatch):
             assert len(result.json()['data']) == (125 if path == 'sensors' else 10)
             assert calls['list_stations'] == calls['list_gateways'] == number
             assert calls['list_sensors'] == (number if path == 'sensors' else 0)
+
+
+def test_directory_pagination_checks_only_visible_lookahead_and_skips_prior_pages():
+    items = list("abcdefg")
+    checked = []
+
+    def include(item):
+        checked.append(item)
+        return item not in {"b", "d"}
+
+    first, cursor = _cursor_page(items, key=str, cursor=None, limit=2, include=include)
+    assert first == ["a", "c"] and cursor and checked == list("abcde")
+    checked.clear()
+    second, cursor = _cursor_page(items, key=str, cursor=cursor, limit=2, include=include)
+    assert second == ["e", "f"] and cursor and checked == list("defg")
+    assert _cursor_page(items, key=str, cursor=cursor, limit=2, include=include) == (["g"], None)
 
 
 def test_sensor_lookup_cache_preserves_scope_and_hides_missing_bindings(

@@ -108,9 +108,12 @@ it('真实养殖草稿关联批次显示中文状态，未知状态待核对且�
   const batches = [{ id: 'batch-a', code: 'B_TIMEOUT_01', species: '草鱼', status: 'ACTIVE' }, { id: 'batch-b', code: 'B2', species: '草鱼', status: 'FUTURE_STATE' }, { id: 'batch-c', code: 'B3', species: '草鱼', status: 'constructor' }, { id: 'batch-d', code: 'B4', species: '草鱼', status: '__proto__' }]
   read.mockResolvedValue({ station_id: 's1', checked_at: '2026-10-25T00:00:00Z', ingress: { verified: false }, configs: [], candidates: { batches, sensors: [], metrics: [] } })
   render(<RealAquacultureWorkspace station={station()} roles={roles} />)
-  fireEvent.click(await screen.findByRole('button', { name: '新建养殖草稿' }))
+  fireEvent.click(await screen.findByRole('button', { name: '新增补充草稿' }))
   expect(screen.getByRole('option', { name: 'B_TIMEOUT_01 · 草鱼 · 进行中' })).toHaveValue('batch-a')
   expect(screen.getByRole('option', { name: 'B2 · 草鱼 · 状态待核对' })).toHaveValue('batch-b')
   expect(screen.getByRole('option', { name: 'B3 · 草鱼 · 状态待核对' })).toHaveValue('batch-c'); expect(screen.getByRole('option', { name: 'B4 · 草鱼 · 状态待核对' })).toHaveValue('batch-d')
   expect(batches.map(b => b.status)).toEqual(['ACTIVE', 'FUTURE_STATE', 'constructor', '__proto__']); expect(mutate).not.toHaveBeenCalled()
+})
+it.each([['BACKEND_AND_SCREEN',true,true],['SCREEN_ONLY',false,false],['BACKEND_AND_SCREEN',false,false]] as const)('补充草稿仅按原后台入口许可显示生产工作台链接%s/%s',async(mode,backend,visible)=>{
+ const access:FunctionAccess={surface_mode:mode,effective_permissions:backend?['surface.backend.access']:[],route_permissions:[]};read.mockResolvedValue({station_id:'s1',checked_at:'2026-11-08T00:00:00Z',ingress:{verified:false},configs:[],candidates:{batches:[],sensors:[],metrics:[]}});window.history.replaceState(null,'','/?workspace=aquacultureReal&station_id=s1&unit_id=pond-a');render(<PermissionContext.Provider value={access}><RealAquacultureWorkspace station={station()} roles={roles}/></PermissionContext.Provider>);await screen.findByRole('heading',{name:'补充配置草稿'});if(visible)expect(screen.getByRole('link',{name:'进入生产工作台'})).toHaveAttribute('href','/?station_id=s1&unit_id=pond-a&workspace=farm');else expect(screen.queryByRole('link',{name:'进入生产工作台'})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()
 })

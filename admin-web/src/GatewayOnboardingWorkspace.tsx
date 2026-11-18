@@ -6,34 +6,42 @@ import type { Station } from './types'
 import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
 import { uiError } from './uiError'
+import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
 import './gateway-onboarding.css'
 
 type Session = {initial_access?:boolean;unit_id:string;control_eligible:false;assignment_basis:string; id: string; gateway_id: string; station_id: string; phase: string; version: number; name: string; install_position: string; error_code: string | null; ready_at: string | null }
 type Bundle = { bundle_id: string; hardware: string; vendor_firmware: string; version: string }
 const labels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
 const final = new Set(['READY', 'CANCELLED', 'EXPIRED'])
-const onboardingErrors: Record<string, string> = { ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
-const reason = (e: unknown) => {
+const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
+const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接入档案并使用原步骤重试。') => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录后继续。' }
   const name = e && typeof e === 'object' && 'name' in e ? String(e.name) : ''
   if (['SecurityError', 'NotAllowedError'].includes(name)) return '浏览器未允许访问盒子串口，请检查浏览器权限后重试。'
   if (['NetworkError', 'NotReadableError', 'InvalidStateError'].includes(name)) return '盒子连接已中断或暂时不可用，请检查连接与供电后使用原步骤重试。'
-  return Object.prototype.hasOwnProperty.call(onboardingErrors, code) ? onboardingErrors[code] : uiError(e, '操作结果尚未确认，请保留接入档案并使用原步骤重试。')
+  return Object.prototype.hasOwnProperty.call(onboardingErrors, code) ? onboardingErrors[code] : uiError(e, fallback)
 }
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(48)))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 
-export default function GatewayOnboardingWorkspace({ station, roles, onReady }: { station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void }) {
+type Props={ station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void;accountId?:string }
+export default function GatewayOnboardingWorkspace({ station, roles, onReady, accountId }: Props) {
   const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>
-  return <Onboarding key={pond?.scopeKey ?? station?.id ?? 'none'} station={station} roles={roles} onReady={onReady} />
+  return <Onboarding key={(accountId??'')+':'+(pond?.scopeKey ?? station?.id ?? 'none')} station={station} roles={roles} onReady={onReady} accountId={accountId} />
 }
-function Onboarding({ station, roles }: { station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void }) {
+function Onboarding({ station, roles,accountId }: Props) {
   const pondApi=usePondApi()
+  const createScope:GatewayCreateScope|null=accountId&&station?.organizationId&&station.id&&pondApi.context?.unit?{accountId,organizationId:station.organizationId,stationId:station.id,unitId:pondApi.context.unit.unit_id}:null
+  const [recovery,setRecovery]=useState(()=>{try{return {pending:createScope?readGatewayCreateRecovery(createScope):null,error:''}}catch{return {pending:null,error:'上次盒子创建记录无法核对，请保留此页面并联系管理员'}}})
+  const pendingCreate=useRef<GatewayCreateRecovery|null>(recovery.pending)
+  const [storageWarning,setStorageWarning]=useState('')
   const [sessions, setSessions] = useState<Session[]>([]), [session, setSession] = useState<Session | null>(null)
   const [bundles, setBundles] = useState<Bundle[]>([]), [bundleId, setBundleId] = useState('')
-  const [name, setName] = useState(''), [position, setPosition] = useState(''), [sn, setSn] = useState('')
+  const [name, setName] = useState(recovery.pending?.body.name??''), [position, setPosition] = useState(recovery.pending?.body.install_position??''), [sn, setSn] = useState(recovery.pending?.body.serial_no??'')
   const [probe, setProbe] = useState<DeviceProbe | null>(null), [busy, setBusy] = useState(false)
   const [error, setError] = useState(''), [progress, setProgress] = useState(''), [loading, setLoading] = useState(true)
+  const [readError, setReadError] = useState('')
+  const [bundleError,setBundleError]=useState('')
   const [confirmed, setConfirmed] = useState(false)
   const driver = useRef<GatewaySerial | null>(null), alive = useRef(true), running = useRef(false)
   const keys = useRef(new Map<string, string>()), delivery = useRef<{ session: string; token: string } | null>(null)
@@ -41,53 +49,90 @@ function Onboarding({ station, roles }: { station?: Pick<Station, 'id' | 'code' 
   const legacyWrite=roles.some(r=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))
   const canCreate=permission('/gateway-onboardings','POST',legacyWrite),canRead=permission('/gateway-onboardings','GET',true),canMaintain=permission('/gateways/object','PATCH',legacyWrite)
   const enabled=adminApi.mode==='api'&&pondApi.context?.canWrite===true&&!!station?.id&&canCreate
-  const ownCreated=useRef(new Set<string>()),loads=useRef(0),activations=useRef(0)
+  const ownCreated=useRef(new Set<string>()),loads=useRef(0),activations=useRef(0),readInFlight=useRef<Promise<void>|null>(null)
   const isInitial=(value:Session|null)=>!!value&&(value.initial_access===true||ownCreated.current.has(value.id))
   const initialPath=(path:string)=>path+(path.includes('?')?'&':'?')+'initial=true'
-  const canOperate=adminApi.mode==='api'&&pondApi.context?.canWrite===true&&(isInitial(session)?canCreate:canMaintain)
+  const canOperate=adminApi.mode==='api'&&pondApi.context?.canWrite===true&&!recovery.pending&&!recovery.error&&(isInitial(session)?canCreate:canMaintain)
   const canAddSensors=permission('/sensors','POST',legacyWrite)
   const readyUnit=pondApi.context?.unit
   const sensorHref=station?.id&&readyUnit?.organization_id&&session?.gateway_id?'/sensor-onboarding?'+new URLSearchParams({initial:'true',organization_id:readyUnit.organization_id,station_id:station.id,unit_id:readyUnit.unit_id,gateway_id:session.gateway_id}):null
   const state = useRef(session); state.current = session
-  const validSession=(value:unknown):value is Session=>{if(!value||typeof value!=='object'||Array.isArray(value))return false;const row=value as Record<string,unknown>;return typeof row.id==='string'&&!!row.id&&typeof row.gateway_id==='string'&&!!row.gateway_id&&row.unit_id===pondApi.context?.unit?.unit_id&&row.control_eligible===false&&Number.isSafeInteger(row.version)&&Number(row.version)>=1&&typeof row.phase==='string'&&Object.prototype.hasOwnProperty.call(labels,row.phase)&&typeof row.name==='string'&&typeof row.install_position==='string'}
+  const validSession=(value:unknown):value is Session=>{if(!value||typeof value!=='object'||Array.isArray(value))return false;const row=value as Record<string,unknown>;return typeof row.id==='string'&&!!row.id&&typeof row.gateway_id==='string'&&!!row.gateway_id&&row.station_id===station?.id&&row.unit_id===pondApi.context?.unit?.unit_id&&row.control_eligible===false&&Number.isSafeInteger(row.version)&&Number(row.version)>=1&&typeof row.phase==='string'&&Object.prototype.hasOwnProperty.call(labels,row.phase)&&typeof row.name==='string'&&typeof row.install_position==='string'}
+  const clearCreate=(record:GatewayCreateRecovery)=>{
+    if(!alive.current)return
+    try{
+      if(createScope){const key=gatewayCreateStorageKey(createScope);if(sessionStorage.getItem(key)===JSON.stringify(record))sessionStorage.removeItem(key)}
+      pendingCreate.current=null;setRecovery({pending:null,error:''});setStorageWarning('')
+    }catch{pendingCreate.current=null;setRecovery({pending:null,error:''});setStorageWarning('创建结果已确认，但恢复记录尚未清理；刷新后可确认原请求，不会重复创建。')}
+  }
   const request = async <T,>(path: string, body: Record<string, unknown>, version?: number) => {
+    const creating=path==='/gateway-onboardings'&&!body.gateway_id&&body.station_id===station?.id
+    if(creating)body={station_id:body.station_id,unit_id:pondApi.context?.unit?.unit_id,name:body.name,install_position:body.install_position,serial_no:body.serial_no}
     const encoded = new TextEncoder().encode(JSON.stringify(body))
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoded))).map(v => v.toString(16).padStart(2, '0')).join('')
     const target=path.startsWith('/gateway-onboardings/')&&isInitial(state.current)?initialPath(path):path
     const identity = target + digest
     if (!keys.current.has(identity)) keys.current.set(identity, crypto.randomUUID())
-    const value=await pondApi.mutate<unknown>(target, 'POST', body, { version, idempotencyKey: keys.current.get(identity) });const result=value&&typeof value==='object'&&'session'in value?(value as {session:unknown}).session:value;if(!validSession(result))throw new Error('接入回执尚未核实，请保留原步骤重试');return value as T
+    let record:GatewayCreateRecovery|null=null
+    const hadPending=!!pendingCreate.current
+    if(creating){
+      const prior=pendingCreate.current
+      if(prior&&JSON.stringify(prior.body)!==JSON.stringify(body))throw Object.assign(new Error(),{reasonCode:'GATEWAY_CREATE_PENDING'})
+      record=createScope?parseGatewayCreateRecovery({scope:createScope,key:prior?.key??keys.current.get(identity),body},createScope):{scope:{accountId:'',organizationId:station?.organizationId??'',stationId:station?.id??'',unitId:pondApi.context?.unit?.unit_id??''},key:prior?.key??keys.current.get(identity)!,body:body as GatewayCreateRecovery['body']}
+      try{if(createScope)sessionStorage.setItem(gatewayCreateStorageKey(createScope),JSON.stringify(record))}catch{throw Object.assign(new Error(),{reasonCode:'GATEWAY_CREATE_STORAGE_UNAVAILABLE'})}
+      pendingCreate.current=record;setRecovery({pending:record,error:''})
+    }
+    try{
+      const value=await pondApi.mutate<unknown>(target, 'POST', body, { version, idempotencyKey: record?.key??keys.current.get(identity) });const result=value&&typeof value==='object'&&'session'in value?(value as {session:unknown}).session:value
+      if(!validSession(result))throw new Error('接入回执尚未核实，请保留原步骤重试')
+      if(record){if(result.name!==record.body.name||result.install_position!==record.body.install_position)throw new Error('接入回执尚未核实，请保留原步骤重试');clearCreate(record)}
+      return value as T
+    }catch(error){
+      const code=error&&typeof error==='object'&&'reasonCode'in error?String(error.reasonCode):''
+      if(record&&!hadPending&&/^(VALIDATION_FAILED|VALIDATION_ERROR|REQUEST_VALIDATION_FAILED|ROLE_FORBIDDEN|FUNCTION_FORBIDDEN|SCOPE_FORBIDDEN)$/.test(code))clearCreate(record)
+      throw error
+    }
   }
-  const refresh = async () => {
+  const refresh = async (afterWrite=false):Promise<void> => {
+    const pending=readInFlight.current
+    if(pending){await pending;if(afterWrite&&alive.current)await refresh();return}
     if (!station?.id || adminApi.mode !== 'api') { setLoading(false); return }
     const ticket=++loads.current,current=state.current,currentId=current?.id
+    const task=(async()=>{
     try {
       const path=`/gateway-onboardings?station_id=${station.id}`
-      const [normal,initial,releases]=await Promise.all([
+      const [normal,initial]=await Promise.all([
         canRead?pondApi.read<Session[]>(path):Promise.resolve([]),
         canCreate?pondApi.read<Session[]>(initialPath(path)):Promise.resolve([]),
-        !current||final.has(current.phase)?Promise.resolve([]):isInitial(current)?pondApi.read<Bundle[]>(initialPath('/gateway-install-bundles?session_id='+encodeURIComponent(current.id))):adminApi.read<Bundle[]>('/gateway-install-bundles'),
       ])
       if (!alive.current||ticket!==loads.current) return
       if(!Array.isArray(normal)||!Array.isArray(initial)||[...normal,...initial].some(row=>!validSession(row))||initial.some(row=>row.initial_access!==true))throw new Error('接入会话归属核验未通过，请重新读取')
       const list=[...new Map([...normal,...initial].map(row=>[row.id,row])).values()]
+      setReadError('')
       setSessions(list)
-      if(state.current?.id===currentId)setBundles(releases)
       if(state.current){const fresh=list.find(s=>s.id===state.current?.id);if(fresh&&fresh.version>=state.current.version){setSession(fresh);state.current=fresh}}
-    } catch (e) { if (alive.current&&ticket===loads.current) setError(reason(e)) }
+      if(state.current?.id===currentId){
+        const selected=state.current
+        if(!selected||final.has(selected.phase)){setBundles([]);setBundleError('')}
+        else try{const releases=isInitial(selected)?await pondApi.read<Bundle[]>(initialPath('/gateway-install-bundles?session_id='+encodeURIComponent(selected.id))):await adminApi.read<Bundle[]>('/gateway-install-bundles');if(alive.current&&ticket===loads.current&&state.current?.id===selected.id&&!final.has(state.current.phase)){setBundles(releases);setBundleError('')}}catch{if(alive.current&&ticket===loads.current)setBundleError('安装版本暂未读取，接入进度仍可核对。请刷新后再准备安装。')}
+      }
+    } catch (e) { if (alive.current&&ticket===loads.current) setReadError(reason(e, '接入进度读取失败，请刷新进度。')) }
     finally { if (alive.current&&ticket===loads.current) setLoading(false) }
+    })()
+    readInFlight.current=task
+    try{await task}finally{if(readInFlight.current===task)readInFlight.current=null}
   }
   useEffect(() => {
     alive.current = true; void refresh()
     const timer = setInterval(() => { if (!running.current) void refresh() }, 5000)
-    return () => { alive.current = false; activations.current++; clearInterval(timer); void driver.current?.close(); driver.current = null; delivery.current = null; keys.current.clear();ownCreated.current.clear();loads.current++ }
+    return () => { alive.current = false; activations.current++; clearInterval(timer); void driver.current?.close(); driver.current = null; delivery.current = null; keys.current.clear();ownCreated.current.clear();loads.current++;readInFlight.current=null }
   }, [])
   const act = async (work: () => Promise<void>,maintenance=false) => {
     const current=state.current,allowed=maintenance?canMaintain:current?(isInitial(current)?canCreate:canMaintain):canCreate
     if (running.current || adminApi.mode!=='api'||!pondApi.context?.canWrite||!allowed||(!maintenance&&current&&(final.has(current.phase)||current.phase==='CANCEL_PENDING'))) return
     running.current = true; setBusy(true); setError('')
     try { await work() } catch (e) { if (alive.current) setError(reason(e)) }
-    finally { running.current = false; if (alive.current) { setBusy(false); await refresh() } }
+    finally { running.current = false; if (alive.current) { setBusy(false); await refresh(true) } }
   }
   const change = async (kind: string, body: Record<string, unknown> = {}) => {
     const current = state.current
@@ -156,9 +201,14 @@ function Onboarding({ station, roles }: { station?: Pick<Station, 'id' | 'code' 
     <header className="page-title"><div><h1>新增网关接入</h1><p>{station?.name ?? '请先选择基地'}：连接一次 USB，后台引导安装；后续配置和升级通过网络完成。</p></div><button className="secondary" disabled={busy || loading} onClick={() => void refresh()}>刷新进度</button></header>
     {!enabled&&!canOperate&&<p className="boundary-note">当前仅可查看接入记录</p>}
     {loading && <p role="status">正在读取接入会话…</p>}
+    {readError && <p role="alert" className="form-error">{readError}</p>}
     {error && <p role="alert" className="form-error">{error}</p>}
+    {bundleError&&session&&!final.has(session.phase)&&<p role="status">{bundleError}</p>}
+    {recovery.error&&<p role="alert">{recovery.error}</p>}{storageWarning&&<p role="status">{storageWarning}</p>}
+    {recovery.pending&&<p role="status">上次创建结果待确认，资料已锁定。确认原请求不会重复创建，也不会自动安装盒子程序。</p>}
+    {!accountId&&!session&&<p className="help">此入口尚未取得账号恢复标识，请保持页面；如需离开，请先确认创建结果。</p>}
     {enabled && !session && <form onSubmit={e => { e.preventDefault(); void act(async () => { const s = await request<Session>('/gateway-onboardings', { station_id: station!.id!, name: name.trim(), install_position: position.trim(), serial_no: sn.trim() || null }); if (alive.current) {ownCreated.current.add(s.id);setBundles([]);setSession(s); state.current = s } }) }}>
-      <div className="onboarding-fields"><label>网关名称<input required maxLength={120} value={name} disabled={busy} onChange={e => setName(e.target.value)} /></label><label>塘口内安装位置（选填）<input maxLength={200} placeholder="例如：1号鱼塘泵房、2号温室入口" value={position} disabled={busy} onChange={e => setPosition(e.target.value)} /><small>填写盒子在所选塘口内的具体位置。</small></label><label>机身序列号（选填）<input maxLength={128} value={sn} disabled={busy} onChange={e => setSn(e.target.value)} /></label></div><button className="primary" disabled={busy || !name.trim()}>创建接入档案</button>
+      <div className="onboarding-fields"><label>网关名称<input required maxLength={120} value={name} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setName(e.target.value)} /></label><label>塘口内安装位置（选填）<input maxLength={200} placeholder="如：塘边设备柜" value={position} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setPosition(e.target.value)} /></label><label>机身序列号（选填）<input maxLength={128} value={sn} disabled={busy||!!recovery.pending||!!recovery.error} onChange={e => setSn(e.target.value)} /></label></div><button className="primary" disabled={busy || !name.trim()||!!recovery.error}>{recovery.pending?'确认上次创建':'创建接入档案'}</button>
     </form>}
     {session && <div className="onboarding-current"><h2>{session.name}</h2><p>所属基地：{station?.name}；塘口：{pondApi.context?.unit?.name}；位置：{session.install_position || '尚未填写'}</p><p role="status" className="onboarding-state">{labels[session.phase] ?? '状态待核对'}</p>
       <ol className="onboarding-steps"><li>创建档案</li><li>连接并检测盒子</li><li>准备独立身份</li><li>安装并自动上线</li></ol>
@@ -179,6 +229,6 @@ function Onboarding({ station, roles }: { station?: Pick<Station, 'id' | 'code' 
       {session.phase === 'READY' && <><p>平台已确认网关身份及程序健康。本塘归属以有效采样入库为准，尚无传感器时不会生成读数。</p>{canAddSensors&&sensorHref&&<a className="primary" href={sensorHref}>添加传感器</a>}</>}
       {final.has(session.phase) && <><button className="secondary" onClick={() => { setSession(null); state.current = null }}>返回接入列表</button>{canMaintain&&['CANCELLED','EXPIRED'].includes(session.phase) && <button className="primary" disabled={busy || !canMaintain} onClick={() => void act(async () => { const s = await request<Session>('/gateway-onboardings', { gateway_id: session.gateway_id, name: session.name, install_position: session.install_position }); if (alive.current) { setSession(s); state.current = s } },true)}>重新开始本台接入</button>}</>}
     </div>}
-    {!!sessions.length && <div className="table-frame"><table><thead><tr><th>网关</th><th>位置</th><th>接入状态</th><th>操作</th></tr></thead><tbody>{sessions.map(s => <tr key={s.id}><td>{s.name}</td><td>{s.install_position || '—'}</td><td>{labels[s.phase] ?? '状态待核对'}</td><td><button className="secondary" disabled={busy} onClick={() => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false);setBundles([]);setBundleId(''); setSession(s); state.current = s;void refresh() }}>查看并继续</button></td></tr>)}</tbody></table></div>}
+    {!!sessions.length && <div className="table-frame"><table><thead><tr><th>网关</th><th>位置</th><th>接入状态</th><th>操作</th></tr></thead><tbody>{sessions.map(s => <tr key={s.id}><td>{s.name}</td><td>{s.install_position || '—'}</td><td>{labels[s.phase] ?? '状态待核对'}</td><td><button className="secondary" disabled={busy||!!recovery.pending||!!recovery.error} onClick={() => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false);setBundles([]);setBundleId(''); setSession(s); state.current = s;void refresh() }}>查看并继续</button></td></tr>)}</tbody></table></div>}
   </section>
 }

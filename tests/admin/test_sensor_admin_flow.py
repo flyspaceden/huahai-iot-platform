@@ -17,7 +17,10 @@ def test_logged_in_operator_can_create_and_edit_without_second_approval(catalog)
     _, org, station, gateway, database = catalog
     root = Path(__file__).resolve().parents[2]
     with psycopg.connect(database[0]) as c:
-        for name in ["004_channel_telemetry.sql", "005_measurement_points.sql", "006_sensor_documents.sql"]:
+        for name in (
+            "004_channel_telemetry.sql", "005_measurement_points.sql", "006_sensor_documents.sql",
+            "019_configuration_metric_preflight.sql",
+        ):
             text = (root / "sql/postgresql/sensor_config" / name).read_text()
             c.execute("\n".join(line for line in text.splitlines() if not line.startswith("\\")))
         login_name = c.execute(

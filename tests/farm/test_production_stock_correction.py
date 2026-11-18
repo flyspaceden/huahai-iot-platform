@@ -58,6 +58,10 @@ def test_accepted_stock_correction_updates_batch_summary_without_rewriting_origi
         def cycle(self, *_args):
             return cycle
 
+        def resource(self, kind, identity, lock=False):
+            assert kind == "unit" and identity == unit
+            return {"station_id": station, "unit_id": unit}
+
         def station_day(self, _station, when):
             return when.astimezone(ZoneInfo("Asia/Shanghai")).date()
 

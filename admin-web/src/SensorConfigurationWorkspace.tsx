@@ -1,3 +1,4 @@
+import { baseSampleTime, sampleInstant, useBaseBusinessTimezone } from './baseSampleTime'
 import { uiError } from './uiError'
 import { useAdminPond,useInstallationApi,usePondApi,pondAccessEnded,pondContextError } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
@@ -30,7 +31,7 @@ const key = () => crypto.randomUUID()
 const templateKey = (template: SensorTemplate) => `${template.template_id}:${template.version}`
 const statusText: Record<string, string> = { NOT_CONFIGURED: '尚未配置', WAITING_DEVICE: '等待设备同步', OFFERED: '已发送配置', APPLIED: '设备已生效', FAILED: '同步失败', APPLIED_WITH_WARNINGS: '已生效，部分采集异常' }
 export const readStatusText: Record<string, string> = { OK: '最近读取正常', TIMEOUT: '读取超时', READ_ERROR: '读取异常', DISABLED: '设备已停用' }
-export const calibrationStatusText: Record<string, string> = { UNVERIFIED: '待核验', VERIFIED: '已核验', VALID: '有效', EXPIRED: '已过期', REJECTED: '未通过', UNKNOWN: '待核对' }
+export const calibrationStatusText: Record<string, string> = { AUTO_CHECKED: '自动检查通过', UNVERIFIED: '未登记人工校准', VERIFIED: '已核验', VALID: '有效', EXPIRED: '已过期', REJECTED: '未通过', UNKNOWN: '待核对' }
 const readingQualityText: Record<string, string> = { GOOD: '质量标记良好', SUSPECT: '数据存疑', BAD: '质量异常', MISSING: '观测缺失', UNKNOWN: '质量待核验' }
 export function usableConfiguration(value: unknown): value is CollectionConfig {
   if (!value || typeof value !== 'object') return false
@@ -56,7 +57,7 @@ const errorText = (error: unknown) => {
   return uiError(error, '操作未完成，请核对配置或重试。')
 }
 
-export default function SensorConfigurationWorkspace(props:Parameters<typeof SensorConfigurationWorkspaceContent>[0]) { const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>;return <SensorConfigurationWorkspaceContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
+export default function SensorConfigurationWorkspace(props:Parameters<typeof SensorConfigurationWorkspaceContent>[0]) { const pond=useAdminPond();if(adminApi.mode==='api'&&(!pond?.unit||!pond.isCurrent()||pond.unit.station_id!==props.station?.id||pond.unit.organization_id!==props.station?.organizationId))return <p className="boundary-note">请先选择塘口</p>;return <SensorConfigurationWorkspaceContent key={pond?.scopeKey??props.station?.id??'none'} {...props}/> }
 function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics = [], preferredTemplateKey = '' }: { station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; gateways: Gateway[]; roles: string[]; metrics?: ProtocolMetric[]; preferredTemplateKey?: string }) {
   const pondApi=usePondApi()
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
@@ -72,11 +73,15 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [monitoringUnavailable, setMonitoringUnavailable] = useState(false)
+  const [monitoringPending, setMonitoringPending] = useState(false)
+  const [detailsReady, setDetailsReady] = useState(false)
+  const [detailsLoading, setDetailsLoading] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [maintenanceOpen, setMaintenanceOpen] = useState(false)
   const generation = useRef(0)
   const gateway = choices.find(g => g.id === gatewayId)
   const onboardingModel = models.find(model => templateKey(model.template) === preferredTemplateKey)
+  const businessTimezone = useBaseBusinessTimezone()
   const permission = usePermissionCheck()
   const canReadSamples = permission('/gateways/object/channel-telemetry', 'GET', true)
   const canReadRuntime = permission('/gateways/object/runtime-status', 'GET', true)
@@ -93,32 +98,49 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
   useEffect(() => { generation.current++; setGatewayId(''); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice(''); setError('') }, [station?.id])
   useEffect(() => {
     const current = ++generation.current
-    setSnapshot(null); setReadings([]); setRuntime(null); setError(''); setMonitoringUnavailable(false)
-    if (!gatewayId || !station?.id || adminApi.mode !== 'api') return
-    let active = true
+    setSnapshot(null); setReadings([]); setRuntime(null); setError(''); setMonitoringUnavailable(false); setMonitoringPending(false); setDetailsReady(false); setDetailsLoading(false)
+    const controller = new AbortController()
+    if (!gatewayId || !gateway || !station?.id || !station.organizationId || !pondApi.context?.isCurrent() || adminApi.mode !== 'api') return () => controller.abort()
+    const organizationId = station.organizationId
+    let active = true, busy = false
     const load = async () => {
+      if (!active || controller.signal.aborted || busy || document.visibilityState === 'hidden' || !pondApi.context?.isCurrent()) return
+      busy = true
       try {
-        const [state, catalog, positions] = await Promise.all([
-          pondApi.read<Snapshot>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`),
-          adminApi.read<{ published: PublishedModel[] }>('/sensor-model-templates'),
-          pondApi.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(station.id!)}`),
-        ])
-        if (!active || generation.current !== current) return
-        setSnapshot(state); setModels(catalog.published.filter(m => m.organization_id === station.organizationId)); setPoints(positions); setError('')
-        const [samples, status] = await Promise.allSettled([
-          canReadSamples ? pondApi.read<Reading[]>(`/gateways/${encodeURIComponent(gatewayId)}/channel-telemetry?limit=200`) : null,
-          canReadRuntime ? pondApi.read<RuntimeStatus>(`/gateways/${encodeURIComponent(gatewayId)}/runtime-status`) : null,
-        ])
-        if (!active || generation.current !== current || !pondApi.context?.isCurrent()) return
-        setReadings(samples.status === 'fulfilled' && samples.value ? samples.value : [])
-        setRuntime(status.status === 'fulfilled' ? status.value : null)
-        setMonitoringUnavailable(samples.status === 'rejected' || status.status === 'rejected')
-      } catch (reason) { if (active && generation.current === current) {setError(errorText(reason));if(pondAccessEnded(reason)){setSnapshot(null);setReadings([]);setRuntime(null);setPoints([]);setEditing(null);setBusEditing(null);setHistory(null);setMaintenanceOpen(false)}} }
+        const valid = () => active && !controller.signal.aborted && generation.current === current && !!pondApi.context?.isCurrent()
+        setError(''); setDetailsReady(false); setDetailsLoading(true); setMonitoringPending(canReadSamples || canReadRuntime)
+        const state = pondApi.read<Snapshot>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`,controller.signal).then(async value => {
+          if (!valid()) return
+          setSnapshot(value)
+          const [samples, status] = await Promise.allSettled([
+            canReadSamples ? pondApi.read<Reading[]>(`/gateways/${encodeURIComponent(gatewayId)}/channel-telemetry?limit=200&latest_only=true`,controller.signal) : null,
+            canReadRuntime ? pondApi.read<RuntimeStatus>(`/gateways/${encodeURIComponent(gatewayId)}/runtime-status`,controller.signal) : null,
+          ])
+          if (!valid()) return
+          setReadings(samples.status === 'fulfilled' && samples.value ? samples.value : [])
+          setRuntime(status.status === 'fulfilled' ? status.value : null)
+          setMonitoringUnavailable(samples.status === 'rejected' || status.status === 'rejected'); setMonitoringPending(false)
+        }).catch(reason => {
+          if (valid()) { setMonitoringPending(false); setError(errorText(reason)); if (pondAccessEnded(reason)) { setSnapshot(null); setReadings([]); setRuntime(null); setPoints([]); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false) } }
+        })
+        const details = Promise.all([
+          adminApi.read<{ published: PublishedModel[] }>(`/sensor-model-templates?organization_id=${encodeURIComponent(organizationId)}&summary=true`,controller.signal),
+          pondApi.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(station.id!)}`,controller.signal),
+        ]).then(([catalog, positions]) => {
+          if (valid()) { setModels(catalog.published.filter(m => m.organization_id === organizationId)); setPoints(positions); setDetailsReady(true) }
+        }).catch(reason => {
+          if (valid()) { setDetailsReady(false); setError(errorText(reason)) }
+        }).finally(() => { if (valid()) setDetailsLoading(false) })
+        await Promise.all([state, details])
+      } catch (reason) { if (active && !controller.signal.aborted && generation.current === current && pondApi.context?.isCurrent()) {setError(errorText(reason));if(pondAccessEnded(reason)){setSnapshot(null);setReadings([]);setRuntime(null);setPoints([]);setEditing(null);setBusEditing(null);setHistory(null);setMaintenanceOpen(false)}} }
+      finally { busy = false }
     }
     void load()
     const timer = window.setInterval(() => { void load() }, 30000)
-    return () => { active = false; clearInterval(timer) }
-  }, [gatewayId, station?.id, refresh, canReadSamples, canReadRuntime])
+    const resume = () => { if (document.visibilityState !== 'hidden') void load() }
+    document.addEventListener('visibilitychange',resume)
+    return () => { active = false; controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange',resume) }
+  }, [gatewayId, gateway?.id, station?.id, station?.organizationId, refresh, canReadSamples, canReadRuntime, pondApi.context?.scope])
   let configuration: CollectionConfig | null = null
   if (snapshot) {
     try {
@@ -128,7 +150,7 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
       } else configuration = { node_id: snapshot.node_id, buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }
     } catch { /* Never replace unreadable saved configuration with an empty target. */ }
   }
-  const pointName = (id: string) => points.find(p => p.point_id === id)?.name ?? id
+  const pointName = (id: string) => points.find(p => p.point_id === id)?.name ?? (detailsLoading ? '测点资料读取中…' : id)
   const latest = new Map<string, Reading>()
   const editGeneration = generation.current
   for (const row of readings) if (!latest.has(row.channel_id)) latest.set(row.channel_id, row)
@@ -141,15 +163,15 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
     {snapshot && <>{monitoringUnavailable && <p role="status">读数或运行回报暂未读取，仍可核对采集配置。</p>}<div className="collection-state"><div><span>后台目标版本</span><strong>{snapshot.desired_revision || '未配置'}</strong></div><div><span>设备实际版本</span><strong>{snapshot.reported_revision ?? '尚未回报'}</strong></div><div><span>同步状态</span><strong>{statusText[snapshot.sync_status] ?? '等待状态确认'}</strong></div></div>
       {!snapshot.binding_current && <p role="alert">盒子归属已变化，须完成迁移后再修改采集配置。</p>}
       {!configuration && <p role="alert">保存的配置无法读取。请联系管理员，不会以空配置覆盖。</p>}
-      <p className="boundary-note">{runtime?.reported_at ? `运行回报：${new Date(runtime.reported_at).toLocaleString()}；应用 ${runtime.app_version}；待入库队列 ${runtime.queue_pending} 条；${runtime.clock_valid ? '设备时钟有效' : '设备时钟待校准，不上传正式采样'}。` : !canReadRuntime ? '当前账号无权查看设备运行回报。' : monitoringUnavailable ? '设备运行回报暂未读取。' : '尚未收到设备运行回报。'}运行回报与配置生效、数据入库是不同状态。</p>
-      <button className="secondary" disabled={!canEdit || !configuration || !snapshot.binding_current} onClick={() => configuration && setBusEditing({ configuration, revision: snapshot.desired_revision })}>设置总线通信参数</button>
-      <button className="secondary" onClick={() => setHistory({})}>查看通道历史</button>
+      <p className="boundary-note">{runtime?.reported_at ? `运行回报：${baseSampleTime(runtime.reported_at,businessTimezone)}；应用 ${runtime.app_version}；待入库队列 ${runtime.queue_pending} 条；${runtime.clock_valid ? '设备时钟有效' : '设备时钟待校准，不上传正式采样'}。` : !canReadRuntime ? '当前账号无权查看设备运行回报。' : monitoringUnavailable ? '设备运行回报暂未读取。' : monitoringPending ? '正在读取设备运行回报…' : '尚未收到设备运行回报。'}运行回报与配置生效、数据入库是不同状态。</p>
+      <div className="onboarding-actions"><button className="secondary" disabled={!canEdit || !configuration || !snapshot.binding_current} onClick={() => configuration && setBusEditing({ configuration, revision: snapshot.desired_revision })}>设置总线通信参数</button>
+      <button className="secondary" onClick={() => setHistory({})}>查看通道历史</button></div>
       <div className="collection-heading"><h2>已配置传感器与测点</h2></div>
       <div className="table-frame"><table><thead><tr><th>测点 / 型号</th><th>总线 / 地址</th><th>采样周期</th><th>指标与最近入库</th><th>操作</th></tr></thead><tbody>{configuration?.devices.map(device => <tr key={device.asset_id}>
-        <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? device.template.template_id} · 版本{device.template.version}</small></td>
+        <td>{pointName(device.point_id)}<small className="asset-code">{models.find(m => templateKey(m.template) === templateKey(device.template))?.model_name ?? (detailsLoading ? '型号资料读取中…' : device.template.template_id)} · 版本{device.template.version}</small></td>
         <td>{device.bus_id} / {device.modbus_address}</td><td>{device.enabled ? `${device.interval_seconds} 秒` : '目标已停用'}</td>
-        <td>{device.channels.map(channel => { const reading = latest.get(channel.channel_id); const state = runtime?.channels?.find(c => c.channel_id === channel.channel_id); const code = device.template.outputs.find(o => o.channel_key === channel.channel_key)?.metric_code; const oldBinding = reading && (reading.binding_revision !== channel.binding_revision || reading.point_id !== device.point_id); return <div key={channel.channel_id}>{metrics.find(m => Number(m.code) === code)?.name ?? `指标 ${code}`}：{reading ? `${reading.value} ${reading.unit}` : !canReadSamples ? '无权查看读数' : monitoringUnavailable ? '读数待核对' : '尚未入库'}{reading && <small className="asset-code">{new Date(reading.observed_at_ms).toLocaleString()} · {reading.calibration_state === 'UNVERIFIED' ? '待核验' : Object.hasOwn(readingQualityText, reading.quality) ? readingQualityText[reading.quality] : '质量待核验'} · 采样配置版本{reading.config_revision}</small>}{oldBinding && <small className="form-error">旧绑定采样（{pointName(reading.point_id)}），不是当前目标绑定的新读数。</small>}<small className="asset-code">{state ? (readStatusText[state.status] ?? '状态待核对') : '尚未回报读取状态'}{state?.reported_at && ` · ${new Date(state.reported_at).toLocaleString()}`}</small></div> })}</td>
-        <td><button className="secondary" disabled={!canEdit || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑此探头</button></td>
+        <td>{device.channels.map(channel => { const reading = latest.get(channel.channel_id); const state = runtime?.channels?.find(c => c.channel_id === channel.channel_id); const code = device.template.outputs.find(o => o.channel_key === channel.channel_key)?.metric_code; const oldBinding = reading && (reading.binding_revision !== channel.binding_revision || reading.point_id !== device.point_id); return <div key={channel.channel_id}>{metrics.find(m => Number(m.code) === code)?.name ?? `指标 ${code}`}：{reading ? `${reading.value} ${reading.unit}` : !canReadSamples ? '无权查看读数' : monitoringUnavailable ? '读数待核对' : monitoringPending ? '正在读取当前读数…' : '尚未入库'}{reading && <small className="asset-code"><time dateTime={sampleInstant(reading.observed_at_ms)} title={sampleInstant(reading.observed_at_ms)}>{baseSampleTime(reading.observed_at_ms, businessTimezone)}</time> · {reading.calibration_state === 'AUTO_CHECKED' ? '自动检查通过' : reading.calibration_state === 'UNVERIFIED' ? '待核验' : Object.hasOwn(readingQualityText, reading.quality) ? readingQualityText[reading.quality] : '质量待核验'} · 采样配置版本{reading.config_revision}</small>}{oldBinding && <small className="form-error">旧绑定采样（{pointName(reading.point_id)}），不是当前目标绑定的新读数。</small>}<small className="asset-code">{state ? (readStatusText[state.status] ?? '状态待核对') : monitoringPending ? '正在读取运行状态…' : '尚未回报读取状态'}{state?.reported_at && ` · ${baseSampleTime(state.reported_at,businessTimezone)}`}</small></div> })}</td>
+        <td><button className="secondary" disabled={!canEdit || !detailsReady || !snapshot.binding_current} onClick={() => configuration && setEditing({ configuration, revision: snapshot.desired_revision, device })}>编辑此探头</button></td>
       </tr>)}</tbody></table></div>
       {configuration?.devices.length === 0 && <p>还没有通用采集配置。旧版盒子的固定程序不在这里自动迁移，首次安装通用程序前原采集保持不变。</p>}
       {canEdit && configuration && <details className="collection-hardware-maintenance" open={maintenanceOpen} onToggle={event => setMaintenanceOpen(event.currentTarget.open)}>
@@ -159,7 +181,7 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
     </>}
     {editing && gateway && station?.id && <CollectionEditor edit={editing} gatewayId={gatewayId} stationId={station.id} models={models} points={points} metrics={metrics} preferredTemplateKey={preferredTemplateKey} onClose={() => setEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setEditing(null); setNotice('目标配置已保存，等待盒子同步。请核对设备实际版本和新采样时间。'); setRefresh(v => v + 1) }} />}
     {busEditing && <BusEditor edit={busEditing} gatewayId={gatewayId} onClose={() => setBusEditing(null)} onSaved={() => { if (generation.current !== editGeneration) return; setBusEditing(null); setNotice('总线目标参数已保存，等待设备同步；不会自动修改探头内部通信参数。'); setRefresh(v => v + 1) }} />}
-    {history && gateway && <ChannelHistory gatewayId={gatewayId} channelId={history.channelId} metrics={metrics} pointName={pointName} onClose={() => setHistory(null)} />}
+    {history && gateway && <ChannelHistory timeZone={businessTimezone} gatewayId={gatewayId} channelId={history.channelId} metrics={metrics} pointName={pointName} onClose={() => setHistory(null)} />}
   </section>
 }
 
@@ -184,7 +206,8 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
   const save = async () => {
     if (lock.current || !confirmed) return
     lock.current = true; setBusy(true); setError('')
-    const body = { desired: changeBus(edit.configuration, busId, baudrate, parity, stopBits), expected_revision: edit.revision }
+    const changed = changeBus(edit.configuration, busId, baudrate, parity, stopBits)
+    const body = { desired: { node_id: changed.node_id, buses: changed.buses, devices: changed.devices }, expected_revision: edit.revision }
     try { await pondApi.mutate(`/gateways/${gatewayId}/configuration/preview`, 'POST', body, { idempotencyKey: nonce.current + '-preview' }); await pondApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', body, { idempotencyKey: nonce.current }); onSaved() }
     catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
   }
@@ -251,7 +274,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
         })
         const device: PhysicalSensor = { asset_id: stableAsset.current, point_id: pointId, bus_id: busId, modbus_address: address, interval_seconds: interval, enabled, template, channels }
         const devices = original ? edit.configuration.devices.map(d => d.asset_id === original.asset_id ? device : d) : [...edit.configuration.devices, device]
-        const target = { ...edit.configuration, devices }
+        const target = { node_id: edit.configuration.node_id, buses: edit.configuration.buses, devices }
         baseRevision.current = edit.revision
         const diff = await pondApi.mutate<Omit<InstallationPreview, 'target'>>(`/gateways/${gatewayId}/configuration/preview`, 'POST', { desired: target, expected_revision: baseRevision.current }, { idempotencyKey: requestKey.current + '-preview' })
         if (!active.current) return

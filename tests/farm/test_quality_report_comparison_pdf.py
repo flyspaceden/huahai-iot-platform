@@ -107,7 +107,7 @@ def test_unaligned_raw_and_missing_samples_never_print_numeric_delta_or_invent_z
     assert "数量单位未明" in result and "100%" not in result
 
 
-def test_plain_pdf_has_exact_old_text_and_no_comparison_changes(tmp_path):
+def test_plain_pdf_v7_adds_weight_availability_without_comparison_changes(tmp_path):
     import hashlib
 
     payload = sample_payload()
@@ -115,8 +115,9 @@ def test_plain_pdf_has_exact_old_text_and_no_comparison_changes(tmp_path):
     render_report(payload, original)
     assert (
         hashlib.sha256(text(original).encode()).hexdigest()
-        == "d4a64edfeac95990fced98ad7615902ea65d3245a36ee77fe5ac231314f19bc2"
+        == "d8df8854d8efb8307489c0778a14f29b48df3e2cef64fe0322b8c4487d4351b8"
     )
+    assert "本版未统计" in text(original)
     payload["summary"]["comparison"] = None
     empty = tmp_path / "none.pdf"
     render_report(payload, empty)

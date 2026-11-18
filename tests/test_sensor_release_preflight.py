@@ -78,7 +78,7 @@ def test_unknown_online_hash_is_blocked_and_git_tree_is_untouched():
 
 def test_candidate_hash_is_a_noop_and_new_candidate_file_can_only_be_created_when_absent(tmp_path):
     target_path = "src/huahai_iot/sensor_configuration.py"
-    candidate_bytes = (ROOT / target_path).read_bytes()
+    candidate_bytes = subprocess.check_output(["git", "show", f"{DEFAULT_CANDIDATE}:{target_path}"], cwd=ROOT)
     candidate_sha = hashlib.sha256(candidate_bytes).hexdigest()
     report = preflight(repository=ROOT, online_manifest={target_path: candidate_sha})
     row = next(item for item in report["files"] if item["path"] == target_path)

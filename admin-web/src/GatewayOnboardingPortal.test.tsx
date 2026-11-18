@@ -145,6 +145,22 @@ it('选中基地后单独显示完整名称、地址和档案状态', async () =
   expect(card).toHaveTextContent('广东 / 阳江 / 阳东区 / 大沟镇一号塘')
   expect(card).toHaveTextContent('已启用')
 })
+it('基地名称先可选，详细地址明确按需读取且不换塘或扩大基地集合',async()=>{
+ onboardingStations.mockResolvedValueOnce([{station_id:'s1',station_code:'s1',organization_id:'org',name:'甲养殖场',status:'ACTIVE',selection_only:true}])
+ let finish!:(value:unknown)=>void
+ onboardingStations.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ render(<Portal user={manager} onLogout={vi.fn()}/>)
+ const picker=await screen.findByRole('combobox',{name:'所属基地'})
+ fireEvent.click(picker);fireEvent.click(screen.getByRole('option',{name:/甲养殖场/}))
+ const pond=await screen.findByLabelText('当前塘口');fireEvent.change(pond,{target:{value:'81000000-0000-4000-8000-000000000001'}})
+ fireEvent.click(screen.getByRole('button',{name:'按详细地址查找（选填）'}))
+ expect(picker).toBeEnabled();expect(pond).toHaveValue('81000000-0000-4000-8000-000000000001')
+ await act(async()=>finish([{station_id:'s1',station_code:'different-business-code',organization_id:'org',name:'甲养殖场',province:'广东',address_detail:'泵房旁'},{station_id:'unauthorized',organization_id:'org',name:'不得加入'}]))
+ expect(screen.getByRole('region',{name:'当前选中基地'})).toHaveTextContent('泵房旁')
+ expect(screen.getByLabelText('当前塘口')).toHaveValue('81000000-0000-4000-8000-000000000001')
+ expect(screen.queryByText('不得加入')).not.toBeInTheDocument()
+ expect(onboardingStations).toHaveBeenLastCalledWith(undefined,'gateway:create',true)
+})
 
 it('自定义基地选择支持键盘选择与 Escape 关闭', async () => {
   render(<Portal user={manager} onLogout={vi.fn()} />)

@@ -43,7 +43,13 @@ it('报告读者保留条款页码，只有标准读取权限才可打开该版�
   expect(screen.queryByText('标准原文')).not.toBeInTheDocument()
   const allowed = fixture({ ...detail, permissions: { ...detail.permissions, can_read_standards: true } })
   view.rerender(<QualityReportDetail client={allowed.client} {...props} />)
-  fireEvent.click(await screen.findByRole('button', { name: '查看 合成标准 / 第 1 版 / 原文第 2 页', hidden: true }))
+  for (const title of ['检测结果', '标准对照', '标准原文']) {
+    const summary = await screen.findByText(title, { selector: 'summary' })
+    if (!summary.closest('details')?.open) fireEvent.click(summary)
+  }
+  const openOriginal = await screen.findByRole('button', { name: '查看 合成标准 / 第 1 版 / 原文第 2 页' })
+  expect(openOriginal).toBeVisible()
+  fireEvent.click(openOriginal)
   expect(await screen.findByTitle('合成标准 / 第 1 版 / 原文第 2 页')).toHaveAttribute('src', 'blob:report#page=2')
   expect(allowed.client.mediaUrl).toHaveBeenCalledWith('A', assetId, 'VIEW', expect.any(AbortSignal))
 })
@@ -58,7 +64,11 @@ it('汇总和综合解读可读，原始记录无权限时只显示引用索引'
 it('只有服务端明确可打开的依据才提供原始入口，点后才读', async () => {
   const detail = reportDetail(); detail.version!.evidence[0] = { ...detail.version!.evidence[0], can_open: true, path: '/records/record' }
   const h = fixture(detail), onEvidence = vi.fn(); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={onEvidence} />)
-  fireEvent.click(await screen.findByRole('button', { name: '查看原始依据', hidden: true })); expect(onEvidence).toHaveBeenCalledWith(detail.version!.evidence[0]); expect(h.request.mock.calls.some(([path]) => path.includes('/records/'))).toBe(false)
+  fireEvent.click(await screen.findByRole('button', { name: '查看资料依据' }))
+  expect(screen.getByText('资料依据', { selector: 'summary' })).toHaveFocus()
+  expect(screen.getByText('资料与版本', { selector: 'summary' }).closest('details')).toHaveAttribute('open')
+  fireEvent.click(screen.getByRole('button', { name: '查看原始依据' }))
+  expect(onEvidence).toHaveBeenCalledWith(detail.version!.evidence[0]); expect(h.request.mock.calls.some(([path]) => path.includes('/records/'))).toBe(false)
 })
 it('未知存量不写零，未检出不写合格，样本比例不冒充时间覆盖', async () => {
   const h = fixture(); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
@@ -108,7 +118,7 @@ it('天气只显示已存预报背景，预警用冻结位置及触发恢复，�
 })
 it('领退料只示期间流水，阶段基线只示资料状态，混养不伪称批次精确分摊', async () => {
   const detail = reportDetail(); detail.version!.summary.production.statistics_scope = 'POND_CONTEXT_NOT_BATCH_ALLOCATION'; detail.version!.summary.inventory = { company_direct_issue_kg: '100.000', base_direct_issue_kg: '50.50', allocated_kg: '30.0', returned_kg: '10.0', current_unused_kg: null, basis: '期间流水，不作为库存余额。' }; detail.version!.summary.context = { stages: { state: 'HAS_REFERENCES', changes: 4, date_only_changes: 1, later_recorded_changes: 2, unknown_standard_changes: 1, basis: '保留实际日期精度，不把仅日期补成零点。' }, baselines: { versions: 3, reconfirm_required: 1, unknown: 1, reference_only: 1, basis: '引用已保存版本，不重新产生历史预警。' } }
-  const h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />); await screen.findByText('本区间已记录投喂，仍有资料待核对。'); expect(screen.getByText('以下为来源所经塘口的共同养殖资料，未分摊到本批次。')).toBeInTheDocument(); expect(screen.getByText('期间流水，不作为库存余额。')).toBeInTheDocument(); expect(screen.getByText('100.000')).toBeInTheDocument(); expect(screen.getByText('50.50')).toBeInTheDocument(); expect(screen.getByText('当前未用量').closest('tr')).toHaveTextContent('未知'); expect(screen.getByText('需要重新确认').closest('tr')).toHaveTextContent('1'); expect(screen.getByText('引用已保存版本，不重新产生历史预警。')).toBeInTheDocument(); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
+  const h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />); await screen.findByText('本区间已记录投喂，仍有资料待核对。'); expect(screen.getByText('以下为来源所经塘口的共同养殖资料，未分摊到本批次。')).toBeInTheDocument(); expect(screen.getByText('期间流水，不作为库存余额。')).toBeInTheDocument(); expect(screen.getByText('100.000')).toBeInTheDocument(); expect(screen.getByText('50.50')).toBeInTheDocument(); expect(screen.getByText('期末未用量').closest('tr')).toHaveTextContent('本报告未汇集'); expect(screen.getByText('需要重新确认').closest('tr')).toHaveTextContent('1'); expect(screen.getByText('引用已保存版本，不重新产生历史预警。')).toBeInTheDocument(); expect(h.request.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
 })
 
 it('阅读首屏先给缺采样与样本不符项，方法限制独立并只保留四个主区', async () => {
@@ -173,4 +183,27 @@ it('全部人工核实的来源保留原文页码和完整条款标题', async (
   detail.version!.summary.lab.results[0] = { ...detail.version!.summary.lab.results[0], comparisons: [verified] }
   const h = fixture(detail); render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
   await screen.findByText('本区间已记录投喂，仍有资料待核对。'); expect(screen.getByRole('table', { name: '产品全部适用条款' })).toBeInTheDocument(); expect(screen.getByText('人工已核 / 第 1 版 / 原文第 2 页')).toBeInTheDocument(); expect(screen.queryByRole('table', { name: '录入的对照条款' })).not.toBeInTheDocument()
+})
+
+it.each(['PENDING', 'FAILED'] as const)('仍在养的已有正式版显示原统计期更正%s而不要求等再次结批', async state => {
+  const detail = reportDetail()
+  detail.report = { ...detail.report, report_type: 'BATCH', awaiting_batch_completion: true, pending_update: true, update_state: state, update_error: state === 'FAILED' ? '合成更正失败原因' : '将自动重试' }
+  const h = fixture(detail)
+  render(<QualityReportDetail client={h.client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  expect(await screen.findByText(/仍在养殖，完整批次报告待再次结批/)).toHaveTextContent(state === 'FAILED' ? '原统计期更正暂未完成，旧版仍可查看' : '原统计期有资料待更新，旧版仍可查看')
+  expect(screen.getByText(/仍在养殖，完整批次报告待再次结批/)).toHaveTextContent(detail.report.update_error!)
+  expect(screen.getByRole('button', { name: '查看报告 PDF' })).toBeEnabled()
+  expect(h.request.mock.calls.every(([, method]) => method === undefined || method === 'GET')).toBe(true)
+})
+
+it('历史天气的部分时段及供应商未提供字段按服务端限制展示', async () => {
+  const detail = reportDetail()
+  detail.version!.summary.weather = { state: 'SAVED_FORECAST', station_count: 1, forecast_batches: 1, forecast_points: 22, invalid_fields: 0, temperature_min_c: '20', temperature_max_c: '20', basis: '已保存预报，不代表实际发生的天气', observed_state: 'NO_CONFIGURED_SOURCE', issues: [
+    { code: 'WEATHER_FORECAST_COVERAGE_PARTIAL', message: '1 批已保存预报仅覆盖部分时段或有缺口，不代表完整24／48小时预报' },
+    { code: 'WEATHER_FORECAST_PROVIDER_FIELDS_MISSING', message: '部分已保存预报未提供气压、湿度、风速、降水量，未补零或推算' },
+  ] }
+  render(<QualityReportDetail client={fixture(detail).client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  expect(await screen.findByText(/不代表完整24／48小时预报/)).toBeInTheDocument()
+  expect(screen.getByText(/未补零或推算/)).toBeInTheDocument()
+  expect(screen.getByText('22')).toBeInTheDocument()
 })

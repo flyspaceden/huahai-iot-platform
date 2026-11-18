@@ -357,7 +357,11 @@ def install_phase3_routes(
         cursor: str | None = Query(None, max_length=256),
     ):
         candidates = repo.list_batches()
-        stations = {identifier: repo.get_station(identifier) for identifier in {item.station_id for item in candidates}}
+        station_ids = {item.station_id for item in candidates}
+        bulk_stations = getattr(repo, "get_stations", None)
+        stations = bulk_stations(station_ids) if bulk_stations is not None else {
+            identifier: repo.get_station(identifier) for identifier in station_ids
+        }
         allowed = allowed_farm_batches(request, candidates, stations)
         visible = [
             item
@@ -420,7 +424,7 @@ def install_phase3_routes(
         return resource(request, _batch_json(result.value), status_code=201, version=result.value.version)
 
     @app.get(f"{API_PREFIX}/batches/{{batch_code}}")
-    async def batch_detail(batch_code: str, request: Request, principal=authenticated_dependency):
+    def batch_detail(batch_code: str, request: Request, principal=authenticated_dependency):
         batch, station = station_for_batch(batch_code, request)
         require_scope(request, principal, station)
         return resource(request, _batch_json(batch), status_code=200, version=batch.version)
@@ -559,8 +563,16 @@ def install_phase3_routes(
         cursor: str | None = Query(None, max_length=256),
     ):
         candidates = repo.list_inspections()
-        batches = {identifier: repo.get_batch(identifier) for identifier in {item.batch_id for item in candidates}}
-        stations = {identifier: repo.get_station(identifier) for identifier in {batch.station_id for batch in batches.values() if batch}}
+        batch_ids = {item.batch_id for item in candidates}
+        bulk_batches = getattr(repo, "get_batches", None)
+        batches = bulk_batches(batch_ids) if bulk_batches is not None else {
+            identifier: repo.get_batch(identifier) for identifier in batch_ids
+        }
+        station_ids = {batch.station_id for batch in batches.values() if batch}
+        bulk_stations = getattr(repo, "get_stations", None)
+        stations = bulk_stations(station_ids) if bulk_stations is not None else {
+            identifier: repo.get_station(identifier) for identifier in station_ids
+        }
         allowed = allowed_farm_batches(request, [batch for batch in batches.values() if batch], stations)
         visible = [
             item
@@ -619,7 +631,7 @@ def install_phase3_routes(
         )
 
     @app.get(f"{API_PREFIX}/inspections/{{inspection_id}}")
-    async def inspection_detail(inspection_id: str, request: Request, principal=authenticated_dependency):
+    def inspection_detail(inspection_id: str, request: Request, principal=authenticated_dependency):
         item, station = station_for_inspection(inspection_id, request)
         require_scope(request, principal, station)
         return resource(request, _inspection_json(item), status_code=200, version=item.version)
@@ -714,7 +726,7 @@ def install_phase3_routes(
         )
 
     @app.get(f"{API_PREFIX}/inspections/{{inspection_id}}/attachments")
-    async def list_attachments(
+    def list_attachments(
         inspection_id: str,
         request: Request,
         principal=authenticated_dependency,
@@ -851,7 +863,7 @@ def install_phase3_routes(
         return item, station
 
     @app.get(f"{API_PREFIX}/alerts/{{alert_id}}")
-    async def alert_detail(alert_id: str, request: Request, principal=authenticated_dependency):
+    def alert_detail(alert_id: str, request: Request, principal=authenticated_dependency):
         item, station = alert_station(alert_id)
         require_scope(request, principal, station)
         return resource(request, _alert_json(item), status_code=200, version=item.version)

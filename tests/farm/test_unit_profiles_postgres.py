@@ -106,7 +106,7 @@ def foreign_profile(s):
 def test_static_correction_is_whitelisted_cas_atomic_and_one_receipt_history(profile_scene):
     s = profile_scene
     before = get(s)
-    assert set(before) == set(profiles.STATIC_FIELDS)
+    assert set(before) == set(profiles.STATIC_FIELDS) | {"code_aliases"}
     assert (
         not {"quantity", "cycles", "current_cycle", "source_batches", "daily_totals", "telemetry"}
         & before.keys()
@@ -129,7 +129,7 @@ def test_static_correction_is_whitelisted_cas_atomic_and_one_receipt_history(pro
         command["client_command_id"]
     )
     assert row["previous_unit_version"] == before["version"] and row["unit_version"] == changed["version"]
-    assert row["before_value"] == before
+    assert row["before_value"] == {key: before[key] for key in profiles.STATIC_FIELDS}
     assert row["after_value"] == {key: changed[key] for key in profiles.STATIC_FIELDS}
     assert row["reason"] == command["reason"]
     replay = data(s.admin.patch(url(s), json=command))

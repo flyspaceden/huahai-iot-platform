@@ -15,6 +15,7 @@ import pytest
 from pydantic import ValidationError
 from test_mqtt_admin_postgres import actor_repo, db  # noqa: F401
 
+from huahai_iot.metric_catalog import legacy_snapshot
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.sensor_document_repository import SensorDocumentRepository
 from huahai_iot_admin.sensor_document_worker import SensorDocumentWorkerRepository
@@ -260,7 +261,9 @@ def test_service_worker_reads_all_pages_and_completes_batch_with_original_actor(
             assert documents[0].original_request_actor == documents[1].original_request_actor
             return ProviderExtractionResult(candidate={"batch": True})
 
-    result = ExtractionWorker(service, provider=TestBatchProvider(), worker_id="batch-worker").run_once()
+    result = ExtractionWorker(
+        service, provider=TestBatchProvider(), worker_id="batch-worker", metric_catalog_loader=legacy_snapshot,
+    ).run_once()
     assert result["status"] == "SUCCEEDED"
     assert result["batch_id"] == created["batch_id"]
     with psycopg.connect(db[0]) as connection:

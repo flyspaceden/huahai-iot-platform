@@ -88,7 +88,7 @@ class ObservedWeatherAnalysis:
         self.station, self.zone = str(station_id), _zone(time_zone)
         self.starts, self.ends = instant(starts), instant(ends)
         self.channels = {}
-        self.count = self.valid = self.excluded = 0
+        self.count = self.valid = self.excluded = self.automatically_checked = 0
         self.comparison = comparison
 
     def add(self, row):
@@ -182,7 +182,7 @@ class ObservedWeatherAnalysis:
             else "采集质量待核"
             if frame.get("quality") != "GOOD"
             else "标定未确认"
-            if frame.get("calibration_state") not in {"VERIFIED", "NOT_APPLICABLE"}
+            if frame.get("calibration_state") not in {"VERIFIED", "NOT_APPLICABLE", "AUTO_CHECKED"}
             else "数值未完整"
             if value is None
             else None
@@ -223,6 +223,8 @@ class ObservedWeatherAnalysis:
             channel["excluded_reasons"][reason] += 1
             return
         self.valid += 1
+        if frame.get("calibration_state") == "AUTO_CHECKED":
+            self.automatically_checked += 1
         channel["valid_count"] += 1
         channel["last_value"], channel["last_at"] = frame["value"], at
         if code in LINEAR_CODES:
@@ -295,6 +297,7 @@ class ObservedWeatherAnalysis:
             {
                 "sample_count": self.count,
                 "valid_samples": self.valid,
+                "automatically_checked_samples": self.automatically_checked,
                 "excluded_samples": self.excluded,
                 "daily_state": "KNOWN" if self.zone else "TIME_ZONE_UNKNOWN",
                 "channels": channels,
@@ -510,6 +513,7 @@ def extract(tx, report, job, *, archive_path, heartbeat=None):
             "stations": output,
             "sample_count": sum(row["sample_count"] for row in output),
             "valid_samples": sum(row["valid_samples"] for row in output),
+            "automatically_checked_samples": sum(row["automatically_checked_samples"] for row in output),
             "basis": "各基地配置生效窗内可证归属的环境实测，不代表塘水质或预报",
         },
         "basis": {

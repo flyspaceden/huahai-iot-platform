@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { screenPondSeriesKey, type ScreenPondFrame } from './screenPondData'
 import ScreenTrend from './ScreenTrend'
-import { sensorIdentity, type ChannelIdentity } from './channelIdentity'
+import { metricSourceName, sensorIdentity, type ChannelIdentity } from './channelIdentity'
 export type PlatformMetric = { code:number; name:string; unit:string }
 export type PlatformChannel = ChannelIdentity & { gateway_id:string; channel_id:string; point_id?:string; point_name?:string|null; name?:string; metric_code?:number; unit?:string }
 type Row=Record<string,unknown>
-type Props={historyChannels?:PlatformChannel[];deviceMessage?:string;screenPond?:{frame:ScreenPondFrame;unit_id:string};demoStationId?:string;devices?:Row[];showDevices?:boolean;slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
+type Props={historyChannels?:PlatformChannel[];deviceMessage?:string;screenPond?:{frame:ScreenPondFrame;unit_id:string;onScopeChanged?:(fingerprint:string)=>void};demoStationId?:string;devices?:Row[];showDevices?:boolean;slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
 const time=(value:unknown)=>{const t=Date.parse(String(value));return Number.isFinite(t)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(t):'时间待核验'}
 const quality=(row:Row)=>{
   if(row.invalidated===true)return '观测已作废'
@@ -29,7 +29,8 @@ export function buildReadings(observations:Row[],metrics:PlatformMetric[],channe
     const rawUnit=String(row.unit??channel?.unit??metric?.unit??'')
     const qualityValue=String(row.quality??row.quality_status)
     const sensor = sensorIdentity({...row, ...channel})
-    return {row,key,group,point,old,sensor,name:channel?.name??metric?.name??String(row.metric_name??row.metric_code??'未命名指标'),unit:['—','-'].includes(rawUnit)?'':rawUnit,attention:old||row.invalidated===true||!['GOOD','SUSPECT'].includes(qualityValue)}
+    const metricName=channel?.name??metric?.name??String(row.metric_name??row.metric_code??'未命名指标')
+    return {row,key,group,point,old,sensor,metricName,name:metricSourceName(metricName,{...row,...channel}),unit:['—','-'].includes(rawUnit)?'':rawUnit,attention:old||row.invalidated===true||!['GOOD','SUSPECT'].includes(qualityValue)}
   }).sort((a,b)=>a.point.localeCompare(b.point,'zh-CN')||a.group.localeCompare(b.group)||Number(a.row.metric_code)-Number(b.row.metric_code)||a.key.localeCompare(b.key))
 }
 export default function PlatformTelemetry(props:Props){return <Telemetry key={`${props.slug??'preview'}:${props.revision??''}:${props.screenPond?.unit_id??''}:${props.screenPond?.frame.scope_fingerprint??''}`} {...props}/>}
@@ -42,7 +43,7 @@ function Telemetry({historyChannels=[],deviceMessage,screenPond,demoStationId,de
   const filtered=entries.filter(entry=>(!point||entry.group===point)&&(!metric||String(entry.row.metric_code)===metric)&&(!attentionOnly||entry.attention)&&`${entry.point} ${entry.sensor} ${entry.name}`.toLowerCase().includes(search.trim().toLowerCase()))
   const pages=Math.max(1,Math.ceil(filtered.length/3)),current=Math.min(page,pages-1),shown=filtered.slice(current*3,current*3+3)
   const selected=showMetrics?(shown.find(entry=>entry.key===selectedKey)??shown[0]):undefined
-  const metricOptions=[...new Map(entries.map(entry=>[String(entry.row.metric_code),entry.name])).entries()]
+  const metricOptions=[...new Map(entries.map(entry=>[String(entry.row.metric_code),entry.metricName])).entries()]
   return <div className="telemetry-workspace" onKeyDown={event=>{if(event.key==='Escape')setDetailsOpen(false)}}>
     {showMetrics&&<>
       {notice&&<p role="status" className="telemetry-partial">{notice}</p>}

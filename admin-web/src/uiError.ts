@@ -5,6 +5,7 @@ export function uiError(reason: unknown, fallback = '操作暂未完成，请稍
   const code = typeof value?.reasonCode === 'string' ? value.reasonCode : typeof value?.reason_code === 'string' ? value.reason_code : message
   if (['FUNCTION_FORBIDDEN', 'FUNCTION_PERMISSION_FORBIDDEN', 'PERMISSION_DENIED'].includes(code) || /^没有此功能动作权限\s*[:：]\s*[a-z][a-z0-9_.:-]*$/i.test(message.trim())) return '当前账号没有此项权限，请联系公司负责人。'
   if (code === 'IOT_READ_UNAVAILABLE' || /^(?:物联网|知识)?读取适配尚未配置$/.test(message.trim())) return '相关数据暂时无法读取，请联系公司负责人检查数据接入。'
+  if (code === 'ORGANIZATION_ACTIVE_STATIONS_PRESENT') return '公司仍有启用中的基地，请先停用相关基地。'
   const translated = message.replace(/Network Error|Failed to fetch|Load failed|fetch failed/gi, '网络连接失败').replace(/Internal Server Error/gi, '服务暂不可用').replace(/Request failed with status code [0-9]+/gi, '请求未完成')
   if (/\b(?:TypeError|ReferenceError|SyntaxError|RangeError|EvalError|URIError|ValueError|ValidationError)\s*:|\bCannot read properties of (?:undefined|null)\b|\b[0-9]+ validation errors? for\b|\bInput should be\b/.test(message)) return fallback
   if (/[\u3400-\u9fff]/.test(message)) return translated

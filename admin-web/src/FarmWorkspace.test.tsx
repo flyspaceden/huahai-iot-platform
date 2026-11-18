@@ -23,6 +23,275 @@ beforeEach(() => {
   }))
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it.each(['permission', 'unit', 'actor', 'bootstrap403'].flatMap(loss => ['first', 'next'].map(phase => [loss, phase])))('P9日汇总权限：%s变化时拒绝%s迟到页并清私域资料', async (loss, phase) => {
+  const original = globalThis.fetch
+  let changed = false, release!: (value: Response) => void, bootstrapReads = 0
+  const oldPage = { items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', count: '10', count_is_complete: true, weight_kg: '1', weight_is_complete: true, event_count: 1 }], has_more: true, next_cursor: 'next' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) {
+      bootstrapReads += 1
+      if (changed && loss === 'bootstrap403') return data({ reason_code: 'SCOPE_FORBIDDEN', message: '公司访问已撤回' }, 403)
+      return data({ ...bootstrap, member: { ...bootstrap.member, user_id: changed && loss === 'actor' ? 'new-actor' : 'member', permissions: changed && loss === 'permission' ? ['photos.read'] : bootstrap.member.permissions }, units: changed && loss === 'unit' ? [] : [{ unit_id: 'pond', name: '一号塘', status: 'ACTIVE' }] })
+    }
+    if (path.includes('/units/pond/daily-totals')) {
+      if (phase === 'first' || path.includes('cursor=next')) return new Promise<Response>(resolve => { release = resolve })
+      return data(oldPage)
+    }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  if (phase === 'next') { await screen.findByRole('table', { name: '按日作业汇总' }); fireEvent.click(screen.getByRole('button', { name: '下一页' })) }
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  changed = true
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
+  await waitFor(() => expect(bootstrapReads).toBe(2))
+  const retainedOldPage = Boolean(screen.queryByRole('table', { name: '按日作业汇总' }))
+  if (loss === 'permission' && phase === 'next') {
+    changed = false
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
+    await waitFor(() => expect(bootstrapReads).toBe(3))
+  }
+  await act(async () => release(data({ ...oldPage, items: [{ ...oldPage.items[0], business_date: '2026-11-09', private_marker: 'late-private-daily' }] })))
+  expect(screen.queryByRole('table', { name: '按日作业汇总' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument()
+  expect(screen.queryByText('late-private-daily')).not.toBeInTheDocument()
+  expect(retainedOldPage).toBe(false)
+})
+
+it.each([403, 404])('P9日汇总权限：下一页%s清页和翻页按钮', async status => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.includes('/units/pond/daily-totals')) return path.includes('cursor=next') ? data({ reason_code: status === 403 ? 'SCOPE_FORBIDDEN' : 'RESOURCE_NOT_FOUND', message: '目标塘当前不可访问' }, status) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: true, next_cursor: 'next' })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(screen.queryByRole('table', { name: '按日作业汇总' })).not.toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument()
+  expect(screen.getByRole('alert')).toBeVisible()
+})
+
+it('P9日汇总权限：普通网络失败保当前页可重试', async () => {
+  const original = globalThis.fetch
+  let attempts = 0
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.includes('/units/pond/daily-totals')) {
+      if (path.includes('cursor=next') && ++attempts === 1) throw new TypeError('offline')
+      return data({ items: [{ business_date: path.includes('cursor=next') ? '2026-11-09' : '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: !path.includes('cursor=next'), next_cursor: 'next' })
+    }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled())
+  expect(screen.getByRole('cell', { name: '2026-11-08' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await screen.findByRole('cell', { name: '2026-11-09' })
+  expect(attempts).toBe(2)
+})
+
+it('P9日汇总权限：仍授权的停用/已清塘目录不撤回历史页', async () => {
+  const original = globalThis.fetch
+  let inactive = false, release!: (value: Response) => void, bootstrapReads = 0
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) { bootstrapReads += 1; return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘', status: inactive ? 'INACTIVE' : 'ACTIVE', current_cycle: null }] }) }
+    if (path.includes('/units/pond/daily-totals')) return path.includes('cursor=next') ? new Promise<Response>(resolve => { release = resolve }) : data({ items: [{ business_date: '2026-11-08', event_type: 'CLOSE_CYCLE', direction: 'OBSERVATION', event_count: 1 }], has_more: true, next_cursor: 'next' })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  inactive = true
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
+  await waitFor(() => expect(bootstrapReads).toBe(2))
+  expect(screen.getByRole('cell', { name: '2026-11-08' })).toBeVisible()
+  await act(async () => release(data({ items: [{ business_date: '2026-11-09', event_type: 'CLOSE_CYCLE', direction: 'OBSERVATION', event_count: 1 }], has_more: false, next_cursor: null })))
+  expect(screen.getByRole('cell', { name: '2026-11-09' })).toBeVisible()
+})
+
+it.each(['close', 'company'])('P9日汇总权限：%s后迟到页不重开旧详情', async action => {
+  const original = globalThis.fetch, other = '10000000-0000-4000-8000-000000000002'
+  let release!: (value: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.split('?')[0].endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }, { organization_id: other, name: '另一公司' }], has_more: false, next_cursor: null })
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, organization: { organization_id: path.includes(other) ? other : company, name: path.includes(other) ? '另一公司' : '测试公司' }, units: path.includes(other) ? [] : [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.includes('/units/pond/daily-totals')) return path.includes('cursor=next') ? new Promise<Response>(resolve => { release = resolve }) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: true, next_cursor: 'next' })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  if (action === 'close') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
+  else fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: other } })
+  await act(async () => release(data({ items: [{ business_date: '2026-11-09', private_marker: 'closed-private-daily' }], has_more: false, next_cursor: null })))
+  if (action === 'company') await waitFor(() => expect(screen.getByLabelText('当前公司')).toHaveValue(other))
+  expect(screen.queryByRole('table', { name: '按日作业汇总' })).not.toBeInTheDocument()
+  expect(screen.queryByText('closed-private-daily')).not.toBeInTheDocument()
+})
+
+it.each([false, true])('P9只读展示：记录参考默认折叠并保留完整性提示，未计算=%s', async notComputable => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'folded-reference', event_type: 'MORTALITY' }], has_more: false })
+    if (path.endsWith('/records/folded-reference')) return data({ record: { record_id: 'folded-reference', record_kind: 'MORTALITY' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { event_type: 'MORTALITY', count: '5' }, production_lines: [], inventory_lines: [], source_intakes: [], source_context: { state: notComputable ? 'KNOWN' : 'PARTIAL_UNKNOWN' }, calculation_snapshots: notComputable ? [{ field_key: 'ref', label: '合成参考项', scope: 'RECORD', intake_id: null, calculated_value: null, corrected_value: null, correction_reason: null, effective_value: null, state: 'NOT_COMPUTABLE', error_code: 'FORMULA_INPUT_MISSING' }] : [] })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const summary = await dialog.findByText(/参考计算与来源依据/)
+  expect(summary.closest('details')).not.toHaveAttribute('open')
+  expect(dialog.getByRole('region', { name: '作业主要信息' })).toBeVisible()
+  expect(dialog.getByRole('region', { name: '参考计算结果', hidden: true })).not.toBeVisible()
+  expect(dialog.getByText(notComputable ? '含待核对参考项' : '来源未完整确认')).toBeVisible()
+  fireEvent.click(summary)
+  expect(dialog.getByRole('region', { name: '参考计算结果' })).toBeVisible()
+  expect(dialog.getByText(/仅供参考，不写入实际数量/)).toBeVisible()
+})
+
+it.each([
+  ['PERMISSION_OWNER', true, true, '公司最高负责人 · 复核负责人'],
+  ['COMPANY_ADMIN', true, false, '公司最高负责人'],
+  ['COMPANY_ADMIN', false, true, '业务管理人员 · 复核负责人'],
+])('P9只读展示：身份文案精简但保留复核资格 %s/%s/%s', async (role, owner, reviewer, expected) => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.includes('/organizations/') && path.endsWith('/bootstrap') ? data({ ...bootstrap, member: { ...bootstrap.member, role_code: role, is_company_permission_owner: owner, is_reviewer: reviewer } }) : original(path, init)))
+  await selectCompany()
+  expect(screen.getByLabelText('当前公司').closest('.farm-company')?.querySelector('p')).toHaveTextContent(String(expected))
+  expect(screen.getByLabelText('当前公司').closest('.farm-company')).not.toHaveTextContent(' · 本公司最高负责人')
+})
+
+it('P9只读展示：日汇总紧凑展示未知与投喂，按原cursor翻页不重算', async () => {
+  const original = globalThis.fetch, paths: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.includes('/units/pond/daily-totals')) { paths.push(path); return path.includes('cursor=next') ? data({ items: [{ business_date: '2026-11-09', event_type: 'FEED', direction: 'OBSERVATION', event_count: 1, count: null, weight_kg: null, feed_kg: '3.125' }], has_more: false, next_cursor: null }) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 2, count: null, weight_kg: '5.000', known_count: '200.000', known_weight_kg: '5.000', count_is_complete: false, weight_is_complete: true, feed_kg: null }], has_more: true, next_cursor: 'next' }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const table = within(await dialog.findByRole('table', { name: '按日作业汇总' }))
+  expect(table.getByRole('cell', { name: '未知' })).toBeVisible()
+  expect(dialog.getByText('200.000')).not.toBeVisible()
+  fireEvent.click(dialog.getByRole('button', { name: '下一页' }))
+  await dialog.findByRole('cell', { name: '2026-11-09' })
+  expect(dialog.getByRole('cell', { name: '3.125' })).toBeVisible()
+  expect(dialog.getAllByRole('cell', { name: '—' })).toHaveLength(2)
+  expect(dialog.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: '回到首页' }))
+  await dialog.findByRole('cell', { name: '2026-11-08' })
+  expect(paths.filter(path => path.endsWith('/daily-totals'))).toHaveLength(2)
+  expect(paths.filter(path => path.endsWith('/daily-totals?cursor=next'))).toHaveLength(1)
+})
+
+it.each(['MORTALITY', 'HARVEST', 'OBSERVATION', 'CLOSE_CYCLE'])('精简作业表单：%s只显示本类必要字段', async eventType => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.includes('/organizations/') && path.endsWith('/bootstrap') ? data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', ...['stock', 'supplement', 'mortality', 'harvest', 'observation', 'close_cycle'].map(code => 'production.' + code)] }, units: [{ unit_id: 'pond', name: '一号塘' }] }) : original(path, init)))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
+  const dialog = within(screen.getByRole('dialog', { name: '记录生产作业' }))
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: eventType } })
+  expect(dialog.queryByLabelText('物种（首次放养必填）')).not.toBeInTheDocument()
+  expect(dialog.queryByLabelText('来源／供应商')).not.toBeInTheDocument()
+  expect(dialog.queryByLabelText('来源凭据')).not.toBeInTheDocument()
+  expect(dialog.getByLabelText('生产单元')).toBeVisible(); expect(dialog.getByLabelText('发生时间')).toBeVisible(); expect(dialog.getByLabelText('备注')).toBeVisible()
+  for (const label of ['数量', '人工重量（公斤）', '数量依据']) {
+    if (['OBSERVATION', 'CLOSE_CYCLE'].includes(eventType)) expect(dialog.getByLabelText(label)).not.toBeVisible()
+    else expect(dialog.getByLabelText(label)).toBeVisible()
+  }
+  expect(dialog.getByText('添加照片或附件（选填）')).toBeVisible()
+})
+
+it.each(['MORTALITY', 'HARVEST', 'OBSERVATION', 'CLOSE_CYCLE'])('精简作业表单：切换到%s不提交隐藏旧值，未知失败原操作不变', async eventType => {
+  const original = globalThis.fetch, posted: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', ...['stock', 'mortality', 'harvest', 'observation', 'close_cycle'].map(code => 'production.' + code)] }, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); throw new TypeError('response lost') }
+    if (path.includes('/sync/receipts/')) return data({ record_id: 'observed', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
+  const dialog = within(screen.getByRole('dialog', { name: '记录生产作业' }))
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
+  const source = dialog.getByText('来源信息（选填）').closest('details')!
+  expect(source).not.toHaveAttribute('open'); expect(dialog.getByLabelText('来源／供应商')).not.toBeVisible()
+  fireEvent.click(dialog.getByText('来源信息（选填）'))
+  fireEvent.change(dialog.getByLabelText('来源／供应商'), { target: { value: '只属于放养的供应商' } })
+  fireEvent.change(dialog.getByLabelText('来源凭据'), { target: { value: '来源单001' } })
+  fireEvent.change(dialog.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } })
+  fireEvent.change(dialog.getByLabelText('生产单元'), { target: { value: 'pond' } })
+  fireEvent.change(dialog.getByLabelText('数量'), { target: { value: '20' } })
+  fireEvent.change(dialog.getByLabelText('人工重量（公斤）'), { target: { value: '4' } })
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: 'MORTALITY' } })
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
+  expect(dialog.getByLabelText('来源／供应商')).toHaveValue('只属于放养的供应商')
+  expect(dialog.getByLabelText('数量')).toHaveValue('20')
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: eventType } })
+  if (['MORTALITY', 'HARVEST'].includes(eventType)) fireEvent.change(dialog.getByLabelText('数量'), { target: { value: '' } })
+  fireEvent.change(dialog.getByLabelText('备注'), { target: { value: '巡塘实际说明' } })
+  fireEvent.click(dialog.getByRole('button', { name: '记录生产作业' }))
+  await screen.findByRole('button', { name: '用原操作重试' })
+  expect(posted).toHaveLength(1)
+  expect(posted[0]).toMatchObject({ event_type: eventType, unit_id: 'pond', note: '巡塘实际说明' })
+  for (const key of ['species_id', 'batch_id', 'supplier_name', 'source_reference']) expect(posted[0]).not.toHaveProperty(key)
+  if (['MORTALITY', 'HARVEST'].includes(eventType)) expect(posted[0]).toMatchObject({ count: null, weight_kg: '4', measurement_basis: 'REPORTED' })
+  else expect(posted[0]).toMatchObject({ count: null, weight_kg: null, measurement_basis: 'REPORTED' })
+  const command = posted[0].client_command_id
+  fireEvent.click(screen.getByRole('button', { name: '用原操作重试' }))
+  await screen.findByText(/已记录，正式生效/)
+  expect(posted).toHaveLength(1); expect(posted[0].client_command_id).toBe(command)
+})
+
+it.each(['OBSERVATION', 'CLOSE_CYCLE'])('精简作业表单：%s可展开填写数量，各类型草稿独立保留', async eventType => {
+  const original = globalThis.fetch, posted: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'production.stock', 'production.observation', 'production.close_cycle'] }, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
+  const dialog = within(screen.getByRole('dialog', { name: '记录生产作业' }))
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
+  fireEvent.change(dialog.getByLabelText('数量'), { target: { value: '20' } })
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: eventType } })
+  expect(dialog.getByLabelText('数量')).toHaveValue('')
+  fireEvent.click(dialog.getByText('更多信息（选填）'))
+  expect(dialog.getByLabelText('数量')).toBeVisible()
+  fireEvent.change(dialog.getByLabelText('数量'), { target: { value: '3' } })
+  fireEvent.change(dialog.getByLabelText('人工重量（公斤）'), { target: { value: '1.250' } })
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
+  expect(dialog.getByLabelText('数量')).toHaveValue('20')
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: eventType } })
+  expect(dialog.getByLabelText('数量')).toHaveValue('3')
+  expect(dialog.getByLabelText('人工重量（公斤）')).toHaveValue('1.250')
+  fireEvent.change(dialog.getByLabelText('生产单元'), { target: { value: 'pond' } })
+  fireEvent.click(dialog.getByRole('button', { name: '记录生产作业' }))
+  await waitFor(() => expect(posted).toHaveLength(1))
+  expect(posted[0]).toMatchObject({ event_type: eventType, count: '3', weight_kg: '1.250' })
+})
+
+it('精简作业表单：放养来源折叠后仍可提交，字段功能保留', async () => {
+  const original = globalThis.fetch, posted: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.stock'] }, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '一号塘' }] })
+    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    return original(path, init)
+  }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
+  const dialog = within(screen.getByRole('dialog', { name: '记录生产作业' }))
+  fireEvent.change(dialog.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
+  fireEvent.click(dialog.getByText('来源信息（选填）'))
+  fireEvent.change(dialog.getByLabelText('来源／供应商'), { target: { value: '原供应商' } })
+  fireEvent.change(dialog.getByLabelText('来源凭据'), { target: { value: '原来源单' } })
+  fireEvent.click(dialog.getByText('来源信息（选填）'))
+  fireEvent.change(dialog.getByLabelText('生产单元'), { target: { value: 'pond' } })
+  fireEvent.change(dialog.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } })
+  fireEvent.change(dialog.getByLabelText('数量'), { target: { value: '100' } })
+  fireEvent.click(dialog.getByRole('button', { name: '记录生产作业' }))
+  await waitFor(() => expect(posted).toHaveLength(1))
+  expect(posted[0]).toMatchObject({ species_id: 'fish', count: '100', supplier_name: '原供应商', source_reference: '原来源单' })
+})
 async function selectCompany() {
   render(<FarmWorkspace />)
   await screen.findByRole('option', { name: '测试公司' })
@@ -86,11 +355,12 @@ it('天气专用账号同权限与空塘目录刷新基地A到B后，移除旧�
   const original = globalThis.fetch; let stationId = 'base-a'
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['structure.station.read', 'iot.weather.read'] }, stations: [{ station_id: stationId, name: stationId === 'base-a' ? '海湾基地' : '河口基地' }], units: [] })
+    if (path.endsWith('/weather/stations') || path.endsWith('/weather-source-options')) return data({ items: [{ station_id: stationId, name: stationId === 'base-a' ? '海湾基地' : '河口基地' }] })
     if (path.endsWith('/weather-sources')) return data({ station_id: 'base-a', station_name: '海湾基地', version: 1, observed: { state: 'NOT_CONFIGURED', items: [] }, forecast: { state: 'CONFIGURED', provider: 'TENCENT_LOCATION' }, permissions: { can_configure: false, can_read_weather: true }, issues: [] })
     if (path.endsWith('/weather-forecast?horizon_hours=24')) return data({ station_id: 'base-a', horizon_hours: 24, state: 'AVAILABLE', resolution: 'HOURLY', items: [{ valid_at: '2026-10-22T13:00:00Z', temperature_c: '26.5', condition_text: '多云', issued_at: '2026-10-22T12:00:00Z' }] })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警' })); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'base-a' } }); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); await screen.findByText('26.5 ℃'); stationId = 'base-b'; fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await screen.findByRole('option', { name: '河口基地' }); expect(screen.queryByText('26.5 ℃')).not.toBeInTheDocument(); expect(screen.getByLabelText('气象基地')).toHaveValue(''); expect(screen.queryByRole('option', { name: '海湾基地' })).not.toBeInTheDocument()
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '预警' })); await screen.findByRole('option', { name: '海湾基地' }); fireEvent.change(screen.getByLabelText('气象基地'), { target: { value: 'base-a' } }); fireEvent.click(screen.getByRole('button', { name: '未来24小时' })); await screen.findByText('26.5 ℃'); stationId = 'base-b'; fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await screen.findByRole('option', { name: '河口基地' }); expect(screen.queryByText('26.5 ℃')).not.toBeInTheDocument(); expect(screen.getByLabelText('气象基地')).toHaveValue(''); expect(screen.queryByRole('option', { name: '海湾基地' })).not.toBeInTheDocument()
 })
 it('仅有预警配置权限也能进入规则页，不同时开放预警读取入口', async () => {
   const original = globalThis.fetch
@@ -174,7 +444,7 @@ it('成员和物种状态使用中文，真实名称中的字母与提交枚举�
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
-  expect(await screen.findByText('已暂停')).toBeVisible()
+  expect(await screen.findByText('已停用')).toBeVisible()
   expect(screen.getByText('A组张师傅')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
   fireEvent.click(await screen.findByRole('button', { name: '保存成员职责' }))
@@ -699,10 +969,11 @@ function photoAssignmentFixture(read: (url: URL) => Response | Promise<Response>
   const original = globalThis.fetch, reads: URL[] = [], unitReads: URL[] = [], writes: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, stations: [], groups: [], units: [], member: { ...bootstrap.member, permissions: ['photos.read', 'photos.correct', 'photos.rearchive'] } })
+    if (path.includes('/sync/receipts/')) return data({ reason_code: 'RESOURCE_NOT_FOUND', message: '原照片更正尚无回执' }, 404)
     if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', current_version: 4, assignment_version: 6, allowed_actions: ['CORRECT'], category_code: 'NORMAL', capture_at: captureAt })
     if (path.includes('/photo-assignment-options?')) { const url = new URL(path, window.location.origin); reads.push(url); return read(url) }
     if (path.includes('/photo-assignment-units?')) { const url = new URL(path, window.location.origin); unitReads.push(url); return readUnits(url) }
-    if (path.endsWith('/photos/photo/corrections')) { writes.push(JSON.parse(String(init.body))); return data({ photo_id: 'photo', current_version: 5 }) }
+    if (path.endsWith('/photos/photo/corrections')) { writes.push(JSON.parse(String(init.body))); return data({ photo_id: 'photo', record_id: 'photo-record', revision: 5, revision_id: 'photo-revision-5' }) }
     return original(path, init)
   }))
   return { reads, unitReads, writes }
@@ -1006,6 +1277,41 @@ it('日期历史游标重复时明确报错，不把残缺首段当成完整历�
   expect(screen.queryByText('partial-date')).not.toBeInTheDocument()
 })
 
+it.each([['IN', '转入'], ['OUT', '转出'], ['OBSERVATION', '观察'], ['UNRECOGNIZED_DIRECTION', '方向待核对']])('日汇总方向%s显示中文，不修改真实塘名', async (direction, expected) => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: 'IN' }] })
+    if (path.endsWith('/units/pond/daily-totals')) return data({ items: [{ business_date: '2026-11-08', direction, event_type: 'TRANSFER', event_count: 2, count: null, known_count: '200', count_is_complete: false, weight_kg: '5', feed_kg: null }], has_more: false })
+    return original(path, init)
+  }))
+  await selectCompany()
+  fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
+  expect(screen.getByText('IN', { exact: true })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  const dialog = await screen.findByRole('dialog')
+  const table = within(await within(dialog).findByRole('table', { name: '按日作业汇总' }))
+  expect(await table.findByText(expected, { exact: true })).toBeVisible()
+  expect(table.queryByText(direction, { exact: true })).not.toBeInTheDocument()
+})
+
+it('初次公司目录读取失败后，刷新工作台可重试并进入公司', async () => {
+  const original = globalThis.fetch
+  let attempts = 0
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.split('?')[0].endsWith('/me/companies') && ++attempts === 1) return data({ reason_code: 'SERVICE_UNAVAILABLE', message: '公司目录暂不可用' }, 503)
+    return original(path, init)
+  }))
+  render(<FarmWorkspace />)
+  await screen.findByRole('alert')
+  expect(screen.queryByText(/当前没有可选公司/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '刷新工作台' }))
+  await screen.findByRole('option', { name: '测试公司' })
+  expect(attempts).toBe(2)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  await screen.findByRole('navigation', { name: '生产管理分区' })
+})
+
 it('公司目录读完后续页才显示全部公司并去重，第二页公司可正常选择', async () => {
   const original = globalThis.fetch, pages: URL[] = []
   const other = '995c6e76-73fa-46e4-a143-53759566b21a'
@@ -1246,4 +1552,70 @@ it('照片详情关闭后迟到副本回收，不恢复已关闭的详情', asyn
     await act(async () => finish('blob:http://localhost/late-photo'))
     expect(revoke).toHaveBeenCalledWith('blob:http://localhost/late-photo'); expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   } finally { cleanup(); media.mockRestore() }
+})
+
+function photoNoteFixture(note: string | null = '原错误备注', failFirst = false) {
+  const original = globalThis.fetch, commands: Record<string, unknown>[] = []
+  const photo = { photo_id: 'photo', current_version: 4, assignment_version: 6, allowed_actions: ['CORRECT'], category_code: 'OTHER', note, unit_id: 'original-pond', cycle_id: 'opaque-cycle', capture_at: '2026-10-15T08:30:27.123456Z', time_source: 'EXIF' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['photos.read', 'photos.correct'] } })
+    if (path.includes('/sync/receipts/')) return data({ reason_code: 'RESOURCE_NOT_FOUND', message: '原照片更正尚无回执' }, 404)
+    if (path.endsWith('/photos/photo')) return data(photo)
+    if (path.endsWith('/photos/photo/corrections')) {
+      commands.push(JSON.parse(String(init.body)))
+      if (failFirst && commands.length === 1) return data({ reason_code: 'NETWORK_UNAVAILABLE', message: '原回执待核对' }, 503)
+      return data({ photo_id: 'photo', record_id: 'photo-record', revision: 5, revision_id: 'photo-revision-5' })
+    }
+    return original(path, init)
+  }))
+  return { photo, commands }
+}
+
+it('照片备注清空：预填原值，主动删除发送空串，其他未改字段不被清空', async () => {
+  const h = photoNoteFixture(), form = await photoAssignmentForm(false)
+  expect(form.getByLabelText('备注')).toHaveValue('原错误备注')
+  fireEvent.change(form.getByLabelText('备注'), { target: { value: '' } })
+  fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '删除原错误备注' } })
+  fireEvent.click(form.getByRole('button', { name: '更正照片内容与归属' }))
+  await waitFor(() => expect(h.commands).toHaveLength(1))
+  expect(h.commands[0]).toMatchObject({ note: '', expected_version: 4, reason: '删除原错误备注' })
+  for (const key of ['category_code', 'capture_at', 'time_source', 'unit_id', 'cycle_id']) expect(h.commands[0]).not.toHaveProperty(key)
+  expect(h.photo.note).toBe('原错误备注')
+})
+
+it.each(['原错误备注', '', null])('照片备注未编辑保持原%s：仅原因/时间更正不重写note', async note => {
+  const h = photoNoteFixture(note), form = await photoAssignmentForm(false)
+  expect(form.getByLabelText('备注')).toHaveValue(note ?? '')
+  fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '只核对真实拍摄时间' } })
+  fireEvent.change(form.getByLabelText('拍摄时间（本机时区）'), { target: { value: '2026-10-16T09:45' } })
+  fireEvent.click(form.getByRole('button', { name: '更正照片内容与归属' }))
+  await waitFor(() => expect(h.commands).toHaveLength(1))
+  expect(h.commands[0]).not.toHaveProperty('note')
+  for (const key of ['category_code', 'unit_id', 'cycle_id']) expect(h.commands[0]).not.toHaveProperty(key)
+  expect(h.commands[0]).toMatchObject({ capture_at: new Date('2026-10-16T09:45').toISOString(), time_source: 'USER_REPORTED' })
+})
+
+it('照片备注清空未知结果按原空串和UUID继续，不能恢复旧值或新造命令', async () => {
+  const h = photoNoteFixture('原错误备注', true), form = await photoAssignmentForm(false)
+  fireEvent.change(form.getByLabelText('备注'), { target: { value: '' } })
+  fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '清空已核实错误备注' } })
+  fireEvent.click(form.getByRole('button', { name: '更正照片内容与归属' }))
+  const retry = await form.findByRole('button', { name: '用原操作重试' })
+  expect(form.getByLabelText('备注')).toBeDisabled()
+  fireEvent.click(retry)
+  await waitFor(() => expect(h.commands).toHaveLength(2))
+  expect(h.commands[0]).toHaveProperty('note', ''); expect(h.commands[1]).toEqual(h.commands[0])
+})
+
+
+it('明确清空公司只移除本地资料，不以空UUID申请上下文，之后仍能重选', async () => {
+  await selectCompany()
+  expect(calls.filter(call => call.path.endsWith('/auth/company-context'))).toHaveLength(1)
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: '' } })
+  expect(await screen.findByText('请先选择公司。')).toBeVisible()
+  expect(screen.queryByRole('navigation', { name: '生产管理分区' })).not.toBeInTheDocument()
+  expect(calls.filter(call => call.path.endsWith('/auth/company-context'))).toHaveLength(1)
+  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  await screen.findByRole('navigation', { name: '生产管理分区' })
+  expect(calls.filter(call => call.path.endsWith('/auth/company-context')).map(call => call.body)).toEqual([{ organization_id: company }, { organization_id: company }])
 })

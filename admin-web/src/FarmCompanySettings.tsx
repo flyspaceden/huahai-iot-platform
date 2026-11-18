@@ -4,7 +4,7 @@ import type { FarmBootstrap, FarmPage } from './farmTypes'
 
 type Member = { user_id: string; display_name: string; status: string }
 type Directory = { organization_id: string; public_join_enabled: boolean; public_summary: string | null; version: number }
-type Props = { client: FarmClient; company: string; userId: string; canManageReviewers: boolean; canManageDirectory: boolean; onSaved?: () => void; onPendingChange?: (pending: boolean) => void }
+type Props = { client: FarmClient; company: string; userId: string; canManageReviewers: boolean; canManageDirectory: boolean; directoryVersion?: number; onSaved?: () => void; onPendingChange?: (pending: boolean) => void }
 const codeOf = (error: unknown) => error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
 const statusOf = (error: unknown) => error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0
 const uncertainError = (error: unknown) => !codeOf(error) || statusOf(error) >= 500 || [408, 429].includes(statusOf(error)) || /NETWORK|HTTP_(?:2|5|408|429)|RETRYABLE|RESPONSE_INVALID/.test(codeOf(error))
@@ -50,19 +50,19 @@ async function companyMembers(client: FarmClient, company: string, signal: Abort
 }
 
 export default function FarmCompanySettings(props: Props) { return <CompanySettings key={props.company + ':' + props.userId} {...props} /> }
-function CompanySettings({ client, company, userId, canManageReviewers, canManageDirectory, onSaved, onPendingChange }: Props) {
+function CompanySettings({ client, company, userId, canManageReviewers, canManageDirectory, directoryVersion, onSaved, onPendingChange }: Props) {
   const callback = useRef(onPendingChange), pending = useRef({ reviewers: false, directory: false }); callback.current = onPendingChange
   const report = useCallback((kind: 'reviewers' | 'directory', value: boolean) => { pending.current[kind] = value; callback.current?.(pending.current.reviewers || pending.current.directory) }, [])
   const reviewersPending = useCallback((value: boolean) => report('reviewers', value), [report]), directoryPending = useCallback((value: boolean) => report('directory', value), [report])
   useEffect(() => () => { callback.current?.(false) }, [])
   return <div className="farm-actions" style={{ alignItems: 'stretch' }}>
-    <ReviewerSettings client={client} company={company} userId={userId} allowed={canManageReviewers} onSaved={onSaved} onPendingChange={reviewersPending} />
+    <ReviewerSettings client={client} company={company} userId={userId} allowed={canManageReviewers} directoryVersion={directoryVersion} onSaved={onSaved} onPendingChange={reviewersPending} />
     <DirectorySettings client={client} company={company} userId={userId} allowed={canManageDirectory} onSaved={onSaved} onPendingChange={directoryPending} />
   </div>
 }
 
-type SettingProps = Pick<Props, 'client' | 'company' | 'userId' | 'onSaved' | 'onPendingChange'> & { allowed: boolean }
-function ReviewerSettings({ client, company, userId, allowed, onSaved, onPendingChange }: SettingProps) {
+type SettingProps = Pick<Props, 'client' | 'company' | 'userId' | 'directoryVersion' | 'onSaved' | 'onPendingChange'> & { allowed: boolean }
+function ReviewerSettings({ client, company, userId, allowed, directoryVersion = 0, onSaved, onPendingChange }: SettingProps) {
   const [members, setMembers] = useState<Member[] | null>(null), [selected, setSelected] = useState<string[]>([]), [original, setOriginal] = useState<string[]>([])
   const [reload, setReload] = useState(0), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false)
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [search, setSearch] = useState('')
@@ -83,7 +83,7 @@ function ReviewerSettings({ client, company, userId, allowed, onSaved, onPending
       setMembers(people); setSelected(ids); setOriginal(ids)
     }).catch(failure => { if (!abort.signal.aborted) { setError(farmError(failure)); if (deniedError(failure)) guard.deny() } }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
-  }, [client, company, access, reload])
+  }, [client, company, access, reload, directoryVersion])
   const unavailable = selected.filter(id => !members?.some(member => member.user_id === id && member.status === 'ACTIVE'))
   async function save(event: FormEvent) {
     event.preventDefault(); if (lock.current || loading || !members || !access || checking) return

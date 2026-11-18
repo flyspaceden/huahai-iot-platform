@@ -93,7 +93,7 @@ def install_operations_routes(
         return response
 
     @app.get(f"{API_PREFIX}/ingest/messages")
-    async def ingest_messages(
+    def ingest_messages(
         request: Request,
         principal=authenticated_dependency,
         organization_id: Annotated[str | None, Query(max_length=128)] = None,
@@ -153,8 +153,7 @@ def install_operations_routes(
         after_at, after_id = _decode_cursor(
             cursor, identity_field="message_id", api_error=api_error
         )
-        result = await asyncio.to_thread(
-            run_read,
+        result = run_read(
             lambda: repo.page_ingest_messages(
                 organization_id=scoped_organization,
                 station_id=station_id,

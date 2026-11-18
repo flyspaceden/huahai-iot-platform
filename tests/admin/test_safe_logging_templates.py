@@ -88,4 +88,12 @@ def test_complete_candidate_replaces_server_log_and_preserves_original_boundarie
             "access_log /var/log/nginx/huahai-iot-admin-relay.access.log huahai_farm_safe;",
             "access_log /var/log/nginx/huahai-iot-admin-relay.access.log;", 1,
         )
+    # 受独立路由合同覆盖的新入口不改变其余旧站点边界。
+    for segment in ("gateway-onboardings/", "screens/"):
+        start = body.index('        location ~ "^/api/iot/admin/v1/' + segment)
+        end = body.index("\n        }\n", start) + len("\n        }\n")
+        body = body[:start] + body[end:]
+    body = body.replace("$huahai_farm_admin_route_allowed", "$huahai_admin_route_allowed")
+    body = body.replace("limit_except GET POST PATCH PUT", "limit_except GET POST PATCH")
+    body = body.replace("\n\n\n        if", "\n        if")
     assert body == original

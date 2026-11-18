@@ -94,14 +94,20 @@ def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map()
                     segment = "[A-Za-z0-9_-]+" if name == "slug" else UUID_PATTERN
                     pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 29
+    assert len(expected) == 30
     assert set(map_entries("huahai_farm_admin_route_allowed")) == expected
     assert "default $huahai_admin_route_allowed;" in (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     for hop in ("edge", "relay"):
         vhost = (ASSETS / f"nginx-admin-{hop}-farm-vhost.conf.example").read_text()
         assert "limit_except GET POST PATCH PUT { deny all; }" in vhost
         assert "/delivery$" in vhost and "proxy_max_temp_file_size 0;" in vhost
-        assert "/series)$" in vhost and "proxy_read_timeout 40s;" in vhost
+        long_read = re.search(r'location ~ "(\^/api/iot/admin/v1/screens/[^"\n]+)"', vhost).group(1)
+        pond = "/api/iot/admin/v1/screens/base/ponds/" + str(uuid4())
+        assert re.fullmatch(long_read, pond + "/snapshot")
+        assert re.fullmatch(long_read, pond + "/series")
+        assert re.fullmatch(long_read, pond + "/history-channels")
+        assert not re.fullmatch(long_read, pond + "/changes")
+        assert "proxy_read_timeout 40s;" in vhost
         assert "$huahai_farm_admin_route_allowed" in vhost
 
 
@@ -273,8 +279,7 @@ def test_actual_upload_api_keeps_file_bounds_under_larger_proxy_limit(tmp_path, 
 
 @pytest.mark.parametrize("task", list(TASKS))
 def test_explicit_task_units_are_separate_nonroot_candidates(task):
-    marker = "@" if task in {"weather", "quality-reports", "lab-documents"} else ""
-    text = (ASSETS / f"huahai-farm-{task}{marker}.service.example").read_text()
+    text = (ASSETS / f"huahai-farm-{task}.service.example").read_text()
     command = next(line[10:] for line in text.splitlines() if line.startswith("ExecStart="))
     parts = shlex.split(command)
     assert parts[:3] == ["/opt/huahai-iot-platform/.venv/bin/python", "-m", "huahai_iot_farm.runtime_tasks"]
@@ -292,12 +297,9 @@ def test_explicit_task_units_are_separate_nonroot_candidates(task):
     if task == "pond-map":
         assert not any(flag in parts for flag in ["--company-id", "--actor-id", "--station-id"])
     else:
-        assert "--company-id" in parts and "--actor-id" in parts
-        assert ("--station-id" in parts) == (task == "weather")
-    if task == "weather":
-        assert "farm-weather-%i.env" in text
-    if task in {"quality-reports", "lab-documents"}:
-        assert f"farm-{task}-%i.env" in text
+        assert "--all-companies" in parts
+        assert not any(flag in parts for flag in ["--company-id", "--actor-id", "--station-id"])
+        assert f"farm-{task}.env" in text and "%i" not in text
 
 
 def test_environment_examples_contain_only_paths_switches_and_required_empty_parameters():

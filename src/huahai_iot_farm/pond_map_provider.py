@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Annotated, Literal, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from huahai_iot.controlled_https_proxy import controlled_https_proxy_handler
 from huahai_iot.vision_provider import protected_model_key
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -199,7 +200,7 @@ def bounded_https(endpoint: str, token: str, body: bytes, timeout: float) -> byt
         parameters = _json(body)
         streaming = type(parameters) is dict and parameters.get("stream") is True
         opener = build_opener(
-            ProxyHandler({}), _NoRedirect(), HTTPSHandler(context=ssl.create_default_context())
+            controlled_https_proxy_handler(), _NoRedirect(), HTTPSHandler(context=ssl.create_default_context())
         )
         started = time.monotonic()
         with opener.open(request, timeout=min(timeout, 120.0) if streaming else timeout) as response:

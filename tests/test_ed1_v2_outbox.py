@@ -205,3 +205,17 @@ def test_queue_state_rejects_duplicate_message_ids_or_wrong_node(tmp_path):
     path.write_text(json.dumps(state))
     with pytest.raises(outbox_module.OutboxError, match="QUEUE_IDENTITY_MISMATCH"):
         outbox_module.Outbox(str(path), NODE)
+
+
+def test_expired_sample_removes_only_exact_archived_item_and_unblocks_full_queue(tmp_path):
+    path = str(tmp_path / "queue.json")
+    box = outbox_module.Outbox(path, NODE, limit=1)
+    message_id = box.enqueue_event(event(), observed_at_ms=1800000000000)
+    topic = b"huahai/v1/devices/node-01/receipts"
+    receipt = {"message_id": message_id, "status": "ARCHIVED", "trace_id": "archive-1",
+               "reason_code": "OFFLINE_WINDOW_EXPIRED", "observed_at_ms": 1800000000000}
+    for fields in ({"observed_at_ms": 1800000000001}, {"reason_code": "RETRY"}, {"trace_id": ""}):
+        assert not box.receipt(topic, json.dumps({**receipt, **fields}).encode())
+    assert box.receipt(topic, json.dumps(receipt).encode())
+    restored = outbox_module.Outbox(path, NODE, limit=1)
+    assert restored.enqueue_event(event(), observed_at_ms=1800000000001) != message_id

@@ -16,6 +16,7 @@ from pydantic import Field, field_validator, model_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
+from . import nutrient_risk
 from .repository import digest, fail, serializable
 
 
@@ -333,7 +334,8 @@ def center(
         (tx.org, ids, status, exclude_unit_id, exclude_unit_id, severity, severity, limit + 1),
     )
     for event in found:
-        event["type_label"] = TYPE_LABELS[event["alert_type"]]
+        event["type_label"] = nutrient_risk.event_label(event, TYPE_LABELS[event["alert_type"]])
+        event["risk_assessment"] = nutrient_risk.event_assessment(event)
         event["read_only"] = True
     evaluations = tx.all(
         "SELECT * FROM farm.pond_alert_evaluations WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
@@ -434,6 +436,13 @@ def _sensor_key(reading, test_only=False):
     )
 
 
+def _placement(reading):
+    source = reading.get("collection_provenance") or {}
+    return tuple(source.get(key) for key in (
+        "deployment_period_id", "installation_period_id", "channel_instance_id",
+    ))
+
+
 def transition(rule, previous, reading, now, *, effective_since=None, current_latest=False):
     """纯状态机。重复和迟到读数不推进持续/恢复，坏质量也不解除原事件。"""
     now = _now(now)
@@ -444,6 +453,11 @@ def transition(rule, previous, reading, now, *, effective_since=None, current_la
         # 乱序补传不能覆盖当前证据，也不能生成/解除在线风险。
         reading = state.get("reading", reading)
         observed = instant(reading.get("observed_at"))
+    prior_reading = state.get("reading")
+    if prior_reading and (prior_reading.get("current_source") is False
+                          or _placement(prior_reading) != _placement(reading)):
+        for clock in ("bad_since", "bad_type", "good_since"):
+            state.pop(clock, None)
     state.setdefault("first_seen_at", now.isoformat())
     state["reading"] = serializable(reading)
     changes = []
@@ -471,7 +485,7 @@ def transition(rule, previous, reading, now, *, effective_since=None, current_la
         state["last_observed_at"] = observed.isoformat()
     trustworthy = (
         reading.get("quality") == "GOOD"
-        and reading.get("calibration_state") == "VERIFIED"
+        and reading.get("calibration_state") in {"VERIFIED", "AUTO_CHECKED"}
         and value is not None
         and not future
         and metric_reference_valid(reading, rule.metric_code)
@@ -535,7 +549,7 @@ def _outbox(tx, event, policy, now):
     payload = {
         **serializable(event),
         "alert_id": str(event["event_id"]),
-        "type_label": TYPE_LABELS[event["alert_type"]],
+        "type_label": nutrient_risk.event_label(event, TYPE_LABELS[event["alert_type"]]),
         "notification_policy": policy,
     }
     tx.execute(
@@ -556,18 +570,45 @@ def _outbox(tx, event, policy, now):
     )
 
 
-def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only):
+def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only,
+           *, notify=True, defer=False, historical_end=None):
     # 规则语义独立冻结；仅通知策略改版不改变风险依据，也不阻止同次风险的持续提醒。
-    evidence = {**serializable(reading), "_alert_rule": rule.model_dump(mode="json")}
     for action, kind in changes:
+        evidence = {**serializable(reading), "_alert_rule": rule.model_dump(mode="json")}
+        should_notify = notify
         key = digest([str(unit["unit_id"]), str(rule.rule_id), sensor_key, kind, test_only])
-        old = tx.one(
-            """SELECT * FROM farm.pond_alert_events WHERE organization_id=%s
+        old = None
+        if historical_end is None:
+            old = tx.one(
+                """SELECT * FROM farm.pond_alert_events WHERE organization_id=%s
  AND fingerprint=%s AND status='ACTIVE' FOR UPDATE""",
-            (tx.org, key),
-        )
+                (tx.org, key),
+            )
+        else:
+            started = instant(reading["observed_at"])
+            overlap = tx.one(
+                """SELECT event_id FROM farm.pond_alert_events
+ WHERE organization_id=%s AND unit_id=%s AND rule_id=%s AND NOT test_only
+ AND (fingerprint=%s OR evidence->>'_stream_fingerprint'=%s)
+ AND coalesce((evidence->>'_episode_observed_at')::timestamptz,observed_at,triggered_at)<%s
+ AND (status='ACTIVE' OR coalesce(
+   (evidence->>'recovery_observed_at')::timestamptz,
+   (evidence->>'observed_at')::timestamptz,recovered_at)>%s)
+ LIMIT 1""",
+                (tx.org, unit["unit_id"], rule.rule_id, key, key, historical_end, started),
+            )
+            if overlap:
+                continue
+            evidence.update(history_only=not notify, completed_on_discovery=True,
+                            _stream_fingerprint=key, _episode_observed_at=started.isoformat(),
+                            recovery_observed_at=historical_end.isoformat())
+            key = digest([key, reading["event_id"]])
         if action == "RECOVER":
             if old:
+                old_evidence = old.get("evidence") or {}
+                deferred = old_evidence.get("_deferred_alert")
+                evidence["_episode_observed_at"] = old_evidence.get("_episode_observed_at")
+                evidence["recovery_observed_at"] = evidence.get("observed_at")
                 evidence["_species_protection_at_trigger"] = old.get("evidence", {}).get(
                     "_species_protection_at_trigger", old.get("evidence", {}).get("species_protection"))
                 tx.execute(
@@ -575,6 +616,10 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
  revision=revision+1,evidence=%s WHERE organization_id=%s AND event_id=%s""",
                     (now, now, Jsonb(evidence), tx.org, old["event_id"]),
                 )
+                if deferred and (received := instant(deferred.get("received_at"))) is not None:
+                    recovered = instant(reading.get("observed_at"))
+                    if recovered is not None and received < recovered:
+                        _outbox(tx, old, setting["notification_policy"], now)
             continue
         definition = get_metric(rule.metric_code)
         threshold = (
@@ -592,6 +637,12 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
         pond = str(unit["code"]) + "号塘" if unit.get("code") else unit["name"]
         title = f"{unit['base_name']} · {pond} · {definition.name}{TYPE_LABELS[kind]}"
         if old:
+            old_evidence = old.get("evidence") or {}
+            deferred = old_evidence.get("_deferred_alert")
+            evidence["_episode_observed_at"] = old_evidence.get("_episode_observed_at")
+            if deferred:
+                evidence["_deferred_alert"] = deferred
+                should_notify = False
             evidence["_species_protection_at_trigger"] = old.get("evidence", {}).get(
                 "_species_protection_at_trigger", old.get("evidence", {}).get("species_protection"))
             old = tx.one(
@@ -607,6 +658,9 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
                 ),
             )
         else:
+            evidence.setdefault("_episode_observed_at", evidence.get("observed_at"))
+            if defer:
+                evidence["_deferred_alert"] = {"received_at": evidence.get("received_at")}
             evidence["_species_protection_at_trigger"] = reading.get("species_protection")
             old = tx.insert(
                 "pond_alert_events",
@@ -620,7 +674,7 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
                     "fingerprint": key,
                     "alert_type": kind,
                     "severity": rule.severity if kind in {"LOW", "HIGH"} else "WARNING",
-                    "status": "ACTIVE",
+                    "status": "RECOVERED" if historical_end is not None else "ACTIVE",
                     "metric_code": rule.metric_code,
                     "metric_label": definition.name,
                     "value": reading.get("value_text"),
@@ -634,12 +688,72 @@ def _apply(tx, unit, setting, rule, sensor_key, reading, changes, now, test_only
                     "source_type": reading.get("source_type") or "DEVICE",
                     "test_only": test_only,
                     "evidence": Jsonb(evidence),
-                    "triggered_at": now,
+                    "triggered_at": instant(reading["observed_at"]) if historical_end is not None else now,
+                    "recovered_at": historical_end,
                     "observed_at": instant(reading.get("observed_at")),
                     "updated_at": now,
                 },
             )
-        _outbox(tx, old, setting["notification_policy"], now)
+        if should_notify:
+            _outbox(tx, old, setting["notification_policy"], now)
+
+
+def _apply_observation_batch(tx, unit, rule, actions, now, *, has_more):
+    """同批内闭合的异常，按首次收到异常的时间决定是否发提醒。"""
+    opens = {}
+    suppressed = set()
+    for index, (key, reading, action, kind) in enumerate(actions):
+        if kind not in {"LOW", "HIGH"}:
+            continue
+        episode = (key, kind)
+        if action == "OPEN":
+            opens.setdefault(episode, []).append(index)
+        elif candidates := opens.pop(episode, []):
+            received = instant(actions[candidates[0]][1].get("received_at"))
+            recovered = instant(reading["observed_at"])
+            if received is None or received >= recovered:
+                suppressed.update(candidates)
+    pending = {index for indexes in opens.values() for index in indexes} if has_more else set()
+    for index, (key, reading, action, kind) in enumerate(actions):
+        defer = index in pending
+        _apply(tx, unit, unit, rule, key, reading, [(action, kind)], now, False,
+               notify=index not in suppressed and not defer, defer=defer)
+
+
+def _apply_late_observations(tx, unit, rule, key, current, now, effective_since):
+    """复用按测点分页的事实查询，避免回放起点受消费批次切割。"""
+    from .alert_rule_center import live_observations
+
+    end = instant(current["observed_at"])
+    start = max(effective_since, now - timedelta(seconds=rule.stale_after_seconds))
+    if end is None or end <= start:
+        return True
+    selector = [(rule.metric_code, str(current.get("point_id") or ""), current.get("channel_id") or "")]
+    rows, truncated = live_observations(tx, unit["unit_id"], start, end, [rule.metric_code], selector)
+    if truncated:
+        return False
+    earlier = sorted(
+        (row for row in rows if _sensor_key(row) == key and row.get("source_type") == "DEVICE"
+         and row.get("current_source") is True and instant(row["observed_at"]) < end),
+        key=lambda row: instant(row["observed_at"]),
+    )
+    state, opens = {}, {}
+    for reading in [*earlier, current]:
+        observed = instant(reading["observed_at"])
+        if _placement(reading) != _placement(current):
+            state, opens = {}, {}
+            continue
+        state, changes = transition(rule, state, reading, observed, effective_since=effective_since)
+        for action, kind in changes:
+            if kind not in {"LOW", "HIGH"}:
+                continue
+            if action == "OPEN":
+                opens.setdefault(kind, reading)
+            elif trigger := opens.pop(kind, None):
+                received = instant(trigger.get("received_at"))
+                _apply(tx, unit, unit, rule, key, trigger, [("OPEN", kind)], now, False,
+                       notify=received is not None and received < observed, historical_end=observed)
+    return True
 
 
 def evaluate(tx, *, now=None, test_only=False):
@@ -709,7 +823,7 @@ def evaluate(tx, *, now=None, test_only=False):
             else [r for r in readings if r.get("source_type") in {"TEST_ONLY", "TEST_GENERATOR"}]
         )
         eligible = [{**r, "current_source": True, "species_protection": protection} for r in eligible]
-        stale_keys = set()
+        stale_keys, history_review = set(), set()
         for rule in selected_rules:
             states = tx.all(
                 "SELECT * FROM farm.pond_alert_states WHERE organization_id=%s AND unit_id=%s AND rule_id=%s",
@@ -735,7 +849,9 @@ def evaluate(tx, *, now=None, test_only=False):
             }
             # 每条新入库的已证明归属事实均消费；先低后恢复即使发生在同一扫描间隔内也保留事件。
             # 迟到、旧配置/旧塘来源和规则启用前历史不能新通知或解除当前风险。
-            for reading in stream["items"]:
+            actions, late = [], {}
+            ordered = sorted(stream["items"], key=lambda row: instant(row.get("observed_at")) or now)
+            for reading in ordered:
                 reading = {**reading, "species_protection": protection}
                 observed = instant(reading.get("observed_at"))
                 if (
@@ -752,11 +868,17 @@ def evaluate(tx, *, now=None, test_only=False):
                 prior = previous.get(key, {})
                 last = instant(prior.get("last_observed_at"))
                 if last is not None and observed <= last:
+                    if observed < last and prior.get("reading", {}).get("current_source") is True:
+                        late.setdefault(key, (prior["reading"], []))[1].append(reading["event_id"])
                     continue
                 state, changes = transition(rule, prior, reading, now, effective_since=effective_since)
                 state["_rule_started_at"] = effective_since.isoformat()
-                _apply(tx, unit, unit, rule, key, reading, changes, now, False)
+                actions.extend((key, reading, action, kind) for action, kind in changes)
                 previous[key] = state
+            _apply_observation_batch(tx, unit, rule, actions, now, has_more=stream["has_more"])
+            for key, (current, events) in late.items():
+                if not _apply_late_observations(tx, unit, rule, key, current, now, effective_since):
+                    history_review.update(events)
             # 有下一批时不能提前用latest推进水位，否则未消费的间隔内低值会被误当迟到。
             by_key = {
                 _sensor_key(r, test_only): r
@@ -850,7 +972,8 @@ def evaluate(tx, *, now=None, test_only=False):
                     reading["event_id"],
                     reading["observed_at"],
                     reading["stored_at"],
-                    "CONSUMED" if reading.get("current_source") else "HISTORICAL_SOURCE",
+                    "HISTORY_REVIEW_REQUIRED" if reading["event_id"] in history_review
+                    else "CONSUMED" if reading.get("current_source") else "HISTORICAL_SOURCE",
                     now,
                 ),
             )
@@ -859,6 +982,14 @@ def evaluate(tx, *, now=None, test_only=False):
  AND status='ACTIVE' AND NOT test_only""",
             (tx.org, unit["unit_id"]),
         ):
+            if event.get("evidence", {}).get("_deferred_alert"):
+                if stream["has_more"]:
+                    continue
+                tx.execute(
+                    """UPDATE farm.pond_alert_events SET evidence=evidence-'_deferred_alert'
+                    WHERE organization_id=%s AND event_id=%s""",
+                    (tx.org, event["event_id"]),
+                )
             _outbox(tx, event, unit["notification_policy"], now)
         tx.execute(
             """INSERT INTO farm.pond_alert_evaluations
@@ -875,7 +1006,8 @@ def evaluate(tx, *, now=None, test_only=False):
                 len({_sensor_key(r) for r in eligible}),
                 len(stale_keys),
                 len(selected_rules),
-                "UNKNOWN" if unavailable_rules else "NO_SENSORS" if not eligible else "EVALUATED",
+                "UNKNOWN" if unavailable_rules or history_review
+                else "NO_SENSORS" if not eligible else "EVALUATED",
             ),
         )
     return {

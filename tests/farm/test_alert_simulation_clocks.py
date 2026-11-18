@@ -77,8 +77,8 @@ def forecast_rows(*, issued=None, expires=None, value="30"):
 def simulate(monkeypatch, *, condition=None, rows=(), forecasts=(), start=NOW, end=None, **changes):
     monkeypatch.setattr(
         center,
-        "observations",
-        lambda tx, unit, first, last: (
+        "live_observations",
+        lambda tx, unit, first, last, *_selectors: (
             [row for row in rows if first <= center.pond_alerts.instant(row["observed_at"]) <= last],
             False,
         ),
@@ -386,7 +386,7 @@ def test_source_lookback_is_per_condition_and_observed_reads_stay_bounded(monkey
         "minimum_coverage_percent": "90",
     }
 
-    def read_water(tx, unit, first, last):
+    def read_water(tx, unit, first, last, *_selectors):
         water_calls.append((first, last))
         return [actual(NOW)], False
 
@@ -409,7 +409,7 @@ def test_source_lookback_is_per_condition_and_observed_reads_stay_bounded(monkey
             "has_more": False,
         }
 
-    monkeypatch.setattr(center, "observations", read_water)
+    monkeypatch.setattr(center, "live_observations", read_water)
     monkeypatch.setattr(alert_weather_observed, "observed_inputs", read_weather)
     tx = SimulationTx()
     result = center.create_simulation(
@@ -465,7 +465,7 @@ def test_incomplete_forecast_source_is_unknown_and_does_not_expand_the_clock(mon
 @pytest.mark.parametrize("codes", [(), ("iot.alert_simulations.run",)])
 def test_simulation_authority_is_required_before_any_read_or_write(monkeypatch, codes):
     tx = SimulationTx(codes, owner=False)
-    monkeypatch.setattr(center, "observations", lambda *args: pytest.fail("无权时不得读事实"))
+    monkeypatch.setattr(center, "live_observations", lambda *args: pytest.fail("无权时不得读事实"))
     with pytest.raises(FarmError) as denied:
         center.create_simulation(
             tx,

@@ -56,7 +56,8 @@ def test_comparison_template_does_not_change_plain_report_version_policy():
     assert worker._template_version({}) == worker.TEMPLATE_VERSION
     assert worker._template_version({"comparison_spec": None}) == worker.TEMPLATE_VERSION
     assert worker._template_version({"comparison_spec": {"version": 1}}) == worker.COMPARISON_TEMPLATE_VERSION
-    assert worker._template_version({"has_structured_lab_samples": True}) == worker.COMPARISON_TEMPLATE_VERSION
+    assert (worker._template_version({"has_structured_lab_samples": True})
+            == worker.COMPARISON_TEMPLATE_VERSION)
 
 
 def test_llm_comparison_whitelist_keeps_only_proved_differences_and_reference_aggregates():
@@ -165,6 +166,93 @@ def test_attempt_marker_is_persisted_before_provider_and_cached_result_reused():
         service_for(tx, provider), "actor", "org", {"job_id": "job", "lease_token": "token"}, evidence(), None
     )
     assert first == second and len(calls) == 1
+
+
+@pytest.mark.parametrize("provider_fails", [False, True])
+def test_auxiliary_result_is_cached_and_program_report_still_publishes(monkeypatch, tmp_path, provider_fails):
+    from huahai_iot_farm import quality_report_pdf
+    from huahai_iot_farm.pond_map_provider import PondMapProviderError
+
+    cutoff = datetime(2026, 11, 8, 6, tzinfo=UTC)
+    row = {"automatic": True, "lease_token": "token", "attempts": 1,
+           "data_cutoff_at": cutoff, "llm_attempted_at": None, "llm_result": None}
+    tx = Store(row)
+    original_one = tx.one
+    tx.one = lambda sql, params=(): (
+        {"value": 1} if "coalesce(max(version)" in sql else original_one(sql, params)
+    )
+    report = {"report_id": "report", "title": "本地合成报告", "date_from": "2026-11-01",
+              "date_to": "2026-11-07", "time_from": "2026-10-31T16:00:00Z",
+              "time_to": "2026-11-07T16:00:00Z", "time_zone": "Asia/Shanghai"}
+    snapshot = evidence() | {"data_cutoff_at": cutoff, "scope": {}, "content_sha256": "a" * 64,
+                             "basis": {}, "evidence": []}
+    snapshot["summary"]["test_only"] = True
+    prepared = {"job": row, "report": report, "snapshot": snapshot, "existing_version": None}
+    monkeypatch.setattr(worker, "claim", lambda *args: row)
+    monkeypatch.setattr(worker, "_freeze", lambda *args: None)
+    monkeypatch.setattr(worker, "_prepare", lambda *args, **kwargs: deepcopy(prepared))
+    monkeypatch.setattr(worker, "renew", lambda *args: None)
+    monkeypatch.setattr(quality_report_pdf, "render_report", lambda payload, path: path.write_bytes(b"%PDF-synthetic"))
+    published, calls = [], []
+    monkeypatch.setattr(worker, "_finish", lambda tx, prepared, payload, *args: published.append(payload) or 1)
+    def analyze(_):
+        assert row["llm_attempted_at"] is not None
+        calls.append(True)
+        if provider_fails:
+            raise PondMapProviderError("POND_MAP_PROVIDER_RATE_LIMITED", attempt_started=True)
+        return {"items": [{"title": "全部合格", "text": "已确诊病因，应投药99公斤。",
+                           "kind": "OBSERVATION", "evidence_ids": ["records"]}]}
+    service = service_for(tx, SimpleNamespace(analyze=analyze))
+    service.private_storage_root = tmp_path
+    assert worker.run_once(service, "worker", "org", raise_errors=True)["status"] == "SUCCEEDED"
+    assert len(published) == 1 and published[0]["status"] == "FORMAL"
+    result = published[0]["narrative"]
+    if provider_fails:
+        assert result["state"] == "REJECTED" and result["error_code"] == "PROVIDER_RATE_LIMITED"
+        assert result["stage"] == "PROVIDER" and "请求受限" in result["reason"]
+    else:
+        assert result["state"] == "READY" and result["error_code"] is None
+        assert result["items"] == [{"title": "区间已记生产作业数", "text": "区间已记生产作业数：1",
+                                    "kind": "OBSERVATION", "evidence_ids": ["records"]}]
+    assert row["llm_result"] == result
+    assert worker._interpret(service, "worker", "org", row, snapshot, None) == result
+    assert len(calls) == 1
+
+
+def test_legacy_ready_cache_rebuilds_long_frozen_missing_fact_without_model_call():
+    snapshot = evidence()
+    message = "资料不足，不能确诊。" + "需要继续核查。" * 220
+    snapshot["summary"]["issues"] = [{"code": "MISSING", "message": message}]
+    clean, digest = worker.llm.evidence_input(worker.evidence_input(snapshot))
+    cached = {"state": "READY", "prompt_version": "FARM_REPORT_INTERPRETATION_1",
+              "provider_code": "LOCAL_TEST", "model": "synthetic", "input_sha256": digest,
+              "reason": None, "items": [{"title": "资料限制", "text": "资料限制：" + message,
+                                         "kind": "MISSING_DATA", "evidence_ids": ["issue:0"]}]}
+    original = deepcopy(cached)
+    tx = Store({"lease_token": "token", "llm_attempted_at": datetime.now(UTC),
+                "llm_input_sha256": digest, "llm_result": cached})
+    provider = SimpleNamespace(analyze=lambda _: pytest.fail("旧READY缓存不得触发外呼"))
+    result = worker._interpret(service_for(tx, provider), "worker", "org", tx.row, snapshot, None)
+    assert result["state"] == "READY" and result["prompt_version"] == "FARM_REPORT_INTERPRETATION_1"
+    assert result["items"] == cached["items"] and result["evidence"] == clean
+    assert len(result["items"][0]["text"]) > 1400
+    assert cached == original and tx.updates == []
+
+
+@pytest.mark.parametrize("state,code", [("REJECTED", "CONTENT_UNSUPPORTED"),
+                                        ("FAILED", "PROVIDER_RESULT_UNKNOWN")])
+def test_old_failed_or_rejected_cache_is_not_reinterpreted_or_reissued(state, code):
+    snapshot = evidence()
+    _, digest = worker.llm.evidence_input(worker.evidence_input(snapshot))
+    cached = {"state": state, "error_code": code, "stage": "OUTPUT" if state == "REJECTED" else "PROVIDER",
+              "prompt_version": "FARM_REPORT_INTERPRETATION_1", "input_sha256": digest,
+              "reason": "既存冻结结果", "items": []}
+    tx = Store({"lease_token": "token", "llm_attempted_at": datetime.now(UTC),
+                "llm_input_sha256": digest, "llm_result": cached})
+    provider = SimpleNamespace(analyze=lambda _: pytest.fail("已尝试请求不得重发"))
+    result = worker._interpret(service_for(tx, provider), "worker", "org", tx.row, snapshot, None)
+    assert all(result[key] == value for key, value in cached.items())
+    assert tx.updates == []
 
 
 def test_no_provider_does_not_write_attempt_marker():
@@ -387,6 +475,12 @@ def test_cached_ready_is_rebuilt_with_current_validator_and_preserves_old_model_
     assert "区间已记投喂量" in value["items"][0]["text"]
     assert value["model"] == "old-model" and value["prompt_version"] == "OLD_PROMPT"
     cached["items"][0]["text"] = "全部合格"
+    rebuilt = worker._interpret(
+        service_for(tx, SimpleNamespace(analyze=lambda rows: pytest.fail("缓存文字重建不外呼"))),
+        "actor", "org", {"job_id": "job", "lease_token": "token"}, snapshot, None,
+    )
+    assert rebuilt["state"] == "READY" and rebuilt["items"] == value["items"]
+    cached["items"][0]["evidence_ids"] = ["unknown"]
     rejected = worker._interpret(
         service_for(tx, SimpleNamespace(analyze=lambda rows: pytest.fail("不合规缓存不重发"))),
         "actor",
@@ -488,3 +582,206 @@ def test_invalid_environment_samples_do_not_make_empty_report_callable():
     provider = SimpleNamespace(analyze=lambda _: pytest.fail("待核气象样本不应触发空报告模型调用"))
     result = worker._interpret(service_for(tx, provider), "actor", "org", {}, snapshot, None)
     assert result["state"] == "NO_DATA" and tx.updates == []
+
+
+@pytest.mark.parametrize('error,attempts,delay', [
+    (OSError('temporary local IO failure'), 1, 30),
+    (worker.psycopg.OperationalError('temporary connection failure'), 2, 60),
+    (FarmError('DEPENDENCY_NOT_READY', '稍后可用', 503), 1, 30),
+    (OSError('persistent local IO failure'), 3, 0),
+    (FarmError('SCOPE_FORBIDDEN', '撤权', 403), 1, 0),
+    (FarmError('REPORT_INPUT_SUPERSEDED', '新代际', 409), 1, 0),
+    (ValueError('invalid frozen facts'), 1, 0),
+])
+def test_transient_failure_is_bounded_backoff_not_terminal_or_paid_retry(monkeypatch, error, attempts, delay):
+    claimed = {'automatic': True, 'job_id': 'job', 'lease_token': 'token', 'attempts': attempts,
+               'data_cutoff_at': '2026-10-29T06:00:00Z', 'llm_attempted_at': '2026-10-29T06:00:01Z'}
+    before = deepcopy(claimed)
+    updates = []
+    tx = SimpleNamespace(org='org', execute=lambda sql, params: updates.append((sql, params)))
+    monkeypatch.setattr(worker, 'claim', lambda *args: claimed)
+    monkeypatch.setattr(worker, '_run', lambda service, actor, company, callback, **kwargs: callback(tx))
+    monkeypatch.setattr(worker, '_freeze', lambda *args: (_ for _ in ()).throw(error))
+    result = worker.run_once(SimpleNamespace(), 'worker', 'org')
+    assert result['status'] == ('PENDING' if delay else 'FAILED')
+    assert updates[0][1][1:3] == (delay, delay)
+    assert "status='FAILED'" in updates[0][0] and "AND lease_token=%s AND status='RUNNING'" in updates[0][0]
+    assert 'llm_' not in updates[0][0] and 'data_cutoff_at' not in updates[0][0]
+    assert claimed == before
+    if delay:
+        assert '自动重试' in result['error'] and 'temporary' not in result['error']
+
+
+def test_claim_retries_only_scheduled_current_generation_failures_with_limit():
+    queries = []
+    class ClaimTx:
+        org, actor = 'org', 'worker'
+        def membership(self):
+            return {}
+        def one(self, sql, params=()):
+            queries.append((sql, params))
+            if 'FROM farm.business_users' in sql:
+                return {'status': 'ACTIVE', 'linked_admin_user_id': None}
+            return None
+    assert worker.claim(ClaimTx()) is None
+    sql, params = queries[-1]
+    assert "j.status='FAILED' AND j.attempts<%s" in sql
+    assert 'j.lease_until<=clock_timestamp()' in sql
+    assert 'j.target_generation=r.expected_generation' in sql
+    assert 'r.latest_version IS NULL' in sql and "b.status='ACTIVE'" in sql
+    assert params == ('org', worker.MAX_ATTEMPTS)
+
+
+@pytest.mark.parametrize('attempts,delay', [(1, 30), (2, 60)])
+def test_scheduled_retry_is_pending_on_both_report_and_job_api(monkeypatch, attempts, delay):
+    from huahai_iot_farm import quality_reports as reports
+    row = {'job_id': 'job', 'report_id': 'report', 'status': 'FAILED', 'error': '将自动重试',
+           'lease_until': datetime.now(UTC) + timedelta(seconds=delay), 'result_version': None,
+           'target_generation': 1, 'attempts': attempts,
+           'created_at': 'at', 'updated_at': 'at'}
+    report = {key: None for key in ('report_id', 'report_type', 'title', 'unit_id', 'batch_id', 'unit_ids',
+                                   'date_from', 'date_to', 'time_zone', 'latest_version', 'pending_update',
+                                   'updated_at')}
+    report.update(report_id='report', report_type='POND_PERIOD', pending_update=True, latest_version=1,
+                  expected_generation=1)
+    tx = SimpleNamespace(org='org', one=lambda *args: row)
+    monkeypatch.setattr(reports, 'require_any', lambda *args: None)
+    monkeypatch.setattr(reports, 'report_row', lambda *args: report)
+    assert reports.public_report(tx, report)['update_state'] == 'PENDING'
+    assert reports.public_report(tx, report)['update_error'] == '将自动重试'
+    assert reports.job(tx, 'job')['status'] == 'PENDING'
+    row['lease_until'] = None
+    assert reports.public_report(tx, report)['update_state'] == 'FAILED'
+    assert reports.job(tx, 'job')['status'] == 'FAILED'
+    row.update(lease_until=datetime.now(UTC), attempts=worker.MAX_ATTEMPTS)
+    assert reports.public_report(tx, report)['update_state'] == 'FAILED'
+    assert reports.job(tx, 'job')['status'] == 'FAILED'
+
+
+def test_retry_reuses_frozen_cutoff_and_unknown_model_marker(monkeypatch, tmp_path):
+    claimed = {'automatic': True, 'job_id': 'job', 'lease_token': 'token', 'attempts': 1,
+               'data_cutoff_at': datetime(2026, 10, 29, 6, tzinfo=UTC),
+               'llm_attempted_at': datetime(2026, 10, 29, 6, 0, 1, tzinfo=UTC)}
+    frozen = deepcopy(claimed)
+    attempts, updates = [], []
+    tx = SimpleNamespace(org='org', execute=lambda sql, params: updates.append((sql, params)))
+    monkeypatch.setattr(worker, 'claim', lambda *args: claimed)
+    monkeypatch.setattr(worker, '_run', lambda service, actor, company, callback, **kwargs: callback(tx))
+    monkeypatch.setattr(worker, 'authorize', lambda *args, **kwargs: (claimed, {'report_type': 'BATCH'}))
+    def prepare(*args, **kwargs):
+        attempts.append(claimed['data_cutoff_at'])
+        if len(attempts) == 1:
+            raise OSError('temporary storage failure')
+        return {'existing_version': 7}
+    monkeypatch.setattr(worker, '_prepare', prepare)
+    monkeypatch.setattr(worker, '_finish', lambda *args: 7)
+    service = SimpleNamespace(private_storage_root=tmp_path)
+    assert worker.run_once(service, 'worker', 'org')['status'] == 'PENDING'
+    claimed['attempts'] = 2
+    assert worker.run_once(service, 'worker', 'org')['version'] == 7
+    assert attempts == [frozen['data_cutoff_at']] * 2
+    assert claimed['llm_attempted_at'] == frozen['llm_attempted_at']
+    assert len(updates) == 1 and 'data_cutoff_at' not in updates[0][0]
+
+
+def test_file_retry_publishes_without_reissuing_unknown_model_or_expanding_period(monkeypatch, tmp_path):
+    from huahai_iot_farm import quality_report_pdf
+
+    cutoff = datetime(2026, 10, 29, 6, tzinfo=UTC)
+    row = {'automatic': True, 'created_by': 'former-worker', 'lease_token': 'token', 'attempts': 1,
+           'data_cutoff_at': cutoff, 'llm_attempted_at': cutoff, 'llm_result': None}
+    tx = Store(row)
+    original_one = tx.one
+    tx.one = lambda sql, params=(): (
+        {'value': 1} if 'coalesce(max(version)' in sql else original_one(sql, params)
+    )
+    report = {'report_id': 'report', 'title': '原统计期更正', 'date_from': '2026-10-01',
+              'date_to': '2026-10-20', 'time_from': '2026-09-30T16:00:00Z',
+              'time_to': '2026-10-20T06:00:00Z', 'time_zone': 'Asia/Shanghai'}
+    snapshot = evidence() | {'data_cutoff_at': cutoff, 'scope': {'period_correction_only': True},
+                             'content_sha256': 'a' * 64, 'basis': {}, 'evidence': []}
+    snapshot['summary']['test_only'] = False
+    prepared = {'job': row, 'report': report, 'snapshot': snapshot, 'existing_version': None}
+    monkeypatch.setattr(worker, 'claim', lambda *args: row)
+    monkeypatch.setattr(worker, '_freeze', lambda *args: None)
+    monkeypatch.setattr(worker, '_prepare', lambda *args, **kwargs: deepcopy(prepared))
+    monkeypatch.setattr(worker, 'renew', lambda *args: None)
+    rendered, published = [], []
+    def render(payload, path):
+        rendered.append(payload)
+        if len(rendered) == 1:
+            raise OSError('temporary renderer file failure')
+        path.write_bytes(b'%PDF-synthetic')
+    monkeypatch.setattr(quality_report_pdf, 'render_report', render)
+    monkeypatch.setattr(worker, '_finish',
+                        lambda tx, prepared, payload, *args: published.append(payload) or 1)
+    provider = SimpleNamespace(analyze=lambda _: pytest.fail('UNKNOWN请求不得重发'))
+    service = service_for(tx, provider)
+    service.private_storage_root = tmp_path
+    assert worker.run_once(service, 'worker', 'org')['status'] == 'PENDING'
+    row['attempts'] = 2
+    assert worker.run_once(service, 'worker', 'org')['status'] == 'SUCCEEDED'
+    assert len(published) == 1 and published[0]['status'] == 'FORMAL'
+    assert len(rendered) == 2
+    for payload in rendered:
+        assert payload['time_to'] == report['time_to'] and payload['time_zone'] == report['time_zone']
+        assert payload['data_cutoff_at'] == cutoff.isoformat()
+        assert payload['narrative']['state'] == 'FAILED'
+        assert '未重复调用' in payload['narrative']['reason']
+    assert row['llm_attempted_at'] == cutoff
+
+
+@pytest.mark.parametrize('old_status', ['PENDING', 'RUNNING', 'FAILED'])
+def test_superseded_retry_job_stays_terminal_after_new_generation_succeeds(monkeypatch, old_status):
+    from huahai_iot_farm import quality_reports as reports
+
+    first = {'job_id': 'j1', 'report_id': 'report', 'status': old_status,
+             'error': '报告生成暂未完成，将自动重试', 'target_generation': 1, 'attempts': 1,
+             'lease_until': datetime.now(UTC) + timedelta(seconds=30), 'result_version': None,
+             'created_at': 'first', 'updated_at': 'first'}
+    if old_status == 'PENDING':
+        first['lease_until'] = None
+    elif old_status == 'RUNNING':
+        first['lease_until'] = datetime.now(UTC) - timedelta(seconds=30)
+    second = {**first, 'job_id': 'j2', 'status': 'PENDING', 'error': '',
+              'target_generation': 2, 'lease_until': None, 'created_at': 'second'}
+    report = {'report_id': 'report', 'report_type': 'POND_PERIOD', 'expected_generation': 1,
+              'pending_update': True, 'latest_version': 1}
+    jobs, newest = {'j1': first, 'j2': second}, ['j1']
+    def one(sql, params):
+        if 'AND job_id=%s' in sql:
+            return jobs[params[1]]
+        assert 'target_generation,attempts' in sql
+        return jobs[newest[0]]
+    tx = SimpleNamespace(org='org', one=one)
+    monkeypatch.setattr(reports, 'require_any', lambda *args: None)
+    monkeypatch.setattr(reports, 'report_row', lambda *args: report)
+    assert reports.job(tx, 'j1')['status'] == ('RUNNING' if old_status == 'RUNNING' else 'PENDING')
+    frozen_failure = deepcopy(first)
+    report['expected_generation'] = 2
+    assert reports.public_report(tx, report)['update_state'] == 'FAILED'
+    assert '已被新任务接替' in reports.public_report(tx, report)['update_error']
+    newest[0] = 'j2'
+    assert reports.public_report(tx, report)['update_state'] == 'PENDING'
+    assert reports.job(tx, 'j1')['status'] == 'FAILED'
+    assert '已被新任务接替' in reports.job(tx, 'j1')['error']
+    assert '自动重试' not in reports.job(tx, 'j1')['error']
+    second.update(status='SUCCEEDED', result_version=2)
+    report.update(pending_update=False, latest_version=2)
+    assert reports.job(tx, 'j1')['status'] == 'FAILED'
+    assert reports.job(tx, 'j2')['status'] == 'SUCCEEDED'
+    current = reports.public_report(tx, report)
+    assert current['update_state'] == 'CURRENT' and current['latest_version'] == 2
+    assert current['current_job_id'] == 'j2' and current['update_error'] == ''
+    assert first == frozen_failure  # 只改读取投影，不改旧任务／报告历史。
+
+
+def test_superseded_successful_job_keeps_original_version_and_success(monkeypatch):
+    from huahai_iot_farm import quality_reports as reports
+    row = {'job_id': 'old', 'report_id': 'report', 'status': 'SUCCEEDED', 'target_generation': 1,
+           'result_version': 1, 'error': '', 'created_at': 'old', 'updated_at': 'old'}
+    tx = SimpleNamespace(org='org', one=lambda *args: row)
+    monkeypatch.setattr(reports, 'require_any', lambda *args: None)
+    monkeypatch.setattr(reports, 'report_row', lambda *args: {'expected_generation': 2})
+    value = reports.job(tx, 'old')
+    assert value['status'] == 'SUCCEEDED' and value['version'] == 1 and value['error'] == ''

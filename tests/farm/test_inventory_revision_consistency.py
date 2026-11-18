@@ -184,28 +184,36 @@ def test_issue_correction_marks_only_changed_source_identity(inventory, change):
     assert original["source_binding_revision_id"] == issued["revision_id"] and original["lot_id"] == lots[0]
 
 
-def test_changed_recipient_summary_cannot_read_other_unit_by_old_binding(inventory, request):
+@pytest.mark.parametrize("downstream", ["feed", "return"])
+def test_changed_recipient_summary_cannot_read_other_unit_by_old_binding(inventory, request, downstream):
     ids, _, base, post, _, warehouse, lots, document, _, correct = inventory
     _, owner_path, _, clients, _, _, _ = request.getfixturevalue("isolated_scene")
     other = post("/units", {"name": "更正后接收塘", "unit_type": "POND", "group_id": ids["ga"]})["unit_id"]
     document("PURCHASE", to_warehouse_id=warehouse)
     issued = document("ISSUE", from_warehouse_id=warehouse, recipient_unit_id=ids["ua"])
-    post(
-        "/production/events",
-        {
-            "event_type": "FEED",
-            "occurred_at": datetime.now(UTC).isoformat(),
-            "unit_id": ids["ua"],
-            "feeds": [
-                {
-                    "issue_line_id": issued["line_ids"][0],
-                    "source_binding_revision_id": issued["revision_id"],
-                    "lot_id": lots[0],
-                    "quantity_kg": "20",
-                }
-            ],
-        },
-    )
+    if downstream == "return":
+        document(
+            "RETURN", "20", to_warehouse_id=warehouse,
+            return_issue_line_id=issued["line_ids"][0],
+            return_issue_revision_id=issued["revision_id"],
+        )
+    else:
+        post(
+            "/production/events",
+            {
+                "event_type": "FEED",
+                "occurred_at": datetime.now(UTC).isoformat(),
+                "unit_id": ids["ua"],
+                "feeds": [
+                    {
+                        "issue_line_id": issued["line_ids"][0],
+                        "source_binding_revision_id": issued["revision_id"],
+                        "lot_id": lots[0],
+                        "quantity_kg": "20",
+                    }
+                ],
+            },
+        )
     correct(issued, recipient_unit_id=other)
     peer = clients[1]
 
@@ -239,7 +247,53 @@ def test_changed_recipient_summary_cannot_read_other_unit_by_old_binding(invento
     )
     assert visible.status_code == 200, visible.text
     summary = visible.json()["data"]["items"][0]
-    assert summary["source_binding_changed"] and Decimal(summary["used_kg"]) == 20
+    assert summary["source_binding_changed"]
+    assert Decimal(summary["used_kg" if downstream == "feed" else "returned_kg"]) == 20
+
+
+@pytest.mark.parametrize("original_recipient", ["unit", "group"])
+def test_direct_return_stays_with_frozen_issue_recipient_after_correction(inventory, original_recipient):
+    ids, client, base, post, _, warehouse, _, document, _, correct = inventory
+    other = post("/units", {"name": "更正后接收塘", "unit_type": "POND", "group_id": ids["ga"]})["unit_id"]
+    document("PURCHASE", to_warehouse_id=warehouse)
+    destination = {"recipient_unit_id": ids["ua"]} if original_recipient == "unit" else {"recipient_group_id": ids["ga"]}
+    issued = document("ISSUE", from_warehouse_id=warehouse, **destination)
+    returned = document(
+        "RETURN", "20", to_warehouse_id=warehouse,
+        return_issue_line_id=issued["line_ids"][0],
+        return_issue_revision_id=issued["revision_id"],
+    )
+    original_return = client.get(base + f"/records/{returned['record_id']}").json()["data"]
+
+    def read():
+        response = client.get(base + "/material-destination-summary", params={"issue_line_id": issued["line_ids"][0]})
+        assert response.status_code == 200, response.text
+        return response.json()["data"]["items"][0]
+
+    before = read()
+    assert Decimal(before["returned_kg"]) == 20 and Decimal(before["unused_kg"]) == 80
+    if original_recipient == "unit":
+        assert len(before["units"]) == 1 and Decimal(before["units"][0]["returned_kg"]) == 20
+    else:
+        assert before["units"] == []
+    corrected = correct(issued, recipient_group_id=None, recipient_unit_id=other)
+    state = read()
+    units = {row["unit_id"]: row for row in state["units"]}
+    assert state["source_binding_changed"]
+    assert Decimal(state["returned_kg"]) == 20 and Decimal(state["unused_kg"]) == 80
+    assert Decimal(units[other]["received_kg"]) == 100
+    assert Decimal(units[other]["returned_kg"]) == 0 and Decimal(units[other]["unused_kg"]) == 100
+    if original_recipient == "unit":
+        assert Decimal(units[ids["ua"]]["received_kg"]) == 0
+        assert Decimal(units[ids["ua"]]["returned_kg"]) == 20
+        assert Decimal(units[ids["ua"]]["unused_kg"]) == -20
+        assert sum(Decimal(row["unused_kg"]) for row in state["units"]) == Decimal(state["unused_kg"])
+        assert any(d["reason_code"] == "MATERIAL_USE_EXCEEDS_ALLOCATION" and d["resource_id"] == ids["ua"] for d in corrected["discrepancies"])
+    else:
+        assert set(units) == {other}, "组未分配退料不能变成更正后塘的退料"
+    after_return = client.get(base + f"/records/{returned['record_id']}").json()["data"]
+    assert after_return["current_revision"] == original_return["current_revision"]
+    assert after_return["inventory_lines"] == original_return["inventory_lines"]
 
 
 @pytest.mark.parametrize("kind", ["PURCHASE", "TRANSFER"])
@@ -256,3 +310,18 @@ def test_inventory_reader_cannot_use_non_issue_line_as_destination_summary(inven
         base + "/material-destination-summary", params={"issue_line_id": record["line_ids"][0]}
     )
     assert response.status_code == 404, response.text
+
+
+def test_direct_pond_return_does_not_reduce_new_groups_unallocated_feed(inventory):
+    ids, client, base, _, _, warehouse, _, document, _, correct = inventory
+    document("PURCHASE", to_warehouse_id=warehouse)
+    issue = document("ISSUE", from_warehouse_id=warehouse, recipient_unit_id=ids["ua"])
+    document("RETURN", "20", to_warehouse_id=warehouse, return_issue_line_id=issue["line_ids"][0],
+             return_issue_revision_id=issue["revision_id"])
+    correct(issue, recipient_unit_id=None, recipient_group_id=ids["ga"])
+    response = client.get(base + "/material-destination-summary", params={"issue_line_id": issue["line_ids"][0]})
+    assert response.status_code == 200, response.text
+    summary = response.json()["data"]["items"][0]
+    assert Decimal(summary["unused_kg"]) == 80
+    assert Decimal(summary["unallocated_kg"]) == 100
+    assert [(unit["unit_id"], Decimal(unit["returned_kg"])) for unit in summary["units"]] == [(ids["ua"], 20)]

@@ -35,7 +35,7 @@ def parse_pond_request(request, user_id):
     related = ()
     if head == 'gateways' and gateway:
         # 这些RPC独立核验盒子的当前归属，无需先查原技术基地目录。
-        if (len(path) == 2 and request.method == 'PATCH'
+        if ('channel-calibrations' in path or len(path) == 2 and request.method == 'PATCH'
             or len(path) == 3 and path[2] in {'configuration', 'channel-telemetry', 'runtime-status'}
             or len(path) == 4 and path[2:] == ['configuration', 'preview']):
             kind = 'UNIT'

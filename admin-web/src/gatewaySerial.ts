@@ -30,7 +30,7 @@ export class GatewaySerial {
     try { port = await api.requestPort() }
     catch (error) {
       if (error && typeof error === 'object' && 'name' in error && error.name === 'NotFoundError') {
-        throw new Error('浏览器没有返回已选串口，盒子检测尚未开始。请重新点击，在设备选择窗口中选中盒子的串口后点“连接”；若没有窗口或列表为空，请保留本次档案，先核对电脑的串口识别情况。', { cause: error })
+        throw new Error('未选择盒子串口，检测尚未开始。请重新连接并选择串口。', { cause: error })
       }
       throw error
     }

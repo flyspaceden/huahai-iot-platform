@@ -67,6 +67,23 @@ class SensorInitializationRepository:
     def options(self, unit_id, gateway_id):
         bundle = self._bundle(unit_id, gateway_id)
         value = dict(bundle["options"])
+        previous = self.archive._previous(bundle["snapshot"])
+        # Only enabled devices reserve an address, exactly as in the compiler.
+        value["buses"] = [
+            {
+                **bus,
+                "occupied_addresses": sorted(
+                    {
+                        device.modbus_address
+                        for device in previous.spec.devices
+                        if device.enabled and device.bus_id == bus["bus_id"]
+                    }
+                )
+                if previous
+                else [],
+            }
+            for bus in value["buses"]
+        ]
         value["limits"] = {
             "min_interval_seconds": self.profile.min_interval_seconds,
             "max_interval_seconds": 86400,

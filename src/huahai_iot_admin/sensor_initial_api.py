@@ -12,7 +12,12 @@ from fastapi import Query, Request
 from huahai_iot.sensor_configuration import ConfigurationError
 
 from .metadata_repository import MetadataRepositoryError
-from .sensor_initial_models import SensorInitializationConfiguration, SensorInitializationCreate
+from .sensor_initial_models import (
+    SensorInitialDiagnostics,
+    SensorInitializationConfiguration,
+    SensorInitializationCreate,
+    SensorInitialSample,
+)
 
 PREFIX = "/api/iot/admin/v1"
 FRAME_FIELDS = ("mode", "organization_id", "station_id", "unit_id", "gateway_id", "control_eligible")
@@ -120,6 +125,31 @@ def public_job(value, unit_id, gateway_id=None, initialization_id=None):
         if value.get("new_device_config") is None
         else _copy_fields(value["new_device_config"], INPUT_FIELDS)
     )
+    diagnostics = value.get("diagnostics")
+    sample = value.get("first_sample")
+    outputs = {row["channel_key"]: row for row in result["model"]["outputs"]}
+    if diagnostics is not None:
+        diagnostics = SensorInitialDiagnostics.model_validate(diagnostics)
+        keys = [row.channel_key for row in diagnostics.channels]
+        if len(keys) != len(set(keys)) or not set(keys) <= outputs.keys():
+            raise ValueError("SENSOR_INITIAL_DIAGNOSTICS_INVALID")
+        diagnostics = diagnostics.model_dump(mode="json")
+    if sample is not None:
+        sample = SensorInitialSample.model_validate(sample)
+        output = outputs.get(sample.channel_key)
+        if (
+            acceptance["state"] != "COMPLETE"
+            or not output
+            or sample.metric_code != output["metric_code"]
+            or sample.unit != output["unit"]
+            or sample.source_type != acceptance["source_type"]
+            or sample.test_only != acceptance["test_only"]
+            or sample.observed_at
+            != datetime.fromisoformat(acceptance["sample_observed_at"].replace("Z", "+00:00"))
+        ):
+            raise ValueError("SENSOR_INITIAL_SAMPLE_INVALID")
+        sample = sample.model_dump(mode="json")
+    result.update(diagnostics=diagnostics, first_sample=sample)
     return result
 
 

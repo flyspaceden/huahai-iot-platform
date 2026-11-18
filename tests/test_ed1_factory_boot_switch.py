@@ -12,13 +12,13 @@ sys.path.insert(0, str(ROOT / 'firmware/ed1_v2'))
 from config_store import ConfigStore
 
 @pytest.fixture
-def recovery(tmp_path):
+def recovery(tmp_path, frozen_ed1_launcher):
     spec = importlib.util.spec_from_file_location('factory_boot_switch', ROOT / 'scripts/ed1_v2_factory_boot_switch.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.DEVICE_ROOT = str(tmp_path)
     (tmp_path / 'ed1/state').mkdir(parents=True)
-    (tmp_path / 'main.py').write_bytes((ROOT / 'firmware/ed1_v2/main.py').read_bytes())
+    (tmp_path / 'main.py').write_bytes(frozen_ed1_launcher)
     (tmp_path / 'boot.py').write_bytes(b'# known vendor boot\n')
     module.BOOT_SHA256 = hashlib.sha256((tmp_path / 'boot.py').read_bytes()).hexdigest()
     (tmp_path / 'device_config.py').write_bytes(b'private-credentials-preserved')

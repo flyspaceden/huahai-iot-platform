@@ -1,10 +1,12 @@
+import {StrictMode} from 'react'
 import {PermissionContext} from './PermissionContext'
-import {renderPond as render,testUnit,testPondQuery} from './test/pondScope'
+import {renderPond as render,PondTestBoundary,testUnit,testPondQuery} from './test/pondScope'
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render as renderPlain, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
 import type { Station } from './types'
+import {gatewayCreateStorageKey} from './gatewayOnboardingRecovery'
 
 const { read, mutate, select, serial } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn(), select: vi.fn(), serial: { activate:vi.fn(),probe: vi.fn(), install: vi.fn(), close: vi.fn() } }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -12,6 +14,7 @@ vi.mock('./gatewaySerial', () => ({ GatewaySerial: { supported: () => true, choo
 const station = { id: 'station-1', code: 'S1', name: '甲基地',organizationId:'org-1' } as Station
 const base = {unit_id:testUnit,control_eligible:false,assignment_basis:'REGISTERED_PLAN', id: 'session-1', gateway_id: 'gw-1', station_id: 'station-1', name: '新盒子', install_position: '', phase: 'DRAFT', version: 1, error_code: null, ready_at: null }
 beforeEach(() => {
+  sessionStorage.clear()
   vi.clearAllMocks();read.mockReset();mutate.mockReset();select.mockReset();serial.activate.mockReset().mockImplementation(async(assertCurrent?:()=>void)=>{assertCurrent?.();return serial});serial.probe.mockReset();serial.close.mockReset()
   vi.stubGlobal('crypto', webcrypto)
   read.mockImplementation(async (path: string) => path.startsWith('/gateway-install') ? [{ bundle_id: 'bundle-1', version: '1.1.0' }] : [])
@@ -20,6 +23,94 @@ beforeEach(() => {
   serial.close.mockResolvedValue(undefined)
 })
 afterEach(() => vi.unstubAllGlobals())
+it('接入进度读取失败后成功刷新清除旧读错误，不误称创建结果未知', async () => {
+ let failing = true
+ read.mockImplementation(async (path: string) => {
+  if (path.startsWith('/gateway-install')) return []
+  if (failing) throw { reasonCode: 'ONBOARDING_UNAVAILABLE' }
+  return [{ ...base, initial_access: true }]
+ })
+ initialPage()
+ expect(await screen.findByText('接入进度读取失败，请刷新进度。')).toBeVisible()
+ failing = false
+ fireEvent.click(screen.getByRole('button', { name: '刷新进度' }))
+ await screen.findByRole('button', { name: '查看并继续' })
+ expect(screen.queryByText('接入进度读取失败，请刷新进度。')).not.toBeInTheDocument()
+ expect(mutate).not.toHaveBeenCalled()
+})
+it('读取错误恢复只清读取提示，不覆盖未解决的串口操作错误', async () => {
+ let failing = false
+ read.mockImplementation(async (path: string) => {
+  if (path.startsWith('/gateway-install')) return []
+  if (failing) throw { reasonCode: 'ONBOARDING_UNAVAILABLE' }
+  return path.includes('session-1?') ? { ...base, initial_access: true } : [{ ...base, initial_access: true }]
+ })
+ select.mockRejectedValueOnce(new DOMException('TEST_ONLY_SERIAL_DENIED', 'SecurityError'))
+ initialPage()
+ fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
+ fireEvent.click(screen.getByRole('button', { name: '连接并检测盒子' }))
+ await screen.findByText(/浏览器未允许访问盒子串口/)
+ failing = true
+ fireEvent.click(screen.getByRole('button', { name: '刷新进度' }))
+ await screen.findByText('接入进度读取失败，请刷新进度。')
+ failing = false
+ fireEvent.click(screen.getByRole('button', { name: '刷新进度' }))
+ await waitFor(() => expect(screen.queryByText('接入进度读取失败，请刷新进度。')).not.toBeInTheDocument())
+ expect(screen.getByText(/浏览器未允许访问盒子串口/)).toBeVisible()
+ expect(mutate).not.toHaveBeenCalled()
+})
+it('安装版本读取失败不阻止会话进度更新，已READY不再读取安装包或保留其错误',async()=>{
+ let ready=false
+ read.mockImplementation(async(path:string)=>{
+  if(path.startsWith('/gateway-install'))throw {reasonCode:'ADMIN_NETWORK_UNAVAILABLE'}
+  return [{...base,initial_access:true,phase:ready?'READY':'WAITING_DEVICE',version:ready?3:2}]
+ })
+ initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}))
+ await screen.findByText(/安装版本暂未读取/)
+ ready=true;const before=read.mock.calls.filter(([path])=>path.startsWith('/gateway-install')).length
+ fireEvent.click(screen.getByRole('button',{name:'刷新进度'}))
+ await waitFor(()=>expect(screen.getAllByText('网关已就绪').length).toBeGreaterThan(0))
+ expect(read.mock.calls.filter(([path])=>path.startsWith('/gateway-install'))).toHaveLength(before)
+ expect(screen.queryByText(/安装版本暂未读取/)).not.toBeInTheDocument()
+ expect(select).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled()
+})
+it('创建已提交但丢回执后刷新，只能明确重放本人原key，不产生第二个盒子或自动触发串口',async()=>{
+ let created:typeof base|null=null
+ const requests=new Map<string,typeof base>()
+ let lost=true
+ read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:created?[{...created,initial_access:true}]:[])
+ mutate.mockImplementation(async(_path:string,_method:string,body:Record<string,unknown>,options:{idempotencyKey:string})=>{
+  if(!requests.has(options.idempotencyKey))requests.set(options.idempotencyKey,{...base,name:String(body.name),install_position:String(body.install_position)})
+  created=requests.get(options.idempotencyKey)!
+  if(lost){lost=false;throw {reasonCode:'ADMIN_NETWORK_UNAVAILABLE'}}
+  return created
+ })
+ const page=()=>render(<PermissionContext.Provider value={createAccess}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} accountId="operator-1" onReady={vi.fn()}/></PermissionContext.Provider>)
+ const first=page();fireEvent.change(await screen.findByLabelText('网关名称'),{target:{value:'恢复同一只盒子'}})
+ fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await screen.findByRole('button',{name:'确认上次创建'})
+ expect(screen.getByLabelText('网关名称')).toBeDisabled()
+ const sent=mutate.mock.calls[0];first.unmount()
+ const second=page();expect(await screen.findByLabelText('网关名称')).toHaveValue('恢复同一只盒子')
+ expect(mutate).toHaveBeenCalledOnce();expect(screen.getByLabelText('网关名称')).toBeDisabled()
+ fireEvent.click(screen.getByRole('button',{name:'确认上次创建'}));await screen.findByRole('button',{name:'连接并检测盒子'})
+ expect(mutate.mock.calls[1]).toEqual(sent);expect(requests.size).toBe(1)
+ expect(select).not.toHaveBeenCalled();expect(serial.install).not.toHaveBeenCalled()
+ expect(sessionStorage.getItem(gatewayCreateStorageKey({accountId:'operator-1',organizationId:'org-1',stationId:'station-1',unitId:testUnit}))).toBeNull()
+ second.unmount()
+})
+it('恢复存储不可写时不发创建；损坏记录不会被清掉后另建',async()=>{
+ const set=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw new Error('blocked')})
+ const first=render(<PermissionContext.Provider value={createAccess}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} accountId="operator-1" onReady={vi.fn()}/></PermissionContext.Provider>)
+ fireEvent.change(await screen.findByLabelText('网关名称'),{target:{value:'不丢请求'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('恢复记录暂不能保存，本次未提交')
+ expect(mutate).not.toHaveBeenCalled();first.unmount();set.mockRestore()
+ const key=gatewayCreateStorageKey({accountId:'operator-1',organizationId:'org-1',stationId:'station-1',unitId:testUnit})
+ sessionStorage.setItem(key,'{')
+ render(<PermissionContext.Provider value={createAccess}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} accountId="operator-1" onReady={vi.fn()}/></PermissionContext.Provider>)
+ expect(await screen.findByText(/上次盒子创建记录无法核对/)).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'创建接入档案'})).toBeDisabled()
+ expect(mutate).not.toHaveBeenCalled();expect(sessionStorage.getItem(key)).toBe('{')
+})
 it.each([
   ['choose', 'SecurityError', 'Blocked by permissions policy', '浏览器未允许访问盒子串口', ''],
   ['activate', 'NetworkError', 'Device disappeared', '盒子连接已中断', ''],
@@ -95,12 +186,12 @@ it('只读账号不创建档案，服务未配置不显示接入成功', async (
 const createAccess={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{gateway_id}',method:'PATCH',permission_code:'gateway:update',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{gateway_id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
 function initialPage(){return render(<PermissionContext.Provider value={createAccess}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={vi.fn()}/></PermissionContext.Provider>)}
 const q=(path:string)=>new URL(path,'http://local').searchParams
-it('仅新增权限从本人新建事实完成首次probe/prepare，不预取全包、不借旧盒update',async()=>{let current:typeof base|null=null;read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install-bundles')?[{bundle_id:'bundle-1',version:'1.1.0'}]:path.startsWith('/gateway-onboardings/session-1?')?{...current!,initial_access:true}:current?[{...current,initial_access:true}]:[]);mutate.mockImplementation(async(path:string)=>{if(path==='/gateway-onboardings')current={...base};else if(path.includes('/probe?'))current={...base,phase:'DETECTED',version:2};else if(path.includes('/prepare?'))current={...base,phase:'PROVISIONING',version:3};return current});initialPage();await screen.findByRole('button',{name:'创建接入档案'});await act(async()=>{});expect(read.mock.calls.some(([path])=>path.startsWith('/gateway-install-bundles'))).toBe(false);expect(read.mock.calls.every(([path])=>q(path).get('initial')==='true')).toBe(true);fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:'本人新盒'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await screen.findByRole('button',{name:'连接并检测盒子'});await waitFor(()=>expect(read.mock.calls.some(([path])=>path.startsWith('/gateway-install-bundles'))).toBe(true));for(const[path]of read.mock.calls.filter(([path])=>path.startsWith('/gateway-install-bundles'))){expect(q(path).get('session_id')).toBe(base.id);expect(q(path).get('unit_id')).toBe(testUnit);expect(q(path).get('initial')).toBe('true')}fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await screen.findByLabelText('安装版本');fireEvent.change(screen.getByLabelText('安装版本'),{target:{value:'bundle-1'}});fireEvent.click(screen.getByRole('button',{name:'准备设备身份'}));await waitFor(()=>expect(document.querySelector('.onboarding-state')).toHaveTextContent('正在准备设备身份'));const calls=mutate.mock.calls.filter(([path])=>path.includes('/probe?')||path.includes('/prepare?'));expect(calls).toHaveLength(2);for(const[path]of calls){expect(q(path).get('initial')).toBe('true');expect(q(path).get('unit_id')).toBe(testUnit)}expect(calls[0][2].expected_version).toBe(1);expect(calls[1][2].expected_version).toBe(2);expect(calls[0][3].version).toBe(1);expect(calls[1][3].version).toBe(2);expect(mutate.mock.calls[0][2]).toMatchObject({station_id:'station-1',unit_id:testUnit});expect(mutate.mock.calls.some(([path])=>path==='/gateways'||path.includes('DEPLOY'))).toBe(false);expect(serial.install).not.toHaveBeenCalled()})
+it('仅新增权限从本人新建事实完成首次probe/prepare，不预取全包、不借旧盒update',async()=>{let current:typeof base|null=null;read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install-bundles')?[{bundle_id:'bundle-1',version:'1.1.0'}]:path.startsWith('/gateway-onboardings/session-1?')?{...current!,initial_access:true}:current?[{...current,initial_access:true}]:[]);mutate.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>{if(path==='/gateway-onboardings')current={...base,name:String(body.name),install_position:String(body.install_position)};else if(path.includes('/probe?'))current={...base,phase:'DETECTED',version:2};else if(path.includes('/prepare?'))current={...base,phase:'PROVISIONING',version:3};return current});initialPage();await screen.findByRole('button',{name:'创建接入档案'});await act(async()=>{});expect(read.mock.calls.some(([path])=>path.startsWith('/gateway-install-bundles'))).toBe(false);expect(read.mock.calls.every(([path])=>q(path).get('initial')==='true')).toBe(true);fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:'本人新盒'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await screen.findByRole('button',{name:'连接并检测盒子'});await waitFor(()=>expect(read.mock.calls.some(([path])=>path.startsWith('/gateway-install-bundles'))).toBe(true));for(const[path]of read.mock.calls.filter(([path])=>path.startsWith('/gateway-install-bundles'))){expect(q(path).get('session_id')).toBe(base.id);expect(q(path).get('unit_id')).toBe(testUnit);expect(q(path).get('initial')).toBe('true')}fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await screen.findByLabelText('安装版本');fireEvent.change(screen.getByLabelText('安装版本'),{target:{value:'bundle-1'}});fireEvent.click(screen.getByRole('button',{name:'准备设备身份'}));await waitFor(()=>expect(document.querySelector('.onboarding-state')).toHaveTextContent('正在准备设备身份'));const calls=mutate.mock.calls.filter(([path])=>path.includes('/probe?')||path.includes('/prepare?'));expect(calls).toHaveLength(2);for(const[path]of calls){expect(q(path).get('initial')).toBe('true');expect(q(path).get('unit_id')).toBe(testUnit)}expect(calls[0][2].expected_version).toBe(1);expect(calls[1][2].expected_version).toBe(2);expect(calls[0][3].version).toBe(1);expect(calls[1][3].version).toBe(2);expect(mutate.mock.calls[0][2]).toMatchObject({station_id:'station-1',unit_id:testUnit});expect(mutate.mock.calls.some(([path])=>path==='/gateways'||path.includes('DEPLOY'))).toBe(false);expect(serial.install).not.toHaveBeenCalled()})
 it('管理员重载本人初始会话也用server证明initial链，普通维护列表保留且不重复',async()=>{read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install-bundles')?[]:path.startsWith('/gateway-onboardings/session-1?')?{...base,initial_access:true}:path.includes('initial=true')?[{...base,initial_access:true}]:[base]);mutate.mockResolvedValue({...base,phase:'DETECTED',version:2});render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()}/>);expect(await screen.findAllByRole('button',{name:'查看并继续'})).toHaveLength(1);fireEvent.click(screen.getByRole('button',{name:'查看并继续'}));fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await waitFor(()=>expect(mutate).toHaveBeenCalledOnce());expect(q(mutate.mock.calls[0][0]).get('initial')).toBe('true');expect(q(mutate.mock.calls[0][0]).get('unit_id')).toBe(testUnit)})
 it('仅新增账号可读本人READY或取消历史，不能重开旧盒或进入无权采集配置',async()=>{read.mockResolvedValue([{...base,phase:'CANCELLED',initial_access:true}]);const ui=initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));expect(screen.queryByRole('button',{name:'重新开始本台接入'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'连接并检测盒子'})).not.toBeInTheDocument();ui.unmount();read.mockResolvedValue([{...base,phase:'READY',ready_at:new Date().toISOString(),initial_access:true}]);initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));expect(screen.queryByRole('link',{name:'添加传感器'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'安装并接入'})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled();expect(select).not.toHaveBeenCalled()})
 it('初始目录没有server初始证明时拒绝显示，不推断成可修改旧盒',async()=>{read.mockResolvedValue([base]);initialPage();expect(await screen.findByRole('alert')).toHaveTextContent('接入会话归属核验未通过');expect(screen.queryByRole('button',{name:'查看并继续'})).not.toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()})
 it('初始探测前重读发现READY则只读，不能停止已完成盒子的程序',async()=>{read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:path.startsWith('/gateway-onboardings/session-1?')?{...base,phase:'READY',version:2,initial_access:true}:[{...base,initial_access:true}]);initialPage();fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));fireEvent.click(screen.getByRole('button',{name:'连接并检测盒子'}));await waitFor(()=>expect(screen.getAllByText('网关已就绪').length).toBeGreaterThan(0));expect(serial.probe).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();expect(serial.close).toHaveBeenCalled()})
-it('初始新建回执未核实保留原内容和原key，不另建对象后继续硬件流程',async()=>{read.mockResolvedValue([]);mutate.mockResolvedValueOnce({...base,version:0}).mockResolvedValueOnce(base);initialPage();await screen.findByRole('button',{name:'创建接入档案'});fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:'保留原内容'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));expect(await screen.findByRole('alert')).toHaveTextContent('接入回执尚未核实');expect(screen.getByLabelText('网关名称')).toHaveValue('保留原内容');fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await screen.findByRole('button',{name:'连接并检测盒子'});expect(mutate.mock.calls[1][3]).toEqual(mutate.mock.calls[0][3]);expect(serial.probe).not.toHaveBeenCalled()})
+it('初始新建回执未核实保留原内容和原key，不另建对象后继续硬件流程',async()=>{read.mockResolvedValue([]);mutate.mockResolvedValueOnce({...base,name:'保留原内容',version:0}).mockResolvedValueOnce({...base,name:'保留原内容'});initialPage();await screen.findByRole('button',{name:'创建接入档案'});fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:'保留原内容'}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));expect(await screen.findByRole('alert')).toHaveTextContent('接入回执尚未核实');expect(screen.getByLabelText('网关名称')).toHaveValue('保留原内容');fireEvent.click(screen.getByRole('button',{name:'确认上次创建'}));await screen.findByRole('button',{name:'连接并检测盒子'});expect(mutate.mock.calls[1][3]).toEqual(mutate.mock.calls[0][3]);expect(serial.probe).not.toHaveBeenCalled()})
 it.each([false,true])('没有新增权限、维护=%s时按原管理权限看旧会话；read不授重开权限',async maintain=>{
   const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','gateway:read',...maintain?['gateway:update']:[]],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}',method:'PATCH',permission_code:'gateway:update',surface:'BACKEND'}]}
   read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:[{...base,phase:'CANCELLED'}]);mutate.mockResolvedValue(base)
@@ -119,4 +210,35 @@ it('盒子首次READY仅有gateway:create不提供新增探头入口，另有sen
   const ready=vi.fn();render(<PermissionContext.Provider value={{...access,effective_permissions:[...access.effective_permissions,'sensor:create']}}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={ready}/></PermissionContext.Provider>)
   fireEvent.click(await screen.findByRole('button',{name:'查看并继续'}));const href=screen.getByRole('link',{name:'添加传感器'}).getAttribute('href')!;const query=new URL(href,'http://local').searchParams
   expect(query.get('initial')).toBe('true');expect(query.get('organization_id')).toBe('org-1');expect(query.get('unit_id')).toBe(testUnit);expect(query.get('gateway_id')).toBe(base.gateway_id);expect(ready).not.toHaveBeenCalled()
+})
+
+it.each([0,6000])('合法会话读取延迟%s毫秒，轮询和手动刷新合并等待同一读取',async delay=>{
+ vi.useFakeTimers()
+ try{
+  const pending:Array<(v:unknown)=>void>=[];read.mockImplementation(()=>new Promise(resolve=>pending.push(resolve)))
+  initialPage();await act(async()=>{});expect(pending).toHaveLength(1)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(delay)})
+  fireEvent.click(screen.getByRole('button',{name:'刷新进度'}));expect(pending).toHaveLength(1)
+  await act(async()=>pending[0]([{...base,initial_access:true}]))
+  expect(screen.getByRole('button',{name:'查看并继续'})).toBeInTheDocument();expect(screen.queryByText('正在读取接入会话…')).not.toBeInTheDocument()
+ }finally{vi.useRealTimers()}
+})
+it('写后刷新等待正在读取的旧列表，再读取新的落账结果',async()=>{
+ initialPage();await waitFor(()=>expect(screen.queryByText('正在读取接入会话…')).not.toBeInTheDocument())
+ let finish!:(value:unknown)=>void,reads=0;read.mockImplementation(async(path:string)=>{if(path.startsWith('/gateway-install'))return [];reads++;if(reads===1)return new Promise(resolve=>{finish=resolve});return [{...base,initial_access:true}]})
+ fireEvent.click(screen.getByRole('button',{name:'刷新进度'}));await waitFor(()=>expect(finish).toBeTypeOf('function'))
+ mutate.mockResolvedValue({...base,initial_access:true});fireEvent.change(screen.getByLabelText('网关名称'),{target:{value:base.name}});fireEvent.click(screen.getByRole('button',{name:'创建接入档案'}));await waitFor(()=>expect(mutate).toHaveBeenCalledTimes(1))
+ await act(async()=>finish([]));await waitFor(()=>expect(reads).toBe(2));expect(await screen.findByRole('button',{name:'查看并继续'})).toBeInTheDocument()
+})
+
+it('严格模式旧生命周期读取晚结束，不清除新生命周期正在等待的读取',async()=>{
+ vi.useFakeTimers()
+ try{
+  const pending:Array<(v:unknown)=>void>=[];read.mockImplementation(()=>new Promise(resolve=>pending.push(resolve)))
+  renderPlain(<StrictMode><PondTestBoundary><PermissionContext.Provider value={createAccess}><GatewayOnboardingWorkspace station={station} roles={['VIEWER']} onReady={vi.fn()}/></PermissionContext.Provider></PondTestBoundary></StrictMode>);
+  await act(async()=>{});expect(pending).toHaveLength(2)
+  await act(async()=>pending[0]([]));await act(async()=>{await vi.advanceTimersByTimeAsync(6000)})
+  expect(pending).toHaveLength(2);await act(async()=>pending[1]([{...base,initial_access:true}]))
+  expect(screen.getByRole('button',{name:'查看并继续'})).toBeInTheDocument();expect(mutate).not.toHaveBeenCalled()
+ }finally{vi.useRealTimers()}
 })

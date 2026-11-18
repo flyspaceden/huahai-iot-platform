@@ -1,6 +1,7 @@
 """微信通知仅合成HTTP边界替身；不读取真实密钥、不调用微信。"""
 
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -188,3 +189,21 @@ def test_recovered_notification_opens_pond_history_instead_of_empty_active_list(
 
     provider(transport).send(openid="synthetic-openid", event=event(status="RECOVERED"))
     assert "alert_status=ALL" in calls[1]["page"]
+
+
+@pytest.mark.parametrize("status", ["ACTIVE", "RECOVERED"])
+def test_notification_link_identifies_one_event_even_if_it_recovers_after_send(status):
+    calls = []
+
+    def transport(url, body):
+        calls.append(body)
+        return {"access_token": TOKEN, "expires_in": 7200} if "stable_token" in url else {"errcode": 0}
+
+    sample = event(alert_id=str(uuid4()), status=status)
+    provider(transport).send(openid="synthetic-openid", event=sample)
+    link = urlsplit(calls[1]["page"])
+    assert link.path == "pages/aiDetection/index"
+    assert parse_qs(link.query) == {
+        "unit_id": [sample["unit_id"]], "organization_id": [sample["organization_id"]],
+        "alert_id": [sample["alert_id"]], "alert_status": ["ALL"],
+    }

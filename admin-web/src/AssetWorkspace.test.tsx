@@ -18,6 +18,18 @@ function fixture(): AdminSnapshot {
   }
 }
 const roles = ['PLATFORM_SUPER_ADMIN']
+it('批次已知品种代码显示中文，真实自定义名称、编号和编辑原值保留', () => {
+  const data = fixture()
+  data.batches = ['grass_carp', 'silver_carp', '自育 Custom-01', 'constructor'].map((species, i) => ({ id: `batch-custom-${i}`, name: `原批次-${i}`, stationCode: 'S0', species, status: '进行中', startedAt: '', source: 'MANUAL', version: 2 }))
+  render(<AssetWorkspace kind="batches" data={data} roles={roles} onRefresh={vi.fn()} />)
+  for (const label of ['草鱼', '鲢鱼', '自育 Custom-01', 'constructor', '原批次-0']) expect(screen.getByText(label)).toBeVisible()
+  expect(screen.queryByText('grass_carp')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('搜索生产批次'), { target: { value: 'batch-custom-0' } })
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+  expect(screen.getByLabelText('养殖或种植品种')).toHaveValue('grass_carp')
+  expect(data.batches[0]).toMatchObject({ id: 'batch-custom-0', species: 'grass_carp' })
+  expect(mutate).not.toHaveBeenCalled()
+})
 it('农事批次由塘期管理，即使动作权限已授予也不能从旧编辑或状态入口修改', () => {
   const data = fixture(); data.batches = [{ id: 'farm-batch', name: '草鱼农事批次', farmManaged: true, stationCode: 'S0', species: '草鱼', status: '进行中', startedAt: '', version: 2, source: 'MANUAL' }, { id: 'legacy-batch', name: '原批次', farmManaged: false, stationCode: 'S0', species: '鲈鱼', status: '计划中', startedAt: '', version: 2, source: 'MANUAL' }]
   render(<PermissionContext value={{ surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'batch:update'], route_permissions: [{ path: '/api/iot/admin/v1/batches/{id}', method: 'PATCH', permission_code: 'batch:update', surface: 'BACKEND' }] }}><AssetWorkspace kind="batches" data={data} roles={['VIEWER']} onRefresh={vi.fn()} maintenance={() => <p>旧状态维护</p>} /></PermissionContext>)
@@ -142,6 +154,7 @@ it('复制被拒绝时提供完整编号手动复制，不显示已复制', asyn
 it('新建基地通过地址与地图记录坐标，未选点不能保存', async () => {
   vi.stubGlobal('fetch',vi.fn(async (url:string) => ({ok:true,text:async()=>JSON.stringify({features:[{properties:{adcode:Number(url.split('/').at(-1)?.replace('.json','')),name:'江城区',center:[111.968909,21.859182]},geometry:{type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]]}}]})})))
   render(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('搜索基地'), { target: { value: '甲' } })
   fireEvent.click(screen.getByRole('button',{name:'新建基地'}))
   expect(screen.queryByLabelText('现场纬度')).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('基地名称'),{target:{value:'新基地'}})
@@ -156,6 +169,11 @@ it('新建基地通过地址与地图记录坐标，未选点不能保存', asyn
   fireEvent.click(screen.getByRole('button',{name:'创建档案'}))
   await waitFor(()=>expect(mutate).toHaveBeenCalledTimes(1))
   expect(mutate.mock.calls[0][2]).toMatchObject({name:'新基地',province:'广东省',city:'阳江市',district:'江城区',address_detail:'平冈农场',latitude:expect.any(Number),longitude:expect.any(Number)})
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.getByLabelText('查看范围')).toHaveValue('all')
+  expect(screen.getByLabelText('搜索基地')).toHaveValue('')
+  expect(screen.getByText('乙基地')).toBeVisible()
+  expect(screen.getByText('基地“新基地”已创建，可在列表启用后接入设备。')).toHaveAttribute('role', 'status')
 })
 
 it('地址改回原值后恢复已保存定位，改名称不清空原坐标', async () => {
@@ -178,4 +196,7 @@ it('关闭保护变化后Escape和关闭按钮都使用最新状态，不卸载�
   const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true)
   view.rerender(<AssetDialog title="保存保护" onClose={close}><button>当前操作</button></AssetDialog>)
   fireEvent.keyDown(document, { key: 'Escape' }); expect(close).toHaveBeenCalledOnce()
+})
+it('重复SN与版本冲突分开提示，保留输入供直接更正',async()=>{
+ mutate.mockRejectedValueOnce({reasonCode:'GATEWAY_SERIAL_CONFLICT'});renderPond(<AssetWorkspace kind="gateways" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()}/>);fireEvent.click(screen.getByRole('button',{name:'更正序列号'}));fireEvent.change(screen.getByLabelText('设备序列号'),{target:{value:'EXISTING-SN'}});fireEvent.click(screen.getByRole('button',{name:'保存修改'}));expect(await screen.findByRole('alert')).toHaveTextContent('该序列号已被其他盒子使用，请核对机身序列号');expect(screen.queryByText('记录已被修改，请关闭编辑并刷新后重新核对。')).not.toBeInTheDocument();expect(screen.getByLabelText('设备序列号')).toHaveValue('EXISTING-SN');expect(screen.getByLabelText('设备序列号')).toBeEnabled();expect(mutate).toHaveBeenCalledTimes(1)
 })

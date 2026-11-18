@@ -5,7 +5,7 @@ import FarmWorkspace from './FarmWorkspace'
 import type { FarmClient } from './api/farm'
 import { reportDetail, reportOptions } from './qualityReportTestFixtures'
 
-beforeEach(() => window.history.replaceState({}, '', '/'))
+beforeEach(() => { window.history.replaceState({}, '', '/'); localStorage.clear() })
 afterEach(() => vi.unstubAllGlobals())
 it('权限刷新后用户明确继续同命令；实际422归档并恢复所选塘日期原稿', async () => {
   sessionStorage.clear(); let writes = 0
@@ -167,4 +167,72 @@ it('续存冲突读取的服务器最新资料在权限刷新时清除，只保�
   fireEvent.click(await screen.findByRole('button', { name: '生成报告' })); fireEvent.change(screen.getByLabelText('生成报告塘口'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-01' } }); fireEvent.change(screen.getByLabelText('报告结束日期'), { target: { value: '2026-10-20' } }); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); await screen.findByRole('button', { name: '继续本次保存' }); act(() => window.dispatchEvent(new Event('huahai-permissions-changed')))
   await waitFor(() => expect(screen.getByRole('button', { name: '继续本次保存' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '继续本次保存' })); fireEvent.click(await screen.findByRole('button', { name: '读取最新资料' })); await screen.findByText('北京时间')
   allowed = false; act(() => window.dispatchEvent(new Event('huahai-permissions-changed'))); await waitFor(() => expect(screen.queryByText('北京时间')).not.toBeInTheDocument()); expect(screen.getByRole('button', { name: '读取最新资料' })).toBeDisabled(); expect(writes).toBe(2)
+})
+
+it('报告首次POST前保存原编号，重开后可先浏览其它报告再核对同一回执', async () => {
+  let mayGenerate = true
+  const key = 'farm:pending-report:v1:u:A'
+  const request = vi.fn(async (path: string, method = 'GET', body?: unknown) => {
+    if (path.endsWith('/quality-report-options')) return { ...reportOptions, permissions: { ...reportOptions.permissions, can_generate: mayGenerate } }
+    if (path.includes('/sync/receipts/')) return { report_id: 'report', job_id: 'job', status: 'PENDING', replayed: true }
+    if (method === 'POST') {
+      expect(JSON.parse(localStorage.getItem(key)!).body).toEqual(body)
+      throw new FarmRequestError('NETWORK_UNAVAILABLE', '请求中断')
+    }
+    if (path.endsWith('/quality-reports/report')) return reportDetail()
+    return { items: [], has_more: false, next_cursor: null }
+  })
+  const client = { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient
+  const onPendingChange = vi.fn(), props = { client, company: 'A', userId: 'u', onPendingChange, onSource: vi.fn(), view: 'reports' as const, permissions: ['reports.read', 'reports.generate'] }
+  const first = render(<QualityReportWorkspace {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: '生成报告' }))
+  fireEvent.change(screen.getByLabelText('生成报告塘口'), { target: { value: 'pond' } })
+  fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-01' } })
+  fireEvent.change(screen.getByLabelText('报告结束日期'), { target: { value: '2026-10-20' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
+  fireEvent.click(await screen.findByRole('button', { name: '稍后处理' }))
+  const original = JSON.parse(localStorage.getItem(key)!).body
+  await waitFor(() => expect(onPendingChange).toHaveBeenLastCalledWith(false))
+  fireEvent.click(screen.getByRole('button', { name: '批次报告' }))
+  await waitFor(() => expect(request.mock.calls.some(([path]) => path.includes('report_type=BATCH'))).toBe(true))
+  first.unmount()
+
+  mayGenerate = false
+  const other = render(<QualityReportWorkspace {...props} company="B" permissions={['reports.read']} />)
+  await screen.findByRole('heading', { name: '报告中心' })
+  expect(screen.queryByRole('button', { name: '处理原请求' })).not.toBeInTheDocument()
+  other.rerender(<QualityReportWorkspace {...props} permissions={['reports.read']} />)
+  fireEvent.click(await screen.findByRole('button', { name: '处理原请求' }))
+  expect(screen.getByRole('button', { name: '核对原操作结果' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '关闭编辑' }))
+  expect(await screen.findByRole('button', { name: '批次报告' })).toBeEnabled()
+  expect(JSON.parse(localStorage.getItem(key)!).body).toEqual(original)
+
+  mayGenerate = true
+  other.rerender(<QualityReportWorkspace {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: '处理原请求' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '核对原操作结果' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '核对原操作结果' }))
+  await screen.findByText('原操作已保存，请查看最新资料。')
+  expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1)
+  expect(request).toHaveBeenCalledWith('/organizations/A/sync/receipts/' + original.client_command_id, 'GET', undefined, expect.any(AbortSignal))
+  expect(localStorage.getItem(key)).toBeNull()
+})
+
+it('报告引用冻结生产版本，版本路径不匹配时不打开当前记录', async () => {
+  window.history.replaceState({}, '', '/?quality-report=report')
+  const detail = reportDetail(), id = '00000000-0000-4000-8000-000000000001', revision = '00000000-0000-4000-8000-000000000002'
+  const path = '/records/' + id + '?revision_id=' + revision
+  detail.version!.evidence = [
+    { id: 'pinned', kind: 'PRODUCTION', source_id: id, revision_id: revision, path, label: '原投喂', can_open: true },
+    { id: 'mismatch', kind: 'INVENTORY', source_id: id, revision_id: id, path, label: '原领料', can_open: true },
+  ]
+  const h = fixture(path => path.endsWith('/quality-reports/report') ? detail : undefined), onSource = vi.fn()
+  render(<QualityReportWorkspace client={h.client} company="A" userId="u" permissions={['reports.read']} view="reports" onPendingChange={vi.fn()} onSource={onSource} />)
+  const summary = await screen.findByText('资料依据'); const section = summary.closest('details')!
+  await act(async () => { section.open = true; fireEvent(section, new Event('toggle')) })
+  const buttons = screen.getAllByRole('button', { name: '查看原始依据' })
+  fireEvent.click(buttons[0]); fireEvent.click(buttons[1])
+  expect(onSource).toHaveBeenCalledExactlyOnceWith(path, '原投喂')
+  expect(await screen.findByRole('alert')).toHaveTextContent('原始依据暂不能打开')
 })

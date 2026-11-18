@@ -18,6 +18,7 @@ from .sensor_configuration import MAX_BIGINT, ConfigurationError, GatewayConfigu
 
 Token = Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")]
 Counter = Annotated[StrictInt, Field(ge=1, le=MAX_BIGINT)]
+HISTORY_WINDOW_MS = 7 * 86400000
 TOPIC = re.compile(r"huahai/v1/devices/([A-Za-z0-9_-]{1,128})/telemetry\Z")
 
 
@@ -80,8 +81,8 @@ def crc16(raw: bytes) -> bytes:
 
 
 def resolve_sample(
-    packet: V2Packet, spec: GatewayConfiguration, *, now_ms: int, history_window_ms: int = 7 * 86400000,
-    metric_catalog: MetricCatalogSnapshot | None = None,
+    packet: V2Packet, spec: GatewayConfiguration, *, now_ms: int, history_window_ms: int | None = HISTORY_WINDOW_MS,
+    metric_catalog: MetricCatalogSnapshot | None = None, preserve_invalid: bool = False,
 ) -> dict:
     """Caller must authenticate gateway and prove this revision was offered.
 
@@ -91,7 +92,9 @@ def resolve_sample(
     sample = packet.envelope.payload
     if sample.node_id != spec.node_id:
         raise ConfigurationError("V2_NODE_MISMATCH")
-    if sample.observed_at_ms > now_ms + 60000 or sample.observed_at_ms < now_ms - history_window_ms:
+    if sample.observed_at_ms > now_ms + 60000 or (
+        history_window_ms is not None and sample.observed_at_ms < now_ms - history_window_ms
+    ):
         raise ConfigurationError("V2_TIMESTAMP_OUTSIDE_WINDOW")
     matches = [
         (device, channel)
@@ -122,10 +125,13 @@ def resolve_sample(
         binding = catalog.require_binding(sample.metric_code)
     except MetricCatalogError as error:
         raise ConfigurationError(error.reason_code) from error
-    values = decode_block(device.template, block.block_id, frame[3:-2], metric_catalog=catalog)
+    values = decode_block(device.template, block.block_id, frame[3:-2], metric_catalog=catalog, check_limits=not preserve_invalid)
     value = values[channel.channel_key]
     if not math.isclose(value, sample.value, rel_tol=1e-6, abs_tol=1e-6):
         raise ConfigurationError("V2_VALUE_MISMATCH")
+    lower, upper = catalog.physical_sanity_range(output.metric_code) or (None, None)
+    outside_range = (output.reject_negative and value < 0
+                     or lower is not None and value < lower or upper is not None and value > upper)
     return {
         "asset_id": device.asset_id,
         "point_id": device.point_id,
@@ -138,7 +144,7 @@ def resolve_sample(
         "config_epoch": sample.config_epoch,
         "config_revision": sample.config_revision,
         "interval_seconds": device.interval_seconds,
-        "quality": "SUSPECT",
+        "quality": "BAD" if outside_range else "SUSPECT",
         "calibration_state": "UNVERIFIED",
         "control_eligible": False,
         **binding.freeze(),

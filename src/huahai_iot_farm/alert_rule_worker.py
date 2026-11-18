@@ -8,7 +8,7 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 from . import alert_rule_center as center
-from . import alert_weather, pond_alerts
+from . import alert_weather, nutrient_risk, pond_alerts
 from .repository import FarmError, digest, serializable
 
 
@@ -246,6 +246,9 @@ ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_
         )
         if not history.get("notify"):
             evidence["notification_suppressed_reason"] = "LATE_RECOVERED_INPUTS"
+    risk = nutrient_risk.assessment(definition)
+    if risk:
+        evidence["risk_assessment"] = risk
     event = tx.insert(
         "pond_alert_events",
         {
@@ -260,15 +263,15 @@ ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_
             "severity": definition["severity"],
             "status": "ACTIVE",
             "metric_code": first["metric_code"],
-            "metric_label": metric["label"],
+            "metric_label": risk["title"] if risk else metric["label"],
             "value": None,
-            "unit": metric["unit"],
+            "unit": "" if risk else metric["unit"],
             "threshold_text": definition["title"],
             "base_name": unit["base_name"],
             "pond_code": unit.get("code") or "",
             "pond_name": unit["name"],
             "title": title,
-            "message": title,
+            "message": title + "；" + risk["summary"] if risk else title,
             "source_type": (
                 "TEST_GENERATOR"
                 if drill is not None
@@ -277,7 +280,7 @@ ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_
                 else "DEVICE"
             ),
             "test_only": drill is not None,
-            "evidence": Jsonb(evidence),
+            "evidence": Jsonb(serializable(evidence)),
             "triggered_at": event_at,
             "observed_at": observed_at,
             "updated_at": now,
@@ -656,17 +659,6 @@ def _live_result(
     return state, result, emissions
 
 
-def _observation_selectors(leaves, source):
-    selected = set()
-    for leaf in leaves:
-        if leaf["source"] != source:
-            continue
-        selected.add((leaf["metric_code"], leaf.get("point_id", ""), leaf.get("channel_id", "")))
-        if leaf["statistic"] == "SPATIAL_DIFFERENCE":
-            selected.add((leaf["metric_code"], leaf["reference_point_id"], leaf.get("reference_channel_id", "")))
-    return tuple(sorted(selected))
-
-
 def _rule_duration(definition):
     leaves = list(center.leaves(definition["condition"]))
     duration = max((leaf.get("window_seconds", 0) for leaf in leaves), default=0)
@@ -842,7 +834,7 @@ def _evaluate(tx, *, now, drill=None, target=None, prepare=False, prepared=None)
                     input_cache[key] = drill.inputs(start, now)
                 rows.extend(input_cache[key])
             elif "WATER" in sources:
-                selectors = _observation_selectors(leaves, "WATER")
+                selectors = center.observation_selectors(leaves, "WATER")
                 metrics = tuple(sorted({item[0] for item in selectors}))
                 key = ("WATER", duration, selectors)
                 if key not in input_cache:
@@ -861,7 +853,7 @@ def _evaluate(tx, *, now, drill=None, target=None, prepare=False, prepared=None)
             if weather_allowed and "WEATHER_OBSERVED" in sources:
                 from .alert_weather_observed import observed_inputs
 
-                selectors = _observation_selectors(leaves, "WEATHER_OBSERVED")
+                selectors = center.observation_selectors(leaves, "WEATHER_OBSERVED")
                 metrics = tuple(sorted({item[0] for item in selectors}))
                 key = ("WEATHER_OBSERVED", duration, selectors)
                 if key not in input_cache:

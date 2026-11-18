@@ -3,7 +3,9 @@
 import json
 import re
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from huahai_iot.controlled_https_proxy import controlled_https_proxy_handler
 
 from .repository import FarmError
 
@@ -18,7 +20,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def _request_json(url, *, timeout):
     request = Request(url, headers={"Accept": "application/json"})
-    with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=timeout) as response:
+    with build_opener(controlled_https_proxy_handler(), _NoRedirect()).open(request, timeout=timeout) as response:
         raw = response.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("微信响应过大")

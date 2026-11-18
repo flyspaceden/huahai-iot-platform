@@ -200,7 +200,10 @@ def test_postgresql_schema_has_required_reliable_and_domain_tables() -> None:
     assert POSTGRES_SQL.count("time_source VARCHAR(24) NOT NULL") == 2
     assert "PENDING_REVIEW" in POSTGRES_SQL
     assert "'INFO', 'WARNING', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'" in POSTGRES_SQL
-    assert POSTGRES_SQL.count("registry_status\":") == 49
+    from huahai_iot.metrics import METRIC_REGISTRY
+    from scripts.register_weather_metric_catalog import WEATHER_CODES
+
+    assert POSTGRES_SQL.count('registry_status":') == len(METRIC_REGISTRY.keys() - set(WEATHER_CODES))
     assert "ON CONFLICT (code) DO NOTHING" in POSTGRES_SQL
     assert "SET valid_min = ranges.valid_min" in POSTGRES_SQL
     assert "(41206, 0.0, 1000.0)" in POSTGRES_SQL

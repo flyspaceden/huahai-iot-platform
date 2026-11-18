@@ -126,7 +126,7 @@ def parse_hourly(payload, received_at):
 
 
 def for_station(station, provider=None, coordinate_proof=None, *, horizon_hours=24):
-    from .weather import location_state
+    from .weather import location_state, position_metadata
 
     if type(horizon_hours) is not int or horizon_hours != 24:
         return empty_forecast("FORECAST_HORIZON_NOT_SUPPORTED", state="NOT_CONFIGURED")
@@ -157,7 +157,7 @@ def for_station(station, provider=None, coordinate_proof=None, *, horizon_hours=
         matches = False
     if not matches:
         return empty_forecast("COORDINATE_SYSTEM_UNCONFIRMED", state="NOT_CONFIGURED")
-    return provider.get_forecast(
+    forecast = provider.get_forecast(
         organization_id=station["organization_id"],
         station_id=station["station_id"],
         latitude=station["latitude"],
@@ -165,3 +165,4 @@ def for_station(station, provider=None, coordinate_proof=None, *, horizon_hours=
         coordinate_system=proof["coordinate_system"],
         horizon_hours=24,
     )
+    return {**forecast, **position_metadata(proof)}

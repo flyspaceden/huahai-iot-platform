@@ -8,6 +8,37 @@ const directory = { organization_id: 'A', version: 7, public_join_enabled: false
 const clientFor = (request: ReturnType<typeof vi.fn>) => ({ request, organizationPath: (company: string, path: string) => `/organizations/${company}${path}` }) as unknown as FarmClient
 const publicSwitch = () => screen.getByRole('checkbox', { name: '公开公司并接受加入申请' })
 
+it('父目录确认更新后重读新成员，不要求用户再手动读取负责人', async () => {
+  let people = [member('a', '张三')]
+  const request = vi.fn().mockImplementation(async (path: string) => path.endsWith('/reviewers') ? page([]) : page(people)), client = clientFor(request)
+  const view = render(<FarmCompanySettings userId="actor" client={client} company="A" canManageReviewers canManageDirectory={false} directoryVersion={0} />)
+  await screen.findByRole('checkbox', { name: '张三' })
+  people = [...people, member('b', '新纳入李四')]
+  view.rerender(<FarmCompanySettings userId="actor" client={client} company="A" canManageReviewers canManageDirectory={false} directoryVersion={1} />)
+  expect(await screen.findByRole('checkbox', { name: '新纳入李四' })).toBeVisible()
+})
+
+it.each([false, true])('父目录版本更新不丢负责人草稿或未知原命令，已提交=%s', async submitted => {
+  let writes = 0
+  const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: { user_ids: string[] }) => {
+    if (method === 'PUT') { if (++writes === 1 && submitted) throw new FarmRequestError('NETWORK_UNAVAILABLE', '连接中断'); return { user_ids: body!.user_ids } }
+    return path.endsWith('/reviewers') ? page([]) : page([member('a', '张三'), member('b', '李四')])
+  }), client = clientFor(request)
+  const view = render(<FarmCompanySettings userId="actor" client={client} company="A" canManageReviewers canManageDirectory={false} directoryVersion={0} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: '李四' }))
+  if (submitted) { fireEvent.click(screen.getByRole('button', { name: '保存复核负责人' })); await screen.findByRole('button', { name: '用原操作重试负责人设置' }) }
+  const reads = request.mock.calls.filter(([, method]) => method !== 'PUT').length
+  view.rerender(<FarmCompanySettings userId="actor" client={client} company="A" canManageReviewers canManageDirectory={false} directoryVersion={1} />)
+  expect(screen.getByRole('checkbox', { name: '李四' })).toBeChecked()
+  expect(request.mock.calls.filter(([, method]) => method !== 'PUT')).toHaveLength(reads)
+  if (submitted) {
+    fireEvent.click(screen.getByRole('button', { name: '用原操作重试负责人设置' }))
+    await screen.findByText('复核负责人已保存。')
+    const bodies = request.mock.calls.filter(([, method]) => method === 'PUT').map(([, , body]) => body)
+    expect(bodies[1]).toEqual(bodies[0])
+  }
+})
+
 it('无管理权限不读取任何设置，单独目录权限不读取成员或负责人', async () => {
   const request = vi.fn().mockResolvedValue(directory), client = clientFor(request)
   const view = render(<FarmCompanySettings userId="actor" client={client} company="A" canManageReviewers={false} canManageDirectory={false} />)

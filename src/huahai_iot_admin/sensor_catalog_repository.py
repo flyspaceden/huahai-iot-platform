@@ -129,6 +129,15 @@ class SensorTemplateCatalogRepository:
             organization_id=org,
         )
 
+    def list_summary(self, organization_id: UUID | str) -> object:
+        org = self._uuid(organization_id, reason_code="ORGANIZATION_ID_INVALID")
+        return self._call(
+            "sensor.read",
+            "SELECT admin_rpc.sensor_template_catalog_summary(%s::uuid)",
+            (org,),
+            organization_id=org,
+        )
+
     def get_draft(self, draft_id: UUID | str) -> object:
         identifier = self._uuid(draft_id, reason_code="DRAFT_ID_INVALID")
         return self._call(

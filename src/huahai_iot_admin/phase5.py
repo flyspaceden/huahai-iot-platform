@@ -436,13 +436,16 @@ def install_phase5_routes(
             raise api_error(500, "INTERNAL_ERROR", "The correction scope is invalid.")
         return item, station
 
+    def visible_station(request: Request, principal: Any, station_id: str) -> StationRecord:
+        station = repo.get_station(station_id)
+        if station is None:
+            raise api_error(404, "RESOURCE_NOT_FOUND", "The station was not found.")
+        require_station_scope(request, principal, station)
+        return station
+
     def visible_station_ids(request: Request, principal: Any, station_id: str | None) -> frozenset[str]:
         if station_id is not None:
-            station = repo.get_station(station_id)
-            if station is None:
-                raise api_error(404, "RESOURCE_NOT_FOUND", "The station was not found.")
-            require_station_scope(request, principal, station)
-            return frozenset({station.station_id})
+            return frozenset({visible_station(request, principal, station_id).station_id})
         return frozenset(
             station.station_id
             for station in repo.list_stations()
@@ -484,15 +487,13 @@ def install_phase5_routes(
 
         if station_id is None or unit_id is None:
             raise api_error(422, "POND_REQUIRED", "请先选择基地和塘口。")
-        visible_station_ids(request, principal, station_id)
-        station = repo.get_station(station_id)
-        if station is None:
-            raise api_error(404, "RESOURCE_NOT_FOUND", "资源不存在或当前不可访问。")
+        def load():
+            station = visible_station(request, principal, station_id)
+            operation = channels if catalog else read
+            return operation(farm_service, principal.user, station, str(unit_id), **parameters)
+
         try:
-            return await asyncio.to_thread(
-                channels if catalog else read,
-                farm_service, principal.user, station, str(unit_id), **parameters,
-            )
+            return await asyncio.to_thread(load)
         except FarmError as error:
             raise api_error(error.status, error.code, error.message) from error
 
@@ -582,27 +583,34 @@ def install_phase5_routes(
             raise api_error(422, "TELEMETRY_QUERY_INVALID", "Select a gateway and channel together.")
         if gateway_id is not None and station_id is None:
             raise api_error(422, "TELEMETRY_QUERY_INVALID", "Select the channel's station.")
-        operation = repo.query_telemetry_series
-        extra = {}
-        if gateway_id is not None and farm_service is None:
-            operation = getattr(repo, "query_channel_telemetry_series", None)
-            if not callable(operation):
-                raise api_error(503, "TELEMETRY_READ_UNAVAILABLE", "Channel history is unavailable.")
-            extra = {"gateway_id": str(gateway_id), "channel_id": channel_id}
-        values = await read_pond(
-            request, principal, station_id, unit_id, latest=False, metric=metric_code,
-            since=time_from, until=time_to, gateway=str(gateway_id) if gateway_id else None,
-            channel=channel_id, point=str(point_id) if point_id else None,
-            physical=str(physical_asset_id) if physical_asset_id else None,
-            asset=asset_id, output_unit=output_unit, unregistered_source=unregistered_source,
-        ) if farm_service is not None else await read_telemetry(
-            operation,
-            station_ids=visible_station_ids(request, principal, station_id),
-            metric_code=metric_code,
-            time_from=time_from,
-            time_to=time_to,
-            **extra,
-        )
+        if farm_service is not None:
+            after = decode_cursor(cursor)
+            if "\x00" in after:
+                raise api_error(422, "CURSOR_INVALID", "分页位置无效，请重新查询。")
+            values = await read_pond(
+                request, principal, station_id, unit_id, latest=False, metric=metric_code,
+                since=time_from, until=time_to, gateway=str(gateway_id) if gateway_id else None,
+                channel=channel_id, point=str(point_id) if point_id else None,
+                physical=str(physical_asset_id) if physical_asset_id else None,
+                asset=asset_id, output_unit=output_unit, unregistered_source=unregistered_source,
+                after=after, limit=limit,
+            )
+        else:
+            operation = repo.query_telemetry_series
+            extra = {}
+            if gateway_id is not None:
+                operation = getattr(repo, "query_channel_telemetry_series", None)
+                if not callable(operation):
+                    raise api_error(503, "TELEMETRY_READ_UNAVAILABLE", "Channel history is unavailable.")
+                extra = {"gateway_id": str(gateway_id), "channel_id": channel_id}
+            values = await read_telemetry(
+                operation,
+                station_ids=visible_station_ids(request, principal, station_id),
+                metric_code=metric_code,
+                time_from=time_from,
+                time_to=time_to,
+                **extra,
+            )
         return page(
             request,
             values,
@@ -613,7 +621,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/telemetry-corrections")
-    async def list_corrections(
+    def list_corrections(
         request: Request,
         principal=authenticated_dependency,
         station_id: Annotated[str | None, Query(max_length=128)] = None,
@@ -649,7 +657,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/telemetry-corrections/{{correction_id}}")
-    async def correction_detail(correction_id: str, request: Request, principal=authenticated_dependency):
+    def correction_detail(correction_id: str, request: Request, principal=authenticated_dependency):
         item, station = correction_scope(correction_id)
         require_station_scope(request, principal, station)
         return resource(request, _correction_json(item), status_code=200, version=item.version)
@@ -819,7 +827,7 @@ def install_phase5_routes(
         return resource(request, _correction_json(item), status_code=201, version=item.version)
 
     @app.get(f"{API_PREFIX}/metrics/{{code}}/versions")
-    async def list_metric_versions(
+    def list_metric_versions(
         code: int,
         request: Request,
         _principal=authenticated_dependency,
@@ -839,7 +847,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/metric-change-requests")
-    async def list_metric_requests(
+    def list_metric_requests(
         request: Request,
         _principal=authenticated_dependency,
         status: Annotated[ChangeRequestStatus | None, Query()] = None,
@@ -862,7 +870,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/metric-change-requests/{{request_id}}")
-    async def metric_request_detail(request_id: str, request: Request, _principal=authenticated_dependency):
+    def metric_request_detail(request_id: str, request: Request, _principal=authenticated_dependency):
         item = repo.get_metric_change_request(request_id)
         if item is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The request was not found.")
@@ -1097,7 +1105,7 @@ def install_phase5_routes(
         return resource(request, _job_json(job), status_code=202, version=job.version)
 
     @app.get(f"{API_PREFIX}/system/jobs")
-    async def list_jobs(
+    def list_jobs(
         request: Request,
         principal=authenticated_dependency,
         status: Annotated[AdminJobStatus | None, Query()] = None,
@@ -1131,7 +1139,7 @@ def install_phase5_routes(
         )
 
     @app.get(f"{API_PREFIX}/system/jobs/{{job_id}}")
-    async def job_detail(job_id: str, request: Request, principal=authenticated_dependency):
+    def job_detail(job_id: str, request: Request, principal=authenticated_dependency):
         require_roles(
             request,
             principal,

@@ -4,7 +4,7 @@ import time
 
 import psycopg
 import pytest
-from test_mqtt_admin_postgres import db  # noqa: F401
+from test_mqtt_admin_postgres import mqtt_admin_db as db, mqtt_legacy_db  # noqa: F401
 from test_mqtt_device_execution import enrolled
 
 from huahai_iot.mqtt_storage import PostgresMQTTStore, MQTTStoreRejected, FrozenMQTTBindingResolver

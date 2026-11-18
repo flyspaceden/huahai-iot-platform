@@ -110,7 +110,18 @@ def test_acl_failure_restores_only_added_permissions_and_drift_is_rejected():
 def test_upload_body_exception_is_exact_in_both_hops():
     for name in ("edge", "relay"):
         text = (ROOT / f"deploy/nginx-admin-{name}-vhost.conf.example").read_text()
-        assert text.count("client_max_body_size 12m;") == 1
+        large_upload_routes = []
+        location = None
+        for line in map(str.strip, text.splitlines()):
+            if line.startswith("location ") and line.endswith(" {"):
+                location = line.removesuffix(" {")
+            elif line == "client_max_body_size 12m;":
+                large_upload_routes.append(location)
+        assert sorted(large_upload_routes) == sorted([
+            "location = /api/iot/admin/v1/sensor-documents",
+            'location ~ "^/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}$"',
+            'location ~ "^/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibrations$"',
+        ])
         start = text.index("location = /api/iot/admin/v1/sensor-documents {")
         end = text.index("location ^~ /api/iot/admin/v1/", start)
         assert "client_max_body_size 12m;" in text[start:end]

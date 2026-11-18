@@ -13,11 +13,11 @@ const labels: Record<string, string> = { ENROLL: '申请接入', ROTATE: '申请
 const label = (value: string) => ({ APPROVED: '等待配置', APPLYING: '配置中', FAILED: '配置失败', CANCELLED: '已取消', NOT_ENROLLED: '未登记 MQTT', NOT_CONFIGURED: '尚未配置' }[value] ?? labels[value] ?? '待核验')
 const migrationLabel = (record: RequestRecord) => record.maintenance_required ? '需要先升级或现场维护，原凭证未更换' : ({ PREPARING: '准备新凭证，保留原凭证', WAITING_DEVICE: '等待设备保存并验证新凭证', DEVICE_CONFIRMED: '设备已确认，等待服务端切换', COMMITTED: '新凭证已生效，正在停用旧凭证', COMPLETE: '设备迁移完成，旧凭证已停用', EXPIRED: '迁移窗口已结束，原凭证保持原到期时间' }[record.migration_phase ?? ''] ?? label(record.status))
 const time = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }) : '尚未获取'
-function errorMessage(reason: unknown) {
+function errorMessage(reason: unknown, fallback = '请求未确认成功，请检查网络后重试。相同内容重试不会重复创建申请。') {
   const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
   if (/POND|COLLECTION_TARGET/.test(code))return pondContextError(reason)
   if (code.startsWith('AUTH_SESSION_')) window.dispatchEvent(new Event('huahai-admin-session-ended'))
-  return ({ MQTT_ADMIN_DISABLED: 'MQTT 管理模块尚未配置，请联系管理员。', MQTT_REQUEST_PENDING: '此网关已有待处理申请，可能正在等待审批或执行配置，请刷新查看进度。', MQTT_REVIEW_FORBIDDEN: '不能审批自己的申请或取消他人的申请，请核对申请人与当前账号。', MQTT_GATEWAY_BINDING_FROZEN: '网关归属已冻结，不能通过此申请改变绑定，请联系管理员核验。', MQTT_REQUEST_IMMUTABLE: '申请已进入不可变更的状态，不能继续审批或取消，请刷新查看结果。', VERSION_PRECONDITION_REQUIRED: '缺少操作所需的版本信息，请刷新后重新核对。', MQTT_SOURCE_POLICY_FORBIDDEN: '当前只允许隔离联调基地申请 MQTT。', MQTT_ACTION_UNAVAILABLE: '当前身份状态不支持该操作，请刷新核对。', IDEMPOTENCY_CONFLICT: '请求内容已变化，请核对后重新申请。', ADMIN_CAPABILITY_DISABLED: 'MQTT 管理模块尚未配置，请联系管理员。', ROLE_FORBIDDEN: '当前账号没有执行此操作的权限。', SCOPE_FORBIDDEN: '当前基地不在授权范围内。', VERSION_CONFLICT: '设备版本已变化，请刷新后重新核对。' }[code] ?? '请求未确认成功，请检查网络后重试。相同内容重试不会重复创建申请。')
+  return ({ MQTT_ADMIN_DISABLED: 'MQTT 管理模块尚未配置，请联系管理员。', MQTT_REQUEST_PENDING: '此网关已有待处理申请，可能正在等待审批或执行配置，请刷新查看进度。', MQTT_REVIEW_FORBIDDEN: '不能审批自己的申请或取消他人的申请，请核对申请人与当前账号。', MQTT_GATEWAY_BINDING_FROZEN: '网关归属已冻结，不能通过此申请改变绑定，请联系管理员核验。', MQTT_REQUEST_IMMUTABLE: '申请已进入不可变更的状态，不能继续审批或取消，请刷新查看结果。', VERSION_PRECONDITION_REQUIRED: '缺少操作所需的版本信息，请刷新后重新核对。', MQTT_SOURCE_POLICY_FORBIDDEN: '当前只允许隔离联调基地申请 MQTT。', MQTT_ACTION_UNAVAILABLE: '当前身份状态不支持该操作，请刷新核对。', IDEMPOTENCY_CONFLICT: '请求内容已变化，请核对后重新申请。', ADMIN_CAPABILITY_DISABLED: 'MQTT 管理模块尚未配置，请联系管理员。', ROLE_FORBIDDEN: '当前账号没有执行此操作的权限。', SCOPE_FORBIDDEN: '当前基地不在授权范围内。', VERSION_CONFLICT: '设备版本已变化，请刷新后重新核对。' }[code] ?? fallback)
 }
 
 export default function MqttWorkspace({ station, gateways, roles }: { station?: Station; gateways: Gateway[]; roles: string[] }) {
@@ -40,23 +40,30 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
   const alive = useRef(true), serial = useRef(0), submitting = useRef(false)
   const retry = useRef<{ content: string; key: string } | null>(null)
   const requestRetries = useRef(new Map<string, string>())
+  const readAbort = useRef<AbortController | null>(null)
   const available = gateways.filter(g => g.id && g.stationId === station?.id)
+  const availableKey = available.map(g=>g.id).sort().join(':')
   const identity = data?.identities.find(i => i.gateway_id === gatewayId)
   const enrolled = Boolean(identity && identity.credential_version > 0)
   const permission = usePermissionCheck()
   const allowed = pondApi.context?.canWrite===true && adminApi.mode === 'api' && data?.actions.request === true && permission('/mqtt/requests', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   async function load() {
+    readAbort.current?.abort()
     const request = ++serial.current
-    if (!station?.id || adminApi.mode !== 'api') { setLoading(false); return }
+    if (!station?.id || adminApi.mode !== 'api' || pondApi.context?.gatewaysLoading) {
+      setLoading(Boolean(pondApi.context?.gatewaysLoading)); setError(''); setData(null); return
+    }
+    const controller = new AbortController(); readAbort.current = controller
     setLoading(true); setError(''); setData(null)
     try {
-      const result = await pondApi.read<Snapshot>(`/mqtt/stations/${encodeURIComponent(station.id)}`)
+      const result = await pondApi.read<Snapshot>(`/mqtt/stations/${encodeURIComponent(station.id)}`, controller.signal)
+      if (controller.signal.aborted || !alive.current || request !== serial.current) return
       if (!result || result.unit_id!==pondApi.context?.unit?.unit_id || !Array.isArray(result.identities) || !Array.isArray(result.requests) || typeof result.actions?.request !== 'boolean' || result.identities.some(row=>!available.some(g=>g.id===row.gateway_id)) || result.requests.some(row=>typeof row.id!=='string'||!row.id||typeof row.gateway_id!=='string'||!row.gateway_id)) throw new Error('INVALID_RESPONSE')
       if (alive.current && request === serial.current) setData(result)
-    } catch (e) { if (alive.current && request === serial.current) setError(errorMessage(e)) }
-    finally { if (alive.current && request === serial.current) setLoading(false) }
+    } catch (e) { if (!controller.signal.aborted && alive.current && request === serial.current) setError(errorMessage(e, '暂时无法读取接入记录，请刷新重试。')) }
+    finally { if (!controller.signal.aborted && alive.current && request === serial.current) setLoading(false) }
   }
-  useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; serial.current++ } }, [])
+  useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; serial.current++; readAbort.current?.abort() } }, [station?.id, availableKey, pondApi.context?.gatewaysLoading])
   const currentRequest = data?.requests.find(r => r.id === selectedRequest?.id)
   const currentGateway=(r:RequestRecord)=>available.some(g=>g.id===r.gateway_id)
   const requestGatewayName=(r:RequestRecord)=>available.find(g=>g.id===r.gateway_id)?.name??'历史盒子 · '+r.gateway_id.slice(-8)
@@ -108,7 +115,7 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
     {data && <>
       {data.direct_management && <p className="mqtt-notice">直接管理已启用：提交接入或凭证操作后由系统执行，无需第二人审批。未标定数据可以采集，质量标为待核验，不自动启用设备控制。</p>}
       <p className="mqtt-notice">{data.deployment_ready && data.endpoint ? `接收地址：${data.endpoint.host}，端口：${data.endpoint.port}，必须使用加密连接。` : '消息接收服务尚未发布。现在只能准备接入申请，提交不代表设备已启用或已联网。'}</p>
-      <p>服务器同步状态、设备确认、收到采样和成功入库分别显示。设备迁移完成后才会停用旧凭证。时间均为北京时间（UTC+8）。</p>
+      <p>服务器同步状态、设备确认、收到采样和成功入库分别显示。设备迁移完成后才会停用旧凭证。</p>
       <div className="mqtt-table"><table><thead><tr><th>网关 / 节点</th><th>凭证状态</th><th>服务器同步状态</th><th>版本 / 到期时间</th><th>最后收到采样</th><th>最后成功入库</th></tr></thead><tbody>{data.identities.map(i => <tr key={i.gateway_id}><td>{i.gateway_code}<small>{i.node_id}</small></td><td>{i.can_renew === true ? '已到期，可申请续期' : label(i.status)}</td><td>{i.sync_status === 'SYNCED' ? '服务器已同步' : label(i.sync_status)}{i.last_sync_error && <small>同步异常，请联系管理员核验。</small>}</td><td>{i.credential_version}<small>{time(i.expires_at)}</small></td><td>{time(i.latest_received_at)}</td><td>{time(i.latest_stored_at)}</td></tr>)}</tbody></table></div>
       {!data.identities.length && <p>该塘尚无 MQTT 接入身份。</p>}
       {allowed ? <form className="mqtt-form" onSubmit={submit}><h2>提交接入申请</h2><fieldset disabled={busy}><label>选择网关<select required value={gatewayId} onChange={e => { setGatewayId(e.target.value); setAction('ENROLL') }}><option value="">请选择当前塘口的网关</option>{available.map(g => <option key={g.id} value={g.id}>{g.name}（{g.code}）</option>)}</select></label><label>申请操作<select value={action} onChange={e => setAction(e.target.value as Action)}><option value="ENROLL" disabled={enrolled}>申请接入</option><option value="ROTATE" disabled={!enrolled || (identity?.status === 'REVOKED' && identity.can_renew !== true)}>{identity?.can_renew === true ? '申请到期续期' : '申请轮换凭证'}</option><option value="REVOKE" disabled={!enrolled || (identity?.status === 'REVOKED' && identity.can_renew !== true)}>申请撤销接入</option></select></label><label className="mqtt-reason">申请原因<textarea required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} placeholder="说明设备用途或变更原因" /></label></fieldset>{!available.length && <p>当前塘口没有可关联的网关，请先在网关页面建档。</p>}{action === 'ROTATE' && <p className="mqtt-notice">新凭证需经受控交付由设备保存并验证。旧程序须先升级或现场维护；增加探头只需更新采集配置。</p>}{action === 'REVOKE' && <p className="mqtt-notice">撤销生效后，该接入身份将无法继续上传。提交前请核对设备。</p>}<button className="primary" disabled={busy || loading || !available.some(g => g.id === gatewayId) || !reason.trim()}>{busy ? '正在提交…' : '提交申请'}</button></form> : <p>当前账号只能查看接入记录，不能提交申请。</p>}

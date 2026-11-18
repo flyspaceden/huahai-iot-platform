@@ -12,7 +12,7 @@ from .database import TDengineRestWriter, TDengineWriteError, _sql_literal
 from .metric_catalog import MetricCatalogError
 from .mqtt_admission import AdmissionRejected, AdmissionSnapshot, resolve_source
 from .mqtt_storage import MQTTStoreRejected, PostgresMQTTStore
-from .mqtt_v2 import parse_v2, resolve_sample
+from .mqtt_v2 import HISTORY_WINDOW_MS, parse_v2, resolve_sample
 from .sensor_configuration import ConfigurationError, GatewayConfiguration
 
 _COLLECTION_ARGUMENT_TYPES = "2950 20 20 25 25 25 20 1184 23"  # PostgreSQL 内建类型 OID。
@@ -333,6 +333,58 @@ class ChannelMQTTStore(PostgresMQTTStore):
         except AdmissionRejected as error:
             raise MQTTStoreRejected("SOURCE_ADMISSION_DENIED") from error
 
+    @staticmethod
+    def _channel_calibration(cursor, gateway, frozen, attribution):
+        if attribution and attribution.get("resolution_state") == "RESOLVED" and frozen.get("channel_id"):
+            cursor.execute("SELECT to_regclass('iot.channel_calibrations')")
+            if cursor.fetchone()[0]:
+                observed = datetime.fromtimestamp(frozen["observed_at_ms"] / 1000, UTC)
+                cursor.execute(
+                    """SELECT calibration_id::text,version,outcome,performed_at,due_at,
+                    binding=(iot.channel_calibration_binding(%s::jsonb)||jsonb_build_object('binding_revision',%s::bigint)) AND metric_code=%s AS matches
+                    FROM iot.channel_calibrations WHERE gateway_id=%s AND channel_id=%s AND created_at<=%s
+                    ORDER BY version DESC LIMIT 1""",
+                    (json.dumps(attribution), frozen.get("binding_revision"), frozen["metric_code"], gateway, frozen["channel_id"], observed),
+                )
+                latest = cursor.fetchone()
+                if latest is not None:
+                    if latest[2] == "PASS" and latest[3] <= observed and (latest[4] is None or latest[4] > observed) and latest[5]:
+                        return {"state": "VERIFIED", "id": latest[0], "version": "通道校准第" + str(latest[1]) + "版"}
+                    if latest[5] and latest[3] <= observed and latest[2] == "FAIL":
+                        return {"state": "REJECTED"}
+                    return None
+        # 标定审批记录必须指向实际通道及安装位置；型号、地址或同指标不能代替实物证明。
+        fields = ("channel_instance_id", "deployment_period_id", "installation_period_id")
+        if (
+            not attribution
+            or attribution["resolution_state"] != "RESOLVED"
+            or attribution.get("basis") == "REGISTERED_PLAN"
+            or not all(attribution.get(field) for field in fields)
+        ):
+            return None
+        cursor.execute("SELECT to_regclass('iot.sensor_calibration_evidence')")
+        if not cursor.fetchone()[0]:
+            return None
+        observed = datetime.fromtimestamp(frozen["observed_at_ms"] / 1000, UTC)
+        cursor.execute(
+            """SELECT c.calibration_id::text,c.version_label FROM iot.sensor_calibrations c
+            JOIN iot.sensors s USING(sensor_id)
+            JOIN iot.sensor_calibration_evidence e ON e.request_id=c.change_request_id
+              AND e.sha256=c.evidence_hash AND e.binding=c.parameters->'v2_binding'
+            WHERE s.gateway_id=%s AND s.metric_code=%s
+              AND c.calibration_purpose='SENSOR_MEASUREMENT' AND c.quality_status='VERIFIED'
+              AND c.source_type IN ('LAB','MANUAL') AND c.change_request_id IS NOT NULL
+              AND c.revoked_at IS NULL AND c.created_at<=%s AND c.valid_from<=%s AND c.due_at>%s
+              AND c.parameters->'v2_binding'=%s::jsonb
+            LIMIT 2 FOR SHARE OF s,c""",
+            (gateway, frozen["metric_code"], observed, observed, observed,
+             json.dumps({field: attribution[field] for field in fields})),
+        )
+        rows = cursor.fetchall()
+        if len(rows) == 1:
+            return {"state": "VERIFIED", "id": rows[0][0], "version": rows[0][1]}
+        return {"state": "CONFLICT"} if rows else None
+
     def accept_raw(self, topic, raw):
         packet = parse_v2(topic, raw)
         sample = packet.envelope.payload
@@ -343,7 +395,7 @@ class ChannelMQTTStore(PostgresMQTTStore):
             gateway, station, source = self._source(cursor, sample.node_id)
             # A revoked credential never succeeds by replaying an old message.
             cursor.execute(
-                "SELECT event_id::text,payload_hash,state FROM iot.channel_ingest "
+                "SELECT event_id::text,payload_hash,state,frozen->>'archive_reason' FROM iot.channel_ingest "
                 "WHERE gateway_id=%s AND message_id=%s",
                 (gateway, packet.envelope.message_id),
             )
@@ -351,11 +403,13 @@ class ChannelMQTTStore(PostgresMQTTStore):
             if existing:
                 if existing[1] != packet.payload_hash:
                     raise MQTTStoreRejected("MESSAGE_ID_CONFLICT")
+                if existing[2] == "DEAD" and existing[3] == "OFFLINE_WINDOW_EXPIRED":
+                    return self._channel_receipt(
+                        cursor, existing[0], sample.node_id, packet.envelope.message_id,
+                        "ARCHIVED", observed_at_ms=sample.observed_at_ms,
+                    )
                 return self._channel_receipt(
-                    cursor,
-                    existing[0],
-                    sample.node_id,
-                    packet.envelope.message_id,
+                    cursor, existing[0], sample.node_id, packet.envelope.message_id,
                     "STORED" if existing[2] == "STORED" else "QUEUED",
                 )
             cursor.execute(
@@ -381,13 +435,17 @@ class ChannelMQTTStore(PostgresMQTTStore):
             body.pop("schema")
             body.pop("revision")
             catalog = self._catalog(cursor)
+            now_ms = int(datetime.now(UTC).timestamp() * 1000)
+            archived = sample.observed_at_ms < now_ms - HISTORY_WINDOW_MS
             try:
                 frozen = resolve_sample(
                     packet,
                     GatewayConfiguration.model_validate(body, context={"metric_catalog": catalog,
                                                                       "catalog_archive": True}),
-                    now_ms=int(datetime.now(UTC).timestamp() * 1000),
+                    now_ms=now_ms,
+                    history_window_ms=None,
                     metric_catalog=catalog,
+                    preserve_invalid=True,
                 )
                 binding = catalog.require_binding(sample.metric_code, source_type=source)
             except ConfigurationError as error:
@@ -420,14 +478,31 @@ class ChannelMQTTStore(PostgresMQTTStore):
                 raw_frame_hex=sample.raw_frame_hex,
                 message_id=packet.envelope.message_id,
             )
-            attribution = collection_provenance(
-                cursor, gateway=gateway, station=station, packet=packet, frozen=frozen, config_hash=version[1]
-            )
-            if attribution is not None:
-                frozen["collection_provenance"] = attribution
+            if archived:
+                # 只归档已验身份、配置与原始帧的过期证据，跳过实时与时序入库。
+                frozen["archive_reason"] = "OFFLINE_WINDOW_EXPIRED"
+            else:
+                attribution = collection_provenance(
+                    cursor, gateway=gateway, station=station, packet=packet, frozen=frozen, config_hash=version[1]
+                )
+                if attribution is not None:
+                    frozen["collection_provenance"] = attribution
+                if source == "DEVICE" and metric[1] == "ACTIVE" and frozen["quality"] != "BAD":
+                    # 自动检查只证明报文、换算和物理范围可用，保留人工校准的独立来源。
+                    if attribution is None or attribution.get("resolution_state") == "RESOLVED":
+                        frozen.update(quality="GOOD", calibration_state="AUTO_CHECKED")
+                    calibration = self._channel_calibration(cursor, gateway, frozen, attribution)
+                    if calibration is not None:
+                        if calibration["state"] == "VERIFIED":
+                            frozen.update(quality="GOOD", calibration_state="VERIFIED",
+                                          calibration_id=calibration["id"], calibration_version=calibration["version"])
+                        else:
+                            frozen.update(quality="SUSPECT", calibration_state=calibration["state"])
             stream = hashlib.sha256(
                 f"{gateway}:{sample.channel_id}:{sample.binding_revision}".encode()
             ).hexdigest()
+            if archived:
+                stream = hashlib.sha256(("offline-archive:" + stream).encode()).hexdigest()
             cursor.execute(
                 """INSERT INTO iot.channel_stream_clock(stream_key,last_storage_ts_ms) VALUES(%s,%s)
               ON CONFLICT(stream_key) DO UPDATE SET last_storage_ts_ms=
@@ -438,8 +513,8 @@ class ChannelMQTTStore(PostgresMQTTStore):
             storage_ts = cursor.fetchone()[0]
             cursor.execute(
                 """INSERT INTO iot.channel_ingest(gateway_id,station_id,message_id,payload_hash,
-              canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms)
-              VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s) RETURNING event_id::text""",
+              canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state)
+              VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s) RETURNING event_id::text""",
                 (
                     gateway,
                     station,
@@ -450,15 +525,19 @@ class ChannelMQTTStore(PostgresMQTTStore):
                     stream,
                     storage_ts,
                     sample.observed_at_ms,
+                    "DEAD" if archived else "QUEUED",
                 ),
             )
             return self._channel_receipt(
-                cursor, cursor.fetchone()[0], sample.node_id, packet.envelope.message_id, "QUEUED"
+                cursor, cursor.fetchone()[0], sample.node_id, packet.envelope.message_id,
+                "ARCHIVED" if archived else "QUEUED", observed_at_ms=sample.observed_at_ms if archived else None,
             )
 
     @staticmethod
-    def _channel_receipt(cursor, event_id, node, message_id, status):
+    def _channel_receipt(cursor, event_id, node, message_id, status, *, observed_at_ms=None):
         payload = {"message_id": message_id, "status": status, "trace_id": event_id}
+        if status == "ARCHIVED":
+            payload.update(reason_code="OFFLINE_WINDOW_EXPIRED", observed_at_ms=observed_at_ms)
         cursor.execute(
             """INSERT INTO iot.channel_receipts(event_id,topic,payload) VALUES(%s,%s,%s::jsonb)
           ON CONFLICT(event_id) DO UPDATE SET payload=EXCLUDED.payload,sent_at=NULL,

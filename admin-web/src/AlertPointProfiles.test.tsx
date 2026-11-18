@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AlertPointProfiles from './AlertPointProfiles'
+import { AdminRequestError } from './api/http'
 import { FarmRequestError, type FarmClient } from './api/farm'
 const options = { unit_options: [{ unit_id: 'pond-a', station_id: 'base', code: '34', name: '34号塘', base_name: '一基地' }], permissions: { can_read: true, can_configure: true } }
 const point = { point_id: 'point-a', name: '水质测点', metric_codes: [41206], attribution_state: 'RESOLVED', version: 0, current_profile: null }
@@ -22,3 +23,33 @@ it.each(['CONFLICT', 'NOT_CURRENT'])('历史测点%s在缺时区时仍能查看�
 it.each(['high-depth', 'fraction-depth', 'microseconds'])('精确回执拒绝%s差异并保留原键待确认', async kind => { const change = { unit_id: 'pond-a', point_id: 'point-a', change_id: 'history-a', version: 2, operation: 'CREATE', actual_at: '2026-10-20T01:30:13.123456Z', depth_m: kind === 'high-depth' ? '999999999999999999' : '0.123456789012' }, content = { ...directory, points: [{ ...point, version: 4, current_profile: change }], changes: [change] }; const request = vi.fn(async (path: string, method = 'GET', body?: Record<string, unknown>) => path.endsWith('/alert-point-options') ? options : path.endsWith('/versions') ? { point_id: 'point-a', version: 4, items: [change] } : method === 'POST' ? { unit_id: 'pond-a', point_id: 'point-a', version: 5, change: { ...body, unit_id: 'pond-a', version: 3, ...(kind === 'microseconds' ? { actual_at: '2026-10-20T01:30:13.123999Z' } : { depth_m: kind === 'high-depth' ? '999999999999999998' : '0.123456789013' }) }, review_state: 'NONE' } : content); render(<AlertPointProfiles client={clientFor(request)} company="a" canConfigure />); await selectPond(); await screen.findByRole('option', { name: '水质测点' }); fireEvent.change(screen.getByRole('combobox', { name: '测点' }), { target: { value: 'point-a' } }); fireEvent.click(await screen.findByRole('button', { name: '查看变化历史' })); fireEvent.click(await screen.findByRole('button', { name: '更正这次记录' })); fireEvent.change(screen.getByRole('textbox', { name: '测点变更原因' }), { target: { value: '核对字段' } }); fireEvent.click(screen.getByRole('button', { name: '保存测点档案' })); const retry = await screen.findByRole('button', { name: '用原操作重试' }); expect(screen.queryByText('测点档案已保存。')).not.toBeInTheDocument(); fireEvent.click(retry); await waitFor(() => expect(request.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(2)); const writes = request.mock.calls.filter(call => call[1] === 'POST'); expect(writes[0][2]).toEqual(writes[1][2]) })
 it.each(['action', 'identity'])('CREATE回执%s不符不能误报位置确认', async kind => { const request = readMock(body => ({ unit_id: 'pond-a', point_id: 'point-a', version: 1, change: { ...body, unit_id: 'pond-a', change_id: kind === 'identity' ? '' : 'new-change', version: 1, position_action: kind === 'action' ? 'MOVE' : body.position_action }, review_state: 'NONE' })); render(<AlertPointProfiles client={clientFor(request)} company="a" canConfigure />); await selectPoint(); fill(); fireEvent.click(screen.getByRole('button', { name: '保存测点档案' })); await screen.findByRole('button', { name: '用原操作重试' }); expect(screen.queryByText('测点档案已保存。')).not.toBeInTheDocument() })
 it('基地时区缺失不回退电脑时间，也不预填角色水层深度', async () => { const request = vi.fn(async (path: string) => path.endsWith('/alert-point-options') ? options : { ...directory, business_timezone: null, timezone_version: null }); render(<AlertPointProfiles client={clientFor(request)} company="a" canConfigure />); await selectPoint(); fireEvent.click(screen.getByRole('button', { name: '建立测点档案' })); await screen.findByText('基地时区未配置，请先完善基地设置。'); expect(screen.queryByLabelText('测点实际时间')).not.toBeInTheDocument() })
+
+it('旧历史变化版本冲突时，总目录版本未变也可核对当前变化后继续，不丢原因', async () => {
+  const old = { change_id: 'change-a', version: 1, operation: 'CREATE', position_action: 'MOVE', actual_at: '2026-10-20T01:30:00Z', layer: '底层', depth_m: '1' }
+  const current = { ...old, version: 2, operation: 'CORRECT', depth_m: '1.2' }
+  const loaded = { ...directory, points: [{ ...point, version: 3, current_profile: current }], changes: [current, old] }
+  const writes: Record<string, unknown>[] = []
+  const request = vi.fn(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
+    if (path.endsWith('/alert-point-options')) return options
+    if (path.endsWith('/versions')) return { point_id: 'point-a', version: 3, items: [old] }
+    if (method === 'POST') {
+      writes.push(body!)
+      if (writes.length === 1) throw new AdminRequestError('VERSION_CONFLICT', undefined, '变化已有新版本', 409)
+      return { unit_id: 'pond-a', point_id: 'point-a', version: 4, change: { ...current, unit_id: 'pond-a', point_id: 'point-a', version: 3, operation: 'VOID' }, review_state: 'NONE' }
+    }
+    return loaded
+  })
+  render(<AlertPointProfiles client={clientFor(request)} company="a" canConfigure />)
+  await selectPond(); await screen.findByRole('option', { name: '水质测点' })
+  fireEvent.change(screen.getByLabelText('测点'), { target: { value: 'point-a' } })
+  fireEvent.click(await screen.findByRole('button', { name: '查看变化历史' }))
+  fireEvent.click(await screen.findByRole('button', { name: '撤销这次记录' }))
+  fireEvent.change(screen.getByLabelText('测点变更原因'), { target: { value: '核对同一次变化的最新更正' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存测点档案' }))
+  const adopt = await screen.findByRole('button', { name: '已核对，按当前版本继续' })
+  expect(adopt).toBeEnabled(); expect(screen.getByLabelText('测点变更原因')).toHaveValue('核对同一次变化的最新更正')
+  fireEvent.click(adopt); fireEvent.click(screen.getByRole('button', { name: '保存测点档案' }))
+  expect(await screen.findByText('测点档案已保存。')).toBeVisible()
+  expect(writes[0]).toMatchObject({ expected_version: 3, expected_change_version: 1 })
+  expect(writes[1]).toMatchObject({ expected_version: 3, expected_change_version: 2, change_id: 'change-a', reason: '核对同一次变化的最新更正' })
+})

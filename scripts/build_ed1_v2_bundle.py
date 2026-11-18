@@ -185,8 +185,8 @@ def _shorten_nonreflective_locals(tree):
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
         }
         mapping = {}
-        for name in sorted(bound):
-            if (len(name) < 4 or loads[name] < 3 or name in parameters
+        for name in sorted(bound, key=lambda item: (-(len(item) - 1) * loads[item], item)):
+            if (len(name) < 4 or loads[name] < 2 or name in parameters
                     or name in exception_names or name.startswith("__")):
                 continue
             alias = next((letter for letter in alphabet if letter not in occupied), None)

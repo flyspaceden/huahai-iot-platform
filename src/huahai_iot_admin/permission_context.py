@@ -50,14 +50,25 @@ class FunctionContext:
 current_function_context: ContextVar[FunctionContext | None] = ContextVar("function_context", default=None)
 
 
+def function_state_key(user_id, code, surface, organization_id):
+    return ("function_state", user_id, code, surface, str(organization_id) if organization_id is not None else None)
+
+
+def _required_state(context, user, organization_id):
+    key = function_state_key(context.user_id, context.code, context.surface, organization_id)
+    if key not in context.cache:
+        context.cache[key] = context.service.require(user, context.code, organization_id, surface=context.surface)
+    return context.cache[key]
+
+
 def permits_resource(user, organization_id):
     context = current_function_context.get()
     if context is None or context.user_id != user.user_id:
         return True
-    key = str(organization_id)
+    key = ("resource", function_state_key(context.user_id, context.code, context.surface, organization_id))
     if key not in context.cache:
         try:
-            context.service.require(user, context.code, key, surface=context.surface)
+            _required_state(context, user, str(organization_id))
             context.cache[key] = True
         except MetadataRepositoryError:
             context.cache[key] = False
@@ -69,7 +80,7 @@ def has_function_grant(user, organization_id=None):
     if context is None or context.user_id != user.user_id:
         return False
     try:
-        state = context.service.require(user, context.code, organization_id, surface=context.surface)
+        state = _required_state(context, user, organization_id)
     except MetadataRepositoryError:
         return False
     highest = bool(state.get("is_company_permission_owner")) or any(
@@ -86,7 +97,7 @@ def has_company_full_access(user, organization_id):
     if context is None or context.user_id != user.user_id:
         return False
     try:
-        state = context.service.require(user, context.code, str(organization_id), surface=context.surface)
+        state = _required_state(context, user, str(organization_id))
     except MetadataRepositoryError:
         return False
     return bool(state.get("is_company_permission_owner")) or "PLATFORM_SUPER_ADMIN" in {
@@ -100,10 +111,10 @@ def pond_station_access(user, organization_id, station_id):
     if context is None or context.user_id != user.user_id:
         return None
     org = str(organization_id)
-    key = ("pond_station_ids", org)
+    key = ("pond_station_ids", function_state_key(context.user_id, context.code, context.surface, org))
     if key not in context.cache:
         try:
-            state = context.service.require(user, context.code, org, surface=context.surface)
+            state = _required_state(context, user, org)
         except MetadataRepositoryError:
             return False
         context.cache[key] = state.get("pond_station_ids")

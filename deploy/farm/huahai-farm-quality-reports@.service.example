@@ -1,3 +1,4 @@
+# 仅供原固定公司实例回退；新部署使用同名无@的多公司服务，不同时启用。
 [Unit]
 Description=华海农事 质量报告生成（候选，未启用）
 Wants=network-online.target

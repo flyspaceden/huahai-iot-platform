@@ -88,7 +88,8 @@
 .screen-head-main{display:flex;align-items:end;justify-content:space-between;gap:20px;padding:16px 0 13px}
 .screen-head-main h1{margin:1px 0 0;font-size:clamp(36px,3.3vw,64px);line-height:1.12;font-weight:650;letter-spacing:-.04em}
 .screen-kicker{margin:0;color:var(--screen-accent);font-size:13px}
-.screen-display-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+.screen-display-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end;position:relative}
+.screen-display-error{position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:max-content;max-width:min(26ch,calc(100vw - 32px));padding:8px 12px;border:1px solid currentColor;border-radius:6px;background:var(--pc-panel,var(--screen-panel,#fff));color:var(--pc-warn,var(--screen-warn,#8b5b16));font-size:14px;line-height:1.4;text-align:left;white-space:normal}
 .screens-shell .screen-display-controls button{padding:10px 15px;color:var(--screen-ink);border:1px solid var(--screen-line);background:var(--screen-panel);border-radius:5px;white-space:nowrap}
 .screens-shell .screen-display-controls .screen-icon-button{display:grid;place-items:center;width:44px;height:44px;padding:0}
 .screen-icon-button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}

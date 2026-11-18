@@ -80,8 +80,9 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
     } finally { if (mounted.current && ticket === sequence.current) setLoading(false) }
   }
   const permission = usePermissionCheck()
-  const canCreate = permission('/change-requests/object/submit', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'].includes(role)))
-  const canReview = permission('/change-requests/object/reviews', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(role)))
+  const routePrefix = detail?.action === 'sensor.calibrate' ? 'calibration-' : ''
+  const canCreate = permission('/change-requests/object/' + routePrefix + 'submit', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'].includes(role)))
+  const canReview = permission('/change-requests/object/' + routePrefix + 'reviews', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(role)))
   const known = detail && Object.hasOwn(actions, detail.action)
   const operation = detail?.status === 'DRAFT' && canCreate ? 'submit' : detail?.status === 'PENDING_REVIEW' && canReview ? 'reviews' : detail?.status === 'APPROVED' && canReview ? 'apply' : null
   const validHash = detail && /^[0-9a-f]{64}$/.test(detail.payload_hash)
@@ -99,7 +100,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
     if (retryKey.current?.signature !== signature) retryKey.current = { signature, key: crypto.randomUUID() }
     let succeeded = false
     try {
-      await adminApi.mutate(`/change-requests/${encodeURIComponent(current.request_id)}/${route}`, 'POST', payload, { idempotencyKey: retryKey.current.key })
+      await adminApi.mutate(`/change-requests/${encodeURIComponent(current.request_id)}/${routePrefix}${route}`, 'POST', payload, { idempotencyKey: retryKey.current.key })
       if (!mounted.current || ticket !== sequence.current) return
       succeeded = true; retryKey.current = null
       setNotice(route === 'submit' ? '申请已提交审批，尚未生效。' : route === 'reviews' ? '审核决定已记录，最终状态以申请详情为准。' : '申请已应用。设备是否在线仍需实际通信验证。')
@@ -121,10 +122,10 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
   }
   const filtered = data.approvals.filter(item => `${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), activePage = Math.min(page, pages - 1)
-  return <section className="workspace-block"><div className="section-heading"><div><h1>待审批</h1><p>先查看申请内容，再提交、审核或应用。申请人与审核人必须不同，服务端再次验证权限和审批规则。</p></div></div>
+  return <section className="workspace-block"><div className="section-heading"><div><h1>待审批</h1></div></div>
     {notice && <p role="status">{notice}</p>}
     <label>搜索申请<input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></label>
-    <div className="table-frame" tabIndex={0} aria-label="审批列表，可横向滚动"><table><thead><tr><th>申请</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead><tbody>{filtered.slice(activePage * 20, (activePage + 1) * 20).map(item => <tr key={item.id}><td>{actions[item.action ?? item.type] ?? '其他变更申请'}</td><td>{nameFor(item.objectId ?? item.target)}</td><td>{nameFor(item.applicant)}</td><td>{statuses[item.rawStatus ?? ''] ?? '状态待核验'}</td><td><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</button></td></tr>)}</tbody></table></div>
+    <div className="table-frame" tabIndex={0} aria-label="审批列表"><table><thead><tr><th>申请</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead><tbody>{filtered.slice(activePage * 20, (activePage + 1) * 20).map(item => <tr key={item.id}><td data-label="申请">{actions[item.action ?? item.type] ?? '其他变更申请'}</td><td data-label="对象">{nameFor(item.objectId ?? item.target)}</td><td data-label="申请人">{nameFor(item.applicant)}</td><td data-label="状态">{statuses[item.rawStatus ?? ''] ?? '状态待核验'}</td><td data-label="操作"><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</button></td></tr>)}</tbody></table></div>
     {!filtered.length && <p>当前筛选范围没有申请。</p>}
     {adminApi.mode !== 'api' && <p>离线演示仅展示申请列表，不能执行审批。</p>}
     {pages > 1 && <nav aria-label="审批列表分页"><button className="secondary" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}>上一页</button><span>第{activePage + 1}/{pages}页，共{filtered.length}条</span><button className="secondary" disabled={activePage + 1 === pages} onClick={() => setPage(activePage + 1)}>下一页</button></nav>}
@@ -133,13 +134,15 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       {needsReload && <p role="status">上次操作结果尚未确认。审核决定已锁定，请先重新读取详情核验状态，再决定下一步。</p>}
       <button className="secondary" disabled={busy || loading} onClick={() => { void load(selected) }}>重新读取详情</button>
       {detail && <><dl><dt>变更类型</dt><dd>{actions[detail.action] ?? '未知变更类型'}</dd><dt>业务对象</dt><dd>{nameFor(detail.object_id)}</dd><dt>申请人</dt><dd>{nameFor(detail.created_by)}</dd><dt>当前状态</dt><dd>{statuses[detail.status] ?? '状态待核验'}</dd><dt>有效期至（浏览器本地时间）</dt><dd>{dateText(detail.expires_at)}</dd></dl>
+      {detail.action === 'sensor.calibrate' && (detail.payload.parameters as { calibration_archive?: boolean } | undefined)?.calibration_archive === true &&
+        <a className="secondary" href={`/api/iot/admin/v1/change-requests/${encodeURIComponent(detail.request_id)}/calibration-evidence`} download>下载标定原件</a>}
       <h3>{detail.status === 'DRAFT' ? '待提交内容' : '冻结申请内容'}</h3><dl>{Object.entries(detail.payload).map(([key, value]) => <div key={key}><dt>{/hash|secret|token|password/i.test(key) ? '安全校验关联' : fields[key] ?? `附加字段（${key}）`}</dt><dd>{/hash|secret|token|password/i.test(key) ? '由系统保管并核验，无需填写' : renderValue(value)}</dd></div>)}</dl>
       {detail.reviews && detail.reviews.length > 0 && <><h3>已记录审核</h3><ul>{detail.reviews.map((review, index) => <li key={index}>{nameFor(review.reviewer_id ?? '人员待核验')}：{statuses[review.decision ?? ''] ?? '决定待核验'}，{dateText(review.reviewed_at ?? '')}</li>)}</ul></>}
       {!validHash && <p role="alert">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
       {expired && <p role="status">申请已过期或有效期未获取，不能操作。</p>}
       {!known && <p role="status">此变更类型暂不支持在本页面处理。</p>}
       {farmBatch && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}
-      {allowed ? <><p>请核对上述内容。提交后仍由服务端校验双人复核、对象版本及内容一致性，不会绕过审批。</p>{operation === 'reviews' && <label>审核决定<select disabled={busy} value={decision} onChange={event => { setDecision(event.target.value); setConfirmed(false) }}><option value="APPROVE">批准</option><option value="REJECT">拒绝</option></select></label>}<label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />我已核对本次申请内容和操作影响</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</button></> : <p>当前状态或权限下没有可执行操作。</p>}
+      {allowed ? <>{operation === 'reviews' && <label>审核决定<select disabled={busy} value={decision} onChange={event => { setDecision(event.target.value); setConfirmed(false) }}><option value="APPROVE">批准</option><option value="REJECT">拒绝</option></select></label>}<label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />我已核对本次申请内容和操作影响</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</button></> : <p>{detail.status === 'APPLIED' ? '申请已应用。' : '当前没有可执行操作。'}</p>}
       </>}
     </AssetDialog>}
   </section>

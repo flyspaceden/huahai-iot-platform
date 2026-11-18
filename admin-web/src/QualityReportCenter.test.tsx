@@ -53,7 +53,7 @@ it('有报告汇总权限即可看列表，不借用生产原始明细', async (
 it('选塘和当地日期生成，带时区版本且不造UTC边界', async () => {
   const h = fixture()
   render(<QualityReportCenter client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />); fill()
-  expect(screen.getByText(/北京时间，包含起止两天/)).toBeVisible()
+  expect(screen.getByText(/北京时间，含起止日期/)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
   await screen.findByText('正在生成')
   expect(h.request).toHaveBeenCalledWith('/organizations/A/quality-reports', 'POST', expect.objectContaining({ client_command_id: expect.any(String), report_type: 'POND_PERIOD', unit_id: 'pond', date_from: '2026-10-01', date_to: '2026-10-20', expected_timezone_version: 2 }))
@@ -129,4 +129,13 @@ it('实际续存timezone409先重读当前设置并人工核对，再新UUID使�
   const h = fixture((path, method) => { if (path.includes('/sync/receipts/')) throw new FarmRequestError('RESOURCE_NOT_FOUND', '回执未见', 404); if (path.endsWith('/quality-report-options')) return { ...options, unit_options: options.unit_options.map(row => ({ ...row, timezone_version: version })) }; if (method === 'POST') { if (++writes === 1) { version = 3; throw new FarmRequestError('NETWORK_UNAVAILABLE', '原回执丢失') }; if (writes === 2) throw new FarmRequestError('VERSION_CONFLICT', '基地设置已有新版本', 409) } })
   render(<QualityReportCenter userId="owner" client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />); fill(); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); fireEvent.click(await screen.findByRole('button', { name: '继续本次保存' })); fireEvent.click(await screen.findByRole('button', { name: '读取当前基地设置' })); await screen.findByText('海湾基地 · 北京时间 · 设置第 3 版'); expect(writes).toBe(2); expect(screen.getByRole('button', { name: '开始生成' })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: '已核对当前设置，保留日期' })); expect(writes).toBe(2); expect(screen.getByLabelText('报告开始日期')).toHaveValue('2026-10-01'); fireEvent.change(screen.getByLabelText('报告开始日期'), { target: { value: '2026-10-02' } }); fireEvent.click(screen.getByRole('button', { name: '开始生成' })); await waitFor(() => expect(writes).toBe(3)); const calls = h.request.mock.calls.filter(([, method]) => method === 'POST'); expect(calls[1][2]).toEqual(calls[0][2]); expect(calls[2][2]).toMatchObject({ expected_timezone_version: 3, date_from: '2026-10-02', date_to: '2026-10-20' }); expect(calls[2][2].client_command_id).not.toBe(calls[0][2].client_command_id)
+})
+
+it.each(['PENDING', 'FAILED'] as const)('恢复养殖但已有正式版时列表保留原统计期更正%s状态', async state => {
+  const h = fixture(() => ({ items: [{ ...report, report_type: 'BATCH', awaiting_batch_completion: true, pending_update: true, update_state: state, update_error: '合成更正状态说明' }], has_more: false, next_cursor: null }))
+  render(<QualityReportCenter client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />)
+  expect(await screen.findByText(state === 'FAILED' ? '原统计期更正暂未完成，旧版仍可查看' : '原统计期有资料待更新，旧版仍可查看')).toBeVisible()
+  expect(screen.getByText(/合成更正状态说明/)).toBeVisible()
+  expect(screen.getByText('第 1 版')).toBeVisible()
+  expect(screen.getByRole('button', { name: '阅读报告' })).toBeEnabled()
 })

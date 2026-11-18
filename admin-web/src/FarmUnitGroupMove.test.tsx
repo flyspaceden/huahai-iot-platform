@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import FarmUnitGroupMove from './FarmUnitGroupMove'
 import { FarmRequestError, type FarmClient } from './api/farm'
 const unit = { unit_id: 'pond', station_id: 'base', group_id: 'old', name: '一号塘', version: 2 }
@@ -58,4 +58,31 @@ it('停用组标清状态且可选择，换组请求不更改启停状态', asyn
  render(<FarmUnitGroupMove client={clientFor(request)} company="A" unit={unit} groups={groups.map(group => group.group_id === 'new' ? { ...group, status: 'INACTIVE' } : group)} allowed />)
  expect(screen.getByRole('option', { name: '二组（停用）' })).toBeInTheDocument(); fill(); fireEvent.click(screen.getByRole('button', { name: '确认调整管理组' }))
  await screen.findByText('所属管理组已调整。'); expect(request.mock.calls[0][2]).not.toHaveProperty('status')
+})
+
+it('草稿和结果未知持续通知外层锁定，原命令成功或卸载后释放', async () => {
+ const request = vi.fn().mockRejectedValueOnce(new FarmRequestError('NETWORK_UNAVAILABLE', '回包丢失')).mockResolvedValueOnce(result), pending = vi.fn()
+ const page = render(<FarmUnitGroupMove client={clientFor(request)} company="A" unit={unit} groups={groups} allowed onPendingChange={pending} onRefresh={vi.fn()} />)
+ expect(pending).toHaveBeenLastCalledWith(false)
+ fill(); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(true))
+ fireEvent.click(screen.getByRole('button', { name: '确认调整管理组' }))
+ await screen.findByRole('button', { name: '用原操作重试调整' }); expect(pending).toHaveBeenLastCalledWith(true)
+ expect(screen.getByRole('button', { name: /重新读取单元/ })).toBeDisabled()
+ fireEvent.click(screen.getByRole('button', { name: '用原操作重试调整' }))
+ await screen.findByText('所属管理组已调整。'); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
+ expect(request.mock.calls[0][2]).toEqual(request.mock.calls[1][2])
+ page.unmount(); expect(pending).toHaveBeenLastCalledWith(false)
+})
+
+it.each([408, 429, 503])('HTTP%s与随后拒绝都不能丢失结果未知的原命令', async status => {
+ const request = vi.fn().mockRejectedValueOnce(new FarmRequestError('SERVICE_BUSY', '请求结果待确认', status)).mockRejectedValueOnce(new FarmRequestError('SCOPE_FORBIDDEN', '当前无权', 403)).mockResolvedValueOnce(result)
+ render(<FarmUnitGroupMove client={clientFor(request)} company="A" unit={unit} groups={groups} allowed onRefresh={vi.fn()} />)
+ fill(); fireEvent.click(screen.getByRole('button', { name: '确认调整管理组' }))
+ fireEvent.click(await screen.findByRole('button', { name: '用原操作重试调整' }))
+ await screen.findByText('当前账号没有此公司或资源的操作权限。')
+ expect(screen.getByLabelText('目标管理组')).toBeDisabled()
+ expect(screen.getByRole('button', { name: '重新读取单元' })).toBeDisabled()
+ fireEvent.click(screen.getByRole('button', { name: '用原操作重试调整' }))
+ await screen.findByText('所属管理组已调整。')
+ expect(request.mock.calls[0][2]).toEqual(request.mock.calls[1][2]); expect(request.mock.calls[1][2]).toEqual(request.mock.calls[2][2])
 })

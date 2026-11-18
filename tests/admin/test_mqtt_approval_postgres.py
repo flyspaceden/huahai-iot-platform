@@ -7,7 +7,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from test_mqtt_admin_postgres import actor_repo as base_actor_repo  # noqa: F401
-from test_mqtt_admin_postgres import db as db
+from test_mqtt_admin_postgres import mqtt_admin_db as db, mqtt_legacy_db  # noqa: F401
 
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 

@@ -11,7 +11,7 @@ from test_collection_postgres import collection_scene, strict_configuration_scen
 from test_collection_reads_postgres import reads_scene, register, store  # noqa: F401
 from test_pond_maps_postgres import iam_client, isolated_scene, maps_scene  # noqa: F401
 
-from huahai_iot_farm import alert_rule_center as center
+from huahai_iot_farm import alert_rule_center as center, alert_simulations
 from huahai_iot_farm.repository import FarmError
 
 
@@ -56,6 +56,14 @@ def test_5760_rows_after_legacy_limit_and_frozen_proof_retained(page_scene):
         assert any(row["quality"] == "BAD" for row in rows)
         assert all(row["collection_provenance"]["resolution_state"] == "RESOLVED" for row in rows)
         assert next(row for row in rows if row["observed_at"].startswith(now.isoformat()[:19]))["value"] == "2"
+        history_rows, unavailable = alert_simulations._inputs(
+            tx, {"unit_id": unit, "station_id": scene.s.ids["a"], "input_family": ["WATER"],
+                 "input_definitions": [{"condition": {"op": "compare", "source": "WATER",
+                     "metric_code": 41206, "statistic": "LATEST"}}], "rows": {}},
+            {"WATER": first}, now,
+        )
+        assert not unavailable and len(history_rows) == 5760
+        assert all(row["historical_attribution"] for row in history_rows)
         other, truncated = center.live_observations(tx, unit, first, now, [41201])
         assert other == [] and not truncated
         point = sample["frozen"]["point_id"]

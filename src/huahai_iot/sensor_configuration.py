@@ -438,7 +438,7 @@ def plan_configuration(
 
 
 def decode_block(template: Template, block_id: str, register_bytes: bytes,
-                 *, metric_catalog: MetricCatalogSnapshot | None = None) -> dict[str, float]:
+                 *, metric_catalog: MetricCatalogSnapshot | None = None, check_limits: bool = True) -> dict[str, float]:
     """Offline decoding preview; caller checks Modbus framing/CRC separately."""
     block = next((b for b in template.blocks if b.block_id == block_id), None)
     if block is None or not isinstance(register_bytes, bytes) or len(register_bytes) != block.count * 2:
@@ -462,9 +462,11 @@ def decode_block(template: Template, block_id: str, register_bytes: bytes,
         lower, upper = limits or (None, None)
         if (
             not math.isfinite(value)
-            or (output.reject_negative and value < 0)
-            or (lower is not None and value < lower)
-            or (upper is not None and value > upper)
+            or check_limits and (
+                (output.reject_negative and value < 0)
+                or (lower is not None and value < lower)
+                or (upper is not None and value > upper)
+            )
         ):
             raise ConfigurationError("DECODED_VALUE_INVALID")
         result[output.channel_key] = value

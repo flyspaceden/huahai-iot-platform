@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from test_mqtt_approval_postgres import db as db  # noqa: F401
+from test_mqtt_admin_postgres import mqtt_admin_db as db, mqtt_legacy_db  # noqa: F401
 from test_mqtt_approval_postgres import review
 from test_mqtt_provision_worker import approved_enrollment, connect_worker, identity_state, request_state
 

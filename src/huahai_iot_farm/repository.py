@@ -6,8 +6,10 @@ import base64
 import hashlib
 import hmac
 import json
+import random
 import re
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -802,6 +804,53 @@ USING(revision_id) WHERE r.record_id=%s""",
                     self.resource("unit", line["recipient_unit_id"])
         return row
 
+    def record_revision(self, record_id, revision_id):
+        """按现有记录入口权限及引用版本的资源范围核验只读追溯。"""
+        record = self.record(record_id)
+        from .permissions import business_permission
+
+        kind = record["record_kind"]
+        if not (business_permission(kind).startswith(("production.", "inventory.")) or kind == "ALLOCATION"):
+            fail()
+        revision = self.one(
+            "SELECT * FROM farm.record_revisions WHERE organization_id=%s AND record_id=%s "
+            "AND revision_id=%s AND operation<>'VOID'",
+            (self.org, record_id, revision_id),
+        )
+        if not revision:
+            fail()
+        different_version = str(record["current_revision_id"]) != str(revision_id)
+        if different_version:
+            for line in self.all(
+                "SELECT DISTINCT unit_id FROM farm.production_record_locations "
+                "WHERE organization_id=%s AND revision_id=%s", (self.org, revision_id),
+            ):
+                self.resource("unit", line["unit_id"])
+        if different_version or kind == "RETURN":
+            for line in self.all(
+                "SELECT * FROM farm.inventory_line_versions WHERE organization_id=%s AND revision_id=%s",
+                (self.org, revision_id),
+            ):
+                for resource, key in (
+                    ("warehouse", "from_warehouse_id"), ("warehouse", "to_warehouse_id"),
+                    ("group", "recipient_group_id"), ("unit", "recipient_unit_id"),
+                ):
+                    if line[key]:
+                        self.resource(resource, line[key])
+                if kind == "RETURN":
+                    from .warehouse import source_allocation, source_issue
+
+                    allocation_id = line["return_allocation_id"]
+                    source = source_issue(
+                        self, line["return_issue_line_id"], line["return_issue_revision_id"], line["lot_id"],
+                        check_group_scope=not bool(allocation_id),
+                    )
+                    self.resource("warehouse", source["from_warehouse_id"])
+                    if allocation_id:
+                        source_allocation(self, allocation_id, line["return_allocation_revision_id"], source)
+        # ALLOCATION 的所有历史目标塘已由 record() 校验。
+        return record, revision
+
     def photo(self, photo_id=None, record_id=None):
         self.require("photos.read")
         row = self.one(
@@ -871,6 +920,8 @@ class PostgresFarmRepository:
                         "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY" if read_only
                         else "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
                     )
+                    if read_only:
+                        connection.execute("SET LOCAL jit=off")
                     connection.execute(
                         """SELECT
 set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true)""",
@@ -891,6 +942,15 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                         ("true" if platform_super_admin else "false",),
                     )
                     tx = Tx(connection, actor, organization_id)
+                    from .task_scopes import current_scope
+
+                    task_scope = current_scope.get()
+                    if task_scope is not None:
+                        company, task_actor = task_scope
+                        if str(organization_id) != company or not tx.one(
+                            "SELECT farm.runtime_task_validate(%s,%s) AS allowed", (company, task_actor)
+                        )["allowed"]:
+                            fail("SCOPE_FORBIDDEN", "公司或独立任务身份已停用，停止本次处理", 403)
                     tx.platform_permission_admin = platform_permission_admin
                     tx.platform_super_admin = platform_super_admin
                     tx.trusted_company_permission_owner = trusted_company_permission_owner
@@ -901,6 +961,7 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
             except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
                 if attempt == 2:
                     fail("RETRYABLE_UNAVAILABLE", "并发写入繁忙，请使用原命令重试", 503)
+                time.sleep(random.uniform(0.1, 0.2) * 2**attempt)
             except psycopg.OperationalError:
                 fail("RETRYABLE_UNAVAILABLE", "数据服务暂时不可用，请使用原命令重试", 503)
             except psycopg.errors.UniqueViolation:

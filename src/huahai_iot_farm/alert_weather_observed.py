@@ -1,13 +1,74 @@
 """基地共享气象实测的窄读取；不共享其他塘水质或生产数据。"""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
 from huahai_iot.metric_catalog import current_snapshot
 
+from .pond_alerts import metric_reference_valid
 from .repository import fail
-from .rule_engine import instant
+from .rule_engine import instant, number
+
+PREVIEW_WINDOW_MINUTES = 15
+
+
+def latest_saved(tx, station_id, point_options, point_ids):
+    """Only base-shared governed weather, through one authorized pond's existing narrow RPC."""
+    tx.require("iot.weather.read")
+    scope, params = tx.scope_sql("unit", "u")
+    target = tx.one(
+        "SELECT u.unit_id FROM farm.production_units u WHERE u.organization_id=%s "
+        f"AND u.station_id=%s AND u.status='ACTIVE' AND u.unit_type='POND' AND ({scope}) "
+        "ORDER BY u.unit_id LIMIT 1",
+        (tx.org, station_id, *params),
+    )
+    if not target:
+        return []
+    now = datetime.now(UTC)
+    start = now - timedelta(minutes=PREVIEW_WINDOW_MINUTES)
+    # shortcut: capped recent-window preview; use a dedicated latest-value RPC if truncation is routine.
+    result = observed_inputs(tx, station_id, target["unit_id"], start, now)
+    if result["has_more"]:
+        fail("DEPENDENCY_NOT_READY", "气象记录超过本次安全读取范围，暂不能确认最近读数", 503)
+    selected = set(map(str, point_ids))
+    latest = {}
+    for row in result["items"]:
+        key = str(row.get("point_id")), row["metric_code"], str(row.get("gateway_id") or ""), str(row.get("channel_id") or "")
+        try:
+            at = instant(row.get("observed_at"))
+        except (ValueError, TypeError):
+            fail("DEPENDENCY_NOT_READY", "气象采集时间不完整，暂不能确认最近读数", 503)
+        if key[0] not in selected or at is None or not start <= at <= now:
+            continue
+        previous = latest.get(key)
+        if previous is None or at > instant(previous["observed_at"]):
+            latest[key] = row
+        elif at == instant(previous["observed_at"]) and any(row.get(field) != previous.get(field) for field in ("value_text", "value", "quality", "calibration_state")):
+            latest[key] = {**row, "quality": "CONFLICT"}
+    items = []
+    for point in point_options:
+        point_id = str(point["point_id"])
+        if point_id not in selected:
+            continue
+        for code in sorted(set(point.get("metric_codes", []))):
+            binding = current_snapshot().get(code)
+            if not binding or "WEATHER_OBSERVED" not in binding.rule_sources:
+                continue
+            channels = [row for key, row in sorted(latest.items()) if key[:2] == (point_id, code)]
+            for row in channels or [{}]:
+                raw = row.get("value_text", row.get("value"))
+                valid = row.get("quality") == "GOOD" and row.get("calibration_state") in {"VERIFIED", "AUTO_CHECKED", "NOT_APPLICABLE"} and metric_reference_valid(row)
+                try:
+                    number(raw)
+                except (ValueError, TypeError):
+                    valid = False
+                items.append({"point_id": point_id, "point_name": point["name"], "metric_code": code,
+                              "gateway_id": row.get("gateway_id"), "channel_id": row.get("channel_id"),
+                              "metric_label": binding.definition.name, "unit": binding.definition.unit,
+                              "value": raw if valid else None, "raw_value": raw,
+                              "quality": row.get("quality"), "observed_at": row.get("observed_at")})
+    return items
 
 
 def observed_inputs(tx, station_id, unit_id, start_at, end_at, *, source_version=None, metric_codes=None, selectors=()):

@@ -190,3 +190,13 @@ def test_different_probe_assets_never_merge_even_when_logical_point_and_channel_
     stats.add(reading(start + timedelta(minutes=1), "10", asset_id="new-probe"))
     rows = stats.finish()["channels"]
     assert len(rows) == 2 and {row["mean"] for row in rows} == {"2", "10"}
+
+
+def test_automatic_samples_keep_extremes_and_separate_calibration_basis():
+    start = datetime(2026, 11, 6, tzinfo=UTC)
+    stats = SamplingAnalysis("Asia/Shanghai", start, start + timedelta(hours=1))
+    stats.add(reading(start, "1.2", calibration_state="AUTO_CHECKED"))
+    result = stats.finish()
+    assert result["valid_samples"] == result["automatically_checked_samples"] == 1
+    assert result["channels"][0]["minimum"] == "1.2"
+    assert "未据此认定人工校准合格" in result["automatic_check_basis"]

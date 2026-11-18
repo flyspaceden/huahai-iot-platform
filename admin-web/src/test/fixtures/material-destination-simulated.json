@@ -1,0 +1,38 @@
+{
+  "data": {
+    "items": [
+      {
+        "issue_line_id": "d62efa14-035f-41c7-a5a3-f85b4bc8789f",
+        "group_id": "30b89736-1caa-49a6-a89d-1cdad1754731",
+        "unit_id": null,
+        "lot_id": "7bb7137d-5d7b-405e-ad17-c1b365115f56",
+        "source_binding_changed": false,
+        "issued_kg": "100.000",
+        "allocated_kg": "100.000",
+        "used_kg": "50.000",
+        "returned_kg": "10.000",
+        "unused_kg": "40.000",
+        "unallocated_kg": "0.000",
+        "units": [
+          {
+            "unit_id": "8f3876d5-1b0e-4df0-ade8-4565cd0c8077",
+            "received_kg": "60.000",
+            "used_kg": "30.000",
+            "returned_kg": "10.000",
+            "unused_kg": "20.000"
+          },
+          {
+            "unit_id": "e64c3ca7-d1d6-4f32-b9da-aaace0dc3448",
+            "received_kg": "40.000",
+            "used_kg": "20.000",
+            "returned_kg": "0",
+            "unused_kg": "20.000"
+          }
+        ]
+      }
+    ],
+    "next_cursor": null,
+    "has_more": false
+  },
+  "trace_id": "65a44542ca2d491b97ecac7d827802ce"
+}

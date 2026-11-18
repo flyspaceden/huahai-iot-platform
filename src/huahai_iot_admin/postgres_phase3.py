@@ -171,6 +171,20 @@ class PostgresPhase3Mixin:
         value = self._protected_rpc("batch.read", "SELECT admin_rpc.get_batch(%s)", (identifier,))
         return self._batch(value) if isinstance(value, dict) else None
 
+    def get_batches(self, identifiers) -> dict[str, ProductionBatchRecord | None]:
+        ids = sorted({str(identifier) for identifier in identifiers})
+        if not ids:
+            return {}
+        values = self._protected_rpc(
+            "batch.read",
+            "SELECT COALESCE(jsonb_object_agg(identifier, "
+            "admin_rpc.get_batch(identifier)),'{}'::jsonb) "
+            "FROM unnest(%s::text[]) AS identifier",
+            (ids,),
+        )
+        return {identifier: self._batch(value) if isinstance(value := values.get(identifier), dict) else None
+                for identifier in ids}
+
     def list_inspections(self) -> list[InspectionRecord]:
         values = self._protected_rpc("inspection.read", "SELECT admin_rpc.list_inspections()")
         return [self._inspection(item) for item in values]

@@ -360,8 +360,11 @@ def test_plain_analysis_outputs_retain_pre_change_hashes_and_no_comparison_field
     analysis = ObservedWeatherAnalysis(STATION, "Asia/Shanghai", START, START + timedelta(days=1))
     analysis.add(environment())
     weather_result = analysis.finish()
-    assert digest(water_result) == "58e61d268a8cd97e9376e6978640eaa8f8e3f95845856e4632a0181e389e5249"
-    assert digest(weather_result) == "d202c3d8aab3fd4e15a80da9bd4b3a55e5db45ad411f8e7d11f5e7a4e1b176e5"
+    assert water_result["automatically_checked_samples"] == 0
+    assert weather_result["automatically_checked_samples"] == 0
+    assert "未据此认定人工校准合格" in water_result["automatic_check_basis"]
+    assert digest(water_result) == "bf607f7f1d06554a78fc15bb75b9c75a2c8c9c720543d5ea4bccebc93401877f"
+    assert digest(weather_result) == "c0ab5869a08330bd3a236de66a20419c21d507e6fb990412617520c8864b32c3"
     assert all(
         "comparison_identity" not in row
         for summary in (water_result, weather_result)
@@ -467,12 +470,15 @@ def test_plain_complete_fact_content_hash_matches_old_source(tmp_path):
     from test_quality_report_fact_boundaries import FactsTx
 
     from huahai_iot_farm import quality_report_facts as facts
+    from huahai_iot_farm.repository import digest
 
     record = report()
     record.pop("comparison_spec")
     job = {"job_id": VERSION, "lease_token": PHYSICAL, "data_cutoff_at": START + timedelta(days=2)}
     result = facts.extract(FactsTx(record), record, job, tmp_path)
-    assert result["content_sha256"] == "e4365b1575bf10c0797018f0b70d8ad9553b02f3ce5e5aa02b07c9ec1ceaf9d7"
+    assert result["basis"]["weather"]["version"] == "saved-weather-v2"
+    assert result["content_sha256"] == digest(result["basis"])
+    assert result["content_sha256"] == "5f2a50476a1c7a76df4c2bf7616903a1267ac642b14191644bfb75a1136a934d"
     assert "comparison_reference" not in result and "comparison" not in result["summary"]
 
 

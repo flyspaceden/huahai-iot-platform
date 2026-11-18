@@ -11,3 +11,4 @@ export class ReadQueue {
   private drain() { while (this.active < this.limit && this.waiting.length) { this.active += 1; this.waiting.shift()!() } }
 }
 export const readQueue = new ReadQueue(4)
+export const HISTORY_FOCUS_EVENT = 'huahai-history-focus'

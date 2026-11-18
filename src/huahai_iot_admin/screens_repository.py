@@ -74,6 +74,42 @@ class PostgresScreenStore:
             station_id=station.station_id,
         )
 
+    def published_context(self, station_id):
+        value = self.repository._protected_rpc(
+            "screen.read",
+            "WITH frame AS MATERIALIZED (SELECT admin_rpc.get_station(%s::text) AS station) "
+            "SELECT jsonb_build_object('station',station, "
+            "'organization',CASE WHEN station IS NULL THEN NULL ELSE "
+            "admin_rpc.get_organization((station->>'organization_id')::uuid) END, "
+            "'state',CASE WHEN station IS NULL THEN NULL ELSE "
+            "admin_rpc.screen_get('station',%s::uuid) END) FROM frame",
+            (station_id, station_id),
+        )
+        station = self.repository._station(value["station"]) if value["station"] is not None else None
+        organization = self.repository._organization(value["organization"]) if value["organization"] is not None else None
+        return station, organization, value["state"]
+
+    def directory_stations(self):
+        values = self.repository._protected_rpc(
+            "station.read",
+            "SELECT COALESCE(jsonb_agg(value ORDER BY station_id),'[]'::jsonb) "
+            "FROM admin_rpc.screen_directory_stations()",
+        )
+        return [self.repository._station(value) for value in values]
+
+    def directory_states(self, stations):
+        if not stations:
+            return {}
+        # 一次授权读取当前页候选；每个基地仍通过原有的大屏权限检查。
+        values = self.repository._protected_rpc(
+            "station.read",
+            "SELECT COALESCE(jsonb_object_agg(target::text, "
+            "admin_rpc.screen_get('station',target)->'screen'),'{}'::jsonb) "
+            "FROM unnest(%s::uuid[]) AS target",
+            ([station.station_id for station in stations],),
+        )
+        return {key: {"screen": value} if value is not None else None for key, value in values.items()}
+
     def save(self, kind, target, expected, state, *, action, reason):
         for attempt in range(3):
             try:

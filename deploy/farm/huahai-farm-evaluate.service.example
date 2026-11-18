@@ -1,5 +1,5 @@
 [Unit]
-Description=华海农事 预警评估（候选，未启用）
+Description=华海农事 预警评估（多公司候选，未启用）
 Wants=network-online.target
 After=network-online.target
 
@@ -12,7 +12,7 @@ EnvironmentFile=/etc/huahai-iot-admin/farm-common.env
 EnvironmentFile=/etc/huahai-iot-admin/farm-evaluate.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.runtime_tasks --task evaluate --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --company-id ${HUAI_FARM_TASK_COMPANY_ID} --actor-id ${HUAI_FARM_TASK_ACTOR_ID} --execute
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.runtime_tasks --task evaluate --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --all-companies --execute
 Restart=on-failure
 RestartSec=5s
 # 当前塘图外呼最多600秒，留出持久状态收尾时间；未来修改timeout须重新核对本项。

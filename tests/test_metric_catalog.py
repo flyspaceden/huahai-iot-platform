@@ -264,7 +264,7 @@ def test_postgres_decimal_sanity_values_are_finite_canonical_json():
         {"metadata": {}},
     ],
 )
-def test_unsupported_global_registration_does_not_disable_the_49_supported_database_entries(unsupported):
+def test_unsupported_global_registration_does_not_disable_supported_database_entries(unsupported):
     missing = {41103, 41104, 41111, 41112, 41115, 41116, 41117, 41118, 41119, 41120}
     existing = [
         {
@@ -281,7 +281,7 @@ def test_unsupported_global_registration_does_not_disable_the_49_supported_datab
         if code not in missing
     ]
     snapshot = build_snapshot([*existing, row(**unsupported)])
-    assert len(list(snapshot.iter_metrics())) == 49
+    assert {metric.code for metric in snapshot.iter_metrics()} == {row["code"] for row in existing}
     assert snapshot.get_metric(CODE) is None
     assert snapshot.get(CODE).execution_state == "UNSUPPORTED"
     assert snapshot.get(CODE).version_id == VERSION

@@ -14,9 +14,6 @@ sys.path.insert(0, str(ROOT / "firmware/ed1_v2"))
 from app_slots import AppSlots  # noqa: E402
 from config_store import ConfigStore  # noqa: E402
 
-from scripts.build_ed1_v2_bundle import build_bundle  # noqa: E402
-
-
 def test_recovery_keeps_address_journal_and_active_app_while_staging_v106(tmp_path):
     spec = importlib.util.spec_from_file_location(
         "recover_ed1_address_journal", ROOT / "scripts/recover_ed1_address_journal.py"
@@ -31,8 +28,14 @@ def test_recovery_keeps_address_journal_and_active_app_while_staging_v106(tmp_pa
         target = frozen / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(subprocess.check_output(["git", "show", "d7fc201:" + path], cwd=ROOT))
-    old = build_bundle(tmp_path / "old", version="1.0.5", source_root=frozen)
-    new = build_bundle(tmp_path / "new", version="1.0.6", source_root=frozen)
+    builder_path = frozen / "scripts/build_ed1_v2_bundle.py"
+    builder_path.parent.mkdir()
+    builder_path.write_bytes(subprocess.check_output(["git", "show", "d7fc201:scripts/build_ed1_v2_bundle.py"], cwd=ROOT))
+    builder_spec = importlib.util.spec_from_file_location("frozen_ed1_v106_builder", builder_path)
+    builder = importlib.util.module_from_spec(builder_spec)
+    builder_spec.loader.exec_module(builder)
+    old = builder.build_bundle(tmp_path / "old", version="1.0.5", source_root=frozen)
+    new = builder.build_bundle(tmp_path / "new", version="1.0.6", source_root=frozen)
     assert new["manifest_sha256"] == recovery.PACKAGE_SHA256
 
     class Transport:

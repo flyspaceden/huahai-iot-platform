@@ -1,4 +1,5 @@
 import type { MockInstance } from 'vitest'
+import { Profiler } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SourceStageChanges } from './SpeciesAlertStandards'
 import { FarmClient, FarmRequestError } from './api/farm'
@@ -11,6 +12,40 @@ let client: FarmClient, request: MockInstance<FarmClient['request']>
 beforeEach(() => { client = new FarmClient(); request = vi.spyOn(client, 'request').mockResolvedValue(data) })
 function mount(manage = true) { return render(<SourceStageChanges client={client} company="company" unitId="pond" standards={standards} canManage={manage} />) }
 async function begin() { fireEvent.click(await screen.findByRole('button', { name: '记录阶段变化' })); fireEvent.change(screen.getByLabelText('变化后阶段'), { target: { value: 'adult' } }); fireEvent.change(screen.getByLabelText('时间精度'), { target: { value: 'DATE_ONLY' } }); fireEvent.change(screen.getByLabelText('实际日期'), { target: { value: '2026-10-09' } }); fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '补记实际阶段' } }) }
+it('未来实际时间的校验错误在当前弹窗内可读，不藏到遮罩背后', async () => {
+  mount(); await begin()
+  fireEvent.change(screen.getByLabelText('时间精度'), { target: { value: 'INSTANT' } })
+  fireEvent.change(screen.getByLabelText('实际时间'), { target: { value: '2099-01-01T12:00' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存实际阶段变化' }))
+  expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('请填写已经发生的实际时间。')
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(request.mock.calls.some(call => call[1] === 'POST')).toBe(false)
+})
+it('阶段保存的服务端拒绝也显示在弹窗内，并保留当前输入', async () => {
+  request.mockImplementation(async (_path, method) => {
+    if (method === 'POST') throw new FarmRequestError('VALIDATION_FAILED', '阶段日期与来源不符', 422)
+    return data
+  })
+  mount(); await begin(); fireEvent.click(screen.getByRole('button', { name: '保存实际阶段变化' }))
+  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('阶段日期与来源不符')
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(screen.getByLabelText('变更原因')).toHaveValue('补记实际阶段')
+  expect(screen.getByLabelText('实际日期')).toBeEnabled()
+})
+it('数据首次提交后立即打开的阶段表单不被迟到重置关闭', async () => {
+  let opened = false
+  render(<Profiler id="source-stage-first-commit" onRender={() => {
+    if (opened) return
+    const button = screen.queryByRole('button', { name: '记录阶段变化' })
+    if (button) { opened = true; button.click() }
+  }}><SourceStageChanges client={client} company="company" unitId="pond" standards={standards} canManage /></Profiler>)
+  await waitFor(() => expect(opened).toBe(true))
+  await act(async () => {})
+  expect(screen.getByLabelText('变化后阶段')).toBeEnabled()
+  fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: '首次打开的输入' } })
+  await act(async () => {})
+  expect(screen.getByLabelText('变更原因')).toHaveValue('首次打开的输入')
+})
 it.each([
   { active: false, intent: { active_intent: null }, expected: '未调整来源状态' },
   { active: true, intent: { active_intent: 'ACTIVATE' }, expected: '本塘仍有此来源' },

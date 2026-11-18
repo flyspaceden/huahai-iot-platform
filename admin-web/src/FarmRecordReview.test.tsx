@@ -33,7 +33,8 @@ it.each(['NETWORK_UNAVAILABLE', 'HTTP_200'])('%s未知回执锁住结论与备�
   choose(); submit(); const retry = await screen.findByRole('button', { name: '用原操作重试复核' })
   expect(screen.getByLabelText('复核结论')).toBeDisabled(); expect(screen.getByLabelText('复核备注')).toBeDisabled(); expect(pending).toHaveBeenLastCalledWith(true)
   fireEvent.click(retry); await screen.findByText('已复核无误。')
-  expect(request.mock.calls[0][2]).toEqual(request.mock.calls[1][2]); expect(pending).toHaveBeenLastCalledWith(false)
+  expect(request.mock.calls[0][2]).toEqual(request.mock.calls[1][2])
+  await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
 })
 
 it('原记录已经更正时不以旧版本复核，重新读取后由新版本重新选择', async () => {

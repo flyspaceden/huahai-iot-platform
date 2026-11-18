@@ -61,23 +61,34 @@ def install_function_permission_routes(
         for_permission: str = Query(..., max_length=128),
         limit: int = Query(100, ge=1, le=200),
         cursor: UUID | None = None,
+        include_inactive: bool = False,
+        details: bool = False,
         principal=authenticated_dependency,
     ):
         def read():
             action = MODULE_READ_ACTIONS.get(for_permission)
             if action is None:
                 raise api_error(422, "VALIDATION_FAILED", "未知的模块读取权限。")
+            if (include_inactive or details) and for_permission != "station:read":
+                raise api_error(422, "VALIDATION_FAILED", "历史基地目录需要基地查看权限。")
             service.require(principal.user, for_permission, surface="BACKEND")
             protected = getattr(service.repository, "_protected_rpc", None)
             if protected is None:
                 raise api_error(503, "RESOURCE_OPTIONS_UNAVAILABLE", "当前存储未提供受控资源选项。")
             # 只签发实际模块的读取能力；SQL逐行执行原公司/基地scope和功能deny过滤。
+            source = (
+                "admin_rpc.station_management_options()" if details
+                else "admin_rpc.station_history_options()" if include_inactive
+                else "admin_rpc.function_station_options(%s)"
+            )
+            projection = "option.value" if details else "to_jsonb(option)"
+            params = (cursor, cursor, limit + 1)
             rows = protected(
                 action,
-                "SELECT COALESCE(jsonb_agg(to_jsonb(option) ORDER BY option.station_id),'[]'::jsonb) "
-                "FROM (SELECT * FROM admin_rpc.function_station_options(%s) "
+                f"SELECT COALESCE(jsonb_agg({projection} ORDER BY option.station_id),'[]'::jsonb) "
+                f"FROM (SELECT * FROM {source} "
                 "WHERE (%s::uuid IS NULL OR station_id>%s::uuid) ORDER BY station_id LIMIT %s) option",
-                (action, cursor, cursor, limit + 1),
+                params if include_inactive or details else (action, *params),
             )
             more = len(rows) > limit
             items = rows[:limit]

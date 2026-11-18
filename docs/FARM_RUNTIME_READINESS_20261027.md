@@ -38,7 +38,7 @@ UV_OFFLINE=true uv export --frozen --extra documents --no-dev --no-emit-project 
 
 ## 四类单任务进程
 
-入口：`python -m huahai_iot_farm.runtime_tasks`。默认只检查参数、数据库和所选依赖；必须显式`--execute`才处理任务，`--once`须同时指定执行。检查不等于任务已运行、对象权限覆盖或现场正常。
+入口：`python -m huahai_iot_farm.runtime_tasks`。默认检查参数、数据库、所选依赖，以及指定公司的独立任务身份和业务权限；必须显式`--execute`才处理任务，`--once`须同时指定执行。检查不等于任务已运行、对象权限覆盖或现场正常。
 
 | `--task` | 必填范围 | 行为 |
 |---|---|---|
@@ -53,7 +53,7 @@ UV_OFFLINE=true uv export --frozen --extra documents --no-dev --no-emit-project 
 
 SIGTERM／SIGINT后不开始下一轮，等待当前有界调用与保存。塘图unit停止窗口覆盖现有600秒外呼及数据库收尾，不保证未来任意超时配置。通知`SENDING/UNKNOWN`和塘图已开始但未知的调用不自动重发；已存塘图结果沿原租约接续。天气旧`FETCHING`不再次外呼，后续明确时槽属于新采集。供应商接受不代表手机收到或已读。
 
-资料导入、PDF／点数等其余`BackgroundTasks`不在这四类入口范围，不能宣称所有异步任务都具备崩溃恢复。
+预警手册文字提取由有权限的人沿原任务重新提取。文件整理和点数在重新打开任务时继续排队中的请求。运行超过 15 分钟仍无结果的任务显示中断，由使用者重新发起。
 
 ## 代理与运行模板
 

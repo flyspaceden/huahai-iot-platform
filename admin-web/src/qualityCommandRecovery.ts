@@ -78,6 +78,25 @@ export async function continueQualityCommand<T>(client: FarmClient, company: str
 }
 
 export interface RejectedQualityCommand { command: QualityPendingCommand; status: number; reason_code: string }
+const pendingReportKey = (company: string, userId: string) => 'farm:pending-report:v1:' + encodeURIComponent(userId) + ':' + encodeURIComponent(company)
+export function pendingReport(company: string, userId: string): QualityPendingCommand | null {
+  const raw = localStorage.getItem(pendingReportKey(company, userId))
+  if (raw === null) return null
+  const row = JSON.parse(raw), body = row?.body
+  if (row?.kind !== 'REPORT' || row.path !== '/organizations/' + encodeURIComponent(company) + '/quality-reports' || body?.report_type !== 'POND_PERIOD' || typeof body.client_command_id !== 'string' || !body.client_command_id || typeof body.unit_id !== 'string' || !body.unit_id || typeof body.date_from !== 'string' || typeof body.date_to !== 'string') throw new Error('原报告请求未完整读取，已保留原内容。')
+  return row
+}
+export function preservePendingReport(company: string, userId: string, command: QualityPendingCommand) {
+  const previous = pendingReport(company, userId)
+  if (previous && JSON.stringify(previous) !== JSON.stringify(command)) throw new Error('本机已有另一笔报告待确认，原请求仍保留。请重新打开报告中心。')
+  if (!previous) localStorage.setItem(pendingReportKey(company, userId), JSON.stringify(command))
+}
+export function clearPendingReport(company: string, userId: string, command: QualityPendingCommand) {
+  const previous = pendingReport(company, userId)
+  if (!previous) return
+  if (JSON.stringify(previous) !== JSON.stringify(command)) throw new Error('本机报告待办已变化，未覆盖原请求。')
+  localStorage.removeItem(pendingReportKey(company, userId))
+}
 export function archiveRejectedQualityCommand(company: string, userId: string | undefined, failure: RejectedQualityCommand) {
   if (!userId) throw new Error('原操作身份未完整读取，失败输入仍保留。')
   const key = 'farm:quality-rejected:' + encodeURIComponent(userId) + ':' + encodeURIComponent(company)

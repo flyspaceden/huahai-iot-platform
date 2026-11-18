@@ -9,7 +9,8 @@ from .repository import fail
 
 def source_issue(tx, line_id, revision_id, lot_id=None, *, check_group_scope=True):
     row = tx.one(
-        """SELECT l.*,d.document_type,k.record_id FROM farm.inventory_line_versions l
+        """SELECT l.*,d.document_type,k.record_id,r.occurred_at AS source_occurred_at
+        FROM farm.inventory_line_versions l
         JOIN farm.inventory_documents d USING(revision_id) JOIN farm.inventory_line_keys k
 USING(line_id)
         JOIN farm.record_revisions r ON r.revision_id=l.revision_id
@@ -28,8 +29,9 @@ r.operation<>'VOID'""",
 
 def source_allocation(tx, allocation_id, revision_id, issue, unit_id=None):
     row = tx.one(
-        """SELECT * FROM farm.material_allocations WHERE organization_id=%s AND allocation_id=%s AND
-revision_id=%s""",
+        """SELECT a.*,r.occurred_at AS source_occurred_at FROM farm.material_allocations a
+        JOIN farm.record_revisions r ON r.organization_id=a.organization_id AND r.revision_id=a.revision_id
+        WHERE a.organization_id=%s AND a.allocation_id=%s AND a.revision_id=%s""",
         (tx.org, allocation_id, revision_id),
     )
     if (
@@ -326,6 +328,7 @@ def allocate(tx, body: m.MaterialAllocation, *, old=None, reason=None):
 
 
 def add_uses(tx, body, cycle, revision):
+    dated_sources = set()
     for position, use in enumerate(body.feeds):
         issue = source_issue(
             tx,
@@ -334,12 +337,20 @@ def add_uses(tx, body, cycle, revision):
             use.lot_id,
             check_group_scope=not bool(use.allocation_id),
         )
+        sources = [(issue, "ISSUE_LINE", use.issue_line_id, "FEED_BEFORE_ISSUE")]
         if issue["recipient_group_id"]:
             if not use.allocation_id or not use.allocation_revision_id:
                 fail("VALIDATION_FAILED", "组领料的投喂必须引用分到本塘的实际分料", 422)
-            source_allocation(tx, use.allocation_id, use.allocation_revision_id, issue, cycle["unit_id"])
+            allocation = source_allocation(
+                tx, use.allocation_id, use.allocation_revision_id, issue, cycle["unit_id"],
+            )
+            sources.append((allocation, "ALLOCATION", use.allocation_id, "FEED_BEFORE_ALLOCATION"))
         elif str(issue["recipient_unit_id"]) != str(cycle["unit_id"]) or use.allocation_id:
             fail("VALIDATION_FAILED", "领料去向不属于本塘", 422)
+        for source, kind, identity, code in sources:
+            if body.occurred_at < source["source_occurred_at"] and (kind, identity) not in dated_sources:
+                tx.discrepancy(revision, kind, identity, code)
+                dated_sources.add((kind, identity))
         tx.insert(
             "material_uses",
             {
@@ -418,9 +429,6 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
     allocated = sum((a["quantity_kg"] for a in allocations), Decimal(0))
     used = sum((u["quantity_kg"] for u in uses), Decimal(0))
     returned = sum((r["quantity_kg"] for r in returns), Decimal(0))
-    unallocated_returns = sum(
-        (r["quantity_kg"] for r in returns if r["return_allocation_id"] is None), Decimal(0)
-    )
     historical_allocations = tx.all(
         "SELECT * FROM farm.material_allocations WHERE organization_id=%s AND source_issue_line_id=%s",
         (tx.org, issue_line_id),
@@ -428,11 +436,32 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
     allocation_units = {
         (row["allocation_id"], row["revision_id"]): row["to_unit_id"] for row in historical_allocations
     }
+    source_units = {row["revision_id"]: row["recipient_unit_id"] for row in source_versions}
+    source_groups = {row["revision_id"]: row["recipient_group_id"] for row in source_versions}
+    group_id = issue["recipient_group_id"]
+    group_unused = None
+    if group_id:
+        group_allocated = sum(
+            (row["quantity_kg"] for row in allocations
+             if source_groups.get(row["source_binding_revision_id"]) == group_id),
+            Decimal(0),
+        )
+        group_returned = sum(
+            (row["quantity_kg"] for row in returns if row["return_allocation_id"] is None
+             and source_groups.get(row["return_issue_revision_id"]) == group_id),
+            Decimal(0),
+        )
+        group_unused = issued - group_allocated - group_returned
     unit_ids = {a["to_unit_id"] for a in allocations} | {u["unit_id"] for u in uses}
     unit_ids.update(
         allocation_units[(row["return_allocation_id"], row["return_allocation_revision_id"])]
         for row in returns
         if (row["return_allocation_id"], row["return_allocation_revision_id"]) in allocation_units
+    )
+    unit_ids.update(
+        source_units[row["return_issue_revision_id"]]
+        for row in returns
+        if row["return_allocation_id"] is None and source_units.get(row["return_issue_revision_id"])
     )
     if issue["recipient_unit_id"]:
         unit_ids.add(issue["recipient_unit_id"])
@@ -459,7 +488,10 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
                 if allocation_units.get(
                     (r["return_allocation_id"], r["return_allocation_revision_id"])
                 ) == unit_id
-                or (issue["recipient_unit_id"] == unit_id and not r["return_allocation_id"])
+                or (
+                    r["return_allocation_id"] is None
+                    and source_units.get(r["return_issue_revision_id"]) == unit_id
+                )
             ),
             Decimal(0),
         )
@@ -483,7 +515,7 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
         "used_kg": used,
         "returned_kg": returned,
         "unused_kg": issued - used - returned,
-        "unallocated_kg": issued - allocated - unallocated_returns if issue["recipient_group_id"] else None,
+        "unallocated_kg": group_unused,
         "units": units,
     }
 

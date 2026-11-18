@@ -442,7 +442,7 @@ def install_phase4_routes(
         return item, station(item.station_id)
 
     @app.get(f"{API_PREFIX}/decision-advice")
-    async def list_advice(
+    def list_advice(
         request: Request,
         principal=authenticated_dependency,
         review_status: Annotated[AdviceStatus | None, Query()] = None,
@@ -469,7 +469,7 @@ def install_phase4_routes(
         )
 
     @app.get(f"{API_PREFIX}/decision-advice/{{advice_id}}")
-    async def advice_detail(advice_id: str, request: Request, principal=authenticated_dependency):
+    def advice_detail(advice_id: str, request: Request, principal=authenticated_dependency):
         item, station_value = advice_with_station(advice_id)
         require_scope(request, principal, station_value)
         return resource(request, _advice_json(item), status_code=200, version=item.version)
@@ -557,7 +557,7 @@ def install_phase4_routes(
         return resource(request, _advice_json(updated), status_code=200, version=updated.version)
 
     @app.get(f"{API_PREFIX}/feeding-plans")
-    async def list_feeding_plans(
+    def list_feeding_plans(
         request: Request,
         principal=authenticated_dependency,
         status: Annotated[AdminFeedingStatus | None, Query()] = None,
@@ -631,7 +631,7 @@ def install_phase4_routes(
         return resource(request, _feeding_plan_json(item), status_code=201, version=item.version)
 
     @app.get(f"{API_PREFIX}/feeding-plans/{{plan_id}}")
-    async def feeding_plan_detail(plan_id: str, request: Request, principal=authenticated_dependency):
+    def feeding_plan_detail(plan_id: str, request: Request, principal=authenticated_dependency):
         item, station_value = plan_with_station(plan_id)
         require_scope(request, principal, station_value)
         return resource(request, _feeding_plan_json(item), status_code=200, version=item.version)
@@ -771,7 +771,7 @@ def install_phase4_routes(
         )
 
     @app.get(f"{API_PREFIX}/feeding-ledgers")
-    async def list_feeding_ledgers(
+    def list_feeding_ledgers(
         request: Request,
         principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),
@@ -796,7 +796,7 @@ def install_phase4_routes(
         )
 
     @app.get(f"{API_PREFIX}/feeding/safety-locks")
-    async def list_safety_locks(
+    def list_safety_locks(
         request: Request,
         principal=authenticated_dependency,
         limit: int = Query(default=50, ge=1, le=200),

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
 import type { CommandSnapshot } from './CommandScreen'
 import type { WaterSnapshot } from './WaterMonitor'
+import type { PondAlertHealth } from './pondAlertTypes'
 
 export function ScreenDetailDialog({ title, children, onClose, knowledge = false, open = true }: { title: string; children: ReactNode; onClose: () => void; knowledge?: boolean; open?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -21,10 +22,25 @@ export function ScreenDetailDialog({ title, children, onClose, knowledge = false
 
 export function ScreenSensorOverview({ title = '实时传感器', observations, metrics, channels, message, onDetails }: { title?: string; observations: Record<string, unknown>[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; message: string; onDetails: () => void }) {
   const [page, setPage] = useState(0)
-  const entries = buildReadings(observations, metrics, channels)
+  const [probe, setProbe] = useState('')
+  const allEntries = buildReadings(observations, metrics, channels)
+  const probeKey = (entry: typeof allEntries[number]) => {
+    const channel = channels.find(item => item.gateway_id === entry.row.gateway_id && item.channel_id === entry.row.channel_id)
+    const source: Record<string, unknown> = {...entry.row, ...channel}
+    return JSON.stringify([source.gateway_id, source.asset_id || source.physical_asset_id || (source.bus_id && source.modbus_address != null ? `${source.bus_id}:${source.modbus_address}` : source.sensor_id || entry.key)])
+  }
+  const probeLabel = (entry: typeof allEntries[number]) => {
+    const channel = channels.find(item => item.gateway_id === entry.row.gateway_id && item.channel_id === entry.row.channel_id)
+    const source: Record<string, unknown> = {...entry.row, ...channel}
+    return Number.isInteger(source.modbus_address) ? `地址 ${source.modbus_address} · ${source.bus_id || '总线'}` : entry.sensor || entry.point
+  }
+  const rawProbes = [...new Map(allEntries.map(entry => [probeKey(entry), {label: probeLabel(entry), identity: entry.key}])).entries()]
+  const probes = rawProbes.map(([key, value]) => [key, rawProbes.filter(([, other]) => other.label === value.label).length > 1 ? `${value.label} · 通道 ${value.identity}` : value.label])
+  const activeProbe = probes.some(([key]) => key === probe) ? probe : ''
+  const entries = allEntries.filter(entry => !activeProbe || probeKey(entry) === activeProbe)
   const pages = Math.max(1, Math.ceil(entries.length / 6)), current = Math.min(page, pages - 1)
   return <section className="command-panel command-sensor-overview" aria-label="实时传感器数据">
-    <header><h2>{title}</h2><div className="command-sensor-actions"><span>{entries.length} 项读数</span>{pages > 1 && <nav aria-label="传感器分页"><button aria-label="上一组传感器" disabled={!current} onClick={() => setPage(current - 1)}>‹</button><span>{current + 1} / {pages}</span><button aria-label="下一组传感器" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>›</button></nav>}<button onClick={onDetails}>全部指标与趋势</button></div></header>
+    <header><h2>{title}</h2><div className="command-sensor-actions"><select aria-label="按探头筛选" value={activeProbe} onChange={event => { setProbe(event.target.value); setPage(0) }}><option value="">全部探头</option>{probes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><span>{entries.length} 项读数</span>{pages > 1 && <nav aria-label="传感器分页"><button aria-label="上一组传感器" disabled={!current} onClick={() => setPage(current - 1)}>‹</button><span>{current + 1} / {pages}</span><button aria-label="下一组传感器" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>›</button></nav>}<button onClick={onDetails}>全部指标与趋势</button></div></header>
     <div className="command-sensor-grid">{entries.slice(current * 6, current * 6 + 6).map(entry => <button type="button" key={entry.key} aria-label={`查看 ${entry.point} ${entry.name} 趋势`} onClick={onDetails} className="command-sensor-value" data-attention={entry.attention}>
       <span>{entry.name}</span><strong>{entry.row.invalidated === true ? '—' : typeof entry.row.value === 'number' ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6, useGrouping: false }).format(entry.row.value) : String(entry.row.value ?? entry.row.value_text ?? '—')} <small>{entry.unit}</small></strong>
       <small title={[entry.point, entry.sensor].filter(Boolean).join(' · ')}>{[entry.point, entry.sensor].filter(Boolean).join(' · ')}</small>
@@ -36,24 +52,58 @@ export function ScreenSensorOverview({ title = '实时传感器', observations, 
 
 const text = (value: unknown, fallback: string) => typeof value === 'string' && value ? value : fallback
 const severe = (value: unknown) => /^(CRITICAL|HIGH|FATAL|严重|严重预警|紧急)$/i.test(String(value))
+type OtherAlertSummary = { items: NonNullable<CommandSnapshot['alerts']>; available: boolean; message: string; hasMore: boolean }
 
-export function ScreenAlertOverview({ snapshot, water, readError, unavailable, onDetails }: { snapshot?: CommandSnapshot; water: WaterSnapshot | null; readError: string; unavailable: string; onDetails: () => void }) {
+const countKnown = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0
+function pondHealthIssue(health: PondAlertHealth | null | undefined) {
+  if (health === undefined) return '' // Legacy base screens have no pond health contract.
+  if (!health) return '监测状态待核验'
+  if (health.evaluation_state === 'STALE') return '监测中断'
+  if ((health.unconfigured_units ?? 0) > 0 || health.rule_count === 0) return '预警未设置'
+  if ((health.standard_conflict_units ?? 0) > 0) return '标准冲突'
+  if ((health.standard_incomplete_units ?? 0) > 0) return '标准未齐'
+  if (health.evaluation_state === 'NOT_STARTED' || health.monitored_units === 0) return '监测未启动'
+  if ((health.pending_rule_count ?? 0) > 0) return '部分监测未启动'
+  if (health.stale_units > 0) return '数据中断'
+  if (health.units_without_sensors > 0) return '探头未接入'
+  if ((health.unknown_sensor_units ?? 0) > 0) return '探头状态待核验'
+  if ((health.unknown_rule_count ?? 0) > 0) return '预警依据不足'
+  if (health.evaluation_state !== 'RUNNING' || !health.last_evaluated_at || !Number.isFinite(Date.parse(health.last_evaluated_at))) return '监测状态待核验'
+  if (![health.monitored_units,health.units_without_sensors,health.stale_units,health.rule_count,
+    health.unconfigured_units,health.unknown_sensor_units,health.standard_incomplete_units,health.standard_conflict_units,
+    health.started_rule_count,health.pending_rule_count,health.unknown_rule_count].every(countKnown)) return '监测覆盖待核验'
+  return ''
+}
+
+export function ScreenAlertOverview({ snapshot, water, readError, unavailable, otherAlerts, mainHasMore, pondHealth, onDetails }: { snapshot?: CommandSnapshot; water: WaterSnapshot | null; readError: string; unavailable: string; otherAlerts?: OtherAlertSummary; mainHasMore?: boolean; pondHealth?: PondAlertHealth | null; onDetails: () => void }) {
   const alertStatus = snapshot?.module_status?.alerts
   const alerts = alertStatus === 'FORBIDDEN' ? [] : snapshot?.alerts ?? []
   const environment = water?.metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)) ?? []
+  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false) => ({ id: 'alert-' + String(row.alert_id ?? index), title: [row.location_label || row.pond_name || (row.pond_code ? String(row.pond_code) + '号塘' : ''), text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警'))))].filter(Boolean).join(' · '), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: other ? '其他塘紧急' : '待处置告警', critical: severe(row.severity) })
   const rows = [
-    ...alerts.map((row, index) => ({ id: 'alert-' + String(row.alert_id ?? index), title: [row.location_label || row.pond_name || (row.pond_code ? String(row.pond_code) + '号塘' : ''), text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警'))))].filter(Boolean).join(' · '), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: '待处置告警', critical: severe(row.severity) })),
+    ...alerts.map((row, index) => describe(row, index)),
     ...environment.map(metric => ({ id: 'environment-' + metric.key, title: metric.label + ' · ' + ({ breach: '持续越界', pending: '越界待确认', quality: '数据待核对', stale: '数据过期', recovering: '恢复观察' } as Record<string, string>)[metric.status], detail: metric.detail, label: '环境复核', critical: metric.status === 'breach' })),
   ].sort((a, b) => Number(b.critical) - Number(a.critical))
-  const alertsUnavailable = Boolean(unavailable || !snapshot || ['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED', 'FORBIDDEN'].includes(snapshot.module_status?.alerts ?? ''))
-  const unknown = unavailable || readError || (!snapshot ? '正在读取告警' : alertStatus === 'FORBIDDEN' ? '当前无权查看此栏目' : alertsUnavailable ? '告警数据尚不完整或未启用' : '')
-  const level = rows.some(row => row.critical) ? 'critical' : rows.length ? 'warning' : unknown ? 'unknown' : 'quiet'
+  const otherRows = otherAlerts?.available ? otherAlerts.items.map((row, index) => describe(row, index, true)) : []
+  const alertsUnavailable = Boolean(unavailable || !snapshot || ['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED', 'FORBIDDEN'].includes(snapshot.module_status?.alerts ?? '') || pondHealth !== undefined && !['OK','NO_DATA'].includes(alertStatus ?? ''))
+  const healthIssue = pondHealthIssue(pondHealth)
+  const sourceUnknown = unavailable || readError || (!snapshot ? '正在读取告警' : alertStatus === 'FORBIDDEN' ? '当前无权查看此栏目' : alertsUnavailable ? '告警数据尚不完整或未启用' : '')
+  const unknown = sourceUnknown || healthIssue
+  const level = otherRows.length || rows.some(row => row.critical) ? 'critical' : rows.length ? 'warning' : unknown || otherAlerts && !otherAlerts.available ? 'unknown' : 'quiet'
+  const renderRow = (row: typeof rows[number]) => <button type="button" onClick={onDetails} className="command-alert-item" key={row.id} data-critical={row.critical}><span>{row.label}{row.critical ? ' · 优先' : ''}</span><h3>{row.title}</h3><p>{row.detail}</p></button>
+  const empty = <p className="command-alert-empty">{unknown ? '等待有效数据' : '当前无待处置记录'}{!otherAlerts && <small>环境线索与正式告警分别保留，不作感染诊断。</small>}</p>
+  const mainCount = alertsUnavailable ? '—' : `${mainHasMore ? '≥' : ''}${alerts.length}`
   return <section className="command-panel command-alert-overview" data-level={level} aria-label="预警与处置">
-    <header><h2><span aria-hidden="true">△</span> 预警与处置</h2><span className="command-alert-level">{level === 'critical' ? '优先关注' : level === 'warning' ? '需要复核' : level === 'unknown' ? '状态待核验' : '持续监测'}</span></header>
-    <div className="command-alert-totals"><div><strong>{alertsUnavailable ? '—' : alerts.length}</strong><span>待处置告警</span></div><div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div></div>
-    {unknown && <p className="command-alert-unavailable" role="status">{unknown}；保留记录，不据此判断正常。</p>}
-    <div className="command-alert-items">{rows.slice(0, 3).map(row => <button type="button" onClick={onDetails} className="command-alert-item" key={row.id} data-critical={row.critical}><span>{row.label}{row.critical ? ' · 优先' : ''}</span><h3>{row.title}</h3><p>{row.detail}</p></button>)}</div>
-    {!rows.length && <p className="command-alert-empty">{unknown ? '等待有效数据' : '当前无待处置记录'}<small>环境线索与正式告警分别保留，不作感染诊断。</small></p>}
-    <button type="button" className="command-alert-open" onClick={onDetails}>查看全部预警与处置{rows.length ? `（${rows.length}）` : ''}</button>
+    <header><h2><span aria-hidden="true">△</span> 预警与处置</h2><span className="command-alert-level">{level === 'critical' ? '优先关注' : level === 'warning' ? '需要复核' : level === 'unknown' ? sourceUnknown ? '状态待核验' : healthIssue || '状态待核验' : '持续监测'}</span></header>
+    <div className="command-alert-totals"><div><strong aria-label={otherAlerts ? '本塘预警数量' : undefined}>{mainCount}</strong><span>{otherAlerts ? '本塘预警' : '待处置告警'}</span></div>{otherAlerts ? <div><strong aria-label="其他授权塘紧急预警数量">{otherAlerts.available ? `${otherAlerts.hasMore ? '≥' : ''}${otherRows.length}` : '—'}</strong><span>其他塘紧急</span></div> : <div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div>}</div>
+    {otherAlerts ? <div className="command-alert-items">
+      <section aria-label="其他授权塘紧急摘要" className="command-alert-group">{otherRows.length ? otherRows.slice(0, 1).map(renderRow) : <p className="command-alert-source-note" role="status">{otherAlerts.available ? '其他授权塘暂无紧急预警' : otherAlerts.message}</p>}</section>
+      <section aria-label="本塘预警摘要" className="command-alert-group">{unknown && <p className="command-alert-source-note" role="status">{unknown}</p>}{rows.slice(0, 2).map(renderRow)}{!rows.length && !unknown && empty}</section>
+    </div> : <>
+      {unknown && <p className="command-alert-unavailable" role="status">{unknown}；保留记录，不据此判断正常。</p>}
+      <div className="command-alert-items">{rows.slice(0, 3).map(renderRow)}</div>
+      {!rows.length && empty}
+    </>}
+    <button type="button" className="command-alert-open" onClick={onDetails}>查看全部预警与处置{!otherAlerts && rows.length ? `（${rows.length}）` : ''}</button>
   </section>
 }

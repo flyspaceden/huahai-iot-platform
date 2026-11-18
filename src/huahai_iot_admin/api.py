@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
@@ -218,6 +219,7 @@ def _cursor_page(
     key: Callable[[Any], str],
     cursor: str | None,
     limit: int,
+    include: Callable[[Any], bool] | None = None,
 ) -> tuple[list[Any], str | None]:
     after = ""
     if cursor:
@@ -226,7 +228,10 @@ def _cursor_page(
             after = base64.urlsafe_b64decode(cursor + padding).decode("utf-8")
         except (ValueError, UnicodeDecodeError, binascii.Error) as exc:
             raise AdminApiError(422, "CURSOR_INVALID", "The pagination cursor is invalid.") from exc
-    eligible = [item for item in items if key(item) > after]
+    eligible = list(islice(
+        (item for item in items if key(item) > after and (include is None or include(item))),
+        limit + 1,
+    ))
     page = eligible[:limit]
     if len(eligible) <= limit or not page:
         return page, None
@@ -437,11 +442,14 @@ def create_admin_app(
 
     async def pond_request_boundary(request: Request, call_next):
         from .pond_request_context import current_pond_request
+        from .permission_context import current_function_context
 
         marker = current_pond_request.set(None)
+        function_marker = current_function_context.set(None)
         try:
             return await call_next(request)
         finally:
+            current_function_context.reset(function_marker)
             current_pond_request.reset(marker)
 
     @app.middleware("http")
@@ -721,23 +729,29 @@ def create_admin_app(
                     effective_user(principal.user, clock()), permission.code, organization_id,
                     surface=permission.surface,
                 )
-                function_permission_service.require(principal.user,
-                    "surface.screen.access" if permission.surface == "SCREEN" else "surface.backend.access",
-                    organization_id, surface=permission.surface)
                 contexts = [state, *state.get("organization_permissions", [])]
                 request.state.function_permission_granted = any(
-                    permission.code in context.get("effective_permissions", []) and any(
-                        item["permission_code"] == permission.code and item["allowed"]
-                        for item in context.get("grants", [])) for context in contexts
+                    permission.code in context.get("effective_permissions", []) and (
+                        context.get("is_company_permission_owner") is True or any(
+                            item["permission_code"] == permission.code and item["allowed"]
+                            for item in context.get("grants", []))) for context in contexts
                 )
                 request.state.function_permission_code = permission.code
                 request.state.function_permission_context = (
                     permission.code, permission.surface,
                 )
-                from .permission_context import FunctionContext, current_function_context
+                from .permission_context import FunctionContext, current_function_context, function_state_key
 
-                current_function_context.set(FunctionContext(principal.user.user_id, permission.code,
-                                                             permission.surface, function_permission_service))
+                context = FunctionContext(principal.user.user_id, permission.code,
+                                          permission.surface, function_permission_service)
+                context.cache[function_state_key(context.user_id, context.code, context.surface, organization_id)] = state
+                surface_code = "surface.screen.access" if permission.surface == "SCREEN" else "surface.backend.access"
+                for value in contexts:
+                    org = value.get("organization_id")
+                    if org and permission.code in value.get("effective_permissions", []) and surface_code in value.get("effective_permissions", []):
+                        context.cache[function_state_key(context.user_id, context.code, context.surface, org)] = value
+                request.state.function_permission_cache = context.cache
+                current_function_context.set(context)
         return principal
 
     async def resolve_principal(request: Request, *, csrf: bool = False) -> Principal:
@@ -759,7 +773,8 @@ def create_admin_app(
             from .permission_context import FunctionContext, current_function_context
 
             code, surface = request.state.function_permission_context
-            current_function_context.set(FunctionContext(principal.user.user_id, code, surface, function_permission_service))
+            current_function_context.set(FunctionContext(principal.user.user_id, code, surface, function_permission_service,
+                                                         request.state.function_permission_cache))
         return principal
 
     async def authenticated(request: Request) -> Principal:
@@ -790,7 +805,7 @@ def create_admin_app(
     def can_access_organization(user: AdminUser, organization_id: str) -> bool:
         from .permission_context import permits_resource
 
-        return permits_resource(user, organization_id) and (user.has_global_read_scope or organization_id in user.organization_scopes)
+        return (user.has_global_read_scope or organization_id in user.organization_scopes) and permits_resource(user, organization_id)
 
     def can_access_station(user: AdminUser, station: StationRecord) -> bool:
         from .permission_context import has_company_full_access, pond_station_access
@@ -1518,7 +1533,7 @@ def create_admin_app(
         return response
 
     @app.get(f"{API_PREFIX}/me")
-    async def me(request: Request, principal=authenticated_dependency):
+    def me(request: Request, principal=authenticated_dependency):
         return _success(
             request,
             {
@@ -1628,7 +1643,7 @@ def create_admin_app(
         return response
 
     @app.get(f"{API_PREFIX}/users/{{user_id}}")
-    async def user_detail(user_id: str, request: Request, principal=authenticated_dependency):
+    def user_detail(user_id: str, request: Request, principal=authenticated_dependency):
         require_iam_admin(request, principal, action="iam.user.read")
         item = run_iam(lambda: repo.get_managed_user(user_id, actor_id=principal.user.user_id))
         if item is None:
@@ -1767,22 +1782,18 @@ def create_admin_app(
         cursor: str | None = Query(default=None, max_length=256),
         status: Annotated[OrganizationStatus | None, Query()] = None,
     ):
-        visible = [
-            item
-            for item in repo.list_organizations()
-            if can_access_organization(principal.user, item.organization_id)
-            and (status is None or item.status == status)
-        ]
         page, next_cursor = _cursor_page(
-            visible,
+            repo.list_organizations(),
             key=lambda item: item.organization_id,
             cursor=cursor,
             limit=limit,
+            include=lambda item: (status is None or item.status == status)
+            and can_access_organization(principal.user, item.organization_id),
         )
         return _page_success(request, [_organization_json(item) for item in page], next_cursor)
 
     @app.get(f"{API_PREFIX}/organizations/{{organization_id}}")
-    async def organization_detail(
+    def organization_detail(
         organization_id: str,
         request: Request,
         principal=authenticated_dependency,
@@ -1803,25 +1814,31 @@ def create_admin_app(
         cursor: str | None = Query(default=None, max_length=256),
         status: Annotated[StationStatus | None, Query()] = None,
     ):
-        if organization_id and not can_access_organization(principal.user, organization_id):
+        user = principal.user
+        if organization_id and not can_access_organization(user, organization_id):
             deny_scope(request, principal, organization_id=organization_id)
-        visible = [
-            item
-            for item in repo.list_stations()
-            if (organization_id is None or item.organization_id == organization_id)
-            and (status is None or item.status == status)
-            and can_access_station(principal.user, item)
-        ]
+        organization_ids = None if user.has_global_read_scope else tuple(sorted(user.organization_scopes))
+        if organization_id is not None:
+            organization_ids = (organization_id,)
+        scoped_directory = getattr(repo, "list_stations_for_organizations", None)
+        stations = (
+            scoped_directory(organization_ids)
+            if organization_ids is not None and scoped_directory is not None
+            else repo.list_stations()
+        )
         page, next_cursor = _cursor_page(
-            visible,
+            stations,
             key=lambda item: item.station_id,
             cursor=cursor,
             limit=limit,
+            include=lambda item: (organization_id is None or item.organization_id == organization_id)
+            and (status is None or item.status == status)
+            and can_access_station(user, item),
         )
         return _page_success(request, [_station_json(item) for item in page], next_cursor)
 
     @app.get(f"{API_PREFIX}/stations/{{station_id}}")
-    async def station_detail(
+    def station_detail(
         station_id: str,
         request: Request,
         principal=authenticated_dependency,
@@ -1886,7 +1903,7 @@ def create_admin_app(
         )
 
     @app.get(f"{API_PREFIX}/audit-logs")
-    async def audit_logs(
+    def audit_logs(
         request: Request,
         principal=authenticated_dependency,
         organization_id: str | None = Query(default=None, max_length=128),
@@ -1894,6 +1911,15 @@ def create_admin_app(
         limit: int = Query(default=50, ge=1, le=200),
     ):
         require_global_auditor(request, principal)
+        from .permission_context import has_company_full_access
+
+        company_access = {}
+
+        def full_company_access(organization_id):
+            if organization_id not in company_access:
+                company_access[organization_id] = has_company_full_access(principal.user, organization_id)
+            return company_access[organization_id]
+
         events = [
             event
             for event in repo.list_audit_events()
@@ -1902,7 +1928,8 @@ def create_admin_app(
             and (
                 (event.organization_id is None and principal.user.has_global_read_scope)
                 or (event.organization_id is not None and can_access_organization(principal.user, event.organization_id)
-                    and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes))
+                    and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes
+                         or full_company_access(event.organization_id)))
             )
         ][:limit]
         return _success(
@@ -2011,6 +2038,13 @@ def create_admin_app(
         can_access_organization=can_access_organization,
         can_access_station=can_access_station,
     )
+
+    if callable(getattr(repo, "_protected_rpc", None)):
+        from .channel_calibrations import install_channel_calibration_routes
+        install_channel_calibration_routes(
+            app, repo=repo, authenticated_dependency=authenticated_dependency,
+            write_dependency=write_dependency, success=_success, api_error=AdminApiError,
+        )
 
     install_mqtt_admin_routes(
         app,

@@ -5,11 +5,14 @@ type Unit = { unit_id: string; station_id: string; group_id: string; name: strin
 type Group = { group_id: string; station_id: string; name: string; status?: string }
 type Result = { unit: Unit; change: { from_group_id: string; to_group_id: string } }
 
-export default function FarmUnitGroupMove({ client, company, unit, groups, allowed, onMoved, onRefresh }: {
+export default function FarmUnitGroupMove({ client, company, unit, groups, allowed, onMoved, onRefresh, onPendingChange }: {
   client: FarmClient; company: string; unit: Unit; groups: Group[]; allowed: boolean;
-  onMoved?: () => void; onRefresh?: () => void
+  onMoved?: () => void; onRefresh?: () => void; onPendingChange?: (pending: boolean) => void
 }) {
   const [group, setGroup] = useState(''), [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [conflict, setConflict] = useState(false), [complete, setComplete] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const pendingCallback = useRef(onPendingChange); pendingCallback.current = onPendingChange
+  useEffect(() => { pendingCallback.current?.(busy || uncertain || !complete && Boolean(group || reason)) }, [busy, uncertain, complete, group, reason])
+  useEffect(() => () => { pendingCallback.current?.(false) }, [])
   const scope = `${company}:${unit.unit_id}:${unit.version}:${allowed}`, currentScope = useRef(scope), lock = useRef(false), epoch = useRef(0), command = useRef<Record<string, unknown> | null>(null)
   currentScope.current = scope
   useEffect(() => { epoch.current += 1; setGroup(''); setReason(''); setBusy(false); setUncertain(false); setConflict(false); setComplete(false); setError(''); setNotice(''); command.current = null; lock.current = false; return () => { epoch.current += 1 } }, [scope])
@@ -31,8 +34,10 @@ export default function FarmUnitGroupMove({ client, company, unit, groups, allow
       if (currentScope.current !== captured || epoch.current !== ticket) return
       setError(farmError(failure))
       const code = failure && typeof failure === 'object' && 'reasonCode' in failure ? String(failure.reasonCode) : ''
-      setUncertain(/NETWORK|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(code)); setConflict(code === 'VERSION_CONFLICT')
-      if (!/NETWORK|HTTP_5|RETRYABLE|RESPONSE_INVALID/.test(code)) command.current = null
+      const status = failure && typeof failure === 'object' && 'status' in failure ? Number(failure.status) : 0
+      const unknown = uncertain || !code || status >= 500 || [408, 429].includes(status) || /NETWORK|HTTP_[25]|RETRYABLE|RESPONSE_INVALID/.test(code)
+      setUncertain(unknown); setConflict(!unknown && code === 'VERSION_CONFLICT')
+      if (!unknown) command.current = null
     } finally { if (currentScope.current === captured && epoch.current === ticket) { lock.current = false; setBusy(false) } }
   }
   return <section className="farm-section" aria-label="调整所属管理组"><h3>调整所属管理组</h3><form onSubmit={event => { void submit(event) }}><fieldset disabled={busy || uncertain || conflict || complete}><legend>{unit.name}</legend><label>目标管理组<select aria-label="目标管理组" value={group} onChange={event => setGroup(event.target.value)}><option value="">请选择同基地管理组</option>{targets.map(item => <option key={item.group_id} value={item.group_id}>{item.name}{item.status === 'INACTIVE' ? '（停用）' : ''}</option>)}</select></label><label>调整原因<textarea aria-label="调整原因" value={reason} maxLength={2000} onChange={event => setReason(event.target.value)} /></label></fieldset><p>历史记录保留原组，查看权限按当前塘授权。</p><div className="farm-actions"><button className="primary" type="submit" disabled={busy || conflict || complete || !targets.length}>{busy ? '正在调整…' : uncertain ? '用原操作重试调整' : '确认调整管理组'}</button>{onRefresh && <button className="secondary" type="button" disabled={busy || uncertain} onClick={onRefresh}>重新读取单元</button>}</div></form>{!targets.length && <p>暂无可调整的同基地管理组。</p>}{notice && <p role="status">{notice}</p>}{uncertain && <p role="status">结果尚未确认，请用原操作重试。</p>}{error && <p role="alert" className="form-error">{error}</p>}</section>

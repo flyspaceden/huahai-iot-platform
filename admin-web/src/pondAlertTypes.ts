@@ -1,4 +1,5 @@
 export interface PondAlert {
+  risk_assessment?: import('./alertRuleCenterTypes').RiskAssessment | null
   alert_id: string
   unit_id: string
   station_id: string

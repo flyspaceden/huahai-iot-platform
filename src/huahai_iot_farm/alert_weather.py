@@ -94,6 +94,14 @@ def save(tx, station_id, body, proof):
         if matches
         else {}
     )
+    if matches:
+        metadata = weather.position_metadata(proof)
+        safe_proof["basis"] = metadata["location_basis"]
+        if metadata["location_basis"] == "REGIONAL_REFERENCE":
+            safe_proof["not_field_location_proof"] = True
+        for source_key, result_key in (("source", "location_source"), ("accuracy_m", "location_accuracy_m")):
+            if result_key in metadata:
+                safe_proof[source_key] = metadata[result_key]
 
     def apply():
         if body.provider and not matches:
@@ -191,6 +199,7 @@ def sources(tx, station_id):
             "provider": row["provider"] if row else None,
             "horizon_hours": 24,
             "batches": [],
+            **weather.position_metadata(row.get("location_proof") if row else None),
         },
         "permissions": {"can_configure": _can_configure(tx, station_id), "can_read_weather": can_read},
         "issues": []
@@ -218,6 +227,7 @@ def forecast(tx, station_id, horizon_hours=24):
     else:
         return {
             **row["payload"],
+            **weather.position_metadata(source.get("location_proof")),
             "station_id": station_id,
             "batch_id": row["batch_id"],
             "source_version": source["version"],
@@ -234,6 +244,7 @@ def forecast(tx, station_id, horizon_hours=24):
         "items": [],
         "batch_id": None,
         "issues": [{"reason_code": reason, "message": "尚无当前有效的24小时天气预报"}],
+        **weather.position_metadata(source.get("location_proof") if source else None),
     }
 
 

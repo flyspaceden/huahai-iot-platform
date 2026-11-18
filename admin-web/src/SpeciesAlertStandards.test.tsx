@@ -15,6 +15,14 @@ const standards: SpeciesAlertStandard[] = [
 ]
 const unitOptions = [{ unit_id: 'pond-a', station_id: 'base-a', code: '34', name: '34号塘', base_name: '甲基地' }]
 const catalog: SpeciesAlertCatalog = { unit_options: unitOptions, version: 3, standards, species_options: species, metric_options: metrics, permissions: { can_manage_standards: true, can_manage_species: true } }
+it('公司配置历史的NONE明确显示无需复核，不冒充未知复核状态', async () => {
+  const request = vi.fn(async (path: string) => path.endsWith('/history') ? { items: [{ record_id: 'configuration', version: 3, changed_at: '2026-11-08T12:00:00Z', reason: '本地标准配置', review_state: 'NONE', standards }] } : catalog)
+  const client = { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient
+  render(<CompanySpeciesAlertStandards client={client} company="company-a" canManage />)
+  fireEvent.click(await screen.findByText('查看版本历史'))
+  expect(await screen.findByText(/本地标准配置.*无需复核/)).toBeVisible()
+  expect(screen.queryByText(/复核状态待核对/)).not.toBeInTheDocument()
+})
 const pond: PondSpeciesProtection = {
   unit_id: 'pond-a', cycle_id: 'cycle-a', version: 2, current_protection: [
     { entry_id: 'source-a', species_id: 'fish-a', species_name: '草鱼', source_record_id: 'record-a', source_label: '10月1日放苗', arrival_at: '2026-10-01T00:00:00Z', standard_id: 'stage-a', stage_name: '鱼苗', standard_version: 1, active: true, origin: 'PRODUCTION' },

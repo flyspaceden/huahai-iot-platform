@@ -22,7 +22,7 @@ OLD = 'B' * 43
 NEW = 'C' * 43
 
 @pytest.fixture
-def device(tmp_path, monkeypatch):
+def device(tmp_path, monkeypatch, frozen_ed1_launcher):
     monkeypatch.setattr(repair, 'DEVICE_ROOT', str(tmp_path))
     monkeypatch.setattr(repair, 'OLD_PASSWORD_SHA256', repair.sha256(OLD.encode()))
     monkeypatch.setattr(repair, 'CURRENT_PASSWORD_SHA256', repair.sha256(NEW.encode()))
@@ -34,7 +34,7 @@ def device(tmp_path, monkeypatch):
     state.mkdir(parents=True)
     (state / 'journal.json').write_bytes(b'unchanged journal')
     (tmp_path / 'ed1/state/queue.json').write_bytes(b'unchanged queue')
-    (tmp_path / 'main.py').write_bytes((ROOT / 'firmware/ed1_v2/main.py').read_bytes())
+    (tmp_path / 'main.py').write_bytes(frozen_ed1_launcher)
     (tmp_path / 'boot.py').write_bytes(b'unchanged boot')
     (tmp_path / 'factory.py').write_bytes(b'unchanged manufacturer program')
     source = ("NODE_ID = '" + repair.EXPECTED_NODE + "'\r\n"

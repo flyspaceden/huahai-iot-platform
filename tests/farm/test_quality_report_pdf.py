@@ -351,7 +351,7 @@ def test_inventory_flow_and_context_do_not_claim_balance_or_batch_allocation(tmp
     render_report(payload, path)
     result = "".join(text(path).split())
     for value in ["共同养殖资料，未分摊到本批次", "期间流水，不作为库存余额", "100.000", "50.50",
-                  "当前未用量", "未知", "需要重新确认", "不重新产生历史预警"]:
+                  "期末未用量", "本报告未汇集", "需要重新确认", "不重新产生历史预警"]:
         assert value in result
     assert "原始基线值不属于公开报告汇总" not in result
 

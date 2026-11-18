@@ -1,6 +1,6 @@
 import {PermissionContext} from './PermissionContext'
 import {initialAccess} from './test/sensorInitializationFixtures'
-import {renderPond as render} from './test/pondScope'
+import {PondTestBoundary,renderPond as render} from './test/pondScope'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import SensorInventoryWorkspace, { currentSensorReading } from './SensorInventoryWorkspace'
 import type { AdminSnapshot, Gateway, Station } from './types'
@@ -83,6 +83,14 @@ it('切换基地后丢弃原基地延迟返回的探头', async () => {
   expect(screen.queryByText('土壤温度：25 ℃')).not.toBeInTheDocument()
 })
 it('只有新增探头权限可跳窄向导，不读取旧配置或落入完整CollectionEditor',async()=>{
- const add=vi.fn();render(<PermissionContext.Provider value={initialAccess}><SensorInventoryWorkspace station={station} data={data} roles={['VIEWER']} onRefresh={vi.fn()} onAdd={add}/></PermissionContext.Provider>)
+ const add=vi.fn();render(<PermissionContext.Provider value={initialAccess}><PondTestBoundary><SensorInventoryWorkspace station={station} data={data} roles={['VIEWER']} onRefresh={vi.fn()} onAdd={add}/></PondTestBoundary></PermissionContext.Provider>)
  await screen.findByText('当前账号无权查看现有探头');fireEvent.click(screen.getByRole('button',{name:'新增传感器'}));expect(add).toHaveBeenCalledOnce();expect(read).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();expect(screen.queryByText(/0 只当前探头/)).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'编辑采集配置'})).not.toBeInTheDocument()
 })
+it('搜索未命中明确说明筛选结果，不误称现场没有探头',async()=>{
+ renderInventory();await screen.findByText('1 只当前探头');fireEvent.change(screen.getByLabelText('搜索探头'),{target:{value:'不存在'}});expect(screen.getByText('未找到匹配的探头，请调整搜索。')).toBeVisible();expect(screen.queryByText(/当前范围没有启用的探头/)).not.toBeInTheDocument();fireEvent.change(screen.getByLabelText('搜索探头'),{target:{value:''}});expect(screen.getByText('1 只当前探头')).toBeVisible();expect(mutate).not.toHaveBeenCalled()
+})
+it('真实已编译payload的schema和revision不回传为可编辑配置，保留其它探头与CAS',async()=>{
+ const original=read.getMockImplementation()!;read.mockImplementation(path=>path.split('?')[0].endsWith('/configuration')?Promise.resolve({...state,payload:JSON.stringify({schema:'HH-CONFIG-v1',revision:13,...config})}):original(path));renderInventory();fireEvent.click(await screen.findByRole('button',{name:'编辑采集配置'}));fireEvent.change(screen.getByLabelText('采样周期（秒）'),{target:{value:'40'}});fireEvent.click(screen.getByRole('button',{name:'检查变更'}));await screen.findByText('变更核对');fireEvent.click(screen.getByRole('button',{name:'保存并同步'}));await screen.findByText(/采集配置已保存/);const calls=mutate.mock.calls.filter(([path])=>String(path).includes('/configuration'));expect(calls).toHaveLength(2);for(const call of calls){expect(Object.keys(call[2].desired).sort()).toEqual(['buses','devices','node_id']);expect(call[2].expected_revision).toBe(13);expect(call[2].desired.devices.find((d:typeof device)=>d.asset_id==='retired')).toEqual(config.devices[1]);expect(call[2].desired.buses).toEqual(config.buses)}
+})
+
+vi.mock('./baseSampleTime', async () => ({ ...await vi.importActual<typeof import('./baseSampleTime')>('./baseSampleTime'), useBaseBusinessTimezone: () => 'Asia/Shanghai' }))

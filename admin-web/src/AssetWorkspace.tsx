@@ -20,11 +20,13 @@ const labels: Record<Kind, string> = { stations: '基地', gateways: '网关', s
 const states: Record<string, string> = { ACTIVE: '已启用', INACTIVE: '未启用', MAINTENANCE: '维护中', PENDING: '待激活', QUARANTINED: '已隔离', REVOKED: '已撤销', FAULT: '故障', CALIBRATION_DUE: '待标定' }
 const sources: Record<string, string> = { DEVICE: '现场设备', TEST_GENERATOR: '测试生成数据', ADMIN_MANAGED: '管理建档', MANUAL: '人工录入', UNKNOWN: '来源待补充', UNAVAILABLE: '当前不适用', LAB: '实验室', LEGACY_IMPORT: '历史导入' }
 const stationTypes = ['CROP', 'LIVESTOCK', 'POULTRY', 'AQUACULTURE', 'LAB', 'MIXED'].map((value, i) => ({ value, label: ['种植', '畜牧养殖', '禽类养殖', '水产养殖', '实验室', '综合基地'][i] }))
+const speciesNames = new Map([['grass_carp', '草鱼'], ['silver_carp', '鲢鱼'], ['bighead_carp', '鳙鱼'], ['common_carp', '鲤鱼'], ['crucian_carp', '鲫鱼'], ['tilapia', '罗非鱼']])
 const value = (v: unknown) => v === undefined || v === null ? '' : String(v)
 const localDate = (v: string) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) }
 const readableError = (error: unknown) => {
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录；本次操作不会自动重试。' }
+  if (code === 'GATEWAY_SERIAL_CONFLICT') return '该序列号已被其他盒子使用，请核对机身序列号。'
   if (/VERSION|CONFLICT|IF_MATCH/.test(code)) return '记录已被修改，请关闭编辑并刷新后重新核对。'
   if (/FORBIDDEN|SCOPE/.test(code)) return '你没有此对象的操作权限，请核对基地和授权范围。'
   if (/NETWORK/.test(code)) return '网络异常，结果尚待确认。请保留当前内容重试，不要另建一条记录。'
@@ -76,7 +78,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     cells: [stationName(g.stationCode), g.serialNo, states[g.rawStatus ?? ''] ?? '状态待核验', sources[g.source] ?? '来源待补充'] })) : kind === 'sensors' ? data.sensors.map(s => ({ key: s.code, label: s.metric, stationCode: s.stationCode, version: s.version,
     values: { gateway_id: value(s.gatewayId), metric_code: value(s.metricCode), modbus_address: value(s.modbusAddress), install_position: value(s.installPosition) },
     cells: [stationName(s.stationCode), historical ? `${s.value}（最后采样：${s.freshness && !Number.isNaN(Date.parse(s.freshness)) ? new Date(s.freshness).toLocaleString() : s.freshness || '时间未记录'}）` : s.value, historical && s.rawStatus === 'INACTIVE' ? '已停用' : states[s.rawStatus ?? ''] ?? s.status, sources[s.source] ?? '来源待补充'] })) : data.batches.map(b => ({ farmManaged: b.farmManaged, key: b.id, label: b.name, stationCode: b.stationCode, version: b.version,
-    values: { station_id: value(data.stations.find(s => s.code === b.stationCode)?.id), commodity: b.species, planned_started_at: localDate(b.startedAt) }, cells: [stationName(b.stationCode), b.species, b.status, sources[b.source] ?? '来源待补充'] }))
+    values: { station_id: value(data.stations.find(s => s.code === b.stationCode)?.id), commodity: b.species, planned_started_at: localDate(b.startedAt) }, cells: [stationName(b.stationCode), speciesNames.get(b.species) ?? b.species, b.status, sources[b.source] ?? '来源待补充'] }))
   const filtered = items.filter(i => (allStations || !currentStationCode || i.stationCode === currentStationCode) && `${i.label} ${i.key} ${i.cells.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
   const shownPage = Math.min(page, maxPage)
@@ -91,7 +93,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     </tbody></table></div>
     {!filtered.length && <p className="boundary-note">当前范围没有匹配的{labels[kind]}。可以调整筛选；有权限的人员可新建档案。</p>}
     <div className="asset-pagination"><button className="secondary" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</button><span>第 {shownPage + 1} / {maxPage + 1} 页</span><button className="secondary" disabled={shownPage === maxPage} onClick={() => setPage(shownPage + 1)}>下一页</button></div>
-    {editing && !readOnlyArchive && <AssetEditor canConfirm={roles.includes('PLATFORM_SUPER_ADMIN')} kind={kind} item={editing} data={data} currentStationCode={currentStationCode} onClose={() => setEditing(null)} onSaved={message => { setNotice(message); setEditing(null); if (managed) pond?.refresh(); onRefresh() }} />}
+    {editing && !readOnlyArchive && <AssetEditor canConfirm={roles.includes('PLATFORM_SUPER_ADMIN')} kind={kind} item={editing} data={data} currentStationCode={currentStationCode} onClose={() => setEditing(null)} onSaved={message => { setNotice(message); if (editing === 'new') { setQuery(''); setPage(0); if (kind === 'stations') setAllStations(true) } setEditing(null); if (managed) pond?.refresh(); onRefresh() }} />}
     {advanced && maintenance && <AssetDialog title="状态与高级维护" onClose={() => setAdvanced(null)}><p>以下仅针对当前选中对象。认证、标定及审批规则保持不变。</p>{maintenance(advanced)}</AssetDialog>}
   </section>
 }
@@ -109,7 +111,7 @@ export function AssetDialog({ title, onClose, children, closeDisabled = false }:
       if (Array.from(document.querySelectorAll('[role="dialog"]')).at(-1) !== ref.current) return
       if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close.current(); return }
       if (event.key !== 'Tab') return
-      const focusable = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]') ?? []).filter(el => !el.closest('[hidden]') && (!el.closest('details:not([open])') || el.tagName === 'SUMMARY'))
+      const focusable = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]:not([tabindex="-1"]), summary, [tabindex="0"]') ?? []).filter(el => !el.closest('[hidden]') && (!el.closest('details:not([open])') || el.tagName === 'SUMMARY'))
       const first = focusable[0], last = focusable.at(-1)
       if (!first) { event.preventDefault(); return }
       if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { event.preventDefault(); last?.focus() }
@@ -203,13 +205,12 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, c
       const result = await (managed?pondApi:adminApi).mutate<Record<string, unknown>>(creating ? `/${kind}` : `/${kind}/${encodeURIComponent(item.key)}`, creating ? 'POST' : 'PATCH', payload, { version: creating ? undefined : item.version, idempotencyKey: retry.current.key })
       if (!alive.current) return
       const generated = result.station_code ?? result.gateway_code ?? result.sensor_code ?? result.batch_code
-      onSaved(creating ? `${labels[kind]}档案已创建${generated ? `（${String(generated)}）` : ''}。${kind === 'gateways' ? '待配置与激活，尚不代表设备在线。' : '请核对后续状态和设备关联。'}` : '修改已保存')
+      onSaved(creating ? kind === 'stations' ? `基地“${String(payload.name)}”已创建，可在列表启用后接入设备。` : `${labels[kind]}档案已创建${generated ? `（${String(generated)}）` : ''}。${kind === 'gateways' ? '待配置与激活，尚不代表设备在线。' : '请核对后续状态和设备关联。'}` : '修改已保存')
     } catch (reason) { if (alive.current) { setError(readableError(reason)); const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''; setUncertain(/NETWORK|HTTP_5|RESPONSE_INVALID/.test(code)) } }
     finally { locked.current = false; if (alive.current) setBusy(false) }
   }
   return <AssetDialog title={`${creating ? '新建' : '编辑'}${labels[kind]}`} onClose={dismiss}>
-    <p className="boundary-note">{creating ? '编号由系统生成；无需填写数据库 ID。' : '已带入当前资料，仅提交你修改的字段。'}{kind === 'gateways' && '固件与在线信息需设备认证后核验；当前不提供一键联网。'}</p>
-    {kind === 'stations' && <p>省市区可以逐级选择；选项未包含的现行地区可手动补充。详细地址填写乡镇、村名、道路或门牌；地图选点后由系统记录位置。</p>}
+    {kind === 'gateways' && <p className="boundary-note">在线状态以设备回报为准。</p>}
     {uncertain && <p role="status">上次保存结果尚未确认，已暂时锁定内容。请用相同内容重试，或关闭后先核对列表。</p>}
     <form onSubmit={submit}><fieldset disabled={busy || uncertain} className="asset-fields"><div className="mutation-grid">{fields.filter(f => kind !== 'stations' || !['province','city','district','address_detail','latitude','longitude'].includes(f.key)).map(f => <label key={f.key}>{f.label}{f.required ? ' *' : ''}{f.options ? <select aria-label={f.label} required={f.required} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'station_id' ? { gateway_id: '' } : {}) })) }}><option value="">请选择</option>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input aria-label={f.label} list={['province','city','district'].includes(f.key) ? `${addressListId}-${f.key}` : undefined} required={f.required} type={f.type ?? 'text'} step={f.integer ? 1 : 'any'} min={f.min} max={f.max} value={values[f.key] ?? ''} onChange={e => { setDirty(true); setValues(v => ({ ...v, [f.key]: e.target.value, ...(f.key === 'province' ? { city: '', district: '' } : f.key === 'city' ? { district: '' } : {}) })) }} />}{f.hint && <small>{f.hint}</small>}</label>)}</div>{kind === 'stations' && <StationAddressFields value={values} onChange={changeAddress} manual={manualAddress} onManualChange={setManualAddress} required={creating} />}{kind === 'stations' && <StationLocationPicker disabled={busy || uncertain} value={values} monitoring={monitoring} canConfirm={canConfirm} onMonitoringChange={next=>{setDirty(true);setMonitoringRequested(true);setMonitoring(next)}} onChange={position => { setDirty(true); setValues(v => ({ ...v, ...position }));setMonitoring(previous=>monitoringRequested ? {...defaultMonitoring(Number(position.longitude),Number(position.latitude)),enabled:previous?.enabled??true} : undefined) }} />}{kind === 'stations' && (['province','city','district'] as const).map(key => <datalist key={key} id={`${addressListId}-${key}`}>{addressValues(key).map(address => <option key={address} value={address} />)}</datalist>)}</fieldset>
     {error && <p role="alert" className="form-error">{error}</p>}<div className="drawer-actions"><button type="button" className="secondary" disabled={busy} onClick={dismiss}>取消</button><button className="primary" disabled={busy} type="submit">{busy ? '正在保存…' : creating ? '创建档案' : '保存修改'}</button></div></form>

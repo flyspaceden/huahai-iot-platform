@@ -11,6 +11,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from test_mqtt_admin_postgres import db as db  # noqa: F401
+from test_mqtt_admin_postgres import mqtt_admin_db, mqtt_legacy_db  # noqa: F401
 from test_mqtt_device_execution import enrolled
 from test_mqtt_provision_worker import connect_worker, identity_state, request_state
 
@@ -501,7 +502,8 @@ print('PRIVATE_STAGE_OK')
     assert result.stdout.strip() == "PRIVATE_STAGE_OK"
 
 
-def test_real_tls_broker_requires_new_identity_for_device_proof(db, tmp_path):
+def test_real_tls_broker_requires_new_identity_for_device_proof(mqtt_admin_db, tmp_path):
+    db = mqtt_admin_db
     import os
     import runpy
     import secrets

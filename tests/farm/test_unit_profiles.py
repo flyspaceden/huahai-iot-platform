@@ -111,6 +111,12 @@ class Tx:
         self.audit.append(values)
         return {"revision_id": uuid4(), **values}
 
+    def all(self, sql, params):
+        assert 'farm.unit_profile_revisions' in sql and 'farm.pond_map_decisions' in sql
+        assert params == (self.org, [self.unit['unit_id']], self.org, [str(self.unit['unit_id'])])
+        return [{'unit_id': str(self.unit['unit_id']), 'code': row['before_value'].obj['code']}
+                for row in self.audit]
+
     def page(self, sql, params, *, id_key):
         self.pages.append((sql, params, id_key))
         return [{"revision_id": uuid4(), "unit_id": self.unit["unit_id"]}]
@@ -123,7 +129,8 @@ def command(**values):
 def test_static_detail_is_whitelisted_and_current_scope_is_required():
     tx = Tx()
     result = profiles.detail(tx, tx.unit["unit_id"])
-    assert set(result) == set(profiles.STATIC_FIELDS)
+    assert set(result) == set(profiles.STATIC_FIELDS) | {"code_aliases"}
+    assert result["code_aliases"] == []
     assert not {"private_production", "private_sensor", "quantity", "current_cycle"} & result.keys()
     assert tx.required == ["structure.unit.read"]
     tx.scoped = False
@@ -155,12 +162,12 @@ def test_read_action_denial_happens_before_resource_queries(operation):
     assert tx.resources == []
 
 
-def test_profile_correction_preserves_identity_and_literal_codes_and_appends_one_history():
+def test_profile_correction_preserves_identity_normalizes_marker_and_appends_one_history():
     tx = Tx()
     original = deepcopy(tx.unit)
     body = command(code=" 0002# ", area_value="3.125", area_unit="公顷", reason=" 人工实测并核对原图 ")
     result = profiles.patch(tx, tx.unit["unit_id"], body)
-    assert result["code"] == "0002#" and result["area_value"] == Decimal("3.125")
+    assert result["code"] == "0002" and result["area_value"] == Decimal("3.125")
     assert result["area_unit"] == "公顷" and result["version"] == 3
     assert result["updated_at"] > original["updated_at"]
     for key in (
@@ -178,7 +185,7 @@ def test_profile_correction_preserves_identity_and_literal_codes_and_appends_one
     assert change["client_command_id"] == body.client_command_id and change["actor_id"] == tx.actor
     assert change["previous_unit_version"] == 2 and change["unit_version"] == 3
     assert change["before_value"].obj["code"] == "001"
-    assert change["after_value"].obj["code"] == "0002#"
+    assert change["after_value"].obj["code"] == "0002"
     assert change["reason"] == "人工实测并核对原图"
     assert set(change["before_value"].obj) == set(profiles.STATIC_FIELDS)
     assert set(change["after_value"].obj) == set(profiles.STATIC_FIELDS)

@@ -1334,19 +1334,9 @@ def test_postgres_16_phase5_corrections_registry_exports_keyset_and_rollback(
     monkeypatch.setenv("HUAI_ADMIN_POSTGRES_DSN_FILE", str(dsn_file))
     monkeypatch.setenv("HUAI_ADMIN_POSTGRES_PASSWORD_FILE", str(password_file))
     monkeypatch.setenv("HUAI_ADMIN_TOTP_KEYS_FILE", str(totp_file))
-    production_app = create_production_admin_app()
-    assert production_app.state.admin_capabilities["phase5"] is True
-    disabled = {
-        route.path
-        for route in production_app.routes
-        if "disabled-capability" in getattr(route, "tags", [])
-    }
-    assert "/api/iot/admin/v1/telemetry/latest" in disabled
-    assert "/api/iot/admin/v1/telemetry/series" in disabled
-    assert "/api/iot/admin/v1/system/td-cleanup-dry-runs" in disabled
-    assert "/api/iot/admin/v1/telemetry-corrections" not in disabled
-    assert "/api/iot/admin/v1/metric-change-requests" not in disabled
-    assert "/api/iot/admin/v1/audit-exports" not in disabled
+    # This frozen schema predates the mandatory approved metric catalog.
+    with pytest.raises(RuntimeError, match="RUNTIME_METRIC_CATALOG_CONTRACT_REQUIRED"):
+        create_production_admin_app()
 
     with psycopg.connect(owner_dsn, autocommit=True) as owner:
         for statement, params in (

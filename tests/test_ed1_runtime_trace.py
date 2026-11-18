@@ -49,7 +49,7 @@ def test_safe_code_works_without_micropython_string_classification_methods():
     value = RestrictedString('NETWORK_NOT_READY')
     assert trace.safe_code(value) == 'NETWORK_NOT_READY'
 
-def test_inspected_factory_reappearing_is_preserved_and_unknown_factory_is_rejected(tmp_path, monkeypatch, capsys):
+def test_inspected_factory_reappearing_is_preserved_and_unknown_factory_is_rejected(tmp_path, monkeypatch, capsys, frozen_ed1_launcher):
     monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
     config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True)
     directory = tmp_path/'ed1/vendor-factory-backup-20261004'
@@ -58,7 +58,7 @@ def test_inspected_factory_reappearing_is_preserved_and_unknown_factory_is_rejec
     monkeypatch.setattr(trace, 'EXPECTED_FACTORY', hashlib.sha256(factory).hexdigest())
     (directory/'factory.py.original').write_bytes(factory)
     (tmp_path/'factory.py').write_bytes(factory)
-    (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
+    (tmp_path/'main.py').write_bytes(frozen_ed1_launcher)
     trace.preflight(config)
     assert (tmp_path/'factory.py').read_bytes() == factory
     assert 'TRACE_FACTORY_PRESERVED_NOT_IMPORTED' in capsys.readouterr().out
@@ -69,15 +69,15 @@ def test_inspected_factory_reappearing_is_preserved_and_unknown_factory_is_rejec
     (tmp_path/'factory.py').unlink()
     trace.preflight(config)
 
-def test_verified_factory_backup_is_still_required(tmp_path, monkeypatch):
+def test_verified_factory_backup_is_still_required(tmp_path, monkeypatch, frozen_ed1_launcher):
     monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
     config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True)
-    (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
+    (tmp_path/'main.py').write_bytes(frozen_ed1_launcher)
     with pytest.raises(ValueError, match='TRACE_FACTORY_BACKUP_NOT_VERIFIED'):
         trace.preflight(config)
 
 @pytest.mark.parametrize('factory_present', [False, True])
-def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_files(tmp_path, monkeypatch, capsys, factory_present):
+def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_files(tmp_path, monkeypatch, capsys, factory_present, frozen_ed1_launcher):
     monkeypatch.setattr(trace, 'DEVICE_ROOT', str(tmp_path))
     config = SimpleNamespace(validate=lambda:None,NODE_ID=trace.EXPECTED_NODE,HARDWARE='ED1-V2',VENDOR_FIRMWARE='2.1.6',APP_ROOT=str(tmp_path/'ed1'),NETWORK_MODE='LTE',UPLOAD_ENABLED=True,MQTT_PASSWORD='private-password')
     directory = tmp_path/'ed1/vendor-factory-backup-20261004'
@@ -87,7 +87,7 @@ def test_trace_delegates_existing_runtime_and_closes_client_without_replacing_fi
     (directory/'factory.py.original').write_bytes(factory)
     if factory_present:
         (tmp_path/'factory.py').write_bytes(factory)
-    (tmp_path/'main.py').write_bytes((ROOT/'firmware/ed1_v2/main.py').read_bytes())
+    (tmp_path/'main.py').write_bytes(frozen_ed1_launcher)
     (tmp_path/'boot.py').write_bytes(b'known boot')
     (tmp_path/'device_config.py').write_bytes(b'private identity')
     before = {p:p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}

@@ -1,5 +1,5 @@
 import { useContext } from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import CommandScreen from './CommandScreen'
 import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
@@ -17,6 +17,32 @@ vi.mock('./PlatformTelemetry', async () => ({ ...await vi.importActual('./Platfo
 vi.mock('./PathogenKnowledge', () => ({ default: () => null }))
 vi.mock('./AquaticFeedKnowledge', () => ({ default: () => null }))
 vi.mock('./ScreenLunarCalendar', () => ({ default: () => null }))
+
+it('大屏全屏按钮被浏览器拒绝后显示中文反馈，不影响原有大屏', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(document.documentElement, 'requestFullscreen')
+  Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: vi.fn().mockRejectedValue(new Error('TEST_ONLY_BROWSER_REJECTION')) })
+  try {
+    render(<CommandScreen scope="company" title="功能验收公司" stations={[]} selectedId="" data={null} />)
+    fireEvent.click(screen.getByRole('button', { name: '进入全屏' }))
+    expect(await screen.findByText('全屏切换失败，请重试')).toHaveAttribute('role', 'alert')
+    expect(screen.getByRole('heading', { name: '功能验收公司' })).toBeVisible()
+  } finally {
+    if (descriptor) Object.defineProperty(document.documentElement, 'requestFullscreen', descriptor)
+    else Reflect.deleteProperty(document.documentElement, 'requestFullscreen')
+  }
+})
+
+it.each(['未读取', '无权查看', '未启用'])('旧基地屏预警详情在%s时不能显示为没有告警', async state => {
+  const data = state === '未读取' ? null : { slug: 'base', boot: { revision: { revision_id: 'revision' } }, snapshot: { alerts: state === '无权查看' ? [{ title: '已撤权的旧告警', message: '旧内容' }] : [], module_status: { alerts: state === '无权查看' ? 'FORBIDDEN' : 'OK' } }, metrics: [], channels: [] }
+  render(<CommandScreen scope="company" title="功能验收公司" stations={[]} selectedId="" data={data} config={state === '未启用' ? { modules: ['metrics'] } : undefined} />)
+  fireEvent.click(screen.getByRole('button', { name: '查看全部预警与处置' }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).queryByText('0', { selector: '.screen-alert-summary strong' })).not.toBeInTheDocument()
+  expect(within(dialog).queryByText(/当前无待处置告警/)).not.toBeInTheDocument()
+  expect(within(dialog).getByText(state === '未读取' ? /预警数据尚未读取/ : state === '无权查看' ? /当前无权查看此栏目/ : /本基地未启用此栏目/)).toBeVisible()
+  fireEvent.click(within(dialog).getByRole('button', { name: '事件记录' }))
+  expect(within(dialog).queryByText('已撤权的旧告警')).not.toBeInTheDocument()
+})
 
 it('大屏显式草稿仍按基地公司投影权限，且不读基地联调数据', async () => {
   const access: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:update'], route_permissions: [{ path: '/api/iot/admin/v1/water-monitor/{station_id}/configure', method: 'POST', permission_code: 'station:update', surface: 'BACKEND' }], organization_permissions: [

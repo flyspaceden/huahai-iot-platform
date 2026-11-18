@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import psycopg
 from test_mqtt_approval_postgres import actor_repo, cancel, review, submit
-from test_mqtt_approval_postgres import db as db  # noqa: F401
+from test_mqtt_admin_postgres import mqtt_admin_db as db, mqtt_legacy_db  # noqa: F401
 
 from huahai_iot.mqtt_provision_worker import FileCredentialVault, MQTTProvisionWorker
 

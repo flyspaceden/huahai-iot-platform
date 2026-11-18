@@ -21,7 +21,7 @@ def test_receipt_limits_fail_before_connection():
 
 
 @pytest.fixture
-def database(request):
+def database(request, mqtt_base_schema):
     dsn = os.getenv("HUAI_MQTT_TEST_DSN")
     if not dsn:
         pytest.skip("requires disposable HUAI_MQTT_TEST_DSN PostgreSQL database")
@@ -51,12 +51,7 @@ def database(request):
 
     root = Path(__file__).parents[1]
     with factory() as connection:
-        paths = [root / "sql/postgresql/001_schema.sql", root / "sql/postgresql/002_demo_seed.sql"]
-        paths.extend(
-            path
-            for path in sorted((root / "sql/postgresql/migrations").glob("*.sql"))
-            if not path.name.endswith("_rollback.sql")
-        )
+        paths = mqtt_base_schema
         for path in paths:
             connection.execute(
                 "\n".join(

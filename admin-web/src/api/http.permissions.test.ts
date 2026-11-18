@@ -16,6 +16,66 @@ it('新权限元数据明确无权的模块不发请求，其他授权数据照�
   expect(snapshot.moduleAvailability.sensors).toBe(false)
   expect(snapshot.moduleReasons?.sensors).toBe('无权限')
 })
+it('总览只读授权基地选项和当前模块，进入基地管理仍读取完整档案', async () => {
+  const paths: string[] = []
+  const station = { station_id: 'station-1', organization_id: 'org-1', name: '授权基地', station_type: 'AQUACULTURE', source_type: 'DEVICE', status: 'ACTIVE' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    paths.push(path)
+    if (path.endsWith('/auth/session/bootstrap')) return reply({
+      csrf_token: 'csrf',
+      user: { display_name: '管理员', roles: ['ORG_ADMIN'], function_access: {
+        surface_mode: 'BACKEND_AND_SCREEN',
+        effective_permissions: ['surface.backend.access', 'station:read', 'advice:read', 'audit:read'],
+        route_permissions: [['stations', 'station:read'], ['decision-advice', 'advice:read'], ['audit-logs', 'audit:read']]
+          .map(([route, permission_code]) => ({ path: '/api/iot/admin/v1/' + route, permission_code, method: 'GET', surface: 'BACKEND' })),
+      } },
+    })
+    if (path.includes('/resource-options/stations?')) return reply({ items: [station], has_more: false })
+    if (path.includes('/stations?')) return reply([{ ...station, station_code: 'S-1', version: 3 }])
+    return reply([])
+  }))
+  await httpAdapter.restoreSession()
+  const home = await httpAdapter.getSnapshot({ modules: ['advice'], stationDetails: false })
+  expect(paths.slice(1).map(path => path.replace('/api/iot/admin/v1', '')).sort()).toEqual([
+    '/decision-advice?limit=200', '/resource-options/stations?for_permission=station%3Aread&limit=100',
+  ])
+  expect(home.stations[0]).toMatchObject({ id: 'station-1', name: '授权基地' })
+  expect(home.stations[0].version).toBeUndefined()
+
+  const directory = await httpAdapter.getSnapshot({ modules: [], stationDetails: true })
+  expect(directory.stations[0]).toMatchObject({ id: 'station-1', code: 'S-1', version: 3 })
+})
+
+it.each([
+  ['none', ['health'], ['/system/health?limit=200']],
+  ['organizations', [], ['/organizations?limit=200']],
+] as const)('全局页面的目录模式 %s 仅请求本页资料', async (directory, modules, expected) => {
+  const paths: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    paths.push(path.replace('/api/iot/admin/v1', ''))
+    return reply([])
+  }))
+  await httpAdapter.getSnapshot({ directory, modules: [...modules] })
+  expect(paths).toEqual(expected)
+})
+
+it('审批只补读取人员名称，接入消息保留原基地标识且不读取全局拒绝汇总', async () => {
+  const paths: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    paths.push(path.replace('/api/iot/admin/v1', ''))
+    if (path.includes('/ingest/messages?')) return reply([{ message_id: 'message-1', station_id: 'station-id', station_code: 'S-1' }])
+    if (path.includes('/change-requests?')) return reply([{ action: 'batch.cancel' }])
+    return reply([])
+  }))
+  await httpAdapter.getSnapshot({ directory: 'none', modules: ['approvals', 'batches'], includeUserNames: true })
+  expect(paths.sort()).toEqual(['/batches?limit=200', '/change-requests?limit=200', '/users?limit=200'])
+  paths.length = 0
+  const result = await httpAdapter.getSnapshot({ directory: 'none', modules: ['ingress'], scopedIngress: true })
+  expect(paths).toEqual(['/ingest/messages?limit=200'])
+  expect(result.ingressMessages[0]).toMatchObject({ stationId: 'station-id', stationCode: 'S-1' })
+  expect(result.moduleAvailability.ingress).toBe(true)
+})
+
 it('权限在读取时变化返回FUNCTION_FORBIDDEN，不拖垮其它模块', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path.includes('/sensors?') ? reply({ reason_code: 'FUNCTION_FORBIDDEN' }, 403) : reply([])))
   const snapshot = await httpAdapter.getSnapshot()
@@ -84,9 +144,9 @@ it.each(['gateway:create','sensor:create'] as const)('仅%s从对应窄目录选
 it('新增目录是权威集合，完整地址只补同ID同公司的授权项，不漏另一公司的纯新增基地',async()=>{
   const paths:string[]=[],access=creatorAccess('gateway:create',true)
   vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);if(path.includes('/resource-options/'))return reply({items:[optionStation,{...optionStation,station_id:'station-b',organization_id:'org-b',name:'乙基地'}],has_more:false,next_cursor:null});return reply([{...optionStation,station_code:'A',address_detail:'甲地址'},{...optionStation,station_id:'station-c',name:'只能看不能新增'}, {...optionStation,station_id:'station-b',organization_id:'wrong-org',name:'不应覆盖'}])}))
-  const rows=await readOnboardingStations(access,'gateway:create')
+  const rows=await readOnboardingStations(access,'gateway:create',true)
   expect(rows.map(row=>row.station_id)).toEqual(['station-a','station-b'])
-  expect(rows[0]).toMatchObject({address_detail:'甲地址',station_code:'A'})
+  expect(rows[0]).toMatchObject({address_detail:'甲地址',station_code:'station-a'})
   expect(rows[1]).toMatchObject({organization_id:'org-b',name:'乙基地',selection_only:true})
   expect(rows[1].address_detail).toBeUndefined()
   expect(paths).toHaveLength(2)
@@ -96,7 +156,15 @@ it('创建目录失败不回退完整基地档案；地址补充短故障仅省�
   await expect(readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create')).rejects.toMatchObject({reasonCode:'FUNCTION_FORBIDDEN'})
   expect(fetcher).toHaveBeenCalledTimes(1)
   fetcher.mockReset().mockResolvedValueOnce(reply({items:[optionStation],has_more:false,next_cursor:null})).mockRejectedValueOnce(new Error('offline'))
-  expect(await readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create')).toEqual([expect.objectContaining({selection_only:true,station_id:'station-a'})])
+  expect(await readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create',true)).toEqual([expect.objectContaining({selection_only:true,station_id:'station-a'})])
+})
+it('已有授权名称立即可选，不发起也不等待慢完整目录；只有明确选填地址时才读取',async()=>{
+  const paths:string[]=[]
+  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);if(path.includes('/resource-options/'))return reply({items:[optionStation],has_more:false,next_cursor:null});return new Promise<Response>(()=>{})}))
+  const rows=await readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create')
+  expect(rows[0]).toMatchObject({name:'甲基地',selection_only:true})
+  expect(paths).toHaveLength(1)
+  expect(paths[0]).toContain('/resource-options/')
 })
 it('窄创建目录检测分页循环和跨页公司身份冲突，不返回部分授权集合',async()=>{
   const fetcher=vi.fn().mockImplementation(async()=>reply({items:[optionStation],has_more:true,next_cursor:'again'}));vi.stubGlobal('fetch',fetcher)
@@ -123,4 +191,18 @@ it('新增与查看基地目录按动作取并集，选中公司的权限不从�
   const readOnly={...access,effective_permissions:['surface.backend.access','gateway:read']}
   paths.length=0;expect((await readOnboardingStations(readOnly,'gateway:create')).map(row=>row.station_id)).toEqual(['read-base'])
   expect(paths).toHaveLength(1);expect(paths[0]).toContain('for_permission=gateway%3Aread')
+})
+it('轻量基地元数据保留既有测试场景，不回退读取整基地数量',async()=>{
+ const paths:string[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>{
+  paths.push(path)
+  if(path.endsWith('/auth/session/bootstrap'))return reply({csrf_token:'csrf',user:{display_name:'测试管理员',roles:['PLATFORM_SUPER_ADMIN'],function_access:{surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','station:read'],route_permissions:[{path:'/api/iot/admin/v1/stations',method:'GET',permission_code:'station:read',surface:'BACKEND'}]}}})
+  if(path.includes('/resource-options/stations?'))return reply({items:[{station_id:'s',organization_id:'o',station_code:'local',name:'测试基地',status:'ACTIVE',source_type:'TEST_GENERATOR',demo_capabilities:[{category:'water',source_type:'TEST_GENERATOR',data_truth:'TEST_ONLY',scenario_only:true,fields:[]}]}],has_more:false})
+  return reply([])
+ }))
+ await httpAdapter.restoreSession()
+ const snapshot=await httpAdapter.getSnapshot({modules:[],stationDetails:'management'})
+ expect(snapshot.stations[0].demoCapabilities?.[0].category).toBe('water')
+ expect(paths.some(path=>path.includes('details=true'))).toBe(true)
+ expect(paths.some(path=>/\/stations\?/.test(path)&&!path.includes('/resource-options/'))).toBe(false)
 })

@@ -109,7 +109,7 @@ def install_screen_routes(
     def fail(code=404, reason="RESOURCE_NOT_FOUND"):
         message = (
             "请先选择塘口后查看监测数据。" if reason == "POND_REQUIRED"
-            else "The screen resource is unavailable." if code == 404 else reason
+            else "大屏资源不存在或当前不可访问" if code == 404 else reason
         )
         raise api_error(code, reason, message)
 
@@ -373,10 +373,20 @@ def install_screen_routes(
     def published(request, slug, *, principal_roles=None, current_resources=True):
         principal, roles = principal_roles or actor(request)
         # Slugs are immutable station UUIDs in v1. Never resolve untrusted station codes.
-        station = get_station(slug)
-        if station is None or not visible(principal.user, roles, station):
-            fail()
-        state = call(lambda station=station: store.get("station", station.station_id))
+        if farm_service is not None and isinstance(store, PostgresScreenStore):
+            try:
+                UUID(slug)
+            except ValueError:
+                fail()
+            station, organization, state = call(lambda: store.published_context(slug))
+            organizations = {organization.organization_id: organization} if organization is not None else {}
+            if station is None or not visible(principal.user, roles, station, organizations=organizations):
+                fail()
+        else:
+            station = get_station(slug)
+            if station is None or not visible(principal.user, roles, station):
+                fail()
+            state = directory_state(station)
         if not state or state["screen"]["status"] != "ACTIVE" or not state["screen"]["published_revision_id"]:
             fail()
         revision = next(
@@ -419,20 +429,19 @@ def install_screen_routes(
         rows = []
         organizations = {o.organization_id: o for o in call(repo.list_organizations)}
         authorized = [
-            s for s in call(repo.list_stations)
+            s for s in (call(store.directory_stations) if farm_service is not None and isinstance(store, PostgresScreenStore) else call(repo.list_stations))
             if visible(principal.user, roles, s, organizations=organizations)
         ]
-        for station in authorized:
-            if (
-                (organization_id and station.organization_id != organization_id)
-                or (station_type and station.station_type != station_type)
-                or (source_type and station.source_type != source_type)
-            ):
-                continue
+        candidates = [s for s in authorized
+                      if (not organization_id or s.organization_id == organization_id)
+                      and (not station_type or s.station_type == station_type)
+                      and (not source_type or s.source_type == source_type)]
+        states = call(lambda: store.directory_states(candidates)) if isinstance(store, PostgresScreenStore) else None
+        for station in candidates:
             can_configure = bool(roles & WRITE_ROLES) and visible(
                 principal.user, roles, station, write=True, organizations=organizations
             )
-            state = directory_state(station)
+            state = states.get(station.station_id) if states is not None else directory_state(station)
             if state and (
                 can_configure
                 or (state["screen"]["status"] == "ACTIVE" and state["screen"]["published_revision_id"])
@@ -832,20 +841,24 @@ def install_screen_routes(
         organizations = {o.organization_id: o for o in call(repo.list_organizations)}
         stations = [
             s
-            for s in call(repo.list_stations)
+            for s in (call(store.directory_stations) if farm_service is not None and isinstance(store, PostgresScreenStore) else call(repo.list_stations))
             if visible(principal.user, roles, s, organizations=organizations)
             and (not organization_id or s.organization_id == organization_id)
             and (not station_type or s.station_type == station_type)
             and (not source_type or s.source_type == source_type)
         ]
         eligible = []
+        needs_state = [station for station in stations if not (
+            roles & WRITE_ROLES and visible(principal.user, roles, station, write=True, organizations=organizations)
+        )]
+        states = call(lambda: store.directory_states(needs_state)) if isinstance(store, PostgresScreenStore) else None
         for station in stations:
             if roles & WRITE_ROLES and visible(
                 principal.user, roles, station, write=True, organizations=organizations
             ):
                 eligible.append(station)
                 continue
-            state = directory_state(station)
+            state = states.get(station.station_id) if states is not None else directory_state(station)
             if state and state["screen"]["status"] == "ACTIVE" and state["screen"]["published_revision_id"]:
                 eligible.append(station)
         stations = eligible
@@ -918,12 +931,30 @@ def install_screen_routes(
             ))
 
         @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/snapshot")
-        def pond_snapshot(slug: str, unit_id: UUID, request: Request):
+        def pond_snapshot(slug: str, unit_id: UUID, request: Request, include_history: bool = True, include_advice: bool = False):
             principal, station, rev, frame = pond_frame(request, slug)
             return pond_reply(request, lambda: screen_ponds.snapshot(
                 farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id,
-                repository=repo,
+                repository=repo, include_history=include_history, advice_reader=channel_reader if include_advice else None,
             ), frame)
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/alerts/{alert_id}/explanation")
+        def pond_alert_explanation(slug: str, unit_id: UUID, alert_id: UUID, request: Request):
+            principal, station, rev, _ = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_ponds.alert_explanation(
+                farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id, alert_id,
+            ))
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/history-channels")
+        def pond_history_channels(
+            slug: str, unit_id: UUID, request: Request,
+            time_from: datetime | None = None, time_to: datetime | None = None,
+        ):
+            principal, station, rev, _ = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_ponds.history_channels(
+                farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id,
+                start=time_from, end=time_to,
+            ))
 
         @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/series")
         def pond_series(

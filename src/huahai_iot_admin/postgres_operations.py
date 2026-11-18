@@ -226,6 +226,7 @@ class PostgresOperationsMixin:
             raise MetadataRepositoryError(
                 401, "AUTH_SESSION_REQUIRED", "Authentication is required."
             )
+        probing = False
         try:
             with self._connect() as connection:
                 connection.execute(
@@ -234,10 +235,33 @@ class PostgresOperationsMixin:
                 # 探针预算只约束探针，认证沿用其它管理读取的会话锁等待规则。
                 connection.execute("SET LOCAL statement_timeout = '3000ms'")
                 connection.execute("SET LOCAL lock_timeout = '1000ms'")
+                probing = True
                 row = connection.execute(
                     "SELECT admin_rpc.postgres_operations_health(%s)", (checked_at,)
                 ).fetchone()
+                probing = False
                 value = None if row is None else row[0]
+        except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as exc:
+            if not probing:
+                self._raise_database_error(exc)
+            timestamp = checked_at.isoformat()
+            return [{
+                "component": "api",
+                "status": "HEALTHY",
+                "reason_code": "PROCESS_RESPONDING",
+                "checked_at": timestamp,
+                "evidence": {},
+            }] + [
+                {
+                    "component": component,
+                    "status": "UNVERIFIED",
+                    "reason_code": "HEALTH_PROBE_TIMEOUT",
+                    "message": "健康检查超时，请重试",
+                    "checked_at": timestamp,
+                    "evidence": {},
+                }
+                for component in ("postgresql", "tdengine", "worker", "disk", "backup")
+            ]
         except psycopg.Error as exc:
             self._raise_database_error(exc)
         if not isinstance(value, dict):

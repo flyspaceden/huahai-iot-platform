@@ -104,11 +104,14 @@ it('已有型号跳过说明书，从保存目标到ACK和所有指标新入库�
   expect(screen.getAllByText(/质量：存疑/)).toHaveLength(2)
   expect(mutate.mock.calls.every(call => call[0].includes('/configuration'))).toBe(true)
   readings = readings.map(row => ({ ...row, calibration_state: 'VERIFIED' })); fireEvent.click(screen.getByRole('button', { name: '刷新状态' }))
-  await waitFor(() => expect(screen.getAllByText(/标定：已核验/)).toHaveLength(2))
+  await waitFor(() => expect(screen.getAllByText(/校准：已核验/)).toHaveLength(2))
+  readings = readings.map(row => ({ ...row, quality: 'GOOD', calibration_state: 'AUTO_CHECKED' }))
+  fireEvent.click(screen.getByRole('button', { name: '刷新状态' }))
+  await waitFor(() => expect(screen.getAllByText('自动检查通过')).toHaveLength(2))
   for (const unknown of ['FUTURE_CALIBRATION', 'constructor', '__proto__']) {
     readings = readings.map(row => ({ ...row, calibration_state: unknown }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新状态' })); await Promise.resolve() })
-    await waitFor(() => expect(screen.getAllByText(/标定：待核对/)).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByText(/校准：待核对/)).toHaveLength(2))
     expect(screen.queryByText(unknown)).not.toBeInTheDocument()
   }
   readings = []; runtimeChannels = device.channels.map(channel => ({ channel_id: channel.channel_id, status: 'READ_ERROR', error_code: 'UNHANDLED_DEVICE_FAULT' })); fireEvent.click(screen.getByRole('button', { name: '刷新状态' }))
@@ -138,12 +141,14 @@ it('权限不足没有上传、发布或修改设备的可执行入口', async (
   expect(mutate).not.toHaveBeenCalled()
 })
 
-it('旧版本、旧绑定、旧探头、过期和未ACK的读数均不能通过接入验收', () => {
+it('旧版本、旧绑定、旧探头、无效时刻和未ACK的读数均不能通过接入验收', () => {
   const device: PhysicalSensor = { asset_id: 'new', point_id: 'p1', bus_id: 'rs485-1', modbus_address: 4, interval_seconds: 30, enabled: true, template, channels: [{ channel_id: 'c1', channel_key: 'temp', enabled: true, binding_revision: 2 }] }
   const now = 200000
   const reading: Reading = { channel_id: 'c1', point_id: 'p1', asset_id: 'new', value: 26, unit: '℃', observed_at_ms: now, quality: 'SUSPECT', calibration_state: 'UNVERIFIED', config_revision: 10, binding_revision: 2 }
   const pack = { snapshot: { ...snapshot, desired_revision: 10, reported_revision: 10, sync_status: 'APPLIED' }, config, points: [], readings: [reading], runtime: { app_version: null, queue_pending: null, clock_valid: null, reported_at: null, channels: [] } }
   expect(onboardingReading(pack, device, device.channels[0], now)).toEqual(reading)
+  const delayed = { ...reading, observed_at_ms: now - 150000 }
+  expect(onboardingReading({ ...pack, readings: [delayed] }, device, device.channels[0], now)).toEqual(delayed)
   for (const patch of [{ binding_revision: 1 }, { asset_id: 'old' }, { point_id: 'old-point' }, { config_revision: 9 }, { observed_at_ms: 0 }, { observed_at_ms: now + 120000 }]) expect(onboardingReading({ ...pack, readings: [{ ...reading, ...patch }] }, device, device.channels[0], now)).toBeUndefined()
   expect(onboardingReading({ ...pack, snapshot: { ...pack.snapshot, reported_revision: 9 } }, device, device.channels[0], now)).toBeUndefined()
   expect(onboardingReading({ ...pack, snapshot: { ...pack.snapshot, binding_current: false } }, device, device.channels[0], now)).toBeUndefined()
@@ -315,3 +320,5 @@ it('仅公司型号编辑权限不能借此修改任何塘内盒子的采集配�
  expect(screen.getByLabelText('连接的盒子')).toBeDisabled()
  expect(mutate).not.toHaveBeenCalled()
 })
+
+vi.mock('./baseSampleTime', async () => ({ ...await vi.importActual<typeof import('./baseSampleTime')>('./baseSampleTime'), useBaseBusinessTimezone: () => 'Asia/Shanghai' }))

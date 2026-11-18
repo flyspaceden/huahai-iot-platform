@@ -18,8 +18,8 @@ const snapshot: AdminSnapshot = {
     { code: 'S-PH-001', name: 'pH 传感器', stationCode: 'WH-AQ-01', metric: '41202 · —', value: '7.2', status: '需关注', calibration: '标定将于 9 天后到期', freshness: '2 分钟前', source: 'TEST_GENERATOR' },
   ],
   approvals: [
-    { id: 'CR-20260902-03', stationCode: 'WH-AQ-01', type: '网关激活申请', target: 'GW-WH-002 · 备用网关', applicant: '李明（站点操作员）', submittedAt: '今日 09:24', policy: '两人审批；发起人不能自审', status: '待审批', source: 'TEST_GENERATOR' },
-    { id: 'CR-20260902-02', stationCode: 'WH-AQ-01', type: '传感器标定记录', target: 'S-PH-001 · pH 传感器', applicant: '王蕾（检测人员）', submittedAt: '昨日 16:40', policy: '审核人复核', status: '待审批', source: 'TEST_GENERATOR' },
+    { id: 'CR-20260902-03', stationCode: 'WH-AQ-01', type: '网关激活申请', target: 'GW-WH-002 · 备用网关', applicant: '李明（站点操作员）', submittedAt: '今日 09:24', policy: '两人审批；发起人不能自审', status: '待审批', rawStatus: 'PENDING_REVIEW', source: 'TEST_GENERATOR' },
+    { id: 'CR-20260902-02', stationCode: 'WH-AQ-01', type: '传感器标定记录', target: 'S-PH-001 · pH 传感器', applicant: '王蕾（检测人员）', submittedAt: '昨日 16:40', policy: '审核人复核', status: '待审批', rawStatus: 'PENDING_REVIEW', source: 'TEST_GENERATOR' },
   ],
   advice: [
     { id: 'ADV-TEST-012', title: '建议复核 pH 波动与投喂窗口', stationCode: 'WH-AQ-01', generatedBy: '规则引擎（测试环境）', validUntil: '2026-09-03 12:00', reviewStatus: '待审批', source: 'TEST_GENERATOR', evidence: ['pH 传感器 S-PH-001 · 测试数据 · 2 分钟前', '水温传感器 S-TEMP-001 · 测试数据 · 2 分钟前', '标定版本 CAL-20260801-03 · 有效'] },
@@ -124,6 +124,9 @@ export const demoAdapter: AdminAdapter = {
     return clone(snapshot)
   },
   async read<T = unknown>(_path: string): Promise<T> {
+    throw new Error('DEMO_READ_UNAVAILABLE')
+  },
+  async readPage<T = unknown>(_path: string): Promise<{data: T; nextCursor: string | null}> {
     throw new Error('DEMO_READ_UNAVAILABLE')
   },
   async mutate<T = unknown>(_path: string, _method: 'POST' | 'PATCH', _payload: Record<string, unknown>): Promise<T> {

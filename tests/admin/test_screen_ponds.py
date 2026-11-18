@@ -106,6 +106,7 @@ class Tx:
         self.units = [deepcopy(UNIT_ROW)]
         self.metadata = [metadata()]
         self.current_channels = lambda: [channel()]
+        self.canonical_channels = {}
         self.readings = [reading()]
         self.history = []
         self.device_rows = []
@@ -142,6 +143,12 @@ class Tx:
 
     def one(self, sql, params=()):
         self.queries.append((sql, params))
+        if "to_regprocedure(%s)" in sql:
+            return {"available": False}
+        if "farm.resolve_collection_source" in sql:
+            assert params[0] == params[3] and params[1] == params[4]
+            assert "farm.collection_gateway_evidence(%s,%s)->>'config_hash'" in sql
+            return {"proof": self.canonical_channels.get(params[6], {})}
         if "SELECT clock_timestamp()" in sql:
             return {"current_at": NOW}
         if "farm.screen_pond_legacy_alerts" in sql:
@@ -172,8 +179,14 @@ def service(tx, *, linked=True):
         assert "platform_permission_admin" not in actor and "owner_permission_admin" not in actor
         return serializable(callback(tx))
 
+    def repository_run(actor, organization, callback, *, read_only=False, admin_id=None, iam_stations=None):
+        assert type(read_only) is bool
+        return run({"user_id": actor, "admin_user_id": admin_id, "iam_stations": iam_stations},
+                   organization, callback)
+
     return SimpleNamespace(
-        repository=SimpleNamespace(linked_actor=lambda _: {"user_id": "linked"} if linked else None),
+        repository=SimpleNamespace(linked_actor=lambda _: {"user_id": "linked"} if linked else None,
+                                   run=repository_run),
         run=run,
         calls=calls,
     )
@@ -621,6 +634,59 @@ def test_planned_target_requires_stable_anchor_and_exact_current_config_evidence
         assert p._channels(tx, UNIT_ROW, [broken], CONFIG)[0] == []
 
 
+def test_shared_legacy_point_keeps_independently_proven_probe_channels():
+    tx = Tx()
+    first, second = planned_channel(), planned_channel()
+    physical = str(uuid4())
+    second.update(channel_id="temperature", metric_code=41201, asset_id="second-probe")
+    second["collection_provenance"].update(
+        channel_id="temperature", metric_code=41201, technical_asset_id="second-probe",
+        physical_asset_id=physical,
+    )
+    second["collection_provenance"]["config_target"].update(
+        technical_asset_id="second-probe", physical_asset_id=physical,
+    )
+    tx.metadata = [metadata(
+        attribution_state="CONFLICT", attribution=None,
+        channel_options=[{"channel_id": row["channel_id"], "metric_code": row["metric_code"]}
+                         for row in (first, second)],
+    )]
+    tx.canonical_channels = {row["channel_id"]: deepcopy(row["collection_provenance"])
+                             for row in (first, second)}
+    selected, _ = p._channels(tx, UNIT_ROW, [first, second], CONFIG)
+    assert {row["physical_asset_id"] for row in selected} == {ASSET, physical}
+    assert tx.metadata[0]["attribution_state"] == "CONFLICT"
+    for patch in (
+        {"unit_id": OTHER_UNIT}, {"business_station_id": OTHER_BASE},
+        {"resolution_state": "UNPROVEN"}, {"is_current": False},
+        {"binding_revision": 99}, {"physical_asset_id": None},
+        {"managed": False},
+        {"point_id": OTHER_POINT}, {"control_eligible": True},
+    ):
+        broken = deepcopy(second)
+        broken["collection_provenance"].update(patch)
+        assert p._channels(tx, UNIT_ROW, [broken], CONFIG)[0] == []
+    forged = deepcopy(second)
+    forged["collection_provenance"]["target_id"] = "forged-target"
+    forged["collection_provenance"]["config_target"]["target_id"] = "forged-target"
+    assert p._channels(tx, UNIT_ROW, [forged], CONFIG)[0] == []
+    tx.canonical_channels[second["channel_id"]]["resolution_state"] = "UNPROVEN"
+    assert p._channels(tx, UNIT_ROW, [second], CONFIG)[0] == []
+
+
+def test_shared_point_after_actual_box_move_keeps_each_probe_identity():
+    tx = Tx()
+    row = channel(collection_provenance=proof(basis="ACTUAL_DEPLOYMENT", point_id=POINT))
+    tx.metadata = [metadata(attribution_state="CONFLICT", attribution=None)]
+    tx.canonical_channels["oxygen"] = deepcopy(row["collection_provenance"])
+    selected, _ = p._channels(tx, UNIT_ROW, [row], CONFIG)
+    assert selected[0]["physical_asset_id"] == ASSET
+    sql, params = next(item for item in tx.queries if "farm.resolve_collection_source" in item[0])
+    assert params[2] is None and params[3:5] == (GATEWAY, 1)
+    tx.canonical_channels["oxygen"]["installation_period_id"] = "another-installation"
+    assert p._channels(tx, UNIT_ROW, [row], CONFIG)[0] == []
+
+
 def test_history_channel_catalog_and_series_use_exact_physical_and_output_unit():
     tx = Tx()
     tx.metadata = []
@@ -1050,3 +1116,252 @@ def test_legacy_open_history_is_separate_from_active_counts_alert_page_and_criti
     tx.allowed.remove('iot.alerts.read')
     denied = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT, lambda: [])
     assert denied['legacy_alerts'] == [] and denied['module_status']['legacy_alerts'] == 'FORBIDDEN'
+
+
+def test_fast_snapshot_does_not_wait_for_history_catalog_and_default_stays_compatible(monkeypatch):
+    tx = Tx()
+    def unavailable(*args, **kwargs):
+        raise RuntimeError('history catalog deliberately blocked')
+    monkeypatch.setattr(p, '_history_channels', unavailable)
+    result = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT, include_history=False)
+    assert len(result['channels']) == len(result['observations']) == 1
+    assert result['module_status']['metrics'] == 'OK'
+    assert result['module_status']['devices'] in {'OK', 'NO_DATA'}
+    assert result['module_status']['alerts'] == 'OK'
+    assert result['history_channels'] == []
+    with pytest.raises(RuntimeError, match='deliberately blocked'):
+        p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT)
+
+
+
+def test_fast_snapshot_preserves_every_non_directory_field():
+    tx = Tx()
+    tx.history = [{**channel(), 'physical_asset_id': ASSET, 'source_types': ['DEVICE']}]
+    regular = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT)
+    fast = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT, include_history=False)
+    assert regular['history_channels'] and fast['history_channels'] == []
+    assert {key: value for key, value in regular.items() if key != 'history_channels'} == {
+        key: value for key, value in fast.items() if key != 'history_channels'
+    }
+
+
+def test_independent_history_catalog_keeps_full_sources_and_does_not_read_current_values(monkeypatch):
+    tx = Tx()
+    tx.history = [{**channel(), 'physical_asset_id': ASSET, 'source_types': ['DEVICE']},
+                  {**channel(), 'physical_asset_id': None, 'source_types': ['DEVICE']}]
+    start, end = NOW - timedelta(days=31), NOW
+    calls = []
+    def catalog(actual_tx, unit, since_ms, until_ms):
+        assert actual_tx is tx
+        calls.append((unit, since_ms, until_ms))
+        return {'state': 'READY', 'items': tx.history}
+    monkeypatch.setattr(p.history_projection, 'read_catalog', catalog)
+    result = p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT, start=start, end=end)
+    assert result['complete'] is result['read_only'] is True
+    assert result['module_status'] == 'OK'
+    assert [item['physical_asset_id'] for item in result['items']] == [ASSET, None]
+    assert result['time_from'] == start.isoformat() and result['time_to'] == end.isoformat()
+    assert not any('screen_pond_current_channels' in sql or 'screen_pond_telemetry(' in sql
+                   for sql, _ in tx.queries)
+    assert calls == [(UNIT, p._milliseconds(start), p._milliseconds(end))]
+    assert not any('screen_pond_history_channels' in sql for sql, _ in tx.queries)
+
+
+@pytest.mark.parametrize('start,end', [(NOW, NOW), (NOW, NOW - timedelta(seconds=1)),
+                                      (NOW - timedelta(days=31, seconds=1), NOW), (NOW, None)])
+def test_history_catalog_rejects_invalid_window_before_query(start, end):
+    tx = Tx()
+    with pytest.raises(FarmError) as error:
+        p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT, start=start, end=end)
+    assert error.value.status == 422 and not tx.queries
+
+
+def test_history_catalog_forbidden_disabled_wrong_pond_and_over_limit():
+    tx = Tx()
+    tx.allowed.remove('iot.telemetry.read')
+    denied = p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT)
+    assert denied['module_status'] == 'FORBIDDEN'
+    assert not any('screen_pond_history_channels' in sql for sql, _ in tx.queries)
+    tx.allowed.add('iot.telemetry.read')
+    disabled = p.history_channels(service(tx), USER, STATION, 'published', {**CONFIG, 'modules': []}, UNIT)
+    assert disabled['module_status'] == 'DISABLED'
+    with pytest.raises(FarmError) as error:
+        p.history_channels(service(tx), USER, STATION, 'published', CONFIG, OTHER_UNIT)
+    assert error.value.status == 404
+    tx.history = [channel()] * 1001
+    with pytest.raises(FarmError) as error:
+        p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT)
+    assert error.value.code == 'SCREEN_HISTORY_CHANNEL_LIMIT_EXCEEDED'
+
+
+def test_http_screen_only_independent_history_and_fast_snapshot(http_scene):
+    from dataclasses import replace
+
+    from huahai_iot_admin.models import SystemRole
+    from huahai_iot_admin.permission_routes import route_permission
+    client, current, tx, _ = http_scene
+    publish_http(client)
+    current['user'] = replace(current['user'], roles=frozenset({SystemRole.VIEWER}))
+    tx.history = [{**channel(), 'physical_asset_id': ASSET, 'source_types': ['DEVICE']}]
+    path = f'/api/iot/admin/v1/screens/{BASE}/ponds/{UNIT}'
+    response = client.get(path + '/snapshot?include_history=false')
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['channels'] and response.json()['data']['history_channels'] == []
+    assert not any('screen_pond_history_channels' in sql for sql, _ in tx.queries)
+    assert route_permission(path + '/history-channels', 'GET').surface == 'SCREEN'
+    response = client.get(path + '/history-channels')
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['complete'] is True and len(response.json()['data']['items']) == 1
+    assert client.get(path.replace(UNIT, OTHER_UNIT) + '/history-channels').status_code == 404
+    assert client.get(path + '/history-channels', params={'time_from': NOW.isoformat()}).status_code == 422
+    assert client.get(path + '/snapshot?include_history=invalid').status_code == 422
+    assert current['whole_station_reads'] == []
+
+
+def test_ready_history_index_serves_week_without_scanning_original_history(monkeypatch):
+    tx = Tx()
+    old = NOW - timedelta(days=6)
+    source = {**channel(), 'physical_asset_id': ASSET, 'source_types': ['DEVICE']}
+    calls = []
+
+    def indexed_series(actual_tx, unit, metric, start, end, **options):
+        calls.append((actual_tx, unit, metric, start, end, options))
+        return {'state': 'READY', 'items': [reading(observed_at=old.isoformat())]}
+
+    monkeypatch.setattr(p.history_projection, 'read_catalog',
+                        lambda *_: {'state': 'READY', 'items': [source]})
+    monkeypatch.setattr(p.history_projection, 'read_series', indexed_series)
+    catalog = p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT,
+                                 start=NOW-timedelta(days=7), end=NOW)
+    assert catalog['items'][0]['physical_asset_id'] == ASSET
+    result = p.series(service(tx), USER, STATION, 'published', CONFIG, UNIT,
+                      start=NOW-timedelta(days=7), end=NOW, gateway=GATEWAY,
+                      channel='oxygen', point=POINT, metric=41206, physical=ASSET,
+                      asset='technical-asset', output_unit='mg/L', buckets=48)
+    assert len(result['items']) == 1 and result['items'][0]['observed_at'] == old.isoformat()
+    assert result['aggregation_method'] == 'LAST_OBSERVATION_PER_BUCKET' and result['aggregated'] is False
+    assert calls[0][1:3] == (UNIT, 41206)
+    assert calls[0][5] == dict(gateway=GATEWAY, channel='oxygen', point=POINT, physical=ASSET,
+                              asset='technical-asset', buckets=48, output_unit='mg/L',
+                              unregistered_source=False)
+    assert not any('farm.screen_pond_history_channels' in sql or
+                   ('farm.screen_pond_telemetry' in sql and params[4] is False)
+                   for sql, params in tx.queries)
+
+
+@pytest.mark.parametrize('state', ['BUILDING', 'STALE', 'CONTRACT_MISMATCH', 'UNAVAILABLE'])
+def test_updating_history_index_is_not_empty_success_or_an_expensive_fallback(monkeypatch, state):
+    tx = Tx()
+    monkeypatch.setattr(p.history_projection, 'read_catalog', lambda *_: {'state': state, 'items': []})
+    monkeypatch.setattr(p.history_projection, 'read_series', lambda *_, **__: {'state': state, 'items': []})
+    def catalog():
+        return p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT)
+    def series():
+        return p.series(service(tx), USER, STATION, 'published', CONFIG, UNIT,
+                         start=NOW-timedelta(hours=1), end=NOW, gateway=GATEWAY,
+                         channel='oxygen', point=POINT, metric=41206, buckets=48)
+    if state in {'BUILDING', 'STALE'}:
+        for value in (catalog(), series()):
+            assert value['items'] == [] and value['complete'] is False
+            assert value['module_status'] == 'UPDATING'
+        value = p.snapshot(service(tx), USER, STATION, 'published', CONFIG, UNIT)
+        assert value['module_status']['trends'] == 'UPDATING' and len(value['observations']) == 1
+    else:
+        for read in (catalog, series):
+            with pytest.raises(FarmError) as error:
+                read()
+            assert error.value.status == 503 and error.value.code == 'HISTORY_INDEX_UNAVAILABLE'
+    assert not any('farm.screen_pond_history_channels' in sql or
+                   ('farm.screen_pond_telemetry' in sql and params[4] is False)
+                   for sql, params in tx.queries)
+
+
+def test_week_without_index_does_not_start_slow_legacy_scan():
+    tx = Tx()
+    with pytest.raises(FarmError) as error:
+        p.series(service(tx), USER, STATION, 'published', CONFIG, UNIT,
+                 start=NOW-timedelta(days=7), end=NOW, gateway=GATEWAY,
+                 channel='oxygen', point=POINT, metric=41206, buckets=48)
+    assert error.value.code == 'HISTORY_INDEX_UNAVAILABLE' and error.value.status == 503
+    assert not any('farm.screen_pond_telemetry' in sql for sql, _ in tx.queries)
+    with pytest.raises(FarmError) as error:
+        p.history_channels(service(tx), USER, STATION, 'published', CONFIG, UNIT,
+                           start=NOW-timedelta(days=7), end=NOW)
+    assert error.value.code == 'HISTORY_INDEX_UNAVAILABLE' and error.value.status == 503
+    assert not any('farm.screen_pond_history_channels' in sql for sql, _ in tx.queries)
+
+
+def test_week_limit_is_checked_before_any_history_read():
+    tx = Tx()
+    with pytest.raises(FarmError) as error:
+        p.series(service(tx), USER, STATION, 'published', CONFIG, UNIT,
+                 start=NOW-timedelta(days=7, seconds=1), end=NOW, gateway=GATEWAY,
+                 channel='oxygen', point=POINT, metric=41206, buckets=48)
+    assert error.value.status == 422 and not tx.queries
+
+
+def test_http_screen_alert_explanation_is_readonly_and_scoped(http_scene, monkeypatch):
+    from dataclasses import replace
+    from huahai_iot_admin.models import SystemRole
+    from huahai_iot_admin.permission_routes import route_permission
+
+    client, current, tx, _ = http_scene
+    event_id = str(uuid4())
+    original_one = tx.one
+    calls = []
+
+    def one(sql, params=()):
+        if "SELECT event_id FROM farm.pond_alert_events" in sql:
+            assert "organization_id=%s" in sql and "station_id=%s" in sql and "unit_id=%s" in sql
+            assert "NOT test_only" in sql and "source_type<>'TEST_GENERATOR'" in sql
+            return {"event_id": event_id} if tuple(map(str, params)) == (ORG, BASE, UNIT, event_id) else None
+        return original_one(sql, params)
+
+    def explanation(transaction, identifier):
+        assert transaction is tx and str(identifier) == event_id
+        calls.append(str(identifier))
+        return {"alert_id": event_id, "unit_id": UNIT, "read_only": True,
+                "risk_assessment": {"nature": "INDIRECT_RISK", "summary": "冻结风险解释"}}
+
+    monkeypatch.setattr(tx, "one", one)
+    monkeypatch.setattr(p.alert_rule_center, "explanation", explanation)
+    path = f"/api/iot/admin/v1/screens/{BASE}/ponds/{UNIT}/alerts/{event_id}/explanation"
+    assert route_permission(path, "GET").surface == "SCREEN"
+    assert client.get(path).status_code == 404  # 未发布不得绕过门禁。
+    publish_http(client)
+    current["user"] = replace(current["user"], roles=frozenset({SystemRole.VIEWER}))
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    value = response.json()["data"]
+    assert value["station_id"] == BASE and value["unit_id"] == UNIT and value["read_only"]
+    assert value["risk_assessment"]["summary"] == "冻结风险解释"
+    assert calls == [event_id]
+    assert client.post(path).status_code == 405
+    assert client.get(path.replace(event_id, str(uuid4()))).status_code == 404
+    assert client.get(path.replace(UNIT, OTHER_UNIT)).status_code == 404
+    assert client.get(path.replace(BASE, OTHER_BASE)).status_code == 404
+    assert client.get(path.replace(event_id, "bad-id")).status_code == 422
+    tx.allowed.remove("iot.alerts.read")
+    assert client.get(path).status_code == 403
+    assert calls == [event_id]
+    current["user"] = None
+    assert client.get(path).status_code == 401
+
+
+def test_screen_explanation_disabled_module_rejects_before_event_read(monkeypatch):
+    tx = Tx()
+    monkeypatch.setattr(p.alert_rule_center, "explanation", lambda *args: pytest.fail("不得读取详情"))
+    with pytest.raises(FarmError) as error:
+        p.alert_explanation(service(tx), USER, STATION, "published", {"modules": []}, UNIT, uuid4())
+    assert error.value.status == 403
+    assert not any("pond_alert_events" in sql for sql, _ in tx.queries)
+
+
+def test_current_channel_preserves_probe_address_for_duplicate_metric_names():
+    first = channel(bus_id="rs485-1", modbus_address=4, attribution_basis="REGISTERED_PLAN")
+    second = channel(bus_id="rs485-1", modbus_address=20, attribution_basis="REGISTERED_PLAN", asset_id="new-probe", channel_id="oxygen-20")
+    views = [p._channel_view(row) for row in (first, second)]
+    assert [row["modbus_address"] for row in views] == [4, 20]
+    assert all(row["bus_id"] == "rs485-1" and row["gateway_code"] == "盒子一" for row in views)
+    assert all(row["name"] == "溶氧" for row in views)
+    assert views[0]["asset_id"] != views[1]["asset_id"]

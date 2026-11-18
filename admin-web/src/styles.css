@@ -3,6 +3,10 @@
 body { margin: 0; min-width: 320px; background: #eef2ea; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; line-height: 1.4; }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-title > :is(h1, div) { min-width: 0; overflow-wrap: anywhere; }
+.drawer-head > h2 { min-width: 0; overflow-wrap: anywhere; }
+.drawer-head > .icon-button { display: inline-grid; place-items: center; flex-shrink: 0; padding: 0; line-height: 1; }
 :where(.app-shell, .farm-workspace, .evidence-drawer) button { min-height: 42px; padding: 9px 14px; border: 1px solid #aebdb5; border-radius: 5px; background: #fff; color: #173b33; }
 :where(.app-shell, .farm-workspace, .evidence-drawer) :is(select, textarea) { min-height: 42px; padding: 9px 12px; border: 1px solid #aebdb5; border-radius: 5px; background: #fff; color: #173b33; }
 :where(.app-shell, .farm-workspace, .evidence-drawer) :is(input, select, textarea) { max-width: 100%; min-width: 0; }
@@ -39,8 +43,8 @@ main { padding: clamp(22px, 4vw, 46px); }.page-section { max-width: 1440px; marg
 .empty-state { min-height: 60vh; display: grid; place-content: center; justify-items: start; gap: 10px; max-width: 680px; margin: 0 auto; }.empty-state h1 { margin: 0; }.empty-state p, .empty-copy { color: #60766e; line-height: 1.7; }.empty-state .primary { margin-top: 8px; }
 @media (max-width: 760px) {
   .band-path { display: none; }
-  .status-band { justify-content: flex-end; }
-  .status-band > span:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 5px; }
+  .status-band { justify-content: flex-start; }
+  .status-band > span:last-child { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 5px; }
   .user-menu span, .user-menu button, .toast button { white-space: nowrap; flex: 0 0 auto; }
   .toast { align-items: flex-start; gap: 8px; }
   .table-frame { max-width: 100%; overflow-x: auto; }
@@ -50,7 +54,7 @@ main { padding: clamp(22px, 4vw, 46px); }.page-section { max-width: 1440px; marg
   .table-frame:has(td[data-label]) caption { display: block; width: 100%; }
   .table-frame:has(td[data-label]) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .table-frame:has(td[data-label]) tr { background: #fcfdf8; border: 1px solid #d4dfd8; margin-bottom: 12px; padding: 8px 14px; }
-  .table-frame:has(td[data-label]) td { display: grid; grid-template-columns: minmax(88px, .38fr) 1fr; gap: 12px; border-bottom: 1px solid #e0e8e3; padding: 11px 0; }
+  .table-frame:has(td[data-label]) td { display: grid; grid-template-columns: minmax(72px, .38fr) minmax(0, 1fr); overflow-wrap: anywhere; gap: 12px; border-bottom: 1px solid #e0e8e3; padding: 11px 0; }
   .table-frame:has(td[data-label]) td:last-child { border-bottom: 0; }
   .table-frame:has(td[data-label]) td::before { content: attr(data-label); color: #60766e; font-size: 12px; font-weight: 700; }
   .empty-state { padding: 28px 18px; }
@@ -125,6 +129,7 @@ main { padding: clamp(22px, 4vw, 46px); }.page-section { max-width: 1440px; marg
 @media (max-width: 760px) {
   :where(.app-shell, .farm-workspace, .evidence-drawer) button:not(.row-link) { min-height: 48px; }
   :where(.app-shell, .evidence-drawer) :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { min-height: 48px; font-size: 16px; }
+  .page-title { flex-wrap: wrap; gap: 12px; }
   .page-title > :is(button, a) { justify-self: start; }
   .section-heading { flex-wrap: wrap; }
   .user-menu { flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; }
@@ -132,3 +137,7 @@ main { padding: clamp(22px, 4vw, 46px); }.page-section { max-width: 1440px; marg
   .drawer-actions { flex-wrap: wrap; gap: 12px; }
   .icon-button { width: 48px; min-width: 48px; height: 48px; }
 }
+
+.app-shell > .main-wrap > .status-band > span{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+.water-monitor-admin .overview-strip h2{margin:0;font-size:clamp(20px,2.4vw,30px);line-height:1.25}

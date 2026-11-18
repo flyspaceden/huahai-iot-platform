@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 
 from .metadata_repository import MetadataRepositoryError
 from .models import SystemRole
+from .pond_request_context import current_pond_request
 
 ROLES = {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN, SystemRole.STATION_OPERATOR}
 
@@ -112,30 +113,60 @@ class OnboardingRepository:
             (gateway, unit, name, position, key, trace), write=True,
         )
 
+    @staticmethod
+    def _pond_session(value, unit, *, initial=False):
+        if (not isinstance(value, dict) or not unit
+                or value.get("unit_id", unit if initial else None) != unit
+                or (value.get("control_eligible") is not None and value["control_eligible"] is not False)
+                or (initial and value.get("initial_access", True) is not True)
+                or (initial and value.get("assignment_basis", "REGISTERED_PLAN") != "REGISTERED_PLAN")):
+            raise MetadataRepositoryError(
+                503, "ONBOARDING_RESPONSE_INVALID", "接入会话归属暂不可确认，请重新读取。"
+            )
+        # 受保护RPC已核验塘归属；首次接入RPC另核验本人登记的原计划。
+        return {**value, "unit_id": unit, "control_eligible": False,
+                **({"assignment_basis": "REGISTERED_PLAN", "initial_access": True} if initial else {})}
+
+    def _initial_session(self, value):
+        context = current_pond_request.get()
+        if context is None:
+            raise MetadataRepositoryError(422, "POND_REQUIRED", "请先选择塘口。")
+        return self._pond_session(value, context.unit_id, initial=True)
+
     def get(self, session, initial=False):
-        return self.call("gateway.create" if initial else "gateway.read",
-                         "gateway_initial_onboarding_get(%s::uuid)" if initial else "gateway_onboarding_get(%s::uuid)", (session,))
+        value = self.call(
+            "gateway.create" if initial else "gateway.read",
+            "gateway_initial_onboarding_get(%s::uuid)" if initial else "gateway_onboarding_get(%s::uuid)",
+            (session,),
+        )
+        return self._initial_session(value) if initial else value
 
     def list(self, station):
         return self.call("gateway.read", "gateway_onboarding_list(%s::uuid)", (station,))
 
     def list_for_pond(self, station, unit, initial=False):
-        return self.call("gateway.create" if initial else "gateway.read",
-                         "gateway_initial_onboarding_list(%s::uuid,%s::uuid)" if initial else
-                         "gateway_onboarding_list_for_pond(%s::uuid,%s::uuid)", (station, unit))
+        values = self.call("gateway.create" if initial else "gateway.read",
+                           "gateway_initial_onboarding_list(%s::uuid,%s::uuid)" if initial else
+                           "gateway_onboarding_list_for_pond(%s::uuid,%s::uuid)", (station, unit))
+        if not isinstance(values, list):
+            raise MetadataRepositoryError(
+                503, "ONBOARDING_RESPONSE_INVALID", "接入会话列表暂不可确认，请重新读取。"
+            )
+        return [self._pond_session(value, unit, initial=initial) for value in values]
 
     def bundles(self, session=None):
         return (self.call("gateway.create", "gateway_initial_install_bundles(%s::uuid)", (session,)) if session
                 else self.call("gateway.read", "gateway_install_bundles()"))
 
     def mutate(self, session, version, operation, body, key, trace, initial=False):
-        return self.call(
+        value = self.call(
             "gateway.create" if initial else "gateway.update",
             "gateway_initial_onboarding_mutate(%s::uuid,%s,%s,%s::jsonb,%s,%s::uuid)" if initial else
             "gateway_onboarding_mutate(%s::uuid,%s,%s,%s::jsonb,%s,%s::uuid)",
             (session, version, operation, Jsonb(body), key, trace),
             write=True,
         )
+        return self._initial_session(value) if initial else value
 
 
 def install_onboarding_routes(

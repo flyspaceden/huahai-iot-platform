@@ -6,6 +6,7 @@ import argparse
 import logging
 import signal
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -17,6 +18,7 @@ from . import (
     pond_alert_worker,
     pond_map_worker,
     quality_report_worker,
+    task_scopes,
     weather_forecast,
 )
 
@@ -30,13 +32,20 @@ TASKS = {
 }
 
 
-def check_arguments(task, *, interval_seconds, actor_id=None, company_id=None, station_id=None):
+def check_arguments(task, *, interval_seconds, actor_id=None, company_id=None, station_id=None,
+                    all_companies=False):
     if task not in TASKS:
         raise ValueError("任务类型无效")
     if type(interval_seconds) is not int or interval_seconds < 1:
         raise ValueError("任务间隔必须明确填写为正整数秒")
     if task == "evaluate" and interval_seconds > 30:
         raise ValueError("预警评估间隔须为1至30秒")
+    if all_companies:
+        if task not in task_scopes.TASKS or any(
+            value is not None for value in (actor_id, company_id, station_id)
+        ):
+            raise ValueError("自动公司轮转不接受公司、人员或基地覆盖参数")
+        return
     if task == "pond-map":
         if any(value is not None for value in (actor_id, company_id, station_id)):
             raise ValueError("塘图任务按持久队列逐笔授权处理，不接受公司或人员过滤参数")
@@ -64,6 +73,32 @@ def check_task(service, task, **options):
             getattr(provider, "get_forecast", None)
         ):
             raise RuntimeError("24小时天气预报服务未配置，天气任务未启动")
+
+
+def check_task_scope(service, task, *, actor_id, company_id, station_id=None, all_companies=False):
+    if all_companies:
+        task_scopes.check(service)
+        return
+    if task == "pond-map":
+        return
+
+    def read(tx):
+        if not tx.one("SELECT 1 FROM iot.organizations WHERE organization_id=%s AND status='ACTIVE'",
+                      (tx.org,)):
+            raise RuntimeError("任务所属公司不可用")
+        if task == "evaluate":
+            tx.require("iot.alerts.read")
+            tx.require("iot.telemetry.read")
+        elif task == "notifications":
+            tx.require("iot.alerts.configure")
+        elif task == "weather":
+            alert_weather.configuration_target(tx, station_id)
+            if not alert_weather._source(tx, station_id):
+                raise RuntimeError("基地天气来源未配置")
+        elif task == "lab-documents":
+            tx.require("lab.edit")
+
+    service.run({"user_id": actor_id, "_independent_runtime_task": True}, company_id, read)
 
 
 def refresh_weather_once(service, actor, company_id, station_id, *, interval_seconds, now=None):
@@ -115,14 +150,21 @@ def incomplete(result):
         result.get("status") in {"PENDING", "FETCHING", "FAILED", "STALE"}
         or result.get("state") in {"NOT_CONFIGURED", "PREFLIGHT_WAIT"}
         or bool(result.get("company_rules", {}).get("deferred_rules"))
+        or bool(result.get("failed") or result.get("pending") or result.get("has_more"))
     )
 
 
-def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None, station_id=None, now=None):
+def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None, station_id=None, now=None,
+             all_companies=False):
     check_task(
         service, task, interval_seconds=interval_seconds,
-        actor_id=actor_id, company_id=company_id, station_id=station_id,
+        actor_id=actor_id, company_id=company_id, station_id=station_id, all_companies=all_companies,
     )
+    if all_companies:
+        return task_scopes.run_once(service, task, lambda actor, company, station: run_once(
+            service, task, interval_seconds=interval_seconds, actor_id=actor,
+            company_id=company, station_id=station, now=now,
+        ))
     if task == "pond-map":
         return {"processed": pond_map_worker.run_once(service)}
     if task == "quality-reports":
@@ -157,6 +199,27 @@ def _stop_signals(stop_event=None):
 def run_forever(service, task, *, interval_seconds, stop_event=None, **options):
     check_task(service, task, interval_seconds=interval_seconds, **options)
     with _stop_signals(stop_event) as stopping:
+        if options.get("all_companies"):
+            def lane_loop(lane=None):
+                def operation(actor, company, station):
+                    identity = {"user_id": actor, "_independent_runtime_task": True}
+                    if lane == "base":
+                        return pond_alert_worker._base(service, identity, company)
+                    if lane is not None:
+                        return pond_alert_worker._rules(service, identity, company,
+                                                        lane=lane, stopping=stopping)
+                    return run_once(service, task, interval_seconds=interval_seconds,
+                                    actor_id=actor, company_id=company, station_id=station)
+                task_scopes.run_forever(service, task, operation,
+                                        interval_seconds=interval_seconds, stopping=stopping)
+            if task == "evaluate":
+                with ThreadPoolExecutor(max_workers=3, thread_name_prefix="farm-evaluate") as pool:
+                    futures = [pool.submit(lane_loop, lane) for lane in ("base", "short", "window")]
+                    for future in futures:
+                        future.result()
+            else:
+                lane_loop()
+            return
         if task == "evaluate":
             actor = {"user_id": options["actor_id"], "_independent_runtime_task": True}
             return pond_alert_worker.run_forever(
@@ -181,6 +244,7 @@ def main(argv=None, *, service_factory=None):
     parser.add_argument("--company-id", type=UUID)
     parser.add_argument("--actor-id", type=UUID, help="固定任务身份；同基地天气副本必须复用同一身份")
     parser.add_argument("--station-id", type=UUID, help="天气任务明确绑定的基地，不扫描其他基地")
+    parser.add_argument("--all-companies", action="store_true", help="按受保护范围自动轮转所有有效公司")
     parser.add_argument(
         "--interval-seconds", type=int, required=True,
         help="间隔秒数；同基地天气副本须相同，变更前先停止旧调度",
@@ -193,6 +257,7 @@ def main(argv=None, *, service_factory=None):
     options = {
         "actor_id": args.actor_id, "company_id": args.company_id, "station_id": args.station_id,
         "interval_seconds": args.interval_seconds,
+        "all_companies": args.all_companies,
     }
     try:
         check_arguments(args.task, **options)
@@ -204,8 +269,10 @@ def main(argv=None, *, service_factory=None):
             service_factory = lambda: build_farm_service(task=args.task)  # noqa: E731
         service = service_factory()
         check_task(service, args.task, **options)
+        check_task_scope(service, args.task, actor_id=args.actor_id, company_id=args.company_id,
+                         station_id=args.station_id, all_companies=args.all_companies)
         if not args.execute:
-            print("运行参数与依赖检查通过；没有领取任务、发出通知或调用外部服务")
+            print("运行参数、依赖与任务权限检查通过；没有领取任务、发出通知或调用外部服务")
         elif args.once:
             with _stop_signals() as stopping:
                 if stopping.is_set():

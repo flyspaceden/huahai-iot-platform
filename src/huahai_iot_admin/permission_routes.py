@@ -42,6 +42,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         return RoutePermission("organization:read" if read else "organization:update")
     if head in {"stations", "overview"}:
         return RoutePermission("station:read" if read else "station:update")
+    if head == "gateways" and "channel-calibrations" in parts:
+        return RoutePermission("sensor:calibrate" if not read or query and query.get("editing") == "true" else "sensor:read")
     if head in {"gateway-install-bundles", "gateway-onboardings", "gateway-app-releases", "gateway-app-deployments", "gateways", "mqtt"}:
         if query and query.get("initial") == "true" and (head == "gateway-install-bundles" and read or
                 head == "gateway-onboardings" and (read or relative != "/gateway-onboardings")):
@@ -63,6 +65,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         return RoutePermission("gateway:update")
     if head in {"sensor-initializations", "sensor-initialization-options"}:
         return RoutePermission("sensor:create")
+    if head == "sensors" and parts[-1] == "calibration-targets":
+        return RoutePermission("sensor:calibrate")
     if head.startswith("sensor-") or head in {"sensors", "measurement-points"}:
         if method == "POST" and relative in {"/measurement-points", "/sensors"}:
             return RoutePermission("sensor:create")
@@ -89,6 +93,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
     if head in {"metrics", "metric-change-requests"}:
         return RoutePermission("metric:read" if read else "metric:change")
     if head == "change-requests":
+        if parts[-1] in {"calibration-submit", "calibration-reviews", "calibration-apply"}:
+            return RoutePermission("sensor:calibrate")
         return RoutePermission("change_request:read" if read else "iam:role:assign")
     if head in {"audit-logs", "audit-exports"}:
         return RoutePermission("audit:read" if read else "audit:export")

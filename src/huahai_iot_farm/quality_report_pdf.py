@@ -16,7 +16,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import CondPageBreak, LongTable, Paragraph, SimpleDocTemplate, TableStyle
 
-from .quality_report_analysis import TRANSFER_WEIGHT_FIELDS
+from .quality_report_analysis import PRODUCTION_WEIGHT_FIELDS, TRANSFER_WEIGHT_FIELDS, production_weight_text
 
 FONT = "STSong-Light"
 GREEN = colors.HexColor("#173b33")
@@ -202,6 +202,11 @@ def render_report(payload: dict, path: Path) -> None:
     def heading(text, minimum=76):
         story.extend([CondPageBreak(minimum), p(text, section)])
 
+    from .quality_report_labels import count_label, production_action
+
+    labels = summary.get("business_labels") or {}
+    unit_word = labels.get("unit", "塘口")
+    destination = "塘" if unit_word == "塘口" else unit_word
     scope = payload.get("scope") or {}
     monitoring = summary.get("monitoring") or {}
     production = summary.get("production") or {}
@@ -223,9 +228,9 @@ def render_report(payload: dict, path: Path) -> None:
             leading=22, backColor=colors.HexColor("#fff2d7"), borderPadding=8, spaceAfter=18)))
     story.append(p(payload["title"], title))
     story.append(p("系统正式版 / 第 " + str(payload["version"]) + " 版"))
-    story.append(table(["公司 / 基地", "塘口 / 批次", "报告区间"], [[
+    story.append(table(["公司 / 基地", unit_word + " / 批次", "报告区间"], [[
         _text(scope.get("organization_name")) + " / " + _text(scope.get("base_name")),
-        "、".join(scope.get("unit_names") or []) or "塘口名称未提供",
+        "、".join(scope.get("unit_names") or []) or unit_word + "名称未提供",
         payload["date_from"] + " 至 " + payload["date_to"] + "\n" + zone_name,
     ]], [WIDTH * .34, WIDTH * .33, WIDTH * .33]))
     if scope.get("batch_code"):
@@ -249,14 +254,16 @@ def render_report(payload: dict, path: Path) -> None:
     issues = [item for item in summary.get("issues") or []
               if item.get("code") not in method_codes]
     if monitoring.get("valid_samples") == 0:
-        story.append(p("本报告未汇集有效采样，暂不能判断水质状况。"))
+        subject = labels.get("monitoring_subject", "水质状况")
+        story.append(p("本报告未汇集有效采样，暂不能判断" + subject
+                       + ("状况" if subject == "水质" else "") + "。"))
     failed_samples = lab.get("failed_sample_results")
     if failed_samples is None:
         failed_samples = sum((item.get("sample_outcome") or item.get("outcome")) == "FAIL"
                              for item in lab.get("results") or [])
     if failed_samples:
         story.append(p("检测样本中有 " + str(failed_samples) + " 项不符合适用条款。"))
-    story.append(p("不符项为 0 不代表全塘或整批合格。", small))
+    story.append(p("不符项为 0 不代表" + labels.get("whole_unit", "全塘") + "或整批合格。", small))
     if issues:
         for item in issues:
             story.append(p(item.get("message")))
@@ -326,15 +333,22 @@ def render_report(payload: dict, path: Path) -> None:
 
     heading("程序分析")
     if production.get("statistics_scope") == "POND_CONTEXT_NOT_BATCH_ALLOCATION":
-        story.append(p("以下为来源所经塘口的共同养殖资料，未分摊到本批次。"))
-    rows = [[label, ("未知" if key in ("transfer_in_count", "transfer_out_count")
+        story.append(p("以下为来源所经" + unit_word + "的共同养殖资料，未分摊到本批次。"))
+    rows = [[count_label(label, labels) if key.endswith("_count") else label,
+             ("未知" if key.endswith("_count")
                      and key.replace("_count", "_weight_kg") in production
                      and production.get(key) is None else _text(production.get(key)))] for key, label in [
         ("records", "已记生产作业（笔）"), ("feeding_kg", "已记投喂（公斤）"),
-        ("stock_count", "已记放养数量"), ("mortality_count", "已记死亡数量"),
-        ("harvest_count", "捕捞登记数量"), ("transfer_in_count", "已记转入数量"),
+        ("stock_count", "已记" + labels.get("stock", "放养") + "数量"), ("mortality_count", "已记死亡数量"),
+        ("harvest_count", labels.get("harvest", "捕捞") + "登记数量"), ("transfer_in_count", "已记转入数量"),
         ("transfer_out_count", "已记转出数量"),
     ]]
+    rows.append([count_label("已记" + labels.get("supplement", "补苗") + "数量", labels),
+                 _text(production.get("supplement_count"))
+                 if "supplement_count" in production else "本版未统计"])
+    rows.extend([["已记" + production_action(field, label, labels) + "重量（公斤）",
+                  production_weight_text(production, field, missing)]
+                 for field, missing, label in PRODUCTION_WEIGHT_FIELDS])
     for field, missing_field, direction in TRANSFER_WEIGHT_FIELDS:
         if field in production:
             weight = production[field]
@@ -353,14 +367,19 @@ def render_report(payload: dict, path: Path) -> None:
         story.append(CondPageBreak(120))
         story.append(p(inventory.get("basis")))
         story.append(table(["饲料去向", "公斤"], [
-            [label, "未知" if inventory.get(key) is None else inventory[key]] for key, label in [
-            ("company_direct_issue_kg", "公司仓直接领到塘"),
-            ("base_direct_issue_kg", "基地仓直接领到塘"),
-            ("allocated_kg", "管理组分到塘"), ("returned_kg", "退料"),
-            ("current_unused_kg", "当前未用量"),
+            [label, ("本报告未汇集" if key == "current_unused_kg" else "未知")
+             if inventory.get(key) is None else inventory[key]] for key, label in [
+            ("company_direct_issue_kg", "公司仓直接领到" + destination),
+            ("base_direct_issue_kg", "基地仓直接领到" + destination),
+            ("allocated_kg", "管理组分到" + destination), ("returned_kg", "退料"),
+            ("current_unused_kg", "期末未用量"),
         ]], [WIDTH * .55, WIDTH * .45]))
-    story.append(p("采样总数：" + _text(monitoring.get("sample_count"))
+    monitoring_prefix = labels["monitoring"] + " / " if labels and unit_word != "塘口" else ""
+    story.append(p(monitoring_prefix + "采样总数：" + _text(monitoring.get("sample_count"))
                    + "；排除采样：" + _text(monitoring.get("excluded_samples"))))
+    if monitoring.get("automatically_checked_samples"):
+        story.append(p("其中自动检查通过的采样 " + str(monitoring["automatically_checked_samples"])
+                       + " 条。此部分具有设备身份、报文和范围检查依据，未据此认定人工校准合格。"))
     channels = monitoring.get("channels") or []
     if not channels:
         story.append(p("本区间没有可确认归属的监测指标。"))
@@ -414,7 +433,7 @@ def render_report(payload: dict, path: Path) -> None:
                 _time(item["recovered_at"], zone) if item.get("recovered_at") else "未记录恢复",
                 duration,
             ])
-        story.append(table(["基地 / 塘口", "预警", "等级", "触发", "恢复", "记录区间"],
+        story.append(table(["基地 / " + unit_word, "预警", "等级", "触发", "恢复", "记录区间"],
                            alert_rows, [WIDTH * .18, WIDTH * .20, WIDTH * .09,
                                         WIDTH * .18, WIDTH * .18, WIDTH * .17]))
         story.append(p("记录区间不代表实测连续超限时长。", small))
@@ -537,7 +556,7 @@ def render_report(payload: dict, path: Path) -> None:
                  + _text(sample.get("report_number"))],
                 ["样品编号 / 基质", _text(sample.get("sample_number")) + " / "
                  + _text(sample.get("sample_matrix"))],
-                ["检测鱼种", sample.get("species_name")], ["采样时间", sample_at],
+                ["检测" + labels.get("species", "鱼种"), sample.get("species_name")], ["采样时间", sample_at],
                 ["样本范围", sample.get("scope_note")],
             ], [WIDTH * .3, WIDTH * .7]))
 
@@ -606,7 +625,8 @@ def render_report(payload: dict, path: Path) -> None:
     story.append(p("公司编号：" + _text(scope.get("organization_id")), small))
     story.append(p("日期时区：" + zone_name if concise_layout else "日期时区标识：" + zone, small))
     story.append(p("统计区间末界（原始值）：" + _text(payload.get("time_to")), small))
-    story.append(p("所属塘编号：" + ("、".join(scope.get("unit_ids") or []) or "未提供"), small))
+    trace_label = "所属塘编号：" if not labels else "所属" + unit_word + "编号："
+    story.append(p(trace_label + ("、".join(scope.get("unit_ids") or []) or "未提供"), small))
     story.append(p("日期未知的关联照片：" + _text(photos.get("unknown_date_count"))
                    + " 张；未计入区间照片。"))
     attachments = {}

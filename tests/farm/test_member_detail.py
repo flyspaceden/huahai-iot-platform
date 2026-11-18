@@ -22,8 +22,10 @@ def scene():
                 uuid4() for _ in range(5)
             ]
             self.allowed, self.active, self.admin_calls, self.queries = True, True, 0, []
+            self.task_metadata_installed, self.task_members = False, set()
             self.db = sqlite3.connect(":memory:", check_same_thread=False)
             self.db.row_factory = sqlite3.Row
+            self.db.create_function('runtime_task_member', 1, lambda value: value in self.task_members)
             self.db.execute("ATTACH DATABASE ':memory:' AS farm")
             self.db.executescript("""
                 CREATE TABLE farm.company_memberships(membership_id TEXT,organization_id TEXT,
@@ -57,11 +59,15 @@ def scene():
 
         def one(self, sql, params):
             self.queries.append((sql, params))
+            if 'to_regprocedure' in sql:
+                return {'fn': self.task_metadata_installed}
+            sql = sql.replace('farm.runtime_task_member', 'runtime_task_member')
             row = self.db.execute(sql.replace("%s", "?"), tuple(map(str, params))).fetchone()
             return dict(row) if row else None
 
         def page(self, sql, params):
             self.queries.append((sql, params))
+            sql = sql.replace('farm.runtime_task_member', 'runtime_task_member')
             return [dict(row) for row in self.db.execute(sql.replace("%s", "?"), tuple(map(str, params)))]
 
     tx = Tx()
@@ -144,3 +150,24 @@ def test_member_detail_keeps_linked_admin_identity_projection(scene):
     assert response.status_code == 200
     assert response.json()["data"]["admin_user_id"] == admin
     assert response.json()["data"]["identity_kind"] == "IAM_SEPARATE"
+
+
+def test_system_task_is_not_employee_or_counted_but_same_name_human_remains(scene):
+    tx, client, path = scene
+    task_actor, task_member = str(uuid4()), str(uuid4())
+    tx.task_metadata_installed = True
+    tx.task_members.add(task_member)
+    tx.db.execute('UPDATE farm.business_users SET display_name=? WHERE user_id=?',
+                  ('系统任务', str(tx.actor)))
+    tx.db.execute('INSERT INTO farm.business_users VALUES(?,?,NULL)', (task_actor, '系统任务'))
+    tx.db.execute("INSERT INTO farm.company_memberships VALUES(?,?,?,'FARMER','ACTIVE','ALL_COMPANY',1,?)",
+                  (task_member, str(tx.org), task_actor, '2026-11-08'))
+    response = client.get(path)
+    assert response.status_code == 200
+    members = response.json()['data']['items']
+    assert len(members) == 1 and members[0]['user_id'] == str(tx.actor)
+    assert members[0]['display_name'] == '系统任务'
+    assert client.get(path + '/' + task_member).status_code == 404
+    assert tx.db.execute('SELECT count(*) FROM farm.company_memberships WHERE organization_id=?',
+                         (str(tx.org),)).fetchone()[0] == 2
+    assert any('NOT farm.runtime_task_member(m.membership_id)' in sql for sql, _ in tx.queries)

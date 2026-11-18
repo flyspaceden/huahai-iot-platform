@@ -230,9 +230,10 @@ def predict_from_reported_channels(station, candidates, latest, reader, now):
             if len(channels) != 1:
                 continue
             channel = channels[0]
+            context = {"station": station} if channel.get("collection_provenance") else {}
             row = latest.get(channel["channel_id"])
             if row is None:
-                rows = reader.observations(channel["gateway_id"], channel["channel_id"], limit=1)
+                rows = reader.observations(channel["gateway_id"], channel["channel_id"], limit=1, **context)
                 row = rows[0] if rows else None
             current = convert(row, channel)
             if current is None:
@@ -243,7 +244,7 @@ def predict_from_reported_channels(station, candidates, latest, reader, now):
                 rows = reader.observations(
                     channel["gateway_id"], channel["channel_id"],
                     since_ms=int((now - timedelta(minutes=20)).timestamp() * 1000),
-                    until_ms=int(now.timestamp() * 1000) + 1, limit=80,
+                    until_ms=int(now.timestamp() * 1000) + 1, limit=80, **context,
                 )
                 # 排序后保留坏质量、零值和版本中断；不能筛掉坏点后拼接趋势。
                 if any(not isinstance(r, dict) or not _number(r.get("observed_at_ms"))

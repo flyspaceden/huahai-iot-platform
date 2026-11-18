@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteResult
 from .models import SensorCalibrationRecord
+from .sensor_documents import ValidatedUpload
 
 _CONTRACT_SOURCE = "012_admin_calibration_write:v1:2026-09-03"
 _EXPECTED_CHECKSUM = hashlib.sha256(_CONTRACT_SOURCE.encode()).hexdigest()
@@ -96,6 +97,32 @@ class PostgresCalibrationMixin:
             409,
             "CALIBRATION_CHANGE_REQUEST_REQUIRED",
             "Create and apply a reviewed calibration change request.",
+        )
+
+    def calibration_targets(self, sensor_id: str, unit_id: str, organization_id: str, station_id: str):
+        return self._protected_rpc(
+            "sensor.calibrate", "SELECT admin_rpc.sensor_calibration_targets(%s,%s)", (sensor_id, unit_id),
+            organization_id=organization_id, station_id=station_id,
+        )
+
+    def create_bound_calibration_request(
+        self, sensor_id, unit_id, channel_instance, base_version, payload, expires_at,
+        command: WriteCommand, evidence: ValidatedUpload,
+    ) -> WriteResult:
+        value = self._protected_rpc(
+            "sensor.calibrate",
+            "SELECT admin_rpc.create_bound_calibration_request(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (sensor_id, unit_id, channel_instance, base_version, Jsonb(payload), expires_at,
+             self._command(command), evidence.request.filename, evidence.media_type, evidence.content),
+            organization_id=command.audit_event.organization_id,
+            station_id=command.audit_event.station_id,
+            write=True,
+        )
+        return self._write_result(value, self._change_request)
+
+    def calibration_evidence(self, request_id, *, include_content=True):
+        return self._protected_rpc(
+            "change_request.read", "SELECT admin_rpc.calibration_evidence_get(%s,%s)", (request_id, include_content),
         )
 
     def create_change_request(

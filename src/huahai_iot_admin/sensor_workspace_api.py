@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from psycopg.errors import QueryCanceled
 from uuid import UUID, uuid4
 
 from fastapi import Query, Request
@@ -59,11 +60,19 @@ class SensorWorkspaceRepository:
             write=True,
         )
 
-    def observations(self, gateway_id, channel_id=None, since_ms=None, limit=200, until_ms=None, unit_id=None):
+    def observations(self, gateway_id, channel_id=None, since_ms=None, limit=200, until_ms=None, unit_id=None, latest_only=False):
+        if latest_only and (not unit_id or since_ms is not None or until_ms is not None):
+            raise MetadataRepositoryError(422, "VALIDATION_FAILED", "当前读数需要先选塘，不能同时查询历史时间范围。")
+        if latest_only:
+            return self.repository._protected_rpc(
+                "telemetry.read", "SELECT admin_rpc.pond_channel_latest_telemetry(%s::uuid,%s::uuid,%s,%s)",
+                (unit_id, gateway_id, channel_id, limit), statement_timeout_ms=6000,
+            )
         if unit_id:
             return self.repository._protected_rpc(
                 "telemetry.read", "SELECT admin_rpc.pond_channel_telemetry(%s::uuid,%s::uuid,%s,%s,%s,%s)",
                 (unit_id, gateway_id, channel_id, since_ms, limit, until_ms),
+                statement_timeout_ms=6000 if since_ms is None and until_ms is None else None,
             )
         gateway = self.repository.get_gateway(gateway_id)
         if gateway is None:
@@ -106,10 +115,12 @@ def install_sensor_workspace_routes(
         if require_pond_context and unit_id is None:
             raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
 
-    async def invoke(method, *args):
+    async def invoke(method, *args, **kwargs):
         try:
-            return await asyncio.to_thread(method, *args)
+            return await asyncio.to_thread(method, *args, **kwargs)
         except MetadataRepositoryError as error:
+            if getattr(method, "__name__", "") == "observations" and isinstance(error.__cause__, QueryCanceled):
+                raise api_error(503, "TELEMETRY_QUERY_TIMEOUT", "当前读数暂不可用，请稍后重试。") from error
             raise api_error(
                 error.status_code, error.reason_code, "采集配置请求未完成，请核对权限或刷新重试。"
             ) from error
@@ -133,10 +144,15 @@ def install_sensor_workspace_routes(
         until_ms: int | None = None,
         limit: int = Query(default=200, ge=1, le=1000),
         unit_id: UUID | None = None,
+        latest_only: bool = False,
         principal=authenticated_dependency,
     ):
         require_unit(unit_id)
         args = (str(gateway_id), channel_id, since_ms, limit, until_ms)
+        if latest_only:
+            if unit_id is None or since_ms is not None or until_ms is not None:
+                raise api_error(422, "VALIDATION_FAILED", "当前读数需要先选塘，不能同时查询历史时间范围。")
+            return success(request, await invoke(repository.observations, *args, str(unit_id), latest_only=True))
         return success(
             request,
             await invoke(repository.observations, *args, str(unit_id)) if unit_id else await invoke(repository.observations, *args),

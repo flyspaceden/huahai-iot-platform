@@ -16,7 +16,9 @@ from contextvars import ContextVar
 from dataclasses import asdict
 from datetime import datetime
 from enum import Enum
+from functools import cached_property
 from typing import Any, Protocol
+from uuid import UUID
 
 import psycopg
 from psycopg import Connection
@@ -198,6 +200,7 @@ _STATUS_BY_REASON: dict[str, int] = {
     "SENSOR_VALID_CALIBRATION_REQUIRED": 409,
     "CALIBRATION_CHANGE_REQUEST_REQUIRED": 409,
     "CALIBRATION_REQUEST_INVALID": 422,
+    "CALIBRATION_BINDING_CHANGED": 409,
     "CALIBRATION_REQUEST_BINDING_INVALID": 409,
     "CALIBRATION_SCOPE_CHANGED": 409,
     "CALIBRATION_SENSOR_STATE_CHANGED": 409,
@@ -349,6 +352,7 @@ _STATUS_BY_REASON: dict[str, int] = {
     "USER_STATE_TRANSITION_INVALID": 409,
     "USER_MFA_REQUIRED": 409,
     "USER_SCOPE_INVALID": 422,
+    "EXPLICIT_STATION_SCOPE_REQUIRED": 409,
     "USER_LOGIN_CONFLICT": 409,
     "ROLE_INVALID": 422,
     "ROLE_BINDING_EXISTS": 409,
@@ -481,6 +485,8 @@ class _PostgresAdminCore:
             raise ValueError("invalid statement timeout")
         try:
             with self._connect() as connection:
+                if not write:
+                    connection.execute("SET LOCAL jit=off")
                 if write:
                     connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
                 connection.execute(
@@ -1114,6 +1120,26 @@ class _PostgresAdminCore:
         values = self._protected_rpc("station.read", "SELECT admin_rpc.list_stations()")
         return [self._station(item) for item in values]
 
+    @cached_property
+    def _scoped_station_directory_installed(self) -> bool:
+        return bool(self._rpc(
+            "SELECT to_regprocedure('admin_rpc.list_stations_for_organizations(uuid[])') IS NOT NULL"
+        ))
+
+    def list_stations_for_organizations(self, organization_ids: tuple[str, ...]) -> list[StationRecord]:
+        if not self._scoped_station_directory_installed:
+            return self.list_stations()
+        ids = []
+        for identifier in organization_ids:
+            try:
+                ids.append(UUID(identifier))
+            except ValueError:
+                continue
+        values = self._protected_rpc(
+            "station.read", "SELECT admin_rpc.list_stations_for_organizations(%s::uuid[])", (ids,),
+        )
+        return [self._station(item) for item in values]
+
     def get_station(self, station_id: str) -> StationRecord | None:
         from .permission_context import MODULE_READ_ACTIONS, current_function_context
 
@@ -1127,6 +1153,33 @@ class _PostgresAdminCore:
             return self._station(value) if isinstance(value, dict) else None
         value = self._protected_rpc("station.read", "SELECT admin_rpc.get_station(%s)", (station_id,))
         return self._station(value) if isinstance(value, dict) else None
+
+    def get_stations(self, identifiers) -> dict[str, StationRecord | None]:
+        from .permission_context import MODULE_READ_ACTIONS, current_function_context
+
+        ids = sorted({str(identifier) for identifier in identifiers})
+        if not ids:
+            return {}
+        context = current_function_context.get()
+        if context is not None and context.code in MODULE_READ_ACTIONS and context.code != "station:read":
+            action = MODULE_READ_ACTIONS[context.code]
+            values = self._protected_rpc(
+                action,
+                "SELECT COALESCE(jsonb_object_agg(identifier, "
+                "admin_rpc.function_station_context(%s,identifier)),'{}'::jsonb) "
+                "FROM unnest(%s::text[]) AS identifier",
+                (action, ids),
+            )
+        else:
+            values = self._protected_rpc(
+                "station.read",
+                "SELECT COALESCE(jsonb_object_agg(identifier, "
+                "admin_rpc.get_station(identifier)),'{}'::jsonb) "
+                "FROM unnest(%s::text[]) AS identifier",
+                (ids,),
+            )
+        return {identifier: self._station(value) if isinstance(value := values.get(identifier), dict) else None
+                for identifier in ids}
 
     def list_gateways(self) -> list[GatewayRecord]:
         values = self._protected_rpc("gateway.read", "SELECT admin_rpc.list_gateways()")

@@ -11,9 +11,9 @@ vi.mock('./api',()=>({adminApi:api}));vi.mock('./api/http',()=>({request:http.re
 const access:FunctionAccess={surface_mode:'SCREEN_ONLY',effective_permissions:['surface.screen.access','screen:read'],organization_permissions:[{organization_id:pondIds.organization,surface_mode:'SCREEN_ONLY',effective_permissions:['surface.screen.access','screen:read'],version:1,is_company_permission_owner:false}]}
 const owner={displayName:'本地平台管理员',roles:['PLATFORM_SUPER_ADMIN'],functionAccess:access}
 let catalogs:Map<string,ScreenPondCatalog>,snapshots:Map<string,ScreenPondSnapshot>,published=true
-function makeCatalog(base=pondIds.base){const c=pondCatalog();if(base!==pondIds.base){c.station_id=base;c.scope_fingerprint='b'.repeat(64);c.station={...c.station,station_id:base,station_name:'本地乙基地'};c.screen={...c.screen,station_id:base,slug:base,station_name:'本地乙基地'};c.config.title='本地乙塘屏';c.items=[{unit_id:'40000000-0000-4000-8000-000000000003',code:'1',name:'乙1塘'}];c.total=1}return c}
+function makeCatalog(base=pondIds.base){const c=pondCatalog();if(base!==pondIds.base){c.station_id=base;c.scope_fingerprint='b'.repeat(64);c.station={status:'ACTIVE',...c.station,station_id:base,station_name:'本地乙基地'};c.screen={status:'ACTIVE',...c.screen,station_id:base,slug:base,station_name:'本地乙基地'};c.config.title='本地乙塘屏';c.items=[{unit_id:'40000000-0000-4000-8000-000000000003',code:'1',name:'乙1塘'}];c.total=1}return c}
 function makeSnapshot(c:ScreenPondCatalog){const s=pondSnapshot();return{...s,viewer_id:c.viewer_id,station_id:c.station_id,scope_fingerprint:c.scope_fingerprint,revision_id:c.revision_id,unit_id:c.items[0].unit_id,unit:c.items[0],alert_page:{...s.alert_page!,items:[]},alerts:[],observations:s.observations.map(row=>({...row,station_id:c.station_id,unit_id:c.items[0].unit_id,value:c.station_id===pondIds.base?'6.25':'8.75'}))}}
-function protectedRead(path:string){if(path.startsWith('/screens?'))return Promise.resolve({items:[...catalogs.values()].map(c=>({station_id:c.station_id,organization_id:c.organization_id,station_name:c.station.station_name,slug:c.station_id,published_revision_id:published?c.revision_id:undefined})),total:catalogs.size,filters:{organizations:[{organization_id:pondIds.organization,name:'本地公司'}]}});if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[...catalogs.values()].map(c=>({station_id:c.station_id,organization_id:c.organization_id,station_name:c.station.station_name,province:'广东省',source_type:'DEVICE'})),total:catalogs.size,station_count:catalogs.size,gateway_count:17,sensor_count:131});if(path==='/remote-sensing')return Promise.resolve({items:[],jobs:[]});return Promise.reject(new Error('unexpected protected read '+path))}
+function protectedRead(path:string){if(path.startsWith('/screens?'))return Promise.resolve({items:[...catalogs.values()].map(c=>({status:'ACTIVE',station_id:c.station_id,organization_id:c.organization_id,station_name:c.station.station_name,slug:c.station_id,published_revision_id:published?c.revision_id:undefined})),total:catalogs.size,filters:{organizations:[{organization_id:pondIds.organization,name:'本地公司'}]}});if(path.startsWith('/screen-overview?'))return Promise.resolve({items:[...catalogs.values()].map(c=>({status:'ACTIVE',station_id:c.station_id,organization_id:c.organization_id,station_name:c.station.station_name,province:'广东省',source_type:'DEVICE'})),total:catalogs.size,station_count:catalogs.size,gateway_count:17,sensor_count:131});if(path==='/remote-sensing')return Promise.resolve({items:[],jobs:[]});return Promise.reject(new Error('unexpected protected read '+path))}
 function pondRead(path:string){const base=path.split('/')[2],c=catalogs.get(base);if(!c)return Promise.reject(new Error('SCREEN_NOT_FOUND'));if(path.endsWith('/ponds'))return Promise.resolve(c);if(path.includes('pond-critical-alerts'))return Promise.resolve({...pondCritical(new URLSearchParams(path.split('?')[1]).get('exclude_unit_id')??''),...c,items:[],has_more:false,excluded_unit_id:new URLSearchParams(path.split('?')[1]).get('exclude_unit_id'),module_status:'NO_DATA'});if(path.includes('/snapshot'))return Promise.resolve(snapshots.get(base));if(path.includes('/series?'))return Promise.resolve({...c,unit_id:c.items[0].unit_id,items:[],aggregated:false,module_status:'OK',aggregation_method:'LAST_OBSERVATION_PER_BUCKET',sampling:'LAST_OBSERVATION_PER_BUCKET'});return Promise.reject(new Error('unexpected pond read '+path))}
 function show(){return render(<PermissionContext.Provider value={access}><ScreenWorkspace user={owner} onLogout={vi.fn()}/></PermissionContext.Provider>)}
 async function choose(base=pondIds.base){await waitFor(()=>expect(screen.getByLabelText('选择塘口').querySelector('option[value="'+catalogs.get(base)!.items[0].unit_id+'"]')).not.toBeNull());fireEvent.change(screen.getByLabelText('选择塘口'),{target:{value:catalogs.get(base)!.items[0].unit_id}});await act(async()=>{})}
@@ -36,8 +36,8 @@ it('retains a previously authorized directory on temporary failure, retries, and
     if (path.startsWith('/screens?') || path.startsWith('/screen-overview?')) {
       if (failure) return Promise.reject(new Error(failure))
       return Promise.resolve(path.startsWith('/screens?')
-        ? { items: [{ station_id: 'retry-base', slug: 'retry-base' }], total: 1 }
-        : { items: [{ station_id: 'retry-base', station_name: '重试基地' }], total: 1, station_count: 1 })
+        ? { items: [{status:'ACTIVE', station_id: 'retry-base', slug: 'retry-base' }], total: 1 }
+        : { items: [{status:'ACTIVE', station_id: 'retry-base', station_name: '重试基地' }], total: 1, station_count: 1 })
     }
     if (path.startsWith('/telemetry/latest?')) return Promise.resolve([])
     return Promise.reject(new Error('unexpected read'))
@@ -102,10 +102,10 @@ it('clears cached authorization when a later 403 follows an earlier 504', async 
 
 it('uses only the intersected authorized page for the platform wallboard', async () => {
   api.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/screens?')
-    ? { items: [{ station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 1 }
+    ? { items: [{status:'ACTIVE', station_id: 'a', slug: 'a', published_revision_id: 'r' }], total: 1 }
     : { items: [
-      { station_id: 'a', station_name: '甲基地', province: '广东省', station_type: 'CROP', latitude: 22.1, longitude: 113.2 },
-      { station_id: 'unexpected', station_name: '目录外基地', province: '广东省', latitude: 23, longitude: 114 },
+      {status:'ACTIVE', station_id: 'a', station_name: '甲基地', province: '广东省', station_type: 'CROP', latitude: 22.1, longitude: 113.2 },
+      {status:'ACTIVE', station_id: 'unexpected', station_name: '目录外基地', province: '广东省', latitude: 23, longitude: 114 },
     ], total: 1, station_count: 1, test_station_count: 0, field_station_count: 0,
       unknown_station_count: 1, gateway_count: 1, sensor_count: 2 }))
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
@@ -114,8 +114,8 @@ it('uses only the intersected authorized page for the platform wallboard', async
   expect(screen.getByRole('navigation', { name: '已发布基地大屏快捷入口' }).querySelector('a')).toHaveAttribute('href', '/screens/base/a')
   await waitFor(() => expect(document.querySelectorAll('.screen-map-marker')).toHaveLength(1))
   expect(screen.queryByText('目录外基地')).not.toBeInTheDocument()
-  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0')
-  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0')
+  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0',expect.any(AbortSignal))
+  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0',expect.any(AbortSignal))
 })
 
 it('does not fetch a platform wallboard for a viewer', () => {
@@ -126,23 +126,23 @@ it('does not fetch a platform wallboard for a viewer', () => {
 
 it('filters companies on the server and exposes a scoped directory link', async () => {
   api.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/screens?')
-    ? { items: [{ station_id: 'a', slug: 'a', organization_id: 'company-a' }], total: 1, filters: { organizations: [{ organization_id: 'company-a', name: '甲公司' }] } }
-    : { items: [{ station_id: 'a', station_name: '甲基地' }], total: 1, station_count: 1, gateway_count: 0, sensor_count: 0 }))
+    ? { items: [{status:'ACTIVE', station_id: 'a', slug: 'a', organization_id: 'company-a' }], total: 1, filters: { organizations: [{ organization_id: 'company-a', name: '甲公司' }] } }
+    : { items: [{status:'ACTIVE', station_id: 'a', station_name: '甲基地' }], total: 1, station_count: 1, gateway_count: 0, sensor_count: 0 }))
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
   await screen.findByRole('option', { name: '甲公司' })
   fireEvent.change(screen.getByRole('combobox', { name: '筛选公司' }), { target: { value: 'company-a' } })
-  await waitFor(() => expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a'))
+  await waitFor(() => expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a',expect.any(AbortSignal)))
   expect(screen.getByRole('link', { name: '公司基地目录 →' })).toHaveAttribute('href', '/screens?organization_id=company-a')
   expect(screen.queryByRole('link', { name: '进入当前基地大屏 ↗' })).not.toBeInTheDocument()
 })
 
 it('offers a company screen using company-filtered protected endpoints for a scoped viewer', async () => {
   window.history.replaceState({}, '', '/screens/company/company-a')
-  api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{station_id:'a',slug:'a',organization_id:'company-a'}],total:1,filters:{organizations:[{organization_id:'company-a',name:'甲公司'}]}}:{items:[{station_id:'a',station_name:'甲基地',province:'广东省'}],total:1,station_count:1,gateway_count:0,sensor_count:0}))
+  api.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/screens?')?{items:[{status:'ACTIVE',station_id:'a',slug:'a',organization_id:'company-a'}],total:1,filters:{organizations:[{organization_id:'company-a',name:'甲公司'}]}}:{items:[{status:'ACTIVE',station_id:'a',station_name:'甲基地',province:'广东省'}],total:1,station_count:1,gateway_count:0,sensor_count:0}))
   render(<ScreenWorkspace user={{displayName:'公司用户',roles:['VIEWER']}} onLogout={vi.fn()}/>)
   expect(await screen.findByRole('heading',{name:'甲公司 · 农业指挥大屏'})).toBeInTheDocument()
-  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a')
-  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0&organization_id=company-a')
+  expect(api.read).toHaveBeenCalledWith('/screens?limit=100&offset=0&organization_id=company-a',expect.any(AbortSignal))
+  expect(api.read).toHaveBeenCalledWith('/screen-overview?limit=100&offset=0&organization_id=company-a',expect.any(AbortSignal))
   expect(screen.queryByRole('combobox',{name:'筛选公司'})).not.toBeInTheDocument()
   expect(screen.queryByRole('link',{name:'平台总屏'})).not.toBeInTheDocument()
 })

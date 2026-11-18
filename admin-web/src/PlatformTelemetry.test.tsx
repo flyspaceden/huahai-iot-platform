@@ -13,8 +13,8 @@ it('distinguishes two pH probes at the same point and queries only the chosen ch
   {...channels[0],channel_id:'ph-combo',metric_code:41202,name:'水质PH',unit:'—',asset_id:'combo-probe',model_name:'氨氮三合一',bus_id:'rs485-1',modbus_address:7},
  ]
  render(<PlatformTelemetry {...props} channels={probes} observations={probes.map((p,i)=>({...p,value:7.2+i*.3,observed_at:new Date().toISOString(),quality:'SUSPECT'}))}/> )
- expect(screen.getByRole('button',{name:/独立pH探头.*地址 03.*水质PH趋势/})).toBeInTheDocument()
- fireEvent.click(screen.getByRole('button',{name:/氨氮三合一.*地址 07.*水质PH更多细节/}))
+ expect(screen.getByRole('button',{name:/独立pH探头.*地址 03.*水质PH.*趋势/})).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:/氨氮三合一.*地址 07.*水质PH.*更多细节/}))
  expect(screen.getByRole('dialog',{name:'读数详情'})).toHaveTextContent('ph-combo')
  await waitFor(()=>expect(read.mock.calls.some(([path])=>path.includes('channel_id=ph-combo'))).toBe(true))
  const options=screen.getByRole('combobox',{name:'本站通道'})

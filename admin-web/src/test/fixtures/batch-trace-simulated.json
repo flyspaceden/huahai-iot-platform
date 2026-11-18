@@ -1,0 +1,128 @@
+{
+  "data": {
+    "batch": {
+      "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+      "organization_id": "7cee4b20-8453-4ebd-bad7-b3b5455ff176",
+      "station_id": "a7f3f9f2-1d6c-4a7d-badf-836fff6aef23",
+      "species_id": "30a09cc1-38c6-4307-8675-1d8fd193e1cb",
+      "template_id": null,
+      "template_version": null,
+      "created_from_record_id": "fe934a00-3640-4092-909f-cc4f68995d80",
+      "lineage_version": 3,
+      "lifecycle_issue_state": "NONE",
+      "last_lifecycle_event_id": null,
+      "version": 1,
+      "batch_code": "FARM-39d54210-7678-4904-8f8a-ccfbe5472679",
+      "species": "罗非鱼",
+      "start_date": "2026-11-08",
+      "end_date": null,
+      "status": "ACTIVE"
+    },
+    "cycles": [
+      {
+        "cycle_id": "b98c1335-2b4e-4099-8765-e8a0bfa2afa5",
+        "organization_id": "7cee4b20-8453-4ebd-bad7-b3b5455ff176",
+        "station_id": "a7f3f9f2-1d6c-4a7d-badf-836fff6aef23",
+        "unit_id": "8f3876d5-1b0e-4df0-ade8-4565cd0c8077",
+        "opened_at": "2026-11-08T11:54:00+08:00",
+        "closed_at": null,
+        "state": "OPEN",
+        "open_record_id": "fe934a00-3640-4092-909f-cc4f68995d80",
+        "close_record_id": null,
+        "version": 1,
+        "void_record_id": null,
+        "date_issue_codes": [],
+        "date_issue_revision_id": null
+      },
+      {
+        "cycle_id": "013ad3e7-f715-424c-bdd6-bff838ea590e",
+        "organization_id": "7cee4b20-8453-4ebd-bad7-b3b5455ff176",
+        "station_id": "a7f3f9f2-1d6c-4a7d-badf-836fff6aef23",
+        "unit_id": "e64c3ca7-d1d6-4f32-b9da-aaace0dc3448",
+        "opened_at": "2026-11-08T12:09:00+08:00",
+        "closed_at": null,
+        "state": "OPEN",
+        "open_record_id": "b4733fd1-f880-43b0-9863-c77d4bede485",
+        "close_record_id": null,
+        "version": 1,
+        "void_record_id": null,
+        "date_issue_codes": [],
+        "date_issue_revision_id": null
+      }
+    ],
+    "edges": [
+      {
+        "edge_id": "d464dd65-4c72-4ecc-ac90-a42c479192f1",
+        "organization_id": "7cee4b20-8453-4ebd-bad7-b3b5455ff176",
+        "station_id": "a7f3f9f2-1d6c-4a7d-badf-836fff6aef23",
+        "revision_id": "5056cfc5-e930-402b-b9d8-ec26e85add50",
+        "from_cycle_id": "b98c1335-2b4e-4099-8765-e8a0bfa2afa5",
+        "to_cycle_id": "013ad3e7-f715-424c-bdd6-bff838ea590e",
+        "source_line_id": "a738106a-51f4-4c82-8ce6-f41c4cef79f2",
+        "target_line_id": "3168641f-e350-420a-9b4a-2da322f8f618",
+        "occurred_at": "2026-11-08T12:09:00+08:00",
+        "record_id": "b4733fd1-f880-43b0-9863-c77d4bede485"
+      }
+    ],
+    "intakes": [
+      {
+        "intake_id": "c51455ad-26e0-4d56-a81c-69ee78748d0d",
+        "organization_id": "7cee4b20-8453-4ebd-bad7-b3b5455ff176",
+        "station_id": "a7f3f9f2-1d6c-4a7d-badf-836fff6aef23",
+        "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+        "source_line_id": "5ec56469-813f-435a-8037-e5838d498a63",
+        "intake_kind": "STOCK",
+        "supplier_name": "功能验收模拟供应商",
+        "source_reference": null,
+        "arrival_at": "2026-11-08T11:54:00+08:00",
+        "species_id": "30a09cc1-38c6-4307-8675-1d8fd193e1cb",
+        "record_id": "fe934a00-3640-4092-909f-cc4f68995d80"
+      }
+    ],
+    "lifecycle_events": [],
+    "source_contexts": [
+      {
+        "cycle_id": "b98c1335-2b4e-4099-8765-e8a0bfa2afa5",
+        "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+        "basis": "DIRECT",
+        "interpretation_version": 1,
+        "valid_from": "2026-11-08T11:54:00+08:00",
+        "valid_until": "2026-11-08T12:08:08.931420+08:00"
+      },
+      {
+        "cycle_id": "013ad3e7-f715-424c-bdd6-bff838ea590e",
+        "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+        "basis": "TRANSFER_CONTEXT",
+        "interpretation_version": 1,
+        "valid_from": "2026-11-08T12:09:00+08:00",
+        "valid_until": "2026-11-08T12:10:09.648342+08:00"
+      },
+      {
+        "cycle_id": "b98c1335-2b4e-4099-8765-e8a0bfa2afa5",
+        "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+        "basis": "DIRECT",
+        "interpretation_version": 2,
+        "valid_from": "2026-11-08T11:54:00+08:00",
+        "valid_until": "2026-11-08T12:10:09.648342+08:00"
+      },
+      {
+        "cycle_id": "b98c1335-2b4e-4099-8765-e8a0bfa2afa5",
+        "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+        "basis": "DIRECT",
+        "interpretation_version": 3,
+        "valid_from": "2026-11-08T11:54:00+08:00",
+        "valid_until": null
+      },
+      {
+        "cycle_id": "013ad3e7-f715-424c-bdd6-bff838ea590e",
+        "batch_id": "39d54210-7678-4904-8f8a-ccfbe5472679",
+        "basis": "TRANSFER_CONTEXT",
+        "interpretation_version": 3,
+        "valid_from": "2026-11-08T12:09:00+08:00",
+        "valid_until": null
+      }
+    ],
+    "source_precision": "UNIT_CYCLE_ONLY"
+  },
+  "trace_id": "e908d02b09d142d0a54e3427f74b3e2b"
+}

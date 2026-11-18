@@ -11,7 +11,7 @@ export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, s
   { group: '基地设备', entries: [['stations', '基地'], ['gateways', '网关'], ['gateway-onboarding', '新增网关接入'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '接入新传感器'], ['gateway-apps', '采集程序升级']] },
   { group: '生产管理', entries: [['farm', '农户与生产工作台']] },
   { group: '生产质量', entries: [['batches', '生产批次'], ['inspections', '检测档案'], ['approvals', '待审批']] },
-  { group: 'AI 与控制', entries: [['aquaculture', '水体观测与历史'], ['aquacultureReal', '真实养殖配置'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
+  { group: 'AI 与控制', entries: [['aquaculture', '水体观测与历史'], ['aquacultureReal', '补充配置草稿'], ['advice', '建议审核'], ['feeding', '投喂计划']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
   { group: '系统', entries: [['security', '安全告警'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
 ]
@@ -54,7 +54,7 @@ const shortLabels: Record<AdminPage, string> = {
   overview: '总览', permissions: '权限', identity: '用户', organizations: '主体', stations: '基地',
   gateways: '网关', 'gateway-onboarding': '新增', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
   'sensor-templates': '接入', 'gateway-apps': '升级', farm: '农事', batches: '批次', inspections: '检测',
-  approvals: '审批', aquaculture: '水质', aquacultureReal: '养殖', advice: '建议', feeding: '投喂',
+  approvals: '审批', aquaculture: '水质', aquacultureReal: '草稿', advice: '建议', feeding: '投喂',
   telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '告警',
   health: '健康', recovery: '恢复', audit: '审计',
 }
@@ -105,6 +105,6 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
       </button></div>
     <nav id={navId} aria-label="主导航">{ready && operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens" aria-label="基地大屏目录" title="基地大屏目录"><span className="admin-nav-short" aria-hidden="true">大屏</span><span className="admin-nav-label">基地大屏目录</span></a>}{groups.map(group => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => {
       const content = <><span className="admin-nav-short" aria-hidden="true">{shortLabels[key]}</span><span className="admin-nav-label">{label}</span></>
-      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => onSelect(key)}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key}>{content}</a>
+      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} key={key} onClick={event => { if (!pinned && event.detail > 0) collapsePreview(); onSelect(key) }}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key}>{content}</a>
     })}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside>
 }

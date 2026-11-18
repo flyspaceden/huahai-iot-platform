@@ -8,6 +8,8 @@ from bisect import bisect_right
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
+
+from . import nutrient_risk
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SOURCES = frozenset({"WATER", "WEATHER_OBSERVED", "WEATHER_FORECAST"})
@@ -90,6 +92,8 @@ def validate_draft_shape(value, *, allow_rule_id=True):
         "species_ids",
         "standard_ids",
         "time_window",
+        "risk_profile",
+        "risk_basis",
     }
     if allow_rule_id:
         fields.add("rule_id")
@@ -120,6 +124,10 @@ def validate_draft_shape(value, *, allow_rule_id=True):
             raise ValueError("草稿时段字段格式不正确")
         for item in schedule.values():
             text(item, 128)
+    if "risk_profile" in value:
+        nutrient_risk.profile(value["risk_profile"])
+    if "risk_basis" in value:
+        text(value["risk_basis"], 2000)
     nodes = 0
 
     def visit(node, depth):
@@ -321,6 +329,8 @@ def validate_definition(value, metric_codes=None):
         "species_ids",
         "standard_ids",
         "time_window",
+        "risk_profile",
+        "risk_basis",
     }
     if not isinstance(value, dict) or set(value) - allowed:
         raise ValueError("规则包含不支持的字段")
@@ -360,6 +370,11 @@ def validate_definition(value, metric_codes=None):
         if schedule["start"] == schedule["end"]:
             raise ValueError("全天请不设置时段，开始与结束不能相同")
         result["time_window"] = dict(schedule)
+    if "risk_profile" in value:
+        result.update(risk_profile=value["risk_profile"], risk_basis=value.get("risk_basis"))
+        nutrient_risk.validate(result)
+    elif "risk_basis" in value:
+        raise ValueError("阈值依据须关联明确风险方案")
     return result
 
 
@@ -478,7 +493,7 @@ def _matching_rows(item, observations, *, now, unit_id, test_only=False, referen
                 continue
         calibration = row.get("calibration_state")
         valid = row.get("quality") == "GOOD" and (
-            calibration == "VERIFIED" or (source != "WATER" and calibration == "NOT_APPLICABLE")
+            calibration in {"VERIFIED", "AUTO_CHECKED"} or (source != "WATER" and calibration == "NOT_APPLICABLE")
         )
         try:
             value = number(row.get("value_text", row.get("value"))) if valid else None
@@ -500,6 +515,8 @@ def _evidence_input(item, r, index, *, base=None):
         "metric_code": item["metric_code"],
         "input_index": index,
         "source_type": r[2].get("source_type"),
+        "quality": r[2].get("quality"),
+        "calibration_state": r[2].get("calibration_state"),
         "input_source": item["source"],
         "test_only": r[2].get("test_only", False),
         **({"point_profile": {

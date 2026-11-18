@@ -13,7 +13,7 @@ export default defineConfig({
     // forwards its same-origin /api requests to the loopback FastAPI process.
     proxy: {
       '/api/iot/farm': {
-        target: process.env.VITE_FARM_LOCAL_TEST === 'true' ? 'http://127.0.0.1:8941' : adminTarget,
+        target: localAdminTarget ?? (process.env.VITE_FARM_LOCAL_TEST === 'true' ? 'http://127.0.0.1:8941' : adminTarget),
         changeOrigin: false,
       },
       '/disease-preview/api': {

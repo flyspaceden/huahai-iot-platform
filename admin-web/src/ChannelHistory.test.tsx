@@ -23,3 +23,7 @@ it('查询失败明确显示不可用，不补模拟数值', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('没有用模拟数据补齐')
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })
+it.each([['BAD','异常'],['SUSPECT','待核实'],['GOOD','正常'],['UNVERIFIED','未核验'],['FUTURE_QUALITY','状态待核对']])('质量标记%s用中文显示且保留原始标记供核对',async(quality,copy)=>{
+ read.mockResolvedValue([{event_id:'q1',channel_id:'c1',metric_code:41301,point_id:'p1',value:6500,unit:'mg/L',observed_at_ms:Date.now(),config_revision:3,binding_revision:1,quality,source_type:'TEST_GENERATOR'}])
+ render(<ChannelHistory gatewayId="g1" metrics={[]} pointName={()=>'测点'} onClose={()=>{}}/>);await screen.findByText('6500 mg/L');expect(screen.getByText(copy)).toHaveAttribute('title','原始质量标记：'+quality);expect(screen.getByText('联调模拟')).toBeInTheDocument();expect(screen.queryByText(quality,{exact:true})).not.toBeInTheDocument()
+})

@@ -1,5 +1,6 @@
 """窄仓储真实编译器+假事务：不授权原gateway.update或暴露旧归档。"""
 
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
@@ -12,6 +13,56 @@ from huahai_iot_admin.permission_routes import route_permission
 from huahai_iot_admin.pond_request_context import parse_pond_request
 from huahai_iot_admin.runtime_metric_catalog import catalog_surface
 from huahai_iot_admin.sensor_initial_repository import SensorInitializationRepository
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_options_only_reserve_enabled_addresses_and_never_return_duplicate_retired_address(active):
+    from huahai_iot.sensor_configuration import CapabilityProfile, GatewayConfiguration, compile_configuration
+
+    repo, _, bundle, _ = repository_scene()
+    body = json.loads(bundle["snapshot"]["payload"])
+    old = body["devices"][0]
+    old["enabled"] = active
+    retired = deepcopy(old)
+    retired.update(asset_id="retired-probe", enabled=False)
+    for channel in retired["channels"]:
+        channel["channel_id"] = "retired-" + channel["channel_id"]
+    body["devices"].append(retired)
+    revision = body.pop("revision")
+    body.pop("schema")
+    compiled = compile_configuration(GatewayConfiguration.model_validate(body), revision, CapabilityProfile())
+    bundle["snapshot"].update(payload=compiled.payload.decode(), payload_hash=compiled.sha256)
+    unit, gateway, organization, station = map(str, (uuid4(), uuid4(), uuid4(), uuid4()))
+    bundle["options"] = dict(
+        mode="SENSOR_INITIALIZATION",
+        organization_id=organization,
+        station_id=station,
+        unit_id=unit,
+        gateway_id=gateway,
+        control_eligible=False,
+        can_create=True,
+        readiness=dict(state="READY", reason_code=None),
+        configuration=dict(revision=revision, reported_revision=revision, sync_status="APPLIED"),
+        buses=[
+            dict(
+                bus_id="rs485-1",
+                baudrate=9600,
+                data_bits=8,
+                parity="N",
+                stop_bits=1,
+                read_only=True,
+                occupied_addresses=[old["modbus_address"], old["modbus_address"]],
+            )
+        ],
+        points=[],
+        models=[],
+    )
+    result = repo.options(unit, gateway)
+    expected = sorted({device["modbus_address"] for device in body["devices"] if device["enabled"]})
+    assert result["buses"][0]["occupied_addresses"] == expected
+    assert result["buses"][0]["occupied_addresses"].count(old["modbus_address"]) == int(active)
+    assert "payload" not in result and "devices" not in result
+    assert bundle["options"]["buses"][0]["occupied_addresses"] == [old["modbus_address"]] * 2
 
 
 def repository_scene():

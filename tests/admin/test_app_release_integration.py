@@ -34,7 +34,7 @@ def _sql(path: Path) -> str:
 
 
 @pytest.fixture
-def app_db(request):
+def app_db(request, mqtt_base_schema):
     dsn = os.getenv("HUAI_MQTT_TEST_DSN")
     if not dsn:
         pytest.skip("requires disposable HUAI_MQTT_TEST_DSN")
@@ -53,12 +53,7 @@ def app_db(request):
     request.addfinalizer(cleanup)
     owner_dsn = make_conninfo(**(conninfo_to_dict(dsn) | {"dbname": name}))
     root = Path(__file__).resolve().parents[2]
-    paths = [root / "sql/postgresql/001_schema.sql", root / "sql/postgresql/002_demo_seed.sql"]
-    paths += [
-        path
-        for path in sorted((root / "sql/postgresql/migrations").glob("*.sql"))
-        if not path.name.endswith("_rollback.sql")
-    ]
+    paths = list(mqtt_base_schema)
     paths += sorted((root / "sql/postgresql/mqtt").glob("*.sql"))
     paths += [
         root / "sql/postgresql/sensor_config" / name

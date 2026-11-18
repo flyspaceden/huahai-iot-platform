@@ -13,12 +13,15 @@ from pathlib import Path
 from threading import Lock
 from time import monotonic
 from urllib.parse import urlencode
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import Request, build_opener
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, field_validator
 
+from huahai_iot.controlled_https_proxy import controlled_https_proxy_handler
+
+from . import nutrient_risk
 from .alert_presentation import authorized_units, location_label
 from .models import Command
 from .pond_alerts import instant
@@ -165,7 +168,7 @@ def _post_json(url, payload):
         json.dumps(payload, ensure_ascii=False).encode(),
         {"Content-Type": "application/json", "Accept": "application/json"},
     )
-    with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=8) as response:
+    with build_opener(controlled_https_proxy_handler(), _NoRedirect()).open(request, timeout=8) as response:
         raw = response.read(65537)
     if len(raw) > 65536:
         raise ValueError("响应过大")
@@ -246,9 +249,15 @@ class WechatAlertProvider:
                 "location": event.get("location_label")
                 or location_label(event, event.get("show_base_name") is not False),
                 "time": at.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M"),
-                "value": str(event.get("value") if event.get("value") is not None else "暂无有效读数"),
+                "value": str(event.get("value") if event.get("value") is not None else "间接风险，查看原因" if nutrient_risk.event_assessment(event) else "暂无有效读数"),
             }
             unit_id, organization_id = UUID(str(event["unit_id"])), UUID(str(event["organization_id"]))
+            page_query = {
+                "unit_id": str(unit_id), "organization_id": str(organization_id), "alert_status": "ALL",
+            }
+            alert_id = event.get("alert_id", event.get("event_id"))
+            if alert_id is not None:
+                page_query["alert_id"] = str(UUID(str(alert_id)))
             data = {
                 key: {"value": _template_value(name, values[name], event)}
                 for name, key in self.field_map.items()
@@ -260,11 +269,7 @@ class WechatAlertProvider:
             "touser": openid,
             "template_id": self.template_id,
             "data": data,
-            "page": "pages/aiDetection/index?unit_id="
-            + str(unit_id)
-            + "&organization_id="
-            + str(organization_id)
-            + ("&alert_status=ALL" if event.get("status") == "RECOVERED" else ""),
+            "page": "pages/aiDetection/index?" + urlencode(page_query),
             "miniprogram_state": self.miniprogram_state,
             "lang": "zh_CN",
         }
@@ -588,7 +593,7 @@ def _reserve(tx, box, provider, generation, at):
     metric = str(payload.get("metric_label") or "")
     label = (metric + "·" if metric and metric not in label else "") + label
     if event["status"] == "RECOVERED":
-        label = "曾" + label + "，现已恢复"
+        label = "曾" + label + ("，触发条件已解除" if nutrient_risk.event_assessment(payload) else "，现已恢复")
     return {
         **row,
         "openid": identity["openid"],
@@ -679,6 +684,8 @@ def _template_value(name, value, event):
         if len(pond) >= 20:
             raise WechatDeliveryError("POND_CODE_EXCEEDS_TEMPLATE_LIMIT")
         return text[: max(0, 19 - len(pond))] + "…" + pond
-    if name == "type_label" and text.endswith("，现已恢复"):
-        return text[:13] + "…，现已恢复"
+    if name == "type_label":
+        for suffix in ("，现已恢复", "，触发条件已解除"):
+            if text.endswith(suffix):
+                return text[:19 - len(suffix)] + "…" + suffix
     return text[:19] + "…"

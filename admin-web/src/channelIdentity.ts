@@ -15,6 +15,12 @@ export function sensorIdentity(channel: ChannelIdentity): string {
   return [model, text(channel.gateway_code) || text(channel.gateway_id), address, asset ? `探头 ${asset.slice(0, 8)}` : ''].filter(Boolean).join(' · ')
 }
 
+export function metricSourceName(name: string, channel: ChannelIdentity): string {
+  const address = channel.modbus_address
+  return typeof address === 'number' && Number.isInteger(address) && address >= 1 && address <= 247
+    ? `${name}（地址${address}）` : name
+}
+
 export function channelIdentity(channel: ChannelIdentity): string {
   return [text(channel.point_name), sensorIdentity(channel) || (!text(channel.point_name) && text(channel.channel_id) ? `通道 ${text(channel.channel_id).slice(0, 8)}` : '')].filter(Boolean).join(' · ')
 }

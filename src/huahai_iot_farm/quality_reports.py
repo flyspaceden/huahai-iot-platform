@@ -428,19 +428,22 @@ def public_report(tx, row):
         )
     }
     job = tx.one(
-        """SELECT job_id,status,error FROM farm.quality_report_jobs WHERE organization_id=%s AND
+        """SELECT job_id,status,error,lease_until,target_generation,attempts
+FROM farm.quality_report_jobs WHERE organization_id=%s AND
 report_id=%s ORDER BY created_at DESC,job_id DESC LIMIT 1""",
         (tx.org, row["report_id"]),
     )
+    job_status = public_job_status(job, row) if job else None
     result.update(
         current_job_id=job["job_id"] if job else None,
         last_job_id=job["job_id"] if job else None,
-        update_state=job["status"]
+        update_state=job_status
         if row["pending_update"] and job and job["status"] in {"PENDING", "RUNNING", "FAILED"}
         else "PENDING"
         if row["pending_update"]
         else "CURRENT",
-        update_error=job["error"] if job and job["status"] == "FAILED" else "",
+        update_error=public_job_error(job, row)
+        if job and (job["status"] == "FAILED" or job_status == "FAILED") else "",
     )
     if row["report_type"] == "BATCH":
         batch = tx.one("SELECT status FROM iot.production_batches WHERE batch_id=%s", (row["batch_id"],))
@@ -523,14 +526,16 @@ def public_version(tx, row):
         if can_open:
             try:
                 if kind in {"PRODUCTION", "INVENTORY"}:
-                    tx.record(identity)
+                    tx.record_revision(identity, UUID(str(evidence.get("revision_id"))))
                 elif kind == "PHOTO":
                     tx.photo(identity)
                 else:
                     lab_detail(tx, identity, evidence.get("source_version"))
-            except FarmError:
+            except (FarmError, ValueError):
                 can_open = False
         suffix = path + str(identity) if can_open else None
+        if suffix and kind in {"PRODUCTION", "INVENTORY"}:
+            suffix += "?revision_id=" + str(evidence["revision_id"])
         if suffix and kind == "LAB" and evidence.get("source_version"):
             suffix += "/versions/" + str(evidence["source_version"])
         evidence.update(can_open=can_open, path=suffix)
@@ -580,6 +585,28 @@ version DESC""",
     return result
 
 
+def public_job_status(row, report):
+    from .quality_report_worker import MAX_ATTEMPTS
+
+    if row["status"] in {"PENDING", "RUNNING", "FAILED"} and (
+        row["target_generation"] != report["expected_generation"]
+    ):
+        return "FAILED"
+    # 只有claim仍会领取的当前代际失败才处于退避，旧租约不能证明仍会重试。
+    return "PENDING" if (
+        row["status"] == "FAILED" and row.get("lease_until") is not None
+        and row["attempts"] < MAX_ATTEMPTS
+    ) else row["status"]
+
+
+def public_job_error(row, report):
+    if row["status"] in {"PENDING", "RUNNING", "FAILED"} and (
+        row["target_generation"] != report["expected_generation"]
+    ):
+        return "已有较新资料，本任务已被新任务接替，请查看最新报告"
+    return row["error"]
+
+
 def job(tx, job_id):
     require_any(tx, {READ, GENERATE})
     row = tx.one(
@@ -587,13 +614,13 @@ def job(tx, job_id):
     )
     if not row:
         fail()
-    report_row(tx, row["report_id"])
+    report = report_row(tx, row["report_id"])
     return {
         "job_id": row["job_id"],
         "report_id": row["report_id"],
-        "status": row["status"],
+        "status": public_job_status(row, report),
         "version": row["result_version"],
-        "error": row["error"],
+        "error": public_job_error(row, report),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }

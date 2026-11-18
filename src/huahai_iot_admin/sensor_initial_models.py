@@ -2,14 +2,67 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+)
 
 from huahai_iot.sensor_configuration import MAX_BIGINT
 
 Identifier = Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")]
+ErrorCode = Annotated[StrictStr, Field(pattern=r"^[A-Z0-9][A-Z0-9_.:-]{0,63}$")]
+
+
+class SensorInitialChannelStatus(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+    channel_key: Identifier
+    status: Literal["OK", "TIMEOUT", "READ_ERROR", "DISABLED"]
+    error_code: ErrorCode | None
+    reported_at: AwareDatetime = Field(strict=False)
+
+
+class SensorInitialDiagnostics(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+    checked_at: AwareDatetime = Field(strict=False)
+    ack_status: (
+        Literal[
+            "RECEIVED",
+            "VALIDATED",
+            "APPLYING",
+            "APPLIED",
+            "APPLIED_WITH_WARNINGS",
+            "REJECTED",
+            "FAILED",
+            "ROLLED_BACK",
+        ]
+        | None
+    )
+    ack_error_code: ErrorCode | None
+    channels: list[SensorInitialChannelStatus] = Field(max_length=64)
+
+
+class SensorInitialSample(BaseModel):
+    """A frozen completion sample, never a latest-telemetry read."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+    channel_key: Identifier
+    metric_code: StrictInt
+    value: Annotated[float, Field(allow_inf_nan=False)]
+    unit: Annotated[StrictStr, Field(min_length=1, max_length=64)]
+    observed_at: AwareDatetime = Field(strict=False)
+    quality: Literal["GOOD", "SUSPECT"]
+    calibration_state: Annotated[StrictStr, Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$")] | None
+    source_type: Literal["DEVICE", "TEST_GENERATOR"]
+    test_only: StrictBool
 
 
 class SensorInitializationCreate(BaseModel):

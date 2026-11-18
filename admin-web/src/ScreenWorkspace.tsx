@@ -35,7 +35,10 @@ function ScreenWorkspaceContent({ user, onLogout }: { user: AuthenticatedUser; o
   const company = path.match(/^\/screens\/company\/([^/]+)\/?$/)
   const settings = path.match(/^\/screen-settings\/(stations|organizations)\/([^/]+)\/?$/)
   const permission = usePermissionCheck()
-  const hasManagementAccess=user.functionAccess ? user.functionAccess.surface_mode==='BACKEND_AND_SCREEN' : user.roles.some(role=>role!=='VIEWER'&&role!=='STATION_OPERATOR')
+  const access = useContext(PermissionContext) ?? user.functionAccess
+  const hasManagementAccess = access
+    ? access.surface_mode === 'BACKEND_AND_SCREEN' && access.effective_permissions.includes('surface.backend.access')
+    : user.roles.some(role => role !== 'VIEWER' && role !== 'STATION_OPERATOR')
   const globalRead=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')
   const needsHome = (path === '/' && !hasManagementAccess) || (path === '/screens/overview' && !globalRead && !pondScreenEnabled(user))
     || Boolean(settings && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)))
@@ -62,7 +65,8 @@ function Directory({ user }: { user: AuthenticatedUser }) {
   type Filters = {organizations:{organization_id:string;name:string}[];station_types:string[];source_types:string[]}
   type Overview = {items:MappedStation[];station_count:number;test_station_count:number;field_station_count:number;unknown_station_count?:number;gateway_count:number;sensor_count:number}
   const [items,setItems] = useState<Screen[]>([])
-  const [total,setTotal] = useState(0)
+  const [total,setTotal] = useState<number|null>(null)
+  const [retry,setRetry] = useState(0)
   const [offset,setOffset] = useState(0)
   const [error,setError] = useState('')
   const [loading,setLoading] = useState(true)
@@ -73,8 +77,9 @@ function Directory({ user }: { user: AuthenticatedUser }) {
   const [overview,setOverview] = useState<Overview|null>(null)
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    setItems([]);setOverview(null);setLoading(true);setError('')
+    setItems([]);setOverview(null);setTotal(null);setLoading(true);setError('')
     const query=new URLSearchParams({limit:'20',offset:String(offset)})
     if(organization)query.set('organization_id',organization)
     if(stationType)query.set('station_type',stationType)
@@ -82,23 +87,37 @@ function Directory({ user }: { user: AuthenticatedUser }) {
     const loadDirectory = () => {
     if (!active) return
     if (document.visibilityState === 'hidden') { timer=setTimeout(loadDirectory,30000);return }
-    void Promise.all([
-      adminApi.read<{items:Screen[];total:number;filters?:Filters}>(`/screens?${query}`),
-      adminApi.read<Overview>(`/screen-overview?${query}`),
-    ]).then(([r,summary]) => {
-      if(active){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setOverview(summary);setError('')}
-    }).catch(e=>{if(active){setItems([]);setOverview(null);setError(message(e))}}).finally(()=>{if(active){setLoading(false);timer=setTimeout(loadDirectory,30000)}})
+    let denied = false
+    const failed = (reason:unknown) => {
+      if (!active) return
+      if (!/ADMIN_HTTP_5\d\d|ADMIN_NETWORK_UNAVAILABLE|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT/.test(reason instanceof Error ? reason.message : '')) {
+        denied = true;setItems([]);setOverview(null);setTotal(null)
+        setFilters({organizations:[],station_types:[],source_types:[]})
+      }
+      setError(message(reason))
+    }
+    const directory = adminApi.read<{items:Screen[];total:number;filters?:Filters}>(`/screens?${query}`,controller.signal)
+      .then(r => {if(active&&!denied){setItems(r.items);setTotal(r.total);if(r.filters)setFilters(r.filters);setError('')}})
+      .catch(failed).finally(()=>{if(active)setLoading(false)})
+    const summary = adminApi.read<Overview>(`/screen-overview?${query}`,controller.signal)
+      .then(r => {if(active&&!denied)setOverview(r)})
+      .catch(reason=>{
+        if (!active) return
+        setOverview(null)
+        if (!/ADMIN_HTTP_5\d\d|ADMIN_NETWORK_UNAVAILABLE|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT/.test(reason instanceof Error ? reason.message : '')) failed(reason)
+      })
+    void Promise.allSettled([directory,summary]).then(()=>{if(active)timer=setTimeout(loadDirectory,30000)})
     }
     loadDirectory()
-    return ()=>{active=false;if(timer)clearTimeout(timer)}
-  },[offset,organization,stationType,source])
+    return ()=>{active=false;controller.abort();if(timer)clearTimeout(timer)}
+  },[offset,organization,stationType,source,retry])
   const mappedStations=(overview?.items??[]).flatMap(station=>{
     const screen=items.find(item=>item.station_id===station.station_id)
-    return screen?[{...station,slug:screen.slug,published_revision_id:screen.published_revision_id}]:[]
+    return screen?[{...station,slug:screen.slug,published_revision_id:screen.status==='ACTIVE'?screen.published_revision_id:undefined}]:[]
   })
   const mapScope=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')?'platform':'company'
-  const publishedItems=items.filter(item=>item.published_revision_id)
-  const orderedItems=[...items].sort((a,b)=>Number(Boolean(b.published_revision_id))-Number(Boolean(a.published_revision_id)))
+  const publishedItems=items.filter(item=>item.status==='ACTIVE'&&item.published_revision_id)
+  const orderedItems=[...items].sort((a,b)=>Number(b.status==='ACTIVE'&&Boolean(b.published_revision_id))-Number(a.status==='ACTIVE'&&Boolean(a.published_revision_id)))
   return <main className="screens-main">
     <header><p className="eyebrow">授权基地网络</p><h1>{mapScope==='platform'?'平台基地目录':'本公司基地目录'}</h1><p>这里列出当前账号获授权的基地。选择已发布基地进入大屏；有配置权限时，可从基地卡片进入配置或公司模板。</p></header>
     <div className="screen-editor">
@@ -106,19 +125,19 @@ function Directory({ user }: { user: AuthenticatedUser }) {
       <label>基地类型<select value={stationType} onChange={e=>{setStationType(e.target.value);setOffset(0)}}><option value="">全部类型</option>{filters.station_types.map(t=><option key={t} value={t}>{({CROP:'种植',AQUACULTURE:'水产',LIVESTOCK:'畜牧',POULTRY:'禽类',MIXED:'综合'} as Record<string,string>)[t]||t}</option>)}</select></label>
       <label>数据来源<select value={source} onChange={e=>{setSource(e.target.value);setOffset(0)}}><option value="">全部来源</option>{filters.source_types.map(t=><option key={t} value={t}>{sourceText(t)}</option>)}</select></label>
     </div>
-    {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error}</p>}
+    {loading&&<p role="status">正在读取基地…</p>}{error&&<p role="alert">{error} <button onClick={()=>setRetry(value=>value+1)}>重新读取</button></p>}
     {!loading&&!error&&<nav className="screen-directory-shortcuts" aria-label="当前页已发布基地快捷入口"><strong>已发布基地</strong>{publishedItems.length?publishedItems.map(item=><a key={item.station_id} href={`/screens/base/${encodeURIComponent(item.slug)}`}>{item.station_name} ↗</a>):<span>当前筛选页没有可进入的大屏</span>}</nav>}
     {overview&&<section className="screen-directory-map"><header><h2>{geographicMapEnabled?'授权基地地图':'授权基地地区档案'}</h2><p>{geographicMapEnabled?'地图与列表使用同一页服务端授权结果；没有坐标的基地只显示行政区域。':'地区与列表使用同一页服务端授权结果；地图底图尚待审核。'}</p></header><ScreenMap stations={mappedStations} scope={mapScope}/></section>}
     {overview&&<section aria-label="当前页授权基地统计"><p>以下统计仅覆盖当前页，基地总数见分页。</p><div className="screen-grid"><article>基地数 <strong>{overview.station_count??'未提供'}</strong></article><article>测试基地 <strong>{overview.test_station_count??'未提供'}</strong></article><article>已核验现场 <strong>{overview.field_station_count??'未提供'}</strong></article><article>待核验基地 <strong>{overview.unknown_station_count??'未提供'}</strong></article><article>网关 / 传感器 <strong>{overview.gateway_count??'未提供'} / {overview.sensor_count??'未提供'}</strong></article></div></section>}
-    <div className="screen-grid">{orderedItems.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':'未启用'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type?sourceText(s.source_type):'来源待核验'} · {s.data_truth?sourceText(s.data_truth):'来源待核验'}</small><h2>{s.station_name}</h2>{s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>尚未发布，配置并发布后可打开大屏。</p>}{s.organization_id&&<a href={'/screens/company/'+encodeURIComponent(s.organization_id)}>查看公司大屏 →</a>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
+    <div className="screen-grid">{orderedItems.map(s=><article key={s.station_id}><small>{s.status==='ACTIVE'?'已启用':s.status==='INACTIVE'?'已停用':'状态待核对'} · {s.published_revision_id?'已发布':'尚未发布'} · {s.source_type?sourceText(s.source_type):'来源待核验'} · {s.data_truth?sourceText(s.data_truth):'来源待核验'}</small><h2>{s.station_name}</h2>{s.status==='ACTIVE'&&s.published_revision_id?<a href={`/screens/base/${encodeURIComponent(s.slug)}`}>打开基地大屏 →</a>:<p>{s.status==='INACTIVE'?'大屏已停用。':s.status!=='ACTIVE'?'大屏状态待核对。':'尚未发布，配置并发布后可打开大屏。'}</p>}{s.organization_id&&<a href={'/screens/company/'+encodeURIComponent(s.organization_id)}>查看公司大屏 →</a>}{s.can_configure===true&&<div className="screen-actions"><a href={`/screen-settings/stations/${s.station_id}`}>配置大屏</a><a href={`/screen-settings/organizations/${s.organization_id}`}>公司模板</a></div>}</article>)}</div>
     {!loading&&!error&&!items.length&&<p>当前筛选没有获授权基地，请调整条件或联系管理员。</p>}
-    <footer className="screen-actions"><button disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}>上一页</button><span>共 {total} 个授权基地</span><button disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>下一页</button></footer>
+    <footer className="screen-actions"><button disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}>上一页</button><span>{total===null?'基地数量暂未读取':`共 ${total} 个授权基地`}</span><button disabled={total===null||offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>下一页</button></footer>
   </main>
 }
 type Bootstrap = { metrics?:Metric[]; available_channels?:Channel[]; screen: Screen; station: Record<string, unknown>; revision: Revision }
 function StationScreen({ slug }: {slug:string}) {
   const [boot,setBoot]=useState<Bootstrap|null>(null); const [snapshot,setSnapshot]=useState<Snapshot|null>(null); const [error,setError]=useState('')
-  useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>; const load=async()=>{try{const b=await adminApi.read<Bootstrap>(`/screens/${encodeURIComponent(slug)}/bootstrap`);const s=await adminApi.read<Snapshot>(`/screens/${encodeURIComponent(slug)}/snapshot`);if(s.revision_id && s.revision_id!==b.revision.revision_id) throw new Error('配置版本更新中，请稍后刷新');if(active){setBoot(b);setSnapshot(s);setError('');timer=setTimeout(()=>{void load()},b.revision.config.refresh_seconds*1000)}}catch(e){if(active){const raw=e instanceof Error?e.message:'';const reason=message(e);if(!/ADMIN_HTTP_5\d\d|ADMIN_NETWORK_UNAVAILABLE|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT/.test(raw)){setBoot(null);setSnapshot(null)}setError(reason);timer=setTimeout(()=>{void load()},30000)}}};void load();return()=>{active=false;clearTimeout(timer)}},[slug])
+  useEffect(()=>{let active=true;const controller=new AbortController();let timer:ReturnType<typeof setTimeout>; const load=async()=>{try{const b=await adminApi.read<Bootstrap>(`/screens/${encodeURIComponent(slug)}/bootstrap`,controller.signal);const s=await adminApi.read<Snapshot>(`/screens/${encodeURIComponent(slug)}/snapshot`,controller.signal);if(s.revision_id && s.revision_id!==b.revision.revision_id) throw new Error('配置版本更新中，请稍后刷新');if(active){setBoot(b);setSnapshot(s);setError('');timer=setTimeout(()=>{void load()},b.revision.config.refresh_seconds*1000)}}catch(e){if(active){const raw=e instanceof Error?e.message:'';const reason=message(e);if(!/ADMIN_HTTP_5\d\d|ADMIN_NETWORK_UNAVAILABLE|SCREEN_QUERY_BUSY|SCREEN_SUMMARY_TIMEOUT/.test(raw)){setBoot(null);setSnapshot(null)}setError(reason);timer=setTimeout(()=>{void load()},30000)}}};void load();return()=>{active=false;controller.abort();clearTimeout(timer)}},[slug])
   if(error&&(!boot||!snapshot))return <main className="screens-main" role="alert">基地大屏不可用：{error}</main>
   if(!boot||!snapshot)return <main className="screens-main" role="status">正在核验基地权限并读取数据…</main>
   return <ScreenView refreshError={error} config={boot.revision.config} station={boot.screen.station_name} snapshot={snapshot} slug={slug} stationDetails={boot.station} metrics={boot.metrics} channels={boot.available_channels} />

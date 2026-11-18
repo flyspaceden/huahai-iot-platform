@@ -18,9 +18,13 @@ NOW = datetime(2026, 10, 27, 12, 1, tzinfo=UTC)
 
 
 def configured_service():
+    tx = SimpleNamespace(org=ORG, require=lambda code: None, one=lambda *_: {"version": 1},
+                         resource=lambda *_: {"station_id": STATION, "status": "ACTIVE"},
+                         is_company_permission_owner=lambda: False)
     return SimpleNamespace(
         iot_reader=object(), alert_notification_provider=object(), pond_map_provider=object(),
         weather_provider=SimpleNamespace(configured=True, get_forecast=lambda **_: None),
+        run=lambda actor, org, operation: operation(tx),
     )
 
 
@@ -96,6 +100,27 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     )
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
+
+
+def test_task_preflight_checks_the_named_company_without_claiming_work(monkeypatch):
+    service = configured_service()
+    wrong_company = uuid4()
+    visited = []
+
+    def run(actor, org, operation):
+        assert actor == {"user_id": ACTOR, "_independent_runtime_task": True}
+        visited.append(org)
+        if org == wrong_company:
+            raise FarmError("SCOPE_FORBIDDEN", "任务身份不属于该公司", 403)
+        return configured_service().run(actor, org, operation)
+
+    service.run = run
+    monkeypatch.setattr(tasks, "run_once", lambda *_a, **_k: pytest.fail("检查期间不处理任务"))
+    assert tasks.main(arguments(), service_factory=lambda: service) == 0
+    args = arguments()
+    args[args.index("--company-id") + 1] = str(wrong_company)
+    assert tasks.main(args, service_factory=lambda: service) == 1
+    assert visited == [ORG, wrong_company]
 
 
 def test_preflight_wait_is_incomplete_for_single_run_and_does_not_report_success(monkeypatch, capsys):

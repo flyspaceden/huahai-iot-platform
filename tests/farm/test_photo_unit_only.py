@@ -668,3 +668,38 @@ def test_missing_capture_time_uses_existing_unknown_date_and_unproven_group_func
     assert "h.effective_at<=selected_time" in groups
     assert "NEW.frozen_group_id IS NULL THEN 'UNPROVEN'" in groups
     assert "received_at" not in photo_branch and "now()" not in photo_branch
+
+@pytest.mark.parametrize('count', [0, 1, 2])
+@pytest.mark.parametrize('time_changed', [False, True])
+def test_assigned_cycle_explicit_pond_change_rejudges_instead_of_requiring_cycle_pick(count, time_changed):
+    tx = StatefulCorrectionTx()
+    old_cycle = cycle(tx)
+    tx.old.update(state='UNIT_CYCLE', cycle_id=old_cycle['cycle_id'])
+    tx.picture.update(assignment_state='UNIT_CYCLE', cycle_id=old_cycle['cycle_id'])
+    old_pond = tx.unit
+    tx.unit, tx.station = uuid4(), uuid4()
+    tx.cycles = [cycle(tx) for _ in range(count)]
+    changes = {'capture_at': '2026-10-10T08:00:00Z', 'time_source': 'USER_REPORTED'} if time_changed else {}
+    body = models.PhotoCorrection(client_command_id=uuid4(), expected_version=1,
+        expected_assignment_version=1, unit_id=tx.unit, reason='核对实际拍摄塘', **changes)
+    media.correct_photo(tx, tx.picture['photo_id'], body)
+    assert tx.picture['unit_id'] == tx.unit != old_pond
+    assert tx.picture['assignment_state'] == ('UNIT_CYCLE' if count == 1 else 'UNIT_ONLY')
+    assert tx.picture['cycle_id'] == (tx.cycles[0]['cycle_id'] if count == 1 else None)
+    assert tx.resources == [('unit', tx.unit, True)]
+
+@pytest.mark.parametrize('when,count', [(None, 1), ('2026-10-10T08:00:00Z', 1), ('2026-10-10T08:00:00Z', 2)])
+def test_explicit_pond_time_correction_does_not_reuse_stale_selected_cycle(when, count):
+    tx = StatefulCorrectionTx()
+    old_cycle = cycle(tx)
+    tx.old.update(state='UNIT_CYCLE', cycle_id=old_cycle['cycle_id'])
+    tx.picture.update(assignment_state='UNIT_CYCLE', cycle_id=old_cycle['cycle_id'])
+    tx.unit, tx.station = uuid4(), uuid4()
+    tx.cycles = [cycle(tx) for _ in range(count)]
+    body = models.PhotoCorrection(client_command_id=uuid4(), expected_version=1,
+        expected_assignment_version=1, unit_id=tx.unit, cycle_id=old_cycle['cycle_id'],
+        capture_at=when, time_source='USER_REPORTED' if when else 'UNKNOWN', reason='原表单轮次已不适用')
+    media.correct_photo(tx, tx.picture['photo_id'], body)
+    expected = tx.cycles[0]['cycle_id'] if when and count == 1 else None
+    assert tx.picture['unit_id'] == tx.unit and tx.picture['cycle_id'] == expected
+    assert tx.picture['assignment_state'] == ('UNIT_CYCLE' if expected else 'UNIT_ONLY')
