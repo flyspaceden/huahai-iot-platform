@@ -8,7 +8,7 @@
 规则：
 - KEEP 表一行不删；其余 farm 表为 CLEAR 表。
 - CLEAR 表按“没有任何其他行引用它”循环删除，直到不再变化；仍被保留数据引用的行会留下并在报告中列出。
-- admin 后台账号对应的业务身份及其成员关系不动。
+- admin 后台账号对应的业务身份、后台定时任务使用的系统身份，及其成员关系与权限不动。
 - 仍被保留数据引用、无法删除的人员：改名“已清理人员”、停用、清空手机号，无法再登录。
 - 清理期间临时关闭历史不可改触发器（session_replication_role=replica），结束前对全库外键逐条核对。
 """
@@ -47,6 +47,8 @@ KEEP = {
     "species", "species_alert_standards", "species_alert_standard_versions", "form_templates", "form_template_versions",
     "report_standards", "report_standard_versions", "feed_products", "warehouses", "lab_external_settings",
     "lab_external_setting_versions", "history_projection_contract",
+    # 后台定时任务（预警扫描、塘图识别、报告等）使用的系统身份登记
+    "runtime_task_actors",
 }
 ADMIN_LOGIN = "admin"
 
@@ -85,8 +87,13 @@ def run(dsn, execute):
             "SELECT b.user_id FROM farm.business_users b JOIN iam.admin_users a ON a.user_id=b.linked_admin_user_id "
             "WHERE a.login_name=%s", (ADMIN_LOGIN,)).fetchall()]
         report["kept_admin_identity"] = [str(i) for i in admin_ids]
+        # 系统任务身份与 admin 一样保护：不删、不匿名，保留其成员关系与权限。
+        system_ids = [r[0] for r in conn.execute("SELECT DISTINCT actor_id FROM farm.runtime_task_actors").fetchall()]
+        report["kept_system_task_identities"] = [str(i) for i in system_ids]
+        admin_ids = list(dict.fromkeys(admin_ids + system_ids))
         admin_memberships = [r[0] for r in conn.execute(
-            "SELECT membership_id FROM farm.company_memberships WHERE user_id=ANY(%s)", (admin_ids,)).fetchall()]
+            "SELECT membership_id FROM farm.company_memberships WHERE user_id=ANY(%s) "
+            "UNION SELECT membership_id FROM farm.runtime_task_actors", (admin_ids,)).fetchall()]
         before = {t: conn.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in tables}
         graph = fks(conn)
 
