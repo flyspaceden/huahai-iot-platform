@@ -38,11 +38,13 @@ def clean(database):  # noqa: F811
             for t in ["alert_deliveries", "alert_logs", "alerts", "alert_evaluation_state", "alert_channel_bindings",
                       "alert_recipients", "alert_items", "alert_defaults"]:
                 c.execute(f"DELETE FROM farm.{t} WHERE organization_id IN (%s,%s)", (ORG_A, ORG_B))
-            c.execute("DELETE FROM farm.pond_alert_settings WHERE organization_id=%s AND unit_id=%s", (ORG_A, UNIT))
-            c.execute("DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND permission_code='iot.alerts.configure'", (ORG_A,))
+            c.execute("DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND permission_code='iot.alerts.configure' AND updated_by=%s AND membership_id IN (SELECT membership_id FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s)", (ORG_A, FARMER, ORG_A, FARMER))
     wipe()
     yield
     wipe()
+
+
+strip = lambda text: re.sub(r"^(BEGIN|COMMIT);\s*$", "", text, flags=re.M)  # noqa: E731
 
 
 def insert_alert(c, org, **kw):
@@ -116,7 +118,11 @@ def test_seed_defaults(database):  # noqa: F811
     with as_runtime(database, ORG_A) as r:
         assert r.execute("SELECT farm.alert_seed_defaults(%s)", (ORG_A,)).fetchone()[0] == 5
         assert r.execute("SELECT farm.alert_seed_defaults(%s)", (ORG_A,)).fetchone()[0] == 0
-        assert r.execute("SELECT farm.alert_seed_defaults(%s)", (ORG_B,)).fetchone()[0] == 0   # 不能给别的公司写
+        r.commit()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):   # 不能给别的公司写，直接报错
+            r.execute("SELECT farm.alert_seed_defaults(%s)", (ORG_B,))
+        r.rollback()
+        r.execute("SELECT set_config('farm.organization_id',%s,false)", (ORG_A,))
         rows = {m: (lo, hi, cl, ch, s) for m, lo, hi, cl, ch, s in r.execute(
             "SELECT metric_code,warn_low,warn_high,crit_low,crit_high,sustain_minutes FROM farm.alert_defaults")}
         r.commit()
@@ -166,17 +172,19 @@ def test_legacy_rules_migrated():
         {"rule_id": str(uuid.uuid4()), "metric_code": 41201, "enabled": False, "lower": "10", "upper": None, "severity": "WARNING",
          "sustain_seconds": 60, "recovery_seconds": 60, "stale_after_seconds": 600},
     ]
-    with owner() as c:
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:   # 整个过程在事务里，结束回滚
+        c.execute("DELETE FROM farm.pond_alert_settings WHERE organization_id=%s AND unit_id=%s", (ORG_A, UNIT))
         c.execute("INSERT INTO farm.pond_alert_settings(organization_id,unit_id,version,rules,base_rules,notification_policy,updated_by) VALUES(%s,%s,1,'[]'::jsonb,%s,'{}'::jsonb,%s)",
                   (ORG_A, UNIT, json.dumps(rules), FARMER))
         before = c.execute("SELECT count(*) FROM farm.pond_alert_settings").fetchone()[0]
-        c.execute(UP.read_text())     # 迁移可重复执行
-        c.execute(UP.read_text())
+        c.execute(strip(UP.read_text()))     # 迁移可重复执行
+        c.execute(strip(UP.read_text()))
         items = {m: (lo, hi, cl, ch, s, en) for m, lo, hi, cl, ch, s, en in c.execute(
             "SELECT metric_code,warn_low,warn_high,crit_low,crit_high,sustain_minutes,enabled FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s",
             (ORG_A, UNIT))}
         assert c.execute("SELECT count(*) FROM farm.pond_alert_settings").fetchone()[0] == before
         assert c.execute("SELECT count(*) FROM farm.alert_defaults WHERE organization_id=%s", (ORG_A,)).fetchone()[0] == 5
+        c.rollback()
     assert set(items) == {41206, 41202}                    # 停用的规则不迁移
     assert items[41206] == (5, None, 3, None, 1, True)     # 下限 5，严重线取默认 3，30 秒→1 分钟
     lo, hi, cl, ch, s, en = items[41202]
@@ -184,7 +192,6 @@ def test_legacy_rules_migrated():
 
 
 def test_rollback_clean_and_reapplies():
-    strip = lambda text: re.sub(r"^(BEGIN|COMMIT);\s*$", "", text, flags=re.M)  # noqa: E731
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:   # 整个过程在事务里，结束回滚，不影响共享库
         old = {t: c.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in
                ["pond_alert_settings", "pond_alert_events", "pond_alert_outbox", "pond_alert_states"]}
@@ -198,3 +205,27 @@ def test_rollback_clean_and_reapplies():
         for t in TABLES:
             assert c.execute("SELECT to_regclass(%s)", (f"farm.{t}",)).fetchone()[0] is not None, t
         c.rollback()
+
+
+def test_company_managers_exclude_system_task_actor():
+    task_user = str(uuid.uuid4())
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:   # 事务内，结束回滚（任务账号表不可删改）
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'系统任务')", (task_user,))
+        membership = c.execute("INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) VALUES(%s,%s,'FARMER','ALL_COMPANY') RETURNING membership_id",
+                               (ORG_A, task_user)).fetchone()[0]
+        c.execute("INSERT INTO farm.runtime_task_actors(organization_id,actor_id,membership_id) VALUES(%s,%s,%s)", (ORG_A, task_user, membership))
+        c.execute("INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by) VALUES(%s,%s,'iot.alerts.configure',true,%s)",
+                  (ORG_A, membership, task_user))
+        c.execute("SET LOCAL ROLE huahai_farm_runtime")
+        c.execute("SELECT set_config('farm.organization_id',%s,true)", (ORG_A,))
+        assert uuid.UUID(task_user) not in {x[0] for x in c.execute("SELECT * FROM farm.alert_company_managers()")}
+        c.rollback()
+
+
+def test_alert_child_rows_must_match_alert_organization():
+    with owner() as c:
+        alert = insert_alert(c, ORG_A)
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            c.execute("INSERT INTO farm.alert_logs(organization_id,alert_id,kind) VALUES(%s,%s,'OPENED')", (ORG_B, alert))
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            c.execute("INSERT INTO farm.alert_deliveries(organization_id,alert_id,user_id,channel,purpose) VALUES(%s,%s,%s,'MINIAPP','OPEN')", (ORG_B, alert, FARMER))

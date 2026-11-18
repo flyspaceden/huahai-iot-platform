@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS farm.alerts (
     remind_count integer NOT NULL DEFAULT 0 CHECK (remind_count >= 0),
     last_remind_at timestamptz,
     note text,
+    UNIQUE (organization_id, alert_id),
     CHECK (kind <> 'WATER' OR (unit_id IS NOT NULL AND metric_code IS NOT NULL)),
     CHECK (kind <> 'DEVICE' OR gateway_id IS NOT NULL)
 );
@@ -94,7 +95,7 @@ CREATE INDEX IF NOT EXISTS alerts_unit_idx ON farm.alerts(organization_id, unit_
 CREATE TABLE IF NOT EXISTS farm.alert_logs (
     log_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
-    alert_id uuid NOT NULL REFERENCES farm.alerts(alert_id),
+    alert_id uuid NOT NULL,
     at timestamptz NOT NULL DEFAULT clock_timestamp(),
     kind text NOT NULL CHECK (kind IN ('OPENED', 'ESCALATED', 'NOTIFIED', 'NOTIFY_FAILED', 'CLAIMED', 'HANDLED',
                                        'NOTE', 'RECOVERED', 'CLOSED', 'RULE_CHANGED')),
@@ -103,7 +104,8 @@ CREATE TABLE IF NOT EXISTS farm.alert_logs (
     note text,
     photo_ids uuid[],
     payload jsonb,
-    planned_at timestamptz
+    planned_at timestamptz,
+    FOREIGN KEY (organization_id, alert_id) REFERENCES farm.alerts(organization_id, alert_id)
 );
 COMMENT ON TABLE farm.alert_logs IS '预警处理记录与时间线，只增不改';
 CREATE INDEX IF NOT EXISTS alert_logs_alert_idx ON farm.alert_logs(alert_id, at);
@@ -113,7 +115,7 @@ CREATE INDEX IF NOT EXISTS alert_logs_unplanned_idx ON farm.alert_logs(organizat
 CREATE TABLE IF NOT EXISTS farm.alert_deliveries (
     delivery_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
-    alert_id uuid NOT NULL REFERENCES farm.alerts(alert_id),
+    alert_id uuid NOT NULL,
     user_id uuid NOT NULL REFERENCES farm.business_users(user_id),
     channel text NOT NULL CHECK (channel IN ('MINIAPP', 'WECHAT_OA', 'SMS')),
     purpose text NOT NULL CHECK (purpose IN ('OPEN', 'ESCALATE', 'REMIND', 'MANAGER', 'RECOVER', 'TEST')),
@@ -125,7 +127,8 @@ CREATE TABLE IF NOT EXISTS farm.alert_deliveries (
     next_attempt_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (alert_id, user_id, channel, purpose, seq)
+    UNIQUE (alert_id, user_id, channel, purpose, seq),
+    FOREIGN KEY (organization_id, alert_id) REFERENCES farm.alerts(organization_id, alert_id)
 );
 COMMENT ON TABLE farm.alert_deliveries IS '预警发送记录：每人每通道每次';
 CREATE INDEX IF NOT EXISTS alert_deliveries_due_idx ON farm.alert_deliveries(status, next_attempt_at);
@@ -224,9 +227,14 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON farm.alert_evaluation_state TO huahai_fa
 -- 处理记录只增不改；唯一允许改的是“已被通知规划器消费”的标记。
 GRANT UPDATE (planned_at) ON farm.alert_logs TO huahai_farm_runtime;
 
--- 默认阈值（5 条）；已有则跳过。只能给当前公司写。
+-- 默认阈值（5 条）；已有则跳过。调用者身份执行（runtime 本来就能写本表）；给别的公司写直接报错。
 CREATE OR REPLACE FUNCTION farm.alert_seed_defaults(org uuid)
-RETURNS integer LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO 'pg_catalog' AS $$
+DECLARE n integer;
+BEGIN
+  IF org IS NULL OR org IS DISTINCT FROM farm.company() THEN
+    RAISE EXCEPTION 'alert_seed_defaults: org must be the current company' USING ERRCODE = '42501';
+  END IF;
   WITH ins AS (
     INSERT INTO farm.alert_defaults(organization_id, metric_code, warn_low, warn_high, crit_low, crit_high, sustain_minutes)
     SELECT org, v.metric_code, v.warn_low, v.warn_high, v.crit_low, v.crit_high, v.sustain_minutes
@@ -237,21 +245,24 @@ RETURNS integer LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_ca
       (41207, NULL::numeric, 0.5::numeric,  NULL::numeric, 1.0::numeric, 30),
       (41208, NULL::numeric, 0.2::numeric,  NULL::numeric, 0.5::numeric, 30)
     ) AS v(metric_code, warn_low, warn_high, crit_low, crit_high, sustain_minutes)
-    WHERE org IS NOT NULL AND org = farm.company()
     ON CONFLICT (organization_id, metric_code) DO NOTHING
     RETURNING 1)
-  SELECT count(*)::integer FROM ins
-$$;
+  SELECT count(*)::integer INTO n FROM ins;
+  RETURN n;
+END $$;
 ALTER FUNCTION farm.alert_seed_defaults(uuid) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.alert_seed_defaults(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.alert_seed_defaults(uuid) TO huahai_farm_runtime;
 
--- 公司“管理者”：本公司在职成员中持有 iot.alerts.configure 的人，加上公司最高负责人（与 alert_notification_candidates 同口径）。
+-- 公司“管理者”：本公司在职成员中持有 iot.alerts.configure 的人，加上公司最高负责人（与 alert_notification_candidates 同口径），不含公司的系统任务账号。
 CREATE OR REPLACE FUNCTION farm.alert_company_managers()
 RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   SELECT m.user_id FROM farm.company_memberships m JOIN farm.business_users b ON b.user_id = m.user_id
   WHERE farm.company() IS NOT NULL AND m.organization_id = farm.company()
     AND m.status = 'ACTIVE' AND b.status = 'ACTIVE'
+    AND EXISTS (SELECT 1 FROM iot.organizations o WHERE o.organization_id = m.organization_id AND o.status = 'ACTIVE')
+    AND NOT EXISTS (SELECT 1 FROM farm.runtime_task_actors t WHERE t.organization_id = m.organization_id
+                    AND (t.membership_id = m.membership_id OR t.actor_id = m.user_id))
     AND EXISTS (SELECT 1 FROM farm.member_permission_overrides p
                 WHERE p.organization_id = m.organization_id AND p.membership_id = m.membership_id
                   AND p.permission_code = 'iot.alerts.configure' AND p.allowed)
@@ -260,7 +271,7 @@ RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_c
   WHERE farm.company() IS NOT NULL AND b.status = 'ACTIVE'
     AND farm.business_user_is_company_permission_owner(b.user_id, farm.company())
 $$;
-ALTER FUNCTION farm.alert_company_managers() OWNER TO huahai_admin_rpc_owner;
+ALTER FUNCTION farm.alert_company_managers() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.alert_company_managers() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.alert_company_managers() TO huahai_farm_runtime;
 
