@@ -14,8 +14,8 @@ import { PermissionContext, usePermissionCheck } from './PermissionContext'
 import { Component, Suspense, createContext, lazy, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
-import { mapIngressMessage } from './api/http'
 import { stationActivity } from './stationActivity'
+import { AdvicePage, CorrectionPage, InspectionPage, IngressPage, ProtocolPage } from './GovernancePages'
 import PhoneLogin from './PhoneLogin'
 import PhoneChange from './PhoneChange'
 import PasswordInput from './PasswordInput'
@@ -26,7 +26,7 @@ import './shell.css'
 import { Button, Dialog, FormRow, TextField } from './design'
 import { sessionCoordinator, sessionTabId } from './api/sessionCoordinator'
 import { HISTORY_FOCUS_EVENT } from './api/readQueue'
-import type { Advice, AdminJob, AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Gateway, IngressMessage, Sensor, Station } from './types'
+import type { AdminJob, AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Gateway, Sensor, Station } from './types'
 
 const routeCode = {
   ScreenWorkspace: () => import('./ScreenWorkspace'),
@@ -131,8 +131,8 @@ function loginDestination(user: AuthenticatedUser, preservePath: boolean) {
   }
   return '/'
 }
-type Detail = { title: string; subtitle: string; facts: Array<[string, string]>; technicalFacts?: Array<[string,string]>; actions?: React.ReactNode; note?: string } | null
-const AdminRoleContext = createContext<string[]>([])
+export type Detail = { title: string; subtitle: string; facts: Array<[string, string]>; technicalFacts?: Array<[string,string]>; actions?: React.ReactNode; note?: string } | null
+export const AdminRoleContext = createContext<string[]>([])
 const ServerBindingContext = createContext<Record<string, Record<string, unknown>>>({})
 const ActionAvailabilityContext = createContext<Record<string, boolean>>({})
 const RelationContext = createContext<AdminSnapshot | null>(null)
@@ -168,7 +168,7 @@ const errorText = (reason: unknown, fallback = '操作失败，请稍后重试')
   const code = raw.match(/\b[A-Z][A-Z0-9_]{2,63}\b/)?.[0]
   return code ? (ERROR_TEXT[code] ?? uiError(reason, fallback)) : uiError(reason, fallback)
 }
-const sourceSummary = (items: Array<{ source: string }>) => {
+export const sourceSummary = (items: Array<{ source: string }>) => {
   const sources = new Set(items.map((item) => item.source))
   return sources.size === 0 ? 'UNAVAILABLE' : sources.size === 1 ? [...sources][0] : 'MIXED'
 }
@@ -415,10 +415,10 @@ function ListPage({ title, source, intro, headers, rows, loading = false }: { ti
   return <section className="page-section"><header className="page-title"><div><h1>{title}</h1>{intro && <span>{intro}</span>}</div><SourceTag source={source} /></header><div className="asset-toolbar"><label>搜索{title}<input aria-label={`搜索${title}`} placeholder="名称、状态或编号" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label>{query && <button className="secondary" type="button" onClick={() => { setQuery(''); setPage(0) }}>清除搜索</button>}<span role="status">{query ? '本次加载匹配 ' : '已加载 '}{filtered.length} 条</span></div><div className="table-frame"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{filtered.slice(current * 20, current * 20 + 20).map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex} data-label={headers[cellIndex]}>{typeof cell==='string'&&isOpaqueIdentifier(cell)?<Identifier value={cell} label={headers[cellIndex]}/>:cell}</td>)}</tr>)}</tbody></table></div>{!loading && !filtered.length && <p className="boundary-note">{query ? '没有匹配结果，请调整搜索条件。' : '当前范围暂无记录。'}</p>}{pages > 1 && <div className="asset-pagination"><button className="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</button><span>第 {current + 1}/{pages} 页</span><button className="secondary" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</button></div>}</section>
 }
 
-type MutationField = { name: string; label: string; kind?: 'text' | 'password' | 'number' | 'json' | 'select'; required?: boolean; options?: string[]; placeholder?: string }
+export type MutationField = { name: string; label: string; kind?: 'text' | 'password' | 'number' | 'json' | 'select'; required?: boolean; options?: string[]; placeholder?: string }
 type MutationPanelProps = { initialOpen?: boolean; title: string; path: string | ((values: Record<string, string>) => string); method?: 'POST' | 'PATCH'; fields: MutationField[]; fixedPayload?: Record<string, unknown>; buildPayload?: (values: Record<string, string>) => Record<string, unknown>; version?: number; highRisk?: boolean; impact: string; enabled: boolean; stateAllowed?: boolean; submitLabel?: string; confirmationText?: string; onSuccess?: () => void }
 
-function MutationPanel({ initialOpen = false, title, path, method = 'POST', fields, fixedPayload = {}, buildPayload, version, highRisk = false, impact, enabled, stateAllowed = true, submitLabel, confirmationText, onSuccess }: MutationPanelProps) {
+export function MutationPanel({ initialOpen = false, title, path, method = 'POST', fields, fixedPayload = {}, buildPayload, version, highRisk = false, impact, enabled, stateAllowed = true, submitLabel, confirmationText, onSuccess }: MutationPanelProps) {
   const permission = usePermissionCheck()
   const pondApi=usePondApi(),pondManaged=!!pondApi.context&&typeof path==='string'&&/^\/(gateways|sensors)\//.test(path)
   enabled=enabled&&(!pondManaged||pondApi.context?.canWrite===true)
@@ -516,7 +516,7 @@ function MutationPanel({ initialOpen = false, title, path, method = 'POST', fiel
   })}</div>{highRisk && <label className="confirm-line"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />{confirmationText ?? `我确认本次操作影响范围为：${impact}，并接受相应审批与审计要求。`}</label>}<div className="mutation-footer"><button className="primary" type="submit" disabled={busy}>{busy ? '正在提交…' : submitLabel ?? `提交${method === 'PATCH' ? '修改' : '申请'}`}</button>{error && <span className="form-error" role="alert">{error}</span>}{success && <span className="success-copy" role="status">{success}</span>}</div></form></details>
 }
 
-const canRole = (roles: string[], allowed: string[]) => adminApi.mode === 'api' && allowed.some((role) => roles.includes(role))
+export const canRole = (roles: string[], allowed: string[]) => adminApi.mode === 'api' && allowed.some((role) => roles.includes(role))
 // 公司管理页“更多”里的启用/停用面板（页面已拆到 organizations/OrganizationPage.tsx）。
 export const organizationTransition = (item: AdminSnapshot['organizations'][number], onSuccess: () => void, enabled: boolean) => <MutationPanel title={item.status==='INACTIVE'?'启用公司':'停用公司'} path={'/organizations/'+encodeURIComponent(item.id)+'/transition'} version={item.version} fields={[]} fixedPayload={{target_status:item.status==='INACTIVE'?'ACTIVE':'INACTIVE'}} enabled={enabled} stateAllowed={['ACTIVE','INACTIVE'].includes(item.status)} submitLabel={item.status==='INACTIVE'?'启用':'确认停用'} highRisk={item.status==='ACTIVE'} confirmationText={'我确认停用“'+item.name+'”，公司成员将无法访问，历史资料保留。'} impact={'变更“'+item.name+'”的启用状态'} onSuccess={onSuccess}/>
 
@@ -540,12 +540,6 @@ export function LegacyApprovals({ approvals, roles, onRefresh, onDetail }: { app
   return <><ListPage title="待审批" source={sourceSummary(approvals)} intro="申请人和审核人必须为不同人员，系统保留完整审批证据。" headers={['申请', '对象', '申请人', '状态', '来源']} rows={approvals.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: uiText(item.type), subtitle: item.id, facts: [['对象', item.target], ['申请人', item.applicant], ['状态', item.status], ['审批规则', item.policy]] })}>{uiText(item.type)}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.target, item.applicant, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack">{approvals.map((item) => <div className="mutation-pair" key={item.id}><MutationPanel title={'提交申请 ' + item.id} path={'/change-requests/' + item.id + '/submit'} fields={[]} highRisk impact="提交申请并冻结内容" enabled={canCreate} stateAllowed={item.rawStatus === 'DRAFT'} onSuccess={onRefresh} /><MutationPanel title={'审核申请 ' + item.id} path={'/change-requests/' + item.id + '/reviews'} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVE', 'REJECT'] }]} highRisk impact="审核该申请" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} /><MutationPanel title={'应用申请 ' + item.id} path={'/change-requests/' + item.id + '/apply'} fields={[]} highRisk impact="应用已批准申请" enabled={canReview} stateAllowed={item.rawStatus === 'APPROVED'} onSuccess={onRefresh} /></div>)}</section></>
 }
 
-function AdvicePage({ advice, roles, onRefresh, onDetail }: { advice: Advice[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const currentRoles = roles ?? useContext(AdminRoleContext)
-  const canReview = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'REVIEWER'])
-  return <><ListPage title="建议审核" source={sourceSummary(advice)} intro="AI建议必须绑定证据并经人工审核，未经批准不会进入执行流程。" headers={['建议', '基地', '审核状态', '有效期', '来源']} rows={advice.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地', item.stationCode], ['审核状态', item.reviewStatus], ['有效期', item.validUntil], ['来源', sourceLabel(item.source)]] })}>{item.title}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.stationCode, <Status>{item.reviewStatus}</Status>, item.validUntil, <SourceTag source={item.source} />])} /><section className="mutation-stack">{advice.map((item) => <MutationPanel key={item.id} title={'审核建议 ' + item.id} path={'/decision-advice/' + item.id + '/review'} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'comment', label: '审核意见' }]} highRisk impact="决定该建议是否生效" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} />)}</section></>
-}
-
 function AuditPage({ audit }: { audit: AdminSnapshot['audit'] }) {
   return <ListPage title="系统审计" source={sourceSummary(audit)} headers={['时间', '操作', '操作人', '对象', '结果', '来源']} rows={audit.map((item) => [item.at, uiText(item.action), item.actor, item.target, <Status>{item.result}</Status>, <SourceTag source={item.source} />])} />
 }
@@ -557,76 +551,8 @@ export function LegacyIdentityPage({ users, roles, onRefresh }: { users: AdminSn
 }
 
 
-const inspectionCreateFields: MutationField[] = [
-  { name: 'batch_id', label: '生产批次编号', required: true },
-  { name: 'inspection_item', label: '检测项目', kind: 'select', required: true, options: ['水质检测', '病毒病菌检测', '动物DNA检测', '植物DNA检测', '无抗检测', '药物残留检测', '饲料检测', '其他检测'] },
-  { name: 'result', label: '检测结论', kind: 'select', required: true, options: ['PASS', 'FAIL', 'INCONCLUSIVE'] },
-  { name: 'conclusion', label: '结论说明', required: true },
-  { name: 'testing_organization', label: '检测机构' },
-  { name: 'report_number', label: '报告编号' },
-  { name: 'sampled_at', label: '采样时间', placeholder: '例如：2026-09-04 10:30' },
-  { name: 'source_type', label: '结果来源', kind: 'select', required: true, options: ['LAB', 'MANUAL', 'TEST_GENERATOR'] },
-]
-const buildInspectionPayload = (values: Record<string, string>) => ({ batch_id: values.batch_id.trim(), source_type: values.source_type, result_payload: { item: values.inspection_item, result: values.result, conclusion: values.conclusion.trim(), testing_organization: values.testing_organization?.trim() || undefined, report_number: values.report_number?.trim() || undefined, sampled_at: values.sampled_at?.trim() || undefined } })
-
-function InspectionPage({ records, roles, onRefresh, onDetail }: { records: AdminSnapshot['inspections']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const currentRoles = roles ?? useContext(AdminRoleContext)
-  const canInspect = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'INSPECTOR'])
-  return <section className="page-section"><header className="page-title"><div><h1>检测档案与报告</h1></div><SourceTag source={sourceSummary(records)} /></header><div className="table-frame"><table><thead><tr><th>检测项目</th><th>批次</th><th>档案状态</th><th>报告文件</th><th>安全检查</th><th>来源</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td data-label="检测项目"><span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.item, subtitle: item.id, facts: [['基地', item.stationCode], ['批次', item.batchId], ['档案状态', item.status], ['报告文件', item.attachment], ['安全检查', item.quarantine]] })}>{item.item}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span></td><td data-label="批次"><Identifier value={String(item.batchId??'—')}/></td><td data-label="档案状态"><Status>{item.status}</Status></td><td data-label="报告文件">{item.attachment}</td><td data-label="安全检查"><Status>{item.quarantine}</Status></td><td data-label="来源"><SourceTag source={item.source} /></td></tr>)}</tbody></table></div><section className="mutation-stack"><MutationPanel title="新建检测档案" path="/inspections" fields={inspectionCreateFields} buildPayload={buildInspectionPayload} impact="新增待复核检测档案" enabled={canInspect} onSuccess={onRefresh} /><div className="boundary-note"><strong>检测报告文件上传暂未启用</strong><p>正确流程应直接上传 PDF、JPG 或 PNG 报告。当前服务器还没有配置文件存储与病毒隔离扫描，所以系统暂不接收文件内容，也不会再要求你手工填写JSON、文件名或哈希。完成文件安全链路后将在这里开放上传。</p></div></section></section>
-}
-
 export function TelemetryPage({ telemetry, onDetail }: { telemetry: AdminSnapshot['telemetry']; onDetail: (detail: Detail) => void }) {
   return <ListPage title="实时与历史遥测" source={sourceSummary(telemetry)} intro="遥测原值只读。发现错误时请提交更正申请；批准更正不会覆盖原值。" headers={['指标', '传感器', '数值', '时间', '类型', '来源']} rows={telemetry.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.metric, subtitle: item.id, facts: [['基地', item.stationCode], ['传感器', item.sensorCode], ['原始数值', item.value], ['观测时间', item.observedAt], ['记录类型', item.kind], ['来源', sourceLabel(item.source)]], note: '当前记录为只读原始事实。任何校正都必须指向此 ID，保留原值并经过不同人员审批。' })}>{item.metric}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.sensorCode, item.value, item.observedAt, item.kind, <SourceTag source={item.source} />])} />
-}
-
-function IngressPage({ messages, onDetail, stationId }: { messages: AdminSnapshot['ingressMessages']; onDetail: (detail: Detail) => void; stationId?: string }) {
-  const [cursor, setCursor] = useState<string | null>(null)
-  const [previous, setPrevious] = useState<Array<string | null>>([])
-  const [result, setResult] = useState<{ cursor: string | null; rows: IngressMessage[]; next: string | null } | null>(null)
-  const [loading, setLoading] = useState(false), [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    if (adminApi.mode !== 'api' || !stationId) return
-    const controller = new AbortController()
-    let active = true, inFlight = false
-    const load = async () => {
-      if (inFlight || document.visibilityState === 'hidden') return
-      inFlight = true
-      setLoading(true)
-      try {
-        const query = new URLSearchParams({ station_id: stationId, limit: '20' })
-        if (cursor) query.set('cursor', cursor)
-        const page = await adminApi.readPage<Record<string, unknown>[]>(`/ingest/messages?${query}`,controller.signal)
-        if (!Array.isArray(page.data) || page.data.some(row => row.station_id !== stationId)) throw new Error('接入消息的基地归属无法确认，请重新读取。')
-        if (active) {
-          setResult({ cursor, rows: page.data.map(mapIngressMessage), next: page.nextCursor })
-          setError('')
-        }
-      } catch (reason) {
-        if (active) {
-          if (reason && typeof reason === 'object' && 'status' in reason && [401, 403, 404].includes(Number(reason.status))) setResult(null)
-          setError(uiError(reason, '接入消息暂时无法读取，请重试。'))
-        }
-      } finally {
-        inFlight = false
-        if (active) setLoading(false)
-      }
-    }
-    void load()
-    const timer = window.setInterval(() => { void load() }, snapshotRefreshMs)
-    return () => { active = false; controller.abort(); window.clearInterval(timer) }
-  }, [stationId, cursor, attempt])
-  const current = result?.cursor === cursor ? result : null
-  const rows = adminApi.mode === 'api' ? current?.rows ?? [] : messages
-
-  return <>{adminApi.mode === 'api' && <div className="asset-toolbar">
-    <button className="secondary" disabled={loading || !stationId} onClick={() => setAttempt(value => value + 1)}>刷新消息</button>
-    <span role="status">{loading || stationId && !current && !error ? '正在读取本基地消息…' : current ? `本页 ${rows.length} 条` : error ? '读取失败' : '请选择基地'}</span>
-    <button className="secondary" disabled={loading || !previous.length} onClick={() => { setCursor(previous[previous.length - 1]); setPrevious(items => items.slice(0, -1)) }}>上一页</button>
-    <span>第 {previous.length + 1} 页</span>
-    <button className="secondary" disabled={loading || !current?.next} onClick={() => { setPrevious(items => [...items, cursor]); setCursor(current!.next) }}>下一页</button>
-  </div>}{error && <p role="alert">{error}<button className="text-button" disabled={loading} onClick={() => setAttempt(value => value + 1)}>重试读取</button></p>}
-  <ListPage title="接入消息与拒绝" loading={adminApi.mode === 'api' && !current && (loading || !error)} source={sourceSummary(rows)} intro="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" headers={['消息', '网关', '接收时间', '结果', '原因码', '来源']} rows={rows.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })}>{abbreviateIdentifier(String(item.id??'—'))}</button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.gateway, item.receivedAt, <Status>{item.outcome}</Status>, <code>{item.reasonCode}</code>, <SourceTag source={item.source} />])} /></>
 }
 
 export function LegacySecurityPage({ alerts, roles, onRefresh, onDetail }: { alerts: AdminSnapshot['securityAlerts']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
@@ -634,19 +560,6 @@ export function LegacySecurityPage({ alerts, roles, onRefresh, onDetail }: { ale
   const canAck = canRole(roles ?? contextRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'CONTROL_OPERATOR'])
   const canResolve = canRole(roles ?? contextRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'])
   return <><ListPage title="安全告警" source={sourceSummary(alerts)} intro="告警处理必须核验影响范围与证据；前端只展示状态，不伪造确认、封禁或远程设备操作。" headers={['告警', '级别', '状态', '发现时间', '来源']} rows={alerts.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地范围', item.stationCode ?? '系统范围'], ['级别', item.severity], ['状态', item.status], ['版本', String(item.version ?? '待提供')], ['发现时间', item.detectedAt], ['来源', sourceLabel(item.source)]], note: '高风险处理需申请、影响分析、证据和确认；本系统不执行封禁、急停或设备指令。' })}>{item.title}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, <Status>{item.severity}</Status>, <Status>{item.status}</Status>, item.detectedAt, <SourceTag source={item.source} />])} /><section className="mutation-stack">{alerts.map((item) => <div key={`alert-${item.id}`} className="mutation-pair"><MutationPanel title={`确认 ${item.id}`} path={`/alerts/${item.id}/ack`} version={item.version} fields={[{ name: 'conclusion', label: '确认结论' }, { name: 'evidence_ref', label: '证据引用' }]} highRisk impact={`记录 ${item.id} 已被人工确认`} enabled={canAck} onSuccess={onRefresh} /><MutationPanel title={`处置 ${item.id}`} path={`/alerts/${item.id}/resolve`} version={item.version} fields={[{ name: 'conclusion', label: '处置结论', required: true }, { name: 'evidence_ref', label: '证据引用', required: true }]} highRisk impact={`将 ${item.id} 标记为已解决`} enabled={canResolve} onSuccess={onRefresh} /><MutationPanel title={`抑制 ${item.id}`} path={`/alerts/${item.id}/suppress`} version={item.version} fields={[{ name: 'conclusion', label: '抑制结论', required: true }, { name: 'evidence_ref', label: '证据引用', required: true }]} highRisk impact={`抑制 ${item.id} 的后续告警`} enabled={canResolve} onSuccess={onRefresh} /></div>)}</section></>
-}
-
-function CorrectionPage({ corrections, roles, onRefresh, onDetail }: { corrections: AdminSnapshot['telemetryCorrections']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const contextRoles = useContext(AdminRoleContext)
-  const canReview = canRole(roles ?? contextRoles, ['PLATFORM_SUPER_ADMIN', 'REVIEWER'])
-  return <><ListPage title="遥测更正申请" source={sourceSummary(corrections)} intro="更正是追加式申请：原始遥测永远保留，发起人与审批人必须不同。" headers={['申请', '原始记录', '原值', '建议值', '状态', '来源']} rows={corrections.map((item) => [<span className="identified-row" ><button aria-label={item.id} className="row-link" onClick={() => onDetail({ title: '遥测更正申请', subtitle: item.id, facts: [['基地', item.stationCode], ['原始记录', item.telemetryId], ['不可覆盖的原值', item.originalValue], ['建议校正值', item.proposedValue], ['依据', item.reason], ['申请人', item.applicant], ['状态', item.status], ['版本', String(item.version ?? '待提供')], ['来源', sourceLabel(item.source)]], note: '确认流程：冻结原始事实与证据 → 不同人员复核 → 管理服务 追加更正链。前端不会将建议值写回原值。' })}>{abbreviateIdentifier(String(item.id??'—'))}<small>版本 {item.version ?? '待提供'}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.telemetryId, item.originalValue, item.proposedValue, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack"><MutationPanel title="新建遥测更正申请" path="/telemetry-corrections" fields={[{ name: 'observation_event_id', label: '原始观测 ID', required: true }, { name: 'correction_type', label: '更正类型', kind: 'select', required: true, options: ['INVALIDATE', 'RECLASSIFY_QUALITY', 'REPLACE_DISPLAY_VALUE'] }, { name: 'replacement_quality', label: '替代质量', kind: 'select', options: ['GOOD', 'SUSPECT', 'BAD', 'MISSING'] }, { name: 'corrected_value', label: '展示替代值' }, { name: 'reason', label: '原因', required: true }, { name: 'evidence_hash', label: '证据哈希（64位十六进制）', required: true }, { name: 'supersedes_correction_id', label: '替代的更正 ID' }, { name: 'base_version', label: '原始版本', kind: 'number', required: true }]} highRisk impact="追加更正层，不覆盖 TDengine 原始值" enabled={canReview} onSuccess={onRefresh} />{corrections.map((item) => <div key={`correction-${item.id}`} className="mutation-pair"><MutationPanel title={`审核 ${item.id}`} path={`/telemetry-corrections/${item.id}/review`} method="POST" version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'payload_hash', label: '内容校验码（64位）', required: true }, { name: 'object_hash', label: '对象校验码（64位）', required: true }, { name: 'scope_hash', label: '范围校验码（64位）', required: true }, { name: 'leaf_hash', label: '记录校验码（64位）', required: true }]} highRisk impact={`审核 ${item.id} 的更正层是否生效`} enabled={canReview} onSuccess={onRefresh} /><MutationPanel title={`撤销 ${item.id}`} path={`/telemetry-corrections/${item.id}/revoke`} version={item.version} fields={[{ name: 'reason', label: '撤销原因', required: true }, { name: 'evidence_hash', label: '证据哈希（64位十六进制）', required: true }]} highRisk impact={`撤销 ${item.id} 当前有效更正叶子`} enabled={canReview} onSuccess={onRefresh} /></div>)}</section></>
-}
-
-function ProtocolPage({ metrics, changes, roles, onRefresh, onDetail }: { metrics: AdminSnapshot['protocolMetrics']; changes: AdminSnapshot['protocolChanges']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const contextRoles = useContext(AdminRoleContext)
-  roles = roles ?? contextRoles
-  const canChange = canRole(roles ?? contextRoles, ['PLATFORM_SUPER_ADMIN', 'REVIEWER'])
-  return <section className="page-section"><header className="page-title"><div><h1>协议指标与变更</h1><span>指标编码和协议变更均需版本、影响范围与审批证据；前端不修改运行中协议。</span></div><SourceTag source={sourceSummary(metrics)} /></header><ListPage title="已登记指标" source={sourceSummary(metrics)} intro="编码只读，变更不会改写历史遥测的解释上下文。" headers={['指标编码', '名称', '单位', '协议版本', '状态', '来源']} rows={metrics.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.name, subtitle: item.code, facts: [['单位', item.unit], ['当前版本', item.version], ['状态', item.status], ['来源', sourceLabel(item.source)]], note: '协议指标由受控版本发布。历史数据继续关联采集时的协议版本。' })}>{abbreviateIdentifier(String(item.code??'—'))}</button><Identifier className="identifier-tools-only" value={String(item.code??'—')}/></span>, item.name, item.unit, item.version, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack"><MutationPanel title="提交协议指标变更申请" path="/metric-change-requests" fields={[{ name: 'action', label: '变更动作', kind: 'select', required: true, options: ['ADD', 'CHANGE', 'DEPRECATE'] }, { name: 'code', label: '指标编码', kind: 'number', required: true }, { name: 'direction_domain', label: '数据方向', kind: 'select', required: true, options: ['DISPLAY', 'CONTROL', 'STATION_REPORT', 'TERMINAL_REPORT'] }, { name: 'name', label: '名称', required: true }, { name: 'unit', label: '单位' }, { name: 'value_type', label: '值类型', required: true }, { name: 'recommended_interval_seconds', label: '推荐采样秒', kind: 'number' }, { name: 'display_interval_seconds', label: '展示刷新秒', kind: 'number' }, { name: 'valid_min', label: '最小值', kind: 'number' }, { name: 'valid_max', label: '最大值', kind: 'number' }, { name: 'allowed_station_types', label: '适用基地类型列表', kind: 'json', placeholder: '["AQUACULTURE"]' }, { name: 'registry_status', label: '注册状态', required: true }, { name: 'protocol_version', label: '协议版本', required: true }, { name: 'metadata', label: '附加信息', kind: 'json', placeholder: '{}' }, { name: 'source_document_ref', label: '资料引用', required: true }, { name: 'compatibility_plan', label: '兼容计划' }, { name: 'base_version', label: '基线版本', kind: 'number', required: true }]} highRisk impact="通过双人复核变更受控协议指标目录" enabled={canChange} onSuccess={onRefresh} /></section><div className="section-gap" /><ListPage title="协议变更申请" source={sourceSummary(changes)} intro="仅展示申请和证据，批准流程必须由不同人员在服务端完成。" headers={['申请', '版本变化', '状态', '来源']} rows={changes.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['范围', item.stationCode ?? '全局'], ['原版本', item.fromVersion], ['目标版本', item.toVersion], ['状态', item.status], ['对象版本', String(item.version ?? '待提供')], ['来源', sourceLabel(item.source)]], note: '确认流程：提交影响评估 → 冻结协议草案和兼容性证据 → 双人审批 → 受控发布。不会从前端直接生效。' })}>{item.title}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, `${item.fromVersion} → ${item.toVersion}`, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack">{changes.map((item) => <div key={`protocol-${item.id}`} className="mutation-pair"><MutationPanel title={`审核 ${item.id}`} path={`/metric-change-requests/${item.id}/review`} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'payload_hash', label: '内容校验码（64位）', required: true }, { name: 'object_hash', label: '对象校验码（64位）', required: true }, { name: 'scope_hash', label: '范围校验码（64位）', required: true }, { name: 'base_version', label: '基线版本', kind: 'number', required: true }]} highRisk impact={`审核 ${item.id} 的协议变更`} enabled={canChange} onSuccess={onRefresh} /><MutationPanel title={`应用 ${item.id}`} path={`/metric-change-requests/${item.id}/apply`} version={item.version} fields={[{ name: 'payload_hash', label: '内容校验码（64位）', required: true }, { name: 'object_hash', label: '对象校验码（64位）', required: true }, { name: 'scope_hash', label: '范围校验码（64位）', required: true }]} highRisk impact={`应用 ${item.id} 到协议目录；不执行数据库结构变更`} enabled={canRole(roles, ['PLATFORM_SUPER_ADMIN'])} onSuccess={onRefresh} /></div>)}</section></section>
 }
 
 function HealthPage({ health }: { health: AdminSnapshot['systemHealth'] }) {

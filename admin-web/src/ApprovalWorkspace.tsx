@@ -3,9 +3,8 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import Identifier from './Identifier'
 import { isOpaqueIdentifier } from './identifierText'
 import { adminApi } from './api'
-import { AssetDialog } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
-import { Button, Checkbox, PageHeader, Pill, Select, Table, TextField, Toolbar } from './design'
+import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Toolbar } from './design'
 import { statusTone } from './statusTone'
 import './governance.css'
 
@@ -147,7 +146,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
     ]} />
     {adminApi.mode !== 'api' && <p>离线演示仅展示申请列表，不能执行审批。</p>}
     {pages > 1 && <nav className="gov-pager" aria-label="审批列表分页"><Button size="sm" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}>上一页</Button><span>第{activePage + 1}/{pages}页，共{filtered.length}条</span><Button size="sm" disabled={activePage + 1 === pages} onClick={() => setPage(activePage + 1)}>下一页</Button></nav>}
-    {selected && <AssetDialog title="申请详情与处理" onClose={() => { if (!lock.current) { sequence.current += 1; setSelected(null); setDetail(null) } }}>
+    {selected && <Drawer open size="lg" title="申请详情与处理" closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) { sequence.current += 1; setSelected(null); setDetail(null) } }}>
       {loading && <p role="status">正在读取申请详情…</p>}{error && <p role="alert" className="gov-note gov-note--error">{error}</p>}
       {needsReload && <p role="status">上次操作结果尚未确认。审核决定已锁定，请先重新读取详情核验状态，再决定下一步。</p>}
       <Button size="sm" disabled={busy || loading} onClick={() => { void load(selected) }}>重新读取详情</Button>
@@ -162,6 +161,6 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       {farmBatch && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}
       {allowed ? <>{operation === 'reviews' && <Select label="审核决定" disabled={busy} value={decision} options={[{ value: 'APPROVE', label: '批准' }, { value: 'REJECT', label: '拒绝' }]} onChange={event => { setDecision(event.target.value); setConfirmed(false) }} />}<Checkbox label="我已核对本次申请内容和操作影响" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /><Button variant="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</Button></> : <p>{detail.status === 'APPLIED' ? '申请已应用。' : '当前没有可执行操作。'}</p>}
       </>}
-    </AssetDialog>}
+    </Drawer>}
   </section>
 }

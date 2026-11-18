@@ -1,10 +1,9 @@
 import Identifier from './Identifier'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
-import { AssetDialog } from './AssetWorkspace'
 import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
-import { Button, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
+import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
 import { statusTone } from './statusTone'
 import './governance.css'
 
@@ -83,7 +82,7 @@ function ReviewDetail({ id, kind, roles, onClose, onSaved }: { id: string; kind:
     finally { lock.current = false; if (alive.current) setBusy(false) }
   }
   const evidence = Array.isArray(detail?.evidence) ? detail.evidence as Row[] : []
-  return <AssetDialog title={`${config[kind].title}详情`} onClose={() => { if (!lock.current) onClose() }}>
+  return <Drawer open size="lg" title={`${config[kind].title}详情`} closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) onClose() }}>
     {error && <p role="alert" className="gov-note gov-note--error">{error}</p>}<Button size="sm" disabled={busy} onClick={() => setReload(n => n + 1)}>重新读取详情</Button>
     {!detail && !error && <p>正在加载…</p>}{detail && <><h3 className="gov-section-title">{text(detail.title ?? (kind === 'feeding' ? detail.species : '原始观测更正'))}</h3><p>当前状态：{statusLabel[status] ?? '状态待核验'}</p>
       {kind === 'advice' && <p>{text(detail.content)}</p>}{kind === 'feeding' && <dl className="gov-dl"><dt>阶段</dt><dd>{text(detail.growth_stage)}</dd><dt>建议本次投喂量（公斤）</dt><dd>{text(detail.target_kg)}</dd><dt>策略版本</dt><dd>{text(detail.policy_version)}</dd></dl>}
@@ -93,5 +92,5 @@ function ReviewDetail({ id, kind, roles, onClose, onSaved }: { id: string; kind:
       {allowed && <>{stateAction === 'review' && <><Select label="审核决定" value={decision} disabled={busy} options={[{ value: 'REJECTED', label: '拒绝' }, { value: 'APPROVED', label: '批准' }]} onChange={e => { setDecision(e.target.value); setConfirmed(false) }} />{kind !== 'corrections' && <Textarea label="审核意见" maxLength={2000} disabled={busy} value={comment} onChange={e => setComment(e.target.value)} />}</>}
       <Checkbox label="我已核对内容和影响；此操作不会下发设备指令。" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} /><Button variant="primary" disabled={!confirmed || busy} onClick={() => { void submit() }}>{busy ? '正在处理…' : operationName}</Button></>}
     </>}
-  </AssetDialog>
+  </Drawer>
 }

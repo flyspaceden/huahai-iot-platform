@@ -17,3 +17,8 @@
   .gov-dl { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
   .gov-dl > dd { margin-bottom: var(--sp-8); }
 }
+.gov-link { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-14); text-align: left; color: var(--accent-strong); cursor: pointer; overflow-wrap: anywhere; white-space: normal; }
+.gov-link:hover { text-decoration: underline; }
+.gov-link small { color: var(--muted); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.gov-count { color: var(--muted); font-size: var(--fs-14); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.page-section .mutation-stack { margin-top: var(--sp-16); }

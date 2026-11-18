@@ -15,6 +15,7 @@ import { ReviewWorkspace } from './ReviewWorkspace'
 import ProtocolWorkspace from './ProtocolWorkspace'
 import TelemetryExplorer from './TelemetryExplorer'
 import PondTelemetryExplorer from './PondTelemetryExplorer'
+import { AdvicePage, CorrectionPage, InspectionPage, IngressPage, ProtocolPage } from './GovernancePages'
 import type { AdminSnapshot } from './types'
 
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -47,6 +48,8 @@ const telemetryRows = Array.from({ length: 24 }, (_, i) => ({
   point_name: `${LONG_POND}西南角深水区二号溶氧探头`, name: '溶解氧', observed_at: iso(i), original: { value_text: String(5.5 + i / 10), source_type: 'DEVICE' }, effective_overlay: i % 5 === 0 ? { display_value: '5.0' } : null,
 }))
 const legacyTelemetry = Array.from({ length: 45 }, (_, i) => ({ id: `t-${i}`, stationCode: 'YX-E', sensorCode: `SN-${i}`, pointName: `${LONG_POND}西南角深水区二号溶氧探头`, busId: 'RS485-1', modbusAddress: i + 1, metric: '溶解氧', metricCode: 41200, value: `${5.5 + i / 10} mg/L`, observedAt: iso(i), kind: '实时', source: 'DEVICE', gatewayId: uid(60 + (i % 3)), channelId: uid(80 + i) }))
+const inspections = Array.from({ length: N }, (_, i) => ({ id: `insp-${String(i).padStart(4, '0')}-0000-4000-8000-000000000001`, stationCode: 'YX-E', batchId: uid(400 + i), item: `水质检测与药物残留联合检测（东区高位池第${i + 1}批南美白对虾出池前抽检）`, status: ['待复核', '已定稿', '未通过', '结论不确定', '已取消', '已隔离'][i % 6], rawStatus: 'PENDING_REVIEW', attachment: i % 3 ? `检测报告-${LONG_POND}-第${i + 1}号.pdf` : '尚未上传报告文件', quarantine: ['扫描通过', '隔离中', '已拒绝'][i % 3], source: 'LAB' }))
+const ingressRows = Array.from({ length: 20 }, (_, i) => ({ message_id: uid(700 + i), station_id: uid(11), station_code: 'YX-E', gateway_code: `GW-${LONG_STATION}-${i + 1}`, received_at: iso(i), status: ['PROCESSED', 'REJECTED', 'RETRY', 'RECEIVED'][i % 4], reason_code: i % 4 === 1 ? 'MQTT_PAYLOAD_SIGNATURE_MISMATCH_FOR_UNREGISTERED_GATEWAY_NODE' : 'OK', scope_binding: 'BOUND', source: 'DEVICE' }))
 const detailFor = (path: string) => {
   const id = decodeURIComponent(path.split('?')[0].split('/').pop() ?? '')
   if (path.startsWith('/change-requests/')) return { request_id: id, action: 'iam.access.maintain', object_id: uid(5), object_type: 'admin_user_access', status: 'PENDING_REVIEW', payload: { operation: 'REPLACE_SCOPES', reason: NOTE, scope: LONG_STATION }, payload_hash: 'a'.repeat(64), created_by: uid(5), expires_at: new Date(Date.now() + 86400_000).toISOString(), version: 2, reviews: [{ reviewer_id: uid(5), decision: 'APPROVE', reviewed_at: iso(5) }] }
@@ -64,7 +67,7 @@ patch.read = async (path: string) => {
   if (path.startsWith('/metric-change-requests/')) return { request_id: 'mcr-0', action: 'CHANGE', code: 41200, status: 'PENDING_REVIEW', version: 1, base_version: 1, payload_hash: 'a'.repeat(64), object_hash: 'b'.repeat(64), scope_hash: 'c'.repeat(64), proposed_version: version(2) }
   return detailFor(path)
 }
-patch.readPage = async () => ({ data: telemetryRows.slice(0, 20), nextCursor: null })
+patch.readPage = async (path: string) => path.startsWith('/ingest/messages') ? ({ data: ingressRows, nextCursor: 'next' }) : ({ data: telemetryRows.slice(0, 20), nextCursor: null })
 patch.mutate = async () => ({})
 
 const pond = { unit: { unit_id: uid(31), station_id: uid(11), organization_id: uid(1), code: 'YX-E-03', name: LONG_POND, status: 'ACTIVE' }, station: stations[0], gateways: [], gatewaysLoading: false, gatewaysError: '', canWrite: true, scope: {}, scopeKey: 'k', isCurrent: () => true, refresh() {}, invalidate() {} } as unknown as AdminPondValue
@@ -80,6 +83,11 @@ function Page() {
     {view === 'corrections' && <ReviewWorkspace kind="corrections" data={data} roles={roles} onRefresh={refresh} />}
     {view === 'protocol' && <ProtocolWorkspace data={data} roles={roles} onRefresh={refresh} />}
     {view === 'telemetry' && <TelemetryExplorer stations={stations as never} telemetry={legacyTelemetry as never} metrics={metrics as never} currentStationCode="YX-E" />}
+    {view === 'inspections' && <InspectionPage records={inspections as never} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={refresh} onDetail={() => {}} />}
+    {view === 'ingress' && <IngressPage stationId={uid(11)} messages={[]} onDetail={() => {}} />}
+    {view === 'advice-demo' && <AdvicePage advice={advice as never} roles={roles} onRefresh={refresh} onDetail={() => {}} />}
+    {view === 'corrections-demo' && <CorrectionPage corrections={corrections as never} roles={roles} onRefresh={refresh} onDetail={() => {}} />}
+    {view === 'protocol-demo' && <ProtocolPage metrics={metrics as never} changes={protocolChanges as never} roles={roles} onRefresh={refresh} onDetail={() => {}} />}
     {view === 'pond-telemetry' && <PondTelemetryExplorer station={stations[0] as never} metrics={metrics as never} />}
   </AdminPondContext.Provider>
 }

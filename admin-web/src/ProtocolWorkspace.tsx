@@ -2,9 +2,8 @@ import Identifier from './Identifier'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
-import { AssetDialog } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
-import { Button, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
+import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
 import { statusTone } from './statusTone'
 import './governance.css'
 
@@ -125,7 +124,7 @@ function MetricEditor({ action, initialCode, enabled, onClose, onSaved }: { acti
   }
   const input = (key: string, label: string, opts: { number?: boolean; required?: boolean; editableWhenDeprecated?: boolean; maxLength?: number; positive?: boolean; immutable?: boolean } = {}) => <TextField label={label} type={opts.number ? 'number' : 'text'} step={opts.positive ? '1' : 'any'} min={opts.positive ? 1 : undefined} maxLength={opts.maxLength} required={opts.required} disabled={busy || uncertain || opts.immutable && code.startsWith('4') && action !== 'ADD' || (frozen && !opts.editableWhenDeprecated)} value={values[key] ?? ''} onChange={event => change(key, event.target.value)} />
   const changeExecution = (patch: Partial<ExecutionContract>) => { setExecution(current => ({ ...current, ...patch })); setDirty(true); setConfirmed(false) }
-  return <AssetDialog title={actionNames[action]} onClose={close}><p className="gov-note">编号必须来自权威协议，后台不自动创造协议指标。当前生效版本由服务端读取绑定。</p>
+  return <Drawer open size="lg" title={actionNames[action]} closeLabel="关闭编辑" closeDisabled={busy} onClose={close}><p className="gov-note">编号必须来自权威协议，后台不自动创造协议指标。当前生效版本由服务端读取绑定。</p>
     <TextField label="协议指标编码" value={code} disabled={Boolean(initialCode) || busy || uncertain} maxLength={5} onChange={event => { sequence.current += 1; setCode(event.target.value); setBase(null); setOriginal(null); setConfirmed(false); setLoading(false); setDirty(true) }} />
     {!initialCode && <Button size="sm" disabled={loading || busy || uncertain} onClick={() => { void verify(code) }}>核验编码与基线</Button>}
     {loading && <p role="status">正在读取当前版本…</p>}{error && <p role="alert" className="gov-note gov-note--error">{error}</p>}
@@ -141,7 +140,7 @@ function MetricEditor({ action, initialCode, enabled, onClose, onSaved }: { acti
       <Textarea label="兼容性说明" maxLength={4000} disabled={busy || uncertain} value={values.compatibility_plan ?? ''} onChange={event => change('compatibility_plan', event.target.value)} placeholder="说明变更对现有设备、采集解析和历史数据的影响" />
       <Checkbox label="已核对权威资料及现有设备影响，本次不执行数据库结构变更" checked={confirmed} disabled={busy || uncertain} onChange={event => setConfirmed(event.target.checked)} />
       <Button variant="primary" disabled={!enabled || !confirmed || busy || uncertain} type="submit">{busy ? '正在提交…' : '提交指标变更审批'}</Button></form>}
-  </AssetDialog>
+  </Drawer>
 }
 
 function MetricReview({ id, roles, enabled, onClose, onSaved }: { id: string; roles: string[]; enabled: boolean; onClose: () => void; onSaved: () => void }) {
@@ -171,12 +170,12 @@ function MetricReview({ id, roles, enabled, onClose, onSaved }: { id: string; ro
     catch (reason) { if (!sessionEnded(reason) && alive.current) { setError(errorText(reason)); setBlocked(true); setConfirmed(false) } }
     finally { lock.current = false; if (alive.current) { setBusy(false); if (success) void load() } }
   }
-  return <AssetDialog title="协议变更详情与审批" onClose={() => { if (!lock.current) onClose() }}>
+  return <Drawer open size="lg" title="协议变更详情与审批" closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) onClose() }}>
     <Button size="sm" disabled={loading || busy} onClick={() => { void load() }}>重新读取申请</Button>{loading && <p role="status">正在读取冻结内容…</p>}{error && <p role="alert" className="gov-note gov-note--error">{error}</p>}
     {detail && <><h3 className="gov-section-title">{actionNames[detail.action] ?? '未知变更'}：{detail.proposed_version.name}</h3><dl className="gov-dl"><dt>指标编码</dt><dd><Identifier value={String(detail.code??'—')}/></dd><dt>当前状态</dt><dd>{stateNames[detail.status] ?? '状态待核验'}</dd><dt>基线版本</dt><dd>{detail.base_version}</dd><dt>拟用协议版本</dt><dd>{detail.proposed_version.protocol_version}</dd><dt>单位与值类型</dt><dd>{detail.proposed_version.unit || '单位未登记'} / {valueTypes[detail.proposed_version.value_type] ?? '类型待核验'}</dd><dt>目录状态</dt><dd>{registryStates[detail.proposed_version.registry_status] ?? '状态待核验'}</dd><dt>推荐基地场景</dt><dd>{detail.proposed_version.allowed_station_types?.map(type => stationTypes[type] ?? type).join('、') || '未注明'}</dd><dt>权威资料引用</dt><dd>{detail.proposed_version.source_document_ref}</dd><dt>兼容性说明</dt><dd>{detail.proposed_version.compatibility_plan || '未提供'}</dd></dl>
       <p>所有审核绑定信息由当前服务端详情携带，无需填写校验码。申请人不能审核自己的变更；应用不执行数据库结构变更。</p>
       <dl className="gov-dl"><dt>建议采样间隔</dt><dd>{detail.proposed_version.recommended_interval_seconds == null ? '未规定' : `${detail.proposed_version.recommended_interval_seconds}秒`}</dd><dt>展示刷新间隔</dt><dd>{detail.proposed_version.display_interval_seconds == null ? '未规定' : `${detail.proposed_version.display_interval_seconds}秒`}</dd><dt>有效值范围</dt><dd>{detail.proposed_version.valid_min ?? '未规定下限'} 至 {detail.proposed_version.valid_max ?? '未规定上限'}</dd><dt>保留的附加规则</dt><dd>{metadataText(detail.proposed_version.metadata) || '无'}</dd></dl>
       {!hashes && <p role="alert" className="gov-note gov-note--error">冻结内容校验信息不完整，不能处理。</p>}{blocked && <p role="status">上次操作未确认，请先重新读取申请核验，不能直接修改决定重试。</p>}
       {allowed ? <>{operation === 'review' && <Select label="协议审核决定" value={decision} disabled={busy} options={[{ value: 'APPROVED', label: '批准' }, { value: 'REJECTED', label: '拒绝' }]} onChange={event => { setDecision(event.target.value); setConfirmed(false) }} />}<Checkbox label="已核对冻结内容、资料与变更影响" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /><Button variant="primary" disabled={!confirmed || busy} onClick={() => { void submit() }}>{busy ? '正在处理…' : operation === 'review' ? '提交协议审核' : '应用协议目录变更'}</Button></> : <p>当前状态或权限下没有可执行操作。</p>}</>}
-  </AssetDialog>
+  </Drawer>
 }
