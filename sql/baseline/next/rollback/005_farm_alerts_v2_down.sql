@@ -1,0 +1,13 @@
+-- 回退 005：删除新预警的全部数据（预警、处理记录、发送记录、提醒项、默认值）。旧预警表不受影响。
+BEGIN;
+DROP FUNCTION IF EXISTS farm.alert_company_managers();
+DROP FUNCTION IF EXISTS farm.alert_seed_defaults(uuid);
+DROP TABLE IF EXISTS farm.alert_deliveries;
+DROP TABLE IF EXISTS farm.alert_logs;
+DROP TABLE IF EXISTS farm.alerts;
+DROP TABLE IF EXISTS farm.alert_evaluation_state;
+DROP TABLE IF EXISTS farm.alert_channel_bindings;
+DROP TABLE IF EXISTS farm.alert_recipients;
+DROP TABLE IF EXISTS farm.alert_items;
+DROP TABLE IF EXISTS farm.alert_defaults;
+COMMIT;

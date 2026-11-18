@@ -1,0 +1,302 @@
+-- 预警重做：新预警数据模型（提醒项 / 接收人 / 预警 / 处理记录 / 发送记录 / 渠道绑定 / 评价状态）。
+-- 旧预警表（pond_alert_settings / pond_alert_events / pond_alert_outbox 等）冻结：本迁移只读取、不修改、不删除。
+-- 可重复执行；回退：sql/baseline/next/rollback/005_farm_alerts_v2_down.sql
+BEGIN;
+
+-- 公司默认阈值：新塘开启提醒时预填。
+CREATE TABLE IF NOT EXISTS farm.alert_defaults (
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    metric_code integer NOT NULL,
+    warn_low numeric, warn_high numeric, crit_low numeric, crit_high numeric,
+    sustain_minutes integer NOT NULL CHECK (sustain_minutes BETWEEN 1 AND 1440),
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    updated_by uuid,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization_id, metric_code),
+    CHECK (warn_low IS NOT NULL OR warn_high IS NOT NULL),
+    CHECK (warn_low IS NULL OR warn_high IS NULL OR warn_low < warn_high),
+    CHECK (crit_low IS NULL OR warn_low IS NULL OR crit_low < warn_low),
+    CHECK (crit_high IS NULL OR warn_high IS NULL OR crit_high > warn_high)
+);
+COMMENT ON TABLE farm.alert_defaults IS '公司级默认提醒阈值（预警线 warn / 严重线 crit，持续分钟数）';
+
+-- 塘提醒项：某塘某指标的提醒。
+CREATE TABLE IF NOT EXISTS farm.alert_items (
+    item_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    unit_id uuid NOT NULL,
+    metric_code integer NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    warn_low numeric, warn_high numeric, crit_low numeric, crit_high numeric,
+    sustain_minutes integer NOT NULL CHECK (sustain_minutes BETWEEN 1 AND 1440),
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    updated_by uuid,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (organization_id, unit_id, metric_code),
+    CHECK (warn_low IS NOT NULL OR warn_high IS NOT NULL),
+    CHECK (warn_low IS NULL OR warn_high IS NULL OR warn_low < warn_high),
+    CHECK (crit_low IS NULL OR warn_low IS NULL OR crit_low < warn_low),
+    CHECK (crit_high IS NULL OR warn_high IS NULL OR crit_high > warn_high)
+);
+COMMENT ON TABLE farm.alert_items IS '塘提醒项：某塘某指标的提醒线与持续时间';
+
+-- 接收人（按塘）：负责人自动加入，也可手动添加。
+CREATE TABLE IF NOT EXISTS farm.alert_recipients (
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    unit_id uuid NOT NULL,
+    user_id uuid NOT NULL REFERENCES farm.business_users(user_id),
+    source text NOT NULL CHECK (source IN ('RESPONSIBLE', 'MANUAL')),
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization_id, unit_id, user_id)
+);
+COMMENT ON TABLE farm.alert_recipients IS '预警接收人（按塘）';
+
+-- 预警：一件事，从发生到关闭。
+CREATE TABLE IF NOT EXISTS farm.alerts (
+    alert_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    unit_id uuid,
+    station_id uuid,
+    kind text NOT NULL CHECK (kind IN ('WATER', 'DEVICE')),
+    metric_code integer,
+    severity text NOT NULL CHECK (severity IN ('WARNING', 'CRITICAL')),
+    condition text NOT NULL DEFAULT 'ACTIVE' CHECK (condition IN ('ACTIVE', 'RECOVERED', 'CLOSED')),
+    handling text NOT NULL DEFAULT 'NONE' CHECK (handling IN ('NONE', 'CLAIMED', 'HANDLED')),
+    claimed_by uuid, claimed_at timestamptz,
+    handled_by uuid, handled_at timestamptz,
+    peak_value numeric, last_value numeric,
+    threshold_text text,
+    opened_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    recovered_at timestamptz,
+    closed_reason text,
+    gateway_id uuid,
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    notified_manager_at timestamptz,
+    remind_count integer NOT NULL DEFAULT 0 CHECK (remind_count >= 0),
+    last_remind_at timestamptz,
+    note text,
+    CHECK (kind <> 'WATER' OR (unit_id IS NOT NULL AND metric_code IS NOT NULL)),
+    CHECK (kind <> 'DEVICE' OR gateway_id IS NOT NULL)
+);
+COMMENT ON TABLE farm.alerts IS '预警：状况 condition（进行中/已恢复/已关闭）与处理 handling（无/已认领/已处理）分开记';
+-- 同塘同指标、同一网关同时只能有一条进行中的预警。
+CREATE UNIQUE INDEX IF NOT EXISTS alerts_one_active_water ON farm.alerts(organization_id, unit_id, metric_code)
+    WHERE condition = 'ACTIVE' AND kind = 'WATER';
+CREATE UNIQUE INDEX IF NOT EXISTS alerts_one_active_device ON farm.alerts(organization_id, gateway_id)
+    WHERE condition = 'ACTIVE' AND kind = 'DEVICE';
+CREATE INDEX IF NOT EXISTS alerts_active_idx ON farm.alerts(organization_id, opened_at DESC) WHERE condition = 'ACTIVE';
+CREATE INDEX IF NOT EXISTS alerts_unit_idx ON farm.alerts(organization_id, unit_id, opened_at DESC);
+
+-- 处理记录 + 时间线（只增不改；planned_at 是通知规划器的消费标记）。
+CREATE TABLE IF NOT EXISTS farm.alert_logs (
+    log_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    alert_id uuid NOT NULL REFERENCES farm.alerts(alert_id),
+    at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    kind text NOT NULL CHECK (kind IN ('OPENED', 'ESCALATED', 'NOTIFIED', 'NOTIFY_FAILED', 'CLAIMED', 'HANDLED',
+                                       'NOTE', 'RECOVERED', 'CLOSED', 'RULE_CHANGED')),
+    actor_id uuid,
+    measures text[],
+    note text,
+    photo_ids uuid[],
+    payload jsonb,
+    planned_at timestamptz
+);
+COMMENT ON TABLE farm.alert_logs IS '预警处理记录与时间线，只增不改';
+CREATE INDEX IF NOT EXISTS alert_logs_alert_idx ON farm.alert_logs(alert_id, at);
+CREATE INDEX IF NOT EXISTS alert_logs_unplanned_idx ON farm.alert_logs(organization_id, at) WHERE planned_at IS NULL;
+
+-- 每人每通道每次发送。
+CREATE TABLE IF NOT EXISTS farm.alert_deliveries (
+    delivery_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    alert_id uuid NOT NULL REFERENCES farm.alerts(alert_id),
+    user_id uuid NOT NULL REFERENCES farm.business_users(user_id),
+    channel text NOT NULL CHECK (channel IN ('MINIAPP', 'WECHAT_OA', 'SMS')),
+    purpose text NOT NULL CHECK (purpose IN ('OPEN', 'ESCALATE', 'REMIND', 'MANAGER', 'RECOVER', 'TEST')),
+    seq integer NOT NULL DEFAULT 1 CHECK (seq >= 1),
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENDING', 'SENT', 'FAILED', 'SKIPPED')),
+    reason text,
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    provider_message_id text,
+    next_attempt_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (alert_id, user_id, channel, purpose, seq)
+);
+COMMENT ON TABLE farm.alert_deliveries IS '预警发送记录：每人每通道每次';
+CREATE INDEX IF NOT EXISTS alert_deliveries_due_idx ON farm.alert_deliveries(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS alert_deliveries_alert_idx ON farm.alert_deliveries(alert_id);
+
+-- 服务号 openid 与人的绑定（本期只建表，绑定流程后续）。
+CREATE TABLE IF NOT EXISTS farm.alert_channel_bindings (
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    user_id uuid NOT NULL REFERENCES farm.business_users(user_id),
+    channel text NOT NULL CHECK (channel IN ('WECHAT_OA', 'SMS')),
+    external_id text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 200),
+    bound_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization_id, user_id, channel),
+    UNIQUE (organization_id, channel, external_id)
+);
+COMMENT ON TABLE farm.alert_channel_bindings IS '预警渠道绑定（服务号 openid / 短信号码 ↔ 人）';
+
+-- 评价器每塘每指标的计时状态。
+CREATE TABLE IF NOT EXISTS farm.alert_evaluation_state (
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    unit_id uuid NOT NULL,
+    metric_code integer NOT NULL,
+    breach_level text NOT NULL DEFAULT 'NONE' CHECK (breach_level IN ('NONE', 'WARNING', 'CRITICAL')),
+    breach_since timestamptz,
+    normal_since timestamptz,
+    last_observed_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization_id, unit_id, metric_code)
+);
+COMMENT ON TABLE farm.alert_evaluation_state IS '预警评价器的计时状态（越线开始/恢复开始）';
+
+ALTER TABLE farm.alert_defaults OWNER TO huahai_owner;
+ALTER TABLE farm.alert_defaults ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_defaults FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_defaults;
+CREATE POLICY company_boundary ON farm.alert_defaults
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_defaults FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON farm.alert_defaults TO huahai_farm_runtime;
+ALTER TABLE farm.alert_items OWNER TO huahai_owner;
+ALTER TABLE farm.alert_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_items FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_items;
+CREATE POLICY company_boundary ON farm.alert_items
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_items FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON farm.alert_items TO huahai_farm_runtime;
+ALTER TABLE farm.alert_recipients OWNER TO huahai_owner;
+ALTER TABLE farm.alert_recipients ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_recipients FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_recipients;
+CREATE POLICY company_boundary ON farm.alert_recipients
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_recipients FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON farm.alert_recipients TO huahai_farm_runtime;
+ALTER TABLE farm.alerts OWNER TO huahai_owner;
+ALTER TABLE farm.alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alerts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alerts;
+CREATE POLICY company_boundary ON farm.alerts
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alerts FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON farm.alerts TO huahai_farm_runtime;
+ALTER TABLE farm.alert_logs OWNER TO huahai_owner;
+ALTER TABLE farm.alert_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_logs FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_logs;
+CREATE POLICY company_boundary ON farm.alert_logs
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_logs FROM PUBLIC;
+GRANT SELECT, INSERT ON farm.alert_logs TO huahai_farm_runtime;
+ALTER TABLE farm.alert_deliveries OWNER TO huahai_owner;
+ALTER TABLE farm.alert_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_deliveries FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_deliveries;
+CREATE POLICY company_boundary ON farm.alert_deliveries
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_deliveries FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON farm.alert_deliveries TO huahai_farm_runtime;
+ALTER TABLE farm.alert_channel_bindings OWNER TO huahai_owner;
+ALTER TABLE farm.alert_channel_bindings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_channel_bindings FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_channel_bindings;
+CREATE POLICY company_boundary ON farm.alert_channel_bindings
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_channel_bindings FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON farm.alert_channel_bindings TO huahai_farm_runtime;
+ALTER TABLE farm.alert_evaluation_state OWNER TO huahai_owner;
+ALTER TABLE farm.alert_evaluation_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_evaluation_state FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_evaluation_state;
+CREATE POLICY company_boundary ON farm.alert_evaluation_state
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_evaluation_state FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON farm.alert_evaluation_state TO huahai_farm_runtime;
+-- 处理记录只增不改；唯一允许改的是“已被通知规划器消费”的标记。
+GRANT UPDATE (planned_at) ON farm.alert_logs TO huahai_farm_runtime;
+
+-- 默认阈值（5 条）；已有则跳过。只能给当前公司写。
+CREATE OR REPLACE FUNCTION farm.alert_seed_defaults(org uuid)
+RETURNS integer LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  WITH ins AS (
+    INSERT INTO farm.alert_defaults(organization_id, metric_code, warn_low, warn_high, crit_low, crit_high, sustain_minutes)
+    SELECT org, v.metric_code, v.warn_low, v.warn_high, v.crit_low, v.crit_high, v.sustain_minutes
+    FROM (VALUES
+      (41206, 4::numeric,    NULL::numeric, 3::numeric,   NULL::numeric, 5),
+      (41201, 15::numeric,   32::numeric,   12::numeric,  34::numeric,   15),
+      (41202, 6.5::numeric,  9.0::numeric,  6.0::numeric, 9.5::numeric,  15),
+      (41207, NULL::numeric, 0.5::numeric,  NULL::numeric, 1.0::numeric, 30),
+      (41208, NULL::numeric, 0.2::numeric,  NULL::numeric, 0.5::numeric, 30)
+    ) AS v(metric_code, warn_low, warn_high, crit_low, crit_high, sustain_minutes)
+    WHERE org IS NOT NULL AND org = farm.company()
+    ON CONFLICT (organization_id, metric_code) DO NOTHING
+    RETURNING 1)
+  SELECT count(*)::integer FROM ins
+$$;
+ALTER FUNCTION farm.alert_seed_defaults(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.alert_seed_defaults(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.alert_seed_defaults(uuid) TO huahai_farm_runtime;
+
+-- 公司“管理者”：本公司在职成员中持有 iot.alerts.configure 的人，加上公司最高负责人（与 alert_notification_candidates 同口径）。
+CREATE OR REPLACE FUNCTION farm.alert_company_managers()
+RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT m.user_id FROM farm.company_memberships m JOIN farm.business_users b ON b.user_id = m.user_id
+  WHERE farm.company() IS NOT NULL AND m.organization_id = farm.company()
+    AND m.status = 'ACTIVE' AND b.status = 'ACTIVE'
+    AND EXISTS (SELECT 1 FROM farm.member_permission_overrides p
+                WHERE p.organization_id = m.organization_id AND p.membership_id = m.membership_id
+                  AND p.permission_code = 'iot.alerts.configure' AND p.allowed)
+  UNION
+  SELECT b.user_id FROM farm.business_users b
+  WHERE farm.company() IS NOT NULL AND b.status = 'ACTIVE'
+    AND farm.business_user_is_company_permission_owner(b.user_id, farm.company())
+$$;
+ALTER FUNCTION farm.alert_company_managers() OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION farm.alert_company_managers() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.alert_company_managers() TO huahai_farm_runtime;
+
+-- 数据迁移：每个已有公司补默认值；把旧塘规则（base_rules，缺省取 rules）里启用的转成提醒项。
+-- 旧规则 lower→预警下限、upper→预警上限；严重线取默认（仅在比预警线更严时保留）；持续时间 = 秒数向上取整成分钟（至少 1）。
+DO $$
+DECLARE org uuid;
+BEGIN
+  FOR org IN SELECT organization_id FROM iot.organizations LOOP
+    PERFORM set_config('farm.organization_id', org::text, true);
+    PERFORM farm.alert_seed_defaults(org);
+    INSERT INTO farm.alert_items(organization_id, unit_id, metric_code, enabled, warn_low, warn_high,
+                                 crit_low, crit_high, sustain_minutes, updated_by)
+    SELECT DISTINCT ON (r.unit_id, r.metric_code)
+           r.organization_id, r.unit_id, r.metric_code, true, r.lower, r.upper,
+           CASE WHEN r.lower IS NOT NULL AND d.crit_low < r.lower THEN d.crit_low END,
+           CASE WHEN r.upper IS NOT NULL AND d.crit_high > r.upper THEN d.crit_high END,
+           greatest(1, least(1440, ceil(coalesce(r.sustain_seconds, 0) / 60.0)::integer)),
+           r.updated_by
+    FROM (
+      SELECT s.organization_id, s.unit_id, s.updated_by,
+             (x.rule ->> 'metric_code')::integer AS metric_code,
+             (x.rule ->> 'lower')::numeric AS lower, (x.rule ->> 'upper')::numeric AS upper,
+             (x.rule ->> 'sustain_seconds')::numeric AS sustain_seconds,
+             x.rule ->> 'severity' AS severity
+      FROM farm.pond_alert_settings s
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(s.base_rules, s.rules)) AS x(rule)
+      WHERE s.organization_id = org
+        AND coalesce((x.rule ->> 'enabled')::boolean, true)
+        AND (x.rule ->> 'lower' IS NOT NULL OR x.rule ->> 'upper' IS NOT NULL)
+    ) r
+    LEFT JOIN farm.alert_defaults d ON d.organization_id = r.organization_id AND d.metric_code = r.metric_code
+    ORDER BY r.unit_id, r.metric_code, (r.severity = 'WARNING') DESC
+    ON CONFLICT (organization_id, unit_id, metric_code) DO NOTHING;
+  END LOOP;
+  PERFORM set_config('farm.organization_id', '', true);
+END $$;
+
+COMMIT;
