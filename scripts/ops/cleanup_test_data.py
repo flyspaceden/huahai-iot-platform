@@ -8,7 +8,7 @@
 规则：
 - KEEP 表一行不删；其余 farm 表为 CLEAR 表。
 - CLEAR 表按“没有任何其他行引用它”循环删除，直到不再变化；仍被保留数据引用的行会留下并在报告中列出。
-- admin 后台账号对应的业务身份、后台定时任务使用的系统身份，及其成员关系与权限不动。
+- admin 后台账号对应的业务身份、后台定时任务使用的系统身份、--keep-user 指定的人员，及其成员关系与权限不动。
 - 仍被保留数据引用、无法删除的人员：改名“已清理人员”、停用、清空手机号，无法再登录。
 - 清理期间临时关闭历史不可改触发器（session_replication_role=replica），结束前对全库外键逐条核对。
 """
@@ -71,7 +71,7 @@ def qualified(name):
     return f'"{schema}"."{table}"'
 
 
-def run(dsn, execute):
+def run(dsn, execute, keep_users=()):
     report = {"deleted": {}, "retained": {}, "anonymized_people": 0, "kept_admin_identity": None}
     with psycopg.connect(dsn, autocommit=False) as conn:
         if not conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user").fetchone()[0]:
@@ -90,7 +90,13 @@ def run(dsn, execute):
         # 系统任务身份与 admin 一样保护：不删、不匿名，保留其成员关系与权限。
         system_ids = [r[0] for r in conn.execute("SELECT DISTINCT actor_id FROM farm.runtime_task_actors").fetchall()]
         report["kept_system_task_identities"] = [str(i) for i in system_ids]
-        admin_ids = list(dict.fromkeys(admin_ids + system_ids))
+        # 用户指定保留的人（如公司负责人）：身份、成员关系、负责人登记、微信登录全部保留，名下测试业务记录照常清理。
+        keep_rows = conn.execute("SELECT user_id, display_name FROM farm.business_users WHERE user_id = ANY(%s::uuid[])",
+                                 (list(keep_users),)).fetchall()
+        if len(keep_rows) != len(set(keep_users)):
+            sys.exit("指定保留的人员不存在，已停止")
+        report["kept_named_people"] = [f"{name}:{uid}" for uid, name in keep_rows]
+        admin_ids = list(dict.fromkeys(admin_ids + system_ids + [r[0] for r in keep_rows]))
         admin_memberships = [r[0] for r in conn.execute(
             "SELECT membership_id FROM farm.company_memberships WHERE user_id=ANY(%s) "
             "UNION SELECT membership_id FROM farm.runtime_task_actors", (admin_ids,)).fetchall()]
@@ -192,8 +198,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--execute", action="store_true")
+    parser.add_argument("--keep-user", action="append", default=[], help="额外保留的人员 user_id，可重复")
     args = parser.parse_args()
-    report = run(Path(args.dsn_file).read_text().strip(), args.execute)
+    report = run(Path(args.dsn_file).read_text().strip(), args.execute, tuple(args.keep_user))
     print(json.dumps(report, ensure_ascii=False, indent=1, sort_keys=True))
     sys.exit(0 if report["result"] in {"COMMITTED", "DRY_RUN_ROLLED_BACK"} else 2)
 
