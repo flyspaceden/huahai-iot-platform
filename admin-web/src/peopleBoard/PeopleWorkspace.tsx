@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Button, Checkbox, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, TextField, Toolbar, Truncate } from '../design'
 import { plainError } from '../pondBoard/api'
 import '../pondBoard/pondBoard.css'
 import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
-import '../deviceBoard/deviceBoard.css'
+import './peopleBoard.css'
 import { identityLabels, peopleApi, possibleDuplicates, roleLabels, type JoinRequest, type Member, type Role } from './api'
 
 type Editing = { kind: 'approve'; request: JoinRequest } | { kind: 'reject'; request: JoinRequest } | { kind: 'configure'; member: Member } | null
@@ -101,39 +102,40 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
     setUnits(current.includes(id) ? current.filter(u => u !== id) : [...current, id])
   }
 
+  const title = !editing ? '' : editing.kind === 'approve' ? `通过申请 · ${nameOf(editing.request)}` : editing.kind === 'reject' ? `不通过 · ${nameOf(editing.request)}` : `改职责和塘 · ${nameOf(editing.member)}`
+  const closeEditing = () => { if (!busy) setEditing(null) }
+  const formId = 'people-edit-form'
+
   return (
-    <section className="farm-workspace pond-board">
-      <header className="pond-head">
-        <h1>人员</h1>
-        <div className="pond-filters">
-          {companies && companies.length > 1 && (
-            <label>公司
-              <select value={org} onChange={e => void choose(e.target.value)}>
-                <option value="">请选择公司</option>
-                {companies.map(c => <option key={c.organization_id} value={c.organization_id}>{c.name}</option>)}
-              </select>
-            </label>
+    <section className="board people-board">
+      <PageHeader title="人员" description="审核加入申请，给成员分配职责和负责的塘。新员工在小程序里搜索公司并申请加入。" />
+      {companies && (companies.length > 1 || org) && (
+        <Toolbar label="筛选">
+          {companies.length > 1 && (
+            <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
+              options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
           )}
-          {org && <label>找人<input value={query} onChange={e => setQuery(e.target.value)} placeholder="姓名或手机号" /></label>}
-        </div>
-      </header>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {companies && companies.length > 1 && !org && !error && <p className="pond-empty">请先在右上角选择公司。</p>}
-      {notice && <p className="pond-notice" role="status">{notice}</p>}
+          {org && <TextField label="找人" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="姓名或手机号" />}
+        </Toolbar>
+      )}
+      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的成员。" compact />}
+      {notice && <p className="board-notice" role="status">{notice}</p>}
 
       {org && canReview && requests.length > 0 && (
-        <section aria-label="加入申请">
-          <h2 className="people-h2">加入申请（{requests.length}）</h2>
-          <ul className="device-list">
+        <section className="board-panel" aria-label="加入申请">
+          <h2 className="board-section-title">加入申请（{requests.length}）</h2>
+          <ul className="board-list">
             {requests.map(r => (
-              <li key={r.request_id} className="device-row warn">
-                <div className="device-main">
-                  <strong>{nameOf(r)}</strong>
-                  <span className="pond-muted">{r.contact_phone || '未留手机号'} · {shortTime(r.created_at)} 申请{r.note ? ` · ${r.note}` : ''}</span>
+              <li key={r.request_id} className="board-row" data-tone="warn">
+                <div className="board-row__main">
+                  <span className="board-row__title"><Truncate text={nameOf(r)} /></span>
+                  <p className="board-row__meta">{r.contact_phone || '未留手机号'} · {shortTime(r.created_at)} 申请{r.note ? ` · ${r.note}` : ''}</p>
                 </div>
-                <div className="pond-actions">
-                  <button type="button" className="primary" onClick={() => openApprove(r)}>通过</button>
-                  <button type="button" className="secondary" onClick={() => { setReason(''); setFormError(''); setEditing({ kind: 'reject', request: r }) }}>不通过</button>
+                <span />
+                <div className="board-row__actions">
+                  <Button size="sm" variant="primary" onClick={() => openApprove(r)}>通过</Button>
+                  <Button size="sm" onClick={() => { setReason(''); setFormError(''); setEditing({ kind: 'reject', request: r }) }}>不通过</Button>
                 </div>
               </li>
             ))}
@@ -142,82 +144,71 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
       )}
 
       {org && members && (
-        <section aria-label="公司成员">
-          <h2 className="people-h2">成员（{shown.length}）</h2>
-          {!shown.length && <p className="pond-empty">没有找到人。新员工请在小程序里搜索公司并申请加入。</p>}
-          <ul className="device-list">
+        <section className="board-panel" aria-label="公司成员">
+          <h2 className="board-section-title">成员（{shown.length}）</h2>
+          {!shown.length && <EmptyState title="没有找到人" description="新员工请在小程序里搜索公司并申请加入。" compact />}
+          <ul className="board-list">
             {shown.map(m => {
               const same = duplicates.get(m.membership_id)
               const scope = m.scope_mode === 'ALL_COMPANY' ? '全公司' : `${m.farm_access_summary?.active_scope_count ?? 0} 处范围`
               return (
-                <li key={m.membership_id} className={'device-row ' + (m.status === 'ACTIVE' ? 'ok' : 'idle')}>
-                  <div className="device-main">
-                    <strong>{nameOf(m)}{m.is_company_permission_owner && <span className="device-pill info people-owner">公司负责人</span>}</strong>
-                    <span className="pond-muted">{m.contact_phone || '未留手机号'} · {identityLabels[m.identity_kind] ?? '其他方式'}登录</span>
-                    {same && <span className="device-pill warn people-same">可能和 {same.map(nameOf).join('、')} 是同一个人</span>}
+                <li key={m.membership_id} className="board-row" data-tone={m.status === 'ACTIVE' ? undefined : 'neutral'}>
+                  <div className="board-row__main">
+                    <span className="board-row__title"><Truncate text={nameOf(m)} />{m.is_company_permission_owner && <Pill tone="info" dot={false}>公司负责人</Pill>}</span>
+                    <p className="board-row__meta">{m.contact_phone || '未留手机号'} · {identityLabels[m.identity_kind] ?? '其他方式'}登录</p>
+                    {same && <p className="people-same">可能和 {same.map(nameOf).join('、')} 是同一个人</p>}
                   </div>
-                  <span className="device-pill">{roleLabels[m.role_code] ?? m.role_code}</span>
-                  <span className="device-pill">{scope}</span>
-                  {m.status !== 'ACTIVE' && <span className="device-pill bad">已停用</span>}
-                  {canManage && (
-                    <div className="pond-actions">
-                      {m.status === 'ACTIVE' && <button type="button" className="secondary" onClick={() => void openConfigure(m)}>改职责和塘</button>}
+                  <div className="board-row__tags">
+                    {m.status !== 'ACTIVE' && <Pill tone="crit">已停用</Pill>}
+                    <Pill dot={false}>{scope}</Pill>
+                    <Pill dot={false}>{roleLabels[m.role_code] ?? m.role_code}</Pill>
+                  </div>
+                  {canManage ? (
+                    <div className="board-row__actions">
+                      {m.status === 'ACTIVE' && <Button size="sm" onClick={() => void openConfigure(m)}>改职责和塘</Button>}
                       {m.status === 'ACTIVE'
-                        ? <button type="button" className="secondary" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'SUSPENDED'), `已停用：${nameOf(m)}`)}>停用</button>
-                        : <button type="button" className="secondary" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'ACTIVE'), `已恢复：${nameOf(m)}`)}>恢复</button>}
+                        ? <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'SUSPENDED'), `已停用：${nameOf(m)}`)}>停用</Button>
+                        : <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'ACTIVE'), `已恢复：${nameOf(m)}`)}>恢复</Button>}
                     </div>
-                  )}
+                  ) : <span />}
                 </li>
               )
             })}
           </ul>
         </section>
       )}
-      {org && !members && !error && <p className="pond-muted">读取中…</p>}
+      {org && !members && !error && <Loading label="正在读取人员…" />}
 
-      {editing && (
-        <div className="pond-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setEditing(null) }}>
-          <section className="pond-modal" role="dialog" aria-modal="true" aria-labelledby="people-title">
-            <header className="pond-modal-head">
-              <h2 id="people-title">
-                {editing.kind === 'approve' ? `通过申请 · ${nameOf(editing.request)}` : editing.kind === 'reject' ? `不通过 · ${nameOf(editing.request)}` : `改职责和塘 · ${nameOf(editing.member)}`}
-              </h2>
-              <button type="button" className="text-button" onClick={() => setEditing(null)} disabled={busy}>关闭</button>
-            </header>
-            <form onSubmit={save} noValidate>
-              {editing.kind === 'reject' ? (
-                <label>不通过的原因<input value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" /></label>
-              ) : (
-                <>
-                  <label>职责
-                    <select value={role} onChange={e => setRole(e.target.value as Role)}>
-                      {(Object.keys(roleLabels) as Role[]).map(r => <option key={r} value={r}>{roleLabels[r]}</option>)}
-                    </select>
-                  </label>
-                  <fieldset className="device-choices">
-                    <legend>管理哪些塘</legend>
-                    <label className="pond-check"><input type="checkbox" checked={units === 'ALL'} onChange={e => setUnits(e.target.checked ? 'ALL' : [])} />全公司所有塘</label>
-                    {units !== 'ALL' && (
-                      <div className="people-ponds">
-                        {ponds.map(p => (
-                          <label key={String(p.unit_id)} className="pond-check">
-                            <input type="checkbox" checked={units.includes(String(p.unit_id))} onChange={() => toggleUnit(String(p.unit_id))} />{String(p.name)}
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </fieldset>
-                </>
-              )}
-              {formError && <p className="form-error" role="alert">{formError}</p>}
-              <div className="pond-actions">
-                <button type="submit" className="primary" disabled={busy}>{busy ? '保存中…' : '保存'}</button>
-                <button type="button" className="secondary" onClick={() => setEditing(null)} disabled={busy}>取消</button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
+      <Dialog open={Boolean(editing)} onClose={closeEditing} title={title} size={editing && editing.kind !== 'reject' ? 'md' : 'sm'} closeOnScrim={!busy}
+        footer={<>
+          <Button onClick={closeEditing} disabled={busy}>取消</Button>
+          <Button variant="primary" type="submit" form={formId} loading={busy}>{busy ? '保存中…' : '保存'}</Button>
+        </>}>
+        {editing && (
+          <form id={formId} className="board-form" onSubmit={save} noValidate>
+            {editing.kind === 'reject' ? (
+              <TextField label="不通过的原因" value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" hint="申请人能看到这句话。" />
+            ) : (
+              <>
+                <Select label="职责" value={role} onChange={e => setRole(e.target.value as Role)}
+                  options={(Object.keys(roleLabels) as Role[]).map(r => ({ value: r, label: roleLabels[r] }))} />
+                <fieldset className="board-choices">
+                  <legend>管理哪些塘</legend>
+                  <Checkbox label="全公司所有塘" checked={units === 'ALL'} onChange={e => setUnits(e.target.checked ? 'ALL' : [])} />
+                  {units !== 'ALL' && (
+                    <div className="people-ponds">
+                      {ponds.map(p => (
+                        <Checkbox key={String(p.unit_id)} label={String(p.name)} checked={units.includes(String(p.unit_id))} onChange={() => toggleUnit(String(p.unit_id))} />
+                      ))}
+                    </div>
+                  )}
+                </fieldset>
+              </>
+            )}
+            {formError && <p className="board-error" role="alert">{formError}</p>}
+          </form>
+        )}
+      </Dialog>
     </section>
   )
 }

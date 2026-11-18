@@ -1,19 +1,2 @@
-.device-summary { display: flex; flex-wrap: wrap; gap: 8px; }
-.device-pill { display: inline-block; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #eef3f2; color: var(--admin-muted); white-space: nowrap; }
-.device-pill.ok { background: #e3f1ea; color: var(--admin-action); }
-.device-pill.warn { background: #fff4e5; color: #8a5a12; }
-.device-pill.bad { background: #fdecec; color: #b44444; }
-.device-pill.info { background: #e6f2f6; color: var(--admin-data); }
-.device-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.device-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--admin-surface); border: 1px solid var(--admin-line); border-left: 5px solid #b9c9c5; border-radius: 12px; padding: 12px 14px; }
-.device-row.ok { border-left-color: var(--admin-action); }
-.device-row.warn { border-left-color: #d89a2b; }
-.device-row.bad { border-left-color: #c94a4a; }
-.device-main { display: grid; gap: 2px; flex: 1 1 260px; min-width: 0; }
-.device-row .pond-actions { margin-left: auto; }
-.device-choices { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
-.device-choices legend { font-weight: 650; font-size: 14px; color: #38574e; margin-bottom: 6px; }
-.people-h2 { font-size: 18px; margin: 8px 0 10px; }
-.people-owner { margin-left: 8px; vertical-align: middle; }
-.people-same { justify-self: start; margin-top: 4px; }
-.people-ponds { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; max-height: 260px; overflow: auto; padding: 4px 0; }
+/* 设备中心：概况数字一行排开（小屏自动换行），其余版面沿用 pondBoard.css 的共用样式。 */
+.device-summary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
