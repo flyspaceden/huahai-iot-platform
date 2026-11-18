@@ -341,7 +341,7 @@ def route_permission(path, method):
                 return "iot.alerts.species_configure" if write else None
             if suffix in {"species-alerts", "species-alerts/history"}:
                 return None
-            if suffix in {"alert-rules", "alert-plan"}:
+            if suffix in {"alert-rules", "alert-plan", "alert-items", "alert-recipients"}:
                 # 独立动作/最高负责人以及塘范围在写事务内重新核验。
                 return None
             if suffix == "group-moves":

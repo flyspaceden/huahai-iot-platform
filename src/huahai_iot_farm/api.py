@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    alert_settings,
     join_requests,
     alert_notifications,
     alert_presentation,
@@ -1351,6 +1352,40 @@ RETURNING *""",
     def pond_board_confirm_day(request: Request, organization_id: UUID, unit_id: UUID, day: date,
                                body: m.ConfirmDay):
         return run(request, organization_id, lambda tx: pond_board.confirm_day(tx, unit_id, day, body), True)
+
+    @router.get(ORG_PATH + "/alert-defaults")
+    def alert_defaults_get(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_settings.defaults)
+
+    @router.put(ORG_PATH + "/alert-defaults")
+    def alert_defaults_put(request: Request, organization_id: UUID, body: m.AlertDefaultsSave):
+        return run(request, organization_id, lambda tx: alert_settings.save_defaults(tx, body), True)
+
+    @router.get(ORG_PATH + "/alert-settings")
+    def alert_settings_overview(request: Request, organization_id: UUID):
+        return run(request, organization_id, alert_settings.overview)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-items")
+    def alert_items_get(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: alert_settings.unit_settings(tx, unit_id))
+
+    @router.put(ORG_PATH + "/units/{unit_id}/alert-items")
+    def alert_items_put(request: Request, organization_id: UUID, unit_id: UUID, body: m.AlertItemsSave):
+        return run(request, organization_id, lambda tx: alert_settings.save_unit_items(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/alert-recipients")
+    def alert_recipients_get(request: Request, organization_id: UUID, unit_id: UUID):
+        def read(tx):
+            data = alert_settings.unit_settings(tx, unit_id)
+            return {k: data[k] for k in ("unit_id", "recipients", "recipients_fallback", "recipients_version")}
+
+        return run(request, organization_id, read)
+
+    @router.put(ORG_PATH + "/units/{unit_id}/alert-recipients")
+    def alert_recipients_put(request: Request, organization_id: UUID, unit_id: UUID, body: m.AlertRecipientsSave):
+        return run(
+            request, organization_id, lambda tx: alert_settings.save_unit_recipients(tx, unit_id, body), True
+        )
 
     @router.get(ORG_PATH + "/device-board")
     def device_board_list(request: Request, organization_id: UUID):

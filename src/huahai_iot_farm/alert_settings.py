@@ -1,0 +1,455 @@
+"""预警重做：提醒设置（公司默认值 / 塘提醒项 / 接收人）。
+
+版本规则（乐观锁 expected_version）：
+- 默认值 / 塘提醒项：取该范围内各行 version 的最大值（没有行为 0）。每次保存把所有提交的行升到“旧最大值+1”，
+  且保存列表至少 1 项，所以保存后最大值必然前进，不会出现“删光后回到 0”的 ABA。
+- 接收人：只有手动名单，没有版本列；版本 = 手动名单内容的指纹（48 位整数）。名单没变指纹就不变，
+  有人加减则指纹变化，等价于按内容比较并交换。
+"""
+
+from __future__ import annotations
+
+import hashlib
+from decimal import Decimal
+
+import psycopg
+
+from . import pond_alerts
+from .overview import visible_units
+from .repository import fail
+
+READ = "iot.alerts.read"
+CONFIGURE = "iot.alerts.configure"
+# 默认值与提醒项的展示顺序：先 5 个常用指标，其余按指标编号。
+DEFAULT_ORDER = [41206, 41201, 41202, 41207, 41208]
+LEVEL_KEYS = ("warn_low", "warn_high", "crit_low", "crit_high")
+
+
+def _rank(code):
+    return (DEFAULT_ORDER.index(code), code) if code in DEFAULT_ORDER else (len(DEFAULT_ORDER), code)
+
+
+def _num(value):
+    if value is None:
+        return None
+    value = Decimal(value)
+    return format(value.normalize() if value != 0 else Decimal(0), "f")
+
+
+def metric_options():
+    return [
+        {"code": int(o["code"]), "name": o["label"], "unit": o.get("unit")}
+        for o in pond_alerts.metric_options()
+    ]
+
+
+def _metric_lookup():
+    return {o["code"]: o for o in metric_options()}
+
+
+def _require_known_metrics(items):
+    known = _metric_lookup()
+    for item in items:
+        if item.metric_code not in known:
+            fail("UNKNOWN_METRIC", f"不支持的指标：{item.metric_code}", 422)
+    return known
+
+
+def _item_view(row, known, *, enabled=None, configured=True):
+    meta = known.get(row["metric_code"], {})
+    return {
+        "metric_code": row["metric_code"],
+        "name": meta.get("name") or str(row["metric_code"]),
+        "unit": meta.get("unit"),
+        "enabled": row["enabled"] if enabled is None else enabled,
+        "configured": configured,
+        **{key: _num(row[key]) for key in LEVEL_KEYS},
+        "sustain_minutes": row["sustain_minutes"],
+    }
+
+
+# ---------------------------------------------------------------- 公司默认值
+
+def _ensure_defaults(tx):
+    """新公司不会自动有默认值；第一次读取时补齐（已有则不动）。"""
+    if not tx.one("SELECT 1 AS x FROM farm.alert_defaults WHERE organization_id=%s LIMIT 1", (tx.org,)):
+        tx.execute("SELECT farm.alert_seed_defaults(%s)", (tx.org,))
+
+
+def _default_rows(tx):
+    rows = tx.all("SELECT * FROM farm.alert_defaults WHERE organization_id=%s", (tx.org,))
+    return sorted(rows, key=lambda r: _rank(r["metric_code"]))
+
+
+def defaults(tx):
+    tx.require(READ)
+    _ensure_defaults(tx)
+    known = _metric_lookup()
+    rows = _default_rows(tx)
+    return {
+        "version": max((r["version"] for r in rows), default=0),
+        "items": [_item_view(r, known, enabled=True) for r in rows],
+        "metric_options": list(known.values()),
+    }
+
+
+def save_defaults(tx, body):
+    def apply():
+        tx.require(CONFIGURE)
+        _require_known_metrics(body.items)
+        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-defaults:{tx.org}",))
+        _ensure_defaults(tx)
+        current = tx.one(
+            "SELECT coalesce(max(version),0) AS v FROM farm.alert_defaults WHERE organization_id=%s", (tx.org,)
+        )["v"]
+        if current != body.expected_version:
+            fail("VERSION_CONFLICT", "公司默认值刚被别人改过，已为你刷新", 409)
+        for item in body.items:
+            tx.execute(
+                """INSERT INTO farm.alert_defaults(organization_id,metric_code,warn_low,warn_high,crit_low,crit_high,
+ sustain_minutes,version,updated_by) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)
+ ON CONFLICT (organization_id,metric_code) DO UPDATE SET warn_low=excluded.warn_low,warn_high=excluded.warn_high,
+ crit_low=excluded.crit_low,crit_high=excluded.crit_high,sustain_minutes=excluded.sustain_minutes,
+ version=excluded.version,updated_by=excluded.updated_by,updated_at=clock_timestamp()""",
+                (tx.org, item.metric_code, *(getattr(item, k) for k in LEVEL_KEYS), item.sustain_minutes,
+                 current + 1, tx.actor),
+            )
+        return defaults(tx)
+
+    return tx.command("alert-defaults", body, apply)
+
+
+# ---------------------------------------------------------------- 探头读数
+
+def _latest_readings(tx, unit_ids, codes):
+    """{(unit_id, metric_code): [reading,...]}；读数函数出错不影响设置页。"""
+    if not unit_ids or not codes:
+        return {}
+    try:
+        with tx.connection.transaction():
+            facts = tx.one(
+                "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
+                (list(unit_ids), list(codes)),
+            )["facts"]
+    except psycopg.Error:
+        return {}
+    grouped = {}
+    for reading in facts.get("readings") or []:
+        grouped.setdefault((str(reading.get("unit_id")), reading.get("metric_code")), []).append(reading)
+    return grouped
+
+
+def _probe(readings):
+    """返回 (probe_state, last_value, last_observed_at)。"""
+    if not readings:
+        return "NO_DATA", None, None
+    resolved = [r for r in readings if (r.get("collection_provenance") or {}).get("resolution_state") == "RESOLVED"]
+    trusted = [r for r in resolved if r.get("quality") == "GOOD"]
+    if not resolved:
+        state, pool = "UNBOUND", readings
+    elif trusted:
+        state, pool = "OK", trusted
+    else:
+        state, pool = "NO_DATA", resolved  # 探头已绑定，但没有质量合格的读数
+    pool = sorted(pool, key=lambda r: str(r.get("observed_at") or ""), reverse=True)
+    return state, pool[0].get("value_text"), pool[0].get("observed_at")
+
+
+# ---------------------------------------------------------------- 接收人
+
+def _recipient_sets(tx, unit_ids):
+    """{unit_id: {"responsible": [user_id], "manual": [user_id]}}（只含当前仍在职的人）。"""
+    unit_ids = [str(u) for u in unit_ids]
+    result = {u: {"responsible": [], "manual": []} for u in unit_ids}
+    if not unit_ids:
+        return result
+    for row in tx.all(
+        """SELECT DISTINCT u.unit_id::text AS unit_id, m.user_id
+ FROM farm.member_responsibilities r
+ JOIN farm.company_memberships m ON m.organization_id=r.organization_id AND m.membership_id=r.membership_id
+ JOIN farm.business_users b ON b.user_id=m.user_id
+ CROSS JOIN LATERAL unnest(r.unit_ids) AS u(unit_id)
+ WHERE r.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) AND m.status='ACTIVE' AND b.status='ACTIVE'""",
+        (tx.org, unit_ids),
+    ):
+        result[row["unit_id"]]["responsible"].append(row["user_id"])
+    for row in tx.all(
+        """SELECT ar.unit_id::text AS unit_id, ar.user_id FROM farm.alert_recipients ar
+ JOIN farm.business_users b ON b.user_id=ar.user_id AND b.status='ACTIVE'
+ WHERE ar.organization_id=%s AND ar.unit_id=ANY(%s::uuid[]) AND ar.source='MANUAL'
+ AND (EXISTS(SELECT 1 FROM farm.company_memberships m WHERE m.organization_id=ar.organization_id
+        AND m.user_id=ar.user_id AND m.status='ACTIVE')
+      OR ar.user_id IN (SELECT farm.alert_company_managers()))""",
+        (tx.org, unit_ids),
+    ):
+        result[row["unit_id"]]["manual"].append(row["user_id"])
+    return result
+
+
+def _managers(tx):
+    return [r["alert_company_managers"] for r in tx.all("SELECT farm.alert_company_managers()")]
+
+
+def resolve_recipients(tx, unit_id):
+    """实际要通知的人：手动 ∪ 塘负责人；都没有时是公司负责人。给评价器/通知用，不做权限检查。"""
+    found = _recipient_sets(tx, [unit_id])[str(unit_id)]
+    people = list(dict.fromkeys([*found["responsible"], *found["manual"]]))
+    return people or list(dict.fromkeys(_managers(tx)))
+
+
+def _manual_version(tx, unit_id):
+    rows = tx.all(
+        "SELECT user_id FROM farm.alert_recipients WHERE organization_id=%s AND unit_id=%s AND source='MANUAL'",
+        (tx.org, unit_id),
+    )
+    digest = hashlib.sha256(",".join(sorted(str(r["user_id"]) for r in rows)).encode()).digest()
+    return int.from_bytes(digest[:6], "big")
+
+
+def _channels(tx, user_ids):
+    ids = list(user_ids)
+    if not ids:
+        return {}
+    quota = {
+        r["user_id"]: r["n"]
+        for r in tx.all(
+            """SELECT user_id,count(*) AS n FROM farm.pond_alert_subscriptions
+ WHERE organization_id=%s AND user_id=ANY(%s::uuid[]) AND result='accept' AND available GROUP BY user_id""",
+            (tx.org, ids),
+        )
+    }
+    bound = {
+        r["user_id"]
+        for r in tx.all(
+            """SELECT user_id FROM farm.alert_channel_bindings
+ WHERE organization_id=%s AND user_id=ANY(%s::uuid[]) AND channel='WECHAT_OA'""",
+            (tx.org, ids),
+        )
+    }
+    sms = {
+        r["user_id"]
+        for r in tx.all(
+            "SELECT user_id FROM farm.business_users WHERE user_id=ANY(%s::uuid[]) AND phone_verified_at IS NOT NULL",
+            (ids,),
+        )
+    }
+    return {
+        u: {"miniapp_remaining": quota.get(u, 0), "oa_bound": u in bound, "sms": u in sms} for u in ids
+    }
+
+
+def _recipient_views(tx, found):
+    manager_fallback = not (found["responsible"] or found["manual"])
+    people = (
+        [(u, "MANAGER") for u in _managers(tx)]
+        if manager_fallback
+        else [(u, "RESPONSIBLE") for u in found["responsible"]]
+        + [(u, "MANUAL") for u in found["manual"] if u not in found["responsible"]]
+    )
+    people = list(dict.fromkeys(people))
+    ids = [u for u, _ in people]
+    names = (
+        {r["user_id"]: r["display_name"]
+         for r in tx.all("SELECT user_id,display_name FROM farm.business_users WHERE user_id=ANY(%s::uuid[])", (ids,))}
+        if ids else {}
+    )
+    channels = _channels(tx, ids)
+    return manager_fallback, [
+        {"user_id": u, "name": names.get(u), "source": source, "channels": channels[u]} for u, source in people
+    ]
+
+
+# ---------------------------------------------------------------- 塘设置
+
+def _unit_rows(tx, unit_id):
+    return tx.all("SELECT * FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (tx.org, unit_id))
+
+
+def unit_settings(tx, unit_id):
+    tx.require(READ)
+    tx.resource("unit", unit_id)
+    return _unit_settings(tx, unit_id)
+
+
+def _unit_settings(tx, unit_id):
+    _ensure_defaults(tx)
+    known = _metric_lookup()
+    rows = {r["metric_code"]: r for r in _unit_rows(tx, unit_id)}
+    items = {code: _item_view(row, known) for code, row in rows.items()}
+    # 默认值里还没配过的指标，以“未开启”的状态预填，方便在页面上直接打开。
+    for row in _default_rows(tx):
+        if row["metric_code"] not in items:
+            items[row["metric_code"]] = _item_view(row, known, enabled=False, configured=False)
+    readings = _latest_readings(tx, [unit_id], list(items))
+    for code, item in items.items():
+        item["probe_state"], item["last_value"], item["last_observed_at"] = _probe(
+            readings.get((str(unit_id), code), [])
+        )
+    found = _recipient_sets(tx, [unit_id])[str(unit_id)]
+    fallback, recipients = _recipient_views(tx, found)
+    return {
+        "unit_id": unit_id,
+        "version": max((r["version"] for r in rows.values()), default=0),
+        "items": [items[code] for code in sorted(items, key=_rank)],
+        "recipients": recipients,
+        "recipients_fallback": fallback,
+        "recipients_version": _manual_version(tx, unit_id),
+        "metric_options": list(known.values()),
+    }
+
+
+def save_unit_items(tx, unit_id, body):
+    def apply():
+        tx.require(CONFIGURE)
+        tx.resource("unit", unit_id)
+        _require_known_metrics(body.items)
+        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-items:{tx.org}:{unit_id}",))
+        current = tx.one(
+            "SELECT coalesce(max(version),0) AS v FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s",
+            (tx.org, unit_id),
+        )["v"]
+        if current != body.expected_version:
+            fail("VERSION_CONFLICT", "这口塘的提醒设置刚被别人改过，已为你刷新", 409)
+        for item in body.items:
+            tx.execute(
+                """INSERT INTO farm.alert_items(organization_id,unit_id,metric_code,enabled,warn_low,warn_high,
+ crit_low,crit_high,sustain_minutes,version,updated_by) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+ ON CONFLICT (organization_id,unit_id,metric_code) DO UPDATE SET enabled=excluded.enabled,
+ warn_low=excluded.warn_low,warn_high=excluded.warn_high,crit_low=excluded.crit_low,crit_high=excluded.crit_high,
+ sustain_minutes=excluded.sustain_minutes,version=excluded.version,updated_by=excluded.updated_by,
+ updated_at=clock_timestamp()""",
+                (tx.org, unit_id, item.metric_code, item.enabled, *(getattr(item, k) for k in LEVEL_KEYS),
+                 item.sustain_minutes, current + 1, tx.actor),
+            )
+        tx.execute(
+            """DELETE FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s AND metric_code<>ALL(%s::int[])""",
+            (tx.org, unit_id, [i.metric_code for i in body.items]),
+        )
+        return _unit_settings(tx, unit_id)
+
+    return tx.command(f"alert-items:{unit_id}", body, apply)
+
+
+# ---------------------------------------------------------------- 接收人保存
+
+def _users_with_access(tx, unit, user_ids):
+    """这些人里，哪些是本公司在职、对该塘有范围、且能看预警的人。"""
+    from .permissions import OWNER_ONLY, baseline
+
+    ids = [str(u) for u in user_ids]
+    allowed = {str(u) for u in _managers(tx) if str(u) in ids}
+    members = tx.all(
+        """SELECT m.user_id,m.membership_id,m.role_code FROM farm.company_memberships m
+ JOIN farm.business_users b ON b.user_id=m.user_id
+ WHERE m.organization_id=%s AND m.user_id=ANY(%s::uuid[]) AND m.status='ACTIVE' AND b.status='ACTIVE'
+ AND (m.scope_mode='ALL_COMPANY' OR EXISTS(SELECT 1 FROM farm.member_scopes s
+   WHERE s.organization_id=m.organization_id AND s.membership_id=m.membership_id
+   AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())
+   AND (s.unit_id=%s OR s.station_id=%s OR s.group_id=%s)))""",
+        (tx.org, ids, unit["unit_id"], unit["station_id"], unit["group_id"]),
+    )
+    overrides = {}
+    if members:
+        for row in tx.all(
+            """SELECT membership_id,permission_code,allowed FROM farm.member_permission_overrides
+ WHERE organization_id=%s AND membership_id=ANY(%s::uuid[])""",
+            (tx.org, [m["membership_id"] for m in members]),
+        ):
+            overrides.setdefault(row["membership_id"], []).append(row)
+    for member in members:
+        perms = baseline(member["role_code"])
+        for grant in overrides.get(member["membership_id"], []):
+            if grant["permission_code"] in OWNER_ONLY:
+                continue
+            (perms.add if grant["allowed"] else perms.discard)(grant["permission_code"])
+        if READ in perms:
+            allowed.add(str(member["user_id"]))
+    return allowed
+
+
+def save_unit_recipients(tx, unit_id, body):
+    def apply():
+        tx.require(CONFIGURE)
+        unit = tx.resource("unit", unit_id)
+        tx.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-recipients:{tx.org}:{unit_id}",)
+        )
+        if _manual_version(tx, unit_id) != body.expected_version:
+            fail("VERSION_CONFLICT", "这口塘的接收人刚被别人改过，已为你刷新", 409)
+        wanted = [str(u) for u in body.user_ids]
+        bad = set(wanted) - _users_with_access(tx, unit, wanted)
+        if bad:
+            fail("RECIPIENT_NO_ACCESS", "只能选择有这口塘查看权限的在职成员", 422)
+        responsible = {str(u) for u in _recipient_sets(tx, [unit_id])[str(unit_id)]["responsible"]}
+        manual = [u for u in wanted if u not in responsible]  # 负责人自动接收，不重复登记
+        tx.execute(
+            """DELETE FROM farm.alert_recipients WHERE organization_id=%s AND unit_id=%s AND source='MANUAL'
+ AND user_id<>ALL(%s::uuid[])""",
+            (tx.org, unit_id, manual),
+        )
+        for user_id in manual:
+            tx.execute(
+                """INSERT INTO farm.alert_recipients(organization_id,unit_id,user_id,source,created_by)
+ VALUES(%s,%s,%s,'MANUAL',%s) ON CONFLICT (organization_id,unit_id,user_id) DO UPDATE SET source='MANUAL'""",
+                (tx.org, unit_id, user_id, tx.actor),
+            )
+        return _unit_settings(tx, unit_id)
+
+    return tx.command(f"alert-recipients:{unit_id}", body, apply)
+
+
+# ---------------------------------------------------------------- 总览
+
+def overview(tx):
+    """提醒设置左侧列表：每口塘开了几项、几个人收、有什么问题。"""
+    tx.require(READ)
+    units = visible_units(tx)
+    ids = [u["unit_id"] for u in units]
+    if not ids:
+        return {"units": []}
+    items = {}
+    for row in tx.all(
+        "SELECT unit_id,metric_code,enabled FROM farm.alert_items WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
+        (tx.org, ids),
+    ):
+        items.setdefault(str(row["unit_id"]), []).append(row)
+    stations = {
+        r["station_id"]: r["name"]
+        for r in tx.all("SELECT station_id,name FROM iot.stations WHERE organization_id=%s", (tx.org,))
+    }
+    known = _metric_lookup()
+    found = _recipient_sets(tx, ids)
+    managers = None
+    enabled_units = [u for u in ids if any(r["enabled"] for r in items.get(str(u), []))]
+    codes = sorted({r["metric_code"] for u in enabled_units for r in items[str(u)] if r["enabled"]})
+    readings = _latest_readings(tx, enabled_units, codes)
+    result = []
+    for unit in units:
+        key = str(unit["unit_id"])
+        enabled = [r for r in items.get(key, []) if r["enabled"]]
+        people = set(found[key]["responsible"]) | set(found[key]["manual"])
+        if not people:
+            managers = _managers(tx) if managers is None else managers
+            people = set(managers)
+        problems = []
+        if not enabled:
+            problems.append("还没有开启任何提醒")
+        if not people:
+            problems.append("没有人会收到提醒")
+        for row in sorted(enabled, key=lambda r: _rank(r["metric_code"])):
+            state = _probe(readings.get((key, row["metric_code"]), []))[0]
+            name = known.get(row["metric_code"], {}).get("name") or str(row["metric_code"])
+            if state == "UNBOUND":
+                problems.append(f"本塘{name}探头未绑定")
+            elif state == "NO_DATA":
+                problems.append(f"本塘{name}没有收到可用数据")
+        result.append({
+            "unit_id": unit["unit_id"],
+            "name": unit["name"],
+            "code": unit["code"],
+            "station_name": stations.get(unit["station_id"]),
+            "enabled_count": len(enabled),
+            "recipient_count": len(people),
+            "problems": problems,
+        })
+    return {"units": result}

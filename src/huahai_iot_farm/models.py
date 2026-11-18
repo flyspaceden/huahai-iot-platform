@@ -807,3 +807,81 @@ class PhoneBind(Input):
         if value.strip() in {"新用户", "微信用户"}:
             raise ValueError("请填写真实姓名")
         return value.strip()
+
+
+class AlertLevels(Input):
+    """提醒线：预警线（warn）与更严重的严重线（crit）；严重线必须比预警线更“远”。"""
+
+    warn_low: ReferenceNumber | None = None
+    warn_high: ReferenceNumber | None = None
+    crit_low: ReferenceNumber | None = None
+    crit_high: ReferenceNumber | None = None
+
+    @model_validator(mode="after")
+    def levels_are_ordered(self):
+        def num(value):
+            return None if value is None else Decimal(value)
+
+        wl, wh, cl, ch = (num(v) for v in (self.warn_low, self.warn_high, self.crit_low, self.crit_high))
+        if wl is None and wh is None:
+            raise ValueError("请至少设置一条预警线")
+        if wl is not None and wh is not None and wl >= wh:
+            raise ValueError("预警下限必须小于预警上限")
+        if cl is not None and wl is not None and cl >= wl:
+            raise ValueError("严重下限必须比预警下限更低")
+        if ch is not None and wh is not None and ch <= wh:
+            raise ValueError("严重上限必须比预警上限更高")
+        if cl is not None and ch is not None and cl >= ch:
+            raise ValueError("严重下限必须小于严重上限")
+        return self
+
+
+class AlertItemIn(AlertLevels):
+    metric_code: int = Field(strict=True, ge=1)
+    enabled: bool
+    sustain_minutes: int = Field(strict=True, ge=1, le=240)
+
+
+def _unique_metrics(items):
+    codes = [item.metric_code for item in items]
+    if len(set(codes)) != len(codes):
+        raise ValueError("同一个指标只能设置一次")
+    return items
+
+
+class AlertItemsSave(Command):
+    """整塘保存：提交的列表就是这口塘的全部提醒项（未出现的指标会被删除）。"""
+
+    expected_version: int = Field(strict=True, ge=0)
+    items: list[AlertItemIn] = Field(min_length=1, max_length=12)
+
+    @field_validator("items")
+    @classmethod
+    def unique_metrics(cls, value):
+        return _unique_metrics(value)
+
+
+class AlertDefaultsSave(Command):
+    """公司默认值：按指标更新（不删除未出现的指标）；enabled 对默认值无意义，忽略。"""
+
+    expected_version: int = Field(strict=True, ge=0)
+    items: list[AlertItemIn] = Field(min_length=1, max_length=12)
+
+    @field_validator("items")
+    @classmethod
+    def unique_metrics(cls, value):
+        return _unique_metrics(value)
+
+
+class AlertRecipientsSave(Command):
+    """手动接收人名单（塘负责人自动加入，不用在这里列出）。"""
+
+    expected_version: int = Field(strict=True, ge=0)
+    user_ids: list[UUID] = Field(max_length=20)
+
+    @field_validator("user_ids")
+    @classmethod
+    def no_duplicates(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("接收人不能重复")
+        return value
