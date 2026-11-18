@@ -6,14 +6,14 @@ vi.mock('./FarmWorkspace', () => ({ default: ({ onPendingChange, externalRefresh
 vi.mock('./IamFunctionPermissions', () => ({ default: ({ onPendingChange }: { onPendingChange: (pending: boolean) => void }) => <div><button onClick={() => onPendingChange(true)}>物联网存在未保存或未知权限</button><button onClick={() => onPendingChange(false)}>物联网已保存或明确放弃</button></div> }))
 beforeEach(()=>window.history.replaceState({},'', '/?workspace=permissions'))
 it('农事子工作台待保存时外层页签不能卸载它，保存或明确放弃后恢复', () => {
-  window.history.replaceState({},'', '/?workspace=permissions&company_id=alpha&people_section=requests'); render(<PermissionWorkspace />); fireEvent.click(screen.getByRole('button', {name:'公司成员与工作范围'})); fireEvent.click(screen.getByRole('button', { name: '农事存在未保存或未知设置' })); expect(screen.getByRole('button', { name: '后台账号与高级授权' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: '后台账号与高级授权' })); expect(screen.getByRole('button', { name: '农事已保存或明确放弃' })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '农事已保存或明确放弃' })); fireEvent.click(screen.getByRole('button', { name: '后台账号与高级授权' })); expect(screen.getByRole('button', { name: '物联网存在未保存或未知权限' })).toBeVisible()
+  window.history.replaceState({},'', '/?workspace=permissions&company_id=alpha&people_section=requests'); render(<PermissionWorkspace />); fireEvent.click(screen.getByRole('tab', {name:'公司成员与工作范围'})); fireEvent.click(screen.getByRole('button', { name: '农事存在未保存或未知设置' })); expect(screen.getByRole('tab', { name: '后台账号与高级授权' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('tab', { name: '后台账号与高级授权' })); expect(screen.getByRole('button', { name: '农事已保存或明确放弃' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '农事已保存或明确放弃' })); fireEvent.click(screen.getByRole('tab', { name: '后台账号与高级授权' })); expect(screen.getByRole('button', { name: '物联网存在未保存或未知权限' })).toBeVisible()
 })
 it('物联网子工作台的待保存状态同样阻止反向切走', () => {
-  window.history.replaceState({},'', '/?workspace=permissions&company_id=alpha&people_section=requests'); render(<PermissionWorkspace />); fireEvent.click(screen.getByRole('button', {name:'公司成员与工作范围'})); fireEvent.click(screen.getByRole('button', { name: '后台账号与高级授权' })); fireEvent.click(screen.getByRole('button', { name: '物联网存在未保存或未知权限' })); expect(screen.getByRole('button', { name: '公司成员与工作范围' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: '公司成员与工作范围' })); expect(screen.getByRole('button', { name: '物联网已保存或明确放弃' })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '物联网已保存或明确放弃' })); fireEvent.click(screen.getByRole('button', { name: '公司成员与工作范围' })); expect(screen.getByRole('button', { name: '农事存在未保存或未知设置' })).toBeVisible()
+  window.history.replaceState({},'', '/?workspace=permissions&company_id=alpha&people_section=requests'); render(<PermissionWorkspace />); fireEvent.click(screen.getByRole('tab', {name:'公司成员与工作范围'})); fireEvent.click(screen.getByRole('tab', { name: '后台账号与高级授权' })); fireEvent.click(screen.getByRole('button', { name: '物联网存在未保存或未知权限' })); expect(screen.getByRole('tab', { name: '公司成员与工作范围' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('tab', { name: '公司成员与工作范围' })); expect(screen.getByRole('button', { name: '物联网已保存或明确放弃' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '物联网已保存或明确放弃' })); fireEvent.click(screen.getByRole('tab', { name: '公司成员与工作范围' })); expect(screen.getByRole('button', { name: '农事存在未保存或未知设置' })).toBeVisible()
 })
 
 it('默认直接看待办，批准后进入目标公司成员并刷新一次',()=>{

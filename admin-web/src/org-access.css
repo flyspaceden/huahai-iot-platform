@@ -1,0 +1,55 @@
+/*
+ * 组织与权限：人员高级设置（加入申请 / 公司成员 / 后台账号与高级授权）、新建公司表单。
+ * 清透数据：只用 tokens.css 变量与设计断点 640；按钮、输入框、表格、标签页一律用 design 组件，这里不写元素级规则。
+ */
+.acc-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); width: 100%; min-width: 0; }
+.acc-page > *, .acc-stack > *, .acc-card > * { min-width: 0; }
+.acc-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); min-width: 0; }
+.acc-panel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--r-6); }
+.acc-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); min-width: 0; }
+
+/* 卡片区块（加入申请收件箱、最高负责人设置等） */
+.acc-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; padding: var(--sp-16); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-10); }
+.acc-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); min-width: 0; }
+.acc-card__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+
+/* 文本 */
+.acc-muted { margin: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.acc-notice { margin: 0; padding: var(--sp-8) var(--sp-12); color: var(--ink); background: var(--accent-weak); border-radius: var(--r-6); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.acc-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0; color: var(--crit-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.acc-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.acc-owner-line { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+
+/* 操作行与分页 */
+.acc-actions, .acc-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.acc-cell-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); min-width: 0; }
+
+/* 只用于整体禁用一组筛选的 fieldset，不画框 */
+.acc-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+
+/* 弹层里的字段与资料列表 */
+.acc-dialog-field { margin-bottom: var(--sp-12); }
+.acc-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); margin: 0 0 var(--sp-12); }
+.acc-facts > div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--sp-12); min-width: 0; }
+.acc-facts dt { color: var(--muted); font-size: var(--fs-13); }
+.acc-facts dd { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+
+/* 内嵌的公司成员与审批表单（共用组件）在本页内保持原来的结构规则 */
+.access-workspace [hidden] { display: none !important; }
+.access-workspace .asset-fields { gap: var(--sp-12); }
+.access-workspace .asset-fields > details { padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-10); }
+
+/* 新建公司表单 */
+.acc-create { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; max-width: 40rem; padding: var(--sp-16); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-10); }
+.acc-create__more > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-13); padding: var(--sp-4) 0; }
+.acc-create__more[open] > summary { margin-bottom: var(--sp-8); }
+.acc-create__more:not([open]) > :not(summary) { display: none; }
+
+@media (max-width: 640px) {
+  .acc-card, .acc-create { padding: var(--sp-12); }
+  .acc-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* 公司成员列表：姓名与申请名换行显示 */
+.acc-member-name { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.acc-member-name small { color: var(--muted); font-size: var(--fs-13); }
