@@ -141,9 +141,13 @@ def run(dsn, execute):
                 report["deleted"][t] = count
 
         # 仍被保留数据引用的人员：匿名、停用、清空手机号。
+        has_phone = conn.execute(
+            "SELECT count(*)=2 FROM pg_attribute WHERE attrelid='farm.business_users'::regclass "
+            "AND attname IN ('phone','phone_verified_at') AND NOT attisdropped").fetchone()[0]
+        phone_reset = ", phone=NULL, phone_verified_at=NULL" if has_phone else ""  # 手机号列随新版迁移才有
         report["anonymized_people"] = conn.execute(
-            """UPDATE farm.business_users SET display_name='已清理人员', status='DISABLED', phone=NULL,
-               phone_verified_at=NULL, version=version+1 WHERE NOT (user_id = ANY(%s))""", (admin_ids,)).rowcount
+            f"""UPDATE farm.business_users SET display_name='已清理人员', status='DISABLED'{phone_reset},
+               version=version+1 WHERE NOT (user_id = ANY(%s))""", (admin_ids,)).rowcount
         after = {t: conn.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in tables}
         report["retained"] = {t: after[t] for t in clear if after[t]}
         report["kept_tables_unchanged"] = all(before[t] == after[t] for t in KEEP if t in before)
