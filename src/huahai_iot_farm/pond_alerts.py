@@ -16,6 +16,7 @@ from pydantic import Field, field_validator, model_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
+from . import nutrient_risk
 from .repository import digest, fail, serializable
 
 
@@ -333,7 +334,8 @@ def center(
         (tx.org, ids, status, exclude_unit_id, exclude_unit_id, severity, severity, limit + 1),
     )
     for event in found:
-        event["type_label"] = TYPE_LABELS[event["alert_type"]]
+        event["type_label"] = nutrient_risk.event_label(event, TYPE_LABELS[event["alert_type"]])
+        event["risk_assessment"] = nutrient_risk.event_assessment(event)
         event["read_only"] = True
     evaluations = tx.all(
         "SELECT * FROM farm.pond_alert_evaluations WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
@@ -550,7 +552,7 @@ def _outbox(tx, event, policy, now):
     payload = {
         **serializable(event),
         "alert_id": str(event["event_id"]),
-        "type_label": TYPE_LABELS[event["alert_type"]],
+        "type_label": nutrient_risk.event_label(event, TYPE_LABELS[event["alert_type"]]),
         "notification_policy": policy,
     }
     tx.execute(

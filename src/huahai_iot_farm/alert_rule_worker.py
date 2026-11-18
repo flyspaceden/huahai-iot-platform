@@ -8,7 +8,7 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 from . import alert_rule_center as center
-from . import alert_weather, pond_alerts
+from . import alert_weather, nutrient_risk, pond_alerts
 from .repository import FarmError, digest, serializable
 
 
@@ -246,6 +246,9 @@ ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_
         )
         if not history.get("notify"):
             evidence["notification_suppressed_reason"] = "LATE_RECOVERED_INPUTS"
+    risk = nutrient_risk.assessment(definition)
+    if risk:
+        evidence["risk_assessment"] = risk
     event = tx.insert(
         "pond_alert_events",
         {
@@ -260,15 +263,15 @@ ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_
             "severity": definition["severity"],
             "status": "ACTIVE",
             "metric_code": first["metric_code"],
-            "metric_label": metric["label"],
+            "metric_label": risk["title"] if risk else metric["label"],
             "value": None,
-            "unit": metric["unit"],
+            "unit": "" if risk else metric["unit"],
             "threshold_text": definition["title"],
             "base_name": unit["base_name"],
             "pond_code": unit.get("code") or "",
             "pond_name": unit["name"],
             "title": title,
-            "message": title,
+            "message": title + "；" + risk["summary"] if risk else title,
             "source_type": (
                 "TEST_GENERATOR"
                 if drill is not None
@@ -277,7 +280,7 @@ ORDER BY CASE WHEN evidence->>'history_only'='true' THEN 1 ELSE 0 END,triggered_
                 else "DEVICE"
             ),
             "test_only": drill is not None,
-            "evidence": Jsonb(evidence),
+            "evidence": Jsonb(serializable(evidence)),
             "triggered_at": event_at,
             "observed_at": observed_at,
             "updated_at": now,
