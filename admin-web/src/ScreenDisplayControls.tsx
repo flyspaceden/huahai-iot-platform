@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 
 type Appearance = 'dark' | 'light'
 const storageKey = 'huahai-screen-appearance'
@@ -37,6 +37,19 @@ export function useScreenDisplay() {
     catch { setError('全屏切换失败，请重试') }
   }
   return { appearance, fullscreen, error, toggleAppearance, toggleFullscreen }
+}
+
+/**
+ * 把当前亮 / 暗模式写到外层 .screens-shell 的 data-appearance 上（大屏令牌按它切换，顶部导航条随之变色）。
+ * 由持有模式状态的组件调用；卸载时移除，外壳回到默认亮色（目录、配置页）。
+ */
+export function useShellAppearance(ref: RefObject<HTMLElement | null>, appearance: Appearance) {
+  useLayoutEffect(() => {
+    const shell = ref.current?.closest<HTMLElement>('.screens-shell')
+    if (!shell) return
+    shell.dataset.appearance = appearance
+    return () => { if (shell.dataset.appearance === appearance) delete shell.dataset.appearance }
+  }, [ref, appearance])
 }
 
 export function ScreenDisplayControls({ fullscreen, appearance, error, onFullscreen, onAppearance }: {

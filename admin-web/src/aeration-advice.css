@@ -1,9 +1,9 @@
 .screens-shell .platform-command .aeration-advice>header h2{margin:0}
 .screens-shell .platform-command .aeration-advice>header small{color:var(--pc-muted);font-size:12px}
-.screens-shell .platform-command .aeration-advice .aeration-action h3{margin:0;font-size:clamp(22px,1.65vw,30px);line-height:1.4;font-weight:600}
+.screens-shell .platform-command .aeration-advice .aeration-action h3{margin:0;font-size:clamp(22px,calc(1.65vw / var(--sc-zoom, 1)),30px);line-height:1.4;font-weight:600}
 .screens-shell .platform-command .aeration-advice .aeration-action p{margin:7px 0 0;color:var(--pc-ink);font-size:15px}
 .screens-shell .platform-command .aeration-advice .aeration-energy{border-top:1px solid var(--pc-line);margin-top:16px;padding-top:13px;overflow-wrap:anywhere}
-.screens-shell .platform-command .aeration-advice .aeration-energy strong{color:var(--pc-green);font-size:clamp(19px,1.35vw,25px);line-height:1.4;font-variant-numeric:tabular-nums}
+.screens-shell .platform-command .aeration-advice .aeration-energy strong{color:var(--pc-green);font-size:clamp(19px,calc(1.35vw / var(--sc-zoom, 1)),25px);line-height:1.4;font-variant-numeric:tabular-nums}
 .screens-shell .platform-command .aeration-advice .aeration-energy--increase strong{color:var(--pc-amber)}
 .screens-shell .platform-command .aeration-advice .aeration-energy p{margin:6px 0;color:var(--pc-muted);font-size:13px}
 .screens-shell .platform-command .aeration-advice .aeration-reason{color:var(--pc-muted);font-size:13px;line-height:1.6;overflow-wrap:anywhere}

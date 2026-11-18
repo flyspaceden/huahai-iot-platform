@@ -498,7 +498,7 @@ describe('API 快照刷新', () => {
     render(<App />)
     await signIn()
     fireEvent.click(screen.getByRole('button', { name: '系统审计' }))
-    expect(await screen.findByText('成功', { selector: '.status' })).toBeVisible()
+    expect(await screen.findByText('成功', { selector: '.ds-pill__text' })).toBeVisible()
     expect(screen.queryByText('SUCCESS')).not.toBeInTheDocument()
     expect(screen.getByText('auth.session.custom')).toBeVisible()
     expect(screen.getByText('custom-target-01')).toBeVisible()

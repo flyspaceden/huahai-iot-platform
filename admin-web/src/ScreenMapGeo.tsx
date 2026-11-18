@@ -98,7 +98,9 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
   const map = useMemo(() => geography(features), [features])
   const regions = new Set(stations.map(station => provinceKey(station.province)).filter(Boolean))
   const rect = viewport.svg.current?.getBoundingClientRect()
-  const pixelScale = Math.min((rect?.width || 600) / WIDTH, (rect?.height || 453) / HEIGHT) * viewport.zoom
+  // 4K 大屏按 CSS zoom 等比放大；点位大小与聚合半径按放大前的 CSS 像素计算，与 1920 下观感一致
+  const cssZoom = (viewport.svg.current as (SVGSVGElement & { currentCSSZoom?: number }) | null)?.currentCSSZoom || 1
+  const pixelScale = Math.min((rect?.width || 600 * cssZoom) / WIDTH, (rect?.height || 453 * cssZoom) / HEIGHT) / cssZoom * viewport.zoom
   const points = map ? stations.filter(hasCoordinates).map(station => { const [x, y] = map.project([station.longitude!, station.latitude!]); return { x, y, station } }) : []
   const groups = clusterMapPoints(points, 22 / pixelScale)
   const picked = stations.filter(station => pickedIds.includes(station.station_id))

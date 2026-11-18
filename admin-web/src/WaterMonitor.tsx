@@ -4,6 +4,7 @@ import { uiError } from './uiError'
 import { channelIdentity, type ChannelIdentity } from './channelIdentity'
 import type { AerationAdvice } from './AerationAdviceCard'
 import type { KnowledgeAssessment } from './PathogenKnowledge'
+import './screen-tokens.css'
 import './disease-workbench.css'
 
 type Metric = ChannelIdentity & {key:string;label:string;unit:string;value:number|null;observed_at:string|null;quality:string;calibration_state:string;status:string;detail:string;rule:WaterRule;point_name?:string;history:{at:string;value:number;quality:string;gap_before:boolean}[]}
@@ -93,7 +94,7 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh, embedd
 
 export function WaterMonitorAdmin({ stationId, roles }: { stationId: string; roles: string[] }) {
   const { snapshot, error, refresh } = useWaterMonitor(stationId)
-  return <section className="water-monitor-admin screens-shell"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
+  return <section className="water-monitor-admin screens-shell" data-appearance="light"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
 }
 
 function RealChart({metric}:{metric?:Metric}){
