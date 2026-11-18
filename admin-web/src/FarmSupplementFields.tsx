@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { farmError, type FarmClient } from './api/farm'
 import { materialOptions } from './FarmMaterialSource'
 import type { FarmPage, FarmResource } from './farmTypes'
+import { Button } from './design'
 
 type Row = FarmResource
 type Context = { unit: Row; cycles: Row[]; batches: Row[] }
@@ -57,9 +58,9 @@ export default function FarmSupplementFields({ client, company, allowed, disable
   const listedBatches = ready?.batches.filter(batch => batch.batch_id === batchId || !search || batchLabel(batch).includes(search) || text(batch.batch_code).includes(search)) ?? []
   return <div className="farm-supplement-fields">
     <label>补苗塘口<select aria-label="补苗塘口" required disabled={disabled || !units || !allowed} value={unitId} onChange={event => { if (!disabled) { setSearch(''); onChange({ unit_id: event.target.value, cycle_id: '', batch_id: '', species_id: '', alert_standard_id: '' }) } }}><option value="">请选择塘口</option>{units?.map(unit => <option key={text(unit.unit_id)} value={text(unit.unit_id)}>{[text(unit.station_name), text(unit.group_name), text(unit.name)].filter(Boolean).join(' / ')}</option>)}{old && !units?.some(unit => unit.unit_id === old.unitId) && <option value={old.unitId}>原关联塘口（当前目录未列出）</option>}</select></label>
-    {unitError && <p role="alert" className="form-error">{unitError}<button type="button" className="text-button" disabled={disabled} onClick={() => setUnitRetry(value => value + 1)}>重新读取补苗塘口</button></p>}
+    {unitError && <p role="alert" className="form-error">{unitError}<Button variant="text" size="sm" disabled={disabled} onClick={() => setUnitRetry(value => value + 1)}>重新读取补苗塘口</Button></p>}
     {allowed && !units && !unitError && <p role="status">正在读取补苗塘口…</p>}
-    {error && <p role="alert" className="form-error">{error}<button type="button" className="text-button" disabled={disabled} onClick={() => setRetry(value => value + 1)}>重新读取原批次</button></p>}
+    {error && <p role="alert" className="form-error">{error}<Button variant="text" size="sm" disabled={disabled} onClick={() => setRetry(value => value + 1)}>重新读取原批次</Button></p>}
     {allowed && unitId && units && !ready && !error && <p role="status">正在读取轮次与原批次…</p>}
     {!allowed && <p role="status">当前没有补苗操作权限。</p>}
     <label>养殖轮次<select aria-label="补苗养殖轮次" disabled={disabled || !ready || !allowed} value={cycleId} onChange={event => { if (!disabled) onChange({ cycle_id: event.target.value }) }}><option value="">按实际发生时间匹配</option>{ready?.cycles.map(cycle => <option key={text(cycle.cycle_id)} value={text(cycle.cycle_id)}>{text(cycle.opened_at).slice(0, 10)}{cycle.closed_at ? ' 至 ' + text(cycle.closed_at).slice(0, 10) : ''} / {cycle.state === 'OPEN' ? '养殖中' : cycle.state === 'CLOSED' ? '已结束' : '日期待核对'}</option>)}{old?.cycleId && !ready?.cycles.some(cycle => cycle.cycle_id === old.cycleId) && <option value={old.cycleId}>原关联轮次（当前目录未列出）</option>}</select></label>

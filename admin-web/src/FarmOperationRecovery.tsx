@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
 import { knownContinuationRejection, missingQualityReceipt } from './qualityCommandRecovery'
 import { timeZoneLabel } from './timeZoneLabel'
+import { Button } from './design'
 
 type Row = Record<string, unknown>
 export type FarmOperationScope = { company: string; actorId: string; local: boolean }
@@ -346,9 +347,9 @@ function Recovery({ scope, client, names, onSaved, onBusyChange }: Props) {
     {target && target.kind!=='group' && operation && <details><summary>原提交摘要</summary><SummaryRows body={operation.body} names={names} /></details>}
     {stored?.rejected && !error && <p role="status">{stored.rejected === 'VERSION_CONFLICT' ? '记录已有新版本，请核对后另行保存。' : '原提交未通过服务器校验，请核对后另行保存。'}</p>}
     {target && <div className="farm-actions">
-      {!stored?.rejected && <button type="button" className="secondary" disabled={busy} onClick={() => { void reconcile(false) }}>{busy ? '正在核对…' : '核对原操作回执'}</button>}
-      {!stored?.rejected && checkedMissing && <button type="button" className="primary" disabled={busy} onClick={() => { void reconcile(true) }}>继续本次保存</button>}
-      {stored?.rejected && <button type="button" className="secondary" disabled={busy} onClick={archive}>保留原操作并关闭</button>}
+      {!stored?.rejected && <Button disabled={busy} onClick={() => { void reconcile(false) }}>{busy ? '正在核对…' : '核对原操作回执'}</Button>}
+      {!stored?.rejected && checkedMissing && <Button variant="primary" disabled={busy} onClick={() => { void reconcile(true) }}>继续本次保存</Button>}
+      {stored?.rejected && <Button disabled={busy} onClick={archive}>保留原操作并关闭</Button>}
     </div>}
     {archived && <details>
       <summary>上次未保存的原提交 · {operationTarget(scope.company, archived.operation.path)?.title}</summary>

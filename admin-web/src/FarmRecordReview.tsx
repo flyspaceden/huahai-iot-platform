@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
 import type { FarmBootstrap } from './farmTypes'
+import { Button } from './design'
 
 type Props = { client: FarmClient; company: string; userId: string; record: { record_id: string; revision: number; review_status: string }; allowed: boolean; onSaved?: (result: Record<string, unknown>) => void; onRefresh?: () => void; onPendingChange?: (pending: boolean) => void }
 
@@ -60,12 +61,12 @@ function RecordReview({ client, company, userId, record, allowed, onSaved, onRef
   }
   if (!eligible || !access && !decision && !note && !uncertain && !busy) return null
   return <section className="farm-section" aria-label="事后复核"><form onSubmit={event => { void submit(event) }}>
-    {!access && <div className="farm-actions"><p role="status">当前没有事后复核权限，原内容已保留。</p><button className="secondary" type="button" disabled={busy || checking} onClick={() => { void refreshAccess() }}>{checking ? '正在读取权限…' : '重新读取复核权限'}</button></div>}
+    {!access && <div className="farm-actions"><p role="status">当前没有事后复核权限，原内容已保留。</p><Button disabled={busy || checking} onClick={() => { void refreshAccess() }}>{checking ? '正在读取权限…' : '重新读取复核权限'}</Button></div>}
     <fieldset className="farm-form-grid" disabled={!access || busy || uncertain || blocked || complete || checking}>
       <label>复核结论<select aria-label="复核结论" required value={decision} onChange={event => { if (!available || busy || uncertain || blocked || complete || checking) return; pending.current = null; setDecision(event.target.value); setError('') }}><option value="">请选择结论</option><option value="VERIFIED">复核无误</option><option value="NEEDS_CORRECTION">需更正</option></select></label>
       <label>复核备注<textarea aria-label="复核备注" maxLength={2000} rows={3} value={note} onChange={event => { if (!available || busy || uncertain || blocked || complete || checking) return; pending.current = null; setNote(event.target.value); setError('') }} /></label>
     </fieldset>
-    <div className="farm-actions"><button className="primary" type="submit" disabled={!access || busy || blocked || complete || checking}>{busy ? '正在复核…' : uncertain ? '用原操作重试复核' : '提交事后复核'}</button>{!complete && <button className="secondary" type="button" disabled={busy || uncertain || checking} onClick={() => { setDecision(''); setNote(''); pending.current = null; setError('') }}>清空复核内容</button>}{blocked && onRefresh && <button className="secondary" type="button" onClick={onRefresh}>重新读取记录</button>}</div>
+    <div className="farm-actions"><Button variant="primary" type="submit" disabled={!access || busy || blocked || complete || checking}>{busy ? '正在复核…' : uncertain ? '用原操作重试复核' : '提交事后复核'}</Button>{!complete && <Button disabled={busy || uncertain || checking} onClick={() => { setDecision(''); setNote(''); pending.current = null; setError('') }}>清空复核内容</Button>}{blocked && onRefresh && <Button onClick={onRefresh}>重新读取记录</Button>}</div>
     {uncertain && <p role="status">复核结果尚未确认，结论和内容已锁定，请用原操作重试。</p>}
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status">{notice}</p>}
   </form></section>
