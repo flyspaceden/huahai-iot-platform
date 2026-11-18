@@ -423,6 +423,15 @@ class PhotoCreate(Command):
     accuracy_m: Quantity | None = None
     category_code: Literal["NORMAL", "ABNORMAL", "FEED", "MORTALITY", "OTHER"] = "NORMAL"
     note: str | None = Field(default=None, max_length=4000)
+    # 养殖重做：在塘卡片上拍照时直接带上这口塘；定位只做核对，不再决定归属。
+    unit_id: UUID | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_command(self, handler):
+        value = handler(self)
+        if value.get("unit_id") is None:
+            value.pop("unit_id", None)
+        return value
 
     @model_validator(mode="after")
     def capture_time(self):

@@ -14,7 +14,7 @@ from . import models as m
 from . import photo_dates
 from .coordinates import convert_point
 from .production import effective_links
-from .repository import effective_photo, fail, serializable
+from .repository import FarmError, effective_photo, fail, serializable
 
 MAX_BYTES = 20_000_000
 TYPED_UPLOAD_PURPOSES = {"POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "REPORT_STANDARD_SOURCE"}
@@ -584,6 +584,24 @@ def assign(
     return result
 
 
+def _assign_chosen_pond(tx, photo, unit_id, revision_id):
+    """拍照时选定的塘：唯一轮次时归到该轮，否则仅归塘；无法确定时返回 None 交给自动匹配。"""
+    tx.resource("unit", unit_id)
+    when = photo["capture_at"]
+    reliable = when and photo.get("time_source") in {"DEVICE", "EXIF", "USER_REPORTED"}
+    cycles = cycles_at(tx, unit_id, when) if reliable else []
+    try:
+        if len(cycles) == 1 and cycles[0]["state"] not in {"CONFLICT", "VOIDED"}:
+            return assign(tx, photo, manual=True, unit_id=unit_id, cycle_id=cycles[0]["cycle_id"],
+                          revision_id=revision_id, reason="拍照时选定塘", capture_date_cause="CREATE")
+        if not cycles:
+            return assign(tx, photo, manual=True, unit_id=unit_id, revision_id=revision_id,
+                          reason="拍照时选定塘", capture_date_cause="CREATE")
+    except FarmError:
+        return None
+    return None
+
+
 def create_photo(tx, body: m.PhotoCreate):
     def apply():
         asset = asset_access(tx, body.asset_id)
@@ -599,7 +617,7 @@ def create_photo(tx, body: m.PhotoCreate):
                 "organization_id": tx.org,
                 "asset_id": body.asset_id,
                 "record_id": record_id,
-                **body.model_dump(exclude={"client_command_id", "asset_id", "category_code", "note"}),
+                **body.model_dump(exclude={"client_command_id", "asset_id", "category_code", "note", "unit_id"}),
             },
         )
         tx.insert(
@@ -615,7 +633,11 @@ def create_photo(tx, body: m.PhotoCreate):
             },
         )
         response = tx.finish(record_id, revision)
-        assignment = assign(tx, photo, capture_date_cause="CREATE")
+        assignment = (
+            _assign_chosen_pond(tx, photo, body.unit_id, revision["revision_id"])
+            if body.unit_id
+            else None
+        ) or assign(tx, photo, capture_date_cause="CREATE")
         response.update(
             photo_id=photo["photo_id"],
             assignment_state=assignment["state"],

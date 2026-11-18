@@ -157,3 +157,47 @@ def test_timeline_pending_flag_clears_after_confirm(clients):
 def test_review_days_hidden_from_non_reviewers(clients):
     response = clients["farmer"].get(ORG_PATH + "/pond-board/review-days", params={"until": DAY})
     assert response.status_code == 403
+
+
+def png():
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), "green").save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_photo_taken_from_pond_card_goes_to_that_pond_and_cycle(clients):
+    from test_farm_postgres import upload
+
+    u = unit(clients)
+    s = post(
+        clients["farmer"], "/production/events",
+        command(event_type="STOCK", occurred_at=DAY + "T08:00:00+08:00", unit_id=u, species_id=I["species_id"], count="10"),
+    )
+    asset = upload(clients["farmer"], png())
+    photo = post(
+        clients["farmer"], "/photos",
+        command(asset_id=asset, capture_kind="CAMERA", capture_at=DAY + "T09:00:00+08:00", time_source="DEVICE", unit_id=u),
+    )
+    assert photo["assignment_state"] == "UNIT_CYCLE"
+    detail = clients["farmer"].get(ORG_PATH + f"/photos/{photo['photo_id']}").json()["data"]
+    assert detail["unit_id"] == u and detail["cycle_id"] == s["cycle_id"] and detail["method"] == "MANUAL"
+
+
+def test_photo_with_pond_but_unknown_time_is_pond_only_and_without_pond_stays_automatic(clients):
+    from test_farm_postgres import upload
+
+    u = unit(clients)
+    pond_only = post(
+        clients["farmer"], "/photos",
+        command(asset_id=upload(clients["farmer"], png()), capture_kind="ALBUM", unit_id=u),
+    )
+    assert pond_only["assignment_state"] == "UNIT_ONLY"
+    automatic = post(
+        clients["farmer"], "/photos",
+        command(asset_id=upload(clients["farmer"], png()), capture_kind="ALBUM"),
+    )
+    assert automatic["assignment_state"] == "UNASSIGNED"
