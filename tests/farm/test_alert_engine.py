@@ -183,14 +183,25 @@ def test_flapping_reading_does_not_reopen():
 
 
 def test_flapping_between_warning_and_critical_still_escalates():
-    # 严重/预警来回跳（严重线附近抖动）不能让升级永远等不到。
-    # 开启前严重计时不跨越预警读数（计时状态表只有一列可放严重起点），开启后的严重计时按恢复窗口去抖：
-    # 第 5 分钟开预警；严重从第 6 分钟起算，中间 1 分钟的预警读数不打断，
-    # 第 12 分钟（满 5 分钟后的首个严重读数）升级。
+    # 严重/预警来回跳（严重线附近抖动）：严重计时按恢复窗口去抖，满 5 分钟直接开严重，不先开预警再升级。
     state, log = feed(OXYGEN, [(m, "2.9" if m % 2 == 0 else "3.1") for m in range(20)])
-    assert kinds(log, "OPEN") == [(5, ("OPEN", "WARNING"))]
-    assert kinds(log, "ESCALATE") == [(12, ("ESCALATE", "CRITICAL"))]
+    assert log == [(5, ("OPEN", "CRITICAL"))]
     assert state["active"] == "CRITICAL"
+
+
+def test_single_critical_blip_does_not_double_notify():
+    # 一直严重、中间一条预警读数：仍在第 5 分钟直接开严重（只通知一次）。
+    state, log = feed(OXYGEN, [(m, "2.5" if m != 3 else "3.2") for m in range(15)])
+    assert log == [(5, ("OPEN", "CRITICAL"))]
+
+
+def test_old_critical_spike_does_not_escalate_later_spike_immediately():
+    # 开预警后第 6 分钟一条严重，随后一小时在预警/正常间来回跳，第 70 分钟再来一条严重：不能立刻升级。
+    series = [(m, "3.5") for m in range(6)] + [(6, "2.9")]
+    series += [(m, "3.9" if m % 2 else "4.1") for m in range(7, 70)] + [(70, "2.9"), (71, "3.9")]
+    state, log = feed(OXYGEN, series)
+    assert log == [(5, ("OPEN", "WARNING"))]
+    assert state["active"] == "WARNING"
 
 
 def test_critical_timer_after_open_resets_only_after_recovery_window_below_critical():
@@ -291,3 +302,33 @@ def test_pick_prefers_newest_trusted_then_worst():
     assert picked["value_text"] == "2.5"
     assert e._pick(OXYGEN, [newer_bad]) is newer_bad
     assert e._pick(OXYGEN, []) is None
+
+
+def test_recovery_needs_no_gap_longer_than_stale_window():
+    state, _ = feed(OXYGEN, [(m, "3.5") for m in range(6)])
+    # 7 分钟正常一条，然后 43 分钟没有读数，第 50 分钟正常：中间断档不算“持续正常”，从 50 重新计时。
+    state, log = feed(OXYGEN, [(7, "4.5"), (50, "4.5"), (51, "4.5"), (52, "4.5")], state)
+    assert log == []
+    state, log = feed(OXYGEN, [(53, "4.5")], state)
+    assert log == [(53, ("RECOVER", ""))]
+
+
+def test_state_has_four_timers():
+    state, _ = feed(OXYGEN, [(0, "2.5"), (1, "3.5")])
+    assert state["breach_since"] == T0 and state["crit_since"] == T0
+    assert state["noncrit_since"] == T0 + timedelta(minutes=1) and state["normal_since"] is None
+    assert state["breach_level"] == "WARNING"
+
+
+def test_latest_readings_chunks_codes_by_twelve():
+    calls = []
+
+    class FakeTx:
+        def one(self, sql, params):
+            calls.append(params[1])
+            return {"facts": {"readings": [{"metric_code": c} for c in params[1]]}}
+
+    codes = list(range(41200, 41225))
+    out = e._latest_readings(FakeTx(), ["u"], codes)
+    assert [len(c) for c in calls] == [12, 12, 1]
+    assert [r["metric_code"] for r in out] == codes

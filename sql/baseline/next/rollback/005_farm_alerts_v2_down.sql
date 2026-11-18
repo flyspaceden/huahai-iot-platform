@@ -5,7 +5,7 @@ DROP FUNCTION IF EXISTS farm.alert_seed_defaults(uuid);
 DROP TABLE IF EXISTS farm.alert_deliveries;
 DROP TABLE IF EXISTS farm.alert_logs;
 DROP TABLE IF EXISTS farm.alerts;
-DROP TABLE IF EXISTS farm.alert_evaluation_state;
+DROP TABLE IF EXISTS farm.alert_evaluation_state;  -- 含 crit_since / noncrit_since
 DROP TABLE IF EXISTS farm.alert_channel_bindings;
 DROP TABLE IF EXISTS farm.alert_recipients;
 DROP TABLE IF EXISTS farm.alert_items;

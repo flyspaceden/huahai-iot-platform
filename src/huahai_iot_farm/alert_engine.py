@@ -11,12 +11,23 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.types.json import Jsonb
+
+from .repository import FarmError
+
+LOGGER = logging.getLogger(__name__)
+# 这些错误要让外层整轮重试，不能被单塘保存点吞掉。
+RETRY_ERRORS = (
+    psycopg.errors.SerializationFailure,
+    psycopg.errors.DeadlockDetected,
+    psycopg.OperationalError,
+)
 
 NORMAL, WARNING, CRITICAL = "NORMAL", "WARNING", "CRITICAL"
 # 读数（或盒子数据）超过这么久没更新，就算“数据中断”。
@@ -136,14 +147,12 @@ def reading_notes(reading):
     return [] if (reading or {}).get("calibration_state") in CALIBRATED else [UNCALIBRATED_NOTE]
 
 
+TIMERS = ("breach_since", "normal_since", "crit_since", "noncrit_since", "last_observed_at")
+STATE_KEYS = ("breach_level", *TIMERS)
+
+
 def _blank_state():
-    return {
-        "breach_level": "NONE",
-        "breach_since": None,
-        "normal_since": None,
-        "last_observed_at": None,
-        "active": None,
-    }
+    return {"breach_level": "NONE", **{key: None for key in TIMERS}, "active": None}
 
 
 def step(item, state, reading, now):
@@ -154,17 +163,16 @@ def step(item, state, reading, now):
     状态（与 farm.alert_evaluation_state 同名列，另加 active = 当前进行中预警的等级或 None）：
     - breach_level：最近一条可信读数的等级（NONE / WARNING / CRITICAL）。
     - last_observed_at：最近一条已处理的可信读数时间；不比它新的读数一律不推进。
-    - breach_since：未开预警时 = 越过预警线的起点；已开“预警”级时 = 越过严重线的起点（用于升级）。
-    - normal_since：最近读数正常时 = 回到线内的起点（恢复、以及中断越线计时都用它）；
-      未开预警且最近读数严重时 = 越过严重线的起点；已开预警级、最近读数为预警且仍在严重计时中时 =
-      不在严重线下的起点。表里只有这几列，所以按“当前所处阶段”复用，阶段由 active 与 breach_level 决定。
+    - breach_since / normal_since：越过预警线的起点 / 回到预警线内的起点。
+    - crit_since / noncrit_since：越过严重线的起点 / 离开严重线的起点。
 
-    去抖：越线计时只有在回到线内持续满恢复窗口后才清零（偶发一两条正常读数不打断），
-    开预警后的严重计时同理；所以读数时好时坏只会开一次、不会反复恢复。
+    去抖：越线计时只有回到线内持续满恢复窗口 R 才清零；严重计时只有离开严重线持续满 R 才清零。
+    所以偶发的一两条正常（或预警）读数不打断计时，读数时好时坏只开一次、不反复恢复。
+    恢复需回到线内持续满 R，且期间不能有超过 30 分钟的断档（断档后重新计时）。
     """
     now = _now(now)
     s = {**_blank_state(), **(state or {})}
-    for key in ("breach_since", "normal_since", "last_observed_at"):
+    for key in TIMERS:
         s[key] = instant(s[key])
     observed = instant((reading or {}).get("observed_at"))
     if reading is None or observed is None:
@@ -183,55 +191,45 @@ def step(item, state, reading, now):
     actions = []
     level = level_of(item, value)
     sustain, recover = timedelta(minutes=int(item["sustain_minutes"])), recovery_window(item)
-    previous, active = s["breach_level"], s["active"]
+    if last is not None and observed - last > STALE_AFTER:
+        s["normal_since"] = None  # 断档太久：之前的“已正常多久”不算数
     s["last_observed_at"] = observed
-
-    def normal_start():
-        return s["normal_since"] if previous == "NONE" and s["normal_since"] else observed
-
-    if active is None:
-        if level == NORMAL:
-            s["normal_since"] = normal_start()
-            if s["breach_since"] and observed - s["normal_since"] >= recover:
-                s["breach_since"] = None
-        else:
-            s["breach_since"] = s["breach_since"] or observed
-            crit_since = None
-            if level == CRITICAL:
-                crit_since = s["normal_since"] if previous == CRITICAL and s["normal_since"] else observed
-            s["normal_since"] = crit_since
-            if observed - s["breach_since"] >= sustain:
-                if crit_since is not None and observed - crit_since >= sustain:
-                    actions.append(("OPEN", CRITICAL))
-                    s.update(active=CRITICAL, breach_since=None, normal_since=None)
-                else:
-                    actions.append(("OPEN", WARNING))
-                    # 已开预警级：breach_since 改记严重计时起点。
-                    s.update(active=WARNING, breach_since=crit_since, normal_since=None)
+    # 1、2：四个计时起点。
+    if level == NORMAL:
+        s["normal_since"] = s["normal_since"] or observed
     else:
-        if level == NORMAL:
-            s["normal_since"] = normal_start()
-            if observed - s["normal_since"] >= recover:
-                actions.append(("RECOVER", ""))
-                s.update(active=None, breach_since=None)
-        elif active == WARNING and level == CRITICAL:
-            s["breach_since"] = s["breach_since"] or observed
-            s["normal_since"] = None
-            if observed - s["breach_since"] >= sustain:
-                actions.append(("ESCALATE", CRITICAL))
-                s.update(active=CRITICAL, breach_since=None)
-        elif active == WARNING and level == WARNING and s["breach_since"]:
-            # 严重计时中出现预警读数：记“不在严重线下”的起点，满恢复窗口才清零严重计时。
-            below = observed if previous == CRITICAL or not s["normal_since"] else s["normal_since"]
-            if observed - below >= recover:
-                s.update(breach_since=None, normal_since=None)
-            else:
-                s["normal_since"] = below
-        else:
-            # 严重级遇到预警读数：不降级；预警级遇到预警读数：保持。
-            s.update(normal_since=None)
-            if active == CRITICAL:
-                s["breach_since"] = None
+        s["breach_since"] = s["breach_since"] or observed
+        s["normal_since"] = None
+    if level == CRITICAL:
+        s["crit_since"] = s["crit_since"] or observed
+        s["noncrit_since"] = None
+    else:
+        s["noncrit_since"] = s["noncrit_since"] or observed
+    # 3：去抖清零。
+    if s["normal_since"] and observed - s["normal_since"] >= recover:
+        s.update(breach_since=None, crit_since=None)
+    if s["noncrit_since"] and observed - s["noncrit_since"] >= recover:
+        s["crit_since"] = None
+    crit_held = s["crit_since"] is not None and observed - s["crit_since"] >= sustain
+    active = s["active"]
+    if active is None:
+        # 4：未开预警，读数越线时判断开哪一级。
+        if level != NORMAL:
+            if crit_held:
+                actions.append(("OPEN", CRITICAL))
+                s["active"] = CRITICAL
+            elif s["breach_since"] and observed - s["breach_since"] >= sustain:
+                actions.append(("OPEN", WARNING))
+                s["active"] = WARNING
+    elif level == NORMAL:
+        # 6：任何进行中的预警，回到线内满 R 恢复。
+        if observed - s["normal_since"] >= recover:
+            actions.append(("RECOVER", ""))
+            s.update(active=None, breach_since=None, crit_since=None, noncrit_since=None)
+    elif active == WARNING and crit_held:
+        # 5：预警级就地升级；7：严重级不降级（无动作）。
+        actions.append(("ESCALATE", CRITICAL))
+        s["active"] = CRITICAL
     s["breach_level"] = "NONE" if level == NORMAL else level
     if now - observed >= STALE_AFTER:
         actions.append(("STALE", ""))
@@ -241,13 +239,19 @@ def step(item, state, reading, now):
 # ---------------------------------------------------------------- 数据库编排
 
 
+CODES_PER_CALL = 12  # 读数 RPC 每次最多带 12 个指标
+
+
 def _latest_readings(tx, unit_ids, codes):
     """复用现有塘读数 RPC（含公司 / 塘归属校验），返回 readings 列表。测试可替换本函数。"""
-    facts = tx.one(
-        "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
-        ([str(u) for u in unit_ids], list(codes)),
-    )["facts"]
-    return facts.get("readings") or []
+    codes, readings = list(codes), []
+    for start in range(0, len(codes), CODES_PER_CALL):
+        facts = tx.one(
+            "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
+            ([str(u) for u in unit_ids], codes[start : start + CODES_PER_CALL]),
+        )["facts"]
+        readings.extend(facts.get("readings") or [])
+    return readings
 
 
 def _device_last_data(tx, gateway_ids):
@@ -357,37 +361,32 @@ def _close_rule_changed(tx, alert, now, reason):
 
 
 def _save_state(tx, unit_id, code, before, after):
-    keys = ("breach_level", "breach_since", "normal_since", "last_observed_at")
-    if before is not None and all(before.get(k) == after.get(k) for k in keys):
+    if before is not None and all(before.get(k) == after.get(k) for k in STATE_KEYS):
         return
     tx.execute(
         """INSERT INTO farm.alert_evaluation_state
-        (organization_id,unit_id,metric_code,breach_level,breach_since,normal_since,last_observed_at,updated_at)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,clock_timestamp())
+        (organization_id,unit_id,metric_code,breach_level,breach_since,normal_since,crit_since,noncrit_since,
+        last_observed_at,updated_at)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp())
         ON CONFLICT(organization_id,unit_id,metric_code) DO UPDATE SET breach_level=excluded.breach_level,
-        breach_since=excluded.breach_since,normal_since=excluded.normal_since,
-        last_observed_at=excluded.last_observed_at,updated_at=excluded.updated_at""",
-        (
-            tx.org,
-            unit_id,
-            code,
-            after["breach_level"],
-            after["breach_since"],
-            after["normal_since"],
-            after["last_observed_at"],
-        ),
+        breach_since=excluded.breach_since,normal_since=excluded.normal_since,crit_since=excluded.crit_since,
+        noncrit_since=excluded.noncrit_since,last_observed_at=excluded.last_observed_at,
+        updated_at=excluded.updated_at""",
+        (tx.org, unit_id, code, *(after[k] for k in STATE_KEYS)),
     )
 
 
 def _data_interrupted(tx, alert, last_observed, timezone, now):
     """进行中的水质预警读数中断：不关闭，只在处理记录里附注一次“数据中断，最后读数 hh:mm”。"""
     stamp = _iso(last_observed)
-    exists = tx.one(
-        """SELECT 1 AS found FROM farm.alert_logs WHERE organization_id=%s AND alert_id=%s AND kind='NOTE'
-        AND payload->>'reason'='DATA_INTERRUPTED' AND payload->>'last_observed_at' IS NOT DISTINCT FROM %s""",
-        (tx.org, alert["alert_id"], stamp),
+    # 一次中断只附注一次：最近一条中断附注之后没有采集时间更晚的读数，就还是同一次中断
+    # （断档期间补传的旧读数不算恢复）。
+    previous = tx.one(
+        """SELECT at FROM farm.alert_logs WHERE organization_id=%s AND alert_id=%s AND kind='NOTE'
+        AND payload->>'reason'='DATA_INTERRUPTED' ORDER BY at DESC LIMIT 1""",
+        (tx.org, alert["alert_id"]),
     )
-    if exists:
+    if previous and (last_observed is None or instant(last_observed) <= instant(previous["at"])):
         return
     clock = _clock_text(last_observed, timezone)
     text = f"数据中断，最后读数 {clock}" if clock else "数据中断"
@@ -407,7 +406,7 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
     reading = _pick(item, mine)
     state = None
     if prior is not None:
-        state = {k: prior[k] for k in ("breach_level", "breach_since", "normal_since", "last_observed_at")}
+        state = {k: prior[k] for k in STATE_KEYS}
     state_in = {**(state or _blank_state()), "active": alert["severity"] if alert else None}
     after, actions = step(item, state_in, reading, now)
     value = numeric((reading or {}).get("value_text"))
@@ -526,8 +525,58 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
     _save_state(tx, unit["unit_id"], code, state, after)
 
 
+def _evaluate_unit(tx, unit, now, counts):
+    """评价一口塘；返回本塘读数（供找盒子用）和开始盯这口塘的时间，没有开启的提醒项返回 None。"""
+    unit_id = unit["unit_id"]
+    items = {
+        r["metric_code"]: r
+        for r in tx.all(
+            "SELECT * FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (tx.org, unit_id)
+        )
+    }
+    active = {
+        r["metric_code"]: r
+        for r in tx.all(
+            """SELECT * FROM farm.alerts WHERE organization_id=%s AND unit_id=%s AND kind='WATER'
+            AND condition='ACTIVE' FOR UPDATE""",
+            (tx.org, unit_id),
+        )
+    }
+    states = {
+        r["metric_code"]: r
+        for r in tx.all(
+            "SELECT * FROM farm.alert_evaluation_state WHERE organization_id=%s AND unit_id=%s",
+            (tx.org, unit_id),
+        )
+    }
+    enabled = {code: item for code, item in items.items() if item["enabled"]}
+    for code, alert in active.items():
+        if code not in enabled:
+            _close_rule_changed(tx, alert, now, "ITEM_DISABLED" if code in items else "ITEM_DELETED")
+    stale_codes = [code for code in states if code not in enabled]
+    if stale_codes:
+        # 停用 / 删除后计时清零，重新开启时从头算。
+        tx.execute(
+            """DELETE FROM farm.alert_evaluation_state WHERE organization_id=%s AND unit_id=%s
+            AND metric_code=ANY(%s::int[])""",
+            (tx.org, unit_id, stale_codes),
+        )
+    if not enabled:
+        return None
+    readings = [
+        r for r in _latest_readings(tx, [unit_id], sorted(enabled)) if str(r.get("unit_id")) == str(unit_id)
+    ]
+    for code in sorted(enabled):
+        _evaluate_item(tx, unit, enabled[code], readings, active.get(code), states.get(code), now, counts)
+    watched_since = min(instant(i["updated_at"]) or instant(i["created_at"]) for i in enabled.values())
+    return readings, watched_since
+
+
 def evaluate(tx, *, now=None):
-    """一轮评价（一个公司一个事务）。返回本轮计数。"""
+    """一轮评价（一个公司一个事务）。返回本轮计数。
+
+    每口塘在自己的保存点里评价：某口塘读数出错只跳过这口塘（计入 failed_units），不拖垮整个公司这一轮。
+    """
     tx.require("iot.alerts.read")
     tx.require("iot.telemetry.read")
     now = _now(now)
@@ -538,6 +587,7 @@ def evaluate(tx, *, now=None):
         "recovered": 0,
         "device_opened": 0,
         "device_recovered": 0,
+        "failed_units": 0,
     }
     scope, params = tx.scope_sql("unit", "u")
     units = tx.all(
@@ -554,70 +604,49 @@ def evaluate(tx, *, now=None):
         ORDER BY u.unit_id""",
         [tx.org, *params],
     )
-    gateways = {}  # gateway_id -> {"units": set, "station_id"}
-    enabled_units, paused_units = set(), set()
+    gateways = {}  # gateway_id -> {"units": {unit_id: station_id}, "watched_since": 最早开始盯的时间}
+    enabled_units, untouched_units = set(), set()
     for unit in units:
+        unit_id = str(unit["unit_id"])
         if not unit["live"]:
-            paused_units.add(str(unit["unit_id"]))
+            untouched_units.add(unit_id)
             continue  # 停用的塘 / 基地不评价，进行中的预警（含盒子离线）保持原样
-        unit_id = unit["unit_id"]
         _lock(tx, f"alert-evaluate:{tx.org}:{unit_id}")
-        items = {
-            r["metric_code"]: r
-            for r in tx.all(
-                "SELECT * FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (tx.org, unit_id)
-            )
-        }
-        active = {
-            r["metric_code"]: r
-            for r in tx.all(
-                """SELECT * FROM farm.alerts WHERE organization_id=%s AND unit_id=%s AND kind='WATER'
-            AND condition='ACTIVE' FOR UPDATE""",
-                (tx.org, unit_id),
-            )
-        }
-        states = {
-            r["metric_code"]: r
-            for r in tx.all(
-                "SELECT * FROM farm.alert_evaluation_state WHERE organization_id=%s AND unit_id=%s",
-                (tx.org, unit_id),
-            )
-        }
-        enabled = {code: item for code, item in items.items() if item["enabled"]}
-        for code, alert in active.items():
-            if code not in enabled:
-                _close_rule_changed(tx, alert, now, "ITEM_DISABLED" if code in items else "ITEM_DELETED")
-        stale_codes = [code for code in states if code not in enabled]
-        if stale_codes:
-            # 停用 / 删除后计时清零，重新开启时从头算。
-            tx.execute(
-                """DELETE FROM farm.alert_evaluation_state WHERE organization_id=%s AND unit_id=%s
-                AND metric_code=ANY(%s::int[])""",
-                (tx.org, unit_id, stale_codes),
-            )
-        if not enabled:
+        local = dict.fromkeys(counts, 0)
+        try:
+            with tx.connection.transaction():
+                result = _evaluate_unit(tx, unit, now, local)
+        except RETRY_ERRORS:
+            raise
+        except (psycopg.Error, FarmError):
+            LOGGER.warning("预警评价跳过一口塘 organization=%s unit=%s", tx.org, unit_id, exc_info=True)
+            counts["failed_units"] += 1
+            untouched_units.add(unit_id)
             continue
+        for key, value in local.items():
+            counts[key] += value
+        if result is None:
+            continue
+        readings, watched_since = result
         counts["units"] += 1
-        enabled_units.add(str(unit_id))
-        readings = [
-            r
-            for r in _latest_readings(tx, [unit_id], sorted(enabled))
-            if str(r.get("unit_id")) == str(unit_id)
-        ]
+        enabled_units.add(unit_id)
         for r in readings:
             if r.get("gateway_id"):
                 entry = gateways.setdefault(
-                    str(r["gateway_id"]), {"units": set(), "station_id": unit["station_id"]}
+                    str(r["gateway_id"]), {"units": {}, "watched_since": watched_since}
                 )
-                entry["units"].add(str(unit_id))
-        for code in sorted(enabled):
-            _evaluate_item(tx, unit, enabled[code], readings, active.get(code), states.get(code), now, counts)
-    _evaluate_devices(tx, gateways, enabled_units, paused_units, scope, params, now, counts)
+                entry["units"][unit_id] = unit["station_id"]
+                entry["watched_since"] = min(entry["watched_since"], watched_since)
+    _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts)
     return counts
 
 
-def _evaluate_devices(tx, gateways, enabled_units, paused_units, scope, params, now, counts):
-    """盒子离线预警：只看“下面有已开启提醒项的塘”的盒子，每个盒子同时只有一条。"""
+def _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts):
+    """盒子离线预警：只看“下面有已开启提醒项的塘”的盒子，每个盒子同时只有一条。
+
+    开：最后一条数据（从未有数据时用最后上线时间）与“开始盯这些塘的时间”取较晚者，距今满 30 分钟。
+    恢复：必须真的收到 30 分钟内的新数据。
+    """
     existing = {
         str(r["gateway_id"]): r
         for r in tx.all(
@@ -638,10 +667,10 @@ def _evaluate_devices(tx, gateways, enabled_units, paused_units, scope, params, 
         )
         seen = last.get(gateway_id) or {}
         observed = instant(seen.get("last_observed_at"))
-        offline = observed is None or now - observed >= DEVICE_OFFLINE_AFTER
+        fresh = observed is not None and now - observed < DEVICE_OFFLINE_AFTER
         served = gateways.get(gateway_id)
         if served is None:
-            if alert is None or str(alert["unit_id"]) in paused_units:
+            if alert is None or str(alert["unit_id"]) in untouched_units:
                 continue
             if str(alert["unit_id"]) not in enabled_units:
                 # 盒子所在塘的提醒全部停用 / 删除：这条离线预警没有意义了。
@@ -653,14 +682,27 @@ def _evaluate_devices(tx, gateways, enabled_units, paused_units, scope, params, 
             "last_observed_at": _iso(observed),
             "last_seen_at": _iso(seen.get("last_seen_at")),
         }
-        if offline and alert is None and served is not None:
+        if alert is not None and served is not None and str(alert["unit_id"]) not in served["units"]:
+            # 原塘不再由这个盒子服务（停用提醒或盒子搬塘）：改挂到它现在服务的塘，接收人和权限跟着走。
+            unit_id = sorted(served["units"])[0]
+            alert = tx.one(
+                """UPDATE farm.alerts SET unit_id=%s,station_id=%s WHERE organization_id=%s AND alert_id=%s
+                RETURNING *""",
+                (unit_id, served["units"][unit_id], tx.org, alert["alert_id"]),
+            )
+        if alert is None and served is not None and not fresh:
+            reference = [
+                x for x in (observed or instant(seen.get("last_seen_at")), served["watched_since"]) if x
+            ]
+            if reference and now - max(reference) < DEVICE_OFFLINE_AFTER:
+                continue
             unit_ids = sorted(served["units"])
             row, created = _insert_alert(
                 tx,
                 {
                     "organization_id": tx.org,
                     "unit_id": unit_ids[0],
-                    "station_id": served["station_id"],
+                    "station_id": served["units"][unit_ids[0]],
                     "kind": "DEVICE",
                     "severity": WARNING,
                     "threshold_text": DEVICE_THRESHOLD_TEXT,
@@ -682,7 +724,7 @@ def _evaluate_devices(tx, gateways, enabled_units, paused_units, scope, params, 
                         "threshold_text": DEVICE_THRESHOLD_TEXT,
                     },
                 )
-        elif not offline and alert is not None:
+        elif fresh and alert is not None:
             tx.execute(
                 """UPDATE farm.alerts SET condition='RECOVERED',recovered_at=%s,revision=revision+1
                 WHERE organization_id=%s AND alert_id=%s AND condition='ACTIVE'""",

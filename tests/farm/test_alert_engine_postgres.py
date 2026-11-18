@@ -137,6 +137,7 @@ def test_evaluate_opens_and_logs(reads_scene):
         "recovered": 0,
         "device_opened": 0,
         "device_recovered": 0,
+        "failed_units": 0,
     }
     [alert] = alerts(c)
     assert alert["severity"] == "WARNING" and alert["condition"] == "ACTIVE" and alert["handling"] == "NONE"
@@ -158,8 +159,8 @@ def test_evaluate_opens_and_logs(reads_scene):
     evaluate(c, at + timedelta(minutes=1, seconds=10))
     [alert] = alerts(c)
     assert alert["last_value"] == "3.1" and alert["peak_value"] == "3.1" and alert["revision"] == 1
-    # 盒子 30 分钟没数据：开一条设备预警；水质预警保持进行中并附注“数据中断”。
-    later = at + timedelta(minutes=40)
+    # 盒子 30 分钟没数据（且提醒项开启也满 30 分钟）：开一条设备预警；水质预警保持进行中并附注“数据中断”。
+    later = at + timedelta(minutes=50)
     counts = evaluate(c, later)
     assert counts["device_opened"] == 1
     [device] = alerts(c, "DEVICE")
@@ -173,6 +174,10 @@ def test_evaluate_opens_and_logs(reads_scene):
     expected = (at + timedelta(minutes=1)).astimezone(e.ZoneInfo("Asia/Shanghai")).strftime("%H:%M")
     assert len(notes) == 1 and notes[0]["note"] == "数据中断，最后读数 " + expected
     evaluate(c, later + timedelta(minutes=1))
+    assert len([r for r in logs(c, water["alert_id"]) if r["kind"] == "NOTE"]) == 1
+    # 中断期间补传一条更早采集的旧读数：仍是同一次中断，不再附注。
+    store(c, at + timedelta(minutes=3), 3.3, metric_reference=GOOD)
+    evaluate(c, later + timedelta(minutes=1, seconds=30))
     assert len([r for r in logs(c, water["alert_id"]) if r["kind"] == "NOTE"]) == 1
     assert len(alerts(c, "DEVICE")) == 1
     # 数据回来：设备预警恢复。
@@ -289,9 +294,12 @@ def test_device_alert_one_per_gateway(reads_scene, monkeypatch):
         for code, v in [(41206, "6"), (41201, "25"), (41202, "7.5")]
     ]
     monkeypatch.setattr(e, "_latest_readings", lambda tx, units, codes: list(readings))
-    first = evaluate(c, now)
+    # 刚开启提醒、盒子从未发过数据：先等 30 分钟，不立刻报。
+    assert evaluate(c, now)["device_opened"] == 0
+    assert evaluate(c, now + timedelta(minutes=29))["device_opened"] == 0
+    first = evaluate(c, now + timedelta(minutes=31))
     assert first["device_opened"] == 1
-    second = evaluate(c, now + timedelta(minutes=1))
+    second = evaluate(c, now + timedelta(minutes=32))
     assert second["device_opened"] == 0
     [device] = alerts(c, "DEVICE")
     assert str(device["gateway_id"]) == gateway and device["condition"] == "ACTIVE"
@@ -299,11 +307,18 @@ def test_device_alert_one_per_gateway(reads_scene, monkeypatch):
     assert opened["kind"] == "OPENED" and opened["payload"]["unit_ids"] == [str(ua)]
     assert opened["payload"]["last_observed_at"] is None and opened["planned_at"] is None
     assert alerts(c) == []  # 读数正常，没有水质预警
+    # 改提醒线（updated_at 变新）不能让没数据的盒子“恢复”。
+    run_sql(
+        c,
+        "UPDATE farm.alert_items SET updated_at=%s WHERE organization_id=%s",
+        (now + timedelta(minutes=33), c.s.ids["org"]),
+    )
+    assert evaluate(c, now + timedelta(minutes=34))["device_recovered"] == 0
     # 盒子有了新数据 → 恢复；之后再断满 30 分钟是新的一条。
-    store(c, now + timedelta(minutes=2), 6.1, metric_reference=GOOD)
-    assert evaluate(c, now + timedelta(minutes=3))["device_recovered"] == 1
-    assert evaluate(c, now + timedelta(minutes=10))["device_opened"] == 0
-    assert evaluate(c, now + timedelta(minutes=33))["device_opened"] == 1
+    store(c, now + timedelta(minutes=35), 6.1, metric_reference=GOOD)
+    assert evaluate(c, now + timedelta(minutes=36))["device_recovered"] == 1
+    assert evaluate(c, now + timedelta(minutes=45))["device_opened"] == 0
+    assert evaluate(c, now + timedelta(minutes=66))["device_opened"] == 1
     assert [a["condition"] for a in alerts(c, "DEVICE")] == ["RECOVERED", "ACTIVE"]
 
 
@@ -311,9 +326,9 @@ def test_device_alert_only_for_enabled_ponds(collection_scene, monkeypatch):
     c = collection_scene
     ua, ub = c.s.ids["ua"], c.s.ids["ub"]
     g_a, g_b = c.gateways
-    now = datetime(2026, 11, 18, 5, 0, tzinfo=UTC)
     add_item(c, ua)
     add_item(c, ub)
+    now = datetime.now(UTC) + timedelta(minutes=31)  # 提醒开启已满 30 分钟
     run_sql(
         c,
         "UPDATE farm.alert_items SET enabled=false WHERE organization_id=%s AND unit_id=%s",
@@ -333,6 +348,65 @@ def test_device_alert_only_for_enabled_ponds(collection_scene, monkeypatch):
     [device] = alerts(c, "DEVICE")
     assert device["condition"] == "CLOSED" and device["closed_reason"] == "RULE_CHANGED"
     assert [r["kind"] for r in logs(c, device["alert_id"])] == ["OPENED", "RULE_CHANGED"]
+
+
+def test_device_alert_moves_to_pond_still_watched(collection_scene, monkeypatch):
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    gateway = c.gateways[0]
+    add_item(c, ua)
+    add_item(c, ub)
+    now = datetime.now(UTC) + timedelta(minutes=31)
+    feed = Feed(monkeypatch, device_fresh=False)
+    # 一个盒子同时服务两口塘。
+    feed.readings = {str(u): [synthetic(c, u, gateway, now, "6")] for u in (ua, ub)}
+    assert evaluate(c, now)["device_opened"] == 1
+    [device] = alerts(c, "DEVICE")
+    first_unit = device["unit_id"]
+    run_sql(
+        c,
+        "UPDATE farm.alert_items SET enabled=false WHERE organization_id=%s AND unit_id=%s",
+        (c.s.ids["org"], first_unit),
+    )
+    evaluate(c, now + timedelta(minutes=1))
+    [device] = alerts(c, "DEVICE")
+    other = ub if first_unit == ua else ua
+    assert device["condition"] == "ACTIVE" and device["unit_id"] == other
+    assert device["station_id"] == (c.s.ids["b"] if other == ub else c.s.ids["a"])
+
+
+def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeypatch):
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    gateway = c.gateways[0]
+    add_item(c, ua)
+    add_item(c, ub)
+    start = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    good = e._latest_readings
+
+    def latest(tx, units, codes):
+        if str(units[0]) == str(ua):
+            tx.execute("SELECT 1/0")  # 这口塘的读数查询在库里出错
+        return [synthetic(c, u, gateway, latest.at, "3.5") for u in units]
+
+    monkeypatch.setattr(e, "_latest_readings", latest)
+    monkeypatch.setattr(
+        e,
+        "_device_last_data",
+        lambda tx, ids: {
+            str(g): {"gateway_id": str(g), "last_seen_at": latest.at, "last_observed_at": latest.at}
+            for g in ids
+        },
+    )
+    totals = []
+    for minute in range(6):
+        latest.at = start + timedelta(minutes=minute)
+        totals.append(evaluate(c, latest.at + timedelta(seconds=10)))
+    assert all(t["failed_units"] == 1 and t["units"] == 1 for t in totals)
+    assert sum(t["opened"] for t in totals) == 1
+    [alert] = alerts(c)
+    assert alert["unit_id"] == ub
+    assert good is not latest
 
 
 def test_production_record_does_not_close_alert(collection_scene, monkeypatch):
