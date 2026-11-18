@@ -37,7 +37,7 @@ function Local() {
   return <LocalShell page={page as AdminPage} title={titles[page]}>
     {page === 'security' && <AlertWorkspace alerts={alerts} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => undefined} />}
     {page === 'health' && <HealthPage health={health} />}
-    {page === 'recovery' && <RecoveryPage items={recovery} jobs={jobs} onDetail={setDetail} exportPanel={null} />}
+    {page === 'recovery' && <RecoveryPage items={recovery} jobs={jobs} roles={["PLATFORM_SUPER_ADMIN"]} onRefresh={() => undefined} onDetail={setDetail} />}
     {page === 'audit' && <AuditPage audit={audit} />}
     {/* 本机替身：正式后台用 App 内的证据抽屉显示同样的 facts */}
     {detail && <Drawer open title={detail.title} description={detail.subtitle} onClose={() => setDetail(null)}><dl>{detail.facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{detail.note && <p>{detail.note}</p>}</Drawer>}

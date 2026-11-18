@@ -1,6 +1,6 @@
 // 系统健康 / 备份恢复与外部对接 / 系统审计：清透数据版。
 // 行为与 App.tsx 中旧的 ListPage 写法逐项一致（搜索范围、每页 20 条、空状态文案、详情抽屉内容、导出任务读取）；
-// 只换标记与样式。导出任务面板（MutationPanel）仍由 App 传入，避免复制写操作逻辑。
+// 只换标记与样式。导出任务面板沿用共用的 MutationPanel（governanceShared），写操作逻辑不复制。
 import { useState, type ReactNode } from 'react'
 import { adminApi } from '../api'
 import Identifier from '../Identifier'
@@ -10,15 +10,12 @@ import { statusTone } from '../statusTone'
 import { sourceLabel, uiText } from '../uiText'
 import { uiError } from '../uiError'
 import type { AdminJob, AdminSnapshot } from '../types'
+import { MutationPanel, canRole, sourceSummary } from '../governanceShared'
 import './system-pages.css'
 
 export type SystemDetail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string }
 const PAGE_SIZE = 20
 
-const sourceSummary = (items: Array<{ source: string }>) => {
-  const sources = new Set(items.map(item => item.source))
-  return sources.size === 0 ? 'UNAVAILABLE' : sources.size === 1 ? [...sources][0] : 'MIXED'
-}
 function SourcePill({ source }: { source: string }) {
   const title = source === 'TEST_GENERATOR' ? '当前界面使用测试生成数据，并非现场设备接入' : source === 'ADMIN_MANAGED' ? '记录由管理后台建档，现场传感器数据尚未验收' : `数据来源：${sourceLabel(source)}`
   return <Pill tone="neutral" dot={false} title={title}>{sourceLabel(source)}</Pill>
@@ -79,7 +76,8 @@ export function AuditPage({ audit }: { audit: AdminSnapshot['audit'] }) {
     searchText={row => [row.at, uiText(row.action), row.actor, row.target, uiText(row.result), sourceLabel(row.source)].join(' ')} />
 }
 
-export function RecoveryPage({ items, jobs, onDetail, exportPanel }: { items: AdminSnapshot['recoveryIntegrations']; jobs: AdminJob[]; onDetail: (detail: SystemDetail) => void; exportPanel: ReactNode }) {
+export function RecoveryPage({ items, jobs, roles, onRefresh, onDetail }: { items: AdminSnapshot['recoveryIntegrations']; jobs: AdminJob[]; roles: string[]; onRefresh: () => void; onDetail: (detail: SystemDetail) => void }) {
+  const canExport = canRole(roles, ['PLATFORM_SUPER_ADMIN', 'AUDITOR'])
   type Row = AdminSnapshot['recoveryIntegrations'][number]
   const columns: TableColumn<Row>[] = [
     { key: 'type', title: '类型', minWidth: 200, render: item => <span className="sys-identified"><button type="button" className="sys-row-link" onClick={() => onDetail({ title: item.type, subtitle: item.id, facts: [['对象', item.target], ['状态', item.status], ['检查时间', item.checkedAt], ['来源', sourceLabel(item.source)]], note: '高风险流程：申请 → 隔离环境/恢复点证据 → 人工确认 → 管理服务 执行并审计。此页面没有恢复、导出密钥或连通生产设备的按钮。' })}><span>{item.type}</span><small title={String(item.id ?? '—')}>{abbreviateIdentifier(String(item.id ?? '—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id ?? '—')} /></span> },
@@ -102,7 +100,7 @@ export function RecoveryPage({ items, jobs, onDetail, exportPanel }: { items: Ad
   ]
   return <SystemList title="备份恢复与外部对接" source={sourceSummary(items)} intro="只读展示验证证据；导出只能创建候选任务，恢复、凭证轮换或外部连接仍须独立审批。" columns={columns} rows={items} rowKey={(row, index) => `${row.id}-${index}`}
     searchText={item => [item.type, item.id, item.target, uiText(item.status), item.checkedAt, sourceLabel(item.source)].join(' ')}>
-    <div className="sys-stack">{exportPanel}</div>
+    <section className="mutation-stack"><MutationPanel title="创建审计/确权证据导出任务" path="/audit-exports" fields={[{ name: 'export_kind', label: '导出类型', kind: 'select', required: true, options: ['AUDIT', 'CREDIT_EVIDENCE'] }, { name: 'organization_id', label: '组织 ID', required: true }, { name: 'station_id', label: '基地 ID' }, { name: 'time_from', label: '开始时间（带时区）', required: true, placeholder: '2026-09-01T00:00:00+00:00' }, { name: 'time_to', label: '结束时间（带时区）', required: true, placeholder: '2026-09-02T00:00:00+00:00' }]} highRisk impact="创建带范围和时间窗的候选导出任务" enabled={canExport} onSuccess={onRefresh} /></section>
     <section className="sys-stack" aria-labelledby="sys-jobs-title">
       <h2 id="sys-jobs-title" className="sys-section-title">导出任务状态</h2>
       <Table label="导出任务状态" columns={jobColumns} rows={jobs} rowKey={(job, index) => `${job.id}-${index}`} emptyText="暂无导出任务。" />

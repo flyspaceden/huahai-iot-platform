@@ -51,10 +51,13 @@ describe('备份恢复与外部对接', () => {
   const items: AdminSnapshot['recoveryIntegrations'] = [{ id: 'rec-1', type: '备份', target: '主库每日全量备份', status: '已验证', checkedAt: '2026-11-18 02:00', source: 'ADMIN_MANAGED' }]
   const jobs = [{ id: 'job-1', type: 'AUDIT', status: '待处理', createdAt: '2026-11-18 03:00', source: 'ADMIN_MANAGED' as const, version: 2 }]
 
-  it('点类型打开证据详情，导出面板由调用方提供', () => {
+  it('点类型打开证据详情；导出面板按角色显示', () => {
     const onDetail = vi.fn()
-    render(<RecoveryPage items={items} jobs={jobs} onDetail={onDetail} exportPanel={<p>导出面板</p>} />)
-    expect(screen.getByText('导出面板')).toBeInTheDocument()
+    const { unmount } = render(<RecoveryPage items={items} jobs={jobs} roles={['VIEWER']} onRefresh={vi.fn()} onDetail={vi.fn()} />)
+    expect(screen.queryByText('创建审计/确权证据导出任务')).not.toBeInTheDocument()
+    unmount()
+    render(<RecoveryPage items={items} jobs={jobs} roles={['AUDITOR']} onRefresh={vi.fn()} onDetail={onDetail} />)
+    expect(screen.getByText('创建审计/确权证据导出任务')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^备份/ }))
     expect(onDetail).toHaveBeenCalledWith(expect.objectContaining({ title: '备份', subtitle: 'rec-1', facts: [['对象', '主库每日全量备份'], ['状态', '已验证'], ['检查时间', '2026-11-18 02:00'], ['来源', expect.any(String)]] }))
   })
@@ -62,7 +65,7 @@ describe('备份恢复与外部对接', () => {
   it('任务详情读取服务端摘要；读取失败给出可读错误', async () => {
     const onDetail = vi.fn()
     read.mockResolvedValueOnce({ status: 'SUCCEEDED', input_hash: 'abc', version: 3 }).mockRejectedValueOnce(new Error('ADMIN_HTTP_403'))
-    render(<RecoveryPage items={items} jobs={jobs} onDetail={onDetail} exportPanel={null} />)
+    render(<RecoveryPage items={items} jobs={jobs} roles={['VIEWER']} onRefresh={vi.fn()} onDetail={onDetail} />)
     expect(screen.getByRole('heading', { name: '导出任务状态' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
     await waitFor(() => expect(onDetail).toHaveBeenCalledWith(expect.objectContaining({ title: '任务详情', subtitle: 'job-1', facts: expect.arrayContaining([['输入哈希', 'abc'], ['版本', '3']]) })))
