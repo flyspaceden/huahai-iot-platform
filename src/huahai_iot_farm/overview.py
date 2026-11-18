@@ -469,7 +469,9 @@ def _production(tx, unit_ids, day, group_id=None):
  WHERE l.organization_id=%s AND l.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
  AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
  AND (%s::uuid IS NULL OR ({event_group})=%s)),
- feeds AS (SELECT c.unit_id,sum(u.quantity_kg) kg,count(DISTINCT e.revision_id) feed_event_count FROM farm.material_uses u
+ feeds AS (SELECT c.unit_id,sum(u.quantity_kg) kg,count(DISTINCT e.revision_id) feed_event_count FROM
+ (SELECT revision_id,quantity_kg FROM farm.material_uses UNION ALL
+  SELECT revision_id,quantity_kg FROM farm.feed_record_lines) u
  JOIN farm.production_events e USING(revision_id) JOIN farm.unit_cycles c ON c.cycle_id=e.primary_cycle_id
  JOIN farm.business_records b ON b.current_revision_id=e.revision_id
  JOIN farm.record_revisions r ON r.revision_id=e.revision_id

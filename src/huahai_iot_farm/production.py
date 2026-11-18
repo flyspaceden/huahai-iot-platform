@@ -600,6 +600,7 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
             from .warehouse import add_uses
 
             add_uses(tx, body, primary, revision)
+            add_feed_items(tx, body, revision)
     for b in effective_links(tx, primary["cycle_id"]) if primary["cycle_id"] else []:
         affected.add(b["batch_id"])
     for position, asset in enumerate(body.attachments):
@@ -669,6 +670,31 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
     if body.event_type in {"STOCK", "SUPPLEMENT"}:
         response["batch_id"] = batch_id
     return response
+
+
+def add_feed_items(tx, body, revision):
+    """先记后核销：只存饲料与公斤；选了饲料产品时名称以产品为准。"""
+    for position, item in enumerate(body.feed_items):
+        name = item.feed_name
+        if item.product_id:
+            product = tx.one(
+                "SELECT name,brand FROM farm.feed_products WHERE organization_id=%s AND product_id=%s",
+                (tx.org, item.product_id),
+            )
+            if not product:
+                fail("VALIDATION_FAILED", "所选饲料不存在或不属于本公司", 422)
+            name = name or " ".join(part for part in (product["brand"], product["name"]) if part)[:100]
+        tx.insert(
+            "feed_record_lines",
+            {
+                "revision_id": revision["revision_id"],
+                "line_no": position,
+                "organization_id": tx.org,
+                "product_id": item.product_id,
+                "feed_name": name,
+                "quantity_kg": Decimal(item.quantity_kg),
+            },
+        )
 
 
 def assert_asset(tx, asset_id):
@@ -1044,6 +1070,11 @@ def append_attachments(tx, old, asset_ids, reason):
         )
     for use in tx.all("SELECT * FROM farm.material_uses WHERE revision_id=%s", (old["current_revision_id"],)):
         tx.insert("material_uses", {**use, "revision_id": rid, "feeding_event_revision_id": rid})
+    if old["record_kind"] == "FEED":
+        for item in tx.all(
+            "SELECT * FROM farm.feed_record_lines WHERE revision_id=%s", (old["current_revision_id"],)
+        ):
+            tx.insert("feed_record_lines", {**item, "revision_id": rid})
     assets = [
         a["asset_id"]
         for a in tx.all(

@@ -194,7 +194,9 @@ r.record_id,r.revision_id,r.occurred_at,r.received_at,r.business_date,r.review_r
         FROM farm.production_record_locations l
         WHERE l.revision_id=r.revision_id AND l.unit_id=ANY(%s::uuid[])),'[]') AS lines,
         coalesce((SELECT jsonb_agg(to_jsonb(m)) FROM farm.material_uses m
-        WHERE m.feeding_event_revision_id=r.revision_id),'[]') AS feeds
+        WHERE m.feeding_event_revision_id=r.revision_id),'[]')
+        || coalesce((SELECT jsonb_agg(to_jsonb(f)||jsonb_build_object('unreconciled',true))
+        FROM farm.feed_record_lines f WHERE f.revision_id=r.revision_id),'[]') AS feeds
         FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id)
         JOIN farm.business_records b ON b.current_revision_id=r.revision_id
         WHERE r.organization_id=%s AND r.operation<>'VOID' AND r.occurred_at>=%s AND

@@ -24,6 +24,8 @@ class DailyScene(Scene):
               feeding_event_revision_id TEXT,issue_line_id TEXT,allocation_id TEXT,
               allocation_revision_id TEXT,
               source_binding_revision_id TEXT,lot_id TEXT,quantity_kg NUMERIC);
+            CREATE TABLE farm.feed_record_lines(revision_id TEXT,line_no INTEGER,organization_id TEXT,
+              product_id TEXT,feed_name TEXT,quantity_kg NUMERIC);
             CREATE TABLE farm.inventory_line_versions(revision_id TEXT,line_id TEXT,organization_id TEXT,
               lot_id TEXT,quantity_kg NUMERIC,from_warehouse_id TEXT,to_warehouse_id TEXT,
               recipient_group_id TEXT,recipient_unit_id TEXT,return_issue_line_id TEXT,

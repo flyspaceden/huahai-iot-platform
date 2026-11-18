@@ -440,7 +440,8 @@ event_count,
             count(l.count_value)=count(*) AS count_is_complete,
             count(l.weight_kg)=count(*) AS weight_is_complete,
             CASE WHEN e.event_type='FEED' THEN (SELECT sum(u.quantity_kg) FROM
-farm.material_uses u JOIN farm.record_revisions ur USING(revision_id)
+(SELECT revision_id,quantity_kg FROM farm.material_uses
+ UNION ALL SELECT revision_id,quantity_kg FROM farm.feed_record_lines) u JOIN farm.record_revisions ur USING(revision_id)
              JOIN farm.business_records ub ON ub.current_revision_id=ur.revision_id
              JOIN farm.production_events ue ON ue.revision_id=ur.revision_id
              JOIN farm.unit_cycles uc ON uc.cycle_id=ue.primary_cycle_id
@@ -658,6 +659,17 @@ reviewed_at DESC""",
                 ]
                 for feed in result["feeds"]:
                     feed["quantity_kg"] = str(feed["quantity_kg"])
+                items = tx.all("SELECT * FROM farm.feed_record_lines WHERE revision_id=%s ORDER BY line_no", (rid,))
+                if items:
+                    result["feed_items"] = [
+                        {"product_id": i["product_id"], "feed_name": i["feed_name"], "quantity_kg": str(i["quantity_kg"])}
+                        for i in items
+                    ]
+            # 更正时原样带回期初/规格，避免更正把它们丢掉。
+            if event.get("opening_balance"):
+                result["opening_balance"] = True
+            if event.get("fish_per_jin") is not None:
+                result["fish_per_jin"] = str(event["fish_per_jin"])
             result["attachments"] = [
                 a["asset_id"]
                 for a in tx.all("SELECT asset_id FROM farm.record_media_links WHERE revision_id=%s", (rid,))

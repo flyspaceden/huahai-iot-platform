@@ -58,6 +58,21 @@ class ProductionLine(Input):
         return self
 
 
+class FeedItem(Input):
+    """现场快速投喂：只需饲料与公斤，批号/领料来源事后核销。"""
+
+    product_id: UUID | None = None
+    feed_name: str | None = Field(default=None, min_length=1, max_length=100)
+    quantity_kg: Quantity
+
+    @model_validator(mode="after")
+    def named(self):
+        positive(self.quantity_kg)
+        if not self.product_id and not self.feed_name:
+            raise ValueError("请选择或填写饲料名称")
+        return self
+
+
 class FeedUse(Input):
     issue_line_id: UUID
     source_binding_revision_id: UUID
@@ -113,12 +128,15 @@ class ProductionEvent(TimedCommand):
     join_open_cycle: bool = False
     opening_balance: bool = False
     fish_per_jin: Quantity | None = None
+    feed_items: list[FeedItem] = Field(default_factory=list, max_length=20)
 
     @model_serializer(mode="wrap")
     def preserve_legacy_command(self, handler):
         value = handler(self)
         # 新字段为默认值时不进入摘要，原离线命令重放结果不变。
-        for key, default in (("join_open_cycle", False), ("opening_balance", False), ("fish_per_jin", None)):
+        for key, default in (
+            ("join_open_cycle", False), ("opening_balance", False), ("fish_per_jin", None), ("feed_items", []),
+        ):
             if value.get(key, default) == default:
                 value.pop(key, None)
         return value
@@ -152,8 +170,12 @@ class ProductionEvent(TimedCommand):
             raise ValueError("只有放养和补苗可选择鱼种阶段标准")
         if self.event_type == "SUPPLEMENT" and not self.batch_id:
             raise ValueError("补苗必须指定原批次")
-        if self.event_type == "FEED" and not self.feeds:
-            raise ValueError("投喂必须指明批号和领用来源")
+        if self.event_type == "FEED" and not self.feeds and not self.feed_items:
+            raise ValueError("投喂至少填写一种饲料和公斤数")
+        if self.feeds and self.feed_items:
+            raise ValueError("同一笔投喂不能同时含已核销和未核销饲料，请分开记录")
+        if self.event_type != "FEED" and self.feed_items:
+            raise ValueError("该类型不接受投喂明细")
         if self.event_type != "TRANSFER" and (self.source or self.destinations):
             raise ValueError("该类型不接受流转明细")
         if self.event_type != "FEED" and self.feeds:
