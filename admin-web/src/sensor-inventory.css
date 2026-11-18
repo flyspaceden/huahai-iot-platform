@@ -6,3 +6,4 @@
 .inventory-reading small{display:block;color:var(--muted);font-size:var(--fs-13);margin-top:var(--sp-4);overflow-wrap:anywhere}
 .sensor-inventory .asset-count{color:var(--muted);font-size:var(--fs-13);white-space:nowrap}
 .sensor-inventory td small.asset-code{overflow-wrap:anywhere}
+.sensor-inventory td small.asset-code { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); min-width: 0; }

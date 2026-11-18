@@ -33,3 +33,4 @@
 .sensor-source-preview input { display: block; width: 6rem; }
 .collection-fields textarea { min-height: 90px; width: 100%; border: 1px solid var(--line-strong); padding: 10px; font: inherit; resize: vertical; }
 @media (max-width:640px) { .collection-heading { align-items: stretch; flex-direction: column; } .collection-state > div { padding: 12px; } .collection-hardware-maintenance > summary { align-items: flex-start; flex-direction: column; gap: 10px; } }
+.collection-workspace td small.asset-code { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); min-width: 0; }

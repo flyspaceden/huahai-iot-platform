@@ -4,7 +4,7 @@ import { uiError } from './uiError'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
 import type { CollectionConfig } from './SensorConfigurationWorkspace'
-import { Button } from './design'
+import { Button, Select, TextField } from './design'
 
 type Profile = { id: string; label: string }
 const profiles: Profile[] = [
@@ -187,10 +187,10 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     <p>先断开同一 RS485 总线上的其他探头，仅保留目标探头并确认供电；完成后再接回其他探头。</p>
     <p className="address-rules-note">下面是平台支持的改地址规则，不是扫描或自动识别出的传感器列表。采集型号请在“新增传感器”表单中选择。</p>
     <div className="mutation-grid">
-      <label>改地址规则（支持的型号）<select value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }}>{profiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-      <label>盒子总线<select value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }}>{configuration.buses.map(item => <option key={item.bus_id} value={item.bus_id}>{abbreviateIdentifier(String(item.bus_id??'—'))}</option>)}</select></label>
-      <label>改前硬件地址<input type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} /></label>
-      <label>改后硬件地址<input type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} /></label>
+      <Select label="改地址规则（支持的型号）" value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }} options={profiles.map(item => ({ value: item.id, label: item.label }))} />
+      <Select label="盒子总线" value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }} options={configuration.buses.map(item => ({ value: item.bus_id, label: abbreviateIdentifier(String(item.bus_id??'—')) }))} />
+      <TextField label="改前硬件地址" type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} />
+      <TextField label="改后硬件地址" type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} />
     </div>
     {!supportedBus && <p role="alert">此版本只支持盒子总线与探头均为 9600/8N1。请先核对实际通信参数，不会自动改变波特率。</p>}
     {occupied && <p role="alert">目标地址已被当前采样配置占用，请选择其他地址。</p>}

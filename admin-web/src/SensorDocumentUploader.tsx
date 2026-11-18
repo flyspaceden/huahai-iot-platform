@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
-import { Button } from './design'
+import { Button, TextField } from './design'
 
 type DocumentRow = { document_id: string; original_filename: string; media_type: string; revision: number; state: string; quarantine_reason?: string | null; validation_label?: string | null; latest_job_id?: string | null }
 type BatchRow = { batch_id: string; revision: number; item_count: number; latest_job_id?: string | null; state?: string; documents?: DocumentRow[] }
@@ -183,7 +183,7 @@ export default function SensorDocumentUploader({ organizationId, canEdit, onDraf
   }
   const move = (index: number, direction: number) => setPages(current => { const copy = [...current]; [copy[index], copy[index + direction]] = [copy[index + direction], copy[index]]; return copy })
   return <section className="sensor-documents"><h2>{taskMode ? '上传这只探头的说明书' : '说明书资料'}</h2><p>{taskMode ? 'PDF、DOCX 上传后自动本地解析，不调用模型。图片需另行点击识别，可能计费。支持单份文档或最多 8 张图片，总计 8 MiB。' : '一份说明书可选择2至8张JPG/PNG照片一起识别，总大小不超过8 MiB。PDF、DOCX优先本地解析，不调用模型；信息不足时可选择模型补充整理。识别结果必须对照原文确认后才能发布。'}</p>
-    {canEdit && <><div className="collection-document-upload"><label>选择说明书文件<input ref={input} type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.docx" disabled={busy} onChange={e => choose(e.target.files)} /></label><Button disabled={busy || !pages.length} onClick={() => { void upload() }}>{busy && activeAction === 'upload' ? '上传并解析中…' : taskMode ? '上传并解析说明书' : '上传并保留原文'}</Button></div>
+    {canEdit && <><div className="collection-document-upload"><TextField label="选择说明书文件" ref={input} type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.docx" disabled={busy} onChange={e => choose(e.target.files)} /><Button disabled={busy || !pages.length} onClick={() => { void upload() }}>{busy && activeAction === 'upload' ? '上传并解析中…' : taskMode ? '上传并解析说明书' : '上传并保留原文'}</Button></div>
       {pages.length > 0 && <ol>{pages.map((page, index) => <li key={page.key}>{page.file.name} <Button variant="text" aria-label={`上移第${index + 1}页`} disabled={busy || index === 0} onClick={() => move(index, -1)}>上移</Button><Button variant="text" aria-label={`下移第${index + 1}页`} disabled={busy || index === pages.length - 1} onClick={() => move(index, 1)}>下移</Button></li>)}</ol>}</>}
     {error && <p role="alert" className="form-error">{error}</p>}
     {canEdit && documents.some(canParseLocally) && <details><summary>本地信息不足？使用模型补充整理</summary><p>请优先使用下方的免费本地解析。补充整理可能计费，结果另存为新草稿，不覆盖已经编辑的草稿。PDF仅将无文字页转为图片，最多4页；其他页面使用文字，超出限制会提示处理。</p>{documents.filter(canParseLocally).map(document => <div key={`supplement-${document.document_id}`}><span>{document.original_filename}</span><Button disabled={busy} onClick={() => { void extract(document) }}>补充整理（可能计费）</Button>{document.latest_job_id && <Button variant="text" disabled={busy} onClick={() => { void progress(document.latest_job_id!) }}>查看补充整理进度</Button>}</div>)}</details>}
