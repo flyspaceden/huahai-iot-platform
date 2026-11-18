@@ -1,3 +1,4 @@
+import { Button, EmptyState, Pill, Truncate } from '../design'
 import type { PondCard, StockEstimate } from './api'
 import type { QuickKind } from './QuickRecordDialog'
 
@@ -19,45 +20,48 @@ interface Props {
 
 export default function PondCards({ items, canRecord, onRecord, onOpen }: Props) {
   if (!items.length) {
-    return <p className="pond-empty">还没有可以查看的塘。请先在“基地”里建好塘，或请公司负责人给你分配塘。</p>
+    return <EmptyState title="还没有可以查看的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
   }
   return (
-    <ul className="pond-grid" aria-label="塘列表">
+    <ul className="board-ponds" aria-label="塘列表">
       {items.map(pond => {
         const cycle = pond.cycle
         return (
-          <li key={pond.unit_id} className={'pond-card' + (cycle ? ' stocked' : ' empty')}>
-            <button type="button" className="pond-card-main" onClick={() => onOpen(pond)} aria-label={`查看${pond.name}详情`}>
-              <span className="pond-card-title">
-                <strong>{pond.name}</strong>
-                {pond.responsible && <span className="pond-chip mine">我负责</span>}
-                {cycle?.conflict && <span className="pond-chip warn">轮次需核对</span>}
+          <li key={pond.unit_id} className="board-pond">
+            <button type="button" className="board-pond__open" onClick={() => onOpen(pond)} aria-label={`查看${pond.name}详情`} title={pond.name}>
+              <span className="board-pond__head">
+                <Truncate className="board-pond__name" text={pond.name} />
+                <Pill tone={cycle ? 'ok' : 'neutral'}>{cycle ? '在养' : '空塘'}</Pill>
               </span>
+              {(pond.responsible || cycle?.conflict || (cycle && cycle.unreconciled_feeds > 0)) && (
+                <span className="board-pond__tags">
+                  {pond.responsible && <Pill tone="info" dot={false}>我负责</Pill>}
+                  {cycle?.conflict && <Pill tone="warn">轮次需核对</Pill>}
+                  {cycle && cycle.unreconciled_feeds > 0 && <Pill tone="neutral" dot={false}>{`${cycle.unreconciled_feeds} 笔喂料待核销`}</Pill>}
+                </span>
+              )}
               {cycle ? (
                 <>
-                  <span className="pond-card-line">{cycle.species || '品种未填'} · 第 {cycle.days} 天{cycle.opening_balance ? ' · 期初建账' : ''}</span>
-                  <span className="pond-card-stock">{stockText(cycle.stock)}</span>
-                  <span className="pond-card-today">
-                    今天：喂料 {fmt(pond.today.feed_kg, '公斤')} · 死鱼 {fmt(pond.today.mortality_count, '尾')}
-                  </span>
-                  {cycle.unreconciled_feeds > 0 && <span className="pond-chip info">{cycle.unreconciled_feeds} 笔喂料待核销</span>}
+                  <span className="board-pond__line">{cycle.species || '品种未填'} · 第 {cycle.days} 天{cycle.opening_balance ? ' · 期初建账' : ''}</span>
+                  <span className="board-pond__stock">{stockText(cycle.stock)}</span>
+                  <span className="board-pond__today">今天：喂料 {fmt(pond.today.feed_kg, '公斤')} · 死鱼 {fmt(pond.today.mortality_count, '尾')}</span>
                 </>
               ) : (
-                <span className="pond-card-line">空塘，未在养</span>
+                <span className="board-pond__line">空塘，未在养</span>
               )}
             </button>
             {canRecord && (
-              <div className="pond-card-actions">
+              <div className="board-pond__actions">
                 {cycle ? (
                   <>
-                    <button type="button" className="primary" onClick={() => onRecord(pond, 'FEED')}>喂料</button>
-                    <button type="button" className="secondary" onClick={() => onRecord(pond, 'MORTALITY')}>死鱼</button>
-                    <button type="button" className="secondary" onClick={() => onRecord(pond, 'HARVEST')}>捕捞</button>
+                    <Button variant="primary" size="sm" onClick={() => onRecord(pond, 'FEED')}>喂料</Button>
+                    <Button size="sm" onClick={() => onRecord(pond, 'MORTALITY')}>死鱼</Button>
+                    <Button size="sm" onClick={() => onRecord(pond, 'HARVEST')}>捕捞</Button>
                   </>
                 ) : (
                   <>
-                    <button type="button" className="primary" onClick={() => onRecord(pond, 'STOCK')}>放苗</button>
-                    <button type="button" className="secondary" onClick={() => onRecord(pond, 'OPENING')}>已在养，期初建账</button>
+                    <Button variant="primary" size="sm" onClick={() => onRecord(pond, 'STOCK')}>放苗</Button>
+                    <Button size="sm" onClick={() => onRecord(pond, 'OPENING')}>已在养，期初建账</Button>
                   </>
                 )}
               </div>

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
 import { FarmRequestError } from '../api/farm'
 import type { FarmResource } from '../farmTypes'
+import { Button, Checkbox, Dialog, NumberField, Select, TextField } from '../design'
 import { plainError, pondApi, type PondCard } from './api'
 import { dateToInstant, nowInputValue, toInstant } from './time'
 
@@ -55,14 +56,10 @@ export default function QuickRecordDialog({ client, org, pond, kind, species, fe
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [openCycleChoice, setOpenCycleChoice] = useState(false)
-  const first = useRef<HTMLInputElement | HTMLSelectElement | null>(null)
-
-  useEffect(() => { first.current?.focus() }, [])
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !saving) onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, saving])
+  // 打开时先聚焦第一项（品种 / 饲料 / 转到哪口塘）；Esc、点遮罩关闭由 Dialog 处理，保存中不关闭。
+  const first = useRef<HTMLElement | null>(null)
+  const formId = useId().replace(/:/g, '') + '-quick-record'
+  const close = () => { if (!saving) onClose() }
 
   const cycleId = pond.cycle?.cycle_id
   const targets = useMemo(() => ponds.filter(p => p.unit_id !== pond.unit_id && p.station_id === pond.station_id), [ponds, pond])
@@ -153,78 +150,62 @@ export default function QuickRecordDialog({ client, org, pond, kind, species, fe
 
   const needsQuantity = kind !== 'FEED'
   const showSize = ['STOCK', 'ADD', 'OPENING', 'MORTALITY', 'HARVEST'].includes(kind)
+  const setFirst = (el: HTMLElement | null) => { first.current = el }
 
   return (
-    <div className="pond-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) onClose() }}>
-      <section className="pond-modal" role="dialog" aria-modal="true" aria-labelledby="pond-quick-title">
-        <header className="pond-modal-head">
-          <h2 id="pond-quick-title">{quickTitles[kind]} · {pond.name}</h2>
-          <button type="button" className="text-button" onClick={onClose} disabled={saving} aria-label="关闭">关闭</button>
-        </header>
-        {openCycleChoice ? (
-          <div className="pond-choice">
-            <p>这口塘上一轮养殖还没结束。这次放苗是：</p>
-            <button type="button" className="primary" disabled={saving} onClick={() => void save(undefined, 'close')}>上一轮已经卖完/清塘了，结束上一轮再放苗</button>
-            <button type="button" className="secondary" disabled={saving} onClick={() => void save(undefined, 'join')}>往还在养的塘里再加苗（算同一轮）</button>
-            <button type="button" className="text-button" disabled={saving} onClick={() => setOpenCycleChoice(false)}>返回修改</button>
-            {error && <p className="form-error" role="alert">{error}</p>}
+    <Dialog open onClose={close} title={`${quickTitles[kind]} · ${pond.name}`} closeOnScrim={!saving} initialFocus={first}
+      footer={openCycleChoice ? undefined : <>
+        <Button onClick={close} disabled={saving}>取消</Button>
+        <Button variant="primary" type="submit" form={formId} loading={saving}>{saving ? '保存中…' : '保存'}</Button>
+      </>}>
+      {openCycleChoice ? (
+        <div className="board-form">
+          <p className="board-muted">这口塘上一轮养殖还没结束。这次放苗是：</p>
+          <div className="board-choice-list">
+            <Button variant="primary" block disabled={saving} onClick={() => void save(undefined, 'close')}>上一轮已经卖完/清塘了，结束上一轮再放苗</Button>
+            <Button block disabled={saving} onClick={() => void save(undefined, 'join')}>往还在养的塘里再加苗（算同一轮）</Button>
+            <Button variant="text" disabled={saving} onClick={() => setOpenCycleChoice(false)}>返回修改</Button>
           </div>
-        ) : (
-          <form onSubmit={save} noValidate>
-            {(kind === 'STOCK' || kind === 'ADD' || kind === 'OPENING') && (
-              <label>品种
-                <select ref={el => { first.current = el }} value={speciesId} onChange={e => setSpeciesId(e.target.value)}>
-                  {species.map(s => <option key={String(s.species_id)} value={String(s.species_id)}>{String(s.name)}</option>)}
-                </select>
-              </label>
-            )}
-            {kind === 'FEED' && (
-              <>
-                <label>饲料
-                  <input ref={el => { first.current = el }} list="pond-feed-products" value={feedName} onChange={e => setFeedName(e.target.value)} placeholder="例如：膨化料 3 号" />
-                  <datalist id="pond-feed-products">{feedProducts.map(p => <option key={String(p.product_id)} value={productLabel(p)} />)}</datalist>
-                </label>
-                <label>喂了多少（公斤）
-                  <input inputMode="decimal" value={kg} onChange={e => setKg(e.target.value)} placeholder="例如：25" />
-                </label>
-              </>
-            )}
-            {kind === 'TRANSFER' && (
-              <label>转到
-                <select ref={el => { first.current = el }} value={target} onChange={e => setTarget(e.target.value)}>
-                  <option value="">请选择塘</option>
-                  {targets.map(p => <option key={p.unit_id} value={p.unit_id}>{p.name}{p.status === 'STOCKED' ? '（在养）' : ''}</option>)}
-                </select>
-              </label>
-            )}
-            {needsQuantity && (
-              <div className="pond-two">
-                <label>尾数<input inputMode="numeric" value={count} onChange={e => setCount(e.target.value)} placeholder={kind === 'OPENING' ? '估算现存尾数' : '和重量至少填一个'} /></label>
-                <label>重量（公斤）<input inputMode="decimal" value={weight} onChange={e => setWeight(e.target.value)} placeholder={kind === 'OPENING' ? '估算现存重量' : '和尾数至少填一个'} /></label>
-              </div>
-            )}
-            {showSize && (
-              <label>规格（每斤多少尾，可不填）
-                <input inputMode="decimal" value={size} onChange={e => setSize(e.target.value)} placeholder="填了可以自动估算尾数和重量" />
-              </label>
-            )}
-            {kind === 'OPENING' ? (
-              <label>大概哪天放的苗<input type="date" value={day} onChange={e => setDay(e.target.value)} /></label>
-            ) : (
-              <label>时间<input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} /></label>
-            )}
-            {kind === 'HARVEST' && (
-              <label className="pond-check"><input type="checkbox" checked={clear} onChange={e => setClear(e.target.checked)} />这次捕完清塘（结束本轮养殖）</label>
-            )}
-            <label>备注（可不填）<input value={note} onChange={e => setNote(e.target.value)} maxLength={200} /></label>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <div className="pond-actions">
-              <button type="submit" className="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
-              <button type="button" className="secondary" onClick={onClose} disabled={saving}>取消</button>
+          {error && <p className="board-error" role="alert">{error}</p>}
+        </div>
+      ) : (
+        <form id={formId} className="board-form" onSubmit={save} noValidate>
+          {(kind === 'STOCK' || kind === 'ADD' || kind === 'OPENING') && (
+            <Select label="品种" ref={setFirst} value={speciesId} onChange={e => setSpeciesId(e.target.value)}
+              options={species.map(s => ({ value: String(s.species_id), label: String(s.name) }))} />
+          )}
+          {kind === 'FEED' && (
+            <>
+              <TextField label="饲料" ref={setFirst} list="pond-feed-products" value={feedName} onChange={e => setFeedName(e.target.value)} placeholder="例如：膨化料 3 号" />
+              <datalist id="pond-feed-products">{feedProducts.map(p => <option key={String(p.product_id)} value={productLabel(p)} />)}</datalist>
+              <NumberField label="喂了多少（公斤）" value={kg} onChange={e => setKg(e.target.value)} placeholder="例如：25" />
+            </>
+          )}
+          {kind === 'TRANSFER' && (
+            <Select label="转到" ref={setFirst} value={target} placeholder="请选择塘" onChange={e => setTarget(e.target.value)}
+              options={targets.map(p => ({ value: p.unit_id, label: p.name + (p.status === 'STOCKED' ? '（在养）' : '') }))} />
+          )}
+          {needsQuantity && (
+            <div className="board-form-two">
+              <NumberField label="尾数" inputMode="numeric" value={count} onChange={e => setCount(e.target.value)} placeholder={kind === 'OPENING' ? '估算现存尾数' : '和重量至少填一个'} />
+              <NumberField label="重量（公斤）" value={weight} onChange={e => setWeight(e.target.value)} placeholder={kind === 'OPENING' ? '估算现存重量' : '和尾数至少填一个'} />
             </div>
-          </form>
-        )}
-      </section>
-    </div>
+          )}
+          {showSize && (
+            <NumberField label="规格（每斤多少尾，可不填）" value={size} onChange={e => setSize(e.target.value)} placeholder="填了可以自动估算尾数和重量" />
+          )}
+          {kind === 'OPENING' ? (
+            <TextField label="大概哪天放的苗" type="date" value={day} onChange={e => setDay(e.target.value)} />
+          ) : (
+            <TextField label="时间" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} />
+          )}
+          {kind === 'HARVEST' && (
+            <Checkbox label="这次捕完清塘（结束本轮养殖）" checked={clear} onChange={e => setClear(e.target.checked)} />
+          )}
+          <TextField label="备注（可不填）" value={note} onChange={e => setNote(e.target.value)} maxLength={200} />
+          {error && <p className="board-error" role="alert">{error}</p>}
+        </form>
+      )}
+    </Dialog>
   )
 }
