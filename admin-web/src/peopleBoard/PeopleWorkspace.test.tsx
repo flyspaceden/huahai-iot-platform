@@ -1,0 +1,83 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { FarmClient } from '../api/farm'
+import { possibleDuplicates, type Member } from './api'
+import PeopleWorkspace from './PeopleWorkspace'
+
+const member = (over: Partial<Member>): Member => ({
+  membership_id: 'm1', user_id: 'u1', display_name: '张三', applicant_name: null, contact_phone: '13800000001', role_code: 'FARMER',
+  status: 'ACTIVE', scope_mode: 'SCOPED', version: 3, identity_kind: 'APP_SEPARATE', admin_user_id: null,
+  is_company_permission_owner: false, farm_access_summary: { active_scope_count: 1 }, ...over,
+})
+const request = { request_id: 'r1', user_id: 'u9', applicant_name: '李四', contact_phone: '13900000002', note: '新来的', status: 'PENDING', version: 1, created_at: '2026-11-18T01:00:00Z' }
+
+function mount(members: Member[], permissions = ['members.join_review', 'members.update']) {
+  const calls: Array<[string, string, unknown]> = []
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
+    calls.push([path, method, body])
+    if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
+    if (path.endsWith('/bootstrap')) return { member: { permissions }, units: [{ unit_id: 'p1', name: '1号塘' }, { unit_id: 'p2', name: '2号塘' }], stations: [] }
+    if (path.includes('/members') && method === 'GET' && path.endsWith('/scopes')) return { items: [{ unit_id: 'p1' }] }
+    if (path.includes('/members') && method === 'GET') return { items: members, has_more: false, next_cursor: null }
+    if (path.includes('/join-requests?')) return { items: [request] }
+    return { ok: true }
+  })
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  render(<PeopleWorkspace />)
+  return calls
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+it('通过申请：选职责和塘，一次保存', async () => {
+  const calls = mount([member({})])
+  const apply = await screen.findByRole('region', { name: '加入申请' })
+  fireEvent.click(within(apply).getByRole('button', { name: '通过' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('请至少选一口塘')
+  fireEvent.click(screen.getByLabelText('2号塘'))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已通过：李四'))
+  const decision = calls.find(([path]) => path.endsWith('/join-requests/r1/decision'))
+  expect(decision?.[2]).toMatchObject({ decision: 'APPROVED', role_code: 'FARMER', scope_mode: 'SCOPED', scopes: [{ unit_id: 'p2' }], expected_version: 1 })
+})
+
+it('全公司范围时自动带上审计说明，不用用户填写', async () => {
+  const calls = mount([member({})])
+  const list = await screen.findByRole('region', { name: '公司成员' })
+  fireEvent.click(within(list).getByRole('button', { name: '改职责和塘' }))
+  await waitFor(() => expect(screen.getByLabelText('1号塘')).toBeChecked())
+  fireEvent.change(screen.getByLabelText('职责'), { target: { value: 'MANAGER' } })
+  fireEvent.click(screen.getByLabelText('全公司所有塘'))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存：张三'))
+  const config = calls.find(([path]) => path.endsWith('/members/m1/configuration'))
+  expect(config?.[2]).toMatchObject({ role_code: 'MANAGER', scope_mode: 'ALL_COMPANY', scopes: [], reason: '负责全公司', expected_version: 3 })
+})
+
+it('停用一步完成并带版本号', async () => {
+  const calls = mount([member({})])
+  const list = await screen.findByRole('region', { name: '公司成员' })
+  fireEvent.click(within(list).getByRole('button', { name: '停用' }))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已停用：张三'))
+  const patch = calls.find(([path, method]) => method === 'PATCH' && path.endsWith('/members/m1'))
+  expect(patch?.[2]).toMatchObject({ status: 'SUSPENDED', expected_version: 3 })
+})
+
+it('同手机号、或同名但登录方式不同，提示可能是同一个人', () => {
+  const a = member({ membership_id: 'a', display_name: '王五', contact_phone: '138 0000 0003' })
+  const b = member({ membership_id: 'b', display_name: '王五（后台）', contact_phone: '13800000003', identity_kind: 'IAM_SEPARATE' })
+  const c = member({ membership_id: 'c', display_name: '赵六', contact_phone: null, identity_kind: 'IAM_SEPARATE' })
+  const d = member({ membership_id: 'd', display_name: '赵六', contact_phone: null })
+  const e = member({ membership_id: 'e', display_name: '孙七', contact_phone: null })
+  const result = possibleDuplicates([a, b, c, d, e])
+  expect(result.get('a')?.map(m => m.membership_id)).toEqual(['b'])
+  expect(result.get('c')?.map(m => m.membership_id)).toEqual(['d'])
+  expect(result.has('e')).toBe(false)
+})
+
+it('没有管理权限时只看名单', async () => {
+  mount([member({})], [])
+  await screen.findByRole('region', { name: '公司成员' })
+  expect(screen.queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '加入申请' })).not.toBeInTheDocument()
+})

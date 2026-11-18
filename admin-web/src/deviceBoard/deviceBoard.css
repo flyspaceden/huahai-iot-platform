@@ -13,3 +13,7 @@
 .device-row .pond-actions { margin-left: auto; }
 .device-choices { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
 .device-choices legend { font-weight: 650; font-size: 14px; color: #38574e; margin-bottom: 6px; }
+.people-h2 { font-size: 18px; margin: 8px 0 10px; }
+.people-owner { margin-left: 8px; vertical-align: middle; }
+.people-same { justify-self: start; margin-top: 4px; }
+.people-ponds { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; max-height: 260px; overflow: auto; padding: 4px 0; }

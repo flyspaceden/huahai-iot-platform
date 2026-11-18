@@ -3,11 +3,11 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'permissions' | 'ponds' | 'devices' | 'farm' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
+export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'farm' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
 
 export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
-  { group: '组织与权限', entries: [['permissions', '人员管理'], ['identity', '后台登录账号'], ['organizations', '公司管理']] },
+  { group: '组织与权限', entries: [['people', '人员'], ['organizations', '公司管理'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']] },
   { group: '基地设备', entries: [['devices', '设备中心'], ['stations', '基地'], ['gateway-onboarding', '新增网关接入']] },
   { group: '设备技术设置（运维）', entries: [['gateways', '网关'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '接入新传感器'], ['gateway-apps', '采集程序升级']] },
   { group: '生产管理', entries: [['ponds', '塘总览'], ['farm', '更多农事功能']] },
@@ -33,7 +33,7 @@ export function adminPageAllowed(page: AdminPage, access?: FunctionAccess) {
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
   if (page === 'aquaculture') return ['/aquaculture', '/water-monitor', '/disease-demo'].some(path => operationAllowed(access, path))
-  return page === 'farm' || page === 'ponds' || page === 'devices' ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
+  return page === 'farm' || page === 'ponds' || page === 'devices' || page === 'people' ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
 }
 
 export function initialAdminPage(search: string): AdminPage {
@@ -53,7 +53,7 @@ export function adminPageHref(page: AdminPage, stationId?: string, unitId?: stri
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
 const shortLabels: Record<AdminPage, string> = {
-  overview: '总览', permissions: '人员', identity: '账号', organizations: '公司', stations: '基地',
+  overview: '总览', people: '人员', permissions: '高级', identity: '账号', organizations: '公司', stations: '基地',
   gateways: '网关', 'gateway-onboarding': '新增', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
   'sensor-templates': '接入', 'gateway-apps': '升级', ponds: '塘', devices: '设备', farm: '农事', batches: '批次', inspections: '检测',
   approvals: '审批', aquaculture: '水质', aquacultureReal: '草稿', advice: '建议', feeding: '投喂',
