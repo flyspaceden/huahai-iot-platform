@@ -332,3 +332,25 @@ def test_latest_readings_chunks_codes_by_twelve():
     out = e._latest_readings(FakeTx(), ["u"], codes)
     assert [len(c) for c in calls] == [12, 12, 1]
     assert [r["metric_code"] for r in out] == codes
+
+
+def test_gap_restarts_critical_sustain_clock():
+    # J：一条严重，断 40 分钟，再来严重：“持续”要连续观测，从第 40 分钟重新计时，第 45 分钟才开。
+    state, log = feed(OXYGEN, [(0, "2.5"), (40, "2.5")])
+    assert log == []
+    state, log = feed(OXYGEN, [(m, "2.5") for m in range(41, 46)], state)
+    assert log == [(45, ("OPEN", "CRITICAL"))]
+
+
+def test_gap_restarts_warning_sustain_clock():
+    # K：预警读数 0..3，断 37 分钟，40 起继续预警：第 45 分钟开预警，而不是第 40 分钟。
+    state, log = feed(OXYGEN, [(m, "3.5") for m in range(4)] + [(40, "3.5")])
+    assert log == []
+    state, log = feed(OXYGEN, [(m, "3.5") for m in range(41, 46)], state)
+    assert log == [(45, ("OPEN", "WARNING"))]
+
+
+def test_gap_does_not_recover_or_downgrade_active_alert():
+    state, _ = feed(OXYGEN, [(m, "2.5") for m in range(6)])
+    state, log = feed(OXYGEN, [(50, "3.5"), (90, "2.5")], state)
+    assert log == [] and state["active"] == "CRITICAL"

@@ -5,6 +5,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import psycopg
 import pytest
 from test_collection_postgres import collection_scene  # noqa: F401
 from test_collection_reads_postgres import reads_scene, register, store  # noqa: F401
@@ -375,7 +376,20 @@ def test_device_alert_moves_to_pond_still_watched(collection_scene, monkeypatch)
     assert device["station_id"] == (c.s.ids["b"] if other == ub else c.s.ids["a"])
 
 
-def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeypatch):
+def fail_pond(tx, how):
+    if how == "error":
+        tx.execute("SELECT 1/0")  # 这口塘的读数查询在库里出错
+    elif how == "timeout":
+        tx.execute("SET LOCAL statement_timeout='50ms'")
+        tx.execute("SELECT pg_sleep(1)")  # 语句超时（QueryCanceled）
+    elif how == "lock":
+        raise psycopg.errors.LockNotAvailable("模拟拿不到锁")
+    else:
+        raise psycopg.errors.SerializationFailure("模拟并发冲突")
+
+
+@pytest.mark.parametrize("how", ["error", "timeout", "lock"])
+def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeypatch, how):
     c = collection_scene
     ua, ub = c.s.ids["ua"], c.s.ids["ub"]
     gateway = c.gateways[0]
@@ -386,7 +400,7 @@ def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeyp
 
     def latest(tx, units, codes):
         if str(units[0]) == str(ua):
-            tx.execute("SELECT 1/0")  # 这口塘的读数查询在库里出错
+            fail_pond(tx, how)
         return [synthetic(c, u, gateway, latest.at, "3.5") for u in units]
 
     monkeypatch.setattr(e, "_latest_readings", latest)
@@ -488,3 +502,36 @@ def test_evaluate_requires_read_permissions(collection_scene, monkeypatch, missi
     with pytest.raises(FarmError) as error:
         evaluate(c, datetime.now(UTC))
     assert error.value.status == 403
+
+
+def test_serialization_failure_still_retries_whole_round(collection_scene, monkeypatch):
+    c = collection_scene
+    add_item(c, c.s.ids["ua"])
+    monkeypatch.setattr(e, "_latest_readings", lambda tx, units, codes: fail_pond(tx, "serialization"))
+    with pytest.raises(FarmError) as error:
+        evaluate(c, datetime.now(UTC))
+    assert error.value.status == 503
+
+
+def test_device_alert_stays_on_pond_skipped_this_round(collection_scene, monkeypatch):
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    gateway = c.gateways[0]
+    add_item(c, ua)
+    add_item(c, ub)
+    now = datetime.now(UTC) + timedelta(minutes=31)
+    broken = set()
+
+    def latest(tx, units, codes):
+        if str(units[0]) in broken:
+            fail_pond(tx, "timeout")
+        return [synthetic(c, u, gateway, now, "6") for u in units]
+
+    monkeypatch.setattr(e, "_latest_readings", latest)
+    monkeypatch.setattr(e, "_device_last_data", lambda tx, ids: {})
+    assert evaluate(c, now)["device_opened"] == 1
+    [device] = alerts(c, "DEVICE")
+    broken.add(str(device["unit_id"]))  # 这一轮原塘读数超时被跳过
+    assert evaluate(c, now + timedelta(minutes=1))["failed_units"] == 1
+    [after] = alerts(c, "DEVICE")
+    assert after["unit_id"] == device["unit_id"] and after["condition"] == "ACTIVE"

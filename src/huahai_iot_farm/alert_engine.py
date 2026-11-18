@@ -22,7 +22,9 @@ from psycopg.types.json import Jsonb
 from .repository import FarmError
 
 LOGGER = logging.getLogger(__name__)
-# 这些错误要让外层整轮重试，不能被单塘保存点吞掉。
+# 单塘语句超时 / 拿不到锁：只跳过这口塘（它们在 psycopg 里也属于 OperationalError，须先判断）。
+SKIP_ERRORS = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable)
+# 并发冲突（40001 / 40P01）和连接断开要让外层整轮重试，不能被单塘保存点吞掉。
 RETRY_ERRORS = (
     psycopg.errors.SerializationFailure,
     psycopg.errors.DeadlockDetected,
@@ -192,7 +194,8 @@ def step(item, state, reading, now):
     level = level_of(item, value)
     sustain, recover = timedelta(minutes=int(item["sustain_minutes"])), recovery_window(item)
     if last is not None and observed - last > STALE_AFTER:
-        s["normal_since"] = None  # 断档太久：之前的“已正常多久”不算数
+        # 断档太久：“持续”要连续观测，所有计时从这条读数重新开始。进行中的预警不因断档恢复或降级。
+        s.update(breach_since=None, normal_since=None, crit_since=None, noncrit_since=None)
     s["last_observed_at"] = observed
     # 1、2：四个计时起点。
     if level == NORMAL:
@@ -616,9 +619,11 @@ def evaluate(tx, *, now=None):
         try:
             with tx.connection.transaction():
                 result = _evaluate_unit(tx, unit, now, local)
-        except RETRY_ERRORS:
-            raise
-        except (psycopg.Error, FarmError):
+        except Exception as error:  # 只吞单塘可跳过的错误，其余原样抛出
+            if isinstance(error, RETRY_ERRORS) and not isinstance(error, SKIP_ERRORS):
+                raise
+            if not isinstance(error, (psycopg.Error, FarmError)):
+                raise
             LOGGER.warning("预警评价跳过一口塘 organization=%s unit=%s", tx.org, unit_id, exc_info=True)
             counts["failed_units"] += 1
             untouched_units.add(unit_id)
@@ -682,7 +687,12 @@ def _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, param
             "last_observed_at": _iso(observed),
             "last_seen_at": _iso(seen.get("last_seen_at")),
         }
-        if alert is not None and served is not None and str(alert["unit_id"]) not in served["units"]:
+        if (
+            alert is not None
+            and served is not None
+            and str(alert["unit_id"]) not in served["units"]
+            and str(alert["unit_id"]) not in untouched_units
+        ):
             # 原塘不再由这个盒子服务（停用提醒或盒子搬塘）：改挂到它现在服务的塘，接收人和权限跟着走。
             unit_id = sorted(served["units"])[0]
             alert = tx.one(
