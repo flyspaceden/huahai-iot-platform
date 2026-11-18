@@ -79,8 +79,8 @@ it('转塘目标行有独立窄屏单列样式，选择和数量保持同一行�
   expect(row).toHaveClass('farm-formula-input')
   expect(dialog.getByLabelText('目标塘1实际转入数量').closest('.farm-transfer-target-row')).toBe(row)
   const css = readFileSync('src/farm-workspace.css', 'utf8')
-  expect(css).toMatch(/@media\(max-width:600px\)\s*\{\s*\.farm-transfer-target-row\s*\{\s*flex-direction:column;\s*align-items:stretch;/)
-  expect(css).toMatch(/\.farm-transfer-target-row > label\s*\{\s*flex:none;\s*min-width:0;\s*width:100%;/)
+  expect(css).toMatch(/@media \(max-width: 640px\)[^]*\.farm-transfer-target-row \{ flex-direction: column; align-items: stretch;/)
+  expect(css).toMatch(/\.farm-transfer-target-row > label \{ flex: none; min-width: 0; width: 100%;/)
   expect(posted).toHaveLength(0)
 })
 

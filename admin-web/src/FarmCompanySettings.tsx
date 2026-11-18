@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
 import type { FarmBootstrap, FarmPage } from './farmTypes'
+import { Button } from './design'
 
 type Member = { user_id: string; display_name: string; status: string }
 type Directory = { organization_id: string; public_join_enabled: boolean; public_summary: string | null; version: number }
@@ -119,7 +120,7 @@ function ReviewerSettings({ client, company, userId, allowed, directoryVersion =
       {original.filter(id => !members?.some(member => member.user_id === id)).map((id, index) => <label className="farm-scope-choice" key={id}><input type="checkbox" checked={selected.includes(id)} disabled={!selected.includes(id)} onChange={() => { pending.current = null; setSelected(previous => previous.filter(value => value !== id)) }} /><span>原负责人{index + 1}（成员目录未找到）</span></label>)}
       {members && !listed.length && <p>{search ? '没有匹配的成员。' : '暂无在职成员。'}</p>}
     </fieldset>{original.length > 0 && selected.length === 0 && <p role="status">保存后将不再指定复核负责人。</p>}{uncertain && <p role="status">保存结果尚未确认，名单已锁定。</p>}
-      <div className="farm-actions"><button className="primary" type="submit" disabled={loading || busy || !access || checking || !members}>{busy ? '正在保存…' : uncertain ? '用原操作重试负责人设置' : '保存复核负责人'}</button>{dirty && <button className="secondary" type="button" disabled={busy || uncertain || checking} onClick={discard}>放弃负责人修改</button>}<button className="secondary" type="button" disabled={loading || busy || uncertain || !access || checking} onClick={() => { discard(); setMembers(null); setReload(value => value + 1) }}>{dirty && !uncertain ? '放弃修改并重新读取负责人' : '重新读取负责人'}</button></div>
+      <div className="farm-actions"><Button variant="primary" type="submit" disabled={loading || busy || !access || checking || !members}>{busy ? '正在保存…' : uncertain ? '用原操作重试负责人设置' : '保存复核负责人'}</Button>{dirty && <Button disabled={busy || uncertain || checking} onClick={discard}>放弃负责人修改</Button>}<Button disabled={loading || busy || uncertain || !access || checking} onClick={() => { discard(); setMembers(null); setReload(value => value + 1) }}>{dirty && !uncertain ? '放弃修改并重新读取负责人' : '重新读取负责人'}</Button></div>
     </form>
   </section>
 }
@@ -176,7 +177,7 @@ function DirectorySettings({ client, company, userId, allowed, onSaved, onPendin
       <label className="farm-scope-choice"><input type="checkbox" checked={enabled} onChange={event => { setEnabled(event.target.checked); setNotice('') }} /><span>公开公司并接受加入申请</span></label>
       <label>公司简介<textarea aria-label="公司公开简介" rows={3} maxLength={2000} value={summary} onChange={event => { setSummary(event.target.value); setNotice('') }} /></label>
     </fieldset>{uncertain && <p role="status">保存结果尚未确认，设置已锁定。</p>}{conflict && <p role="status">设置已有更新，请重新读取并核对后保存。</p>}
-      <div className="farm-actions"><button className="primary" type="submit" disabled={loading || busy || !access || checking || !current || conflict}>{busy ? '正在保存…' : uncertain ? '用原操作重试公开设置' : '保存公开申请设置'}</button>{dirty && <button className="secondary" type="button" disabled={busy || uncertain || checking} onClick={discard}>放弃公开设置修改</button>}<button className="secondary" type="button" disabled={loading || busy || uncertain || !access || checking} onClick={() => { keepDraft.current = true; setReload(value => value + 1) }}>重新读取公开设置</button></div>
+      <div className="farm-actions"><Button variant="primary" type="submit" disabled={loading || busy || !access || checking || !current || conflict}>{busy ? '正在保存…' : uncertain ? '用原操作重试公开设置' : '保存公开申请设置'}</Button>{dirty && <Button disabled={busy || uncertain || checking} onClick={discard}>放弃公开设置修改</Button>}<Button disabled={loading || busy || uncertain || !access || checking} onClick={() => { keepDraft.current = true; setReload(value => value + 1) }}>重新读取公开设置</Button></div>
     </form>
   </section>
 }
