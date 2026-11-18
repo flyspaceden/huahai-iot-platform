@@ -109,11 +109,29 @@ class ProductionEvent(TimedCommand):
     attachments: list[UUID] = Field(default_factory=list, max_length=20)
     extra_values: dict[str, str | int | bool | None] = Field(default_factory=dict)
     calculation_corrections: list[CalculationCorrection] = Field(default_factory=list, max_length=500)
+    # 养殖重做：放苗遇未结束轮次须明确选择加入；期初建账；规格（尾/斤）。
+    join_open_cycle: bool = False
+    opening_balance: bool = False
+    fish_per_jin: Quantity | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_command(self, handler):
+        value = handler(self)
+        # 新字段为默认值时不进入摘要，原离线命令重放结果不变。
+        for key, default in (("join_open_cycle", False), ("opening_balance", False), ("fish_per_jin", None)):
+            if value.get(key, default) == default:
+                value.pop(key, None)
+        return value
 
     @model_validator(mode="after")
     def event_shape(self):
         positive(self.count)
         positive(self.weight_kg)
+        positive(self.fish_per_jin)
+        if (self.join_open_cycle or self.opening_balance) and self.event_type != "STOCK":
+            raise ValueError("只有放苗可选择加入本轮或期初建账")
+        if self.fish_per_jin is not None and self.event_type not in {"STOCK", "SUPPLEMENT", "HARVEST", "MORTALITY"}:
+            raise ValueError("只有放苗、补苗、捕捞和死亡可填写规格")
         if self.event_type == "TRANSFER":
             if not self.source or not self.source.cycle_id or not self.destinations:
                 raise ValueError("转塘必须指定来源塘期及目标")

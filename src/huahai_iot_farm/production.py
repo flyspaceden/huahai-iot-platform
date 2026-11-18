@@ -295,6 +295,15 @@ def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only
     elif body.event_type == "OBSERVATION":
         primary = observation_context(tx, primary_id, primary_unit, body.occurred_at, record_id, old)
     else:
+        if body.event_type == "STOCK" and not old and not body.join_open_cycle and primary_unit and not primary_id:
+            # 不再把新苗静默并入未结束的上一轮，必须由用户明确选择。
+            # 旧客户端显式带 cycle_id 时仍按原规则处理（同轮加入/异轮409），保证新旧版本可并存上线。
+            if tx.one(
+                """SELECT 1 FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s AND state<>'VOIDED'
+                AND opened_at<=%s AND (closed_at IS NULL OR closed_at>=%s) LIMIT 1""",
+                (tx.org, primary_unit, body.occurred_at, body.occurred_at),
+            ):
+                fail("OPEN_CYCLE_EXISTS", "这口塘还有未结束的养殖，请选择「先结束上一轮」或「加入本轮」", 409)
         primary = cycle_for(
             tx,
             primary_id,
@@ -374,6 +383,9 @@ USING(cycle_id) WHERE e.revision_id=%s AND l.valid_until IS NULL""",
             "alert_standard_id": body.alert_standard_id,
             "observation_unit_id": primary["unit_id"] if primary["cycle_id"] is None else None,
             "observation_measurement_basis": body.measurement_basis if primary["cycle_id"] is None else None,
+            # 新列只在使用时写入：普通作业插入与原版本完全一致，迁移未应用前后端也可运行。
+            **({"opening_balance": True} if body.opening_balance else {}),
+            **({"fish_per_jin": body.fish_per_jin} if body.fish_per_jin is not None else {}),
         },
     )
     affected = set(previous_batches)

@@ -342,7 +342,8 @@ def test_stock_correction_cannot_cross_base_or_company_and_memory_transaction_ro
 def test_moving_second_stock_does_not_void_round_opened_by_other_record(scene):
     tx = scene
     first = tx.event("STOCK", 1, unit_id=tx.a, species_id=tx.species, count="100")
-    second = tx.event("STOCK", 2, unit_id=tx.a, species_id=tx.species, count="20")
+    # 2026-11-17 规则：塘内已有未结束轮次时，新放苗须明确选择加入本轮。
+    second = tx.event("STOCK", 2, unit_id=tx.a, species_id=tx.species, count="20", join_open_cycle=True)
     moved = tx.event("STOCK", 2, old=second, unit_id=tx.b, species_id=tx.species, count="20")
     assert tx.cycle(first["cycle_id"])["state"] == "OPEN"
     assert tx.balance(first["cycle_id"])["count"] == 100
