@@ -39,7 +39,7 @@ export default function Identifier({value,label='编号',className='',copyShort=
  }
  if(!long&&!copyShort)return className.split(' ').includes('identifier-tools-only')?null:<>{value}</>
  return <span className={'identifier '+className} ref={anchor} onClick={event=>event.stopPropagation()}>
-  <span className="identifier-line"><span className="identifier-value">{abbreviateIdentifier(value)}</span>{(long||copyShort)&&<span className="identifier-actions">{long&&<>
+  <span className="identifier-line"><span className="identifier-value" title={value}>{abbreviateIdentifier(value)}</span>{(long||copyShort)&&<span className="identifier-actions">{long&&<>
    <button ref={eye} type="button" className="identifier-action" title={expanded?'收起完整编号':'查看完整编号'} aria-label={expanded?'收起完整编号':'查看完整编号'} aria-expanded={expanded} aria-controls={visible?fullId:undefined} aria-describedby={visible?fullId:undefined} onClick={()=>{setFeedback(null);setExpanded(open=>!open)}}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></>}
    <button ref={copyButton} type="button" className="identifier-action" title="复制完整编号" aria-label={copyShort?'复制'+label:'复制完整编号'} disabled={copying} aria-busy={copying} onClick={()=>{void copy()}}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button>
   </span>}</span>

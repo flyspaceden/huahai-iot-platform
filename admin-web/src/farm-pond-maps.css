@@ -1,39 +1,39 @@
-.pond-maps { --pond-green:#205b47; --pond-muted:#64786d; color:#1d2b26; }
+.pond-maps { --pond-green:var(--ink); --pond-muted:var(--muted); color:var(--ink); }
 .pond-map-layout { display:grid; grid-template-columns:250px minmax(0,1fr); gap:18px; align-items:start; }
 .pond-map-library { position:sticky; top:16px; }
-.pond-map-link { display:flex; flex-direction:column; gap:6px; width:100%; background:#f6f8f5; border:1px solid transparent; border-radius:8px; padding:14px; text-align:left; margin-bottom:8px; color:inherit; }
-.pond-map-link span { font-size:14px; color:var(--pond-muted); }
-.pond-map-link.active { background:#e4efe8; border-color:#7ba58c; }
+.pond-map-link { display:flex; flex-direction:column; gap:6px; width:100%; background:var(--surface-sunken); border:1px solid transparent; border-radius:8px; padding:14px; text-align:left; margin-bottom:8px; color:inherit; }
+.pond-map-link span { font-size:var(--fs-14); color:var(--pond-muted); }
+.pond-map-link.active { background:var(--accent-weak); border-color:var(--line-strong); }
 .pond-map-main { min-width:0; display:grid; gap:18px; }
 .pond-map-main .farm-section { margin:0; }
 .pond-map-title { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; }
-.pond-map-current-title,.pond-map-review-title { display:block; font-size:20px; margin-bottom:6px; }
-.pond-map-title span { color:var(--pond-muted); font-size:14px; }
-.pond-map-summary { display:flex; gap:28px; border-block:1px solid #e0e8df; margin:18px 0; padding:15px 0; flex-wrap:wrap; }
-.pond-map-summary span { color:var(--pond-muted); font-size:15px; }
-.pond-map-summary b { font-size:25px; font-variant-numeric:tabular-nums; color:var(--pond-green); margin-right:7px; }
-.pond-map-image { position:relative; background:#f0f3ed; line-height:0; }
+.pond-map-current-title,.pond-map-review-title { display:block; font-size:var(--fs-20); margin-bottom:6px; }
+.pond-map-title span { color:var(--pond-muted); font-size:var(--fs-14); }
+.pond-map-summary { display:flex; gap:28px; border-block:1px solid var(--line); margin:18px 0; padding:15px 0; flex-wrap:wrap; }
+.pond-map-summary span { color:var(--pond-muted); font-size:var(--fs-14); }
+.pond-map-summary b { font-size:var(--fs-28); font-variant-numeric:tabular-nums; color:var(--pond-green); margin-right:7px; }
+.pond-map-image { position:relative; background:var(--surface-sunken); line-height:0; }
 .pond-map-image img { display:block; width:100%; height:auto; }
 .pond-map-image svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-.pond-map-image rect { fill:#f7b43330; stroke:#ad5b00; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pond-map-image rect { fill:var(--line); stroke:var(--warn-ink); stroke-width:2; vector-effect:non-scaling-stroke; }
 .pond-map-workflow { display:grid; grid-template-columns:minmax(260px,.9fr) minmax(300px,1.1fr); gap:18px; align-items:start; }
 .pond-map-candidates,.pond-map-review { min-width:0; }
 .pond-map-rows { display:grid; gap:6px; max-height:70vh; overflow:auto; }
-.pond-map-row { display:grid; grid-template-columns:minmax(55px,1fr) minmax(75px,1fr) auto; align-items:center; gap:8px; padding:14px 10px; background:#f7f9f5; border:1px solid transparent; border-radius:6px; text-align:left; color:inherit; }
-.pond-map-row.active { border-color:#4b8c68; background:#eaf2ea; }
-.pond-map-row em { font-style:normal; font-size:14px; color:#24623f; border-radius:15px; background:#dfede1; padding:5px 9px; }
-.pond-map-row em.review { background:#fcf0d3; color:#885b08; }
-.pond-map-review { border-left:3px solid #3a7858; }
+.pond-map-row { display:grid; grid-template-columns:minmax(55px,1fr) minmax(75px,1fr) auto; align-items:center; gap:8px; padding:14px 10px; background:var(--surface-sunken); border:1px solid transparent; border-radius:6px; text-align:left; color:inherit; }
+.pond-map-row.active { border-color:var(--accent-strong); background:var(--accent-weak); }
+.pond-map-row em { font-style:normal; font-size:var(--fs-14); color:var(--accent-strong); border-radius:15px; background:var(--accent-weak); padding:5px 9px; }
+.pond-map-row em.review { background:var(--warn-weak); color:var(--warn-ink); }
+.pond-map-review { border-left:3px solid var(--muted); }
 .pond-map-review fieldset,.pond-map-upload fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; border:0; padding:0; margin:12px 0; }
 .pond-map-review label,.pond-map-upload label { display:flex; flex-direction:column; gap:7px; min-width:0; }
-.pond-map-review input,.pond-map-review select,.pond-map-review textarea,.pond-map-upload input,.pond-map-upload select { min-height:44px; border:1px solid #ccd9cc; border-radius:5px; padding:9px; box-sizing:border-box; min-width:0; font:inherit; }
-.pond-map-original { background:#f7f1e5; padding:12px; border-radius:6px; }
+.pond-map-review input,.pond-map-review select,.pond-map-review textarea,.pond-map-upload input,.pond-map-upload select { min-height:44px; border:1px solid var(--line); border-radius:5px; padding:9px; box-sizing:border-box; min-width:0; font:inherit; }
+.pond-map-original { background:var(--warn-weak); padding:12px; border-radius:6px; }
 .pond-map-empty { min-height:240px; display:flex; justify-content:center; align-items:center; color:var(--pond-muted); }
 .pond-map-upload { margin-top:18px; }
-.pond-map-upload .farm-section { border:1px dashed #9eb5a4; background:#fafcf8; margin-top:16px; }
-.pond-map-notice { background:#f2f0e6; padding:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; color:#65572b; }
+.pond-map-upload .farm-section { border:1px dashed var(--line-strong); background:var(--surface-sunken); margin-top:16px; }
+.pond-map-notice { background:var(--warn-weak); padding:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--warn-ink); }
 .pond-map-job { color:var(--pond-green); }
-.pond-maps button:focus-visible,.pond-maps input:focus-visible,.pond-maps select:focus-visible,.pond-maps textarea:focus-visible { outline:3px solid #8fbd9c; outline-offset:3px; }
-@media(max-width:1200px) { .pond-map-workflow { grid-template-columns:1fr; } .pond-map-rows { max-height:42vh; } }
-@media(max-width:900px) { .pond-map-layout { grid-template-columns:1fr; } .pond-map-library { position:static; } }
-@media(max-width:520px) { .pond-map-row { grid-template-columns:1fr 1fr; } .pond-map-row em { justify-self:start; grid-column:1/-1; } .pond-map-summary { gap:16px; } .pond-map-title .farm-actions { width:100%; } }
+.pond-maps button:focus-visible,.pond-maps input:focus-visible,.pond-maps select:focus-visible,.pond-maps textarea:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+@media (max-width: 1100px) { .pond-map-workflow { grid-template-columns:1fr; } .pond-map-rows { max-height:42vh; } }
+@media (max-width: 1100px) { .pond-map-layout { grid-template-columns:1fr; } .pond-map-library { position:static; } }
+@media (max-width: 640px) { .pond-map-row { grid-template-columns:1fr 1fr; } .pond-map-row em { justify-self:start; grid-column:1/-1; } .pond-map-summary { gap:16px; } .pond-map-title .farm-actions { width:100%; } }
