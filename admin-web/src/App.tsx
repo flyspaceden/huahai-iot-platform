@@ -10,7 +10,7 @@ import { uiError } from './uiError'
 import {AdminPondScope,usePondApi,type AdminPondValue} from './AdminPondContext'
 import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import { PermissionContext, usePermissionCheck } from './PermissionContext'
-import { Component, Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, Suspense, createContext, lazy, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
 import { mapIngressMessage } from './api/http'
@@ -21,9 +21,11 @@ import PasswordInput from './PasswordInput'
 import { cellSearchText, dateFieldNames, isoToLocalInput, localInputToIso } from './formValues'
 import DemoCapabilities from './DemoCapabilities'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, initialAdminPage, type AdminPage } from './AdminSidebar'
+import './shell.css'
+import { Button, Dialog, FormRow, TextField } from './design'
 import { sessionCoordinator, sessionTabId } from './api/sessionCoordinator'
 import { HISTORY_FOCUS_EVENT } from './api/readQueue'
-import type { Advice, AdminJob, AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, FeedingPlan, Gateway, IngressMessage, Sensor, Station } from './types'
+import type { Advice, AdminJob, AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Gateway, IngressMessage, Sensor, Station } from './types'
 
 const routeCode = {
   ScreenWorkspace: () => import('./ScreenWorkspace'),
@@ -31,7 +33,6 @@ const routeCode = {
   TelemetryExplorer: () => import('./TelemetryExplorer'),
   ApprovalWorkspace: () => import('./ApprovalWorkspace'),
   AlertWorkspace: () => import('./AlertWorkspace').then(module => ({ default: module.AlertWorkspace })),
-  AquacultureWorkspace: () => import('./AquacultureWorkspace').then(module => ({ default: module.AquacultureWorkspace })),
   MqttWorkspace: () => import('./MqttWorkspace'),
   SensorConfigurationWorkspace: () => import('./SensorConfigurationWorkspace'),
   SensorInventoryWorkspace: () => import('./SensorInventoryWorkspace'),
@@ -49,14 +50,12 @@ const routeCode = {
   ProtocolWorkspace: () => import('./ProtocolWorkspace'),
   CalibrationWorkspace: () => import('./CalibrationWorkspace').then(module => ({ default: module.CalibrationWorkspace })),
   ReviewWorkspace: () => import('./ReviewWorkspace').then(module => ({ default: module.ReviewWorkspace })),
-  RealAquacultureWorkspace: () => import('./RealAquacultureWorkspace').then(module => ({ default: module.RealAquacultureWorkspace })),
 }
 const ScreenWorkspace = lazy(routeCode.ScreenWorkspace)
 const AssetWorkspace = lazy(routeCode.AssetWorkspace)
 const TelemetryExplorer = lazy(routeCode.TelemetryExplorer)
 const ApprovalWorkspace = lazy(routeCode.ApprovalWorkspace)
 const AlertWorkspace = lazy(routeCode.AlertWorkspace)
-const AquacultureWorkspace = lazy(routeCode.AquacultureWorkspace)
 const MqttWorkspace = lazy(routeCode.MqttWorkspace)
 const SensorConfigurationWorkspace = lazy(routeCode.SensorConfigurationWorkspace)
 const SensorInventoryWorkspace = lazy(routeCode.SensorInventoryWorkspace)
@@ -74,7 +73,6 @@ const UserWorkspace = lazy(routeCode.UserWorkspace)
 const ProtocolWorkspace = lazy(routeCode.ProtocolWorkspace)
 const CalibrationWorkspace = lazy(routeCode.CalibrationWorkspace)
 const ReviewWorkspace = lazy(routeCode.ReviewWorkspace)
-const RealAquacultureWorkspace = lazy(routeCode.RealAquacultureWorkspace)
 
 class RouteChunkBoundary extends Component<{ children: React.ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -90,21 +88,20 @@ function RouteContent({ children }: { children: React.ReactNode }) {
 type Page = AdminPage
 const pageCode: Partial<Record<Page, Array<() => Promise<unknown>>>> = {
   permissions: [routeCode.PermissionWorkspace], farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], people: [routeCode.PeopleWorkspace],
-  identity: [routeCode.UserWorkspace], stations: [routeCode.AssetWorkspace], gateways: [routeCode.AssetWorkspace], batches: [routeCode.AssetWorkspace],
+  identity: [routeCode.UserWorkspace], stations: [routeCode.AssetWorkspace], gateways: [routeCode.AssetWorkspace],
   'gateway-onboarding': [routeCode.GatewayOnboardingWorkspace], mqtt: [routeCode.MqttWorkspace],
   'sensor-config': [routeCode.SensorConfigurationWorkspace], 'sensor-templates': [routeCode.SensorOnboardingWorkspace],
   'gateway-apps': [routeCode.GatewayApplicationWorkspace], sensors: [routeCode.SensorInventoryWorkspace],
   telemetry: [routeCode.TelemetryExplorer], security: [routeCode.AlertWorkspace], corrections: [routeCode.ReviewWorkspace],
-  protocol: [routeCode.ProtocolWorkspace], approvals: [routeCode.ApprovalWorkspace], advice: [routeCode.ReviewWorkspace], feeding: [routeCode.ReviewWorkspace],
-  aquaculture: [routeCode.AquacultureWorkspace], aquacultureReal: [routeCode.RealAquacultureWorkspace],
+  protocol: [routeCode.ProtocolWorkspace], approvals: [routeCode.ApprovalWorkspace], advice: [routeCode.ReviewWorkspace],
 }
 const snapshotRefreshMs = 30_000
 const pagesUsingStationSummary = new Set<Page>(['overview', 'protocol', 'audit', 'recovery', 'approvals', 'ingress'])
 const pageSnapshotModules: Partial<Record<Page, AdminSnapshotOptions['modules']>> = {
   overview: ['approvals', 'advice'], identity: [],
   gateways: ['approvals'], sensors: ['protocol'], 'sensor-config': ['protocol'], 'sensor-templates': ['protocol'],
-  batches: ['batches', 'approvals'], inspections: ['inspections', 'batches', 'approvals'],
-  approvals: ['approvals', 'batches'], feeding: ['feeding', 'batches'],
+  inspections: ['inspections', 'batches', 'approvals'],
+  approvals: ['approvals', 'batches'],
   telemetry: ['protocol'], ingress: [], security: ['security'], corrections: ['corrections'],
   protocol: ['protocol'], health: ['health'], recovery: ['recovery'], advice: ['advice'], audit: ['audit'],
 }
@@ -373,36 +370,9 @@ function Drawer({ detail, onClose }: { detail: Detail; onClose: () => void }) {
   </div>
 }
 
-function PrepareConfirmation({ plan, onCancel, onConfirm }: { plan: FeedingPlan | null; onCancel: () => void; onConfirm: () => void }) {
-  const dialogRef = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (!plan) return
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const dialog = dialogRef.current
-    const focusable = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])') ?? [])
-    focusable()[0]?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onCancel(); return }
-      if (event.key !== 'Tab') return
-      const items = focusable()
-      if (items.length === 0) return
-      const first = items[0]
-      const last = items[items.length - 1]
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown); previous?.focus() }
-  }, [plan, onCancel])
-  if (!plan) return null
-  return <div className="drawer-layer" role="presentation" onMouseDown={onCancel}>
-    <aside ref={dialogRef} className="evidence-drawer" role="dialog" aria-modal="true" aria-labelledby="prepare-confirm-title" tabIndex={-1} onMouseDown={(event) => event.stopPropagation()}>
-      <div className="drawer-head"><div><p>高风险操作确认</p><h2 id="prepare-confirm-title">准备投喂命令草案</h2><span><Identifier value={String(plan.id??'—')}/> · {plan.stationCode}</span></div><button className="icon-button" onClick={onCancel} aria-label="关闭确认页">×</button></div>
-      <dl><div><dt>批次</dt><dd>{plan.batch}</dd></div><div><dt>当前状态</dt><dd>{plan.status}</dd></div><div><dt>日台账</dt><dd>{plan.dailyLimit}</dd></div><div><dt>冻结证据</dt><dd>{plan.evidence}</dd></div><div><dt>数据来源</dt><dd>{sourceLabel(plan.source)}</dd></div></dl>
-      <div className="boundary-note"><strong>不会下发设备</strong><p>本操作只在隔离演示状态中准备草案。正式API仍须重新校验角色、范围、审批哈希、对象版本、日限额、安全锁和幂等键，并在同一事务记录审计。</p></div>
-      <div className="drawer-actions"><button className="secondary" onClick={onCancel}>取消</button><button className="primary" onClick={onConfirm}>确认准备草案</button></div>
-    </aside>
-  </div>
+/** 登录页与侧栏共用的品牌标记。 */
+function BrandMark() {
+  return <span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span>
 }
 
 function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
@@ -412,6 +382,7 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
   const [password, setPassword] = useState(adminApi.mode === 'demo' ? 'demo-only' : '')
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
+  const passwordId = useId()
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setError('')
     try {
@@ -430,15 +401,25 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
   }
   if (phoneMode) return <PhoneLogin onDone={onDone} onPassword={() => setPhoneMode(false)} />
   return <main className="login-page admin-app"><section className="login-panel" aria-labelledby="login-title">
-    <div className="field-line"><span>华海AI农业物联网</span><b>管理后台</b></div>
+    <div className="login-brand"><BrandMark /><div><b>华海AI农业物联网</b><span>管理后台</span></div></div>
     <h1 id="login-title">{phase === 'password' ? '登录管理后台' : phase === 'mfa' ? '验证身份' : '使用恢复码'}</h1>
     {adminApi.mode === 'demo' ? <div className="source-banner"><SourceTag source="TEST_GENERATOR" /> <span>本演示仅使用隔离测试数据。</span></div> : <div className="source-banner"><strong>在线管理模式</strong><span>登录后只显示当前账户获授权的组织与基地。</span></div>}
-    <form onSubmit={submit} noValidate>
-      {phase === 'password' ? <><label>登录名<input autoFocus value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" /></label><label>密码<PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>{adminApi.mode === 'demo' && <p className="help">隔离演示账号：reviewer（审核）或 controller（控制）；演示密码 demo-only。</p>}</> : phase === 'mfa' ? <><label>6 位验证代码<input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-describedby="mfa-help" /></label><p id="mfa-help" className="help">请输入身份验证器当前显示的六位代码；同一时间片代码不能重复使用。</p>{adminApi.mode === 'api' && <button className="text-button" type="button" onClick={() => { setCode(''); setError(''); setPhase('recovery') }}>改用恢复码</button>}</> : <><label>一次性恢复码<input autoFocus value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" aria-describedby="mfa-help" /></label><p id="mfa-help" className="help">请输入尚未使用的一次性恢复码。</p><button className="text-button" type="button" onClick={() => { setCode(''); setError(''); setPhase('mfa') }}>改用身份验证器</button></>}
+    <form className="login-form" onSubmit={submit} noValidate>
+      {phase === 'password' ? <>
+        <TextField label="登录名" autoFocus value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" />
+        <FormRow label="密码" htmlFor={passwordId}><PasswordInput id={passwordId} className="ds-control ds-input" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></FormRow>
+        {adminApi.mode === 'demo' && <p className="help">隔离演示账号：reviewer（审核）或 controller（控制）；演示密码 demo-only。</p>}
+      </> : phase === 'mfa' ? <>
+        <TextField label="6 位验证代码" autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} hint="请输入身份验证器当前显示的六位代码；同一时间片代码不能重复使用。" />
+        {adminApi.mode === 'api' && <Button variant="text" size="sm" onClick={() => { setCode(''); setError(''); setPhase('recovery') }}>改用恢复码</Button>}
+      </> : <>
+        <TextField label="一次性恢复码" autoFocus value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" hint="请输入尚未使用的一次性恢复码。" />
+        <Button variant="text" size="sm" onClick={() => { setCode(''); setError(''); setPhase('mfa') }}>改用身份验证器</Button>
+      </>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="primary" type="submit">{phase === 'password' ? (adminApi.mode === 'api' ? '登录并进入' : '继续验证') : '验证并进入'}</button>
+      <Button variant="primary" type="submit" block>{phase === 'password' ? (adminApi.mode === 'api' ? '登录并进入' : '继续验证') : '验证并进入'}</Button>
     </form>
-    {adminApi.mode === 'api' && <button className="text-button" onClick={() => setPhoneMode(true)}>手机号验证码登录</button>}
+    {adminApi.mode === 'api' && <Button variant="text" className="login-switch" onClick={() => setPhoneMode(true)}>手机号验证码登录</Button>}
   </section></main>
 }
 
@@ -448,6 +429,7 @@ function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onC
   const [confirmation, setConfirmation] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const ids = useId().replace(/:/g, '')
   useEffect(() => {
     if (!open) { setCurrentPassword(''); setNewPassword(''); setConfirmation(''); setError(''); setBusy(false) }
   }, [open])
@@ -469,19 +451,15 @@ function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onC
       setError(reason instanceof Error && reason.message.includes('AUTH_INVALID_CREDENTIALS') ? '当前密码不正确' : '密码修改失败，请检查密码规则后重试')
     } finally { setBusy(false) }
   }
-  return <div className="drawer-layer" role="presentation" onMouseDown={onClose}>
-    <aside className="evidence-drawer password-dialog" role="dialog" aria-modal="true" aria-labelledby="password-dialog-title" onMouseDown={(event) => event.stopPropagation()}>
-      <div className="drawer-head"><div><h2 id="password-dialog-title">修改密码</h2><span>修改成功后，所有设备上的管理会话都会退出。</span></div><button className="icon-button" onClick={onClose} aria-label="关闭修改密码">×</button></div>
-      <form onSubmit={submit} noValidate>
-        <label>当前密码<PasswordInput autoFocus value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>
-        <label>新密码<PasswordInput value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" aria-describedby="new-password-help" /></label>
-        <p className="help" id="new-password-help">至少6位，最多1024位，不能含空格。</p>
-        <label>再次输入新密码<PasswordInput value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" /></label>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <div className="drawer-actions"><button className="secondary" type="button" onClick={onClose}>取消</button><button className="primary" type="submit" disabled={busy}>{busy ? '正在修改…' : '修改密码'}</button></div>
-      </form>
-    </aside>
-  </div>
+  return <Dialog open onClose={onClose} title="修改密码" description="修改成功后，所有设备上的管理会话都会退出。" closeLabel="关闭修改密码"
+    footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" type="submit" form={`${ids}-form`} loading={busy}>{busy ? '正在修改…' : '修改密码'}</Button></>}>
+    <form id={`${ids}-form`} className="password-form" onSubmit={submit} noValidate>
+      <FormRow label="当前密码" htmlFor={`${ids}-current`}><PasswordInput id={`${ids}-current`} className="ds-control ds-input" autoFocus value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></FormRow>
+      <FormRow label="新密码" htmlFor={`${ids}-new`} hint="至少6位，最多1024位，不能含空格。" hintId={`${ids}-new-hint`}><PasswordInput id={`${ids}-new`} className="ds-control ds-input" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" aria-describedby={`${ids}-new-hint`} /></FormRow>
+      <FormRow label="再次输入新密码" htmlFor={`${ids}-confirm`}><PasswordInput id={`${ids}-confirm`} className="ds-control ds-input" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" /></FormRow>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </form>
+  </Dialog>
 }
 
 const pondSelectionRequired = (data: AdminSnapshot, module: keyof AdminSnapshot['moduleAvailability']) => !data.moduleAvailability[module] && data.moduleReasons?.[module] === '请先选择塘口'
@@ -706,11 +684,6 @@ function AdvicePage({ advice, roles, onRefresh, onDetail }: { advice: Advice[]; 
   return <><ListPage title="建议审核" source={sourceSummary(advice)} intro="AI建议必须绑定证据并经人工审核，未经批准不会进入执行流程。" headers={['建议', '基地', '审核状态', '有效期', '来源']} rows={advice.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地', item.stationCode], ['审核状态', item.reviewStatus], ['有效期', item.validUntil], ['来源', sourceLabel(item.source)]] })}>{item.title}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.stationCode, <Status>{item.reviewStatus}</Status>, item.validUntil, <SourceTag source={item.source} />])} /><section className="mutation-stack">{advice.map((item) => <MutationPanel key={item.id} title={'审核建议 ' + item.id} path={'/decision-advice/' + item.id + '/review'} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'comment', label: '审核意见' }]} highRisk impact="决定该建议是否生效" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} />)}</section></>
 }
 
-function FeedingPage({ plans, roles, onRefresh, canPrepare, onRequestPrepare, onDetail }: { plans: FeedingPlan[]; roles: string[]; onRefresh: () => void; canPrepare: boolean; onRequestPrepare: (plan: FeedingPlan) => void; onDetail: (detail: Detail) => void }) {
-  const canCreate = canRole(roles, ['PLATFORM_SUPER_ADMIN', 'AI_ANALYST'])
-  return <section className="page-section"><header className="page-title"><div><p>只准备，不下发</p><h1>投喂计划</h1><span>当前协议只生成待审核草案，不直接控制设备。</span></div><SourceTag source={sourceSummary(plans)} /></header><section className="mutation-stack"><MutationPanel title="新建投喂计划" path="/feeding-plans" fields={[{ name: 'station_id', label: '基地编号', required: true }, { name: 'batch_id', label: '批次编号', required: true }, { name: 'gateway_code', label: '网关编码', required: true }, { name: 'species', label: '品种', required: true }, { name: 'growth_stage', label: '生长阶段', required: true }, { name: 'policy_version', label: '策略版本', required: true }, { name: 'remaining_windows', label: '剩余投喂次数', kind: 'number', required: true }, { name: 'machine_and_batch_limit_kg', label: '设备及批次限额（公斤）', kind: 'number', required: true }, { name: 'evidence_ids', label: '证据编号（多个用逗号分隔）', required: true }, { name: 'valid_until', label: '有效期', required: true }]} buildPayload={(values) => ({ ...values, remaining_windows: Number(values.remaining_windows), machine_and_batch_limit_kg: Number(values.machine_and_batch_limit_kg), evidence_ids: values.evidence_ids.split(',').map((item) => item.trim()).filter(Boolean) })} highRisk impact="根据冻结证据创建投喂草案" enabled={canCreate} onSuccess={onRefresh} /></section><div className="feeding-grid">{plans.map((plan) => <article className="feeding-row" key={plan.id}><div><Status>{plan.status}</Status><h2><Identifier value={String(plan.id??'—')}/></h2><p>{plan.stationCode} · 批次 {plan.batch}</p></div><div><span>{plan.dailyLimit}</span><span>{plan.evidence}</span><SourceTag source={plan.source} /></div><div className="plan-actions"><button className="secondary" onClick={() => onDetail({ title: '投喂计划', subtitle: plan.id, facts: [['基地', plan.stationCode], ['批次', plan.batch], ['状态', plan.status], ['证据', plan.evidence]] })}>查看证据</button><button className="primary" disabled={!canPrepare || plan.status !== '已批准'} onClick={() => onRequestPrepare(plan)}>准备命令草案</button></div></article>)}</div>{!canPrepare && <p className="boundary-note"><strong>当前角色只读</strong>：仅设备控制员可以准备命令草案；审核和审计人员不能执行该操作。</p>}<p className="boundary-note"><strong>未注册下发路由</strong>：所有结果保持待下发状态，不连接设备、不发送指令。</p></section>
-}
-
 function AuditPage({ audit }: { audit: AdminSnapshot['audit'] }) {
   return <ListPage title="系统审计" source={sourceSummary(audit)} headers={['时间', '操作', '操作人', '对象', '结果', '来源']} rows={audit.map((item) => [item.at, uiText(item.action), item.actor, item.target, <Status>{item.result}</Status>, <SourceTag source={item.source} />])} />
 }
@@ -721,11 +694,6 @@ export function LegacyIdentityPage({ users, roles, onRefresh }: { users: AdminSn
   return <section className="page-section"><header className="page-title"><div><h1>用户、角色与会话</h1></div><SourceTag source="UNAVAILABLE" /></header><div className="table-frame"><table><thead><tr><th>姓名</th><th>登录名</th><th>角色</th><th>账户状态</th></tr></thead><tbody>{users.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.login}</td><td>{(item.roles ?? []).map(uiText).join(' / ') || '尚未分配'}</td><td><Status>{item.status ?? '状态待补充'}</Status></td></tr>)}</tbody></table></div><section className="mutation-stack"><MutationPanel title="创建管理用户" path="/users" fields={[{ name: 'login_name', label: '登录名', required: true }, { name: 'display_name', label: '姓名', required: true }, { name: 'password', label: '初始密码（至少12位）', kind: 'password', required: true }, { name: 'organization_ids', label: '机构编号（多个用逗号分隔）' }, { name: 'station_ids', label: '基地编号（多个用逗号分隔）' }]} buildPayload={(values) => ({ login_name: values.login_name, display_name: values.display_name, password: values.password, organization_ids: parseIds(values.organization_ids ?? ''), station_ids: parseIds(values.station_ids ?? '') })} highRisk impact="创建待授权管理用户" enabled={canManage} onSuccess={onRefresh} /></section></section>
 }
 
-export function BatchPage({ batches, roles, onRefresh, onDetail }: { batches: AdminSnapshot['batches']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const currentRoles = roles ?? useContext(AdminRoleContext)
-  const canManage = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])
-  return <><ListPage title="生产批次" source={sourceSummary(batches)} headers={['批次', '品种或用途', '状态', '开始时间', '来源']} rows={batches.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.name, subtitle: item.id, facts: [['基地', item.stationCode], ['品种或用途', item.species], ['状态', item.status]] })}>{item.name}<small>{abbreviateIdentifier(String(item.id??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.id??'—')}/></span>, item.species, <Status>{item.status}</Status>, item.startedAt, <SourceTag source={item.source} />])} /><section className="mutation-stack"><MutationPanel title="新建生产批次" path="/batches" fields={[{ name: 'station_id', label: '基地编号', required: true }, { name: 'batch_code', label: '批次编号', required: true }, { name: 'commodity', label: '品种或用途', required: true }, { name: 'planned_started_at', label: '计划开始时间' }]} impact="新增计划中的生产批次" enabled={canManage} onSuccess={onRefresh} /></section></>
-}
 
 const inspectionCreateFields: MutationField[] = [
   { name: 'batch_id', label: '生产批次编号', required: true },
@@ -852,21 +820,15 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   const detailAuthority=JSON.stringify([user.userId,user.roles,inheritedAccess])
   useLayoutEffect(()=>setDetail(null),[detailAuthority,page,stationCode])
   useEffect(()=>{const clear=()=>setDetail(null);window.addEventListener('huahai-permissions-changed',clear);return()=>window.removeEventListener('huahai-permissions-changed',clear)},[])
-  const [plans, setPlans] = useState(data.feedingPlans)
-  const [confirmPlan, setConfirmPlan] = useState<FeedingPlan | null>(null)
   const [notice, setNotice] = useState('')
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [activityNow, setActivityNow] = useState(Date.now)
   useEffect(() => { const timer = setInterval(() => setActivityNow(Date.now()), 30000); return () => clearInterval(timer) }, [])
-  useEffect(() => setPlans(data.feedingPlans), [data.feedingPlans])
   const closeDetail = useCallback(() => setDetail(null), [])
-  const closeConfirm = useCallback(() => setConfirmPlan(null), [])
   const selectedStation = useMemo(() => data.stations.find((station) => station.code === stationCode) ?? data.stations[0], [data.stations, stationCode])
   const companyBases=page==='stations'&&Boolean(contextCompany)
   const globalContext=['identity','organizations','health','audit','recovery','approvals'].includes(page)||companyBases
   const access = user.roles.includes('PLATFORM_SUPER_ADMIN')?inheritedAccess:companyBases?companyFunctionAccess(inheritedAccess,contextCompany):globalContext?inheritedAccess:companyFunctionAccess(inheritedAccess,selectedStation?.organizationId)
-  const permission = (path: string, method: string, legacy: boolean) => operationAllowed(access, path, method, legacy)
-  const canPrepare = permission('/feeding-plans/plan/prepare-command', 'POST', user.roles.includes('CONTROL_OPERATOR') || user.roles.includes('PLATFORM_SUPER_ADMIN'))
   const scopedData = useMemo<AdminSnapshot>(() => selectedStation ? {
     ...data,
     organizations: data.organizations,
@@ -875,7 +837,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     sensors: data.sensors.filter((item) => item.stationCode === selectedStation.code),
     approvals: data.approvals.filter(item => item.stationCode === selectedStation.code || (!item.stationCode && ['iam.role.assign','iam.access.maintain'].includes(item.action??'') && (!item.organizationId || item.organizationId === selectedStation.organizationId))),
     advice: data.advice.filter((item) => item.stationCode === selectedStation.code),
-    feedingPlans: plans.filter((item) => item.stationCode === selectedStation.code),
+    feedingPlans: data.feedingPlans.filter((item) => item.stationCode === selectedStation.code),
     audit: data.audit.filter((item) => !item.stationCode || item.stationCode === selectedStation.code),
     identityUsers: data.identityUsers.filter((item) => !item.stationCode || item.stationCode === selectedStation.code),
     batches: data.batches.filter((item) => item.stationCode === selectedStation.code),
@@ -889,22 +851,9 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     systemHealth: data.systemHealth,
     adminJobs: data.adminJobs,
     recoveryIntegrations: data.recoveryIntegrations,
-  } : { ...data, organizations: data.organizations, stations: [], gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [] }, [data, plans, selectedStation])
-  const prepare = async () => {
-    const plan = confirmPlan
-    setConfirmPlan(null)
-    if (!plan) return
-    if (!canPrepare) { setNotice('准备失败：当前账号没有操作权限'); return }
-    try {
-      const updated = await adminApi.prepareFeedingCommand(plan)
-      setPlans((items) => items.map((item) => item.id === updated.id ? updated : item))
-      setNotice(`${updated.id} 已准备命令草案；未下发。`)
-    } catch (reason) {
-      setNotice(`准备失败：${errorText(reason)}`)
-    }
-  }
-  const unavailableName = page === 'gateways' && !data.moduleAvailability.gateways ? '网关' : page === 'sensors' && !data.moduleAvailability.sensors ? '传感器' : page === 'batches' && !data.moduleAvailability.batches ? '生产批次' : page === 'inspections' && !data.moduleAvailability.inspections ? '检测档案与附件隔离' : page === 'telemetry' && !data.moduleAvailability.telemetry ? '实时与历史遥测' : page === 'ingress' && adminApi.mode !== 'api' && !data.moduleAvailability.ingress ? '接入消息与拒绝' : page === 'security' && !data.moduleAvailability.security ? '安全告警' : page === 'corrections' && !data.moduleAvailability.corrections ? '遥测更正申请' : page === 'protocol' && !data.moduleAvailability.protocol ? '协议指标与变更' : page === 'health' && !data.moduleAvailability.health ? '系统健康' : page === 'recovery' && !data.moduleAvailability.recovery ? '备份恢复与外部对接' : page === 'approvals' && !data.moduleAvailability.approvals ? '待审批' : page === 'advice' && !data.moduleAvailability.advice ? 'AI 建议审核' : page === 'feeding' && !data.moduleAvailability.feeding ? '投喂计划' : page === 'audit' && !data.moduleAvailability.audit ? '系统审计' : null
-  const unavailableModule: Partial<Record<Page, keyof AdminSnapshot['moduleAvailability']>> = { gateways: 'gateways', sensors: 'sensors', batches: 'batches', inspections: 'inspections', telemetry: 'telemetry', ingress: 'ingress', security: 'security', corrections: 'corrections', protocol: 'protocol', health: 'health', recovery: 'recovery', approvals: 'approvals', advice: 'advice', feeding: 'feeding', audit: 'audit' }
+  } : { ...data, organizations: data.organizations, stations: [], gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [] }, [data, selectedStation])
+  const unavailableName = page === 'gateways' && !data.moduleAvailability.gateways ? '网关' : page === 'sensors' && !data.moduleAvailability.sensors ? '传感器' : page === 'inspections' && !data.moduleAvailability.inspections ? '检测档案与附件隔离' : page === 'telemetry' && !data.moduleAvailability.telemetry ? '实时与历史遥测' : page === 'ingress' && adminApi.mode !== 'api' && !data.moduleAvailability.ingress ? '接入消息与拒绝' : page === 'security' && !data.moduleAvailability.security ? '安全告警' : page === 'corrections' && !data.moduleAvailability.corrections ? '遥测更正申请' : page === 'protocol' && !data.moduleAvailability.protocol ? '协议指标与变更' : page === 'health' && !data.moduleAvailability.health ? '系统健康' : page === 'recovery' && !data.moduleAvailability.recovery ? '备份恢复与外部对接' : page === 'approvals' && !data.moduleAvailability.approvals ? '待审批' : page === 'advice' && !data.moduleAvailability.advice ? 'AI 建议审核' : page === 'audit' && !data.moduleAvailability.audit ? '系统审计' : null
+  const unavailableModule: Partial<Record<Page, keyof AdminSnapshot['moduleAvailability']>> = { gateways: 'gateways', sensors: 'sensors', inspections: 'inspections', telemetry: 'telemetry', ingress: 'ingress', security: 'security', corrections: 'corrections', protocol: 'protocol', health: 'health', recovery: 'recovery', approvals: 'approvals', advice: 'advice', audit: 'audit' }
   const contentBody = !adminPageAllowed(page, access) ? <ModuleUnavailable name="当前功能" reason="无权限" /> : unavailableName ? (
     <ModuleUnavailable name={unavailableName} reason={data.moduleReasons?.[unavailableModule[page]!]} />
   ) : page === 'overview' ? (
@@ -941,8 +890,6 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     <><DemoCapabilities key={selectedStation?.code} station={selectedStation} telemetry={scopedData.telemetry} />
     <SensorInventoryWorkspace onAdd={gatewayId => { if (adminApi.mode === 'api') window.location.assign(adminPageHref('sensor-templates', selectedStation?.id, undefined, gatewayId)); else setPage('sensor-templates') }} key={`sensors-${selectedStation?.code}`} station={selectedStation} data={data} roles={user.roles} onRefresh={onRefresh} legacyMaintenance={key => { const sensor = data.sensors.find(s => s.code === key); return sensor && <><MutationPanel title="变更传感器状态" path={`/sensors/${encodeURIComponent(key)}/transition`} version={sensor.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="改变所选传感器档案状态" enabled={canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])} onSuccess={onRefresh} /><CalibrationWorkspace sensor={sensor} roles={user.roles} onRefresh={onRefresh} /></> }} />
     </>
-  ) : page === 'batches' ? (
-    <AssetWorkspace key={`batches-${selectedStation?.code}`} kind="batches" data={data} currentStationCode={selectedStation?.code} roles={user.roles} onRefresh={onRefresh} />
   ) : page === 'inspections' ? (
     <InspectionPage records={scopedData.inspections} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'telemetry' ? (
@@ -961,16 +908,8 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     <RecoveryPage items={scopedData.recoveryIntegrations} jobs={scopedData.adminJobs} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'approvals' ? (
     <ApprovalWorkspace data={{ ...scopedData, identityUsers: data.identityUsers }} roles={user.roles} onRefresh={onRefresh} />
-  ) : page === 'aquacultureReal' ? (
-    <Suspense fallback={<p role="status">正在加载真实养殖配置…</p>}>
-      <RealAquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
-    </Suspense>
-  ) : page === 'aquaculture' ? (
-    <AquacultureWorkspace key={selectedStation?.id ?? selectedStation?.code} station={selectedStation} roles={user.roles} />
   ) : page === 'advice' ? (
     adminApi.mode === 'api' ? <ReviewWorkspace kind="advice" data={scopedData} roles={user.roles} onRefresh={onRefresh} /> : <AdvicePage advice={scopedData.advice} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
-  ) : page === 'feeding' ? (
-    adminApi.mode === 'api' ? <ReviewWorkspace kind="feeding" data={scopedData} roles={user.roles} onRefresh={onRefresh} /> : <FeedingPage plans={scopedData.feedingPlans} roles={user.roles} onRefresh={onRefresh} canPrepare={canPrepare} onRequestPrepare={setConfirmPlan} onDetail={setDetail} />
   ) : (
     <AuditPage audit={scopedData.audit} />
   )
@@ -980,7 +919,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   if (!selectedStation && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} /><RouteContent><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /></RouteContent><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
   const deviceContextPending = (['gateways', 'telemetry'] as const).some(module => pondSelectionRequired(data, module)) && (['gateways', 'telemetry'] as const).every(module => data.moduleAvailability[module] || pondSelectionRequired(data, module))
   const activity = selectedStation?.status === 'ACTIVE' && deviceContextPending ? { label: pondId ? '按塘查看' : '请选择塘口', detail: '进入设备或采样页面选择塘口后查看数据。' } : selectedStation ? stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow) : { detail: '当前没有可访问的基地', label: '无可访问基地' }
-  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} unitId={pondId} onSelect={key => { if (accountPending && key !== page) { setNotice('请先保存或放弃当前账号修改；结果未确认时先核对原操作。'); return }; if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id ?? new URLSearchParams(window.location.search).get('station_id') ?? undefined,pondId || new URLSearchParams(window.location.search).get('unit_id') || undefined)); return }; setPage(key) }} footer={<><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><header className="topbar"><div className="context"><span>华海AI农业</span>{!globalContext && <><span aria-hidden="true">/</span><select aria-label="当前基地" value={stationCode} onChange={(event) => {setPondId('');const q=new URLSearchParams(window.location.search);q.delete('unit_id');q.set('station_id',data.stations.find(s=>s.code===event.target.value)?.id??'');window.history.replaceState(null,'',window.location.pathname+'?'+q);setStationCode(event.target.value)}}>{data.stations.length === 0 && <option value="" disabled>暂无基地</option>}{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select></>}</div><div className="user-menu"><span>{user.displayName}</span>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</button></div></header>{!globalContext && <div className="status-band"><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.freshness && !pondSelectionRequired(data, 'telemetry') && <span>{selectedStation.freshness}</span>}{page !== 'aquaculture' && <SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} />}</span></div>}<main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}<RouteContent key={page}>{content}</RouteContent></main></div><Drawer detail={detail} onClose={closeDetail} /><PrepareConfirmation plan={confirmPlan} onCancel={closeConfirm} onConfirm={() => { void prepare() }} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div></PermissionContext.Provider>
+  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} unitId={pondId} onSelect={key => { if (accountPending && key !== page) { setNotice('请先保存或放弃当前账号修改；结果未确认时先核对原操作。'); return }; if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id ?? new URLSearchParams(window.location.search).get('station_id') ?? undefined,pondId || new URLSearchParams(window.location.search).get('unit_id') || undefined)); return }; setPage(key) }} footer={<><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><header className="topbar"><div className="context"><span className="context-brand">华海AI农业</span>{!globalContext && <><span aria-hidden="true">/</span><select aria-label="当前基地" title={selectedStation?.name} value={stationCode} onChange={(event) => {setPondId('');const q=new URLSearchParams(window.location.search);q.delete('unit_id');q.set('station_id',data.stations.find(s=>s.code===event.target.value)?.id??'');window.history.replaceState(null,'',window.location.pathname+'?'+q);setStationCode(event.target.value)}}>{data.stations.length === 0 && <option value="" disabled>暂无基地</option>}{data.stations.map((station) => <option key={station.code} value={station.code}>{station.name}</option>)}</select></>}</div><div className="user-menu"><span className="user-name" title={user.displayName}>{user.displayName}</span>{adminApi.mode === 'api' && <PhoneChange />}{adminApi.mode === 'api' && <button className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}<button className="text-button" onClick={() => { void onLogout().catch((reason) => setNotice(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</button></div></header>{!globalContext && <div className="status-band"><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.freshness && !pondSelectionRequired(data, 'telemetry') && <span>{selectedStation.freshness}</span>}<SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} /></span></div>}<main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}<RouteContent key={page}>{content}</RouteContent></main></div><Drawer detail={detail} onClose={closeDetail} /><PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} /></div></PermissionContext.Provider>
 }
 
 function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, onLogout }: { initialPage?: AdminPage; page: Page; onPage: (page: Page) => void; user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void> }) {
@@ -999,7 +938,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
     <a className="skip-link" href="#main">跳到主内容</a>
     <AdminSidebar page={page} stationId={stationId} onSelect={selectPage} />
     <div className="main-wrap">
-      <header className="topbar"><div className="context"><span>华海AI农业</span><strong>已登录</strong></div><div className="user-menu"><span>{user.displayName}</span><button className="text-button" onClick={() => { void onLogout().catch(() => setNotice('退出未完成，请重试。')) }}>退出</button></div></header>
+      <header className="topbar"><div className="context"><span className="context-brand">华海AI农业</span><strong>已登录</strong></div><div className="user-menu"><span className="user-name" title={user.displayName}>{user.displayName}</span><button className="text-button" onClick={() => { void onLogout().catch(() => setNotice('退出未完成，请重试。')) }}>退出</button></div></header>
       <main id="main" tabIndex={-1} className={['farm', 'ponds', 'devices', 'people', 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={!['farm', 'ponds', 'devices', 'people', 'permissions'].includes(page) && !error}>
         {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>{notice && <p role="alert">{notice}</p>}
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>

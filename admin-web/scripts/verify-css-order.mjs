@@ -16,6 +16,7 @@ const markers = [
   ['design/base.css', ':where(.admin-app) select:not('],
   ['design/components.css', '.ds-visually-hidden{'],
   ['AdminSidebar.css（App 引入的页面样式）', '.admin-sidebar'],
+  ['shell.css（外壳：顶栏、页面框架、登录页）', '.login-panel .login-brand'],
 ]
 let previous = -1
 for (const [name, marker] of markers) {

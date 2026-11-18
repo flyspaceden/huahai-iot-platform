@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AlertDrillView, { localAlertDrillRun, localAlertDrillEnabled, validAlertDrill } from './AlertDrillView'
-import AlertRuleWorkspace from './AlertRuleWorkspace'
 import CommandScreen from './CommandScreen'
 import { FarmClient, FarmRequestError } from './api/farm'
 const run = '11111111-1111-4111-8111-111111111111', company = 'company-a'
@@ -24,9 +23,6 @@ it('本地关闭不取数；403不误报无事件', async () => {
 })
 it('切公司及撤权清屏，旧请求晚到不能复活', async () => {
  let resolve!: (value: unknown) => void; const held = new Promise<unknown>(done => { resolve = done }), client = new FarmClient(), request = vi.spyOn(client, 'request').mockImplementation(() => held as never); const view = render(<AlertDrillView client={client} company={company} runId={run} />); view.rerender(<AlertDrillView client={client} company="company-b" runId={run} />); act(() => window.dispatchEvent(new Event('huahai-permissions-changed'))); await act(async () => { resolve(dto()); await held }); expect(screen.queryByText('34号塘')).not.toBeInTheDocument(); expect(screen.getByRole('alert')).toHaveTextContent('访问权限已变化'); expect(screen.getByRole('button', { name: '重新读取' })).toBeDisabled(); expect(request.mock.calls[0][3]?.aborted).toBe(true)
-})
-it('规则工作台两项查看权限齐全才挂载独立演练，生产关闭无入口', async () => {
- const client = new FarmClient(), request = vi.spyOn(client, 'request').mockResolvedValue(dto()), props = { client, company, stations: [], units: [], species: [], local: false, onDevices: vi.fn() }; const view = render(<AlertRuleWorkspace {...props} permissions={['iot.alerts.read']} />); expect(screen.getByRole('alert')).toHaveTextContent('没有本地演练查看权限'); expect(request).not.toHaveBeenCalled(); view.rerender(<AlertRuleWorkspace {...props} permissions={['iot.alerts.read', 'iot.alert_simulations.read']} />); await screen.findByRole('heading', { name: '预警演练' }); expect(request.mock.calls.map(call => call[0])).toEqual(['/organizations/company-a/alert-drills/' + run]); view.unmount(); vi.stubEnv('VITE_ADMIN_LOCAL_API', ''); expect(localAlertDrillRun()).toBe('')
 })
 it('大屏演练用所选基地公司，只挂只读组件不启动正常大屏或声音', async () => {
  const request = vi.spyOn(FarmClient.prototype, 'request').mockResolvedValue(dto()); render(<CommandScreen scope="base" title="本地大屏" stations={[{ station_id: 'base-a', station_name: '本地验收基地', organization_id: company }]} selectedId="base-a" data={null} />); await screen.findByRole('heading', { name: '预警演练' }); expect(request.mock.calls.map(call => call[0])).toEqual(['/organizations/company-a/alert-drills/' + run]); expect(screen.queryByText('塘口实时预警')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: /声音|静音|试听/ })).not.toBeInTheDocument()

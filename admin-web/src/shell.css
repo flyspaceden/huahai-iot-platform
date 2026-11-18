@@ -1,0 +1,125 @@
+/*
+ * 后台外壳（清透数据）：顶栏、状态条、页面框架、登录页。
+ * 只用 tokens.css 的变量；断点只用 640（手机）与 1100（窄屏）。
+ * 由 App.tsx 在 AdminSidebar 之后引入，排在 design/components.css 之后（scripts/verify-css-order.mjs 检查）。
+ */
+
+/* —— 页面框架 —— */
+.app-shell { color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); }
+.app-shell > .main-wrap { min-width: 0; background: var(--bg); }
+.app-shell > .main-wrap > main { padding: var(--sp-24) var(--sp-24) var(--sp-40); }
+.app-shell > .main-wrap > main:focus { outline: none; }
+
+/* —— 顶栏：白底细线，左侧当前位置，右侧账号操作；放不下时换行，不挤压文字 —— */
+.app-shell > .main-wrap > .topbar {
+  position: sticky; top: 0; z-index: 12;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-16);
+  min-height: 56px; height: auto; padding: var(--sp-8) var(--sp-24);
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.app-shell .topbar > .context { display: flex; flex: 1 1 16rem; flex-wrap: nowrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.app-shell .topbar > .context > span { flex-shrink: 0; color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
+.app-shell .topbar > .context > strong { min-width: 0; overflow: hidden; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); white-space: nowrap; text-overflow: ellipsis; }
+.app-shell .topbar > .context > select {
+  flex: 0 1 auto; width: auto; min-width: 8rem; max-width: min(320px, 100%); height: var(--control-sm); min-height: var(--control-sm);
+  padding: 0 var(--sp-8); border: 1px solid var(--line-strong); border-radius: var(--r-6);
+  background: var(--surface); color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-medium);
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+}
+.app-shell .topbar > .context > select:hover { border-color: var(--muted); }
+.app-shell .topbar > .user-menu { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-4); min-width: 0; font-size: var(--fs-13); }
+.app-shell .topbar > .user-menu > .user-name { flex: 0 1 auto; max-width: 12rem; min-width: 0; margin-right: var(--sp-8); overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
+.app-shell .topbar > .user-menu > .text-button {
+  flex-shrink: 0; height: var(--control-sm); min-height: var(--control-sm); padding: 0 var(--sp-8);
+  border: 0; border-radius: var(--r-6); background: transparent; color: var(--accent-strong);
+  font-size: var(--fs-13); font-weight: var(--fw-medium); white-space: nowrap; word-break: keep-all;
+}
+.app-shell .topbar > .user-menu > .text-button:hover { background: var(--accent-weak); }
+
+/* —— 状态条：一行小字，说明当前基地状态与数据来源 —— */
+.app-shell > .main-wrap > .status-band {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--sp-8);
+  min-height: 36px; padding: var(--sp-4) var(--sp-24);
+  background: var(--surface); border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-13);
+}
+.app-shell > .main-wrap > .status-band > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+
+/* —— 页面标题（尚未换用 PageHeader 的页面也统一成同样的字号与分隔线） —— */
+.app-shell main .page-title { gap: var(--sp-16); padding-bottom: var(--sp-16); border-bottom: 1px solid var(--line); }
+.app-shell main .page-title h1 { margin: 0 0 var(--sp-4); color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: 1.3; letter-spacing: 0; }
+.app-shell main .page-title span { color: var(--muted); font-size: var(--fs-14); }
+.app-shell main.empty-state h1 { font-size: var(--fs-20); font-weight: var(--fw-semibold); }
+
+/* —— 页面内提示条 —— */
+.app-shell main > .toast {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12);
+  max-width: 1440px; margin: 0 auto var(--sp-16); padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r-6);
+  background: var(--surface); color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere;
+}
+.app-shell main > .toast > button { flex-shrink: 0; min-height: var(--control-sm); padding: 0 var(--sp-8); border: 0; background: transparent; color: var(--accent-strong); text-decoration: none; font-weight: var(--fw-medium); white-space: nowrap; }
+
+/* —— 密码输入框：显示/隐藏按钮贴在输入框右侧（与带单位的数字框同一做法，不压住文字） —— */
+.ds-field .password-input { display: flex; align-items: stretch; width: 100%; min-width: 0; }
+.ds-field .password-input > input.ds-control { flex: 1 1 auto; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ds-field .password-input > .password-toggle {
+  position: static; flex: 0 0 auto; display: grid; place-items: center;
+  width: var(--control-md); height: auto; min-height: 0; padding: 0;
+  border: 1px solid var(--line-strong); border-left: 0; border-radius: 0 var(--r-6) var(--r-6) 0;
+  background: var(--surface-sunken); color: var(--muted);
+}
+.ds-field .password-input > .password-toggle:hover:not(:disabled) { color: var(--ink); }
+.ds-field .password-input > .password-toggle svg { width: 18px; height: 18px; }
+@media (max-width: 640px) { .ds-field .password-input > .password-toggle { width: var(--control-touch); } }
+
+/* —— 登录页 —— */
+.login-page { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: var(--sp-24) var(--sp-16); background: var(--bg); color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); }
+.login-page > .login-panel { display: grid; gap: var(--sp-16); width: min(100%, 420px); min-width: 0; padding: var(--sp-32); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-14); box-shadow: var(--shadow-1); }
+.login-panel .login-brand { display: flex; align-items: center; gap: var(--sp-12); min-width: 0; }
+.login-panel .login-brand > div { display: grid; min-width: 0; }
+.login-panel .login-brand b { overflow: hidden; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); white-space: nowrap; text-overflow: ellipsis; }
+.login-panel .login-brand span { color: var(--muted); font-size: var(--fs-12); }
+.login-panel .admin-nav-mark { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--r-10); background: var(--accent-weak); color: var(--accent-strong); }
+.login-panel .admin-nav-mark svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.login-page .login-panel h1 { margin: var(--sp-8) 0 0; color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: 1.3; letter-spacing: 0; }
+.login-page .login-panel h2 { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); }
+.login-page .login-panel > p { margin: 0; color: var(--muted); line-height: var(--lh-body); }
+.login-panel .source-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0; padding: var(--sp-8) var(--sp-12); border: 0; border-left: 3px solid var(--warn); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); font-size: var(--fs-13); }
+.login-panel .login-form,
+.login-panel form { display: grid; gap: var(--sp-16); min-width: 0; }
+.login-panel .help { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: var(--lh-body); }
+.login-panel .form-error { margin: 0; color: var(--crit-ink); font-size: var(--fs-13); }
+.login-panel .login-form > .ds-btn--text { justify-self: start; }
+.login-panel > .login-switch { justify-self: center; }
+.login-page .login-panel small { display: block; margin: 0; color: var(--muted); font-size: var(--fs-12); }
+.login-page .login-panel code { overflow-wrap: anywhere; font-family: var(--font-mono); }
+/* 手机号登录页沿用原生控件，这里给出与基础组件一致的外观 */
+.login-panel label:not(.ds-label):not(.ds-check) { display: grid; gap: var(--sp-4); color: var(--ink); font-size: var(--fs-13); font-weight: var(--fw-medium); }
+.login-panel input:not(.ds-control):not([type="checkbox"]):not([type="radio"]) {
+  width: 100%; height: var(--control-md); min-height: var(--control-md); padding: 0 var(--sp-12);
+  border: 1px solid var(--line-strong); border-radius: var(--r-6); background: var(--surface); color: var(--ink); font-size: var(--fs-14);
+}
+.login-panel button:not(.ds-btn):not(.password-toggle) {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-8);
+  min-height: var(--control-md); padding: 0 var(--sp-16); border: 1px solid var(--line-strong); border-radius: var(--r-6);
+  background: var(--surface); color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-medium); line-height: var(--lh-tight);
+}
+.login-panel button.primary:not(.ds-btn) { border-color: var(--accent-strong); background: var(--accent-strong); color: var(--on-accent); font-weight: var(--fw-semibold); }
+.login-panel button.primary:not(.ds-btn):hover:not(:disabled) { border-color: var(--accent-deep); background: var(--accent-deep); }
+.login-panel button.text-button:not(.ds-btn) { justify-self: center; border-color: transparent; background: transparent; color: var(--accent-strong); }
+.login-panel button:not(.ds-btn):disabled { cursor: not-allowed; opacity: .55; }
+
+/* —— 手机（≤640） —— */
+@media (max-width: 640px) {
+  .app-shell > .main-wrap > main { padding: var(--sp-16) var(--sp-16) var(--sp-32); }
+  /* 左侧留出“菜单”按钮的位置 */
+  .app-shell > .main-wrap > .topbar { min-height: 60px; padding: var(--sp-8) var(--sp-12) var(--sp-8) 60px; }
+  .app-shell .topbar > .context { flex-basis: 100%; }
+  .app-shell .topbar > .context > select { flex: 1 1 auto; min-width: 0; max-width: 100%; height: var(--control-touch); min-height: var(--control-touch); font-size: var(--fs-16); }
+  .app-shell .topbar > .user-menu { flex-basis: 100%; justify-content: flex-start; }
+  .app-shell .topbar > .user-menu > .text-button { height: var(--control-touch); min-height: var(--control-touch); }
+  .app-shell > .main-wrap > .status-band { padding: var(--sp-4) var(--sp-16); }
+  .login-page > .login-panel { padding: var(--sp-24) var(--sp-16); }
+  .login-panel input:not(.ds-control):not([type="checkbox"]):not([type="radio"]),
+  .login-panel button:not(.ds-btn):not(.password-toggle) { min-height: var(--control-touch); font-size: var(--fs-16); }
+}
