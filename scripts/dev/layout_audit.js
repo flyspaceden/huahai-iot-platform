@@ -58,8 +58,23 @@
     return text.length > 60 ? `${text.slice(0, 57)}…` : text
   }
 
+  /**
+   * 没有被渲染出来的元素：关闭的 <details> 里除 <summary> 外的内容（浏览器仍可能给出残留尺寸，
+   * 会造成假的重叠/溢出）、内容可见性被设为 hidden 的子树、带 hidden 属性的子树。
+   */
+  function notRendered(element) {
+    for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+      if (node.hasAttribute('hidden') && node.getAttribute('hidden') !== 'until-found') return true
+      const parent = node.parentElement
+      if (parent && parent.tagName === 'DETAILS' && !parent.open && node.tagName !== 'SUMMARY') return true
+      if (node !== element && getComputedStyle(node).contentVisibility === 'hidden') return true
+    }
+    return false
+  }
+
   /** 读屏专用隐藏（1px 裁剪）或透明的元素不参与审计。 */
   function visible(element, style, rect) {
+    if (notRendered(element)) return false
     if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
     if (Number(style.opacity) === 0) return false
     if (rect.width < 2 || rect.height < 2) return false

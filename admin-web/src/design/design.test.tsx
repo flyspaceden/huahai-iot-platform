@@ -248,6 +248,21 @@ describe('表单', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false')
   })
 
+  it('checkbox long label wraps instead of truncating, box aligned to first line', () => {
+    const long = '我已核对本次申请的全部内容、关联对象、影响范围以及审批责任人，并确认此操作无法撤销'.repeat(3)
+    const { container } = render(<Checkbox label={long} />)
+    const label = container.querySelector('.ds-check__label') as HTMLElement
+    expect(label.textContent).toBe(long)
+    expect(container.querySelector('.ds-truncate')).toBeNull()
+    expect(label.hasAttribute('title')).toBe(false)
+    // 样式契约：换行、可断长词、复选框顶对齐
+    const css = readFileSync('src/design/components.css', 'utf8')
+    const rule = (selector: string) => css.slice(css.indexOf(selector), css.indexOf('}', css.indexOf(selector)))
+    expect(rule('.ds-check .ds-check__label')).toMatch(/white-space:\s*normal/)
+    expect(rule('.ds-check .ds-check__label')).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(rule('.ds-check {')).toMatch(/align-items:\s*flex-start/)
+  })
+
   it('checkbox label is clickable', () => {
     render(<Checkbox label="同时发短信" />)
     const box = screen.getByRole('checkbox', { name: '同时发短信' })
