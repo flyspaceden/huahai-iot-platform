@@ -1,0 +1,138 @@
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import { cx, plainText, type Tone } from './cx'
+import { EmptyState, ErrorState, Loading } from './EmptyState'
+import { Truncate } from './Truncate'
+
+export interface TableColumn<T> {
+  key: string
+  /** 表头文字：不换行，过长省略并有 title。 */
+  title: string
+  /** 固定列宽（px 或 CSS 长度），例如操作列。 */
+  width?: number | string
+  /** 弹性列的最小宽度（px），默认 120。所有列宽之和就是表格最小宽度，容器更窄时表格在自己的框内横向滚动。 */
+  minWidth?: number
+  /** right：数字列（右对齐、等宽、不换行）。 */
+  align?: 'left' | 'right'
+  /** 自定义单元格内容；不提供时显示 row[key]。 */
+  render?: (row: T, index: number) => ReactNode
+  /** 单行省略 + title 全文（内容为文字/数字时自动处理；自定义元素请自行用 Truncate）。 */
+  truncate?: boolean
+}
+
+export type TableState = 'loading' | 'error' | 'empty' | 'ready'
+
+export interface TableProps<T> {
+  columns: TableColumn<T>[]
+  rows: T[]
+  rowKey: keyof T | ((row: T, index: number) => string | number)
+  /** 不传时：有行=ready，无行=empty。 */
+  state?: TableState
+  onRowClick?: (row: T, index: number) => void
+  emptyText?: string
+  /** 空状态下的补充说明或操作。 */
+  emptyAction?: ReactNode
+  errorText?: string
+  onRetry?: () => void
+  loadingText?: string
+  /** 表格的读屏名称（也作为滚动区域名称）。 */
+  caption?: string
+  /** 设置后表格在框内纵向滚动，表头吸顶。 */
+  maxHeight?: number | string
+  /** 行左侧 3px 色条（例如严重预警标红）。 */
+  rowTone?: (row: T, index: number) => Tone | undefined
+  className?: string
+}
+
+const DEFAULT_MIN_WIDTH = 120
+
+function cssLength(value: number | string): string {
+  return typeof value === 'number' ? `${value}px` : value
+}
+
+/** 表格最小宽度：固定列按其宽度（非 px 的长度按 minWidth 估计），弹性列按 minWidth。 */
+function tableMinWidth<T>(columns: TableColumn<T>[]): number {
+  return columns.reduce((sum, column) => sum + (typeof column.width === 'number' ? column.width : column.minWidth ?? DEFAULT_MIN_WIDTH), 0)
+}
+
+function cellValue<T>(row: T, column: TableColumn<T>, index: number): ReactNode {
+  if (column.render) return column.render(row, index)
+  const raw = (row as Record<string, unknown>)[column.key]
+  if (raw == null) return ''
+  return typeof raw === 'string' || typeof raw === 'number' ? raw : String(raw)
+}
+
+const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="switch"], [role="checkbox"]'
+
+/**
+ * 数据表：外层容器自己横向滚动（页面不出现横向滚动条），固定布局 + 列宽；
+ * 表头吸顶；数字列右对齐等宽；加载/出错/空三态都保留表头。
+ */
+export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText = '暂无数据', emptyAction, errorText = '数据读取失败，请稍后重试。', onRetry, loadingText = '正在加载…', caption, maxHeight, rowTone, className }: TableProps<T>) {
+  const effective: TableState = state ?? (rows.length === 0 ? 'empty' : 'ready')
+  const keyOf = (row: T, index: number) => (typeof rowKey === 'function' ? rowKey(row, index) : String(row[rowKey]))
+  const wrapStyle: CSSProperties | undefined = maxHeight != null ? { maxHeight: cssLength(maxHeight) } : undefined
+
+  const activate = (event: MouseEvent<HTMLTableRowElement> | KeyboardEvent<HTMLTableRowElement>, row: T, index: number) => {
+    const target = event.target as HTMLElement
+    // 行内的按钮/链接/输入框自己处理点击，不触发整行点击
+    const interactive = target.closest(INTERACTIVE)
+    if (interactive && interactive !== event.currentTarget && event.currentTarget.contains(interactive)) return
+    onRowClick?.(row, index)
+  }
+
+  let body: ReactNode
+  if (effective === 'ready') {
+    body = rows.map((row, index) => (
+      <tr
+        key={keyOf(row, index)}
+        data-tone={rowTone?.(row, index)}
+        className={onRowClick ? 'is-clickable' : undefined}
+        tabIndex={onRowClick ? 0 : undefined}
+        onClick={onRowClick ? event => activate(event, row, index) : undefined}
+        onKeyDown={onRowClick ? event => {
+          if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+          event.preventDefault()
+          activate(event, row, index)
+        } : undefined}
+      >
+        {columns.map(column => {
+          const content = cellValue(row, column, index)
+          const text = plainText(content)
+          return (
+            <td key={column.key} className={cx(column.align === 'right' && 'ds-cell--right', column.truncate && 'ds-cell--clip')}>
+              {column.truncate && text != null ? <Truncate text={text} /> : content}
+            </td>
+          )
+        })}
+      </tr>
+    ))
+  } else {
+    const stateView = effective === 'loading'
+      ? <Loading compact label={loadingText} />
+      : effective === 'error'
+        ? <ErrorState compact title="读取失败" message={errorText} onRetry={onRetry} />
+        : <EmptyState compact title={emptyText} action={emptyAction} />
+    body = <tr className="ds-table__state"><td colSpan={Math.max(1, columns.length)}>{stateView}</td></tr>
+  }
+
+  return (
+    <div className={cx('ds-table-wrap', className)} style={wrapStyle} role="region" aria-label={caption} tabIndex={0}>
+      <table className="ds-table" style={{ minWidth: tableMinWidth(columns) }} aria-busy={effective === 'loading' || undefined}>
+        {caption && <caption className="ds-visually-hidden">{caption}</caption>}
+        <colgroup>
+          {columns.map(column => <col key={column.key} style={column.width != null ? { width: cssLength(column.width) } : undefined} />)}
+        </colgroup>
+        <thead>
+          <tr>
+            {columns.map(column => (
+              <th key={column.key} scope="col" className={column.align === 'right' ? 'ds-cell--right' : undefined}>
+                <Truncate text={column.title} />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{body}</tbody>
+      </table>
+    </div>
+  )
+}

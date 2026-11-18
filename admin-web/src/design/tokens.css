@@ -1,0 +1,89 @@
+/*
+ * 清透数据（方向 B）设计令牌 —— 后台所有颜色、字号、间距、圆角、阴影的唯一来源。
+ * 组件样式（components.css）与全局兜底（base.css）只能引用这里的变量，不得再写颜色值。
+ * 前 10 个颜色是设计说明 §6.2 的原值；其余为派生值（加深的文字色保证对比度 ≥ 4.5:1）。
+ * 这些变量只是定义，不会改变任何现有页面或大屏的外观；页面使用后才生效。
+ */
+:root {
+  /* —— 颜色：设计说明原值 —— */
+  --bg: #F5F7F8;
+  --surface: #FFFFFF;
+  --line: #E2E7EA;
+  --ink: #0F1B23;
+  --muted: #5A6A75;
+  --accent: #0E8586;
+  --accent-weak: #EAF4F4;
+  --crit: #D3261C;
+  --warn: #B86E00;
+  --ok: #13805B;
+
+  /* —— 颜色：派生 —— */
+  --on-accent: #FFFFFF;
+  --accent-strong: #0B6E6F;      /* 主按钮悬停、链接文字（对白底 6:1） */
+  --line-strong: #A9B4BB;        /* 输入框边框，比分隔线更清楚 */
+  --surface-sunken: #F0F3F5;     /* 表头、禁用输入框底色 */
+  --row-hover: #F3F8F8;
+  --crit-weak: #FCECEB;
+  --crit-ink: #B01E15;           /* 红色文字（浅红底上 ≥ 4.5:1） */
+  --warn-weak: #FBF1E3;
+  --warn-ink: #8F5600;           /* 橙色文字：原值 #B86E00 对白底只有 4:1，文字用加深色 */
+  --ok-weak: #E7F4EE;
+  --ok-ink: #0E6B4C;
+  --neutral-weak: #EEF1F3;
+  --scrim: rgba(15, 27, 35, .36); /* 抽屉/对话框背后的遮罩 */
+  --focus-ring: var(--accent);
+
+  /* —— 字体：不加载外网字体，Inter 未安装时回落系统字体 —— */
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* —— 字号 6 级 + 大数字 —— */
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;   /* 正文 */
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-28: 28px;
+  --fs-40: 40px;   /* 仅用于 KPI 大数字 */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --lh-tight: 1.25;
+  --lh-body: 1.5;
+
+  /* —— 间距（4 的倍数） —— */
+  --sp-4: 4px;
+  --sp-8: 8px;
+  --sp-12: 12px;
+  --sp-16: 16px;
+  --sp-20: 20px;
+  --sp-24: 24px;
+  --sp-32: 32px;
+  --sp-40: 40px;
+
+  /* —— 圆角 / 阴影 —— */
+  --r-6: 6px;
+  --r-10: 10px;
+  --r-14: 14px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgba(15, 27, 35, .06), 0 1px 1px rgba(15, 27, 35, .04);
+  --shadow-2: 0 16px 40px -12px rgba(15, 27, 35, .22);
+
+  /* —— 控件高度：桌面 36，手机（≤640）统一 44 便于手指点按 —— */
+  --control-sm: 32px;
+  --control-md: 36px;
+  --control-touch: 44px;
+
+  /* —— 层级 —— */
+  --z-overlay: 1000;
+  --z-toast: 1100;
+
+  /*
+   * 断点（只做记录，CSS 媒体查询不能读变量，组件里直接写这三个数）：
+   * sm ≤ 640px，md ≤ 1100px，lg ≥ 1440px。禁止页面私有断点。
+   */
+  --bp-sm: 640px;
+  --bp-md: 1100px;
+  --bp-lg: 1440px;
+}

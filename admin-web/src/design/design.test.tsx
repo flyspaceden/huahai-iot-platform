@@ -1,0 +1,369 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import postcss from 'postcss'
+import { useRef, useState } from 'react'
+import {
+  Button, Card, Checkbox, Dialog, Drawer, IconButton, KPI, NumberField, PageHeader, Pill, Segmented, Select, Switch, Table, Tabs, TextField, ToastProvider, Toolbar, Truncate, useToast,
+  type TableColumn,
+} from './index'
+
+const LONG = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）溶解氧持续偏低'
+
+const tokensCss = readFileSync('src/design/tokens.css', 'utf8')
+const baseCss = readFileSync('src/design/base.css', 'utf8')
+const componentsCss = readFileSync('src/design/components.css', 'utf8')
+
+interface PondRow { id: string; name: string; oxygen: number; status: string }
+const rows: PondRow[] = [
+  { id: 'p1', name: LONG, oxygen: 2.8, status: '严重' },
+  { id: 'p2', name: '2 号塘', oxygen: 5.4, status: '正常' },
+]
+const columns: TableColumn<PondRow>[] = [
+  { key: 'name', title: '塘名称（含基地与批次的完整说明）', minWidth: 220, truncate: true },
+  { key: 'oxygen', title: '溶氧 mg/L', width: 110, align: 'right' },
+  { key: 'status', title: '状态', width: 96, render: row => <Pill tone={row.status === '严重' ? 'crit' : 'ok'}>{row.status}</Pill> },
+]
+
+function injectCss(css: string) {
+  const style = document.createElement('style')
+  style.textContent = css
+  document.head.append(style)
+}
+
+afterEach(() => {
+  document.head.querySelectorAll('style').forEach(style => style.remove())
+  vi.useRealTimers()
+})
+
+describe('文字规则', () => {
+  it('long text truncates with title', () => {
+    render(<>
+      <Truncate text={LONG} />
+      <Pill tone="warn">{LONG}</Pill>
+      <Button>{LONG}</Button>
+      <TextField label={LONG} />
+      <Table columns={columns} rows={rows} rowKey="id" />
+    </>)
+    const truncated = screen.getAllByTitle(LONG)
+    // Truncate 本身、Pill、按钮文字、字段标签、表格名称单元格 —— 每处都有 title 全文
+    expect(truncated.length).toBeGreaterThanOrEqual(5)
+    expect(truncated[0]).toHaveClass('ds-truncate')
+    expect(truncated[0]).toHaveTextContent(LONG)
+    const cell = screen.getAllByRole('cell')[0]
+    expect(within(cell).getByTitle(LONG)).toHaveClass('ds-truncate')
+    expect(screen.getByRole('columnheader', { name: '塘名称（含基地与批次的完整说明）' }).querySelector('.ds-truncate')).toHaveAttribute('title', '塘名称（含基地与批次的完整说明）')
+    // 字段标签省略后仍能通过标签找到输入框
+    expect(screen.getByLabelText(LONG)).toHaveClass('ds-control')
+  })
+
+  it('two-line truncate keeps full text in title', () => {
+    render(<Truncate text={LONG} lines={2} />)
+    expect(screen.getByTitle(LONG)).toHaveClass('ds-truncate', 'ds-truncate--2')
+  })
+
+  it('truncate css keeps text on one line with ellipsis', () => {
+    injectCss(componentsCss)
+    render(<Truncate text={LONG} />)
+    const style = getComputedStyle(screen.getByTitle(LONG))
+    expect(style.whiteSpace).toBe('nowrap')
+    expect(style.textOverflow).toBe('ellipsis')
+    expect(style.overflow).toBe('hidden')
+    expect(style.minWidth).toBe('0')
+  })
+})
+
+describe('Table', () => {
+  it('table wraps in scroll container', () => {
+    injectCss(componentsCss)
+    render(<Table columns={columns} rows={rows} rowKey="id" caption="塘列表" />)
+    const table = screen.getByRole('table', { name: '塘列表' })
+    const wrap = table.parentElement!
+    expect(wrap).toHaveClass('ds-table-wrap')
+    expect(wrap).toHaveAttribute('role', 'region')
+    expect(getComputedStyle(wrap).overflow).toBe('auto')
+    expect(getComputedStyle(table).tableLayout).toBe('fixed')
+    // 最小宽度 = 220 + 110 + 96：容器更窄时表格在框内滚动，而不是挤压列或撑破页面
+    expect(table.style.minWidth).toBe('426px')
+    const cols = table.querySelectorAll('col')
+    expect(cols[1]).toHaveStyle({ width: '110px' })
+  })
+
+  it('numeric columns are right aligned with tabular digits', () => {
+    injectCss(componentsCss)
+    render(<Table columns={columns} rows={rows} rowKey="id" />)
+    const oxygen = screen.getByRole('cell', { name: '2.8' })
+    expect(oxygen).toHaveClass('ds-cell--right')
+    expect(getComputedStyle(oxygen).textAlign).toBe('right')
+    expect(getComputedStyle(oxygen).whiteSpace).toBe('nowrap')
+    expect(screen.getByRole('columnheader', { name: '溶氧 mg/L' })).toHaveClass('ds-cell--right')
+  })
+
+  it('table shows empty/error states', () => {
+    const retry = vi.fn()
+    const { rerender } = render(<Table columns={columns} rows={[]} rowKey="id" emptyText="还没有提醒项" />)
+    expect(screen.getByText('还没有提醒项')).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader')).toHaveLength(3)
+    expect(screen.getByRole('cell')).toHaveAttribute('colspan', '3')
+
+    rerender(<Table columns={columns} rows={rows} rowKey="id" state="error" errorText="网络中断" onRetry={retry} />)
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('网络中断')
+    expect(screen.queryByText('2 号塘')).not.toBeInTheDocument()
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+
+    rerender(<Table columns={columns} rows={[]} rowKey="id" state="loading" />)
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载')
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getAllByRole('columnheader')).toHaveLength(3)
+  })
+
+  it('row click works by mouse and keyboard but not from inner buttons', () => {
+    const onRow = vi.fn()
+    const onInner = vi.fn()
+    const withButton: TableColumn<PondRow>[] = [...columns, { key: 'op', title: '操作', width: 96, render: () => <Button size="sm" onClick={onInner}>处理</Button> }]
+    render(<Table columns={withButton} rows={rows} rowKey="id" onRowClick={onRow} rowTone={row => (row.status === '严重' ? 'crit' : undefined)} />)
+    const firstRow = screen.getAllByRole('row')[1]
+    expect(firstRow).toHaveAttribute('data-tone', 'crit')
+    fireEvent.click(within(firstRow).getByText('2.8'))
+    expect(onRow).toHaveBeenCalledWith(rows[0], 0)
+    fireEvent.keyDown(screen.getAllByRole('row')[2], { key: 'Enter' })
+    expect(onRow).toHaveBeenLastCalledWith(rows[1], 1)
+    fireEvent.click(within(firstRow).getByRole('button', { name: '处理' }))
+    expect(onInner).toHaveBeenCalledTimes(1)
+    expect(onRow).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Button', () => {
+  it('button loading disables', () => {
+    const onClick = vi.fn()
+    render(<Button variant="primary" loading onClick={onClick}>保存提醒设置</Button>)
+    const button = screen.getByRole('button', { name: '保存提醒设置' })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAttribute('type', 'button')
+    fireEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('icon button exposes its label', () => {
+    render(<IconButton label="刷新读数" icon="↻" />)
+    expect(screen.getByRole('button', { name: '刷新读数' })).toHaveAttribute('title', '刷新读数')
+  })
+})
+
+describe('表单', () => {
+  it('labels, hints and errors are tied to the control', () => {
+    render(<>
+      <TextField label="塘名称" hint="最多 40 个字" error="不能为空" />
+      <NumberField label="预警下限" unit="mg/L" defaultValue="4" />
+    </>)
+    const name = screen.getByLabelText('塘名称')
+    expect(name).toHaveAttribute('aria-invalid', 'true')
+    expect(name).toHaveAccessibleDescription('最多 40 个字 不能为空')
+    const number = screen.getByLabelText('预警下限')
+    expect(number).toHaveAttribute('inputmode', 'decimal')
+    expect(number).toHaveAccessibleDescription('mg/L')
+  })
+
+  it('select shows the selected option in title', () => {
+    const options = [{ value: 'a', label: '永兴基地' }, { value: 'b', label: LONG }]
+    render(<Select label="基地" options={options} placeholder="请选择基地" />)
+    const select = screen.getByLabelText('基地')
+    expect(select).toHaveAttribute('title', '请选择基地')
+    fireEvent.change(select, { target: { value: 'b' } })
+    expect(select).toHaveAttribute('title', LONG)
+  })
+
+  it('switch toggles from its label and reports state', () => {
+    function Harness() {
+      const [on, setOn] = useState(false)
+      return <Switch label="溶氧提醒" checked={on} onChange={setOn} />
+    }
+    render(<Harness />)
+    const toggle = screen.getByRole('switch', { name: '溶氧提醒' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByText('溶氧提醒'))
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('checkbox label is clickable', () => {
+    render(<Checkbox label="同时发短信" />)
+    const box = screen.getByRole('checkbox', { name: '同时发短信' })
+    fireEvent.click(screen.getByText('同时发短信'))
+    expect(box).toBeChecked()
+  })
+})
+
+describe('Tabs / Segmented', () => {
+  it('segmented marks active', () => {
+    function Harness() {
+      const [value, setValue] = useState('24h')
+      return <Segmented label="时间范围" value={value} onChange={setValue} options={[{ value: '24h', label: '24 小时' }, { value: '7d', label: '7 天' }, { value: '30d', label: '30 天' }]} />
+    }
+    render(<Harness />)
+    const group = screen.getByRole('radiogroup', { name: '时间范围' })
+    const day = within(group).getByRole('radio', { name: '24 小时' })
+    expect(day).toHaveAttribute('aria-checked', 'true')
+    expect(day).toHaveClass('is-active')
+    fireEvent.click(within(group).getByRole('radio', { name: '7 天' }))
+    expect(within(group).getByRole('radio', { name: '7 天' })).toHaveAttribute('aria-checked', 'true')
+    expect(day).toHaveAttribute('aria-checked', 'false')
+    expect(day).not.toHaveClass('is-active')
+    fireEvent.keyDown(within(group).getByRole('radio', { name: '7 天' }), { key: 'ArrowRight' })
+    expect(within(group).getByRole('radio', { name: '30 天' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(group).getByRole('radio', { name: '30 天' })).toHaveFocus()
+  })
+
+  it('tabs select by click and arrow keys, skipping disabled', () => {
+    function Harness() {
+      const [value, setValue] = useState('open')
+      return <Tabs label="预警分类" value={value} onChange={setValue} items={[{ key: 'open', label: '进行中', count: 3 }, { key: 'muted', label: '已静默', disabled: true }, { key: 'closed', label: '已恢复' }]} />
+    }
+    render(<Harness />)
+    const open = screen.getByRole('tab', { name: '进行中 3' })
+    expect(open).toHaveAttribute('aria-selected', 'true')
+    expect(open).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(open, { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: '已恢复' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: '已静默' })).toHaveAttribute('aria-selected', 'false')
+  })
+})
+
+describe('Drawer / Dialog', () => {
+  it('drawer is a modal dialog, closes on Escape and returns focus', () => {
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      const field = useRef<HTMLInputElement>(null)
+      return <>
+        <Button onClick={() => setOpen(true)}>查看塘详情</Button>
+        <Drawer open={open} onClose={() => setOpen(false)} title={LONG} description="最近 24 小时读数" initialFocus={field} footer={<Button onClick={() => setOpen(false)}>完成</Button>}>
+          <input ref={field} aria-label="备注" />
+        </Drawer>
+      </>
+    }
+    render(<Harness />)
+    const opener = screen.getByRole('button', { name: '查看塘详情' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = screen.getByRole('dialog', { name: LONG })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveAccessibleDescription('最近 24 小时读数')
+    expect(screen.getByLabelText('备注')).toHaveFocus()
+    expect(document.body.style.overflow).toBe('hidden')
+    fireEvent.keyDown(screen.getByLabelText('备注'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('tab key cycles inside the drawer', () => {
+    render(<Drawer open onClose={() => {}} title="详情" footer={<Button>完成</Button>}><p>内容</p></Drawer>)
+    const close = screen.getByRole('button', { name: '关闭' })
+    const done = screen.getByRole('button', { name: '完成' })
+    expect(done).toHaveFocus()
+    fireEvent.keyDown(done, { key: 'Tab' })
+    expect(close).toHaveFocus()
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+    expect(done).toHaveFocus()
+  })
+
+  it('alert dialog ignores scrim clicks, normal dialog closes', () => {
+    const onClose = vi.fn()
+    const { rerender } = render(<Dialog open role="alertdialog" onClose={onClose} title="删除提醒项？" footer={<Button variant="danger">删除</Button>}>删除后不再提醒。</Dialog>)
+    expect(screen.getByRole('alertdialog', { name: '删除提醒项？' })).toHaveAttribute('aria-modal', 'true')
+    fireEvent.click(document.querySelector('.ds-scrim')!)
+    expect(onClose).not.toHaveBeenCalled()
+    rerender(<Dialog open onClose={onClose} title="说明">内容</Dialog>)
+    fireEvent.click(document.querySelector('.ds-scrim')!)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Toast', () => {
+  it('announces messages and dismisses them automatically', () => {
+    vi.useFakeTimers()
+    function Trigger() {
+      const toast = useToast()
+      return <>
+        <Button onClick={() => toast.show({ message: '已保存提醒设置', tone: 'ok' })}>保存</Button>
+        <Button onClick={() => toast.show({ message: '短信通道不可用', tone: 'crit', duration: 0 })}>失败</Button>
+      </>
+    }
+    render(<ToastProvider><Trigger /></ToastProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    fireEvent.click(screen.getByRole('button', { name: '失败' }))
+    expect(screen.getByRole('status')).toHaveTextContent('已保存提醒设置')
+    expect(screen.getByRole('alert')).toHaveTextContent('短信通道不可用')
+    act(() => { vi.advanceTimersByTime(4100) })
+    expect(screen.queryByText('已保存提醒设置')).not.toBeInTheDocument()
+    expect(screen.getByText('短信通道不可用')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '关闭提示' }))
+    expect(screen.queryByText('短信通道不可用')).not.toBeInTheDocument()
+  })
+
+  it('useToast outside provider fails loudly', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function Bad() { useToast(); return null }
+    expect(() => render(<Bad />)).toThrow('ToastProvider')
+    spy.mockRestore()
+  })
+})
+
+describe('版面组件', () => {
+  it('page header, toolbar, card and KPI render their slots', () => {
+    render(<>
+      <PageHeader title="提醒设置" description="为每个塘设置提醒项" actions={<Button variant="primary">保存</Button>} />
+      <Toolbar label="筛选条件" end={<Button>导出</Button>}><TextField label="搜索塘" /></Toolbar>
+      <Card title={LONG} tone="crit" actions={<Button size="sm">处理</Button>}>正文</Card>
+      <KPI label="进行中预警" value={12} unit="条" tone="crit" />
+    </>)
+    expect(screen.getByRole('heading', { level: 1, name: '提醒设置' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '筛选条件' })).toContainElement(screen.getByRole('button', { name: '导出' }))
+    expect(screen.getByRole('heading', { level: 2, name: LONG }).querySelector('[title]')).toHaveAttribute('title', LONG)
+    const kpi = screen.getByRole('group', { name: '进行中预警' })
+    expect(kpi).toHaveAttribute('data-tone', 'crit')
+    expect(within(kpi).getByTitle('12 条')).toHaveTextContent('12')
+  })
+})
+
+describe('样式约束', () => {
+  const colorPattern = /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/
+
+  it('colors live only in tokens.css', () => {
+    expect(tokensCss).toMatch(/--accent:\s*#0E8586/)
+    for (const css of [baseCss, componentsCss]) {
+      postcss.parse(css).walkDecls(decl => {
+        expect(`${decl.prop}: ${decl.value}`).not.toMatch(colorPattern)
+      })
+    }
+  })
+
+  it('base.css is scoped to the admin app and never reaches the screens', () => {
+    const root = postcss.parse(baseCss)
+    let count = 0
+    root.walkRules(rule => {
+      count += 1
+      for (const selector of rule.selectors) {
+        expect(selector.startsWith(':where(.admin-app)')).toBe(true)
+        if (selector !== ':where(.admin-app)') expect(selector).toContain(':not(:where(.screens-shell, .platform-command, .screen-root) *)')
+      }
+      rule.walkDecls(decl => {
+        expect(decl.prop).not.toBe('display')
+        expect(decl.important).toBeFalsy()
+      })
+    })
+    expect(count).toBeGreaterThan(5)
+  })
+
+  it('base.css applies in the admin shell but not inside an embedded screen', () => {
+    injectCss(baseCss)
+    document.body.innerHTML = '<div class="admin-app"><table><tr><th id="admin-th">表头</th></tr></table><section class="screens-shell"><table><tr><th id="screen-th">大屏表头</th></tr></table></section></div>'
+    expect(getComputedStyle(document.getElementById('admin-th')!).whiteSpace).toBe('nowrap')
+    expect(getComputedStyle(document.getElementById('screen-th')!).whiteSpace).not.toBe('nowrap')
+    document.body.innerHTML = ''
+  })
+})
