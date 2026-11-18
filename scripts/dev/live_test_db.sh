@@ -36,10 +36,17 @@ up() {
     psql_db -d "$DB" < "$BASE/user_system_20261115/$s.sql"
   done
   for f in "$BASE"/next/*.sql; do [ -e "$f" ] && psql_db -d "$DB" < "$f"; done
+  # 采集/塘图等“审计库”用例要求库名以 huahai_farm_audit_ 开头：从同一基线克隆一份。
+  AUDIT=huahai_farm_audit_live
+  echo "CREATE DATABASE $AUDIT TEMPLATE $DB;" | psql_db
+  printf 'host=127.0.0.1 port=%s dbname=%s user=postgres password=%s' "$PORT" "$AUDIT" "$PW" > "$DEV/audit-owner-dsn"
+  printf 'host=127.0.0.1 port=%s dbname=%s user=huahai_farm_runtime password=%s' "$PORT" "$AUDIT" "$PW" > "$DEV/audit-runtime-dsn"
+  chmod 600 "$DEV/audit-owner-dsn" "$DEV/audit-runtime-dsn"
   printf 'host=127.0.0.1 port=%s dbname=%s user=postgres password=%s' "$PORT" "$DB" "$PW" > "$DEV/owner-dsn"
   printf 'host=127.0.0.1 port=%s dbname=%s user=huahai_farm_runtime password=%s' "$PORT" "$DB" "$PW" > "$DEV/runtime-dsn"
   chmod 600 "$DEV/owner-dsn" "$DEV/runtime-dsn"
-  echo "测试库就绪：127.0.0.1:$PORT/$DB"
+  echo "测试库就绪：127.0.0.1:$PORT/$DB（审计库 $AUDIT）"
+  echo "审计库用例：HUAI_FARM_REHEARSAL_OWNER_DSN_FILE=$DEV/audit-owner-dsn HUAI_FARM_REHEARSAL_RUNTIME_DSN_FILE=$DEV/audit-runtime-dsn HUAI_FARM_REHEARSAL_PORT=$PORT"
 }
 
 down() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm "$NAME" >/dev/null 2>&1 || true; }

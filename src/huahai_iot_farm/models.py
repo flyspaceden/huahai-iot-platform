@@ -765,3 +765,27 @@ class StructurePreview(Command):
 class StructureApply(Command):
     preview_id: UUID
     expected_version: int = Field(strict=True, ge=1)
+
+
+class WorkOrderCreate(Command):
+    """报修：选设备、写一句哪里不对即可。"""
+
+    device_kind: Literal["GATEWAY", "SENSOR"]
+    device_id: UUID
+    title: str = Field(min_length=1, max_length=100)
+    detail: str | None = Field(default=None, max_length=2000)
+
+
+class WorkOrderUpdate(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    action: Literal["START", "COMPLETE"]
+    resolution: Literal["FIXED", "REPLACED", "RETIRED", "NO_FAULT"] | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def complete_needs_resolution(self):
+        if self.action == "COMPLETE" and not self.resolution:
+            raise ValueError("完成维修时请选择处理结果")
+        if self.action == "START" and self.resolution:
+            raise ValueError("开始维修时不需要处理结果")
+        return self

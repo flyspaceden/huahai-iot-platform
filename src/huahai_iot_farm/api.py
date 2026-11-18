@@ -9,6 +9,7 @@ import secrets
 import time
 from contextvars import Context
 from datetime import UTC, date, datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
@@ -35,6 +36,7 @@ from . import (
     member_preview,
     managed_directory,
     company_owners,
+    device_board,
     overview,
     photo_dates,
     point_profiles,
@@ -1332,6 +1334,24 @@ RETURNING *""",
     def pond_board_confirm_day(request: Request, organization_id: UUID, unit_id: UUID, day: date,
                                body: m.ConfirmDay):
         return run(request, organization_id, lambda tx: pond_board.confirm_day(tx, unit_id, day, body), True)
+
+    @router.get(ORG_PATH + "/device-board")
+    def device_board_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, device_board.devices)
+
+    @router.get(ORG_PATH + "/device-work-orders")
+    def device_work_orders(request: Request, organization_id: UUID,
+                           status: Literal["ACTIVE", "OPEN", "IN_PROGRESS", "DONE"] | None = None,
+                           device_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: device_board.list_orders(tx, status=status, device_id=device_id))
+
+    @router.post(ORG_PATH + "/device-work-orders")
+    def device_work_order_create(request: Request, organization_id: UUID, body: m.WorkOrderCreate):
+        return run(request, organization_id, lambda tx: device_board.create_order(tx, body), True, 201)
+
+    @router.post(ORG_PATH + "/device-work-orders/{order_id}/updates")
+    def device_work_order_update(request: Request, organization_id: UUID, order_id: UUID, body: m.WorkOrderUpdate):
+        return run(request, organization_id, lambda tx: device_board.update_order(tx, order_id, body), True)
 
     @router.get(ORG_PATH + "/units/{unit_id}/daily-totals")
     def daily(request: Request, organization_id: UUID, unit_id: UUID):
