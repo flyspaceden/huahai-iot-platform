@@ -179,7 +179,7 @@ def test_recipients_fallback_to_managers(configurer, database):
     assert LOCAL_PROFILES["admin"] in {r["user_id"] for r in data["recipients"]}
     managers = run_service(database, lambda tx: alert_settings._managers(tx))
     resolved = run_service(database, lambda tx: alert_settings.resolve_recipients(tx, u))
-    assert set(resolved) == set(managers) and resolved
+    assert set(resolved) <= set(managers) and LOCAL_PROFILES["admin"] in {str(x) for x in resolved}
 
 
 def test_recipient_without_access_rejected(configurer):
@@ -284,3 +284,49 @@ def test_models_validate_lines():
         m.AlertRecipientsSave(client_command_id=uuid4(), expected_version=0, user_ids=[uuid4()] * 2)
     with pytest.raises(ValueError):
         m.AlertRecipientsSave(client_command_id=uuid4(), expected_version=0, user_ids=[uuid4() for _ in range(21)])
+
+
+def grant_configure(user_id):
+    with owner() as c:
+        membership = membership_of(c, user_id)
+        c.execute(
+            """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by)
+            VALUES(%s,%s,'iot.alerts.configure',true,%s)""",
+            (I["organization_id"], membership, LOCAL_PROFILES["admin"]),
+        )
+
+
+def test_configure_override_member_scoped_elsewhere_is_rejected(configurer):
+    u = unit({"admin": configurer})
+    other = new_member(I["unit_a_id"])
+    grant_configure(other)
+    version = get_settings(configurer, u)["recipients_version"]
+    denied = put_recipients(configurer, u, version, [other])
+    assert denied.status_code == 422 and denied.json()["error"]["reason_code"] == "RECIPIENT_NO_ACCESS"
+
+
+def test_resolve_drops_revoked_and_scoped_out_managers(configurer, database):
+    u = unit({"admin": configurer})
+    member = new_member(u)
+    version = get_settings(configurer, u)["recipients_version"]
+    assert put_recipients(configurer, u, version, [member]).status_code == 200
+    assert member in {str(x) for x in run_service(database, lambda tx: alert_settings.resolve_recipients(tx, u))}
+    with owner() as c:  # 撤销该成员对这口塘的范围
+        c.execute("DELETE FROM farm.member_scopes WHERE membership_id=%s", (membership_of(c, member),))
+    resolved = {str(x) for x in run_service(database, lambda tx: alert_settings.resolve_recipients(tx, u))}
+    assert member not in resolved
+    # 兜底：配置权成员但范围在别处，不在兜底名单里
+    manager = new_member(I["unit_a_id"])
+    grant_configure(manager)
+    resolved = {str(x) for x in run_service(database, lambda tx: alert_settings.resolve_recipients(tx, u))}
+    assert manager not in resolved
+    shown = {r["user_id"] for r in get_settings(configurer, u)["recipients"]}
+    assert manager not in shown
+
+
+def test_crit_needs_matching_warn_line():
+    with pytest.raises(ValueError):
+        m.AlertItemIn(metric_code=41206, enabled=True, sustain_minutes=5, warn_low="4", crit_high="3")
+    d = m.AlertDefaultsSave(client_command_id=uuid4(), expected_version=0,
+                            items=[{"metric_code": 41206, "sustain_minutes": 5, "warn_low": "4"}])
+    assert d.items[0].enabled is True

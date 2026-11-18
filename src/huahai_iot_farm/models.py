@@ -827,6 +827,8 @@ class AlertLevels(Input):
             raise ValueError("请至少设置一条预警线")
         if wl is not None and wh is not None and wl >= wh:
             raise ValueError("预警下限必须小于预警上限")
+        if (cl is not None and wl is None) or (ch is not None and wh is None):
+            raise ValueError("严重线要和同方向的预警线一起设置")
         if cl is not None and wl is not None and cl >= wl:
             raise ValueError("严重下限必须比预警下限更低")
         if ch is not None and wh is not None and ch <= wh:
@@ -849,6 +851,10 @@ def _unique_metrics(items):
     return items
 
 
+class AlertDefaultItemIn(AlertItemIn):
+    enabled: bool = True
+
+
 class AlertItemsSave(Command):
     """整塘保存：提交的列表就是这口塘的全部提醒项（未出现的指标会被删除）。"""
 
@@ -865,7 +871,7 @@ class AlertDefaultsSave(Command):
     """公司默认值：按指标更新（不删除未出现的指标）；enabled 对默认值无意义，忽略。"""
 
     expected_version: int = Field(strict=True, ge=0)
-    items: list[AlertItemIn] = Field(min_length=1, max_length=12)
+    items: list[AlertDefaultItemIn] = Field(min_length=1, max_length=12)
 
     @field_validator("items")
     @classmethod

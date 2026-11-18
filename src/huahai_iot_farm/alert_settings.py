@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from decimal import Decimal
 
 import psycopg
@@ -17,6 +18,9 @@ import psycopg
 from . import pond_alerts
 from .overview import visible_units
 from .repository import fail
+from .task_scopes import human_member_sql
+
+log = logging.getLogger(__name__)
 
 READ = "iot.alerts.read"
 CONFIGURE = "iot.alerts.configure"
@@ -131,10 +135,16 @@ def _latest_readings(tx, unit_ids, codes):
                 "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
                 (list(unit_ids), list(codes)),
             )["facts"]
-    except psycopg.Error:
+    except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+        raise
+    except psycopg.Error as error:
+        log.warning("alert settings: reading query failed (%s)", type(error).__name__)
         return {}
     grouped = {}
     for reading in facts.get("readings") or []:
+        # 只看设备读数（与旧预警一致）；无来源标记的空读数不算数据。
+        if reading.get("source_type") not in (None, "DEVICE"):
+            continue
         grouped.setdefault((str(reading.get("unit_id")), reading.get("metric_code")), []).append(reading)
     return grouped
 
@@ -157,8 +167,50 @@ def _probe(readings):
 
 # ---------------------------------------------------------------- 接收人
 
+def _access_set(tx, unit, user_ids):
+    """这些人里，哪些是本公司在职、对该塘有范围、且能看预警的人（公司最高负责人始终可以）。
+    系统任务账号不算。注意：只有“最高负责人”可越过塘范围，持有配置权的普通成员不行。"""
+    from .permissions import OWNER_ONLY, baseline
+
+    ids = list(dict.fromkeys(str(u) for u in user_ids))
+    if not ids:
+        return set()
+    allowed = {
+        u for u in ids
+        if tx.one("SELECT farm.business_user_is_company_permission_owner(%s::uuid,%s::uuid) AS o", (u, tx.org))["o"]
+    }
+    members = tx.all(
+        f"""SELECT m.user_id,m.membership_id,m.role_code FROM farm.company_memberships m
+ JOIN farm.business_users b ON b.user_id=m.user_id
+ WHERE m.organization_id=%s AND m.user_id=ANY(%s::uuid[]) AND m.status='ACTIVE' AND b.status='ACTIVE'
+ AND {human_member_sql(tx)}
+ AND (m.scope_mode='ALL_COMPANY' OR EXISTS(SELECT 1 FROM farm.member_scopes s
+   WHERE s.organization_id=m.organization_id AND s.membership_id=m.membership_id
+   AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())
+   AND (s.unit_id=%s OR s.station_id=%s OR s.group_id=%s)))""",
+        (tx.org, ids, unit["unit_id"], unit["station_id"], unit["group_id"]),
+    )
+    overrides = {}
+    if members:
+        for row in tx.all(
+            """SELECT membership_id,permission_code,allowed FROM farm.member_permission_overrides
+ WHERE organization_id=%s AND membership_id=ANY(%s::uuid[])""",
+            (tx.org, [m["membership_id"] for m in members]),
+        ):
+            overrides.setdefault(row["membership_id"], []).append(row)
+    for member in members:
+        perms = baseline(member["role_code"])
+        for grant in overrides.get(member["membership_id"], []):
+            if grant["permission_code"] in OWNER_ONLY:
+                continue
+            (perms.add if grant["allowed"] else perms.discard)(grant["permission_code"])
+        if READ in perms:
+            allowed.add(str(member["user_id"]))
+    return allowed
+
+
 def _recipient_sets(tx, unit_ids):
-    """{unit_id: {"responsible": [user_id], "manual": [user_id]}}（只含当前仍在职的人）。"""
+    """{unit_id: {"responsible": [user_id], "manual": [user_id]}}；只含此刻仍在职且对该塘有权限的人。"""
     unit_ids = [str(u) for u in unit_ids]
     result = {u: {"responsible": [], "manual": []} for u in unit_ids}
     if not unit_ids:
@@ -176,13 +228,25 @@ def _recipient_sets(tx, unit_ids):
     for row in tx.all(
         """SELECT ar.unit_id::text AS unit_id, ar.user_id FROM farm.alert_recipients ar
  JOIN farm.business_users b ON b.user_id=ar.user_id AND b.status='ACTIVE'
- WHERE ar.organization_id=%s AND ar.unit_id=ANY(%s::uuid[]) AND ar.source='MANUAL'
- AND (EXISTS(SELECT 1 FROM farm.company_memberships m WHERE m.organization_id=ar.organization_id
-        AND m.user_id=ar.user_id AND m.status='ACTIVE')
-      OR ar.user_id IN (SELECT farm.alert_company_managers()))""",
+ WHERE ar.organization_id=%s AND ar.unit_id=ANY(%s::uuid[]) AND ar.source='MANUAL'""",
         (tx.org, unit_ids),
     ):
         result[row["unit_id"]]["manual"].append(row["user_id"])
+    units = {
+        str(r["unit_id"]): r
+        for r in tx.all(
+            "SELECT unit_id,station_id,group_id FROM farm.production_units WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])",
+            (tx.org, unit_ids),
+        )
+    }
+    for key, found in result.items():
+        candidates = [*found["responsible"], *found["manual"]]
+        if not candidates or key not in units:
+            found["responsible"] = found["manual"] = []
+            continue
+        ok = _access_set(tx, units[key], candidates)
+        found["responsible"] = [u for u in found["responsible"] if str(u) in ok]
+        found["manual"] = [u for u in found["manual"] if str(u) in ok]
     return result
 
 
@@ -190,11 +254,24 @@ def _managers(tx):
     return [r["alert_company_managers"] for r in tx.all("SELECT farm.alert_company_managers()")]
 
 
+def _fallback_managers(tx, unit_id):
+    """没有人负责时的公司负责人；只保留对这口塘有权限的人（最高负责人始终在内）。"""
+    unit = tx.one(
+        "SELECT unit_id,station_id,group_id FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
+        (tx.org, unit_id),
+    )
+    if not unit:
+        return []
+    managers = list(dict.fromkeys(_managers(tx)))
+    ok = _access_set(tx, unit, managers)
+    return [u for u in managers if str(u) in ok]
+
+
 def resolve_recipients(tx, unit_id):
-    """实际要通知的人：手动 ∪ 塘负责人；都没有时是公司负责人。给评价器/通知用，不做权限检查。"""
+    """实际要通知的人：手动 ∪ 塘负责人；都没有时是公司负责人。给评价器/通知用，不做调用者权限检查。"""
     found = _recipient_sets(tx, [unit_id])[str(unit_id)]
     people = list(dict.fromkeys([*found["responsible"], *found["manual"]]))
-    return people or list(dict.fromkeys(_managers(tx)))
+    return people or _fallback_managers(tx, unit_id)
 
 
 def _manual_version(tx, unit_id):
@@ -241,7 +318,7 @@ def _channels(tx, user_ids):
 def _recipient_views(tx, found):
     manager_fallback = not (found["responsible"] or found["manual"])
     people = (
-        [(u, "MANAGER") for u in _managers(tx)]
+        [(u, "MANAGER") for u in _fallback_managers(tx, found["unit_id"])]
         if manager_fallback
         else [(u, "RESPONSIBLE") for u in found["responsible"]]
         + [(u, "MANUAL") for u in found["manual"] if u not in found["responsible"]]
@@ -281,11 +358,14 @@ def _unit_settings(tx, unit_id):
         if row["metric_code"] not in items:
             items[row["metric_code"]] = _item_view(row, known, enabled=False, configured=False)
     readings = _latest_readings(tx, [unit_id], list(items))
+    can_see_values = "iot.telemetry.read" in tx.permissions()
     for code, item in items.items():
         item["probe_state"], item["last_value"], item["last_observed_at"] = _probe(
             readings.get((str(unit_id), code), [])
         )
-    found = _recipient_sets(tx, [unit_id])[str(unit_id)]
+        if not can_see_values:
+            item["last_value"] = item["last_observed_at"] = None
+    found = {**_recipient_sets(tx, [unit_id])[str(unit_id)], "unit_id": unit_id}
     fallback, recipients = _recipient_views(tx, found)
     return {
         "unit_id": unit_id,
@@ -332,41 +412,6 @@ def save_unit_items(tx, unit_id, body):
 
 # ---------------------------------------------------------------- 接收人保存
 
-def _users_with_access(tx, unit, user_ids):
-    """这些人里，哪些是本公司在职、对该塘有范围、且能看预警的人。"""
-    from .permissions import OWNER_ONLY, baseline
-
-    ids = [str(u) for u in user_ids]
-    allowed = {str(u) for u in _managers(tx) if str(u) in ids}
-    members = tx.all(
-        """SELECT m.user_id,m.membership_id,m.role_code FROM farm.company_memberships m
- JOIN farm.business_users b ON b.user_id=m.user_id
- WHERE m.organization_id=%s AND m.user_id=ANY(%s::uuid[]) AND m.status='ACTIVE' AND b.status='ACTIVE'
- AND (m.scope_mode='ALL_COMPANY' OR EXISTS(SELECT 1 FROM farm.member_scopes s
-   WHERE s.organization_id=m.organization_id AND s.membership_id=m.membership_id
-   AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())
-   AND (s.unit_id=%s OR s.station_id=%s OR s.group_id=%s)))""",
-        (tx.org, ids, unit["unit_id"], unit["station_id"], unit["group_id"]),
-    )
-    overrides = {}
-    if members:
-        for row in tx.all(
-            """SELECT membership_id,permission_code,allowed FROM farm.member_permission_overrides
- WHERE organization_id=%s AND membership_id=ANY(%s::uuid[])""",
-            (tx.org, [m["membership_id"] for m in members]),
-        ):
-            overrides.setdefault(row["membership_id"], []).append(row)
-    for member in members:
-        perms = baseline(member["role_code"])
-        for grant in overrides.get(member["membership_id"], []):
-            if grant["permission_code"] in OWNER_ONLY:
-                continue
-            (perms.add if grant["allowed"] else perms.discard)(grant["permission_code"])
-        if READ in perms:
-            allowed.add(str(member["user_id"]))
-    return allowed
-
-
 def save_unit_recipients(tx, unit_id, body):
     def apply():
         tx.require(CONFIGURE)
@@ -377,11 +422,10 @@ def save_unit_recipients(tx, unit_id, body):
         if _manual_version(tx, unit_id) != body.expected_version:
             fail("VERSION_CONFLICT", "这口塘的接收人刚被别人改过，已为你刷新", 409)
         wanted = [str(u) for u in body.user_ids]
-        bad = set(wanted) - _users_with_access(tx, unit, wanted)
-        if bad:
-            fail("RECIPIENT_NO_ACCESS", "只能选择有这口塘查看权限的在职成员", 422)
         responsible = {str(u) for u in _recipient_sets(tx, [unit_id])[str(unit_id)]["responsible"]}
-        manual = [u for u in wanted if u not in responsible]  # 负责人自动接收，不重复登记
+        manual = [u for u in wanted if u not in responsible]  # 负责人自动接收，不重复登记也不再校验
+        if set(manual) - _access_set(tx, unit, manual):
+            fail("RECIPIENT_NO_ACCESS", "只能选择有这口塘查看权限的在职成员", 422)
         tx.execute(
             """DELETE FROM farm.alert_recipients WHERE organization_id=%s AND unit_id=%s AND source='MANUAL'
  AND user_id<>ALL(%s::uuid[])""",
@@ -419,7 +463,6 @@ def overview(tx):
     }
     known = _metric_lookup()
     found = _recipient_sets(tx, ids)
-    managers = None
     enabled_units = [u for u in ids if any(r["enabled"] for r in items.get(str(u), []))]
     codes = sorted({r["metric_code"] for u in enabled_units for r in items[str(u)] if r["enabled"]})
     readings = _latest_readings(tx, enabled_units, codes)
@@ -429,8 +472,7 @@ def overview(tx):
         enabled = [r for r in items.get(key, []) if r["enabled"]]
         people = set(found[key]["responsible"]) | set(found[key]["manual"])
         if not people:
-            managers = _managers(tx) if managers is None else managers
-            people = set(managers)
+            people = set(_fallback_managers(tx, unit["unit_id"]))
         problems = []
         if not enabled:
             problems.append("还没有开启任何提醒")
