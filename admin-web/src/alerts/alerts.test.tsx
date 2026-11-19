@@ -677,3 +677,72 @@ it('换筛选时立即解除“加载更多后暂停自动刷新”，新列表�
   await waitFor(() => expect(calls.filter(([path]) => path.includes('/alerts?')).length).toBe(before + 1))
   expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
 })
+
+it('冲突提示说明“保留我的修改”会整体覆盖别人的修改，选择后保存按钮旁一直提示', async () => {
+  let conflictOnce = true, put = false
+  mountPond((path, method) => {
+    if (method === 'PUT' && path.endsWith('/alert-items')) {
+      put = true
+      if (conflictOnce) { conflictOnce = false; return new FarmRequestError('VERSION_CONFLICT', '这口塘的提醒设置刚被别人改过，已为你刷新', 409) }
+      return settings({ version: 10 })
+    }
+    if (method === 'GET' && path.endsWith('/alert-items') && put) return settings({ version: 9 })
+    return undefined
+  })
+  const oxygen = await screen.findByRole('group', { name: '溶解氧' })
+  fireEvent.change(within(oxygen).getByLabelText('预警下限'), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  const callout = (await screen.findByText('这口塘的提醒设置刚被别人改过，已为你刷新')).closest('[role="alert"]') as HTMLElement
+  expect(callout).toHaveTextContent('整体覆盖')
+  fireEvent.click(within(callout).getByRole('button', { name: '保留我的修改' }))
+  const save = screen.getByRole('button', { name: '保存提醒项' })
+  expect(save).toHaveAccessibleDescription('你选择了保留自己的修改：保存会覆盖别人刚保存的提醒设置。')
+  fireEvent.click(save)
+  expect(await screen.findByRole('status')).toHaveTextContent('提醒项已保存')
+  expect(screen.queryByText(/保存会覆盖别人刚保存/)).not.toBeInTheDocument()
+})
+
+it('公司默认值冲突提示同样说明会整体覆盖', async () => {
+  const client = new FarmClient()
+  const defaults = { version: 2, items: settings().items, metric_options: settings().metric_options }
+  vi.spyOn(client, 'request').mockImplementation(async (path: string, method = 'GET') => {
+    if (method === 'PUT') throw new FarmRequestError('VERSION_CONFLICT', '公司默认值刚被别人改过', 409)
+    if (path.endsWith('/alert-defaults')) return defaults
+    return {}
+  })
+  render(<AlertDefaultsDialog client={client} org="o" onClose={() => undefined} onSaved={() => undefined} />)
+  await screen.findByRole('group', { name: '溶解氧' })
+  fireEvent.click(screen.getByRole('button', { name: '保存默认值' }))
+  const callout = (await screen.findByText('公司默认值刚被别人改过')).closest('[role="alert"]') as HTMLElement
+  expect(callout).toHaveTextContent('整体覆盖')
+})
+
+it('把已保存的提醒项全部移除时，提示改用开关而不是“不需要保存”', async () => {
+  const calls = mountPond()
+  await screen.findByRole('group', { name: '溶解氧' })
+  fireEvent.click(screen.getByRole('button', { name: '移除溶解氧' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('已保存的提醒项不能全部移除')
+  expect(alert).not.toHaveTextContent('不需要保存')
+  expect(calls.some(([, method]) => method === 'PUT')).toBe(false)
+})
+
+it('兜底的公司负责人即使不在成员名单里，也能一步加为接收人', async () => {
+  const calls = mountPond((path, method) => {
+    if (method === 'PUT' && path.endsWith('/alert-recipients')) return settings({ recipients_version: 2 })
+    if (path.endsWith('/alert-items')) return settings({
+      recipients_fallback: true, recipients_version: 5,
+      recipients: [{ user_id: 'boss', name: '陈总', source: 'MANAGER', channels: { miniapp_remaining: 1, oa_bound: false, sms: true } }],
+    })
+    return undefined
+  })
+  await waitFor(() => expect(screen.getByLabelText('添加接收人')).toBeEnabled())
+  const select = screen.getByLabelText('添加接收人')
+  expect(within(select).getByRole('option', { name: '陈总（公司负责人）' })).toBeInTheDocument()
+  expect(within(select).getByRole('option', { name: '赵六' })).toBeInTheDocument()
+  fireEvent.change(select, { target: { value: 'boss' } })
+  fireEvent.click(screen.getByRole('button', { name: '添加接收人' }))
+  await waitFor(() => expect(calls.some(([path, method]) => method === 'PUT' && path.endsWith('/alert-recipients'))).toBe(true))
+  expect(calls.find(([path, method]) => method === 'PUT' && path.endsWith('/alert-recipients'))?.[2]).toMatchObject({ expected_version: 5, user_ids: ['boss'] })
+})

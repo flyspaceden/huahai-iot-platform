@@ -16,6 +16,8 @@
 .alert-callout > strong { color: var(--crit-ink); font-weight: var(--fw-semibold); }
 .alert-callout[data-tone="warn"] > strong { color: var(--warn-ink); }
 .alert-callout > p { margin: 0; color: var(--ink); font-size: var(--fs-13); }
+.alert-callout__list { display: grid; gap: var(--sp-4); margin: 0; padding-left: var(--sp-20); color: var(--ink); font-size: var(--fs-13); }
+.alert-callout__list strong { color: var(--warn-ink); font-weight: var(--fw-semibold); }
 .alert-callout__actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); margin-top: var(--sp-4); }
 
 /* —— 列表 —— */

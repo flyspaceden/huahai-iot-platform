@@ -49,9 +49,16 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
   }, [client, org, canConfigure])
 
   const manual = settings.recipients.filter(r => r.source === 'MANUAL').map(r => r.user_id)
-  // 兜底的公司负责人（MANAGER）不在手动名单里，仍可被手动添加
+  // 兜底的公司负责人（MANAGER）不在手动名单里，仍可被手动添加：想保留他再加别人，可以一步把他也加进来。
+  // 公司最高负责人可能不是成员名单里的人（例如后台账号授权的负责人），这时按接收人里的名字补进候选。
   const listed = new Set(settings.recipients.filter(r => r.source !== 'MANAGER').map(r => r.user_id))
-  const candidates = (members ?? []).filter(m => !listed.has(m.user_id))
+  const memberCandidates = (members ?? []).filter(m => !listed.has(m.user_id))
+  const candidates = [
+    ...memberCandidates.map(m => ({ value: m.user_id, label: m.display_name || m.applicant_name || '未命名成员' })),
+    ...settings.recipients
+      .filter(r => r.source === 'MANAGER' && !memberCandidates.some(m => m.user_id === r.user_id))
+      .map(r => ({ value: r.user_id, label: `${r.name || '未命名成员'}（公司负责人）` })),
+  ]
 
   async function save(userIds: string[]) {
     setBusy(true); setError('')
@@ -103,7 +110,7 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
               <>
                 <Select label="添加接收人" value={adding} placeholder={members ? (candidates.length ? '选择成员' : '没有可添加的成员') : '正在读取成员…'}
                   disabled={!members || !candidates.length || busy} onChange={event => setAdding(event.target.value)}
-                  options={candidates.map(m => ({ value: m.user_id, label: m.display_name || m.applicant_name || '未命名成员' }))} />
+                  options={candidates} />
                 <Button loading={busy} disabled={!adding} onClick={() => void save([...manual, adding])}>添加接收人</Button>
               </>
             )}
@@ -183,6 +190,8 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
   const [notice, setNotice] = useState('')
   // 版本冲突：保留用户的草稿，记下服务端最新设置，由用户选择“载入最新”或继续用自己的修改
   const [conflict, setConflict] = useState<{ message: string; latest: UnitAlertSettings } | null>(null)
+  // 冲突后选了“保留我的修改”：下一次保存会覆盖别人刚保存的设置，保存按钮旁一直提示，直到保存成功或换塘
+  const [overwrite, setOverwrite] = useState(false)
   const [saving, setSaving] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
@@ -194,7 +203,7 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
 
   useEffect(() => {
     let alive = true
-    setSettings(null); setLoadError(''); setNotice(''); setSaveError(''); setConflict(null)
+    setSettings(null); setLoadError(''); setNotice(''); setSaveError(''); setConflict(null); setOverwrite(false)
     alertsApi.unitSettings(client, org, unitId)
       .then(value => { if (alive) apply(value) })
       .catch(reason => { if (alive) setLoadError(alertError(reason, '这口塘的提醒设置没有读取成功。')) })
@@ -214,14 +223,22 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
     // 只提交这口塘已经设置过的项，以及用户新开启/改过/新添加的项；没动过的“公司默认值预填项”不提交，
     // 否则第一次保存就会把每个指标都固定成当时的默认值（后端只保存提交的项，未提交的仍按默认值预填显示）。
     const submitted = rowsToSubmit(rows)
-    if (!submitted.length) { setErrors({}); setSaveError('还没有开启或修改任何提醒项，不需要保存。'); return }
+    if (!submitted.length) {
+      setErrors({})
+      // 把已保存的项全部移除、只剩没动过的预填项：不能整塘清空（至少保留一项），提示改用开关
+      const removedSaved = settings.items.some(item => item.configured !== false)
+      setSaveError(removedSaved
+        ? '已保存的提醒项不能全部移除；不想收提醒时，把对应项的开关关上再保存。'
+        : '还没有开启或修改任何提醒项，不需要保存。')
+      return
+    }
     const found = validateRows(submitted)
     setErrors(found)
     if (Object.keys(found).length) { setSaveError('有提醒线没有填对，请按红字修改后再保存。'); return }
     setSaving(true)
     try {
       apply(await alertsApi.saveItems(client, org, unitId, settings.version, submitted.map(row => row.draft)))
-      setConflict(null)
+      setConflict(null); setOverwrite(false)
       setNotice('提醒项已保存，下一轮检查（约 30 秒内）按新设置判断。')
       onSaved?.()
     } catch (reason) {
@@ -247,10 +264,14 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
         {conflict && (
           <div className="alert-callout" data-tone="warn" role="alert">
             <strong>{conflict.message}</strong>
-            <p>你刚才的修改还在页面上，没有保存。可以载入别人保存的最新设置（你的修改会丢掉），或者核对后再点“保存提醒项”用你的修改覆盖。</p>
+            <p>你刚才的修改还在页面上，没有保存。</p>
+            <ul className="alert-callout__list">
+              <li>“载入最新”：换成别人刚保存的设置，你的修改会丢掉。</li>
+              <li>“保留我的修改”：再点“保存提醒项”时，会用你页面上的提醒项<strong>整体覆盖</strong>别人的修改——别人刚开启或改过、而你页面上没有改动的项，会恢复成你页面上的样子或被撤掉。</li>
+            </ul>
             <div className="alert-callout__actions">
-              <Button size="sm" variant="primary" onClick={() => { setRows(rowsFrom(conflict.latest.items)); setErrors({}); setConflict(null) }}>载入最新</Button>
-              <Button size="sm" onClick={() => setConflict(null)}>保留我的修改</Button>
+              <Button size="sm" variant="primary" onClick={() => { setRows(rowsFrom(conflict.latest.items)); setErrors({}); setConflict(null); setOverwrite(false) }}>载入最新</Button>
+              <Button size="sm" onClick={() => { setConflict(null); setOverwrite(true) }}>保留我的修改</Button>
             </div>
           </div>
         )}
@@ -260,7 +281,9 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
           <div className="alert-save">
             {saveError && <p className="alert-error" role="alert">{saveError}</p>}
             {notice && <p className="alert-notice" role="status">{notice}</p>}
-            <Button variant="primary" loading={saving} onClick={() => void saveItems()}>保存提醒项</Button>
+            {overwrite && !conflict && <p className="alert-muted" id={`alert-overwrite-${unitId}`}>你选择了保留自己的修改：保存会覆盖别人刚保存的提醒设置。</p>}
+            <Button variant="primary" loading={saving} onClick={() => void saveItems()}
+              aria-describedby={overwrite && !conflict ? `alert-overwrite-${unitId}` : undefined}>保存提醒项</Button>
           </div>
         )}
       </Card>

@@ -64,7 +64,11 @@ export default function AlertDefaultsDialog({ client, org, onClose, onSaved }: P
               {conflict && (
                 <div className="alert-callout" data-tone="warn" role="alert">
                   <strong>{conflict.message}</strong>
-                  <p>你的修改还在，没有保存。可以载入最新默认值（你的修改会丢掉），或者核对后再点“保存默认值”覆盖。</p>
+                  <p>你的修改还在，没有保存。</p>
+                  <ul className="alert-callout__list">
+                    <li>“载入最新”：换成别人刚保存的默认值，你的修改会丢掉。</li>
+                    <li>“保留我的修改”：再点“保存默认值”时，会用你页面上的全部默认值<strong>整体覆盖</strong>别人刚保存的默认值。</li>
+                  </ul>
                   <div className="alert-callout__actions">
                     <Button size="sm" variant="primary" onClick={() => { setRows(rowsFrom(conflict.latest.items)); setErrors({}); setConflict(null) }}>载入最新</Button>
                     <Button size="sm" onClick={() => setConflict(null)}>保留我的修改</Button>
