@@ -421,6 +421,8 @@ def _photos(tx, photo_ids, unit_id):
     return seen
 
 
+# 设备离线预警不能选水质措施（开增氧机、换水等）
+DEVICE_MEASURES = frozenset({"DEVICE_REPAIR", "FALSE_ALARM", "OTHER"})
 NO_WORK_ORDER = {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
 
 
@@ -472,6 +474,8 @@ def handle(tx, alert_id, body):
                 fail("ALREADY_CLAIMED", f"已由{who}处理，请刷新后再看", 409)
             _ensure_revision(row, body.revision)
         measures = list(dict.fromkeys(body.measures))
+        if row["kind"] == "DEVICE" and not set(measures) <= DEVICE_MEASURES:
+            fail("MEASURE_NOT_ALLOWED", "设备离线预警只能选择“设备检修”“误报”或“其他”", 422)
         note = (body.note or "").strip() or None
         photos = _photos(tx, body.photo_ids, row["unit_id"])
         order = _repair_order(tx, row, measures, note) if body.create_work_order else None

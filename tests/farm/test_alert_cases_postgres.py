@@ -569,6 +569,24 @@ def test_handle_validation_and_photos(database, clients):
     assert done["logs"][-1]["photo_ids"] == [photo]
 
 
+def test_device_alert_rejects_water_measures(database, clients):
+    u = unit(clients)
+    device = make_alert(u, kind="DEVICE", gateway_id=str(uuid4()), threshold="超过 30 分钟没有数据", last=None, peak=None)
+    water = make_alert(u)
+    for bad in (["AERATOR_ON"], ["OTHER", "WATER_CHANGE"], ["MEDICATE"]):
+        with pytest.raises(FarmError) as error:
+            svc(database, FARMER, lambda tx: alert_cases.handle(tx, device, handle_body(1, bad)))
+        assert error.value.code == "MEASURE_NOT_ALLOWED" and error.value.status == 422
+    with svc_owner() as c:  # 被拒绝的处理没有留下半截记录
+        assert c.execute("SELECT handling FROM farm.alerts WHERE alert_id=%s", (device,)).fetchone()[0] == "NONE"
+        assert c.execute("SELECT count(*) FROM farm.alert_logs WHERE alert_id=%s", (device,)).fetchone()[0] == 0
+    done = svc(database, FARMER, lambda tx: alert_cases.handle(tx, device, handle_body(1, ["FALSE_ALARM", "OTHER"])))
+    assert done["handling"] == "HANDLED"
+    # 水质预警不受影响，仍可选设备检修之外的任意措施
+    ok = svc(database, FARMER, lambda tx: alert_cases.handle(tx, water, handle_body(1, ["AERATOR_ON", "WATER_CHANGE"])))
+    assert ok["handling"] == "HANDLED"
+
+
 def test_device_handle_creates_work_order(collection_scene):
     c = collection_scene
     gateway = c.gateways[0]
