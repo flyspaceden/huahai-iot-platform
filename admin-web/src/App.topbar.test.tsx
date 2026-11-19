@@ -107,3 +107,16 @@ it('公司级页面按所选公司判断权限：默认基地属于没有预警�
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
 })
 
+it('默认基地算一次并写回地址栏：落地总览选“第一个有设备的基地”，切到其他页面不换基地', async () => {
+  adminApi.restoreSession.mockResolvedValue({ userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser)
+  render(<App />)
+  await screen.findByRole('heading', { name: '运营总览' })
+  // 没有 station_id 时首页按管理目录（带设备计数）读取
+  expect(adminApi.getSnapshot).toHaveBeenCalledWith(expect.objectContaining({ stationDetails: 'management' }))
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB))
+  expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
+  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '检测档案' }))
+  await screen.findByRole('heading', { name: '检测档案' })
+  expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB)
+  expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
+})

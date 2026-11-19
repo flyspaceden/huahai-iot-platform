@@ -445,6 +445,14 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     setStationCode(code)
   }
   const showStationScope = !globalContext && stationScopedPages.includes(page)
+  // 默认基地算出来后写回地址栏 station_id：之后切页都沿用同一个基地，不会因各页读到的基地资料不同而悄悄换基地
+  useEffect(() => {
+    const id = selectedStation?.id, q = new URLSearchParams(window.location.search)
+    // 只在用到基地的页面写（平台页面、公司级页面不带基地参数）
+    if (!showStationScope || !id || q.get('station_id') === id) return
+    q.set('station_id', id)
+    window.history.replaceState(window.history.state, '', window.location.pathname + '?' + q + window.location.hash)
+  }, [selectedStation?.id, showStationScope])
   const stationSelect = <StationSelect stations={data.stations} value={selectedStation?.code ?? ''} onChange={selectStation} />
   const scopedData = useMemo<AdminSnapshot>(() => selectedStation ? {
     ...data,
@@ -689,7 +697,7 @@ export default function App() {
       inFlight = true
       lastRequestedAt = Date.now()
       try {
-        const data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: page === 'stations' || !pagesUsingStationSummary.has(page) ? 'management' : false, directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
+        const data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: page === 'stations' || !pagesUsingStationSummary.has(page) || !new URLSearchParams(window.location.search).has('station_id') ? 'management' : false, directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
         if (active) {
           setSnapshot({ page, data })
           setLoadError('')

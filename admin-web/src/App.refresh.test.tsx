@@ -380,7 +380,8 @@ describe('API 快照刷新', () => {
       view.rerender(<App />)
       await waitFor(() => expect(window.location.pathname).toBe('/'))
       await screen.findByRole('heading', { name: '运营总览' })
-      expect(replace).toHaveBeenCalledTimes(1)
+      // 降级跳转只发生一次；总览随后把解析出的默认基地写回地址栏（station_id）不算降级
+      expect(replace.mock.calls.filter(([, , url]) => !/[?&]station_id=/.test(String(url)))).toHaveLength(1)
       expect(adminApi.restoreSession).toHaveBeenCalledTimes(1)
     } finally { replace.mockRestore() }
   })
