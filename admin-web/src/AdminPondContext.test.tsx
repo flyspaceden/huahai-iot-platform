@@ -55,3 +55,4 @@ it('空编号不能绕过塘身份、公司、基地、状态、完整目录及�
  expect(()=>parsePonds({...directory,items:[unit],read_only:false},station)).toThrow()
  expect(()=>parsePonds({...directory,items:[unit],has_more:true},station)).toThrow()
 })
+it('唯一的塘已停用时不自动选中，仍需手选（只读查看历史）',async()=>{api.read.mockResolvedValue({...directory,items:units.slice(1)});render(<AdminPondScope station={station} operation="gateways" account={owner}>{()=> <ScopeView/>}</AdminPondScope>);await screen.findByRole('option',{name:'35号塘（已停用）'});await act(async()=>{});expect(screen.getByLabelText('当前塘口')).toHaveValue('');expect(new URLSearchParams(window.location.search).get('unit_id')).toBeNull()})
