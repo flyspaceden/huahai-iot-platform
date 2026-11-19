@@ -330,3 +330,73 @@ def test_crit_needs_matching_warn_line():
     d = m.AlertDefaultsSave(client_command_id=uuid4(), expected_version=0,
                             items=[{"metric_code": 41206, "sustain_minutes": 5, "warn_low": "4"}])
     assert d.items[0].enabled is True
+
+
+def test_new_company_defaults_seeded_on_first_read(configurer):
+    """新公司（或默认值被清空的公司）第一次读默认值 / 塘提醒设置时懒补 5 条默认值，不需要迁移再跑一遍。"""
+    with owner() as c:
+        c.execute("DELETE FROM farm.alert_defaults WHERE organization_id=%s", (I["organization_id"],))
+    response = configurer.get(ORG_PATH + "/alert-defaults")
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert [i["metric_code"] for i in data["items"]] == [41206, 41201, 41202, 41207, 41208]
+    assert data["version"] == 1
+    with owner() as c:
+        c.execute("DELETE FROM farm.alert_defaults WHERE organization_id=%s", (I["organization_id"],))
+    settings = get_settings(configurer, unit({"admin": configurer}))  # 塘提醒设置页同样会补
+    assert [i["metric_code"] for i in settings["items"][:5]] == [41206, 41201, 41202, 41207, 41208]
+    with owner() as c:
+        assert c.execute(
+            "SELECT count(*) FROM farm.alert_defaults WHERE organization_id=%s", (I["organization_id"],)
+        ).fetchone()[0] == 5
+
+
+def test_recipient_access_is_batched_and_requires_active_owner(configurer, database):
+    """接收人权限判定批量查询：塘数、人数增加时查询次数不变；最高负责人账号停用后不再算能收。"""
+    from psycopg.rows import dict_row
+
+    from huahai_iot_farm.repository import Tx
+
+    units = [unit({"admin": configurer}) for _ in range(3)]
+    members = [new_member(u) for u in units]
+    admin = LOCAL_PROFILES["admin"]
+
+    def counted(wanted_units):
+        def fn(tx):
+            calls = {"n": 0}
+            for name in ("one", "all"):
+                original = getattr(tx, name)
+
+                def wrapper(*args, _original=original, **kw):
+                    calls["n"] += 1
+                    return _original(*args, **kw)
+
+                setattr(tx, name, wrapper)
+            rows = {
+                str(r["unit_id"]): r
+                for r in tx.all(
+                    "SELECT unit_id,station_id,group_id FROM farm.production_units WHERE unit_id=ANY(%s::uuid[])",
+                    (wanted_units,),
+                )
+            }
+            calls["n"] = 0
+            result = alert_settings._access_map(tx, {u: (rows[u], [*members, admin]) for u in wanted_units})
+            return calls["n"], {k: sorted(v) for k, v in result.items()}
+
+        return run_service(database, fn)
+
+    one, small = counted(units[:1])
+    three, big = counted(units)
+    assert one == three  # 不随塘数增长
+    for u, member in zip(units, members, strict=True):
+        assert set(big[u]) == {member, admin}  # 每人只对自己被授权的塘有效；负责人对全部塘有效
+    # 负责人账号停用：同一事务里核对后回滚，不影响共享库
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:
+        c.row_factory = dict_row
+        c.execute("UPDATE farm.business_users SET status='DISABLED' WHERE user_id=%s", (admin,))
+        tx = Tx(c, admin, I["organization_id"])
+        row = c.execute(
+            "SELECT unit_id,station_id,group_id FROM farm.production_units WHERE unit_id=%s", (units[0],)
+        ).fetchone()
+        assert admin not in alert_settings._access_set(tx, row, [admin, members[0]])
+        c.rollback()

@@ -167,37 +167,51 @@ def _probe(readings):
 
 # ---------------------------------------------------------------- 接收人
 
-def _access_set(tx, unit, user_ids):
-    """这些人里，哪些是本公司在职、对该塘有范围、且能看预警的人（公司最高负责人始终可以）。
-    系统任务账号不算。注意：只有“最高负责人”可越过塘范围，持有配置权的普通成员不行。"""
+def _access_map(tx, wanted):
+    """{key: 能收这口塘预警的人}；wanted = {key: (塘行, [user_id])}。
+
+    能收的人：本公司在职（账号与成员关系都 ACTIVE）、对该塘有范围、且能看预警的人；公司最高负责人始终可以，
+    但同样要求账号 ACTIVE（不再只靠负责人判定函数）。系统任务账号不算。注意：只有“最高负责人”可越过塘范围，
+    持有配置权的普通成员不行。不论多少口塘、多少人，固定 4 次查询（原先每人 1 次负责人判定、每塘 2 次）。"""
     from .permissions import OWNER_ONLY, baseline
 
-    ids = list(dict.fromkeys(str(u) for u in user_ids))
-    if not ids:
-        return set()
-    allowed = {
-        u for u in ids
-        if tx.one("SELECT farm.business_user_is_company_permission_owner(%s::uuid,%s::uuid) AS o", (u, tx.org))["o"]
+    everyone = list(dict.fromkeys(str(u) for _, ids in wanted.values() for u in ids))
+    result = {key: set() for key in wanted}
+    if not everyone:
+        return result
+    owners = {
+        str(r["user_id"])
+        for r in tx.all(
+            """SELECT b.user_id FROM farm.business_users b
+ WHERE b.user_id=ANY(%s::uuid[]) AND b.status='ACTIVE'
+ AND farm.business_user_is_company_permission_owner(b.user_id,%s::uuid)""",
+            (everyone, tx.org),
+        )
     }
     members = tx.all(
-        f"""SELECT m.user_id,m.membership_id,m.role_code FROM farm.company_memberships m
+        f"""SELECT m.user_id,m.membership_id,m.role_code,m.scope_mode FROM farm.company_memberships m
  JOIN farm.business_users b ON b.user_id=m.user_id
  WHERE m.organization_id=%s AND m.user_id=ANY(%s::uuid[]) AND m.status='ACTIVE' AND b.status='ACTIVE'
- AND {human_member_sql(tx)}
- AND (m.scope_mode='ALL_COMPANY' OR EXISTS(SELECT 1 FROM farm.member_scopes s
-   WHERE s.organization_id=m.organization_id AND s.membership_id=m.membership_id
-   AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())
-   AND (s.unit_id=%s OR s.station_id=%s OR s.group_id=%s)))""",
-        (tx.org, ids, unit["unit_id"], unit["station_id"], unit["group_id"]),
+ AND {human_member_sql(tx)}""",
+        (tx.org, everyone),
     )
-    overrides = {}
-    if members:
+    ids = [m["membership_id"] for m in members]
+    scopes, overrides = {}, {}
+    if ids:
+        for row in tx.all(
+            """SELECT membership_id,unit_id,station_id,group_id FROM farm.member_scopes
+ WHERE organization_id=%s AND membership_id=ANY(%s::uuid[])
+ AND valid_from<=now() AND (valid_until IS NULL OR valid_until>now())""",
+            (tx.org, ids),
+        ):
+            scopes.setdefault(row["membership_id"], []).append(row)
         for row in tx.all(
             """SELECT membership_id,permission_code,allowed FROM farm.member_permission_overrides
  WHERE organization_id=%s AND membership_id=ANY(%s::uuid[])""",
-            (tx.org, [m["membership_id"] for m in members]),
+            (tx.org, ids),
         ):
             overrides.setdefault(row["membership_id"], []).append(row)
+    readers = {}
     for member in members:
         perms = baseline(member["role_code"])
         for grant in overrides.get(member["membership_id"], []):
@@ -205,8 +219,28 @@ def _access_set(tx, unit, user_ids):
                 continue
             (perms.add if grant["allowed"] else perms.discard)(grant["permission_code"])
         if READ in perms:
-            allowed.add(str(member["user_id"]))
-    return allowed
+            readers.setdefault(str(member["user_id"]), []).append(member)
+
+    def covers(member, unit):
+        if member["scope_mode"] == "ALL_COMPANY":
+            return True
+        return any(
+            (s["unit_id"] is not None and str(s["unit_id"]) == str(unit["unit_id"]))
+            or (s["station_id"] is not None and str(s["station_id"]) == str(unit["station_id"]))
+            or (s["group_id"] is not None and str(s["group_id"]) == str(unit["group_id"]))
+            for s in scopes.get(member["membership_id"], [])
+        )
+
+    for key, (unit, user_ids) in wanted.items():
+        for user_id in dict.fromkeys(str(u) for u in user_ids):
+            if user_id in owners or any(covers(m, unit) for m in readers.get(user_id, [])):
+                result[key].add(user_id)
+    return result
+
+
+def _access_set(tx, unit, user_ids):
+    """这些人里，哪些能收这口塘的预警（口径见 _access_map）。"""
+    return _access_map(tx, {"unit": (unit, user_ids)})["unit"]
 
 
 def _recipient_sets(tx, unit_ids):
@@ -239,12 +273,14 @@ def _recipient_sets(tx, unit_ids):
             (tx.org, unit_ids),
         )
     }
+    wanted = {
+        key: (units[key], [*found["responsible"], *found["manual"]])
+        for key, found in result.items()
+        if key in units and (found["responsible"] or found["manual"])
+    }
+    access = _access_map(tx, wanted)
     for key, found in result.items():
-        candidates = [*found["responsible"], *found["manual"]]
-        if not candidates or key not in units:
-            found["responsible"] = found["manual"] = []
-            continue
-        ok = _access_set(tx, units[key], candidates)
+        ok = access.get(key, set())
         found["responsible"] = [u for u in found["responsible"] if str(u) in ok]
         found["manual"] = [u for u in found["manual"] if str(u) in ok]
     return result
@@ -254,17 +290,28 @@ def _managers(tx):
     return [r["alert_company_managers"] for r in tx.all("SELECT farm.alert_company_managers()")]
 
 
+def _fallback_managers_many(tx, unit_ids):
+    """{unit_id: 没有人负责时的公司负责人}；只保留对该塘有权限的人（最高负责人始终在内）。
+    批量，查询次数固定。"""
+    keys = [str(u) for u in unit_ids]
+    if not keys:
+        return {}
+    units = {
+        str(r["unit_id"]): r
+        for r in tx.all(
+            "SELECT unit_id,station_id,group_id FROM farm.production_units WHERE organization_id=%s"
+            " AND unit_id=ANY(%s::uuid[])",
+            (tx.org, keys),
+        )
+    }
+    managers = list(dict.fromkeys(_managers(tx))) if units else []
+    access = _access_map(tx, {key: (unit, managers) for key, unit in units.items()})
+    return {key: [u for u in managers if str(u) in access.get(key, set())] for key in keys}
+
+
 def _fallback_managers(tx, unit_id):
     """没有人负责时的公司负责人；只保留对这口塘有权限的人（最高负责人始终在内）。"""
-    unit = tx.one(
-        "SELECT unit_id,station_id,group_id FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
-        (tx.org, unit_id),
-    )
-    if not unit:
-        return []
-    managers = list(dict.fromkeys(_managers(tx)))
-    ok = _access_set(tx, unit, managers)
-    return [u for u in managers if str(u) in ok]
+    return _fallback_managers_many(tx, [unit_id])[str(unit_id)]
 
 
 def resolve_recipients(tx, unit_id):
@@ -480,6 +527,9 @@ def overview(tx):
     }
     known = _metric_lookup()
     found = _recipient_sets(tx, ids)
+    fallback = _fallback_managers_many(
+        tx, [u for u in ids if not (found[str(u)]["responsible"] or found[str(u)]["manual"])]
+    )
     enabled_units = [u for u in ids if any(r["enabled"] for r in items.get(str(u), []))]
     codes = sorted({r["metric_code"] for u in enabled_units for r in items[str(u)] if r["enabled"]})
     readings = _latest_readings(tx, enabled_units, codes)
@@ -489,7 +539,7 @@ def overview(tx):
         enabled = [r for r in items.get(key, []) if r["enabled"]]
         people = set(found[key]["responsible"]) | set(found[key]["manual"])
         if not people:
-            people = set(_fallback_managers(tx, unit["unit_id"]))
+            people = set(fallback.get(key, []))
         problems = []
         if not enabled:
             problems.append("还没有开启任何提醒")
