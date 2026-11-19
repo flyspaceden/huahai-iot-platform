@@ -59,8 +59,8 @@ export default function ScreenAlertExplanation({ stationId, unitId, alertId, onB
   }, [path, revision, alertId, unitId, stationId])
   const current = state.path === path && state.revision === revision ? state : undefined
   return <section className="alert-rule-editor screen-alert-explanation" aria-label="大屏预警原因">
-    <div className="alert-row-actions"><button type="button" onClick={onBack}>返回预警列表</button>
-      <button type="button" onClick={() => setRevision(value => value + 1)}>重新读取原因</button></div>
+    <div className="alert-row-actions"><button type="button" title="返回预警列表" onClick={onBack}>返回预警列表</button>
+      <button type="button" title="重新读取原因" onClick={() => setRevision(value => value + 1)}>重新读取原因</button></div>
     {!current?.data && !current?.error && <p role="status">正在读取预警依据…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.data && <ScreenAlertDetail data={current.data} />}
