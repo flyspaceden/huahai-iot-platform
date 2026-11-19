@@ -45,7 +45,8 @@ def test_configuration_is_an_explicit_action_and_route_rechecks_inside_transacti
     assert "iot.alerts.configure" not in FARMER_BASE
     assert "iot.alerts.configure" not in baseline("MANAGER")
     assert "iot.alerts.configure" not in baseline("COMPANY_ADMIN")
-    assert route_permission("/organizations/company/alert-center", "GET") == "iot.alerts.read"
+    assert route_permission("/organizations/company/alert-center", "GET") is None  # 已停用，返回“请更新小程序”
+    assert route_permission("/organizations/company/alerts", "GET") == "iot.alerts.read"  # 新预警列表
     assert route_permission("/organizations/company/units/u/alert-rules", "PUT") is None
     assert p.NotificationPolicy().mode == "DISABLED"
     assert p.NotificationPolicy().repeat_seconds is None

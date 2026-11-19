@@ -468,7 +468,8 @@ def test_read_only_display_id_is_rejected_by_normal_mute_route_before_any_databa
         f"/api/iot/farm/v1/organizations/{tx.org}/alert-center/{item['alert_id']}/mute",
         json={"client_command_id": str(uuid4()), "notification_generation": 1},
     )
-    assert response.status_code == 422
+    # 旧 mute 路由已停用：不再解析请求体，也不会碰数据库；没有登录凭据 → 401（有登录则是 410 UPGRADE_REQUIRED）
+    assert response.status_code == 401
 
 
 @pytest.mark.parametrize("revoked", [False, True])

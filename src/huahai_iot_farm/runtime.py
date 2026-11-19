@@ -279,6 +279,10 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.lab_document_samples", "farm.lab_extraction_jobs",
             "farm.lab_external_settings", "farm.lab_external_setting_versions",
             "farm.report_standards", "farm.report_standard_versions",
+            # 预警重做（迁移 next/005）：评价器、提醒设置、预警列表与通知都依赖这些表，缺迁移时启动即失败。
+            "farm.alert_defaults", "farm.alert_items", "farm.alert_recipients", "farm.alerts",
+            "farm.alert_logs", "farm.alert_deliveries", "farm.alert_channel_bindings",
+            "farm.alert_evaluation_state", "farm.alert_test_sends",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -307,6 +311,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.quality_report_channel_rows(uuid,uuid,uuid,bigint,bigint)",
             "farm.quality_report_weather_rows(uuid,uuid,uuid,bigint,bigint,bigint)",
             "farm.environment_source_point_options(uuid)",
+            "farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()",
+            "farm.alert_subscription_remaining(uuid[],text,text)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

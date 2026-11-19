@@ -28,6 +28,17 @@ WIDTH = A4[0] - 88
 OUTCOMES = {"PASS": "符合", "FAIL": "不符合", "INSUFFICIENT": "资料不足"}
 
 
+def _alert_handling(item):
+    """预警的处理措施与处理人（来自处理记录）；没有该字段的旧版本报告显示“未提供”。"""
+    state = item.get("handling")
+    if state is None:
+        return "未提供"
+    if state == "HANDLED":
+        measures = "、".join(str(m) for m in item.get("measures") or []) or "已处理"
+        return measures + "\n" + (item.get("handled_by_name") or "")
+    return "已认领，未记录措施" if state == "CLAIMED" else "未记录处理"
+
+
 def _text(value):
     if value is None or isinstance(value, (dict, list, tuple, bool)) or value == "":
         return "未提供"
@@ -426,16 +437,19 @@ def render_report(payload: dict, path: Path) -> None:
                         else "持续依据未确认")
             alert_rows.append([
                 _text(item.get("base_name")) + " / " + _text(item.get("unit_name")),
-                _text(item.get("title")) + ("\n规则第 " + str(item["rule_version"]) + " 版"
-                                          if item.get("rule_version") is not None else ""),
+                _text(item.get("title"))
+                + ("\n" + str(item["threshold_text"]) if item.get("threshold_text") else "")
+                + ("\n峰值 " + str(item["peak_value"]) + (item.get("metric_unit") or "")
+                   if item.get("peak_value") is not None else ""),
                 {"CRITICAL": "紧急", "WARNING": "预警"}.get(item.get("severity"), "等级未提供"),
                 _time(item.get("triggered_at"), zone),
                 _time(item["recovered_at"], zone) if item.get("recovered_at") else "未记录恢复",
                 duration,
+                _alert_handling(item),
             ])
-        story.append(table(["基地 / " + unit_word, "预警", "等级", "触发", "恢复", "记录区间"],
-                           alert_rows, [WIDTH * .18, WIDTH * .20, WIDTH * .09,
-                                        WIDTH * .18, WIDTH * .18, WIDTH * .17]))
+        story.append(table(["基地 / " + unit_word, "预警", "等级", "触发", "恢复", "记录区间", "处理"],
+                           alert_rows, [WIDTH * .15, WIDTH * .22, WIDTH * .07,
+                                        WIDTH * .14, WIDTH * .14, WIDTH * .12, WIDTH * .16]))
         story.append(p("记录区间不代表实测连续超限时长。", small))
     else:
         story.append(p("本范围没有已记录的预警。" if alerts.get("count") == 0

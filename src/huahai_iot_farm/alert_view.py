@@ -1,0 +1,136 @@
+"""大屏/总览读取新预警（farm.alerts）的只读视图，保持旧“预警中心”行的字段形状。
+
+旧 pond_alerts.center 读冻结的旧事件表；这里读新预警，供大屏列表、塘详情、严重预警使用。
+只读、不触发评价、不发通知。
+"""
+
+from datetime import UTC, datetime
+
+from . import alert_settings
+from .repository import fail
+
+DEVICE_TITLE = "设备离线"
+TYPE_LABELS = {"WATER": "水质预警", "DEVICE": DEVICE_TITLE}
+
+
+def row_view(row, metrics):
+    """一条 farm.alerts 行 → 旧预警中心行形状（大屏字段）+ 新字段 kind / handling。"""
+    device = row["kind"] == "DEVICE"
+    meta = metrics.get(row["metric_code"], {})
+    name = DEVICE_TITLE if device else (meta.get("name") or str(row["metric_code"]))
+    return {
+        "alert_id": row["alert_id"],
+        "event_id": row["alert_id"],
+        "organization_id": row["organization_id"],
+        "unit_id": row["unit_id"],
+        "station_id": row.get("station_id") or row.get("unit_station_id"),
+        "base_name": row.get("base_name"),
+        "pond_code": row.get("pond_code"),
+        "pond_name": row.get("pond_name"),
+        "alert_type": row["kind"],
+        "kind": row["kind"],
+        "type_label": TYPE_LABELS[row["kind"]],
+        "metric_code": row["metric_code"],
+        "metric_label": name,
+        "severity": row["severity"],
+        "status": "ACTIVE" if row["condition"] == "ACTIVE" else row["condition"],
+        "handling": row["handling"],
+        "value": alert_settings._num(row["last_value"]),
+        "unit": None if device else meta.get("unit"),
+        "threshold_text": row["threshold_text"],
+        "title": name if device else name + ("严重预警" if row["severity"] == "CRITICAL" else "预警"),
+        "message": row["threshold_text"],
+        "triggered_at": row["opened_at"],
+        "observed_at": None,
+        "recovered_at": row["recovered_at"],
+        "notification_generation": 0,
+        "muted": False,
+        "test_only": False,
+        "source_type": "ALERT_ENGINE",
+        "read_only": True,
+    }
+
+
+def center(
+    tx,
+    *,
+    unit_id=None,
+    station_id=None,
+    status="ACTIVE",
+    now=None,
+    limit=200,
+    exclude_unit_id=None,
+    severity=None,
+):
+    tx.require("iot.alerts.read")
+    if (
+        status not in {"ACTIVE", "ALL"}
+        or not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or not 1 <= limit <= 200
+        or severity not in {None, "WARNING", "CRITICAL"}
+    ):
+        fail("VALIDATION_FAILED", "预警筛选参数无效", 422)
+    if unit_id:
+        tx.resource("unit", unit_id)
+    scope, params = tx.scope_sql("unit", "u")
+    authorized = tx.all(
+        f"""SELECT u.unit_id,u.station_id,u.status,s.status AS station_status
+ FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id)
+ WHERE u.organization_id=%s AND ({scope}) AND (%s::uuid IS NULL OR u.unit_id=%s)
+ AND (%s::uuid IS NULL OR u.station_id=%s)""",
+        [tx.org, *params, unit_id, unit_id, station_id, station_id],
+    )
+    if station_id and not authorized:
+        fail()
+    ids = [r["unit_id"] for r in authorized]
+    live = [r["unit_id"] for r in authorized if r["status"] == "ACTIVE" and r["station_status"] == "ACTIVE"]
+    found = tx.all(
+        """SELECT a.*,u.station_id AS unit_station_id,st.name AS base_name,
+ u.code AS pond_code,u.name AS pond_name
+ FROM farm.alerts a
+ JOIN farm.production_units u ON u.organization_id=a.organization_id AND u.unit_id=a.unit_id
+ LEFT JOIN iot.stations st ON st.organization_id=a.organization_id AND st.station_id=u.station_id
+ WHERE a.organization_id=%s AND a.unit_id=ANY(%s::uuid[]) AND (%s='ALL' OR a.condition='ACTIVE')
+ AND (%s::uuid IS NULL OR a.unit_id<>%s) AND (%s::text IS NULL OR a.severity=%s)
+ ORDER BY CASE a.severity WHEN 'CRITICAL' THEN 0 ELSE 1 END,a.opened_at DESC,a.alert_id DESC LIMIT %s""",
+        (tx.org, ids, status, exclude_unit_id, exclude_unit_id, severity, severity, limit + 1),
+    )
+    metrics = alert_settings._metric_lookup()
+    items = [row_view(row, metrics) for row in found[:limit]]
+    now = now or datetime.now(UTC)
+    enabled = tx.all(
+        """SELECT unit_id,count(*)::int AS n FROM farm.alert_items
+ WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) AND enabled GROUP BY unit_id""",
+        (tx.org, live),
+    )
+    # 评价器没有“心跳”：计时状态只在变化时写，所以拿不到“最近一次评价时间”，也无法据此判断评价器是否停摆。
+    # 有开启的提醒项就按“监控中”显示，last_evaluated_at 留空（未知），不编造时间。
+    state = "NO_SCOPE" if not authorized else "RUNNING" if enabled else "NOT_STARTED"
+    return {
+        "items": items,
+        "has_more": len(found) > limit,
+        "next_cursor": None,
+        "health": {
+            "authorized_unit_count": len(ids),
+            "evaluation_state": state,
+            "last_evaluated_at": None,
+            "monitored_units": len(enabled),
+            "units_without_sensors": 0,
+            "unknown_sensor_units": 0,
+            "unconfigured_units": len(live) - len(enabled),
+            "stale_units": 0,
+            "rule_count": sum(r["n"] for r in enabled),
+            "started_rule_count": sum(r["n"] for r in enabled),
+            "pending_rule_count": 0,
+            "unknown_rule_count": 0,
+            "standard_incomplete_units": 0,
+            "standard_conflict_units": 0,
+        },
+        "as_of": now,
+        "policy": {
+            "page_read_triggers_evaluation": False,
+            "notification_receipt_is_user_read": False,
+            "diagnosis": False,
+        },
+    }

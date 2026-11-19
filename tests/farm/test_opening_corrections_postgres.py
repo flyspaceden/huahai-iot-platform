@@ -1,7 +1,5 @@
 """仅主任务分配的delivery副本；须等独占PG窗口后显式配置双DSN。"""
 
-import hashlib
-import io
 import os
 from decimal import Decimal
 from pathlib import Path
@@ -10,7 +8,6 @@ from uuid import uuid4
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
 from psycopg.conninfo import conninfo_to_dict
 from test_production_scenario_audit_close import Scene
 
@@ -209,76 +206,3 @@ def test_stock_restore_conflict_and_cross_station_correction_rejected(opening_sc
     assert response.status_code == 422
     assert response.json()["error"]["reason_code"] == "CROSS_STATION_TRANSFER_NOT_SUPPORTED"
     assert scene.get(f"/records/{first['record_id']}")["record"]["current_version"] == 3
-
-
-@pytest.mark.parametrize("manual_stop", [False, True])
-def test_stock_move_restore_preserves_photo_latest_stage_and_explicit_stop(opening_scene, manual_stop):
-    scene, ids = opening_scene
-    fry, adult = str(uuid4()), str(uuid4())
-
-    def write(method, path, body, expected=200):
-        return scene.expect(scene.client.request(method, scene.base + path,
-                            json={"client_command_id": str(uuid4()), **body}), expected)
-
-    write("PUT", "/species-alert-standards", {
-        "expected_version": 0, "reason": "独立合成阶段验证，不用于真实养殖", "standards": [
-            {"standard_id": fry, "species_id": ids["species"], "stage_name": "合成鱼苗",
-             "limits": [{"metric_code": 41206, "lower": "5", "upper": None}]},
-            {"standard_id": adult, "species_id": ids["species"], "stage_name": "合成成鱼",
-             "limits": [{"metric_code": 41206, "lower": "6", "upper": None}]},
-        ],
-    })
-    first, body = scene.event("STOCK", 1, alert_standard_id=fry)
-    path = f"/units/{scene.unit}/species-alerts"
-    protection = scene.get(path)
-    source = protection["current_protection"][0]
-    write("POST", f"/units/{scene.unit}/species-stage-changes", {
-        "expected_version": protection["version"], "reason": "记录实际进入合成成鱼阶段",
-        "changes": [{"entry_id": source["entry_id"], "standard_id": adult, "active": True,
-                     "active_intent": None, "precision": "INSTANT", "effective_at": "2026-10-02T08:00:00Z"}],
-    })
-    if manual_stop:
-        protection = scene.get(path)
-        write("PUT", path, {
-            "expected_version": protection["version"], "reason": "人工明确停用本来源保护",
-            "entries": [{"entry_id": source["entry_id"], "species_id": ids["species"],
-                         "standard_id": adult, "active": False, "active_intent": "DEACTIVATE"}],
-        })
-    raw = io.BytesIO()
-    Image.new("RGB", (4, 4), "green").save(raw, format="PNG")
-    image = raw.getvalue()
-    ticket = scene.expect(scene.client.post(scene.base + "/media/upload-tickets", json={
-        "client_asset_id": str(uuid4()), "content_type": "image/png", "byte_size": len(image),
-    }), 201)
-    uploaded = scene.client.put(ticket["upload_url"], content=image, headers={"Content-Type": "image/png"})
-    assert uploaded.status_code == 200
-    write("POST", f"/media/{ticket['asset_id']}/complete", {"sha256": hashlib.sha256(image).hexdigest()})
-    photo = write("POST", "/photos", {
-        "asset_id": ticket["asset_id"], "capture_kind": "ALBUM", "capture_at": "2026-10-01T09:00:00Z",
-        "time_source": "USER_REPORTED", "note": "原始合成照片",
-    }, 201)
-    photo_path = f"/photos/{photo['photo_id']}"
-    write("POST", photo_path + "/corrections", {
-        "expected_version": 1, "expected_assignment_version": 1, "reason": "人工确认原轮归属",
-        "unit_id": scene.unit, "cycle_id": first["cycle_id"],
-    })
-    histories = {name: scene.get(photo_path + "/" + name)["items"] for name in
-                 ("content-history", "assignment-history", "capture-date-history")}
-    before = scene.get(photo_path)
-    b = scene.add_unit()
-    moved, _ = scene.correct(first, body, unit_id=b, cycle_id=first["cycle_id"])
-    assert cycle(scene, scene.unit, first["cycle_id"])["state"] == "VOIDED"
-    assert "CYCLE_VOIDED" in scene.get(photo_path)["cycle_date_issue_codes"]
-    current = scene.get(f"/records/{first['record_id']}")["payload"]
-    restored, _ = scene.correct(moved, current, unit_id=scene.unit)
-    assert restored["cycle_id"] == first["cycle_id"]
-    after = scene.get(photo_path)
-    assert "CYCLE_VOIDED" not in after["cycle_date_issue_codes"]
-    for key in ("asset_id", "capture_at", "capture_local_date", "time_zone", "note"):
-        assert after[key] == before[key]
-    for name, rows in histories.items():
-        assert scene.get(photo_path + "/" + name)["items"] == rows
-    latest = next(row for row in scene.get(path)["current_protection"]
-                  if row["entry_id"] == source["entry_id"])
-    assert latest["standard_id"] == adult and latest["active"] is (not manual_stop)
-    assert latest["source_record_id"] == first["record_id"]

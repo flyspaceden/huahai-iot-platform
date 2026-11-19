@@ -16,6 +16,67 @@ from .quality_report_analysis import SamplingAnalysis, instant, partition_alerts
 from .repository import digest, fail, serializable
 
 
+def period_alerts(tx, unit_ids, time_from, time_to, intervals):
+    """期间预警清单（新预警表）：指标、阈值、峰值、持续、处理措施与处理人。
+
+    进行中的算到现在仍未结束；已恢复按恢复时间、已关闭按关闭时间判断是否与报告区间重叠。
+    event_id 沿用旧字段名（= alert_id），报告对比按它去重。
+    """
+    from .alert_settings import _metric_lookup, _num
+
+    rows = tx.all(
+        """SELECT a.alert_id AS event_id,a.unit_id,a.kind,a.metric_code,a.severity,a.condition,a.handling,
+ a.opened_at AS triggered_at,a.recovered_at,c.closed_at,a.closed_reason,a.peak_value,a.last_value,
+ a.threshold_text,a.claimed_at,a.handled_at,hb.display_name AS handled_by_name,
+ h.measures,h.note AS handle_note,u.name AS unit_name,st.name AS base_name
+ FROM farm.alerts a
+ LEFT JOIN farm.production_units u ON u.organization_id=a.organization_id AND u.unit_id=a.unit_id
+ LEFT JOIN iot.stations st ON st.organization_id=a.organization_id
+   AND st.station_id=coalesce(a.station_id,u.station_id)
+ LEFT JOIN farm.business_users hb ON hb.user_id=a.handled_by
+ LEFT JOIN LATERAL (SELECT max(l.at) AS closed_at FROM farm.alert_logs l
+   WHERE l.organization_id=a.organization_id AND l.alert_id=a.alert_id
+   AND l.kind IN ('CLOSED','RULE_CHANGED')) c ON a.condition='CLOSED'
+ LEFT JOIN LATERAL (SELECT l2.measures,l2.note FROM farm.alert_logs l2
+   WHERE l2.organization_id=a.organization_id AND l2.alert_id=a.alert_id AND l2.kind='HANDLED'
+   ORDER BY l2.at DESC,l2.log_id DESC LIMIT 1) h ON true
+ WHERE a.organization_id=%s AND a.unit_id=ANY(%s::uuid[]) AND a.opened_at<%s
+ AND (a.condition='ACTIVE' OR coalesce(a.recovered_at,c.closed_at,a.opened_at)>=%s)
+ ORDER BY a.opened_at,a.alert_id""",
+        (tx.org, unit_ids, time_to, time_from),
+    )
+    metrics = _metric_lookup()
+    result = []
+    for row in rows:
+        ended = row["recovered_at"] or row["closed_at"]
+        if not any(
+            instant(row["triggered_at"]) < right and (ended is None or instant(ended) >= left)
+            for left, right in intervals.get(str(row["unit_id"]), [])
+        ):
+            continue
+        device = row["kind"] == "DEVICE"
+        meta = metrics.get(row["metric_code"], {})
+        name = "设备离线" if device else (meta.get("name") or str(row["metric_code"]))
+        result.append(
+            {
+                **row,
+                "alert_type": row["kind"],
+                "title": name if device else name + "预警",
+                "metric_name": None if device else name,
+                "metric_unit": None if device else meta.get("unit"),
+                "status": "ACTIVE" if row["condition"] == "ACTIVE" else row["condition"],
+                "recovered_at": ended,
+                "end_kind": None if ended is None else ("RECOVERED" if row["recovered_at"] else "CLOSED"),
+                "peak_value": _num(row["peak_value"]),
+                "last_value": _num(row["last_value"]),
+                "measures": list(row["measures"] or []),
+                "source_type": "ALERT_ENGINE",
+                "test_only": False,
+            }
+        )
+    return result
+
+
 def current_sources(tx):
     return tx.all(
         """SELECT r.record_id,r.revision_id,r.occurred_at,e.event_type,
@@ -335,24 +396,7 @@ standard_id,version""",
             (tx.org,),
         )
     ]
-    alerts = tx.all(
-        """SELECT event_id,unit_id,title,alert_type,severity,status,triggered_at,recovered_at,
-        observed_at,rule_id,rule_version,test_only,source_type,evidence,base_name,pond_name
-        AS unit_name
-        FROM farm.pond_alert_events WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])
-        AND triggered_at<%s AND (recovered_at IS NULL OR recovered_at>=%s)
-        ORDER BY triggered_at,event_id""",
-        (tx.org, unit_ids, report["time_to"], report["time_from"]),
-    )
-    alerts = [
-        row
-        for row in alerts
-        if any(
-            instant(row["triggered_at"]) < right
-            and (row["recovered_at"] is None or instant(row["recovered_at"]) >= left)
-            for left, right in intervals.get(str(row["unit_id"]), [])
-        )
-    ]
+    alerts = period_alerts(tx, unit_ids, report["time_from"], report["time_to"], intervals)
     alerts, excluded_test_alerts = partition_alerts(alerts)
     # 全量块保同一截止；块间续租、前后代际校验防止发布混合来源，跨31天不借曲线分桶。
     stats = SamplingAnalysis(
@@ -690,8 +734,18 @@ standard_id,version""",
                         "status",
                         "triggered_at",
                         "recovered_at",
-                        "rule_version",
                         "source_type",
+                        "metric_name",
+                        "metric_unit",
+                        "threshold_text",
+                        "peak_value",
+                        "last_value",
+                        "handling",
+                        "handled_by_name",
+                        "handled_at",
+                        "measures",
+                        "handle_note",
+                        "end_kind",
                     )
                 }
                 | {

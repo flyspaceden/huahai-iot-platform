@@ -153,19 +153,17 @@ def test_all_company_cli_uses_existing_worker_without_fixed_user_input(monkeypat
     assert runtime_tasks.main([*args, "--company-id", str(uuid4())], service_factory=lambda: runtime) == 1
 
 
-def test_all_evaluation_uses_fixed_three_lanes_not_threads_per_company(monkeypatch):
+def test_all_evaluation_uses_one_generic_loop_not_threads_per_company(monkeypatch):
+    """新评价器一公司一个事务、每轮一次调用：不再有旧的 base/short/window 三条车道。"""
     from test_runtime_tasks import configured_service
 
-    runtime, stop, lanes = configured_service(), threading.Event(), []
+    runtime, stop, calls = configured_service(), threading.Event(), []
     monkeypatch.setattr(
         task_scopes, "run_forever", lambda service, task, operation, **kw: operation("actor", "company", None)
     )
-    monkeypatch.setattr(runtime_tasks.pond_alert_worker, "_base", lambda *args: lanes.append("base") or {})
-    monkeypatch.setattr(
-        runtime_tasks.pond_alert_worker, "_rules", lambda *args, lane=None, **kw: lanes.append(lane) or {}
-    )
+    monkeypatch.setattr(runtime_tasks, "evaluate_once", lambda *args, **kw: calls.append(args[1:]) or {})
     runtime_tasks.run_forever(runtime, "evaluate", interval_seconds=5, all_companies=True, stop_event=stop)
-    assert sorted(lanes) == ["base", "short", "window"]
+    assert calls == [({"user_id": "actor", "_independent_runtime_task": True}, "company")]
     assert task_scopes.WORKERS == 2
 
 
@@ -221,8 +219,8 @@ def test_154_permission_list_covers_current_baseline_without_owner_or_switch_gra
     [
         ("quality-reports", runtime_tasks.quality_report_worker, "run_once"),
         ("lab-documents", runtime_tasks.lab_document_worker, "run_once"),
-        ("evaluate", runtime_tasks.pond_alert_worker, "run_once"),
-        ("notifications", runtime_tasks.alert_notifications, "dispatch_once"),
+        ("evaluate", runtime_tasks, "evaluate_once"),
+        ("notifications", runtime_tasks, "notify_once"),
         ("weather", runtime_tasks, "refresh_weather_once"),
     ],
 )

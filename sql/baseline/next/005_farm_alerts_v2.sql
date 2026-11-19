@@ -335,6 +335,36 @@ ALTER FUNCTION farm.alert_subscription_remaining(uuid[], text, text) OWNER TO hu
 REVOKE ALL ON FUNCTION farm.alert_subscription_remaining(uuid[], text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.alert_subscription_remaining(uuid[], text, text) TO huahai_farm_runtime;
 
+-- 养殖质量与追溯报告的“期间预警清单”读 farm.alerts：预警新开、状态/处理/归属变化时，登记与之重叠的报告重新生成。
+-- 沿用既有机制 farm.queue_quality_report（只登记轻量任务、合并未领取任务）；以调用者身份执行（评价器/认领/处理都在本公司事务内）。
+-- 只在会改变报告内容的变化上触发：评价器每轮刷新 last_value/peak_value 不触发，免得每 30 秒重做全部报告。
+CREATE OR REPLACE FUNCTION farm.invalidate_quality_alerts() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path TO 'pg_catalog' AS $$
+DECLARE r record;
+BEGIN
+  IF NEW.unit_id IS NULL OR NEW.organization_id IS DISTINCT FROM farm.company() THEN RETURN NEW; END IF;
+  FOR r IN SELECT report_id FROM farm.quality_reports
+           WHERE organization_id = NEW.organization_id AND NEW.unit_id = ANY(unit_ids)
+             AND time_from < coalesce(NEW.recovered_at, now() + interval '1 day') AND time_to > NEW.opened_at
+           ORDER BY report_id LOOP
+    PERFORM farm.queue_quality_report(r.report_id, '预警发生变化');
+  END LOOP;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION farm.invalidate_quality_alerts() OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.invalidate_quality_alerts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.invalidate_quality_alerts() TO huahai_farm_runtime;
+DROP TRIGGER IF EXISTS quality_report_alert_insert ON farm.alerts;
+CREATE TRIGGER quality_report_alert_insert AFTER INSERT ON farm.alerts
+    FOR EACH ROW EXECUTE FUNCTION farm.invalidate_quality_alerts();
+DROP TRIGGER IF EXISTS quality_report_alert_update ON farm.alerts;
+CREATE TRIGGER quality_report_alert_update AFTER UPDATE ON farm.alerts
+    FOR EACH ROW WHEN ((OLD.condition, OLD.severity, OLD.handling, OLD.handled_by, OLD.handled_at, OLD.unit_id,
+                        OLD.recovered_at, OLD.closed_reason, OLD.threshold_text)
+                       IS DISTINCT FROM (NEW.condition, NEW.severity, NEW.handling, NEW.handled_by, NEW.handled_at,
+                                         NEW.unit_id, NEW.recovered_at, NEW.closed_reason, NEW.threshold_text))
+    EXECUTE FUNCTION farm.invalidate_quality_alerts();
+
 -- 数据迁移：每个已有公司补默认值；把旧塘规则（base_rules，缺省取 rules）里启用的转成提醒项。
 -- 旧规则 lower→预警下限、upper→预警上限；严重线取默认（仅在比预警线更严时保留）；持续时间 = 秒数向上取整成分钟（至少 1）。
 DO $$

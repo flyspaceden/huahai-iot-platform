@@ -1,0 +1,87 @@
+"""新预警路由必须出现在 Nginx 两层白名单的新增路由文件里；以后新增预警路由忘了写会在这里失败。"""
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+
+from huahai_iot_farm import alert_retired
+from huahai_iot_farm.api import PREFIX, install_farm_routes
+
+CONF = Path(__file__).resolve().parents[2] / "deploy/nginx/farm-alerts-v2-routes.conf"
+UUID_RE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+# 原本就在线上白名单里、本次没有改动的预警相关路由（小程序订阅授权、设备/基地的物联网读取）
+EXISTING = {
+    ("GET", "/organizations/{organization_id}/alert-notifications/config"),
+    ("POST", "/organizations/{organization_id}/alert-notifications/subscriptions"),
+    ("GET", "/organizations/{organization_id}/units/{unit_id}/alerts"),
+    ("GET", "/organizations/{organization_id}/stations/{station_id}/alerts"),
+}
+
+
+def nginx_line(method, path):
+    """与 deploy/farm/nginx-farm-route-map.conf.example 同格式：精确 method:uri，路径参数按 UUID 匹配。"""
+    pattern = re.sub(r"\{\w+\}", lambda _: UUID_RE, PREFIX + path)
+    return f'    "~^{method}:{pattern}$" 1;'
+
+
+def api_routes():
+    app = FastAPI()
+    install_farm_routes(app, service=SimpleNamespace())
+    return {
+        (method.upper(), path.removeprefix(PREFIX))
+        for path, item in app.openapi()["paths"].items()
+        for method in item
+    }
+
+
+def retired():
+    return {("GET", "/organizations/{organization_id}" + p) for p in alert_retired.RETIRED_READS} | {
+        (m, "/organizations/{organization_id}" + p) for m, p in alert_retired.RETIRED_WRITES
+    }
+
+
+def new_alert_routes():
+    """所有含 alert 的路由，去掉已停用的旧接口和线上原有的几条：剩下的就是新预警路由。"""
+    return sorted(route for route in api_routes() - retired() - EXISTING if "alert" in route[1])
+
+
+def test_every_new_alert_route_is_in_the_nginx_conf():
+    text = CONF.read_text()
+    routes = new_alert_routes()
+    # 防止筛选写错变成空集合：这些是 Task 2/4/5 的路由，必须都在
+    expected = {
+        ("GET", "alert-defaults"),
+        ("PUT", "alert-defaults"),
+        ("GET", "alert-settings"),
+        ("GET", "units/{unit_id}/alert-items"),
+        ("PUT", "units/{unit_id}/alert-items"),
+        ("GET", "units/{unit_id}/alert-recipients"),
+        ("PUT", "units/{unit_id}/alert-recipients"),
+        ("GET", "alerts"),
+        ("GET", "alerts/{alert_id}"),
+        ("POST", "alerts/{alert_id}/claim"),
+        ("POST", "alerts/{alert_id}/handle"),
+        ("POST", "alerts/{alert_id}/notes"),
+        ("POST", "alert-test"),
+        ("GET", "me/alert-channels"),
+    }
+    found = {(m, p.removeprefix("/organizations/{organization_id}/")) for m, p in routes}
+    assert expected <= found, expected - found
+    missing = [f"{m} {p}" for m, p in routes if nginx_line(m, p) not in text]
+    assert not missing, "这些新预警路由没有写进 deploy/nginx/farm-alerts-v2-routes.conf：" + "；".join(
+        missing
+    )
+
+
+def test_conf_has_only_known_routes_and_no_retired_ones():
+    routes = api_routes()
+    lines = [
+        line for line in CONF.read_text().splitlines() if line.strip() and not line.strip().startswith("#")
+    ]
+    allowed = {nginx_line(m, p) for m, p in routes}
+    for line in lines:
+        assert line in allowed, "文件里有 api.py 不存在的路由：" + line
+    assert not ({nginx_line(m, p) for m, p in retired()} & set(lines)), "已停用的旧接口不应出现在新增路由里"
+    assert len(lines) == len(set(lines))

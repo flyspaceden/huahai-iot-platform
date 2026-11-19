@@ -211,26 +211,50 @@ def _current_alerts(tx, unit_ids, permissions):
     try:
         with tx.connection.transaction():
             totals = tx.all(
-                "SELECT unit_id,count(*) AS total FROM farm.pond_alert_events "
+                "SELECT unit_id,count(*) AS total FROM farm.alerts "
                 "WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) "
-                "AND status='ACTIVE' AND NOT test_only GROUP BY unit_id",
+                "AND condition='ACTIVE' GROUP BY unit_id",
                 (tx.org, unit_ids),
             )
             alerts = tx.all(
-                "SELECT event_id AS alert_id,unit_id,station_id,metric_code,alert_type,severity,status,"
-                "title,message,triggered_at,source_type FROM farm.pond_alert_events "
+                "SELECT alert_id,unit_id,station_id,metric_code,kind,severity,handling,"
+                "threshold_text,last_value,opened_at FROM farm.alerts "
                 "WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) "
-                "AND status='ACTIVE' AND NOT test_only "
+                "AND condition='ACTIVE' "
                 "ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 ELSE 1 END,"
-                "triggered_at DESC,event_id DESC LIMIT 5",
+                "opened_at DESC,alert_id DESC LIMIT 5",
                 (tx.org, unit_ids),
             )
     except psycopg.Error:
         return {**unavailable("ERROR", total=None), "items": []}, {}
     counts = {str(row["unit_id"]): row["total"] for row in totals}
-    for alert in alerts:
-        alert.update(unit_ids=[alert["unit_id"]], actual_scope="UNIT", read_only=True)
-    return {"state": "AVAILABLE", "total": sum(counts.values()), "items": alerts}, counts
+    shown = []
+    for row in alerts:
+        device = row["kind"] == "DEVICE"
+        definition = None if device else get_metric(row["metric_code"])
+        name = "设备离线" if device else (definition.name if definition else "水质")
+        shown.append(
+            {
+                "alert_id": row["alert_id"],
+                "unit_id": row["unit_id"],
+                "unit_ids": [row["unit_id"]],
+                "station_id": row["station_id"],
+                "metric_code": row["metric_code"],
+                "alert_type": row["kind"],
+                "kind": row["kind"],
+                "severity": row["severity"],
+                "status": "ACTIVE",
+                "handling": row["handling"],
+                "title": name if device else name + ("严重预警" if row["severity"] == "CRITICAL" else "预警"),
+                "message": row["threshold_text"],
+                "last_value": None if row["last_value"] is None else str(row["last_value"]),
+                "triggered_at": row["opened_at"],
+                "source_type": row["kind"],
+                "actual_scope": "UNIT",
+                "read_only": True,
+            }
+        )
+    return {"state": "AVAILABLE", "total": sum(counts.values()), "items": shown}, counts
 
 
 def reading_view(row, now):

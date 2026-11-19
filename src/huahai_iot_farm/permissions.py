@@ -260,6 +260,11 @@ def route_permission(path, method):
     p = tail[1].split("/")
     resource = p[0]
     write = method not in {"GET", "HEAD"}
+    from .alert_retired import is_retired
+
+    if is_retired(method, "/" + tail[1]):
+        # 已停用的旧预警接口：登录的公司成员都应看到“请更新小程序”，不因缺旧权限变成 403。
+        return None
     if resource == "species-alert-standards":
         # 目录还供仅有放养/补苗权的成员选阶段，事务内按动作单独校验。
         return None

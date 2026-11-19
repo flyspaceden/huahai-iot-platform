@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 from test_quality_report_lab import document, standards
@@ -86,7 +87,7 @@ class FactsTx:
             return self.documents
         if "FROM farm.report_standard_versions" in sql:
             return [{"payload": value} for value in standards()]
-        if "FROM farm.pond_alert_events" in sql:
+        if "FROM farm.alerts a" in sql:
             return self.alerts
         if any(
             name in sql
@@ -154,38 +155,48 @@ def test_full_facts_does_not_pull_postperiod_pond_sample_into_old_period(tmp_pat
     assert value["summary"]["lab"]["documents_count"] == 0
 
 
-def test_full_facts_excludes_event_test_marker_with_real_current_station_and_keeps_forecast(tmp_path):
+def test_quality_report_lists_period_alerts(tmp_path):
+    """报告依据 = 期间预警清单：指标、阈值、峰值、持续、处理措施与处理人；只列与塘归属区间重叠的。"""
     row = {
-        "unit_id": "pond",
-        "triggered_at": "2026-10-28T01:00:00Z",
-        "recovered_at": None,
-        "source_type": "DEVICE",
-        "test_only": False,
-        "title": "低氧",
         "event_id": "field",
+        "unit_id": "pond",
+        "kind": "WATER",
+        "metric_code": 41206,
+        "severity": "CRITICAL",
+        "condition": "RECOVERED",
+        "handling": "HANDLED",
+        "triggered_at": datetime(2026, 10, 28, 1, 0, tzinfo=UTC),
+        "recovered_at": datetime(2026, 10, 28, 1, 40, tzinfo=UTC),
+        "closed_at": None,
+        "closed_reason": None,
+        "peak_value": Decimal("2.5"),
+        "last_value": Decimal("3.1"),
+        "threshold_text": "低于 3 mg/L",
+        "claimed_at": None,
+        "handled_at": datetime(2026, 10, 28, 1, 20, tzinfo=UTC),
+        "handled_by_name": "王师傅",
+        "measures": ["开增氧机", "停止投喂"],
+        "handle_note": "已处理",
+        "unit_name": "1号塘",
+        "base_name": "测试基地",
     }
-    value = run(
-        tmp_path,
-        report(),
-        alerts=[
-            row,
-            {**row, "event_id": "drill", "test_only": True},
-            {**row, "event_id": "forecast", "source_type": "WEATHER_FORECAST"},
-        ],
-    )
-    assert value["summary"]["test_only"] is False
-    assert (
-        value["summary"]["alerts"]["count"] == 2 and value["summary"]["alerts"]["excluded_test_alerts"] == 1
-    )
-    assert value["summary"]["alerts"]["forecast_count"] == 1
-    assert value["basis"]["excluded_test_alerts"][0]["event_id"] == "drill"
-    assert all(item["event_id"] != "drill" for item in value["summary"]["alerts"]["items"])
-    assert (
-        next(item for item in value["summary"]["alerts"]["items"] if item["event_id"] == "forecast")[
-            "input_kind"
-        ]
-        == "FORECAST"
-    )
+    outside = {**row, "event_id": "before", "recovered_at": datetime(2026, 9, 1, tzinfo=UTC),
+               "triggered_at": datetime(2026, 8, 31, tzinfo=UTC)}
+    device = {**row, "event_id": "dev", "kind": "DEVICE", "metric_code": None, "severity": "WARNING",
+              "condition": "ACTIVE", "handling": "NONE", "recovered_at": None, "peak_value": None,
+              "handled_by_name": None, "measures": None, "threshold_text": "超过 30 分钟没有数据"}
+    value = run(tmp_path, report(), alerts=[row, outside, device])
+    alerts = value["summary"]["alerts"]
+    assert alerts["count"] == 2 and alerts["excluded_test_alerts"] == 0 and alerts["forecast_count"] == 0
+    first = next(item for item in alerts["items"] if item["event_id"] == "field")
+    assert first["metric_name"] and first["threshold_text"] == "低于 3 mg/L" and first["peak_value"] == "2.5"
+    assert first["measures"] == ["开增氧机", "停止投喂"] and first["handled_by_name"] == "王师傅"
+    assert first["handling"] == "HANDLED" and first["end_kind"] == "RECOVERED"
+    assert first["duration_state"] == "RECORDED_INTERVAL" and first["duration_seconds"] == 2400
+    assert "rule_version" not in first
+    second = next(item for item in alerts["items"] if item["event_id"] == "dev")
+    assert second["title"] == "设备离线" and second["duration_state"] == "OPEN"
+    assert {a["event_id"] for a in value["basis"]["alerts"]} == {"field", "dev"}
 
 
 def test_method_limitations_are_not_data_issue_count_or_model_focus(tmp_path):

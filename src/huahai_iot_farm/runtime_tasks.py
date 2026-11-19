@@ -6,16 +6,15 @@ import argparse
 import logging
 import signal
 import threading
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from . import (
-    alert_notifications,
+    alert_delivery,
+    alert_engine,
     alert_weather,
     lab_document_worker,
-    pond_alert_worker,
     pond_map_worker,
     quality_report_worker,
     task_scopes,
@@ -61,10 +60,10 @@ def check_task(service, task, **options):
     check_arguments(task, **options)
     if service is None:
         raise RuntimeError("农事运行服务未启用，任务未启动")
-    if task == "evaluate" and service.iot_reader is None:
-        raise RuntimeError("物联网事实读取未配置，预警评估未启动")
-    if task == "notifications" and service.alert_notification_provider is None:
-        raise RuntimeError("微信预警通知未配置，通知任务未启动")
+    # 新评价器直接用数据库读数函数，不依赖 iot_reader；
+    # 通知通道全部未配置也能运行（只产生“未配置”的跳过记录）。
+    if task == "notifications" and getattr(service, "alert_channels", None) is None:
+        raise RuntimeError("预警通知通道未初始化，通知任务未启动")
     if task == "pond-map" and service.pond_map_provider is None:
         raise RuntimeError("塘图识别服务未配置，任务未启动")
     if task == "weather":
@@ -90,7 +89,7 @@ def check_task_scope(service, task, *, actor_id, company_id, station_id=None, al
             tx.require("iot.alerts.read")
             tx.require("iot.telemetry.read")
         elif task == "notifications":
-            tx.require("iot.alerts.configure")
+            tx.require("iot.alerts.read")
         elif task == "weather":
             alert_weather.configuration_target(tx, station_id)
             if not alert_weather._source(tx, station_id):
@@ -145,12 +144,41 @@ def refresh_weather_once(service, actor, company_id, station_id, *, interval_sec
     return {**result, "replayed": False}
 
 
+def _catalog_scope(service):
+    from huahai_iot.metric_catalog import catalog_scope
+
+    repository = getattr(service, "repository", None)
+    return (catalog_scope(repository.runtime_metric_catalog())
+            if getattr(repository, "metric_catalog_loader", None) else nullcontext())
+
+
+def evaluate_once(service, actor, company_id, *, now=None):
+    """预警评价一轮：一个公司一个事务。
+
+    隔离级别沿用 service.run 的 SERIALIZABLE，不单独降级：评价器对每塘/网关已加 advisory 锁，
+    并发写同一预警的只有认领/处理（行锁 + revision 比较）。序列化冲突（40001）由 repository.run
+    最多重试 3 次，仍冲突则抛 503，由外层任务循环记录并等待一个间隔后再来，不会空转。
+    """
+    with _catalog_scope(service):
+        return service.run(actor, company_id, lambda tx: alert_engine.evaluate(tx, now=now))
+
+
+def notify_once(service, actor, company_id, *, now=None):
+    """通知一轮：先规划（写发送行，通道未配置记 SKIPPED），再分发到期的发送行。"""
+    at = now or datetime.now(UTC)
+    channels = service.alert_channels
+    planned = service.run(actor, company_id, lambda tx: alert_delivery.plan(tx, now=at, channels=channels))
+    sent = alert_delivery.dispatch(service, actor, company_id, channels=channels, now=at)
+    return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()))}
+
+
 def incomplete(result):
     return (
         result.get("status") in {"PENDING", "FETCHING", "FAILED", "STALE"}
         or result.get("state") in {"NOT_CONFIGURED", "PREFLIGHT_WAIT"}
         or bool(result.get("company_rules", {}).get("deferred_rules"))
-        or bool(result.get("failed") or result.get("pending") or result.get("has_more"))
+        or bool(result.get("failed") or result.get("failed_units") or result.get("pending")
+                or result.get("has_more"))
     )
 
 
@@ -173,9 +201,9 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return lab_document_worker.run_once(service, actor_id, company_id)
     actor = {"user_id": actor_id, "_independent_runtime_task": True}
     if task == "evaluate":
-        return pond_alert_worker.run_once(service, actor, company_id, now=now)
+        return evaluate_once(service, actor, company_id, now=now)
     if task == "notifications":
-        return alert_notifications.dispatch_once(service, actor, company_id, now=now)
+        return notify_once(service, actor, company_id, now=now)
     return refresh_weather_once(
         service, actor, company_id, station_id, interval_seconds=interval_seconds, now=now
     )
@@ -200,31 +228,12 @@ def run_forever(service, task, *, interval_seconds, stop_event=None, **options):
     check_task(service, task, interval_seconds=interval_seconds, **options)
     with _stop_signals(stop_event) as stopping:
         if options.get("all_companies"):
-            def lane_loop(lane=None):
-                def operation(actor, company, station):
-                    identity = {"user_id": actor, "_independent_runtime_task": True}
-                    if lane == "base":
-                        return pond_alert_worker._base(service, identity, company)
-                    if lane is not None:
-                        return pond_alert_worker._rules(service, identity, company,
-                                                        lane=lane, stopping=stopping)
-                    return run_once(service, task, interval_seconds=interval_seconds,
-                                    actor_id=actor, company_id=company, station_id=station)
-                task_scopes.run_forever(service, task, operation,
-                                        interval_seconds=interval_seconds, stopping=stopping)
-            if task == "evaluate":
-                with ThreadPoolExecutor(max_workers=3, thread_name_prefix="farm-evaluate") as pool:
-                    futures = [pool.submit(lane_loop, lane) for lane in ("base", "short", "window")]
-                    for future in futures:
-                        future.result()
-            else:
-                lane_loop()
+            def operation(actor, company, station):
+                return run_once(service, task, interval_seconds=interval_seconds,
+                                actor_id=actor, company_id=company, station_id=station)
+            task_scopes.run_forever(service, task, operation,
+                                    interval_seconds=interval_seconds, stopping=stopping)
             return
-        if task == "evaluate":
-            actor = {"user_id": options["actor_id"], "_independent_runtime_task": True}
-            return pond_alert_worker.run_forever(
-                service, actor, options["company_id"], interval_seconds=interval_seconds, stop_event=stopping
-            )
         while not stopping.is_set():
             result = {}
             try:

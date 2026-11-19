@@ -85,7 +85,8 @@ def test_stage_routes_rely_on_explicit_stage_permissions_not_structure_read():
 
     path = "/api/iot/farm/v1/organizations/company/units/pond/species-stage-changes"
     assert route_permission(path, "GET") is None
-    assert route_permission(path, "POST") == "iot.alerts.species_configure"
+    # 鱼种阶段变更属于已停用的旧预警配置：任何已登录成员都应看到 410“请更新小程序”，不再要求旧权限
+    assert route_permission(path, "POST") is None
 
 
 def test_new_metric_without_receive_time_reference_cannot_open_or_recover_low_alert():

@@ -172,6 +172,11 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
             "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
             "farm.alert_rule_source_references"} <= set(tables)
     assert "iot.runtime_metric_catalog()" in functions
+    assert {"farm.alerts", "farm.alert_logs", "farm.alert_deliveries", "farm.alert_items",
+            "farm.alert_recipients", "farm.alert_defaults", "farm.alert_channel_bindings",
+            "farm.alert_evaluation_state", "farm.alert_test_sends"} <= set(tables)
+    assert {"farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()",
+            "farm.alert_subscription_remaining(uuid[],text,text)"} <= set(functions)
     assert {'farm.pond_source_stage_changes', 'farm.pond_source_stage_versions'} <= set(tables)
     assert {'farm.alert_point_profiles', 'farm.alert_point_profile_changes',
             'farm.alert_point_profile_versions'} <= set(tables)

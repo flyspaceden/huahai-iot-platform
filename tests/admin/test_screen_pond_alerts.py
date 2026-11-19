@@ -44,7 +44,7 @@ def service(monkeypatch, pages, *, linked=True):
             raise result
         return callback(result)
 
-    monkeypatch.setattr(screen.pond_alerts, "center", lambda tx, **_: tx)
+    monkeypatch.setattr(screen.alert_view, "center", lambda tx, **_: tx)
     monkeypatch.setattr(screen.alert_presentation, "present", lambda tx, value: value)
     return SimpleNamespace(
         repository=SimpleNamespace(

@@ -201,7 +201,7 @@ def alert_pages(monkeypatch):
         tx.last_alert_options = options
         return {"items": [], "health": {"evaluation_state": "NOT_STARTED"}, "has_more": False}
 
-    monkeypatch.setattr(p.pond_alerts, "center", center)
+    monkeypatch.setattr(p.alert_view, "center", center)
     monkeypatch.setattr(
         p.alert_presentation,
         "present",
@@ -1310,21 +1310,26 @@ def test_http_screen_alert_explanation_is_readonly_and_scoped(http_scene, monkey
     original_one = tx.one
     calls = []
 
+    original_all = tx.all
+    alert = {"alert_id": event_id, "organization_id": ORG, "unit_id": UNIT, "station_id": BASE,
+             "kind": "WATER", "metric_code": 41206, "severity": "CRITICAL", "condition": "ACTIVE",
+             "handling": "CLAIMED", "last_value": 3.1, "threshold_text": "低于 4 mg/L",
+             "opened_at": NOW, "recovered_at": None}
+
     def one(sql, params=()):
-        if "SELECT event_id FROM farm.pond_alert_events" in sql:
-            assert "organization_id=%s" in sql and "station_id=%s" in sql and "unit_id=%s" in sql
-            assert "NOT test_only" in sql and "source_type<>'TEST_GENERATOR'" in sql
-            return {"event_id": event_id} if tuple(map(str, params)) == (ORG, BASE, UNIT, event_id) else None
+        if "SELECT a.* FROM farm.alerts a" in sql:
+            assert "a.organization_id=%s" in sql and "a.unit_id=%s" in sql and "=%s" in sql
+            return alert if tuple(map(str, params)) == (ORG, event_id, UNIT, BASE) else None
         return original_one(sql, params)
 
-    def explanation(transaction, identifier):
-        assert transaction is tx and str(identifier) == event_id
-        calls.append(str(identifier))
-        return {"alert_id": event_id, "unit_id": UNIT, "read_only": True,
-                "risk_assessment": {"nature": "INDIRECT_RISK", "summary": "冻结风险解释"}}
+    def all_rows(sql, params=()):
+        if "FROM farm.alert_logs l" in sql:
+            calls.append(str(params[1]))
+            return [{"at": NOW, "kind": "OPENED", "actor_name": None, "measures": None, "note": None}]
+        return original_all(sql, params)
 
     monkeypatch.setattr(tx, "one", one)
-    monkeypatch.setattr(p.alert_rule_center, "explanation", explanation)
+    monkeypatch.setattr(tx, "all", all_rows)
     path = f"/api/iot/admin/v1/screens/{BASE}/ponds/{UNIT}/alerts/{event_id}/explanation"
     assert route_permission(path, "GET").surface == "SCREEN"
     assert client.get(path).status_code == 404  # 未发布不得绕过门禁。
@@ -1334,7 +1339,8 @@ def test_http_screen_alert_explanation_is_readonly_and_scoped(http_scene, monkey
     assert response.status_code == 200, response.text
     value = response.json()["data"]
     assert value["station_id"] == BASE and value["unit_id"] == UNIT and value["read_only"]
-    assert value["risk_assessment"]["summary"] == "冻结风险解释"
+    assert value["alert"]["alert_id"] == event_id and value["alert"]["handling"] == "CLAIMED"
+    assert value["logs"][0]["kind"] == "OPENED" and value["alert"]["title"].endswith("严重预警")
     assert calls == [event_id]
     assert client.post(path).status_code == 405
     assert client.get(path.replace(event_id, str(uuid4()))).status_code == 404
@@ -1350,11 +1356,10 @@ def test_http_screen_alert_explanation_is_readonly_and_scoped(http_scene, monkey
 
 def test_screen_explanation_disabled_module_rejects_before_event_read(monkeypatch):
     tx = Tx()
-    monkeypatch.setattr(p.alert_rule_center, "explanation", lambda *args: pytest.fail("不得读取详情"))
     with pytest.raises(FarmError) as error:
         p.alert_explanation(service(tx), USER, STATION, "published", {"modules": []}, UNIT, uuid4())
     assert error.value.status == 403
-    assert not any("pond_alert_events" in sql for sql, _ in tx.queries)
+    assert not any("farm.alerts" in sql for sql, _ in tx.queries)
 
 
 def test_current_channel_preserves_probe_address_for_duplicate_metric_names():

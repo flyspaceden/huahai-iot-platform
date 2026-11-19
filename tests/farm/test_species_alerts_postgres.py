@@ -139,10 +139,11 @@ def test_company_catalog_cas_idempotency_history_read_scope_and_direct_http(scen
     client = TestClient(app)
     client.headers["Authorization"] = "Bearer " + repo.session(ids["owner"], ids["org"])["access_token"]
     base = f"/api/iot/farm/v1/organizations/{ids['org']}"
-    assert client.get(base + "/species-alert-standards").status_code == 200
-    assert client.get(base + "/species-alert-standards/history").status_code == 200
-    assert client.get(base + f"/units/{ids['a']}/species-alerts").json()["data"]["version"] == 0
-    assert client.get(base + f"/units/{ids['b']}/species-alerts/history").status_code == 200
+    # 旧鱼种预警 HTTP 读接口已停用（预警重做）：返回空结果并提示升级；业务模块本身仍按上面的直接调用验证
+    for path in ("/species-alert-standards", "/species-alert-standards/history",
+                 f"/units/{ids['a']}/species-alerts", f"/units/{ids['b']}/species-alerts/history"):
+        response = client.get(base + path)
+        assert response.status_code == 200 and response.json()["data"]["upgrade_required"] is True, path
 
 
 def test_standard_production_read_works_without_alert_read_or_configuration_permission(scene):
@@ -679,13 +680,13 @@ def test_offline_stock_with_removed_company_stage_posts_fact_and_does_not_execut
     )
     assert result.status_code == 201, result.text
     data = result.json()["data"]
-    current = client.get(base + f"/units/{ids['a']}/species-alerts").json()["data"]
+    current = protection(ids, repo)  # 旧 HTTP 读接口已停用，直接读业务模块
     source = current["current_protection"][0]
     assert source["source_record_id"] == data["record_id"] and source["active"]
     assert source["standard_id"] == str(ids["first"]) and source["standard_version"] is None
     assert source["stage_name"] is None and current["state"] == "INCOMPLETE"
     assert any(issue["code"] == "STAGE_STANDARD_MISSING" for issue in current["missing"])
-    execution = client.get(base + f"/units/{ids['a']}/alert-rules").json()["data"]
+    execution = repo.run(ids["owner"], ids["org"], lambda tx: p.rules(tx, ids["a"]))
     assert execution["rules"][0]["lower"] == "1"  # 历史公司值4没有被当成当前阈值。
 
 

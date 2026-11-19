@@ -198,7 +198,7 @@ def test_rollback_clean_and_reapplies():
         c.execute(strip(DOWN.read_text()))
         for t in TABLES:
             assert c.execute("SELECT to_regclass(%s)", (f"farm.{t}",)).fetchone()[0] is None, t
-        for f in ["farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()",
+        for f in ["farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()", "farm.invalidate_quality_alerts()",
                   "farm.alert_subscription_remaining(uuid[],text,text)"]:
             assert c.execute("SELECT to_regprocedure(%s)", (f,)).fetchone()[0] is None, f
         assert {t: c.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in old} == old
@@ -230,3 +230,47 @@ def test_alert_child_rows_must_match_alert_organization():
             c.execute("INSERT INTO farm.alert_logs(organization_id,alert_id,kind) VALUES(%s,%s,'OPENED')", (ORG_B, alert))
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             c.execute("INSERT INTO farm.alert_deliveries(organization_id,alert_id,user_id,channel,purpose) VALUES(%s,%s,%s,'MINIAPP','OPEN')", (ORG_B, alert, FARMER))
+
+
+def _report(c, date_from, date_to):
+    return c.execute(
+        """INSERT INTO farm.quality_reports(organization_id,report_type,unit_id,unit_ids,title,date_from,date_to,
+ time_from,time_to,time_zone,created_by) VALUES(%s,'POND_PERIOD',%s,ARRAY[%s::uuid],'合成报告',%s,%s,%s,%s,'Asia/Shanghai',%s)
+ RETURNING report_id""",
+        (ORG_A, UNIT, UNIT, date_from, date_to, f"{date_from}T00:00:00+08", f"{date_to}T23:59:59+08", FARMER),
+    ).fetchone()[0]
+
+
+def test_alert_changes_invalidate_overlapping_quality_reports(database):  # noqa: F811
+    """期间预警清单依据 farm.alerts：新开、恢复、处理会让重叠的报告重新生成；评价器刷新读数不会。"""
+    with owner() as c:
+        inside = _report(c, "2026-11-01", "2026-11-30")
+        outside = _report(c, "2026-01-01", "2026-01-31")
+    try:
+        def generation(report):
+            with owner() as c:
+                return c.execute("SELECT expected_generation FROM farm.quality_reports WHERE report_id=%s", (report,)).fetchone()[0]
+
+        base_in, base_out = generation(inside), generation(outside)
+        with as_runtime(database, ORG_A) as r:
+            alert = r.execute(
+                "INSERT INTO farm.alerts(organization_id,kind,unit_id,metric_code,severity,opened_at) "
+                "VALUES(%s,'WATER',%s,41206,'WARNING','2026-11-10T01:00:00Z') RETURNING alert_id", (ORG_A, UNIT)).fetchone()[0]
+            r.commit()
+            assert generation(inside) == base_in + 1 and generation(outside) == base_out  # 新开：只登记重叠的报告
+            r.execute("UPDATE farm.alerts SET last_value=3.1, peak_value=2.9 WHERE alert_id=%s", (alert,))
+            r.commit()
+            assert generation(inside) == base_in + 1  # 刷新读数不触发，免得每轮评价都重做报告
+            r.execute("UPDATE farm.alerts SET handling='HANDLED', handled_by=%s, handled_at=now() WHERE alert_id=%s", (FARMER, alert))
+            r.commit()
+            assert generation(inside) == base_in + 2  # 处理
+            r.execute("UPDATE farm.alerts SET condition='RECOVERED', recovered_at='2026-11-10T02:00:00Z' WHERE alert_id=%s", (alert,))
+            r.commit()
+            assert generation(inside) == base_in + 3  # 恢复
+        assert generation(outside) == base_out
+        with owner() as c:
+            assert c.execute("SELECT count(*) FROM farm.quality_report_jobs WHERE report_id=%s AND status='PENDING'", (inside,)).fetchone()[0] == 1  # 合并未领取任务
+    finally:
+        with owner() as c:
+            c.execute("DELETE FROM farm.quality_report_jobs WHERE report_id IN (%s,%s)", (inside, outside))
+            c.execute("DELETE FROM farm.quality_reports WHERE report_id IN (%s,%s)", (inside, outside))

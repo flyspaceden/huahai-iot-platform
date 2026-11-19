@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from huahai_iot_farm import alert_presentation, pond_alerts
+from huahai_iot_farm import alert_presentation, alert_view
 from huahai_iot_farm.repository import FarmError, fail, serializable
 
 
@@ -39,7 +39,7 @@ def read(service, user, stations, *, unit_id=None):
             result = service.run(
                 actor,
                 organization_id,
-                lambda tx: alert_presentation.present(tx, pond_alerts.center(tx, unit_id=unit_id, status="ACTIVE")),
+                lambda tx: alert_presentation.present(tx, alert_view.center(tx, unit_id=unit_id, status="ACTIVE")),
             )
         except FarmError as exc:
             if exc.status in {401, 403, 404}:

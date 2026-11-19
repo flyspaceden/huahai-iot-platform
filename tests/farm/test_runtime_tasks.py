@@ -22,7 +22,7 @@ def configured_service():
                          resource=lambda *_: {"station_id": STATION, "status": "ACTIVE"},
                          is_company_permission_owner=lambda: False)
     return SimpleNamespace(
-        iot_reader=object(), alert_notification_provider=object(), pond_map_provider=object(),
+        iot_reader=object(), alert_channels={}, pond_map_provider=object(),
         weather_provider=SimpleNamespace(configured=True, get_forecast=lambda **_: None),
         run=lambda actor, org, operation: operation(tx),
     )
@@ -39,7 +39,7 @@ def arguments(task="evaluate", *extra):
 
 def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
     for module, name in [
-        (tasks.pond_alert_worker, "run_once"), (tasks.alert_notifications, "dispatch_once"),
+        (tasks, "evaluate_once"), (tasks, "notify_once"),
         (tasks.pond_map_worker, "run_once"), (tasks.weather_forecast, "for_station"),
         (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
     ]:
@@ -86,10 +86,8 @@ def test_default_evaluation_factory_ignores_unrelated_bad_supplier_settings(monk
 @pytest.mark.parametrize("task", list(tasks.TASKS))
 def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     calls = []
-    monkeypatch.setattr(tasks.pond_alert_worker, "run_once", lambda *a, **k: calls.append("evaluate") or {})
-    monkeypatch.setattr(
-        tasks.alert_notifications, "dispatch_once", lambda *a, **k: calls.append("notifications") or {}
-    )
+    monkeypatch.setattr(tasks, "evaluate_once", lambda *a, **k: calls.append("evaluate") or {})
+    monkeypatch.setattr(tasks, "notify_once", lambda *a, **k: calls.append("notifications") or {})
     monkeypatch.setattr(tasks.pond_map_worker, "run_once", lambda *a, **k: calls.append("pond-map") or False)
     monkeypatch.setattr(tasks, "refresh_weather_once", lambda *a, **k: calls.append("weather") or {})
     monkeypatch.setattr(
@@ -134,8 +132,8 @@ def test_preflight_wait_is_incomplete_for_single_run_and_does_not_report_success
 
 
 @pytest.mark.parametrize("task,module,function", [
-    ("evaluate", tasks.pond_alert_worker, "run_once"),
-    ("notifications", tasks.alert_notifications, "dispatch_once"),
+    ("evaluate", tasks, "evaluate_once"),
+    ("notifications", tasks, "notify_once"),
     ("weather", tasks, "refresh_weather_once"),
 ])
 def test_actor_tasks_explicitly_request_per_transaction_independent_identity_check(
@@ -154,7 +152,7 @@ def test_actor_tasks_explicitly_request_per_transaction_independent_identity_che
 
 
 @pytest.mark.parametrize("task,attribute", [
-    ("evaluate", "iot_reader"), ("notifications", "alert_notification_provider"),
+    ("notifications", "alert_channels"),
     ("pond-map", "pond_map_provider"), ("weather", "weather_provider"),
 ])
 def test_missing_dependency_fails_before_any_execution(monkeypatch, task, attribute):
@@ -230,18 +228,16 @@ def test_stop_signal_finishes_current_iteration_and_restores_handlers(monkeypatc
     def register(sig, handler):
         installed[sig] = handler
 
-    def finish(service, actor, company_id, *, interval_seconds, stop_event):
-        assert actor == {'user_id': ACTOR, '_independent_runtime_task': True}
+    def finish(service, task, *, interval_seconds, actor_id, company_id, **_):
+        assert task == "evaluate" and actor_id == ACTOR
         assert company_id == ORG and interval_seconds == 5
-        assert not stop_event.is_set()
         calls.append("started")
         installed[tasks.signal.SIGTERM]()
-        assert stop_event.is_set()
         calls.append("persisted")
         return {}
 
     monkeypatch.setattr(tasks.signal, "signal", register)
-    monkeypatch.setattr(tasks.pond_alert_worker, "run_forever", finish)
+    monkeypatch.setattr(tasks, "run_once", finish)
     tasks.run_forever(configured_service(), "evaluate", actor_id=ACTOR, company_id=ORG, interval_seconds=5)
     assert calls == ["started", "persisted"] and installed == handlers
 

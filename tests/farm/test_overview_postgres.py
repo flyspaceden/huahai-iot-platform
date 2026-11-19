@@ -300,26 +300,22 @@ def test_set_read_keeps_each_probe_and_preserves_legacy_alerts_outside_current_c
         assert channel["state"] == "NO_DATA" and channel["value_text"] is None, attack
 
 
-def test_current_pond_alert_counts_use_exact_authorized_events_without_telemetry_adapter(request):
+def test_current_pond_alert_counts_use_exact_authorized_alerts_without_telemetry_adapter(request):
     ids, owner_path, _, clients, base, _, _ = request.getfixturevalue("isolated_scene")
     admin, peer = clients
     now = datetime.now(UTC)
     insert = (
-        "INSERT INTO farm.pond_alert_events(event_id,organization_id,unit_id,station_id,rule_version,"
-        "fingerprint,alert_type,severity,status,metric_code,metric_label,value,unit,threshold_text,"
-        "base_name,pond_code,pond_name,title,message,source_type,test_only,triggered_at,"
-        "observed_at,updated_at) "
-        "VALUES(%s,%s,%s,%s,1,%s,'RULE',%s,%s,41206,'溶解氧','0','mg/L','合成条件',"
-        "'合成聚合基地','34','合成塘','合成当前预警','仅本地投影验收','DEVICE',%s,%s,%s,%s)"
+        "INSERT INTO farm.alerts(alert_id,organization_id,unit_id,station_id,kind,metric_code,severity,"
+        "condition,threshold_text,last_value,opened_at) "
+        "VALUES(%s,%s,%s,%s,'WATER',%s,%s,%s,'低于 4 mg/L',3.2,%s)"
     )
     events = []
+    metric = [41200]
 
-    def event(unit, station, *, status="ACTIVE", test_only=False, severity="WARNING"):
+    def event(unit, station, *, condition="ACTIVE", severity="WARNING"):
         event_id = uuid4()
-        row = (
-            event_id, ids["org"], unit, station, str(event_id), severity, status, test_only,
-            now, now, now,
-        )
+        metric[0] += 1  # 同塘同指标同时只能有一条进行中的预警，所以每条换一个指标编号
+        row = (event_id, ids["org"], unit, station, metric[0], severity, condition, now)
         assert insert.count("%s") == len(row)
         events.append(row)
         return event_id
@@ -329,9 +325,8 @@ def test_current_pond_alert_counts_use_exact_authorized_events_without_telemetry
         event(ids["ua"], ids["a"])
     for _ in range(17):
         event(ids["ub"], ids["b"])
-    event(ids["ua"], ids["a"], status="RECOVERED")
-    event(ids["ua"], ids["a"], status="RETIRED")
-    event(ids["ua"], ids["a"], test_only=True)
+    event(ids["ua"], ids["a"], condition="RECOVERED")
+    event(ids["ua"], ids["a"], condition="CLOSED")
     with psycopg.connect(owner_path.read_text()) as c:
         c.cursor().executemany(insert, events)
         membership = member(c, ids["org"], ids["peer"])
@@ -354,11 +349,6 @@ def test_current_pond_alert_counts_use_exact_authorized_events_without_telemetry
     assert single["modules"]["telemetry"]["state"] == "FORBIDDEN"
     assert peer.get(base + "/overview", params={"unit_id": ids["ub"]}).status_code == 404
     assert peer.get(base.replace(ids["org"], str(uuid4())) + "/overview").status_code == 403
-    muted = peer.post(
-        base + f"/alert-center/{active_a}/mute",
-        json={"client_command_id": str(uuid4()), "notification_generation": 1},
-    )
-    assert muted.status_code == 200
     assert get(peer, base, "/overview")["modules"]["alerts"]["total"] == 223
     with psycopg.connect(owner_path.read_text()) as c:
         only(c, ids, membership, {"iot.telemetry.read"})

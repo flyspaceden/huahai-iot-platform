@@ -177,28 +177,28 @@ def formal_alert_tx(monkeypatch, permissions=("iot.alerts.read",)):
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
     db.execute(
-        "CREATE TABLE alerts(event_id TEXT,organization_id TEXT,unit_id TEXT,station_id TEXT,"
-        "metric_code INTEGER,alert_type TEXT,severity TEXT,status TEXT,title TEXT,message TEXT,"
-        "triggered_at TEXT,source_type TEXT,test_only INTEGER)"
+        "CREATE TABLE alerts(alert_id TEXT,organization_id TEXT,unit_id TEXT,station_id TEXT,"
+        "metric_code INTEGER,kind TEXT,severity TEXT,condition TEXT,handling TEXT,threshold_text TEXT,"
+        "last_value TEXT,opened_at TEXT)"
     )
     queries = []
 
     def all_rows(sql, params=()):
-        if "FROM farm.pond_alert_events" not in sql:
+        if "FROM farm.alerts" not in sql:
             return []
         queries.append((sql, params))
         org, ids = params
-        query = sql.replace("farm.pond_alert_events", "alerts").replace(
+        query = sql.replace("farm.alerts", "alerts").replace(
             "unit_id=ANY(%s::uuid[])", "unit_id IN (" + ",".join("?" for _ in ids) + ")"
         ).replace("%s", "?")
         return [dict(row) for row in db.execute(query, [str(org), *map(str, ids)])]
 
-    def add(uid, *, status="ACTIVE", test_only=False, org=None, severity="WARNING"):
+    def add(uid, *, condition="ACTIVE", org=None, severity="WARNING", kind="WATER"):
         event = uuid4()
         db.execute(
-            "INSERT INTO alerts VALUES(?,?,?,?,41206,'RULE',?,?,?,?,?,'DEVICE',?)",
-            (str(event), str(org or tx.org), str(uid), str(units[0]["station_id"]), severity, status,
-             "本地合成预警", "冻结依据", "2026-10-27T00:00:00Z", test_only),
+            "INSERT INTO alerts VALUES(?,?,?,?,41206,?,?,?,'NONE',?,?,?)",
+            (str(event), str(org or tx.org), str(uid), str(units[0]["station_id"]), kind, severity, condition,
+             "低于 4 mg/L", "3.2", "2026-10-27T00:00:00Z"),
         )
         return event
 
@@ -213,18 +213,37 @@ def test_formal_active_alerts_match_pond_cards_without_legacy_adapter(monkeypatc
         add(a)
         add(a, severity="CRITICAL")
         add(b)
-        add(a, status="RECOVERED")
-        add(a, status="RETIRED")
-        add(a, test_only=True)
+        add(a, condition="RECOVERED")
+        add(a, condition="CLOSED")
+        add(b, kind="DEVICE")
         add(a, org=uuid4())
         add(uuid4())
         value = o.read(tx, iot_enabled=iot_enabled)
         assert value["modules"]["alerts"]["state"] == "AVAILABLE"
-        assert value["modules"]["alerts"]["total"] == 3
+        assert value["modules"]["alerts"]["total"] == 4
         assert value["units"]["items"][0]["alerts"] == {"state": "AVAILABLE", "total": 2}
         assert value["modules"]["alerts"]["items"][0]["severity"] == "CRITICAL"
         assert all(row["status"] == "ACTIVE" for row in value["modules"]["alerts"]["items"])
         assert len(queries) == 2
+    finally:
+        db.close()
+
+
+def test_overview_reads_v2(monkeypatch):
+    """总览只读新预警表 farm.alerts：只数进行中的，设备预警也算；字段保持旧形状并带上新字段。"""
+    tx, a, b, db, add, queries = formal_alert_tx(monkeypatch)
+    try:
+        add(a, severity="CRITICAL")
+        add(b, kind="DEVICE")
+        add(a, condition="RECOVERED")
+        value = o.read(tx)
+        assert value["modules"]["alerts"]["total"] == 2
+        assert queries and all("pond_alert_events" not in sql for sql, _ in queries)
+        top, device = value["modules"]["alerts"]["items"]
+        assert top["severity"] == "CRITICAL" and top["status"] == "ACTIVE" and top["alert_type"] == "WATER"
+        assert top["handling"] == "NONE" and top["message"] == "低于 4 mg/L" and top["last_value"] == "3.2"
+        assert "严重预警" in top["title"] and top["unit_ids"] == [top["unit_id"]]
+        assert device["alert_type"] == "DEVICE" and device["title"] == "设备离线"
     finally:
         db.close()
 
@@ -271,7 +290,7 @@ def test_failed_formal_alert_read_is_unknown_and_does_not_erase_other_modules(mo
     original = tx.all
 
     def broken(sql, params=()):
-        if "FROM farm.pond_alert_events" in sql:
+        if "FROM farm.alerts" in sql:
             raise psycopg.DatabaseError("合成读取失败")
         return original(sql, params)
 

@@ -5,7 +5,7 @@ from uuid import UUID
 
 import psycopg
 
-from huahai_iot_farm import alert_presentation, alert_rule_center, history_projection, point_profiles, pond_alerts
+from huahai_iot_farm import alert_presentation, alert_settings, alert_view, history_projection, point_profiles
 from huahai_iot_farm.repository import FarmError, digest, fail
 
 from . import screen_legacy_alerts, screen_pond_legacy
@@ -51,6 +51,8 @@ ALERT_FIELDS = (
     "location_label",
     "show_base_name",
     "alert_type",
+    "kind",
+    "handling",
     "type_label",
     "metric_code",
     "metric_label",
@@ -743,7 +745,7 @@ def _reading(row, unit, now, *, latest_only=False, allow_synthetic=False, test_o
 def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critical=False):
     page = alert_presentation.present(
         tx,
-        pond_alerts.center(
+        alert_view.center(
             tx,
             unit_id=unit_id,
             station_id=station_id,
@@ -767,22 +769,37 @@ def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critic
 
 
 def alert_explanation(service, user, station, revision_id, config, unit_id, alert_id):
-    """只看屏身份沿原已发布基地/塘权限读取冻结依据，不取得后台权限。"""
+    """只看屏身份沿原已发布基地/塘权限读取预警详情（时间线与处理记录），不取得后台权限。"""
     actor = _actor(service, user, station)
 
     def get(tx):
         scope, _, _, permissions = _context(tx, user, station, revision_id, unit_id)
         if "alerts" not in config["modules"] or "iot.alerts.read" not in permissions:
             fail("SCOPE_FORBIDDEN", "当前塘口预警详情不可查看", 403)
-        event = tx.one(
-            "SELECT event_id FROM farm.pond_alert_events WHERE organization_id=%s "
-            "AND station_id=%s AND unit_id=%s AND event_id=%s AND NOT test_only "
-            "AND source_type<>'TEST_GENERATOR'",
-            (tx.org, station.station_id, unit_id, alert_id),
+        found = tx.one(
+            "SELECT a.* FROM farm.alerts a WHERE a.organization_id=%s AND a.alert_id=%s AND a.unit_id=%s "
+            "AND coalesce(a.station_id,(SELECT u.station_id FROM farm.production_units u "
+            "WHERE u.organization_id=a.organization_id AND u.unit_id=a.unit_id))=%s",
+            (tx.org, alert_id, unit_id, station.station_id),
         )
-        if not event:
+        if not found:
             fail()
-        return {**scope, **alert_rule_center.explanation(tx, alert_id)}
+        metrics = alert_settings._metric_lookup()
+        logs = tx.all(
+            "SELECT l.at,l.kind,b.display_name AS actor_name,l.measures,l.note FROM farm.alert_logs l "
+            "LEFT JOIN farm.business_users b ON b.user_id=l.actor_id "
+            "WHERE l.organization_id=%s AND l.alert_id=%s AND l.kind<>'NOTIFIED' AND l.kind<>'NOTIFY_FAILED' "
+            "ORDER BY l.at,l.log_id",
+            (tx.org, alert_id),
+        )
+        return {
+            **scope,
+            "alert_id": str(alert_id),
+            "unit_id": str(unit_id),
+            "alert": alert_view.row_view(found, metrics),
+            "logs": [{**row, "measures": list(row["measures"] or [])} for row in logs],
+            "read_only": True,
+        }
 
     return service.run(actor, station.organization_id, get)
 
