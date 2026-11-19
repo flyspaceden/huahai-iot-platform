@@ -403,6 +403,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
         PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
         private_storage_root=storage, iot_reader=FarmIotReader(connect),
         load_alert_provider_from_environment=False,
+        # 预警的服务号/短信通道只在 API 与通知任务里启用；其他任务不读这些私密文件。
+        load_alert_channels_from_environment=task in {None, "notifications"},
         lab_dispatch_authority=acceptance == "true",
         lab_dispatch_receipts=connected, lab_dispatch_status=dispatch_status,
         **provider_options(

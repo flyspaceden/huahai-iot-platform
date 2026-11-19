@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 UP = ROOT / "sql/baseline/next/005_farm_alerts_v2.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/005_farm_alerts_v2_down.sql"
 TABLES = ["alert_defaults", "alert_items", "alert_recipients", "alerts", "alert_logs",
-          "alert_deliveries", "alert_channel_bindings", "alert_evaluation_state"]
+          "alert_deliveries", "alert_channel_bindings", "alert_evaluation_state", "alert_test_sends"]
 ORG_A, ORG_B = I["organization_id"], I["other_organization_id"]
 UNIT = I["unit_a_id"]
 FARMER = LOCAL_PROFILES["farmer"]
@@ -198,7 +198,8 @@ def test_rollback_clean_and_reapplies():
         c.execute(strip(DOWN.read_text()))
         for t in TABLES:
             assert c.execute("SELECT to_regclass(%s)", (f"farm.{t}",)).fetchone()[0] is None, t
-        for f in ["farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()"]:
+        for f in ["farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()",
+                  "farm.alert_subscription_remaining(uuid[],text,text)"]:
             assert c.execute("SELECT to_regprocedure(%s)", (f,)).fetchone()[0] is None, f
         assert {t: c.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in old} == old
         c.execute(strip(UP.read_text()))                   # 回退后可以再次升级

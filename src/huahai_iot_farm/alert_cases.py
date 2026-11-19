@@ -38,12 +38,14 @@ SUGGESTIONS = {
     41208: "换水并减少投喂，必要时用水质改良剂",
 }
 DEVICE_SUGGESTION = "检查网关供电和网络，必要时报修"
-# 发送前取消的原因（alert_delivery 写入）：不是“没有可用通知方式”。
-ENDED_REASON = "预警已结束"
-CLAIMED_REASON = "已有人处理"
-NO_ACCESS_REASON = "已无权查看这口塘"
-INACTIVE_REASON = "账号已停用"
-MOOT_REASONS = frozenset({ENDED_REASON, CLAIMED_REASON, NO_ACCESS_REASON, INACTIVE_REASON})
+# 发送前取消（alert_delivery 写入 reason_code + 中文 reason）：不是“没有可用通知方式”。按 reason_code 判断，改文案不影响。
+CANCELLED = {
+    "ALERT_ENDED": "预警已结束",
+    "ALREADY_CLAIMED": "已有人处理",
+    "NO_ACCESS": "已无权查看这口塘",
+    "INACTIVE": "账号已停用",
+}
+MOOT_CODES = frozenset(CANCELLED)
 DEFAULT_SUGGESTION = "现场核实后处理"
 
 STATUS_SQL = {
@@ -272,7 +274,7 @@ def _detail(tx, row):
         key,
     )
     deliveries = tx.all(
-        """SELECT d.user_id,b.display_name AS user_name,d.channel,d.purpose,d.status,d.reason,
+        """SELECT d.user_id,b.display_name AS user_name,d.channel,d.purpose,d.status,d.reason,d.reason_code,
  d.updated_at AS at
  FROM farm.alert_deliveries d LEFT JOIN farm.business_users b ON b.user_id=d.user_id
  WHERE d.organization_id=%s AND d.alert_id=%s ORDER BY d.created_at,d.delivery_id""",
@@ -283,7 +285,7 @@ def _detail(tx, row):
     reachable = {d["user_id"] for d in deliveries if d["status"] in {"PENDING", "SENDING", "SENT"}}
     no_channel = []
     for d in deliveries:
-        if d["status"] == "SKIPPED" and d["reason"] in MOOT_REASONS:
+        if d["status"] == "SKIPPED" and d["reason_code"] in MOOT_CODES:
             continue
         if d["user_id"] not in reachable and (d["user_name"] or "") not in no_channel:
             no_channel.append(d["user_name"] or "")

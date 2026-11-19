@@ -54,6 +54,7 @@ class FarmService:
         lab_dispatch_status=None,
         phone_binding=None,
         alert_channels=None,
+        load_alert_channels_from_environment=True,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -97,10 +98,12 @@ class FarmService:
             from . import alert_channels as channels
 
             # 本机演练用假通道（不连外网）；正式环境只启用已配置的通道。
+            # 服务号/短信读自己的私密文件（HUAI_FARM_ALERT_OA_FILE / _SMS_FILE），
+            # 不受 load_alert_provider_from_environment 影响（生产工厂把它设为 False：小程序已另建）。
             alert_channels = (
                 channels.local_test_channels()
                 if local_test_mode
-                else channels.build_channels(self, environment=load_alert_provider_from_environment)
+                else channels.build_channels(self, environment=load_alert_channels_from_environment)
             )
         self.alert_channels = alert_channels
 

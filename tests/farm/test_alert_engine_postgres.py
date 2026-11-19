@@ -205,9 +205,14 @@ def test_escalate_and_recover_write_logs(collection_scene, monkeypatch):
         and alert["revision"] == 2
     )
     assert alert["peak_value"] == "2.8"
-    # 部分回落不降级。
+    # 变成严重的时刻 = 升级日志时刻（升级到管理者从这里计时）。
+    escalated_at = next(r for r in logs(c, alert["alert_id"]) if r["kind"] == "ESCALATED")["at"]
+    assert e.instant(alert["critical_since"]) == e.instant(escalated_at)
+    assert alert["critical_since"] != alert["opened_at"]
+    # 部分回落不降级，变成严重的时刻也不变。
     drive(c, feed, ua, gateway, start, [(12, "3.5"), (13, "3.5")])
-    assert alerts(c)[0]["severity"] == "CRITICAL"
+    [again] = alerts(c)
+    assert again["severity"] == "CRITICAL" and again["critical_since"] == alert["critical_since"]
     counts = drive(c, feed, ua, gateway, start, [(m, "6") for m in range(14, 18)])
     assert [x["recovered"] for x in counts] == [0, 0, 0, 1]
     [alert] = alerts(c)
@@ -455,6 +460,17 @@ def test_flapping_opens_once_in_database(collection_scene, monkeypatch):
     assert sum(x["opened"] for x in counts) == 1 and sum(x["recovered"] for x in counts) == 0
     [alert] = alerts(c)
     assert alert["condition"] == "ACTIVE" and [r["kind"] for r in logs(c, alert["alert_id"])] == ["OPENED"]
+    assert alert["critical_since"] is None  # 预警级没有严重计时
+
+
+def test_open_critical_sets_critical_since(collection_scene, monkeypatch):
+    c, feed = collection_scene, Feed(monkeypatch)
+    ua, gateway = c.s.ids["ua"], c.gateways[0]
+    add_item(c, ua)
+    start = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    drive(c, feed, ua, gateway, start, [(m, "2.5") for m in range(7)])
+    [alert] = alerts(c)
+    assert alert["severity"] == "CRITICAL" and alert["critical_since"] == alert["opened_at"]
 
 
 def test_untrusted_readings_never_open(collection_scene, monkeypatch):

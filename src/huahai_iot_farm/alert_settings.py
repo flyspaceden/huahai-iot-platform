@@ -283,18 +283,35 @@ def _manual_version(tx, unit_id):
     return int.from_bytes(digest[:6], "big")
 
 
+def subscription_remaining(tx, user_ids, appid=None, template_id=None):
+    """{user_id: 小程序剩余订阅次数}。订阅表只许本人读：有配置权的人经定义者权限计数函数看别人的次数，
+    其他人只能看到自己的（别人的记 0）。"""
+    ids = [str(u) for u in user_ids]
+    if not ids:
+        return {}
+    if CONFIGURE in tx.permissions():
+        rows = tx.all(
+            "SELECT user_id,remaining FROM farm.alert_subscription_remaining(%s::uuid[],%s,%s)",
+            (ids, appid, template_id),
+        )
+        return {r["user_id"]: r["remaining"] for r in rows}
+    from .alert_notifications import GRANT_NOT_SUPERSEDED
+
+    rows = tx.all(
+        "SELECT s.user_id,count(*)::int AS n FROM farm.pond_alert_subscriptions s WHERE s.organization_id=%s "
+        "AND s.user_id=ANY(%s::uuid[]) AND s.result='accept' AND s.available "
+        "AND (%s::text IS NULL OR s.appid=%s) AND (%s::text IS NULL OR s.template_id=%s) "
+        f"AND {GRANT_NOT_SUPERSEDED} GROUP BY s.user_id",
+        (tx.org, ids, appid, appid, template_id, template_id),
+    )
+    return {r["user_id"]: r["n"] for r in rows}
+
+
 def _channels(tx, user_ids):
     ids = list(user_ids)
     if not ids:
         return {}
-    quota = {
-        r["user_id"]: r["n"]
-        for r in tx.all(
-            """SELECT user_id,count(*) AS n FROM farm.pond_alert_subscriptions
- WHERE organization_id=%s AND user_id=ANY(%s::uuid[]) AND result='accept' AND available GROUP BY user_id""",
-            (tx.org, ids),
-        )
-    }
+    quota = subscription_remaining(tx, ids)
     bound = {
         r["user_id"]
         for r in tx.all(

@@ -17,7 +17,7 @@ from huahai_iot_farm import alert_cases, alert_delivery
 from huahai_iot_farm import models as m
 from huahai_iot_farm.alert_channels import ChannelError, ChannelUnavailable, SmsChannel, sms_sent_today
 from huahai_iot_farm.local_fixture import LOCAL_PROFILES
-from huahai_iot_farm.repository import PostgresFarmRepository
+from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
 from huahai_iot_farm.service import FarmService
 
 ADMIN = LOCAL_PROFILES["admin"]
@@ -420,13 +420,10 @@ def test_unknown_result_never_resent(database, clients, service):  # noqa: F811
     assert (rows["WECHAT_OA"]["status"], rows["WECHAT_OA"]["reason"]) == ("FAILED", "发送结果未知")
 
 
-def test_send_test_reports_each_channel(database, tmp_path):  # noqa: F811
+def member_client(database, tmp_path, channels):  # noqa: F811
+    """一个只授权 A 塘的新成员（每次新建，避免测试频率限制串用），已切到本公司身份。"""
     from huahai_iot_farm import create_farm_app
 
-    channels = {
-        "MINIAPP": Fake("MINIAPP"),
-        "SMS": Fake("SMS"),
-    }
     app = create_farm_app(
         database,
         private_storage_root=tmp_path,
@@ -435,13 +432,19 @@ def test_send_test_reports_each_channel(database, tmp_path):  # noqa: F811
         alert_channels=channels,
     )
     user = new_member(I["unit_a_id"])
-    channels["SMS"].errors[user] = [ChannelError("短信发送失败（isv.MOBILE_NUMBER_ILLEGAL）")]
     client = TestClient(app)
     token = PostgresFarmRepository(database).session(UUID(user))["access_token"]
     client.headers["Authorization"] = "Bearer " + token
     switched = client.post(PREFIX + "/auth/company-context", json={"organization_id": I["organization_id"]})
     assert switched.status_code == 200, switched.text
     client.headers["Authorization"] = "Bearer " + switched.json()["data"]["access_token"]
+    return client, user
+
+
+def test_send_test_reports_each_channel(database, tmp_path):  # noqa: F811
+    channels = {"MINIAPP": Fake("MINIAPP"), "SMS": Fake("SMS")}
+    client, user = member_client(database, tmp_path, channels)
+    channels["SMS"].errors[user] = [ChannelError("短信发送失败（isv.MOBILE_NUMBER_ILLEGAL）")]
 
     mine_now = client.get(ORG_PATH + "/me/alert-channels")
     assert mine_now.status_code == 200, mine_now.text
@@ -473,6 +476,54 @@ def test_send_test_reports_each_channel(database, tmp_path):  # noqa: F811
             c.execute("SELECT count(*) FROM farm.alert_deliveries WHERE user_id=%s", (user,)).fetchone()[0]
             == 0
         )
+        row = c.execute(
+            "SELECT status,results FROM farm.alert_test_sends WHERE user_id=%s", (user,)
+        ).fetchone()
+    assert row[0] == "DONE" and row[1] == data["results"]
+
+
+def test_send_test_foreign_command_id_sends_nothing(database, tmp_path):  # noqa: F811
+    """命令编号被别的操作用过：发送前就 409，什么都不发，也不占名额。"""
+    channels = {"MINIAPP": Fake("MINIAPP"), "SMS": Fake("SMS")}
+    client, user = member_client(database, tmp_path, channels)
+    used = str(uuid.uuid4())
+    with owner() as c:
+        c.execute(
+            "INSERT INTO farm.command_receipts(scope_kind,organization_id,actor_id,client_command_id,"
+            "route_key,"
+            "payload_hash,response) VALUES('COMPANY',%s,%s,%s,'alert-note:other','synthetic','{}')",
+            (I["organization_id"], user, used),
+        )
+    reused = client.post(ORG_PATH + "/alert-test", json={"client_command_id": used})
+    assert reused.status_code == 409 and reused.json()["error"]["reason_code"] == "COMMAND_PAYLOAD_CONFLICT"
+    assert channels["MINIAPP"].sent == [] and channels["SMS"].sent == []
+    with owner() as c:
+        assert (
+            c.execute("SELECT count(*) FROM farm.alert_test_sends WHERE user_id=%s", (user,)).fetchone()[0]
+            == 0
+        )
+    fresh = client.post(ORG_PATH + "/alert-test", json=command())
+    assert fresh.status_code == 200 and len(channels["MINIAPP"].sent) == 1  # 没占名额
+
+
+def test_send_test_counted_even_if_outcome_write_fails(database, tmp_path, monkeypatch):  # noqa: F811
+    channels = {"MINIAPP": Fake("MINIAPP")}
+    client, user = member_client(database, tmp_path, channels)
+
+    def broken(tx, body, results):
+        raise RuntimeError("synthetic outcome write failure")
+
+    monkeypatch.setattr(alert_delivery, "_record_test", broken)
+    body = command()
+    sent = client.post(ORG_PATH + "/alert-test", json=body)
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["data"]["results"][0] == {"channel": "MINIAPP", "status": "SENT", "reason": None}
+    assert sent.json()["data"]["status"] == "SENDING" and len(channels["MINIAPP"].sent) == 1
+    again = client.post(ORG_PATH + "/alert-test", json=command())
+    assert again.status_code == 429  # 名额在发送前已落库
+    replay = client.post(ORG_PATH + "/alert-test", json=body)
+    assert replay.status_code == 200 and replay.json()["data"]["replayed"] is True
+    assert len(channels["MINIAPP"].sent) == 1  # 同一编号不再发
 
 
 def test_miniapp_grant_consumed_returned_and_counted(database, clients, service):  # noqa: F811
@@ -533,3 +584,148 @@ def test_miniapp_grant_consumed_returned_and_counted(database, clients, service)
     payload = calls[-1][1]
     assert payload["touser"] == "openid-" + r1 and payload["template_id"] == template
     assert payload["page"].startswith("pages/alerts/detail/index?alert_id=" + a)
+
+
+def test_manager_clock_starts_when_alert_became_critical(database, clients, configurer, service):  # noqa: F811
+    """09:00 开始预警级、10:30 升为严重：10:30 不找管理者，11:00 才找。"""
+    u = unit(clients)
+    r1 = recipient(u)
+    a = make_alert(u, severity="CRITICAL", opened_ago=timedelta(minutes=90))
+    with owner() as c:
+        c.execute("UPDATE farm.alerts SET critical_since=%s WHERE alert_id=%s", (T0, a))
+    add_log(a, "OPENED", payload={"kind": "WATER", "severity": "WARNING"}, at=T0 - timedelta(minutes=90))
+    add_log(a, "ESCALATED", payload={"kind": "WATER", "from": "WARNING", "severity": "CRITICAL"}, at=T0)
+    plan(database, T0, fakes())
+    assert {r["purpose"] for r in deliveries(a)} == {"OPEN", "ESCALATE"}
+    plan(database, T0 + timedelta(minutes=29), fakes())
+    assert "MANAGER" not in {r["purpose"] for r in deliveries(a)}
+    plan(database, T0 + timedelta(minutes=30), fakes())
+    managers = [r for r in deliveries(a) if r["purpose"] == "MANAGER"]
+    assert ADMIN in {r["user_id"] for r in managers} and r1 not in {r["user_id"] for r in managers}
+    channels = fakes()
+    dispatch(service, T0 + timedelta(minutes=30), channels)
+    sent = [x for x in channels["MINIAPP"].sent if x["message"]["alert_id"] == a and x["user_id"] == ADMIN]
+    local = T0.astimezone(alert_delivery.LOCAL_ZONE).strftime("%Y-%m-%d %H:%M")
+    assert sent and sent[0]["message"]["time_text"] == local  # 时间从变成严重算，不是 09:00
+
+
+def test_one_bad_write_back_does_not_stop_the_round(database, clients, service, monkeypatch):  # noqa: F811
+    u = unit(clients)
+    r1, r2 = recipient(u), recipient(u)
+    a = opened(u, severity="WARNING")
+    channels = {"MINIAPP": Fake("MINIAPP")}
+    plan(database, T0, channels)
+    real, failed = alert_delivery._finish, []
+
+    def flaky(tx, delivery, *args, **kw):
+        if delivery["user_id"] == r1 and not failed:
+            failed.append(True)
+            raise FarmError("RETRYABLE_UNAVAILABLE", "synthetic", 503)
+        return real(tx, delivery, *args, **kw)
+
+    monkeypatch.setattr(alert_delivery, "_finish", flaky)
+    dispatch(service, T0, channels)
+    rows = {r["user_id"]: r for r in deliveries(a) if r["channel"] == "MINIAPP"}
+    assert (
+        failed and rows[r1]["status"] == "SENT" and rows[r2]["status"] == "SENT"
+    )  # 写回重试成功，不是“结果未知”
+    assert len([x for x in channels["MINIAPP"].sent if x["message"]["alert_id"] == a]) == 2
+
+
+def test_poison_row_is_parked_and_others_continue(database, clients, service, monkeypatch):  # noqa: F811
+    u = unit(clients)
+    r1, r2 = recipient(u), recipient(u)
+    a = opened(u, severity="WARNING")
+    channels = {"MINIAPP": Fake("MINIAPP")}
+    plan(database, T0, channels)
+    real = alert_delivery._access
+
+    def poisoned(tx, alert):
+        if str(tx.actor) == r1:
+            raise RuntimeError("synthetic deterministic failure")
+        return real(tx, alert)
+
+    monkeypatch.setattr(alert_delivery, "_access", poisoned)
+    dispatch(service, T0, channels)
+    rows = {r["user_id"]: r for r in deliveries(a) if r["channel"] == "MINIAPP"}
+    assert rows[r2]["status"] == "SENT"
+    assert (rows[r1]["status"], rows[r1]["attempts"], rows[r1]["reason"]) == ("PENDING", 1, "发送前出错")
+    assert rows[r1]["next_attempt_at"] == T0 + timedelta(seconds=60)  # 推后，不堵队首
+    dispatch(service, T0 + timedelta(seconds=61), channels)
+    dispatch(service, T0 + timedelta(seconds=122), channels)
+    row = next(r for r in deliveries(a) if r["user_id"] == r1 and r["channel"] == "MINIAPP")
+    assert (row["status"], row["attempts"]) == ("FAILED", 3)
+    assert [p["user_id"] for k, _, p in logs(a, {"NOTIFY_FAILED"})] == [r1]
+
+
+def test_dispatch_sends_critical_before_warning(database, clients, service):  # noqa: F811
+    dispatch(service, T0 + timedelta(hours=6), fakes())  # 先清掉库里其他用例留下的待发
+    u = unit(clients)
+    r1 = recipient(u)
+    warning = opened(u, severity="WARNING", metric=41201)
+    plan(database, T0 + timedelta(hours=6), {"MINIAPP": Fake("MINIAPP")})
+    critical = opened(u, severity="CRITICAL", metric=41206)
+    plan(database, T0 + timedelta(hours=6, seconds=1), {"MINIAPP": Fake("MINIAPP")})
+    channels = {"MINIAPP": Fake("MINIAPP")}
+    dispatch(service, T0 + timedelta(hours=6, seconds=2), channels)
+    order = [
+        x["message"]["alert_id"]
+        for x in channels["MINIAPP"].sent
+        if x["message"]["alert_id"] in {warning, critical} and x["user_id"] == r1
+    ]
+    assert order == [critical, warning]
+
+
+def test_manager_sees_members_real_subscription_count(database, clients, configurer):  # noqa: F811
+    """订阅表只许本人读；有配置权的人经定义者权限函数看到别人的真实剩余次数，别的公司/离职的人看不到。"""
+    from huahai_iot_farm import alert_settings
+
+    u = unit(clients)
+    r1, r2 = recipient(u), recipient(u)
+    outsider = str(uuid.uuid4())
+    with owner() as c:
+        for user, n in ((r1, 2), (r2, 1)):
+            for _ in range(n):
+                c.execute(
+                    "INSERT INTO farm.pond_alert_subscriptions"
+                    "(grant_id,organization_id,user_id,appid,template_id,result,available) VALUES"
+                    "(%s,%s,%s,'wx00000000000000b1','synthetic-template','accept',true)",
+                    (uuid.uuid4(), I["organization_id"], user),
+                )
+        # 被拒收之后的旧授权失效（与 count_grants 同口径）
+        c.execute(
+            "INSERT INTO farm.pond_alert_subscriptions"
+            "(grant_id,organization_id,user_id,appid,template_id,result,available,created_at) VALUES"
+            "(%s,%s,%s,'wx00000000000000b1','synthetic-template','reject',false,"
+            "now()+interval '1 second')",
+            (uuid.uuid4(), I["organization_id"], r2),
+        )
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'别家成员')", (outsider,))
+        c.execute(
+            "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode,status) "
+            "VALUES(%s,%s,'COMPANY_ADMIN','ALL_COMPANY','ACTIVE')",
+            (I["other_organization_id"], outsider),
+        )
+    seen = run(database, ADMIN, lambda tx: alert_settings._channels(tx, [UUID(r1), UUID(r2)]))
+    assert {str(k): v["miniapp_remaining"] for k, v in seen.items()} == {r1: 2, r2: 0}
+    shown = configurer.get(ORG_PATH + f"/units/{u}/alert-items").json()["data"]["recipients"]
+    assert {x["user_id"]: x["channels"]["miniapp_remaining"] for x in shown} == {r1: 2, r2: 0}
+    # 没有配置权的人：只看得到自己的
+    own = run(database, r2, lambda tx: alert_settings.subscription_remaining(tx, [r1, r2]))
+    assert own == {}
+    # 不是本公司成员：函数什么都不返回
+    foreign = run(
+        database,
+        outsider,
+        lambda tx: tx.all(
+            "SELECT * FROM farm.alert_subscription_remaining(%s::uuid[],NULL,NULL)", ([r1, r2],)
+        ),
+    )
+    assert foreign == []
+    with owner() as c:  # r1 离职后不再统计
+        c.execute(
+            "UPDATE farm.company_memberships SET status='LEFT' WHERE organization_id=%s AND user_id=%s",
+            (I["organization_id"], r1),
+        )
+    seen = run(database, ADMIN, lambda tx: alert_settings.subscription_remaining(tx, [r1, r2]))
+    assert seen == {}

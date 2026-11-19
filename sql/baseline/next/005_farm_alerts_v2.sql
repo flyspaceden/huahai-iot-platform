@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS farm.alerts (
     gateway_id uuid,
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
     notified_manager_at timestamptz,
+    critical_since timestamptz,
     remind_count integer NOT NULL DEFAULT 0 CHECK (remind_count >= 0),
     last_remind_at timestamptz,
     note text,
@@ -82,6 +83,8 @@ CREATE TABLE IF NOT EXISTS farm.alerts (
     CHECK (kind <> 'WATER' OR (unit_id IS NOT NULL AND metric_code IS NOT NULL)),
     CHECK (kind <> 'DEVICE' OR gateway_id IS NOT NULL)
 );
+-- 早期已建表的库补列（可重复执行）：变成严重级的时刻（开始即严重 = opened_at；升级 = 升级时刻），升级到管理者从这里计时。
+ALTER TABLE farm.alerts ADD COLUMN IF NOT EXISTS critical_since timestamptz;
 COMMENT ON TABLE farm.alerts IS '预警：状况 condition（进行中/已恢复/已关闭）与处理 handling（无/已认领/已处理）分开记';
 -- 同塘同指标、同一网关同时只能有一条进行中的预警。
 CREATE UNIQUE INDEX IF NOT EXISTS alerts_one_active_water ON farm.alerts(organization_id, unit_id, metric_code)
@@ -122,6 +125,7 @@ CREATE TABLE IF NOT EXISTS farm.alert_deliveries (
     seq integer NOT NULL DEFAULT 1 CHECK (seq >= 1),
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENDING', 'SENT', 'FAILED', 'SKIPPED')),
     reason text,
+    reason_code text,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     provider_message_id text,
     next_attempt_at timestamptz,
@@ -130,6 +134,8 @@ CREATE TABLE IF NOT EXISTS farm.alert_deliveries (
     UNIQUE (alert_id, user_id, channel, purpose, seq),
     FOREIGN KEY (organization_id, alert_id) REFERENCES farm.alerts(organization_id, alert_id)
 );
+-- 早期已建表的库补列：reason 给人看（中文），reason_code 给程序判断（如 ALERT_ENDED = 发送前已取消）。
+ALTER TABLE farm.alert_deliveries ADD COLUMN IF NOT EXISTS reason_code text;
 COMMENT ON TABLE farm.alert_deliveries IS '预警发送记录：每人每通道每次';
 CREATE INDEX IF NOT EXISTS alert_deliveries_due_idx ON farm.alert_deliveries(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS alert_deliveries_alert_idx ON farm.alert_deliveries(alert_id);
@@ -145,6 +151,20 @@ CREATE TABLE IF NOT EXISTS farm.alert_channel_bindings (
     UNIQUE (organization_id, channel, external_id)
 );
 COMMENT ON TABLE farm.alert_channel_bindings IS '预警渠道绑定（服务号 openid / 短信号码 ↔ 人）';
+
+-- “发送测试提醒”：发送前先落这一行（占频率名额 + 幂等），发送后补结果；本人只能看自己的。
+CREATE TABLE IF NOT EXISTS farm.alert_test_sends (
+    organization_id uuid NOT NULL REFERENCES iot.organizations(organization_id),
+    user_id uuid NOT NULL REFERENCES farm.business_users(user_id),
+    client_command_id uuid NOT NULL,
+    status text NOT NULL DEFAULT 'SENDING' CHECK (status IN ('SENDING', 'DONE')),
+    results jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    completed_at timestamptz,
+    PRIMARY KEY (organization_id, user_id, client_command_id)
+);
+CREATE INDEX IF NOT EXISTS alert_test_sends_recent_idx ON farm.alert_test_sends(organization_id, user_id, created_at DESC);
+COMMENT ON TABLE farm.alert_test_sends IS '发送测试提醒记录（频率限制与幂等）；不含 openid/手机号';
 
 -- 评价器每塘每指标的计时状态。
 CREATE TABLE IF NOT EXISTS farm.alert_evaluation_state (
@@ -222,6 +242,15 @@ CREATE POLICY company_boundary ON farm.alert_channel_bindings
     USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
 REVOKE ALL ON farm.alert_channel_bindings FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON farm.alert_channel_bindings TO huahai_farm_runtime;
+ALTER TABLE farm.alert_test_sends OWNER TO huahai_owner;
+ALTER TABLE farm.alert_test_sends ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_test_sends FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_test_sends;
+CREATE POLICY company_boundary ON farm.alert_test_sends
+    USING (organization_id = farm.company() AND user_id = farm.actor())
+    WITH CHECK (organization_id = farm.company() AND user_id = farm.actor());
+REVOKE ALL ON farm.alert_test_sends FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON farm.alert_test_sends TO huahai_farm_runtime;
 ALTER TABLE farm.alert_evaluation_state OWNER TO huahai_owner;
 ALTER TABLE farm.alert_evaluation_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE farm.alert_evaluation_state FORCE ROW LEVEL SECURITY;
@@ -280,6 +309,31 @@ $$;
 ALTER FUNCTION farm.alert_company_managers() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.alert_company_managers() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.alert_company_managers() TO huahai_farm_runtime;
+
+-- 小程序订阅剩余次数（只返回计数，不返回 openid/授权明细）。订阅表行级隔离只许本人读，
+-- 提醒设置页要给有配置权的人看接收人的剩余次数，所以用定义者权限计数；调用方须在应用层先核验 iot.alerts.configure。
+-- 只统计本公司在职成员；口径与 alert_notifications.count_grants 一致（被拒收/封禁后的授权失效）。app/template 为 NULL 表示不限。
+CREATE OR REPLACE FUNCTION farm.alert_subscription_remaining(user_ids uuid[], app text, template text)
+RETURNS TABLE(user_id uuid, remaining integer)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT s.user_id, count(*)::integer FROM farm.pond_alert_subscriptions s
+  WHERE farm.company() IS NOT NULL AND s.organization_id = farm.company()
+    AND (EXISTS (SELECT 1 FROM farm.company_memberships c WHERE c.organization_id = farm.company()
+                 AND c.user_id = farm.actor() AND c.status = 'ACTIVE')
+         OR farm.business_user_is_company_permission_owner(farm.actor(), farm.company()))
+    AND s.user_id = ANY(user_ids)
+    AND (app IS NULL OR s.appid = app) AND (template IS NULL OR s.template_id = template)
+    AND s.available AND s.result = 'accept'
+    AND EXISTS (SELECT 1 FROM farm.company_memberships m WHERE m.organization_id = farm.company()
+                AND m.user_id = s.user_id AND m.status = 'ACTIVE')
+    AND NOT EXISTS (SELECT 1 FROM farm.pond_alert_subscriptions r WHERE r.organization_id = s.organization_id
+                    AND r.user_id = s.user_id AND r.appid = s.appid AND r.template_id = s.template_id
+                    AND r.result IN ('reject', 'ban') AND r.created_at >= s.created_at)
+  GROUP BY s.user_id
+$$;
+ALTER FUNCTION farm.alert_subscription_remaining(uuid[], text, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.alert_subscription_remaining(uuid[], text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.alert_subscription_remaining(uuid[], text, text) TO huahai_farm_runtime;
 
 -- 数据迁移：每个已有公司补默认值；把旧塘规则（base_rules，缺省取 rules）里启用的转成提醒项。
 -- 旧规则 lower→预警下限、upper→预警上限；严重线取默认（仅在比预警线更严时保留）；持续时间 = 秒数向上取整成分钟（至少 1）。

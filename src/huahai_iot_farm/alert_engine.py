@@ -441,6 +441,7 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
                     "last_value": value,
                     "threshold_text": text,
                     "opened_at": now,
+                    "critical_since": now if level == CRITICAL else None,
                     "gateway_id": gateway,
                 },
             )
@@ -467,9 +468,10 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
             text = threshold_text(item, CRITICAL, unit_text, value)
             alert = (
                 tx.one(
-                    """UPDATE farm.alerts SET severity='CRITICAL',threshold_text=%s,revision=revision+1
+                    """UPDATE farm.alerts SET severity='CRITICAL',threshold_text=%s,revision=revision+1,
+                critical_since=coalesce(critical_since,%s)
                 WHERE organization_id=%s AND alert_id=%s AND condition='ACTIVE' RETURNING *""",
-                    (text, tx.org, alert["alert_id"]),
+                    (text, now, tx.org, alert["alert_id"]),
                 )
                 or alert
             )

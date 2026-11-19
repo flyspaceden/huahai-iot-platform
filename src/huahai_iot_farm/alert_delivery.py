@@ -5,13 +5,15 @@
 | 开始 OPENED | 小程序+服务号 | 小程序+服务号+短信 |
 | 升级 ESCALATED | — | 小程序+服务号+短信（接收人 + 认领人） |
 | 无人认领提醒 REMIND | 不重复 | 每 30 分钟一次，最多 3 次（小程序+服务号；短信同一预警同一人至多 1 条） |
-| 升级到管理者 MANAGER | — | 开始 30 分钟仍无人认领 → 公司负责人（同通道，已是接收人的不重复） |
+| 升级到管理者 MANAGER | — | 变成严重 30 分钟仍无人认领 → 公司负责人（同通道，接收人不重复） |
 | 恢复 RECOVERED | 认领人（小程序+服务号） | 同左 |
 接收人按规划时预警当前的塘（设备预警可能已改挂）用 alert_settings.resolve_recipients 解析。
 每人每通道一行；通道未配置/不可用直接记 SKIPPED + 原因。其余日志（NOTE、RULE_CHANGED、CLAIMED…）只标记已规划。
 
 分发：每条发送持会话级 advisory lock（不占业务事务）；在收件人自己的事务里核验权限并占用额度 → 事务外发送 →
 在收件人事务里写回。可重试错误隔 60 秒最多共 3 次；结果不明不重发。发出写 NOTIFIED、最终失败写 NOTIFY_FAILED。
+逐条隔离：某条出错只影响它自己（发送前出错按可重试处理、3 次后记失败；写回出错再写一次），不拖住整轮。
+严重级优先，再按创建先后。
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from . import alert_cases, alert_settings
-from .alert_cases import CLAIMED_REASON, ENDED_REASON, INACTIVE_REASON, NO_ACCESS_REASON
+from .alert_cases import CANCELLED
 from .alert_channels import (
     CHANNELS,
     LABELS,
@@ -50,6 +52,7 @@ CRIT_CHANNELS = ("MINIAPP", "WECHAT_OA", "SMS")
 TIMED_PURPOSES = frozenset({"OPEN", "ESCALATE", "REMIND", "MANAGER"})
 TEST_COOLDOWN_SECONDS = 30
 TEST_DAILY_LIMIT = 20
+DISPATCH_ERROR = "发送前出错"
 
 
 # ---------------------------------------------------------------- 规划
@@ -96,12 +99,13 @@ def _add(tx, alert, people, names, purpose, seq, now, channels):
                 continue
             channel = channels.get(name)
             if channel is None:
-                ok, reason = False, NOT_CONFIGURED[name]
+                ok, reason, code = False, NOT_CONFIGURED[name], "NOT_CONFIGURED"
             else:
                 ok, reason = channel.available(tx, user_id, now=now)
+                code = None if ok else "UNAVAILABLE"
             row = tx.one(
                 """INSERT INTO farm.alert_deliveries(organization_id,alert_id,user_id,channel,purpose,seq,
- status,reason,created_at,updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+ status,reason,reason_code,created_at,updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
  ON CONFLICT (alert_id,user_id,channel,purpose,seq) DO NOTHING RETURNING delivery_id""",
                 (
                     tx.org,
@@ -112,6 +116,7 @@ def _add(tx, alert, people, names, purpose, seq, now, channels):
                     seq,
                     "PENDING" if ok else "SKIPPED",
                     None if ok else reason,
+                    code,
                     now,
                     now,
                 ),
@@ -196,7 +201,8 @@ def plan(tx, *, now, channels):
     for alert in tx.all(
         f"""SELECT {alert_cases._COLUMNS} {alert_cases._FROM}
  WHERE a.organization_id=%s AND a.condition='ACTIVE'
- AND a.handling='NONE' AND a.severity='CRITICAL' AND a.notified_manager_at IS NULL AND a.opened_at<=%s
+ AND a.handling='NONE' AND a.severity='CRITICAL' AND a.notified_manager_at IS NULL
+ AND coalesce(a.critical_since,a.opened_at)<=%s
  ORDER BY a.opened_at,a.alert_id LIMIT %s""",
         (tx.org, now - MANAGER_AFTER, SCAN_BATCH),
     ):
@@ -250,7 +256,12 @@ def build_message(alert, purpose, seq=1):
         value = f"{number}{meta.get('unit') or ''}" if number is not None else "暂无读数"
         if alert["threshold_text"]:
             value += f"（{alert['threshold_text']}）"
-    when = alert["recovered_at"] if purpose == "RECOVER" and alert["recovered_at"] else alert["opened_at"]
+    if purpose == "RECOVER" and alert["recovered_at"]:
+        when = alert["recovered_at"]
+    elif purpose in {"ESCALATE", "REMIND", "MANAGER"}:
+        when = alert.get("critical_since") or alert["opened_at"]  # 从变成严重的时刻算
+    else:
+        when = alert["opened_at"]
     return {
         "title": title,
         "location": place,
@@ -331,26 +342,27 @@ def _write_log(tx, delivery, kind, now, reason=None):
 
 
 def _moot(alert, purpose):
+    """发送前取消的原因代码（见 alert_cases.CANCELLED）。"""
     if purpose in TIMED_PURPOSES and alert["condition"] != "ACTIVE":
-        return ENDED_REASON
+        return "ALERT_ENDED"
     if purpose in {"REMIND", "MANAGER"} and alert["handling"] != "NONE":
-        return CLAIMED_REASON
+        return "ALREADY_CLAIMED"
     return None
 
 
 def _access(tx, alert):
     user = tx.one("SELECT status FROM farm.business_users WHERE user_id=%s", (tx.actor,))
     if not user or user["status"] != "ACTIVE":
-        return INACTIVE_REASON
+        return "INACTIVE"
     try:
         tx.require(READ)
         if alert["unit_id"] is not None:
             tx.resource("unit", alert["unit_id"])
         elif not (tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY"):
-            return NO_ACCESS_REASON
+            return "NO_ACCESS"
     except FarmError as error:
         if error.status in {401, 403, 404}:
-            return NO_ACCESS_REASON
+            return "NO_ACCESS"
         raise
     return None
 
@@ -365,26 +377,35 @@ def _reserve(tx, delivery_id, channels, now):
         return None
     if d["status"] == "SENDING":
         # 拿到了这条的会话锁 = 上次发送进程已不在；送达与否无法确认，不重发。
-        _set(tx, delivery_id, now, status="FAILED", reason=UNKNOWN_RESULT, next_attempt_at=None)
+        _set(
+            tx,
+            delivery_id,
+            now,
+            status="FAILED",
+            reason=UNKNOWN_RESULT,
+            reason_code="RESULT_UNKNOWN",
+            next_attempt_at=None,
+        )
         _write_log(tx, d, "NOTIFY_FAILED", now, UNKNOWN_RESULT)
         return {"outcome": "failed"}
     if d["next_attempt_at"] is not None and d["next_attempt_at"] > now:
         return None
     alert = _alert_rows(tx, [str(d["alert_id"])]).get(str(d["alert_id"]))
     channel = channels.get(d["channel"])
-    reason = (
-        _moot(alert, d["purpose"])
-        or _access(tx, alert)
-        or (NOT_CONFIGURED[d["channel"]] if channel is None else None)
-    )
+    code = _moot(alert, d["purpose"]) or _access(tx, alert) or ("NOT_CONFIGURED" if channel is None else None)
+    reason = None
+    if code in CANCELLED:
+        reason = CANCELLED[code]
+    elif code == "NOT_CONFIGURED":
+        reason = NOT_CONFIGURED[d["channel"]]
     target = None
-    if reason is None:
+    if code is None:
         try:
             target = channel.reserve(tx, d["user_id"], now=now)
         except ChannelUnavailable as unavailable:
-            reason = unavailable.reason
-    if reason is not None:
-        _set(tx, delivery_id, now, status="SKIPPED", reason=reason, next_attempt_at=None)
+            code, reason = "UNAVAILABLE", unavailable.reason
+    if code is not None:
+        _set(tx, delivery_id, now, status="SKIPPED", reason=reason, reason_code=code, next_attempt_at=None)
         return {"outcome": "skipped"}
     attempts = d["attempts"] + 1
     _set(tx, delivery_id, now, status="SENDING", attempts=attempts)
@@ -396,7 +417,11 @@ def _reserve(tx, delivery_id, channels, now):
     }
 
 
-def _finish(tx, delivery, channel, target, receipt, error, now):
+def _finish(tx, delivery, channel, target, receipt, error, now, *, release=True):
+    """写回一次发送的结果。release=False 用于收件人事务写不进去时由分发账号兜底（此时不能动本人的授权）。"""
+    if release and error is not None and not error.unknown:
+        # 发送明确没成功：无论这一行后来被谁改过，都把本次占用的额度还回去。
+        channel.release(tx, target, error)
     current = tx.one(
         "SELECT status FROM farm.alert_deliveries WHERE organization_id=%s AND delivery_id=%s FOR UPDATE",
         (tx.org, delivery["delivery_id"]),
@@ -410,13 +435,12 @@ def _finish(tx, delivery, channel, target, receipt, error, now):
             now,
             status="SENT",
             reason=None,
+            reason_code=None,
             next_attempt_at=None,
             provider_message_id=(receipt or {}).get("provider_message_id"),
         )
         _write_log(tx, delivery, "NOTIFIED", now)
         return "sent"
-    if not error.unknown:
-        channel.release(tx, target, error)
     if error.retryable and delivery["attempts"] < MAX_ATTEMPTS:
         _set(
             tx,
@@ -424,10 +448,19 @@ def _finish(tx, delivery, channel, target, receipt, error, now):
             now,
             status="PENDING",
             reason=error.reason,
+            reason_code="RETRYING",
             next_attempt_at=now + RETRY_AFTER,
         )
         return "failed"
-    _set(tx, delivery["delivery_id"], now, status="FAILED", reason=error.reason, next_attempt_at=None)
+    _set(
+        tx,
+        delivery["delivery_id"],
+        now,
+        status="FAILED",
+        reason=error.reason,
+        reason_code="RESULT_UNKNOWN" if error.unknown else "SEND_FAILED",
+        next_attempt_at=None,
+    )
     _write_log(tx, delivery, "NOTIFY_FAILED", now, error.reason)
     return "failed"
 
@@ -449,94 +482,208 @@ def dispatch(service, actor, org, *, channels, now=None, limit=50):
 
     def due(tx):
         tx.require(READ)
+        # 严重级优先，再按创建先后；未到重试时间的不取，出过错的行被推后，不会一直堵在队首。
         return tx.all(
-            """SELECT delivery_id,user_id FROM farm.alert_deliveries WHERE organization_id=%s
- AND (status='SENDING' OR (status='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=%s)))
- ORDER BY created_at,delivery_id LIMIT %s""",
+            """SELECT d.delivery_id,d.user_id FROM farm.alert_deliveries d
+ JOIN farm.alerts a ON a.organization_id=d.organization_id AND a.alert_id=d.alert_id
+ WHERE d.organization_id=%s
+ AND (d.status='SENDING' OR (d.status='PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=%s)))
+ ORDER BY (a.severity='CRITICAL') DESC,d.created_at,d.delivery_id LIMIT %s""",
             (org, now, limit),
         )
 
     connect_factory = getattr(getattr(service, "repository", None), "connect_factory", None)
     for row in service.run(actor, org, due):
         with _session_lock(connect_factory, f"alert-delivery:{row['delivery_id']}") as acquired:
-            outcome = _deliver_one(service, org, row, channels, now) if acquired else None
+            outcome = _deliver_one(service, actor, org, row, channels, now) if acquired else None
         if outcome:
             counts[outcome] += 1
     return counts
 
 
-def _deliver_one(service, org, row, channels, now):
-    """一条发送：收件人事务里占用 → 事务外发送 → 收件人事务里写回。返回 sent/failed/skipped 或 None。"""
+def _deliver_one(service, actor, org, row, channels, now):
+    """一条发送：收件人事务里占用 → 事务外发送 → 收件人事务里写回。返回 sent/failed/skipped 或 None。
+    任何异常只影响这一条：记日志（只记编号与异常类型），按“发送前出错/写回出错”分别兜底，然后继续下一条。"""
     recipient = {"user_id": row["user_id"]}
-    prepared = service.run(recipient, org, lambda tx: _reserve(tx, row["delivery_id"], channels, now))
+    delivery_id = row["delivery_id"]
+    try:
+        prepared = service.run(recipient, org, lambda tx: _reserve(tx, delivery_id, channels, now))
+    except Exception as error:
+        log.warning("alert delivery %s: prepare failed (%s)", delivery_id, type(error).__name__)
+        _park(service, actor, org, delivery_id, now)
+        return "failed"
     if not prepared or prepared["outcome"] != "send":
         return prepared and prepared["outcome"]
     delivery, target = prepared["delivery"], prepared["target"]
     channel = channels[delivery["channel"]]
     key = f"{delivery['delivery_id']}-{delivery['attempts']}"
     receipt, error = _send(channel, target, prepared["message"], key)
-    return service.run(recipient, org, lambda tx: _finish(tx, delivery, channel, target, receipt, error, now))
+    # 结果已确定，只是写库可能失败：本人事务再试一次；仍不行由分发账号只记状态（不动本人的授权）。
+    attempts = (
+        (recipient, True),
+        (recipient, True),
+        (actor, False),
+    )
+    for who, release in attempts:
+        try:
+            return service.run(
+                who,
+                org,
+                lambda tx, release=release: _finish(
+                    tx, delivery, channel, target, receipt, error, now, release=release
+                ),
+            )
+        except Exception as failure:
+            log.warning("alert delivery %s: write-back failed (%s)", delivery_id, type(failure).__name__)
+    return "sent" if error is None else "failed"
+
+
+def _park(service, actor, org, delivery_id, now):
+    """发送前就出错（什么都没发）：按可重试处理，60 秒后再来；累计 3 次记失败，不让它一直堵在队首。"""
+
+    def apply(tx):
+        d = tx.one(
+            "SELECT * FROM farm.alert_deliveries WHERE organization_id=%s AND delivery_id=%s FOR UPDATE",
+            (tx.org, delivery_id),
+        )
+        if not d:
+            return
+        if d["status"] == "SENDING":
+            _set(
+                tx,
+                delivery_id,
+                now,
+                status="FAILED",
+                reason=UNKNOWN_RESULT,
+                reason_code="RESULT_UNKNOWN",
+                next_attempt_at=None,
+            )
+            _write_log(tx, d, "NOTIFY_FAILED", now, UNKNOWN_RESULT)
+        elif d["status"] == "PENDING":
+            attempts = d["attempts"] + 1
+            if attempts >= MAX_ATTEMPTS:
+                _set(
+                    tx,
+                    delivery_id,
+                    now,
+                    status="FAILED",
+                    attempts=attempts,
+                    reason=DISPATCH_ERROR,
+                    reason_code="DISPATCH_ERROR",
+                    next_attempt_at=None,
+                )
+                _write_log(tx, d, "NOTIFY_FAILED", now, DISPATCH_ERROR)
+            else:
+                _set(
+                    tx,
+                    delivery_id,
+                    now,
+                    attempts=attempts,
+                    reason=DISPATCH_ERROR,
+                    reason_code="DISPATCH_ERROR",
+                    next_attempt_at=now + RETRY_AFTER,
+                )
+
+    try:
+        service.run(actor, org, apply)
+    except Exception as error:
+        log.warning("alert delivery %s: could not park (%s)", delivery_id, type(error).__name__)
 
 
 # ---------------------------------------------------------------- 测试提醒 / 我的通道
 
 
+def _test_row(tx, body):
+    return tx.one(
+        "SELECT status,results FROM farm.alert_test_sends WHERE organization_id=%s AND user_id=%s "
+        "AND client_command_id=%s",
+        (tx.org, tx.actor, body.client_command_id),
+    )
+
+
 def _prepare_test(tx, user_id, channels, body, now):
+    """发送前的事务：校验命令编号、占频率名额、占用额度，并把“发送中”的记录落库后才提交。
+    命令编号被别的操作用过 → tx.command 直接 409，什么都不发。"""
     tx.require(READ)
     if str(tx.actor) != str(user_id):
         fail("SCOPE_FORBIDDEN", "测试提醒只能发给自己", 403)
-    old = tx.one(
-        "SELECT response FROM farm.command_receipts WHERE actor_id=%s AND client_command_id=%s "
-        "AND organization_id=%s AND route_key='alert-test'",
-        (tx.actor, body.client_command_id, tx.org),
-    )
-    if old:
-        return {"replayed": True, "response": {**old["response"], "replayed": True}}
-    recent = tx.one(
-        """SELECT count(*) FILTER (WHERE committed_at>now()-make_interval(secs=>%s))::int AS cooldown,
- count(*)::int AS today FROM farm.command_receipts WHERE actor_id=%s AND organization_id=%s
- AND route_key='alert-test' AND committed_at>now()-interval '1 day'""",
-        (TEST_COOLDOWN_SECONDS, tx.actor, tx.org),
-    )
-    if recent["cooldown"]:
-        fail("ALERT_TEST_TOO_FREQUENT", "测试提醒刚发过，请稍后再试", 429)
-    if recent["today"] >= TEST_DAILY_LIMIT:
-        fail("ALERT_TEST_TOO_FREQUENT", "今天测试次数太多了，请明天再试", 429)
-    items = []
-    for name in CHANNELS:
-        channel = channels.get(name)
-        if channel is None:
-            items.append({"channel": name, "status": "NOT_CONFIGURED", "reason": NOT_CONFIGURED[name]})
-            continue
-        ok, reason = channel.available(tx, user_id, now=now)
-        if ok:
-            try:
-                items.append({"channel": name, "target": channel.reserve(tx, user_id, now=now)})
+    existing = _test_row(tx, body)
+    if existing:
+        tx.command("alert-test", body, lambda: {"started": True})  # 只为校验编号属于本操作
+        return {"replayed": True, "status": existing["status"], "results": existing["results"]}
+    held = {}
+
+    def start():
+        recent = tx.one(
+            """SELECT count(*) FILTER (WHERE created_at>now()-make_interval(secs=>%s))::int AS cooldown,
+ count(*)::int AS today FROM farm.alert_test_sends WHERE organization_id=%s AND user_id=%s
+ AND created_at>now()-interval '1 day'""",
+            (TEST_COOLDOWN_SECONDS, tx.org, tx.actor),
+        )
+        if recent["cooldown"]:
+            fail("ALERT_TEST_TOO_FREQUENT", "测试提醒刚发过，请稍后再试", 429)
+        if recent["today"] >= TEST_DAILY_LIMIT:
+            fail("ALERT_TEST_TOO_FREQUENT", "今天测试次数太多了，请明天再试", 429)
+        items = []
+        for name in CHANNELS:
+            channel = channels.get(name)
+            if channel is None:
+                items.append({"channel": name, "status": "NOT_CONFIGURED", "reason": NOT_CONFIGURED[name]})
                 continue
-            except ChannelUnavailable as unavailable:
-                reason = unavailable.reason
-        items.append({"channel": name, "status": "SKIPPED", "reason": reason})
-    return {"replayed": False, "items": items, "organization_id": str(tx.org)}
+            ok, reason = channel.available(tx, user_id, now=now)
+            if ok:
+                try:
+                    target = channel.reserve(tx, user_id, now=now)
+                    items.append({"channel": name, "status": "SENDING", "reason": None, "target": target})
+                    continue
+                except ChannelUnavailable as unavailable:
+                    reason = unavailable.reason
+            items.append({"channel": name, "status": "SKIPPED", "reason": reason})
+        tx.execute(
+            "INSERT INTO farm.alert_test_sends(organization_id,user_id,client_command_id,results) "
+            "VALUES(%s,%s,%s,%s)",
+            (tx.org, tx.actor, body.client_command_id, Jsonb(_public(items))),
+        )
+        held["items"] = items
+        return {"started": True}
+
+    response = tx.command("alert-test", body, start)
+    if response.get("replayed"):
+        row = _test_row(tx, body) or {"status": "SENDING", "results": []}
+        return {"replayed": True, "status": row["status"], "results": row["results"]}
+    return {"replayed": False, "items": held["items"], "organization_id": str(tx.org)}
 
 
-def _finish_test(tx, body, outcomes, channels):
+def _public(items):
+    return [{k: item.get(k) for k in ("channel", "status", "reason")} for item in items]
+
+
+def _release_test(tx, outcomes, channels):
     for item, error in outcomes:
         if error is not None and not error.unknown and "target" in item:
             channels[item["channel"]].release(tx, item["target"], error)
-    results = [{k: item.get(k) for k in ("channel", "status", "reason")} for item, _ in outcomes]
-    return tx.command("alert-test", body, lambda: {"results": results})
+
+
+def _record_test(tx, body, results):
+    tx.execute(
+        "UPDATE farm.alert_test_sends SET status='DONE',results=%s,completed_at=clock_timestamp() "
+        "WHERE organization_id=%s AND user_id=%s AND client_command_id=%s",
+        (Jsonb(results), tx.org, tx.actor, body.client_command_id),
+    )
 
 
 def send_test(tx_factory, user_id, channels, *, body, connect_factory=None, now=None):
     """给自己按每个通道各发一条【测试】消息；不建预警、不写发送记录。
-    tx_factory(fn) 以本人身份开事务执行 fn；同一人同一时刻只有一个测试在发（会话锁）。"""
+    tx_factory(fn) 以本人身份开事务执行 fn；同一人同一时刻只有一个测试在发（会话锁）。
+    顺序：先落“发送中”记录（占频率名额、绑定命令编号）并提交 → 事务外发送 → 归还失败的额度 → 补结果。
+    后两步写库失败不影响已占的名额，也不会让同一编号再发一遍。"""
     now = now or datetime.now(UTC)
     with _session_lock(connect_factory, f"alert-test:{user_id}") as acquired:
         if not acquired:
             fail("ALERT_TEST_BUSY", "测试提醒正在发送，请稍候", 409)
         prepared = tx_factory(lambda tx: _prepare_test(tx, user_id, channels, body, now))
         if prepared["replayed"]:
-            return prepared["response"]
+            return {"results": prepared["results"], "status": prepared["status"], "replayed": True}
         message = trial_message(prepared["organization_id"], now)
         outcomes = []
         for item in prepared["items"]:
@@ -544,14 +691,25 @@ def send_test(tx_factory, user_id, channels, *, body, connect_factory=None, now=
                 outcomes.append((item, None))
                 continue
             key = f"test-{body.client_command_id}-{item['channel']}"
-            receipt, error = _send(channels[item["channel"]], item["target"], message, key)
+            _receipt, error = _send(channels[item["channel"]], item["target"], message, key)
             item = {
                 **item,
                 "status": "SENT" if error is None else "FAILED",
                 "reason": None if error is None else error.reason,
             }
             outcomes.append((item, error))
-        return tx_factory(lambda tx: _finish_test(tx, body, outcomes, channels))
+        results = _public(item for item, _ in outcomes)
+        try:
+            tx_factory(lambda tx: _release_test(tx, outcomes, channels))
+        except Exception as error:
+            log.warning("alert test: releasing reservations failed (%s)", type(error).__name__)
+        status = "DONE"
+        try:
+            tx_factory(lambda tx: _record_test(tx, body, results))
+        except Exception as error:
+            status = "SENDING"
+            log.warning("alert test: recording results failed (%s)", type(error).__name__)
+        return {"results": results, "status": status, "replayed": False}
 
 
 def my_channels(tx, channels):
