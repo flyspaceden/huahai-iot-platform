@@ -15,6 +15,7 @@ import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .phone_auth import PhoneAuthError, PhoneAuthService, PostgresPhoneStore, normalize_phone
@@ -23,6 +24,10 @@ from .phone_iam import PhoneIamService, PostgresPhoneIdentityStore
 _SMS_RELAY_HOST = "huahainongke.com"
 _SMS_RELAY_PATH = "/internal/huahai-sms/send"
 _SMS_RELAY_NETWORK = ipaddress.ip_network("172.17.228.0/24")
+
+
+class _UpstreamRejected(PhoneAuthError):
+    """短信中转/供应商返回非 200：请求被挡在发送之前，可确定没有送达。"""
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -80,7 +85,7 @@ class AliyunSmsSender:
                 response = connection.getresponse()
                 payload = response.read(16385)
                 if response.status != 200 or len(payload) > 16384:
-                    raise PhoneAuthError("SMS_UNAVAILABLE")
+                    raise _UpstreamRejected("SMS_UNAVAILABLE")
                 return json.loads(payload)
             finally:
                 connection.close()
@@ -99,7 +104,10 @@ class AliyunSmsSender:
         )
 
     def send_template(self, *, phone, template_code, params, idempotency_key):
-        """按指定模板发送；供应商明确拒绝时异常带 vendor_code，网络/结果不明时为 None（不重发）。"""
+        """按指定模板发送；供应商明确拒绝时异常带 vendor_code。
+        vendor_code 为 None 时再看 retryable：中转/供应商返回非 200 或回执无法解析 → True
+        （调用方可在次数上限内重试）；连接超时等其余网络错误 → False（结果不明，不重发）。
+        异常类型与消息对登录验证码路径不变。"""
         phone = normalize_phone(phone)[3:]
         template_params = params
         params = dict(
@@ -129,6 +137,8 @@ class AliyunSmsSender:
         vendor_code = None
         try:
             result = self._post(urlencode(params).encode())
+            if not isinstance(result, dict):
+                raise ValueError("invalid SMS response")
             if result.get("Code") != "OK":
                 code = result.get("Code")
                 vendor_code = code[:100] if isinstance(code, str) and code else "UNKNOWN"
@@ -136,6 +146,8 @@ class AliyunSmsSender:
         except Exception as exc:
             error = PhoneAuthError("SMS_UNAVAILABLE")
             error.vendor_code = vendor_code
+            rejected = isinstance(exc, (_UpstreamRejected, HTTPError, ValueError))
+            error.retryable = vendor_code is None and rejected
             raise error from exc
 
 

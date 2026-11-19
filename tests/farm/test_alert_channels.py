@@ -114,6 +114,37 @@ def test_official_account_error_classes():
     assert no_token.value.retryable and no_token.value.code == "TOKEN_UNAVAILABLE"
 
 
+def test_wechat_rejected_or_unparseable_reply_is_retryable():
+    """M6：微信返回非 200 或回执无法解析 → 可重试（服务号、小程序订阅都一样）；超时等仍按结果不明。"""
+    from urllib.error import HTTPError
+
+    rejected = HTTPError("https://api.weixin.qq.com/", 502, "bad gateway", {}, None)
+    channel = official(Transport(TOKEN, rejected, ["not", "dict"], {"msgid": 1}, TimeoutError("t")))
+    for _ in range(3):
+        with pytest.raises(ch.ChannelError) as caught:
+            channel.send({"openid": "o"}, MESSAGE, key="d")
+        assert caught.value.retryable and not caught.value.unknown
+        assert caught.value.code == "UPSTREAM_UNAVAILABLE" and caught.value.reason == "微信接口暂不可用"
+    with pytest.raises(ch.ChannelError) as lost:
+        channel.send({"openid": "o"}, MESSAGE, key="d")
+    assert lost.value.unknown and not lost.value.retryable
+    provider = WechatAlertProvider(
+        appid=MP_APPID,
+        app_secret="synthetic-secret",
+        template_id="synthetic-template",
+        field_map={"location": "thing1", "type_label": "thing2", "value": "thing3", "time": "time4"},
+        transport=Transport(TOKEN, rejected, ValueError("bad json"), OSError("reset")),
+    )
+    mini = ch.MiniappChannel(provider)
+    for _ in range(2):
+        with pytest.raises(ch.ChannelError) as caught:
+            mini.send({"openid": "mp", "grant_id": "g"}, MESSAGE)
+        assert caught.value.retryable and caught.value.code == "UPSTREAM_UNAVAILABLE"
+    with pytest.raises(ch.ChannelError) as lost:
+        mini.send({"openid": "mp", "grant_id": "g"}, MESSAGE)
+    assert lost.value.unknown
+
+
 def test_official_account_config_is_validated():
     with pytest.raises(ValueError):
         official(Transport(), appid="not-an-appid")
@@ -159,6 +190,12 @@ def test_sms_maps_params_by_configured_names_and_classifies_errors():
     with pytest.raises(ch.ChannelError) as final:
         rejected.send({"phone": "+8613800138000"}, MESSAGE, key="k")
     assert not final.value.retryable and not final.value.unknown
+    transient = vendor_error(None)
+    transient.retryable = True  # 中转/供应商非 200 或回执无法解析
+    upstream = ch.SmsChannel(Sender(transient), "SMS_ALERT")
+    with pytest.raises(ch.ChannelError) as again:
+        upstream.send({"phone": "+8613800138000"}, MESSAGE, key="k")
+    assert again.value.retryable and not again.value.unknown and again.value.reason == "短信服务暂不可用"
     unknown = ch.SmsChannel(Sender(vendor_error(None)), "SMS_ALERT")
     with pytest.raises(ch.ChannelError) as ambiguous:
         unknown.send({"phone": "+8613800138000"}, MESSAGE, key="k")

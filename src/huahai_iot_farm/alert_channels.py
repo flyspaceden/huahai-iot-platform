@@ -21,6 +21,7 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -39,9 +40,11 @@ NO_GRANT = "没有订阅次数"
 NO_OA_BINDING = "未绑定服务号"
 NO_PHONE = "没有验证手机号"
 SMS_CAP_REACHED = "今日短信已达上限"
+SMS_UPSTREAM_UNAVAILABLE = "短信服务暂不可用"
 
 _WECHAT_REASONS = {
     "TOKEN_UNAVAILABLE": "微信令牌暂不可用",
+    "UPSTREAM_UNAVAILABLE": "微信接口暂不可用",
     "SEND_RESULT_UNKNOWN": UNKNOWN_RESULT,
     "IDENTITY_UNAVAILABLE": NO_MINIAPP_IDENTITY,
     "INVALID_EVENT": "通知内容不符合模板",
@@ -53,7 +56,8 @@ _WECHAT_REASONS = {
 }
 _WECHAT_RETRYABLE = frozenset({40001, 40014, 42001, 45009, -1})
 _WECHAT_TOKEN_EXPIRED = frozenset({40001, 40014, 42001})
-# 阿里云短信：限流/系统繁忙可隔 60 秒再试；其余明确拒绝不重试；网络/结果不明一律不重发。
+# 阿里云短信：限流/系统繁忙可隔 60 秒再试；其余明确拒绝不重试；中转/供应商非 200 或回执无法解析可重试；
+# 连接超时等结果不明的一律不重发。
 _SMS_RETRYABLE = frozenset(
     {"isv.BUSINESS_LIMIT_CONTROL", "isp.SYSTEM_ERROR", "Throttling.User", "ServiceUnavailable"}
 )
@@ -335,6 +339,11 @@ class OfficialAccountChannel:
             code = result.get("errcode")
             if type(code) is not int:
                 raise ValueError("无效回执")
+        except (HTTPError, ValueError, AttributeError):
+            # 非 200 或回执无法解析：可重试（同一 client_msg_id，微信可去重）。
+            raise ChannelError(
+                wechat_reason("UPSTREAM_UNAVAILABLE"), code="UPSTREAM_UNAVAILABLE", retryable=True
+            ) from None
         except Exception:
             raise ChannelError(UNKNOWN_RESULT, code="SEND_RESULT_UNKNOWN", unknown=True) from None
         if code != 0:
@@ -449,6 +458,11 @@ class SmsChannel:
             )
         except PhoneAuthError as error:
             code = getattr(error, "vendor_code", None)
+            if code is None and getattr(error, "retryable", False):
+                # 中转/供应商非 200 或回执无法解析：可重试（3 次上限由分发器控制）。
+                raise ChannelError(
+                    SMS_UPSTREAM_UNAVAILABLE, code="SMS_UPSTREAM_UNAVAILABLE", retryable=True
+                ) from None
             if code is None:
                 raise ChannelError(UNKNOWN_RESULT, code="SMS_RESULT_UNKNOWN", unknown=True) from None
             raise ChannelError(

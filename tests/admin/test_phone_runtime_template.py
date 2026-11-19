@@ -107,3 +107,29 @@ def test_send_template_vendor_rejection_keeps_error_and_exposes_code(monkeypatch
     with pytest.raises(PhoneAuthError, match="SMS_UNAVAILABLE") as unknown:
         sender.send(phone="13800138000", code="1", idempotency_key="n2")
     assert unknown.value.vendor_code is None
+
+
+def test_send_template_marks_rejected_or_unparseable_reply_retryable(monkeypatch):
+    """M6：中转/供应商非 200 或回执无法解析 → retryable（未送达，可在上限内重试）；
+    超时等结果不明 → 不可重试；供应商明确拒绝 → 带 vendor_code。异常类型不变。"""
+    from urllib.error import HTTPError
+
+    sender = _sender()
+
+    def outcome(effect):
+        def post(_body):
+            if isinstance(effect, Exception):
+                raise effect
+            return effect
+
+        monkeypatch.setattr(sender, "_post", post)
+        with pytest.raises(PhoneAuthError, match="SMS_UNAVAILABLE") as caught:
+            sender.send_template(phone="13800138000", template_code="T", params={}, idempotency_key="k")
+        return getattr(caught.value, "vendor_code", "missing"), getattr(caught.value, "retryable", "missing")
+
+    assert outcome(phone_runtime._UpstreamRejected("SMS_UNAVAILABLE")) == (None, True)  # 中转非 200
+    assert outcome(HTTPError("https://dysmsapi.aliyuncs.com/", 503, "busy", {}, None)) == (None, True)
+    assert outcome(ValueError("not json")) == (None, True)  # 回执无法解析
+    assert outcome(["not", "a", "dict"]) == (None, True)
+    assert outcome(TimeoutError("timed out")) == (None, False)  # 结果不明：不重发
+    assert outcome({"Code": "isv.MOBILE_NUMBER_ILLEGAL"}) == ("isv.MOBILE_NUMBER_ILLEGAL", False)

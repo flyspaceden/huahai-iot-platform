@@ -468,8 +468,8 @@ def _finish(tx, delivery, channel, target, receipt, error, now, *, release=True)
 
 
 def send_key(channel, delivery):
-    """发送键：服务号每条发送行固定（client_msg_id 相同，重试时微信可据此去重，不会因“系统繁忙”后重试而重复送达）；
-    短信的 SignatureNonce 必须每次不同，其他通道按“发送行-第几次”。"""
+    """发送键：服务号每条发送行固定（client_msg_id 相同，重试时微信可据此去重，
+    不会因“系统繁忙”后重试而重复送达）；短信的 SignatureNonce 必须每次不同，其他通道按“发送行-第几次”。"""
     if getattr(channel, "stable_key", False):
         return str(delivery["delivery_id"])
     return f"{delivery['delivery_id']}-{delivery['attempts']}"

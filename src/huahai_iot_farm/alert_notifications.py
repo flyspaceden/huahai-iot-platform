@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 from uuid import UUID
@@ -299,6 +300,9 @@ class WechatAlertProvider:
             code = result.get("errcode")
             if type(code) is not int:
                 raise ValueError("无效回执")
+        except (HTTPError, ValueError, AttributeError):
+            # 微信返回非 200 或回执无法解析：按可重试处理（分发器在 3 次上限内重试）。
+            raise WechatDeliveryError("UPSTREAM_UNAVAILABLE", retryable=True) from None
         except Exception:
             raise WechatDeliveryError("SEND_RESULT_UNKNOWN", unknown=True) from None
         if code != 0:
