@@ -61,6 +61,18 @@
     return { label, n, detail }
   }
 
+  /**
+   * 公司级新页面的页面网格（.board）是否已生效：直达预警列表 / 提醒设置时如果样式没加载，
+   * 页面各块会贴在一起（布局审计本身不报间距问题），这里单独记一条。
+   */
+  function boardGrid(label) {
+    const board = document.querySelector('main .board')
+    if (!board) return { label: label + ' 没有 .board', n: 1, detail: { c: ['页面没有 .board 容器'] } }
+    const style = getComputedStyle(board)
+    const ok = style.display === 'grid' && parseFloat(style.rowGap) > 0
+    return { label: label + ' .board 网格', n: ok ? 0 : 1, detail: ok ? undefined : { c: [`display=${style.display} row-gap=${style.rowGap}`] } }
+  }
+
   /** 每个标签页依次点开并审计（只点当前可见的、未禁用的页签）。 */
   async function eachTab(out, prefix, root = document, wait = 600) {
     const tabs = [...root.querySelectorAll('[role=tab]')].filter(t => visibleEl(t) && !t.disabled && t.getAttribute('aria-disabled') !== 'true')
@@ -267,6 +279,7 @@
     const out = []
     const main = document.querySelector('main')
     await waitFor(() => find(/^我来处理：/, main), 5000)
+    out.push(boardGrid('直达预警列表'))
     for (const name of ['进行中', '处理中', '已结束']) { await click(name, main, 600); out.push(audit('列表:' + name)) }
     if (find('加载更多', main)) { await click('加载更多', main, 600); out.push(audit('加载更多')) }
     await click('处理中', main, 600)
@@ -280,6 +293,9 @@
       }
     }
     await click('进行中', main, 600)
+    // 未认领的预警先“查看”：抽屉只读详情，处理区只有“我来处理”
+    const openRow = [...main.querySelectorAll('.alert-row')].find(r => find(/^我来处理：/, r) && find(/^查看：/, r))
+    if (openRow) { await click(/^查看：/, openRow, 700); out.push(audit('抽屉-未认领查看')); await closeOverlay() }
     const rows = [...main.querySelectorAll('.alert-row')]
     const dev = rows.find(r => r.textContent.includes('设备离线')) || rows[0]
     if (dev && find(/^我来处理：/, dev)) {
@@ -295,6 +311,7 @@
   states.alertSettings = async () => {
     const out = []
     await waitFor(() => find('保存提醒项'), 5000)
+    out.push(boardGrid('直达提醒设置'))
     out.push(audit('提醒设置'))
     const picker = document.querySelector('.alert-settings__picker select')
     if (picker && visibleEl(picker)) { await pickOption(picker, 1, 700) } else { const items = [...document.querySelectorAll('.alert-pond-list__item')]; if (items[1]) { items[1].click(); await sleep(700) } }
