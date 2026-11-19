@@ -251,6 +251,11 @@ class FarmService:
         from .quality_reports import permissions as quality_permissions
         if has_base_read(tx):
             permissions = permissions | {"reports.read", "lab.read"}
+        # 首次放养要选物种：只有放养权、没有物种查看权的成员也给物种目录（只读名单），
+        # 否则后台“首次放养”没有可选物种（写入路径本身不要求 species.read）。补苗的物种取自原批次，不需要。
+        directory_permissions = set(permissions)
+        if "production.stock" in permissions:
+            directory_permissions.add("species.read")
         directories = {
             kind: self.catalog(tx, kind)
             if {
@@ -262,7 +267,7 @@ class FarmService:
                 "feed_products": "inventory.read",
                 "feed_lots": "inventory.read",
             }[kind]
-            in permissions
+            in directory_permissions
             else []
             for kind in [
                 "stations",

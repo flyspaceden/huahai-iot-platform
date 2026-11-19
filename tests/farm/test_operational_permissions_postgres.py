@@ -125,6 +125,7 @@ def operation_scene(tmp_path_factory):
     permitted = {
         "feed": {"production.feed"},
         "supplement": {"production.supplement"},
+        "stock": {"production.stock"},
         "viewer": {"production.read"},
         "reviewer": {"records.review", "production.read", "production.feed", "production.supplement"},
     }
@@ -419,6 +420,11 @@ def test_runtime_identity_and_exact_pure_permissions(operation_scene):
         assert boot["member"]["is_reviewer"] is (who == "reviewer")
         if who in {"feed", "supplement"}:
             assert boot["units"] == boot["warehouses"] == boot["species"] == []
+        if who == "stock":
+            # 只有放养权（没有 species.read）：首次放养要选物种，物种目录照给（只读），权限清单不变
+            assert "species.read" not in boot["member"]["permissions"]
+            shown = {row["species_id"] for row in boot["species"]}
+            assert s.ids["species"] in shown and s.ids["foreign_species"] not in shown
 
 
 @pytest.mark.parametrize("who,kind", [("feed", "feed"), ("supplement", "supplement")])
