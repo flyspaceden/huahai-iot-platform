@@ -1,5 +1,5 @@
 /* 生产质量 / AI 与控制 / 数据治理页面共用的少量排版（只用设计令牌，断点只用 640） */
-.gov-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gov-time { font-variant-numeric: tabular-nums; }
 .gov-pager { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); margin-top: var(--sp-12); min-width: 0; color: var(--muted); font-size: var(--fs-14); }
 .gov-pager > span { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .gov-stack { display: grid; gap: var(--sp-16); min-width: 0; }
