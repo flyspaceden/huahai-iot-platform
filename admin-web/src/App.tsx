@@ -21,7 +21,7 @@ import PasswordInput from './PasswordInput'
 import AdminTopbar from './AdminTopbar'
 import { accessibleCompanyIds, companyPages, isPlatformAdmin, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames, useCurrentCompanyId } from './companyContext'
 import { resetTopbarContext } from './AdminTopbar'
-import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, stationScopedPages } from './stationScope'
+import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, resetPondProbe, stationScopedPages, stationWithPonds, type PondProbeOperation } from './stationScope'
 import { cellSearchText } from './formValues'
 import DemoCapabilities from './DemoCapabilities'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, initialAdminPage, type AdminPage } from './AdminSidebar'
@@ -442,14 +442,29 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     setStationCode(code)
   }
   const showStationScope = !globalContext && stationScopedPages.includes(page)
+  // 落地（地址栏没有基地、也没有上次选择）：后台探测一个“在用且有可访问塘”的基地，找到就切过去；探测期间不写地址栏
+  const probeOperation: PondProbeOperation | null = operationAllowed(inheritedAccess, '/gateways') ? 'gateways' : operationAllowed(inheritedAccess, '/sensors') ? 'sensors' : operationAllowed(inheritedAccess, '/telemetry/latest') ? 'telemetry' : null
+  const [probing, setProbing] = useState(() => adminApi.mode === 'api' && !new URLSearchParams(window.location.search).has('station_id') && !rememberedStation(user.userId) && data.stations.filter(station => station.status === 'ACTIVE').length > 1 && Boolean(probeOperation))
+  useEffect(() => {
+    if (!probing) return
+    if (!showStationScope) { setProbing(false); return }
+    let alive = true
+    void stationWithPonds(data.stations, selectedStation, probeOperation!, path => adminApi.read(path), user.userId ?? user.displayName).then(id => {
+      if (!alive) return
+      const next = id ? data.stations.find(station => station.id === id) : undefined
+      // 用户在探测期间自己选过基地（地址栏已有 station_id）时不改
+      if (next && !new URLSearchParams(window.location.search).has('station_id')) setStationCode(next.code)
+    }).finally(() => { if (alive) setProbing(false) })
+    return () => { alive = false }
+  }, [probing, showStationScope])
   // 默认基地算出来后写回地址栏 station_id：之后切页都沿用同一个基地，不会因各页读到的基地资料不同而悄悄换基地
   useEffect(() => {
     const id = selectedStation?.id, q = new URLSearchParams(window.location.search)
     // 只在用到基地的页面、且地址栏还没有基地时写；已有的 station_id（含停用/维护中的基地）一律不覆盖
-    if (!showStationScope || !id || q.has('station_id')) return
+    if (probing || !showStationScope || !id || q.has('station_id')) return
     q.set('station_id', id)
     window.history.replaceState(window.history.state, '', window.location.pathname + '?' + q + window.location.hash)
-  }, [selectedStation?.id, showStationScope])
+  }, [selectedStation?.id, showStationScope, probing])
   // 管理目录已确认地址栏的基地当前账号无权访问：换成实际显示的基地，并去掉不属于它的塘
   useEffect(() => {
     const id = selectedStation?.id, q = new URLSearchParams(window.location.search), requested = q.get('station_id')
@@ -634,7 +649,7 @@ export default function App() {
   }, [])
   const clearSessionState = useCallback(() => {
     // 顶栏公司名与上一次上下文属于本账号：登出/会话结束时清掉
-    resetCompanyNames(); resetTopbarContext()
+    resetCompanyNames(); resetTopbarContext(); resetPondProbe()
     adminApi.clearLocalSession()
     setUser(null)
     setSnapshot(null)
@@ -642,7 +657,7 @@ export default function App() {
     setRefreshError('')
   }, [])
   const acceptNewUser = useCallback((next: AuthenticatedUser, preservePath = true) => {
-    resetCompanyNames(); resetTopbarContext()
+    resetCompanyNames(); resetTopbarContext(); resetPondProbe()
     window.history.replaceState(null, '', loginDestination(next, preservePath))
     setSnapshot(null); setLoadError(''); setRefreshError('')
     setPage(initialAdminPage(window.location.search))

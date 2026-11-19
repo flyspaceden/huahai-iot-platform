@@ -51,3 +51,42 @@ export function ScopeBar({ children, end, footer }: { children: ReactNode; end?:
     {footer}
   </section>
 }
+
+export type PondProbeOperation = 'gateways' | 'sensors' | 'telemetry'
+/** 当前基地有没有可访问的塘（只认在用的塘）。读不到（无权限、网络）时返回 null，不当作“没有”。 */
+async function hasAccessiblePond(stationId: string, operation: PondProbeOperation, read: (path: string) => Promise<unknown>): Promise<boolean | null> {
+  try {
+    const result = await read('/ponds?' + new URLSearchParams({ station_id: stationId, operation }))
+    const items = result && typeof result === 'object' && Array.isArray((result as { items?: unknown }).items) ? (result as { items: Array<{ status?: unknown }> }).items : null
+    return items ? items.some(item => item?.status === 'ACTIVE') : null
+  } catch { return null }
+}
+
+let probe: { key: string; result: Promise<string | null> } | null = null
+/** 登出/换账号时清掉本会话的“有塘基地”探测结果。 */
+export function resetPondProbe() { probe = null }
+
+/**
+ * 落地时（地址栏没有基地、也没有上次选择）找一个“在用且当前账号至少有一口可访问的塘”的基地：
+ * 先看按原规则选出的默认基地，再依次看其他在用基地（有设备的在前），最多 10 个，找到即停。
+ * 本会话只探测一次（同一账号、同一批基地复用结果）；不阻塞首屏，调用方拿到结果后再决定是否切换。
+ * 读失败（无权限、网络）时停止探测，退回原规则。
+ */
+export function stationWithPonds(stations: readonly Station[], first: Station | undefined, operation: PondProbeOperation, read: (path: string) => Promise<unknown>, account = ''): Promise<string | null> {
+  const active = stations.filter(station => station.id && station.status === 'ACTIVE')
+  const devices = (station: Station) => (station.gatewayCount ?? 0) > 0 || (station.sensorCount ?? 0) > 0
+  const ordered = [...(first?.id && first.status === 'ACTIVE' ? [first] : []), ...active.filter(devices), ...active.filter(station => !devices(station))]
+    .filter((station, index, list) => list.findIndex(other => other.id === station.id) === index).slice(0, 10)
+  const key = account + '|' + operation + '|' + ordered.map(station => station.id).join(',')
+  if (probe?.key === key) return probe.result
+  const result = (async () => {
+    for (const station of ordered) {
+      const found = await hasAccessiblePond(station.id!, operation, read)
+      if (found === null) return null
+      if (found) return station.id!
+    }
+    return null
+  })()
+  probe = { key, result }
+  return result
+}

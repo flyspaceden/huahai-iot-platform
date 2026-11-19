@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import App from './App'
 import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
+import { resetPondProbe } from './stationScope'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
 const { adminApi } = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ let seen: string[] = []
 const watch = () => new MutationObserver(() => { const context = document.querySelector('.topbar .context'); if (context) seen.push(context.textContent ?? '') }).observe(document.body, { subtree: true, childList: true, characterData: true })
 
 beforeEach(() => {
-  resetCompanyNames(); seen = []
+  resetCompanyNames(); resetPondProbe(); seen = []
   window.history.replaceState(null, '', '/')
   adminApi.refreshSession.mockResolvedValue(undefined); adminApi.logout.mockResolvedValue(undefined)
   adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
@@ -180,8 +181,10 @@ describe('默认基地与地址栏 station_id（N2）', () => {
   })
 })
 
-describe('无权访问的地址栏基地', () => {
+describe('无权访问的地址栏基地与“有可访问塘”的默认基地', () => {
   const admin = { userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser
+  const sW = '10000000-0000-4000-8000-0000000000e1', sP = '10000000-0000-4000-8000-0000000000f1'
+  const pond = (station_id: string, status = 'ACTIVE') => ({ unit_id: '30000000-0000-4000-8000-0000000000' + station_id.slice(-2), station_id, organization_id: orgA, code: null, name: '一号塘', status })
 
   it('管理目录确认地址栏基地无权访问：换成实际显示的基地，并去掉不属于它的塘', async () => {
     const foreign = '10000000-0000-4000-8000-0000000000ff'
@@ -203,5 +206,32 @@ describe('无权访问的地址栏基地', () => {
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).not.toBe(foreign))
     // 先读摘要，确认不在里面后读管理目录，再替换
     expect(adminApi.getSnapshot.mock.calls.map(([options]) => (options as { stationDetails?: unknown }).stationDetails)).toEqual(expect.arrayContaining([false, 'management']))
+  })
+
+  it('落地默认基地：优先在用且当前账号有可访问塘的基地（有设备但没有可访问塘的基地排后）；本会话只探测一次', async () => {
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '有塘基地', 0)]))
+    adminApi.read.mockImplementation(async (path: string) => path.startsWith('/ponds?')
+      ? { station_id: new URLSearchParams(path.split('?')[1]).get('station_id'), items: new URLSearchParams(path.split('?')[1]).get('station_id') === sP ? [pond(sP)] : [], has_more: false, read_only: true }
+      : {})
+    adminApi.restoreSession.mockResolvedValue(admin)
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sP))
+    expect(screen.getByLabelText('当前基地')).toHaveValue(sP.slice(-4))
+    const probes = () => adminApi.read.mock.calls.filter(([path]) => String(path).startsWith('/ponds?')).length
+    expect(probes()).toBe(2)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '检测档案' }))
+    await screen.findByRole('heading', { name: '检测档案' })
+    expect(screen.getByLabelText('当前基地')).toHaveValue(sP.slice(-4))
+    expect(probes()).toBe(2)
+  })
+
+  it('探测读不到（无权限）时退回原规则，不阻塞页面', async () => {
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '有塘基地', 0)]))
+    adminApi.read.mockImplementation(async (path: string) => { if (path.startsWith('/ponds?')) throw Object.assign(new Error('FORBIDDEN'), { status: 403 }); return {} })
+    adminApi.restoreSession.mockResolvedValue(admin)
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: '运营总览' })).toBeInTheDocument()
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sW))
   })
 })
