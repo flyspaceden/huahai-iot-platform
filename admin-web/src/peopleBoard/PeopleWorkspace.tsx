@@ -86,7 +86,7 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
     event.preventDefault()
     if (!editing || busy) return
     if (editing.kind === 'reject') {
-      if (!reason.trim()) { setFormError('请写一句不通过的原因，申请人能看到'); return }
+      if (!reason.trim()) { setFormError('请写一句不通过的原因（会记入申请处理记录）'); return }
       void act(() => peopleApi.reject(client, org, editing.request, reason.trim()), `已处理：${nameOf(editing.request)} 暂不通过`)
       return
     }

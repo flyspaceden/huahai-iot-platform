@@ -81,3 +81,18 @@ it('没有管理权限时只看名单', async () => {
   expect(screen.queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '加入申请' })).not.toBeInTheDocument()
 })
+
+it('不通过必须写原因；提示不再声称申请人能看到原因', async () => {
+  const calls = mount([member({})])
+  const apply = await screen.findByRole('region', { name: '加入申请' })
+  fireEvent.click(within(apply).getByRole('button', { name: '不通过' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('请写一句不通过的原因（会记入申请处理记录）')
+  expect(alert).not.toHaveTextContent('申请人能看到')
+  fireEvent.change(screen.getByLabelText('不通过的原因'), { target: { value: '不是本公司员工' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已处理：李四 暂不通过'))
+  const decision = calls.find(([path]) => path.endsWith('/join-requests/r1/decision'))
+  expect(decision?.[2]).toMatchObject({ decision: 'REJECTED', reason: '不是本公司员工', expected_version: 1 })
+})
