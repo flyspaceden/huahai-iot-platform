@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Checkbox, EmptyState, ErrorState, Loading, PageHeader, Select, Tabs, Toolbar, tabPanelProps } from '../design'
 import { plainError, pondApi, type PondCard } from './api'
 import FeedReconcile from './FeedReconcile'
-import PondCards from './PondCards'
+import PondCards, { type PondAlertSummary } from './PondCards'
+import { alertsApi } from '../alerts/api'
 import PondDetailDrawer from './PondDetailDrawer'
 import QuickRecordDialog, { type QuickKind } from './QuickRecordDialog'
 import ReviewDays from './ReviewDays'
@@ -21,6 +22,8 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   const [quick, setQuick] = useState<{ pond: PondCard; kind: QuickKind } | null>(null)
   const [opened, setOpened] = useState<PondCard | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [alerts, setAlerts] = useState<PondAlertSummary>({})
+  const canSeeAlerts = permissions.has('iot.alerts.read')
 
   const loadCards = useCallback(async () => {
     if (!org) return
@@ -32,6 +35,25 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
     }
   }, [client, org, stationId, mine])
   useEffect(() => { void loadCards() }, [loadCards, refreshKey])
+
+  // 卡片预警红点：进行中 + 处理中（数值还没恢复）的预警，按塘汇总；读不到时不显示，不影响塘卡片。
+  useEffect(() => {
+    if (!org || !canSeeAlerts) { setAlerts({}); return }
+    let alive = true
+    Promise.all((['active', 'handling'] as const).map(status => alertsApi.list(client, org, { status, limit: 200 })))
+      .then(pages => {
+        if (!alive) return
+        const summary: PondAlertSummary = {}
+        for (const row of pages.flatMap(page => page.items)) {
+          if (!row.unit_id) continue
+          const entry = summary[row.unit_id] ?? { count: 0, critical: false }
+          summary[row.unit_id] = { count: entry.count + 1, critical: entry.critical || row.severity === 'CRITICAL' }
+        }
+        setAlerts(summary)
+      })
+      .catch(() => { if (alive) setAlerts({}) })
+    return () => { alive = false }
+  }, [client, org, canSeeAlerts, refreshKey])
 
   const canRecord = ['production.feed', 'production.mortality', 'production.harvest', 'production.stock'].some(p => permissions.has(p))
   const canReview = permissions.has('records.review') && (Boolean(bootstrap?.member.is_reviewer) || permissions.has('members.permission_manage'))
@@ -77,7 +99,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
           {notice && <p className="board-notice" role="status">{notice}</p>}
           <div className="board-panel" {...(tabs.length > 1 ? tabPanelProps('pond-board', tab) : {})}>
             {tab === 'ponds' && (cards
-              ? <PondCards items={cards} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
+              ? <PondCards items={cards} alerts={alerts} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
               : <Loading label="正在读取塘…" />)}
             {tab === 'review' && canReview && <ReviewDays client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
             {tab === 'feed' && canReconcile && <FeedReconcile client={client} org={org} onChanged={() => setRefreshKey(k => k + 1)} />}
@@ -87,6 +109,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
 
       {opened && org && (
         <PondDetailDrawer client={client} org={org} pond={opened} refreshKey={refreshKey} canRecord={canRecord}
+          canSeeAlerts={canSeeAlerts} canConfigureAlerts={permissions.has('iot.alerts.configure')}
           onRecord={(pond, kind) => setQuick({ pond, kind })} onClose={() => setOpened(null)} />
       )}
       {quick && org && bootstrap && (

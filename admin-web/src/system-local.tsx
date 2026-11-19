@@ -31,7 +31,7 @@ Object.assign(adminApi, { mode: 'api', read: async (path: string) => {
   if (path.startsWith('/system/jobs/')) return { status: 'SUCCEEDED', input_hash: 'a3f1c9e0b7d24f6a8c1e5b9d0f2a4c6e8b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a', version: 2 }
   throw new Error('本机样张未提供此接口：' + path)
 }, mutate: async () => { throw new Error('本机样张不支持写入') } })
-const titles: Record<typeof page, string> = { security: '安全告警', health: '系统健康', recovery: '备份恢复与外部对接', audit: '系统审计' }
+const titles: Record<typeof page, string> = { security: '系统安全事件', health: '系统健康', recovery: '备份恢复与外部对接', audit: '系统审计' }
 function Local() {
   const [detail, setDetail] = useState<SystemDetail | null>(null)
   return <LocalShell page={page as AdminPage} title={titles[page]}>

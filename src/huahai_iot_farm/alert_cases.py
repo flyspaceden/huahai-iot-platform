@@ -107,8 +107,13 @@ def _load(tx, alert_id, *, lock=False):
     return row
 
 
-def _view(row, metrics, now):
+def _same(user_id, mine):
+    return mine is not None and user_id is not None and str(user_id) == mine
+
+
+def _view(row, metrics, now, actor=None):
     meta = metrics.get(row["metric_code"], {})
+    mine = str(actor) if actor is not None else None
     end = row["recovered_at"] or row.get("closed_at") or (now if row["condition"] == "ACTIVE" else None)
     return {
         "alert_id": row["alert_id"],
@@ -136,6 +141,9 @@ def _view(row, metrics, now):
         "claimed_at": row["claimed_at"],
         "handled_by_name": row["handled_by_name"],
         "handled_at": row["handled_at"],
+        # 页面据此区分“我在处理”和“别人在处理”（同名的人也能分清）
+        "claimed_by_me": _same(row["claimed_by"], mine),
+        "handled_by_me": _same(row["handled_by"], mine),
         "revision": row["revision"],
     }
 
@@ -202,7 +210,7 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
     next_cursor = _encode_cursor(rows[limit - 1]) if len(rows) > limit else None
     metrics, now = alert_settings._metric_lookup(), datetime.now(UTC)
     return {
-        "items": [_view(r, metrics, now) for r in rows[:limit]],
+        "items": [_view(r, metrics, now, tx.actor) for r in rows[:limit]],
         "counts": {
             "active": counts["active"],
             "handling": counts["handling"],
@@ -290,7 +298,7 @@ def _detail(tx, row):
         if d["user_id"] not in reachable and (d["user_name"] or "") not in no_channel:
             no_channel.append(d["user_name"] or "")
     return {
-        **_view(row, metrics, now),
+        **_view(row, metrics, now, tx.actor),
         "logs": [
             {
                 "log_id": entry["log_id"],
@@ -305,7 +313,7 @@ def _detail(tx, row):
             for entry in logs
         ],
         "deliveries": [
-            {k: d[k] for k in ("user_name", "channel", "purpose", "status", "reason", "at")}
+            {k: d[k] for k in ("user_id", "user_name", "channel", "purpose", "status", "reason", "at")}
             for d in deliveries
         ],
         "no_channel_users": no_channel,

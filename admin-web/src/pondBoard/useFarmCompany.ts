@@ -18,6 +18,9 @@ async function loadCompanies(client: FarmClient) {
   return companies
 }
 
+/** 农事页面选定公司后派发（detail = organization_id），侧栏红点据此立即切到这家公司。 */
+export const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
+
 export function useFarmCompany(local = false) {
   const client = useMemo(() => new FarmClient(local), [local])
   const [companies, setCompanies] = useState<FarmOrganization[] | null>(null)
@@ -38,6 +41,7 @@ export function useFarmCompany(local = false) {
       const url = new URL(window.location.href)
       url.searchParams.set('company_id', id)
       window.history.replaceState(window.history.state, '', url.pathname + url.search)
+      window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id }))
     } catch (reason) {
       setError(plainError(reason, '这家公司的资料没有读取成功。'))
     }

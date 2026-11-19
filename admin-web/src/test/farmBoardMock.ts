@@ -2,6 +2,8 @@
 // 不连真实业务服务，用超长中文名称的假数据渲染塘总览与设备中心，供人工检查和 scripts/dev/layout_audit.js 版面审计。
 // 不进入生产构建（这两个本地入口本身也不在构建入口里）。
 
+import { alertRoute } from './alertsMock'
+
 const ORG = 'org-mock-1'
 const LONG_COMPANY = '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'
 const LONG_STATION = '永兴基地东区高位养殖区（含三号育苗车间与循环水处理站）'
@@ -75,7 +77,7 @@ const workOrders = [
   { order_id: 'o-2', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '天线松动', detail: null, status: 'IN_PROGRESS', status_label: '维修中', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 30), closed_at: null, version: 2 },
 ]
 
-const permissions = ['production.feed', 'production.mortality', 'production.harvest', 'production.stock', 'records.review', 'records.correct', 'inventory.read', 'collection.read', 'collection.deploy', 'members.permission_manage']
+const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed', 'production.mortality', 'production.harvest', 'production.stock', 'records.review', 'records.correct', 'inventory.read', 'collection.read', 'collection.deploy', 'members.permission_manage']
 
 function route(method: string, path: string): unknown {
   if (path === '/auth/local-session' || path === '/auth/company-context') return { access_token: 'mock-token', expires_in: 3600 }
@@ -91,6 +93,9 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
   if (rest === '/device-board') return deviceBoard
   if (rest.startsWith('/device-work-orders')) return method === 'GET' ? { items: workOrders } : workOrders[0]
+  // 塘卡片预警红点与塘详情“提醒”页签：借用预警样张数据
+  const alert = alertRoute(method, rest)
+  if (alert !== undefined) return alert
   return method === 'GET' ? { items: [] } : { ok: true }
 }
 

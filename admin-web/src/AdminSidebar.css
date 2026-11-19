@@ -84,6 +84,15 @@
 .app-shell .admin-sidebar nav .screen-directory-link span { font-size: inherit; font-weight: inherit; }
 .app-shell .admin-sidebar :is(button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .app-shell .admin-sidebar .admin-nav-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 菜单角标（预警列表：进行中数量）：红底白字，展开时靠右；窄栏时缩成右上角红点 */
+.app-shell .admin-sidebar .admin-nav-badge {
+  flex-shrink: 0; margin-left: auto; min-width: var(--sp-20); height: var(--sp-20); padding: 0 var(--sp-4);
+  border-radius: var(--r-pill); background: var(--crit); color: var(--on-accent);
+  font-size: var(--fs-12); font-weight: var(--fw-semibold); line-height: var(--sp-20); text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.app-shell .admin-sidebar[data-expanded="false"] .admin-nav-badge {
+  position: absolute; top: var(--sp-4); right: var(--sp-8); min-width: 0; width: var(--sp-8); height: var(--sp-8); padding: 0; font-size: 0; line-height: 0;
+}
 .app-shell .admin-sidebar .admin-nav-short { display: none; font-size: var(--fs-12); font-weight: var(--fw-medium); white-space: nowrap; }
 
 /* —— 窄栏：只显示两字简称，标题与页脚占位保持高度 —— */

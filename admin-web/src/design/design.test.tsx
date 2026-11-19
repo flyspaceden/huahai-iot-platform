@@ -464,6 +464,22 @@ describe('样式约束', () => {
     expect(screenReset.nodes.some(node => node.type === 'decl' && node.prop.startsWith('--control'))).toBe(false)
   })
 
+  it('switch keeps its 24px height under the phone-wide button rule in styles.css', () => {
+    // styles.css ≤760：`:where(.app-shell…) button:not(.row-link){min-height:48px}`，权重 (0,1,1)
+    const styles = readFileSync('src/styles.css', 'utf8')
+    let phoneRule = ''
+    postcss.parse(styles).walkRules(rule => {
+      if (rule.selector.includes('button:not(.row-link)') && rule.nodes.some(n => n.type === 'decl' && n.prop === 'min-height' && n.value === '48px')) phoneRule = rule.selector
+    })
+    expect(phoneRule).toMatch(/^:where\([^)]*\) button:not\(\.row-link\)$/)
+    // 开关的尺寸规则必须至少同权重（元素 + 类），且 components.css 排在 styles.css 之后，才能压过它
+    const sized: string[] = []
+    postcss.parse(componentsCss).walkRules(rule => {
+      if (rule.nodes.some(n => n.type === 'decl' && n.prop === 'min-height' && n.value === '24px')) sized.push(rule.selector)
+    })
+    expect(sized).toContain('button.ds-switch')
+  })
+
   it('colors live only in tokens.css', () => {
     expect(tokensCss).toMatch(/--accent:\s*#0E8586/)
     for (const css of [baseCss, componentsCss]) {

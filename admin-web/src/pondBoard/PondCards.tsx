@@ -11,14 +11,18 @@ export function stockText(stock: StockEstimate) {
 
 const fmt = (value: string | null, unit: string) => (value === null ? '—' : `${Number(value).toLocaleString('zh-CN')} ${unit}`)
 
+/** 每口塘未结束的预警：数量 + 是否有严重级（卡片上的预警红点）。 */
+export type PondAlertSummary = Record<string, { count: number; critical: boolean }>
+
 interface Props {
   items: PondCard[]
+  alerts?: PondAlertSummary
   canRecord: boolean
   onRecord: (pond: PondCard, kind: QuickKind) => void
   onOpen: (pond: PondCard) => void
 }
 
-export default function PondCards({ items, canRecord, onRecord, onOpen }: Props) {
+export default function PondCards({ items, alerts, canRecord, onRecord, onOpen }: Props) {
   if (!items.length) {
     return <EmptyState title="还没有可以查看的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
   }
@@ -26,6 +30,7 @@ export default function PondCards({ items, canRecord, onRecord, onOpen }: Props)
     <ul className="board-ponds" aria-label="塘列表">
       {items.map(pond => {
         const cycle = pond.cycle
+        const alert = alerts?.[pond.unit_id]
         return (
           <li key={pond.unit_id} className="board-pond">
             <button type="button" className="board-pond__open" onClick={() => onOpen(pond)} aria-label={`查看${pond.name}详情`} title={pond.name}>
@@ -33,8 +38,9 @@ export default function PondCards({ items, canRecord, onRecord, onOpen }: Props)
                 <Truncate className="board-pond__name" text={pond.name} />
                 <Pill tone={cycle ? 'ok' : 'neutral'}>{cycle ? '在养' : '空塘'}</Pill>
               </span>
-              {(pond.responsible || cycle?.conflict || (cycle && cycle.unreconciled_feeds > 0)) && (
+              {(alert || pond.responsible || cycle?.conflict || (cycle && cycle.unreconciled_feeds > 0)) && (
                 <span className="board-pond__tags">
+                  {alert && <Pill tone={alert.critical ? 'crit' : 'warn'}>{`${alert.count} 条预警`}</Pill>}
                   {pond.responsible && <Pill tone="info" dot={false}>我负责</Pill>}
                   {cycle?.conflict && <Pill tone="warn">轮次需核对</Pill>}
                   {cycle && cycle.unreconciled_feeds > 0 && <Pill tone="neutral" dot={false}>{`${cycle.unreconciled_feeds} 笔喂料待核销`}</Pill>}
