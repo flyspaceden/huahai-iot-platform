@@ -1,0 +1,329 @@
+// 提醒设置：左边塘列表（开了几项、几人接收、探头问题），右边该塘提醒项 + 接收人 + 发送测试提醒；顶部“公司默认值”。
+// AlertPondSettings 也被塘详情抽屉的“提醒”页签单独使用（单塘模式）。
+import { useCallback, useEffect, useState } from 'react'
+import type { FarmClient } from '../api/farm'
+import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Toolbar, cx } from '../design'
+import { peopleApi, type Member } from '../peopleBoard/api'
+import { useFarmCompany } from '../pondBoard/useFarmCompany'
+import AlertDefaultsDialog from './AlertDefaultsDialog'
+import LevelEditor, { rowsFrom, validateRows, type LevelRow } from './LevelEditor'
+import {
+  alertError, alertsApi, channelLabels, errorCode, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
+} from './api'
+import './alerts.css'
+
+const sourceText = { RESPONSIBLE: '塘负责人', MANUAL: '手动添加', MANAGER: '公司负责人' } as const
+const sourceTone = { RESPONSIBLE: 'info', MANUAL: 'neutral', MANAGER: 'warn' } as const
+
+function channelSummary(r: Recipient) {
+  const c = r.channels
+  return [
+    `小程序还能收 ${c.miniapp_remaining} 条`,
+    c.oa_bound ? '服务号已绑定' : '服务号未绑定',
+    c.sms ? '短信可用' : '没有验证手机号',
+  ].join(' · ')
+}
+const unreachable = (r: Recipient) => r.channels.miniapp_remaining <= 0 && !r.channels.oa_bound && !r.channels.sms
+
+// ---------------------------------------------------------------- 接收人
+
+function RecipientsCard({ client, org, settings, canConfigure, onSaved }: {
+  client: FarmClient; org: string; settings: UnitAlertSettings; canConfigure: boolean; onSaved: (next: UnitAlertSettings) => void
+}) {
+  const [members, setMembers] = useState<Member[] | null>(null)
+  const [membersError, setMembersError] = useState('')
+  const [adding, setAdding] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!canConfigure) return
+    let alive = true
+    peopleApi.members(client, org)
+      .then(list => { if (alive) setMembers(list.filter(m => m.status === 'ACTIVE')) })
+      .catch(() => { if (alive) setMembersError('成员名单没有读取成功，暂时不能添加接收人。') })
+    return () => { alive = false }
+  }, [client, org, canConfigure])
+
+  const manual = settings.recipients.filter(r => r.source === 'MANUAL').map(r => r.user_id)
+  const listed = new Set(settings.recipients.map(r => r.user_id))
+  const candidates = (members ?? []).filter(m => !listed.has(m.user_id))
+
+  async function save(userIds: string[]) {
+    setBusy(true); setError('')
+    try {
+      const next = await alertsApi.saveRecipients(client, org, settings.unit_id, settings.recipients_version, userIds)
+      setAdding('')
+      onSaved(next)
+    } catch (reason) {
+      setError(alertError(reason, '接收人没有保存成功，请稍后再试。'))
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <Card title="接收人" headingLevel={3} description="塘负责人自动接收；可以再手动添加有这口塘查看权限的人。">
+      {settings.recipients_fallback && (
+        <p className="alert-callout" data-tone="warn">这口塘没有负责人，也没有手动添加的接收人，预警会通知公司负责人。</p>
+      )}
+      {settings.recipients.length === 0
+        ? <p className="alert-muted">没有人会收到这口塘的提醒。</p>
+        : (
+          <ul className="alert-people" aria-label="接收人">
+            {settings.recipients.map(r => (
+              <li key={r.user_id} className="alert-person">
+                <div className="alert-person__main">
+                  <span className="alert-person__name">{r.name || '未命名成员'}</span>
+                  <Pill tone={sourceTone[r.source]} dot={false}>{sourceText[r.source]}</Pill>
+                </div>
+                <p className="alert-person__channels">{channelSummary(r)}</p>
+                {unreachable(r) && <p className="alert-error">收不到任何提醒：请让他在小程序里授权提醒、绑定服务号或验证手机号。</p>}
+                {canConfigure && r.source === 'MANUAL' && (
+                  <div className="alert-person__actions">
+                    <Button size="sm" disabled={busy} onClick={() => void save(manual.filter(id => id !== r.user_id))}>移除</Button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      {canConfigure && (
+        <div className="alert-level-add">
+          {membersError
+            ? <p className="alert-muted">{membersError}</p>
+            : (
+              <>
+                <Select label="添加接收人" value={adding} placeholder={members ? (candidates.length ? '选择成员' : '没有可添加的成员') : '正在读取成员…'}
+                  disabled={!members || !candidates.length || busy} onChange={event => setAdding(event.target.value)}
+                  options={candidates.map(m => ({ value: m.user_id, label: m.display_name || m.applicant_name || '未命名成员' }))} />
+                <Button loading={busy} disabled={!adding} onClick={() => void save([...manual, adding])}>添加接收人</Button>
+              </>
+            )}
+        </div>
+      )}
+      {error && <p className="alert-error" role="alert">{error}</p>}
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------- 发送测试提醒
+
+const testTone: Record<TestStatus, 'ok' | 'crit' | 'warn' | 'neutral'> = { SENT: 'ok', FAILED: 'crit', SKIPPED: 'warn', NOT_CONFIGURED: 'neutral' }
+const testText: Record<TestStatus, string> = { SENT: '已送达', FAILED: '失败', SKIPPED: '没有发出', NOT_CONFIGURED: '未配置' }
+
+function myChannelText(c: MyChannels) {
+  return [
+    !c.miniapp.configured ? '小程序通知未配置' : c.miniapp.remaining == null ? '小程序' : `小程序还能收 ${c.miniapp.remaining} 条`,
+    !c.oa.configured ? '服务号未配置' : c.oa.bound ? '服务号已绑定' : '服务号未绑定',
+    !c.sms.configured ? '短信未配置' : c.sms.phone_verified ? '短信可用' : '没有验证手机号',
+  ].join(' · ')
+}
+
+export function TestSendCard({ client, org }: { client: FarmClient; org: string }) {
+  const [mine, setMine] = useState<MyChannels | null>(null)
+  const [result, setResult] = useState<TestSendResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    alertsApi.myChannels(client, org).then(value => { if (alive) setMine(value) }).catch(() => { /* 只是提示信息，读不到不影响发送 */ })
+    return () => { alive = false }
+  }, [client, org])
+
+  async function sendTest() {
+    setBusy(true); setError('')
+    try {
+      setResult(await alertsApi.testSend(client, org))
+      alertsApi.myChannels(client, org).then(setMine).catch(() => undefined)
+    } catch (reason) {
+      setError(alertError(reason, '测试提醒没有发出，请稍后再试。'))
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <Card title="发送测试提醒" headingLevel={3} description="只发给你自己：每个可用通道各发一条【测试】消息，看看能不能收到。"
+      actions={<Button variant="primary" loading={busy} onClick={() => void sendTest()}>发送测试提醒</Button>}>
+      {mine && <p className="alert-muted">你的通知方式：{myChannelText(mine)}</p>}
+      {error && <p className="alert-error" role="alert">{error}</p>}
+      {result && (
+        <ul className="alert-test-results" aria-label="测试结果" aria-live="polite">
+          {result.results.map(item => (
+            <li key={item.channel}>
+              <span className="alert-test-results__channel">{channelLabels[item.channel] ?? item.channel}</span>
+              <Pill tone={testTone[item.status] ?? 'neutral'}>{testText[item.status] ?? item.status}</Pill>
+              {item.reason && <span className="alert-test-results__reason">{item.reason}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {result?.replayed && <p className="alert-muted">这是刚才那次发送的结果（没有重复发送）。</p>}
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------- 单塘设置
+
+export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }: {
+  client: FarmClient; org: string; unitId: string; canConfigure: boolean; onSaved?: () => void
+}) {
+  const [settings, setSettings] = useState<UnitAlertSettings | null>(null)
+  const [rows, setRows] = useState<LevelRow[]>([])
+  const [loadError, setLoadError] = useState('')
+  const [errors, setErrors] = useState<Record<number, string>>({})
+  const [saveError, setSaveError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  const apply = useCallback((next: UnitAlertSettings) => {
+    setSettings(next)
+    setRows(rowsFrom(next.items))
+    setErrors({})
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    setSettings(null); setLoadError(''); setNotice(''); setSaveError('')
+    alertsApi.unitSettings(client, org, unitId)
+      .then(value => { if (alive) apply(value) })
+      .catch(reason => { if (alive) setLoadError(alertError(reason, '这口塘的提醒设置没有读取成功。')) })
+    return () => { alive = false }
+  }, [client, org, unitId, attempt, apply])
+
+  async function saveItems() {
+    if (!settings) return
+    setNotice(''); setSaveError('')
+    if (!rows.length) { setErrors({}); setSaveError('请至少保留一项提醒；不想收提醒时把开关关上即可。'); return }
+    const found = validateRows(rows)
+    setErrors(found)
+    if (Object.keys(found).length) { setSaveError('有提醒线没有填对，请按红字修改后再保存。'); return }
+    setSaving(true)
+    try {
+      apply(await alertsApi.saveItems(client, org, unitId, settings.version, rows.map(row => row.draft)))
+      setNotice('提醒项已保存，下一轮检查（约 30 秒内）按新设置判断。')
+      onSaved?.()
+    } catch (reason) {
+      setSaveError(alertError(reason, '提醒项没有保存成功，请稍后再试。'))
+      if (errorCode(reason) === 'VERSION_CONFLICT') setAttempt(n => n + 1)
+    } finally { setSaving(false) }
+  }
+
+  if (loadError) return <ErrorState title="没有读取成功" message={loadError} onRetry={() => setAttempt(n => n + 1)} compact />
+  if (!settings) return <Loading label="正在读取提醒设置…" compact />
+  return (
+    <div className="alert-pond-settings">
+      <Card title="提醒项" headingLevel={3}
+        description={canConfigure ? '数值越过预警线并持续设定的分钟数才提醒；越过严重线升级为严重（会发短信）。' : '你可以查看本塘的提醒设置；修改需要“提醒设置”权限。'}>
+        <LevelEditor mode="unit" rows={rows} errors={errors} metricOptions={settings.metric_options} readOnly={!canConfigure}
+          onChange={next => { setRows(next); setNotice('') }} />
+        {canConfigure && (
+          <div className="alert-save">
+            {saveError && <p className="alert-error" role="alert">{saveError}</p>}
+            {notice && <p className="alert-notice" role="status">{notice}</p>}
+            <Button variant="primary" loading={saving} onClick={() => void saveItems()}>保存提醒项</Button>
+          </div>
+        )}
+      </Card>
+      <RecipientsCard client={client} org={org} settings={settings} canConfigure={canConfigure}
+        onSaved={next => { setSettings(current => (current ? { ...current, recipients: next.recipients, recipients_fallback: next.recipients_fallback, recipients_version: next.recipients_version } : next)); onSaved?.() }} />
+      <TestSendCard client={client} org={org} />
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- 页面
+
+function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; selected: string; onSelect: (id: string) => void }) {
+  return (
+    <ul className="alert-pond-list" aria-label="塘列表">
+      {units.map(unit => (
+        <li key={unit.unit_id}>
+          <button type="button" className={cx('alert-pond-list__item', unit.unit_id === selected && 'is-active')} aria-current={unit.unit_id === selected ? 'true' : undefined}
+            onClick={() => onSelect(unit.unit_id)}>
+            <span className="alert-pond-list__name">{unit.name}</span>
+            {unit.station_name && <span className="alert-pond-list__meta">{unit.station_name}</span>}
+            <span className="alert-pond-list__meta">已开 {unit.enabled_count} 项 · {unit.recipient_count} 人接收</span>
+            {unit.problems.map(problem => <span key={problem} className="alert-pond-list__problem">{problem}</span>)}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export default function AlertSettings({ local = false }: { local?: boolean }) {
+  const { client, companies, org, error, choose, permissions } = useFarmCompany(local)
+  const [units, setUnits] = useState<SettingsUnit[] | null>(null)
+  const [listError, setListError] = useState('')
+  const [selected, setSelected] = useState('')
+  const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const canRead = permissions.has('iot.alerts.read')
+  const canConfigure = permissions.has('iot.alerts.configure')
+
+  useEffect(() => {
+    if (!org || !canRead) return
+    let alive = true
+    setListError('')
+    alertsApi.overview(client, org)
+      .then(value => {
+        if (!alive) return
+        setUnits(value.units)
+        setSelected(current => (value.units.some(u => u.unit_id === current) ? current : value.units[0]?.unit_id ?? ''))
+      })
+      .catch(reason => { if (alive) setListError(alertError(reason, '塘列表没有读取成功。')) })
+    return () => { alive = false }
+  }, [client, org, canRead, refresh])
+  useEffect(() => { setUnits(null); setSelected('') }, [org])
+
+  const current = units?.find(u => u.unit_id === selected)
+  return (
+    <section className="board alerts-page">
+      <PageHeader title="提醒设置" description="每口塘设置哪些指标要提醒、提醒线多少、提醒谁；新塘开启提醒时按公司默认值预填。"
+        actions={org && canConfigure ? <Button onClick={() => setDefaultsOpen(true)}>公司默认值</Button> : undefined} />
+      {companies && companies.length > 1 && (
+        <Toolbar label="筛选">
+          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
+            options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
+        </Toolbar>
+      )}
+      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {!companies && !error && <Loading label="正在读取公司…" />}
+      {companies && !companies.length && <EmptyState title="还没有加入任何公司" description="请在小程序里申请加入，或请公司负责人把你加进来。" />}
+      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司。" compact />}
+      {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
+      {org && canRead && (
+        listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />
+          : !units ? <Loading label="正在读取塘…" />
+            : !units.length ? <EmptyState title="还没有可以设置的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
+              : (
+                <div className="alert-settings">
+                  <PondList units={units} selected={selected} onSelect={setSelected} />
+                  <div className="alert-settings__panel">
+                    {/* 窄屏（≤1100）不放长长的塘列表，改成下拉选择，问题提示显示在下方 */}
+                    <div className="alert-settings__picker">
+                      <Select label="选择塘" value={selected} onChange={event => setSelected(event.target.value)}
+                        options={units.map(u => ({ value: u.unit_id, label: u.problems.length ? `${u.name}（${u.problems.length} 个问题）` : u.name }))} />
+                      {current && current.problems.length > 0 && (
+                        <ul className="alert-settings__problems" aria-label="本塘问题">
+                          {current.problems.map(problem => <li key={problem}>{problem}</li>)}
+                        </ul>
+                      )}
+                    </div>
+                    {current && (
+                      <h2 className="alert-settings__title">{current.name}</h2>
+                    )}
+                    {selected && (
+                      <AlertPondSettings key={selected} client={client} org={org} unitId={selected} canConfigure={canConfigure}
+                        onSaved={() => setRefresh(n => n + 1)} />
+                    )}
+                  </div>
+                </div>
+              )
+      )}
+      {defaultsOpen && org && (
+        <AlertDefaultsDialog client={client} org={org} onClose={() => setDefaultsOpen(false)} onSaved={() => setRefresh(n => n + 1)} />
+      )}
+    </section>
+  )
+}

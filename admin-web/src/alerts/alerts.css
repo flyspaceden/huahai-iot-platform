@@ -1,0 +1,172 @@
+/*
+ * 预警列表 / 预警详情抽屉 / 提醒设置（清透数据，方向 B）。
+ * 只用 tokens.css 变量与设计断点 1100 / 640；按钮、输入框、标签、弹层一律用 design 组件，这里不写元素级规则。
+ * 文字规则：状态 pill、按钮单行省略（组件负责）；塘名、指标、阈值、原因、备注等数据内容一律换行不裁切。
+ */
+.alerts-page > *, .alert-drawer > *, .alert-pond-settings > * { min-width: 0; }
+.alert-muted { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-error { margin: 0; color: var(--crit-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.alert-notice { margin: 0; color: var(--ok-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-callout {
+  display: grid; gap: var(--sp-4); min-width: 0; margin: 0; padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--r-6);
+  background: var(--warn-weak); color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere;
+}
+.alert-callout[data-tone="crit"] { border-left-color: var(--crit); background: var(--crit-weak); }
+.alert-callout > strong { color: var(--crit-ink); font-weight: var(--fw-semibold); }
+.alert-callout[data-tone="warn"] > strong { color: var(--warn-ink); }
+.alert-callout > p { margin: 0; color: var(--ink); font-size: var(--fs-13); }
+
+/* —— 列表 —— */
+.alert-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.alert-row {
+  /* 主信息 | 数值 | 状态 | 操作：每行数值、状态、按钮各自对齐 */
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) minmax(0, 13rem) 7.5rem; align-items: center; gap: var(--sp-8) var(--sp-16);
+  min-width: 0; padding: var(--sp-12) var(--sp-16);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-10);
+  box-shadow: inset 3px 0 0 var(--line-strong);
+}
+.alert-row[data-tone="crit"] { box-shadow: inset 3px 0 0 var(--crit); }
+.alert-row[data-tone="warn"] { box-shadow: inset 3px 0 0 var(--warn); }
+.alert-row[data-tone="ok"] { box-shadow: inset 3px 0 0 var(--ok); }
+.alert-row > * { min-width: 0; }
+.alert-row__main { display: grid; gap: 2px; }
+.alert-row__title { margin: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.alert-row__meta { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-row__value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-8); }
+.alert-row__num { color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: var(--lh-tight); white-space: nowrap; }
+.alert-row[data-tone="crit"] .alert-row__num { color: var(--crit-ink); }
+.alert-row__num--text { font-size: var(--fs-16); }
+.alert-row__unit { color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
+.alert-row__threshold { flex-basis: 100%; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-row__state { display: flex; }
+.alert-row__state > .ds-pill { max-width: 100%; }
+.alert-row__actions { display: flex; justify-content: flex-end; }
+.alert-row__actions > .ds-btn { width: 100%; }
+.alert-more { display: flex; justify-content: center; }
+
+/* —— 详情抽屉 —— */
+.alert-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-20); min-width: 0; }
+.alert-hero {
+  display: grid; gap: var(--sp-8); justify-items: start; min-width: 0; padding: var(--sp-16);
+  border: 1px solid var(--line); border-top: 3px solid var(--line-strong); border-radius: var(--r-10); background: var(--surface);
+  color: var(--ink);
+}
+.alert-hero[data-tone="crit"] { border-top-color: var(--crit); color: var(--crit); }
+.alert-hero[data-tone="warn"] { border-top-color: var(--warn); color: var(--warn); }
+.alert-hero[data-tone="ok"] { border-top-color: var(--ok); color: var(--ok); }
+.alert-hero > .ds-pill { max-width: 100%; }
+.alert-hero__num { display: flex; align-items: baseline; gap: var(--sp-8); margin: 0; color: var(--ink); font-size: var(--fs-40); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: var(--lh-tight); }
+.alert-hero[data-tone="crit"] .alert-hero__num { color: var(--crit-ink); }
+.alert-hero__num > small { color: var(--muted); font-size: var(--fs-16); font-weight: var(--fw-medium); }
+.alert-hero__why { margin: 0; color: var(--muted); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.alert-hero .alert-muted { color: var(--muted); }
+.alert-spark { display: block; width: 100%; height: calc(var(--sp-32) + var(--sp-40)); overflow: visible; }
+.alert-spark polyline { stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.alert-spark circle { fill: currentColor; }
+.alert-section { display: grid; gap: var(--sp-8); min-width: 0; }
+.alert-section__title { margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); }
+.alert-section__text { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.alert-claim { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-16); padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface-sunken); }
+.alert-claim > .alert-muted { flex: 1 1 16rem; }
+.alert-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; }
+.alert-form__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-8); }
+.alert-measures { min-width: 0; margin: 0; padding: 0; border: 0; }
+.alert-measures > legend { margin-bottom: var(--sp-8); padding: 0; color: var(--ink); font-size: var(--fs-13); font-weight: var(--fw-medium); }
+.alert-measures__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); gap: var(--sp-8) var(--sp-12); }
+.alert-photos { display: grid; gap: var(--sp-8); min-width: 0; }
+.alert-photos__list { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.alert-photos__list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); }
+.alert-photos__name { min-width: 0; font-size: var(--fs-13); overflow-wrap: anywhere; }
+
+/* 时间线：时间 | 内容；通知按波次合并成一行，可展开明细 */
+.alert-timeline { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.alert-timeline__item { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); align-items: baseline; gap: var(--sp-4) var(--sp-12); padding: var(--sp-8) 0; border-bottom: 1px solid var(--line); }
+.alert-timeline__item[data-tone="warn"] .alert-timeline__title { color: var(--warn-ink); }
+.alert-timeline__time { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.alert-timeline__body { display: grid; gap: var(--sp-4); justify-items: start; min-width: 0; }
+.alert-timeline__title { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.alert-timeline__item[data-kind="OPENED"] .alert-timeline__title,
+.alert-timeline__item[data-kind="ESCALATED"] .alert-timeline__title { color: var(--crit-ink); font-weight: var(--fw-semibold); }
+.alert-timeline__item[data-kind="RECOVERED"] .alert-timeline__title { color: var(--ok-ink); font-weight: var(--fw-semibold); }
+.alert-timeline__detail { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-timeline__wave { display: grid; gap: var(--sp-4); margin: 0; padding: var(--sp-8) var(--sp-12); list-style: none; justify-self: stretch; border-radius: var(--r-6); background: var(--surface-sunken); color: var(--ink); font-size: var(--fs-13); }
+.alert-timeline__wave > li { overflow-wrap: anywhere; }
+.alert-timeline__wave > li[data-failed="true"] { color: var(--crit-ink); }
+
+/* 人员（接收人 / 通知结果） */
+.alert-people { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.alert-person { display: grid; gap: var(--sp-4); min-width: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); }
+.alert-person__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); min-width: 0; }
+.alert-person__main > .ds-pill { flex-shrink: 0; max-width: 100%; }
+.alert-person__name { min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.alert-person__channels { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-person__actions { display: flex; justify-content: flex-end; }
+.alert-delivery, .alert-test-results { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.alert-delivery > li, .alert-test-results > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); min-width: 0; font-size: var(--fs-13); }
+.alert-delivery > li > .ds-pill, .alert-test-results > li > .ds-pill { flex-shrink: 0; max-width: 100%; }
+.alert-delivery__channel, .alert-test-results__channel { flex: 0 0 4rem; color: var(--ink); font-weight: var(--fw-medium); white-space: nowrap; }
+.alert-delivery__reason, .alert-test-results__reason { flex: 1 1 10rem; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+
+/* —— 提醒设置 —— */
+.alert-settings { display: grid; grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); align-items: start; gap: var(--sp-16); min-width: 0; }
+.alert-settings__panel { display: grid; gap: var(--sp-12); min-width: 0; }
+.alert-settings__title { margin: 0; color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.alert-pond-list { display: grid; gap: var(--sp-8); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.alerts-page .alert-pond-list__item {
+  /* 全局 button 规则带 justify-content:center，这里显式铺满、靠左 */
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-content: stretch; justify-items: start; gap: 2px;
+  width: 100%; min-width: 0; height: auto; margin: 0; padding: var(--sp-12);
+  border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); color: var(--ink);
+  font: inherit; text-align: left; white-space: normal; cursor: pointer;
+}
+.alerts-page .alert-pond-list__item:hover { background: var(--row-hover); }
+.alerts-page .alert-pond-list__item.is-active { border-color: var(--accent); background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
+.alerts-page .alert-pond-list__item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.alert-pond-list__name { min-width: 0; max-width: 100%; font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.alert-pond-list__meta { max-width: 100%; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-pond-list__problem { max-width: 100%; color: var(--warn-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-settings__picker { display: none; }
+.alert-settings__problems { display: grid; gap: var(--sp-4); margin: var(--sp-8) 0 0; padding: 0; list-style: none; color: var(--warn-ink); font-size: var(--fs-13); }
+.alert-settings__problems > li { overflow-wrap: anywhere; }
+.alert-pond-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); min-width: 0; }
+.alert-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-8) var(--sp-16); margin-top: var(--sp-12); }
+.alert-save > p { flex: 1 1 16rem; }
+
+/* 提醒线：一个指标一组 */
+.alert-levels { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; }
+.alert-level { display: grid; gap: var(--sp-8); min-width: 0; margin: 0; padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+.alert-level[data-off="true"] { background: var(--surface-sunken); }
+.alert-level__legend { float: left; width: 100%; margin: 0; padding: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.alert-level__legend + * { clear: both; }
+.alert-level__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-16); min-width: 0; }
+.alert-level__meta { display: flex; flex: 1 1 14rem; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-12); min-width: 0; color: var(--muted); font-size: var(--fs-13); }
+.alert-level__meta > .ds-pill { flex-shrink: 0; max-width: 100%; }
+.alert-level__reading { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.alert-level__toggles { display: flex; align-items: center; gap: var(--sp-8); }
+/* styles.css 在 ≤760 给所有按钮 min-height:48px（权重高于 .ds-switch），开关会被拉成竖椭圆；这里压回开关自身高度 */
+.alert-level__toggles .ds-switch { min-height: var(--sp-24); }
+.alert-level__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: var(--sp-8) var(--sp-12); min-width: 0; }
+.alert-level-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-8) var(--sp-12); min-width: 0; }
+.alert-level-add > .ds-field { flex: 1 1 14rem; min-width: 0; }
+
+@media (max-width: 1100px) {
+  .alert-row { grid-template-columns: minmax(0, 1fr) minmax(0, 13rem); }
+  .alert-row__state { justify-content: flex-start; }
+  .alert-row__actions { justify-content: flex-end; }
+  .alert-settings { grid-template-columns: minmax(0, 1fr); }
+  .alert-settings > .alert-pond-list { display: none; }
+  .alert-settings__picker { display: block; }
+}
+
+@media (max-width: 640px) {
+  /* 手机：三个计数并排一行，省掉说明文字，列表尽快出现在第一屏 */
+  .alerts-page .alert-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); }
+  .alerts-page .alert-kpis .ds-kpi { padding: var(--sp-8) var(--sp-12); }
+  .alerts-page .alert-kpis .ds-kpi__hint { display: none; }
+  .alert-row { grid-template-columns: minmax(0, 1fr); }
+  .alert-row__actions { justify-content: stretch; }
+  .alert-timeline__item { grid-template-columns: minmax(0, 1fr); }
+  .alert-form__actions > .ds-btn, .alert-save > .ds-btn { flex: 1 1 100%; }
+  .alert-hero__num { font-size: var(--fs-28); }
+}

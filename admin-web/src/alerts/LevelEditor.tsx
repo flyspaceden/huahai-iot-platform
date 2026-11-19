@@ -1,0 +1,100 @@
+// 提醒线编辑（塘提醒项与公司默认值共用）：每个指标一组 —— 开关、预警上下限、严重上下限、持续分钟。
+// 一组一个 fieldset（读屏名称 = 指标名），窄屏时字段自动换行；校验与后端 AlertLevels 一致。
+import { useState } from 'react'
+import { Button, IconButton, NumberField, Pill, Select, Switch } from '../design'
+import { LEVEL_KEYS, toDraft, validateLevels, valueText, type AlertItem, type LevelDraft, type MetricOption } from './api'
+import { shortTime } from '../pondBoard/time'
+
+export interface LevelRow { draft: LevelDraft; item: Pick<AlertItem, 'metric_code' | 'name' | 'unit'> & Partial<AlertItem> }
+
+const levelLabels: Record<(typeof LEVEL_KEYS)[number], string> = { warn_low: '预警下限', warn_high: '预警上限', crit_low: '严重下限', crit_high: '严重上限' }
+const probeTone = { OK: 'ok', UNBOUND: 'warn', NO_DATA: 'neutral' } as const
+const probeText = { OK: '探头正常', UNBOUND: '探头未绑定', NO_DATA: '暂无可用数据' } as const
+
+export function rowsFrom(items: AlertItem[]): LevelRow[] {
+  return items.map(item => ({ item, draft: toDraft(item) }))
+}
+
+/** 全部校验：返回 { 指标代码: 错误 }；空对象表示通过。 */
+export function validateRows(rows: LevelRow[]): Record<number, string> {
+  const errors: Record<number, string> = {}
+  for (const row of rows) {
+    const error = validateLevels(row.draft)
+    if (error) errors[row.draft.metric_code] = error
+  }
+  return errors
+}
+
+interface Props {
+  rows: LevelRow[]
+  onChange: (rows: LevelRow[]) => void
+  errors: Record<number, string>
+  metricOptions: MetricOption[]
+  /** 塘提醒项：有开关、可移除；公司默认值：没有开关、不能移除。 */
+  mode: 'unit' | 'defaults'
+  readOnly?: boolean
+}
+
+export default function LevelEditor({ rows, onChange, errors, metricOptions, mode, readOnly = false }: Props) {
+  const [adding, setAdding] = useState('')
+  const used = new Set(rows.map(row => row.draft.metric_code))
+  const addable = metricOptions.filter(option => !used.has(option.code))
+  const update = (code: number, patch: Partial<LevelDraft>) =>
+    onChange(rows.map(row => (row.draft.metric_code === code ? { ...row, draft: { ...row.draft, ...patch } } : row)))
+
+  function add() {
+    const option = metricOptions.find(o => String(o.code) === adding)
+    if (!option) return
+    onChange([...rows, {
+      item: { metric_code: option.code, name: option.name, unit: option.unit },
+      draft: { metric_code: option.code, enabled: true, warn_low: '', warn_high: '', crit_low: '', crit_high: '', sustain_minutes: '15' },
+    }])
+    setAdding('')
+  }
+
+  return (
+    <div className="alert-levels">
+      {rows.length === 0 && <p className="alert-muted">还没有提醒项，请在下方添加指标。</p>}
+      {rows.map(({ item, draft }) => {
+        const unit = item.unit ?? undefined
+        const error = errors[draft.metric_code]
+        return (
+          <fieldset key={draft.metric_code} className="alert-level" data-off={mode === 'unit' && !draft.enabled ? 'true' : undefined}>
+            <legend className="alert-level__legend">{item.name}</legend>
+            <div className="alert-level__head">
+              <span className="alert-level__meta">
+                {unit && <span>单位 {unit}</span>}
+                {item.probe_state && <Pill tone={probeTone[item.probe_state]}>{probeText[item.probe_state]}</Pill>}
+                {item.last_value != null && (
+                  <span className="alert-level__reading">最近 {valueText(item.last_value)}{unit ? ` ${unit}` : ''}{item.last_observed_at ? ` · ${shortTime(item.last_observed_at)}` : ''}</span>
+                )}
+              </span>
+              {mode === 'unit' && (
+                <span className="alert-level__toggles">
+                  <Switch label="开启" checked={draft.enabled} disabled={readOnly} onChange={checked => update(draft.metric_code, { enabled: checked })} />
+                  {!readOnly && <IconButton label={`移除${item.name}`} icon="×" size="sm" onClick={() => onChange(rows.filter(row => row.draft.metric_code !== draft.metric_code))} />}
+                </span>
+              )}
+            </div>
+            <div className="alert-level__fields">
+              {LEVEL_KEYS.map(key => (
+                <NumberField key={key} label={levelLabels[key]} unit={unit} value={draft[key]} disabled={readOnly}
+                  placeholder="不设" onChange={event => update(draft.metric_code, { [key]: event.target.value })} />
+              ))}
+              <NumberField label="持续（分钟）" inputMode="numeric" value={draft.sustain_minutes} disabled={readOnly}
+                onChange={event => update(draft.metric_code, { sustain_minutes: event.target.value })} />
+            </div>
+            {error && <p className="alert-error" role="alert">{item.name}：{error}</p>}
+          </fieldset>
+        )
+      })}
+      {!readOnly && addable.length > 0 && (
+        <div className="alert-level-add">
+          <Select label="添加指标" value={adding} placeholder="选择指标" onChange={event => setAdding(event.target.value)}
+            options={addable.map(option => ({ value: String(option.code), label: option.unit ? `${option.name}（${option.unit}）` : option.name }))} />
+          <Button disabled={!adding} onClick={add}>添加指标</Button>
+        </div>
+      )}
+    </div>
+  )
+}

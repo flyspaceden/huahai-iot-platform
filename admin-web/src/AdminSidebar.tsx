@@ -4,10 +4,11 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'farm' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
+  { group: '预警', entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
   { group: '组织与权限', entries: [['people', '人员'], ['organizations', '公司管理'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']] },
   { group: '基地设备', entries: [['devices', '设备中心'], ['stations', '基地'], ['gateway-onboarding', '新增网关接入']] },
   { group: '设备技术设置（运维）', entries: [['gateways', '网关'], ['mqtt', 'MQTT 接入'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['sensor-templates', '接入新传感器'], ['gateway-apps', '采集程序升级']] },
@@ -15,7 +16,7 @@ export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, s
   { group: '生产质量', entries: [['inspections', '检测档案'], ['approvals', '待审批']] },
   { group: 'AI 与控制', entries: [['advice', '建议审核']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
-  { group: '系统', entries: [['security', '安全告警'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
+  { group: '系统', entries: [['security', '系统安全事件'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
 ]
 
 
@@ -26,12 +27,14 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
   telemetry: '/telemetry/latest', ingress: '/ingest/messages', security: '/alerts', corrections: '/telemetry-corrections', protocol: '/metrics',
   health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', audit: '/audit-logs', permissions: '/function-permissions',
 }
+/** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
+export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'alerts', 'alert-settings']
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess) {
   if (!access?.route_permissions) return true
   if (page === 'permissions' && access.is_company_permission_owner && access.surface_mode === 'BACKEND_AND_SCREEN') return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
-  return page === 'farm' || page === 'ponds' || page === 'devices' || page === 'people' ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
+  return farmSidePages.includes(page) ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
 }
 
 export function initialAdminPage(search: string): AdminPage {
@@ -55,7 +58,8 @@ const shortLabels: Record<AdminPage, string> = {
   gateways: '网关', 'gateway-onboarding': '新增', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
   'sensor-templates': '接入', 'gateway-apps': '升级', ponds: '塘', devices: '设备', farm: '农事', inspections: '检测',
   approvals: '审批', advice: '建议',
-  telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '告警',
+  telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '安全',
+  alerts: '预警', 'alert-settings': '提醒',
   health: '健康', recovery: '恢复', audit: '审计',
 }
 // 窄屏（≤1100）不采用“固定展开”偏好：只保留窄栏 + 临时展开，避免固定的侧栏长期盖住正文。
@@ -72,7 +76,11 @@ function storedPinned() {
   try { return window.localStorage.getItem(pinnedKey) === 'true' } catch { return false }
 }
 
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[] }) {
+/** 菜单角标：例如 alerts = 进行中（无人认领）的预警数；0 或未知时不显示。 */
+export type AdminNavBadges = Partial<Record<AdminPage, number | null>>
+const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
+
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
   const access = useContext(PermissionContext)
   const [storedPin, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
   const compact = useSyncExternalStore(subscribeCompact, compactNow, () => false)
@@ -145,7 +153,9 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16" /><path d={pinned ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'} /></svg><span className="admin-nav-label">{pinned ? '收起导航' : '固定展开导航'}</span><span className="admin-nav-short" aria-hidden="true">{pinned ? '收起' : '展开'}</span>
       </button></div>
     <nav id={navId} aria-label="主导航">{ready && operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens" aria-label="基地大屏目录" title="基地大屏目录"><span className="admin-nav-short" aria-hidden="true">大屏</span><span className="admin-nav-label">基地大屏目录</span></a>}{groups.map(group => <section key={group.group}><p title={group.group}>{group.group}</p>{group.entries.map(([key, label]) => {
-      const content = <><span className="admin-nav-short" aria-hidden="true">{shortLabels[key]}</span><span className="admin-nav-label">{label}</span></>
-      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} key={key} onClick={event => { if (mobileOpen) closeMobile(false); else if (!pinned && event.detail > 0) collapsePreview(); onSelect(key) }}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key} onClick={() => setMobileOpen(false)}>{content}</a>
+      const badge = badges?.[key]
+      const named = badge ? `${label}（${badge} 条进行中）` : label
+      const content = <><span className="admin-nav-short" aria-hidden="true">{shortLabels[key]}</span><span className="admin-nav-label">{label}</span>{badge ? <span className="admin-nav-badge" aria-hidden="true">{badgeText(badge)}</span> : null}</>
+      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} key={key} onClick={event => { if (mobileOpen) closeMobile(false); else if (!pinned && event.detail > 0) collapsePreview(); onSelect(key) }}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key} onClick={() => setMobileOpen(false)}>{content}</a>
     })}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside></>
 }

@@ -45,12 +45,12 @@ export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityA
     { key: 'action', title: '操作', width: 120, render: a => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(a.id)}>查看告警</Button> },
   ]
   return <section className="sys-page">
-    <PageHeader title="安全告警" description="查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。" />
+    <PageHeader title="系统安全事件" description="查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。" />
     <Toolbar label="告警筛选" end={<span className="sys-count">{`当前已加载范围内 ${filtered.length} 条`}</span>}>
       <TextField label="搜索告警" type="search" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="内容、基地编号或严重程度" />
     </Toolbar>
     {notice && <p className="sys-notice" role="status">{notice}</p>}
-    <Table label="安全告警" columns={columns} rows={filtered.slice(currentPage * 15, currentPage * 15 + 15)} rowKey="id" emptyText="当前范围没有匹配告警。" />
+    <Table label="系统安全事件" columns={columns} rows={filtered.slice(currentPage * 15, currentPage * 15 + 15)} rowKey="id" emptyText="当前范围没有匹配告警。" />
     <div className="sys-pagination"><Button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</Button><span className="sys-count">{`第 ${currentPage + 1} / ${maxPage + 1} 页`}</span><Button disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>下一页</Button></div>
     {selected && alerts.some(a => a.id === selected) && <AlertDetail key={selected} id={selected} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
   </section>
