@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
+import { Button } from './design'
 
 type EnrollmentPhase = 'idle' | 'password' | 'secret' | 'confirm' | 'recovery'
 
@@ -63,11 +64,11 @@ export default function MfaEnrollment({ onCompleted }: { onCompleted: () => void
 
   return <section className="mfa-enrollment" aria-labelledby="mfa-enrollment-title">
     <div className="section-heading"><div><p>账户安全</p><h2 id="mfa-enrollment-title">设置双重验证</h2></div><span>不会显示或保存旧密钥</span></div>
-    {phase === 'idle' && <><p className="empty-copy">为当前账户绑定身份验证器。设置前需要重新输入当前密码。</p><button className="primary" onClick={() => { setMessage(''); setPhase('password') }}>开始设置</button></>}
-    {phase === 'password' && <form onSubmit={start} className="mfa-form"><label>当前密码<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><button className="primary" type="submit">重新验证并继续</button></form>}
-    {phase === 'secret' && <div className="mfa-secret"><p>请在身份验证器中添加账户。密钥只在当前设置流程中显示一次，不能发送给他人。</p><div className="mfa-secret-row"><span>密钥</span><code>{secret}</code><button className="secondary" onClick={() => secret && void copy(secret, '密钥')}>复制密钥</button></div><label>身份验证器设置链接<textarea readOnly value={otpauthUri ?? ''} /></label><button className="secondary" onClick={() => otpauthUri && void copy(otpauthUri, 'URI')}>复制设置链接</button><button className="primary" onClick={() => setPhase('confirm')}>我已添加，验证设备</button></div>}
-    {phase === 'confirm' && <form onSubmit={confirm} className="mfa-form"><label>身份验证器 6 位验证码<input inputMode="numeric" maxLength={6} autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary" type="submit">确认双重验证</button></form>}
-    {phase === 'recovery' && <div className="mfa-recovery"><p>请立即把以下 8 个恢复码保存到受控密码管理器。它们只显示一次，服务端只保存哈希。</p><ol>{recoveryCodes.map((recoveryCode) => <li key={recoveryCode}><code>{recoveryCode}</code></li>)}</ol><button className="secondary" onClick={() => void copy(recoveryCodes.join('\n'), '恢复码')}>复制 8 个恢复码</button><label className="confirm-line"><input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} />我已安全保存全部恢复码</label><button className="primary" onClick={finish}>已保存并重新登录</button></div>}
+    {phase === 'idle' && <><p className="empty-copy">为当前账户绑定身份验证器。设置前需要重新输入当前密码。</p><Button variant="primary" onClick={() => { setMessage(''); setPhase('password') }}>开始设置</Button></>}
+    {phase === 'password' && <form onSubmit={start} className="mfa-form"><label>当前密码<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><Button variant="primary" type="submit">重新验证并继续</Button></form>}
+    {phase === 'secret' && <div className="mfa-secret"><p>请在身份验证器中添加账户。密钥只在当前设置流程中显示一次，不能发送给他人。</p><div className="mfa-secret-row"><span>密钥</span><code>{secret}</code><Button onClick={() => secret && void copy(secret, '密钥')}>复制密钥</Button></div><label>身份验证器设置链接<textarea readOnly value={otpauthUri ?? ''} /></label><Button onClick={() => otpauthUri && void copy(otpauthUri, 'URI')}>复制设置链接</Button><Button variant="primary" onClick={() => setPhase('confirm')}>我已添加，验证设备</Button></div>}
+    {phase === 'confirm' && <form onSubmit={confirm} className="mfa-form"><label>身份验证器 6 位验证码<input inputMode="numeric" maxLength={6} autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} /></label><Button variant="primary" type="submit">确认双重验证</Button></form>}
+    {phase === 'recovery' && <div className="mfa-recovery"><p>请立即把以下 8 个恢复码保存到受控密码管理器。它们只显示一次，服务端只保存哈希。</p><ol>{recoveryCodes.map((recoveryCode) => <li key={recoveryCode}><code>{recoveryCode}</code></li>)}</ol><Button onClick={() => void copy(recoveryCodes.join('\n'), '恢复码')}>复制 8 个恢复码</Button><label className="confirm-line"><input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} />我已安全保存全部恢复码</label><Button variant="primary" onClick={finish}>已保存并重新登录</Button></div>}
     {message && <p className="form-error" role="status">{message}</p>}
   </section>
 }

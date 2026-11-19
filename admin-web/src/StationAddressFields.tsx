@@ -1,4 +1,5 @@
 import regions from './data/china-regions.json'
+import { Button } from './design'
 
 type Region = { code: string; name: string; children?: Region[] }
 export type Address = { province?: string; city?: string; district?: string; address_detail?: string }
@@ -28,7 +29,7 @@ export default function StationAddressFields({ value, onChange, required = false
   const update = (field: 'province' | 'city' | 'district', text: string) => onChange({ ...value, [field]: text, ...(field === 'province' ? { city: '', district: '' } : field === 'city' ? { district: '' } : {}) })
   const options = { province: provinceChoices, city: cityChoices(value.province ?? ''), district: districtChoices(value.province ?? '', value.city ?? '') }
   return <div className="station-address-fields">
-    <div className="station-address-head"><h3>基地地址</h3><button className="text-button" type="button" onClick={() => onManualChange(!manual)}>{manual ? '返回省市区选项' : '选项里没有？手动补充'}</button></div>
+    <div className="station-address-head"><h3>基地地址</h3><Button variant="text" type="button" onClick={() => onManualChange(!manual)}>{manual ? '返回省市区选项' : '选项里没有？手动补充'}</Button></div>
     <div className="mutation-grid">{(['province', 'city', 'district'] as const).map(field => <label key={field}>{labels[field]}{required && ' *'}
       {manual ? <input aria-label={labels[field]} maxLength={64} required={required} value={value[field] ?? ''} onChange={e => update(field, e.target.value)} /> : <select aria-label={labels[field]} required={required} value={value[field] ?? ''} disabled={field === 'city' && !value.province || field === 'district' && !value.city} onChange={e => update(field, e.target.value)}>
         <option value="">请选择</option>{value[field] && !options[field].some(r => r.name === value[field]) && <option value={value[field]}>{value[field]}（已保存）</option>}{options[field].map(r => <option key={r.code} value={r.name}>{r.name}</option>)}

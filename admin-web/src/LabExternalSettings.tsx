@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
+import { Button } from './design'
 
 type Settings = { enabled: boolean; version: number; can_configure: boolean; availability: 'AVAILABLE' | 'UNAVAILABLE' | 'UNKNOWN'; can_enable?: boolean; can_disable?: boolean }
 type Pending = { body: { client_command_id: string; expected_version: number; enabled: boolean }; conflict: boolean }
@@ -116,8 +117,8 @@ export default function LabExternalSettings({ client, company, userId, onPending
     {settings?.can_disable === true && settings.availability !== 'AVAILABLE' && <p className="quality-warning" role="status">识别服务暂不可用，未发送的资料继续等待。</p>}
     {savingTarget !== null && <p role="status">{savingTarget ? '正在开启…' : '正在关闭，等待当前识别结束…'}</p>}
     {loading && <p role="status">正在读取设置…</p>}{message && <p role="alert" className="quality-warning">{message}</p>}{storageError && <p role="alert" className="quality-warning">{storageError}</p>}
-    {pending && <div className="quality-actions"><span>{pending.conflict ? '本次设置与最新版本冲突' : '本次操作待核对'}</span>{!pending.conflict && <button className="secondary" type="button" disabled={busy || loading || sessionEnded || denied || !settings?.can_configure || Boolean(storageError)} onClick={() => { void checkReceipt() }}>核对原操作结果</button>}{receiptMissing && !pending.conflict && <button className="primary" type="button" disabled={busy || loading || sessionEnded || denied || Boolean(storageError)} onClick={() => { void change(pending.body.enabled, pending) }}>继续本次设置</button>}{pending.conflict && <button className="secondary" type="button" disabled={busy || loading || sessionEnded || denied || Boolean(storageError)} onClick={archiveConflict}>保留记录并重新设置</button>}</div>}
-    {settings && !pending && <div className="quality-actions"><button className="primary" type="button" disabled={busy || loading || denied || sessionEnded || Boolean(storageError) || (settings.enabled ? settings.can_disable : settings.can_enable) !== true} onClick={() => { void change(!settings.enabled) }}>{settings.enabled ? '关闭图片识别' : '开启图片识别'}</button></div>}
-    {!settings && !loading && !sessionEnded && <button className="secondary" type="button" onClick={() => { void read() }}>{denied ? '重新读取权限' : '重新读取设置'}</button>}
+    {pending && <div className="quality-actions"><span>{pending.conflict ? '本次设置与最新版本冲突' : '本次操作待核对'}</span>{!pending.conflict && <Button type="button" disabled={busy || loading || sessionEnded || denied || !settings?.can_configure || Boolean(storageError)} onClick={() => { void checkReceipt() }}>核对原操作结果</Button>}{receiptMissing && !pending.conflict && <Button variant="primary" type="button" disabled={busy || loading || sessionEnded || denied || Boolean(storageError)} onClick={() => { void change(pending.body.enabled, pending) }}>继续本次设置</Button>}{pending.conflict && <Button type="button" disabled={busy || loading || sessionEnded || denied || Boolean(storageError)} onClick={archiveConflict}>保留记录并重新设置</Button>}</div>}
+    {settings && !pending && <div className="quality-actions"><Button variant="primary" type="button" disabled={busy || loading || denied || sessionEnded || Boolean(storageError) || (settings.enabled ? settings.can_disable : settings.can_enable) !== true} onClick={() => { void change(!settings.enabled) }}>{settings.enabled ? '关闭图片识别' : '开启图片识别'}</Button></div>}
+    {!settings && !loading && !sessionEnded && <Button type="button" onClick={() => { void read() }}>{denied ? '重新读取权限' : '重新读取设置'}</Button>}
   </section>
 }

@@ -3,6 +3,7 @@ import { usePondApi } from './AdminPondContext'
 import { useEffect, useState } from 'react'
 import { AssetDialog } from './AssetWorkspace'
 import type { ProtocolMetric } from './types'
+import { Button } from './design'
 
 type RecordRow = { event_id: string; channel_id: string; metric_code: number; point_id: string; value: number; unit: string; observed_at_ms: number; config_revision: number; binding_revision: number; quality: string; source_type: string }
 const qualityText:Record<string,string>={GOOD:'正常',SUSPECT:'待核实',BAD:'异常',UNVERIFIED:'未核验'}
@@ -37,7 +38,7 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
     <p className="boundary-note">按浏览器本地时区查询；配置改变不会重新解释旧数值。最多显示区间内最新1000条，达到上限请缩小区间或选择单通道。</p>
     <fieldset className="collection-fields" disabled={busy}><label>历史开始时间<input type="datetime-local" value={start} onChange={e => setStart(e.target.value)} /></label><label>历史结束时间<input type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} /></label>
       <label>历史通道<select value={selected} onChange={e => setSelected(e.target.value)}><option value="">全部通道（含已停用）</option>{channelId && !known[channelId] && <option value={channelId}>当前选中通道</option>}{Object.values(known).map(row => <option key={row.channel_id} value={row.channel_id}>{pointName(row.point_id)} · {metricName(row.metric_code)} · {row.channel_id.slice(-6)}</option>)}</select></label>
-      <button className="secondary" onClick={() => setQuery({ start, end, channel: selected, revision: query.revision + 1 })}>查询历史</button>
+      <Button onClick={() => setQuery({ start, end, channel: selected, revision: query.revision + 1 })}>查询历史</Button>
     </fieldset>
     {busy && <p role="status">正在读取历史…</p>}{error && <p role="alert" className="form-error">{error}</p>}
     {!busy && !error && <p>本次显示 {rows.length} 条{rows.length === 1000 ? '，已达到展示上限' : ''}。</p>}

@@ -3,6 +3,7 @@ import { usePondApi } from './AdminPondContext'
 import { AssetDialog } from './AssetWorkspace'
 import { fileBase64 } from './SensorDocumentUploader'
 import { timeZoneLabel } from './timeZoneLabel'
+import { Button } from './design'
 
 export type CalibrationTarget = { gatewayId: string; channelId: string; title: string }
 type Entry = {
@@ -89,9 +90,9 @@ export function ChannelCalibrationDialog({ target, canWrite, onClose, onSaved }:
     {loading && <p role="status">正在读取…</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    <div className="page-actions"><strong>{context ? channelCalibrationStates[context.state] || '状态待核对' : '状态待核对'}</strong><button type="button" className="secondary" disabled={loading || busy || uncertain} onClick={() => setRefresh(value => value + 1)}>刷新记录</button></div>
+    <div className="page-actions"><strong>{context ? channelCalibrationStates[context.state] || '状态待核对' : '状态待核对'}</strong><Button type="button" disabled={loading || busy || uncertain} onClick={() => setRefresh(value => value + 1)}>刷新记录</Button></div>
     {context?.state === 'REJECTED' && <p className="boundary-note">最近一次校准未通过，请检查探头。数据异常会单独提醒。</p>}
-    {notice && canWrite && <button type="button" className="secondary" onClick={() => { setNotice(''); setOutcome(''); setPerformedAt(''); setDueAt(''); setNoExpiry(false); setOperator(''); setNotes(''); setFile(null) }}>登记新记录</button>}
+    {notice && canWrite && <Button type="button" onClick={() => { setNotice(''); setOutcome(''); setPerformedAt(''); setDueAt(''); setNoExpiry(false); setOperator(''); setNotes(''); setFile(null) }}>登记新记录</Button>}
     {canWrite && context && !notice && <form onSubmit={save}><fieldset className="asset-fields" disabled={busy || uncertain || loading}>
       <div className="mutation-grid">
         <label>资料来源<select value={source} onChange={e => setSource(e.target.value)}>{Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
@@ -104,7 +105,7 @@ export function ChannelCalibrationDialog({ target, canWrite, onClose, onSaved }:
       <label>结果说明<textarea required maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} placeholder="填写原件结论或现场校准结果" /></label>
       <label>原件（选填）<input type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
       <p className="help">时间按{timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}填写</p>
-    </fieldset><button className="primary" type="submit" disabled={busy || loading}>{busy ? '正在保存…' : uncertain ? '继续本次保存' : '保存并生效'}</button></form>}
+    </fieldset><Button variant="primary" type="submit" disabled={busy || loading}>{busy ? '正在保存…' : uncertain ? '继续本次保存' : '保存并生效'}</Button></form>}
     {context && <details className="farm-audit"><summary>历史记录（{context.items.length}{context.has_more ? '+' : ''}）</summary>{context.items.map(entry =>
       <article className="item" key={entry.calibration_id}><strong>第{entry.version}版 · {entry.outcome === 'PASS' ? '通过' : '未通过'}</strong><p>{sources[entry.source_type]} · {entry.performed_by}</p><p>{date(entry.performed_at)} · {entry.due_at ? '有效至 ' + date(entry.due_at) : '有效期未注明'}</p><p>{entry.notes}</p>
         {entry.has_evidence && <a href={'/api/iot/admin/v1' + path + '/' + entry.calibration_id + '/evidence?unit_id=' + encodeURIComponent(api.context!.unit!.unit_id) + (canWrite ? '&editing=true' : '')} download>下载原件</a>}

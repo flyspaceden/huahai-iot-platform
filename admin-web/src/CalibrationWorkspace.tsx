@@ -8,6 +8,7 @@ import { adminPageHref } from './AdminSidebar'
 import { fileBase64 } from './SensorDocumentUploader'
 import type { Sensor } from './types'
 import './asset-workspace.css'
+import { Button } from './design'
 
 type Calibration = {
   calibration_id: string; version_label: string; calibrated_by: string; calibrated_at: string;
@@ -138,7 +139,7 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
   return <section className="asset-workspace">
     <h2>{sensor.metric}标定资料</h2><span className="asset-code"><Identifier value={String(sensor.code??'—')}/></span>
     {history.length === 50 && <p>显示最近读取的 50 条标定记录。</p>}
-    <button className="secondary" disabled={loading} onClick={() => { setReload(n => n + 1); onRefresh() }}>刷新标定历史</button>
+    <Button disabled={loading} onClick={() => { setReload(n => n + 1); onRefresh() }}>刷新标定历史</Button>
     {loading && <p role="status">正在读取历史…</p>}{historyError && <p role="alert">{historyError}</p>}
     {!loading && !historyError && !history.length && <p>当前未读取到标定记录。</p>}
     <div className="table-frame"><table><thead><tr><th>版本</th><th>实际标定人员</th><th>标定时间</th><th>有效期</th><th>用途与质量</th><th>原始参数</th></tr></thead><tbody>{history.map(row => <tr key={row.calibration_id}><td>{row.version_label}</td><td>{row.calibrated_by}</td><td>{dateText(row.calibrated_at)}</td><td>{dateText(row.valid_from)} 至 {dateText(row.due_at)}</td><td>{purposes[row.calibration_purpose] ?? '用途待核验'}；{quality[row.quality_status] ?? '质量待核验'}{row.revoked_at ? '（已撤销）' : ''}<p>来源：{sources[row.source_type ?? ''] ?? '未记录'}</p></td><td>{Object.entries(row.parameters ?? {}).filter(([key]) => !['v2_binding', 'calibration_archive'].includes(key)).map(([key, value]) => <p key={key}>{key}：{displayValue(value)}</p>)}</td></tr>)}</tbody></table></div>
@@ -152,12 +153,12 @@ function CalibrationContent({ sensor, roles, onRefresh }: { sensor: Sensor; role
       <div className="mutation-grid"><label>实际标定人员<input required maxLength={256} value={operator} onChange={e => setOperator(e.target.value)} /></label>{!bound && <label>标定用途<select value={purpose} onChange={e => setPurpose(e.target.value)}>{Object.entries(purposes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}<label>实际标定时间<input required type="datetime-local" value={calibratedAt} onChange={e => setCalibratedAt(e.target.value)} /></label><label>生效时间<input required type="datetime-local" value={validFrom} onChange={e => setValidFrom(e.target.value)} /></label><label>{bound ? '到期时间' : '到期时间（选填）'}<input required={bound} type="datetime-local" value={dueAt} onChange={e => setDueAt(e.target.value)} /></label>{!bound && <label>材料质量状态<select value={status} onChange={e => setStatus(e.target.value)}><option value="UNVERIFIED">未验证</option><option value="REJECTED">已拒绝</option></select></label>}</div>
       <p>使用电脑时区：{timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}。</p>
       <p>标定参数按原件填写。</p>
-      {parameters.map((row, i) => <div className="mutation-grid" key={i}><label>参数名称 {i + 1}<input maxLength={128} value={row.key} onChange={e => updateParameter(i, { key: e.target.value })} /></label><label>参数类型 {i + 1}<select value={row.type} onChange={e => updateParameter(i, { type: e.target.value as Parameter['type'], value: '' })}><option value="number">数值</option><option value="string">文本</option><option value="boolean">是或否</option></select></label><label>参数值 {i + 1}{row.type === 'boolean' ? <select value={row.value} onChange={e => updateParameter(i, { value: e.target.value })}><option value="">请选择</option><option value="true">是</option><option value="false">否</option></select> : <input maxLength={512} value={row.value} onChange={e => updateParameter(i, { value: e.target.value })} />}</label><button className="secondary" type="button" onClick={() => { setChecked(false); setParameters(rows => rows.filter((_, n) => n !== i)) }}>删除参数 {i + 1}</button></div>)}
-      <button className="secondary" type="button" disabled={parameters.length >= 30} onClick={() => { setChecked(false); setParameters(rows => [...rows, { key: '', type: 'number', value: '' }]) }}>添加参数</button>
+      {parameters.map((row, i) => <div className="mutation-grid" key={i}><label>参数名称 {i + 1}<input maxLength={128} value={row.key} onChange={e => updateParameter(i, { key: e.target.value })} /></label><label>参数类型 {i + 1}<select value={row.type} onChange={e => updateParameter(i, { type: e.target.value as Parameter['type'], value: '' })}><option value="number">数值</option><option value="string">文本</option><option value="boolean">是或否</option></select></label><label>参数值 {i + 1}{row.type === 'boolean' ? <select value={row.value} onChange={e => updateParameter(i, { value: e.target.value })}><option value="">请选择</option><option value="true">是</option><option value="false">否</option></select> : <input maxLength={512} value={row.value} onChange={e => updateParameter(i, { value: e.target.value })} />}</label><Button type="button" onClick={() => { setChecked(false); setParameters(rows => rows.filter((_, n) => n !== i)) }}>删除参数 {i + 1}</Button></div>)}
+      <Button type="button" disabled={parameters.length >= 30} onClick={() => { setChecked(false); setParameters(rows => [...rows, { key: '', type: 'number', value: '' }]) }}>添加参数</Button>
       {error && <p role="alert">{error}</p>}{checked && <p role="status">资料格式核对通过，仅当前页面草稿；尚未验证材料真实性、归档或提交审批。</p>}
       <div className="drawer-actions">{bound
-        ? <button className="primary" type="submit">{busy ? '正在保存…' : '保存标定草稿'}</button>
-        : <button className="secondary" type="submit">核对资料格式</button>}</div>
+        ? <Button variant="primary" type="submit">{busy ? '正在保存…' : '保存标定草稿'}</Button>
+        : <Button type="submit">核对资料格式</Button>}</div>
       </fieldset>
       {created && <p role="status">标定草稿与原件已保存。 <a href={adminPageHref('approvals', pondApi.context?.station?.id)}>前往审批提交</a></p>}
     </form>}
