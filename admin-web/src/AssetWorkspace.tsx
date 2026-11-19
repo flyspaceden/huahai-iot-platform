@@ -7,6 +7,7 @@ import { useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
+import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import './asset-workspace.css'
 import { Button, PageHeader, Select, Table, TextField, Toolbar, type TableColumn } from './design'
 import StationAddressFields, {type Address} from './StationAddressFields'
@@ -60,7 +61,9 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const readOnlyArchive = managed && kind === 'sensors'
   const canManage = (!managed||pond?.canWrite===true) && adminApi.mode === 'api' && permission(`/${kind}/object`, 'PATCH', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
   const companyUnavailable=kind==='stations'&&Boolean(companyFilter)&&!data.organizations.some(row=>row.id===companyFilter)
-  const canCreate = !companyUnavailable && (!managed||!!createAction) && !historical && adminApi.mode === 'api' && permission(`/${kind}`, 'POST', canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))))
+  // 公司筛选：外壳按合并权限放行，这家公司没有基地查看权限时只在下方提示，筛选（“查看全部授权基地”）仍可用
+  const companyDenied=kind==='stations'&&Boolean(companyFilter)&&!companyUnavailable&&!roles.includes('PLATFORM_SUPER_ADMIN')&&Boolean(structureAccess?.route_permissions)&&!operationAllowed(companyFunctionAccess(structureAccess,companyFilter),'/stations')
+  const canCreate = !companyUnavailable && !companyDenied && (!managed||!!createAction) && !historical && adminApi.mode === 'api' && permission(`/${kind}`, 'POST', canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))))
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
   const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ remote:s.remoteMonitoring, key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), address_detail: value(s.addressDetail), latitude: value(s.latitude), longitude: value(s.longitude) },
@@ -72,7 +75,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     values: { station_id: value(data.stations.find(s => s.code === b.stationCode)?.id), commodity: b.species, planned_started_at: localDate(b.startedAt) }, cells: [stationName(b.stationCode), speciesNames.get(b.species) ?? b.species, b.status, sources[b.source] ?? '来源待补充'] }))
   const company=kind==='stations'&&companyFilter?data.organizations.find(row=>row.id===companyFilter):undefined
   const companyData=company?{...data,organizations:[company],stations:data.stations.filter(row=>row.organizationId===company.id)}:data
-  const filtered = items.filter(i => !companyUnavailable&&(!company||i.values.organization_id===company.id)&&(Boolean(company)||allStations || !currentStationCode || i.stationCode === currentStationCode) && `${i.label} ${i.key} ${i.cells.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
+  const filtered = items.filter(i => !companyUnavailable&&!companyDenied&&(!company||i.values.organization_id===company.id)&&(Boolean(company)||allStations || !currentStationCode || i.stationCode === currentStationCode) && `${i.label} ${i.key} ${i.cells.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
   const shownPage = Math.min(page, maxPage)
   useEffect(() => { setEditing(null); setAdvanced(null); setQuery(''); setPage(0); setNotice('') }, [currentStationCode, kind, organizationId, pond?.scopeKey])
@@ -95,6 +98,7 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     <PageHeader title={historical ? '旧版传感器档案' : labels[kind]} description={historical ? '保留旧版建档记录。档案状态与当前通用采集配置分别记录。' : '选择名称办理业务，内部编号由系统关联。档案启用不代表设备已经在线。'} actions={canCreate && <Button variant="primary" onClick={() => { setNotice(''); if(createAction)createAction();else setEditing('new') }}>新建{labels[kind]}</Button>} />
     <Toolbar end={<span className="asset-count">当前已加载 {filtered.length} 条</span>}>{(company||companyUnavailable)&&<div className="asset-company"><span title={company?.name??'公司资料未读取'}>{company?.name??'公司资料未读取'}</span><Button variant="text" onClick={()=>{setCompanyFilter(undefined);onCompanyClear?.();setAllStations(true);setPage(0);const url=new URL(window.location.href);url.searchParams.delete('company_id');window.history.replaceState(window.history.state,'',url.pathname+url.search)}}>查看全部授权基地</Button></div>}<TextField label={`搜索${labels[kind]}`} value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /><Select label="查看范围" disabled={managed||Boolean(company)||companyUnavailable} value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }} options={[{ value: 'current', label: company?'本公司基地':'当前基地' }, { value: 'all', label: '全部授权基地' }]} /></Toolbar>
     {companyUnavailable&&<p role="alert">当前公司未加载或访问范围已变化，请重新选择公司。</p>}
+    {companyDenied&&<p role="alert">你在“{company?.name ?? '这家公司'}”没有查看基地的权限。可点“查看全部授权基地”查看其他公司的基地，或联系这家公司的负责人开通。</p>}
     {notice && <p role="status" className="success-copy">{notice}</p>}
     <Table columns={columns} rows={pageRows} rowKey="key" emptyText={`当前范围没有匹配的${labels[kind]}。可以调整筛选；有权限的人员可新建档案。`} />
     <div className="asset-pagination"><Button disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</Button><span>第 {shownPage + 1} / {maxPage + 1} 页</span><Button disabled={shownPage === maxPage} onClick={() => setPage(shownPage + 1)}>下一页</Button></div>

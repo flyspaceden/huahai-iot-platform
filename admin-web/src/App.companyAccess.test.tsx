@@ -16,7 +16,7 @@ vi.mock('./api', () => ({ adminApi }))
 
 const orgX = '20000000-0000-4000-8000-0000000000aa', orgY = '20000000-0000-4000-8000-0000000000bb'
 const sX = '10000000-0000-4000-8000-0000000000a1'
-const routes = ['/inspections', '/alerts'].map(path => ({ path: '/api/iot/admin/v1' + path, method: 'GET', permission_code: 'p' + path, surface: 'BACKEND' }))
+const routes = ['/inspections', '/alerts', '/stations'].map(path => ({ path: '/api/iot/admin/v1' + path, method: 'GET', permission_code: 'p' + path, surface: 'BACKEND' }))
 // X 公司：后台 + 检测档案；Y 公司：只开大屏（没有后台页面权限）
 const user: AuthenticatedUser = { userId: 'u', displayName: '两家公司成员', roles: ['ORG_ADMIN'], functionAccess: {
   surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...routes.map(r => r.permission_code)], route_permissions: routes,
@@ -24,7 +24,7 @@ const user: AuthenticatedUser = { userId: 'u', displayName: '两家公司成员'
     { organization_id: orgX, surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...routes.map(r => r.permission_code)], version: 1, is_company_permission_owner: false },
     { organization_id: orgY, surface_mode: 'SCREEN_ONLY', effective_permissions: ['surface.screen.access'], version: 1, is_company_permission_owner: false },
   ] } }
-const snapshot = { organizations: [{ id: orgX, name: '甲水产', status: 'ACTIVE', source: 'DEVICE' }], stations: [{ id: sX, organizationId: orgX, code: 'SX', name: '甲基地', organization: '甲水产', status: 'ACTIVE', source: 'DEVICE', freshness: '', gatewayCount: 1, sensorCount: 1 }],
+const snapshot = { organizations: [{ id: orgX, name: '甲水产', status: 'ACTIVE', source: 'DEVICE' }, { id: orgY, name: '乙渔业', status: 'ACTIVE', source: 'DEVICE' }], stations: [{ id: sX, organizationId: orgX, code: 'SX', name: '甲基地', organization: '甲水产', status: 'ACTIVE', source: 'DEVICE', freshness: '', gatewayCount: 1, sensorCount: 1 }],
   gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [],
   moduleAvailability: { gateways: true, sensors: true, approvals: true, advice: true, feeding: true, audit: true, identity: false, batches: true, inspections: true, telemetry: true, ingress: false, security: true, corrections: true, protocol: true, health: true, recovery: true } } as unknown as AdminSnapshot
 
@@ -71,4 +71,32 @@ it('SPA 内进入预警列表：行为与直达一致，选中没有权限的公
   await screen.findByRole('heading', { name: '检测档案' })
   fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' }))
   await switchBackAndForth()
+})
+
+async function stationsFilterUsable() {
+  expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
+  // 乙公司没有基地查看权限：提示在页面里，筛选与“查看全部授权基地”仍可用，侧栏入口还在
+  expect(await screen.findByText(/你在“乙渔业”没有查看基地的权限/)).toBeInTheDocument()
+  expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '基地' })).toBeInTheDocument()
+  const body = () => document.querySelector('main table tbody')
+  expect(body()).not.toHaveTextContent('甲基地')
+  fireEvent.click(screen.getByRole('button', { name: '查看全部授权基地' }))
+  await waitFor(() => expect(body()).toHaveTextContent('甲基地'))
+  expect(screen.queryByText(/没有查看基地的权限/)).not.toBeInTheDocument()
+  expect(new URLSearchParams(window.location.search).get('company_id')).toBeNull()
+}
+
+it('直达 基地?company_id=无权限公司：页面内提示，公司筛选可清除', async () => {
+  window.history.replaceState(null, '', `/?workspace=stations&company_id=${orgY}`)
+  render(<App />)
+  await stationsFilterUsable()
+})
+
+it('从公司级页面带着 company_id 切到 基地：与直达一致，可清除筛选', async () => {
+  window.history.replaceState(null, '', `/?workspace=alerts&company_id=${orgY}`)
+  render(<App />)
+  await screen.findByRole('heading', { level: 1, name: '预警列表' })
+  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '基地' }))
+  await stationsFilterUsable()
 })

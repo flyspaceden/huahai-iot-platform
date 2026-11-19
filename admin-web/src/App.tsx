@@ -426,7 +426,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   const globalContext=['identity','organizations','health','audit','recovery','approvals'].includes(page)||companyBases
   const companyNames = useCompanyNames(), currentCompany = useCurrentCompanyId(page)
   const platformAdmin = isPlatformAdmin(user.roles)
-  const access = platformAdmin?inheritedAccess:companyBases?companyFunctionAccess(inheritedAccess,contextCompany):companyLevelPage(page)?inheritedAccess:globalContext?inheritedAccess:companyFunctionAccess(inheritedAccess,selectedStation?.organizationId)
+  const access = platformAdmin?inheritedAccess:companyBases||companyLevelPage(page)?inheritedAccess:globalContext?inheritedAccess:companyFunctionAccess(inheritedAccess,selectedStation?.organizationId)
   const alertBadge = useAlertBadge(adminApi.mode === 'api' && adminPageAllowed('alerts', access))
   useEffect(() => rememberCompanyNames(data.organizations), [data.organizations])
   const topbarContext = topbarContextName({ page, platformAdmin, companyId: companyBases ? contextCompany : currentCompany, companyBases, station: selectedStation, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess, data.organizations), allowedCompanyIds: accessibleCompanyIds(inheritedAccess, data.organizations) })
