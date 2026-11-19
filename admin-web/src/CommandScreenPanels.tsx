@@ -60,6 +60,23 @@ function alertLocationTitle(title: string, location: string) {
   const included = locationParts.length > 0 && titleParts.some((_, index) => locationParts.every((part, offset) => titleParts[index + offset] === part))
   return !locationParts.length || included ? title : location + ' · ' + title
 }
+/**
+ * 大屏摘要卡的处理状态标签：按后端行里的 display_state（与管理端预警列表同一取值）判断，
+ * 缺失时看 handling，都没有时退回“待处置”。
+ */
+export function screenAlertStateLabel(row: { display_state?: unknown; handling?: unknown }): string {
+  const state = String(row.display_state ?? '').toUpperCase(), handling = String(row.handling ?? '').toUpperCase()
+  if (state === 'CLAIMED' || !state && handling === 'CLAIMED') return '处理中'
+  if (state === 'HANDLED' || !state && handling === 'HANDLED') return '已处理·观察中'
+  if (state === 'RECOVERED' || state === 'AUTO_RECOVERED') return '已恢复'
+  if (state === 'CLOSED') return '已关闭'
+  return '待处置'
+}
+/** 塘名：优先 location_label / pond_name；只有编号时直接显示编号，不再拼“号塘”（“测试1”不会变成“测试1号塘”）。 */
+export function screenAlertPlace(row: { location_label?: unknown; pond_name?: unknown; pond_code?: unknown }): string {
+  for (const value of [row.location_label, row.pond_name, row.pond_code]) if (typeof value === 'string' ? value.trim() : typeof value === 'number') return String(value).trim()
+  return ''
+}
 const severe = (value: unknown) => /^(CRITICAL|HIGH|FATAL|严重|严重预警|紧急)$/i.test(String(value))
 type OtherAlertSummary = { items: NonNullable<CommandSnapshot['alerts']>; available: boolean; message: string; hasMore: boolean }
 
@@ -88,7 +105,7 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const alertStatus = snapshot?.module_status?.alerts
   const alerts = alertStatus === 'FORBIDDEN' ? [] : snapshot?.alerts ?? []
   const environment = water?.metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)) ?? []
-  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false) => ({ id: 'alert-' + String(row.alert_id ?? index), title: alertLocationTitle(text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警')))), String(row.location_label || row.pond_name || (row.pond_code ? String(row.pond_code) + '号塘' : ''))), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: other ? '其他塘紧急' : '待处置告警', critical: severe(row.severity) })
+  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false) => ({ id: 'alert-' + String(row.alert_id ?? index), title: alertLocationTitle(text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警')))), screenAlertPlace(row)), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: (other ? '其他塘 · ' : '') + screenAlertStateLabel(row), critical: severe(row.severity) })
   const rows = [
     ...alerts.map((row, index) => describe(row, index)),
     ...environment.map(metric => ({ id: 'environment-' + metric.key, title: metric.label + ' · ' + ({ breach: '持续越界', pending: '越界待确认', quality: '数据待核对', stale: '数据过期', recovering: '恢复观察' } as Record<string, string>)[metric.status], detail: metric.detail, label: '环境复核', critical: metric.status === 'breach' })),
@@ -104,7 +121,7 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const mainCount = alertsUnavailable ? '—' : `${mainHasMore ? '≥' : ''}${alerts.length}`
   return <section className="command-panel command-alert-overview" data-level={level} aria-label="预警与处置">
     <header><h2><span aria-hidden="true">△</span> 预警与处置</h2><span className="command-alert-level">{level === 'critical' ? '优先关注' : level === 'warning' ? '需要复核' : level === 'unknown' ? sourceUnknown ? '状态待核验' : healthIssue || '状态待核验' : '持续监测'}</span></header>
-    <div className="command-alert-totals"><div><strong aria-label={otherAlerts ? '本塘预警数量' : undefined}>{mainCount}</strong><span>{otherAlerts ? '本塘预警' : '待处置告警'}</span></div>{otherAlerts ? <div><strong aria-label="其他授权塘紧急预警数量">{otherAlerts.available ? `${otherAlerts.hasMore ? '≥' : ''}${otherRows.length}` : '—'}</strong><span>其他塘紧急</span></div> : <div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div>}</div>
+    <div className="command-alert-totals"><div><strong aria-label={otherAlerts ? '本塘预警数量' : undefined}>{mainCount}</strong><span>{otherAlerts ? '本塘预警' : '未恢复预警'}</span></div>{otherAlerts ? <div><strong aria-label="其他授权塘紧急预警数量">{otherAlerts.available ? `${otherAlerts.hasMore ? '≥' : ''}${otherRows.length}` : '—'}</strong><span>其他塘紧急</span></div> : <div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div>}</div>
     {otherAlerts ? <div className="command-alert-items">
       <section aria-label="其他授权塘紧急摘要" className="command-alert-group">{otherRows.length ? otherRows.slice(0, 1).map(renderRow) : <p className="command-alert-source-note" role="status">{otherAlerts.available ? '其他授权塘暂无紧急预警' : otherAlerts.message}</p>}</section>
       <section aria-label="本塘预警摘要" className="command-alert-group">{unknown && <p className="command-alert-source-note" role="status">{unknown}</p>}{rows.slice(0, 2).map(renderRow)}{!rows.length && !unknown && empty}</section>

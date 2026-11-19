@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import { ScreenAlertOverview, ScreenSensorOverview } from './CommandScreenPanels'
+import { ScreenAlertOverview, ScreenSensorOverview, screenAlertPlace, screenAlertStateLabel } from './CommandScreenPanels'
 
 it('prioritizes severe alerts, bounds the main screen summary and keeps every alert reachable', () => {
   const open = vi.fn()
@@ -129,11 +129,38 @@ it.each([
 ])('预警标题按完整位置分段去重且不吞其他塘：%s', (location_label,title,expected)=>{
  const row={alert_id:'event',location_label,title,severity:'CRITICAL'},before=JSON.stringify(row)
  render(<ScreenAlertOverview snapshot={{alerts:[]}} water={null} readError="" unavailable="" otherAlerts={{items:[row],available:true,message:'',hasMore:false}} onDetails={vi.fn()}/>)
- expect(screen.getByRole('heading',{name:expected})).toBeVisible();expect(screen.getByText('其他塘紧急 · 优先')).toBeVisible();expect(JSON.stringify(row)).toBe(before)
+ expect(screen.getByRole('heading',{name:expected})).toBeVisible();expect(screen.getByText('其他塘 · 待处置 · 优先')).toBeVisible();expect(JSON.stringify(row)).toBe(before)
 })
 it('两行指标名称保留完整可访问文本与真实数值',()=>{
  const name='总溶解固体（TDS）（地址20）'
  render(<ScreenSensorOverview observations={[{gateway_id:'g',channel_id:'tds',metric_code:41211,value:4737,observed_at:'2026-11-13T07:32:47+08:00',quality:'GOOD'}]} channels={[{gateway_id:'g',channel_id:'tds',name,point_name:'测试1号塘'}]} metrics={[]} message="" onDetails={vi.fn()}/>)
  const button=screen.getByRole('button',{name:'查看 测试1号塘 '+name+' 趋势'})
  expect(button.querySelector(':scope > span')).toHaveAttribute('title',name);expect(button).toHaveTextContent('4737');expect(button.querySelector(':scope > span')).toHaveTextContent(name)
+})
+
+it('摘要卡标签按处理状态：未认领待处置、有人处理中、已处理观察中；缺字段时退回待处置，计数叫“未恢复预警”', () => {
+ const alerts=[
+  {alert_id:'a',title:'溶氧偏低',severity:'WARNING',display_state:'OPEN',pond_name:'测试1'},
+  {alert_id:'b',title:'氨氮升高',severity:'WARNING',display_state:'CLAIMED',location_label:'东区 · 3号高位池'},
+  {alert_id:'c',title:'水温偏高',severity:'WARNING',display_state:'HANDLED',pond_code:'测试2'},
+ ]
+ render(<ScreenAlertOverview snapshot={{alerts,module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" onDetails={vi.fn()}/>)
+ const rows=screen.getAllByRole('button').filter(row=>row.className==='command-alert-item')
+ expect(rows.map(row=>row.querySelector('span')?.textContent)).toEqual(['待处置','处理中','已处理·观察中'])
+ // 塘名优先 location_label / pond_name；只有编号时直接显示编号，不拼“号塘”
+ expect(screen.getByRole('heading',{name:'测试1 · 溶氧偏低'})).toBeVisible()
+ expect(screen.getByRole('heading',{name:'东区 · 3号高位池 · 氨氮升高'})).toBeVisible()
+ expect(screen.getByRole('heading',{name:'测试2 · 水温偏高'})).toBeVisible()
+ expect(screen.queryByText(/测试1号塘|测试2号塘/)).not.toBeInTheDocument()
+ expect(screen.getByText('未恢复预警')).toBeVisible()
+ expect(screen.queryByText('待处置告警')).not.toBeInTheDocument()
+})
+it('处理状态与塘名的兜底规则', () => {
+ expect(screenAlertStateLabel({})).toBe('待处置')
+ expect(screenAlertStateLabel({handling:'CLAIMED'})).toBe('处理中')
+ expect(screenAlertStateLabel({handling:'HANDLED'})).toBe('已处理·观察中')
+ expect(screenAlertStateLabel({display_state:'OPEN',handling:'CLAIMED'})).toBe('待处置')
+ expect(screenAlertPlace({pond_code:'35'})).toBe('35')
+ expect(screenAlertPlace({pond_name:'',location_label:'',pond_code:''})).toBe('')
+ expect(screenAlertPlace({pond_name:'5号塘',pond_code:'5'})).toBe('5号塘')
 })
