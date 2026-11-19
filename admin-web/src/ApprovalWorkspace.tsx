@@ -39,6 +39,8 @@ const dateText = (value: string) => Number.isFinite(Date.parse(value)) ? new Dat
 
 export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot; roles: string[]; onRefresh: () => void }) {
   const [search, setSearch] = useState(''), [page, setPage] = useState(0)
+  // 默认只看待审批的申请；可切换查看全部（草稿、已批准、已驳回、已应用等）
+  const [scope, setScope] = useState<'pending' | 'all'>('pending')
   const rawRequestId = new URLSearchParams(window.location.search).get('request_id') ?? ''
   const linkedRequestId = /^[A-Za-z0-9_.:-]{1,128}$/.test(rawRequestId) ? rawRequestId : ''
   const [selected, setSelected] = useState<string | null>(null)
@@ -131,13 +133,13 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       if (mounted.current && ticket === sequence.current) { setBusy(false); if (succeeded) void load(current.request_id) }
     }
   }
-  const filtered = data.approvals.filter(item => `${item.id} ${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
+  const filtered = data.approvals.filter(item => scope === 'all' || item.rawStatus === 'PENDING_REVIEW').filter(item => `${item.id} ${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), activePage = Math.min(page, pages - 1)
   const pageRows = filtered.slice(activePage * 20, (activePage + 1) * 20)
   return <section className="workspace-block"><PageHeader title="待审批" />
     {notice && <p role="status">{notice}</p>}
-    <Toolbar><TextField label="搜索申请" type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></Toolbar>
-    <Table caption="审批列表" rows={pageRows} rowKey="id" state={pageRows.length ? 'ready' : 'empty'} emptyText="当前筛选范围没有申请。" columns={[
+    <Toolbar><Select label="申请状态" value={scope} onChange={event => { setScope(event.target.value === 'all' ? 'all' : 'pending'); setPage(0) }} options={[{ value: 'pending', label: '待审批' }, { value: 'all', label: '全部' }]} /><TextField label="搜索申请" type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></Toolbar>
+    <Table caption="审批列表" rows={pageRows} rowKey="id" state={pageRows.length ? 'ready' : 'empty'} emptyText={scope === 'pending' && !search ? '当前没有待审批的申请。切换到“全部”可查看其他状态的申请。' : '当前筛选范围没有申请。'} columns={[
       { key: 'type', title: '申请', minWidth: 160, render: item => actions[item.action ?? item.type] ?? '其他变更申请' },
       { key: 'object', title: '对象', minWidth: 200, render: item => displayName(item.objectId ?? item.target) },
       { key: 'applicant', title: '申请人', minWidth: 160, render: item => displayName(item.applicant) },

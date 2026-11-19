@@ -39,6 +39,7 @@ describe('审批工作区', () => {
   it('农事批次不能通过旧已批准的取消申请改变状态', async () => {
     adminApi.read.mockResolvedValue({ ...detail, action: 'batch.cancel', object_id: 'farm-batch', status: 'APPROVED' })
     renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, batches: [{ id: 'farm-batch', name: '农事草鱼批次', farmManaged: true }], approvals: [{ ...data.approvals[0], action: 'batch.cancel', objectId: 'farm-batch', rawStatus: 'APPROVED' }] } as unknown as AdminSnapshot)
+    fireEvent.change(screen.getByLabelText('申请状态'), { target: { value: 'all' } })
     await open()
     expect(screen.queryByRole('button', { name: '应用已批准申请' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '打开批次与作业' })).toHaveAttribute('href', '/?workspace=farm&farm-section=production')
@@ -76,6 +77,17 @@ describe('审批工作区', () => {
     expect(screen.getByText('第2/3页，共45条')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('搜索申请'), { target: { value: '不存在' } })
     expect(screen.getByText('当前筛选范围没有申请。')).toBeInTheDocument()
+  })
+  it('默认只显示待审批的申请，可切换查看全部', () => {
+    const rows = ['PENDING_REVIEW', 'DRAFT', 'APPROVED', 'REJECTED'].map((rawStatus, index) => ({ ...data.approvals[0], id: `request-${index}`, rawStatus }))
+    renderPage(['REVIEWER'], { ...data, approvals: rows } as AdminSnapshot)
+    expect(screen.getByLabelText('申请状态')).toHaveValue('pending')
+    expect(screen.getAllByRole('button', { name: '查看申请' })).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('申请状态'), { target: { value: 'all' } })
+    expect(screen.getAllByRole('button', { name: '查看申请' })).toHaveLength(4)
+    cleanup()
+    renderPage(['REVIEWER'], { ...data, approvals: rows.slice(1) } as AdminSnapshot)
+    expect(screen.getByText('当前没有待审批的申请。切换到“全部”可查看其他状态的申请。')).toBeInTheDocument()
   })
   it('会话失效触发统一退出而不显示裸原因码', async () => {
     adminApi.read.mockRejectedValueOnce({ reasonCode: 'AUTH_SESSION_REVOKED' })
@@ -135,7 +147,7 @@ describe('审批工作区', () => {
   })
   it('已有账号维护family用中文说明共用范围影响，保留原审批入口', async () => {
     adminApi.read.mockResolvedValue({ ...detail, action: 'iam.access.maintain', object_type: 'admin_user_access', status: 'DRAFT', payload: { operation: 'REVOKE_ROLE', role_code: 'VIEWER', reason: '岗位调整' } })
-    renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, approvals: [{ ...data.approvals[0], action: 'iam.access.maintain', rawStatus: 'DRAFT' }] } as AdminSnapshot); fireEvent.click(screen.getByRole('button', { name: '查看申请' })); await screen.findByText('待提交内容')
+    renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, approvals: [{ ...data.approvals[0], action: 'iam.access.maintain', rawStatus: 'DRAFT' }] } as AdminSnapshot); fireEvent.change(screen.getByLabelText('申请状态'), { target: { value: 'all' } }); fireEvent.click(screen.getByRole('button', { name: '查看申请' })); await screen.findByText('待提交内容')
     expect(screen.getAllByText('维护已有账号访问').length).toBeGreaterThan(0); expect(screen.getByText('撤销选中既有角色（共用范围保留）')).toBeVisible(); expect(screen.getByRole('button', { name: '提交审批' })).toBeInTheDocument()
   })
 
