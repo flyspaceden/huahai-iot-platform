@@ -583,7 +583,8 @@ def test_miniapp_grant_consumed_returned_and_counted(database, clients, service)
     assert remaining(r1)["remaining"] == 1
     payload = calls[-1][1]
     assert payload["touser"] == "openid-" + r1 and payload["template_id"] == template
-    assert payload["page"].startswith("pages/alerts/detail/index?alert_id=" + a)
+    assert payload["page"].startswith("pages/aiDetection/index?alert_id=" + a)
+    assert "unit_id=" + str(u) in payload["page"]
 
 
 def test_manager_clock_starts_when_alert_became_critical(database, clients, configurer, service):  # noqa: F811

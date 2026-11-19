@@ -270,6 +270,8 @@ def build_message(alert, purpose, seq=1):
         "time_text": _local(when),
         "alert_id": str(alert["alert_id"]),
         "organization_id": str(alert["organization_id"]),
+        # 只用于消息点开链接：旧版小程序预警页要求通知链接带塘口才认这条通知（见 alert_channels.detail_page）
+        "unit_id": str(alert["unit_id"]) if alert.get("unit_id") else None,
         "test": False,
     }
 

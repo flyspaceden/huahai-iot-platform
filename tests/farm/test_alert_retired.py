@@ -1,4 +1,7 @@
-"""旧预警接口停用：写接口 410 UPGRADE_REQUIRED，读接口返回空并提示升级；新路由与保留的路由不受影响。"""
+"""旧预警接口停用：写接口 410 UPGRADE_REQUIRED，读接口返回空并提示升级（旧首页的 /alert-center 读也 410）。
+
+新路由与保留的路由不受影响。
+"""
 
 import re
 from uuid import uuid4
@@ -50,10 +53,35 @@ def test_legacy_write_needs_no_valid_body_and_changes_nothing(clients):  # noqa:
 def test_legacy_read_returns_empty_with_upgrade_flag(clients):  # noqa: F811
     admin = clients["admin"]
     for path in alert_retired.RETIRED_READS:
+        if path in alert_retired.GONE_READS:
+            continue
         response = admin.get(ORG_PATH + concrete(path))
         assert response.status_code == 200, (path, response.text)
         data = response.json()["data"]
         assert data["items"] == [] and data["upgrade_required"] is True and data["message"] == MESSAGE, path
+
+
+def test_old_home_alert_center_reads_show_upgrade_message(clients):  # noqa: F811
+    # 旧版首页/预警页（9924479）只认带 health 的完整返回，空列表会显示“预警中心返回不完整”。
+    # 这三条读接口改返回 410：旧 api.js 把中文 message 原样作为错误文字，displayError 原样显示。
+    admin = clients["admin"]
+    assert set(alert_retired.GONE_READS) == {
+        "/alert-center",
+        "/alert-center/demo",
+        "/alert-center/{alert_id}/explanation",
+    }
+    assert set(alert_retired.GONE_READS) <= set(alert_retired.RETIRED_READS)
+    for path in alert_retired.GONE_READS:
+        query = "?status=ACTIVE" if path == "/alert-center" else ""
+        response = admin.get(ORG_PATH + concrete(path) + query)
+        assert response.status_code == 410, (path, response.text)
+        body = response.json()
+        expected = {"reason_code": "UPGRADE_REQUIRED", "message": MESSAGE, "upgrade_required": True}
+        assert body["error"] == expected
+        assert "trace_id" in body and "data" not in body
+        assert response.headers["cache-control"] == "private, no-store"
+    anonymous = TestClient(admin.app)
+    assert anonymous.get(ORG_PATH + "/alert-center").status_code in {401, 403}
 
 
 def test_legacy_routes_still_require_login(clients):  # noqa: F811

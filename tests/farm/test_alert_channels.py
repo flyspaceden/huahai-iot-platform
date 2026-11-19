@@ -20,6 +20,7 @@ MESSAGE = {
     "time_text": "2026-11-19 08:00",
     "alert_id": "11111111-1111-4111-8111-111111111111",
     "organization_id": "22222222-2222-4222-8222-222222222222",
+    "unit_id": "33333333-3333-4333-8333-333333333333",
     "test": False,
 }
 
@@ -75,10 +76,12 @@ def test_official_account_uses_stable_token_and_jumps_to_alert_detail():
     assert payload["touser"] == "oa-openid" and payload["template_id"] == "synthetic-template"
     assert payload["client_msg_id"] == "d-1"
     page = payload["miniprogram"]["pagepath"]
-    assert payload["miniprogram"]["appid"] == MP_APPID and page.startswith("pages/alerts/detail/index?")
+    # 落地页必须新旧两版小程序都有：pages/aiDetection/index（新版转详情，旧版显示“请更新小程序”）
+    assert payload["miniprogram"]["appid"] == MP_APPID and page.startswith("pages/aiDetection/index?")
     assert parse_qs(urlsplit(page).query) == {
         "alert_id": [MESSAGE["alert_id"]],
         "organization_id": [MESSAGE["organization_id"]],
+        "unit_id": [MESSAGE["unit_id"]],
     }
     data = payload["data"]
     assert data["thing1"]["value"] == "溶解氧严重预警" and data["time5"]["value"] == "2026-11-19 08:00"
@@ -177,7 +180,7 @@ def test_miniapp_reuses_subscription_provider_and_clips_fields():
     long = {**MESSAGE, "location": "很长很长很长很长很长的基地名字·非常长的塘名字"}
     assert channel.send({"openid": "mp-openid", "grant_id": "g"}, long) == {"provider_message_id": "7"}
     payload = transport.calls[1][1]
-    assert payload["page"].startswith("pages/alerts/detail/index?alert_id=")
+    assert payload["page"].startswith("pages/aiDetection/index?alert_id=")
     assert (
         payload["data"]["thing2"]["value"] == "溶解氧严重预警"
         and payload["data"]["time4"]["value"] == "2026-11-19 08:00"
@@ -187,7 +190,18 @@ def test_miniapp_reuses_subscription_provider_and_clips_fields():
         channel.send({"openid": "mp-openid", "grant_id": "g"}, MESSAGE)
     assert refused.value.code == "WECHAT_43101" and refused.value.reason == "用户拒收订阅消息"
     test_page = ch.detail_page({**MESSAGE, "alert_id": None})
-    assert test_page.startswith("pages/alerts/index?organization_id=")
+    assert test_page == "pages/aiDetection/index?organization_id=" + MESSAGE["organization_id"]
+
+
+def test_notification_page_exists_in_old_and_new_miniapp():
+    # 旧版小程序（9924479）没有 pages/alerts/*；两版都有的只有 pages/aiDetection/index
+    assert ch.NOTIFICATION_PAGE == "pages/aiDetection/index"
+    # 设备预警没有塘口：不带 unit_id（新版只需要 alert_id + organization_id）
+    page = ch.detail_page({**MESSAGE, "unit_id": None})
+    assert parse_qs(urlsplit(page).query) == {
+        "alert_id": [MESSAGE["alert_id"]],
+        "organization_id": [MESSAGE["organization_id"]],
+    }
 
 
 def test_unconfigured_channels_are_absent(monkeypatch, tmp_path):

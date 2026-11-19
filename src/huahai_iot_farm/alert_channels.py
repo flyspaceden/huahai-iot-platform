@@ -78,11 +78,21 @@ def wechat_reason(code):
     return _WECHAT_REASONS.get(code, f"发送失败（{code}）")
 
 
+# 通知点开的落地页必须在新旧两版小程序里都存在：旧版（9924479 及更早）没有 pages/alerts/*，
+# 点开会“页面不存在”。pages/aiDetection/index 两版都有：新版带 alert_id 时转到预警详情，否则转到预警列表；
+# 旧版读 /alert-center 系列得到 410，显示“预警已升级，请更新小程序”。
+NOTIFICATION_PAGE = "pages/aiDetection/index"
+
+
 def detail_page(message):
-    """消息点开：有预警 → 小程序预警详情页；测试消息 → 预警列表页。"""
-    query = {k: str(message[k]) for k in ("alert_id", "organization_id") if message.get(k)}
-    base = "pages/alerts/detail/index" if message.get("alert_id") else "pages/alerts/index"
-    return base + ("?" + urlencode(query) if query else "")
+    """消息点开：pages/aiDetection/index?alert_id=&organization_id=（测试消息只带 organization_id）。
+
+    unit_id 只给旧版小程序用：旧预警页要求通知链接同时带 alert_id、organization_id、unit_id，
+    否则显示“通知中的预警信息无效”，看不到升级提示；新版忽略它。
+    """
+    keys = ("alert_id", "organization_id", "unit_id") if message.get("alert_id") else ("organization_id",)
+    query = {k: str(message[k]) for k in keys if message.get(k)}
+    return NOTIFICATION_PAGE + ("?" + urlencode(query) if query else "")
 
 
 def _clip(text, limit):

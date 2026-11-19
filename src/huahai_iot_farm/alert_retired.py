@@ -1,14 +1,19 @@
 """旧预警接口的停用：写接口返回 410，读接口返回空结果并带升级提示。
 
+例外：旧版首页/预警页（9924479 及更早）读 /alert-center 系列时要求返回里有 health，
+否则显示“预警中心返回不完整，请重试”，看不到升级提示。这三条读接口改为返回 410 UPGRADE_REQUIRED：
+旧客户端把服务端中文 message 原样显示为“预警已升级，请更新小程序”（错误体里同样带 upgrade_required）。
+
 新预警（farm.alerts）上线后，旧规则/基线/测点/鱼种标准/导入/试算等一整套预警配置不再生效。
 旧版小程序仍会调用这些路径：如果继续成功，用户会以为“配了却没有提醒”；所以明确告知“请更新小程序”。
 路由保持注册（旧客户端得到清晰的提示，而不是 404），数据与旧表不再读写。
 """
 
 import re
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 REASON_CODE = "UPGRADE_REQUIRED"
 MESSAGE = "预警已升级，请更新小程序"
@@ -46,6 +51,12 @@ RETIRED_READS = (
     "/alert-rule-import-candidates/{candidate_id}",
     "/alert-rule-import-candidates/{candidate_id}/versions",
     "/alert-rule-import-candidates/{candidate_id}/versions/{version}",
+)
+# 旧首页/预警页实际调用、且只认带 health 的完整返回的读接口：返回 410 让旧客户端显示升级提示
+GONE_READS = (
+    "/alert-center",
+    "/alert-center/demo",
+    "/alert-center/{alert_id}/explanation",
 )
 RETIRED_WRITES = (
     ("POST", "/alert-center/{alert_id}/mute"),
@@ -104,6 +115,17 @@ def install(router, service, result, org_path):
             },
         )
 
+    def gone_read(request: Request, organization_id: UUID):
+        service.context(request, organization_id)
+        return JSONResponse(
+            status_code=STATUS,
+            headers={"Cache-Control": "private, no-store"},
+            content={
+                "error": {"reason_code": REASON_CODE, "message": MESSAGE, "upgrade_required": True},
+                "trace_id": getattr(request.state, "trace_id", str(uuid4())),
+            },
+        )
+
     def write(request: Request, organization_id: UUID):
         from .repository import FarmError
 
@@ -111,6 +133,7 @@ def install(router, service, result, org_path):
         raise FarmError(REASON_CODE, MESSAGE, STATUS)
 
     for path in RETIRED_READS:
-        router.add_api_route(org_path + path, read, methods=["GET"], name="retired-alert-read")
+        handler = gone_read if path in GONE_READS else read
+        router.add_api_route(org_path + path, handler, methods=["GET"], name="retired-alert-read")
     for method, path in RETIRED_WRITES:
         router.add_api_route(org_path + path, write, methods=[method], name="retired-alert-write")
