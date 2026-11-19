@@ -401,7 +401,11 @@
   cursor: pointer;
 }
 
-.ds-switch {
+/*
+ * button.ds-switch（权重 0,1,1）：styles.css 在 ≤760 有 `:where(.app-shell…) button:not(.row-link){min-height:48px}`（0,1,1），
+ * 只写 .ds-switch 会被它盖掉、开关被拉成竖椭圆；本文件在其后加载，同权重时这里生效。
+ */
+button.ds-switch {
   position: relative;
   flex: 0 0 auto;
   width: 40px;

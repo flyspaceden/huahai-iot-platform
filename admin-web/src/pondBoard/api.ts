@@ -42,7 +42,11 @@ export function newCommandId() {
     : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
-const RETRYABLE = new Set(['NETWORK_UNAVAILABLE', 'RETRYABLE_UNAVAILABLE', 'HTTP_502', 'HTTP_503', 'HTTP_504'])
+// 网络断开、网关 5xx：同一个操作编号可以安全重试。
+// 后台（IAM 会话）里 requestFarm 抛 AdminRequestError（编号带 ADMIN_ 前缀），本地演练抛 FarmRequestError；两种都认。
+const RETRYABLE = /^(?:ADMIN_)?(?:NETWORK_UNAVAILABLE|RETRYABLE_UNAVAILABLE|HTTP_50[234])$/
+const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
+const statusOf = (reason: unknown) => (reason && typeof reason === 'object' && 'status' in reason ? Number((reason as { status: unknown }).status) || 0 : 0)
 
 /** 同一个 client_command_id 最多重试 3 次；服务端按编号去重，不会重复记账。 */
 export async function submit<T>(client: FarmClient, path: string, body: Record<string, unknown>, method = 'POST'): Promise<T> {
@@ -52,22 +56,25 @@ export async function submit<T>(client: FarmClient, path: string, body: Record<s
     try { return await client.request<T>(path, method, command) }
     catch (reason) {
       last = reason
-      if (!(reason instanceof FarmRequestError) || !RETRYABLE.has(reason.reasonCode)) throw reason
+      if (!RETRYABLE.test(codeOf(reason))) throw reason
       await new Promise(resolve => setTimeout(resolve, 600 * (attempt + 1)))
     }
   }
   throw last
 }
 
+/** 给人看的错误文字。服务端返回的中文说明（如 409“已由某某处理”）原样显示，去掉后台附带的 trace_id。 */
 export function plainError(reason: unknown, fallback = '操作没有成功，请稍后再试。') {
-  if (reason instanceof FarmRequestError) {
-    if (reason.reasonCode === 'NETWORK_UNAVAILABLE') return '网络不稳定，没有保存成功。填写的内容还在，请稍后再点保存。'
-    if (reason.reasonCode === 'VERSION_CONFLICT') return '这条记录刚被别人改过，已为你刷新，请再看一眼。'
-    if (reason.reasonCode === 'SCOPE_FORBIDDEN' || reason.status === 403) return '你没有这项操作的权限，请联系公司负责人开通。'
-    if (reason.reasonCode === 'AUTH_REQUIRED' || reason.status === 401) return '登录已过期，请重新登录。'
-    return reason.message || fallback
-  }
-  return fallback
+  const code = codeOf(reason), status = statusOf(reason)
+  if (!code && !(reason instanceof FarmRequestError)) return fallback
+  if (/NETWORK_UNAVAILABLE/.test(code)) return '网络不稳定，没有保存成功。填写的内容还在，请稍后再点保存。'
+  if (code === 'VERSION_CONFLICT') return '这条记录刚被别人改过，已为你刷新，请再看一眼。'
+  if (code === 'SCOPE_FORBIDDEN' || status === 403) return '你没有这项操作的权限，请联系公司负责人开通。'
+  if (code === 'AUTH_REQUIRED' || status === 401) return '登录已过期，请重新登录。'
+  const message = reason instanceof Error ? reason.message.replace(/\s*·\s*trace_id=\S+$/, '').trim() : ''
+  // 本地演练（FarmRequestError）保持原行为：服务端说明直接显示
+  if (reason instanceof FarmRequestError) return message || fallback
+  return message && message !== code && /[\u3400-\u9fff]/.test(message) ? message : fallback
 }
 
 export const pondApi = {
