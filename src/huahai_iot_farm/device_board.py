@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
+from . import collection_repository as collection_repo
 from . import collection_service as collection
-from .repository import fail
+from .repository import FarmError, fail
 
 DELAYED_AFTER = timedelta(minutes=30)
 OFFLINE_AFTER = timedelta(hours=6)
@@ -26,6 +28,46 @@ def _data_status(installed, last, now):
         return "NO_DATA"
     age = now - last
     return "NORMAL" if age <= DELAYED_AFTER else "DELAYED" if age <= OFFLINE_AFTER else "OFFLINE"
+
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def sensor_display_name(name, *, technical_id=None, model=None, address=None, physical_id=None):
+    """探头显示名：用户起的名称 > 型号 + 地址 > 短编号。登记时没起名会存成技术编号/UUID，这种不直接给人看。"""
+    text = (name or "").strip()
+    if text and text != technical_id and not _UUID.search(text):
+        return text
+    parts = [model] if model else []
+    if address is not None:
+        parts.append(f"地址{address}")
+    if parts:
+        return " · ".join(parts if model else ["探头", *parts])
+    return "探头 #" + str(physical_id or technical_id or "")[:6].replace("-", "")
+
+
+def _sensor_name(tx, row, models):
+    installation = row.get("current_installation") or {}
+    technical = installation.get("technical_asset_id")
+    name = (row.get("name") or "").strip()
+    if name and name != technical and not _UUID.search(name):
+        return name
+    gateway = str(installation.get("gateway_id") or "")
+    if gateway and gateway not in models:
+        try:
+            config = collection_repo.evidence(tx, gateway).get("config") or {}
+        except FarmError:  # 配置读不到时退回地址/短编号，不让清单整体失败
+            config = {}
+        models[gateway] = {
+            d.get("asset_id"): (d.get("template") or {}).get("model_name") for d in config.get("devices", [])
+        }
+    return sensor_display_name(
+        name,
+        technical_id=technical,
+        model=models.get(gateway, {}).get(technical),
+        address=installation.get("modbus_address"),
+        physical_id=row.get("physical_asset_id"),
+    )
 
 
 def devices(tx, *, now=None):
@@ -47,6 +89,7 @@ def devices(tx, *, now=None):
         )
     }
     items = []
+    models = {}
     for row in gateways + sensors:
         deployment = row.get("current_deployment") or {}
         installed = bool(deployment) if row["kind"] == "GATEWAY" else bool(row.get("current_installation") and deployment)
@@ -58,7 +101,7 @@ def devices(tx, *, now=None):
             "kind_label": "盒子" if row["kind"] == "GATEWAY" else "探头",
             "device_id": row["equipment_id"],
             "gateway_id": row["gateway_id"],
-            "name": row["name"],
+            "name": row["name"] if row["kind"] == "GATEWAY" else _sensor_name(tx, row, models),
             "unit_id": deployment.get("unit_id"),
             "unit_name": deployment.get("unit_name"),
             "station_id": deployment.get("station_id"),

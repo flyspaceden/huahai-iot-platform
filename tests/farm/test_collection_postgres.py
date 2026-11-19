@@ -131,7 +131,7 @@ def collection_scene(request):
         )
         return run(lambda tx: service.deploy(tx, gateway, body))
 
-    def register(when=AT):
+    def register(when=AT, name="多参数实物探头"):
         body = command(
             m.SensorRegistration,
             [("GATEWAY", gateways[0])],
@@ -139,7 +139,7 @@ def collection_scene(request):
             config_revision=1,
             technical_asset_id=payloads[gateways[0]]["config"]["devices"][0]["asset_id"],
             occurred_at=when,
-            name="多参数实物探头",
+            name=name,
         )
         return run(lambda tx: service.register(tx, body))
 

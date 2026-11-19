@@ -71,3 +71,29 @@ def test_cannot_report_device_of_other_company(collection_scene):
     with pytest.raises(FarmError):
         c.run(lambda tx: device_board.create_order(tx, m.WorkOrderCreate(
             client_command_id=uuid4(), device_kind="GATEWAY", device_id=uuid4(), title="不存在的盒子")))
+
+
+def test_sensor_display_name_prefers_name_then_model_address_then_short_id():
+    uid = "6f1c2b7e-3a4d-4c8e-9b10-2d5e7f8a9b0c"
+    f = device_board.sensor_display_name
+    assert f("东塘溶氧探头", technical_id="probe-1", physical_id=uid) == "东塘溶氧探头"
+    assert f(uid, technical_id="probe-1", model="DO-100", address=3, physical_id=uid) == "DO-100 · 地址3"
+    assert f("probe-1", technical_id="probe-1", address=3, physical_id=uid) == "探头 · 地址3"
+    assert f("probe-" + uid, physical_id=uid) == "探头 #6f1c2b"
+    assert uid not in f(uid, physical_id=uid)
+
+
+def test_board_sensor_without_name_shows_readable_label(collection_scene):
+    c = collection_scene
+    c.deploy(c.gateways[0])
+    sensor = str(c.register()["physical_asset_id"])
+    assert row(board(c), sensor)["name"] == "多参数实物探头"
+
+
+def test_board_sensor_registered_without_name_shows_readable_label(collection_scene):
+    c = collection_scene
+    c.deploy(c.gateways[0])
+    # 登记时没起名会存成技术编号，清单里不能把它原样给人看
+    sensor = str(c.register(name=None)["physical_asset_id"])
+    shown = row(board(c), sensor)["name"]
+    assert shown == "探头 · 地址1" and "probe-" not in shown
