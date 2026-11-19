@@ -147,7 +147,7 @@ it('摘要卡标签按处理状态：未认领待处置、有人处理中、已�
  render(<ScreenAlertOverview snapshot={{alerts,module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" onDetails={vi.fn()}/>)
  const rows=screen.getAllByRole('button').filter(row=>row.className==='command-alert-item')
  expect(rows.map(row=>row.querySelector('span')?.textContent)).toEqual(['待处置','处理中','已处理·观察中'])
- // 塘名优先 location_label / pond_name；只有编号时直接显示编号，不拼“号塘”
+ // 塘名优先 pond_name，再 location_label；只有编号时直接显示编号，不拼“号塘”
  expect(screen.getByRole('heading',{name:'测试1 · 溶氧偏低'})).toBeVisible()
  expect(screen.getByRole('heading',{name:'东区 · 3号高位池 · 氨氮升高'})).toBeVisible()
  expect(screen.getByRole('heading',{name:'测试2 · 水温偏高'})).toBeVisible()
@@ -163,4 +163,7 @@ it('处理状态与塘名的兜底规则', () => {
  expect(screenAlertPlace({pond_code:'35'})).toBe('35')
  expect(screenAlertPlace({pond_name:'',location_label:'',pond_code:''})).toBe('')
  expect(screenAlertPlace({pond_name:'5号塘',pond_code:'5'})).toBe('5号塘')
+ // 塘名优先于 location_label（location_label 可能是编号拼出的位置）
+ expect(screenAlertPlace({pond_name:'35号塘',location_label:'35',pond_code:'35'})).toBe('35号塘')
+ expect(screenAlertPlace({location_label:'东区 · 3号',pond_code:'3'})).toBe('东区 · 3号')
 })

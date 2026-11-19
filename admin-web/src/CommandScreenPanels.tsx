@@ -72,9 +72,9 @@ export function screenAlertStateLabel(row: { display_state?: unknown; handling?:
   if (state === 'CLOSED') return '已关闭'
   return '待处置'
 }
-/** 塘名：优先 location_label / pond_name；只有编号时直接显示编号，不再拼“号塘”（“测试1”不会变成“测试1号塘”）。 */
+/** 塘名：优先 pond_name，其次 location_label，只有编号时直接显示编号，不再拼“号塘”（“测试1”不会变成“测试1号塘”）。 */
 export function screenAlertPlace(row: { location_label?: unknown; pond_name?: unknown; pond_code?: unknown }): string {
-  for (const value of [row.location_label, row.pond_name, row.pond_code]) if (typeof value === 'string' ? value.trim() : typeof value === 'number') return String(value).trim()
+  for (const value of [row.pond_name, row.location_label, row.pond_code]) if (typeof value === 'string' ? value.trim() : typeof value === 'number') return String(value).trim()
   return ''
 }
 const severe = (value: unknown) => /^(CRITICAL|HIGH|FATAL|严重|严重预警|紧急)$/i.test(String(value))
