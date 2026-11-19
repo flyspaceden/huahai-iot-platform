@@ -130,6 +130,11 @@ export const deviceMeasureCodes = ['DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'] as c
 export function measureOptionsFor(kind: AlertKind): Array<[string, string]> {
   return kind === 'DEVICE' ? measureOptions.filter(([code]) => (deviceMeasureCodes as readonly string[]).includes(code)) : measureOptions
 }
+/** 指标显示名：后端不同来源对 pH 的叫法不一（“水质PH”“水质 pH”“pH”），预警页面、提醒设置、公司默认值统一显示“pH”。 */
+export function metricName(name: string | null | undefined): string {
+  const text = (name ?? '').trim()
+  return /^(水质\s*)?p\s*h(\s*值)?$/i.test(text) ? 'pH' : text
+}
 export const measureLabel = (code: string) => measureOptions.find(([key]) => key === code)?.[1] ?? code
 export const channelLabels: Record<string, string> = { MINIAPP: '小程序', WECHAT_OA: '服务号', SMS: '短信' }
 export const purposeLabels: Record<string, string> = {

@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { FarmClient, FarmRequestError } from '../api/farm'
 import AdminSidebar from '../AdminSidebar'
 import AlertList from './AlertList'
+import AlertDefaultsDialog from './AlertDefaultsDialog'
 import { AlertPondSettings, TestSendCard } from './AlertSettings'
 import { AdminRequestError } from '../api/http'
-import { alertError, groupTimeline, measureOptionsFor, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
+import { alertError, groupTimeline, measureOptionsFor, metricName, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 
@@ -46,7 +47,7 @@ it('renders counts and critical first', async () => {
   expect(items[0]).toHaveTextContent('3号塘 · 溶解氧')
   expect(within(items[0]).getByText('严重 · 进行中')).toBeInTheDocument()
   expect(within(items[0]).getByText('低于严重下限 3')).toBeInTheDocument()
-  expect(items[1]).toHaveTextContent('5号塘 · 水质 pH')
+  expect(items[1]).toHaveTextContent('5号塘 · pH')
   expect(within(screen.getByRole('group', { name: '进行中' })).getByText('2')).toBeInTheDocument()
   expect(within(screen.getByRole('group', { name: '处理中' })).getByText('1')).toBeInTheDocument()
   expect(within(screen.getByRole('group', { name: '今日已恢复' })).getByText('5')).toBeInTheDocument()
@@ -306,7 +307,7 @@ it('settings warn must be wider', async () => {
   expect(calls.some(([, method]) => method === 'PUT')).toBe(false)
   // 改对后保存：带 expected_version，整塘提交
   fireEvent.change(within(oxygen).getByLabelText('预警上限'), { target: { value: '' } })
-  fireEvent.click(within(screen.getByRole('group', { name: '水质 pH' })).getByRole('switch', { name: '开启' }))
+  fireEvent.click(within(screen.getByRole('group', { name: 'pH' })).getByRole('switch', { name: '开启' }))
   fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
   await waitFor(() => expect(calls.some(([, method]) => method === 'PUT')).toBe(true))
   const put = calls.find(([, method]) => method === 'PUT')!
@@ -325,7 +326,7 @@ it('settings require at least one item before saving', async () => {
   const calls = mountPond()
   await screen.findByRole('group', { name: '溶解氧' })
   fireEvent.click(screen.getByRole('button', { name: '移除溶解氧' }))
-  fireEvent.click(screen.getByRole('button', { name: '移除水质 pH' }))
+  fireEvent.click(screen.getByRole('button', { name: '移除pH' }))
   fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('请至少保留一项提醒')
   expect(calls.some(([, method]) => method === 'PUT')).toBe(false)
@@ -594,4 +595,21 @@ it('badge follows the selected company and re-arms after a 403 (c / M1)', async 
   // 切到 B 公司：立即读 B
   await act(async () => { window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: 'oB' })); await vi.advanceTimersByTimeAsync(0) })
   expect(screen.getByLabelText('红点')).toHaveTextContent('2')
+})
+
+it('指标名统一：“水质PH”“水质 pH”“pH”都显示为 pH，其他指标不变', () => {
+  for (const name of ['水质PH', '水质 pH', 'pH', 'PH', 'pH值']) expect(metricName(name)).toBe('pH')
+  expect(metricName('溶解氧')).toBe('溶解氧')
+  expect(metricName('水质浊度')).toBe('水质浊度')
+  expect(metricName(null)).toBe('')
+})
+
+it('公司默认值对话框的指标名与页面一致（pH）', async () => {
+  mockFarm(path => (path.endsWith('/alert-defaults') ? {
+    version: 1, metric_options: [{ code: 41202, name: '水质PH', unit: null }],
+    items: [{ metric_code: 41202, name: '水质PH', unit: null, enabled: true, configured: true, warn_low: '6.5', warn_high: '9', crit_low: null, crit_high: null, sustain_minutes: 15 }],
+  } : {}))
+  render(<AlertDefaultsDialog client={new FarmClient()} org="o" onClose={vi.fn()} />)
+  expect(await screen.findByRole('group', { name: 'pH' })).toBeInTheDocument()
+  expect(screen.queryByText('水质PH')).not.toBeInTheDocument()
 })

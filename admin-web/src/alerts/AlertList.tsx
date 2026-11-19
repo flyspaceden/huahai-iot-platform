@@ -6,7 +6,7 @@ import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDrawer from './AlertDrawer'
 import {
-  alertError, alertsApi, durationText, isDenied, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
+  alertError, alertsApi, durationText, isDenied, metricName, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
   type AlertCounts, type AlertKind, type AlertRow, type AlertStatus,
 } from './api'
 import '../board.css'
@@ -26,7 +26,7 @@ const rank = (row: AlertRow) => (row.severity === 'CRITICAL' ? 0 : 1)
 function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: () => void; onClaim: () => void; claiming: boolean }) {
   const tone = rowTone(row)
   const active = row.condition === 'ACTIVE'
-  const name = `${row.unit_name ?? '未关联塘'} · ${row.metric_name}`
+  const name = `${row.unit_name ?? '未关联塘'} · ${metricName(row.metric_name)}`
   const meta = [
     row.station_name,
     active ? `已持续 ${durationText(row.duration_minutes)}` : row.recovered_at ? `${shortTime(row.recovered_at)} 已恢复 · 持续 ${durationText(row.duration_minutes)}` : `持续 ${durationText(row.duration_minutes)}`,

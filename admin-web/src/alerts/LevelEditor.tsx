@@ -2,7 +2,7 @@
 // 一组一个 fieldset（读屏名称 = 指标名），窄屏时字段自动换行；校验与后端 AlertLevels 一致。
 import { useState } from 'react'
 import { Button, IconButton, NumberField, Pill, Select, Switch } from '../design'
-import { LEVEL_KEYS, toDraft, validateLevels, valueText, type AlertItem, type LevelDraft, type MetricOption } from './api'
+import { LEVEL_KEYS, metricName, toDraft, validateLevels, valueText, type AlertItem, type LevelDraft, type MetricOption } from './api'
 import { shortTime } from '../pondBoard/time'
 
 export interface LevelRow { draft: LevelDraft; item: Pick<AlertItem, 'metric_code' | 'name' | 'unit'> & Partial<AlertItem> }
@@ -58,7 +58,7 @@ export default function LevelEditor({ rows, onChange, errors, metricOptions, mod
     const option = metricOptions.find(o => String(o.code) === adding)
     if (!option) return
     onChange([...rows, {
-      item: { metric_code: option.code, name: option.name, unit: option.unit },
+      item: { metric_code: option.code, name: metricName(option.name), unit: option.unit },
       draft: { metric_code: option.code, enabled: true, warn_low: '', warn_high: '', crit_low: '', crit_high: '', sustain_minutes: '15' },
     }])
     setAdding('')
@@ -72,7 +72,7 @@ export default function LevelEditor({ rows, onChange, errors, metricOptions, mod
         const error = errors[draft.metric_code]
         return (
           <fieldset key={draft.metric_code} className="alert-level" data-off={mode === 'unit' && !draft.enabled ? 'true' : undefined}>
-            <legend className="alert-level__legend">{item.name}</legend>
+            <legend className="alert-level__legend">{metricName(item.name)}</legend>
             <div className="alert-level__head">
               <span className="alert-level__meta">
                 {unit && <span>单位 {unit}</span>}
@@ -84,7 +84,7 @@ export default function LevelEditor({ rows, onChange, errors, metricOptions, mod
               {mode === 'unit' && (
                 <span className="alert-level__toggles">
                   <Switch label="开启" checked={draft.enabled} disabled={readOnly} onChange={checked => update(draft.metric_code, { enabled: checked })} />
-                  {!readOnly && <IconButton label={`移除${item.name}`} icon="×" size="sm" onClick={() => onChange(rows.filter(row => row.draft.metric_code !== draft.metric_code))} />}
+                  {!readOnly && <IconButton label={`移除${metricName(item.name)}`} icon="×" size="sm" onClick={() => onChange(rows.filter(row => row.draft.metric_code !== draft.metric_code))} />}
                 </span>
               )}
             </div>
@@ -96,14 +96,14 @@ export default function LevelEditor({ rows, onChange, errors, metricOptions, mod
               <NumberField label="持续（分钟）" inputMode="numeric" value={draft.sustain_minutes} disabled={readOnly}
                 onChange={event => update(draft.metric_code, { sustain_minutes: event.target.value })} />
             </div>
-            {error && <p className="alert-error" role="alert">{item.name}：{error}</p>}
+            {error && <p className="alert-error" role="alert">{metricName(item.name)}：{error}</p>}
           </fieldset>
         )
       })}
       {!readOnly && addable.length > 0 && (
         <div className="alert-level-add">
           <Select label="添加指标" value={adding} placeholder="选择指标" onChange={event => setAdding(event.target.value)}
-            options={addable.map(option => ({ value: String(option.code), label: option.unit ? `${option.name}（${option.unit}）` : option.name }))} />
+            options={addable.map(option => ({ value: String(option.code), label: option.unit ? `${metricName(option.name)}（${option.unit}）` : metricName(option.name) }))} />
           <Button disabled={!adding} onClick={add}>添加指标</Button>
         </div>
       )}

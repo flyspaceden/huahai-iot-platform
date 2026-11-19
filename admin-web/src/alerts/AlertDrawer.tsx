@@ -5,7 +5,7 @@ import FarmFiles, { type FarmUploadedFile } from '../FarmFiles'
 import { Button, Checkbox, Drawer, ErrorState, Loading, Pill, Textarea, useToast } from '../design'
 import { shortTime } from '../pondBoard/time'
 import {
-  alertError, alertsApi, channelLabels, durationText, errorCode, groupTimeline, measureLabel, measureOptionsFor, notifyAlertsChanged,
+  alertError, alertsApi, channelLabels, durationText, errorCode, groupTimeline, measureLabel, measureOptionsFor, metricName, notifyAlertsChanged,
   purposeLabels, rowTone, severityLabel, stateText, valueText, waveSummary,
   type AlertDelivery, type AlertDetail, type AlertLog, type AlertRow, type NotifyWave,
 } from './api'
@@ -25,7 +25,7 @@ function Sparkline({ detail }: { detail: AlertDetail }) {
   const unit = detail.unit ? ` ${detail.unit}` : ''
   return (
     <svg className="alert-spark" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img"
-      aria-label={`近 2 小时${detail.metric_name}从 ${valueText(String(points[0].v))}${unit} 变为 ${valueText(String(last.v))}${unit}`}>
+      aria-label={`近 2 小时${metricName(detail.metric_name)}从 ${valueText(String(points[0].v))}${unit} 变为 ${valueText(String(last.v))}${unit}`}>
       <polyline points={line} fill="none" vectorEffect="non-scaling-stroke" />
       <circle cx={x(last.t)} cy={y(last.v)} r="3" />
     </svg>
@@ -312,7 +312,7 @@ export default function AlertDrawer({ client, org, alert, permissions, onClose, 
   const active = row.condition === 'ACTIVE'
   const unit = row.unit ? ` ${row.unit}` : ''
   return (
-    <Drawer open onClose={onClose} size="lg" title={`${row.unit_name ?? '未关联塘'} · ${row.metric_name}`}
+    <Drawer open onClose={onClose} size="lg" title={`${row.unit_name ?? '未关联塘'} · ${metricName(row.metric_name)}`}
       description={`${row.station_name ?? ''}${row.station_name ? ' · ' : ''}${shortTime(row.opened_at)} 开始`}>
       <div className="alert-drawer">
         <section className="alert-hero" data-tone={rowTone(row)} aria-label="当前数值">
