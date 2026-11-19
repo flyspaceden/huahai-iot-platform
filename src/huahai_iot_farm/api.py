@@ -20,6 +20,7 @@ from pydantic import Field
 
 from . import (
     alert_cases,
+    alert_delivery,
     alert_settings,
     join_requests,
     alert_notifications,
@@ -1421,6 +1422,26 @@ RETURNING *""",
     @router.post(ORG_PATH + "/alerts/{alert_id}/notes")
     def alert_note(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertNote):
         return run(request, organization_id, lambda tx: alert_cases.add_note(tx, alert_id, body), True)
+
+    @router.post(ORG_PATH + "/alert-test")
+    def alert_test_send(request: Request, organization_id: UUID, body: m.AlertTestSend):
+        # 外部发送不占数据库事务：先在本人事务里准备，事务外发送，再在本人事务里记回执（client_command_id 幂等）。
+        actor = service.context(request, organization_id, True)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
+        data = alert_delivery.send_test(
+            lambda fn: service.run(actor, organization_id, fn),
+            actor["user_id"],
+            service.alert_channels,
+            body=body,
+            connect_factory=getattr(service.repository, "connect_factory", None),
+        )
+        return result(request, data)
+
+    @router.get(ORG_PATH + "/me/alert-channels")
+    def my_alert_channels(request: Request, organization_id: UUID):
+        return run(request, organization_id, lambda tx: alert_delivery.my_channels(tx, service.alert_channels))
 
     @router.get(ORG_PATH + "/device-board")
     def device_board_list(request: Request, organization_id: UUID):

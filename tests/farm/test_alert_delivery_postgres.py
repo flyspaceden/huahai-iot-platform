@@ -1,0 +1,535 @@
+"""预警通知：规划（谁、哪个通道）与分发（重试、写回、测试提醒）。通道全部用替身，不连外网。
+
+共享测试库里还有其他用例留下的预警，规划/分发是全公司范围的，所以断言只看本用例自己的预警与人。
+"""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from test_alert_cases_postgres import add_log, make_alert
+from test_alert_settings_postgres import configurer, new_member, owner  # noqa: F401
+from test_farm_postgres import ORG_PATH, PREFIX, I, clients, command, database, unit  # noqa: F401
+
+from huahai_iot_farm import alert_cases, alert_delivery
+from huahai_iot_farm import models as m
+from huahai_iot_farm.alert_channels import ChannelError, ChannelUnavailable, SmsChannel, sms_sent_today
+from huahai_iot_farm.local_fixture import LOCAL_PROFILES
+from huahai_iot_farm.repository import PostgresFarmRepository
+from huahai_iot_farm.service import FarmService
+
+ADMIN = LOCAL_PROFILES["admin"]
+T0 = datetime.now(UTC).replace(microsecond=0)
+
+
+class Fake:
+    """通道替身：unavailable/reserve_fail 按人给原因；errors 按人排队（None = 成功）。"""
+
+    def __init__(self, name, *, unavailable=None, reserve_fail=None, errors=None):
+        self.name = name
+        self.unavailable, self.reserve_fail = unavailable or {}, reserve_fail or {}
+        self.errors = {k: list(v) for k, v in (errors or {}).items()}
+        self.sent, self.released = [], []
+
+    def remaining(self, tx, user_id):
+        return 0
+
+    def available(self, tx, user_id, *, now=None):
+        reason = self.unavailable.get(str(user_id))
+        return reason is None, reason
+
+    def reserve(self, tx, user_id, *, now=None):
+        assert str(tx.actor) == str(user_id), "发送前必须在收件人本人的事务里占用"
+        if str(user_id) in self.reserve_fail:
+            raise ChannelUnavailable(self.reserve_fail[str(user_id)])
+        return {"user_id": str(user_id)}
+
+    def send(self, target, message, *, key=None):
+        queue = self.errors.get(target["user_id"], [])
+        error = queue.pop(0) if queue else None
+        if error is not None:
+            raise error
+        self.sent.append({"user_id": target["user_id"], "message": message, "key": key})
+        return {"provider_message_id": f"{self.name}-{len(self.sent)}"}
+
+    def release(self, tx, target, error):
+        self.released.append((target["user_id"], error.code))
+
+
+def fakes(**kw):
+    return {name: Fake(name, **kw.get(name, {})) for name in ("MINIAPP", "WECHAT_OA", "SMS")}
+
+
+def run(database, user, fn):  # noqa: F811
+    return PostgresFarmRepository(database).run(UUID(str(user)), UUID(I["organization_id"]), fn)
+
+
+def plan(database, now, channels):  # noqa: F811
+    return run(database, ADMIN, lambda tx: alert_delivery.plan(tx, now=now, channels=channels))
+
+
+@pytest.fixture
+def service(database, tmp_path):  # noqa: F811
+    return FarmService(
+        PostgresFarmRepository(database),
+        private_storage_root=tmp_path,
+        local_test_mode=True,
+        load_alert_provider_from_environment=False,
+    )
+
+
+def dispatch(service, now, channels):  # noqa: F811
+    return alert_delivery.dispatch(
+        service, {"user_id": ADMIN}, I["organization_id"], channels=channels, now=now, limit=1000
+    )
+
+
+def deliveries(alert_id):
+    with owner() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (I["organization_id"],))
+        rows = c.execute(
+            "SELECT user_id::text,channel,purpose,seq,status,reason,attempts,next_attempt_at "
+            "FROM farm.alert_deliveries WHERE alert_id=%s ORDER BY created_at,purpose,channel",
+            (alert_id,),
+        ).fetchall()
+    keys = ("user_id", "channel", "purpose", "seq", "status", "reason", "attempts", "next_attempt_at")
+    return [dict(zip(keys, r, strict=True)) for r in rows]
+
+
+def alert_row(alert_id):
+    with owner() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (I["organization_id"],))
+        cur = c.execute(
+            "SELECT remind_count,last_remind_at,notified_manager_at,handling FROM farm.alerts"
+            " WHERE alert_id=%s",
+            (alert_id,),
+        )
+        return dict(zip([d.name for d in cur.description], cur.fetchone(), strict=True))
+
+
+def logs(alert_id, kinds=None):
+    with owner() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (I["organization_id"],))
+        rows = c.execute(
+            "SELECT kind,planned_at,payload FROM farm.alert_logs WHERE alert_id=%s ORDER BY at,log_id",
+            (alert_id,),
+        ).fetchall()
+    return [r for r in rows if kinds is None or r[0] in kinds]
+
+
+def recipient(unit_id):
+    """新成员，只授权这口塘，并被手动加为这口塘的接收人。"""
+    user_id = new_member(unit_id)
+    with owner() as c:
+        c.execute(
+            "INSERT INTO farm.alert_recipients(organization_id,unit_id,user_id,source,created_by) "
+            "VALUES(%s,%s,%s,'MANUAL',%s)",
+            (I["organization_id"], unit_id, user_id, ADMIN),
+        )
+    return user_id
+
+
+def opened(unit_id, severity="CRITICAL", opened_ago=timedelta(minutes=1), **kw):
+    a = make_alert(unit_id, severity=severity, opened_ago=opened_ago, **kw)
+    add_log(a, "OPENED", payload={"kind": "WATER", "severity": severity, "metric_code": 41206})
+    return a
+
+
+def mine(rows, people):
+    return sorted(
+        (r["user_id"], r["channel"], r["purpose"], r["seq"], r["status"])
+        for r in rows
+        if r["user_id"] in {str(p) for p in people}
+    )
+
+
+def test_open_critical_plans_three_channels(database, clients):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u)
+    add_log(a, "NOTE", note="数据中断，最后读数 10:20", payload={"reason": "DATA_INTERRUPTED"})
+    created = plan(database, T0, fakes())
+    assert created >= 3
+    assert mine(deliveries(a), [r1]) == sorted(
+        (r1, ch, "OPEN", 1, "PENDING") for ch in ("MINIAPP", "WECHAT_OA", "SMS")
+    )
+    assert {r["user_id"] for r in deliveries(a)} == {r1}  # 有接收人时不发给公司负责人
+    assert all(row[1] is not None for row in logs(a))  # NOTE 也被标记为已规划，不会反复扫描
+    assert alert_row(a)["last_remind_at"] == T0  # 严重级开始 = 第一次提醒，30 分钟后再提醒
+    plan(database, T0 + timedelta(seconds=30), fakes())
+    assert len(deliveries(a)) == 3  # 再规划不重复
+
+
+def test_warning_no_sms(database, clients):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u, severity="WARNING")
+    plan(database, T0, {"MINIAPP": Fake("MINIAPP")})
+    rows = deliveries(a)
+    assert mine(rows, [r1]) == [
+        (r1, "MINIAPP", "OPEN", 1, "PENDING"),
+        (r1, "WECHAT_OA", "OPEN", 1, "SKIPPED"),
+    ]
+    assert next(r for r in rows if r["channel"] == "WECHAT_OA")["reason"] == "服务号未配置"
+    assert alert_row(a)["last_remind_at"] is None
+    # 预警级不重复提醒、不升级到管理者
+    plan(database, T0 + timedelta(hours=2), fakes())
+    assert len(deliveries(a)) == 2
+    # 升级为严重：三通道（含短信）重新通知
+    with owner() as c:
+        c.execute("UPDATE farm.alerts SET severity='CRITICAL',revision=revision+1 WHERE alert_id=%s", (a,))
+    add_log(a, "ESCALATED", payload={"kind": "WATER", "from": "WARNING", "severity": "CRITICAL"})
+    plan(database, T0 + timedelta(hours=2, minutes=1), fakes())
+    escalate = [r for r in deliveries(a) if r["purpose"] == "ESCALATE"]
+    assert sorted(r["channel"] for r in escalate) == ["MINIAPP", "SMS", "WECHAT_OA"]
+
+
+def test_remind_every_30min_max_3(database, clients, configurer):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u)
+    plan(database, T0, fakes())
+    plan(database, T0 + timedelta(minutes=29), fakes())
+    assert not [r for r in deliveries(a) if r["purpose"] == "REMIND"]
+    for n, minutes in enumerate((30, 60, 90), start=1):
+        plan(database, T0 + timedelta(minutes=minutes), fakes())
+        reminds = [r for r in deliveries(a) if r["purpose"] == "REMIND" and r["user_id"] == r1]
+        assert sorted((r["seq"], r["channel"]) for r in reminds if r["seq"] == n) == [
+            (n, "MINIAPP"),
+            (n, "WECHAT_OA"),  # 提醒不发短信（同一预警同一人短信至多 1 条）
+        ]
+        assert alert_row(a)["remind_count"] == n
+    plan(database, T0 + timedelta(minutes=150), fakes())
+    assert max(r["seq"] for r in deliveries(a) if r["purpose"] == "REMIND") == 3
+    assert [r for r in deliveries(a) if r["channel"] == "SMS" and r["user_id"] == r1][0]["purpose"] == "OPEN"
+
+
+def test_stop_reminding_after_claim(database, clients, configurer, service):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u)
+    plan(database, T0, fakes())
+    plan(database, T0 + timedelta(minutes=31), fakes())  # 第 1 次提醒 + 管理者（还没人认领）
+    pending = [r for r in deliveries(a) if r["purpose"] in {"REMIND", "MANAGER"}]
+    assert pending and all(r["status"] == "PENDING" for r in pending)
+    run(
+        database,
+        r1,
+        lambda tx: alert_cases.claim(tx, a, m.AlertClaim(client_command_id=uuid.uuid4(), revision=1)),
+    )
+    channels = fakes()
+    dispatch(service, T0 + timedelta(minutes=32), channels)
+    rows = deliveries(a)
+    assert {r["status"] for r in rows if r["purpose"] == "OPEN"} == {"SENT"}
+    cancelled = [r for r in rows if r["purpose"] in {"REMIND", "MANAGER"}]
+    assert {(r["status"], r["reason"]) for r in cancelled} == {("SKIPPED", "已有人处理")}
+    before = len(rows)
+    plan(database, T0 + timedelta(minutes=95), fakes())
+    assert len(deliveries(a)) == before  # 认领后不再提醒任何人
+    detail = run(database, ADMIN, lambda tx: alert_cases.alert_detail(tx, a))
+    assert detail["no_channel_users"] == []  # 被取消的发送不算“没有可用通知方式”
+
+
+def test_manager_escalation_after_30min(database, clients, configurer):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u, opened_ago=timedelta(minutes=10))
+    plan(database, T0, fakes())
+    plan(database, T0 + timedelta(minutes=19), fakes())
+    assert not [r for r in deliveries(a) if r["purpose"] == "MANAGER"]
+    plan(database, T0 + timedelta(minutes=21), fakes())
+    managers = [r for r in deliveries(a) if r["purpose"] == "MANAGER"]
+    assert ADMIN in {r["user_id"] for r in managers} and r1 not in {r["user_id"] for r in managers}
+    assert sorted(r["channel"] for r in managers if r["user_id"] == ADMIN) == ["MINIAPP", "SMS", "WECHAT_OA"]
+    assert alert_row(a)["notified_manager_at"] == T0 + timedelta(minutes=21)
+    plan(database, T0 + timedelta(minutes=80), fakes())
+    assert len([r for r in deliveries(a) if r["purpose"] == "MANAGER"]) == len(managers)
+    # 公司负责人本来就是这口塘的接收人：已收到开始/提醒，不再重复发“升级到管理者”
+    u2 = unit(clients)
+    with owner() as c:
+        c.execute(
+            "INSERT INTO farm.alert_recipients(organization_id,unit_id,user_id,source,created_by) "
+            "VALUES(%s,%s,%s,'MANUAL',%s)",
+            (I["organization_id"], u2, ADMIN, ADMIN),
+        )
+    b = opened(u2, opened_ago=timedelta(minutes=10))
+    plan(database, T0, fakes())
+    plan(database, T0 + timedelta(minutes=21), fakes())
+    assert ADMIN in {r["user_id"] for r in deliveries(b) if r["purpose"] == "OPEN"}
+    assert ADMIN not in {r["user_id"] for r in deliveries(b) if r["purpose"] == "MANAGER"}
+    assert alert_row(b)["notified_manager_at"] is not None
+
+
+def test_recover_notifies_claimant_only(database, clients):  # noqa: F811
+    u = unit(clients)
+    r1, r2 = recipient(u), recipient(u)
+    a = make_alert(u, condition="RECOVERED", handling="CLAIMED", claimed_by=r2, recovered_at=T0)
+    add_log(a, "RECOVERED", payload={"kind": "WATER"})
+    nobody = make_alert(u, metric=41201, condition="RECOVERED", recovered_at=T0)
+    add_log(nobody, "RECOVERED", payload={"kind": "WATER"})
+    stale = make_alert(u, metric=41202, severity="CRITICAL", condition="RECOVERED", recovered_at=T0)
+    add_log(stale, "OPENED", payload={"severity": "CRITICAL"})  # 规划时已结束的开始通知不再发
+    plan(database, T0, fakes())
+    assert mine(deliveries(a), [r1, r2]) == [
+        (r2, "MINIAPP", "RECOVER", 1, "PENDING"),
+        (r2, "WECHAT_OA", "RECOVER", 1, "PENDING"),
+    ]
+    assert deliveries(nobody) == [] and deliveries(stale) == []
+    assert all(row[1] is not None for row in logs(stale))
+
+
+def test_device_alert_follows_current_pond(database, clients):  # noqa: F811
+    old, new = unit(clients), unit(clients)
+    r_old, r_new = recipient(old), recipient(new)
+    gateway = str(uuid.uuid4())
+    a = make_alert(old, kind="DEVICE", gateway_id=gateway, threshold="超过 30 分钟没有数据")
+    with owner() as c:  # 评价器把设备预警改挂到仍在盯的塘
+        c.execute("UPDATE farm.alerts SET unit_id=%s WHERE alert_id=%s", (new, a))
+    add_log(a, "OPENED", payload={"kind": "DEVICE", "severity": "WARNING", "gateway_id": gateway})
+    plan(database, T0, fakes())
+    assert {r["user_id"] for r in deliveries(a)} == {r_new} and r_old not in {
+        r["user_id"] for r in deliveries(a)
+    }
+    assert {r["channel"] for r in deliveries(a)} == {"MINIAPP", "WECHAT_OA"}  # 设备预警不发短信
+
+
+def test_no_channel_is_visible(database, clients, service):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u)
+    channels = {
+        "MINIAPP": Fake("MINIAPP", reserve_fail={r1: "没有订阅次数"}),
+        "SMS": Fake("SMS", unavailable={r1: "没有验证手机号"}),
+    }
+    plan(database, T0, channels)
+    rows = {r["channel"]: r for r in deliveries(a)}
+    assert rows["MINIAPP"]["status"] == "PENDING"  # 订阅授权只有本人可见，发送前再核
+    assert (rows["WECHAT_OA"]["status"], rows["WECHAT_OA"]["reason"]) == ("SKIPPED", "服务号未配置")
+    assert (rows["SMS"]["status"], rows["SMS"]["reason"]) == ("SKIPPED", "没有验证手机号")
+    detail = run(database, ADMIN, lambda tx: alert_cases.alert_detail(tx, a))
+    assert detail["no_channel_users"] == []  # 还有一条待发
+    dispatch(service, T0, channels)
+    rows = {r["channel"]: r for r in deliveries(a)}
+    assert (rows["MINIAPP"]["status"], rows["MINIAPP"]["reason"]) == ("SKIPPED", "没有订阅次数")
+    detail = run(database, ADMIN, lambda tx: alert_cases.alert_detail(tx, a))
+    assert detail["no_channel_users"] == ["提醒测试成员"]
+    assert not [x for x in logs(a, {"NOTIFIED", "NOTIFY_FAILED"})]  # 跳过不写时间线
+
+
+class SmsSender:
+    def __init__(self):
+        self.calls = []
+
+    def send_template(self, **kw):
+        self.calls.append(kw)
+
+
+def verify_phone(user_id):
+    phone = "+86139" + str(uuid.uuid4().int)[:8]
+    with owner() as c:
+        c.execute(
+            "UPDATE farm.business_users SET phone=%s,phone_verified_at=now() WHERE user_id=%s",
+            (phone, user_id),
+        )
+    return phone
+
+
+def test_sms_daily_cap(database, clients, service):  # noqa: F811
+    u = unit(clients)
+    r1, r2, r3 = recipient(u), recipient(u), recipient(u)
+    phones = {r1: verify_phone(r1), r2: verify_phone(r2)}
+    used = run(database, ADMIN, lambda tx: sms_sent_today(tx, T0))
+    sender = SmsSender()
+    sms = SmsChannel(sender, "SMS_SYNTHETIC", {"pond": "p", "metric": "m", "value": "v"}, daily_cap=used + 1)
+    a = opened(u, last="2.6", threshold="低于 3 mg/L")
+    plan(database, T0, {"SMS": sms})
+    rows = {r["user_id"]: r for r in deliveries(a) if r["channel"] == "SMS"}
+    statuses = sorted((r["status"], r["reason"]) for r in rows.values())
+    assert statuses == [("PENDING", None), ("SKIPPED", "今日短信已达上限"), ("SKIPPED", "没有验证手机号")]
+    assert rows[r3]["reason"] == "没有验证手机号"
+    winner = next(uid for uid, r in rows.items() if r["status"] == "PENDING")
+    dispatch(service, T0, {"SMS": sms})
+    assert {r["user_id"]: r["status"] for r in deliveries(a) if r["channel"] == "SMS"}[winner] == "SENT"
+    assert winner in phones  # 名额给了先轮到的有号码的人；另一人记“上限”
+    call = next(c for c in sender.calls if c["phone"] == phones[winner])  # 只认本用例的号码
+    assert set(call["params"]) == {"p", "m", "v"} and call["params"]["m"] == "溶解氧严重预警"
+    assert call["params"]["v"].startswith("2.6")
+    assert run(database, ADMIN, lambda tx: sms_sent_today(tx, T0)) == used + 1
+
+
+def test_retry_retryable_only(database, clients, service):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u)
+    busy = ChannelError("微信系统繁忙", code="WECHAT_-1", retryable=True)
+    channels = {
+        "MINIAPP": Fake("MINIAPP", errors={r1: [busy, None]}),
+        "WECHAT_OA": Fake("WECHAT_OA", errors={r1: [ChannelError("用户未关注服务号", code="WECHAT_43004")]}),
+        "SMS": Fake(
+            "SMS", errors={r1: [ChannelError("短信发送失败（isp.SYSTEM_ERROR）", retryable=True)] * 3}
+        ),
+    }
+    plan(database, T0, channels)
+    dispatch(service, T0, channels)
+    rows = {r["channel"]: r for r in deliveries(a)}
+    assert (rows["MINIAPP"]["status"], rows["MINIAPP"]["attempts"]) == ("PENDING", 1)
+    assert rows["MINIAPP"]["next_attempt_at"] == T0 + timedelta(seconds=60)
+    assert (rows["WECHAT_OA"]["status"], rows["WECHAT_OA"]["reason"]) == ("FAILED", "用户未关注服务号")
+    assert channels["MINIAPP"].released == [(r1, "WECHAT_-1")]  # 明确失败归还订阅授权
+    dispatch(service, T0 + timedelta(seconds=30), channels)  # 未到重试时间
+    assert {r["channel"]: r["attempts"] for r in deliveries(a)}["MINIAPP"] == 1
+    dispatch(service, T0 + timedelta(seconds=61), channels)
+    dispatch(service, T0 + timedelta(seconds=122), channels)
+    rows = {r["channel"]: r for r in deliveries(a)}
+    assert (rows["MINIAPP"]["status"], rows["MINIAPP"]["attempts"]) == ("SENT", 2)
+    assert (rows["SMS"]["status"], rows["SMS"]["attempts"]) == ("FAILED", 3)  # 最多 3 次
+    timeline = logs(a, {"NOTIFIED", "NOTIFY_FAILED"})
+    assert sorted((k, p["channel"]) for k, _, p in timeline) == [
+        ("NOTIFIED", "MINIAPP"),
+        ("NOTIFY_FAILED", "SMS"),
+        ("NOTIFY_FAILED", "WECHAT_OA"),
+    ]
+    assert all(planned is not None for _, planned, _ in timeline)
+    sent = channels["MINIAPP"].sent[-1]
+    assert sent["message"]["alert_id"] == a and sent["message"]["test"] is False
+    assert sent["key"].endswith("-2")  # 每次尝试换一个发送键
+
+
+def test_unknown_result_never_resent(database, clients, service):  # noqa: F811
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u, severity="WARNING")
+    lost = ChannelError("发送结果未知", code="SEND_RESULT_UNKNOWN", retryable=True, unknown=True)
+    channels = {"MINIAPP": Fake("MINIAPP", errors={r1: [lost]}), "WECHAT_OA": Fake("WECHAT_OA")}
+    plan(database, T0, channels)
+    dispatch(service, T0, channels)
+    dispatch(service, T0 + timedelta(minutes=5), channels)
+    rows = {r["channel"]: r for r in deliveries(a)}
+    assert (rows["MINIAPP"]["status"], rows["MINIAPP"]["attempts"]) == ("FAILED", 1)
+    assert channels["MINIAPP"].released == []  # 结果不明：不归还授权，也不重发
+    # 发送进程中途退出留下的“发送中”：拿到锁后记为结果未知，不重发
+    with owner() as c:
+        c.execute(
+            "UPDATE farm.alert_deliveries SET status='SENDING' WHERE alert_id=%s AND channel='WECHAT_OA'",
+            (a,),
+        )
+    dispatch(service, T0 + timedelta(minutes=6), channels)
+    rows = {r["channel"]: r for r in deliveries(a)}
+    assert (rows["WECHAT_OA"]["status"], rows["WECHAT_OA"]["reason"]) == ("FAILED", "发送结果未知")
+
+
+def test_send_test_reports_each_channel(database, tmp_path):  # noqa: F811
+    from huahai_iot_farm import create_farm_app
+
+    channels = {
+        "MINIAPP": Fake("MINIAPP"),
+        "SMS": Fake("SMS"),
+    }
+    app = create_farm_app(
+        database,
+        private_storage_root=tmp_path,
+        local_test_mode=True,
+        load_alert_provider_from_environment=False,
+        alert_channels=channels,
+    )
+    user = new_member(I["unit_a_id"])
+    channels["SMS"].errors[user] = [ChannelError("短信发送失败（isv.MOBILE_NUMBER_ILLEGAL）")]
+    client = TestClient(app)
+    token = PostgresFarmRepository(database).session(UUID(user))["access_token"]
+    client.headers["Authorization"] = "Bearer " + token
+    switched = client.post(PREFIX + "/auth/company-context", json={"organization_id": I["organization_id"]})
+    assert switched.status_code == 200, switched.text
+    client.headers["Authorization"] = "Bearer " + switched.json()["data"]["access_token"]
+
+    mine_now = client.get(ORG_PATH + "/me/alert-channels")
+    assert mine_now.status_code == 200, mine_now.text
+    assert mine_now.json()["data"] == {
+        "miniapp": {"configured": True, "available": False, "remaining": 0},
+        "oa": {"configured": False, "bound": False},
+        "sms": {"configured": True, "phone_verified": False},
+    }
+    body = command()
+    sent = client.post(ORG_PATH + "/alert-test", json=body)
+    assert sent.status_code == 200, sent.text
+    data = sent.json()["data"]
+    assert data["results"] == [
+        {"channel": "MINIAPP", "status": "SENT", "reason": None},
+        {"channel": "WECHAT_OA", "status": "NOT_CONFIGURED", "reason": "服务号未配置"},
+        {"channel": "SMS", "status": "FAILED", "reason": "短信发送失败（isv.MOBILE_NUMBER_ILLEGAL）"},
+    ]
+    assert data["replayed"] is False
+    message = channels["MINIAPP"].sent[-1]["message"]
+    assert message["test"] is True and message["title"].startswith("【测试】") and message["alert_id"] is None
+    assert channels["MINIAPP"].sent[-1]["user_id"] == user
+    replay = client.post(ORG_PATH + "/alert-test", json=body)
+    assert replay.status_code == 200 and replay.json()["data"]["results"] == data["results"]
+    assert replay.json()["data"]["replayed"] is True and len(channels["MINIAPP"].sent) == 1
+    again = client.post(ORG_PATH + "/alert-test", json=command())
+    assert again.status_code == 429 and again.json()["error"]["reason_code"] == "ALERT_TEST_TOO_FREQUENT"
+    with owner() as c:  # 不建预警、不写发送记录
+        assert (
+            c.execute("SELECT count(*) FROM farm.alert_deliveries WHERE user_id=%s", (user,)).fetchone()[0]
+            == 0
+        )
+
+
+def test_miniapp_grant_consumed_returned_and_counted(database, clients, service):  # noqa: F811
+    """真实小程序通道 + 订阅授权表：发送前占用一次授权，明确失败归还，成功后少一次。"""
+    from huahai_iot_farm.alert_channels import MiniappChannel
+    from huahai_iot_farm.alert_notifications import WechatAlertProvider
+
+    appid, template = "wx00000000000000a5", "synthetic-template-" + str(uuid.uuid4())[:8]
+    replies = [
+        {"access_token": "synthetic-token", "expires_in": 7200},
+        {"errcode": 45009},
+        {"errcode": 0, "msgid": 99},
+    ]
+    calls = []
+
+    def transport(url, payload):
+        calls.append((url, payload))
+        return replies.pop(0)
+
+    provider = WechatAlertProvider(
+        appid=appid,
+        app_secret="synthetic-secret",
+        template_id=template,
+        field_map={"location": "thing1", "type_label": "thing2", "value": "thing3", "time": "time4"},
+        transport=transport,
+    )
+    channels = {"MINIAPP": MiniappChannel(provider)}
+    u = unit(clients)
+    r1, r2 = recipient(u), recipient(u)
+    with owner() as c:
+        c.execute(
+            "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,%s,%s)",
+            (r1, appid, "openid-" + r1),
+        )
+        for _ in range(2):
+            c.execute(
+                "INSERT INTO farm.pond_alert_subscriptions"
+                "(grant_id,organization_id,user_id,appid,template_id,result,"
+                "available) VALUES(%s,%s,%s,%s,%s,'accept',true)",
+                (uuid.uuid4(), I["organization_id"], r1, appid, template),
+            )
+
+    def remaining(user):
+        return run(database, user, lambda tx: alert_delivery.my_channels(tx, channels))["miniapp"]
+
+    assert remaining(r1) == {"configured": True, "available": True, "remaining": 2}
+    assert run(database, r2, lambda tx: channels["MINIAPP"].available(tx, r2)) == [False, "未用小程序登录"]
+    a = opened(u, severity="WARNING")
+    plan(database, T0, channels)
+    dispatch(service, T0, channels)
+    rows = {r["user_id"]: r for r in deliveries(a) if r["channel"] == "MINIAPP"}
+    assert (rows[r1]["status"], rows[r1]["reason"]) == ("PENDING", "微信接口调用超限")
+    assert (rows[r2]["status"], rows[r2]["reason"]) == ("SKIPPED", "未用小程序登录")
+    assert remaining(r1)["remaining"] == 2  # 明确失败：授权已归还
+    dispatch(service, T0 + timedelta(seconds=61), channels)
+    assert {r["user_id"]: r["status"] for r in deliveries(a) if r["channel"] == "MINIAPP"}[r1] == "SENT"
+    assert remaining(r1)["remaining"] == 1
+    payload = calls[-1][1]
+    assert payload["touser"] == "openid-" + r1 and payload["template_id"] == template
+    assert payload["page"].startswith("pages/alerts/detail/index?alert_id=" + a)

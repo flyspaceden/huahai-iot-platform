@@ -94,7 +94,14 @@ class AliyunSmsSender:
             return json.loads(response.read(16384))
 
     def send(self, *, phone, code, idempotency_key):
+        self.send_template(
+            phone=phone, template_code=self.template_code, params={"code": code}, idempotency_key=idempotency_key
+        )
+
+    def send_template(self, *, phone, template_code, params, idempotency_key):
+        """按指定模板发送；供应商明确拒绝时异常带 vendor_code，网络/结果不明时为 None（不重发）。"""
         phone = normalize_phone(phone)[3:]
+        template_params = params
         params = dict(
             AccessKeyId=self.key_id,
             Action="SendSms",
@@ -106,8 +113,8 @@ class AliyunSmsSender:
             Timestamp=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             PhoneNumbers=phone,
             SignName=self.sign_name,
-            TemplateCode=self.template_code,
-            TemplateParam=json.dumps({"code": code}, separators=(",", ":")),
+            TemplateCode=template_code,
+            TemplateParam=json.dumps(template_params, separators=(",", ":")),
             OutId=idempotency_key,
         )
 
@@ -119,12 +126,17 @@ class AliyunSmsSender:
         params["Signature"] = base64.b64encode(
             hmac.new((self.key_secret + "&").encode(), value.encode(), hashlib.sha1).digest()
         ).decode()
+        vendor_code = None
         try:
             result = self._post(urlencode(params).encode())
             if result.get("Code") != "OK":
+                code = result.get("Code")
+                vendor_code = code[:100] if isinstance(code, str) and code else "UNKNOWN"
                 raise PhoneAuthError("SMS_UNAVAILABLE")
         except Exception as exc:
-            raise PhoneAuthError("SMS_UNAVAILABLE") from exc
+            error = PhoneAuthError("SMS_UNAVAILABLE")
+            error.vendor_code = vendor_code
+            raise error from exc
 
 
 def load_phone_runtime(*, repo, connect_factory, envelope, clock, config_path=None):

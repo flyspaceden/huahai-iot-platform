@@ -264,12 +264,29 @@ class WechatAlertProvider:
             }
         except (ValueError, KeyError, TypeError):
             raise WechatDeliveryError("INVALID_EVENT") from None
+        return self._post_template(openid, data, "pages/aiDetection/index?" + urlencode(page_query))
+
+    def send_message(self, *, openid, values, page):
+        """新预警通知用：values 按字段名（location/type_label/value/time）给出已排好的文字。"""
+        if not _text(openid, 200):
+            raise WechatDeliveryError("IDENTITY_UNAVAILABLE")
+        if not isinstance(page, str) or not 1 <= len(page) <= 512:
+            raise WechatDeliveryError("INVALID_EVENT")
+        try:
+            data = {
+                key: {"value": _clip(name, str(values[name]))} for name, key in self.field_map.items()
+            }
+        except (KeyError, TypeError):
+            raise WechatDeliveryError("INVALID_EVENT") from None
+        return self._post_template(openid, data, page)
+
+    def _post_template(self, openid, data, page):
         token = self._access_token()
         payload = {
             "touser": openid,
             "template_id": self.template_id,
             "data": data,
-            "page": "pages/aiDetection/index?" + urlencode(page_query),
+            "page": page,
             "miniprogram_state": self.miniprogram_state,
             "lang": "zh_CN",
         }
@@ -549,24 +566,9 @@ def _reserve(tx, box, provider, generation, at):
     )
     if old and not (old["status"] == "FAILED" and old["retryable"]):
         return None
-    grant = tx.one(
-        "SELECT s.grant_id FROM farm.pond_alert_subscriptions s "
-        "WHERE organization_id=%s AND user_id=%s "
-        "AND appid=%s AND template_id=%s AND available AND result='accept' "
-        "AND NOT EXISTS(SELECT 1 FROM farm.pond_alert_subscriptions r "
-        "WHERE r.organization_id=s.organization_id "
-        "AND r.user_id=s.user_id AND r.appid=s.appid AND r.template_id=s.template_id "
-        "AND r.result IN('reject','ban') AND r.created_at>=s.created_at) ORDER BY created_at,grant_id "
-        "LIMIT 1 FOR UPDATE SKIP LOCKED",
-        (tx.org, tx.actor, provider.appid, provider.template_id),
-    )
+    grant = take_grant(tx, provider.appid, provider.template_id)
     if not grant:
         return None
-    tx.execute(
-        "UPDATE farm.pond_alert_subscriptions SET available=false WHERE organization_id=%s AND user_id=%s "
-        "AND grant_id=%s AND template_id=%s",
-        (tx.org, tx.actor, grant["grant_id"], provider.template_id),
-    )
     row = tx.one(
         "INSERT INTO farm.pond_alert_deliveries(organization_id,outbox_id,event_id,user_id,"
         "notification_generation,status,grant_id,template_id,created_at,updated_at) "
@@ -655,24 +657,70 @@ def _finish(tx, reserved, status, reason, retryable, receipt, at):
         "RETURNING grant_id,template_id,user_id",
         (status, reason, retryable, receipt.get("provider_message_id"), at, tx.org, reserved["delivery_id"]),
     )
-    if row and status == "FAILED" and reason not in {"WECHAT_43101", "WECHAT_40003"}:
+    if row and status == "FAILED":
+        settle_grant(tx, row["user_id"], row["grant_id"], row["template_id"], reason)
+    return row is not None
+
+
+# 一次性订阅授权：发送前占用一次，发送明确失败时归还；用户拒收/身份失效时整模板停用。
+GRANT_REVOKING_REASONS = frozenset({"WECHAT_43101", "WECHAT_40003"})
+_GRANT_NOT_SUPERSEDED = (
+    "NOT EXISTS(SELECT 1 FROM farm.pond_alert_subscriptions r WHERE r.organization_id=s.organization_id "
+    "AND r.user_id=s.user_id AND r.appid=s.appid AND r.template_id=s.template_id "
+    "AND r.result IN('reject','ban') AND r.created_at>=s.created_at)"
+)
+
+
+def count_grants(tx, appid, template_id):
+    """本人还能收几条（行级隔离只允许读自己的授权）。"""
+    return tx.one(
+        "SELECT count(*)::int AS n FROM farm.pond_alert_subscriptions s WHERE organization_id=%s AND user_id=%s "
+        f"AND appid=%s AND template_id=%s AND available AND result='accept' AND {_GRANT_NOT_SUPERSEDED}",
+        (tx.org, tx.actor, appid, template_id),
+    )["n"]
+
+
+def take_grant(tx, appid, template_id):
+    grant = tx.one(
+        "SELECT s.grant_id FROM farm.pond_alert_subscriptions s "
+        "WHERE organization_id=%s AND user_id=%s "
+        "AND appid=%s AND template_id=%s AND available AND result='accept' "
+        f"AND {_GRANT_NOT_SUPERSEDED} ORDER BY created_at,grant_id "
+        "LIMIT 1 FOR UPDATE SKIP LOCKED",
+        (tx.org, tx.actor, appid, template_id),
+    )
+    if grant:
         tx.execute(
-            "UPDATE farm.pond_alert_subscriptions s SET available=true "
-            "WHERE organization_id=%s AND user_id=%s "
-            "AND grant_id=%s AND template_id=%s AND result='accept' AND NOT EXISTS("
-            "SELECT 1 FROM farm.pond_alert_subscriptions r WHERE r.organization_id=s.organization_id "
-            "AND r.user_id=s.user_id AND r.appid=s.appid AND r.template_id=s.template_id "
-            "AND r.result IN('reject','ban') AND r.created_at>=s.created_at)",
-            (tx.org, row["user_id"], row["grant_id"], row["template_id"]),
+            "UPDATE farm.pond_alert_subscriptions SET available=false WHERE organization_id=%s AND user_id=%s "
+            "AND grant_id=%s AND template_id=%s",
+            (tx.org, tx.actor, grant["grant_id"], template_id),
         )
-    if row and reason in {"WECHAT_43101", "WECHAT_40003"}:
+    return grant
+
+
+def settle_grant(tx, user_id, grant_id, template_id, reason):
+    """发送明确失败后：一般错误归还这次授权；拒收/身份失效则该模板全部停用。"""
+    if reason in GRANT_REVOKING_REASONS:
         tx.execute(
             "UPDATE farm.pond_alert_subscriptions SET available=false "
             "WHERE organization_id=%s AND user_id=%s "
             "AND template_id=%s",
-            (tx.org, row["user_id"], row["template_id"]),
+            (tx.org, user_id, template_id),
         )
-    return row is not None
+        return
+    tx.execute(
+        "UPDATE farm.pond_alert_subscriptions s SET available=true "
+        "WHERE organization_id=%s AND user_id=%s "
+        f"AND grant_id=%s AND template_id=%s AND result='accept' AND {_GRANT_NOT_SUPERSEDED}",
+        (tx.org, user_id, grant_id, template_id),
+    )
+
+
+def _clip(name, text):
+    # 订阅消息 thing 字段最多 20 字；time 字段原样。
+    if name == "time" or len(text) <= 20:
+        return text
+    return text[:19] + "…"
 
 
 def _template_value(name, value, event):

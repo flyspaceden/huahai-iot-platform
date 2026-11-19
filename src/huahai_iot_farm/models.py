@@ -914,3 +914,7 @@ class AlertHandle(Command):
 
 class AlertNote(Command):
     note: str = Field(min_length=1, max_length=500)
+
+
+class AlertTestSend(Command):
+    """“发送测试提醒”：只发给自己，各通道各一条。"""

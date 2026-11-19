@@ -38,6 +38,12 @@ SUGGESTIONS = {
     41208: "换水并减少投喂，必要时用水质改良剂",
 }
 DEVICE_SUGGESTION = "检查网关供电和网络，必要时报修"
+# 发送前取消的原因（alert_delivery 写入）：不是“没有可用通知方式”。
+ENDED_REASON = "预警已结束"
+CLAIMED_REASON = "已有人处理"
+NO_ACCESS_REASON = "已无权查看这口塘"
+INACTIVE_REASON = "账号已停用"
+MOOT_REASONS = frozenset({ENDED_REASON, CLAIMED_REASON, NO_ACCESS_REASON, INACTIVE_REASON})
 DEFAULT_SUGGESTION = "现场核实后处理"
 
 STATUS_SQL = {
@@ -273,9 +279,12 @@ def _detail(tx, row):
         key,
     )
     # 一个人所有通知都没发出去（全部跳过/失败）= 没有可用通知方式，页面必须醒目提示。
+    # 因预警已结束/已有人处理/此人已无权限而取消的发送不是“通道不可用”，不参与判断。
     reachable = {d["user_id"] for d in deliveries if d["status"] in {"PENDING", "SENDING", "SENT"}}
     no_channel = []
     for d in deliveries:
+        if d["status"] == "SKIPPED" and d["reason"] in MOOT_REASONS:
+            continue
         if d["user_id"] not in reachable and (d["user_name"] or "") not in no_channel:
             no_channel.append(d["user_name"] or "")
     return {

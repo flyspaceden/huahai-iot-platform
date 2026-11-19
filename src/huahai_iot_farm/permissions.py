@@ -304,6 +304,9 @@ def route_permission(path, method):
     if resource == "alerts":
         # 列表/详情/认领/处理/备注：都需要能看预警，塘范围在事务内核验。
         return "iot.alerts.read"
+    if resource == "alert-test" or p == ["me", "alert-channels"]:
+        # 测试提醒只发给自己、我的通知通道只看自己：都需要能看预警。
+        return "iot.alerts.read"
     if resource == "permissions":
         return "members.permission_manage"
     if resource == "directory-settings":

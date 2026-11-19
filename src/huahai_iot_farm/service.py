@@ -53,6 +53,7 @@ class FarmService:
         lab_dispatch_receipts=False,
         lab_dispatch_status=None,
         phone_binding=None,
+        alert_channels=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -92,6 +93,16 @@ class FarmService:
             # 本机演练不发真实短信；正式环境复用后台已开通的短信配置。
             phone_binding = pb.PhoneBinding(pb.LocalTestSender(), b"local-test-only-" * 4) if local_test_mode else pb.from_environment()
         self.phone_binding = phone_binding
+        if alert_channels is None:
+            from . import alert_channels as channels
+
+            # 本机演练用假通道（不连外网）；正式环境只启用已配置的通道。
+            alert_channels = (
+                channels.local_test_channels()
+                if local_test_mode
+                else channels.build_channels(self, environment=load_alert_provider_from_environment)
+            )
+        self.alert_channels = alert_channels
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")
