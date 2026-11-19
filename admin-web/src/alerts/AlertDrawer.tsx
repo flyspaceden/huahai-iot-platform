@@ -5,7 +5,7 @@ import FarmFiles, { type FarmUploadedFile } from '../FarmFiles'
 import { Button, Checkbox, Drawer, ErrorState, Loading, Pill, Textarea, useToast } from '../design'
 import { shortTime } from '../pondBoard/time'
 import {
-  alertError, alertsApi, channelLabels, durationText, errorCode, groupTimeline, measureLabel, measureOptions, notifyAlertsChanged,
+  alertError, alertsApi, channelLabels, durationText, errorCode, groupTimeline, measureLabel, measureOptionsFor, notifyAlertsChanged,
   purposeLabels, rowTone, severityLabel, stateText, valueText, waveSummary,
   type AlertDelivery, type AlertDetail, type AlertLog, type AlertRow, type NotifyWave,
 } from './api'
@@ -210,7 +210,7 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
       <fieldset className="alert-measures">
         <legend>处理措施（可多选）</legend>
         <div className="alert-measures__grid">
-          {measureOptions.map(([code, label]) => (
+          {measureOptionsFor(detail.kind).map(([code, label]) => (
             <Checkbox key={code} label={label} checked={measures.includes(code)} onChange={event => toggle(code, event.target.checked)} />
           ))}
         </div>

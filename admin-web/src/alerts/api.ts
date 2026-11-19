@@ -124,6 +124,12 @@ export const measureOptions: Array<[string, string]> = [
   ['AERATOR_ON', '开增氧机'], ['WATER_CHANGE', '换水'], ['STOP_FEED', '停止投喂'], ['REDUCE_FEED', '减少投喂'],
   ['MEDICATE', '用药'], ['DEVICE_REPAIR', '设备检修'], ['FALSE_ALARM', '误报'], ['OTHER', '其他'],
 ]
+/** 设备离线预警只允许这三项（后端同样拒绝给设备预警提交水质措施）。 */
+export const deviceMeasureCodes = ['DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'] as const
+/** 按预警类型给出可选措施：设备离线只给“设备检修 / 误报 / 其他”，水质预警保持完整列表。 */
+export function measureOptionsFor(kind: AlertKind): Array<[string, string]> {
+  return kind === 'DEVICE' ? measureOptions.filter(([code]) => (deviceMeasureCodes as readonly string[]).includes(code)) : measureOptions
+}
 export const measureLabel = (code: string) => measureOptions.find(([key]) => key === code)?.[1] ?? code
 export const channelLabels: Record<string, string> = { MINIAPP: '小程序', WECHAT_OA: '服务号', SMS: '短信' }
 export const purposeLabels: Record<string, string> = {

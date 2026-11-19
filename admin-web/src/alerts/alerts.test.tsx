@@ -4,7 +4,7 @@ import AdminSidebar from '../AdminSidebar'
 import AlertList from './AlertList'
 import { AlertPondSettings, TestSendCard } from './AlertSettings'
 import { AdminRequestError } from '../api/http'
-import { alertError, groupTimeline, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
+import { alertError, groupTimeline, measureOptionsFor, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 
@@ -152,6 +152,27 @@ it('device handle creates a repair order by default and shows why one was skippe
   fireEvent.click(within(dialog).getByRole('button', { name: '已处理' }))
   expect(await screen.findByText('已处理。报修单没有生成：无权限创建报修单，请联系设备负责人')).toBeInTheDocument()
   expect(calls.find(([path]) => path.endsWith('/handle'))?.[2]).toMatchObject({ measures: ['DEVICE_REPAIR'], create_work_order: true })
+})
+
+it('设备离线预警只给“设备检修 / 误报 / 其他”三项措施，水质预警保持原列表', async () => {
+  expect(measureOptionsFor('DEVICE').map(([code]) => code)).toEqual(['DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'])
+  expect(measureOptionsFor('WATER').map(([, label]) => label)).toEqual(['开增氧机', '换水', '停止投喂', '减少投喂', '用药', '设备检修', '误报', '其他'])
+  const device = row({ alert_id: 'd2', kind: 'DEVICE', metric_code: null, metric_name: '设备离线', unit: null, last_value: null,
+    display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', claimed_by_me: true })
+  mockFarm(path => {
+    if (path.includes('/alerts?')) return { items: [device], counts: { active: 0, handling: 1, recovered_today: 0 }, next_cursor: null }
+    if (path.endsWith('/alerts/d2')) return detailOf(device)
+    return {}
+  })
+  render(<AlertList />)
+  const [item] = await screen.findAllByRole('listitem')
+  fireEvent.click(within(item).getByRole('button', { name: /^查看：/ }))
+  const dialog = await screen.findByRole('dialog')
+  const group = await within(dialog).findByRole('group', { name: '处理措施（可多选）' })
+  expect(within(group).getAllByRole('checkbox').map(box => box.closest('label')?.textContent)).toEqual(['设备检修', '误报', '其他'])
+  expect(within(dialog).queryByLabelText('开增氧机')).not.toBeInTheDocument()
+  expect(within(dialog).queryByLabelText('换水')).not.toBeInTheDocument()
+  expect(within(dialog).getByLabelText('同时生成报修工单')).toBeInTheDocument()
 })
 
 it('detail warns about people without any channel and groups notification waves', async () => {
