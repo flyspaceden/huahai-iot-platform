@@ -22,7 +22,7 @@ it('VIEWER获得具体写权限后能操作旧MutationPanel，未授权模块不
 it('显式禁止覆盖ORG_ADMIN旧角色，MutationPanel不显示可写入口', async () => {
   api.restoreSession.mockResolvedValue({ displayName: '负责人', roles: ['ORG_ADMIN'], functionAccess: permissions(['inspection:read']) })
   render(<App />)
-  await screen.findByRole('heading', { name: '检测档案与报告' })
+  await screen.findByRole('heading', { name: '检测档案' })
   expect(screen.queryByText('新建检测档案')).not.toBeInTheDocument()
 })
 it('仅大屏人员即使拥有后台角色也不能进入后台或触发广域快照', async () => {

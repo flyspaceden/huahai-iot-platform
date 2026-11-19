@@ -158,7 +158,7 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
   const editGeneration = generation.current
   for (const row of readings) if (!latest.has(row.channel_id)) latest.set(row.channel_id, row)
   return <section className="page-section collection-workspace">
-    <PageHeader title="已有传感器采集配置" actions={<><Button onClick={() => setRefresh(v => v + 1)}>刷新配置状态</Button>{canAdd && <a className="ds-btn ds-btn--primary onboarding-screen-link" href={addHref()}><span className="ds-btn__label">{preferredTemplateKey ? '接入刚发布的型号' : '新增传感器'}</span></a>}</>} />
+    <PageHeader title="传感器采集配置" actions={<><Button onClick={() => setRefresh(v => v + 1)}>刷新配置状态</Button>{canAdd && <a className="ds-btn ds-btn--primary onboarding-screen-link" href={addHref()}><span className="ds-btn__label">{preferredTemplateKey ? '接入刚发布的型号' : '新增传感器'}</span></a>}</>} />
     {preferredTemplateKey && <p role="status" className="boundary-note">已从型号审核进入配置步骤。{onboardingModel ? `型号：${onboardingModel.model_name}（v${onboardingModel.template.version}）。` : '请选择盒子以载入刚发布的型号。'}选择盒子、测点和实际地址，保存后继续核对设备回执与真实入库；发布模板本身不会启动采集。</p>}
     <label className="collection-gateway">采集盒子<select value={gatewayId} onChange={e => { setGatewayId(e.target.value); setSnapshot(null); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false); setNotice('') }}><option value="">请选择当前塘口的盒子</option>{choices.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
     {adminApi.mode !== 'api' && <p className="boundary-note">演示模式不下发采集配置。请使用在线管理模式。</p>}

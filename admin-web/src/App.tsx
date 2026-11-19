@@ -476,7 +476,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   ) : page === 'alert-settings' ? (
     adminApi.mode === 'api' ? <AlertSettings /> : <section className="page-section"><h1>提醒设置</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'farm' ? (
-    adminApi.mode === 'api' ? <FarmWorkspace /> : <section className="page-section"><h1>生产管理</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
+    adminApi.mode === 'api' ? <FarmWorkspace /> : <section className="page-section"><h1>更多农事功能</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
   ) : page === 'identity' ? (
     <UserWorkspace accountId={user.userId} data={data} roles={user.roles} onRefresh={onRefresh} onPendingChange={setAccountPending} />
   ) : page === 'organizations' ? (

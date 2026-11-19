@@ -21,7 +21,7 @@ export default function PermissionWorkspace({actorId=''}:{actorId?:string}){
   if(companyId){const url=new URL(window.location.href);url.searchParams.delete('people_member_id');url.searchParams.set('company_id',companyId);url.searchParams.set('people_section','farm');window.history.replaceState(window.history.state,'',url.pathname+url.search);setCompanyView(companyId);setNotice('加入申请已通过。');setSection('farm')}
  }
  const changeSection=(key:string)=>{if(pending)return;setNotice('');const url=new URL(window.location.href);url.searchParams.set('people_section',key);window.history.replaceState(window.history.state,'',url.pathname+url.search);setSection(key as Section)}
- return <section className="acc-page access-workspace"><PageHeader title="人员管理"/>
+ return <section className="acc-page access-workspace"><PageHeader title="人员高级设置"/>
  <Tabs label="人员管理分区" idPrefix="people-section" value={section} onChange={changeSection} onReselect={changeSection} items={sections.map(([key,label])=>({key,label,disabled:pending}))}/>
  {notice&&<p className="acc-notice" role="status">{notice}</p>}
  <div className="acc-panel" {...tabPanelProps('people-section',section)}>

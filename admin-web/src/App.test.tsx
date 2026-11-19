@@ -64,10 +64,19 @@ describe('管理后台演示', () => {
   it('可到达新增治理页面，并逐行保留 TEST_GENERATOR 来源标签', async () => {
     render(<App />)
     await signIn()
-    for (const [button, heading] of [['后台登录账号', '后台登录账号'], ['检测档案', '检测档案与报告'], ['实时与历史遥测', '实时与历史遥测'], ['接入消息与拒绝', '接入消息与拒绝'], ['系统安全事件', '系统安全事件'], ['遥测更正申请', '遥测更正申请'], ['协议指标与变更', '协议指标与变更'], ['系统健康', '系统健康'], ['备份恢复与外部对接', '备份恢复与外部对接']] as const) {
+    for (const [button, heading] of [['后台登录账号', '后台登录账号'], ['检测档案', '检测档案'], ['实时与历史遥测', '实时与历史遥测'], ['接入消息与拒绝', '接入消息与拒绝'], ['系统安全事件', '系统安全事件'], ['遥测更正申请', '遥测更正申请'], ['协议指标与变更', '协议指标与变更'], ['系统健康', '系统健康'], ['备份恢复与外部对接', '备份恢复与外部对接']] as const) {
       fireEvent.click(screen.getByRole('button', { name: button }))
       expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
       expect(screen.getAllByText(/测试生成数据|当前不适用/).length).toBeGreaterThan(0)
+    }
+  })
+
+  it('页面标题与侧栏名称一致', async () => {
+    render(<App />)
+    await signIn()
+    for (const name of ['MQTT 接入', '传感器采集配置', '接入新传感器', '检测档案', '更多农事功能', '待审批', '建议审核', '采集程序升级', '新增网关接入'] as const) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument()
     }
   })
 

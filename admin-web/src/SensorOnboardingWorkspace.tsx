@@ -205,7 +205,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
   const pointLabels = (model: Published) => model.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? `指标 ${o.metric_code}`}${['—', '-'].includes(o.unit) ? '' : `（${o.unit}）`}`)
   const contextHint = !canConfigure ? '当前账号无法新增传感器' : !selected ? '先选择探头型号' : !gateway ? '请选择连接的盒子' : packError ? '请先重新读取接入资料' : !pack ? '正在读取安装资料' : !pointReady ? task.pointId === 'new' ? '请填写新测点名称' : '请选择安装测点' : !validAddress ? '请填写探头实际地址（1–247）' : conflict ? `地址 ${task.address} 已被使用` : !selectedBus ? '请选择连接总线' : ''
   return <section className="page-section collection-workspace sensor-onboarding">
-    <PageHeader title="新增传感器" actions={<>
+    <PageHeader title="接入新传感器" actions={<>
       {canEdit && !reviewing && !savePending && <Button variant="text" onClick={() => setView(view === 'task' ? 'library' : 'task')}>{view === 'task' ? '管理型号资料' : '返回本次接入'}</Button>}
       {onInventory && <Button onClick={onInventory}>查看已有传感器</Button>}
     </>} />

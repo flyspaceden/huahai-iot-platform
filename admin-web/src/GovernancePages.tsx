@@ -78,7 +78,7 @@ export function AdvicePage({ advice, roles, onRefresh, onDetail }: PageProps & {
 export function InspectionPage({ records, roles, onRefresh, onDetail }: PageProps & { records: AdminSnapshot['inspections'] }) {
   const currentRoles = roles ?? useContext(AdminRoleContext)
   const canInspect = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'INSPECTOR'])
-  return <section className="page-section"><PageHeader title="检测档案与报告" actions={<SourceBadge source={sourceSummary(records)} />} />
+  return <section className="page-section"><PageHeader title="检测档案" actions={<SourceBadge source={sourceSummary(records)} />} />
     <Table caption="检测档案列表" rows={records} rowKey="id" columns={[
       { key: 'item', title: '检测项目', minWidth: 240, render: item => <RowLink id={String(item.id ?? '—')} sub={abbreviateIdentifier(String(item.id ?? '—'))} onClick={() => onDetail({ title: item.item, subtitle: item.id, facts: [['基地', item.stationCode], ['批次', item.batchId], ['档案状态', item.status], ['报告文件', item.attachment], ['安全检查', item.quarantine]] })}>{item.item}</RowLink> },
       { key: 'batch', title: '批次', minWidth: 160, render: item => <Identifier value={String(item.batchId ?? '—')} /> },

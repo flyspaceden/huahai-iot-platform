@@ -109,7 +109,7 @@ function MqttStation({ station, gateways, roles }: { station?: Station; gateways
     finally { submitting.current = false; if (alive.current) setBusy(false) }
   }
   return <section className="workspace-block mqtt-workspace" aria-labelledby="mqtt-title">
-    <PageHeader title="设备 MQTT 接入" description={`${station?.name ?? '请先选择基地'}：管理设备接入申请，不在此填写数据库密码或内部编号。`} actions={<Button disabled={busy || loading || !station?.id} onClick={() => void load()}>刷新接入状态</Button>} />
+    <PageHeader title="MQTT 接入" description={`${station?.name ?? '请先选择基地'}：管理设备接入申请，不在此填写数据库密码或内部编号。`} actions={<Button disabled={busy || loading || !station?.id} onClick={() => void load()}>刷新接入状态</Button>} />
     {!station?.id && <p role="status">请先选择已建档的基地。</p>}
     {adminApi.mode !== 'api' && <p role="status">演示环境不提交设备接入申请。</p>}
     {loading && <p role="status">正在读取接入记录…</p>}
