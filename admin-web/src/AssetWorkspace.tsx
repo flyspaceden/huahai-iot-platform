@@ -9,7 +9,7 @@ import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
 import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import './asset-workspace.css'
-import { Button, PageHeader, Select, Table, TextField, Toolbar, type TableColumn } from './design'
+import { Button, Drawer, PageHeader, Select, Table, TextField, Toolbar, type TableColumn } from './design'
 import StationAddressFields, {type Address} from './StationAddressFields'
 import StationLocationPicker from './StationLocationPicker'
 import StationStatusToggle from './StationStatusToggle'
@@ -112,29 +112,14 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   </section>
 }
 
+/**
+ * 多页共用的编辑/详情弹窗：外框是设计底子的右侧抽屉（Drawer lg，Esc 关闭、焦点限制与归还、点遮罩不关闭）。
+ * 就地渲染（portal=false）：里面的旧内容样式依赖页面外壳（.app-shell main …）与 .asset-editor 作用域，迁移期间不丢。
+ * 结果未确认 / 提交中（closeDisabled）时禁止关闭，并在离开页面前提示。
+ */
 export function AssetDialog({ title, onClose, children, closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; closeDisabled?: boolean }) {
-  const ref = useRef<HTMLElement>(null)
-  const close = useRef(onClose); close.current = () => { if (!closeDisabled) onClose() }
   useEffect(() => { if (!closeDisabled) return; const preventLoss = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }; window.addEventListener('beforeunload', preventLoss); return () => window.removeEventListener('beforeunload', preventLoss) }, [closeDisabled])
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    const overflow = document.body.style.overflow; document.body.style.overflow = 'hidden'
-    ref.current?.focus()
-    const keydown = (event: KeyboardEvent) => {
-      // Only the topmost dialog owns keyboard navigation.
-      if (Array.from(document.querySelectorAll('[role="dialog"]')).at(-1) !== ref.current) return
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close.current(); return }
-      if (event.key !== 'Tab') return
-      const focusable = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]:not([tabindex="-1"]), summary, [tabindex="0"]') ?? []).filter(el => !el.closest('[hidden]') && (!el.closest('details:not([open])') || el.tagName === 'SUMMARY'))
-      const first = focusable[0], last = focusable.at(-1)
-      if (!first) { event.preventDefault(); return }
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { event.preventDefault(); last?.focus() }
-      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === ref.current)) { event.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', keydown, true)
-    return () => { document.removeEventListener('keydown', keydown, true); document.body.style.overflow = overflow; if (previous?.isConnected) previous.focus() }
-  }, [])
-  return <div className="drawer-layer"><aside ref={ref} tabIndex={-1} className="evidence-drawer asset-editor" role="dialog" aria-modal="true" aria-label={title}><header className="drawer-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label="关闭编辑" disabled={closeDisabled} onClick={() => close.current()}>×</button></header>{children}</aside></div>
+  return <Drawer open size="lg" title={title} onClose={onClose} closeLabel="关闭编辑" closeOnScrim={false} closeDisabled={closeDisabled} portal={false} panelClassName="asset-editor">{children}</Drawer>
 }
 
 function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, canConfirm = false }: { kind: Kind; item: Item | 'new'; data: AdminSnapshot; currentStationCode?: string; onClose: () => void; onSaved: (message: string) => void; canConfirm?: boolean }) {

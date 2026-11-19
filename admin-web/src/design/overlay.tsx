@@ -92,10 +92,17 @@ export interface OverlayFrameProps {
   initialFocus?: RefObject<HTMLElement | null>
   /** 为 true 时关闭按钮禁用，Esc 与点遮罩都不关闭（例如提交中、结果未确认）。 */
   closeDisabled?: boolean
+  /**
+   * 默认 true：渲染到 body。false：就地渲染（仍是 fixed 全屏层），用于内容还依赖页面外壳样式
+   * （.app-shell main …）的旧弹窗内容，迁移期间外框换成设计底子、内容样式不丢。
+   */
+  portal?: boolean
+  /** 面板额外的 class（给旧内容样式保留作用域，例如 asset-editor）。 */
+  panelClassName?: string
 }
 
 /** Drawer 与 Dialog 共用的结构：遮罩 + 面板（标题、说明、关闭按钮、内容、底部操作）。渲染到 body。 */
-export function OverlayFrame({ kind, title, description, footer, children, onClose, closeOnScrim, closeLabel, role, sizeClass, initialFocus, closeDisabled = false }: OverlayFrameProps) {
+export function OverlayFrame({ kind, title, description, footer, children, onClose, closeOnScrim, closeLabel, role, sizeClass, initialFocus, closeDisabled = false, portal = true, panelClassName }: OverlayFrameProps) {
   const panel = useRef<HTMLDivElement>(null)
   const auto = useId().replace(/:/g, '')
   const titleId = `ds-${auto}-title`
@@ -129,14 +136,14 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
   }
 
   const hasDescription = description != null && description !== false
-  return createPortal(
+  const layer = (
     // 阻止点击沿 React 树冒泡到打开它的组件（例如表格行的整行点击）
     <div className={cx('admin-app', 'ds-layer', kind === 'dialog' && 'ds-layer--center')} onKeyDown={onKeyDown} onClick={event => event.stopPropagation()}>
       {/* 按下遮罩不抢走焦点：不能点遮罩关闭时，焦点仍留在面板里，Tab 循环与 Esc 照常 */}
       <div className="ds-scrim" aria-hidden="true" onMouseDown={event => event.preventDefault()} onClick={closeOnScrim && !closeDisabled ? onClose : undefined} />
       <div
         ref={panel}
-        className={cx(kind === 'drawer' ? 'ds-drawer' : 'ds-dialog', sizeClass)}
+        className={cx(kind === 'drawer' ? 'ds-drawer' : 'ds-dialog', sizeClass, panelClassName)}
         role={role}
         aria-modal="true"
         aria-labelledby={titleId}
@@ -153,7 +160,7 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
         {children != null && children !== false && <div className="ds-overlay__body">{children}</div>}
         {footer != null && footer !== false && <footer className="ds-overlay__foot">{footer}</footer>}
       </div>
-    </div>,
-    document.body,
+    </div>
   )
+  return portal ? createPortal(layer, document.body) : layer
 }
