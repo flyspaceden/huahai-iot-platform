@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import signal
 import threading
 from contextlib import contextmanager, nullcontext
@@ -186,8 +187,18 @@ def incomplete(result):
     )
 
 
+def beat_interval(interval_seconds, pass_seconds):
+    """评价器心跳记录的“实际间隔”：--all-companies 下同一公司两次评价相隔一整遍公司 + 配置间隔。
+
+    还没走完第一遍时用配置间隔；上限 3600（心跳表 CHECK）。
+    """
+    if pass_seconds is None:
+        return interval_seconds
+    return max(interval_seconds, min(3600, interval_seconds + math.ceil(max(0.0, pass_seconds))))
+
+
 def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None, station_id=None, now=None,
-             all_companies=False):
+             all_companies=False, beat_interval_seconds=None):
     check_task(
         service, task, interval_seconds=interval_seconds,
         actor_id=actor_id, company_id=company_id, station_id=station_id, all_companies=all_companies,
@@ -205,7 +216,9 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return lab_document_worker.run_once(service, actor_id, company_id)
     actor = {"user_id": actor_id, "_independent_runtime_task": True}
     if task == "evaluate":
-        return evaluate_once(service, actor, company_id, now=now, interval_seconds=interval_seconds)
+        return evaluate_once(
+            service, actor, company_id, now=now, interval_seconds=beat_interval_seconds or interval_seconds
+        )
     if task == "notifications":
         return notify_once(service, actor, company_id, now=now)
     return refresh_weather_once(
@@ -232,11 +245,18 @@ def run_forever(service, task, *, interval_seconds, stop_event=None, **options):
     check_task(service, task, interval_seconds=interval_seconds, **options)
     with _stop_signals(stop_event) as stopping:
         if options.get("all_companies"):
+            loop = {"pass_seconds": None}  # 最近一整遍公司范围的用时（评价器心跳用）
+
+            def finished_pass(seconds):
+                loop["pass_seconds"] = seconds
+
             def operation(actor, company, station):
                 return run_once(service, task, interval_seconds=interval_seconds,
-                                actor_id=actor, company_id=company, station_id=station)
+                                actor_id=actor, company_id=company, station_id=station,
+                                beat_interval_seconds=beat_interval(interval_seconds, loop["pass_seconds"]))
             task_scopes.run_forever(service, task, operation,
-                                    interval_seconds=interval_seconds, stopping=stopping)
+                                    interval_seconds=interval_seconds, stopping=stopping,
+                                    on_pass=finished_pass)
             return
         while not stopping.is_set():
             result = {}

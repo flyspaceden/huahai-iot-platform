@@ -79,6 +79,50 @@ def test_evaluate_all_companies_uses_one_generic_loop(monkeypatch):
     assert seen == [("evaluate", 30)]
 
 
+def test_beat_interval_uses_real_all_companies_loop():
+    assert tasks.beat_interval(30, None) == 30  # 第一遍还没走完：用配置间隔
+    assert tasks.beat_interval(30, 0.2) == 31
+    assert tasks.beat_interval(30, 75.4) == 106  # 一遍 75 秒 + 等 30 秒
+    assert tasks.beat_interval(30, 10**6) == 3600  # 心跳表上限
+    assert tasks.beat_interval(30, -5) == 30
+
+
+def test_all_companies_evaluate_beats_with_measured_loop_interval(monkeypatch):
+    """--all-companies：评价心跳记录“一整遍公司 + 配置间隔”，而不是只记配置间隔（多公司时会误报中断）。"""
+    from huahai_iot_farm import task_scopes
+
+    beats, clock, org = [], iter([100.0, 190.0, 190.0, 300.0, 300.0]), uuid4()
+    beaten = threading.Semaphore(0)
+    monkeypatch.setattr(task_scopes, "_clock", lambda: next(clock))
+
+    def page(service, task, cursor=None):
+        if cursor is None:
+            return [{"organization_id": org, "station_id": None}]
+        assert beaten.acquire(timeout=5)  # 等这一遍唯一的公司评价完，再结束这一遍
+        return []
+
+    monkeypatch.setattr(task_scopes, "page", page)
+    monkeypatch.setattr(task_scopes, "execute", lambda service, row, operation: operation(uuid4(), org, None))
+    monkeypatch.setattr(
+        tasks, "evaluate_once",
+        lambda service, actor, company, now=None, interval_seconds=None: (
+            beats.append(interval_seconds), beaten.release(), {})[2],
+    )
+    monkeypatch.setattr(tasks, "check_task", lambda *a, **k: None)
+    stopping, waits = threading.Event(), []
+
+    def wait(delay):
+        waits.append(delay)
+        if len(waits) == 2:
+            stopping.set()
+
+    monkeypatch.setattr(stopping, "wait", wait)
+    tasks.run_forever(plain_service(), "evaluate", all_companies=True, interval_seconds=30,
+                      stop_event=stopping, actor_id=None, company_id=None, station_id=None)
+    # 第一遍：用配置间隔；第一遍用了 90 秒 → 第二遍心跳记 90 + 30
+    assert beats[:2] == [30, 120] and waits == [30, 30]
+
+
 def test_check_notifications_needs_channel_set_but_not_any_channel():
     tasks.check_task(plain_service(), "notifications", **options())  # 空字典 = 全未配置，仍可运行
     broken = plain_service()

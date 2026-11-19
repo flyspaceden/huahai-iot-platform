@@ -645,7 +645,13 @@ def evaluate(tx, *, now=None, interval_seconds=None):
                 entry["units"][unit_id] = unit["station_id"]
                 entry["watched_since"] = min(entry["watched_since"], watched_since)
     _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts)
-    _heartbeat(tx, counts["units"], interval_seconds)
+    if counts["failed_units"] and not counts["units"]:
+        # 尝试的塘全部失败：这一轮不能算“在监测”，不记心跳，大屏/总览随后显示监测中断（STALE）。
+        LOGGER.error(
+            "预警评价本轮所有塘都失败，不记心跳 organization=%s failed=%s", tx.org, counts["failed_units"]
+        )
+    else:
+        _heartbeat(tx, counts["units"], interval_seconds)
     return counts
 
 

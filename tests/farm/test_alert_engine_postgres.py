@@ -428,6 +428,46 @@ def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeyp
     assert good is not latest
 
 
+def beat(c):
+    return run_sql(
+        c,
+        "SELECT last_evaluated_at,units FROM farm.alert_evaluator_heartbeat WHERE organization_id=%s",
+        (c.s.ids["org"],),
+    )
+
+
+def test_round_where_every_pond_fails_does_not_beat(collection_scene, monkeypatch):
+    """所有尝试的塘都失败：本轮不记心跳，大屏/总览随后显示监测中断，而不是一直“监测中”。"""
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    gateway = c.gateways[0]
+    add_item(c, ua)
+    add_item(c, ub)
+    at = datetime.now(UTC)
+    broken = set()
+
+    def latest(tx, units, codes):
+        if str(units[0]) in broken:
+            fail_pond(tx, "error")
+        return [synthetic(c, u, gateway, at, "6") for u in units]
+
+    monkeypatch.setattr(e, "_latest_readings", latest)
+    monkeypatch.setattr(e, "_device_last_data", lambda tx, ids: {})
+    first = evaluate(c, at)
+    assert first["units"] == 2 and first["failed_units"] == 0
+    [before] = beat(c)
+    assert before["units"] == 2
+    broken.add(str(ua))  # 只有一口塘失败：仍有塘评价成功，照常记心跳
+    partial = evaluate(c, at + timedelta(seconds=30))
+    assert partial["units"] == 1 and partial["failed_units"] == 1
+    [middle] = beat(c)
+    assert middle["units"] == 1 and middle["last_evaluated_at"] >= before["last_evaluated_at"]
+    broken.add(str(ub))  # 全部失败：心跳不前进
+    total = evaluate(c, at + timedelta(seconds=60))
+    assert total["units"] == 0 and total["failed_units"] == 2
+    assert beat(c) == [middle]
+
+
 def test_production_record_does_not_close_alert(collection_scene, monkeypatch):
     c, feed = collection_scene, Feed(monkeypatch)
     ua, gateway = c.s.ids["ua"], c.gateways[0]

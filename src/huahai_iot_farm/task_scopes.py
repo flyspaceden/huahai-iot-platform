@@ -1,6 +1,7 @@
 """受保护公司范围的有界轮转；具体任务仍使用原领取、租约及外呼规则。"""
 
 import logging
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import ContextVar
 from uuid import UUID
@@ -9,6 +10,7 @@ PAGE_SIZE = 32
 WORKERS = 2
 TASKS = frozenset({"quality-reports", "lab-documents", "evaluate", "notifications", "weather"})
 current_scope = ContextVar("farm_runtime_task_scope", default=None)
+_clock = time.monotonic  # 一遍用时的计时（测试可替换）
 
 
 def human_member_sql(tx):
@@ -96,9 +98,12 @@ def run_once(service, task, operation):
     }
 
 
-def run_forever(service, task, operation, *, interval_seconds, stopping):
+def run_forever(service, task, operation, *, interval_seconds, stopping, on_pass=None):
     # 只保留一页范围和两个在途任务；慢公司不占满其他公司的下一轮。
+    # on_pass(秒)：每走完一整遍公司范围回报这一遍用时（不含其后的等待），
+    # 同一公司两次执行的实际间隔 ≈ 这一遍用时 + interval_seconds（评价器心跳据此判断停摆）。
     cursor, rows, running = None, [], {}
+    pass_started = _clock()
     with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="farm-" + task) as pool:
         while not stopping.is_set():
             for future in list(running):
@@ -117,7 +122,10 @@ def run_forever(service, task, operation, *, interval_seconds, stopping):
                     continue
                 if not rows:
                     cursor = None
+                    if on_pass is not None:
+                        on_pass(_clock() - pass_started)
                     stopping.wait(interval_seconds)
+                    pass_started = _clock()
                     continue
             row = rows.pop(0)
             cursor = (row["organization_id"], row["station_id"])
