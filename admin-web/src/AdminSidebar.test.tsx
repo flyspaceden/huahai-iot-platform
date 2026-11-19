@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import AdminSidebar, { adminNavGroups, adminPageHref, initialAdminPage } from './AdminSidebar'
 import { PermissionContext } from './PermissionContext'
+import { focusables } from './design/overlay'
 import type { FunctionAccess } from './functionPermissions'
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
@@ -41,20 +42,6 @@ it('链接只使用已知页面，URL恢复页面不丢失菜单目标', () => {
   expect(initialAdminPage('?workspace=made-up')).toBe('overview')
   expect(initialAdminPage('?workspace=https%3A%2F%2Fevil.test')).toBe('overview')
 })
-it('水质基地读取权保留水产入口，明确禁止和仅大屏均隐藏后台入口', () => {
-  const access: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:read'], route_permissions: [
-    { path: '/api/iot/admin/v1/aquaculture', method: 'GET', permission_code: 'alert:read', surface: 'BACKEND' },
-    { path: '/api/iot/admin/v1/water-monitor', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
-    { path: '/api/iot/admin/v1/disease-demo', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' },
-  ] }
-  const view = render(<PermissionContext.Provider value={access}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
-  expect(screen.getByRole('link', { name: '水体观测与历史' })).toBeInTheDocument()
-  view.rerender(<PermissionContext.Provider value={{ ...access, effective_permissions: ['surface.backend.access'] }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
-  expect(screen.queryByRole('link', { name: '水体观测与历史' })).not.toBeInTheDocument()
-  view.rerender(<PermissionContext.Provider value={{ ...access, surface_mode: 'SCREEN_ONLY' }}><AdminSidebar page="aquaculture" /></PermissionContext.Provider>)
-  expect(screen.queryByRole('link', { name: '水体观测与历史' })).not.toBeInTheDocument()
-})
-
 it('仅新增网关权限可以进入本人首次接入，不因此显示网关管理或采集配置', () => {
   const access:FunctionAccess={surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','gateway:create'],route_permissions:[{path:'/api/iot/admin/v1/gateway-onboardings',method:'POST',permission_code:'gateway:create',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways',method:'GET',permission_code:'gateway:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/gateways/{id}/configuration',method:'GET',permission_code:'gateway:read',surface:'BACKEND'}]}
   const view=render(<PermissionContext.Provider value={access}><AdminSidebar page="gateway-onboarding"/></PermissionContext.Provider>)
@@ -233,8 +220,11 @@ it('窄屏与覆盖样式只作用直接含共享导航的shell，固定窄屏�
   expect(css).toContain('.app-shell:has(> .admin-sidebar)')
   expect(css).toContain('.app-shell:has(> .admin-sidebar[data-pinned="true"])')
   expect(css).toContain('grid-template-columns: var(--admin-nav-wide) minmax(0, 1fr)')
-  expect(css).toContain('width: min(var(--admin-nav-wide, 252px), calc(100vw - 16px))')
-  expect(css).toContain('@media (max-width: 760px)')
+  expect(css).toContain('width: min(var(--admin-nav-wide, 240px), calc(100vw - 16px))')
+  // 只用设计断点：≤1100 正文列固定为窄栏、展开时覆盖；≤640 改为抽屉
+  expect(css).toContain('@media (max-width: 1100px)')
+  expect(css).toContain('@media (max-width: 640px)')
+  expect(css).not.toMatch(/@media[^{]*max-width:\s*(?!1100px|640px)\d+px/)
   expect(css).toContain('.app-shell:has(> .admin-sidebar[data-pinned])')
   expect(css).not.toMatch(/(?:hover|focus-within)[^{]*\{[^}]*\bwidth\s*:/)
 })
@@ -242,17 +232,13 @@ it('窄屏与覆盖样式只作用直接含共享导航的shell，固定窄屏�
 it('悬停只横向展开，品牌、分组标题和页脚占位不改变菜单纵向位置', () => {
   const css = readFileSync('src/AdminSidebar.css', 'utf8')
   const rules = (selector: string) => { const start = css.indexOf(selector + ' {'); expect(start).toBeGreaterThanOrEqual(0); return css.slice(start + selector.length + 2).split('}')[0] }
-  expect(rules('.app-shell .admin-sidebar .brand')).toContain('height: 68px')
+  expect(rules('.app-shell .admin-sidebar .brand')).toContain('height: 48px')
   const group = rules('.app-shell .admin-sidebar nav p')
   expect(group).toContain('height: 18px'); expect(group).toContain('line-height: 18px'); expect(group).toContain('white-space: nowrap')
   expect(rules('.app-shell .admin-sidebar[data-expanded="false"] nav p')).toContain('visibility: hidden')
-  expect(rules('.app-shell .admin-sidebar .sidebar-source')).toContain('height: 64px')
+  expect(rules('.app-shell .admin-sidebar .sidebar-source')).toContain('height: 48px')
   expect(rules('.app-shell .admin-sidebar[data-expanded="false"] .sidebar-source')).toContain('visibility: hidden')
 })
-it('补充配置草稿仍使用原路由，不与当前塘口养殖主档混名',()=>{
- render(<AdminSidebar page="aquacultureReal" stationId="base-a" unitId="pond-a"/>);const entry=screen.getByRole('link',{name:'补充配置草稿'});expect(entry).toHaveAttribute('href','/?station_id=base-a&unit_id=pond-a&workspace=aquacultureReal');expect(entry).toHaveTextContent('草稿');expect(screen.queryByRole('link',{name:'真实养殖配置'})).not.toBeInTheDocument()
-})
-
 it('本地体验只显示可体验页面，默认完整导航不受影响',()=>{
  const onSelect=vi.fn()
  render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity','sensor-templates']}/>)
@@ -261,4 +247,65 @@ it('本地体验只显示可体验页面，默认完整导航不受影响',()=>{
  fireEvent.click(screen.getByRole('button',{name:'后台登录账号'}))
  expect(onSelect).toHaveBeenCalledWith('identity')
  expect(screen.queryByRole('button',{name:'权限管理'})).not.toBeInTheDocument()
+})
+
+it('手机抽屉：菜单按钮打开，选中页面、按 Esc 或点遮罩都会关闭，焦点回到菜单按钮', () => {
+  const select = vi.fn()
+  const { container } = render(<AdminSidebar page="overview" onSelect={select} />)
+  const sidebar = () => container.querySelector('aside.admin-sidebar')!
+  const trigger = screen.getByRole('button', { name: '打开导航菜单' })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
+  fireEvent.click(trigger)
+  expect(sidebar()).toHaveAttribute('data-mobile-open', 'true')
+  expect(sidebar()).toHaveAttribute('data-expanded', 'true')
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('navigation', { name: '主导航' }).querySelector('a, button')).toHaveFocus()
+  // 打开时是模态对话框，Tab 在抽屉内循环
+  expect(screen.getByRole('dialog', { name: '管理导航' })).toHaveAttribute('aria-modal', 'true')
+  const inside = focusables(sidebar() as HTMLElement)
+  act(() => inside[inside.length - 1].focus())
+  fireEvent.keyDown(inside[inside.length - 1], { key: 'Tab' })
+  expect(inside[0]).toHaveFocus()
+  fireEvent.keyDown(inside[0], { key: 'Tab', shiftKey: true })
+  expect(inside[inside.length - 1]).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: '传感器' }))
+  expect(select).toHaveBeenCalledWith('sensors')
+  expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
+  fireEvent.click(trigger)
+  fireEvent.keyDown(screen.getByRole('button', { name: '运营总览' }), { key: 'Escape' })
+  expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
+  expect(trigger).toHaveFocus()
+  fireEvent.click(trigger)
+  fireEvent.click(container.querySelector('.admin-nav-scrim')!)
+  expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
+  expect(container.querySelector('.admin-nav-scrim')).toBeNull()
+  expect(window.localStorage.getItem(pinnedKey)).toBeNull()
+  expect(sidebar()).not.toHaveAttribute('role')
+  expect(sidebar()).not.toHaveAttribute('aria-modal')
+})
+
+it('窄屏（≤1100）不采用已保存的固定展开，只保留窄栏和临时展开', () => {
+  window.localStorage.setItem(pinnedKey, 'true')
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({ matches: query === '(max-width: 1100px)', media: query, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia
+  try {
+    render(<AdminSidebar page="overview" />)
+    expect(sidebar()).toHaveAttribute('data-pinned', 'false')
+    expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+    pointer('pointerover')
+    expect(sidebar()).toHaveAttribute('data-state', 'preview')
+    pointer('pointerout')
+    expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+    expect(window.localStorage.getItem(pinnedKey)).toBe('true')
+  } finally { window.matchMedia = original }
+})
+
+it('菜单文字单行省略并保留全文提示，分组标题也有全文提示', () => {
+  render(<AdminSidebar page="overview" onSelect={vi.fn()} />)
+  for (const group of adminNavGroups) expect(screen.getByTitle(group.group, { exact: true })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '备份恢复与外部对接' })).toHaveAttribute('title', '备份恢复与外部对接')
+  const css = readFileSync('src/AdminSidebar.css', 'utf8')
+  const label = css.slice(css.indexOf('.app-shell .admin-sidebar .admin-nav-label {')).split('}')[0]
+  expect(label).toContain('white-space: nowrap'); expect(label).toContain('text-overflow: ellipsis'); expect(label).toContain('overflow: hidden')
 })

@@ -1,0 +1,50 @@
+/*
+ * 运营总览（清透数据）：状态卡一行 + 两个信息区块。
+ * 只用 tokens.css 变量与设计断点 640；按钮、标签、卡片用 design 组件。
+ */
+.ov-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); width: 100%; max-width: 1440px; min-width: 0; margin: 0 auto; }
+.ov-page > * { min-width: 0; }
+
+/* 状态卡：整块是按钮；标签单行省略，数值与说明来自数据，换行显示 */
+.ov-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--sp-12); min-width: 0; }
+.ov-kpis > button.ov-kpi {
+  --ov-ink: var(--ink);
+  box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--sp-4);
+  min-width: 0; min-height: 0; margin: 0; padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.ov-kpis > button.ov-kpi:hover { border-color: var(--line-strong); background: var(--row-hover); }
+.ov-kpis > button.ov-kpi:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ov-kpis > button.ov-kpi[data-tone="warn"] { --ov-ink: var(--warn-ink); box-shadow: inset 3px 0 0 var(--warn); }
+.ov-kpi__label { display: flex; min-width: 0; color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-medium); line-height: var(--lh-tight); }
+.ov-kpi__label > .ds-truncate { min-width: 0; }
+.ov-kpi__value { min-width: 0; color: var(--ov-ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: var(--lh-tight); font-variant-numeric: tabular-nums; word-break: normal; overflow-wrap: anywhere; }
+.ov-kpi__hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); min-width: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); word-break: normal; overflow-wrap: anywhere; }
+
+/* 两个信息区块：宽屏并排，窄屏上下排 */
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: var(--sp-16); align-items: start; min-width: 0; }
+.ov-card { min-width: 0; }
+.ov-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); min-width: 0; }
+.ov-card__title { flex: 1 1 12rem; min-width: 0; margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.ov-text { margin: 0; color: var(--muted); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+/* 基地事实：左列短标签，右列数据换行 */
+.ov-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+.ov-facts > div { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--sp-12); align-items: baseline; min-width: 0; padding: var(--sp-8) 0; border-top: 1px solid var(--line); }
+.ov-facts > div:first-child { border-top: 0; }
+.ov-facts dt { color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
+.ov-facts dd { min-width: 0; margin: 0; color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+/* 待处理事项：标签 | 说明（换行）| 操作 */
+.ov-todo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; }
+.ov-todo > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-8) var(--sp-12); min-width: 0; padding: var(--sp-8) 0; border-top: 1px solid var(--line); }
+.ov-todo > li > span { min-width: 0; color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-8); }
+  .ov-kpis > button.ov-kpi { padding: var(--sp-8) var(--sp-12); }
+  .ov-kpi__value { font-size: var(--fs-16); }
+  .ov-todo > li { grid-template-columns: auto minmax(0, 1fr); }
+  .ov-todo > li > .ds-btn { grid-column: 2; justify-self: start; }
+}

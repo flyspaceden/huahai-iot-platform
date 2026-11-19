@@ -6,6 +6,7 @@ import { readAuthorizedCollection, readOnboardingStations } from './api/http'
 import SensorOnboardingWorkspace from './SensorOnboardingWorkspace'
 import AdminSidebar,{adminPageHref} from './AdminSidebar'
 import type { AuthenticatedUser, ProtocolMetric, SourceType, Station } from './types'
+import { Button, Select } from './design'
 
 type Row = Record<string, unknown>
 const text = (value: unknown) => typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
@@ -36,11 +37,11 @@ function SensorPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLo
     return () => { active = false }
   }, [refresh, user])
   const station = stations.find(s => s.id === selectedId),access=companyFunctionAccess(user.functionAccess,station?.organizationId)
-  return <PermissionContext.Provider value={access}><div className="app-shell"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} unitId={unitId} ready={!loading && !error} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
-    <header className="onboarding-portal-head"><a href="/">华海AI农业物联网</a><div><a href={adminPageHref(operationAllowed(access, '/sensors') ? 'sensors' : 'overview', station?.id, unitId)}>返回管理后台</a><button className="text-button" onClick={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }}>退出</button></div></header>
-    {error && <p className="form-error" role="alert">{error}<button className="secondary" onClick={() => setRefresh(v => v + 1)}>重新读取接入资料</button></p>}
+  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} unitId={unitId} ready={!loading && !error} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
+    <header className="onboarding-portal-head"><a href="/">华海AI农业物联网</a><div><a href={adminPageHref(operationAllowed(access, '/sensors') ? 'sensors' : 'overview', station?.id, unitId)}>返回管理后台</a><Button variant="text" onClick={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }}>退出</Button></div></header>
+    {error && <p className="form-error" role="alert">{error}<Button onClick={() => setRefresh(v => v + 1)}>重新读取接入资料</Button></p>}
     {loading ? <p role="status">正在读取接入所需资料…</p> : error ? null : <>
-      <label className="onboarding-portal-station">探头所属基地<select value={selectedId} onChange={event => { setSelectedId(event.target.value);setUnitId(''); window.history.replaceState(null, '', '/sensor-onboarding' + (event.target.value ? '?station_id=' + encodeURIComponent(event.target.value) : '')) }}><option value="">请选择基地</option>{stations.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+      <Select fieldClassName="onboarding-portal-station" label="探头所属基地" value={selectedId} onChange={event => { setSelectedId(event.target.value);setUnitId(''); window.history.replaceState(null, '', '/sensor-onboarding' + (event.target.value ? '?station_id=' + encodeURIComponent(event.target.value) : '')) }} placeholder="请选择基地" options={stations.map(s => ({ value: s.id!, label: s.name }))} />
       {station?.source === 'TEST_GENERATOR' && <p className="help">测试基地</p>}
       {station ? <AdminPondScope station={station} account={user} operation={operationAllowed(access,'/sensors')?'sensors':'sensor_create'} onUnitChange={setUnitId}>{pond=><><SensorOnboardingWorkspace accountId={user.userId} key={pond.scopeKey} station={station} gateways={pond.gateways} metrics={metrics} roles={user.roles} />{pond.gatewaysError&&<p role="alert">{pond.gatewaysError}</p>}</>}</AdminPondScope> : <p className="boundary-note">{stations.length ? '先选择基地与塘口。' : '当前账号没有可见基地。请联系管理员核对基地授权。'}</p>}
     </>}

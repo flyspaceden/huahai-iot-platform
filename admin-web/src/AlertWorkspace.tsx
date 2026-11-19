@@ -1,8 +1,10 @@
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
-import { AssetDialog } from './AssetWorkspace'
 import type { SecurityAlert } from './types'
+import { Button, Drawer, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar, type TableColumn } from './design'
+import { statusTone } from './statusTone'
+import './system/system-pages.css'
 
 type Detail = { alert_id: string; message: string; status: string; version: number; disposition_conclusion?: string; disposition_evidence_ref?: string }
 type Action = 'ack' | 'resolve' | 'suppress'
@@ -34,13 +36,22 @@ export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityA
   const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
   const currentPage = Math.min(page, maxPage)
   useEffect(() => { if (selected && !alerts.some(a => a.id === selected)) setSelected(null) }, [alerts, selected])
-  return <section className="page-section asset-workspace">
-    <header className="page-title"><div><h1>安全告警</h1><p>查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。</p></div></header>
-    <div className="asset-toolbar"><label>搜索告警<input value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="内容、基地编号或严重程度" /></label><span>当前已加载范围内 {filtered.length} 条</span></div>
-    {notice && <p role="status">{notice}</p>}
-    <div className="table-frame"><table><thead><tr><th>告警</th><th>基地编号</th><th>严重程度</th><th>概览状态</th><th>发现时间</th><th>操作</th></tr></thead><tbody>{filtered.slice(currentPage * 15, currentPage * 15 + 15).map(a => <tr key={a.id}><td data-label="告警">{a.title}</td><td data-label="基地编号">{a.stationCode ?? '未关联'}</td><td data-label="严重程度">{a.severity}</td><td data-label="概览状态">{a.status}</td><td data-label="发现时间">{a.detectedAt}</td><td data-label="操作"><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(a.id)}>查看告警</button></td></tr>)}</tbody></table></div>
-    {!filtered.length && <p className="boundary-note">当前范围没有匹配告警。</p>}
-    <div className="asset-pagination"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</button><span>第 {currentPage + 1} / {maxPage + 1} 页</span><button className="secondary" disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>下一页</button></div>
+  const columns: TableColumn<SecurityAlert>[] = [
+    { key: 'title', title: '告警', minWidth: 240, render: a => <span className="sys-wrap">{a.title}</span> },
+    { key: 'station', title: '基地编号', minWidth: 140, render: a => <span className="sys-wrap">{a.stationCode ?? '未关联'}</span> },
+    { key: 'severity', title: '严重程度', width: 110, render: a => <Pill tone={statusTone(a.severity)}>{a.severity}</Pill> },
+    { key: 'status', title: '概览状态', width: 120, render: a => <Pill tone={statusTone(a.status)}>{a.status}</Pill> },
+    { key: 'detectedAt', title: '发现时间', width: 170, render: a => <span className="sys-time">{a.detectedAt}</span> },
+    { key: 'action', title: '操作', width: 120, render: a => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(a.id)}>查看告警</Button> },
+  ]
+  return <section className="sys-page">
+    <PageHeader title="安全告警" description="查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。" />
+    <Toolbar label="告警筛选" end={<span className="sys-count">{`当前已加载范围内 ${filtered.length} 条`}</span>}>
+      <TextField label="搜索告警" type="search" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="内容、基地编号或严重程度" />
+    </Toolbar>
+    {notice && <p className="sys-notice" role="status">{notice}</p>}
+    <Table label="安全告警" columns={columns} rows={filtered.slice(currentPage * 15, currentPage * 15 + 15)} rowKey="id" emptyText="当前范围没有匹配告警。" />
+    <div className="sys-pagination"><Button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</Button><span className="sys-count">{`第 ${currentPage + 1} / ${maxPage + 1} 页`}</span><Button disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>下一页</Button></div>
     {selected && alerts.some(a => a.id === selected) && <AlertDetail key={selected} id={selected} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
   </section>
 }
@@ -93,13 +104,18 @@ function AlertDetail({ id, roles, onClose, onSaved }: { id: string; roles: strin
       }
     } finally { lock.current = false; if (alive.current) setBusy(false) }
   }
-  return <AssetDialog title="告警详情与处置" onClose={dismiss}>
-    {error && <p role="alert">{error}</p>}
-    {!detail && !error && <p role="status">正在加载最新告警…</p>}
-    {blocked && !busy && <button className="secondary" onClick={() => { retry.current = null; setUncertain(false); setLoad(n => n + 1) }}>重新加载详情</button>}
-    {detail && <><h2>{detail.message}</h2><p>最新状态：{states[detail.status]}</p>{detail.disposition_conclusion && <p>处置结论：{detail.disposition_conclusion}</p>}{detail.disposition_evidence_ref && <p>证据引用：{detail.disposition_evidence_ref}</p>}
-      {!actions.length && <p className="boundary-note">当前状态或权限不允许进一步处置。</p>}
-      {!!actions.length && <form onSubmit={submit}><fieldset disabled={busy || blocked || uncertain} className="asset-fields mutation-grid"><label>处理方式<select value={selectedAction} onChange={e => setAction(e.target.value as Action)}>{actions.map(a => <option key={a} value={a}>{labels[a]}</option>)}</select></label>{selectedAction !== 'ack' && <><label>实际处置结论<textarea required maxLength={2048} value={conclusion} onChange={e => setConclusion(e.target.value)} /></label><label>证据引用<input required maxLength={512} value={evidence} onChange={e => setEvidence(e.target.value)} /></label><p className="boundary-note">填写真实检测报告、工单或已有记录的可核验引用。此处不上传文件，也不会自动生成证据；不要填写虚构编号。</p></>}</fieldset><button className="primary" disabled={busy || blocked} type="submit">{busy ? '正在保存…' : uncertain ? '按原内容重试' : labels[selectedAction]}</button></form>}
-    </>}
-  </AssetDialog>
+  return <Drawer open size="md" title="告警详情与处置" closeLabel="关闭编辑" closeOnScrim={false} closeDisabled={busy} onClose={dismiss}>
+    <div className="sys-stack">
+      {error && <p className="sys-error" role="alert">{error}</p>}
+      {!detail && !error && <p className="sys-muted" role="status">正在加载最新告警…</p>}
+      {blocked && !busy && <div className="sys-actions"><Button onClick={() => { retry.current = null; setUncertain(false); setLoad(n => n + 1) }}>重新加载详情</Button></div>}
+      {detail && <><h3 className="sys-detail-title">{detail.message}</h3><div className="sys-lines"><p>最新状态：{states[detail.status]}</p>{detail.disposition_conclusion && <p>处置结论：{detail.disposition_conclusion}</p>}{detail.disposition_evidence_ref && <p>证据引用：{detail.disposition_evidence_ref}</p>}</div>
+        {!actions.length && <p className="sys-note">当前状态或权限不允许进一步处置。</p>}
+        {!!actions.length && <form className="sys-stack" onSubmit={submit}><fieldset disabled={busy || blocked || uncertain} className="sys-fieldset">
+          <Select label="处理方式" value={selectedAction} onChange={e => setAction(e.target.value as Action)} options={actions.map(a => ({ value: a, label: labels[a] }))} />
+          {selectedAction !== 'ack' && <><Textarea label="实际处置结论" required maxLength={2048} value={conclusion} onChange={e => setConclusion(e.target.value)} /><TextField label="证据引用" required maxLength={512} value={evidence} onChange={e => setEvidence(e.target.value)} /><p className="sys-note">填写真实检测报告、工单或已有记录的可核验引用。此处不上传文件，也不会自动生成证据；不要填写虚构编号。</p></>}
+        </fieldset><div className="sys-actions"><Button variant="primary" type="submit" disabled={busy || blocked}>{busy ? '正在保存…' : uncertain ? '按原内容重试' : labels[selectedAction]}</Button></div></form>}
+      </>}
+    </div>
+  </Drawer>
 }

@@ -102,7 +102,7 @@ export default function CommandDiseasePreview({ stationId, enabled = true, previ
   return <section className="command-disease-preview" data-risk={risk} aria-label={mode === 'real' ? '水体观测与历史' : '基地病害预警'}>
     <header><strong>{mode === 'real' ? '水体观测与历史' : '水产与种植病害预警'}</strong><span>{mode === 'real' ? '只读' : '独立演示'}</span></header>
     {remotePreview && deviceSource && <div className="water-mode-switch"><button type="button" aria-pressed={mode === 'real'} onClick={() => setMode('real')}>观测与历史</button><button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>模拟回放</button></div>}
-    {mode === 'real' ? <><p>{real.error || (real.snapshot?.readings.length ? real.snapshot.readings.map(row => `${channelIdentity(row)} · ${row.label} ${row.value ?? '—'}${row.unit === '—' ? '' : row.unit}`).join(' · ') : real.snapshot ? '暂无原关联探头的可用观测' : '正在读取探头观测…')}</p><small>旧联调评价已停用；当前预警请查看预警规则中心。</small></> : <>
+    {mode === 'real' ? <><p>{real.error || (real.snapshot?.readings.length ? real.snapshot.readings.map(row => `${channelIdentity(row)} · ${row.label} ${row.value ?? '—'}${row.unit === '—' ? '' : row.unit}`).join(' · ') : real.snapshot ? '暂无原关联探头的可用观测' : '正在读取探头观测…')}</p><small>旧联调评价已停用；当前预警请在预警设置中查看。</small></> : <>
     {states.length ? <>
       {states.map(state => {
         const alerts = state.rules.filter(rule => rule.status === 'breach')

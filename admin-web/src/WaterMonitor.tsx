@@ -4,6 +4,7 @@ import { uiError } from './uiError'
 import { channelIdentity, type ChannelIdentity } from './channelIdentity'
 import type { AerationAdvice } from './AerationAdviceCard'
 import type { KnowledgeAssessment } from './PathogenKnowledge'
+import './screen-tokens.css'
 import './disease-workbench.css'
 
 type Metric = ChannelIdentity & {key:string;label:string;unit:string;value:number|null;observed_at:string|null;quality:string;calibration_state:string;status:string;detail:string;rule:WaterRule;point_name?:string;history:{at:string;value:number;quality:string;gap_before:boolean}[]}
@@ -73,7 +74,7 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh, embedd
   return <div className="disease-workbench water-monitor"><div className="app-shell">
     <header className="masthead"><div className="identity"><div className="brand-mark">华</div><div><strong>华海农科</strong><small>水体观测与历史</small></div></div><span className="simulation-label">只读</span></header>
     <div className="body-layout"><aside className="control-shelf">
-      <p className="shelf-title">旧联调评价已停用</p><p className="helper-copy">当前预警请在预警规则中心查看和设置。</p>
+      <p className="shelf-title">旧联调评价已停用</p><p className="helper-copy">当前预警请在预警设置中查看。</p>
       <button className="outline-button" onClick={refresh}>刷新观测与历史</button>
       <details><summary>历史配置</summary>{snapshot?.config ? <><p>{snapshot.config.unit_name}</p><p>{snapshot.config.note}</p><div className="rule-list">{snapshot.config.rules.map(rule => <article key={rule.channel_id}><strong>{names[rule.metric_code] ?? '指标待核对'}</strong><p>{channelIdentity(rule.binding ?? { channel_id: rule.channel_id })}</p><p>{rule.minimum ?? '未设下限'} ～ {rule.maximum ?? '未设上限'}</p></article>)}</div></> : <p>没有保存的旧联调配置。</p>}</details>
     </aside><main className="workbench-main">
@@ -93,7 +94,7 @@ export default function WaterMonitorWorkbench({ snapshot, error, refresh, embedd
 
 export function WaterMonitorAdmin({ stationId, roles }: { stationId: string; roles: string[] }) {
   const { snapshot, error, refresh } = useWaterMonitor(stationId)
-  return <section className="water-monitor-admin screens-shell"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
+  return <section className="water-monitor-admin screens-shell" data-appearance="light"><div className="platform-command appearance-light"><WaterMonitorWorkbench embedded stationId={stationId} snapshot={snapshot} error={error} refresh={refresh} roles={roles} /></div></section>
 }
 
 function RealChart({metric}:{metric?:Metric}){

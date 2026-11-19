@@ -1,0 +1,154 @@
+/*
+ * 大屏令牌（亮 / 暗两套，结构完全相同）。
+ * - 大屏不读后台的通用颜色名（design/tokens.css 在 .screens-shell / .platform-command 上把它们重置为 initial），
+ *   所以这里用独立前缀 --sc-*；字号 / 字重 / 行高 / 间距 / 圆角直接沿用后台令牌（--fs-* --fw-* --lh-* --sp-* --r-*）。
+ * - 亮色 = “清透数据”后台同值；暗色为同结构的深色版本。状态色 --sc-crit / --sc-warn / --sc-ok 两种模式与后台完全一致，
+ *   深色底上承载文字的状态色用 --sc-*-ink（提亮），保证文字对比度 ≥ 4.5:1（screen-tokens.test.ts 逐对计算）。
+ * - 作用域：大屏外壳 .screens-shell 默认亮色（目录、配置页）；持有模式的大屏组件把模式写到外壳的 data-appearance 上（useShellAppearance），外壳及其内容（含顶部导航条）按它切换；大屏主体自身的 .appearance-* 类与挂到 body 上的 .sc-portal 弹层同样生效。
+ * - 4K：≥2560 宽按 1920 的版面等比放大（zoom），大屏内部的 vw/vh 统一除以 --sc-zoom，避免放大后超出视口。
+ */
+.screens-shell,
+.screens-shell[data-appearance="light"],
+.screens-shell .appearance-light,
+.sc-portal.appearance-light {
+  color-scheme: light;
+  --sc-bg: #F5F7F8;
+  --sc-glow: transparent;
+  --sc-surface: #FFFFFF;
+  --sc-raised: #F0F3F5;
+  --sc-line: #E2E7EA;
+  --sc-line-strong: #A9B4BB;
+  --sc-ink: #0F1B23;
+  --sc-muted: #5A6A75;
+  --sc-accent: #0E8586;
+  --sc-accent-strong: #0B6E6F;
+  --sc-accent-weak: #EAF4F4;
+  --sc-on-accent: #FFFFFF;
+  --sc-info: #1F6FA8;
+  --sc-crit: #D3261C;
+  --sc-crit-ink: #B01E15;
+  --sc-crit-weak: #FCECEB;
+  --sc-warn: #B86E00;
+  --sc-warn-ink: #8F5600;
+  --sc-warn-weak: #FBF1E3;
+  --sc-ok: #13805B;
+  --sc-ok-ink: #0E6B4C;
+  --sc-ok-weak: #E7F4EE;
+  --sc-neutral-weak: #EEF1F3;
+  --sc-scrim: rgba(15, 27, 35, .36);
+  --sc-shadow-1: 0 1px 2px rgba(15, 27, 35, .06), 0 1px 1px rgba(15, 27, 35, .04);
+  --sc-shadow-2: 0 16px 40px -12px rgba(15, 27, 35, .22);
+  --sc-focus: #0E8586;
+  /* 地图：底图、已授权区域、选中区域、点位 */
+  --sc-map-water: #EEF3F5;
+  --sc-map-land: #DCE4E8;
+  --sc-map-land-alt: #D3DDE2;
+  --sc-map-land-line: #B4C2C9;
+  --sc-map-authorized: #A9D6D3;
+  --sc-map-authorized-line: #0E8586;
+  --sc-map-selected: #F3DDB5;
+  --sc-map-selected-line: #B86E00;
+  --sc-map-marker: #0B6E6F;
+  --sc-map-marker-test: #7A8A94;
+  --sc-map-marker-verified: #13805B;
+  --sc-map-marker-selected: #B86E00;
+}
+
+.screens-shell[data-appearance="dark"],
+.screens-shell .appearance-dark,
+.sc-portal.appearance-dark {
+  color-scheme: dark;
+  --sc-bg: #0A1419;
+  --sc-glow: #10303A;
+  --sc-surface: #101D24;
+  --sc-raised: #172832;
+  --sc-line: #26404B;
+  --sc-line-strong: #4A6674;
+  --sc-ink: #E8F0F3;
+  --sc-muted: #A3B5BE;
+  --sc-accent: #1FA3A4;
+  --sc-accent-strong: #5FD0CF;
+  --sc-accent-weak: #0F3236;
+  --sc-on-accent: #061A1C;
+  --sc-info: #7FB8E6;
+  --sc-crit: #D3261C;
+  --sc-crit-ink: #FF8F86;
+  --sc-crit-weak: #3A1714;
+  --sc-warn: #B86E00;
+  --sc-warn-ink: #F2B65B;
+  --sc-warn-weak: #33240C;
+  --sc-ok: #13805B;
+  --sc-ok-ink: #63D4A4;
+  --sc-ok-weak: #0D2E24;
+  --sc-neutral-weak: #1B2D36;
+  --sc-scrim: rgba(3, 10, 13, .72);
+  --sc-shadow-1: 0 1px 2px rgba(0, 0, 0, .3);
+  --sc-shadow-2: 0 16px 40px -12px rgba(0, 0, 0, .6);
+  --sc-focus: #5FD0CF;
+  --sc-map-water: #0D1B21;
+  --sc-map-land: #1C3540;
+  --sc-map-land-alt: #203B47;
+  --sc-map-land-line: #3B5A67;
+  --sc-map-authorized: #1F5C5E;
+  --sc-map-authorized-line: #5FD0CF;
+  --sc-map-selected: #5A4319;
+  --sc-map-selected-line: #F2B65B;
+  --sc-map-marker: #5FD0CF;
+  --sc-map-marker-test: #7F95A0;
+  --sc-map-marker-verified: #63D4A4;
+  --sc-map-marker-selected: #F2B65B;
+}
+
+/* 大屏配置里的配色方案（只影响暗色的底面色相；文字、强调色与状态色不变） */
+.screens-shell .appearance-dark.command-theme-ocean {
+  --sc-bg: #08151F;
+  --sc-glow: #0F2E44;
+  --sc-surface: #0E1E2B;
+  --sc-raised: #152A3A;
+  --sc-line: #24404F;
+}
+.screens-shell .appearance-dark.command-theme-slate {
+  --sc-bg: #12171C;
+  --sc-glow: #222C36;
+  --sc-surface: #192028;
+  --sc-raised: #212A34;
+  --sc-line: #34414D;
+}
+
+/* 挂到 body 上的大屏弹层（遥感、编号提示）不在 .screens-shell 内：由组件带上 sc-portal + 当前模式，补上大屏的旧变量别名 */
+.sc-portal {
+  --pc-bg: var(--sc-bg);
+  --pc-panel: var(--sc-surface);
+  --pc-raised: var(--sc-raised);
+  --pc-line: var(--sc-line);
+  --pc-ink: var(--sc-ink);
+  --pc-muted: var(--sc-muted);
+  --pc-green: var(--sc-accent-strong);
+  --pc-cyan: var(--sc-info);
+  --pc-amber: var(--sc-warn-ink);
+}
+
+/* 4K：按 1920 的版面等比放大。只作用于独立大屏外壳，后台里嵌入的水质监测（.water-monitor-admin）不放大。 */
+.screens-shell,
+.sc-portal {
+  --sc-zoom: 1;
+  /* 大屏专用的流式字号：在 1920 以上达到上限，配合 zoom 在 4K 下等比放大 */
+  --sc-fs-title: clamp(20px, calc(1.7vw / var(--sc-zoom)), 32px);
+  --sc-fs-kpi: clamp(24px, calc(2vw / var(--sc-zoom)), 40px);
+  --sc-fs-hero: clamp(40px, calc(3.2vw / var(--sc-zoom)), 60px);
+  --sc-lh-num: 1.1;
+  --sc-lh-relaxed: 1.7;
+}
+@media (min-width: 2560px) and (min-height: 1300px) {
+  .screens-shell:not(.water-monitor-admin),
+  .sc-portal:not(.identifier-popover) {
+    --sc-zoom: 1.3333;
+    zoom: var(--sc-zoom);
+  }
+}
+@media (min-width: 3600px) and (min-height: 1700px) {
+  .screens-shell:not(.water-monitor-admin),
+  .sc-portal:not(.identifier-popover) {
+    --sc-zoom: 2;
+  }
+}

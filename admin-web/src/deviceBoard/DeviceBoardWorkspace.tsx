@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Button, Checkbox, Dialog, EmptyState, ErrorState, KPI, KPIGrid, Loading, PageHeader, Pill, Select, Tabs, TextField, Textarea, Toolbar, Truncate, tabPanelProps, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
 import '../pondBoard/pondBoard.css'
 import { nowInputValue, shortTime, toInstant } from '../pondBoard/time'
@@ -6,7 +7,8 @@ import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { deviceApi, resolutionLabels, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
 
-const statusClass: Record<DataStatus, string> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'bad', NO_DATA: 'bad', NOT_INSTALLED: 'idle' }
+// 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
+const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'crit', NO_DATA: 'crit', NOT_INSTALLED: 'neutral' }
 type Tab = 'devices' | 'orders'
 type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'complete'; order: WorkOrder } | null
 
@@ -20,6 +22,7 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
+  const formId = 'device-action-form'
   const [form, setForm] = useState({ title: '', detail: '', unit: '', when: nowInputValue(), resolution: 'FIXED' as Resolution, note: '' })
 
   const load = useCallback(async () => {
@@ -74,134 +77,121 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
     }
   }
 
+  const title = !action ? '' : action.kind === 'report' ? `报修 · ${action.device.name}` : action.kind === 'move' ? `换塘 · ${action.device.name}` : `完成维修 · ${action.order.title}`
+  const closeAction = () => { if (!busy) setAction(null) }
+
   return (
-    <section className="farm-workspace pond-board device-board">
-      <header className="pond-head">
-        <h1>设备中心</h1>
-        <div className="pond-filters">
-          {companies && companies.length > 1 && (
-            <label>公司
-              <select value={org} onChange={e => void choose(e.target.value)}>
-                <option value="">请选择公司</option>
-                {companies.map(c => <option key={c.organization_id} value={c.organization_id}>{c.name}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
-      </header>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {companies && companies.length > 1 && !org && !error && <p className="pond-empty">请先在右上角选择公司。</p>}
+    <section className="board device-board">
+      <PageHeader title="设备中心" description="盒子和探头有没有在传数据、哪里要修，都在这里。" />
+      {companies && companies.length > 1 && (
+        <Toolbar label="筛选">
+          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
+            options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
+        </Toolbar>
+      )}
+      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的设备。" compact />}
       {org && board && (
         <>
-          <div className="device-summary" aria-label="设备概况">
-            <span className="device-pill bad">离线 {board.summary.OFFLINE}</span>
-            <span className="device-pill bad">从未收到数据 {board.summary.NO_DATA}</span>
-            <span className="device-pill warn">数据延迟 {board.summary.DELAYED}</span>
-            <span className="device-pill ok">正常 {board.summary.NORMAL}</span>
-            <span className="device-pill idle">未安装 {board.summary.NOT_INSTALLED}</span>
-            <span className="device-pill info">待修 {board.summary.open_orders}</span>
-          </div>
-          <nav className="pond-tabs" aria-label="设备中心功能">
-            <button type="button" aria-pressed={tab === 'devices'} onClick={() => { setTab('devices'); setNotice('') }}>设备</button>
-            <button type="button" aria-pressed={tab === 'orders'} onClick={() => { setTab('orders'); setNotice('') }}>维修单{orders?.length ? `（${orders.length}）` : ''}</button>
-          </nav>
-          {notice && <p className="pond-notice" role="status">{notice}</p>}
+          <KPIGrid className="device-summary">
+            <KPI label="离线" value={board.summary.OFFLINE} tone={board.summary.OFFLINE ? 'crit' : undefined} />
+            <KPI label="从未收到数据" value={board.summary.NO_DATA} tone={board.summary.NO_DATA ? 'crit' : undefined} />
+            <KPI label="数据延迟" value={board.summary.DELAYED} tone={board.summary.DELAYED ? 'warn' : undefined} />
+            <KPI label="正常" value={board.summary.NORMAL} tone="ok" />
+            <KPI label="未安装" value={board.summary.NOT_INSTALLED} />
+            <KPI label="待修" value={board.summary.open_orders} tone={board.summary.open_orders ? 'warn' : undefined} />
+          </KPIGrid>
+          <Tabs label="设备中心功能" idPrefix="device-board" value={tab} onChange={key => { setTab(key as Tab); setNotice('') }}
+            items={[{ key: 'devices', label: '设备' }, { key: 'orders', label: orders?.length ? `维修单（${orders.length}）` : '维修单' }]} />
+          {notice && <p className="board-notice" role="status">{notice}</p>}
           {tab === 'devices' && (
-            <>
-              <label className="pond-check"><input type="checkbox" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} />只看有问题的设备</label>
-              {!devices.length && <p className="pond-empty">{problemsOnly ? '没有异常设备。' : '还没有设备。新盒子请先在“新增网关接入”完成接入。'}</p>}
-              <ul className="device-list">
+            <div className="board-panel" {...tabPanelProps('device-board', 'devices')}>
+              <Toolbar><Checkbox label="只看有问题的设备" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} /></Toolbar>
+              {!devices.length && <EmptyState title={problemsOnly ? '没有异常设备' : '还没有设备'} description={problemsOnly ? undefined : '新盒子请先在“新增网关接入”完成接入。'} compact />}
+              <ul className="board-list" aria-label="设备列表">
                 {devices.map(d => (
-                  <li key={d.kind + d.device_id} className={'device-row ' + statusClass[d.data_status]}>
-                    <div className="device-main">
-                      <strong>{d.kind_label} · {d.name}</strong>
-                      <span className="pond-muted">{d.installed ? `在 ${d.unit_name ?? '未知塘'}` : '未安装'}{d.last_data_at ? ` · 最后数据 ${shortTime(d.last_data_at)}` : ''}</span>
+                  <li key={d.kind + d.device_id} className="board-row" data-tone={statusTone[d.data_status]}>
+                    <div className="board-row__main">
+                      <span className="board-row__title"><Truncate text={`${d.kind_label} · ${d.name}`} /></span>
+                      <p className="board-row__meta">{d.installed ? `在 ${d.unit_name ?? '未知塘'}` : '未安装'}{d.last_data_at ? ` · 最后数据 ${shortTime(d.last_data_at)}` : ''}</p>
                     </div>
-                    <span className={'device-pill ' + statusClass[d.data_status]}>{d.data_status_label}</span>
-                    {d.open_orders > 0 && <span className="device-pill info">{d.open_orders} 张维修单</span>}
-                    {d.needs_review && <span className="device-pill warn">安装记录待核对</span>}
-                    <div className="pond-actions">
-                      <button type="button" className="secondary" onClick={() => open({ kind: 'report', device: d })}>报修</button>
-                      {d.can_move && <button type="button" className="secondary" onClick={() => open({ kind: 'move', device: d })}>换塘</button>}
+                    <div className="board-row__tags">
+                      {d.needs_review && <Pill tone="warn" dot={false}>安装记录待核对</Pill>}
+                      {d.open_orders > 0 && <Pill tone="info" dot={false}>{`${d.open_orders} 张维修单`}</Pill>}
+                      <Pill tone={statusTone[d.data_status]}>{d.data_status_label}</Pill>
+                    </div>
+                    <div className="board-row__actions">
+                      <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>
+                      {d.can_move && <Button size="sm" onClick={() => open({ kind: 'move', device: d })}>换塘</Button>}
                     </div>
                   </li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
           {tab === 'orders' && (
-            <ul className="device-list">
-              {!orders?.length && <p className="pond-empty">没有待处理的维修单。</p>}
-              {orders?.map(o => (
-                <li key={o.order_id} className="device-row">
-                  <div className="device-main">
-                    <strong>{o.title}</strong>
-                    <span className="pond-muted">{names.get(o.device_id) ?? '设备'} · {shortTime(o.created_at)} 报修{o.detail ? ` · ${o.detail}` : ''}</span>
-                  </div>
-                  <span className={'device-pill ' + (o.status === 'OPEN' ? 'bad' : 'warn')}>{o.status_label}</span>
-                  {canHandle && (
-                    <div className="pond-actions">
-                      {o.status === 'OPEN' && <button type="button" className="secondary" disabled={busy}
-                        onClick={() => void run(() => deviceApi.start(client, org, o), `已开始维修：${o.title}`)}>开始维修</button>}
-                      <button type="button" className="primary" disabled={busy} onClick={() => open({ kind: 'complete', order: o })}>完成维修</button>
+            <div className="board-panel" {...tabPanelProps('device-board', 'orders')}>
+              {!orders?.length && <EmptyState title="没有待处理的维修单" compact />}
+              <ul className="board-list" aria-label="维修单">
+                {orders?.map(o => (
+                  <li key={o.order_id} className="board-row" data-tone={o.status === 'OPEN' ? 'crit' : 'warn'}>
+                    <div className="board-row__main">
+                      <span className="board-row__title"><Truncate text={o.title} /></span>
+                      <p className="board-row__meta">{names.get(o.device_id) ?? '设备'} · {shortTime(o.created_at)} 报修{o.detail ? ` · ${o.detail}` : ''}</p>
                     </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+                    <div className="board-row__tags"><Pill tone={o.status === 'OPEN' ? 'crit' : 'warn'}>{o.status_label}</Pill></div>
+                    {canHandle ? (
+                      <div className="board-row__actions">
+                        {o.status === 'OPEN' && <Button size="sm" disabled={busy}
+                          onClick={() => void run(() => deviceApi.start(client, org, o), `已开始维修：${o.title}`)}>开始维修</Button>}
+                        <Button size="sm" variant="primary" disabled={busy} onClick={() => open({ kind: 'complete', order: o })}>完成维修</Button>
+                      </div>
+                    ) : <span />}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </>
       )}
-      {org && !board && !error && <p className="pond-muted">读取中…</p>}
+      {org && !board && !error && <Loading label="正在读取设备…" />}
 
-      {action && (
-        <div className="pond-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setAction(null) }}>
-          <section className="pond-modal" role="dialog" aria-modal="true" aria-labelledby="device-action-title">
-            <header className="pond-modal-head">
-              <h2 id="device-action-title">
-                {action.kind === 'report' ? `报修 · ${action.device.name}` : action.kind === 'move' ? `换塘 · ${action.device.name}` : `完成维修 · ${action.order.title}`}
-              </h2>
-              <button type="button" className="text-button" onClick={() => setAction(null)} disabled={busy}>关闭</button>
-            </header>
-            <form onSubmit={submitAction} noValidate>
-              {action.kind === 'report' && (
-                <>
-                  <label>哪里不对<input value={form.title} maxLength={100} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="例如：盒子不亮灯、溶氧一直是 0" /></label>
-                  <label>补充说明（可不填）<textarea value={form.detail} maxLength={2000} onChange={e => setForm({ ...form, detail: e.target.value })} /></label>
-                </>
-              )}
-              {action.kind === 'move' && (
-                <>
-                  <label>搬到哪口塘
-                    <select value={form.unit} onChange={e => setForm({ ...form, unit: e.target.value })}>
-                      <option value="">请选择</option>
-                      {units.filter(u => String(u.unit_id) !== action.device.unit_id).map(u => <option key={String(u.unit_id)} value={String(u.unit_id)}>{String(u.name)}</option>)}
-                    </select>
-                  </label>
-                  <label>搬过去的时间<input type="datetime-local" value={form.when} onChange={e => setForm({ ...form, when: e.target.value })} /></label>
-                  <p className="pond-muted">这里只登记盒子已经搬到新塘，不会远程改设备配置。</p>
-                </>
-              )}
-              {action.kind === 'complete' && (
-                <>
-                  <fieldset className="device-choices">
-                    <legend>处理结果</legend>
-                    {(Object.keys(resolutionLabels) as Resolution[]).map(r => (
-                      <label key={r} className="pond-check"><input type="radio" name="resolution" checked={form.resolution === r} onChange={() => setForm({ ...form, resolution: r })} />{resolutionLabels[r]}</label>
-                    ))}
-                  </fieldset>
-                  <label>备注（可不填）<input value={form.note} maxLength={2000} onChange={e => setForm({ ...form, note: e.target.value })} /></label>
-                </>
-              )}
-              {formError && <p className="form-error" role="alert">{formError}</p>}
-              <div className="pond-actions">
-                <button type="submit" className="primary" disabled={busy}>{busy ? '保存中…' : '保存'}</button>
-                <button type="button" className="secondary" onClick={() => setAction(null)} disabled={busy}>取消</button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
+      <Dialog open={Boolean(action)} onClose={closeAction} title={title} closeOnScrim={!busy}
+        footer={<>
+          <Button onClick={closeAction} disabled={busy}>取消</Button>
+          <Button variant="primary" type="submit" form={formId} loading={busy}>{busy ? '保存中…' : '保存'}</Button>
+        </>}>
+        {action && (
+          <form id={formId} className="board-form" onSubmit={submitAction} noValidate>
+            {action.kind === 'report' && (
+              <>
+                <TextField label="哪里不对" value={form.title} maxLength={100} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="例如：盒子不亮灯、溶氧一直是 0" />
+                <Textarea label="补充说明（可不填）" value={form.detail} maxLength={2000} onChange={e => setForm({ ...form, detail: e.target.value })} />
+              </>
+            )}
+            {action.kind === 'move' && (
+              <>
+                <Select label="搬到哪口塘" value={form.unit} placeholder="请选择" onChange={e => setForm({ ...form, unit: e.target.value })}
+                  options={units.filter(u => String(u.unit_id) !== action.device.unit_id).map(u => ({ value: String(u.unit_id), label: String(u.name) }))} />
+                <TextField label="搬过去的时间" type="datetime-local" value={form.when} onChange={e => setForm({ ...form, when: e.target.value })} />
+                <p className="board-muted">这里只登记盒子已经搬到新塘，不会远程改设备配置。</p>
+              </>
+            )}
+            {action.kind === 'complete' && (
+              <>
+                <fieldset className="board-choices">
+                  <legend>处理结果</legend>
+                  {(Object.keys(resolutionLabels) as Resolution[]).map(r => (
+                    <label key={r} className="ds-check"><input type="radio" className="ds-check__input" name="resolution" checked={form.resolution === r} onChange={() => setForm({ ...form, resolution: r })} /><Truncate text={resolutionLabels[r]} /></label>
+                  ))}
+                </fieldset>
+                <TextField label="备注（可不填）" value={form.note} maxLength={2000} onChange={e => setForm({ ...form, note: e.target.value })} />
+              </>
+            )}
+            {formError && <p className="board-error" role="alert">{formError}</p>}
+          </form>
+        )}
+      </Dialog>
     </section>
   )
 }

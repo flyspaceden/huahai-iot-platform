@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { FarmPage, FarmResource } from './farmTypes'
+import { Button } from './design'
 
 interface Props {
   value: FarmPage<FarmResource>
@@ -46,9 +47,9 @@ export default function FarmDailyTotals({ value, cursor, error, format, renderRa
     {more && !next && <p role="status" className="boundary-note">还有更多结果，但分页信息未完整提供；请重新读取。</p>}
     {value?.has_more !== true && value?.has_more !== false && <p role="status" className="boundary-note">更多结果状态尚未确认。</p>}
     {(cursor || more && next) && <div className="farm-pagination">
-      <button className="secondary" disabled={busy || !cursor} onClick={() => { void load() }}>回到首页</button>
+      <Button disabled={busy || !cursor} onClick={() => { void load() }}>回到首页</Button>
       <span>{busy ? '正在读取…' : `当前页 ${rows?.length ?? '未知'} 条`}</span>
-      {more && next && <button className="secondary" disabled={busy} onClick={() => { void load(next) }}>下一页</button>}
+      {more && next && <Button disabled={busy} onClick={() => { void load(next) }}>下一页</Button>}
     </div>}
     <details className="farm-audit"><summary>已记小计与完整资料</summary>{renderRaw(value)}</details>
   </section>

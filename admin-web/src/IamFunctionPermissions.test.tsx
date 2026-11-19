@@ -71,7 +71,7 @@ it('先任命接任者再撤销旧负责人，每次只修改指定人员关系�
   await screen.findByRole('option', { name: '授权公司' })
   fireEvent.change(screen.getByLabelText('权限所属公司'), { target: { value: 'company' } })
   await screen.findByText('接任负责人')
-  fireEvent.click(screen.getByRole('button', { name: '公司最高负责人' }))
+  fireEvent.click(screen.getByRole('tab', { name: '公司最高负责人' }))
   fireEvent.change(screen.getByLabelText('任命或撤销原因'), { target: { value: '隔离演练交接' } })
   fireEvent.click(screen.getByRole('button', { name: '任命最高负责人' }))
   await waitFor(() => expect(writes).toHaveLength(1))
@@ -110,7 +110,7 @@ it('IAM未保存编辑锁关闭与切公司／人员，仍可填原因；明确�
   const writes = permissionFixture(); await openPermissions()
   fireEvent.change(screen.getByLabelText('可进入的界面'), { target: { value: 'SCREEN_ONLY' } }); fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } }); fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '待保存原因' } })
   expect(screen.getByLabelText('权限所属公司')).toBeDisabled(); expect(screen.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); expect(screen.getByLabelText('权限变更原因')).toBeEnabled()
-  fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: '放弃未保存权限' })); expect(screen.getByLabelText('可进入的界面')).toHaveValue(''); expect(screen.getByLabelText('权限变更原因')).toHaveValue(''); expect(screen.getByLabelText('传感器 · 修改')).toHaveValue('baseline'); expect(screen.getByLabelText('权限所属公司')).toBeEnabled(); expect(writes).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: '关闭编辑' })); expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
@@ -120,7 +120,7 @@ it('IAM未知权限写入不能ESC或换公司／人员，界面和原因冻结�
   fireEvent.change(screen.getByLabelText('可进入的界面'), { target: { value: 'SCREEN_ONLY' } }); fireEvent.change(screen.getByLabelText('权限变更原因'), { target: { value: '原始操作原因' } }); fireEvent.change(screen.getByLabelText('传感器 · 修改'), { target: { value: 'allow' } }); fireEvent.click(screen.getByRole('button', { name: '保存功能权限' }))
   const retry = await screen.findByRole('button', { name: '用原操作重试权限' }); expect(pending).toHaveBeenLastCalledWith(true)
   expect(screen.getByLabelText('可进入的界面')).toBeDisabled(); expect(screen.getByLabelText('权限变更原因')).toBeDisabled(); expect(screen.getByRole('button', { name: '放弃未保存权限' })).toBeDisabled(); expect(screen.getByLabelText('权限所属公司')).toBeDisabled()
-  fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }); expect(screen.getByRole('dialog')).toBeVisible(); expect(screen.getByText('李四').closest('tr')!.querySelector('button')).toBeDisabled()
   fireEvent.click(retry); await screen.findByText('功能权限已保存。'); expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]); expect(writes[1].path).toContain('/company-a/users/a/function-permissions'); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
 })
 
@@ -150,7 +150,7 @@ it('最高负责人关系提交期间向外层报告待保存，成功后解除�
     return response({ items: [] })
   }))
   const view = render(<IamFunctionPermissions onPendingChange={pending} />)
-  await screen.findByRole('option', { name: '授权公司' }); fireEvent.change(screen.getByLabelText('权限所属公司'), { target: { value: 'company' } }); await screen.findByText('接任负责人'); fireEvent.click(screen.getByRole('button', { name: '公司最高负责人' })); fireEvent.change(screen.getByLabelText('任命或撤销原因'), { target: { value: '本地交接' } }); fireEvent.click(screen.getByRole('button', { name: '任命最高负责人' }))
+  await screen.findByRole('option', { name: '授权公司' }); fireEvent.change(screen.getByLabelText('权限所属公司'), { target: { value: 'company' } }); await screen.findByText('接任负责人'); fireEvent.click(screen.getByRole('tab', { name: '公司最高负责人' })); fireEvent.change(screen.getByLabelText('任命或撤销原因'), { target: { value: '本地交接' } }); fireEvent.click(screen.getByRole('button', { name: '任命最高负责人' }))
   await waitFor(() => expect(pending).toHaveBeenLastCalledWith(true)); finish(response({ state: 'ACTIVE', user_id: 'next', organization_id: 'company', version: 1 })); await screen.findByText('公司最高负责人关系已更新；人员功能权限与资源范围分别保留。'); await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false)); expect(writes).toEqual([{ client_command_id: expect.any(String), expected_version: 0, state: 'ACTIVE', reason: '本地交接' }])
   view.unmount(); expect(pending).toHaveBeenLastCalledWith(false)
 })
@@ -193,7 +193,7 @@ function ownerFixture({ unknown = false, refreshStatus = 0 }: { unknown?: boolea
 async function openOwners() {
   render(<IamFunctionPermissions />); await screen.findByRole('option', { name: '公司甲' })
   fireEvent.change(screen.getByLabelText('权限所属公司'), { target: { value: 'company-a' } }); await screen.findByText('张三')
-  fireEvent.click(screen.getByRole('button', { name: '公司最高负责人' })); fireEvent.change(screen.getByLabelText('任命或撤销原因'), { target: { value: '本次原始任命原因' } })
+  fireEvent.click(screen.getByRole('tab', { name: '公司最高负责人' })); fireEvent.change(screen.getByLabelText('任命或撤销原因'), { target: { value: '本次原始任命原因' } })
 }
 it.each([500, 403])('任免PUT已确认而GET%s失败时只提供重读，禁止重新发送任免', async refreshStatus => {
   const fixture = ownerFixture({ refreshStatus }); await openOwners()
@@ -209,7 +209,7 @@ it('任免未知锁原公司、人员与原因，原编号原body恢复，切公
   const fixture = ownerFixture({ unknown: true }); await openOwners()
   fireEvent.click(screen.getByRole('button', { name: '任命最高负责人' }))
   const retry = await screen.findByRole('button', { name: '核对原任免操作' })
-  expect(screen.getByLabelText('权限所属公司')).toBeDisabled(); expect(screen.getByLabelText('任命或撤销原因')).toBeDisabled(); expect(screen.getByRole('button', { name: '功能权限' })).toBeDisabled()
+  expect(screen.getByLabelText('权限所属公司')).toBeDisabled(); expect(screen.getByLabelText('任命或撤销原因')).toBeDisabled(); expect(screen.getByRole('tab', { name: '功能权限' })).toBeDisabled()
   fireEvent.click(retry); await screen.findByText('公司最高负责人关系已更新；人员功能权限与资源范围分别保留。')
   expect(fixture.writes).toHaveLength(2); expect(fixture.writes[0]).toEqual(fixture.writes[1])
   await waitFor(() => expect(screen.getByLabelText('权限所属公司')).toBeEnabled())
@@ -345,7 +345,7 @@ it('自身最高撤销确认后立即清本地最高缓存和名单，不用旧�
   if(path.endsWith('/permission-owners')){if(revoked)throw Error('撤销后不应继续取受限名单');return response({items:[{user_id:'self',state:'ACTIVE',version:1}]})}
   throw Error(path)
  }))
- render(<IamFunctionPermissions/>);await screen.findByRole('option',{name:'授权公司'});fireEvent.change(screen.getByLabelText('权限所属公司'),{target:{value:'company'}});await screen.findByText('本人最高');fireEvent.click(screen.getByRole('button',{name:'公司最高负责人'}));fireEvent.change(screen.getByLabelText('任命或撤销原因'),{target:{value:'已有接任者后撤本人'}});fireEvent.click(screen.getByRole('button',{name:'撤销最高负责人'}));await screen.findByText('公司最高负责人关系已更新；人员功能权限与资源范围分别保留。');expect(screen.queryByText('当前为本公司最高负责人')).not.toBeInTheDocument();expect(screen.queryByText('本人最高')).not.toBeInTheDocument();expect(screen.queryByRole('option',{name:'授权公司'})).not.toBeInTheDocument()
+ render(<IamFunctionPermissions/>);await screen.findByRole('option',{name:'授权公司'});fireEvent.change(screen.getByLabelText('权限所属公司'),{target:{value:'company'}});await screen.findByText('本人最高');fireEvent.click(screen.getByRole('tab',{name:'公司最高负责人'}));fireEvent.change(screen.getByLabelText('任命或撤销原因'),{target:{value:'已有接任者后撤本人'}});fireEvent.click(screen.getByRole('button',{name:'撤销最高负责人'}));await screen.findByText('公司最高负责人关系已更新；人员功能权限与资源范围分别保留。');expect(screen.queryByText('当前为本公司最高负责人')).not.toBeInTheDocument();expect(screen.queryByText('本人最高')).not.toBeInTheDocument();expect(screen.queryByRole('option',{name:'授权公司'})).not.toBeInTheDocument()
 })
 
 it('禁用角色继承且无有效入口时默认占位，正常明确选择Full才写两条入口且不改inherit',async()=>{

@@ -3,6 +3,7 @@ import FarmFiles, { type FarmUploadedFile } from './FarmFiles'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
 import { collectionInstant } from './FarmCollectionEquipment'
 import type { FarmBootstrap } from './farmTypes'
+import { Button } from './design'
 
 type Props = { client: FarmClient; company: string; userId: string; allowed: boolean; onSaved?: (result: Record<string, unknown>) => void; onPendingChange?: (pending: boolean) => void }
 type Draft = FarmUploadedFile & { category: string; captureAt: string; note: string }
@@ -84,7 +85,7 @@ function PhotoRegistration({ client, company, userId, allowed, onSaved, onPendin
   }
   if (!access && !drafts.length && !pending.current) return null
   return <section className="farm-section" aria-label="上传并登记照片">
-    {!access && <div className="farm-actions"><p role="status">当前没有照片登记权限，待登记内容已保留。</p><button className="secondary" type="button" disabled={busy || checking || uploadBusy} onClick={() => { void refreshAccess() }}>{checking ? '正在读取权限…' : '重新读取照片权限'}</button></div>}
+    {!access && <div className="farm-actions"><p role="status">当前没有照片登记权限，待登记内容已保留。</p><Button disabled={busy || checking || uploadBusy} onClick={() => { void refreshAccess() }}>{checking ? '正在读取权限…' : '重新读取照片权限'}</Button></div>}
     <FarmFiles client={client} company={company} purpose="PHOTO" disabled={!access || busy || uncertain || checking} onBusyChange={setUploadBusy} onUploaded={uploaded} />
     {drafts.length > 0 && <form onSubmit={event => { void save(event) }}>
       <fieldset className="farm-form-grid" disabled={blocked}>
@@ -93,7 +94,7 @@ function PhotoRegistration({ client, company, userId, allowed, onSaved, onPendin
         <label>原拍摄时间（电脑时区，未知留空）<input aria-label="原拍摄时间" type="datetime-local" value={draft?.captureAt ?? ''} onChange={event => change({ captureAt: event.target.value })} /></label>
         <label>备注<textarea aria-label="照片备注" maxLength={4000} rows={3} value={draft?.note ?? ''} onChange={event => change({ note: event.target.value })} /></label>
       </fieldset>
-      <div className="farm-actions"><button className="primary" type="submit" disabled={!access || busy || uploadBusy || checking || !draft}>{busy ? '正在登记…' : uncertain ? '用原操作重试照片登记' : '保存照片'}</button><button className="secondary" type="button" disabled={busy || uncertain || uploadBusy || checking || !draft} onClick={removeDraft}>移出本次登记</button><span>待登记 {drafts.length} 张</span></div>
+      <div className="farm-actions"><Button variant="primary" type="submit" disabled={!access || busy || uploadBusy || checking || !draft}>{busy ? '正在登记…' : uncertain ? '用原操作重试照片登记' : '保存照片'}</Button><Button disabled={busy || uncertain || uploadBusy || checking || !draft} onClick={removeDraft}>移出本次登记</Button><span>待登记 {drafts.length} 张</span></div>
     </form>}
     {uncertain && <p role="status">登记结果尚未确认，照片和内容已锁定，请用原操作重试。</p>}
     {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status">{notice}</p>}

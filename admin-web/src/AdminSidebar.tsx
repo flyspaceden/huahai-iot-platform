@@ -1,9 +1,10 @@
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { focusables } from './design/overlay'
 import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'farm' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'batches' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'aquaculture' | 'aquacultureReal' | 'feeding' | 'audit'
+export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'farm' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, string]> }> = [
   { group: '运营', entries: [['overview', '运营总览']] },
@@ -15,24 +16,21 @@ export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, s
   { group: 'AI 与控制', entries: [['advice', '建议审核']] },
   { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
   { group: '系统', entries: [['security', '安全告警'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
-  { group: '旧版功能（待下线）', entries: [['batches', '生产批次'], ['feeding', '投喂计划'], ['aquaculture', '水体观测与历史'], ['aquacultureReal', '补充配置草稿']] },
 ]
 
 
 const pageReadPaths: Partial<Record<AdminPage, string>> = {
   overview: '/overview', identity: '/users', organizations: '/organizations', stations: '/stations', gateways: '/gateways',
   'gateway-onboarding': '/gateway-onboardings', mqtt: '/mqtt/stations/{station_id}', 'sensor-config': '/gateways/{gateway_id}/configuration',
-  'sensor-templates': '/sensor-model-templates', 'gateway-apps': '/gateway-app-releases', sensors: '/sensors', batches: '/batches', inspections: '/inspections',
+  'sensor-templates': '/sensor-model-templates', 'gateway-apps': '/gateway-app-releases', sensors: '/sensors', inspections: '/inspections',
   telemetry: '/telemetry/latest', ingress: '/ingest/messages', security: '/alerts', corrections: '/telemetry-corrections', protocol: '/metrics',
-  health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', aquaculture: '/aquaculture',
-  aquacultureReal: '/aquaculture-real', feeding: '/feeding-plans', audit: '/audit-logs', permissions: '/function-permissions',
+  health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', audit: '/audit-logs', permissions: '/function-permissions',
 }
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess) {
   if (!access?.route_permissions) return true
   if (page === 'permissions' && access.is_company_permission_owner && access.surface_mode === 'BACKEND_AND_SCREEN') return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
-  if (page === 'aquaculture') return ['/aquaculture', '/water-monitor', '/disease-demo'].some(path => operationAllowed(access, path))
   return page === 'farm' || page === 'ponds' || page === 'devices' || page === 'people' ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
 }
 
@@ -55,21 +53,36 @@ const pinnedKey = 'huahai.admin.navigation.pinned'
 const shortLabels: Record<AdminPage, string> = {
   overview: '总览', people: '人员', permissions: '高级', identity: '账号', organizations: '公司', stations: '基地',
   gateways: '网关', 'gateway-onboarding': '新增', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
-  'sensor-templates': '接入', 'gateway-apps': '升级', ponds: '塘', devices: '设备', farm: '农事', batches: '批次', inspections: '检测',
-  approvals: '审批', aquaculture: '水质', aquacultureReal: '草稿', advice: '建议', feeding: '投喂',
+  'sensor-templates': '接入', 'gateway-apps': '升级', ponds: '塘', devices: '设备', farm: '农事', inspections: '检测',
+  approvals: '审批', advice: '建议',
   telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '告警',
   health: '健康', recovery: '恢复', audit: '审计',
 }
+// 窄屏（≤1100）不采用“固定展开”偏好：只保留窄栏 + 临时展开，避免固定的侧栏长期盖住正文。
+const compactQuery = '(max-width: 1100px)'
+function subscribeCompact(notify: () => void) {
+  // 同时听 resize：部分浏览器（含开发者工具的尺寸模拟）不一定派发媒体查询 change 事件
+  window.addEventListener('resize', notify)
+  const list = typeof window.matchMedia === 'function' ? window.matchMedia(compactQuery) : null
+  list?.addEventListener?.('change', notify)
+  return () => { window.removeEventListener('resize', notify); list?.removeEventListener?.('change', notify) }
+}
+const compactNow = () => typeof window.matchMedia === 'function' && window.matchMedia(compactQuery).matches
 function storedPinned() {
   try { return window.localStorage.getItem(pinnedKey) === 'true' } catch { return false }
 }
 
 export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[] }) {
   const access = useContext(PermissionContext)
-  const [pinned, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
+  const [storedPin, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
+  const compact = useSyncExternalStore(subscribeCompact, compactNow, () => false)
+  const pinned = storedPin && !compact
   const [focusPreview, setFocusPreview] = useState(false), [suppressed, setSuppressed] = useState(false)
   const pointerFocus = useRef(false), toggle = useRef<HTMLButtonElement>(null), navId = useId()
-  const expanded = pinned || !suppressed && (hovered || focusPreview)
+  // 手机（≤640）上导航是抽屉：由页面左上角的“菜单”按钮打开，选中页面、点遮罩或按 Esc 关闭。
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const mobileTrigger = useRef<HTMLButtonElement>(null), asideRef = useRef<HTMLElement>(null)
+  const expanded = pinned || mobileOpen || !suppressed && (hovered || focusPreview)
   const state = pinned ? 'pinned' : suppressed ? 'suppressed' : expanded ? 'preview' : 'collapsed'
   const persist = (next: boolean) => {
     setPinned(next)
@@ -88,8 +101,24 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
     window.addEventListener('storage', synchronize)
     return () => window.removeEventListener('storage', synchronize)
   }, [])
+  const closeMobile = (returnFocus: boolean) => {
+    setMobileOpen(false)
+    if (returnFocus) mobileTrigger.current?.focus()
+  }
+  useEffect(() => {
+    if (!mobileOpen) return
+    asideRef.current?.querySelector<HTMLElement>('nav :is(a, button)')?.focus()
+    // 抽屉开着时把窗口拉宽到桌面宽度，自动收起，避免残留遮罩。
+    const onResize = () => { if (window.innerWidth > 640) setMobileOpen(false) }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [mobileOpen])
   const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, access)) })).filter(group => group.entries.length) : []
-  return <aside aria-label="管理导航" className="sidebar admin-sidebar" data-state={state} data-expanded={expanded} data-pinned={pinned}
+  return <><button type="button" ref={mobileTrigger} className="admin-nav-mobile-trigger" aria-label="打开导航菜单" title="打开导航菜单" aria-expanded={mobileOpen} aria-controls={navId} onClick={() => setMobileOpen(true)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+    </button>
+    {mobileOpen && <div className="admin-nav-scrim" aria-hidden="true" onClick={() => closeMobile(true)} />}
+    <aside ref={asideRef} aria-label="管理导航" className="sidebar admin-sidebar" role={mobileOpen ? 'dialog' : undefined} aria-modal={mobileOpen || undefined} data-state={state} data-expanded={expanded} data-pinned={pinned} data-mobile-open={mobileOpen}
     onPointerEnter={event => { if (event.pointerType !== 'touch') { setHovered(true); setSuppressed(false) } }}
     onPointerLeave={() => { pointerFocus.current = false; setHovered(false); setSuppressed(false) }}
     onPointerDownCapture={() => { pointerFocus.current = true; setFocusPreview(false) }}
@@ -97,16 +126,26 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
     onBlurCapture={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) { setFocusPreview(false); pointerFocus.current = false } }}
     onKeyDownCapture={event => {
       if (event.key === 'Tab') pointerFocus.current = false
+      if (event.key === 'Escape' && mobileOpen) {
+        event.preventDefault(); event.stopPropagation(); closeMobile(true); return
+      }
+      // 手机抽屉打开时 Tab 只在抽屉内循环
+      if (event.key === 'Tab' && mobileOpen) {
+        const items = focusables(event.currentTarget)
+        const first = items[0], last = items[items.length - 1]
+        if (items.length && event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+        else if (items.length && !event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+      }
       if (event.key === 'Escape' && !pinned && expanded) {
         event.preventDefault(); event.stopPropagation(); collapsePreview(); toggle.current?.focus()
       }
     }}>
-    <div className="admin-sidebar-head"><div className="brand"><span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span><div className="admin-nav-brand-copy"><b>华海AI</b><span>农业物联网</span><small>管理后台</small></div></div>
+    <div className="admin-sidebar-head"><div className="brand"><span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span><div className="admin-nav-brand-copy"><b>华海AI</b><span>农业物联网 · 管理后台</span></div></div>
       <button type="button" ref={toggle} className="admin-nav-toggle" aria-label={pinned ? '收起导航' : '固定展开导航'} title={pinned ? '收起导航' : '固定展开导航'} aria-expanded={expanded} aria-pressed={pinned} aria-controls={navId} onClick={() => { if (pinned) { persist(false); collapsePreview() } else { persist(true); setSuppressed(false) } }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16" /><path d={pinned ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'} /></svg><span className="admin-nav-label">{pinned ? '收起导航' : '固定展开导航'}</span><span className="admin-nav-short" aria-hidden="true">{pinned ? '收起' : '展开'}</span>
       </button></div>
-    <nav id={navId} aria-label="主导航">{ready && operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens" aria-label="基地大屏目录" title="基地大屏目录"><span className="admin-nav-short" aria-hidden="true">大屏</span><span className="admin-nav-label">基地大屏目录</span></a>}{groups.map(group => <section key={group.group}><p>{group.group}</p>{group.entries.map(([key, label]) => {
+    <nav id={navId} aria-label="主导航">{ready && operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens" aria-label="基地大屏目录" title="基地大屏目录"><span className="admin-nav-short" aria-hidden="true">大屏</span><span className="admin-nav-label">基地大屏目录</span></a>}{groups.map(group => <section key={group.group}><p title={group.group}>{group.group}</p>{group.entries.map(([key, label]) => {
       const content = <><span className="admin-nav-short" aria-hidden="true">{shortLabels[key]}</span><span className="admin-nav-label">{label}</span></>
-      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} key={key} onClick={event => { if (!pinned && event.detail > 0) collapsePreview(); onSelect(key) }}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key}>{content}</a>
-    })}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside>
+      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} key={key} onClick={event => { if (mobileOpen) closeMobile(false); else if (!pinned && event.detail > 0) collapsePreview(); onSelect(key) }}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key} onClick={() => setMobileOpen(false)}>{content}</a>
+    })}</section>)}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside></>
 }

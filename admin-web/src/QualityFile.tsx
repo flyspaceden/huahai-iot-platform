@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { FarmClient, farmError, releaseFarmMediaUrl } from './api/farm'
+import { Button } from './design'
 
 export default function QualityFile({ client, company, assetId, name, label = '查看原件', download = false, contentType = 'application/pdf', canView = true, page }: { client: FarmClient; company: string; assetId: string; name: string; label?: string; download?: boolean; contentType?: string; canView?: boolean; page?: number }) {
   const context = company + ':' + assetId
@@ -25,5 +26,5 @@ export default function QualityFile({ client, company, assetId, name, label = '�
     } catch (reason) { if (!request.signal.aborted) { releaseFarmMediaUrl(owned.current); owned.current = ''; setMedia(null); setError(farmError(reason)) } }
     finally { if (!request.signal.aborted) { lock.current = false; setBusy(false) } }
   }
-  return <div className="quality-file"><div className="quality-actions">{canView && <button className="secondary" type="button" disabled={busy} onClick={() => { void open('VIEW') }}>{busy ? '正在读取文件…' : url ? '重新读取文件' : label}</button>}{download && <button className="primary" type="button" disabled={busy} onClick={() => { void open('DOWNLOAD') }}>下载 PDF</button>}{url && <button className="text-button" type="button" onClick={() => { releaseFarmMediaUrl(owned.current); releaseFarmMediaUrl(downloaded.current); owned.current = ''; downloaded.current = ''; setMedia(null) }}>收起文件</button>}</div>{error && <p role="alert" className="form-error">{error}</p>}{url && canView && (contentType.startsWith('image/') ? <img className="quality-preview" src={url} title={name} alt={name} /> : <iframe className="quality-preview" src={url + (page && Number.isSafeInteger(page) && page > 0 ? '#page=' + page : '')} title={name} />)}</div>
+  return <div className="quality-file"><div className="quality-actions">{canView && <Button disabled={busy} onClick={() => { void open('VIEW') }}>{busy ? '正在读取文件…' : url ? '重新读取文件' : label}</Button>}{download && <Button variant="primary" disabled={busy} onClick={() => { void open('DOWNLOAD') }}>下载 PDF</Button>}{url && <Button variant="text" size="sm" onClick={() => { releaseFarmMediaUrl(owned.current); releaseFarmMediaUrl(downloaded.current); owned.current = ''; downloaded.current = ''; setMedia(null) }}>收起文件</Button>}</div>{error && <p role="alert" className="form-error">{error}</p>}{url && canView && (contentType.startsWith('image/') ? <img className="quality-preview" src={url} title={name} alt={name} /> : <iframe className="quality-preview" src={url + (page && Number.isSafeInteger(page) && page > 0 ? '#page=' + page : '')} title={name} />)}</div>
 }

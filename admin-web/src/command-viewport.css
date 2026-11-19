@@ -1,133 +1,148 @@
 /* 主屏按视口分配空间；长内容只在详情层阅读。 */
-.screens-shell .command-single-viewport{display:flex;flex-direction:column;gap:12px;min-height:0;height:100dvh;width:100%;max-width:none;margin:0;padding:16px 22px 12px;overflow:hidden;--pc-danger:#ff9a8c}
-.screens-shell .command-single-viewport.appearance-light{--pc-danger:#a72c28}
-.screens-shell:has(>.command-single-viewport){display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+.screens-shell .command-single-viewport{display:flex;flex-direction:column;gap:var(--sp-12);min-height:0;height:calc(100dvh / var(--sc-zoom, 1));width:100%;max-width:none;margin:0;padding:var(--sp-16) var(--sp-24) var(--sp-12);overflow:hidden;--pc-danger:var(--sc-crit-ink)}
+.screens-shell:has(>.command-single-viewport){display:flex;flex-direction:column;height:calc(100dvh / var(--sc-zoom, 1));overflow:hidden}
 .screens-shell:has(>.command-single-viewport)>.screens-nav{flex:none}
 :fullscreen .screens-shell:has(>.command-single-viewport)>.screens-nav{display:flex}
 .screens-shell>.command-single-viewport{height:auto;flex:1}
-.screens-shell .command-single-viewport .command-brandbar{flex:none;padding-bottom:12px}
-.screens-shell .command-single-viewport .command-brand h1{font-size:clamp(21px,1.8vw,32px)}
-.screens-shell .command-single-viewport .command-navigation{padding:0;flex:none;gap:12px}
-.screens-shell .command-single-viewport .command-navigation .command-context{order:1;display:flex;padding:4px 10px;border-radius:8px;font-size:12px;gap:8px}
+.screens-shell .command-single-viewport .command-brandbar{flex:none;padding-bottom:var(--sp-12)}
+.screens-shell .command-single-viewport .command-brand h1{font-size:var(--sc-fs-title)}
+.screens-shell .command-single-viewport .command-navigation{padding:0;flex:none;gap:var(--sp-12)}
+.screens-shell .command-single-viewport .command-navigation .command-context{order:1;display:flex;padding:var(--sp-4) var(--sp-12);border-radius:var(--r-10);font-size:var(--fs-12);gap:var(--sp-8)}
 .screens-shell .command-single-viewport .command-navigation>small{order:2;margin-left:auto}
-.screens-shell .command-single-viewport .command-kpis{flex:none;margin:0;gap:10px}
-.screens-shell .command-single-viewport .command-kpis article{padding:10px 14px;border-radius:10px}
-.screens-shell .command-single-viewport .command-kpis strong{font-size:28px;font-variant-numeric:tabular-nums}
-.screens-shell .command-single-viewport .command-kpis small{margin-top:3px}
-.screens-shell .command-single-viewport .command-demo-notice{flex:none;margin:0;padding:6px 12px;font-size:12px}
-.screens-shell .command-single-viewport .command-display-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,26vw,440px);gap:14px;flex:1;min-height:0}
-.screens-shell .command-single-viewport .command-map-and-sensors{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:12px;min-width:0;min-height:0}
+.screens-shell .command-single-viewport .command-kpis{flex:none;margin:0;gap:var(--sp-12)}
+.screens-shell .command-single-viewport .command-kpis article{padding:var(--sp-12) var(--sp-16);border-radius:var(--r-10)}
+.screens-shell .command-single-viewport .command-kpis strong{font-size:var(--fs-28);font-variant-numeric:tabular-nums}
+.screens-shell .command-single-viewport .command-kpis small{margin-top:var(--sp-4)}
+.screens-shell .command-single-viewport .command-demo-notice{flex:none;margin:0;padding:var(--sp-8) var(--sp-12);font-size:var(--fs-12)}
+.screens-shell .command-single-viewport .command-display-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,calc(26vw / var(--sc-zoom, 1)),440px);gap:var(--sp-16);flex:1;min-height:0}
+.screens-shell .command-single-viewport .command-map-and-sensors{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:var(--sp-12);min-width:0;min-height:0}
 .screens-shell .command-single-viewport .command-map-panel{display:flex;flex-direction:column;min-height:0}
-.screens-shell .command-single-viewport .command-panel{border-radius:12px}
-.screens-shell .command-single-viewport .command-map-panel>header{padding:10px 16px;flex:none}
-.screens-shell .command-single-viewport .command-map-panel>header h2{font-size:19px;margin:0}
+.screens-shell .command-single-viewport .command-panel{border-radius:var(--r-10)}
+.screens-shell .command-single-viewport .command-map-panel>header{padding:var(--sp-12) var(--sp-16);flex:none}
+.screens-shell .command-single-viewport .command-map-panel>header h2{font-size:var(--fs-20);margin:0}
 .screens-shell .command-single-viewport .command-map-panel>header>div>span{display:none}
-.screens-shell .command-single-viewport .command-map-panel>.command-panel-body{flex:1;min-height:0;padding:8px}
+.screens-shell .command-single-viewport .command-map-panel>.command-panel-body{flex:1;min-height:0;padding:var(--sp-8)}
 .screens-shell .command-single-viewport .command-map-panel .screen-map,.screens-shell .command-single-viewport .command-map-panel .screen-map-stage{height:100%;min-height:0}
 .screens-shell .command-single-viewport .screen-map-stage svg{width:100%;padding-right:20%}
 .screens-shell .command-single-viewport .screen-map-detail{width:25%;min-width:180px;max-height:calc(100% - 20px);overflow:auto;background:color-mix(in srgb,var(--pc-raised) 94%,transparent)}
 .screens-shell .command-single-viewport .screen-map-caption{max-width:60%}
-.screens-shell .command-single-viewport .command-sensor-overview>header{padding:9px 14px;min-height:44px}
-.screens-shell .command-single-viewport .command-sensor-overview h2{font-size:18px;margin:0;white-space:nowrap}
-.screens-shell .command-single-viewport .command-sensor-actions,.screens-shell .command-single-viewport .command-sensor-actions nav{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--pc-muted)}
+.screens-shell .command-single-viewport .command-sensor-overview>header{padding:var(--sp-8) var(--sp-16);min-height:44px}
+.screens-shell .command-single-viewport .command-sensor-overview h2{font-size:var(--fs-16);margin:0;white-space:nowrap}
+.screens-shell .command-single-viewport .command-sensor-actions,.screens-shell .command-single-viewport .command-sensor-actions nav{display:flex;gap:var(--sp-12);align-items:center;font-size:var(--fs-12);color:var(--pc-muted)}
 .screens-shell .command-single-viewport .command-sensor-actions nav{flex:none;white-space:nowrap}
-.screens-shell .command-single-viewport .command-sensor-actions button{padding:5px 10px}
-.screens-shell .command-single-viewport .command-sensor-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:15px 7px 13px}
-.screens-shell .command-single-viewport .command-sensor-value{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:0;border-right:1px solid var(--pc-line);border-radius:0;background:transparent;padding:0 13px;min-width:0;gap:6px}
+.screens-shell .command-single-viewport .command-sensor-actions button{padding:var(--sp-4) var(--sp-12)}
+.screens-shell .command-single-viewport .command-sensor-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:var(--sp-16) var(--sp-8) var(--sp-12)}
+.screens-shell .command-single-viewport .command-sensor-value{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:0;border-right:1px solid var(--pc-line);border-radius:0;background:transparent;padding:0 var(--sp-12);min-width:0;gap:var(--sp-8)}
 .screens-shell .command-single-viewport .command-sensor-value:last-child{border-right:0}
-.screens-shell .command-single-viewport .command-sensor-value>span{font-size:14px;color:var(--pc-muted);line-height:1.4;width:100%;height:2.8em;min-height:2.8em;flex-shrink:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.screens-shell .command-single-viewport .command-sensor-value>strong{font-size:clamp(24px,2.1vw,38px);line-height:1.35;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
-.screens-shell .command-single-viewport .command-sensor-value strong small{font-size:12px;font-weight:400}
-.screens-shell .command-single-viewport .command-sensor-value>small{font-size:11px;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.screens-shell .command-single-viewport .command-sensor-value>span{font-size:var(--fs-14);color:var(--pc-muted);line-height:var(--lh-body);width:100%;height:2.8em;min-height:2.8em;flex-shrink:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.screens-shell .command-single-viewport .command-sensor-value>strong{font-size:var(--sc-fs-kpi);line-height:var(--lh-tight);font-variant-numeric:tabular-nums;font-weight:var(--fw-semibold);white-space:nowrap}
+.screens-shell .command-single-viewport .command-sensor-value strong small{font-size:var(--fs-12);font-weight:var(--fw-regular)}
+.screens-shell .command-single-viewport .command-sensor-value>small{font-size:var(--fs-12);width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .screens-shell .command-single-viewport .command-sensor-value[data-attention=true]>strong{color:var(--pc-amber)}
 .screens-shell .command-single-viewport .command-alert-overview{display:flex;flex-direction:column;min-height:0;border-top:3px solid var(--pc-amber)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical]{border-color:var(--pc-danger)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical]>header{background:color-mix(in srgb,var(--pc-danger) 14%,var(--pc-panel))}
-.screens-shell .command-single-viewport .command-alert-overview>header{padding:16px 18px;gap:8px}
-.screens-shell .command-single-viewport .command-alert-overview h2{font-size:21px;margin:0}
-.screens-shell .command-single-viewport .command-alert-overview h2>span{color:var(--pc-amber);font-size:25px}
+.screens-shell .command-single-viewport .command-alert-overview>header{padding:var(--sp-16) var(--sp-20);gap:var(--sp-8)}
+.screens-shell .command-single-viewport .command-alert-overview h2{font-size:var(--fs-20);margin:0}
+.screens-shell .command-single-viewport .command-alert-overview h2>span{color:var(--pc-amber);font-size:var(--fs-28)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical] h2>span{color:var(--pc-danger)}
-.screens-shell .command-single-viewport .command-alert-level{color:var(--pc-amber);font-size:12px;white-space:nowrap}
+.screens-shell .command-single-viewport .command-alert-level{color:var(--pc-amber);font-size:var(--fs-12);white-space:nowrap}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical] .command-alert-level{color:var(--pc-danger)}
-.screens-shell .command-single-viewport .command-alert-totals{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--pc-line);padding:18px}
-.screens-shell .command-single-viewport .command-alert-totals>div{display:flex;flex-direction:column;gap:5px}
-.screens-shell .command-single-viewport .command-alert-totals>div+div{padding-left:20px;border-left:1px solid var(--pc-line)}
-.screens-shell .command-single-viewport .command-alert-totals strong{font-size:44px;line-height:1.1;color:var(--pc-amber);font-variant-numeric:tabular-nums;font-weight:600}
+.screens-shell .command-single-viewport .command-alert-totals{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--pc-line);padding:var(--sp-20)}
+.screens-shell .command-single-viewport .command-alert-totals>div{display:flex;flex-direction:column;gap:var(--sp-4)}
+.screens-shell .command-single-viewport .command-alert-totals>div+div{padding-left:var(--sp-20);border-left:1px solid var(--pc-line)}
+.screens-shell .command-single-viewport .command-alert-totals strong{font-size:var(--fs-40);line-height:var(--sc-lh-num);color:var(--pc-amber);font-variant-numeric:tabular-nums;font-weight:var(--fw-semibold)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical] .command-alert-totals strong{color:var(--pc-danger)}
-.screens-shell .command-single-viewport .command-alert-totals span{font-size:13px;color:var(--pc-muted)}
-.screens-shell .command-single-viewport .command-alert-items{display:grid;align-content:start;gap:10px;padding:14px;flex:1;min-height:0;overflow:hidden}
-.screens-shell .command-single-viewport .command-alert-group{display:grid;gap:8px;min-width:0}
-.screens-shell .command-single-viewport .command-alert-source-note{margin:0;font-size:13px;color:var(--pc-muted)}
-.screens-shell .command-single-viewport .command-alert-item{display:block;width:100%;text-align:left;padding:13px 14px;border-radius:8px;border-left:3px solid var(--pc-amber);background:var(--pc-raised);min-width:0}
+.screens-shell .command-single-viewport .command-alert-totals span{font-size:var(--fs-13);color:var(--pc-muted)}
+.screens-shell .command-single-viewport .command-alert-items{display:grid;align-content:start;gap:var(--sp-12);padding:var(--sp-16);flex:1;min-height:0;overflow:hidden}
+.screens-shell .command-single-viewport .command-alert-group{display:grid;gap:var(--sp-8);min-width:0}
+.screens-shell .command-single-viewport .command-alert-source-note{margin:0;font-size:var(--fs-13);color:var(--pc-muted)}
+.screens-shell .command-single-viewport .command-alert-item{display:block;width:100%;text-align:left;padding:var(--sp-12) var(--sp-16);border-radius:var(--r-10);border-left:3px solid var(--pc-amber);background:var(--pc-raised);min-width:0}
 .screens-shell .command-single-viewport .command-alert-item[data-critical=true]{border-left-color:var(--pc-danger)}
-.screens-shell .command-single-viewport .command-alert-item>span{color:var(--pc-amber);font-size:11px}
+.screens-shell .command-single-viewport .command-alert-item>span{color:var(--pc-amber);font-size:var(--fs-12)}
 .screens-shell .command-single-viewport .command-alert-item[data-critical=true]>span{color:var(--pc-danger)}
-.screens-shell .command-single-viewport .command-alert-item h3{font-size:17px;line-height:1.45;margin:6px 0}
-.screens-shell .command-single-viewport .command-alert-item p{font-size:13px;line-height:1.65;color:var(--pc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.screens-shell .command-single-viewport .command-alert-unavailable{padding:10px 18px 0;color:var(--pc-amber);font-size:12px;line-height:1.6}
-.screens-shell .command-single-viewport .command-alert-empty{padding:20px;text-align:center;color:var(--pc-muted);line-height:1.7;flex:1}
-.screens-shell .command-single-viewport .command-alert-empty small{display:block;margin-top:10px;font-size:12px}
-.screens-shell .command-single-viewport .command-alert-open{margin:0 14px 14px;min-height:42px;flex:none;border-color:var(--pc-amber);color:var(--pc-amber);font-size:14px}
-.screens-shell .command-single-viewport .command-module-dock{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;flex:none}
-.screens-shell .command-single-viewport .command-module-dock>button{display:flex;justify-content:center;align-items:center;gap:10px;padding:12px 8px;font-size:16px;min-height:54px;background:var(--pc-panel);border-radius:10px}
-.screens-shell .command-single-viewport .command-module-dock>button>span{font-size:23px;color:var(--pc-green)}
+.screens-shell .command-single-viewport .command-alert-item h3{font-size:var(--fs-16);line-height:var(--lh-body);margin:var(--sp-8) 0}
+.screens-shell .command-single-viewport .command-alert-item p{font-size:var(--fs-13);line-height:var(--sc-lh-relaxed);color:var(--pc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.screens-shell .command-single-viewport .command-alert-unavailable{padding:var(--sp-12) var(--sp-20) 0;color:var(--pc-amber);font-size:var(--fs-12);line-height:var(--sc-lh-relaxed)}
+.screens-shell .command-single-viewport .command-alert-empty{padding:var(--sp-20);text-align:center;color:var(--pc-muted);line-height:var(--sc-lh-relaxed);flex:1}
+.screens-shell .command-single-viewport .command-alert-empty small{display:block;margin-top:var(--sp-12);font-size:var(--fs-12)}
+.screens-shell .command-single-viewport .command-alert-open{margin:0 var(--sp-16) var(--sp-16);min-height:42px;flex:none;border-color:var(--pc-amber);color:var(--pc-amber);font-size:var(--fs-14)}
+.screens-shell .command-single-viewport .command-module-dock{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sp-12);flex:none}
+.screens-shell .command-single-viewport .command-module-dock>button{display:flex;justify-content:center;align-items:center;gap:var(--sp-12);padding:var(--sp-12) var(--sp-8);font-size:var(--fs-16);min-height:54px;background:var(--pc-panel);border-radius:var(--r-10)}
+.screens-shell .command-single-viewport .command-module-dock>button>span{font-size:var(--fs-20);color:var(--pc-green)}
 .screens-shell .command-single-viewport .command-module-dock>button:nth-child(3){border-color:var(--pc-amber)}
 .screens-shell .command-single-viewport .command-module-dock>button:nth-child(3)>span{color:var(--pc-amber)}
-.screens-shell .command-single-viewport .command-footer{flex:none;margin:0;min-height:15px;font-size:10px;align-items:center}
-.screens-shell .command-single-viewport .command-base-links{margin:0;padding:0;border:0;gap:10px;max-width:65vw;flex-wrap:nowrap;overflow:auto;white-space:nowrap}
-.screens-shell .command-single-viewport .command-page{margin:0;font-size:11px;gap:8px}
-.screens-shell .command-single-viewport .command-detail-dialog{position:fixed;inset:0;margin:auto;width:min(1500px,94vw);max-width:94vw;height:min(880px,90dvh);max-height:90dvh;padding:0;border:1px solid var(--pc-line);border-radius:14px;background:var(--pc-panel);color:var(--pc-ink);overflow:hidden;text-align:left}
+.screens-shell .command-single-viewport .command-footer{flex:none;margin:0;min-height:15px;font-size:var(--fs-12);align-items:center}
+.screens-shell .command-single-viewport .command-base-links{margin:0;padding:0;border:0;gap:var(--sp-12);max-width:calc(65vw / var(--sc-zoom, 1));flex-wrap:nowrap;overflow:auto;white-space:nowrap}
+.screens-shell .command-single-viewport .command-page{margin:0;font-size:var(--fs-12);gap:var(--sp-8)}
+.screens-shell .command-single-viewport .command-detail-dialog{position:fixed;inset:0;margin:auto;width:min(1500px,calc(94vw / var(--sc-zoom, 1)));max-width:calc(94vw / var(--sc-zoom, 1));height:min(880px,calc(90dvh / var(--sc-zoom, 1)));max-height:calc(90dvh / var(--sc-zoom, 1));padding:0;border:1px solid var(--pc-line);border-radius:var(--r-14);background:var(--pc-panel);color:var(--pc-ink);overflow:hidden;text-align:left}
 .screens-shell .command-single-viewport .command-detail-dialog[open]{display:flex;flex-direction:column}
-.screens-shell .command-single-viewport .command-detail-dialog::backdrop{background:#02130fba;backdrop-filter:blur(5px)}
-.screens-shell .command-single-viewport .command-detail-dialog>header{flex:none;position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;background:var(--pc-panel);border-bottom:1px solid var(--pc-line)}
-.screens-shell .command-single-viewport .command-detail-dialog>header h2{margin:2px 0 0;font-size:24px}
-.screens-shell .command-single-viewport .command-detail-content{padding:22px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.screens-shell .command-single-viewport .command-detail-dialog::backdrop{background:var(--sc-scrim);backdrop-filter:blur(5px)}
+.screens-shell .command-single-viewport .command-detail-dialog>header{flex:none;position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:var(--sp-16);padding:var(--sp-16) var(--sp-24);background:var(--pc-panel);border-bottom:1px solid var(--pc-line)}
+.screens-shell .command-single-viewport .command-detail-dialog>header h2{margin:0 0 0;font-size:var(--fs-20)}
+.screens-shell .command-single-viewport .command-detail-content{padding:var(--sp-24);flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .screens-shell .command-single-viewport .command-detail-content:focus-visible{outline:2px solid var(--pc-green);outline-offset:-2px}
-.screens-shell .command-single-viewport .command-detail-tabs{display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap}
-.screens-shell .command-single-viewport .command-detail-tabs button{padding:10px 18px;font-size:16px}
+.screens-shell .command-single-viewport .command-detail-tabs{display:flex;gap:var(--sp-12);margin-bottom:var(--sp-20);flex-wrap:wrap}
+.screens-shell .command-single-viewport .command-detail-tabs button{padding:var(--sp-12) var(--sp-20);font-size:var(--fs-16)}
 .screens-shell .command-single-viewport .command-detail-tabs button[aria-pressed=true]{color:var(--pc-green);border-color:var(--pc-green)}
-.screens-shell .command-single-viewport .command-detail-dialog .aeration-advice{max-width:650px;margin:24px auto}
-.screens-shell .command-single-viewport .command-detail-dialog .command-record-list{margin-bottom:20px}
-@media(min-width:1000px) and (max-height:850px){
-  .screens-shell .command-single-viewport{padding:10px 16px;gap:8px}
-  .screens-shell .command-single-viewport .command-brandbar{padding-bottom:8px;flex-wrap:nowrap}
+.screens-shell .command-single-viewport .command-detail-dialog .aeration-advice{max-width:650px;margin:var(--sp-24) auto}
+.screens-shell .command-single-viewport .command-detail-dialog .command-record-list{margin-bottom:var(--sp-20)}
+@media(min-width:1101px) and (max-height:850px){
+  .screens-shell .command-single-viewport{padding:var(--sp-12) var(--sp-16);gap:var(--sp-8)}
+  .screens-shell .command-single-viewport .command-brandbar{padding-bottom:var(--sp-8);flex-wrap:nowrap}
   .screens-shell .command-single-viewport .command-brand>svg{width:38px;height:38px}
-  .screens-shell .command-single-viewport .command-kpis article{padding:6px 12px}
+  .screens-shell .command-single-viewport .command-kpis article{padding:var(--sp-8) var(--sp-12)}
   .screens-shell .command-single-viewport .command-kpis small{display:none}
-  .screens-shell .command-single-viewport .command-kpis strong{font-size:24px}
-  .screens-shell .command-single-viewport .command-map-and-sensors{gap:8px}
-  .screens-shell .command-single-viewport .command-alert-overview>header{padding:10px 14px}
-  .screens-shell .command-single-viewport .command-alert-totals{padding:12px 16px}
-  .screens-shell .command-single-viewport .command-alert-totals strong{font-size:34px}
-  .screens-shell .command-single-viewport .command-alert-items{gap:8px;padding:10px}
-  .screens-shell .command-single-viewport .command-alert-item{padding:9px 12px}
-  .screens-shell .command-single-viewport .command-alert-item h3{font-size:15px;margin:4px 0}
-  .screens-shell .command-single-viewport .command-alert-item p{font-size:12px;-webkit-line-clamp:1}
+  .screens-shell .command-single-viewport .command-kpis strong{font-size:var(--fs-20)}
+  .screens-shell .command-single-viewport .command-map-and-sensors{gap:var(--sp-8)}
+  .screens-shell .command-single-viewport .command-alert-overview>header{padding:var(--sp-12) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-alert-totals{padding:var(--sp-12) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-alert-totals strong{font-size:var(--fs-28)}
+  .screens-shell .command-single-viewport .command-alert-items{gap:var(--sp-8);padding:var(--sp-12)}
+  .screens-shell .command-single-viewport .command-alert-item{padding:var(--sp-8) var(--sp-12)}
+  .screens-shell .command-single-viewport .command-alert-item h3{font-size:var(--fs-14);margin:var(--sp-4) 0}
+  .screens-shell .command-single-viewport .command-alert-item p{font-size:var(--fs-12);-webkit-line-clamp:1}
   .screens-shell .command-single-viewport .command-alert-item:nth-child(n+3){display:none}
-  .screens-shell .command-single-viewport .command-sensor-grid{padding:10px 5px}
-  .screens-shell .command-single-viewport .command-sensor-value{padding:0 10px;gap:3px}
-  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:26px}
-  .screens-shell .command-single-viewport .command-module-dock>button{padding:8px;min-height:44px;font-size:14px}
+  .screens-shell .command-single-viewport .command-sensor-grid{padding:var(--sp-12) var(--sp-4)}
+  .screens-shell .command-single-viewport .command-sensor-value{padding:0 var(--sp-12);gap:var(--sp-4)}
+  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:var(--fs-28)}
+  .screens-shell .command-single-viewport .command-module-dock>button{padding:var(--sp-8);min-height:44px;font-size:var(--fs-14)}
 }
-@media(max-width:999px){
+@media(max-width:1100px){
   .screens-shell:has(>.command-single-viewport){height:auto;overflow:visible}
-  .screens-shell .command-single-viewport{height:auto;min-height:100dvh;overflow:visible;padding:14px}
+  .screens-shell .command-single-viewport{height:auto;min-height:calc(100dvh / var(--sc-zoom, 1));overflow:visible;padding:var(--sp-16)}
   .screens-shell .command-single-viewport .command-display-grid{grid-template-columns:1fr}
   .screens-shell .command-single-viewport .command-map-panel .screen-map-stage{height:380px}
   .screens-shell .command-single-viewport .command-map-and-sensors{grid-template-rows:auto auto}
-  .screens-shell .command-single-viewport .command-sensor-grid{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:18px}
+  .screens-shell .command-single-viewport .command-sensor-grid{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:var(--sp-20)}
   .screens-shell .command-single-viewport .command-sensor-value:nth-child(3n){border-right:0}
   .screens-shell .command-single-viewport .command-sensor-actions>span{display:none}
-  .screens-shell .command-single-viewport .command-module-dock{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .screens-shell .command-single-viewport .command-module-dock{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-8)}
   .screens-shell .command-single-viewport .command-module-dock>button:last-child{grid-column:1/-1}
-  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:24px}
-  .screens-shell .command-single-viewport .command-detail-content{padding:12px}
+  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:var(--fs-20)}
+  .screens-shell .command-single-viewport .command-detail-content{padding:var(--sp-12)}
   .screens-shell .command-single-viewport .screen-map-detail{position:static;width:100%;max-height:none}
   .screens-shell .command-single-viewport .screen-map-stage svg{padding:0}
 }
 
-.screens-shell .command-single-viewport .command-pond-notice{margin:0;color:var(--pc-muted);font-size:13px}
+.screens-shell .command-single-viewport .command-pond-notice{margin:0;color:var(--pc-muted);font-size:var(--fs-13)}
 
-.screens-shell .command-single-viewport .command-sensor-actions select{max-width:240px;min-width:110px;min-height:32px;padding:4px 28px 4px 10px;font:inherit;color:var(--pc-text);background:var(--pc-panel,#fff);border:1px solid var(--pc-border,#bdd2cc);border-radius:8px}
+.screens-shell .command-single-viewport .command-sensor-actions select{max-width:240px;min-width:110px;min-height:32px;padding:var(--sp-4) var(--sp-32) var(--sp-4) var(--sp-12);font:inherit;color:var(--pc-ink);background:var(--pc-panel);border:1px solid var(--sc-line-strong);border-radius:var(--r-10)}
 
-@media(max-width:600px){.screens-shell .command-single-viewport .command-sensor-overview>header{flex-wrap:wrap;gap:8px}.screens-shell .command-single-viewport .command-sensor-actions{flex-wrap:wrap;max-width:100%;gap:6px}.screens-shell .command-single-viewport .command-sensor-actions select{max-width:100%;min-width:0}}
+@media(max-width:640px){.screens-shell .command-single-viewport .command-sensor-overview>header{flex-wrap:wrap;gap:var(--sp-8)}.screens-shell .command-single-viewport .command-sensor-actions{flex-wrap:wrap;max-width:100%;gap:var(--sp-8)}.screens-shell .command-single-viewport .command-sensor-actions select{max-width:100%;min-width:0}}
+
+/* —— 12e 版面修正 —— */
+/* 预警摘要：放不下的整条预警不显示（按列换行后被裁到右侧），不再出现被截一半的卡片 */
+.screens-shell .command-single-viewport .command-alert-items{display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-start;column-gap:var(--sp-40)}
+.screens-shell .command-single-viewport .command-alert-items>*{flex:none;width:100%}
+/* 页脚：说明文字在左，已发布基地的横向滚动条在右侧占满剩余宽度，滚出的链接不压在说明文字上 */
+.screens-shell .command-single-viewport .command-footer{flex-wrap:nowrap}
+.screens-shell .command-single-viewport .command-footer>span{order:-1;flex:0 1 auto;min-width:0;max-width:50%}
+.screens-shell .command-single-viewport .command-footer>.command-base-links{flex:1 1 0;min-width:0;max-width:none;scrollbar-width:thin}
+/* 读数：数值不换行，单位放不下时换到下一行，不再撑出格子 */
+.screens-shell .command-single-viewport .command-sensor-value>strong{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-4);max-width:100%}
+@media (min-width:1101px) and (max-height:850px){
+  /* 矮屏（如 1366×768）：读数名称一行（悬停看全文），数值用 20 号字，把高度留给地图 */
+  .screens-shell .command-single-viewport .command-sensor-value>span{display:block;height:auto;min-height:0;white-space:nowrap;text-overflow:ellipsis}
+  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:var(--fs-20)}
+}

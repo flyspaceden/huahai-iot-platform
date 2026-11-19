@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import { AdminRequestError } from './api/http'
 import { uiError } from './uiError'
+import { Button, TextField } from './design'
+import './org-access.css'
 type CompanyReceipt={organization_id:string;status:string;name:string}
 export default function CompanyCreateForm({onCreated,onPendingChange,enabled=true,actorId}:{enabled?:boolean;actorId?:string;onCreated:(row:CompanyReceipt)=>void;onPendingChange:(pending:boolean,locked?:boolean)=>void}){
  const [name,setName]=useState(''),[reference,setReference]=useState(''),[busy,setBusy]=useState(false),[unknown,setUnknown]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[denied,setDenied]=useState(false)
@@ -38,6 +40,6 @@ export default function CompanyCreateForm({onCreated,onPendingChange,enabled=tru
   }finally{lock.current=false;if(alive.current)setBusy(false)}
   if(confirmed&&alive.current){confirmedReceipt.current=null;await deliver(confirmed)}
  }
- if(!enabled||denied)return <section><p role="alert">{error||'当前身份不能创建公司。'}</p>{enabled||unknown||confirmedReceipt.current?<button disabled={busy} onClick={()=>{void reauthorize()}}>验证原管理员身份并核对结果</button>:null}</section>
- return <form className="workspace-block" onSubmit={save}><fieldset className="asset-fields" disabled={busy||unknown}><label>公司名称<input maxLength={256} required value={name} onChange={e=>{setNotice('');setName(e.target.value)}}/></label><details><summary>补充资料（选填）</summary><label>确权引用（选填）<input maxLength={256} value={reference} onChange={e=>{setNotice('');setReference(e.target.value)}}/></label></details></fieldset>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<button className="primary" type="submit" disabled={busy}>{busy?'正在创建…':unknown?'核对本次创建结果':'创建公司'}</button></form>
+ if(!enabled||denied)return <section className="acc-create"><p className="acc-error" role="alert">{error||'当前身份不能创建公司。'}</p>{enabled||unknown||confirmedReceipt.current?<div className="acc-actions"><Button disabled={busy} onClick={()=>{void reauthorize()}}>验证原管理员身份并核对结果</Button></div>:null}</section>
+ return <form className="acc-create" onSubmit={save}><fieldset className="acc-fieldset acc-stack" disabled={busy||unknown}><TextField label="公司名称" aria-label="公司名称" maxLength={256} required value={name} onChange={e=>{setNotice('');setName(e.target.value)}}/><details className="acc-create__more"><summary>补充资料（选填）</summary><TextField label="确权引用（选填）" maxLength={256} value={reference} onChange={e=>{setNotice('');setReference(e.target.value)}}/></details></fieldset>{error&&<p className="acc-error" role="alert">{error}</p>}{notice&&<p className="acc-notice" role="status">{notice}</p>}<div className="acc-actions"><Button variant="primary" type="submit" disabled={busy}>{busy?'正在创建…':unknown?'核对本次创建结果':'创建公司'}</Button></div></form>
 }

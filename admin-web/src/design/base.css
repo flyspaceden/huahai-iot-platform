@@ -1,0 +1,82 @@
+/*
+ * 全局兜底：在所有现有样式之后加载，让尚未换用新组件的后台页面也少一些撑破、错位。
+ *
+ * 规则约定（design.test.tsx 会逐条检查）：
+ * 1. 每条规则都以 :where(.admin-app) 开头，只作用于后台（App 外壳、登录页、新组件弹层）。
+ * 2. 每条规则都带 :not(:where(.screens-shell, .platform-command, .screen-root) *)，
+ *    后台页面里嵌入的大屏组件（如水质监测里的 platform-command）不受影响。
+ * 3. 选择器权重只有一个元素（0,0,1；焦点框为 0）：页面自己的 class 样式一律优先，这里只补缺省值。
+ * 4. 不写颜色值（焦点框只用令牌），不改 display，不隐藏溢出——只管字体、换行、数字对齐、焦点框。
+ */
+
+:where(.admin-app) {
+  font-family: var(--font-sans);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* 控件继承字体；字号与高度仍由各页面或新组件决定 */
+:where(.admin-app) :is(button, input, select, textarea):not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  font-family: inherit;
+  letter-spacing: inherit;
+}
+
+/* 下拉框：不超出容器，选中文字过长时省略 */
+:where(.admin-app) select:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+:where(.admin-app) textarea:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+/* 表格：表头不折行，单元格长词可断，数字等宽对齐 */
+:where(.admin-app) table:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.admin-app) th:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  white-space: nowrap;
+  word-break: keep-all;
+  vertical-align: middle;
+}
+
+:where(.admin-app) td:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  vertical-align: middle;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* 正文类文字：允许换行，超长英文/编号不撑破 */
+:where(.admin-app) :is(h1, h2, h3, h4, p, li, dt, dd, figcaption, blockquote):not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  overflow-wrap: break-word;
+}
+
+:where(.admin-app) :is(code, kbd, samp):not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  overflow-wrap: anywhere;
+}
+
+:where(.admin-app) pre:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 图片与图形不超过容器宽度（canvas 由脚本定尺寸，不在此列） */
+:where(.admin-app) :is(img, video):not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  max-width: 100%;
+  height: auto;
+}
+
+:where(.admin-app) svg:not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  max-width: 100%;
+}
+
+/* 键盘焦点：始终可见。整条选择器权重为 0，页面已有的焦点样式优先 */
+:where(.admin-app) :where(button, a, input, select, textarea, summary, [tabindex]):where(:focus-visible):not(:where(.screens-shell, .platform-command, .screen-root) *) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

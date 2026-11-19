@@ -1,9 +1,11 @@
-.telemetry-explorer .telemetry-modes { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:16px 0; }
-.telemetry-explorer .telemetry-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:end; }
-.telemetry-explorer .telemetry-filters label { display:grid; gap:6px; min-width:0; }
-.telemetry-explorer .telemetry-filters input,.telemetry-explorer .telemetry-filters select { width:100%; min-width:0; }
-.telemetry-explorer .table-frame { overflow-x:auto; }
-.telemetry-explorer th,.telemetry-explorer td { white-space:normal; overflow-wrap:anywhere; }
-.telemetry-explorer [role=alert] { color:#B33D35; }
-.telemetry-explorer :focus-visible { outline:3px solid #347E87; outline-offset:3px; }
-@media(max-width:640px) { .telemetry-explorer .telemetry-filters { grid-template-columns:1fr; } .telemetry-explorer table { min-width:600px; } }
+/* 实时与历史遥测：筛选条与模式切换；表格、按钮、字段样式来自设计底子 */
+.telemetry-explorer .telemetry-modes { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); margin: var(--sp-16) 0; min-width: 0; }
+.telemetry-explorer .telemetry-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-16); align-items: end; min-width: 0; }
+.telemetry-explorer .telemetry-filters > * { min-width: 0; }
+.telemetry-explorer .telemetry-submit { display: flex; align-items: end; }
+.telemetry-explorer .help { margin: var(--sp-12) 0; color: var(--muted); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.telemetry-explorer [role=alert] { color: var(--crit-ink); overflow-wrap: anywhere; }
+.telemetry-explorer details { margin-top: var(--sp-4); font-size: var(--fs-13); }
+.telemetry-explorer details > summary { cursor: pointer; color: var(--accent-strong); }
+.telemetry-explorer details > p { margin: var(--sp-4) 0 0; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 640px) { .telemetry-explorer .telemetry-filters { grid-template-columns: minmax(0, 1fr); } }

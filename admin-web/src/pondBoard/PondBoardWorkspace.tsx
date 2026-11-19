@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Checkbox, EmptyState, ErrorState, Loading, PageHeader, Select, Tabs, Toolbar, tabPanelProps } from '../design'
 import { plainError, pondApi, type PondCard } from './api'
 import FeedReconcile from './FeedReconcile'
 import PondCards from './PondCards'
@@ -36,6 +37,11 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   const canReview = permissions.has('records.review') && (Boolean(bootstrap?.member.is_reviewer) || permissions.has('members.permission_manage'))
   const canReconcile = permissions.has('records.correct') && permissions.has('inventory.read')
   const stations = bootstrap?.stations ?? []
+  const tabs = [
+    { key: 'ponds', label: '塘' },
+    ...(canReview ? [{ key: 'review', label: '待确认' }] : []),
+    ...(canReconcile ? [{ key: 'feed', label: '饲料核销' }] : []),
+  ]
 
   function saved(message: string) {
     setQuick(null)
@@ -44,47 +50,38 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   }
 
   return (
-    <section className="farm-workspace pond-board">
-      <header className="pond-head">
-        <h1>塘总览</h1>
-        <div className="pond-filters">
-          {companies && companies.length > 1 && (
-            <label>公司
-              <select value={org} onChange={e => void choose(e.target.value)}>
-                <option value="">请选择公司</option>
-                {companies.map(c => <option key={c.organization_id} value={c.organization_id}>{c.name}</option>)}
-              </select>
-            </label>
+    <section className="board pond-board">
+      <PageHeader title="塘总览" description="每口塘在养什么、今天喂了多少、死了多少，一眼看清；点开塘看最近记录。" />
+      {companies && (companies.length > 1 || stations.length > 1 || org) && (
+        <Toolbar label="筛选">
+          {companies.length > 1 && (
+            <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
+              options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
           )}
           {stations.length > 1 && (
-            <label>基地
-              <select value={stationId} onChange={e => setStationId(e.target.value)}>
-                <option value="">全部基地</option>
-                {stations.map(s => <option key={String(s.station_id)} value={String(s.station_id)}>{String(s.name)}</option>)}
-              </select>
-            </label>
+            <Select label="基地" value={stationId} onChange={e => setStationId(e.target.value)}
+              options={[{ value: '', label: '全部基地' }, ...stations.map(s => ({ value: String(s.station_id), label: String(s.name) }))]} />
           )}
-          {org && <label className="pond-check"><input type="checkbox" checked={mine} onChange={e => setMine(e.target.checked)} />只看我负责的塘</label>}
-        </div>
-      </header>
+          {org && <Checkbox label="只看我负责的塘" checked={mine} onChange={e => setMine(e.target.checked)} />}
+        </Toolbar>
+      )}
 
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {companies && !companies.length && <p className="pond-empty">你还没有加入任何公司。请在小程序里申请加入，或请公司负责人把你加进来。</p>}
-      {companies && companies.length > 1 && !org && !error && <p className="pond-empty">请先在右上角选择公司。</p>}
+      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {companies && !companies.length && <EmptyState title="还没有加入任何公司" description="请在小程序里申请加入，或请公司负责人把你加进来。" />}
+      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的塘。" compact />}
+      {!companies && !error && <Loading label="正在读取公司…" />}
 
       {org && (
         <>
-          <nav className="pond-tabs" aria-label="塘总览功能">
-            <button type="button" aria-pressed={tab === 'ponds'} onClick={() => { setTab('ponds'); setNotice('') }}>塘</button>
-            {canReview && <button type="button" aria-pressed={tab === 'review'} onClick={() => { setTab('review'); setNotice('') }}>待确认</button>}
-            {canReconcile && <button type="button" aria-pressed={tab === 'feed'} onClick={() => { setTab('feed'); setNotice('') }}>饲料核销</button>}
-          </nav>
-          {notice && <p className="pond-notice" role="status">{notice}</p>}
-          {tab === 'ponds' && (cards ? (
-            <PondCards items={cards} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
-          ) : <p className="pond-muted">读取中…</p>)}
-          {tab === 'review' && canReview && <ReviewDays client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
-          {tab === 'feed' && canReconcile && <FeedReconcile client={client} org={org} onChanged={() => setRefreshKey(k => k + 1)} />}
+          {tabs.length > 1 && <Tabs label="塘总览功能" idPrefix="pond-board" items={tabs} value={tab} onChange={key => { setTab(key as Tab); setNotice('') }} />}
+          {notice && <p className="board-notice" role="status">{notice}</p>}
+          <div className="board-panel" {...(tabs.length > 1 ? tabPanelProps('pond-board', tab) : {})}>
+            {tab === 'ponds' && (cards
+              ? <PondCards items={cards} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
+              : <Loading label="正在读取塘…" />)}
+            {tab === 'review' && canReview && <ReviewDays client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
+            {tab === 'feed' && canReconcile && <FeedReconcile client={client} org={org} onChanged={() => setRefreshKey(k => k + 1)} />}
+          </div>
         </>
       )}
 

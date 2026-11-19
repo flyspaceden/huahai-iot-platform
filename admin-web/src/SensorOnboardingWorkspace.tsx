@@ -12,6 +12,7 @@ import SensorAddressMaintenance from './SensorAddressMaintenance'
 import { CollectionEditor, calibrationStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot, type PhysicalSensor } from './SensorConfigurationWorkspace'
 import { emptyTask, restoreTask, storeTask, type OnboardingTask } from './sensorOnboardingTask'
 import './sensor-onboarding.css'
+import { Button, PageHeader, Table } from './design'
 
 const modelKey = (model: Published) => `${model.template.template_id}:${model.template.version}`
 const steps = ['选择探头', '检查并接入', '接收数据']
@@ -204,15 +205,15 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
   const pointLabels = (model: Published) => model.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? `指标 ${o.metric_code}`}${['—', '-'].includes(o.unit) ? '' : `（${o.unit}）`}`)
   const contextHint = !canConfigure ? '当前账号无法新增传感器' : !selected ? '先选择探头型号' : !gateway ? '请选择连接的盒子' : packError ? '请先重新读取接入资料' : !pack ? '正在读取安装资料' : !pointReady ? task.pointId === 'new' ? '请填写新测点名称' : '请选择安装测点' : !validAddress ? '请填写探头实际地址（1–247）' : conflict ? `地址 ${task.address} 已被使用` : !selectedBus ? '请选择连接总线' : ''
   return <section className="page-section collection-workspace sensor-onboarding">
-    <header className="page-title"><h1>新增传感器</h1><div className="onboarding-actions">
-      {canEdit && !reviewing && !savePending && <button type="button" className="text-button" onClick={() => setView(view === 'task' ? 'library' : 'task')}>{view === 'task' ? '管理型号资料' : '返回本次接入'}</button>}
-      {onInventory && <button type="button" className="secondary" onClick={onInventory}>查看已有传感器</button>}
-    </div></header>
+    <PageHeader title="新增传感器" actions={<>
+      {canEdit && !reviewing && !savePending && <Button variant="text" onClick={() => setView(view === 'task' ? 'library' : 'task')}>{view === 'task' ? '管理型号资料' : '返回本次接入'}</Button>}
+      {onInventory && <Button onClick={onInventory}>查看已有传感器</Button>}
+    </>} />
     {view === 'library' ? <SensorTemplateWorkspace station={station} gateways={gateways} metrics={metrics} roles={roles} onConfigure={install} /> : <>
       <ol className="onboarding-steps" aria-label="接入进度">{steps.map((label, index) => <li key={label} aria-current={phase === index ? 'step' : undefined} data-complete={index < phase}><span>{index < phase ? '✓' : index + 1}</span>{label}</li>)}</ol>
       {storageWarning && <p role="status">浏览器未能记住本次进度。</p>}
-      {error && <div role="alert" className="form-error">{error}<button className="text-button" onClick={() => { setError(''); setRefresh(v => v + 1) }}>刷新资料</button></div>}
-      {packError && <div role="alert" className="form-error">{packError}<button className="text-button" onClick={() => setRefresh(v => v + 1)}>重新读取</button></div>}
+      {error && <div role="alert" className="form-error">{error}<Button variant="text" onClick={() => { setError(''); setRefresh(v => v + 1) }}>刷新资料</Button></div>}
+      {packError && <div role="alert" className="form-error">{packError}<Button variant="text" onClick={() => setRefresh(v => v + 1)}>重新读取</Button></div>}
       {loading && !pack && <p role="status">正在读取盒子与测点…</p>}
       {task.step < 2 && !reviewing && <section className="onboarding-form" aria-label="安装资料"><p className="onboarding-auto-note">已安装程序的盒子可直接添加探头。选择已有型号和实际地址后，后台下发配置并自动核对设备确认与新数据。</p><div className="onboarding-install-grid"><div>
         <fieldset className="collection-fields onboarding-fields" disabled={!canConfigure || pointBusy}>
@@ -236,7 +237,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
         {conflict && <p role="alert" className="form-error">地址 {task.address} 已用于{conflictName}。请核对新探头地址。</p>}
         {task.address !== 0 && !validAddress && <p role="alert" className="form-error">地址须为 1–247 的整数。</p>}
         {!choices.length && !pond?.gatewaysLoading && <p role="status">当前范围没有可用的盒子。</p>}
-        <div className="onboarding-actions onboarding-task-footer">{contextHint && <span className="onboarding-next-hint" role="status">{contextHint}</span>}<button className="primary" disabled={!canConfigure || contextBlocker || !selected || pointBusy || !!packError} onClick={() => { void continueContext() }}>{pointBusy ? '正在准备…' : '下一步：检查连接'}</button></div>
+        <div className="onboarding-actions onboarding-task-footer">{contextHint && <span className="onboarding-next-hint" role="status">{contextHint}</span>}<Button variant="primary" disabled={!canConfigure || contextBlocker || !selected || pointBusy || !!packError} onClick={() => { void continueContext() }}>{pointBusy ? '正在准备…' : '下一步：检查连接'}</Button></div>
         </div><aside className="onboarding-selection" aria-label="本次接入概要" data-empty={!selected}><strong>{selected?.model_name || '选择型号后查看采集指标'}</strong>{selected && <><span className="onboarding-output-count">{selected.template.outputs.length} 项采集指标</span><div className="onboarding-metrics" aria-label="本型号采集指标">{pointLabels(selected).map(label => <span key={label}>{label}</span>)}</div>{selectedBus && <details className="onboarding-connection"><summary>通信参数</summary><p>{selectedBus.baudrate} / {selectedBus.data_bits}{selectedBus.parity}{selectedBus.stop_bits}</p></details>}</>}</aside></div>
         {canEdit && station?.organizationId && <details className="onboarding-advanced" open={modelTools} onToggle={event => setModelTools(event.currentTarget.open)}>
           <summary>找不到型号？添加型号资料</summary>
@@ -244,7 +245,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
             <SensorDocumentUploader taskMode organizationId={station.organizationId} canEdit={canEdit} checkpoint={task.document} onCheckpoint={document => update({ document })} onParsed={result => startDraft(result.draft_id)} onDraft={startDraft} />
             {!!catalog?.drafts.some(d => d.organization_id === station.organizationId && d.status === 'DRAFT') && <div className="onboarding-resume">
               <label>查找未完成草稿<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="输入厂家或型号" /></label>
-              {drafts.slice(0, 10).map(d => <div key={d.draft_id}><span>{d.model_name || '型号待确认'} <small>…{d.draft_id.slice(-8)}</small></span><button className="secondary" onClick={() => startDraft(d.draft_id)}>继续核对</button></div>)}
+              {drafts.slice(0, 10).map(d => <div key={d.draft_id}><span>{d.model_name || '型号待确认'} <small>…{d.draft_id.slice(-8)}</small></span><Button onClick={() => startDraft(d.draft_id)}>继续核对</Button></div>)}
               {drafts.length > 10 && <p>还有 {drafts.length - 10} 份，请输入型号缩小范围。</p>}
             </div>}
           </>}
@@ -255,7 +256,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
         </details>}
       </section>}
       {reviewing && loadingDraft && <p role="status">正在打开型号草稿…</p>}
-      {reviewing && !loadingDraft && (draft && station?.organizationId && canEdit ? <TemplateEditor inline key={draft.draft_id} organizationId={station.organizationId} gateways={choices} metrics={metrics} draft={draft} connection={task} onSavedDraft={setDraft} onClose={() => { setDraft(null); update({ step: 0, draftId: '' }) }} onDone={() => { setDraft(null); update({ step: 0, draftId: '' }); setRefresh(v => v + 1) }} onPublished={install} /> : <button className="secondary" onClick={() => update({ step: 0, draftId: '' })}>返回安装资料</button>)}
+      {reviewing && !loadingDraft && (draft && station?.organizationId && canEdit ? <TemplateEditor inline key={draft.draft_id} organizationId={station.organizationId} gateways={choices} metrics={metrics} draft={draft} connection={task} onSavedDraft={setDraft} onClose={() => { setDraft(null); update({ step: 0, draftId: '' }) }} onDone={() => { setDraft(null); update({ step: 0, draftId: '' }); setRefresh(v => v + 1) }} onPublished={install} /> : <Button onClick={() => update({ step: 0, draftId: '' })}>返回安装资料</Button>)}
       {task.step >= 2 && <aside className="onboarding-context" aria-label="本次安装信息">
         <strong>{selected?.model_name ?? '本次探头'}</strong><span>{[gateway?.name || gateway?.code, location, device?.bus_id ?? task.busId, `地址 ${device?.modbus_address ?? task.address}`].filter(Boolean).join(' · ')}</span>
       </aside>}
@@ -265,15 +266,19 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
         gatewayId={task.gatewayId} stationId={station.id} models={[selected]} points={pack.points} metrics={metrics} preferredTemplateKey={task.modelKey}
         probeGateway={canProbe ? gateway : undefined} onRefresh={() => setRefresh(v => v + 1)}
         onClose={() => update({ step: 0, installation: undefined })} onSaved={assetId => { update({ assetId, step: 3, installation: undefined }); setRefresh(v => v + 1) }} />}
-      {task.step === 2 && pack && !selectedBus && !savePending && <div role="alert" className="form-error">原总线已不可用。<button className="text-button" onClick={() => update({ step: 0, busId: '' })}>重新选择总线</button></div>}
-      {task.step === 2 && catalog && !selected && !savePending && <div role="alert" className="form-error">原型号已不可用。<button className="text-button" onClick={() => update({ step: 0, modelKey: '' })}>重新选择型号</button></div>}
+      {task.step === 2 && pack && !selectedBus && !savePending && <div role="alert" className="form-error">原总线已不可用。<Button variant="text" onClick={() => update({ step: 0, busId: '' })}>重新选择总线</Button></div>}
+      {task.step === 2 && catalog && !selected && !savePending && <div role="alert" className="form-error">原型号已不可用。<Button variant="text" onClick={() => update({ step: 0, modelKey: '' })}>重新选择型号</Button></div>}
       {task.step === 3 && <><div className="onboarding-result-title"><h2>{complete ? '已收到这只探头的新数据' : device?.enabled === false ? '已保存，采集暂未启用' : '配置已保存，正在核对设备和数据'}</h2><span className="onboarding-live-indicator" data-updating={loading}>{loading ? '更新中' : '自动更新'}</span></div>{monitorWarning && <p role="alert">{monitorWarning}</p>}
         {!gateway && !pond?.gatewaysLoading && <p role="status">这次接入的盒子已不在当前塘口。</p>}
         <ol className="onboarding-checks" aria-label="接入结果"><li data-state="done"><strong>采集配置</strong>已保存</li><li data-state={synchronized ? 'done' : pack?.snapshot.sync_status === 'FAILED' ? 'error' : 'pending'}><strong>盒子确认</strong>{pack ? synchronized ? `设备已确认版本 ${pack.snapshot.reported_revision}` : pack.snapshot.sync_status === 'FAILED' ? '同步失败，请查看盒子状态' : `等待设备确认：目标 ${pack.snapshot.desired_revision} / 实际 ${pack.snapshot.reported_revision ?? '尚未回报'}` : '正在核对设备回执…'}</li><li data-state={complete ? 'done' : 'pending'}><strong>新数据</strong>{complete ? `${rows.length} 项读数已入库${delayed ? '，部分采样较早' : ''}` : device?.enabled === false ? '采集未启用' : !canReadSamples ? '请由有权人员核对入库' : '等待这只探头的新数据'}</li></ol>
         {pack && !device && <p role="alert">当前配置中未找到本次传感器，可能已被其他操作修改。请到“传感器采集配置”核对；本页不会自动重新新增。</p>}
-        {!!rows.length && <div className="table-frame onboarding-readings"><table><thead><tr><th>指标</th><th>最新读数</th><th>采样时间 / 状态</th></tr></thead><tbody>{rows.map(row => <tr key={row.channel.channel_id}><td data-label="指标">{metrics.find(m => Number(m.code) === row.output?.metric_code)?.name ?? row.output?.channel_key}</td><td data-label="最新读数">{row.reading ? `${number(row.reading.value)} ${row.reading.unit}` : '尚无新读数'}</td><td data-label="采样时间 / 状态">{row.reading ? <><time className="onboarding-reading-time" dateTime={sampleInstant(row.reading.observed_at_ms)} title={sampleInstant(row.reading.observed_at_ms)}>{baseSampleTime(row.reading.observed_at_ms,businessTimezone)}{device && Date.now() - row.reading.observed_at_ms > Math.max(90000, device.interval_seconds * 3000) && <small className="asset-code">采样较早，请留意更新时间</small>}</time><small className="asset-code">{row.reading.calibration_state === 'AUTO_CHECKED' ? '自动检查通过' : <>质量：{row.reading.quality === 'SUSPECT' ? '存疑' : row.reading.quality === 'GOOD' ? '合格' : '待核验'} · 校准：{Object.hasOwn(calibrationStatusText, row.reading.calibration_state) ? calibrationStatusText[row.reading.calibration_state] : '待核对'}</>}</small></> : row.runtime?.status === 'TIMEOUT' ? '读取超时，请检查供电、接线和实际地址' : row.runtime?.status === 'READ_ERROR' ? '读取异常，请检查供电、接线和实际地址' : !canReadSamples ? '无权查看读数' : '等待采样'}</td></tr>)}</tbody></table></div>}
+        {!!rows.length && <Table className="onboarding-readings" caption="本次读数" rows={rows} rowKey={row => row.channel.channel_id} columns={[
+{ key: 'c0', title: '指标', minWidth: 140, render: row => <>{metrics.find(m => Number(m.code) === row.output?.metric_code)?.name ?? row.output?.channel_key}</> },
+{ key: 'c1', title: '最新读数', minWidth: 140, render: row => <>{row.reading ? `${number(row.reading.value)} ${row.reading.unit}` : '尚无新读数'}</> },
+{ key: 'c2', title: '采样时间 / 状态', minWidth: 260, render: row => <>{row.reading ? <><time className="onboarding-reading-time" dateTime={sampleInstant(row.reading.observed_at_ms)} title={sampleInstant(row.reading.observed_at_ms)}>{baseSampleTime(row.reading.observed_at_ms,businessTimezone)}{device && Date.now() - row.reading.observed_at_ms > Math.max(90000, device.interval_seconds * 3000) && <small className="asset-code">采样较早，请留意更新时间</small>}</time><small className="asset-code">{row.reading.calibration_state === 'AUTO_CHECKED' ? '自动检查通过' : <>质量：{row.reading.quality === 'SUSPECT' ? '存疑' : row.reading.quality === 'GOOD' ? '合格' : '待核验'} · 校准：{Object.hasOwn(calibrationStatusText, row.reading.calibration_state) ? calibrationStatusText[row.reading.calibration_state] : '待核对'}</>}</small></> : row.runtime?.status === 'TIMEOUT' ? '读取超时，请检查供电、接线和实际地址' : row.runtime?.status === 'READ_ERROR' ? '读取异常，请检查供电、接线和实际地址' : !canReadSamples ? '无权查看读数' : '等待采样'}</> }
+]} />}
         {!complete && !!pack?.runtime.queue_pending && <p role="status">盒子待上传 {pack.runtime.queue_pending} 条数据。</p>}
-        <div className="onboarding-actions onboarding-result-actions">{gateway && <button className="secondary" onClick={() => setRefresh(v => v + 1)} disabled={loading}>{loading ? '正在更新…' : '刷新状态'}</button>}{complete && station?.id && <a className="primary onboarding-screen-link" href={`/screens/base/${encodeURIComponent(station.id)}`} target="_blank" rel="noreferrer">查看基地大屏</a>}<button className="secondary" onClick={restart}>接入下一只探头</button></div>
+        <div className="onboarding-actions onboarding-result-actions">{gateway && <Button onClick={() => setRefresh(v => v + 1)} disabled={loading}>{loading ? '正在更新…' : '刷新状态'}</Button>}{complete && station?.id && <a className="primary onboarding-screen-link" href={`/screens/base/${encodeURIComponent(station.id)}`} target="_blank" rel="noreferrer">查看基地大屏</a>}<Button onClick={restart}>接入下一只探头</Button></div>
       </>}
     </>}
   </section>

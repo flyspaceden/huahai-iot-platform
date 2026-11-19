@@ -1,0 +1,37 @@
+// 样式顺序与 main.tsx 相同：设计令牌 → 现有全局样式 → 全局兜底 → 基础组件 → 页面样式。
+import './design/tokens.css'
+import './styles.css'
+import './admin-responsive.css'
+import './design/base.css'
+import './design/components.css'
+import './people-management.css'
+import './asset-workspace.css'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { farmLocalEnabled } from './api/farm'
+import PermissionWorkspace from './PermissionWorkspace'
+import { UserWorkspace } from './UserWorkspace'
+import OverviewPage from './overview/OverviewPage'
+import OrganizationPage from './organizations/OrganizationPage'
+import { organizationTransition } from './App'
+import LocalShell from './test/LocalShell'
+import { accessSnapshot, installAccessMock, overviewSnapshot } from './test/accessMock'
+
+// 仅本机开发样张：?mock=1&view=permissions|identity|overview|organizations。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
+// 与 App 相同，people-management.css / asset-workspace.css 由外壳静态带入。
+const params = new URLSearchParams(window.location.search)
+const enabled = farmLocalEnabled() && params.has('mock')
+if (enabled) installAccessMock()
+const view = params.get('view') ?? 'permissions'
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    {!enabled ? <main><h1>本地演练入口未启用</h1><p>此入口仅供显式启用的本机开发环境（加 ?mock=1）。</p></main>
+      : view === 'identity'
+        ? <LocalShell page="identity" title="后台登录账号"><UserWorkspace accountId="u-admin" data={accessSnapshot} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /></LocalShell>
+      : view === 'overview'
+        ? <LocalShell page="overview" title="运营总览"><OverviewPage data={overviewSnapshot} hasStation={!params.has('empty')} canCreateStation onPage={() => {}} onDetail={() => {}} /></LocalShell>
+      : view === 'organizations'
+        ? <LocalShell page="organizations" title="公司管理"><OrganizationPage actorId="u-admin" organizations={overviewSnapshot.organizations} roles={['PLATFORM_SUPER_ADMIN']} onDetail={() => {}} onPeople={() => {}} onStations={() => {}} renderTransition={organizationTransition} /></LocalShell>
+        : <LocalShell page="permissions" title="人员高级设置"><PermissionWorkspace actorId="u-admin" /></LocalShell>}
+  </StrictMode>,
+)

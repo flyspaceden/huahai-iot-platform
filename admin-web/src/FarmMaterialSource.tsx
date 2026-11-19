@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { farmError, type FarmClient } from './api/farm'
 import type { FarmPage, FarmResource } from './farmTypes'
 import { inventoryOperationOptions } from './inventoryOperationOptions'
+import { Button } from './design'
 
 type Row = FarmResource
 export type MaterialMode = 'FEED' | 'RETURN' | 'ALLOCATE'
@@ -76,7 +77,7 @@ export default function FarmMaterialSource({ client, company, mode, unitId, name
   const blocked = disabled || !readyCatalog && !original || mode === 'FEED' && !unitId && !original
   return <div className="farm-material-source">
     <label>领料来源<select aria-label="领料来源" required disabled={blocked} value={original && values._material_source === 'original' ? 'original' : choices.some(item => item.key === values._material_source) ? values._material_source : ''} onChange={event => select(event.target.value)}><option value="">{mode === 'FEED' && !unitId ? '请先选择塘口' : '请选择领料或分料记录'}</option>{original && <option value="original">保留原来源 / {mode === 'ALLOCATE' ? original._source_label || '原饲料批号（历史名称待核对）' : name(original.lot_id, '原饲料批号')}</option>}{choices.map(({ key, row, allocated }) => <option value={key} key={key}>{name(allocated ? row.to_unit_id : row.recipient_unit_id ?? row.recipient_group_id, allocated ? '分料到塘' : '领料去向')} / {[text(row.brand), text(row.feed_name), text(row.lot_number)].filter(Boolean).join(' / ') || name(row.lot_id, '饲料批号未命名')} / {allocated ? '分料' : '领料'} {String(row.quantity_kg)} 公斤{row.occurred_at ? ' / ' + new Date(text(row.occurred_at)).toLocaleString('zh-CN', { hour12: false, ...(text(row.business_timezone) || timeZone ? { timeZone: text(row.business_timezone) || timeZone } : {}) }) + (text(row.business_timezone) || timeZone ? '（基地时间）' : '（电脑时间）') : ''}</option>)}</select></label>
-    {!allowed ? <p role="status">{original ? '保留原来源；当前无权选择其他领料记录。' : '当前没有查看领料来源的权限。'}</p> : error ? <p role="alert" className="form-error">{error}<button type="button" className="text-button" disabled={disabled} onClick={() => { if (!original) onChange(emptyMaterialSource()); setRetry(value => value + 1) }}>重新读取来源</button></p> : !readyCatalog ? <p role="status">正在读取领料来源…</p> : !choices.length && !original && (mode !== 'FEED' || unitId) ? <p role="status">暂无可选来源，请先记录{mode === 'ALLOCATE' ? '管理组领料' : '领料或分料'}。</p> : null}
+    {!allowed ? <p role="status">{original ? '保留原来源；当前无权选择其他领料记录。' : '当前没有查看领料来源的权限。'}</p> : error ? <p role="alert" className="form-error">{error}<Button variant="text" size="sm" disabled={disabled} onClick={() => { if (!original) onChange(emptyMaterialSource()); setRetry(value => value + 1) }}>重新读取来源</Button></p> : !readyCatalog ? <p role="status">正在读取领料来源…</p> : !choices.length && !original && (mode !== 'FEED' || unitId) ? <p role="status">暂无可选来源，请先记录{mode === 'ALLOCATE' ? '管理组领料' : '领料或分料'}。</p> : null}
     {mode === 'RETURN' && values._material_source && !values.to_warehouse_id && <p role="status">请核对原领料仓库后，选择退回仓库。</p>}
     {values._material_source && <div className="farm-source-summary"><span>饲料批号</span><strong>{mode === 'ALLOCATE' && values._material_source === 'original' ? original?._source_label || '原饲料批号（历史名称待核对）' : name(values.lot_id, '批号未命名')}</strong>{mode === 'RETURN' && values.to_warehouse_id && <><span>退回仓库</span><strong>{name(values.to_warehouse_id, '原领料仓库')}</strong></>}</div>}
   </div>

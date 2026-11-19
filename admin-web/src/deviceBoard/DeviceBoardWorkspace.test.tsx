@@ -40,7 +40,8 @@ it('有问题的设备排在前面，并显示概况', async () => {
   const rows = await screen.findAllByRole('listitem')
   expect(rows[0]).toHaveTextContent('2号盒')
   expect(within(rows[0]).getByText('离线')).toBeInTheDocument()
-  expect(screen.getByText('离线 1')).toBeInTheDocument()
+  // 概况改为数字指标块：标签“离线”，大数字 1
+  expect(within(screen.getByRole('group', { name: '离线' })).getByText('1')).toBeInTheDocument()
 })
 
 it('报修只需写一句哪里不对', async () => {
@@ -58,7 +59,7 @@ it('报修只需写一句哪里不对', async () => {
 
 it('维修单完成时选择处理结果，并带版本号', async () => {
   const calls = mount([order])
-  fireEvent.click(await screen.findByRole('button', { name: '维修单（1）' }))
+  fireEvent.click(await screen.findByRole('tab', { name: '维修单（1）' }))
   fireEvent.click(screen.getByRole('button', { name: '完成维修' }))
   fireEvent.click(screen.getByLabelText('换了新设备'))
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -69,6 +70,6 @@ it('维修单完成时选择处理结果，并带版本号', async () => {
 
 it('没有维修权限时不显示开始/完成按钮', async () => {
   mount([order], ['collection.read'])
-  fireEvent.click(await screen.findByRole('button', { name: '维修单（1）' }))
+  fireEvent.click(await screen.findByRole('tab', { name: '维修单（1）' }))
   expect(screen.queryByRole('button', { name: '完成维修' })).not.toBeInTheDocument()
 })

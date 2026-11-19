@@ -1,9 +1,11 @@
 import Identifier from './Identifier'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
-import { AssetDialog } from './AssetWorkspace'
 import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
+import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
+import { statusTone } from './statusTone'
+import './governance.css'
 
 type Kind = 'advice' | 'feeding' | 'corrections'
 type Row = Record<string, unknown>
@@ -22,11 +24,16 @@ export function ReviewWorkspace({ kind, data, roles, onRefresh }: { kind: Kind; 
   const filtered = rows.filter(r => `${r.name} ${r.id} ${statusLabel[r.status] ?? ''}`.toLowerCase().includes(query.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), current = Math.min(page, pages - 1)
   useEffect(() => { if (selected && !rows.some(r => r.id === selected)) setSelected(null) }, [rows, selected])
-  return <section className="page-section asset-workspace"><header className="page-title"><div><h1>{config[kind].title}</h1><p>先读取最新内容与证据，再进行有权限的操作。原始观测不覆盖，设备指令不下发。</p></div></header>
-    <div className="asset-toolbar"><label>搜索记录<input value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} /></label></div>{notice && <p role="status">{notice}</p>}
-    <div className="table-frame"><table><thead><tr><th>记录</th><th>状态</th><th>来源</th><th>操作</th></tr></thead><tbody>{filtered.slice(current * 20, current * 20 + 20).map(r => <tr key={r.id}><td>{r.name}<small className="asset-code"><Identifier value={String(r.id??'—')}/></small></td><td>{statusLabel[r.status] ?? '状态待核验'}</td><td>{sourceLabel[r.source] ?? '来源待核验'}</td><td><button className="secondary" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</button></td></tr>)}</tbody></table></div>
-    {!filtered.length && <p className="boundary-note">当前范围暂无记录。</p>}
-    {pages > 1 && <div className="asset-pagination"><button disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</button><span>{current + 1}/{pages}</span><button disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</button></div>}
+  const pageRows = filtered.slice(current * 20, current * 20 + 20)
+  return <section className="page-section asset-workspace"><PageHeader title={config[kind].title} description="先读取最新内容与证据，再进行有权限的操作。原始观测不覆盖，设备指令不下发。" />
+    <Toolbar><TextField label="搜索记录" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} /></Toolbar>{notice && <p role="status">{notice}</p>}
+    <Table caption={`${config[kind].title}列表`} rows={pageRows} rowKey="id" state={pageRows.length ? 'ready' : 'empty'} emptyText="当前范围暂无记录。" columns={[
+      { key: 'name', title: '记录', minWidth: 260, render: r => <>{r.name}<small className="asset-code"><Identifier value={String(r.id ?? '—')} /></small></> },
+      { key: 'status', title: '状态', minWidth: 120, render: r => { const label = statusLabel[r.status] ?? '状态待核验'; return <Pill tone={statusTone(label)}>{label}</Pill> } },
+      { key: 'source', title: '来源', minWidth: 140, render: r => sourceLabel[r.source] ?? '来源待核验' },
+      { key: 'op', title: '操作', width: 140, render: r => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</Button> },
+    ]} />
+    {pages > 1 && <div className="gov-pager"><Button size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</Button><span>{current + 1}/{pages}</span><Button size="sm" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</Button></div>}
     {kind === 'feeding' && <p className="boundary-note">新投喂草案需要已批准且可核验的完整证据、策略版本、设备及批次限额。目前尚无这些信息的完整选择接口，因此不再要求操作人员拼写证据编号。完成前置证据与策略配置后再开放创建。已有计划可查看、审核和准备草案；不会连接投饵机。</p>}
     {kind === 'corrections' && <p className="boundary-note">新更正或撤销需可追溯证据。证据归档关联尚未完成，不能以手填哈希替代。仅TDengine记录不可发起更正；已有申请仍可按规则审核。</p>}
     {selected && rows.some(r => r.id === selected) && <ReviewDetail key={`${kind}:${selected}`} id={selected} kind={kind} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
@@ -75,15 +82,15 @@ function ReviewDetail({ id, kind, roles, onClose, onSaved }: { id: string; kind:
     finally { lock.current = false; if (alive.current) setBusy(false) }
   }
   const evidence = Array.isArray(detail?.evidence) ? detail.evidence as Row[] : []
-  return <AssetDialog title={`${config[kind].title}详情`} onClose={() => { if (!lock.current) onClose() }}>
-    {error && <p role="alert">{error}</p>}<button className="secondary" disabled={busy} onClick={() => setReload(n => n + 1)}>重新读取详情</button>
-    {!detail && !error && <p>正在加载…</p>}{detail && <><h3>{text(detail.title ?? (kind === 'feeding' ? detail.species : '原始观测更正'))}</h3><p>当前状态：{statusLabel[status] ?? '状态待核验'}</p>
-      {kind === 'advice' && <p>{text(detail.content)}</p>}{kind === 'feeding' && <dl><dt>阶段</dt><dd>{text(detail.growth_stage)}</dd><dt>建议本次投喂量（公斤）</dt><dd>{text(detail.target_kg)}</dd><dt>策略版本</dt><dd>{text(detail.policy_version)}</dd></dl>}
-      {kind === 'corrections' && <dl><dt>保留的原值</dt><dd>{text(detail.original_value)}</dd><dt>建议显示值</dt><dd>{text(detail.corrected_value)}</dd><dt>原因</dt><dd>{text(detail.reason)}</dd></dl>}
-      <h3>证据摘要</h3>{evidence.length ? <ul>{evidence.map((e, i) => <li key={i}>{sourceLabel[text(e.source_type)] ?? '来源待核验'}：{text(e.value)} {text(e.unit)}；采样时间 {text(e.observed_at)}</li>)}</ul> : <p>没有独立加载的证据明细；系统仍会验证已有绑定。证据归档不等于当前已支持文件上传。</p>}
+  return <Drawer open size="lg" title={`${config[kind].title}详情`} closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) onClose() }}>
+    {error && <p role="alert" className="gov-note gov-note--error">{error}</p>}<Button size="sm" disabled={busy} onClick={() => setReload(n => n + 1)}>重新读取详情</Button>
+    {!detail && !error && <p>正在加载…</p>}{detail && <><h3 className="gov-section-title">{text(detail.title ?? (kind === 'feeding' ? detail.species : '原始观测更正'))}</h3><p>当前状态：{statusLabel[status] ?? '状态待核验'}</p>
+      {kind === 'advice' && <p>{text(detail.content)}</p>}{kind === 'feeding' && <dl className="gov-dl"><dt>阶段</dt><dd>{text(detail.growth_stage)}</dd><dt>建议本次投喂量（公斤）</dt><dd>{text(detail.target_kg)}</dd><dt>策略版本</dt><dd>{text(detail.policy_version)}</dd></dl>}
+      {kind === 'corrections' && <dl className="gov-dl"><dt>保留的原值</dt><dd>{text(detail.original_value)}</dd><dt>建议显示值</dt><dd>{text(detail.corrected_value)}</dd><dt>原因</dt><dd>{text(detail.reason)}</dd></dl>}
+      <h3 className="gov-section-title">证据摘要</h3>{evidence.length ? <ul className="gov-reasons">{evidence.map((e, i) => <li key={i}>{sourceLabel[text(e.source_type)] ?? '来源待核验'}：{text(e.value)} {text(e.unit)}；采样时间 {text(e.observed_at)}</li>)}</ul> : <p>没有独立加载的证据明细；系统仍会验证已有绑定。证据归档不等于当前已支持文件上传。</p>}
       {!bindingsValid && <p className="boundary-note">缺少完整的服务端证据或审批绑定，当前不能操作；无需手工填写校验码。</p>}
-      {allowed && <>{stateAction === 'review' && <><label>审核决定<select value={decision} disabled={busy} onChange={e => { setDecision(e.target.value); setConfirmed(false) }}><option value="REJECTED">拒绝</option><option value="APPROVED">批准</option></select></label>{kind !== 'corrections' && <label>审核意见<textarea maxLength={2000} disabled={busy} value={comment} onChange={e => setComment(e.target.value)} /></label>}</>}
-      <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />我已核对内容和影响；此操作不会下发设备指令。</label><button className="primary" disabled={!confirmed || busy} onClick={() => { void submit() }}>{busy ? '正在处理…' : operationName}</button></>}
+      {allowed && <>{stateAction === 'review' && <><Select label="审核决定" value={decision} disabled={busy} options={[{ value: 'REJECTED', label: '拒绝' }, { value: 'APPROVED', label: '批准' }]} onChange={e => { setDecision(e.target.value); setConfirmed(false) }} />{kind !== 'corrections' && <Textarea label="审核意见" maxLength={2000} disabled={busy} value={comment} onChange={e => setComment(e.target.value)} />}</>}
+      <Checkbox label="我已核对内容和影响；此操作不会下发设备指令。" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} /><Button variant="primary" disabled={!confirmed || busy} onClick={() => { void submit() }}>{busy ? '正在处理…' : operationName}</Button></>}
     </>}
-  </AssetDialog>
+  </Drawer>
 }

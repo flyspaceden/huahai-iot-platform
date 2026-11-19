@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ScreenDisplayControls, useScreenDisplay } from './ScreenDisplayControls'
+import { useRef } from 'react'
+import { ScreenDisplayControls, useScreenDisplay, useShellAppearance } from './ScreenDisplayControls'
 
 function Harness() {
   const controls = useScreenDisplay()
@@ -67,4 +68,19 @@ it('浏览器不提供全屏接口时清楚提示，不冒成功', async () => {
   fireEvent.click(screen.getByRole('button', { name: '进入全屏' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('当前浏览器不支持全屏')
   expect(screen.queryByRole('button', { name: '退出全屏' })).not.toBeInTheDocument()
+})
+
+function ShellHarness({ appearance }: { appearance: 'light' | 'dark' }) {
+  const ref = useRef<HTMLElement>(null)
+  useShellAppearance(ref, appearance)
+  return <main ref={ref}>大屏</main>
+}
+
+it('持有模式的组件把亮 / 暗写到外层大屏外壳，切换时更新，卸载后移除', () => {
+  const view = render(<div className="screens-shell" data-testid="shell"><ShellHarness appearance="dark" /></div>)
+  expect(screen.getByTestId('shell')).toHaveAttribute('data-appearance', 'dark')
+  view.rerender(<div className="screens-shell" data-testid="shell"><ShellHarness appearance="light" /></div>)
+  expect(screen.getByTestId('shell')).toHaveAttribute('data-appearance', 'light')
+  view.rerender(<div className="screens-shell" data-testid="shell" />)
+  expect(screen.getByTestId('shell')).not.toHaveAttribute('data-appearance')
 })

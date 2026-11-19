@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FarmClient } from '../api/farm'
+import { Button, Card, EmptyState, ErrorState, Loading, Select } from '../design'
 import { plainError, pondApi, type FeedSource, type UnreconciledFeed } from './api'
 import { shortTime } from './time'
 
@@ -62,41 +63,35 @@ export default function FeedReconcile({ client, org, onChanged }: Props) {
     }
   }
 
-  if (error && !items) return <p className="form-error" role="alert">{error}</p>
-  if (!items) return <p className="pond-muted">读取中…</p>
+  if (error && !items) return <ErrorState title="没有读取成功" message={error} onRetry={() => void load()} compact />
+  if (!items) return <Loading label="正在读取待核销喂料…" />
   const records = [...new Map(items.map(i => [i.record_id, i])).values()]
   return (
-    <section aria-label="待核销喂料">
-      <p className="pond-muted">现场喂料先记下来，仓管在这里选上实际领用的批号即可。不核销也不影响现场记录和统计。</p>
-      {notice && <p className="pond-notice" role="status">{notice}</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {!records.length && <p className="pond-empty">没有待核销的喂料。</p>}
-      <ul className="pond-review-list">
+    <section className="board-panel" aria-label="待核销喂料">
+      <p className="board-muted">现场喂料先记下来，仓管在这里选上实际领用的批号即可。不核销也不影响现场记录和统计。</p>
+      {notice && <p className="board-notice" role="status">{notice}</p>}
+      {error && <p className="board-error" role="alert">{error}</p>}
+      {!records.length && <EmptyState title="没有待核销的喂料" compact />}
+      <ul className="board-review">
         {records.map(item => {
           const options = sources[item.unit_id]
           return (
-            <li key={item.record_id} className="pond-review-group">
-              <header>
-                <strong>{item.unit_name ?? '未命名塘'}</strong>
-                <span>{shortTime(item.occurred_at)}</span>
-                <span>{item.feed_name} {Number(item.quantity_kg)} 公斤</span>
-              </header>
-              <div className="pond-actions">
-                <label>用的是哪批饲料
-                  <select value={picked[item.record_id] ?? ''}
-                    onChange={e => setPicked({ ...picked, [item.record_id]: e.target.value })}>
-                    <option value="">{options ? (options.length ? '请选择' : '这口塘还没有领料记录，请先在仓库登记领料') : '读取中…'}</option>
-                    {options?.map(s => (
-                      <option key={s.source_id} value={s.source_id}>
-                        {[s.brand, s.feed_name].filter(Boolean).join(' ')} · 批号 {s.lot_number} · {shortTime(s.occurred_at)} 领 {Number(s.source_quantity_kg)} 公斤
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button type="button" className="primary" disabled={busy === item.record_id || !picked[item.record_id]} onClick={() => void reconcile(item)}>
-                  {busy === item.record_id ? '核销中…' : '核销'}
-                </button>
-              </div>
+            <li key={item.record_id}>
+              <Card title={item.unit_name ?? '未命名塘'} headingLevel={3}
+                description={`${shortTime(item.occurred_at)} · ${item.feed_name} ${Number(item.quantity_kg)} 公斤`}>
+                <div className="board-reconcile">
+                  <Select label="用的是哪批饲料" value={picked[item.record_id] ?? ''} disabled={!options?.length}
+                    placeholder={options ? (options.length ? '请选择' : '这口塘还没有领料记录，请先在仓库登记领料') : '读取中…'}
+                    onChange={e => setPicked({ ...picked, [item.record_id]: e.target.value })}
+                    options={(options ?? []).map(s => ({
+                      value: s.source_id,
+                      label: `${[s.brand, s.feed_name].filter(Boolean).join(' ')} · 批号 ${s.lot_number} · ${shortTime(s.occurred_at)} 领 ${Number(s.source_quantity_kg)} 公斤`,
+                    }))} />
+                  <Button variant="primary" loading={busy === item.record_id} disabled={!picked[item.record_id]} onClick={() => void reconcile(item)}>
+                    {busy === item.record_id ? '核销中…' : '核销'}
+                  </Button>
+                </div>
+              </Card>
             </li>
           )
         })}

@@ -1,11 +1,24 @@
+/*
+ * 侧栏导航（清透数据）：白底、细线分隔，强调色只用于当前页指示条与固定按钮的按下态。
+ * 三档宽度（设计说明 §6.2 断点）：
+ *   > 1100：窄栏 64px，悬停/键盘聚焦临时展开覆盖正文；“固定展开”后占 240px 推开正文。
+ *   ≤ 1100：不采用“固定展开”偏好（AdminSidebar 用媒体查询忽略它，并隐藏固定按钮），只保留窄栏，
+ *           悬停/键盘聚焦时临时展开覆盖在正文上，移开或按 Esc 收起；正文宽度不变。
+ *   ≤ 640：侧栏变成抽屉，由左上角“菜单”按钮打开。
+ * 菜单文字一律单行，放不下省略，悬停 title 显示全文；分组标题、品牌区、页脚高度固定，展开收起不跳动。
+ */
 .app-shell:has(> .admin-sidebar) {
-  --admin-nav-rail: 80px;
-  --admin-nav-wide: 252px;
+  --admin-nav-rail: 64px;
+  --admin-nav-wide: 240px;
   display: grid;
   grid-template-columns: var(--admin-nav-rail) minmax(0, 1fr);
   padding-bottom: 0;
+  background: var(--bg);
 }
 .app-shell:has(> .admin-sidebar[data-pinned="true"]) { grid-template-columns: var(--admin-nav-wide) minmax(0, 1fr); }
+.app-shell:has(> .admin-sidebar) > .admin-sidebar { grid-column: 1; grid-row: 1; }
+.app-shell:has(> .admin-sidebar) > .main-wrap { grid-column: 2; grid-row: 1; }
+
 .app-shell .admin-sidebar {
   position: sticky;
   top: 0;
@@ -15,50 +28,106 @@
   z-index: 15;
   display: flex;
   flex-direction: column;
-  width: var(--admin-nav-rail, 80px);
+  width: var(--admin-nav-rail, 64px);
   max-width: 100vw;
   height: 100vh;
   height: 100dvh;
   min-height: 0;
-  padding: 18px 8px 12px;
+  padding: var(--sp-12) var(--sp-8);
   overflow: hidden;
-  background: #fff;
-  border-right: 1px solid var(--admin-line, #cfe2df);
-  color: var(--admin-ink, #173e36);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: var(--lh-body);
 }
-.app-shell .admin-sidebar[data-expanded="true"] { width: min(var(--admin-nav-wide, 252px), calc(100vw - 16px)); }
-.app-shell .admin-sidebar[data-state="preview"] { box-shadow: 12px 0 28px rgba(23, 62, 54, .10); }
-.admin-sidebar .admin-sidebar-head { display: grid; gap: 18px; flex-shrink: 0; padding-bottom: 16px; }
-.app-shell .admin-sidebar .brand { display: flex; align-items: center; gap: 10px; height: 68px; padding: 0; min-width: 0; }
-.admin-sidebar .admin-nav-mark { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; color: #14805d; }
-.admin-nav-mark svg { display: block; width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.admin-sidebar .admin-nav-brand-copy { display: grid; grid-template-columns: 1fr; white-space: nowrap; }
-.admin-sidebar .admin-nav-brand-copy b { font-size: 21px; line-height: 1.25; }
-.admin-sidebar .admin-nav-brand-copy span { font-size: 13px; }
-.admin-sidebar .admin-nav-brand-copy small { grid-column: auto; color: #617a72; font-size: 12px; }
-.app-shell .admin-sidebar .admin-nav-toggle { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 44px; padding: 8px 6px; border: 1px solid #cfe2df; border-radius: 10px; color: var(--admin-ink, #173e36); background: #edf6f2; font-size: 14px; font-weight: 650; }
-.admin-nav-toggle svg { display: block; width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.app-shell .admin-sidebar > nav { display: block; flex: 1; width: 100%; height: auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #aac8bd transparent; }
+.app-shell .admin-sidebar[data-expanded="true"] { width: min(var(--admin-nav-wide, 240px), calc(100vw - 16px)); }
+.app-shell .admin-sidebar[data-state="preview"] { box-shadow: var(--shadow-2); }
+
+/* —— 品牌区与固定按钮 —— */
+.admin-sidebar .admin-sidebar-head { display: grid; gap: var(--sp-12); flex-shrink: 0; padding-bottom: var(--sp-12); border-bottom: 1px solid var(--line); }
+.app-shell .admin-sidebar .brand { display: flex; align-items: center; gap: var(--sp-8); height: 48px; padding: 0 var(--sp-4); min-width: 0; }
+.admin-sidebar .admin-nav-mark { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--r-10); background: var(--accent-weak); color: var(--accent-strong); }
+.admin-nav-mark svg { display: block; width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.app-shell .admin-sidebar .admin-nav-brand-copy { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
+.app-shell .admin-sidebar .admin-nav-brand-copy b { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
+.app-shell .admin-sidebar .admin-nav-brand-copy span { overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-12); line-height: var(--lh-body); }
+.app-shell .admin-sidebar .admin-nav-toggle {
+  display: flex; align-items: center; justify-content: center; gap: var(--sp-8);
+  width: 100%; min-width: 0; height: var(--control-sm); min-height: var(--control-sm); padding: 0 var(--sp-8);
+  border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); color: var(--muted);
+  font-size: var(--fs-13); font-weight: var(--fw-medium); line-height: 1; white-space: nowrap;
+}
+.app-shell .admin-sidebar .admin-nav-toggle:hover { background: var(--row-hover); color: var(--ink); }
+.app-shell .admin-sidebar .admin-nav-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-strong); }
+.admin-nav-toggle svg { display: block; width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* —— 菜单 —— */
+.app-shell .admin-sidebar > nav { display: block; flex: 1; width: 100%; height: auto; min-height: 0; padding-top: var(--sp-12); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .app-shell .admin-sidebar nav section,
-.app-shell .admin-sidebar nav section:not(:first-child) { display: block; margin: 0 0 14px; }
+.app-shell .admin-sidebar nav section:not(:first-child) { display: block; margin: 0 0 var(--sp-12); }
 .app-shell .admin-sidebar nav section::after { content: none; }
-.app-shell .admin-sidebar nav p { display: block; height: 18px; line-height: 18px; color: #617a72; margin: 0 10px 5px; font-size: 12px; white-space: nowrap; overflow: hidden; }
-.app-shell .admin-sidebar nav :is(button, .admin-nav-entry, .screen-directory-link) { display: flex; align-items: center; justify-content: flex-start; width: 100%; min-height: 44px; height: auto; gap: 8px; margin: 0 0 3px; padding: 10px 11px; border: 0; border-left: 3px solid transparent; border-radius: 10px; background: transparent; color: var(--admin-ink, #173e36); text-align: left; text-decoration: none; font-size: 15px; line-height: 1.4; }
-.app-shell .admin-sidebar nav :is(button, a):hover { background: #f0f7f4; color: #116b4e; }
-.app-shell .admin-sidebar nav :is(button, a).active { border-left-color: #14805d; background: #e5f3ec; color: #116b4e; font-weight: 700; }
-.app-shell .admin-sidebar nav .screen-directory-link { margin-bottom: 14px; background: #e8f3f5; border-left-color: #187f93; color: #176c7c; }
-.app-shell .admin-sidebar :is(button, a):focus-visible { outline: 2px solid #187f93; outline-offset: -2px; }
-.app-shell .admin-sidebar .admin-nav-short { display: none; font-size: 14px; font-weight: 650; white-space: nowrap; }
+.app-shell .admin-sidebar nav p { display: block; height: 18px; line-height: 18px; margin: 0 var(--sp-8) var(--sp-4); overflow: hidden; color: var(--muted); font-size: var(--fs-12); font-weight: var(--fw-medium); white-space: nowrap; text-overflow: ellipsis; }
+.app-shell .admin-sidebar nav :is(button, .admin-nav-entry, .screen-directory-link),
+.app-shell .admin-sidebar nav .screen-directory-link:is(:link, :visited) {
+  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: var(--sp-8);
+  width: 100%; min-width: 0; height: var(--control-md); min-height: var(--control-md); margin: 0 0 2px; padding: 0 var(--sp-12);
+  border: 0; border-radius: var(--r-6); background: transparent; color: var(--ink);
+  font-size: var(--fs-14); font-weight: var(--fw-regular); line-height: var(--lh-tight); text-align: left; text-decoration: none; white-space: nowrap;
+}
+.app-shell .admin-sidebar nav :is(button, a):hover { background: var(--row-hover); color: var(--ink); }
+/* 当前页：浅底 + 左侧 2px 强调色指示条 */
+.app-shell .admin-sidebar nav :is(button, a).active { background: var(--accent-weak); color: var(--accent-strong); font-weight: var(--fw-semibold); box-shadow: inset 2px 0 0 var(--accent); }
+.app-shell .admin-sidebar nav .screen-directory-link,
+.app-shell .admin-sidebar nav .screen-directory-link:is(:link, :visited) { margin-bottom: var(--sp-12); border: 1px solid var(--line); color: var(--accent-strong); font-weight: var(--fw-medium); }
+.app-shell .admin-sidebar nav .screen-directory-link:is(:hover, :focus-visible) { background: var(--accent-weak); color: var(--accent-strong); }
+.app-shell .admin-sidebar nav .screen-directory-link span { font-size: inherit; font-weight: inherit; }
+.app-shell .admin-sidebar :is(button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.app-shell .admin-sidebar .admin-nav-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .admin-sidebar .admin-nav-short { display: none; font-size: var(--fs-12); font-weight: var(--fw-medium); white-space: nowrap; }
+
+/* —— 窄栏：只显示两字简称，标题与页脚占位保持高度 —— */
 .app-shell .admin-sidebar[data-expanded="false"] .admin-nav-short { display: block; }
 .app-shell .admin-sidebar[data-expanded="false"] :is(.admin-nav-label, .admin-nav-brand-copy) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.app-shell .admin-sidebar[data-expanded="false"] nav :is(button, a) { justify-content: center; padding: 10px 2px; }
+.app-shell .admin-sidebar[data-expanded="false"] nav :is(button, a) { justify-content: center; padding: 0 2px; }
+.app-shell .admin-sidebar[data-expanded="false"] .brand { justify-content: center; padding: 0; }
+.app-shell .admin-sidebar[data-expanded="false"] .admin-nav-toggle { padding: 0; }
+.app-shell .admin-sidebar[data-expanded="false"] .admin-nav-toggle svg { display: none; }
 .app-shell .admin-sidebar[data-expanded="false"] nav p { visibility: hidden; }
-.app-shell .admin-sidebar .sidebar-source { display: grid; flex-shrink: 0; align-content: start; height: 64px; gap: 7px; margin-top: 14px; padding: 12px 10px 0; color: #617a72; border-top: 1px solid #cfe2df; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
+.app-shell .admin-sidebar .sidebar-source { display: grid; flex-shrink: 0; align-content: center; height: 48px; gap: var(--sp-4); margin-top: var(--sp-8); padding: 0 var(--sp-8); color: var(--muted); font-size: var(--fs-12); border-top: 1px solid var(--line); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.app-shell .admin-sidebar .sidebar-source > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app-shell .admin-sidebar[data-expanded="false"] .sidebar-source { visibility: hidden; }
-@media (max-width: 760px) {
-  .app-shell:has(> .admin-sidebar[data-pinned]) { --admin-nav-rail: 56px; grid-template-columns: var(--admin-nav-rail) minmax(0, 1fr); }
-  .app-shell .admin-sidebar { padding: 12px 6px 8px; }
-  .app-shell .admin-sidebar[data-expanded="false"] .admin-nav-toggle svg { display: none; }
-  .app-shell:has(> .admin-sidebar) > .main-wrap > .topbar { height: auto; flex-wrap: wrap; gap: 10px; padding: 12px; }
-  .app-shell:has(> .admin-sidebar) > .main-wrap > .topbar :is(.context, .user-menu) { flex-wrap: wrap; max-width: 100%; }
+
+/* —— 手机抽屉的打开按钮与遮罩（桌面隐藏） —— */
+.admin-nav-mobile-trigger,
+.admin-nav-scrim { display: none; }
+
+/* ≤1100：正文列固定为窄栏宽度；临时展开时侧栏浮在正文上方；不提供“固定展开” */
+@media (max-width: 1100px) {
+  .app-shell:has(> .admin-sidebar[data-pinned]) { grid-template-columns: var(--admin-nav-rail) minmax(0, 1fr); }
+  .app-shell .admin-sidebar[data-expanded="true"] { position: fixed; left: 0; top: 0; z-index: 30; box-shadow: var(--shadow-2); }
+  .app-shell .admin-sidebar .admin-nav-toggle { display: none; }
+  .admin-sidebar .admin-sidebar-head { gap: 0; }
+}
+
+/* ≤640：侧栏成为抽屉，正文占满整行 */
+@media (max-width: 640px) {
+  .app-shell:has(> .admin-sidebar[data-pinned]) { grid-template-columns: minmax(0, 1fr); }
+  .app-shell:has(> .admin-sidebar) > .main-wrap { grid-column: 1; }
+  .app-shell .admin-sidebar,
+  .app-shell .admin-sidebar[data-expanded="true"] {
+    position: fixed; left: 0; top: 0; z-index: var(--z-overlay);
+    width: min(var(--admin-nav-wide, 240px), calc(100vw - 48px));
+    transform: translateX(-100%); visibility: hidden; box-shadow: none;
+    transition: transform .2s ease, visibility 0s linear .2s;
+  }
+  .app-shell .admin-sidebar[data-mobile-open="true"] { transform: none; visibility: visible; box-shadow: var(--shadow-2); transition: transform .2s ease; }
+  .app-shell .admin-sidebar nav :is(button, .admin-nav-entry, .screen-directory-link) { height: var(--control-touch); min-height: var(--control-touch); }
+  .app-shell > .admin-nav-mobile-trigger {
+    position: fixed; top: 8px; left: 8px; z-index: 20;
+    display: inline-grid; place-items: center; width: var(--control-touch); height: var(--control-touch); min-height: 0; padding: 0;
+    border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); color: var(--ink);
+  }
+  .admin-nav-mobile-trigger svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+  .app-shell > .admin-nav-scrim { position: fixed; inset: 0; z-index: calc(var(--z-overlay) - 1); display: block; background: var(--scrim); }
 }
