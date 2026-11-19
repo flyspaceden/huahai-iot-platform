@@ -379,13 +379,17 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND tgfoid=to_regprocedure('farm.guard_lab_extraction_source()')),false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_LAB_PREFLIGHT_CONTRACT_REQUIRED")
-        # 预警重做（005）：报告失效函数与两个触发器缺一个，报告就会悄悄不再随预警变化刷新
+        # 预警重做（005）：报告失效函数与两个触发器缺一个，报告就会悄悄不再随预警变化刷新；
+        # 006：处理记录只增不改的触发器也一并核对。
         if connection.execute(
             "SELECT coalesce(to_regprocedure('farm.invalidate_quality_alerts()') IS NOT NULL "
             "AND (SELECT count(*) FROM pg_trigger WHERE tgrelid=to_regclass('farm.alerts') "
             "AND tgname IN('quality_report_alert_insert','quality_report_alert_update') "
             "AND NOT tgisinternal AND tgenabled IN('O','A') "
-            "AND tgfoid=to_regprocedure('farm.invalidate_quality_alerts()'))=2,false)"
+            "AND tgfoid=to_regprocedure('farm.invalidate_quality_alerts()'))=2 "
+            "AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('farm.alert_logs') "
+            "AND tgname='alert_logs_append_only' AND NOT tgisinternal AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.alert_logs_append_only()')),false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_ALERT_REPORT_TRIGGER_CONTRACT_REQUIRED")
         if acceptance == "true" and connection.execute(

@@ -19,4 +19,30 @@ ALTER FUNCTION farm.alert_test_sms_used(timestamptz, timestamptz) OWNER TO huaha
 REVOKE ALL ON FUNCTION farm.alert_test_sms_used(timestamptz, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.alert_test_sms_used(timestamptz, timestamptz) TO huahai_farm_runtime;
 
+-- 2) 预警处理记录只增不改的数据库层保护（此前只靠授权：runtime 只有 INSERT 与 planned_at 列的 UPDATE）。
+-- 与其他历史表（farm.reject_history_mutation）同样连属主也拦住；唯一允许的改动是通知规划器把 planned_at 从空标成时间。
+-- 维护清理沿用既有做法：session_replication_role=replica 时触发器不生效（见 scripts/ops/cleanup_test_data.py）。
+CREATE OR REPLACE FUNCTION farm.alert_logs_append_only() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO 'pg_catalog' AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'HUAI_REASON:ALERT_LOG_IMMUTABLE' USING ERRCODE = '42501';
+  END IF;
+  IF (NEW.log_id, NEW.organization_id, NEW.alert_id, NEW.at, NEW.kind, NEW.actor_id, NEW.measures, NEW.note,
+      NEW.photo_ids, NEW.payload)
+     IS DISTINCT FROM
+     (OLD.log_id, OLD.organization_id, OLD.alert_id, OLD.at, OLD.kind, OLD.actor_id, OLD.measures, OLD.note,
+      OLD.photo_ids, OLD.payload)
+     OR (OLD.planned_at IS NOT NULL AND NEW.planned_at IS DISTINCT FROM OLD.planned_at)
+     OR NEW.planned_at IS NULL THEN
+    RAISE EXCEPTION 'HUAI_REASON:ALERT_LOG_IMMUTABLE' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION farm.alert_logs_append_only() OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.alert_logs_append_only() FROM PUBLIC;
+DROP TRIGGER IF EXISTS alert_logs_append_only ON farm.alert_logs;
+CREATE TRIGGER alert_logs_append_only BEFORE DELETE OR UPDATE ON farm.alert_logs
+    FOR EACH ROW EXECUTE FUNCTION farm.alert_logs_append_only();
+
 COMMIT;

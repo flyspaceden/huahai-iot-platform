@@ -36,6 +36,8 @@ def as_runtime(database, org):  # noqa: F811
 def clean(database):  # noqa: F811
     def wipe():
         with owner() as c:
+            # 处理记录只增不改（006 触发器）：测试清场与运维清理脚本一样临时关触发器
+            c.execute("SET session_replication_role = replica")
             for t in ["alert_deliveries", "alert_logs", "alerts", "alert_evaluation_state", "alert_channel_bindings",
                       "alert_recipients", "alert_items", "alert_defaults"]:
                 c.execute(f"DELETE FROM farm.{t} WHERE organization_id IN (%s,%s)", (ORG_A, ORG_B))
