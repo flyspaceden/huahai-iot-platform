@@ -309,3 +309,9 @@ it('菜单文字单行省略并保留全文提示，分组标题也有全文提�
   const label = css.slice(css.indexOf('.app-shell .admin-sidebar .admin-nav-label {')).split('}')[0]
   expect(label).toContain('white-space: nowrap'); expect(label).toContain('text-overflow: ellipsis'); expect(label).toContain('overflow: hidden')
 })
+
+it('侧栏品牌统一为“华海AI农业物联网”', () => {
+  render(<AdminSidebar page="overview" />)
+  expect(within(sidebar()).getByText('华海AI农业物联网')).toHaveAttribute('title', '华海AI农业物联网')
+  expect(within(sidebar()).getByText('管理后台')).toBeInTheDocument()
+})

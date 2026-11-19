@@ -148,7 +148,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
         event.preventDefault(); event.stopPropagation(); collapsePreview(); toggle.current?.focus()
       }
     }}>
-    <div className="admin-sidebar-head"><div className="brand"><span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span><div className="admin-nav-brand-copy"><b>华海AI</b><span>农业物联网 · 管理后台</span></div></div>
+    <div className="admin-sidebar-head"><div className="brand"><span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span><div className="admin-nav-brand-copy"><b title="华海AI农业物联网">华海AI农业物联网</b><span>管理后台</span></div></div>
       <button type="button" ref={toggle} className="admin-nav-toggle" aria-label={pinned ? '收起导航' : '固定展开导航'} title={pinned ? '收起导航' : '固定展开导航'} aria-expanded={expanded} aria-pressed={pinned} aria-controls={navId} onClick={() => { if (pinned) { persist(false); collapsePreview() } else { persist(true); setSuppressed(false) } }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16" /><path d={pinned ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'} /></svg><span className="admin-nav-label">{pinned ? '收起导航' : '固定展开导航'}</span><span className="admin-nav-short" aria-hidden="true">{pinned ? '收起' : '展开'}</span>
       </button></div>
