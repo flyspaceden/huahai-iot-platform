@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import FarmFiles from './FarmFiles'
 import { FarmRequestError, type FarmClient } from './api/farm'
 const client = {} as FarmClient
@@ -116,4 +117,20 @@ it('显式续complete实际422归档失败后恢复选件，GET422仍保原文�
   fireEvent.click(screen.getByRole('button', { name: '继续本次上传' })); await screen.findByText('回执尚不能判断'); expect(screen.getByLabelText('选择上传文件')).toBeDisabled(); expect(h.request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1)
   get422 = false; fireEvent.click(screen.getByRole('button', { name: '继续本次上传' })); await screen.findByText('原件校验未通过，请重新选择文件'); expect(screen.getByLabelText('选择上传文件')).toBeEnabled(); expect(h.upload).toHaveBeenCalledOnce(); expect(h.onUploaded).not.toHaveBeenCalled()
   const journal = JSON.parse(sessionStorage.getItem('farm:lab-upload-rejected:actor:A')!); expect(journal[0]).toMatchObject({ asset_id: assetId, complete_command_id: h.request.mock.calls.find(([path]) => path.endsWith('/complete'))![2].client_command_id, sha256: digest })
+})
+
+it('设计底子：自带样式类（不依赖农事页样式），文件名换行、状态用 Pill、操作用 design 按钮', () => {
+  render(<FarmFiles client={client} company="A" purpose="PHOTO" onUploaded={vi.fn()} />)
+  const region = screen.getByRole('region', { name: '上传照片' })
+  expect(region).toHaveClass('farm-files')
+  expect(screen.getByLabelText('选择上传文件')).toHaveClass('farm-files__input')
+  fireEvent.change(screen.getByLabelText('选择上传文件'), { target: { files: [new File(['x'], '二号塘南侧增氧机叶轮异响现场照片（下午三点）.jpg', { type: 'image/jpeg' })] } })
+  const name = screen.getByText('二号塘南侧增氧机叶轮异响现场照片（下午三点）.jpg')
+  expect(name).toHaveClass('farm-files__name')
+  const state = screen.getByText('尚未上传')
+  expect(state.closest('.ds-pill')).toHaveClass('ds-pill--neutral')
+  expect(screen.getByRole('button', { name: '上传并校验' })).toHaveClass('ds-btn')
+  const css = readFileSync('src/farm-files.css', 'utf8')
+  expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/)
+  expect(css).toMatch(/\.farm-files__name[^}]*overflow-wrap: anywhere/)
 })

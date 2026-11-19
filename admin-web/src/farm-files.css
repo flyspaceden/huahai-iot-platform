@@ -1,0 +1,30 @@
+/*
+ * 文件上传块（FarmFiles：农事资料、塘照片、基地分布图、检测/标准原件、预警处理照片共用）。
+ * 清透数据：只用 tokens.css 变量，断点只用 640；不依赖 farm-workspace.css，在预警抽屉等页面外也一致。
+ * 文件名、状态说明、错误一律换行不裁切；状态用 design Pill，操作用 design Button。
+ */
+.farm-files { display: grid; gap: var(--sp-8); min-width: 0; }
+.farm-files__picker { display: grid; gap: var(--sp-4); min-width: 0; margin: 0; color: var(--ink); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.farm-files__label { min-width: 0; overflow-wrap: anywhere; }
+.farm-files__input {
+  box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; min-height: var(--control-md);
+  padding: var(--sp-4) var(--sp-8); border: 1px dashed var(--line-strong); border-radius: var(--r-6);
+  background: var(--surface-sunken); color: var(--muted); font: inherit; font-size: var(--fs-13); font-weight: var(--fw-regular); cursor: pointer;
+}
+.farm-files__input:hover:not(:disabled) { border-color: var(--accent); }
+.farm-files__input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.farm-files__input:disabled { cursor: not-allowed; opacity: .6; }
+.farm-files__input::file-selector-button {
+  margin-right: var(--sp-8); padding: var(--sp-4) var(--sp-12); border: 1px solid var(--line-strong); border-radius: var(--r-6);
+  background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-13); cursor: inherit;
+}
+.farm-files .farm-files__item {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0;
+  padding: var(--sp-8) 0; border-bottom: 1px solid var(--line);
+}
+.farm-files .farm-files__item:last-child { border-bottom: 0; }
+.farm-files .farm-files__name { flex: 1 1 12rem; min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.farm-files .farm-files__error { flex-basis: 100%; margin: 0; color: var(--crit-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .farm-files .farm-files__name { flex-basis: 100%; }
+}

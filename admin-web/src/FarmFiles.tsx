@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { assertQualityActor, assertQualityCommandAccess, missingQualityReceipt, type LabUploadTarget } from './qualityCommandRecovery'
 import { FarmClient, farmError, farmPrefix } from './api/farm'
-import { Button } from './design'
+import { Button, Pill, type Tone } from './design'
+import './farm-files.css'
 
 interface LabCompletion { asset_id: string; upload_state: string; sha256: string; byte_size: number }
 export interface FarmUploadedFile { asset_id: string; name: string; content_type: string }
 interface PendingFile { file: File; client_asset_id: string; complete_command_id: string; sha256?: string; asset_id?: string; state: string; error: string; attempted?: boolean; rejected?: boolean; rejection_archived?: boolean; owner_user_id?: string; owner_organization_id?: string }
+/** 每个文件的状态色：已校验=正常，出错/未确认=严重，其余（排队、上传中、登记中）=进行中。 */
+function fileTone(item: { state: string; error: string; rejected?: boolean }): Tone {
+  if (item.error || item.rejected || item.state.startsWith('未确认')) return 'crit'
+  if (item.state.startsWith('已校验')) return 'ok'
+  if (item.state === '尚未上传') return 'neutral'
+  return 'info'
+}
+
 export default function FarmFiles({ client, company, purpose, onUploaded, disabled = false, onBusyChange, userId, onUnresolvedChange, labTarget }: { client: FarmClient; company: string; purpose: 'DOCUMENT' | 'PHOTO' | 'ATTACHMENT' | 'POND_MAP' | 'ALERT_RULE_IMPORT' | 'LAB_REPORT' | 'REPORT_STANDARD_SOURCE'; onUploaded: (file: FarmUploadedFile) => void; disabled?: boolean; onBusyChange?: (busy: boolean) => void; userId?: string; labTarget?: LabUploadTarget; onUnresolvedChange?: (pending: boolean) => void }) {
   const [files, setFiles] = useState<PendingFile[]>([]), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const labContext = useRef(''), labDisabled = useRef(disabled), labTargetRef = useRef(labTarget); labDisabled.current = disabled; labTargetRef.current = labTarget; labContext.current = company + ':' + (userId || '')
@@ -115,12 +124,13 @@ export default function FarmFiles({ client, company, purpose, onUploaded, disabl
   }
   const imageOnly = purpose === 'PHOTO' || purpose === 'POND_MAP', pdfOnly = purpose === 'ALERT_RULE_IMPORT' || standardSource, maxBytes = purpose === 'POND_MAP' ? 8 * 1024 * 1024 : 20_000_000
   const title = purpose === 'LAB_REPORT' ? '上传检测原件' : standardSource ? '上传标准原件' : pdfOnly ? '上传预警资料' : purpose === 'POND_MAP' ? '上传基地分布图' : purpose === 'PHOTO' ? '上传照片' : purpose === 'ATTACHMENT' ? '作业附件' : '整理文件'
-  return <section className="farm-section" aria-label={title}><label>{purpose === 'LAB_REPORT' ? '选择检测原件' : pdfOnly ? '选择PDF' : purpose === 'PHOTO' ? '选择照片' : imageOnly ? '选择基地图片' : purpose === 'ATTACHMENT' ? '选择附件' : '选择整理文件'}<input aria-label="选择上传文件" type="file" multiple={!pdfOnly && purpose !== 'POND_MAP' && purpose !== 'LAB_REPORT'} disabled={busy || disabled || labUnresolved} accept={pdfOnly ? 'application/pdf' : imageOnly ? 'image/jpeg,image/png' : 'application/pdf,image/jpeg,image/png'} onChange={event => {
+  // 设计底子：外框、选择文件、每个文件一行（文件名换行不裁切、状态用 Pill、操作用 design Button）；样式见 farm-files.css（不依赖农事页样式，预警抽屉里也一致）
+  return <section className="farm-section farm-files" aria-label={title}><label className="farm-files__picker"><span className="farm-files__label">{purpose === 'LAB_REPORT' ? '选择检测原件' : pdfOnly ? '选择PDF' : purpose === 'PHOTO' ? '选择照片' : imageOnly ? '选择基地图片' : purpose === 'ATTACHMENT' ? '选择附件' : '选择整理文件'}</span><input className="farm-files__input" aria-label="选择上传文件" type="file" multiple={!pdfOnly && purpose !== 'POND_MAP' && purpose !== 'LAB_REPORT'} disabled={busy || disabled || labUnresolved} accept={pdfOnly ? 'application/pdf' : imageOnly ? 'image/jpeg,image/png' : 'application/pdf,image/jpeg,image/png'} onChange={event => {
     setError('')
     if (purpose === 'LAB_REPORT' && labUnresolved) return
     const selected = Array.from(event.target.files ?? [])
     if (((pdfOnly || purpose === 'LAB_REPORT') && selected.length > 1) || selected.some(file => !(pdfOnly ? ['application/pdf'] : ['image/jpeg', 'image/png', ...(!imageOnly ? ['application/pdf'] : [])]).includes(file.type) || file.size <= 0 || file.size > maxBytes)) { setError(pdfOnly ? '请选择一个PDF文件，最多20MB。' : purpose === 'POND_MAP' ? '基地图限8MB，支持JPEG、PNG。' : '每个文件限20MB，支持JPEG、PNG和PDF。'); return }
     const added = selected.map(file => ({ file, client_asset_id: crypto.randomUUID(), complete_command_id: crypto.randomUUID(), state: '尚未上传', error: '', ...(purpose === 'LAB_REPORT' || standardSource ? { owner_user_id: userId, owner_organization_id: company } : {}) })); setFiles(previous => standardSource ? added : purpose === 'LAB_REPORT' ? previous.filter(item => item.rejected).concat(added) : previous.concat(added))
     event.target.value = ''
-  }} /></label>{error && <p role="alert" className="form-error">{error}</p>}{files.map(item => <div className="farm-resource-row" key={item.client_asset_id}><strong>{item.file.name}</strong><span>{item.state}</span>{!item.state.startsWith('已校验') && !item.rejection_archived && <Button disabled={busy || disabled} onClick={() => { void upload(item) }}>{purpose === 'LAB_REPORT' && item.rejected ? '保存失败记录' : purpose === 'LAB_REPORT' && item.attempted ? '核对原上传' : item.error ? '用原文件重试' : '上传并校验'}</Button>}{purpose === 'LAB_REPORT' && item.attempted && !item.rejected && !item.state.startsWith('已校验') && <Button disabled={busy || disabled} onClick={() => { void uploadLab(item, true) }}>继续本次上传</Button>}{item.error && <p role="alert" className="form-error">{item.error}</p>}</div>)}</section>
+  }} /></label>{error && <p role="alert" className="form-error farm-files__error">{error}</p>}{files.map(item => <div className="farm-resource-row farm-files__item" key={item.client_asset_id}><strong className="farm-files__name">{item.file.name}</strong><Pill tone={fileTone(item)} dot={false}>{item.state}</Pill>{!item.state.startsWith('已校验') && !item.rejection_archived && <Button disabled={busy || disabled} onClick={() => { void upload(item) }}>{purpose === 'LAB_REPORT' && item.rejected ? '保存失败记录' : purpose === 'LAB_REPORT' && item.attempted ? '核对原上传' : item.error ? '用原文件重试' : '上传并校验'}</Button>}{purpose === 'LAB_REPORT' && item.attempted && !item.rejected && !item.state.startsWith('已校验') && <Button disabled={busy || disabled} onClick={() => { void uploadLab(item, true) }}>继续本次上传</Button>}{item.error && <p role="alert" className="form-error farm-files__error">{item.error}</p>}</div>)}</section>
 }
