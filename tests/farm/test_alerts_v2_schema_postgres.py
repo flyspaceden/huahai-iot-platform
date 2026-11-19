@@ -172,6 +172,11 @@ def test_legacy_rules_migrated():
          "sustain_seconds": 600, "recovery_seconds": 60, "stale_after_seconds": 600},
         {"rule_id": str(uuid.uuid4()), "metric_code": 41201, "enabled": False, "lower": "10", "upper": None, "severity": "WARNING",
          "sustain_seconds": 60, "recovery_seconds": 60, "stale_after_seconds": 600},
+        # 旧规则允许到 86400 秒；新接口/界面只接受 1–240 分钟 → 迁移截到 240
+        {"rule_id": str(uuid.uuid4()), "metric_code": 41207, "enabled": True, "lower": None, "upper": "0.4", "severity": "WARNING",
+         "sustain_seconds": 86400, "recovery_seconds": 60, "stale_after_seconds": 600},
+        {"rule_id": str(uuid.uuid4()), "metric_code": 41208, "enabled": True, "lower": None, "upper": "0.1", "severity": "WARNING",
+         "sustain_seconds": 14400, "recovery_seconds": 60, "stale_after_seconds": 600},
     ]
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:   # 整个过程在事务里，结束回滚
         c.execute("DELETE FROM farm.pond_alert_settings WHERE organization_id=%s AND unit_id=%s", (ORG_A, UNIT))
@@ -186,7 +191,8 @@ def test_legacy_rules_migrated():
         assert c.execute("SELECT count(*) FROM farm.pond_alert_settings").fetchone()[0] == before
         assert c.execute("SELECT count(*) FROM farm.alert_defaults WHERE organization_id=%s", (ORG_A,)).fetchone()[0] == 5
         c.rollback()
-    assert set(items) == {41206, 41202}                    # 停用的规则不迁移
+    assert set(items) == {41206, 41202, 41207, 41208}      # 停用的规则不迁移
+    assert items[41207][4] == 240 and items[41208][4] == 240  # 1440 分钟 → 240；恰好 240 分钟保持
     assert items[41206] == (5, None, 3, None, 1, True)     # 下限 5，严重线取默认 3，30 秒→1 分钟
     lo, hi, cl, ch, s, en = items[41202]
     assert (float(lo), float(hi), float(cl), float(ch), s) == (6.5, 8.5, 6.0, 9.5, 10)

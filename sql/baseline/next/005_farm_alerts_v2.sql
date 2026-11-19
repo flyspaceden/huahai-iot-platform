@@ -369,7 +369,8 @@ CREATE TRIGGER quality_report_alert_update AFTER UPDATE ON farm.alerts
     EXECUTE FUNCTION farm.invalidate_quality_alerts();
 
 -- 评价器心跳：每轮评价成功提交时记一次（失败回滚则不记），大屏/总览据此判断评价器是否停摆。
--- interval_seconds 是该任务配置的评价间隔；超过 3 倍间隔没有心跳即视为停摆。
+-- interval_seconds 是同一公司两次评价的实际间隔（--all-companies 时 = 走完一整遍公司的用时 + 配置间隔，单公司时 = 配置间隔）；
+-- 超过 3 倍间隔没有心跳即视为停摆。某一轮尝试的塘全部失败时不记心跳。
 CREATE TABLE IF NOT EXISTS farm.alert_evaluator_heartbeat (
     organization_id uuid PRIMARY KEY REFERENCES iot.organizations(organization_id),
     last_evaluated_at timestamptz NOT NULL,
@@ -444,6 +445,8 @@ ALTER FUNCTION farm.runtime_task_scopes(text,uuid,uuid,integer) OWNER TO huahai_
 
 -- 数据迁移：每个已有公司补默认值；把旧塘规则（base_rules，缺省取 rules）里启用的转成提醒项。
 -- 旧规则 lower→预警下限、upper→预警上限；严重线取默认（仅在比预警线更严时保留）；持续时间 = 秒数向上取整成分钟（至少 1）。
+-- 持续时间上限取 240 分钟：旧规则最多允许 86400 秒，但新接口与两端界面只接受 1–240 分钟，
+-- 超过的若原样迁入，用户再保存这口塘会被拒绝；所以迁移时直接截到 240（表约束仍是 1–1440，回退脚本不受影响）。
 DO $$
 DECLARE org uuid;
 BEGIN
@@ -456,7 +459,7 @@ BEGIN
            r.organization_id, r.unit_id, r.metric_code, true, r.lower, r.upper,
            CASE WHEN r.lower IS NOT NULL AND d.crit_low < r.lower THEN d.crit_low END,
            CASE WHEN r.upper IS NOT NULL AND d.crit_high > r.upper THEN d.crit_high END,
-           greatest(1, least(1440, ceil(coalesce(r.sustain_seconds, 0) / 60.0)::integer)),
+           greatest(1, least(240, ceil(coalesce(r.sustain_seconds, 0) / 60.0)::integer)),
            r.updated_by
     FROM (
       SELECT s.organization_id, s.unit_id, s.updated_by,
