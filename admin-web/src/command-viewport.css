@@ -25,6 +25,10 @@
 .screens-shell .command-single-viewport .command-map-panel .screen-map,.screens-shell .command-single-viewport .command-map-panel .screen-map-stage{height:100%;min-height:0}
 .screens-shell .command-single-viewport .screen-map-stage svg{width:100%;padding-right:20%}
 .screens-shell .command-single-viewport .screen-map-detail{width:25%;min-width:180px;max-height:calc(100% - 20px);overflow:auto;background:color-mix(in srgb,var(--pc-raised) 94%,transparent)}
+/* 单基地地图卡：一屏高度有限，行距收紧一些，常见窗口（1366×768 起）不用滚动就能看全；再矮时卡片内滚动，首行不被裁掉 */
+.screens-shell .command-single-viewport .screen-map--base .screen-map-detail{gap:var(--sp-4);padding:var(--sp-12)}
+.screens-shell .command-single-viewport .screen-map--base .screen-map-detail h3{margin-top:var(--sp-4);line-height:var(--lh-tight)}
+.screens-shell .command-single-viewport .screen-map--base .screen-map-scope{padding-bottom:var(--sp-4)}
 .screens-shell .command-single-viewport .screen-map-caption{max-width:60%}
 .screens-shell .command-single-viewport .command-sensor-overview>header{padding:var(--sp-8) var(--sp-16);min-height:44px}
 .screens-shell .command-single-viewport .command-sensor-overview h2{font-size:var(--fs-16);margin:0;white-space:nowrap}

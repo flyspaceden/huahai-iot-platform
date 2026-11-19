@@ -76,3 +76,17 @@ it('moves the selected highlight to the new province without inventing a missing
  expect(view.container.querySelectorAll('.screen-map-region')[0]).not.toHaveClass('is-selected')
  expect(screen.getByText('当前：阳江 · 黄色省份高亮')).toBeInTheDocument()
 })
+
+it('单基地地图卡不重复“未登记坐标”计数说明，卡片内容超高时不居中裁切（首行与末行都能看到）', async () => {
+  const features = [{ properties: { name: '广东省' }, geometry: { type: 'Polygon', coordinates: [[[110, 20], [116, 20], [116, 25], [110, 25], [110, 20]]] } }]
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ features }) }))
+  const { container } = render(<ScreenMap scope="base" onOpenRemote={vi.fn()} stations={[{ station_id: 'b', station_name: '乙基地', province: '广东省', latitude: null, longitude: null }]} />)
+  await waitFor(() => expect(container.querySelector('.screen-map-detail h3')).toHaveTextContent('乙基地'))
+  expect(screen.getByRole('button', { name: '查看基地遥感' })).toBeInTheDocument()
+  expect(screen.getByText('仅显示行政区域，基地坐标未登记')).toBeInTheDocument()
+  expect(screen.queryByText(/个基地未登记坐标/)).not.toBeInTheDocument()
+  const { readFileSync } = await import('node:fs')
+  const css = readFileSync('src/screens.css', 'utf8')
+  expect(css).not.toMatch(/\.screen-map--base \.screen-map-detail\{justify-content:center\}/)
+  expect(css).toContain('.screen-map--base .screen-map-detail>:first-child{margin-top:auto}')
+})

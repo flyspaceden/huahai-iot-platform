@@ -138,7 +138,8 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
       {selected && onOpenRemote && <button className="rs-open-remote" type="button" onClick={() => onOpenRemote(selected.station_id)}>查看基地遥感</button>}
       {selected ? <><h3>{selected.station_name}</h3><p>{[selected.province, selected.city].filter(Boolean).join(' · ') || '地区未登记'}</p><p>{truthText(selected.data_truth)}</p><p>{hasCoordinates(selected) ? '有档案坐标，尚未核实是否为基地精确位置' : '仅显示行政区域，基地坐标未登记'}</p>{selected.slug && selected.published_revision_id && scope !== 'base' && <a href={`/screens/base/${encodeURIComponent(selected.slug)}`}>打开基地大屏 →</a>}</> : <p>暂无授权基地</p>}
       {scope !== 'base' && <div className="screen-map-list" aria-label="地图基地列表">{stations.map(station => <button key={station.station_id} type="button" aria-pressed={station.station_id === selected?.station_id} onClick={() => select(station.station_id)}>{station.station_name}<small>{[station.province, station.city].filter(Boolean).join(' · ') || '地区未登记'}{!hasCoordinates(station) && ' · 待定位'}</small></button>)}</div>}
-      {unlocated > 0 && <p className="screen-map-note">{unlocated} 个基地未登记坐标，未在地图上放置点位。</p>}
+      {/* 单基地大屏上一行“仅显示行政区域，基地坐标未登记”已说明，不再重复一条计数说明（卡片高度有限） */}
+      {unlocated > 0 && scope !== 'base' && <p className="screen-map-note">{unlocated} 个基地未登记坐标，未在地图上放置点位。</p>}
     </div>
   </div>
 }

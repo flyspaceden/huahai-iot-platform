@@ -181,7 +181,9 @@
 .screen-map-detail .screen-map-note{margin-top:auto;padding-top:var(--sp-8);border-top:1px solid var(--sc-line);font-size:var(--fs-12)}
 .screen-map--base{grid-template-columns:minmax(0,1.5fr) minmax(180px,1fr);height:auto;min-height:230px}
 .screen-map--base .screen-map-stage,.screen-map--base .screen-map-stage svg{min-height:230px}
-.screen-map--base .screen-map-detail{justify-content:center}
+/* 基地信息卡内容少时上下居中；内容超出卡片高度时不能用 justify-content:center（顶部“查看基地遥感”和底部来源说明会被裁掉且滚不到），改用首尾自动外边距：放得下时居中，放不下时从顶部开始、可滚动 */
+.screen-map--base .screen-map-detail>:first-child{margin-top:auto}
+.screen-map--base .screen-map-detail>:last-child{margin-bottom:auto}
 .screen-map--base .screen-map-detail h3{font-size:var(--fs-16)}
 .screen-map--base .screen-map-scope strong{font-size:var(--fs-16)}
 .screen-map--base .screen-map-note{margin-top:0!important}
