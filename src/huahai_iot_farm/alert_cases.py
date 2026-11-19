@@ -4,6 +4,14 @@
 后到的人在锁释放后读到“已被认领”，得到 409 ALREADY_CLAIMED（“已由某某处理”）。
 版本规则：请求里的 revision 是页面上看到的版本；评价器升级严重程度或别人处理后版本会变，
 旧版本的请求得到 409 VERSION_CONFLICT，需要刷新后再处理。备注只追加日志，不改版本。
+
+排队（case_lock，事务开始之前在独立连接上取会话级 advisory lock）：
+- 认领/处理/备注：公司锁（共享）+ 这条预警的锁（独占，备注不取）；评价器与通知规划：公司锁（独占）。
+- 原因：Serializable 下，事务快照在第一条语句就定了，事务里再等行锁，对方一提交就是序列化冲突（40001）；
+  同一条预警被多人同时点、或评价器每轮刷新读数时恰好有人点“我来处理”，3 次重试用完即 503。
+  在事务开始前排队，轮到时快照已包含对方的提交，不再冲突。
+- 同时消除锁顺序窗口：评价器在一个事务里先改预警 A（触发器锁住报告 R）再改预警 B，
+  认领者先锁 B 再经触发器等 R，会死锁（40P01）。两者现在互斥，不会再交叉持锁。
 """
 
 from __future__ import annotations
@@ -14,6 +22,7 @@ import hmac
 import json
 import logging
 import secrets
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
@@ -70,6 +79,40 @@ _COLUMNS = """a.*, u.name AS unit_name, u.code AS unit_code, st.name AS station_
    WHERE l.organization_id=a.organization_id AND l.alert_id=a.alert_id
      AND l.kind IN ('CLOSED','RULE_CHANGED'))
  END AS closed_at"""
+
+
+CASE_LOCK_TIMEOUT = "10s"
+CASE_BUSY = "预警正在更新，请稍后重试"
+
+
+@contextmanager
+def case_lock(connect_factory, organization_id, alert_id=None, *, exclusive=False):
+    """事务开始前排队（见模块说明）。没有连接工厂（单元测试替身）时不排队。
+    exclusive=True：评价器 / 通知规划，独占本公司；否则共享本公司，并独占 alert_id（给了的话）。
+    等待超过 10 秒返回 503（可用原命令重试）。会话结束（关连接）即释放。"""
+    if connect_factory is None:
+        yield
+        return
+    connection = connect_factory()
+    try:
+        connection.autocommit = True
+        connection.execute("SELECT set_config('lock_timeout',%s,false)", (CASE_LOCK_TIMEOUT,))
+        company = f"alert-cases:{organization_id}"
+        try:
+            if exclusive:
+                connection.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))", (company,))
+            else:
+                connection.execute("SELECT pg_advisory_lock_shared(hashtextextended(%s,0))", (company,))
+                if alert_id is not None:
+                    connection.execute(
+                        "SELECT pg_advisory_lock(hashtextextended(%s,0))",
+                        (f"alert-case:{organization_id}:{alert_id}",),
+                    )
+        except psycopg.errors.LockNotAvailable:
+            fail("RETRYABLE_UNAVAILABLE", CASE_BUSY, 503)
+        yield
+    finally:
+        connection.close()
 
 
 def suggestion(kind, metric_code):
@@ -534,7 +577,8 @@ def handle(tx, alert_id, body):
 def add_note(tx, alert_id, body):
     def apply():
         tx.require(READ)
-        _load(tx, alert_id, lock=True)
+        # 备注只追加日志、不改预警行：不锁预警行（原先 FOR UPDATE 会与评价器每轮刷新读数争同一行）。
+        _load(tx, alert_id)
         _log(tx, alert_id, "NOTE", note=body.note)
         return _fresh(tx, alert_id)
 

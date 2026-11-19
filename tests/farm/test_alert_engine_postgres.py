@@ -591,3 +591,125 @@ def test_device_alert_stays_on_pond_skipped_this_round(collection_scene, monkeyp
     assert evaluate(c, now + timedelta(minutes=1))["failed_units"] == 1
     [after] = alerts(c, "DEVICE")
     assert after["unit_id"] == device["unit_id"] and after["condition"] == "ACTIVE"
+
+
+# ---------------------------------------------------------------- 并发：评价器 / 认领排队（两条真实连接）
+
+import threading  # noqa: E402
+import time  # noqa: E402
+from uuid import UUID  # noqa: E402
+
+from huahai_iot_farm import alert_cases, runtime_tasks  # noqa: E402
+from huahai_iot_farm import models as fm  # noqa: E402
+
+
+def _open_one(c, monkeypatch):
+    feed = Feed(monkeypatch)
+    ua, gateway = c.s.ids["ua"], c.gateways[0]
+    add_item(c, ua)
+    start = datetime.now(UTC) - timedelta(minutes=20)
+    drive(c, feed, ua, gateway, start, [(m, "3.5") for m in range(7)])
+    [alert] = alerts(c)
+    return feed, alert
+
+
+def _evaluate_once(c, at):
+    return runtime_tasks.evaluate_once(
+        c.s.service, {"user_id": c.s.ids["user"], "_independent_runtime_task": True}, c.s.ids["org"], now=at
+    )
+
+
+def _together(*jobs):
+    barrier, out = threading.Barrier(len(jobs)), [None] * len(jobs)
+
+    def go(i, job):
+        barrier.wait()
+        try:
+            out[i] = ("ok", job())
+        except Exception as error:  # noqa: BLE001 —— 收集各线程结果再统一断言
+            out[i] = ("err", error)
+
+    threads = [threading.Thread(target=go, args=(i, job)) for i, job in enumerate(jobs)]
+    [t.start() for t in threads]
+    [t.join(60) for t in threads]
+    return out
+
+
+def test_two_evaluators_at_once_both_finish_without_duplicates(collection_scene, monkeypatch):
+    """两个评价进程（两条真实连接）同时评价同一公司：排队执行，都成功，不重复开预警、不 503。"""
+    c = collection_scene
+    feed = Feed(monkeypatch)
+    ua, gateway = c.s.ids["ua"], c.gateways[0]
+    add_item(c, ua)
+    start = datetime.now(UTC) - timedelta(minutes=20)
+    for minute in range(8):
+        at = start + timedelta(minutes=minute)
+        feed.readings[str(ua)] = [synthetic(c, ua, gateway, at, "3.5")]
+        feed.now = at + timedelta(seconds=10)
+        results = _together(lambda: _evaluate_once(c, feed.now), lambda: _evaluate_once(c, feed.now))
+        assert all(kind == "ok" for kind, _ in results), results
+    [alert] = alerts(c)
+    assert [r["kind"] for r in logs(c, alert["alert_id"])] == ["OPENED"]
+
+
+def test_claim_during_evaluation_waits_instead_of_503_or_deadlock(collection_scene, monkeypatch):
+    """评价器事务进行中有人点“我来处理”：排队等评价提交后再认领（快照包含评价器的更新），不 503、不死锁。"""
+    c = collection_scene
+    feed, alert = _open_one(c, monkeypatch)
+    slow = feed.latest
+
+    def latest(tx, unit_ids, codes):
+        time.sleep(0.6)  # 让评价器事务多开一会儿，并在这期间刷新预警读数
+        return slow(tx, unit_ids, codes)
+
+    monkeypatch.setattr(e, "_latest_readings", latest)
+    ua, gateway = c.s.ids["ua"], c.gateways[0]
+    at = datetime.now(UTC)
+    feed.readings[str(ua)] = [synthetic(c, ua, gateway, at, "3.4")]
+    feed.now = at + timedelta(seconds=10)
+    connect = c.s.service.repository.connect_factory
+
+    def claimer():
+        time.sleep(0.2)  # 评价器先拿到排队锁
+        body = fm.AlertClaim(client_command_id=uuid4(), revision=alert["revision"])
+        with alert_cases.case_lock(connect, c.s.ids["org"], alert["alert_id"]):
+            return c.run(lambda tx: alert_cases.claim(tx, UUID(alert["alert_id"]), body))
+
+    evaluated, claimed = _together(lambda: _evaluate_once(c, feed.now), claimer)
+    assert evaluated[0] == "ok", evaluated
+    assert claimed[0] == "ok", claimed
+    assert claimed[1]["handling"] == "CLAIMED" and claimed[1]["last_value"] == "3.4"  # 看到了评价器刚写的读数
+
+
+def test_many_concurrent_claims_one_wins_rest_conflict_not_503(collection_scene, monkeypatch):
+    c = collection_scene
+    _feed, alert = _open_one(c, monkeypatch)
+    connect = c.s.service.repository.connect_factory
+
+    def claimer():
+        body = fm.AlertClaim(client_command_id=uuid4(), revision=alert["revision"])
+        with alert_cases.case_lock(connect, c.s.ids["org"], alert["alert_id"]):
+            return c.run(lambda tx: alert_cases.claim(tx, UUID(alert["alert_id"]), body))
+
+    results = _together(*([claimer] * 6))
+    oks = [r for kind, r in results if kind == "ok"]
+    errors = [r for kind, r in results if kind == "err"]
+    # 同一个人重复点“我来处理”不报错（视为已认领），所以全部成功或 409，绝不 503
+    assert oks and all(isinstance(x, FarmError) and x.status == 409 for x in errors), errors
+    assert not any(isinstance(x, FarmError) and x.status == 503 for x in errors)
+    claimed = [r for r in logs(c, alert["alert_id"]) if r["kind"] == "CLAIMED"]
+    assert len(claimed) == 1
+
+
+def test_queue_timeout_returns_retryable_503(collection_scene, monkeypatch):
+    c = collection_scene
+    connect = c.s.service.repository.connect_factory
+    monkeypatch.setattr(alert_cases, "CASE_LOCK_TIMEOUT", "200ms")
+    with alert_cases.case_lock(connect, c.s.ids["org"], exclusive=True):
+        with pytest.raises(FarmError) as busy, alert_cases.case_lock(connect, c.s.ids["org"], uuid4()):
+            pass
+    assert (busy.value.status, busy.value.code, busy.value.message) == (
+        503, "RETRYABLE_UNAVAILABLE", "预警正在更新，请稍后重试"
+    )
+    with alert_cases.case_lock(connect, c.s.ids["org"], uuid4()):  # 释放后立即可用
+        pass

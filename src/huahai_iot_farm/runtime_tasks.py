@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from . import (
+    alert_cases,
     alert_delivery,
     alert_engine,
     alert_weather,
@@ -156,11 +157,12 @@ def _catalog_scope(service):
 def evaluate_once(service, actor, company_id, *, now=None, interval_seconds=None):
     """预警评价一轮：一个公司一个事务。
 
-    隔离级别沿用 service.run 的 SERIALIZABLE，不单独降级：评价器对每塘/网关已加 advisory 锁，
-    并发写同一预警的只有认领/处理（行锁 + revision 比较）。序列化冲突（40001）由 repository.run
-    最多重试 3 次，仍冲突则抛 503，由外层任务循环记录并等待一个间隔后再来，不会空转。
+    隔离级别沿用 service.run 的 SERIALIZABLE，不单独降级。事务开始前独占本公司的预警排队锁
+    （alert_cases.case_lock）：与认领/处理/备注、通知规划互斥，不再在事务内撞行锁变成 40001，
+    也消除“评价器先锁报告再改预警、认领者先锁预警再等报告”的死锁窗口。仍可能的序列化冲突由
+    repository.run 最多重试 3 次，仍冲突则抛 503，由外层任务循环记录并等待一个间隔后再来，不会空转。
     """
-    with _catalog_scope(service):
+    with _catalog_scope(service), _alert_queue(service, company_id):
         return service.run(
             actor,
             company_id,
@@ -168,11 +170,20 @@ def evaluate_once(service, actor, company_id, *, now=None, interval_seconds=None
         )
 
 
+def _alert_queue(service, company_id):
+    connect_factory = getattr(getattr(service, "repository", None), "connect_factory", None)
+    return alert_cases.case_lock(connect_factory, company_id, exclusive=True)
+
+
 def notify_once(service, actor, company_id, *, now=None):
     """通知一轮：先规划（写发送行，通道未配置记 SKIPPED），再分发到期的发送行。"""
     at = now or datetime.now(UTC)
     channels = service.alert_channels
-    planned = service.run(actor, company_id, lambda tx: alert_delivery.plan(tx, now=at, channels=channels))
+    # 规划会改预警的通知计时列：与认领/处理排队，见 evaluate_once
+    with _alert_queue(service, company_id):
+        planned = service.run(
+            actor, company_id, lambda tx: alert_delivery.plan(tx, now=at, channels=channels)
+        )
     sent = alert_delivery.dispatch(service, actor, company_id, channels=channels, now=at)
     return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()))}
 

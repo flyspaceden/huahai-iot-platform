@@ -163,7 +163,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             },
         )
 
-    def run(request, org, callback, write=False, status=200, platform=False):
+    def run(request, org, callback, write=False, status=200, platform=False, queue=None):
         actor = service.context(request, org, write)
         expected_actor = request.headers.get("x-farm-expected-actor")
         if expected_actor is not None and expected_actor != str(actor["user_id"]):
@@ -181,8 +181,17 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             )
             return formulas.filter_response(tx, callback(tx))
 
-        data = service.run(actor, org, operation)
+        if queue is None:
+            data = service.run(actor, org, operation)
+        else:
+            # 已认证之后、事务开始之前排队（见 alert_cases.case_lock）
+            with queue():
+                data = service.run(actor, org, operation)
         return result(request, data, status)
+
+    def alert_queue(organization_id, alert_id=None):
+        connect_factory = getattr(service.repository, "connect_factory", None)
+        return lambda: alert_cases.case_lock(connect_factory, organization_id, alert_id)
 
     @router.get("/platform/template-access")
     def platform_template_access(request: Request):
@@ -1117,15 +1126,18 @@ RETURNING *""",
 
     @router.post(ORG_PATH + "/alerts/{alert_id}/claim")
     def alert_claim(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertClaim):
-        return run(request, organization_id, lambda tx: alert_cases.claim(tx, alert_id, body), True)
+        return run(request, organization_id, lambda tx: alert_cases.claim(tx, alert_id, body), True,
+                   queue=alert_queue(organization_id, alert_id))
 
     @router.post(ORG_PATH + "/alerts/{alert_id}/handle")
     def alert_handle(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertHandle):
-        return run(request, organization_id, lambda tx: alert_cases.handle(tx, alert_id, body), True)
+        return run(request, organization_id, lambda tx: alert_cases.handle(tx, alert_id, body), True,
+                   queue=alert_queue(organization_id, alert_id))
 
     @router.post(ORG_PATH + "/alerts/{alert_id}/notes")
     def alert_note(request: Request, organization_id: UUID, alert_id: UUID, body: m.AlertNote):
-        return run(request, organization_id, lambda tx: alert_cases.add_note(tx, alert_id, body), True)
+        return run(request, organization_id, lambda tx: alert_cases.add_note(tx, alert_id, body), True,
+                   queue=alert_queue(organization_id))
 
     @router.post(ORG_PATH + "/alert-test")
     def alert_test_send(request: Request, organization_id: UUID, body: m.AlertTestSend):
