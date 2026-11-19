@@ -424,17 +424,38 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
 ### 回退
 
-1. 停新 `huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports` 及全部 `huahai-farm-quality-reports@*`。
-2. **先备份新预警数据**（回退脚本会删掉新表，包括用户在新界面改的提醒设置与全部新预警历史）：
+1. **先停 API 和全部新 worker**（防止回退期间还有人认领/处理/改设置而丢数据，也让回退脚本的 `DROP TABLE` 不排在 API 的长事务后面）：
+
+   ```bash
+   sudo systemctl stop huahai-iot-admin huahai-farm-evaluate huahai-farm-notifications \
+     huahai-farm-quality-reports 'huahai-farm-quality-reports@*'
+   ```
+
+   停 API 期间后台与小程序预警接口不可用，提前告知用户。
+2. **备份新预警数据**（回退脚本会删掉新表，包括用户在新界面改的提醒设置与全部新预警历史）：
 
    ```bash
    pg_dump -Fc -d huahai_iot -t 'farm.alert*' -f /data/backups/farm-alerts-v2-before-rollback-<时间>.dump
    ```
 
-3. 删除第 7 步的 drop-in：API 指回 `farm-20261118-redesign-api`，evaluate / notifications / quality-reports（含 `@` 实例）指回 `farm-20261107` release，`daemon-reload`。
-4. 执行 `sql/baseline/next/rollback/005_farm_alerts_v2_down.sql`，再启动旧任务；新旧评价器不能同时运行。
-5. 网页切回旧 `index.html`；nginx 新增的 14 行可保留（旧 API 上返回 404）。
-6. 预期：旧评价器从切换前的状态继续，切换前仍进行中的旧事件可能再次提醒；在新界面做过的设置丢失（只在第 2 步的备份里）。
+3. **执行回退脚本**，带 `lock_timeout`（拿不到锁就失败重试，不要排在其他长事务后面）：
+
+   ```bash
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+     -f sql/baseline/next/rollback/005_farm_alerts_v2_down.sql
+   ```
+
+4. **API 与 worker 回到旧 release 并启动**：删除第 7 步加的 `zzzz-alerts-v2.conf` drop-in（API 回到 `farm-20261118-redesign-api`，evaluate / notifications / quality-reports 及 `huahai-farm-quality-reports@.service.d/` 回到 `farm-20261107`；若 weather、lab-documents、pond-map 也切过，同样删掉它们的 drop-in），然后：
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl start huahai-iot-admin huahai-farm-evaluate huahai-farm-notifications huahai-farm-quality-reports
+   # 以及原来在运行的每一个报告实例：sudo systemctl start huahai-farm-quality-reports@<实例>
+   ```
+
+   用 `systemctl status` 和 `/proc/<主进程>/cwd` 确认每个单元都跑在旧 release 上；新旧评价器不能同时运行。
+5. **网页切回旧 `index.html`**；nginx 新增的 14 行可保留（旧 API 上返回 404）。
+6. 预期：旧评价器从切换前的状态继续，切换前仍进行中的旧事件可能再次提醒；在新界面做过的设置丢失（只在第 2 步的备份里）。已发布的新版小程序在旧 API 上读不到预警，需要同时回退小程序版本。
 
 ### 上线后观察
 

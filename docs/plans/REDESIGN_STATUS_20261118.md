@@ -95,5 +95,5 @@
 7. 网页增量上传后切 `index.html`。
 8. 发布已审核的小程序。
 9. 把报告期间与切换窗口重叠的质量报告重新排队（`farm.queue_quality_report`，SQL 见 10.4）。
-10. 回退：先停新 evaluate / notifications / quality-reports（含 `@` 实例）→ `pg_dump -t 'farm.alert*'` 备份新预警数据 → API 指回 `farm-20261118-redesign-api`、worker（含报告 worker）指回 `farm-20261107` → 跑 `rollback/005_farm_alerts_v2_down.sql` → 启旧任务 → 网页切回。新旧评价器不要同时运行。
+10. 回退（详见 DEPLOYMENT.md §10.4）：先停 `huahai-iot-admin` 与新 evaluate / notifications / quality-reports（含 `@` 实例）→ `pg_dump -t 'farm.alert*'` 备份新预警数据 → `PGOPTIONS='-c lock_timeout=5s'` 跑 `rollback/005_farm_alerts_v2_down.sql` → 删 drop-in（API 回 `farm-20261118-redesign-api`、worker 含报告 worker 回 `farm-20261107`）→ `daemon-reload` → 在旧 release 上启动 API 与 worker → 网页切回旧 `index.html`。新旧评价器不要同时运行。
 11. 提前告知用户：切换时正在进行的预警会消失，新评价器要等满持续时间（默认 5–30 分钟）才重新开出；服务号在 v1 发不出去，开启服务号/短信前先修通知 M2/M4/M6。
