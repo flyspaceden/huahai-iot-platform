@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button, Checkbox, Dialog, EmptyState, ErrorState, KPI, KPIGrid, Loading, PageHeader, Pill, Select, Tabs, TextField, Textarea, Toolbar, Truncate, tabPanelProps, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
+import '../board.css'
 import '../pondBoard/pondBoard.css'
 import { nowInputValue, shortTime, toInstant } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'

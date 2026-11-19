@@ -2,8 +2,8 @@
  * 塘总览 / 设备中心 / 人员 三个页面共用的版面（清透数据）。
  * 只用 tokens.css 变量与设计断点 640；按钮、输入框、标签、弹层一律用 design 组件，这里不写元素级规则。
  */
-.board { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); width: 100%; max-width: 1440px; min-width: 0; margin: 0 auto; }
-.board > *, .board-list > li, .board-review > li { min-width: 0; }
+/* 页面网格 .board 在 ../board.css（各页面自己引入，直达时也有） */
+.board-list > li, .board-review > li { min-width: 0; }
 .board-muted { margin: 0; color: var(--muted); font-size: var(--fs-14); }
 .board-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; }
 .board-panel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--r-6); }

@@ -9,6 +9,7 @@ import {
   alertError, alertsApi, durationText, isDenied, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
   type AlertCounts, type AlertKind, type AlertRow, type AlertStatus,
 } from './api'
+import '../board.css'
 import './alerts.css'
 
 const REFRESH_MS = 60_000

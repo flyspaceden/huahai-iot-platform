@@ -1,0 +1,6 @@
+/*
+ * 公司级新页面（塘总览 / 设备中心 / 人员 / 预警列表 / 提醒设置）共用的页面网格。
+ * 每个页面各自引入本文件，直达任何一个页面（不先打开塘总览）间距都一致。
+ */
+.board { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); width: 100%; max-width: 1440px; min-width: 0; margin: 0 auto; }
+.board > * { min-width: 0; }

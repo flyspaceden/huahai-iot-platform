@@ -10,6 +10,7 @@ import LevelEditor, { rowsFrom, rowsToSubmit, validateRows, type LevelRow } from
 import {
   alertError, alertsApi, channelLabels, errorCode, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
 } from './api'
+import '../board.css'
 import './alerts.css'
 
 const sourceText = { RESPONSIBLE: '塘负责人', MANUAL: '手动添加', MANAGER: '公司负责人' } as const

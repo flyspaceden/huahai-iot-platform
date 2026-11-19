@@ -7,6 +7,7 @@ import { alertsApi } from '../alerts/api'
 import PondDetailDrawer from './PondDetailDrawer'
 import QuickRecordDialog, { type QuickKind } from './QuickRecordDialog'
 import ReviewDays from './ReviewDays'
+import '../board.css'
 import './pondBoard.css'
 import { useFarmCompany } from './useFarmCompany'
 
