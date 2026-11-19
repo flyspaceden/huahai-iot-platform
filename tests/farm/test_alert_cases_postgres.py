@@ -182,6 +182,27 @@ def test_list_counts_and_order(database, clients):
     with pytest.raises(FarmError) as bad_status:
         lst(status="whatever")
     assert bad_status.value.status == 422
+    # 游标签名：改动内容、挪到别的筛选或换一个人都失效（409），只能按原样续读
+    import base64
+    import json
+
+    first = lst(status="active", limit=1)["next_cursor"]
+    encoded, signature = first.split(".")
+    raw = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    raw[0] = 0  # 篡改位置
+    forged = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=") + "." + signature
+    unsigned = base64.urlsafe_b64encode(json.dumps(raw[:3]).encode()).decode().rstrip("=")  # 旧版未签名格式
+    for cursor in (forged, unsigned, first + "0"):
+        with pytest.raises(FarmError) as tampered:
+            lst(status="active", limit=1, cursor=cursor)
+        assert tampered.value.code == "CURSOR_INVALID"
+    with pytest.raises(FarmError) as other_filter:
+        lst(status="active", kind="WATER", limit=1, cursor=first)
+    assert other_filter.value.code == "CURSOR_INVALID"
+    with pytest.raises(FarmError) as other_person:
+        svc(database, FARMER, lambda tx: alert_cases.list_alerts(tx, unit_id=u, status="active", cursor=first))
+    assert other_person.value.code == "CURSOR_INVALID"
+    assert lst(status="active", limit=1, cursor=first)["items"][0]["alert_id"] == warn_new
 
 
 def test_claim_then_handle_states(database, clients):

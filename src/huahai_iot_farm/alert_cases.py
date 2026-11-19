@@ -9,8 +9,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import logging
+import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
@@ -19,7 +22,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import alert_settings, device_board
-from .repository import FarmError, fail
+from .repository import FarmError, digest, fail
 
 log = logging.getLogger(__name__)
 
@@ -151,16 +154,40 @@ def _view(row, metrics, now, actor=None):
 # ---------------------------------------------------------------- 列表
 
 
-def _encode_cursor(row):
+# 游标签名：沿用 API 已有的分页签名密钥（install_farm_routes 每个进程随机生成，tx.pagination[0]），不新增配置；
+# 直接调用（测试 / 内部）没有该密钥时用本进程随机密钥。进程重启后旧游标失效，前端按 409 重新读取（与其他分页一致）。
+_PROCESS_CURSOR_KEY = secrets.token_bytes(32)
+
+
+def _cursor_key(tx):
+    pagination = getattr(tx, "pagination", None)
+    return pagination[0] if pagination and pagination[0] else _PROCESS_CURSOR_KEY
+
+
+def _cursor_binding(tx, status, unit_id, kind):
+    """游标只对同一人、同一公司、同一筛选有效；换了筛选或换了人一律失效。"""
+    return digest({"actor": tx.actor, "org": tx.org, "status": status, "unit_id": unit_id, "kind": kind})
+
+
+def _encode_cursor(tx, row, binding):
     rank = 0 if row["severity"] == "CRITICAL" else 1
-    raw = json.dumps([rank, row["opened_at"].isoformat(), str(row["alert_id"])], separators=(",", ":"))
-    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    raw = json.dumps(
+        [rank, row["opened_at"].isoformat(), str(row["alert_id"]), binding], separators=(",", ":")
+    )
+    encoded = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    return encoded + "." + hmac.new(_cursor_key(tx), encoded.encode(), hashlib.sha256).hexdigest()
 
 
-def _decode_cursor(cursor):
+def _decode_cursor(tx, cursor, binding):
     try:
-        rank, opened_at, alert_id = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
-        if rank not in (0, 1):
+        encoded, signature = cursor.split(".")
+        expected = hmac.new(_cursor_key(tx), encoded.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, signature):
+            raise ValueError()
+        rank, opened_at, alert_id, bound = json.loads(
+            base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        )
+        if rank not in (0, 1) or bound != binding:
             raise ValueError()
         return rank, datetime.fromisoformat(opened_at), str(UUID(alert_id))
     except (ValueError, TypeError, KeyError, json.JSONDecodeError):
@@ -195,8 +222,9 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         args,
     )
     where.append(STATUS_SQL[status])
+    binding = _cursor_binding(tx, status, str(unit_id) if unit_id is not None else None, kind)
     if cursor:
-        rank, opened_at, alert_id = _decode_cursor(cursor)
+        rank, opened_at, alert_id = _decode_cursor(tx, cursor, binding)
         where.append(
             f"({SEVERITY_RANK}>%s OR ({SEVERITY_RANK}=%s AND (a.opened_at<%s::timestamptz"
             " OR (a.opened_at=%s::timestamptz AND a.alert_id<%s::uuid))))"
@@ -207,7 +235,7 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         f" ORDER BY {SEVERITY_RANK}, a.opened_at DESC, a.alert_id DESC LIMIT %s",
         [*args, limit + 1],
     )
-    next_cursor = _encode_cursor(rows[limit - 1]) if len(rows) > limit else None
+    next_cursor = _encode_cursor(tx, rows[limit - 1], binding) if len(rows) > limit else None
     metrics, now = alert_settings._metric_lookup(), datetime.now(UTC)
     return {
         "items": [_view(r, metrics, now, tx.actor) for r in rows[:limit]],
