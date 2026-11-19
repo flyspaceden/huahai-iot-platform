@@ -3,7 +3,8 @@ import { Checkbox, EmptyState, ErrorState, Loading, PageHeader, Select, Tabs, To
 import { plainError, pondApi, type PondCard } from './api'
 import FeedReconcile from './FeedReconcile'
 import PondCards, { type PondAlertSummary } from './PondCards'
-import { alertsApi } from '../alerts/api'
+import { ALERTS_CHANGED_EVENT, alertsApi } from '../alerts/api'
+import type { FarmClient } from '../api/farm'
 import PondDetailDrawer from './PondDetailDrawer'
 import QuickRecordDialog, { type QuickKind } from './QuickRecordDialog'
 import ReviewDays from './ReviewDays'
@@ -12,6 +13,31 @@ import './pondBoard.css'
 import { useFarmCompany } from './useFarmCompany'
 
 type Tab = 'ponds' | 'review' | 'feed'
+
+export const POND_ALERT_POLL_MS = 60_000
+/** 每种状态最多读这么多页（每页 200 条）：远超一家公司同时进行中的预警数，只防服务端游标异常时死循环。 */
+const POND_ALERT_MAX_PAGES = 25
+
+/** 进行中 + 处理中的预警按塘汇总（数量、是否有严重）；按游标读完全部页，同一条预警只算一次。 */
+export async function summarizePondAlerts(client: FarmClient, org: string): Promise<PondAlertSummary> {
+  const seen = new Set<string>()
+  const summary: PondAlertSummary = {}
+  for (const status of ['active', 'handling'] as const) {
+    let cursor: string | null = null
+    for (let page = 0; page < POND_ALERT_MAX_PAGES; page += 1) {
+      const result = await alertsApi.list(client, org, { status, limit: 200, cursor })
+      for (const row of result.items) {
+        if (!row.unit_id || seen.has(row.alert_id)) continue
+        seen.add(row.alert_id)
+        const entry = summary[row.unit_id] ?? { count: 0, critical: false }
+        summary[row.unit_id] = { count: entry.count + 1, critical: entry.critical || row.severity === 'CRITICAL' }
+      }
+      if (!result.next_cursor || result.next_cursor === cursor) break
+      cursor = result.next_cursor
+    }
+  }
+  return summary
+}
 
 export default function PondBoardWorkspace({ local = false }: { local?: boolean }) {
   const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
@@ -37,23 +63,38 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   }, [client, org, stationId, mine])
   useEffect(() => { void loadCards() }, [loadCards, refreshKey])
 
-  // 卡片预警红点：进行中 + 处理中（数值还没恢复）的预警，按塘汇总；读不到时不显示，不影响塘卡片。
+  // 卡片预警红点：进行中 + 处理中（数值还没恢复）的预警，按塘汇总；读不到时保留上一次的结果（换公司时清空），不影响塘卡片。
+  // 每种状态按游标读完全部页（上限见 summarizePondAlerts），每 60 秒刷新；标签页隐藏时不读，回到前台、预警页认领/处理后立即刷新。
+  useEffect(() => { setAlerts({}) }, [client, org, canSeeAlerts])
   useEffect(() => {
-    if (!org || !canSeeAlerts) { setAlerts({}); return }
-    let alive = true
-    Promise.all((['active', 'handling'] as const).map(status => alertsApi.list(client, org, { status, limit: 200 })))
-      .then(pages => {
-        if (!alive) return
-        const summary: PondAlertSummary = {}
-        for (const row of pages.flatMap(page => page.items)) {
-          if (!row.unit_id) continue
-          const entry = summary[row.unit_id] ?? { count: 0, critical: false }
-          summary[row.unit_id] = { count: entry.count + 1, critical: entry.critical || row.severity === 'CRITICAL' }
-        }
-        setAlerts(summary)
-      })
-      .catch(() => { if (alive) setAlerts({}) })
-    return () => { alive = false }
+    if (!org || !canSeeAlerts) return
+    let alive = true, busy = false, again = false
+    async function refresh() {
+      if (!alive || document.visibilityState === 'hidden') return
+      if (busy) { again = true; return }
+      busy = true
+      try {
+        const summary = await summarizePondAlerts(client, org)
+        if (alive) setAlerts(summary)
+      } catch {
+        // 读不到时不动红点（可能只是一次网络抖动），下一轮再试
+      } finally {
+        busy = false
+        if (again && alive) { again = false; void refresh() }
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), POND_ALERT_POLL_MS)
+    const onVisible = () => { if (document.visibilityState !== 'hidden') void refresh() }
+    const onChanged = () => void refresh()
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener(ALERTS_CHANGED_EVENT, onChanged)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener(ALERTS_CHANGED_EVENT, onChanged)
+    }
   }, [client, org, canSeeAlerts, refreshKey])
 
   const canRecord = ['production.feed', 'production.mortality', 'production.harvest', 'production.stock'].some(p => permissions.has(p))
