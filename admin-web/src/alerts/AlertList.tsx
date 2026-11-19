@@ -48,9 +48,9 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
       </div>
       <div className="alert-row__actions">
         {/* 每行按钮的读屏名称带上塘和指标，便于区分 */}
-        {row.display_state === 'OPEN'
-          ? <Button variant="primary" loading={claiming} onClick={onClaim} aria-label={`我来处理：${name}`}>我来处理</Button>
-          : <Button onClick={onOpen} aria-label={`查看：${name}`}>查看</Button>}
+        {/* 未认领的也可以先“查看”详情再决定是否认领 */}
+        {row.display_state === 'OPEN' && <Button variant="primary" loading={claiming} onClick={onClaim} aria-label={`我来处理：${name}`}>我来处理</Button>}
+        <Button onClick={onOpen} aria-label={`查看：${name}`}>查看</Button>
       </div>
     </li>
   )

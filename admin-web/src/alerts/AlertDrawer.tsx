@@ -352,14 +352,17 @@ export default function AlertDrawer({ client, org, alert, permissions, onClose, 
                 <h3 className="alert-section__title">{detail.display_state === 'HANDLED' ? '补充处理' : '处理'}</h3>
                 {detail.display_state === 'OPEN' && (
                   <div className="alert-claim">
-                    <p className="alert-muted">还没有人处理。点“我来处理”后，其他人不会再收到重复提醒。</p>
+                    <p className="alert-muted">还没有人处理。点“我来处理”后填写处理措施，其他人不会再收到重复提醒。</p>
                     <Button variant="primary" loading={claiming} onClick={() => void claim()}>我来处理</Button>
                   </div>
                 )}
                 {detail.display_state === 'HANDLED' && (
                   <p className="alert-muted">{detail.handled_by_name || '有人'}已处理（{detail.handled_at ? shortTime(detail.handled_at) : '—'}），数值恢复前继续观察。</p>
                 )}
-                <HandleForm client={client} org={org} detail={detail} canPhoto={permissions.has('photos.submit')} onDone={changed} onConflict={conflicted} />
+                {/* 未认领的预警先只看详情：认领后才出现措施表单 */}
+                {detail.display_state !== 'OPEN' && (
+                  <HandleForm client={client} org={org} detail={detail} canPhoto={permissions.has('photos.submit')} onDone={changed} onConflict={conflicted} />
+                )}
               </section>
             )}
 

@@ -42,7 +42,8 @@
 .alert-row__threshold { flex-basis: 100%; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
 .alert-row__state { display: flex; }
 .alert-row__state > .ds-pill { max-width: 100%; }
-.alert-row__actions { display: flex; justify-content: flex-end; }
+.alert-row__actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+/* 未认领：“我来处理”在上、“查看”在下，两个按钮同宽 */
 .alert-row__actions > .ds-btn { width: 100%; }
 .alert-more { display: flex; justify-content: center; }
 
@@ -152,7 +153,6 @@
 @media (max-width: 1100px) {
   .alert-row { grid-template-columns: minmax(0, 1fr) minmax(0, 13rem); }
   .alert-row__state { justify-content: flex-start; }
-  .alert-row__actions { justify-content: flex-end; }
   .alert-settings { grid-template-columns: minmax(0, 1fr); }
   .alert-settings > .alert-pond-list { display: none; }
   .alert-settings__picker { display: block; }
@@ -164,7 +164,7 @@
   .alerts-page .alert-kpis .ds-kpi { padding: var(--sp-8) var(--sp-12); }
   .alerts-page .alert-kpis .ds-kpi__hint { display: none; }
   .alert-row { grid-template-columns: minmax(0, 1fr); }
-  .alert-row__actions { justify-content: stretch; }
+  .alert-row__actions { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .alert-timeline__item { grid-template-columns: minmax(0, 1fr); }
   .alert-form__actions > .ds-btn, .alert-save > .ds-btn { flex: 1 1 100%; }
   .alert-hero__num { font-size: var(--fs-28); }

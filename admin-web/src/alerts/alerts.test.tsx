@@ -175,6 +175,33 @@ it('设备离线预警只给“设备检修 / 误报 / 其他”三项措施，�
   expect(within(dialog).getByLabelText('同时生成报修工单')).toBeInTheDocument()
 })
 
+it('未认领预警可先查看：抽屉显示建议与时间线，处理区只有“我来处理”，认领后才出现措施表单', async () => {
+  const open = row({ revision: 2 })
+  const claimed = detailOf({ ...open, display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', claimed_by_me: true, revision: 3 })
+  const calls = mockFarm((path, method) => {
+    if (method === 'POST' && path.endsWith('/claim')) return claimed
+    if (path.includes('/alerts?')) return { items: [open], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
+    if (path.endsWith('/alerts/a1')) return detailOf(open, { logs: [log({ log_id: 'o', kind: 'OPENED' })] })
+    return {}
+  })
+  render(<AlertList />)
+  const [item] = await screen.findAllByRole('listitem')
+  // 行内：主按钮“我来处理”旁边有次要按钮“查看”
+  expect(within(item).getByRole('button', { name: /^我来处理：/ })).toBeInTheDocument()
+  fireEvent.click(within(item).getByRole('button', { name: /^查看：/ }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText('开增氧机，暂停投喂，30 分钟后复看读数')).toBeInTheDocument()
+  expect(within(within(dialog).getByRole('list', { name: '处理记录' })).getByText('开始预警')).toBeInTheDocument()
+  // 只看不认领：没有措施表单，也没有发出认领请求
+  expect(within(dialog).queryByRole('group', { name: '处理措施（可多选）' })).not.toBeInTheDocument()
+  expect(within(dialog).queryByRole('button', { name: '已处理' })).not.toBeInTheDocument()
+  expect(calls.some(([path, method]) => method === 'POST' && path.endsWith('/claim'))).toBe(false)
+  fireEvent.click(within(dialog).getByRole('button', { name: '我来处理' }))
+  expect(await within(dialog).findByRole('group', { name: '处理措施（可多选）' })).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: '已处理' })).toBeInTheDocument()
+  expect(calls.find(([path, method]) => method === 'POST' && path.endsWith('/claim'))?.[2]).toMatchObject({ revision: 2 })
+})
+
 it('detail warns about people without any channel and groups notification waves', async () => {
   const open = row({ severity: 'CRITICAL' })
   const notified = (id: string, user: string, channel: string, kind = 'NOTIFIED', purpose = 'OPEN', seq = 0) =>
