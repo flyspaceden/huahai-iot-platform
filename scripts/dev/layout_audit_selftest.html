@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- layout_audit.js 的植入用例：node scripts/dev/layout_audit_matrix.mjs --selftest 逐条核对 data-expect（report = 必须报告，quiet = 不得报告）。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><title>layout_audit 自检</title><style>
+body{margin:0;font:16px sans-serif}
+.box{position:relative;width:300px;margin:8px}
+.scroll{height:60px;overflow:auto}.scroll div{height:30px}
+.ov{height:24px}.ov span{position:absolute;top:0;left:0}
+.lock{height:40px;overflow:hidden}
+.menu{position:absolute;z-index:30;top:24px;left:0;right:0;background:#fff;border:1px solid}
+.modal{position:fixed;top:40px;left:420px;width:300px;height:400px;background:#fff;border:1px solid}
+.modal .clip{height:40px;overflow:hidden}
+</style></head><body>
+<!-- 滚动容器里被滚出可视区的条目与容器外文字：不算重叠 -->
+<div class="box" style="height:100px"><div class="scroll"><div>s1</div><div>s2</div><div data-expect="quiet">scrolled-out</div></div><span style="position:absolute;top:66px;left:0" data-expect="quiet">below-scroll</span></div>
+<!-- 可见文字互相重叠：报告 -->
+<div class="box ov"><span data-expect="report">page-overlap-a</span><span>page-overlap-b</span></div>
+<!-- 关闭的 details / hidden / content-visibility:hidden：不参与 -->
+<details class="box"><summary>closed</summary><div class="ov" style="position:relative"><span data-expect="quiet">closed-a</span><span>closed-b</span></div></details>
+<div class="box ov" hidden><span data-expect="quiet">hidden-a</span><span>hidden-b</span></div>
+<div class="box" style="content-visibility:hidden"><div class="ov" style="position:relative"><span data-expect="quiet">cv-a</span><span>cv-b</span></div></div>
+<!-- 横向溢出：报告；行尾全角闭标点挂出的空白半格：不算 -->
+<div class="box" style="width:100px;white-space:nowrap" data-expect="report">overflowing-latin-text</div>
+<div style="width:105px;font-size:14px;margin:8px" data-expect="quiet">七个汉字七个字）</div>
+<!-- 模态层打开时被锁住的背景容器：不算裁剪 -->
+<div class="box lock" data-expect="quiet"><p>bg-locked-1</p><p>bg-locked-2</p><p>bg-locked-3</p></div>
+<!-- 下拉浮层：盖住下面的文字不算；浮层内部互相重叠要报告 -->
+<div class="box" style="height:120px"><button>trigger</button><div class="menu"><div role="listbox"><div role="option">option-one</div><div class="ov" style="position:relative"><span data-expect="report">option-overlap-a</span><span>option-overlap-b</span></div></div></div><p data-expect="quiet">under-the-menu</p></div>
+<!-- 模态层里面：纵向裁剪无全文要报告，内部互相重叠要报告 -->
+<div class="modal" role="dialog" aria-modal="true"><div class="clip" data-expect="report"><p>modal-clip-1</p><p>modal-clip-2</p><p>modal-clip-3</p></div><div class="ov" style="position:relative"><span data-expect="report">modal-overlap-a</span><span>modal-overlap-b</span></div></div>
+</body></html>

@@ -84,15 +84,32 @@
 
   const POPUP = '[role=listbox],[role=menu],[role=tooltip],[popover]'
   /**
-   * 位于固定/吸顶层（弹层、吸顶表头、提示）里的元素，重叠是设计行为，不算问题。
-   * 绝对定位且有层级的下拉弹出层（含 listbox/menu/tooltip 的浮层，如自定义下拉框的选项面板）同理：它本来就盖在下面的内容上。
+   * 元素所在的固定/吸顶层（弹层、抽屉、吸顶表头、提示）：最近的 fixed / sticky 祖先（含自身），页面正文为 null。
+   * 不同层之间的重叠（如抽屉盖住正文、吸顶表头盖住滚上去的行）是设计行为；同一层内部的重叠照常报告。
    */
-  function inLayer(element) {
+  function layerOf(element) {
+    for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+      const position = getComputedStyle(node).position
+      if (position === 'fixed' || position === 'sticky') return node
+    }
+    return null
+  }
+
+  /**
+   * 元素所在的下拉浮层：绝对定位、有层级、且含 listbox/menu/tooltip 的浮层（如自定义下拉框的选项面板）。
+   * 浮层本来就盖在下面的内容上，所以只放过“浮层内元素 ⟷ 被浮层框盖住的浮层外元素”这一种重叠；浮层内部互相重叠照常报告。
+   */
+  function popupOf(element) {
     for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
       const style = getComputedStyle(node)
-      if (style.position === 'fixed' || style.position === 'sticky') return true
-      if (style.position === 'absolute' && style.zIndex !== 'auto' && (node.matches(POPUP) || node.querySelector(POPUP))) return true
+      if (style.position === 'absolute' && style.zIndex !== 'auto' && (node.matches(POPUP) || node.querySelector(POPUP))) return node
     }
+    return null
+  }
+  function coveredByPopup(a, b) {
+    if (a.popup === b.popup) return false
+    if (a.popup && !a.popup.contains(b.element) && intersects(a.popup.getBoundingClientRect(), b.rect)) return true
+    if (b.popup && !b.popup.contains(a.element) && intersects(b.popup.getBoundingClientRect(), a.rect)) return true
     return false
   }
 
@@ -110,7 +127,10 @@
    */
   function clippedRect(element, rect) {
     let r = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
-    for (let node = element.parentElement; node && node.nodeType === 1; node = node.parentElement) {
+    for (let child = element; child.parentElement && child.parentElement.nodeType === 1; child = child.parentElement) {
+      // 固定定位的层相对视口定位，外面祖先的 overflow 裁剪不到它
+      if (getComputedStyle(child).position === 'fixed') break
+      const node = child.parentElement
       const s = getComputedStyle(node)
       if (s.overflowX === 'visible' && s.overflowY === 'visible') continue
       const b = node.getBoundingClientRect()
@@ -123,22 +143,22 @@
   /**
    * 打开着的模态层（aria-modal 对话框/抽屉，或 showModal() 打开的 <dialog>）。模态层打开时，后面的页面是被遮罩盖住的
    * 惰性背景：为防止背景跟着滚动，外壳会把滚动容器临时设为 overflow:hidden（滚动锁）。这只是“暂时不能滚”，
-   * 内容并没有被截断，关掉模态层就能滚到，所以只在纵向、且该容器不包含模态层本身时，不算“裁剪无全文”。
+   * 内容并没有被截断，关掉模态层就能滚到，所以只对模态层外、纵向被锁的背景容器不算“裁剪无全文”。
    */
-  function openModal(root) {
-    for (const node of root.querySelectorAll('[aria-modal="true"], dialog[open]')) {
-      if (node.tagName === 'DIALOG' && !node.matches(':modal')) continue
-      const rect = node.getBoundingClientRect()
-      if (visible(node, getComputedStyle(node), rect)) return node
-    }
-    return null
+  function openModals(root) {
+    return [...root.querySelectorAll('[aria-modal="true"], dialog[open]')].filter(node =>
+      !(node.tagName === 'DIALOG' && !node.matches(':modal')) && visible(node, getComputedStyle(node), node.getBoundingClientRect()))
   }
-  function scrollLockedBehind(element, modal) {
-    if (!modal || element.scrollWidth > element.clientWidth + 1) return false
-    if (!element.contains(modal)) return true
-    // 模态层写在这个容器里面、但处在固定定位的层里（相对视口定位，不受该容器 overflow 裁剪）：容器本身仍是被锁住的背景
-    for (let node = modal; node && node !== element; node = node.parentElement) if (getComputedStyle(node).position === 'fixed') return true
-    return false
+  /** 被模态层盖住、纵向滚动被锁的背景容器。模态层（及其内部）的元素不在此列：模态层里的裁剪照常报告。 */
+  function scrollLockedBehind(element, modals) {
+    if (!modals.length || element.scrollWidth > element.clientWidth + 1) return false
+    if (modals.some(modal => modal.contains(element))) return false
+    return modals.some(modal => {
+      if (!element.contains(modal)) return true
+      // 模态层写在这个容器里面、但处在固定定位的层里（相对视口定位，不受该容器 overflow 裁剪）：容器本身仍是被锁住的背景
+      for (let node = modal; node && node !== element; node = node.parentElement) if (getComputedStyle(node).position === 'fixed') return true
+      return false
+    })
   }
 
   // 全角标点：Chrome 默认 text-spacing-trim 会让行尾的闭标点（、。，）」…）把空白的后半格“挂”在行框外，
@@ -196,11 +216,11 @@
     const leaves = []
     const withText = elementsWithText(root)
     const seen = new Set()
-    const modal = openModal(root)
+    const modals = openModals(root)
     const record = (element, style) => {
       if (seen.has(element)) return
       seen.add(element)
-      if (CLIPPING.has(style.overflowX) || CLIPPING.has(style.overflowY)) { if (!hasFullText(element) && !scrollLockedBehind(element, modal)) clipped.push({ element }) }
+      if (CLIPPING.has(style.overflowX) || CLIPPING.has(style.overflowY)) { if (!hasFullText(element) && !scrollLockedBehind(element, modals)) clipped.push({ element }) }
       else wide.push({ element })
     }
     const elements = [root, ...root.querySelectorAll('*')]
@@ -210,7 +230,7 @@
       const style = getComputedStyle(element)
       const rect = element.getBoundingClientRect()
       if (!visible(element, style, rect)) continue
-      if ((ownText(element) || CONTROL_TAGS.has(element.tagName)) && !inLayer(element)) { const clip = clippedRect(element, rect); if (clip) leaves.push({ element, rect: clip }) }
+      if ((ownText(element) || CONTROL_TAGS.has(element.tagName)) ) { const clip = clippedRect(element, rect); if (clip) leaves.push({ element, rect: clip, layer: layerOf(element), popup: popupOf(element) }) }
       // 内联元素没有自己的宽度（clientWidth=0），由其块级祖先代为检查
       if (!withText.has(element) || style.display === 'inline' || style.display === 'contents' || NO_OVERFLOW_CHECK.has(element.tagName)) continue
       // 自己能滚动（如表格外框、标签页条）不是问题；它会裁剪内容，所以内部溢出也不会冒到祖先
@@ -251,7 +271,7 @@
       for (let j = i + 1; j < leaves.length && leaves[j].rect.top < a.rect.bottom - 2; j += 1) {
         const b = leaves[j]
         if (a.element.contains(b.element) || b.element.contains(a.element)) continue
-        if (!intersects(a.rect, b.rect)) continue
+        if (a.layer !== b.layer || !intersects(a.rect, b.rect) || coveredByPopup(a, b)) continue
         overlaps.push({ a: selectorOf(a.element), b: selectorOf(b.element), text: `${shortText(a.element)} ⟷ ${shortText(b.element)}` })
         if (overlaps.length >= maxOverlaps) break
       }

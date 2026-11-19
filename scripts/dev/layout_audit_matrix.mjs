@@ -11,6 +11,7 @@
  * 运行：node scripts/dev/layout_audit_matrix.mjs [--only pond,device] [--widths 1920,390] [--json out.json] [--details 60] [--fn main] [--serial]
  * 环境变量：AUDIT_CDP（默认 http://127.0.0.1:9461）、AUDIT_API（默认 http://127.0.0.1:4561）、AUDIT_DEMO（默认 http://127.0.0.1:4562）。
  * 有任何问题时退出码为 1。
+ * 自检：node scripts/dev/layout_audit_matrix.mjs --selftest   # 用 layout_audit_selftest.html 的植入用例核对审计脚本本身
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -110,6 +111,27 @@ async function runPage([name, url, fn], [width, height]) {
 }
 
 await connect()
+if (process.argv.includes('--selftest')) {
+  // 每个 data-expect 元素：report = 必须出现在某条结果里（按文字匹配），quiet = 不得出现
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+  await send('Page.navigate', { url: 'file://' + join(here, 'layout_audit_selftest.html') }, sessionId)
+  await sleep(800)
+  await evaluate(sessionId, `${auditSource}\n;true`)
+  const failures = await evaluate(sessionId, `(() => {
+    const r = layoutAudit()
+    const texts = [...r.overflowing, ...r.clippedNoTitle].map(x => x.text).concat(r.overlaps.map(x => x.text))
+    return [...document.querySelectorAll('[data-expect]')].flatMap(el => {
+      const key = (el.innerText || el.textContent).replace(/\\s+/g, ' ').trim().slice(0, 20)
+      const hit = texts.some(t => t.includes(key))
+      return (el.dataset.expect === 'report') === hit ? [] : [el.dataset.expect + ': ' + key]
+    })
+  })()`)
+  await send('Target.closeTarget', { targetId })
+  console.log(failures.length ? 'selftest FAILED:\n- ' + failures.join('\n- ') : 'selftest ok')
+  socket.close()
+  process.exit(failures.length ? 1 : 0)
+}
 const all = []
 // 每个样张的五个宽度并行跑（--serial 关闭并行）
 for (const page of pages) {
