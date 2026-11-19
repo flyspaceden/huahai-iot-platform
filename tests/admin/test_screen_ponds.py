@@ -884,6 +884,16 @@ def test_device_publication_filters_do_not_leak_other_sensor_of_same_gateway():
     assert result["devices"] == [] and result["module_status"]["metrics"] == "NOT_PUBLISHED"
 
 
+def test_alert_fields_whitelist_keeps_display_state_without_handler_names(monkeypatch):
+    event = {"alert_id": "e", "unit_id": UNIT, "station_id": BASE, "status": "ACTIVE", "severity": "WARNING",
+             "test_only": False, "source_type": "ALERT_ENGINE", "pond_name": "测试1", "location_label": "测试1",
+             "display_state": "CLAIMED", "claimed_by_name": "张三", "handled_by_name": "李四", "note": "x"}
+    monkeypatch.setattr(p.alert_presentation, "present", lambda tx, page: {**page, "items": [event]})
+    item = p._alert_page(Tx(), unit_id=UNIT, station_id=BASE)["items"][0]
+    assert item["display_state"] == "CLAIMED" and item["pond_name"] == "测试1"
+    assert not {"claimed_by_name", "handled_by_name", "note"} & set(item)
+
+
 def test_formal_alert_projection_rejects_test_wrong_pond_and_excludes_technical_fields(monkeypatch):
     tx = Tx()
     event = {

@@ -50,6 +50,11 @@ def test_screen_alert_list_reads_v2(database, clients):  # noqa: F811
     page_value = read(database, screen)
     assert {str(r["alert_id"]) for r in page_value["items"]} == {warn, crit, device}
     assert all(r["kind"] in {"WATER", "DEVICE"} for r in page_value["items"])
+    # 大屏行带塘名、位置标签和与管理端列表同一取值集合的处理状态，不带处理人与备注
+    by_id = {str(r["alert_id"]): r for r in page_value["items"]}
+    assert by_id[warn]["display_state"] == "OPEN" and by_id[device]["display_state"] == "OPEN"
+    assert by_id[warn]["pond_name"] and by_id[warn]["location_label"]
+    assert not {"claimed_by_name", "handled_by_name", "note"} & set(by_id[warn])
 
     # 严重预警（排除当前塘）
     def critical_only(tx):

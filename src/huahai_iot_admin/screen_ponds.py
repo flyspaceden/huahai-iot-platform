@@ -54,6 +54,7 @@ ALERT_FIELDS = (
     "alert_type",
     "kind",
     "handling",
+    "display_state",
     "type_label",
     "metric_code",
     "metric_label",

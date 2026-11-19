@@ -6,7 +6,7 @@
 
 from datetime import UTC, datetime
 
-from . import alert_settings
+from . import alert_cases, alert_settings
 from .repository import fail
 
 DEVICE_TITLE = "设备离线"
@@ -35,6 +35,8 @@ def row_view(row, metrics):
         "severity": row["severity"],
         "status": "ACTIVE" if row["condition"] == "ACTIVE" else row["condition"],
         "handling": row["handling"],
+        # 与管理端预警列表同一取值集合（OPEN/CLAIMED/HANDLED/AUTO_RECOVERED/RECOVERED/CLOSED），不含处理人与备注
+        "display_state": alert_cases.display_state(row),
         "value": alert_settings._num(row["last_value"]),
         "unit": None if device else meta.get("unit"),
         "threshold_text": row["threshold_text"],
