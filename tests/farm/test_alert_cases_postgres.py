@@ -190,6 +190,10 @@ def test_claim_then_handle_states(database, clients):
     got = svc(database, FARMER, lambda tx: alert_cases.claim(tx, a, claim(a, 1)))
     assert got["handling"] == "CLAIMED" and got["display_state"] == "CLAIMED" and got["revision"] == 2
     assert got["claimed_by_name"] == "现场员工"
+    # “是不是我”按当前账号计算：认领人本人为 True，其他人看同一条为 False
+    assert got["claimed_by_me"] is True and got["handled_by_me"] is False
+    seen = svc(database, ADMIN, lambda tx: alert_cases.alert_detail(tx, a))
+    assert seen["claimed_by_me"] is False and seen["handled_by_me"] is False
     done = svc(
         database,
         FARMER,
@@ -198,6 +202,7 @@ def test_claim_then_handle_states(database, clients):
         ),
     )
     assert done["handling"] == "HANDLED" and done["display_state"] == "HANDLED" and done["revision"] == 3
+    assert done["claimed_by_me"] is True and done["handled_by_me"] is True
     assert [(x["kind"], x["actor_name"]) for x in done["logs"]] == [
         ("CLAIMED", "现场员工"),
         ("HANDLED", "现场员工"),
@@ -210,6 +215,9 @@ def test_claim_then_handle_states(database, clients):
     )
     listed = svc(database, ADMIN, lambda tx: alert_cases.list_alerts(tx, status="handling", unit_id=u))
     assert [i["alert_id"] for i in listed["items"]] == [a]
+    assert listed["items"][0]["claimed_by_me"] is False and listed["items"][0]["handled_by_me"] is False
+    mine = svc(database, FARMER, lambda tx: alert_cases.list_alerts(tx, status="handling", unit_id=u))
+    assert mine["items"][0]["claimed_by_me"] is True and mine["items"][0]["handled_by_me"] is True
     # 补充一条备注：不改版本，只加日志
     noted = svc(
         database,
@@ -225,6 +233,7 @@ def test_claim_then_handle_states(database, clients):
     # 别人可以接手处理（夜班）：留下“改由…处理”记录，认领人换成接手的人
     took = svc(database, ADMIN, lambda tx: alert_cases.handle(tx, a, handle_body(3, ["WATER_CHANGE"])))
     assert took["handling"] == "HANDLED" and took["claimed_by_name"] == "公司管理员" and took["revision"] == 4
+    assert took["claimed_by_me"] is True and took["handled_by_me"] is True
     claimed_logs = [x for x in took["logs"] if x["kind"] == "CLAIMED"]
     assert claimed_logs[-1]["note"] == "改由公司管理员处理"
     assert claimed_logs[-1]["payload"] == {"takeover": True, "from": FARMER}
@@ -493,6 +502,10 @@ def test_detail_renders_evaluator_logs_deliveries_and_suggestion(database, clien
         ]
     )
     assert next(x for x in d["deliveries"] if x["channel"] == "SMS")["reason"] == "短信未配置"
+    # 每条发送带 user_id：同名的两个人在页面上也能分开
+    assert sorted((str(x["user_id"]), x["channel"]) for x in d["deliveries"]) == sorted(
+        [(FARMER, "MINIAPP"), (ADMIN, "MINIAPP"), (ADMIN, "WECHAT_OA"), (ADMIN, "SMS")]
+    )
     assert d["no_channel_users"] == ["公司管理员"]
     assert d["last_value"] == "2.6" and d["peak_value"] == "2.4" and d["severity"] == "CRITICAL"
 
