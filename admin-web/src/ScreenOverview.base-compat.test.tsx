@@ -32,7 +32,7 @@ it('retains a previously authorized directory on temporary failure, retries, and
   const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
   try {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
     failure = 'ADMIN_HTTP_504'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
     expect(screen.getByText(/目录更新暂未成功/)).toBeInTheDocument()
@@ -42,7 +42,7 @@ it('retains a previously authorized directory on temporary failure, retries, and
     expect(screen.queryByText(/目录更新暂未成功/)).not.toBeInTheDocument()
     failure = 'ROLE_FORBIDDEN'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
-    expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
 })
@@ -62,7 +62,7 @@ it('automatically recovers an initial timeout without a manual reload', async ()
     expect(screen.getByRole('alert')).toHaveTextContent('服务暂未响应，正在自动重试。')
     available = true
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
   } finally { view.unmount(); vi.useRealTimers() }
 })
 
@@ -73,13 +73,13 @@ it('clears cached authorization when a later 403 follows an earlier 504', async 
   const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
   try {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(screen.getByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
     failure = 'ADMIN_HTTP_504'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
     expect(screen.getByText(/目录更新暂未成功/)).toBeVisible()
     failure = 'ADMIN_HTTP_403'
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(screen.queryByRole('heading', { name: '华海AI农业指挥大屏' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
 })
@@ -114,7 +114,7 @@ it('uses only the intersected authorized page for the platform wallboard', async
     ], total: 1, station_count: 1, test_station_count: 0, field_station_count: 0,
       unknown_station_count: 1, gateway_count: 1, sensor_count: 2 }}))
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
-  expect(await screen.findByRole('heading', { name: '华海AI农业指挥大屏' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('已发布大屏')
   expect(screen.getByRole('navigation', { name: '已发布基地大屏快捷入口' }).querySelector('a')).toHaveAttribute('href', '/screens/base/a')
   await waitFor(() => expect(document.querySelectorAll('.screen-map-marker')).toHaveLength(1))
