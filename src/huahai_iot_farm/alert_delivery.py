@@ -22,6 +22,7 @@ import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from . import alert_cases, alert_settings
@@ -53,6 +54,7 @@ TIMED_PURPOSES = frozenset({"OPEN", "ESCALATE", "REMIND", "MANAGER"})
 TEST_COOLDOWN_SECONDS = 30
 TEST_DAILY_LIMIT = 20
 DISPATCH_ERROR = "发送前出错"
+DISPATCH_BUSY = "数据库繁忙，稍后重试"
 
 
 # ---------------------------------------------------------------- 规划
@@ -520,7 +522,7 @@ def _deliver_one(service, actor, org, row, channels, now):
         prepared = service.run(recipient, org, lambda tx: _reserve(tx, delivery_id, channels, now))
     except Exception as error:
         log.warning("alert delivery %s: prepare failed (%s)", delivery_id, type(error).__name__)
-        _park(service, actor, org, delivery_id, now)
+        _park(service, actor, org, delivery_id, now, count=not _transient(error))
         return "failed"
     if not prepared or prepared["outcome"] != "send":
         return prepared and prepared["outcome"]
@@ -548,8 +550,19 @@ def _deliver_one(service, actor, org, row, channels, now):
     return "sent" if error is None else "failed"
 
 
-def _park(service, actor, org, delivery_id, now):
-    """发送前就出错（什么都没发）：按可重试处理，60 秒后再来；累计 3 次记失败，不让它一直堵在队首。"""
+def _transient(error):
+    """数据库瞬时错误（序列化冲突重试用尽 / 死锁 / 连接断开）：与这条发送本身无关，不计入 3 次。"""
+    if isinstance(error, FarmError):
+        return error.code == "RETRYABLE_UNAVAILABLE"
+    return isinstance(
+        error,
+        (psycopg.OperationalError, psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected),
+    )
+
+
+def _park(service, actor, org, delivery_id, now, *, count=True):
+    """发送前就出错（什么都没发）：按可重试处理，60 秒后再来，不让它一直堵在队首。
+    count=True（这条自己的问题）累计 3 次记失败；数据库瞬时错误 count=False，只推后、不计次数。"""
 
     def apply(tx):
         d = tx.one(
@@ -569,6 +582,9 @@ def _park(service, actor, org, delivery_id, now):
                 next_attempt_at=None,
             )
             _write_log(tx, d, "NOTIFY_FAILED", now, UNKNOWN_RESULT)
+        elif d["status"] == "PENDING" and not count:
+            _set(tx, delivery_id, now, reason=DISPATCH_BUSY, reason_code="DISPATCH_BUSY",
+                 next_attempt_at=now + RETRY_AFTER)
         elif d["status"] == "PENDING":
             attempts = d["attempts"] + 1
             if attempts >= MAX_ATTEMPTS:

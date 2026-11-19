@@ -715,6 +715,33 @@ def test_poison_row_is_parked_and_others_continue(database, clients, service, mo
     assert [p["user_id"] for k, _, p in logs(a, {"NOTIFY_FAILED"})] == [r1]
 
 
+def test_transient_database_error_does_not_use_up_attempts(database, clients, service, monkeypatch):  # noqa: F811
+    """暂存（发送前）遇数据库瞬时错误：只推后 60 秒，不计入 3 次；之后正常发出。"""
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u, severity="WARNING")
+    channels = {"MINIAPP": Fake("MINIAPP")}
+    plan(database, T0, channels)
+    real, busy = alert_delivery._access, {"left": 4}
+
+    def contended(tx, alert):
+        if str(tx.actor) == r1 and busy["left"]:
+            busy["left"] -= 1
+            raise FarmError("RETRYABLE_UNAVAILABLE", "并发写入繁忙，请使用原命令重试", 503)
+        return real(tx, alert)
+
+    monkeypatch.setattr(alert_delivery, "_access", contended)
+    for step in range(4):  # 连续 4 轮都撞上瞬时错误：超过 3 次也不判失败
+        dispatch(service, T0 + timedelta(seconds=61 * step), channels)
+        row = next(r for r in deliveries(a) if r["user_id"] == r1)
+        assert (row["status"], row["attempts"], row["reason"]) == ("PENDING", 0, "数据库繁忙，稍后重试")
+        assert row["next_attempt_at"] == T0 + timedelta(seconds=61 * step + 60)
+    dispatch(service, T0 + timedelta(seconds=61 * 4), channels)
+    row = next(r for r in deliveries(a) if r["user_id"] == r1)
+    assert (row["status"], row["attempts"]) == ("SENT", 1)
+    assert not logs(a, {"NOTIFY_FAILED"})
+
+
 def test_dispatch_sends_critical_before_warning(database, clients, service):  # noqa: F811
     dispatch(service, T0 + timedelta(hours=6), fakes())  # 先清掉库里其他用例留下的待发
     u = unit(clients)
