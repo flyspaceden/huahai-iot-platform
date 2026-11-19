@@ -101,8 +101,8 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
       <div className="user-menu">
         <span className="user-name" title={user.displayName}>{user.displayName}</span>
         {online && <PhoneChange />}
-        {online && <button type="button" className="text-button" onClick={() => setPasswordOpen(true)}>修改密码</button>}
-        <button type="button" className="text-button" onClick={() => { void onLogout().catch(reason => onNotice?.(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</button>
+        {online && <Button variant="text" type="button" onClick={() => setPasswordOpen(true)}>修改密码</Button>}
+        <Button variant="text" type="button" onClick={() => { void onLogout().catch(reason => onNotice?.(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</Button>
       </div>
     </header>
     <PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} />

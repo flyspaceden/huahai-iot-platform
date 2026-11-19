@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { farmError, type FarmClient } from './api/farm'
+import { Button } from './design'
 
 export function useQualityRead<T>(client: FarmClient, path: string | null, validate: (value: T) => boolean, preserveDataOnReload = false) {
   const [revision, setRevision] = useState(0)
@@ -21,5 +22,5 @@ export function useQualityRead<T>(client: FarmClient, path: string | null, valid
   return { ...(state.client === client && state.path === path && state.validate === validate ? state : { path, data: null, error: '', loading: Boolean(path), denied: false }), reload }
 }
 export function QualityReadStatus({ loading, error, reload }: { loading: boolean; error: string; reload: () => void }) {
-  return <>{loading && <p role="status">正在读取…</p>}{error && <div role="alert" className="quality-warning">{error}<div className="quality-actions"><button type="button" className="secondary" onClick={reload}>重新读取</button></div></div>}</>
+  return <>{loading && <p role="status">正在读取…</p>}{error && <div role="alert" className="quality-warning">{error}<div className="quality-actions"><Button type="button" onClick={reload}>重新读取</Button></div></div>}</>
 }
