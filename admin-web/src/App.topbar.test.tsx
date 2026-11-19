@@ -242,6 +242,32 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
     expect(adminApi.read.mock.calls.filter(([path]) => String(path).startsWith('/ponds?'))).toHaveLength(3)
   })
 
+  it('多公司账号：探测只看当前页面在其公司有权限的基地，不会把用户带到显示“无权限”的基地', async () => {
+    const routesWithGateways = [...routes, { path: '/api/iot/admin/v1/gateways', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' }]
+    const member: AuthenticatedUser = { userId: 'm', displayName: '两家公司成员', roles: ['ORG_ADMIN'], functionAccess: {
+      surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read', ...routes.map(r => r.permission_code)], route_permissions: routesWithGateways,
+      organization_permissions: [
+        { organization_id: orgA, surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read', ...routes.map(r => r.permission_code)], version: 1, is_company_permission_owner: false },
+        // 乙公司：能读网关（塘），但没有检测档案页面的权限
+        { organization_id: orgB, surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read'], version: 1, is_company_permission_owner: false },
+      ] } }
+    const sA2 = '10000000-0000-4000-8000-0000000000a2'
+    window.history.replaceState(null, '', '/?workspace=inspections')
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '乙公司有塘基地', 2), station(sA2, orgA, '甲公司有塘基地', 0)]))
+    adminApi.read.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/ponds?')) return {}
+      const id = new URLSearchParams(path.split('?')[1]).get('station_id')
+      return { station_id: id, items: id === sP || id === sA2 ? [pond(id!)] : [], has_more: false, read_only: true }
+    })
+    adminApi.restoreSession.mockResolvedValue(member)
+    render(<App />)
+    await screen.findByRole('heading', { name: '检测档案' })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sA2))
+    expect(adminApi.read.mock.calls.some(([path]) => String(path).includes(sP))).toBe(false)
+    expect(screen.getByRole('heading', { name: '检测档案' })).toBeInTheDocument()
+    expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
+  })
+
   it('所有候选都读不到（无权限）时退回原规则，不阻塞页面', async () => {
     adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '有塘基地', 0)]))
     adminApi.read.mockImplementation(async (path: string) => { if (path.startsWith('/ponds?')) throw Object.assign(new Error('FORBIDDEN'), { status: 403 }); return {} })

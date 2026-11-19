@@ -449,7 +449,13 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     if (!probing) return
     if (!showStationScope) { setProbing(false); return }
     let alive = true
-    void stationWithPonds(data.stations, selectedStation, probeOperation!, path => adminApi.read(path), user.userId ?? user.displayName).then(id => {
+    const probePath = ({ gateways: '/gateways', sensors: '/sensors', telemetry: '/telemetry/latest' } as const)[probeOperation!]
+    const eligible = (station: Station) => {
+      if (platformAdmin) return true
+      const company = companyFunctionAccess(inheritedAccess, station.organizationId)
+      return adminPageAllowed(page, company) && operationAllowed(company, probePath)
+    }
+    void stationWithPonds(data.stations, selectedStation, probeOperation!, path => adminApi.read(path), user.userId ?? user.displayName, eligible).then(id => {
       if (!alive) return
       const next = id ? data.stations.find(station => station.id === id) : undefined
       // 用户在探测期间自己选过基地（地址栏已有 station_id）时不改

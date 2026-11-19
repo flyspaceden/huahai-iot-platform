@@ -69,13 +69,15 @@ export function resetPondProbe() { probe = null }
 /**
  * 落地时（地址栏没有基地、也没有上次选择）找一个“在用且当前账号至少有一口可访问的塘”的基地：
  * 先看按原规则选出的默认基地，再依次看其他在用基地（有设备的在前），最多 10 个，找到即停。
- * 本会话只探测一次（同一账号、同一批基地复用结果）；不阻塞首屏，调用方拿到结果后再决定是否切换。
+ * 候选只取 eligible 通过的基地（当前页面与探测操作在该基地所属公司有权限）。
+ * 本会话只探测一次（同一账号、同一批候选复用结果）；不阻塞首屏，调用方拿到结果后再决定是否切换。
  * 某个基地读失败（无权限、网络）只跳过它；都找不到时返回 null，退回原规则。
  */
-export function stationWithPonds(stations: readonly Station[], first: Station | undefined, operation: PondProbeOperation, read: (path: string) => Promise<unknown>, account = ''): Promise<string | null> {
-  const active = stations.filter(station => station.id && station.status === 'ACTIVE')
+export function stationWithPonds(stations: readonly Station[], first: Station | undefined, operation: PondProbeOperation, read: (path: string) => Promise<unknown>, account = '', eligible: (station: Station) => boolean = () => true): Promise<string | null> {
+  // 候选只保留“当前页面在该基地所属公司有权限、且该公司允许探测操作”的在用基地，不会把用户带到显示“无权限”的基地
+  const active = stations.filter(station => station.id && station.status === 'ACTIVE' && eligible(station))
   const devices = (station: Station) => (station.gatewayCount ?? 0) > 0 || (station.sensorCount ?? 0) > 0
-  const ordered = [...(first?.id && first.status === 'ACTIVE' ? [first] : []), ...active.filter(devices), ...active.filter(station => !devices(station))]
+  const ordered = [...(first?.id && first.status === 'ACTIVE' && eligible(first) ? [first] : []), ...active.filter(devices), ...active.filter(station => !devices(station))]
     .filter((station, index, list) => list.findIndex(other => other.id === station.id) === index).slice(0, 10)
   const key = account + '|' + operation + '|' + ordered.map(station => station.id).join(',')
   if (probe?.key === key) return probe.result
