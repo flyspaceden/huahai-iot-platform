@@ -112,7 +112,7 @@ function ReviewerSettings({ client, company, userId, allowed, directoryVersion =
   if (!access && !dirty && !uncertain && !busy) return null
   const listed = members?.filter(member => (member.status === 'ACTIVE' || original.includes(member.user_id)) && (!search || member.display_name.includes(search))) ?? []
   return <section className="farm-section" aria-label="公司复核负责人" style={{ flex: '1 1 360px', margin: 0 }}>
-    {!access && <div className="farm-actions"><p role="status">当前没有负责人设置权限，原内容已保留。</p><button type="button" disabled={busy || checking} onClick={() => { void guard.restore() }}>{checking ? '正在读取权限…' : '重新读取负责人权限'}</button></div>}{guard.accessError && <p role="alert" className="form-error">{guard.accessError}</p>}
+    {!access && <div className="farm-actions"><p role="status">当前没有负责人设置权限，原内容已保留。</p><Button type="button" disabled={busy || checking} onClick={() => { void guard.restore() }}>{checking ? '正在读取权限…' : '重新读取负责人权限'}</Button></div>}{guard.accessError && <p role="alert" className="form-error">{guard.accessError}</p>}
     {loading && <p role="status">正在读取复核负责人…</p>}{error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status">{notice}</p>}
     <form onSubmit={event => { void save(event) }}><fieldset className="farm-scope-tree" disabled={loading || busy || uncertain || !access || checking || !members}><legend>复核负责人 · 已选 {selected.length} 人</legend>
       <label className="farm-search">查找成员<input type="search" aria-label="查找复核负责人" value={search} onChange={event => setSearch(event.target.value)} /></label>
@@ -171,7 +171,7 @@ function DirectorySettings({ client, company, userId, allowed, onSaved, onPendin
   function discard() { if (busy || uncertain || checking) return; setEnabled(current?.public_join_enabled ?? false); setSummary(current?.public_summary ?? ''); pending.current = null; setError(''); setNotice('') }
   if (!access && !dirty && !uncertain && !busy) return null
   return <section className="farm-section" aria-label="公司公开申请设置" style={{ flex: '1 1 360px', margin: 0 }}>
-    {!access && <div className="farm-actions"><p role="status">当前没有公开申请设置权限，原内容已保留。</p><button type="button" disabled={busy || checking} onClick={() => { void guard.restore() }}>{checking ? '正在读取权限…' : '重新读取公开设置权限'}</button></div>}{guard.accessError && <p role="alert" className="form-error">{guard.accessError}</p>}
+    {!access && <div className="farm-actions"><p role="status">当前没有公开申请设置权限，原内容已保留。</p><Button type="button" disabled={busy || checking} onClick={() => { void guard.restore() }}>{checking ? '正在读取权限…' : '重新读取公开设置权限'}</Button></div>}{guard.accessError && <p role="alert" className="form-error">{guard.accessError}</p>}
     {loading && <p role="status">正在读取公开申请设置…</p>}{error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status">{notice}</p>}
     <form onSubmit={event => { void save(event) }}><fieldset className="farm-form-grid" disabled={loading || busy || uncertain || conflict || !access || checking || !current}><legend>公开申请</legend>
       <label className="farm-scope-choice"><input type="checkbox" checked={enabled} onChange={event => { setEnabled(event.target.checked); setNotice('') }} /><span>公开公司并接受加入申请</span></label>
