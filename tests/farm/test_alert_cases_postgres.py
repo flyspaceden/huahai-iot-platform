@@ -674,6 +674,29 @@ def test_device_handle_creates_work_order(collection_scene):
     )
 
 
+def test_pond_member_device_handle_files_work_order(collection_scene):
+    """没有 collection.read 的塘成员：处理自己塘里的设备离线预警时也能同时报修（按塘范围）。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    org, ua, peer = c.s.ids["org"], c.s.ids["ua"], c.s.ids["peer"]
+    c.deploy(gateway, ua)
+    c.sql(
+        """INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by)
+        SELECT %s,membership_id,%s,%s FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s""",
+        (org, ua, c.s.ids["user"], org, peer),
+    )
+    alert = make_alert(
+        ua, org=org, kind="DEVICE", gateway_id=gateway, threshold="超过 30 分钟没有数据", last=None, peak=None,
+        conn=c.s.owner,
+    )
+    done = c.run(
+        lambda tx: alert_cases.handle(tx, alert, handle_body(1, ["DEVICE_REPAIR"], create_work_order=True)), peer
+    )
+    assert done["work_order"]["created"] is True
+    orders = c.run(lambda tx: device_board.list_orders(tx, device_id=gateway), peer)["items"]
+    assert [str(o["order_id"]) for o in orders] == [done["work_order"]["work_order_id"]]
+
+
 def test_http_routes_roundtrip_and_replay(clients):
     farmer, admin = clients["farmer"], clients["admin"]
     u = unit(clients)
@@ -787,7 +810,8 @@ def test_note_whitespace_and_photo_other_unit(database, clients, monkeypatch):
     assert ok["handling"] == "HANDLED"
 
 
-def test_farmer_device_handle_without_work_order_permission(database, clients):
+def test_device_handle_with_missing_gateway_says_device_missing(database, clients):
+    """网关已不存在 / 已解绑：处理照常成功，报修跳过的原因说“设备不存在”，不再说“无权限”。"""
     u = unit(clients)
     gateway = str(uuid4())
     a = make_alert(
@@ -798,5 +822,36 @@ def test_farmer_device_handle_without_work_order_permission(database, clients):
         FARMER,
         lambda tx: alert_cases.handle(tx, a, handle_body(1, ["DEVICE_REPAIR"], create_work_order=True)),
     )
+    assert done["handling"] == "HANDLED"
+    assert done["work_order"] == {"created": False, "reason": "设备不存在或已解绑，未生成报修单"}
+
+
+def test_device_handle_without_any_device_permission_says_no_permission(database, clients):
+    u = unit(clients)
+    a = make_alert(
+        u, kind="DEVICE", gateway_id=str(uuid4()), threshold="超过 30 分钟没有数据", last=None, peak=None
+    )
+    with owner() as c:  # 收回农户的读数权限（既不是设备负责人，也不能按塘报修）
+        c.execute(
+            """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by)
+            SELECT %s,membership_id,'iot.telemetry.read',false,%s FROM farm.company_memberships
+            WHERE organization_id=%s AND user_id=%s
+            ON CONFLICT(membership_id,permission_code) DO UPDATE SET allowed=false""",
+            (I["organization_id"], ADMIN, I["organization_id"], FARMER),
+        )
+    try:
+        done = svc(
+            database,
+            FARMER,
+            lambda tx: alert_cases.handle(tx, a, handle_body(1, ["DEVICE_REPAIR"], create_work_order=True)),
+        )
+    finally:
+        with owner() as c:
+            c.execute(
+                "DELETE FROM farm.member_permission_overrides WHERE organization_id=%s AND permission_code="
+                "'iot.telemetry.read' AND membership_id IN (SELECT membership_id FROM farm.company_memberships"
+                " WHERE organization_id=%s AND user_id=%s)",
+                (I["organization_id"], I["organization_id"], FARMER),
+            )
     assert done["handling"] == "HANDLED"
     assert done["work_order"] == {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}

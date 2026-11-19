@@ -774,6 +774,8 @@ class WorkOrderCreate(Command):
     device_id: UUID
     title: str = Field(min_length=1, max_length=100)
     detail: str | None = Field(default=None, max_length=2000)
+    # 可选：现场照片（先按普通照片上传并归到设备所在塘，再把 photo_id 带过来）
+    photo_ids: list[UUID] = Field(default_factory=list, max_length=6)
 
 
 class WorkOrderUpdate(Command):

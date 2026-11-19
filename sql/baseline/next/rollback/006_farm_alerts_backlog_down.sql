@@ -1,5 +1,7 @@
 -- 回退 006：删除新增的函数 / 触发器 / 列（不动预警数据）。回退前先把 API 与 worker 切回不依赖 006 的 release。
 BEGIN;
+-- 报修照片列：回退会丢掉报修单上关联的照片编号（照片本身不删）
+ALTER TABLE farm.device_work_orders DROP COLUMN IF EXISTS photo_ids;
 -- 恢复 005 的运行任务公司范围函数体（逐字取自 005）
 CREATE OR REPLACE FUNCTION farm.runtime_task_scopes(p_task text,p_after_company uuid DEFAULT NULL,
  p_after_station uuid DEFAULT NULL,p_limit integer DEFAULT 32)

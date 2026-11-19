@@ -1148,14 +1148,15 @@ RETURNING *""",
         return run(request, organization_id, lambda tx: alert_delivery.my_channels(tx, service.alert_channels))
 
     @router.get(ORG_PATH + "/device-board")
-    def device_board_list(request: Request, organization_id: UUID):
-        return run(request, organization_id, device_board.devices)
+    def device_board_list(request: Request, organization_id: UUID, unit_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: device_board.devices(tx, unit_id=unit_id))
 
     @router.get(ORG_PATH + "/device-work-orders")
     def device_work_orders(request: Request, organization_id: UUID,
                            status: Literal["ACTIVE", "OPEN", "IN_PROGRESS", "DONE"] | None = None,
-                           device_id: UUID | None = None):
-        return run(request, organization_id, lambda tx: device_board.list_orders(tx, status=status, device_id=device_id))
+                           device_id: UUID | None = None, unit_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: device_board.list_orders(
+            tx, status=status, device_id=device_id, unit_id=unit_id))
 
     @router.post(ORG_PATH + "/device-work-orders")
     def device_work_order_create(request: Request, organization_id: UUID, body: m.WorkOrderCreate):

@@ -102,4 +102,10 @@ BEGIN
 END $$;
 ALTER FUNCTION farm.runtime_task_scopes(text,uuid,uuid,integer) OWNER TO huahai_owner;
 
+-- 4) 报修单可带现场照片（小程序按塘报修：可选填说明与照片）。只加可空列，旧客户端不受影响。
+ALTER TABLE farm.device_work_orders ADD COLUMN IF NOT EXISTS photo_ids uuid[];
+ALTER TABLE farm.device_work_orders DROP CONSTRAINT IF EXISTS device_work_orders_photo_ids_check;
+ALTER TABLE farm.device_work_orders ADD CONSTRAINT device_work_orders_photo_ids_check
+    CHECK (photo_ids IS NULL OR cardinality(photo_ids) BETWEEN 1 AND 6);
+
 COMMIT;

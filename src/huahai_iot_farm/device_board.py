@@ -1,6 +1,11 @@
 """设备系统重做：一张设备清单（盒子+探头）、系统算出的数据状态、报修工单。
 
 建在已上线的采集设备数据之上（盒子所在塘、探头所在盒子），不另建并行台账。
+
+两种看法：
+- 设备负责人（collection.read）：全公司设备清单、全部报修单（后台设备中心）。
+- 普通成员（iot.telemetry.read，按塘范围）：只看装在自己可见塘里的设备，只能给这些设备报修，
+  只看这些塘的报修单（小程序“我的塘 / 设备”）。开始维修 / 完成仍需 collection.deploy。
 """
 
 from __future__ import annotations
@@ -10,7 +15,14 @@ from datetime import UTC, datetime, timedelta
 
 from . import collection_repository as collection_repo
 from . import collection_service as collection
+from . import pond_map_service as collection_identity
 from .repository import FarmError, fail
+
+COMPANY_VIEW = "collection.read"
+POND_VIEW = "iot.telemetry.read"  # 能看这口塘数据的人，就能看塘里的设备并报修
+DEVICE_NOT_FOUND = "设备不存在或已不在本公司"
+DEVICE_NOT_INSTALLED = "设备还没有装到塘里，请联系设备负责人报修"
+POND_ONLY = "只能给自己可见的塘里的设备报修"
 
 DELAYED_AFTER = timedelta(minutes=30)
 OFFLINE_AFTER = timedelta(hours=6)
@@ -70,11 +82,57 @@ def _sensor_name(tx, row, models):
     )
 
 
-def devices(tx, *, now=None):
-    tx.require("collection.read")
+def _company_wide(tx):
+    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。"""
+    permissions = tx.permissions()
+    if COMPANY_VIEW in permissions:
+        return True
+    tx.require(POND_VIEW)
+    return False
+
+
+def _pond_equipment(tx, kind):
+    """按塘范围：只要当前装在本人可见塘里的盒子 / 探头（范围由采集归属与 tx.resource 判定）。"""
+    collection_identity.member(tx)
+    if kind == "GATEWAY":
+        ids = tx.all(
+            "SELECT (e.value->>'gateway_id')::uuid AS equipment_id"
+            " FROM farm.collection_gateway_catalog() e(value) ORDER BY 1"
+        )
+        scope = collection_repo.gateway_scope
+    else:
+        ids = tx.all(
+            "SELECT physical_asset_id AS equipment_id FROM farm.physical_sensor_assets"
+            " WHERE organization_id=%s ORDER BY 1",
+            (tx.org,),
+        )
+        scope = collection_repo.sensor_scope
+    rows = []
+    for row in ids:
+        identifier = row["equipment_id"]
+        if not collection_repo.can_scope(lambda identifier=identifier: scope(tx, identifier)):
+            continue
+        item = collection._equipment_row(tx, kind, identifier)
+        if (item.get("current_deployment") or {}).get("unit_id"):
+            rows.append(item)
+    return rows
+
+
+def devices(tx, *, now=None, unit_id=None):
+    company_wide = _company_wide(tx)
     now = now or datetime.now(UTC)
-    gateways = collection.equipment(tx, "GATEWAY")["items"]
-    sensors = collection.equipment(tx, "SENSOR")["items"]
+    if unit_id is not None:
+        tx.resource("unit", unit_id)
+    if company_wide:
+        gateways = collection.equipment(tx, "GATEWAY")["items"]
+        sensors = collection.equipment(tx, "SENSOR")["items"]
+    else:
+        gateways, sensors = _pond_equipment(tx, "GATEWAY"), _pond_equipment(tx, "SENSOR")
+    if unit_id is not None:
+        def here(row):
+            return str((row.get("current_deployment") or {}).get("unit_id")) == str(unit_id)
+
+        gateways, sensors = [g for g in gateways if here(g)], [x for x in sensors if here(x)]
     ids = list({row["gateway_id"] for row in gateways + sensors})
     last = {
         str(r["gateway_id"]): r
@@ -111,59 +169,127 @@ def devices(tx, *, now=None):
             "data_status_label": STATUS_LABELS[status],
             "needs_review": (row.get("discrepancy") or {}).get("state") == "NEEDS_REVIEW",
             "open_orders": orders.get(row["equipment_id"], 0),
-            "can_move": row["kind"] == "GATEWAY" and "DEPLOY" in (row.get("allowed_actions") or []),
-            # 换塘时原样带回，服务端据此拒绝基于过期信息的操作。
-            "expected": row.get("expected"),
+            "can_move": company_wide and row["kind"] == "GATEWAY" and "DEPLOY" in (row.get("allowed_actions") or []),
+            # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
+            "expected": row.get("expected") if company_wide else None,
+            "can_report": company_wide or installed,
         })
     items.sort(key=lambda i: (
         STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"], i["name"] or "",
     ))
     summary = {key: sum(1 for i in items if i["data_status"] == key) for key in STATUS_LABELS}
     summary["open_orders"] = sum(i["open_orders"] for i in items)
-    return {"items": items, "summary": summary, "status_labels": STATUS_LABELS}
+    return {
+        "items": items,
+        "summary": summary,
+        "status_labels": STATUS_LABELS,
+        "scope": "COMPANY" if company_wide else "PONDS",
+    }
 
 
 def _order_view(row):
     return {
         **row,
+        "photo_ids": [str(p) for p in (row.get("photo_ids") or [])],
         "status_label": {"OPEN": "待处理", "IN_PROGRESS": "维修中", "DONE": "已完成"}[row["status"]],
         "resolution_label": RESOLUTION_LABELS.get(row["resolution"]) if row.get("resolution") else None,
     }
 
 
-def _device_unit(tx, kind, device_id):
-    """报修时确认设备属于本公司且当前账号可见，并带出所在塘。"""
-    row = collection.gateway_detail(tx, device_id) if kind == "GATEWAY" else collection.sensor_detail(tx, device_id)
-    deployment = row.get("current_deployment") or {}
-    return row, deployment.get("unit_id")
+def _ensure_exists(tx, kind, device_id):
+    """设备是否属于本公司（不看范围）：不存在 / 已解绑 与“没有权限”分开报。"""
+    if kind == "GATEWAY":
+        found = tx.one("SELECT farm.collection_gateway_evidence(%s) AS value", (device_id,))["value"]
+    else:
+        found = tx.one(
+            "SELECT 1 AS x FROM farm.physical_sensor_assets"
+            " WHERE organization_id=%s AND physical_asset_id=%s",
+            (tx.org, device_id),
+        )
+    if not found:
+        fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
 
 
-def list_orders(tx, *, status=None, device_id=None):
-    tx.require("collection.read")
-    clauses, params = ["organization_id=%s"], [tx.org]
+def _device_unit(tx, kind, device_id, *, company_wide=True):
+    """报修时确认设备属于本公司且当前账号可见，并带出所在塘。
+    按塘范围的成员：设备必须当前装在他可见的塘里。"""
+    _ensure_exists(tx, kind, device_id)
+    if company_wide:
+        row = (
+            collection.gateway_detail(tx, device_id) if kind == "GATEWAY" else collection.sensor_detail(tx, device_id)
+        )
+        return (row.get("current_deployment") or {}).get("unit_id")
+    collection_identity.member(tx)
+    scope = collection_repo.gateway_scope if kind == "GATEWAY" else collection_repo.sensor_scope
+    if not collection_repo.can_scope(lambda: scope(tx, device_id)):
+        fail("SCOPE_FORBIDDEN", POND_ONLY, 403)
+    row = collection._equipment_row(tx, kind, device_id)
+    unit_id = (row.get("current_deployment") or {}).get("unit_id")
+    if not unit_id:
+        fail("DEVICE_NOT_INSTALLED", DEVICE_NOT_INSTALLED, 409)
+    tx.resource("unit", unit_id)
+    return unit_id
+
+
+def photos_for_unit(tx, photo_ids, unit_id, purpose):
+    """凭证照片：去重；必须可见、未作废、且归在同一口塘（没有塘时只能用同样没归塘的照片）。"""
+    seen = list(dict.fromkeys(str(p) for p in photo_ids))
+    for photo_id in seen:
+        try:
+            photo = tx.photo(photo_id)
+        except FarmError as error:
+            if error.status in {403, 404}:
+                fail("PHOTO_INVALID", "照片不存在或当前账号不能查看", 422)
+            raise
+        photo_unit = photo.get("unit_id")
+        if unit_id is not None and photo_unit is None:
+            # 没有归到塘的照片证明不了是这口塘拍的（两端上传凭证照片时都带了塘）
+            fail("PHOTO_INVALID", f"照片没有归到这口塘，不能作为{purpose}", 422)
+        if photo_unit is not None and str(photo_unit) != str(unit_id):
+            fail("PHOTO_INVALID", f"照片属于其他塘，不能作为{purpose}", 422)
+        if photo.get("operation") == "VOID":
+            fail("PHOTO_INVALID", f"照片已作废，不能作为{purpose}", 422)
+    return seen
+
+
+def list_orders(tx, *, status=None, device_id=None, unit_id=None):
+    company_wide = _company_wide(tx)
+    clauses, params = ["o.organization_id=%s"], [tx.org]
+    if not company_wide:
+        # 按塘范围：只看自己可见塘里的报修单
+        scope, scope_params = tx.scope_sql("unit", "u")
+        clauses.append(f"u.unit_id IS NOT NULL AND ({scope})")
+        params += scope_params
     if status == "ACTIVE":
-        clauses.append("status<>'DONE'")
+        clauses.append("o.status<>'DONE'")
     elif status:
-        clauses.append("status=%s")
+        clauses.append("o.status=%s")
         params.append(status)
     if device_id:
-        clauses.append("device_id=%s")
+        clauses.append("o.device_id=%s")
         params.append(device_id)
+    if unit_id:
+        tx.resource("unit", unit_id)
+        clauses.append("o.unit_id=%s")
+        params.append(unit_id)
     rows = tx.all(
-        "SELECT * FROM farm.device_work_orders WHERE " + " AND ".join(clauses)
-        + " ORDER BY (status='DONE'),created_at DESC LIMIT 200",
+        "SELECT o.* FROM farm.device_work_orders o LEFT JOIN farm.production_units u"
+        " ON u.organization_id=o.organization_id AND u.unit_id=o.unit_id WHERE " + " AND ".join(clauses)
+        + " ORDER BY (o.status='DONE'),o.created_at DESC LIMIT 200",
         params,
     )
-    return {"items": [_order_view(r) for r in rows]}
+    return {"items": [_order_view(r) for r in rows], "scope": "COMPANY" if company_wide else "PONDS"}
 
 
-def create_order_row(tx, device_kind, device_id, title, detail):
-    """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。"""
-    tx.require("collection.read")
-    _device, unit_id = _device_unit(tx, device_kind, device_id)
+def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
+    """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。
+    设备负责人可给全公司设备报修；普通成员只能给装在自己可见塘里的设备报修。"""
+    company_wide = _company_wide(tx)
+    unit_id = _device_unit(tx, device_kind, device_id, company_wide=company_wide)
+    photos = photos_for_unit(tx, photo_ids, unit_id, "报修照片") if photo_ids else []
     row = tx.insert("device_work_orders", {
         "organization_id": tx.org, "device_kind": device_kind, "device_id": device_id,
-        "unit_id": unit_id, "title": title, "detail": detail,
+        "unit_id": unit_id, "title": title, "detail": detail, "photo_ids": photos or None,
         "created_by": tx.actor, "updated_by": tx.actor,
     })
     return _order_view(row)
@@ -172,7 +298,9 @@ def create_order_row(tx, device_kind, device_id, title, detail):
 def create_order(tx, body):
     return tx.command(
         "device-work-orders", body,
-        lambda: create_order_row(tx, body.device_kind, body.device_id, body.title, body.detail),
+        lambda: create_order_row(
+            tx, body.device_kind, body.device_id, body.title, body.detail, body.photo_ids
+        ),
     )
 
 

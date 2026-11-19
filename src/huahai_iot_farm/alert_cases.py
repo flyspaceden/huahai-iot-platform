@@ -154,8 +154,9 @@ def _view(row, metrics, now, actor=None):
 # ---------------------------------------------------------------- 列表
 
 
-# 游标签名：沿用 API 已有的分页签名密钥（install_farm_routes 每个进程随机生成，tx.pagination[0]），不新增配置；
-# 直接调用（测试 / 内部）没有该密钥时用本进程随机密钥。进程重启后旧游标失效，前端按 409 重新读取（与其他分页一致）。
+# 游标签名：沿用 API 已有的分页签名密钥（install_farm_routes 每个进程随机生成，tx.pagination[0]），
+# 不新增配置；直接调用（测试 / 内部）没有该密钥时用本进程随机密钥。
+# 进程重启后旧游标失效，前端按 409 重新读取（与其他分页一致）。
 _PROCESS_CURSOR_KEY = secrets.token_bytes(32)
 
 
@@ -434,35 +435,24 @@ def _now(tx):
 
 
 def _photos(tx, photo_ids, unit_id):
-    seen = list(dict.fromkeys(str(p) for p in photo_ids))
-    for photo_id in seen:
-        try:
-            photo = tx.photo(photo_id)
-        except FarmError as error:
-            if error.status in {403, 404}:
-                fail("PHOTO_INVALID", "照片不存在或当前账号不能查看", 422)
-            raise
-        photo_unit = photo.get("unit_id")
-        if unit_id is not None and photo_unit is None:
-            # 没有归到塘的照片证明不了是这口塘拍的（两端上传处理照片时都带了塘）
-            fail("PHOTO_INVALID", "照片没有归到这口塘，不能作为这条预警的处理凭证", 422)
-        if photo_unit is not None and str(photo_unit) != str(unit_id):
-            fail("PHOTO_INVALID", "照片属于其他塘，不能作为这条预警的处理凭证", 422)
-        if photo.get("operation") == "VOID":
-            fail("PHOTO_INVALID", "照片已作废，不能作为处理凭证", 422)
-    return seen
+    return device_board.photos_for_unit(tx, photo_ids, unit_id, "这条预警的处理凭证")
 
 
 # 设备离线预警不能选水质措施（开增氧机、换水等）
 DEVICE_MEASURES = frozenset({"DEVICE_REPAIR", "FALSE_ALARM", "OTHER"})
 NO_WORK_ORDER = {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
+# 报修失败的原因按真实情况说：设备不存在 / 没装到塘里，不能一律说“无权限”。
+WORK_ORDER_SKIPPED = {
+    "DEVICE_NOT_FOUND": "设备不存在或已解绑，未生成报修单",
+    "DEVICE_NOT_INSTALLED": "设备未绑定到塘，未生成报修单，请联系设备负责人",
+}
 
 
 def _repair_order(tx, row, measures, note):
     """设备预警处理时同时报修，与处理在同一事务；没有报修权限时跳过（处理本身照常成功）。"""
     if row["kind"] != "DEVICE" or row["gateway_id"] is None or "DEVICE_REPAIR" not in measures:
         fail("VALIDATION_FAILED", "只有选择“设备检修”的设备预警才能同时生成报修工单", 422)
-    if "collection.read" not in tx.permissions():
+    if not {device_board.COMPANY_VIEW, device_board.POND_VIEW} & tx.permissions():
         return dict(NO_WORK_ORDER)
     existing = tx.one(
         """SELECT order_id FROM farm.device_work_orders
@@ -478,6 +468,8 @@ def _repair_order(tx, row, measures, note):
             tx, "GATEWAY", row["gateway_id"], f"预警报修：{name}设备离线"[:100], note
         )
     except FarmError as error:
+        if error.code in WORK_ORDER_SKIPPED:
+            return {"created": False, "reason": WORK_ORDER_SKIPPED[error.code]}
         if error.status in {403, 404}:
             return dict(NO_WORK_ORDER)
         raise

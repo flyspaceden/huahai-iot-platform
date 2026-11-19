@@ -97,3 +97,113 @@ def test_board_sensor_registered_without_name_shows_readable_label(collection_sc
     sensor = str(c.register(name=None)["physical_asset_id"])
     shown = row(board(c), sensor)["name"]
     assert shown == "探头 · 地址1" and "probe-" not in shown
+
+
+def _scope_peer_to(c, unit_id):
+    """把 peer（FARMER，按塘范围，没有 collection.read）授权到一口塘。"""
+    c.sql(
+        """INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by)
+        SELECT %s,membership_id,%s,%s FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s""",
+        (c.s.ids["org"], unit_id, c.s.ids["user"], c.s.ids["org"], c.s.ids["peer"]),
+    )
+    return c.s.ids["peer"]
+
+
+def report(c, gateway, user=None, **kw):
+    return c.run(lambda tx: device_board.create_order(tx, m.WorkOrderCreate(
+        client_command_id=uuid4(), device_kind="GATEWAY", device_id=gateway, title="盒子不亮灯", **kw)), user)
+
+
+def test_pond_member_sees_and_reports_only_devices_in_own_ponds(collection_scene):
+    """小程序按塘报修：普通成员（无 collection.read）只看 / 只报修装在自己可见塘里的设备，只看这些塘的报修单。"""
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    mine, other = c.gateways[0], c.gateways[1]
+    c.deploy(mine, ua)
+    c.deploy(other, ub)
+    peer = _scope_peer_to(c, ua)
+    assert "collection.read" not in c.run(lambda tx: tx.permissions(), peer)
+    shown = c.run(lambda tx: device_board.devices(tx), peer)
+    assert shown["scope"] == "PONDS"
+    assert {i["device_id"] for i in shown["items"] if i["kind"] == "GATEWAY"} == {str(mine)}
+    gateway = row(shown, mine)
+    assert gateway["can_move"] is False and gateway["expected"] is None and gateway["can_report"] is True
+    assert str(gateway["unit_id"]) == ua
+    assert row(c.run(lambda tx: device_board.devices(tx, unit_id=ua), peer), mine)
+    with pytest.raises(FarmError) as hidden_pond:
+        c.run(lambda tx: device_board.devices(tx, unit_id=ub), peer)
+    assert hidden_pond.value.status == 404
+    # 设备负责人照常看全公司，筛一口塘只看这口塘
+    assert board(c)["scope"] == "COMPANY"
+    assert {i["device_id"] for i in board(c, unit_id=ub)["items"] if i["kind"] == "GATEWAY"} == {str(other)}
+    created = report(c, mine, peer, detail="一直红灯")
+    assert created["status"] == "OPEN" and str(created["unit_id"]) == ua and created["photo_ids"] == []
+    with pytest.raises(FarmError) as not_mine:
+        report(c, other, peer)
+    assert (not_mine.value.status, not_mine.value.code) == (403, "SCOPE_FORBIDDEN")
+    assert not_mine.value.message == "只能给自己可见的塘里的设备报修"
+    with pytest.raises(FarmError) as ghost:
+        report(c, uuid4(), peer)
+    assert (ghost.value.status, ghost.value.code) == (404, "DEVICE_NOT_FOUND")
+    admin_order = report(c, other)
+    seen = c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE"), peer)
+    assert seen["scope"] == "PONDS"
+    ids = {str(o["order_id"]) for o in seen["items"]}
+    assert str(created["order_id"]) in ids and str(admin_order["order_id"]) not in ids
+    assert {str(o["order_id"]) for o in c.run(lambda tx: device_board.list_orders(tx, unit_id=ua), peer)["items"]} == {
+        str(created["order_id"])
+    }
+    # 开始维修 / 完成仍只给设备负责人
+    with pytest.raises(FarmError) as no_deploy:
+        c.run(lambda tx: device_board.update_order(tx, created["order_id"], m.WorkOrderUpdate(
+            client_command_id=uuid4(), expected_version=1, action="START")), peer)
+    assert no_deploy.value.status == 403
+
+
+def test_pond_member_without_telemetry_permission_cannot_see_devices(collection_scene):
+    c = collection_scene
+    c.deploy(c.gateways[0], c.s.ids["ua"])
+    peer = _scope_peer_to(c, c.s.ids["ua"])
+    c.sql(
+        """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by)
+        SELECT %s,membership_id,'iot.telemetry.read',false,%s FROM farm.company_memberships
+        WHERE organization_id=%s AND user_id=%s""",
+        (c.s.ids["org"], c.s.ids["user"], c.s.ids["org"], peer),
+    )
+    for call in (lambda tx: device_board.devices(tx), lambda tx: device_board.list_orders(tx)):
+        with pytest.raises(FarmError) as denied:
+            c.run(call, peer)
+        assert denied.value.status == 403
+
+
+def test_device_not_installed_is_reported_as_such(collection_scene):
+    """盒子存在但没装到塘：给设备负责人照常报修；按塘范围的成员看不到它，报修时得到权限说明而不是“不存在”。"""
+    c = collection_scene
+    loose = c.gateways[0]
+    created = report(c, loose)
+    assert created["unit_id"] is None
+    peer = _scope_peer_to(c, c.s.ids["ua"])
+    with pytest.raises(FarmError) as hidden:
+        report(c, loose, peer)
+    assert hidden.value.code in {"SCOPE_FORBIDDEN", "DEVICE_NOT_INSTALLED"}
+
+
+def test_work_order_photos_must_belong_to_the_device_pond(collection_scene, monkeypatch):
+    from huahai_iot_farm.repository import Tx
+
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway, c.s.ids["ua"])
+    photo = uuid4()
+    for unit, ok in ((c.s.ids["ub"], False), (None, False), (c.s.ids["ua"], True)):
+        monkeypatch.setattr(Tx, "photo", lambda self, photo_id=None, record_id=None, unit=unit: {"unit_id": unit})
+        if ok:
+            created = report(c, gateway, photo_ids=[photo, photo])
+            assert created["photo_ids"] == [str(photo)]
+        else:
+            with pytest.raises(FarmError) as bad:
+                report(c, gateway, photo_ids=[photo])
+            assert bad.value.code == "PHOTO_INVALID"
+    with pytest.raises(ValueError):
+        m.WorkOrderCreate(client_command_id=uuid4(), device_kind="GATEWAY", device_id=gateway, title="x",
+                          photo_ids=[uuid4() for _ in range(7)])
