@@ -1,5 +1,5 @@
-// 仅本机开发样张使用（pond-local.html / device-local.html 加 ?mock=1）：
-// 不连真实业务服务，用超长中文名称的假数据渲染塘总览与设备中心，供人工检查和 scripts/dev/layout_audit.js 版面审计。
+// 仅本机开发样张使用（pond-local.html / device-local.html / people-local.html 加 ?mock=1）：
+// 不连真实业务服务，用超长中文名称的假数据渲染塘总览、设备中心与人员页，供人工检查和 scripts/dev/layout_audit.js 版面审计。
 // 不进入生产构建（这两个本地入口本身也不在构建入口里）。
 
 import { alertRoute } from './alertsMock'
@@ -77,7 +77,23 @@ const workOrders = [
   { order_id: 'o-2', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '天线松动', detail: null, status: 'IN_PROGRESS', status_label: '维修中', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 30), closed_at: null, version: 2 },
 ]
 
-const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed', 'production.mortality', 'production.harvest', 'production.stock', 'records.review', 'records.correct', 'inventory.read', 'collection.read', 'collection.deploy', 'members.permission_manage']
+const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed', 'production.mortality', 'production.harvest', 'production.stock', 'records.review', 'records.correct', 'inventory.read', 'collection.read', 'collection.deploy', 'members.permission_manage', 'members.join_review', 'members.update']
+
+// 人员页（people-local.html）：超长姓名、备注，含停用成员、公司负责人与“可能是同一个人”提示
+const LONG_PERSON = '欧阳慕容雪（东区高位池夜班值守负责人，兼三号育苗车间水质巡检）'
+const member = (n: number, over: Record<string, unknown> = {}) => ({
+  membership_id: `m-${n}`, user_id: `user-${n}`, display_name: n === 1 ? LONG_PERSON : `成员${n}`, applicant_name: null, contact_phone: `138${String(10000000 + n * 7919).slice(0, 8)}`,
+  role_code: (['FARMER', 'MANAGER', 'PHOTO_MANAGER', 'COMPANY_ADMIN'] as const)[n % 4], status: 'ACTIVE', scope_mode: n % 3 ? 'SCOPED' : 'ALL_COMPANY', version: 1,
+  identity_kind: n % 2 ? 'APP_SEPARATE' : 'IAM_SEPARATE', admin_user_id: null, is_company_permission_owner: n === 2, farm_access_summary: { active_scope_count: n % 5 }, ...over,
+})
+const members = [
+  member(1), member(2, { display_name: '李华（公司负责人，长期驻场）' }), member(3, { status: 'SUSPENDED' }),
+  member(4, { display_name: LONG_PERSON, identity_kind: 'IAM_SEPARATE', contact_phone: null }), member(5), member(6, { contact_phone: '13800000006' }), member(7, { contact_phone: '138-0000-0006' }),
+]
+const joinRequests = [
+  { request_id: 'jr-1', user_id: 'user-21', display_name: null, applicant_name: LONG_PERSON, contact_phone: '13912345678', note: '我是东区新来的夜班养殖员，主管让我在小程序里申请加入，负责三号、四号高位池的投喂和巡塘记录', status: 'PENDING', version: 1, created_at: iso(90) },
+  { request_id: 'jr-2', user_id: 'user-22', display_name: '王师傅', applicant_name: null, contact_phone: null, note: null, status: 'PENDING', version: 1, created_at: iso(60 * 26) },
+]
 
 function route(method: string, path: string): unknown {
   if (path === '/auth/local-session' || path === '/auth/company-context') return { access_token: 'mock-token', expires_in: 3600 }
@@ -92,6 +108,9 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
   if (rest === '/device-board') return deviceBoard
+  if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
+  if (/^\/members\/[^/]+\/scopes$/.test(rest)) return { items: [{ unit_id: 'u-1' }, { unit_id: 'u-3' }] }
+  if (rest.startsWith('/join-requests')) return method === 'GET' ? { items: joinRequests } : { ok: true }
   if (rest.startsWith('/device-work-orders')) return method === 'GET' ? { items: workOrders } : workOrders[0]
   // 塘卡片预警红点与塘详情“提醒”页签：借用预警样张数据
   const alert = alertRoute(method, rest)

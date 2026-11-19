@@ -1,0 +1,417 @@
+/*
+ * 版面审计矩阵的页内状态脚本（由 layout_audit_matrix.mjs 注入，依赖已注入的 layoutAudit）。
+ * window.__runStates(name) 依次进入该样张的各个状态（页签、抽屉、对话框、手机导航……），每个状态跑一次
+ * layoutAudit，返回 [{ label, n, detail }]。n = overflowing + clippedNoTitle + overlaps + pageScrollX。
+ */
+(function () {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+  if (!document.getElementById('audit-no-anim')) {
+    // 关掉动画/过渡：抽屉滑入的中间帧会被误报为溢出
+    const style = document.createElement('style')
+    style.id = 'audit-no-anim'
+    style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}'
+    document.head.append(style)
+  }
+  const text = el => (el.textContent || '').replace(/\s+/g, ' ').trim()
+  const matches = (el, match) => {
+    const t = text(el), a = el.getAttribute('aria-label') || ''
+    return typeof match === 'string' ? t === match || a === match : match.test(t) || match.test(a)
+  }
+  const visibleEl = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const find = (match, root = document, sel = 'button, [role=tab], a') => [...root.querySelectorAll(sel)].find(el => visibleEl(el) && matches(el, match))
+  const findAll = (match, root = document, sel = 'button, [role=tab], a') => [...root.querySelectorAll(sel)].filter(el => visibleEl(el) && matches(el, match))
+  async function waitFor(fn, timeout = 4000) {
+    const end = Date.now() + timeout
+    for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) return null; await sleep(80) }
+  }
+  async function click(match, root, wait = 500) {
+    const el = typeof match === 'object' && match && match.nodeType === 1 ? match : await waitFor(() => find(match, root))
+    if (!el) throw new Error('找不到按钮：' + match)
+    el.click()
+    await sleep(wait)
+    return el
+  }
+  function setVal(input, value) {
+    const proto = input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, value)
+    input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+  }
+  const overlay = () => [...document.querySelectorAll('[role=dialog], [role=alertdialog], dialog[open]')].filter(visibleEl).pop()
+  async function closeOverlay() {
+    for (let i = 0; i < 3; i += 1) {
+      const d = overlay()
+      if (!d) return
+      const close = d.querySelector('.ds-overlay__close') || [...d.querySelectorAll('button')].find(b => /^(关闭|取消|返回)/.test(b.getAttribute('aria-label') || text(b)))
+      if (close) close.click()
+      else { d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); d.dispatchEvent(new Event('cancel')) }
+      await sleep(300)
+    }
+  }
+
+  const short = s => String(s).replace(/^.*?((?:\S+ > ){0,2}\S+)$/, '$1')
+  function audit(label) {
+    const r = window.layoutAudit()
+    const n = r.overflowing.length + r.clippedNoTitle.length + r.overlaps.length + (r.pageScrollX ? 1 : 0)
+    const detail = n ? {
+      o: r.overflowing.slice(0, 4).map(x => short(x.selector) + ' | ' + x.text.slice(0, 40)),
+      c: r.clippedNoTitle.slice(0, 4).map(x => short(x.selector) + ' | ' + x.text.slice(0, 40)),
+      v: r.overlaps.slice(0, 4).map(x => short(x.a) + ' ⟷ ' + short(x.b) + ' | ' + x.text.slice(0, 60)),
+      counts: [r.overflowing.length, r.clippedNoTitle.length, r.overlaps.length], x: r.pageScrollX,
+    } : undefined
+    return { label, n, detail }
+  }
+
+  /** 每个标签页依次点开并审计（只点当前可见的、未禁用的页签）。 */
+  async function eachTab(out, prefix, root = document, wait = 600) {
+    const tabs = [...root.querySelectorAll('[role=tab]')].filter(t => visibleEl(t) && !t.disabled && t.getAttribute('aria-disabled') !== 'true')
+    const names = tabs.map(text)
+    for (const name of names) {
+      const tab = [...root.querySelectorAll('[role=tab]')].find(t => visibleEl(t) && text(t) === name)
+      if (!tab) continue
+      tab.click(); await sleep(wait)
+      out.push(audit(prefix + '页签:' + name))
+    }
+    return names
+  }
+
+  /** 后台外壳：手机宽度打开导航抽屉，桌面宽度切换侧栏固定/收起。 */
+  async function shell(out) {
+    const trigger = document.querySelector('.admin-nav-mobile-trigger')
+    if (trigger && getComputedStyle(trigger).display !== 'none') {
+      trigger.click(); await sleep(400); out.push(audit('手机导航打开'))
+      document.querySelector('.admin-nav-scrim')?.click(); await sleep(300)
+      return
+    }
+    const toggle = document.querySelector('.admin-nav-toggle')
+    if (toggle && getComputedStyle(toggle).display !== 'none') {
+      toggle.click(); await sleep(400); out.push(audit('侧栏切换1'))
+      toggle.click(); await sleep(400); out.push(audit('侧栏切换2'))
+    }
+  }
+
+  /** 在弹层里审计，并把其中的页签也逐个点开。 */
+  async function overlayStates(out, label, opener, wait = 700) {
+    try { await opener() } catch (error) { out.push({ label: label + '（打不开：' + error.message + '）', n: 1 }); return }
+    await sleep(wait)
+    const d = overlay()
+    if (!d) { out.push({ label: label + '（没有弹层）', n: 1 }); return }
+    d.querySelectorAll('details').forEach(x => { x.open = true })
+    await sleep(150)
+    out.push(audit(label))
+    if (d.querySelector('[role=tab]')) await eachTab(out, label + ' ', d)
+    await closeOverlay()
+  }
+
+  const h = { sleep, find, findAll, click, setVal, waitFor, audit, eachTab, shell, overlay, closeOverlay, overlayStates, text, visibleEl }
+  window.__auditHelpers = h
+  const states = window.__states = window.__states || {}
+
+  states.main = async () => {
+    const out = []
+    document.querySelectorAll('details').forEach(x => { x.open = false })
+    out.push(audit('页面'))
+    if (document.querySelector('details')) {
+      document.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(200)
+      out.push(audit('展开全部 details'))
+      document.querySelectorAll('details').forEach(x => { x.open = false })
+    }
+    await eachTab(out, '')
+    await shell(out)
+    return out
+  }
+
+  /** 点开第一个匹配的按钮：出现弹层就审计弹层（含页签）后关闭，否则审计页面。 */
+  async function tryOpen(out, label, match, root = document, wait = 700) {
+    const el = await waitFor(() => find(match, root), 2500)
+    if (!el) { out.push({ label: label + '（找不到 ' + match + '）', n: 1 }); return false }
+    el.click(); await sleep(wait)
+    const d = overlay()
+    if (d) {
+      d.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(150)
+      out.push(audit(label))
+      if (d.querySelector('[role=tab]')) await eachTab(out, label + ' ', d)
+      await closeOverlay()
+    } else out.push(audit(label))
+    return true
+  }
+  h.tryOpen = tryOpen
+
+  async function pickOption(select, index = 1, wait = 900) {
+    if (!select || select.options.length <= index) return false
+    setVal(select, select.options[index].value); await sleep(wait)
+    return true
+  }
+  const selectByLabel = label => [...document.querySelectorAll('select')].find(s => visibleEl(s) && (s.getAttribute('aria-label') === label || (s.labels && s.labels[0] && text(s.labels[0]).startsWith(label))))
+
+  states.design = async () => {
+    const out = [audit('页面')]
+    for (const name of ['加载中', '空', '出错', '有数据']) { await click(name, document, 300); out.push(audit('表格:' + name)) }
+    await tryOpen(out, '对话框', '恢复默认值（全部指标）')
+    const row = document.querySelector('.ds-table tbody tr')
+    if (row) { row.click(); await sleep(600); out.push(audit('抽屉')); await closeOverlay() }
+    await click('保存提醒设置', document, 1600); out.push(audit('提示条'))
+    return out
+  }
+
+  states.shell = async () => {
+    const out = [audit('登录')]
+    await click('继续验证', document, 600); out.push(audit('验证码'))
+    const input = await waitFor(() => document.querySelector('input[inputmode=numeric]'))
+    setVal(input, '123456'); await sleep(100)
+    await click('验证并进入', document, 1800)
+    await waitFor(() => document.querySelector('nav button'), 6000)
+    out.push(audit('运营总览'))
+    await shell(out)
+    // 演示模式完整后台：逐个导航入口
+    const entries = [...document.querySelectorAll('nav button')].map(b => b.getAttribute('aria-label') || text(b)).filter(Boolean)
+    const mobile = () => { const t = document.querySelector('.admin-nav-mobile-trigger'); return t && getComputedStyle(t).display !== 'none' ? t : null }
+    for (const name of entries) {
+      const trigger = mobile(); if (trigger) { trigger.click(); await sleep(300) }
+      const b = [...document.querySelectorAll('nav button')].find(x => (x.getAttribute('aria-label') || text(x)) === name)
+      if (!b) continue
+      b.click(); await sleep(1300)
+      if (mobile()) document.querySelector('.admin-nav-scrim')?.click(), await sleep(200)
+      out.push(audit('演示页:' + name))
+    }
+    return out
+  }
+
+  states.pond = async () => {
+    const out = []
+    await waitFor(() => document.querySelector('.board-pond__open'), 5000)
+    await eachTab(out, '', document.querySelector('main'))
+    await click('塘', document.querySelector('main'), 400)
+    await overlayStates(out, '塘详情抽屉', async () => document.querySelector('.board-pond__open').click())
+    document.querySelector('.board-pond__open').click(); await sleep(600)
+    await tryOpen(out, '转塘对话框', '转塘', overlay())
+    await closeOverlay()
+    for (const name of ['喂料', '死鱼', '捕捞', '放苗', '已在养，期初建账']) await tryOpen(out, name + '对话框', name, document.querySelector('main'))
+    await shell(out)
+    return out
+  }
+
+  states.device = async () => {
+    const out = []
+    const main = document.querySelector('main')
+    await waitFor(() => find('报修', main), 5000)
+    await eachTab(out, '', main)
+    await click(/^设备/, main, 400)
+    const check = document.querySelector('.ds-check input')
+    if (check) { check.click(); await sleep(400); out.push(audit('只看有问题')); check.click(); await sleep(300) }
+    await tryOpen(out, '报修对话框', '报修', main)
+    await tryOpen(out, '换塘对话框', '换塘', main)
+    await click(/^维修单/, main, 500)
+    await tryOpen(out, '完成维修对话框', '完成维修', main)
+    await shell(out)
+    return out
+  }
+
+  states.people = async () => {
+    const out = []
+    const main = document.querySelector('main')
+    await waitFor(() => find('改职责和塘', main), 5000)
+    out.push(audit('成员与申请'))
+    const search = main.querySelector('input[type=search]')
+    if (search) { setVal(search, '没有这个人'); await sleep(300); out.push(audit('搜索无结果')); setVal(search, ''); await sleep(300) }
+    await tryOpen(out, '通过申请对话框', '通过', main)
+    await tryOpen(out, '不通过对话框', '不通过', main)
+    await tryOpen(out, '改职责和塘对话框', '改职责和塘', main, 1000)
+    await click('停用', main, 900); out.push(audit('停用后提示'))
+    await shell(out)
+    return out
+  }
+
+  states.organizations = async () => {
+    const out = [audit('列表')]
+    await click('新建公司', document, 400); out.push(audit('新建公司表单'))
+    const more = document.querySelector('.org-more')
+    if (more) { more.open = true; await sleep(200); more.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(200); out.push(audit('更多展开')) }
+    await shell(out)
+    return out
+  }
+
+  states.permissions = async () => {
+    const out = []
+    await waitFor(() => find('加入申请'), 5000)
+    await click('加入申请', document, 700); out.push(audit('加入申请'))
+    await tryOpen(out, '处理申请', '处理申请')
+    const status = selectByLabel('申请状态') || [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'PROCESSED'))
+    if (status) { setVal(status, 'PROCESSED'); await sleep(700); out.push(audit('处理记录')); if (find('查看记录')) await tryOpen(out, '记录对话框', '查看记录'); setVal(status, 'PENDING'); await sleep(500) }
+    await click('公司成员与工作范围', document, 800); out.push(audit('公司成员'))
+    await click('后台账号与高级授权', document, 800); out.push(audit('后台账号-未选公司'))
+    const org = selectByLabel('权限所属公司'); if (org && await pickOption(org, 1, 900)) out.push(audit('后台账号-已选公司'))
+    if (find('查看功能权限')) await tryOpen(out, '功能权限对话框', '查看功能权限', document, 900)
+    if (find('公司最高负责人')) { await click('公司最高负责人', document, 600); out.push(audit('公司最高负责人')) }
+    await shell(out)
+    return out
+  }
+
+  states.identity = async () => {
+    const out = [audit('列表')]
+    await click('新增用户', document, 500); out.push(audit('新增用户-手机号'))
+    const radios = [...document.querySelectorAll('input[type=radio]')].filter(visibleEl)
+    if (radios[1]) { radios[1].click(); await sleep(300); out.push(audit('新增用户-密码')) }
+    if (find('收起新增用户')) await click('收起新增用户', document, 300)
+    const edit = findAll('查看与维护')[0]
+    if (edit) {
+      edit.click(); await sleep(900)
+      out.push(audit('维护面板'))
+      for (const name of ['新增角色授权', '撤销既有角色']) if (find(name)) { await click(name, document, 400); out.push(audit('维护:' + name)) }
+      await closeOverlay(); if (find('关闭编辑')) await click('关闭编辑', document, 300)
+    }
+    await shell(out)
+    return out
+  }
+
+  states.alertList = async () => {
+    const out = []
+    const main = document.querySelector('main')
+    await waitFor(() => find(/^我来处理：/, main), 5000)
+    for (const name of ['进行中', '处理中', '已结束']) { await click(name, main, 600); out.push(audit('列表:' + name)) }
+    if (find('加载更多', main)) { await click('加载更多', main, 600); out.push(audit('加载更多')) }
+    await click('处理中', main, 600)
+    if (find(/^查看：/, main)) {
+      await click(/^查看：/, main, 700); out.push(audit('抽屉-已认领'))
+      const d = overlay()
+      if (d) {
+        findAll('查看明细', d).forEach(b => b.click()); await sleep(200)
+        const handled = find('已处理', d); if (handled) { handled.click(); await sleep(400); out.push(audit('抽屉-处理表单')) }
+        await closeOverlay()
+      }
+    }
+    await click('进行中', main, 600)
+    const rows = [...main.querySelectorAll('.alert-row')]
+    const dev = rows.find(r => r.textContent.includes('设备离线')) || rows[0]
+    if (dev && find(/^我来处理：/, dev)) {
+      await click(/^我来处理：/, dev, 800); out.push(audit('抽屉-设备'))
+      const d = overlay(); const handled = d && find('已处理', d)
+      if (handled) { handled.click(); await sleep(300); out.push(audit('抽屉-校验提示')) }
+      await closeOverlay()
+    }
+    await shell(out)
+    return out
+  }
+
+  states.alertSettings = async () => {
+    const out = []
+    await waitFor(() => find('保存提醒项'), 5000)
+    out.push(audit('提醒设置'))
+    const picker = document.querySelector('.alert-settings__picker select')
+    if (picker && visibleEl(picker)) { await pickOption(picker, 1, 700) } else { const items = [...document.querySelectorAll('.alert-pond-list__item')]; if (items[1]) { items[1].click(); await sleep(700) } }
+    out.push(audit('第二口塘'))
+    const level = document.querySelector('fieldset.alert-level')
+    if (level) { const inputs = level.querySelectorAll('input'); if (inputs[2]) { setVal(inputs[2], '9'); await sleep(80); await click('保存提醒项', document, 400); out.push(audit('校验提示')) } }
+    await click('发送测试提醒', document, 700); out.push(audit('测试结果'))
+    await tryOpen(out, '公司默认值对话框', '公司默认值')
+    await shell(out)
+    return out
+  }
+
+  states.farm = async () => {
+    const out = []
+    // 本机切换身份进入公司
+    if (!document.querySelector('select[aria-label="生产管理功能"]')) {
+      const sw = await waitFor(() => find('切换身份'), 5000)
+      if (sw) { sw.click(); await sleep(1200) }
+      const org = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'org-mock-1'))
+      if (org) { setVal(org, 'org-mock-1'); await sleep(1500) }
+    }
+    const fn = await waitFor(() => document.querySelector('select[aria-label="生产管理功能"]'), 5000)
+    if (!fn) return [{ label: 'farm 未进入公司', n: 1 }]
+    const names = [...fn.options].map(o => [o.value, text(o)])
+    for (const [value, name] of names) {
+      const sel = document.querySelector('select[aria-label="生产管理功能"]')
+      setVal(sel, value); await sleep(1100)
+      const ws = document.querySelector('.farm-workspace') || document
+      ws.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(250)
+      out.push(audit('功能:' + name))
+      // 每个功能里打开前几个不同的操作弹层
+      const buttons = [...ws.querySelectorAll('.farm-actions button')].filter(b => !b.disabled && visibleEl(b))
+      const seen = new Set()
+      for (const b of buttons) {
+        const t = text(b); if (seen.has(t) || seen.size >= 4) continue; seen.add(t)
+        b.click(); await sleep(600)
+        const d = overlay()
+        if (d) { d.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(150); out.push(audit('功能:' + name + ' > ' + t)); await closeOverlay() }
+      }
+    }
+    return out
+  }
+
+  states.gateway = async () => {
+    const out = []
+    const pond = selectByLabel('当前塘口')
+    if (pond) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
+    document.querySelectorAll('main details').forEach(x => { x.open = false })
+    out.push(audit('页面'))
+    // 需要先选盒子才显示内容的页面（采集配置、采集程序升级等）
+    const box = [...document.querySelectorAll('main select')].find(s => visibleEl(s) && !s.value && s.labels && s.labels[0] && /盒子|网关/.test(text(s.labels[0])))
+    if (box && await pickOption(box, 1, 1200)) out.push(audit('已选盒子'))
+    if (document.querySelector('main details')) { document.querySelectorAll('main details').forEach(x => { x.open = true }); await sleep(200); out.push(audit('展开全部 details')); document.querySelectorAll('main details').forEach(x => { x.open = false }) }
+    await eachTab(out, '', document.querySelector('main') || document)
+    for (const name of ['新建基地', '新建网关', '编辑', '状态与高级维护', '查看需修正字段', '点击选择所属基地']) if (find(name, document.querySelector('main') || document)) await tryOpen(out, '打开:' + name, name, document.querySelector('main') || document)
+    await shell(out)
+    return out
+  }
+
+  states.governance = async () => {
+    const out = []
+    await sleep(300)
+    out.push(audit('页面'))
+    await eachTab(out, '')
+    for (const name of ['查看申请', '查看与处理', '依据协议新增指标', '修改指标', '停用指标', '查看变更', '历史查询']) if (find(name)) await tryOpen(out, '打开:' + name, name)
+    const firstRowButton = document.querySelector('.ds-table tbody button, table tbody button')
+    if (firstRowButton) { const label = text(firstRowButton).slice(0, 20); firstRowButton.click(); await sleep(700); const d = overlay(); out.push(audit('行按钮:' + label)); if (d) await closeOverlay() }
+    if (find('下一页')) { await click('下一页', document, 400); out.push(audit('下一页')) }
+    return out
+  }
+
+  states.system = async () => {
+    const out = [audit('页面')]
+    if (find('查看告警')) await tryOpen(out, '告警详情', '查看告警', document, 900)
+    const row = document.querySelector('.sys-row-link'); if (row) { row.click(); await sleep(700); out.push(audit('记录详情')); await closeOverlay() }
+    if (find('查看详情')) await tryOpen(out, '任务详情', '查看详情', document, 900)
+    if (find('下一页')) { await click('下一页', document, 400); out.push(audit('下一页')) }
+    await shell(out)
+    return out
+  }
+
+  states.screen = async () => {
+    const out = []
+    const pondSelect = document.querySelector('select[aria-label="选择塘口"]')
+    if (pondSelect && !pondSelect.value && pondSelect.options.length > 1) await pickOption(pondSelect, 1, 1500)
+    await sleep(500)
+    out.push(audit('主屏'))
+    const dock = [...document.querySelectorAll('.command-module-dock > button')].map(b => text(b))
+    const extra = findAll(/全部指标与趋势|查看全部预警与处置/).map(b => text(b))
+    for (const name of [...dock, ...extra]) {
+      const button = find(name); if (!button) continue
+      button.click(); await sleep(800)
+      const dialog = document.querySelector('dialog[open]') || overlay()
+      if (!dialog) { out.push(audit(name)); continue }
+      const tabs = [...dialog.querySelectorAll('.command-detail-tabs button, [role=tab]')]
+      const explain = [...dialog.querySelectorAll('button')].find(b => text(b) === '查看原因')
+      if (explain) { out.push(audit(name + ' / 列表')); explain.click(); await sleep(1300); out.push(audit(name + ' / 预警原因')) }
+      else if (tabs.length) { for (const tab of tabs) { tab.click(); await sleep(500); out.push(audit(name + ' / ' + text(tab))) } }
+      else out.push(audit(name))
+      const close = dialog.querySelector('header button'); if (close) close.click(); else dialog.dispatchEvent(new Event('cancel'))
+      await sleep(300)
+    }
+    const remote = find(/查看基地遥感/)
+    if (remote) { remote.click(); await sleep(1500); out.push(audit('基地遥感')); const d = document.querySelector('dialog.rs-dialog'); if (d) { const c = d.querySelector('header button'); c ? c.click() : d.dispatchEvent(new Event('cancel')) } await sleep(300) }
+    const lunar = document.querySelector('.screen-lunar-toggle')
+    if (lunar) { lunar.click(); await sleep(800); out.push(audit('农事日历')); const d = document.querySelector('dialog[open]'); const c = d && d.querySelector('header button'); if (c) c.click(); await sleep(300) }
+    return out
+  }
+
+  states.inventory = async () => {
+    const buttons = [...new Set([...document.querySelectorAll('button, [role=tab], select, a')].filter(visibleEl).map(b => b.tagName[0] + ':' + (b.getAttribute('aria-label') || text(b)).slice(0, 30)))]
+    return [{ label: buttons.join(' ‖ '), n: 0 }]
+  }
+
+  window.__runStates = async name => {
+    const fn = states[name]
+    if (!fn) return [{ label: '未知状态脚本 ' + name, n: 1 }]
+    try { return await fn(h) } catch (error) { return [{ label: 'ERROR ' + (error && error.message), n: 1 }] }
+  }
+})()
