@@ -16,7 +16,7 @@ const request=(needle:string)=>adminApi.read.mock.calls.find(([p])=>p.startsWith
 beforeEach(()=>{
  adminApi.read.mockReset().mockImplementation((path:string)=>Promise.resolve(path.startsWith('/telemetry/channels')?catalog:[row]))
  adminApi.readPage.mockReset().mockImplementation(async(path:string)=>({data:await adminApi.read(path),nextCursor:null}))
-});afterEach(()=>cleanup())
+});afterEach(()=>{cleanup();vi.useRealTimers()})
 it('历史索引整理期间给出状态，重新读取后可以选择测点',async()=>{
  let pending=true
  adminApi.read.mockImplementation((path:string)=>path.startsWith('/telemetry/channels')&&pending
@@ -80,7 +80,10 @@ it('超过31天不查历史，有续页时逐页读取完整数据',async()=>{
  expect(await screen.findByText('第1页')).toBeVisible()
 })
 it('返回不匹配塘/基地/来源或原单位则拒绝显示；空结果单独说明',async()=>{render(ui());await history();for(const patch of[{unit_id:'unit-b'},{station_id:'base-b'},{unit:'μg/L'},{physical_asset_id:'probe-b'}]){adminApi.read.mockResolvedValueOnce([{...row,...patch}]);fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取');expect(screen.queryByText('4.19000000000001 mg/L')).not.toBeInTheDocument()}adminApi.read.mockResolvedValueOnce([]);fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));expect(await screen.findByText('当前条件下暂无读数；这不代表设备已在线。')).toBeVisible()})
-it('时间窗口变更清空旧结果和来源并重新请求历史目录',async()=>{render(ui());await history();fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));await screen.findByText('4.19000000000001 mg/L');fireEvent.change(screen.getByLabelText(/^开始时间/),{target:{value:'2026-10-19T00:00'}});expect(screen.queryByText('4.19000000000001 mg/L')).not.toBeInTheDocument();expect(screen.getByLabelText('测点与探头')).toHaveValue('');await waitFor(()=>expect(adminApi.read.mock.calls.filter(([p])=>p.startsWith('/telemetry/channels'))).toHaveLength(2))})
+it('时间窗口变更清空旧结果和来源并重新请求历史目录',async()=>{
+ // 固定时钟：默认结束时间取“现在”，新开始时间 2026-10-19 必须落在 31 天内，测试不随运行日期变化
+ vi.useFakeTimers({toFake:['Date'],now:new Date('2026-10-21T08:00:00+08:00')})
+ render(ui());await history();fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));await screen.findByText('4.19000000000001 mg/L');fireEvent.change(screen.getByLabelText(/^开始时间/),{target:{value:'2026-10-19T00:00'}});expect(screen.queryByText('4.19000000000001 mg/L')).not.toBeInTheDocument();expect(screen.getByLabelText('测点与探头')).toHaveValue('');await waitFor(()=>expect(adminApi.read.mock.calls.filter(([p])=>p.startsWith('/telemetry/channels'))).toHaveLength(2))})
 it('旧未登记来源physical=null时显式传unregistered_source，不误查后来的已登记探头',async()=>{const old={...channel,physical_asset_id:null},oldKey=JSON.stringify([old.gateway_id,old.channel_id,old.point_id,old.metric_code,null,old.asset_id,old.unit]);adminApi.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/telemetry/channels')?{...catalog,items:[old,channel]}:path.startsWith('/telemetry/latest')?[]:[{...row,physical_asset_id:null}]));render(ui());fireEvent.click(screen.getByRole('button',{name:'历史查询'}));await waitFor(()=>expect(screen.getAllByRole('option',{name:/塘底测点/})).toHaveLength(2));fireEvent.change(screen.getByLabelText('测点与探头'),{target:{value:oldKey}});fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));await screen.findByText('4.19000000000001 mg/L');const q=new URL(request('/telemetry/series'),'http://local').searchParams;expect(q.get('unregistered_source')).toBe('true');expect(q.has('physical_asset_id')).toBe(false);expect(q.get('asset_id')).toBe('asset-a');expect(q.get('output_unit')).toBe('mg/L')})
 it('遥测能力未启用准确说明配置状态，不误导为临时网络失败或空读数',async()=>{
  adminApi.read.mockRejectedValue({reasonCode:'ADMIN_CAPABILITY_DISABLED'});render(ui());expect(await screen.findByRole('alert')).toHaveTextContent('遥测服务尚未启用');expect(screen.queryByText('数据暂时无法读取，请重试')).not.toBeInTheDocument();expect(screen.queryByText('当前条件下暂无读数；这不代表设备已在线。')).not.toBeInTheDocument()
