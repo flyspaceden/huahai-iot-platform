@@ -102,9 +102,17 @@
   function popupOf(element) {
     for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
       const style = getComputedStyle(node)
-      if (style.position === 'absolute' && style.zIndex !== 'auto' && (node.matches(POPUP) || node.querySelector(POPUP))) return node
+      if (style.position === 'absolute' && style.zIndex !== 'auto' && isPopupBox(node)) return node
     }
     return null
+  }
+  /**
+   * 浮层框：自身就是 listbox/menu/tooltip/popover，或是直接包着一个“正在显示的”浮层的外框。
+   * 只是在更深处含有（甚至是隐藏的）浮层的普通定位容器不算，免得把它盖住正文的重叠也放过。
+   */
+  function isPopupBox(node) {
+    if (node.matches(POPUP)) return true
+    return [...node.children].some(child => child.matches(POPUP) && !child.hasAttribute('hidden') && getComputedStyle(child).display !== 'none')
   }
   function coveredByPopup(a, b) {
     if (a.popup === b.popup) return false
@@ -233,10 +241,12 @@
       if ((ownText(element) || CONTROL_TAGS.has(element.tagName)) ) { const clip = clippedRect(element, rect); if (clip) leaves.push({ element, rect: clip, layer: layerOf(element), popup: popupOf(element) }) }
       // 内联元素没有自己的宽度（clientWidth=0），由其块级祖先代为检查
       if (!withText.has(element) || style.display === 'inline' || style.display === 'contents' || NO_OVERFLOW_CHECK.has(element.tagName)) continue
-      // 自己能滚动（如表格外框、标签页条）不是问题；它会裁剪内容，所以内部溢出也不会冒到祖先
-      if (SCROLLABLE.has(style.overflowX) || SCROLLABLE.has(style.overflowY)) continue
-      const overX = element.scrollWidth > element.clientWidth + 1 && !hangOnly(element, style)
-      const overY = element.scrollHeight > element.clientHeight + 1 && CLIPPING.has(style.overflowY)
+      // 自己能滚动（如表格外框、标签页条）不是问题；它会裁剪内容，所以内部溢出也不会冒到祖先。
+      // 按轴分别判断：只写 overflow-x:hidden 时浏览器把 overflow-y 算成 auto，此时纵向可滚、横向仍是裁剪，横向要照常检查。
+      const scrollX = SCROLLABLE.has(style.overflowX), scrollY = SCROLLABLE.has(style.overflowY)
+      if (scrollX && scrollY) continue
+      const overX = !scrollX && element.scrollWidth > element.clientWidth + 1 && !hangOnly(element, style)
+      const overY = !scrollY && element.scrollHeight > element.clientHeight + 1 && CLIPPING.has(style.overflowY)
       if (!overX && !overY) continue
       record(element, style)
     }
@@ -251,7 +261,8 @@
       if (!box || seen.has(box) || SKIP_TAGS.has(box.tagName) || box.closest('svg') || NO_OVERFLOW_CHECK.has(box.tagName)) continue
       const style = getComputedStyle(box)
       const rect = box.getBoundingClientRect()
-      if (!visible(box, style, rect) || SCROLLABLE.has(style.overflowX) || SCROLLABLE.has(style.overflowY)) continue
+      // 这一步只查横向：所在块横向可滚动时不算
+      if (!visible(box, style, rect) || SCROLLABLE.has(style.overflowX)) continue
       range.selectNodeContents(node)
       const text = range.getBoundingClientRect()
       if (text.width === 0) continue

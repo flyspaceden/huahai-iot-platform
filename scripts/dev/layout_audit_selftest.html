@@ -27,4 +27,8 @@ body{margin:0;font:16px sans-serif}
 <div class="box" style="height:120px"><button>trigger</button><div class="menu"><div role="listbox"><div role="option">option-one</div><div class="ov" style="position:relative"><span data-expect="report">option-overlap-a</span><span>option-overlap-b</span></div></div></div><p data-expect="quiet">under-the-menu</p></div>
 <!-- 模态层里面：纵向裁剪无全文要报告，内部互相重叠要报告 -->
 <div class="modal" role="dialog" aria-modal="true"><div class="clip" data-expect="report"><p>modal-clip-1</p><p>modal-clip-2</p><p>modal-clip-3</p></div><div class="ov" style="position:relative"><span data-expect="report">modal-overlap-a</span><span>modal-overlap-b</span></div></div>
+<!-- 只写 overflow-x:hidden（overflow-y 被算成 auto）：横向裁剪的长文字没有 title，要报告 -->
+<div class="box" style="width:100px;overflow-x:hidden;white-space:nowrap" data-expect="report">clipped-x-only-long-latin-text</div>
+<!-- 普通定位容器只是在更深处藏着一个隐藏的下拉面板：它盖住下面文字的重叠要报告 -->
+<div class="box" style="height:40px"><div style="position:absolute;z-index:5;top:0;left:0;width:280px;background:#fff"><div><span>wrapper-cover-text</span><div role="listbox" hidden></div></div></div><p style="margin:0" data-expect="report">covered-by-wrapper</p></div>
 </body></html>
