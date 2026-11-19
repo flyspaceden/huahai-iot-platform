@@ -628,3 +628,52 @@ it('进入公司失败时通知顶栏与红点清掉上一家公司（M9）', as
   await waitFor(() => expect(events).toEqual(['']))
   window.removeEventListener(FARM_COMPANY_EVENT, listener)
 })
+
+// ---------------------------------------------------------------- 遗留项（2026-11-20）
+
+it('已加载更多后自动刷新失败：给出“已过期”提示，列表保留', async () => {
+  let fail = false
+  mockFarm(path => {
+    if (path.includes('cursor=c2')) return { items: [row({ alert_id: 'p2', unit_name: '第二页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
+    if (path.includes('/alerts?')) return fail ? new FarmRequestError('HTTP_502', 'x', 502) : { items: [row({ alert_id: 'p1', unit_name: '第一页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: 'c2' }
+    return {}
+  })
+  render(<AlertList />)
+  await screen.findByText('第一页塘 · 溶解氧')
+  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  await screen.findByText('第二页塘 · 溶解氧')
+  fail = true
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(await screen.findByText(/自动刷新没有成功.*计数和列表是/)).toHaveAttribute('role', 'status')
+  expect(screen.getByText('第一页塘 · 溶解氧')).toBeInTheDocument()
+  expect(screen.getByText('第二页塘 · 溶解氧')).toBeInTheDocument()
+})
+
+it('换筛选时立即解除“加载更多后暂停自动刷新”，新列表读取中自动刷新不写提示', async () => {
+  let releaseEnded: (value: unknown) => void = () => undefined
+  const calls = mockFarm(path => {
+    if (path.includes('cursor=c2')) return { items: [row({ alert_id: 'p2', unit_name: '第二页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
+    if (path.includes('status=ended')) return new Promise(resolve => { releaseEnded = resolve })
+    if (path.includes('/alerts?')) return { items: [row({ alert_id: 'p1', unit_name: '第一页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: 'c2' }
+    return {}
+  })
+  render(<AlertList />)
+  await screen.findByText('第一页塘 · 溶解氧')
+  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  await screen.findByText('第二页塘 · 溶解氧')
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(await screen.findByText(/列表暂停自动刷新/)).toBeInTheDocument()
+  // 切到“已结束”：暂停提示马上消失；新列表还在读取时，自动刷新不发请求、不写提示
+  fireEvent.click(screen.getByRole('radio', { name: '已结束' }))
+  expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
+  const before = calls.filter(([path]) => path.includes('/alerts?')).length
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(calls.filter(([path]) => path.includes('/alerts?')).length).toBe(before)
+  expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
+  await act(async () => { releaseEnded({ items: [row({ alert_id: 'e1', unit_name: '已结束塘', condition: 'RECOVERED', display_state: 'RECOVERED' })], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: null }) })
+  await screen.findByText('已结束塘 · 溶解氧')
+  // 新列表只有一页：自动刷新整体替换，不再显示暂停提示
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  await waitFor(() => expect(calls.filter(([path]) => path.includes('/alerts?')).length).toBe(before + 1))
+  expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
+})

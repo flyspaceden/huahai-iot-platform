@@ -76,11 +76,13 @@ function AlertListPage({ local }: { local: boolean }) {
   const pagesRef = useRef(1)                        // 已经读到第几页（加载过更多时，自动刷新只更新计数）
   const lastOkRef = useRef('')                     // 最后一次读成功的时间
   const deniedRef = useRef(false)                   // 401/403 后停止自动刷新，换公司或手动刷新再开始
+  const loadingRef = useRef(false)                  // 整页读取（切换状态/筛选/手动刷新）进行中：自动刷新这一轮跳过，不往加载中的列表上写计数或提示
   const canRead = permissions.has('iot.alerts.read')
 
   const load = useCallback(async (quiet: boolean) => {
     if (!org || !canRead) return
     const params = { status, unit_id: unitId || undefined, kind }
+    if (quiet && loadingRef.current) return
     if (quiet && pagesRef.current > 1) {
       // 已加载更多：不整体替换（不会缩回第一页、不丢滚动位置），只更新顶部计数
       const id = request.current
@@ -88,16 +90,25 @@ function AlertListPage({ local }: { local: boolean }) {
         const page = await alertsApi.list(client, org, params)
         if (id === request.current) { setCounts(page.counts); setStale('已加载更多，列表暂停自动刷新；计数仍会更新，点“刷新”看最新列表。') }
       } catch (reason) {
-        if (id === request.current && isDenied(reason)) deniedRef.current = true
+        if (id !== request.current) return
+        if (isDenied(reason)) deniedRef.current = true
+        // 与整页自动刷新一致：计数没更新成功，明确告诉用户顶部计数和列表都是旧数据
+        setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），计数和列表是 ${lastOkRef.current ? shortTime(lastOkRef.current) : '之前'} 读到的数据；点“刷新”重新读取。`)
       }
       return
     }
     const id = ++request.current
-    if (!quiet) { setRows(null); setListError(''); deniedRef.current = false }
+    if (!quiet) {
+      // 切换状态/筛选或手动刷新：回到第一页，“已加载更多、暂停自动刷新”的状态立即解除，不等新结果回来
+      pagesRef.current = 1
+      loadingRef.current = true
+      setRows(null); setListError(''); setStale(''); deniedRef.current = false
+    }
     try {
       const page = await alertsApi.list(client, org, params)
       if (id !== request.current) return
       pagesRef.current = 1
+      loadingRef.current = false
       lastOkRef.current = new Date().toISOString()
       setRows([...page.items].sort((a, b) => rank(a) - rank(b)))
       setCounts(page.counts)
@@ -106,7 +117,7 @@ function AlertListPage({ local }: { local: boolean }) {
       setStale('')
     } catch (reason) {
       if (id !== request.current) return
-      if (!quiet) { setListError(alertError(reason, '预警列表没有读取成功。')); return }
+      if (!quiet) { loadingRef.current = false; setListError(alertError(reason, '预警列表没有读取成功。')); return }
       if (isDenied(reason)) deniedRef.current = true
       // 自动刷新失败：保留当前列表，但明确告诉用户这是旧数据
       setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），下面是 ${lastOkRef.current ? shortTime(lastOkRef.current) : '之前'} 读到的数据。`)
