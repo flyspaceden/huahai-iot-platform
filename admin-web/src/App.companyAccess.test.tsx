@@ -1,0 +1,74 @@
+// 公司级页面：外壳与侧栏按合并权限放行，每家公司的权限由页面自己判断。
+// 选中一家没有该页面权限的公司后，公司选择框仍在，“无权限”只出现在选择框下方，用户可以切回原来的公司。
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import App from './App'
+import { FarmClient } from './api/farm'
+import { resetCompanyNames } from './companyContext'
+import type { AdminSnapshot, AuthenticatedUser } from './types'
+
+const { adminApi } = vi.hoisted(() => ({
+  adminApi: {
+    mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
+    logout: vi.fn(), changePassword: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), readPage: vi.fn(), mutate: vi.fn(), prepareFeedingCommand: vi.fn(), clearLocalSession: vi.fn(),
+  },
+}))
+vi.mock('./api', () => ({ adminApi }))
+
+const orgX = '20000000-0000-4000-8000-0000000000aa', orgY = '20000000-0000-4000-8000-0000000000bb'
+const sX = '10000000-0000-4000-8000-0000000000a1'
+const routes = ['/inspections', '/alerts'].map(path => ({ path: '/api/iot/admin/v1' + path, method: 'GET', permission_code: 'p' + path, surface: 'BACKEND' }))
+// X 公司：后台 + 检测档案；Y 公司：只开大屏（没有后台页面权限）
+const user: AuthenticatedUser = { userId: 'u', displayName: '两家公司成员', roles: ['ORG_ADMIN'], functionAccess: {
+  surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...routes.map(r => r.permission_code)], route_permissions: routes,
+  organization_permissions: [
+    { organization_id: orgX, surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...routes.map(r => r.permission_code)], version: 1, is_company_permission_owner: false },
+    { organization_id: orgY, surface_mode: 'SCREEN_ONLY', effective_permissions: ['surface.screen.access'], version: 1, is_company_permission_owner: false },
+  ] } }
+const snapshot = { organizations: [{ id: orgX, name: '甲水产', status: 'ACTIVE', source: 'DEVICE' }], stations: [{ id: sX, organizationId: orgX, code: 'SX', name: '甲基地', organization: '甲水产', status: 'ACTIVE', source: 'DEVICE', freshness: '', gatewayCount: 1, sensorCount: 1 }],
+  gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [],
+  moduleAvailability: { gateways: true, sensors: true, approvals: true, advice: true, feeding: true, audit: true, identity: false, batches: true, inspections: true, telemetry: true, ingress: false, security: true, corrections: true, protocol: true, health: true, recovery: true } } as unknown as AdminSnapshot
+
+beforeEach(() => {
+  resetCompanyNames()
+  adminApi.restoreSession.mockResolvedValue(user); adminApi.refreshSession.mockResolvedValue(undefined)
+  adminApi.getSnapshot.mockReset().mockResolvedValue(snapshot); adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    if (path.startsWith('/me/companies')) return { items: [{ organization_id: orgX, name: '甲水产' }, { organization_id: orgY, name: '乙渔业' }], has_more: false, next_cursor: null } as never
+    if (path.endsWith('/bootstrap')) return { organization: { organization_id: path.includes(orgX) ? orgX : orgY, name: '' }, member: { permissions: path.includes(orgX) ? ['iot.alerts.read'] : [] }, units: [], stations: [] } as never
+    if (path.includes('/alerts?')) return { items: [], counts: { active: 0, handling: 0, recovered_today: 0 }, next_cursor: null } as never
+    return { items: [], has_more: false, next_cursor: null } as never
+  })
+})
+afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
+
+async function switchBackAndForth() {
+  const page = await screen.findByRole('heading', { level: 1, name: '预警列表' })
+  const section = page.closest('section')!
+  await within(section).findByText('没有进行中的预警')
+  fireEvent.change(within(section).getByLabelText('公司'), { target: { value: orgY } })
+  // 乙公司没有预警权限：只在选择框下方提示，页面与选择框都还在，侧栏入口也还在
+  expect(await within(section).findByText('没有查看预警的权限')).toBeInTheDocument()
+  expect(within(section).getByLabelText('公司')).toHaveValue(orgY)
+  expect(screen.queryByText('当前账号没有此功能的查看权限，请从导航选择已授权功能。')).not.toBeInTheDocument()
+  expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' })).toBeInTheDocument()
+  // 切回甲公司
+  fireEvent.change(within(section).getByLabelText('公司'), { target: { value: orgX } })
+  expect(await within(section).findByText('没有进行中的预警')).toBeInTheDocument()
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('company_id')).toBe(orgX))
+}
+
+it('直达预警列表：选中没有预警权限的公司后仍能切回', async () => {
+  window.history.replaceState(null, '', `/?workspace=alerts&company_id=${orgX}`)
+  render(<App />)
+  await switchBackAndForth()
+})
+
+it('SPA 内进入预警列表：行为与直达一致，选中没有权限的公司后仍能切回', async () => {
+  window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sX}&company_id=${orgX}`)
+  render(<App />)
+  await screen.findByRole('heading', { name: '检测档案' })
+  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' }))
+  await switchBackAndForth()
+})

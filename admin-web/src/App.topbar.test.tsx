@@ -93,14 +93,14 @@ it('平台管理员 SPA 内切页：新页面数据还在读时顶栏沿用上�
   expect(seen.some(text => text.includes('平台管理'))).toBe(false)
 })
 
-it('公司级页面按所选公司判断权限：默认基地属于没有预警权限的公司时，SPA 内进入预警列表仍按地址栏公司放行', async () => {
+it('公司级页面在外壳层按合并权限放行：当前基地所属公司只开大屏时，侧栏预警入口仍在，SPA 内能进入预警列表', async () => {
   const limited = access([[orgA, []], [orgB, []]])
-  // 甲公司只看大屏；乙公司（地址栏公司）可进后台。公司级页面按乙公司判断
+  // 甲公司只看大屏；合并权限可进后台。公司级入口按合并权限显示，每家公司的权限由页面自己判断
   limited.organization_permissions[0].surface_mode = 'SCREEN_ONLY' as never
   window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sA}&company_id=${orgB}`)
   adminApi.restoreSession.mockResolvedValue({ userId: 'u4', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: limited } satisfies AuthenticatedUser)
   render(<App />)
-  // 当前基地属于甲公司（只看大屏）：基地级页面无权限，但预警入口按地址栏的乙公司显示
+  // 当前基地属于甲公司（只看大屏）：基地级页面无权限，但预警入口按合并权限显示
   expect(await screen.findByText('当前账号无权查看此模块。')).toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' }))
   expect(await screen.findByRole('heading', { name: '预警列表' })).toBeInTheDocument()

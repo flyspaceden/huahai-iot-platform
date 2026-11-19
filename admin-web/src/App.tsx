@@ -7,7 +7,7 @@ import './asset-workspace.css'
 import Identifier from './Identifier'
 import { sourceLabel, uiText } from './uiText'
 import {AdminPondScope,usePondApi,type AdminPondValue} from './AdminPondContext'
-import { companyFunctionAccess, operationAllowed, type FunctionAccess } from './functionPermissions'
+import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import { PermissionContext } from './PermissionContext'
 import { Component, Suspense, lazy, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
@@ -399,13 +399,10 @@ function PondDeviceContent({page,station,data,user,pond,onPage,onRefresh}:{page:
 }
 
 /**
- * 公司级页面（塘总览/设备中心/人员/预警/提醒设置/更多农事功能/人员高级设置）按所选公司判断权限（地址栏 company_id），
- * 没选公司时用合并后的权限；不再由页面上看不见的“当前基地”决定。完整外壳与精简外壳（直达）用同一规则。
+ * 公司级页面（塘总览/设备中心/人员/预警/提醒设置/更多农事功能/人员高级设置）在外壳与侧栏层按合并权限放行；
+ * 每家公司的权限由页面自己判断（页面有公司选择框，无权限只显示在选择框下方，用户可以切回别的公司）。
+ * 不能按地址栏 company_id 收窄：选中一家没有权限的公司后，整页（连同公司选择框）会被换成“无权限”，用户切不回来。
  */
-function companyPageAccess(inherited: FunctionAccess | undefined, companyId: string, platformAdmin: boolean) {
-  if (platformAdmin) return inherited
-  return companyId ? companyFunctionAccess(inherited, companyId) : inherited
-}
 const companyLevelPage = (page: Page) => companyPages.includes(page) || page === 'permissions'
 
 function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh }: { data: AdminSnapshot; user: AuthenticatedUser; page: Page; onPage: (page: Page) => void; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void; onMfaCompleted: () => void }) {
@@ -429,7 +426,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   const globalContext=['identity','organizations','health','audit','recovery','approvals'].includes(page)||companyBases
   const companyNames = useCompanyNames(), currentCompany = useCurrentCompanyId(page)
   const platformAdmin = isPlatformAdmin(user.roles)
-  const access = platformAdmin?inheritedAccess:companyBases?companyFunctionAccess(inheritedAccess,contextCompany):companyLevelPage(page)?companyPageAccess(inheritedAccess,currentCompany,platformAdmin):globalContext?inheritedAccess:companyFunctionAccess(inheritedAccess,selectedStation?.organizationId)
+  const access = platformAdmin?inheritedAccess:companyBases?companyFunctionAccess(inheritedAccess,contextCompany):companyLevelPage(page)?inheritedAccess:globalContext?inheritedAccess:companyFunctionAccess(inheritedAccess,selectedStation?.organizationId)
   const alertBadge = useAlertBadge(adminApi.mode === 'api' && adminPageAllowed('alerts', access))
   useEffect(() => rememberCompanyNames(data.organizations), [data.organizations])
   const topbarContext = topbarContextName({ page, platformAdmin, companyId: companyBases ? contextCompany : currentCompany, companyBases, station: selectedStation, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess, data.organizations), allowedCompanyIds: accessibleCompanyIds(inheritedAccess, data.organizations) })
@@ -548,7 +545,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   if (!selectedStation && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} /><RouteContent><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /></RouteContent><button onClick={() => { void onLogout() }}>退出</button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
   const deviceContextPending = (['gateways', 'telemetry'] as const).some(module => pondSelectionRequired(data, module)) && (['gateways', 'telemetry'] as const).every(module => data.moduleAvailability[module] || pondSelectionRequired(data, module))
   const activity = selectedStation?.status === 'ACTIVE' && deviceContextPending ? { label: pondId ? '按塘查看' : '请选择塘口', detail: '进入设备或采样页面选择塘口后查看数据。' } : selectedStation ? stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow) : { detail: '当前没有可访问的基地', label: '无可访问基地' }
-  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} unitId={pondId} companyAccess={companyPageAccess(inheritedAccess,currentCompany,platformAdmin)} badges={{ alerts: alertBadge }} onSelect={key => { if (accountPending && key !== page) { setNotice('请先保存或放弃当前账号修改；结果未确认时先核对原操作。'); return }; if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id ?? new URLSearchParams(window.location.search).get('station_id') ?? undefined,pondId || new URLSearchParams(window.location.search).get('unit_id') || undefined)); return }; setPage(key) }} footer={<><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><AdminTopbar user={user} context={topbarContext} platformAdmin={platformAdmin} onLogout={onLogout} onPasswordChanged={onPasswordChanged} onNotice={setNotice} />{showStationScope && <div className="status-band"><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.freshness && !pondSelectionRequired(data, 'telemetry') && <span>{selectedStation.freshness}</span>}<SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} /></span></div>}<main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}<RouteContent key={page}>{content}</RouteContent></main></div><Drawer detail={detail} onClose={closeDetail} /></div></PermissionContext.Provider>
+  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page={page} stationId={selectedStation?.id} unitId={pondId} companyAccess={inheritedAccess} badges={{ alerts: alertBadge }} onSelect={key => { if (accountPending && key !== page) { setNotice('请先保存或放弃当前账号修改；结果未确认时先核对原操作。'); return }; if (['gateway-onboarding', 'sensor-templates'].includes(key) && adminApi.mode === 'api') { window.location.assign(adminPageHref(key, selectedStation?.id ?? new URLSearchParams(window.location.search).get('station_id') ?? undefined,pondId || new URLSearchParams(window.location.search).get('unit_id') || undefined)); return }; setPage(key) }} footer={<><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><AdminTopbar user={user} context={topbarContext} platformAdmin={platformAdmin} onLogout={onLogout} onPasswordChanged={onPasswordChanged} onNotice={setNotice} />{showStationScope && <div className="status-band"><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.freshness && !pondSelectionRequired(data, 'telemetry') && <span>{selectedStation.freshness}</span>}<SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} /></span></div>}<main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}<RouteContent key={page}>{content}</RouteContent></main></div><Drawer detail={detail} onClose={closeDetail} /></div></PermissionContext.Provider>
 }
 
 function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, onLogout, onPasswordChanged, loading = false }: { initialPage?: AdminPage; page: Page; onPage: (page: Page) => void; user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void>; onPasswordChanged: () => void; /** 切页时管理数据还在读：顶栏沿用上一次的上下文 */ loading?: boolean }) {
@@ -556,8 +553,8 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
   const [notice, setNotice] = useState('')
   const companyNames = useCompanyNames(), currentCompany = useCurrentCompanyId(page)
   const platformAdmin = isPlatformAdmin(user.roles)
-  // 公司级页面按所选公司判断权限（与完整外壳同一规则）
-  const access = companyLevelPage(page) ? companyPageAccess(inheritedAccess, currentCompany, platformAdmin) : inheritedAccess
+  // 公司级页面在外壳层按合并权限放行（与完整外壳同一规则），每家公司的权限由页面自己判断
+  const access = inheritedAccess
   const alertBadge = useAlertBadge(adminApi.mode === 'api' && adminPageAllowed('alerts', access))
   const topbarContext = topbarContextName({ page, platformAdmin, companyId: currentCompany, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess), allowedCompanyIds: accessibleCompanyIds(inheritedAccess) })
   const stationId = new URLSearchParams(window.location.search).get('station_id') ?? undefined
@@ -571,7 +568,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
   }
   return <PermissionContext.Provider value={access}><div className="app-shell admin-app">
     <a className="skip-link" href="#main">跳到主内容</a>
-    <AdminSidebar page={page} stationId={stationId} companyAccess={companyPageAccess(inheritedAccess, currentCompany, platformAdmin)} badges={{ alerts: alertBadge }} onSelect={selectPage} />
+    <AdminSidebar page={page} stationId={stationId} companyAccess={inheritedAccess} badges={{ alerts: alertBadge }} onSelect={selectPage} />
     <div className="main-wrap">
       <AdminTopbar user={user} context={topbarContext} platformAdmin={platformAdmin} holdPrevious={loading} onLogout={onLogout} onPasswordChanged={onPasswordChanged} onNotice={() => setNotice('退出未完成，请重试。')} />
       <main id="main" tabIndex={-1} className={[...farmSidePages, 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={![...farmSidePages, 'permissions'].includes(page) && !error}>
