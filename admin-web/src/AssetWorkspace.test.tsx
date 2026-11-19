@@ -210,3 +210,25 @@ it('明确公司已失权或未加载时不退成其他公司基地，也不能�
 it('塘口快捷入口只按平台或本公司真实最高显示，不从设备或IAM普通角色猜生产权限',()=>{
  const data=fixture(),view=render(<PermissionContext value={{surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','station:update'],route_permissions:[{path:'/api/iot/admin/v1/stations/{id}',method:'PATCH',permission_code:'station:update',surface:'BACKEND'}]}}><AssetWorkspace kind="stations" data={data} roles={['ORG_ADMIN','STATION_OPERATOR']} onRefresh={vi.fn()}/></PermissionContext>);expect(screen.queryByRole('link',{name:'塘口/地块'})).not.toBeInTheDocument();view.rerender(<PermissionContext value={{surface_mode:'BACKEND_AND_SCREEN',effective_permissions:[],organization_id:'org-id',is_company_permission_owner:true}}><AssetWorkspace kind="stations" data={data} roles={['VIEWER']} onRefresh={vi.fn()}/></PermissionContext>);expect(screen.getAllByRole('link',{name:'塘口/地块'})).toHaveLength(2)
 })
+
+it('基地页按公司筛选时，“新建基地”只看这家公司能否新建；不筛选时沿用合并权限', () => {
+  const data = fixture()
+  data.organizations = [{ id: 'org-x', name: '甲水产', status: 'ACTIVE', source: 'ADMIN_MANAGED' }, { id: 'org-y', name: '乙渔业', status: 'ACTIVE', source: 'ADMIN_MANAGED' }]
+  data.stations = data.stations.map((station, i) => ({ ...station, organizationId: i ? 'org-y' : 'org-x' }))
+  const routes = [{ path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' }, { path: '/api/iot/admin/v1/stations', method: 'POST', permission_code: 'station:create', surface: 'BACKEND' }]
+  const backend = ['surface.backend.access', 'station:read']
+  const access = { surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: [...backend, 'station:create'], route_permissions: routes, organization_permissions: [
+    { organization_id: 'org-x', surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: [...backend, 'station:create'], version: 1, is_company_permission_owner: false },
+    { organization_id: 'org-y', surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: backend, version: 1, is_company_permission_owner: false },
+  ] }
+  const view = (organizationId?: string) => render(<PermissionContext.Provider value={access}><AssetWorkspace kind="stations" data={data} roles={['ORG_ADMIN']} organizationId={organizationId} onRefresh={vi.fn()} /></PermissionContext.Provider>)
+  const y = view('org-y')
+  expect(screen.queryByRole('button', { name: '新建基地' })).not.toBeInTheDocument()
+  expect(screen.getByText('乙基地')).toBeInTheDocument()
+  y.unmount()
+  const x = view('org-x')
+  expect(screen.getByRole('button', { name: '新建基地' })).toBeEnabled()
+  x.unmount()
+  view()
+  expect(screen.getByRole('button', { name: '新建基地' })).toBeEnabled()
+})

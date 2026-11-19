@@ -63,7 +63,12 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   const companyUnavailable=kind==='stations'&&Boolean(companyFilter)&&!data.organizations.some(row=>row.id===companyFilter)
   // 公司筛选：外壳按合并权限放行，这家公司没有基地查看权限时只在下方提示，筛选（“查看全部授权基地”）仍可用
   const companyDenied=kind==='stations'&&Boolean(companyFilter)&&!companyUnavailable&&!roles.includes('PLATFORM_SUPER_ADMIN')&&Boolean(structureAccess?.route_permissions)&&!operationAllowed(companyFunctionAccess(structureAccess,companyFilter),'/stations')
-  const canCreate = !companyUnavailable && !companyDenied && (!managed||!!createAction) && !historical && adminApi.mode === 'api' && permission(`/${kind}`, 'POST', canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r))))
+  const createLegacy = canManage && (kind !== 'stations' || roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(r)))
+  // 基地页按公司筛选时，“新建基地”只看这家公司能否新建（合并权限里别家公司能建不算）；不筛选时沿用合并权限
+  const createInCompany = kind === 'stations' && companyFilter && !roles.includes('PLATFORM_SUPER_ADMIN') && structureAccess?.route_permissions
+    ? operationAllowed(companyFunctionAccess(structureAccess, companyFilter), '/stations', 'POST', createLegacy)
+    : permission(`/${kind}`, 'POST', createLegacy)
+  const canCreate = !companyUnavailable && !companyDenied && (!managed||!!createAction) && !historical && adminApi.mode === 'api' && createInCompany
   const stationName = (code: string) => data.stations.find(s => s.code === code)?.name ?? code
   const items: Item[] = kind === 'stations' ? data.stations.map(s => ({ remote:s.remoteMonitoring, key: s.code, label: s.name, status: s.status, stationCode: s.code, version: s.version,
     values: { organization_id: value(s.organizationId), name: s.name, station_type: value(s.stationType), subtype: value(s.subtype), province: value(s.province), city: value(s.city), district: value(s.district), address_detail: value(s.addressDetail), latitude: value(s.latitude), longitude: value(s.longitude) },
