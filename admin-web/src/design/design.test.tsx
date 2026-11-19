@@ -468,6 +468,49 @@ describe('Toast', () => {
     expect(screen.queryByText('短信通道不可用')).not.toBeInTheDocument()
   })
 
+  it('hovering or focusing a toast pauses its auto-dismiss; leaving resumes with the remaining time', () => {
+    vi.useFakeTimers()
+    function Trigger() {
+      const toast = useToast()
+      return <Button onClick={() => toast.show({ message: '已保存提醒设置', tone: 'ok' })}>保存</Button>
+    }
+    render(<ToastProvider><Trigger /></ToastProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    const toast = screen.getByText('已保存提醒设置').closest('.ds-toast') as HTMLElement
+    act(() => { vi.advanceTimersByTime(3000) })
+    fireEvent.mouseEnter(toast)
+    act(() => { vi.advanceTimersByTime(10_000) })
+    expect(screen.getByText('已保存提醒设置')).toBeInTheDocument()
+    fireEvent.mouseLeave(toast)
+    act(() => { vi.advanceTimersByTime(900) })
+    expect(screen.getByText('已保存提醒设置')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(200) })
+    expect(screen.queryByText('已保存提醒设置')).not.toBeInTheDocument()
+    // 键盘焦点同样暂停
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    const again = screen.getByText('已保存提醒设置').closest('.ds-toast') as HTMLElement
+    fireEvent.focus(within(again).getByRole('button', { name: '关闭提示' }))
+    act(() => { vi.advanceTimersByTime(10_000) })
+    expect(screen.getByText('已保存提醒设置')).toBeInTheDocument()
+  })
+
+  it('over the limit, the oldest normal toast is dropped before any critical one', () => {
+    function Trigger() {
+      const toast = useToast()
+      return <>
+        <Button onClick={() => toast.show({ message: '短信通道不可用', tone: 'crit', duration: 0 })}>严重</Button>
+        <Button onClick={() => { for (const n of [1, 2, 3]) toast.show({ message: `普通${n}`, tone: 'ok', duration: 0 }) }}>普通</Button>
+      </>
+    }
+    render(<ToastProvider max={3}><Trigger /></ToastProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '严重' }))
+    fireEvent.click(screen.getByRole('button', { name: '普通' }))
+    expect(screen.getByText('短信通道不可用')).toBeInTheDocument()
+    expect(screen.queryByText('普通1')).not.toBeInTheDocument()
+    expect(screen.getByText('普通2')).toBeInTheDocument()
+    expect(screen.getByText('普通3')).toBeInTheDocument()
+  })
+
   it('useToast outside provider fails loudly', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     function Bad() { useToast(); return null }
