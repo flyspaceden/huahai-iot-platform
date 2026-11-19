@@ -44,7 +44,7 @@
 .screen-config-preview-window{max-height:600px;overflow:auto;border-top:1px solid var(--sc-line)}
 .screen-config-publish details{margin:var(--sp-12) 0 var(--sp-20)}
 .screen-config-publish summary{color:var(--sc-accent-strong);cursor:pointer}
-.screen-config-publish table{display:block;max-width:100%;overflow:auto;border-collapse:collapse;margin-top:var(--sp-12);font-size:var(--fs-13)}
+.screen-config-publish table{display:block;max-width:100%;min-width:0;overflow:auto;border-collapse:collapse;margin-top:var(--sp-12);font-size:var(--fs-13)}
 .screen-config-publish th,.screen-config-publish td{padding:var(--sp-8) var(--sp-12);border-bottom:1px solid var(--sc-line);text-align:left;vertical-align:top}
 .screen-config-reason{display:grid;gap:var(--sp-8);max-width:650px;margin:var(--sp-16) 0;color:var(--sc-ink);font-size:var(--fs-13);font-weight:var(--fw-semibold)}
 .screen-config-publish>small{display:block;margin-top:var(--sp-12);color:var(--sc-muted)}
@@ -157,7 +157,8 @@
 .screen-map-marker.is-verified circle{fill:var(--sc-map-marker-verified)}
 .screen-map-marker.is-selected circle{stroke:var(--sc-surface);stroke-width:3}
 .screen-map-marker:focus-visible circle{stroke:var(--sc-surface);stroke-width:5}
-.screen-map-caption{position:absolute;left:12px;bottom:9px;font-size:var(--fs-12);color:var(--sc-muted);pointer-events:none}
+/* 说明文字在左下角，右侧给缩放按钮（约 146px 宽）让出位置：长基地名换行而不是压到按钮下面 */
+.screen-map-caption{position:absolute;left:var(--sp-12);right:calc(var(--sp-40) * 4);bottom:var(--sp-8);font-size:var(--fs-12);color:var(--sc-muted);overflow-wrap:anywhere;pointer-events:none}
 .screen-map-stage>p{position:absolute;left:20px;top:20px;color:var(--sc-ink);font-size:var(--fs-14)}
 .screen-map-zoom-controls{position:absolute;right:12px;bottom:10px;display:flex;gap:var(--sp-4);padding:var(--sp-4);border:1px solid var(--sc-line-strong);border-radius:var(--r-6);background:var(--sc-surface)}
 .screens-shell .screen-map-zoom-controls button{min-width:31px;padding:var(--sp-4) var(--sp-8);border-color:var(--sc-line-strong);border-radius:var(--r-6);background:var(--sc-raised);color:var(--sc-ink);font-size:var(--fs-12)}
@@ -213,3 +214,4 @@
 /* 目录卡片：两个入口各占一行，不在行内折断 */
 .screens-shell .screen-grid article>a{display:block;width:fit-content;max-width:100%;margin-top:var(--sp-8);overflow-wrap:anywhere}
 .screens-shell .screen-grid article>h2{overflow-wrap:anywhere}
+@media(max-width:640px){.screen-map-zoom-controls{top:var(--sp-12);bottom:auto}.screen-map-caption{right:var(--sp-12)}.screen-map-stage>p{right:calc(var(--sp-40) * 4)}}
