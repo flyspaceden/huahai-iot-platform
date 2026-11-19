@@ -70,7 +70,7 @@ export function resetPondProbe() { probe = null }
  * 落地时（地址栏没有基地、也没有上次选择）找一个“在用且当前账号至少有一口可访问的塘”的基地：
  * 先看按原规则选出的默认基地，再依次看其他在用基地（有设备的在前），最多 10 个，找到即停。
  * 本会话只探测一次（同一账号、同一批基地复用结果）；不阻塞首屏，调用方拿到结果后再决定是否切换。
- * 读失败（无权限、网络）时停止探测，退回原规则。
+ * 某个基地读失败（无权限、网络）只跳过它；都找不到时返回 null，退回原规则。
  */
 export function stationWithPonds(stations: readonly Station[], first: Station | undefined, operation: PondProbeOperation, read: (path: string) => Promise<unknown>, account = ''): Promise<string | null> {
   const active = stations.filter(station => station.id && station.status === 'ACTIVE')
@@ -81,9 +81,8 @@ export function stationWithPonds(stations: readonly Station[], first: Station | 
   if (probe?.key === key) return probe.result
   const result = (async () => {
     for (const station of ordered) {
-      const found = await hasAccessiblePond(station.id!, operation, read)
-      if (found === null) return null
-      if (found) return station.id!
+      // 读不到（403、网络等）只跳过这个基地，继续看下一个；总共最多 10 次
+      if (await hasAccessiblePond(station.id!, operation, read)) return station.id!
     }
     return null
   })()
