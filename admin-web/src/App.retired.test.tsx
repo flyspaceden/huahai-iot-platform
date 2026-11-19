@@ -28,12 +28,37 @@ it('导航定义里不再有旧版功能分组和四个下线页面', () => {
   }
 })
 
+// 指向下线页面的写法：地址串 workspace=x、URLSearchParams.set/append('workspace', x)、对象 { workspace: x }、
+// 以及按页面键跳转的函数调用；单引号、双引号、反引号都算。
+const RETIRED_KEYS = '(?:batches|feeding|aquaculture|aquacultureReal)'
+const Q = `['"\`]`
+const retiredLink = new RegExp([
+  `workspace=${RETIRED_KEYS}\\b`,
+  `${Q}workspace${Q}\\s*,\\s*${Q}${RETIRED_KEYS}${Q}`,
+  `(?:\\bworkspace|${Q}workspace${Q})\\s*:\\s*${Q}${RETIRED_KEYS}${Q}`,
+  `(?:adminPageHref|setPage|onPage|selectPage|navigate|openPage)\\(\\s*${Q}${RETIRED_KEYS}${Q}`,
+].join('|'))
+
+it('下线链接检查能识别各种写法（自检）', () => {
+  const hits = [
+    "href='?workspace=batches'", 'href="/?workspace=feeding&x=1"', 'const u = `?workspace=aquaculture`',
+    "params.set('workspace', 'aquacultureReal')", 'q.append("workspace","batches")', 'search.set(`workspace`, `feeding`)',
+    "toUrl({ workspace: 'aquaculture' })", '{"workspace": "batches"}', "{ 'workspace' : 'feeding' }",
+    "setPage('batches')", 'onPage("feeding")', 'selectPage( `aquacultureReal` )', "adminPageHref('aquaculture')", "navigate('batches')",
+  ]
+  for (const text of hits) expect(retiredLink.test(text), text).toBe(true)
+  const misses = [
+    "setPage('overview')", "params.set('workspace', 'ponds')", "{ workspace: 'aquacultureLab' }", 'const batches = []',
+    "label: '投喂计划'", "params.set('tab', 'feeding')", "feedingPlan: true",
+  ]
+  for (const text of misses) expect(retiredLink.test(text), text).toBe(false)
+})
+
 it('源码里没有任何指向下线页面的链接或跳转', () => {
   const files: string[] = []
   const walk = (dir: string) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = `${dir}/${entry.name}`; if (entry.isDirectory()) walk(path); else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) files.push(path) } }
   walk('src')
-  const pattern = /workspace=(batches|feeding|aquaculture|aquacultureReal)\b|(?:adminPageHref|setPage|onPage|selectPage)\(\s*'(batches|feeding|aquaculture|aquacultureReal)'/
-  expect(files.filter(file => pattern.test(readFileSync(file, 'utf8')))).toEqual([])
+  expect(files.filter(file => retiredLink.test(readFileSync(file, 'utf8')))).toEqual([])
 })
 
 it.each(retired)('直接访问下线页面 %s 回到运营总览', page => {
