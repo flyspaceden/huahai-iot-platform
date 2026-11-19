@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { AuditPage, HealthPage, RecoveryPage } from './SystemPages'
+import { AuditPage, HealthPage, RecoveryPage, auditActorName } from './SystemPages'
 import type { AdminSnapshot } from '../types'
 
 const { read } = vi.hoisted(() => ({ read: vi.fn() }))
@@ -44,6 +44,21 @@ describe('系统审计', () => {
     expect(screen.getByRole('heading', { name: '系统审计' })).toBeInTheDocument()
     const row = within(screen.getByRole('table', { name: '系统审计' })).getAllByRole('row')[1]
     for (const text of ['2026-11-18 01:00', '欧阳慕容', '公司成员权限', '拒绝']) expect(within(row).getByText(text)).toBeInTheDocument()
+  })
+  it('ISO 时间显示为短格式（完整时间在 title），操作人显示姓名与账号而不是编号', () => {
+    const actor = '7f3c2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6'
+    render(<AuditPage audit={[
+      { id: 'a2', at: '2026-11-20T02:57:59.141244+08:00', action: '登录', actor, target: '后台', result: '成功', reasonCode: '', source: 'ADMIN_MANAGED' },
+      { id: 'a3', at: '2026-11-20T03:00:00+08:00', action: '登录', actor: '0e1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b', target: '后台', result: '成功', reasonCode: '', source: 'ADMIN_MANAGED' },
+    ]} users={[{ id: actor, name: '张伟', login: 'zhangwei', role: '', session: '', source: 'ADMIN_MANAGED' }]} />)
+    const [, first, second] = within(screen.getByRole('table', { name: '系统审计' })).getAllByRole('row')
+    const time = within(first).getByTitle('2026-11-20T02:57:59.141244+08:00')
+    expect(time.textContent).toMatch(/^(2026-)?11-20 02:57:59$/)
+    expect(within(first).getByText('张伟（zhangwei）')).toBeInTheDocument()
+    expect(within(first).queryByText(/7f3c2a10/)).not.toBeInTheDocument()
+    // 账号列表里找不到：不显示截断编号，完整编号在悬停提示里
+    expect(within(second).getByText('未识别账号')).toHaveAttribute('title', '0e1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b')
+    expect(auditActorName('系统任务')).toBe('系统任务')
   })
 })
 

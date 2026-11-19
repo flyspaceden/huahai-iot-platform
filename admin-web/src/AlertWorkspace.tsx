@@ -4,6 +4,7 @@ import { adminApi } from './api'
 import type { SecurityAlert } from './types'
 import { Button, Drawer, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar, type TableColumn } from './design'
 import { statusTone } from './statusTone'
+import { TimeText } from './timeText'
 import './system/system-pages.css'
 
 type Detail = { alert_id: string; message: string; status: string; version: number; disposition_conclusion?: string; disposition_evidence_ref?: string }
@@ -41,7 +42,7 @@ export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityA
     { key: 'station', title: '基地编号', minWidth: 140, render: a => <span className="sys-wrap">{a.stationCode ?? '未关联'}</span> },
     { key: 'severity', title: '严重程度', width: 110, render: a => <Pill tone={statusTone(a.severity)}>{a.severity}</Pill> },
     { key: 'status', title: '概览状态', width: 120, render: a => <Pill tone={statusTone(a.status)}>{a.status}</Pill> },
-    { key: 'detectedAt', title: '发现时间', width: 170, render: a => <span className="sys-time">{a.detectedAt}</span> },
+    { key: 'detectedAt', title: '发现时间', width: 170, render: a => <TimeText className="sys-time" value={a.detectedAt} /> },
     { key: 'action', title: '操作', width: 120, render: a => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(a.id)}>查看告警</Button> },
   ]
   return <section className="sys-page">

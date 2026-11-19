@@ -11,6 +11,7 @@ import { sourceLabel, uiText } from '../uiText'
 import { uiError } from '../uiError'
 import type { AdminJob, AdminSnapshot } from '../types'
 import { MutationPanel, canRole, sourceSummary } from '../governanceShared'
+import { TimeText } from '../timeText'
 import './system-pages.css'
 
 export type SystemDetail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string }
@@ -28,7 +29,8 @@ function StatusPill({ value }: { value: string }) {
 function Text({ value, label }: { value: string; label: string }) {
   return isOpaqueIdentifier(value) ? <Identifier value={value} label={label} /> : <span className="sys-wrap">{value}</span>
 }
-const Time = ({ value }: { value: string }) => <span className="sys-time">{value}</span>
+/** 时间列：短格式（11-20 02:57:59），完整时间在悬停提示里，列宽固定不再压进相邻列。 */
+const Time = ({ value }: { value: string }) => <TimeText className="sys-time" value={value} />
 
 /** 旧 ListPage 的清透数据版：标题 + 来源、搜索、计数、表格、分页。 */
 function SystemList<T>({ title, intro, source, columns, rows, rowKey, searchText, children }: { title: string; intro?: string; source: string; columns: TableColumn<T>[]; rows: T[]; rowKey: (row: T, index: number) => string; searchText: (row: T) => string; children?: ReactNode }) {
@@ -62,18 +64,29 @@ export function HealthPage({ health }: { health: AdminSnapshot['systemHealth'] }
     searchText={row => [row.component, uiText(row.status), row.checkedAt, row.evidence, sourceLabel(row.source)].join(' ')} />
 }
 
-export function AuditPage({ audit }: { audit: AdminSnapshot['audit'] }) {
+/** 操作人：审计记录里只有账号编号，能在账号列表里找到就显示“姓名（登录名）”，找不到时不显示截断的编号。 */
+export function auditActorName(actor: string, users: AdminSnapshot['identityUsers'] = []): string {
+  const user = users.find(item => item.id === actor)
+  if (user) {
+    const name = user.name.trim(), login = user.login.trim()
+    if (name && login && name !== login) return `${name}（${login}）`
+    if (name || login) return name || login
+  }
+  return isOpaqueIdentifier(actor) ? '未识别账号' : actor || '系统'
+}
+
+export function AuditPage({ audit, users }: { audit: AdminSnapshot['audit']; users?: AdminSnapshot['identityUsers'] }) {
   type Row = AdminSnapshot['audit'][number]
   const columns: TableColumn<Row>[] = [
     { key: 'at', title: '时间', width: 180, render: row => <Time value={row.at} /> },
     { key: 'action', title: '操作', minWidth: 160, render: row => <Text value={uiText(row.action)} label="操作" /> },
-    { key: 'actor', title: '操作人', minWidth: 140, render: row => <Text value={row.actor} label="操作人" /> },
+    { key: 'actor', title: '操作人', minWidth: 140, render: row => <span className="sys-wrap" title={auditActorName(row.actor, users) === row.actor ? undefined : row.actor}>{auditActorName(row.actor, users)}</span> },
     { key: 'target', title: '对象', minWidth: 200, render: row => <Text value={row.target} label="对象" /> },
     { key: 'result', title: '结果', width: 120, render: row => <StatusPill value={row.result} /> },
     { key: 'source', title: '来源', width: 140, render: row => <SourcePill source={row.source} /> },
   ]
   return <SystemList title="系统审计" source={sourceSummary(audit)} columns={columns} rows={audit} rowKey={(row, index) => `${row.id}-${index}`}
-    searchText={row => [row.at, uiText(row.action), row.actor, row.target, uiText(row.result), sourceLabel(row.source)].join(' ')} />
+    searchText={row => [row.at, uiText(row.action), row.actor, auditActorName(row.actor, users), row.target, uiText(row.result), sourceLabel(row.source)].join(' ')} />
 }
 
 export function RecoveryPage({ items, jobs, roles, onRefresh, onDetail }: { items: AdminSnapshot['recoveryIntegrations']; jobs: AdminJob[]; roles: string[]; onRefresh: () => void; onDetail: (detail: SystemDetail) => void }) {

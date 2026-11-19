@@ -7,6 +7,7 @@ import { cellSearchText } from './formValues'
 import { sourceLabel, uiText } from './uiText'
 import { uiError } from './uiError'
 import { statusTone } from './statusTone'
+import { TimeText } from './timeText'
 import { AdminRoleContext, MutationPanel, canRole, sourceSummary, type Detail, type MutationField } from './governanceShared'
 import { Button, PageHeader, Pill, Table, TextField, Toolbar } from './design'
 import type { AdminSnapshot, Advice, IngressMessage } from './types'
@@ -136,7 +137,7 @@ export function IngressPage({ messages, onDetail, stationId }: { messages: Admin
     <span className="gov-count">第 {previous.length + 1} 页</span>
     <Button disabled={loading || !current?.next} onClick={() => { setPrevious(items => [...items, cursor]); setCursor(current!.next) }}>下一页</Button>
   </Toolbar>}{error && <p role="alert" className="gov-note gov-note--error">{error} <Button size="sm" variant="text" disabled={loading} onClick={() => setAttempt(value => value + 1)}>重试读取</Button></p>}
-  <GovList title="接入消息与拒绝" loading={adminApi.mode === 'api' && !current && (loading || !error)} source={sourceSummary(rows)} intro="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" columns={[{ title: '消息', minWidth: 200 }, { title: '网关' }, { title: '接收时间', minWidth: 170 }, { title: '结果', minWidth: 110 }, { title: '原因码', minWidth: 180 }, { title: '来源', minWidth: 120 }]} rows={rows.map((item) => [<RowLink id={String(item.id ?? '—')} onClick={() => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink>, item.gateway, item.receivedAt, <StatusPill>{item.outcome}</StatusPill>, <code>{item.reasonCode}</code>, <SourceBadge source={item.source} />])} /></>
+  <GovList title="接入消息与拒绝" loading={adminApi.mode === 'api' && !current && (loading || !error)} source={sourceSummary(rows)} intro="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" columns={[{ title: '消息', minWidth: 200 }, { title: '网关' }, { title: '接收时间', minWidth: 170 }, { title: '结果', minWidth: 110 }, { title: '原因码', minWidth: 180 }, { title: '来源', minWidth: 120 }]} rows={rows.map((item) => [<RowLink id={String(item.id ?? '—')} onClick={() => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink>, item.gateway, <TimeText className="gov-time" value={item.receivedAt} />, <StatusPill>{item.outcome}</StatusPill>, <code>{item.reasonCode}</code>, <SourceBadge source={item.source} />])} /></>
 }
 
 export function CorrectionPage({ corrections, roles, onRefresh, onDetail }: { corrections: AdminSnapshot['telemetryCorrections']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {

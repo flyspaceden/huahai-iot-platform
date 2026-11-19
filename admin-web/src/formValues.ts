@@ -21,6 +21,8 @@ export function cellSearchText(node: unknown): string {
   if (node && typeof node === 'object' && 'props' in node) {
     const props = node.props as { children?: unknown;value?:unknown }
     if ('type' in node && node.type === Identifier && typeof props.value==='string')return props.value
+    // 只带 value 的展示组件（如时间单元格 TimeText）按 value 参与搜索
+    if (props.children == null && typeof props.value === 'string') return props.value
     return cellSearchText(props.children)
   }
   return ''
