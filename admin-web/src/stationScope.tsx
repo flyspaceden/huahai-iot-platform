@@ -22,12 +22,19 @@ export function rememberStation(userId: string | undefined, stationId: string | 
   try { window.localStorage.setItem(storageKey(userId), stationId) } catch { /* 本机存储不可用时只是下次不记住。 */ }
 }
 
-/** 默认基地：地址栏 station_id > 本用户上次选择 > 第一个有网关或探头的基地 > 第一个基地。 */
+/**
+ * 默认基地：地址栏 station_id > 本用户上次选择 > 第一个在用且有网关或探头的基地 > 第一个在用基地
+ * > 第一个有设备的基地 > 第一个基地。优先在用（ACTIVE）基地：停用/维护中的基地不在摘要目录里，选它做默认会在刷新后被换掉。
+ */
 export function defaultStation(stations: readonly Station[], requestedId: string | null, remembered: string | null): Station | undefined {
   const byId = (id: string | null) => (id ? stations.find(station => station.id === id) : undefined)
+  const hasDevices = (station: Station) => (station.gatewayCount ?? 0) > 0 || (station.sensorCount ?? 0) > 0
+  const active = (station: Station) => station.status === 'ACTIVE' || station.rawStatus === 'ACTIVE'
   return byId(requestedId)
     ?? byId(remembered)
-    ?? stations.find(station => (station.gatewayCount ?? 0) > 0 || (station.sensorCount ?? 0) > 0)
+    ?? stations.find(station => active(station) && hasDevices(station))
+    ?? stations.find(active)
+    ?? stations.find(hasDevices)
     ?? stations[0]
 }
 

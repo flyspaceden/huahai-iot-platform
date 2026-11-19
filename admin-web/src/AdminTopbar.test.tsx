@@ -146,6 +146,13 @@ describe('默认基地', () => {
     expect(defaultStation(stations, null, null)?.id).toBe('s2')
     expect(defaultStation([station('a'), station('b')], null, 'gone')?.id).toBe('a')
     expect(defaultStation([], null, null)).toBeUndefined()
+    // 优先在用基地：停用/维护中的基地即使有设备也排在后面
+    const inactive = { ...station('d', 4, 4), status: 'INACTIVE' as const }, maintenance = { ...station('m', 1), status: 'MAINTENANCE' as const }
+    expect(defaultStation([inactive, maintenance, station('a'), station('b', 1)], null, null)?.id).toBe('b')
+    expect(defaultStation([inactive, maintenance, station('a')], null, null)?.id).toBe('a')
+    expect(defaultStation([inactive, maintenance], null, null)?.id).toBe('d')
+    // 地址栏或上次选择的停用基地仍然尊重
+    expect(defaultStation([inactive, station('a', 1)], 'd', null)?.id).toBe('d')
   })
   it('上次选择按用户记在本机，本机存储不可用时不报错', () => {
     rememberStation('u1', 's2')

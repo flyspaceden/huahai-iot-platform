@@ -445,8 +445,8 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   // 默认基地算出来后写回地址栏 station_id：之后切页都沿用同一个基地，不会因各页读到的基地资料不同而悄悄换基地
   useEffect(() => {
     const id = selectedStation?.id, q = new URLSearchParams(window.location.search)
-    // 只在用到基地的页面写（平台页面、公司级页面不带基地参数）
-    if (!showStationScope || !id || q.get('station_id') === id) return
+    // 只在用到基地的页面、且地址栏还没有基地时写；已有的 station_id（含停用/维护中的基地）一律不覆盖
+    if (!showStationScope || !id || q.has('station_id')) return
     q.set('station_id', id)
     window.history.replaceState(window.history.state, '', window.location.pathname + '?' + q + window.location.hash)
   }, [selectedStation?.id, showStationScope])
@@ -606,6 +606,8 @@ export default function App() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [navigationNotice,setNavigationNotice]=useState('')
   const personnelPendingUrl = useRef<string|null>(null)
+  /** 不在摘要目录里的基地（停用/维护中）：切页与刷新时改读管理目录。 */
+  const managementStations = useRef(new Set<string>())
   useEffect(()=>{const pending=(event:Event)=>{personnelPendingUrl.current=(event as CustomEvent<string|null>).detail;if(!personnelPendingUrl.current)setNavigationNotice('')};window.addEventListener('huahai-personnel-pending',pending);return()=>window.removeEventListener('huahai-personnel-pending',pending)},[])
   const [sessionChecked, setSessionChecked] = useState(adminApi.mode === 'demo')
   useEffect(() => {
@@ -694,7 +696,17 @@ export default function App() {
       inFlight = true
       lastRequestedAt = Date.now()
       try {
-        const data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: page === 'stations' || !pagesUsingStationSummary.has(page) || !new URLSearchParams(window.location.search).has('station_id') ? 'management' : false, directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
+        // 摘要目录只有在用基地：地址栏没有基地（要算默认基地，需要设备计数），或地址栏的基地不在摘要目录里（停用/维护中），
+        // 都改读管理目录，保证切页与 30 秒刷新不会把基地悄悄换掉
+        const urlStation = new URLSearchParams(window.location.search).get('station_id')
+        const management = page === 'stations' || !pagesUsingStationSummary.has(page) || !urlStation || managementStations.current.has(urlStation)
+        let data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: management ? 'management' : false, directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
+        if (adminApi.mode === 'api' && !management && urlStation && !data.stations.some(station => station.id === urlStation)) {
+          // 地址栏的基地不在摘要目录里：记住它，本次与之后的刷新都读管理目录，不显示被换掉的基地
+          managementStations.current.add(urlStation)
+          if (!active) return
+          data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: 'management', directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
+        }
         if (active) {
           setSnapshot({ page, data })
           setLoadError('')

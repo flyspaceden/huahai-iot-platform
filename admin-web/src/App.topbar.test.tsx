@@ -120,3 +120,60 @@ it('默认基地算一次并写回地址栏：落地总览选“第一个有设�
   expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB)
   expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
 })
+
+describe('默认基地与地址栏 station_id（N2）', () => {
+  const sM = '10000000-0000-4000-8000-0000000000c1', sD = '10000000-0000-4000-8000-0000000000d1'
+  const maintenance = { ...station(sM, orgA, '维护中基地', 3), status: 'MAINTENANCE' }
+  const inactive = { ...station(sD, orgA, '停用基地', 5), status: 'INACTIVE' }
+  const admin = { userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser
+  // 管理目录含停用/维护中基地，摘要目录只有在用基地
+  type Rows = Array<ReturnType<typeof station>>
+  const byDirectory = (management: Rows, summary: Rows) =>
+    (options?: { stationDetails?: unknown }) => Promise.resolve(snapshot(options?.stationDetails === 'management' ? management : summary))
+
+  it('地址栏已有维护中基地：总览读摘要目录找不到它时改读管理目录，基地不变，地址栏不被覆盖', async () => {
+    window.history.replaceState(null, '', `/?workspace=overview&station_id=${sM}`)
+    adminApi.getSnapshot.mockImplementation(byDirectory([maintenance, station(sA, orgA, '甲一基地', 1)], [station(sA, orgA, '甲一基地', undefined)]))
+    adminApi.restoreSession.mockResolvedValue(admin)
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    await waitFor(() => expect(screen.getByLabelText('当前基地')).toHaveValue(sM.slice(-4)))
+    expect(adminApi.getSnapshot).toHaveBeenCalledWith(expect.objectContaining({ stationDetails: 'management' }))
+    expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sM)
+    // 切到网关以外的基地页再回来，仍是维护中基地
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '检测档案' }))
+    await screen.findByRole('heading', { name: '检测档案' })
+    expect(screen.getByLabelText('当前基地')).toHaveValue(sM.slice(-4))
+    expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sM)
+  })
+
+  it('落地总览：默认基地优先在用基地（停用基地即使有设备也不选），写回地址栏；30 秒摘要刷新不换基地', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const active = station(sB, orgB, '乙一基地', 2)
+      adminApi.getSnapshot.mockImplementation(byDirectory([inactive, station(sA, orgA, '甲一基地', 0), active], [station(sA, orgA, '甲一基地', undefined), { ...active, gatewayCount: undefined, sensorCount: undefined }]))
+      adminApi.restoreSession.mockResolvedValue(admin)
+      render(<App />)
+      await screen.findByRole('heading', { name: '运营总览' })
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB))
+      expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
+      const calls = adminApi.getSnapshot.mock.calls.length
+      await act(async () => { vi.advanceTimersByTime(30_000) })
+      await waitFor(() => expect(adminApi.getSnapshot.mock.calls.length).toBeGreaterThan(calls))
+      expect(adminApi.getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ stationDetails: false }))
+      await act(async () => {})
+      expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
+      expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('地址栏已有 station_id 时从不改写（即使它不是默认规则会选的基地）', async () => {
+    window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sA}`)
+    adminApi.restoreSession.mockResolvedValue(admin)
+    const replace = vi.spyOn(window.history, 'replaceState')
+    render(<App />)
+    await screen.findByRole('heading', { name: '检测档案' })
+    expect(screen.getByLabelText('当前基地')).toHaveValue(sA.slice(-4))
+    expect(replace.mock.calls.some(([, , url]) => /station_id=/.test(String(url)) && !String(url).includes(sA))).toBe(false)
+  })
+})
