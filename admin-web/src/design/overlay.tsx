@@ -13,6 +13,23 @@ export function focusables(root: HTMLElement): HTMLElement[] {
 
 let scrollLocks = 0
 let savedOverflow = ''
+/** 已打开的弹层（后开的在后面）：焦点不在任何弹层里时（例如点了遮罩），Esc 交给最上层处理。 */
+const openLayers: symbol[] = []
+
+/**
+ * 关闭后焦点回到哪里：打开前的元素还在页面上就回到它；已经不在了（例如那一行认领后从列表消失），
+ * 回到主内容区 #main（外壳上带 tabIndex=-1），避免焦点落到 body、读屏从页首重读。
+ */
+function restoreFocus(previous: HTMLElement | null) {
+  if (previous && previous.isConnected && !previous.closest('[inert]')) {
+    previous.focus()
+    if (document.activeElement === previous) return
+  }
+  const fallback = document.getElementById('main') ?? document.querySelector<HTMLElement>('main')
+  if (!fallback) return
+  if (!fallback.hasAttribute('tabindex')) fallback.setAttribute('tabindex', '-1')
+  fallback.focus()
+}
 
 /**
  * 弹层公共行为：打开时记住原焦点并把焦点移入面板；Tab 在面板内循环；
@@ -32,9 +49,33 @@ function useOverlayFocus(panel: RefObject<HTMLDivElement | null>, initialFocus?:
     return () => {
       scrollLocks -= 1
       if (scrollLocks === 0) document.body.style.overflow = savedOverflow
-      if (previous && previous.isConnected) previous.focus()
+      // 还有别的弹层开着时，焦点由它自己管理；只在最后一层关闭时处理“原元素已消失”的兜底
+      if (openLayers.length === 0) restoreFocus(previous)
+      else if (previous && previous.isConnected) previous.focus()
     }
   }, [panel, initialFocus])
+}
+
+/** 焦点不在弹层里时（点了遮罩、页面其他地方被点过）Esc 仍能关闭最上层弹层。 */
+function useEscapeFallback(onEscape: () => void) {
+  const handler = useRef(onEscape)
+  handler.current = onEscape
+  useEffect(() => {
+    const token = Symbol('overlay')
+    openLayers.push(token)
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || openLayers[openLayers.length - 1] !== token) return
+      if (event.target instanceof Element && event.target.closest('.ds-layer')) return // 弹层内的按键由弹层自己处理
+      event.preventDefault()
+      handler.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      const index = openLayers.indexOf(token)
+      if (index >= 0) openLayers.splice(index, 1)
+    }
+  }, [])
 }
 
 export interface OverlayFrameProps {
@@ -59,11 +100,13 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
   const auto = useId().replace(/:/g, '')
   const titleId = `ds-${auto}-title`
   const descId = `ds-${auto}-desc`
+  useEscapeFallback(() => { if (!closeDisabled) onClose() })
   useOverlayFocus(panel, initialFocus)
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.stopPropagation()
+      event.preventDefault()
       if (!closeDisabled) onClose()
       return
     }
@@ -89,7 +132,8 @@ export function OverlayFrame({ kind, title, description, footer, children, onClo
   return createPortal(
     // 阻止点击沿 React 树冒泡到打开它的组件（例如表格行的整行点击）
     <div className={cx('admin-app', 'ds-layer', kind === 'dialog' && 'ds-layer--center')} onKeyDown={onKeyDown} onClick={event => event.stopPropagation()}>
-      <div className="ds-scrim" aria-hidden="true" onClick={closeOnScrim && !closeDisabled ? onClose : undefined} />
+      {/* 按下遮罩不抢走焦点：不能点遮罩关闭时，焦点仍留在面板里，Tab 循环与 Esc 照常 */}
+      <div className="ds-scrim" aria-hidden="true" onMouseDown={event => event.preventDefault()} onClick={closeOnScrim && !closeDisabled ? onClose : undefined} />
       <div
         ref={panel}
         className={cx(kind === 'drawer' ? 'ds-drawer' : 'ds-dialog', sizeClass)}

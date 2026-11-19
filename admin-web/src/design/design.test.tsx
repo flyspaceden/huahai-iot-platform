@@ -388,6 +388,52 @@ describe('Drawer / Dialog', () => {
     }
   })
 
+  it('Esc still closes the top layer when focus left the panel (e.g. after a scrim click), and pressing the scrim keeps focus inside', () => {
+    const outer = vi.fn(), inner = vi.fn()
+    const { rerender } = render(<>
+      <Drawer open onClose={outer} title="外层" closeOnScrim={false}><TextField label="外层备注" /></Drawer>
+      <Dialog open onClose={inner} title="内层" closeOnScrim={false}><TextField label="内层备注" /></Dialog>
+    </>)
+    // 按下遮罩：默认行为被阻止，焦点不会离开面板
+    const scrims = document.querySelectorAll('.ds-scrim')
+    expect(fireEvent.mouseDown(scrims[scrims.length - 1])).toBe(false)
+    // 焦点被移到弹层外（body）：Esc 只关最上层
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(inner).toHaveBeenCalledTimes(1)
+    expect(outer).not.toHaveBeenCalled()
+    rerender(<Drawer open onClose={outer} title="外层" closeOnScrim={false}><TextField label="外层备注" /></Drawer>)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(inner).toHaveBeenCalledTimes(1)
+  })
+
+  it('Esc inside the panel closes only once (the document fallback does not double-fire)', () => {
+    const onClose = vi.fn()
+    render(<Dialog open onClose={onClose} title="说明"><TextField label="备注" /></Dialog>)
+    fireEvent.keyDown(screen.getByLabelText('备注'), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('when the opener disappeared while open, focus returns to the main content instead of body', () => {
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      const [claimed, setClaimed] = useState(false)
+      return <main id="main" tabIndex={-1}>
+        {!claimed && <Button onClick={() => setOpen(true)}>我来处理</Button>}
+        <Drawer open={open} onClose={() => setOpen(false)} title="处理"><Button onClick={() => setClaimed(true)}>认领</Button></Drawer>
+      </main>
+    }
+    render(<Harness />)
+    const opener = screen.getByRole('button', { name: '我来处理' })
+    opener.focus()
+    fireEvent.click(opener)
+    fireEvent.click(screen.getByRole('button', { name: '认领' }))
+    expect(screen.queryByRole('button', { name: '我来处理' })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: '认领' }), { key: 'Escape' })
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
   it('alert dialog ignores scrim clicks, normal dialog closes', () => {
     const onClose = vi.fn()
     const { rerender } = render(<Dialog open role="alertdialog" onClose={onClose} title="删除提醒项？" footer={<Button variant="danger">删除</Button>}>删除后不再提醒。</Dialog>)
