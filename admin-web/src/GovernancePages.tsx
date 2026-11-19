@@ -7,7 +7,7 @@ import { cellSearchText } from './formValues'
 import { sourceLabel, uiText } from './uiText'
 import { uiError } from './uiError'
 import { statusTone } from './statusTone'
-import { TimeText } from './timeText'
+import { TimeText, shortDateTime } from './timeText'
 import { AdminRoleContext, MutationPanel, canRole, sourceSummary, type Detail, type MutationField } from './governanceShared'
 import { Button, PageHeader, Pill, Table, TextField, Toolbar } from './design'
 import type { AdminSnapshot, Advice, IngressMessage } from './types'
@@ -74,7 +74,7 @@ const buildInspectionPayload = (values: Record<string, string>) => ({ batch_id: 
 export function AdvicePage({ advice, roles, onRefresh, onDetail }: PageProps & { advice: Advice[] }) {
   const currentRoles = roles ?? useContext(AdminRoleContext)
   const canReview = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'REVIEWER'])
-  return <><GovList title="建议审核" source={sourceSummary(advice)} intro="AI建议必须绑定证据并经人工审核，未经批准不会进入执行流程。" columns={[{ title: '建议', minWidth: 280 }, { title: '基地' }, { title: '审核状态', minWidth: 120 }, { title: '有效期' }, { title: '来源', minWidth: 120 }]} rows={advice.map((item) => [<RowLink id={String(item.id ?? '—')} sub={abbreviateIdentifier(String(item.id ?? '—'))} onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地', item.stationCode], ['审核状态', item.reviewStatus], ['有效期', item.validUntil], ['来源', sourceLabel(item.source)]] })}>{item.title}</RowLink>, item.stationCode, <StatusPill>{item.reviewStatus}</StatusPill>, item.validUntil, <SourceBadge source={item.source} />])} /><section className="mutation-stack">{advice.map((item) => <MutationPanel key={item.id} title={'审核建议 ' + item.id} path={'/decision-advice/' + item.id + '/review'} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'comment', label: '审核意见' }]} highRisk impact="决定该建议是否生效" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} />)}</section></>
+  return <><GovList title="建议审核" source={sourceSummary(advice)} intro="AI建议必须绑定证据并经人工审核，未经批准不会进入执行流程。" columns={[{ title: '建议', minWidth: 280 }, { title: '基地' }, { title: '审核状态', minWidth: 120 }, { title: '有效期' }, { title: '来源', minWidth: 120 }]} rows={advice.map((item) => [<RowLink id={String(item.id ?? '—')} sub={abbreviateIdentifier(String(item.id ?? '—'))} onClick={() => onDetail({ title: item.title, subtitle: item.id, facts: [['基地', item.stationCode], ['审核状态', item.reviewStatus], ['有效期', shortDateTime(item.validUntil)], ['来源', sourceLabel(item.source)]] })}>{item.title}</RowLink>, item.stationCode, <StatusPill>{item.reviewStatus}</StatusPill>, <TimeText className="gov-time" value={item.validUntil} />, <SourceBadge source={item.source} />])} /><section className="mutation-stack">{advice.map((item) => <MutationPanel key={item.id} title={'审核建议 ' + item.id} path={'/decision-advice/' + item.id + '/review'} version={item.version} fields={[{ name: 'decision', label: '审核决定', kind: 'select', required: true, options: ['APPROVED', 'REJECTED'] }, { name: 'comment', label: '审核意见' }]} highRisk impact="决定该建议是否生效" enabled={canReview} stateAllowed={item.rawStatus === 'PENDING_REVIEW'} onSuccess={onRefresh} />)}</section></>
 }
 
 export function InspectionPage({ records, roles, onRefresh, onDetail }: PageProps & { records: AdminSnapshot['inspections'] }) {

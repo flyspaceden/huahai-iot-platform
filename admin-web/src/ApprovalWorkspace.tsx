@@ -6,6 +6,7 @@ import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
 import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Toolbar } from './design'
 import { statusTone } from './statusTone'
+import { shortDateTime } from './timeText'
 import './governance.css'
 
 interface RequestDetail {
@@ -35,7 +36,8 @@ const errors: Record<string, string> = {
   VERSION_CONFLICT: '记录版本已变化，请重新读取详情后核对。',
   BATCH_FARM_WORKFLOW_REQUIRED: '该批次由生产工作台的塘期与作业管理。',
 }
-const dateText = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '时间未获取'
+// 与表格时间同一格式（东八区“11-20 02:57:59”，跨年带年份）
+const dateText = (value: string) => Number.isFinite(Date.parse(value)) ? shortDateTime(value) : '时间未获取'
 
 export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot; roles: string[]; onRefresh: () => void }) {
   const [search, setSearch] = useState(''), [page, setPage] = useState(0)
