@@ -613,3 +613,18 @@ it('公司默认值对话框的指标名与页面一致（pH）', async () => {
   expect(await screen.findByRole('group', { name: 'pH' })).toBeInTheDocument()
   expect(screen.queryByText('水质PH')).not.toBeInTheDocument()
 })
+
+it('进入公司失败时通知顶栏与红点清掉上一家公司（M9）', async () => {
+  window.history.replaceState(null, '', '/?company_id=o')
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }, { organization_id: 'p', name: '乙' }], has_more: false, next_cursor: null } as never
+    return {} as never
+  })
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockRejectedValue(new FarmRequestError('SCOPE_FORBIDDEN', '没有这家公司的权限', 403))
+  const events: unknown[] = []
+  const listener = (event: Event) => events.push((event as CustomEvent).detail)
+  window.addEventListener(FARM_COMPANY_EVENT, listener)
+  render(<AlertList />)
+  await waitFor(() => expect(events).toEqual(['']))
+  window.removeEventListener(FARM_COMPANY_EVENT, listener)
+})

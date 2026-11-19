@@ -45,6 +45,8 @@ export function useFarmCompany(local = false) {
       window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id }))
     } catch (reason) {
       setError(plainError(reason, '这家公司的资料没有读取成功。'))
+      // 没进成这家公司：通知顶栏与侧栏红点不再显示上一家公司
+      window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: '' }))
     }
   }, [client])
 
