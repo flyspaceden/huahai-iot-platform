@@ -581,7 +581,14 @@ def test_handle_validation_and_photos(database, clients):
     image = io.BytesIO()
     Image.new("RGB", (10, 10), "teal").save(image, format="PNG")
     asset = upload(clients["farmer"], image.getvalue())
-    photo = post(clients["farmer"], "/photos", command(asset_id=asset, capture_kind="CAMERA"))["photo_id"]
+    loose = post(clients["farmer"], "/photos", command(asset_id=asset, capture_kind="CAMERA"))["photo_id"]
+    with pytest.raises(FarmError) as unassigned:  # 没有归到塘的照片不能当这口塘的处理凭证
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[UUID(loose)])))
+    assert unassigned.value.code == "PHOTO_INVALID" and "没有归到这口塘" in unassigned.value.message
+    image = io.BytesIO()
+    Image.new("RGB", (10, 10), "olive").save(image, format="PNG")
+    asset = upload(clients["farmer"], image.getvalue())
+    photo = post(clients["farmer"], "/photos", command(asset_id=asset, capture_kind="CAMERA", unit_id=u))["photo_id"]
     done = svc(
         database,
         FARMER,
@@ -759,6 +766,22 @@ def test_note_whitespace_and_photo_other_unit(database, clients, monkeypatch):
     with pytest.raises(FarmError) as wrong:
         svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[uuid4()])))
     assert wrong.value.code == "PHOTO_INVALID"
+    monkeypatch.setattr(Tx, "photo", lambda self, photo_id=None, record_id=None: {"unit_id": None})
+    with pytest.raises(FarmError) as loose:
+        svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[uuid4()])))
+    assert loose.value.code == "PHOTO_INVALID"
+    # 没有塘的设备预警：只能用同样没有归塘的照片
+    class Stub:
+        def __init__(self, photo_unit):
+            self.photo_unit = photo_unit
+
+        def photo(self, photo_id=None, record_id=None):
+            return {"unit_id": self.photo_unit}
+
+    pid = uuid4()
+    assert alert_cases._photos(Stub(None), [pid], None) == [str(pid)]
+    with pytest.raises(FarmError):
+        alert_cases._photos(Stub(u), [pid], None)
     monkeypatch.setattr(Tx, "photo", lambda self, photo_id=None, record_id=None: {"unit_id": u})
     ok = svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[uuid4()])))
     assert ok["handling"] == "HANDLED"

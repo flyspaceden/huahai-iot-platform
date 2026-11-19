@@ -442,7 +442,11 @@ def _photos(tx, photo_ids, unit_id):
             if error.status in {403, 404}:
                 fail("PHOTO_INVALID", "照片不存在或当前账号不能查看", 422)
             raise
-        if photo.get("unit_id") is not None and str(photo["unit_id"]) != str(unit_id):
+        photo_unit = photo.get("unit_id")
+        if unit_id is not None and photo_unit is None:
+            # 没有归到塘的照片证明不了是这口塘拍的（两端上传处理照片时都带了塘）
+            fail("PHOTO_INVALID", "照片没有归到这口塘，不能作为这条预警的处理凭证", 422)
+        if photo_unit is not None and str(photo_unit) != str(unit_id):
             fail("PHOTO_INVALID", "照片属于其他塘，不能作为这条预警的处理凭证", 422)
         if photo.get("operation") == "VOID":
             fail("PHOTO_INVALID", "照片已作废，不能作为处理凭证", 422)
