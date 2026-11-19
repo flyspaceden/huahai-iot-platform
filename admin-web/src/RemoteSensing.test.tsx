@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { adminApi } from './api'
 import RemoteSensingDialog, { useRemoteCatalog, type RemoteJob, type RemoteSummary } from './RemoteSensing'
@@ -225,4 +226,18 @@ it('pans the full image, places the legend outside it and locates a selected edg
   expect(screen.getByText('遥感估算、未实测校准')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'全貌'}));expect(map.getAttribute('viewBox')).toBe(initial)
   fireEvent.click(screen.getByRole('button',{name:'定位选中'}));expect(map.getAttribute('viewBox')).toBe('-10.0 53.5 48.0 48.0')
+})
+
+it('遥感弹层挂在 body 上：带上大屏的模式和配色方案，暗色底面与大屏同一色相', () => {
+  render(<RemoteSensingDialog stationName="新基地" job={queued} onClose={()=>{}} appearance="dark" theme="ocean"/>)
+  const dialog = document.querySelector('dialog.rs-dialog')!
+  expect(dialog).toHaveClass('sc-portal', 'appearance-dark', 'command-theme-ocean')
+  const css = readFileSync('src/screen-tokens.css', 'utf8')
+  for (const theme of ['ocean', 'slate']) expect(css).toMatch(new RegExp(`\\.sc-portal\\.appearance-dark\\.command-theme-${theme}\\s*\\{`))
+})
+
+it('不在大屏里（没有模式）时不带大屏令牌类', () => {
+  render(<RemoteSensingDialog stationName="新基地" job={queued} onClose={()=>{}} theme="ocean"/>)
+  expect(document.querySelector('dialog.rs-dialog')).not.toHaveClass('sc-portal')
+  expect(document.querySelector('dialog.rs-dialog')).not.toHaveClass('command-theme-ocean')
 })

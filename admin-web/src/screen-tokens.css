@@ -99,15 +99,18 @@
   --sc-map-marker-selected: #F2B65B;
 }
 
-/* 大屏配置里的配色方案（只影响暗色的底面色相；文字、强调色与状态色不变） */
-.screens-shell .appearance-dark.command-theme-ocean {
+/* 大屏配置里的配色方案（只影响暗色的底面色相；文字、强调色与状态色不变）。
+ * 挂到 body 上的大屏弹层（遥感）带上 sc-portal + 模式 + command-theme-*，与大屏同一色相。 */
+.screens-shell .appearance-dark.command-theme-ocean,
+.sc-portal.appearance-dark.command-theme-ocean {
   --sc-bg: #08151F;
   --sc-glow: #0F2E44;
   --sc-surface: #0E1E2B;
   --sc-raised: #152A3A;
   --sc-line: #24404F;
 }
-.screens-shell .appearance-dark.command-theme-slate {
+.screens-shell .appearance-dark.command-theme-slate,
+.sc-portal.appearance-dark.command-theme-slate {
   --sc-bg: #12171C;
   --sc-glow: #222C36;
   --sc-surface: #192028;
