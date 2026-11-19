@@ -405,7 +405,7 @@ function PondDeviceContent({page,station,data,user,pond,onPage,onRefresh}:{page:
  */
 const companyLevelPage = (page: Page) => companyPages.includes(page) || page === 'permissions'
 
-function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh }: { data: AdminSnapshot; user: AuthenticatedUser; page: Page; onPage: (page: Page) => void; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void; onMfaCompleted: () => void }) {
+function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh, stationDirectoryComplete = false }: { /** 这次快照读的是管理目录（含停用/维护中基地）：目录里没有的基地就是当前账号无权访问 */ stationDirectoryComplete?: boolean; data: AdminSnapshot; user: AuthenticatedUser; page: Page; onPage: (page: Page) => void; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void; onMfaCompleted: () => void }) {
   const inheritedAccess = useContext(PermissionContext)
   // 默认基地：地址栏 station_id > 本用户上次选择 > 第一个有网关或探头的基地 > 第一个基地
   const [stationCode, setStationCode] = useState(() => defaultStation(data.stations, new URLSearchParams(window.location.search).get('station_id'), rememberedStation(user.userId))?.code ?? '')
@@ -450,6 +450,14 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     q.set('station_id', id)
     window.history.replaceState(window.history.state, '', window.location.pathname + '?' + q + window.location.hash)
   }, [selectedStation?.id, showStationScope])
+  // 管理目录已确认地址栏的基地当前账号无权访问：换成实际显示的基地，并去掉不属于它的塘
+  useEffect(() => {
+    const id = selectedStation?.id, q = new URLSearchParams(window.location.search), requested = q.get('station_id')
+    if (!showStationScope || !stationDirectoryComplete || !id || !requested || requested === id || !data.stations.length || data.stations.some(station => station.id === requested)) return
+    q.set('station_id', id)
+    q.delete('unit_id')
+    window.history.replaceState(window.history.state, '', window.location.pathname + '?' + q + window.location.hash)
+  }, [selectedStation?.id, showStationScope, stationDirectoryComplete, data.stations])
   const stationSelect = <StationSelect stations={data.stations} value={selectedStation?.code ?? ''} onChange={selectStation} />
   const scopedData = useMemo<AdminSnapshot>(() => selectedStation ? {
     ...data,
@@ -597,7 +605,7 @@ export default function App() {
     ((gatewayRoute || sensorOnboardingRoute) && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))
     || (/^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) && user.roles.length > 0 && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'AUDITOR', 'ORG_ADMIN', 'STATION_OPERATOR', 'VIEWER'].includes(role)))
   ))
-  const [snapshot, setSnapshot] = useState<{ page: Page; data: AdminSnapshot } | null>(null)
+  const [snapshot, setSnapshot] = useState<{ page: Page; data: AdminSnapshot; management?: boolean } | null>(null)
   const currentSnapshot = useRef(snapshot)
   currentSnapshot.current = snapshot
   const [loadError, setLoadError] = useState('')
@@ -700,15 +708,17 @@ export default function App() {
         // 都改读管理目录，保证切页与 30 秒刷新不会把基地悄悄换掉
         const urlStation = new URLSearchParams(window.location.search).get('station_id')
         const management = page === 'stations' || !pagesUsingStationSummary.has(page) || !urlStation || managementStations.current.has(urlStation)
+        let reloaded = false
         let data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: management ? 'management' : false, directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
         if (adminApi.mode === 'api' && !management && urlStation && !data.stations.some(station => station.id === urlStation)) {
           // 地址栏的基地不在摘要目录里：记住它，本次与之后的刷新都读管理目录，不显示被换掉的基地
           managementStations.current.add(urlStation)
           if (!active) return
+          reloaded = true
           data = await adminApi.getSnapshot(adminApi.mode === 'api' ? { modules: pageSnapshotModules[page] ?? [], stationDetails: 'management', directory: page === 'health' ? 'none' : page === 'organizations' ? 'organizations' : page === 'ingress' ? 'station-only' : 'stations', includeSetupStations: false, includeUserNames: page === 'approvals' || page === 'audit', scopedIngress: page === 'ingress', historicalStations: page === 'approvals' || page === 'ingress', signal: controller.signal } : undefined)
         }
         if (active) {
-          setSnapshot({ page, data })
+          setSnapshot({ page, data, management: adminApi.mode === 'api' && (management || reloaded) })
           setLoadError('')
           setRefreshError('')
         }
@@ -784,6 +794,6 @@ export default function App() {
     setLoadError('')
     setRefreshError('')
   }
-  const { data } = snapshot
-  return protectedView(<RelationContext.Provider value={data}><AdminRoleContext.Provider value={user.roles}><ServerBindingContext.Provider value={serverBindings(data)}><ActionAvailabilityContext.Provider value={actionAvailability(data)}><Shell data={data} user={user} page={page} onPage={selectPage} onLogout={logout} onPasswordChanged={clearSessionState} refreshError={refreshError} onDismissRefreshError={() => setRefreshError('')} onRefresh={() => setLoadAttempt((value) => value + 1)} onMfaCompleted={mfaCompleted} /></ActionAvailabilityContext.Provider></ServerBindingContext.Provider></AdminRoleContext.Provider></RelationContext.Provider>)
+  const { data, management: stationDirectoryComplete } = snapshot
+  return protectedView(<RelationContext.Provider value={data}><AdminRoleContext.Provider value={user.roles}><ServerBindingContext.Provider value={serverBindings(data)}><ActionAvailabilityContext.Provider value={actionAvailability(data)}><Shell stationDirectoryComplete={stationDirectoryComplete} data={data} user={user} page={page} onPage={selectPage} onLogout={logout} onPasswordChanged={clearSessionState} refreshError={refreshError} onDismissRefreshError={() => setRefreshError('')} onRefresh={() => setLoadAttempt((value) => value + 1)} onMfaCompleted={mfaCompleted} /></ActionAvailabilityContext.Provider></ServerBindingContext.Provider></AdminRoleContext.Provider></RelationContext.Provider>)
 }

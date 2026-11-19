@@ -155,7 +155,9 @@ describe('默认基地与地址栏 station_id（N2）', () => {
       adminApi.restoreSession.mockResolvedValue(admin)
       render(<App />)
       await screen.findByRole('heading', { name: '运营总览' })
-      await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB))
+      // 假的 setInterval 下 waitFor 不轮询：等后台“有塘基地”探测（异步）结束再看地址栏
+      for (let i = 0; i < 10 && !new URLSearchParams(window.location.search).has('station_id'); i += 1) await act(async () => {})
+      expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB)
       expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
       const calls = adminApi.getSnapshot.mock.calls.length
       await act(async () => { vi.advanceTimersByTime(30_000) })
@@ -175,5 +177,31 @@ describe('默认基地与地址栏 station_id（N2）', () => {
     await screen.findByRole('heading', { name: '检测档案' })
     expect(screen.getByLabelText('当前基地')).toHaveValue(sA.slice(-4))
     expect(replace.mock.calls.some(([, , url]) => /station_id=/.test(String(url)) && !String(url).includes(sA))).toBe(false)
+  })
+})
+
+describe('无权访问的地址栏基地', () => {
+  const admin = { userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser
+
+  it('管理目录确认地址栏基地无权访问：换成实际显示的基地，并去掉不属于它的塘', async () => {
+    const foreign = '10000000-0000-4000-8000-0000000000ff'
+    window.history.replaceState(null, '', `/?workspace=inspections&station_id=${foreign}&unit_id=30000000-0000-4000-8000-0000000000ff`)
+    adminApi.restoreSession.mockResolvedValue(admin)
+    render(<App />)
+    await screen.findByRole('heading', { name: '检测档案' })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB))
+    expect(new URLSearchParams(window.location.search).has('unit_id')).toBe(false)
+    expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
+  })
+
+  it('摘要目录里找不到、管理目录里也找不到：同样替换（只在管理目录确认后才替换）', async () => {
+    const foreign = '10000000-0000-4000-8000-0000000000fe'
+    window.history.replaceState(null, '', `/?workspace=overview&station_id=${foreign}`)
+    adminApi.restoreSession.mockResolvedValue(admin)
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).not.toBe(foreign))
+    // 先读摘要，确认不在里面后读管理目录，再替换
+    expect(adminApi.getSnapshot.mock.calls.map(([options]) => (options as { stationDetails?: unknown }).stationDetails)).toEqual(expect.arrayContaining([false, 'management']))
   })
 })
