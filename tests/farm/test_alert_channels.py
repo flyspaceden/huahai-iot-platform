@@ -75,6 +75,8 @@ def test_official_account_uses_stable_token_and_jumps_to_alert_detail():
     assert parse_qs(urlsplit(url).query) == {"access_token": ["synthetic-token"]}
     assert payload["touser"] == "oa-openid" and payload["template_id"] == "synthetic-template"
     assert payload["client_msg_id"] == "d-1"
+    # M2：服务号重试沿用同一个 client_msg_id（由分发器按发送行给固定键）；短信每次必须不同
+    assert channel.stable_key is True and not getattr(ch.SmsChannel, "stable_key", False)
     page = payload["miniprogram"]["pagepath"]
     # 落地页必须新旧两版小程序都有：pages/aiDetection/index（新版转详情，旧版显示“请更新小程序”）
     assert payload["miniprogram"]["appid"] == MP_APPID and page.startswith("pages/aiDetection/index?")

@@ -467,6 +467,14 @@ def _finish(tx, delivery, channel, target, receipt, error, now, *, release=True)
     return "failed"
 
 
+def send_key(channel, delivery):
+    """发送键：服务号每条发送行固定（client_msg_id 相同，重试时微信可据此去重，不会因“系统繁忙”后重试而重复送达）；
+    短信的 SignatureNonce 必须每次不同，其他通道按“发送行-第几次”。"""
+    if getattr(channel, "stable_key", False):
+        return str(delivery["delivery_id"])
+    return f"{delivery['delivery_id']}-{delivery['attempts']}"
+
+
 def _send(channel, target, message, key):
     try:
         return channel.send(target, message, key=key), None
@@ -518,7 +526,7 @@ def _deliver_one(service, actor, org, row, channels, now):
         return prepared and prepared["outcome"]
     delivery, target = prepared["delivery"], prepared["target"]
     channel = channels[delivery["channel"]]
-    key = f"{delivery['delivery_id']}-{delivery['attempts']}"
+    key = send_key(channel, delivery)
     receipt, error = _send(channel, target, prepared["message"], key)
     # 结果已确定，只是写库可能失败：本人事务再试一次；仍不行由分发账号只记状态（不动本人的授权）。
     attempts = (

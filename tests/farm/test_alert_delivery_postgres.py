@@ -397,6 +397,40 @@ def test_retry_retryable_only(database, clients, service):  # noqa: F811
     assert sent["key"].endswith("-2")  # 每次尝试换一个发送键
 
 
+class KeyedFake(Fake):
+    """记录每一次发送尝试用的发送键（含失败的那次）。"""
+
+    def __init__(self, name, *, stable_key=False, **kw):
+        super().__init__(name, **kw)
+        self.stable_key, self.keys = stable_key, []
+
+    def send(self, target, message, *, key=None):
+        self.keys.append((target["user_id"], key))
+        return super().send(target, message, key=key)
+
+
+def test_official_account_retry_reuses_client_msg_id(database, clients, service):  # noqa: F811
+    """M2：服务号每次重试用同一个 client_msg_id（= 发送行编号），短信等每次换一个。"""
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u)
+    busy = ChannelError("微信系统繁忙", code="WECHAT_-1", retryable=True)
+    channels = {
+        "WECHAT_OA": KeyedFake("WECHAT_OA", stable_key=True, errors={r1: [busy, None]}),
+        "SMS": KeyedFake("SMS", errors={r1: [ChannelError("限流", retryable=True), None]}),
+    }
+    plan(database, T0, channels)
+    dispatch(service, T0, channels)
+    dispatch(service, T0 + timedelta(seconds=61), channels)
+    rows = {r["channel"]: r for r in deliveries(a) if r["user_id"] == r1}
+    assert rows["WECHAT_OA"]["status"] == "SENT" and rows["SMS"]["status"] == "SENT"
+    oa = [k for user, k in channels["WECHAT_OA"].keys if user == r1]
+    sms = [k for user, k in channels["SMS"].keys if user == r1]
+    assert len(oa) == 2 and oa[0] == oa[1] and "-" in oa[0] and not oa[0].endswith(("-1", "-2"))
+    UUID(oa[0])  # 就是发送行编号
+    assert len(sms) == 2 and sms[0] != sms[1] and sms[0].endswith("-1") and sms[1].endswith("-2")
+
+
 def test_unknown_result_never_resent(database, clients, service):  # noqa: F811
     u = unit(clients)
     r1 = recipient(u)

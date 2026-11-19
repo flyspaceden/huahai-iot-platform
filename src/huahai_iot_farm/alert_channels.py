@@ -242,6 +242,8 @@ class OfficialAccountChannel:
     """服务号模板消息；点开跳小程序预警详情。需要 alert_channel_bindings(WECHAT_OA) 的 openid。"""
 
     name = "WECHAT_OA"
+    # 同一条发送行每次重试用同一个 client_msg_id（见 alert_delivery.send_key）。
+    stable_key = True
     FIELDS = frozenset({"title", "location", "state", "value", "time"})
     CONFIG_KEYS = frozenset({"appid", "secret", "template_id", "field_map", "miniprogram"})
 
