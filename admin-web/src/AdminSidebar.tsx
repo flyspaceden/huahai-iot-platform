@@ -80,7 +80,8 @@ function storedPinned() {
 export type AdminNavBadges = Partial<Record<AdminPage, number | null>>
 const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
 
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges }: { page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
+/** companyAccess：公司级页面（农事页面与人员高级设置）入口按所选公司的权限显示，不受当前基地影响；不传时与其他入口同用 PermissionContext。 */
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess }: { companyAccess?: FunctionAccess; page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
   const access = useContext(PermissionContext)
   const [storedPin, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
   const compact = useSyncExternalStore(subscribeCompact, compactNow, () => false)
@@ -121,7 +122,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [mobileOpen])
-  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, access)) })).filter(group => group.entries.length) : []
+  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, companyAccess && (farmSidePages.includes(key) || key === 'permissions') ? companyAccess : access)) })).filter(group => group.entries.length) : []
   return <><button type="button" ref={mobileTrigger} className="admin-nav-mobile-trigger" aria-label="打开导航菜单" title="打开导航菜单" aria-expanded={mobileOpen} aria-controls={navId} onClick={() => setMobileOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
     </button>
