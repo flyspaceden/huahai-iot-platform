@@ -7,6 +7,9 @@ import SensorOnboardingWorkspace from './SensorOnboardingWorkspace'
 import AdminSidebar,{adminPageHref} from './AdminSidebar'
 import type { AuthenticatedUser, ProtocolMetric, SourceType, Station } from './types'
 import { Button, Select } from './design'
+import AdminTopbar from './AdminTopbar'
+import { soleCompanyOf, topbarContextName, useCompanyNames } from './companyContext'
+import { ScopeBar } from './stationScope'
 
 type Row = Record<string, unknown>
 const text = (value: unknown) => typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
@@ -37,13 +40,18 @@ function SensorPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLo
     return () => { active = false }
   }, [refresh, user])
   const station = stations.find(s => s.id === selectedId),access=companyFunctionAccess(user.functionAccess,station?.organizationId)
-  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} unitId={unitId} ready={!loading && !error} /><div className="main-wrap"><main id="main" tabIndex={-1} className="sensor-onboarding-portal">
-    <header className="onboarding-portal-head"><a href="/">华海AI农业物联网</a><div><a href={adminPageHref(operationAllowed(access, '/sensors') ? 'sensors' : 'overview', station?.id, unitId)}>返回管理后台</a><Button variant="text" onClick={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }}>退出</Button></div></header>
+  const names = useCompanyNames()
+  const context = topbarContextName({ page: 'sensor-templates', station: station ? { organizationId: station.organizationId } : null, names, soleCompanyId: soleCompanyOf(user.roles, user.functionAccess) })
+  const stationSelect = <Select fieldClassName="onboarding-portal-station" label="探头所属基地" value={selectedId} onChange={event => { setSelectedId(event.target.value);setUnitId(''); window.history.replaceState(null, '', '/sensor-onboarding' + (event.target.value ? '?station_id=' + encodeURIComponent(event.target.value) : '')) }} placeholder="请选择基地" options={stations.map(s => ({ value: s.id!, label: s.name }))} />
+  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="sensor-templates" stationId={station?.id} unitId={unitId} ready={!loading && !error} /><div className="main-wrap">
+    <AdminTopbar user={user} context={context} onLogout={onLogout} onPasswordChanged={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }} onNotice={() => setError('退出未完成，请重试。')} />
+    <main id="main" tabIndex={-1} className="sensor-onboarding-portal">
+    <p className="onboarding-portal-back"><a href={adminPageHref(operationAllowed(access, '/sensors') ? 'sensors' : 'overview', station?.id, unitId)}>返回管理后台</a></p>
     {error && <p className="form-error" role="alert">{error}<Button onClick={() => setRefresh(v => v + 1)}>重新读取接入资料</Button></p>}
     {loading ? <p role="status">正在读取接入所需资料…</p> : error ? null : <>
-      <Select fieldClassName="onboarding-portal-station" label="探头所属基地" value={selectedId} onChange={event => { setSelectedId(event.target.value);setUnitId(''); window.history.replaceState(null, '', '/sensor-onboarding' + (event.target.value ? '?station_id=' + encodeURIComponent(event.target.value) : '')) }} placeholder="请选择基地" options={stations.map(s => ({ value: s.id!, label: s.name }))} />
+      {!station && <ScopeBar>{stationSelect}</ScopeBar>}
       {station?.source === 'TEST_GENERATOR' && <p className="help">测试基地</p>}
-      {station ? <AdminPondScope station={station} account={user} operation={operationAllowed(access,'/sensors')?'sensors':'sensor_create'} onUnitChange={setUnitId}>{pond=><><SensorOnboardingWorkspace accountId={user.userId} key={pond.scopeKey} station={station} gateways={pond.gateways} metrics={metrics} roles={user.roles} />{pond.gatewaysError&&<p role="alert">{pond.gatewaysError}</p>}</>}</AdminPondScope> : <p className="boundary-note">{stations.length ? '先选择基地与塘口。' : '当前账号没有可见基地。请联系管理员核对基地授权。'}</p>}
+      {station ? <AdminPondScope leading={stationSelect} station={station} account={user} operation={operationAllowed(access,'/sensors')?'sensors':'sensor_create'} onUnitChange={setUnitId}>{pond=><><SensorOnboardingWorkspace accountId={user.userId} key={pond.scopeKey} station={station} gateways={pond.gateways} metrics={metrics} roles={user.roles} />{pond.gatewaysError&&<p role="alert">{pond.gatewaysError}</p>}</>}</AdminPondScope> : <p className="boundary-note">{stations.length ? '先选择基地与塘口。' : '当前账号没有可见基地。请联系管理员核对基地授权。'}</p>}
     </>}
   </main></div></div></PermissionContext.Provider>
 }

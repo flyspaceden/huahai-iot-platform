@@ -15,7 +15,6 @@
 .gateway-onboarding a.ds-btn { text-decoration: none; }
 
 .gateway-portal-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-12); margin-bottom: var(--sp-16); }
-.gateway-portal-user { min-width: 0; flex: 1 1 auto; text-align: right; color: var(--muted); font-size: var(--fs-14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gateway-base-picker { display: grid; gap: var(--sp-16); border-bottom: 1px solid var(--line); padding-bottom: var(--sp-24); margin-bottom: var(--sp-24); min-width: 0; }
 .gateway-base-picker p { color: var(--muted); line-height: var(--lh-body); }
 .gateway-base-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 1.5fr; gap: var(--sp-16); }

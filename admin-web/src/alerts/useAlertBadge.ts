@@ -8,6 +8,7 @@ import { FarmClient } from '../api/farm'
 import type { FarmOrganization, FarmPage } from '../farmTypes'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 import { ALERTS_CHANGED_EVENT, alertsApi, isDenied } from './api'
+import { rememberCompanyNames } from '../companyContext'
 
 export const BADGE_POLL_MS = 60_000
 /** 第一次读取稍晚一点，不和页面首屏数据抢请求。 */
@@ -31,6 +32,7 @@ export function useAlertBadge(enabled: boolean, local = false): number | null {
       if (requested) return requested
       if (soleCompany === undefined) {
         const page = await client!.request<FarmPage<FarmOrganization>>('/me/companies?limit=2')
+        if (Array.isArray(page?.items)) rememberCompanyNames(page.items) // 只属一家公司时顶栏据此显示公司名
         soleCompany = page.items.length === 1 && !page.has_more ? page.items[0].organization_id : null
       }
       return soleCompany

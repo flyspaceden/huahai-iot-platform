@@ -71,10 +71,7 @@
 .onboarding-result h2{font-size:var(--fs-20);margin:0 0 var(--sp-12)}
 .onboarding-screen-link{display:inline-flex;align-items:center;justify-content:center;padding:var(--sp-8) var(--sp-16);border-radius:var(--r-10);text-decoration:none;background:var(--onboarding-action);color:var(--surface);min-height:var(--control-md)}
 .sensor-onboarding-portal{max-width:1360px;margin:0 auto;padding:var(--sp-24) var(--sp-32)}
-.onboarding-portal-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:var(--sp-16);margin-bottom:var(--sp-24);padding-bottom:var(--sp-20);border-bottom:1px solid var(--onboarding-line,var(--line))}
-.onboarding-portal-head>a{font-size:var(--fs-16);font-weight:var(--fw-semibold);color:var(--ink);text-decoration:none}
-.onboarding-portal-head>div{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-16);font-size:var(--fs-14)}
-.onboarding-portal-station{max-width:440px;margin-bottom:var(--sp-20)}
+.onboarding-portal-station{max-width:440px}
 .onboarding-start{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-24)}
 .onboarding-known,.onboarding-start>.sensor-documents{min-width:0;padding:var(--sp-24);border:1px solid var(--onboarding-line);border-radius:var(--r-14);background:var(--surface)}
 .onboarding-start h2{margin-top:0;font-size:var(--fs-20)}
@@ -96,3 +93,6 @@
 .onboarding-task-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-16);padding:var(--sp-12) 0;border-bottom:1px solid var(--line)}.onboarding-task-row>span{display:grid;gap:var(--sp-4)}.onboarding-task-row small{color:var(--muted)}
 
 .onboarding-task-identity{display:grid;gap:var(--sp-4)}
+/* 返回管理后台：顶栏下方一行小字链接（顶栏本身与后台其他页面一致） */
+.onboarding-portal-back{margin:0 0 var(--sp-12);font-size:var(--fs-14)}
+.onboarding-portal-back a{color:var(--accent-strong);text-decoration:none}

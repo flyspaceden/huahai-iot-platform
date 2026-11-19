@@ -530,7 +530,9 @@ describe('API 快照刷新', () => {
     adminApi.getSnapshot.mockRejectedValueOnce(new Error('ADMIN_NETWORK_UNAVAILABLE')).mockResolvedValue(snapshot('基地一'))
     render(<App />)
     expect(await screen.findByRole('heading', { name: '管理数据暂不可用' })).toBeInTheDocument()
-    expect(screen.getByText('已登录')).toBeInTheDocument()
+    // 顶栏不再写“已登录”占位：尚无基地/公司时显示“平台管理”
+    expect(screen.queryByText('已登录')).not.toBeInTheDocument()
+    expect(screen.getByText('平台管理')).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重新加载数据' }))
     expect(await screen.findByRole('heading', { name: '运营总览' })).toBeInTheDocument()

@@ -1,0 +1,7 @@
+/*
+ * 基地级旧页面的范围条（基地 / 塘口下拉 + 重新读取塘口）。只用 tokens.css 变量与断点 1100 / 640。
+ * 与新页面“公司”筛选同一套 Toolbar + Select：每个下拉 200–320px，放不下时换行，手机上占满一行。
+ */
+.station-scope { display: grid; gap: var(--sp-8); max-width: 1440px; min-width: 0; margin: 0 auto var(--sp-16); padding-bottom: var(--sp-12); border-bottom: 1px solid var(--line); }
+.station-scope__note { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.station-scope__note[role="alert"] { color: var(--crit-ink); }

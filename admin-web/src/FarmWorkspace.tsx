@@ -1,4 +1,5 @@
 import {isOpaqueIdentifier} from './identifierText'
+import { rememberCompanyNames } from './companyContext'
 import JoinApprovalEditor from './JoinApprovalEditor'
 import CompanyMemberDirectory from './CompanyMemberDirectory'
 import CompanyOwnerIdentity from './CompanyOwnerIdentity'
@@ -694,7 +695,7 @@ export default function FarmWorkspace({ local = false, permissionMode = false, e
         if (!Array.isArray(result?.items) || typeof result.has_more !== 'boolean' || result.items.some(item => !item || typeof item.organization_id !== 'string' || !item.organization_id || typeof item.name !== 'string')) throw new Error('公司目录响应不完整，请刷新页面重试。')
         for (const item of result.items) companies.set(item.organization_id, item)
         if (companies.size > 10000) throw new Error('公司目录过多，无法完整载入，请联系平台管理员。')
-        if (!result.has_more) { setOrganizations([...companies.values()]); return }
+        if (!result.has_more) { setOrganizations([...companies.values()]); rememberCompanyNames([...companies.values()]); return }
         if (typeof result.next_cursor !== 'string' || !result.next_cursor || cursors.has(result.next_cursor)) throw new Error('公司目录分页未完成，请刷新页面重试。')
         cursors.add(result.next_cursor); cursor = result.next_cursor
       }

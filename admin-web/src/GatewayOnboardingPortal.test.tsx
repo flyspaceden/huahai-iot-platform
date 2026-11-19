@@ -50,7 +50,8 @@ it('共享导航不在加载时闪出全菜单，只用已授权基地和塘生�
   await screen.findByRole('option', { name: '34号塘' })
   const link = within(nav).getByRole('link', { name: '新增网关接入' })
   expect(link).toHaveAttribute('aria-current', 'page')
-  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1')
+  // 地址栏里别处的塘被丢弃；这个基地只有一个可访问塘，自动选中它
+  await waitFor(() => expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001'))
   expect(within(nav).queryByRole('link', { name: '网关' })).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('当前塘口'), { target: { value: '81000000-0000-4000-8000-000000000001' } })
   expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001')
@@ -96,7 +97,7 @@ it('没有基地也可新建，联动地址保存并选中，保留默认未启�
   expect(south).toBeLessThan(mutate.mock.calls[0][2].latitude);expect(north).toBeGreaterThan(mutate.mock.calls[0][2].latitude)
   await act(async () => finish({ station_id: 'new', station_code: 'NEW', organization_id: 'org', name: '新养殖场', status: 'INACTIVE', province: '广东省', city: '阳江市', district: '阳东区', address_detail: '大沟镇海边村一号塘', longitude:Number(gcjToWgs([112.01,21.86])[0].toFixed(6)), latitude:Number(gcjToWgs([112.01,21.86])[1].toFixed(6)) }))
   expect(screen.getByRole('combobox', { name: '所属基地' })).toHaveTextContent('新养殖场')
-  expect(screen.getByText(/尚未启用/)).toBeInTheDocument();expect(screen.queryByText('接入基地：新养殖场')).not.toBeInTheDocument()
+  expect(screen.getByText(/尚未启用/)).toBeInTheDocument();await waitFor(()=>expect(screen.getByLabelText('当前塘口')).toHaveValue('81000000-0000-4000-8000-000000000001'))
   expect(mutate).toHaveBeenCalledTimes(1)
 })
 it('基地操作员只选择已授权基地，不扩大基地创建权限', async () => {

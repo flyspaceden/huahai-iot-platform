@@ -36,7 +36,6 @@
 .app-shell .topbar .user-menu button { flex-shrink: 0; max-inline-size: 100%; white-space: normal; word-break: keep-all; overflow-wrap: break-word; }
 .app-shell .topbar > .context { flex: 1 1 12rem; }
 .app-shell .topbar select { min-inline-size: min(100%, 10rem); max-inline-size: 100%; }
-.app-shell .admin-pond-picker select { min-inline-size: 0; }
 .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar, .farm-actions, .page-actions, .drawer-actions, .mutation-footer, .readonly-actions, .onboarding-actions, .collection-tabs, .farm-tabs, .permission-tabs) {
   flex-wrap: wrap;
   min-inline-size: 0;

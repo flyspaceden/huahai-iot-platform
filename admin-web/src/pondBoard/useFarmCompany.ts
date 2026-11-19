@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FarmClient } from '../api/farm'
 import type { FarmBootstrap, FarmOrganization, FarmPage } from '../farmTypes'
 import { plainError } from './api'
+import { rememberCompanyNames } from '../companyContext'
 
 async function loadCompanies(client: FarmClient) {
   const companies: FarmOrganization[] = []
@@ -55,6 +56,7 @@ export function useFarmCompany(local = false) {
     session.then(() => loadCompanies(client))
       .then(list => {
         setCompanies(list)
+        rememberCompanyNames(list) // 顶栏显示当前公司名
         const requested = new URLSearchParams(window.location.search).get('company_id')
         const initial = list.find(c => c.organization_id === requested) ?? (list.length === 1 ? list[0] : undefined)
         if (initial) void choose(initial.organization_id)
