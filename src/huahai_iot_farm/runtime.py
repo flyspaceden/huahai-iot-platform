@@ -313,6 +313,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.environment_source_point_options(uuid)",
             "farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()",
             "farm.alert_subscription_remaining(uuid[],text,text)",
+            # 迁移 next/006（预警遗留项）
+            "farm.alert_test_sms_used(timestamp with time zone,timestamp with time zone)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

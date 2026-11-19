@@ -560,6 +560,28 @@ def test_send_test_counted_even_if_outcome_write_fails(database, tmp_path, monke
     assert len(channels["MINIAPP"].sent) == 1  # 同一编号不再发
 
 
+def test_test_sms_counts_toward_company_daily_cap(database, clients, tmp_path):  # noqa: F811
+    """M4：测试短信也占公司每日短信名额；名额用完后预警短信与下一次测试短信都记“今日短信已达上限”。"""
+    used = run(database, ADMIN, lambda tx: sms_sent_today(tx, datetime.now(UTC)))
+    sender = SmsSender()
+    sms = SmsChannel(sender, "SMS_SYNTHETIC", {"pond": "p"}, daily_cap=used + 1)
+    client, user = member_client(database, tmp_path, {"SMS": sms})
+    verify_phone(user)
+    sent = client.post(ORG_PATH + "/alert-test", json=command())
+    assert sent.status_code == 200, sent.text
+    assert [r for r in sent.json()["data"]["results"] if r["channel"] == "SMS"][0]["status"] == "SENT"
+    assert len(sender.calls) == 1
+    # 别人（规划器以公司任务身份）也看得到这条测试短信占的名额，但看不到是谁发的
+    assert run(database, ADMIN, lambda tx: sms_sent_today(tx, datetime.now(UTC))) == used + 1
+    u = unit(clients)
+    r1 = recipient(u)
+    verify_phone(r1)
+    a = opened(u)
+    plan(database, datetime.now(UTC), {"SMS": sms})
+    row = next(r for r in deliveries(a) if r["user_id"] == r1 and r["channel"] == "SMS")
+    assert (row["status"], row["reason"]) == ("SKIPPED", "今日短信已达上限")
+
+
 def test_miniapp_grant_consumed_returned_and_counted(database, clients, service):  # noqa: F811
     """真实小程序通道 + 订阅授权表：发送前占用一次授权，明确失败归还，成功后少一次。"""
     from huahai_iot_farm.alert_channels import MiniappChannel

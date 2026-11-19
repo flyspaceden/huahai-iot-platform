@@ -361,13 +361,16 @@ class OfficialAccountChannel:
 
 
 def sms_sent_today(tx, now):
-    """本公司当天（北京时间）已占用的预警短信条数：除“跳过”以外都算（含待发、发送中、失败）。"""
+    """本公司当天（北京时间）已占用的短信条数：预警短信除“跳过”以外都算（含待发、发送中、失败），
+    加上“发送测试提醒”发出的测试短信（M4，经 006 定义者权限计数函数，只返回条数）。"""
     local = now.astimezone(LOCAL_ZONE)
     start = datetime.combine(local.date(), time.min, LOCAL_ZONE)
+    end = start + timedelta(days=1)
     return tx.one(
-        "SELECT count(*)::int AS n FROM farm.alert_deliveries WHERE organization_id=%s AND channel='SMS' "
-        "AND status<>'SKIPPED' AND created_at>=%s AND created_at<%s",
-        (tx.org, start, start + timedelta(days=1)),
+        "SELECT (SELECT count(*) FROM farm.alert_deliveries WHERE organization_id=%s AND channel='SMS' "
+        "AND status<>'SKIPPED' AND created_at>=%s AND created_at<%s)::int"
+        "+farm.alert_test_sms_used(%s,%s) AS n",
+        (tx.org, start, end, start, end),
     )["n"]
 
 
