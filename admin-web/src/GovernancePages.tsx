@@ -36,7 +36,8 @@ function RowLink({ onClick, ariaLabel, id, children, sub }: { onClick: () => voi
 }
 
 /** 带搜索与分页的只读列表（沿用旧 ListPage 的文字与行为）。 */
-function GovList({ title, source, intro, columns, rows, loading = false }: { title: string; source: string; intro?: string; columns: Array<{ title: string; minWidth?: number }>; rows: ReactNode[][]; loading?: boolean }) {
+/** controls：放在标题下方、搜索条上方的页面操作（如接入消息的刷新与分页）。 */
+function GovList({ title, source, intro, columns, rows, loading = false, controls }: { title: string; source: string; intro?: string; columns: Array<{ title: string; minWidth?: number }>; rows: ReactNode[][]; loading?: boolean; controls?: ReactNode }) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const filtered = rows.filter(row => cellSearchText(row).toLocaleLowerCase().includes(query.toLocaleLowerCase()))
@@ -45,6 +46,7 @@ function GovList({ title, source, intro, columns, rows, loading = false }: { tit
   const visible = filtered.slice(current * 20, current * 20 + 20)
   return <section className="page-section">
     <PageHeader title={title} description={intro} actions={<SourceBadge source={source} />} />
+    {controls}
     <Toolbar end={<span role="status" className="gov-count">{query ? '本次加载匹配 ' : '已加载 '}{filtered.length} 条</span>}>
       <TextField label={`搜索${title}`} placeholder="名称、状态或编号" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} />
       {query && <Button type="button" onClick={() => { setQuery(''); setPage(0) }}>清除搜索</Button>}
@@ -130,14 +132,15 @@ export function IngressPage({ messages, onDetail, stationId }: { messages: Admin
   const current = result?.cursor === cursor ? result : null
   const rows = adminApi.mode === 'api' ? current?.rows ?? [] : messages
 
-  return <>{adminApi.mode === 'api' && <Toolbar>
+  // 刷新与分页放在标题下方（GovList 的 controls），不再压在标题上面
+  const controls = <>{adminApi.mode === 'api' && <Toolbar label="接入消息分页">
     <Button disabled={loading || !stationId} onClick={() => setAttempt(value => value + 1)}>刷新消息</Button>
     <span role="status" className="gov-count">{loading || stationId && !current && !error ? '正在读取本基地消息…' : current ? `本页 ${rows.length} 条` : error ? '读取失败' : '请选择基地'}</span>
     <Button disabled={loading || !previous.length} onClick={() => { setCursor(previous[previous.length - 1]); setPrevious(items => items.slice(0, -1)) }}>上一页</Button>
     <span className="gov-count">第 {previous.length + 1} 页</span>
     <Button disabled={loading || !current?.next} onClick={() => { setPrevious(items => [...items, cursor]); setCursor(current!.next) }}>下一页</Button>
-  </Toolbar>}{error && <p role="alert" className="gov-note gov-note--error">{error} <Button size="sm" variant="text" disabled={loading} onClick={() => setAttempt(value => value + 1)}>重试读取</Button></p>}
-  <GovList title="接入消息与拒绝" loading={adminApi.mode === 'api' && !current && (loading || !error)} source={sourceSummary(rows)} intro="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" columns={[{ title: '消息', minWidth: 200 }, { title: '网关' }, { title: '接收时间', minWidth: 170 }, { title: '结果', minWidth: 110 }, { title: '原因码', minWidth: 180 }, { title: '来源', minWidth: 120 }]} rows={rows.map((item) => [<RowLink id={String(item.id ?? '—')} onClick={() => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink>, item.gateway, <TimeText className="gov-time" value={item.receivedAt} />, <StatusPill>{item.outcome}</StatusPill>, <code>{item.reasonCode}</code>, <SourceBadge source={item.source} />])} /></>
+  </Toolbar>}{error && <p role="alert" className="gov-note gov-note--error">{error} <Button size="sm" variant="text" disabled={loading} onClick={() => setAttempt(value => value + 1)}>重试读取</Button></p>}</>
+  return <><GovList title="接入消息与拒绝" controls={controls} loading={adminApi.mode === 'api' && !current && (loading || !error)} source={sourceSummary(rows)} intro="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" columns={[{ title: '消息', minWidth: 200 }, { title: '网关' }, { title: '接收时间', minWidth: 170 }, { title: '结果', minWidth: 110 }, { title: '原因码', minWidth: 180 }, { title: '来源', minWidth: 120 }]} rows={rows.map((item) => [<RowLink id={String(item.id ?? '—')} onClick={() => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink>, item.gateway, <TimeText className="gov-time" value={item.receivedAt} />, <StatusPill>{item.outcome}</StatusPill>, <code>{item.reasonCode}</code>, <SourceBadge source={item.source} />])} /></>
 }
 
 export function CorrectionPage({ corrections, roles, onRefresh, onDetail }: { corrections: AdminSnapshot['telemetryCorrections']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
