@@ -306,6 +306,50 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 分离时不得原样使用 `127.0.0.1:8080`，必须另行设计只允许官网私网地址访问的中继层。
 公开 Nginx 必须拒绝 `/api/iot/v1/ingest/test` 和所有非 GET 业务写请求。
 
+## 10.4 农事预警通知通道配置（预警重做，2026-11-19）
+
+预警通知有三个通道。小程序订阅消息沿用既有 `HUAI_FARM_ALERT_SETTINGS_FILE` 与 `HUAI_FARM_WECHAT_LOGIN_FILE`；服务号与短信为新增，各由一个私密 JSON 文件配置。未配置的通道只产生“未配置”的跳过记录，通知任务照常运行。
+
+**通用要求**：文件必须是普通文件（非符号链接），属主为运行服务用户（API 与通知任务的服务用户），权限 `0600`。以下示例只含占位值，真实值不得写进仓库、文档或日志。
+
+### HUAI_FARM_ALERT_OA_FILE（服务号模板消息）
+
+键必须恰好是 `appid`、`secret`、`template_id`、`field_map`、`miniprogram`，多或少都会启动失败：
+
+```json
+{
+  "appid": "<OA_APPID>",
+  "secret": "<OA_SECRET>",
+  "template_id": "<OA_TEMPLATE_ID>",
+  "field_map": {"title": "<模板字段名>", "location": "<模板字段名>"},
+  "miniprogram": {"appid": "<MINIPROGRAM_APPID>"}
+}
+```
+
+`field_map` 必须含 `title`、`location`，值为模板里的字段名且互不重复；`miniprogram.appid` 为 `wx` 加 16 位小写十六进制。
+
+### HUAI_FARM_ALERT_SMS_FILE（预警短信）
+
+```json
+{
+  "template_code": "<SMS_TEMPLATE_CODE>",
+  "param_map": {"pond": "<模板变量名>", "metric": "<模板变量名>", "value": "<模板变量名>"},
+  "sign_name": "<可选：短信签名>",
+  "daily_cap": 200
+}
+```
+
+`template_code` 与 `param_map` 必填；`sign_name` 与 `daily_cap` 可选（`daily_cap` 为每公司每日（北京时间）上限，整数 1 至 10000，默认 200）。AccessKey 与中转地址不在本文件，复用后台已开通的短信配置。
+
+**硬规则**：设置了 `HUAI_FARM_ALERT_SMS_FILE` 而进程环境里没有有效的 `HUAHAI_PHONE_CONFIG_FILE`（缺失或内容无效）时，整个农事 API 与通知任务都会启动失败（`短信预警需要先开通后台短信服务`）。因此两个变量必须同时出现在 API 与通知任务的环境里；服务号文件内容无效同样启动失败。
+
+### 读取范围与上线顺序
+
+- 只有农事 API 与 `notifications` 任务读取这两个文件（测试提醒由 API 发送）；evaluate、weather 等其他任务不读取。变量写进 `farm-api.env` 与 `farm-notifications.env`（见 `deploy/farm/*.env.example`）。
+- 迁移 `sql/baseline/next/005_farm_alerts_v2.sql` 必须先于 API 与 worker 启动；没跑 005，启动自检会报 `FARM_MIGRATION_CONTRACT_REQUIRED` 或 `FARM_IOT_READ_CONTRACT_REQUIRED`。
+- nginx：把 `deploy/nginx/farm-alerts-v2-routes.conf` 的 14 行并入 edge 与 relay 两层白名单 map（各一次）。
+- 上线后观察项：预警写入偶发 `RETRYABLE_UNAVAILABLE`。005 的报告失效触发器会让评价器/认领/处理事务与报告 worker 争同一批行，Serializable 下偶有重试，已被 3 次重试覆盖；持续出现再排查。
+
 ## 11. 备份
 
 ```bash
