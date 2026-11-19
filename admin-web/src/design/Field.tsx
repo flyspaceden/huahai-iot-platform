@@ -28,8 +28,9 @@ function shown(node: ReactNode): boolean {
   return node != null && node !== false && node !== ''
 }
 
-function describedBy(...ids: Array<string | false | undefined>) {
-  const value = ids.filter(Boolean).join(' ')
+/** 合并说明编号：调用方传入的 aria-describedby 在前，字段自己的单位/说明/错误在后，去重。 */
+function describedBy(...ids: Array<string | false | null | undefined>) {
+  const value = [...new Set(ids.filter((id): id is string => Boolean(id)).flatMap(id => id.split(/\s+/)).filter(Boolean))].join(' ')
   return value || undefined
 }
 
@@ -81,7 +82,7 @@ export function TextField({ label, hint, error, layout, fieldClassName, id, clas
         required={required}
         className={cx('ds-control', 'ds-input', className)}
         aria-invalid={shown(error) || undefined}
-        aria-describedby={describedBy(shown(hint) && ids.hintId, shown(error) && ids.errorId)}
+        aria-describedby={describedBy(rest['aria-describedby'], shown(hint) && ids.hintId, shown(error) && ids.errorId)}
       />
     </FormRow>
   )
@@ -109,7 +110,7 @@ export function NumberField({ label, hint, error, layout, fieldClassName, id, cl
           required={required}
           className={cx('ds-control', 'ds-input', 'ds-num', className)}
           aria-invalid={shown(error) || undefined}
-          aria-describedby={describedBy(Boolean(unit) && ids.unitId, shown(hint) && ids.hintId, shown(error) && ids.errorId)}
+          aria-describedby={describedBy(rest['aria-describedby'], Boolean(unit) && ids.unitId, shown(hint) && ids.hintId, shown(error) && ids.errorId)}
         />
         {unit && <span className="ds-unit" id={ids.unitId}>{unit}</span>}
       </div>
@@ -154,7 +155,7 @@ export function Select({ label, hint, error, layout, fieldClassName, id, classNa
           onChange={handleChange}
           title={currentLabel || undefined}
           aria-invalid={shown(error) || undefined}
-          aria-describedby={describedBy(shown(hint) && ids.hintId, shown(error) && ids.errorId)}
+          aria-describedby={describedBy(rest['aria-describedby'], shown(hint) && ids.hintId, shown(error) && ids.errorId)}
         >
           {placeholder != null && <option value="" disabled={required}>{placeholder}</option>}
           {options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
@@ -178,7 +179,7 @@ export function Textarea({ label, hint, error, layout, fieldClassName, id, class
         required={required}
         className={cx('ds-control', 'ds-textarea', className)}
         aria-invalid={shown(error) || undefined}
-        aria-describedby={describedBy(shown(hint) && ids.hintId, shown(error) && ids.errorId)}
+        aria-describedby={describedBy(rest['aria-describedby'], shown(hint) && ids.hintId, shown(error) && ids.errorId)}
       />
     </FormRow>
   )
@@ -196,7 +197,7 @@ export function Checkbox({ label, hint, fieldClassName, id, className, ...rest }
   return (
     <div className={cx('ds-check-field', fieldClassName)}>
       <label className="ds-check" htmlFor={ids.id}>
-        <input {...rest} id={ids.id} type="checkbox" className={cx('ds-check__input', className)} aria-describedby={shown(hint) ? ids.hintId : undefined} />
+        <input {...rest} id={ids.id} type="checkbox" className={cx('ds-check__input', className)} aria-describedby={describedBy(rest['aria-describedby'], shown(hint) && ids.hintId)} />
         <span className="ds-check__label">{label}</span>
       </label>
       {shown(hint) && <p className="ds-hint" id={ids.hintId}>{hint}</p>}
@@ -226,7 +227,7 @@ export function Switch({ label, checked, onChange, hint, fieldClassName, id, cla
           role="switch"
           aria-checked={checked}
           aria-labelledby={ids.labelId}
-          aria-describedby={shown(hint) ? ids.hintId : undefined}
+          aria-describedby={describedBy(rest['aria-describedby'], shown(hint) && ids.hintId)}
           disabled={disabled}
           className={cx('ds-switch', className)}
           onClick={event => {

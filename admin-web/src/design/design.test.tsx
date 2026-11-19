@@ -271,6 +271,24 @@ describe('表单', () => {
   })
 })
 
+describe('表单：说明编号合并', () => {
+  it('a caller aria-describedby is kept and merged with the field hint / unit / error', () => {
+    render(<>
+      <p id="outer-note">保存会覆盖别人的修改</p>
+      <TextField label="名称" hint="最多 20 字" error="不能为空" aria-describedby="outer-note" />
+      <NumberField label="溶解氧" unit="mg/L" aria-describedby="outer-note" />
+      <Select label="塘" options={[{ value: 'a', label: '1号塘' }]} hint="只列有权限的塘" aria-describedby="outer-note" />
+      <Checkbox label="同时生成报修工单" hint="设备预警默认勾选" aria-describedby="outer-note" />
+      <Switch label="开启" checked={false} onChange={() => {}} aria-describedby="outer-note outer-note" />
+    </>)
+    expect(screen.getByLabelText(/^名称/)).toHaveAccessibleDescription('保存会覆盖别人的修改 最多 20 字 不能为空')
+    expect(screen.getByLabelText(/^溶解氧/)).toHaveAccessibleDescription('保存会覆盖别人的修改 mg/L')
+    expect(screen.getByLabelText(/^塘/)).toHaveAccessibleDescription('保存会覆盖别人的修改 只列有权限的塘')
+    expect(screen.getByLabelText('同时生成报修工单')).toHaveAccessibleDescription('保存会覆盖别人的修改 设备预警默认勾选')
+    expect(screen.getByRole('switch', { name: '开启' })).toHaveAttribute('aria-describedby', 'outer-note')
+  })
+})
+
 describe('Tabs / Segmented', () => {
   it('segmented marks active', () => {
     function Harness() {
