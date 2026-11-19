@@ -68,6 +68,11 @@
 /* 图片与图形不超过容器宽度（canvas 由脚本定尺寸，不在此列） */
 :where(.admin-app) :is(img, video):not(:where(.screens-shell, .platform-command, .screen-root) *) {
   max-width: 100%;
+}
+
+/* 没写 height 属性的图片按比例缩放；写了 height 属性（如头像、图标 <img width height>）的保留其高度，
+ * 否则这条兜底会盖掉 HTML 属性（属性的权重低于任何 CSS 规则）。:where 让 [height] 不增加权重。 */
+:where(.admin-app) :is(img, video):not(:where([height])):not(:where(.screens-shell, .platform-command, .screen-root) *) {
   height: auto;
 }
 

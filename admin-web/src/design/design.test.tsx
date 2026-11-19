@@ -489,6 +489,27 @@ describe('样式约束', () => {
     }
   })
 
+  it('spacing (gap / padding / margin) in the design components uses the --sp-* scale, not raw pixels', () => {
+    const offScale: string[] = []
+    postcss.parse(componentsCss).walkDecls(/^(gap|row-gap|column-gap|padding.*|margin.*)$/, decl => {
+      // 只允许：0、令牌、含令牌的 calc；视觉隐藏的 margin:-1px 是标准写法
+      const raw = decl.value.replace(/\/\*.*?\*\//g, '').replace(/calc\([^)]*var\(--sp-\d+\)[^)]*\)/g, '').replace(/var\(--[a-z0-9-]+\)/g, '')
+      if (/\b[1-9]\d*(\.\d+)?px\b/.test(raw) && !(decl.prop === 'margin' && decl.value === '-1px')) offScale.push(`${(decl.parent as postcss.Rule).selector} { ${decl.prop}: ${decl.value} }`)
+    })
+    expect(offScale).toEqual([])
+  })
+
+  it('the image fallback keeps an explicit height attribute and adds no specificity', () => {
+    injectCss(baseCss)
+    document.body.innerHTML = '<div class="admin-app"><img id="sized" width="40" height="40" alt=""><img id="free" alt=""></div>'
+    expect(getComputedStyle(document.getElementById('free')!).height).toBe('auto')
+    expect(getComputedStyle(document.getElementById('sized')!).height).not.toBe('auto')
+    document.body.innerHTML = ''
+    let heightRule = ''
+    postcss.parse(baseCss).walkDecls('height', decl => { heightRule = (decl.parent as postcss.Rule).selector })
+    expect(heightRule).toContain(':not(:where([height]))')
+  })
+
   it('base.css is scoped to the admin app and never reaches the screens', () => {
     const root = postcss.parse(baseCss)
     let count = 0
