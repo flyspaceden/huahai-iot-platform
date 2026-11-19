@@ -2,6 +2,8 @@
 import { createContext, useContext, useRef, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
+import { Button, Checkbox, NumberField, Select, Textarea, TextField } from './design'
+import './mutation-panel.css'
 import { usePondApi } from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { dateFieldNames, isoToLocalInput, localInputToIso } from './formValues'
@@ -142,15 +144,27 @@ export function MutationPanel({ initialOpen = false, title, path, method = 'POST
       setBusy(false)
     }
   }
-  return <details className="mutation-panel" open={initialOpen || undefined}><summary>{title}</summary><form onSubmit={submit} noValidate><div className="mutation-grid">{fields.map((field) => {
+  const relationLabels: Record<string, string> = { station_id: '所属基地', organization_id: '经营主体', batch_id: '生产批次', gateway_id: '采集网关', observation_event_id: '可更正的原始观测' }
+  const set = (name: string, value: string) => setValues(current => ({ ...current, [name]: value }))
+  // 设计底子：字段用 design 表单组件（标签单行省略带全文、说明可换行），提交用 design Button；外框与间距见 mutation-panel.css
+  return <details className="ds-mutation" open={initialOpen || undefined}><summary className="ds-mutation__summary">{title}</summary><form className="ds-mutation__form" onSubmit={submit} noValidate><div className="ds-mutation__grid">{fields.map((field) => {
     const fixed = mergedFixedPayload[field.name]
     if (fixed !== undefined) return null
-    const display = fixed === undefined ? (values[field.name] ?? '') : String(fixed)
-    if (dateFieldNames.has(field.name)) return <label key={field.name}>{field.label}<input type="datetime-local" aria-label={field.label} disabled={busy} value={isoToLocalInput(display)} onChange={event => setValues(current => ({ ...current, [field.name]: localInputToIso(event.target.value) }))} /><small>时区：{timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}</small></label>
+    const display = values[field.name] ?? ''
+    if (dateFieldNames.has(field.name)) return <TextField key={field.name} label={field.label} type="datetime-local" disabled={busy} value={isoToLocalInput(display)}
+      hint={`时区：${timeZoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)}`} onChange={event => set(field.name, localInputToIso(event.target.value))} />
     const options = choices(field)
-    if (options) return <label key={field.name}>{({ station_id: '所属基地', organization_id: '经营主体', batch_id: '生产批次', gateway_id: '采集网关', observation_event_id: '可更正的原始观测' } as Record<string, string>)[field.name]}<select disabled={busy} value={display} onChange={event => setValues(current => ({ ...current, [field.name]: event.target.value, ...(field.name === 'organization_id' ? { station_id: '', gateway_id: '', batch_id: '' } : field.name === 'station_id' ? { gateway_id: '', batch_id: '' } : {}) }))}><option value="">请选择</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{!options.length && <small>当前没有可选对象，请先完成相关建档或检查权限。</small>}</label>
-    return <label key={field.name}>{field.label}{field.kind === 'select' ? <select disabled={fixed !== undefined} value={display} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))}><option value="">请选择</option>{field.options?.map((option) => <option key={option} value={option}>{uiText(option)}</option>)}</select> : <input readOnly={fixed !== undefined} type={field.kind === 'number' ? 'number' : field.kind === 'password' ? 'password' : 'text'} value={display} placeholder={field.placeholder} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))} />}</label>
-  })}</div>{highRisk && <label className="confirm-line"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />{confirmationText ?? `我确认本次操作影响范围为：${impact}，并接受相应审批与审计要求。`}</label>}<div className="mutation-footer"><button className="primary" type="submit" disabled={busy}>{busy ? '正在提交…' : submitLabel ?? `提交${method === 'PATCH' ? '修改' : '申请'}`}</button>{error && <span className="form-error" role="alert">{error}</span>}{success && <span className="success-copy" role="status">{success}</span>}</div></form></details>
+    if (options) return <Select key={field.name} label={relationLabels[field.name] ?? field.label} disabled={busy} value={display} placeholder="请选择" options={options}
+      hint={!options.length ? '当前没有可选对象，请先完成相关建档或检查权限。' : undefined}
+      onChange={event => setValues(current => ({ ...current, [field.name]: event.target.value, ...(field.name === 'organization_id' ? { station_id: '', gateway_id: '', batch_id: '' } : field.name === 'station_id' ? { gateway_id: '', batch_id: '' } : {}) }))} />
+    if (field.kind === 'select') return <Select key={field.name} label={field.label} value={display} placeholder="请选择"
+      options={(field.options ?? []).map(option => ({ value: option, label: uiText(option) }))} onChange={event => set(field.name, event.target.value)} />
+    if (field.kind === 'number') return <NumberField key={field.name} label={field.label} value={display} placeholder={field.placeholder} onChange={event => set(field.name, event.target.value)} />
+    if (field.kind === 'json') return <Textarea key={field.name} label={field.label} value={display} placeholder={field.placeholder} rows={4} onChange={event => set(field.name, event.target.value)} />
+    return <TextField key={field.name} label={field.label} type={field.kind === 'password' ? 'password' : 'text'} value={display} placeholder={field.placeholder} onChange={event => set(field.name, event.target.value)} />
+  })}</div>{highRisk && <Checkbox fieldClassName="ds-mutation__confirm" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}
+    label={confirmationText ?? `我确认本次操作影响范围为：${impact}，并接受相应审批与审计要求。`} />}
+    <div className="ds-mutation__footer"><Button variant="primary" type="submit" loading={busy}>{busy ? '正在提交…' : submitLabel ?? `提交${method === 'PATCH' ? '修改' : '申请'}`}</Button>{error && <span className="ds-mutation__error" role="alert">{error}</span>}{success && <span className="ds-mutation__success" role="status">{success}</span>}</div></form></details>
 }
 
 export const canRole = (roles: string[], allowed: string[]) => adminApi.mode === 'api' && allowed.some((role) => roles.includes(role))

@@ -1,0 +1,17 @@
+/*
+ * 通用变更面板（governanceShared.tsx 的 MutationPanel：公司启停、网关/传感器/MQTT/恢复导出等多页共用）。
+ * 清透数据：只用 tokens.css 变量，断点只用 640；字段、复选框、按钮一律是 design 组件，这里只排外框与网格。
+ */
+.ds-mutation { container-type: inline-size; min-width: 0; padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+.ds-mutation__summary { color: var(--accent-strong); font-size: var(--fs-14); font-weight: var(--fw-semibold); line-height: var(--lh-tight); cursor: pointer; overflow-wrap: anywhere; }
+.ds-mutation__summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--r-6); }
+.ds-mutation__form { display: grid; gap: var(--sp-16); margin-top: var(--sp-16); min-width: 0; }
+.ds-mutation__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-12) var(--sp-16); min-width: 0; }
+.ds-mutation__grid > * { min-width: 0; }
+.ds-mutation__confirm { padding: var(--sp-8) var(--sp-12); border-left: 3px solid var(--warn); border-radius: var(--r-6); background: var(--warn-weak); }
+.ds-mutation__footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); min-width: 0; }
+.ds-mutation__error { min-width: 0; color: var(--crit-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.ds-mutation__success { min-width: 0; color: var(--ok-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+/* 抽屉、窄卡片里（自身宽度不足 520）也一列排 */
+@container (max-width: 520px) { .ds-mutation__grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .ds-mutation__grid { grid-template-columns: minmax(0, 1fr); } }

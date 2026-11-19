@@ -25,7 +25,7 @@ type OrganizationPageProps = {
   onDetail: (detail: OrganizationDetail) => void
   onPeople?: (id: string) => void
   onStations?: (id: string) => void
-  /** 启用/停用公司的变更面板（App 的 MutationPanel，渲染为 details.mutation-panel）。 */
+  /** 启用/停用公司的变更面板（App 的 MutationPanel，渲染为 details.ds-mutation）。 */
   renderTransition: (item: CompanyRow, onSuccess: () => void, enabled: boolean) => ReactNode
 }
 
@@ -50,7 +50,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   const enableCreatedCompany=()=>{
     if(!canManage||createdStatus!=='INACTIVE')return
     const more=createdCompanyActions.current?.querySelector<HTMLDetailsElement>('details')
-    const panel=more?.querySelector<HTMLDetailsElement>('.mutation-panel')
+    const panel=more?.querySelector<HTMLDetailsElement>('.ds-mutation')
     if(!more||!panel)return
     more.open=true;panel.open=true
     const submit=panel.querySelector<HTMLButtonElement>('button[type="submit"]')
