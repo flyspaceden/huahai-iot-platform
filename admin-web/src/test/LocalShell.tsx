@@ -15,7 +15,7 @@ export default function LocalShell({ page, title, badges, children }: { page: Ad
       <AdminSidebar page={page} badges={badges} onSelect={() => { /* 样张不切页 */ }} footer={<span>本机演练（假数据）</span>} />
       <div className="main-wrap">
         {/* 与正式后台同一个顶栏组件；左侧为当前公司（超长名称检查省略） */}
-        <AdminTopbar user={{ displayName: LONG_USER }} context={LONG_COMPANY} onLogout={async () => { /* 样张不退出 */ }} onPasswordChanged={() => { /* 样张不改密码 */ }} />
+        <AdminTopbar user={{ displayName: LONG_USER }} context={LONG_COMPANY} platformAdmin onLogout={async () => { /* 样张不退出 */ }} onPasswordChanged={() => { /* 样张不改密码 */ }} />
         <main id="main" tabIndex={-1} aria-label={title}>{children}</main>
       </div>
     </div>

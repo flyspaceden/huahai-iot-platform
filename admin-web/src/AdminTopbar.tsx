@@ -1,4 +1,4 @@
-// 后台顶栏（完整外壳、精简外壳、独立接入页共用）：左侧当前上下文（公司名或“平台管理”），
+// 后台顶栏（完整外壳、精简外壳、独立接入页共用）：左侧当前上下文（公司名；只有平台管理员会看到“平台管理”），
 // 右侧在所有页面一致：用户名、绑定/更换手机号、修改密码、退出（手机号与密码只在在线管理模式）。
 import { useEffect, useId, useState } from 'react'
 import type React from 'react'
@@ -8,6 +8,7 @@ import PasswordInput from './PasswordInput'
 import { Button, Dialog, FormRow } from './design'
 import { uiError } from './uiError'
 import type { AuthenticatedUser } from './types'
+import { ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
 
 export function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
   const [currentPassword, setCurrentPassword] = useState('')
@@ -48,10 +49,36 @@ export function PasswordChangeDialog({ open, onClose, onChanged }: { open: boole
   </Dialog>
 }
 
-export default function AdminTopbar({ user, context, onLogout, onPasswordChanged, onNotice }: {
+/** 本会话最近一次显示的上下文：切页时管理数据还在读，先沿用它，不闪出“平台管理”或占位。 */
+let lastContext = ''
+/** 登出 / 换账号时清掉（App 在清理会话时调用）。 */
+export function resetTopbarContext() { lastContext = '' }
+
+/** 分页读全“我的公司”（只给顶栏用公司名；农事接口按需动态加载，不进外壳首屏）。 */
+async function loadMyCompanies() {
+  const { FarmClient } = await import('./api/farm')
+  const client = new FarmClient()
+  const items: Array<{ organization_id: string; name: string }> = []
+  let cursor = ''
+  for (let page = 0; page < 20; page += 1) {
+    const query = new URLSearchParams({ limit: '200' })
+    if (cursor) query.set('cursor', cursor)
+    const result = await client.request<{ items: Array<{ organization_id: string; name: string }>; has_more: boolean; next_cursor: string | null }>('/me/companies?' + query)
+    items.push(...(Array.isArray(result?.items) ? result.items : []))
+    if (!result?.has_more || !result.next_cursor) break
+    cursor = result.next_cursor
+  }
+  return items
+}
+
+export default function AdminTopbar({ user, context, platformAdmin, holdPrevious = false, onLogout, onPasswordChanged, onNotice }: {
   user: Pick<AuthenticatedUser, 'displayName'>
-  /** 左侧上下文：公司名或“平台管理”。 */
+  /** 左侧上下文：公司名；平台管理员在平台页面为“平台管理”；取不到公司名时为空字符串（显示中性占位）。 */
   context: string
+  /** 平台管理员不读“我的公司”；其他账号取不到公司名时本会话读一次。 */
+  platformAdmin: boolean
+  /** 管理数据还在读（切页中）：先沿用上一次显示的上下文。 */
+  holdPrevious?: boolean
   onLogout: () => Promise<void>
   /** 修改密码成功（所有会话已退出）后清理本页登录状态。 */
   onPasswordChanged: () => void
@@ -60,9 +87,17 @@ export default function AdminTopbar({ user, context, onLogout, onPasswordChanged
 }) {
   const [passwordOpen, setPasswordOpen] = useState(false)
   const online = adminApi.mode === 'api'
+  useCompanyNames() // 公司名读到或读取状态变化时重新渲染
+  const shown = (holdPrevious && lastContext) || context
+  if (context && !holdPrevious) lastContext = context
+  // 公司用户取不到公司名：本会话读一次“我的公司”，读到后自动显示；平台管理员不读
+  useEffect(() => { if (online && !platformAdmin && !context) void ensureMyCompanyNames(loadMyCompanies) }, [online, platformAdmin, context])
+  const loading = !shown && myCompanyNamesLoading()
   return <>
     <header className="topbar">
-      <div className="context"><strong className="context-name" title={context}>{context}</strong></div>
+      <div className="context">{shown
+        ? <strong className="context-name" title={shown}>{shown}</strong>
+        : <span className="context-name context-name--pending" aria-busy={loading || undefined}>{loading ? '正在读取公司…' : ''}</span>}</div>
       <div className="user-menu">
         <span className="user-name" title={user.displayName}>{user.displayName}</span>
         {online && <PhoneChange />}

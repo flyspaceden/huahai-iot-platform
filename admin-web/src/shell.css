@@ -19,7 +19,9 @@
 }
 .app-shell .topbar > .context { display: flex; flex: 1 1 16rem; flex-wrap: nowrap; align-items: center; gap: var(--sp-8); min-width: 0; }
 .app-shell .topbar > .context > span { flex-shrink: 0; color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
-.app-shell .topbar > .context > strong { min-width: 0; overflow: hidden; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); white-space: nowrap; text-overflow: ellipsis; }
+/* 公司名是数据内容：换行显示，最多两行（全文在 title 里），不再单行省略 */
+.app-shell .topbar > .context > .context-name { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); line-height: var(--lh-tight); white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.app-shell .topbar > .context > .context-name--pending { color: var(--muted); font-weight: var(--fw-regular); }
 .app-shell .topbar > .user-menu { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-4); min-width: 0; font-size: var(--fs-13); }
 .app-shell .topbar > .user-menu > .user-name { flex: 0 1 auto; max-width: 12rem; min-width: 0; margin-right: var(--sp-8); overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
 .app-shell .topbar > .user-menu > .text-button {

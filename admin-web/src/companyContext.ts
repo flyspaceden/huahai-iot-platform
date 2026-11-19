@@ -1,32 +1,62 @@
 // 顶栏左侧“当前上下文”用的公司名目录与当前公司。
-// 公司名来自各页面已经读到的资料（农事页面的“我的公司”列表、侧栏红点读的公司、管理快照里的公司），
-// 顶栏自己不额外发请求；当前公司 = 地址栏 company_id，农事页面切换公司时（FARM_COMPANY_EVENT）同步更新。
+// 公司名来自各页面已经读到的资料（农事页面的“我的公司”列表、侧栏红点读的公司、管理快照里的公司）；
+// 非平台管理员还会在本会话内读一次“我的公司”（ensureMyCompanyNames），保证顶栏能显示自己的公司名。
+// 当前公司 = 地址栏 company_id，农事页面切换公司时（FARM_COMPANY_EVENT）同步更新。登出/换账号时清空（resetCompanyNames）。
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { AdminPage } from './AdminSidebar'
+import { isOpaqueIdentifier } from './identifierText'
 
 const names = new Map<string, string>()
 let version = 0
 const listeners = new Set<() => void>()
+const notify = () => { version += 1; for (const listener of listeners) listener() }
 
-/** 记住读到的公司名（同一公司后读到的覆盖先读到的）。 */
+/** 记住读到的公司名（同一公司后读到的覆盖先读到的）；名称为空或是原始编号时不记。 */
 export function rememberCompanyNames(items: ReadonlyArray<{ organization_id?: unknown; id?: unknown; name?: unknown }>) {
   let changed = false
   for (const item of items) {
     const id = typeof item.organization_id === 'string' ? item.organization_id : typeof item.id === 'string' ? item.id : ''
     const name = typeof item.name === 'string' ? item.name.trim() : ''
-    if (!id || !name || names.get(id) === name) continue
+    if (!id || !name || name === id || isOpaqueIdentifier(name) || names.get(id) === name) continue
     names.set(id, name)
     changed = true
   }
-  if (!changed) return
-  version += 1
-  for (const listener of listeners) listener()
+  if (changed) notify()
+}
+
+let mine: Promise<void> | null = null
+let mineState: 'idle' | 'loading' | 'done' = 'idle'
+/** 本会话读到的“我的公司”编号：只有一家时，公司用户在任何页面都显示这家公司。 */
+let mineIds: string[] = []
+/**
+ * 公司用户：本会话读一次“我的公司”（调用方负责分页读全），只用于顶栏公司名。
+ * 失败不重试（避免每次渲染都发请求），登出或换账号后（resetCompanyNames）才会再读。
+ */
+export function ensureMyCompanyNames(load: () => Promise<ReadonlyArray<{ organization_id: string; name: string }>>): Promise<void> {
+  if (!mine) {
+    mineState = 'loading'
+    notify()
+    mine = load().then(items => { mineIds = items.map(item => item.organization_id).filter(Boolean); rememberCompanyNames(items) }, () => { /* 读不到时顶栏保持中性占位，不显示“平台管理”。 */ })
+      .finally(() => { mineState = 'done'; notify() })
+  }
+  return mine
+}
+/** 我的公司是否还在读取（顶栏据此显示“正在读取”占位）。 */
+export const myCompanyNamesLoading = () => mineState === 'loading'
+
+/** 登出、会话结束、换账号：清空公司名与“我的公司”读取状态，下一个账号不会看到上一个账号的公司名。 */
+export function resetCompanyNames() {
+  names.clear()
+  mineIds = []
+  mine = null
+  mineState = 'idle'
+  notify()
 }
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 const snapshot = () => version
 
-/** 已知公司名（只读）；有新公司名时组件重新渲染。 */
+/** 已知公司名（只读）；有新公司名或读取状态变化时组件重新渲染。 */
 export function useCompanyNames(): ReadonlyMap<string, string> {
   useSyncExternalStore(subscribe, snapshot, snapshot)
   return names
@@ -51,14 +81,19 @@ export function useCurrentCompanyId(page: AdminPage): string {
   return company
 }
 
-/** 平台全局页面：顶栏显示“平台管理”。 */
+/** 平台全局页面：平台管理员在这些页面上看到“平台管理”。 */
 export const PLATFORM_CONTEXT = '平台管理'
 export const platformPages: readonly AdminPage[] = ['identity', 'organizations', 'health', 'audit', 'recovery', 'approvals', 'permissions']
 /** 公司级新页面（与 AdminSidebar 的 farmSidePages 相同；这里不引用侧栏模块，页面代码不必带上侧栏样式）。 */
 export const companyPages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'alerts', 'alert-settings']
 
+/** 是否平台管理员（只有平台管理员会看到“平台管理”）。 */
+export const isPlatformAdmin = (roles: readonly string[]) => roles.includes('PLATFORM_SUPER_ADMIN')
+
 export interface TopbarContextInput {
   page: AdminPage
+  /** 只有平台管理员会看到“平台管理”；其他账号取不到公司名时返回空字符串（顶栏显示中性占位）。 */
+  platformAdmin: boolean
   /** 地址栏 / 农事页面当前选中的公司。 */
   companyId?: string
   /** 基地页“按公司查看基地”（stations?company_id=）时按公司页处理。 */
@@ -68,32 +103,48 @@ export interface TopbarContextInput {
   names: ReadonlyMap<string, string>
   /** 非超管且只属一家公司时，这家公司的编号。 */
   soleCompanyId?: string
+  /** 非平台管理员可访问的公司编号：只在这些公司里解析公司名（防止地址栏残留的别家 company_id 显示出名字）。 */
+  allowedCompanyIds?: ReadonlySet<string>
 }
 
 /**
  * 顶栏左侧文字：
- * - 非超管且只属一家公司 → 始终该公司名；
- * - 平台全局页面 → “平台管理”；
- * - 公司级新页面（地址栏带 company_id） → 该公司名；
- * - 基地级旧页面 → 当前基地所属公司名；
- * - 尚未选公司或公司名未知 → “平台管理”。
+ * - 平台管理员：平台页面 → “平台管理”；公司级页面 → 地址栏公司名；基地级页面 → 基地所属公司；取不到 → “平台管理”。
+ * - 其他账号（永不显示“平台管理”）：只属一家公司 → 始终该公司名；否则公司级页面用地址栏公司、基地级页面用基地所属公司，
+ *   再退回任一已知公司；都取不到 → 空字符串（顶栏显示中性占位）。
+ * - 公司名永远不是原始编号：基地上的公司名等于公司编号或像 UUID 时忽略。
  */
-export function topbarContextName({ page, companyId, companyBases, station, names: known, soleCompanyId }: TopbarContextInput): string {
-  const stationCompany = station ? (station.organizationId && known.get(station.organizationId)) || station.organization?.trim() || '' : ''
-  if (soleCompanyId) {
-    const sole = known.get(soleCompanyId) || (station?.organizationId === soleCompanyId ? stationCompany : '')
-    if (sole) return sole
+export function topbarContextName({ page, platformAdmin, companyId, companyBases, station, names: known, soleCompanyId, allowedCompanyIds }: TopbarContextInput): string {
+  const nameOf = (id?: string) => {
+    if (!id || (!platformAdmin && allowedCompanyIds && allowedCompanyIds.size && !allowedCompanyIds.has(id))) return ''
+    const name = known.get(id)
+    return name && name !== id && !isOpaqueIdentifier(name) ? name : ''
+  }
+  const stationLabel = station?.organization?.trim() ?? ''
+  const stationCompany = station
+    ? nameOf(station.organizationId) || (stationLabel && stationLabel !== station.organizationId && !isOpaqueIdentifier(stationLabel) && (platformAdmin || !allowedCompanyIds?.size || !station.organizationId || allowedCompanyIds.has(station.organizationId)) ? stationLabel : '')
+    : ''
+  const companyPage = companyPages.includes(page) || Boolean(companyBases)
+  if (!platformAdmin) {
+    const onlyMine = mineIds.length === 1 ? mineIds[0] : undefined
+    return nameOf(soleCompanyId ?? onlyMine) || (companyPage ? nameOf(companyId) : stationCompany) || nameOf(companyId) || stationCompany || nameOf(onlyMine) || ''
   }
   if (platformPages.includes(page)) return PLATFORM_CONTEXT
-  if (companyPages.includes(page) || companyBases) return (companyId && known.get(companyId)) || PLATFORM_CONTEXT
+  if (companyPage) return nameOf(companyId) || PLATFORM_CONTEXT
   return stationCompany || PLATFORM_CONTEXT
 }
 
-/** 非超管账号只属一家公司时返回这家公司的编号（看功能权限里的公司列表，没有时看管理快照里的公司）。 */
+/** 非平台管理员可访问的公司编号（功能权限里的公司列表；没有时看管理快照里的公司）。 */
+export function accessibleCompanyIds(access?: { organization_id?: string; organization_permissions?: ReadonlyArray<{ organization_id: string }> }, organizations?: ReadonlyArray<{ id: string }>): Set<string> {
+  const ids = new Set((access?.organization_permissions ?? []).map(item => item.organization_id).filter(Boolean))
+  if (!ids.size && access?.organization_id) ids.add(access.organization_id)
+  if (!ids.size) for (const item of organizations ?? []) if (item.id) ids.add(item.id)
+  return ids
+}
+
+/** 非超管账号只属一家公司时返回这家公司的编号。 */
 export function soleCompanyOf(roles: readonly string[], access?: { organization_id?: string; organization_permissions?: ReadonlyArray<{ organization_id: string }> }, organizations?: ReadonlyArray<{ id: string }>): string | undefined {
-  if (roles.includes('PLATFORM_SUPER_ADMIN')) return undefined
-  const fromAccess = new Set((access?.organization_permissions ?? []).map(item => item.organization_id).filter(Boolean))
-  if (!fromAccess.size && access?.organization_id) fromAccess.add(access.organization_id)
-  if (fromAccess.size) return fromAccess.size === 1 ? [...fromAccess][0] : undefined
-  return organizations?.length === 1 ? organizations[0].id : undefined
+  if (isPlatformAdmin(roles)) return undefined
+  const ids = accessibleCompanyIds(access, organizations)
+  return ids.size === 1 ? [...ids][0] : undefined
 }

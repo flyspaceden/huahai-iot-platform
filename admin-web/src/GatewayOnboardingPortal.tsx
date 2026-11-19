@@ -14,7 +14,7 @@ import { readAuthorizedCollection, readOnboardingStations } from './api/http'
 import type { AuthenticatedUser, ProtocolMetric } from './types'
 import { Button, PageHeader, Pill, Select, TextField } from './design'
 import AdminTopbar from './AdminTopbar'
-import { soleCompanyOf, topbarContextName, useCompanyNames } from './companyContext'
+import { accessibleCompanyIds, isPlatformAdmin, soleCompanyOf, topbarContextName, useCompanyNames } from './companyContext'
 
 type StationContext = GatewayStation
 type Row = Record<string, unknown>
@@ -36,7 +36,7 @@ function GatewayPortalContent({ user, onLogout }: { user: AuthenticatedUser; onL
   const station = stations.find(s => s.id === selected)
   const access = companyFunctionAccess(user.functionAccess, station?.organizationId)
   const names = useCompanyNames()
-  const context = topbarContextName({ page: 'gateway-onboarding', station: station ? { organizationId: station.organizationId } : null, names, soleCompanyId: soleCompanyOf(user.roles, user.functionAccess) })
+  const context = topbarContextName({ page: 'gateway-onboarding', platformAdmin: isPlatformAdmin(user.roles), station: station ? { organizationId: station.organizationId } : null, names, soleCompanyId: soleCompanyOf(user.roles, user.functionAccess), allowedCompanyIds: accessibleCompanyIds(user.functionAccess) })
   const canStart = operationAllowed(access, '/gateway-onboardings', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r)))
   const allowed = canStart || operationAllowed(access, '/gateway-onboardings', 'GET', true)
   const canCreate = operationAllowed(access, '/stations', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN'].includes(r)))
@@ -87,7 +87,7 @@ function GatewayPortalContent({ user, onLogout }: { user: AuthenticatedUser; onL
     } catch { if(alive.current)setNotice('详细地址暂未读取，仍可按基地名称选择。') }
     finally { if(alive.current)setAddressLoading(false) }
   }
-  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="gateway-onboarding" stationId={station?.id} unitId={unitId} ready={!loading && allowed && !error} /><div className="main-wrap"><AdminTopbar user={user} context={context} onLogout={onLogout} onPasswordChanged={() => { void onLogout().catch(() => { /* 会话已在服务端结束，本页随后回到登录页。 */ }) }} /><main id="main" tabIndex={-1} className="page-section" style={{ maxWidth: 1200, margin: '0 auto' }}>
+  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="gateway-onboarding" stationId={station?.id} unitId={unitId} ready={!loading && allowed && !error} /><div className="main-wrap"><AdminTopbar user={user} context={context} platformAdmin={isPlatformAdmin(user.roles)} onLogout={onLogout} onPasswordChanged={() => { void onLogout().catch(() => { /* 会话已在服务端结束，本页随后回到登录页。 */ }) }} /><main id="main" tabIndex={-1} className="page-section" style={{ maxWidth: 1200, margin: '0 auto' }}>
     <div className="gateway-portal-bar"><a href="/screens">返回基地大屏目录</a></div>
     {!allowed ? <p role="alert">当前账号没有查看或新增盒子接入记录的权限。</p> : <>
       {loading && <p role="status">正在读取授权基地…</p>}

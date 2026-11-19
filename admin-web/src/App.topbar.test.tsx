@@ -1,0 +1,95 @@
+// 顶栏上下文与默认基地在整个 App 里的行为：公司用户永不显示“平台管理”，切页不闪，公司级页面按所选公司判断权限，默认基地写回地址栏。
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import App from './App'
+import { FarmClient } from './api/farm'
+import { resetCompanyNames } from './companyContext'
+import type { AdminSnapshot, AuthenticatedUser } from './types'
+
+const { adminApi } = vi.hoisted(() => ({
+  adminApi: {
+    mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
+    logout: vi.fn(), changePassword: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), readPage: vi.fn(), mutate: vi.fn(), prepareFeedingCommand: vi.fn(), clearLocalSession: vi.fn(),
+  },
+}))
+vi.mock('./api', () => ({ adminApi }))
+vi.mock('./alerts/AlertList', () => ({ default: () => <section className="page-section"><h1>预警列表</h1></section> }))
+vi.mock('./PermissionWorkspace', () => ({ default: () => <section className="page-section"><h1>人员高级设置</h1></section> }))
+
+const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
+const station = (id: string, org: string, name: string, gatewayCount: number | undefined) => ({ id, organizationId: org, code: id.slice(-4), name, organization: org === orgA ? '甲水产公司' : '乙渔业公司', status: 'ACTIVE', source: 'DEVICE' as const, freshness: '刚刚', gatewayCount, sensorCount: gatewayCount })
+const sA = '10000000-0000-4000-8000-0000000000a1', sB = '10000000-0000-4000-8000-0000000000b1'
+const snapshot = (stations = [station(sA, orgA, '甲一基地', 0), station(sB, orgB, '乙一基地', 2)]): AdminSnapshot => ({
+  organizations: [{ id: orgA, name: '甲水产公司', status: 'ACTIVE', source: 'DEVICE' }, { id: orgB, name: '乙渔业公司', status: 'ACTIVE', source: 'DEVICE' }],
+  stations, gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [],
+  moduleAvailability: { gateways: true, sensors: true, approvals: true, advice: true, feeding: true, audit: true, identity: false, batches: true, inspections: true, telemetry: true, ingress: false, security: true, corrections: true, protocol: true, health: true, recovery: true },
+} as unknown as AdminSnapshot)
+const routes = ['/inspections', '/audit-logs', '/alerts', '/change-requests', '/function-permissions'].map(path => ({ path: '/api/iot/admin/v1' + path, method: 'GET', permission_code: 'p' + path, surface: 'BACKEND' }))
+const access = (companies: Array<[string, string[]]>) => ({
+  surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', ...routes.map(r => r.permission_code)], route_permissions: routes,
+  organization_permissions: companies.map(([organization_id, extra]) => ({ organization_id, surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', ...extra], version: 1, is_company_permission_owner: false })),
+})
+const topbar = () => document.querySelector<HTMLElement>('.topbar')!
+let seen: string[] = []
+const watch = () => new MutationObserver(() => { const context = document.querySelector('.topbar .context'); if (context) seen.push(context.textContent ?? '') }).observe(document.body, { subtree: true, childList: true, characterData: true })
+
+beforeEach(() => {
+  resetCompanyNames(); seen = []
+  window.history.replaceState(null, '', '/')
+  adminApi.refreshSession.mockResolvedValue(undefined); adminApi.logout.mockResolvedValue(undefined)
+  adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
+  adminApi.getSnapshot.mockReset().mockResolvedValue(snapshot())
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => path.startsWith('/me/companies')
+    ? { items: [{ organization_id: orgA, name: '甲水产公司' }], has_more: false, next_cursor: null } as never
+    : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
+})
+afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
+
+it('单公司非超管直达 人员高级设置?company_id=：顶栏读到并显示公司名，全程不出现“平台管理”', async () => {
+  window.history.replaceState(null, '', `/?workspace=permissions&company_id=${orgA}`)
+  watch()
+  adminApi.restoreSession.mockResolvedValue({ userId: 'u1', displayName: '甲公司负责人', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []]]) } satisfies AuthenticatedUser)
+  render(<App />)
+  await waitFor(() => expect(topbar()).toHaveTextContent('甲水产公司'))
+  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+})
+
+it('直达预警列表?company_id=（多公司账号）：显示该公司名，从不出现“平台管理”', async () => {
+  window.history.replaceState(null, '', `/?workspace=alerts&company_id=${orgA}`)
+  watch()
+  vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => path.startsWith('/me/companies')
+    ? { items: [{ organization_id: orgA, name: '甲水产公司' }, { organization_id: orgB, name: '乙渔业公司' }], has_more: false, next_cursor: null } as never
+    : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
+  adminApi.restoreSession.mockResolvedValue({ userId: 'u2', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []], [orgB, []]]) } satisfies AuthenticatedUser)
+  render(<App />)
+  await waitFor(() => expect(topbar()).toHaveTextContent('甲水产公司'))
+  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+})
+
+it('多公司 ORG_ADMIN 在系统审计（平台页面）上显示当前基地所属公司，加载中与加载后都不出现“平台管理”', async () => {
+  window.history.replaceState(null, '', '/?workspace=audit')
+  watch()
+  adminApi.restoreSession.mockResolvedValue({ userId: 'u3', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []], [orgB, []]]) } satisfies AuthenticatedUser)
+  render(<App />)
+  await screen.findByRole('heading', { name: '系统审计' })
+  await waitFor(() => expect(topbar()).toHaveTextContent(/甲水产公司|乙渔业公司/))
+  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+})
+
+it('平台管理员 SPA 内切页：新页面数据还在读时顶栏沿用上一页公司名，不闪出“平台管理”', async () => {
+  window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sB}`)
+  adminApi.restoreSession.mockResolvedValue({ userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser)
+  render(<App />)
+  await screen.findByRole('heading', { name: '检测档案' })
+  expect(topbar()).toHaveTextContent('乙渔业公司')
+  let finish!: (value: AdminSnapshot) => void
+  adminApi.getSnapshot.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  seen = []; watch()
+  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '运营总览' }))
+  await screen.findByRole('heading', { name: '已登录，正在更新管理数据' })
+  expect(topbar()).toHaveTextContent('乙渔业公司')
+  await act(async () => finish(snapshot()))
+  await screen.findByRole('heading', { name: '运营总览' })
+  expect(topbar()).toHaveTextContent('乙渔业公司')
+  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+})
+
