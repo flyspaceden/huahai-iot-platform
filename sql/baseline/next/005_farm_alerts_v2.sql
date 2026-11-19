@@ -154,11 +154,17 @@ CREATE TABLE IF NOT EXISTS farm.alert_evaluation_state (
     breach_level text NOT NULL DEFAULT 'NONE' CHECK (breach_level IN ('NONE', 'WARNING', 'CRITICAL')),
     breach_since timestamptz,
     normal_since timestamptz,
+    crit_since timestamptz,
+    noncrit_since timestamptz,
     last_observed_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (organization_id, unit_id, metric_code)
 );
-COMMENT ON TABLE farm.alert_evaluation_state IS '预警评价器的计时状态（越线开始/恢复开始）';
+-- 早期已建表的库补列（可重复执行）。
+ALTER TABLE farm.alert_evaluation_state ADD COLUMN IF NOT EXISTS crit_since timestamptz;
+ALTER TABLE farm.alert_evaluation_state ADD COLUMN IF NOT EXISTS noncrit_since timestamptz;
+COMMENT ON TABLE farm.alert_evaluation_state IS
+    '预警评价器的计时状态：越过预警线起点 / 回到线内起点 / 越过严重线起点 / 离开严重线起点';
 
 ALTER TABLE farm.alert_defaults OWNER TO huahai_owner;
 ALTER TABLE farm.alert_defaults ENABLE ROW LEVEL SECURITY;
