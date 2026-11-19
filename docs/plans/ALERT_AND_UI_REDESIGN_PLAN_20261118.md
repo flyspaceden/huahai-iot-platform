@@ -236,6 +236,6 @@
 
 ### Task 16: 发布与实测（每批各一次）
 
-- [ ] 生产备份；执行 `005`；新 release（API + worker 同目录）；`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications` 加 drop-in 指向新 release；两层 nginx 白名单加 `deploy/nginx/farm-alerts-v2-routes.conf`；前端增量上传 + 切 index.html；小程序上传开发版（版本 `0.4.0-rc.<日期>`）。
+- [ ] 按 `docs/DEPLOYMENT.md` 10.4 的顺序执行（2026-11-19 最终审查后更正）：生产备份；停旧 evaluate、等旧 outbox 发完再停旧 notifications；副本试跑后执行 `005`；新 release（API + worker 同目录）；`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports`（含全部 `@` 实例）加 drop-in 指向新 release；两层 nginx 白名单加 `deploy/nginx/farm-alerts-v2-routes.conf`；前端增量上传 + 切 index.html；小程序上传开发版（版本 `0.4.0-rc.<日期>`）。
 - [ ] 回退演练命令写入部署记录（`.local/field-deploy-20261107/阿里云部署.md`）。
 - [ ] 浏览器实测：用户登录后逐个点击预警列表、提醒设置、塘总览、设备中心、人员及第二批全部页面的按钮；测试数据用测试塘，结束后清理。

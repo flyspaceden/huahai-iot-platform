@@ -343,12 +343,103 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
 **硬规则**：设置了 `HUAI_FARM_ALERT_SMS_FILE` 而进程环境里没有有效的 `HUAHAI_PHONE_CONFIG_FILE`（缺失或内容无效）时，整个农事 API 与通知任务都会启动失败（`短信预警需要先开通后台短信服务`）。因此两个变量必须同时出现在 API 与通知任务的环境里；服务号文件内容无效同样启动失败。
 
-### 读取范围与上线顺序
+### 读取范围
 
 - 只有农事 API 与 `notifications` 任务读取这两个文件（测试提醒由 API 发送）；evaluate、weather 等其他任务不读取。变量写进 `farm-api.env` 与 `farm-notifications.env`（见 `deploy/farm/*.env.example`）。
-- 迁移 `sql/baseline/next/005_farm_alerts_v2.sql` 必须先于 API 与 worker 启动；没跑 005，启动自检会报 `FARM_MIGRATION_CONTRACT_REQUIRED` 或 `FARM_IOT_READ_CONTRACT_REQUIRED`。
-- nginx：把 `deploy/nginx/farm-alerts-v2-routes.conf` 的 14 行并入 edge 与 relay 两层白名单 map（各一次）。
-- 上线后观察项：预警写入偶发 `RETRYABLE_UNAVAILABLE`。005 的报告失效触发器会让评价器/认领/处理事务与报告 worker 争同一批行，Serializable 下偶有重试，已被 3 次重试覆盖；持续出现再排查。
+- **服务号在 v1 发不出去**：即使配置了 `HUAI_FARM_ALERT_OA_FILE`，也没有任何代码写入 `farm.alert_channel_bindings`（绑定流程按设计延后），每条服务号发送都会记为“未绑定”跳过。配置了服务号文件 ≠ 服务号已经可用。
+- **开启服务号或短信之前必须先修** Task 5 的 M2（服务号 `client_msg_id` 每次重试不同，可能重复下发）、M4（测试短信不计入公司日额度）、M6（短信/订阅消息遇非 200 或返回无法解析按“结果不明”处理且不再重试，上游一次 5xx 就会丢掉一条严重预警）。上线时只开小程序订阅消息。
+
+### 上线步骤（顺序不能变，每步需单独授权）
+
+前提：从干净检出的已提交 SHA 构建 release（不要用带未提交改动的工作区）；新版小程序已提交微信审核并通过（只是先不发布）。新版小程序依赖新接口（`/alerts` 在旧 API 上不存在），所以不能早于新 API 发布；旧版小程序在新 API 上会看到“预警已升级，请更新小程序”，通知点开落在两版都有的 `pages/aiDetection/index`，新版小程序下载好后会提示重启更新。
+
+1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256。
+2. **停旧评价器**：`sudo systemctl stop huahai-farm-evaluate`（此后不再产生旧预警事件；旧 API 上的旧规则编辑也会在 005 时被快照，停评价器后请勿再在旧界面改预警规则）。
+3. **等旧通知发完**：旧 `huahai-farm-notifications` 保持运行，直到下列查询的 `due_now` 全为 0（或查询无行）：
+
+   ```sql
+   -- 以 huahai_owner 执行（可绕过行级安全）；只看真实通知，演练数据不算
+   SELECT organization_id,
+          count(*) FILTER (WHERE next_attempt_at <= now() + interval '2 minutes') AS due_now,
+          count(*) AS pending_total,
+          min(next_attempt_at) AS next_due
+   FROM farm.pond_alert_outbox
+   WHERE status = 'PENDING' AND NOT test_only
+   GROUP BY organization_id;
+   ```
+
+   `pending_total` 里剩下的未到期行是旧事件的重复提醒，切换后不会再发（新评价器会在持续时间到后重新开出预警并通知）；把这几行的数量记进部署记录即可。005 提交后旧通知任务就再也拿不到旧 outbox 的公司范围，所以必须先发完。
+4. **停旧通知任务**：`sudo systemctl stop huahai-farm-notifications`。
+5. **在恢复出的备份上试跑 005**：按第 12 节把第 1 步的备份恢复到临时库，在临时库上执行：
+
+   ```bash
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot_restore_test \
+     -f sql/baseline/next/005_farm_alerts_v2.sql
+   ```
+
+   旧规则迁移会把 JSON 转成整数/数值/布尔并受 CHECK 约束，任何一行不合法都会让整个事务回滚（安全，但会阻塞上线），所以先在副本上跑通。持续时间超过 240 分钟的旧规则会被截到 240（新接口与界面的上限）。
+6. **生产执行 005**：同样带 `lock_timeout`（005 给 `iot.organizations`、`farm.business_users` 建外键，需要短暂的 SHARE ROW EXCLUSIVE 锁；拿不到锁就失败重试，不要排在长事务后面）：
+
+   ```bash
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+     -f sql/baseline/next/005_farm_alerts_v2.sql
+   ```
+
+   **切换后永远不要再执行 005**：它的旧规则迁移是 `ON CONFLICT DO NOTHING`，用户在新界面删掉的提醒项会被重新插回来。
+7. **新 release 上线（API 与全部用到新预警表的 worker 同一 release）**：给下列单元各加一个 drop-in（写法同 `farm-20261118-redesign-api` 现有 drop-in，`/etc/systemd/system/<单元>.d/zzzz-alerts-v2.conf`，如 `huahai-farm-evaluate.service.d/`，`WorkingDirectory=` 与清空后重设的 `ExecStart=` 指向新 release），然后 `systemctl daemon-reload` 并启动/重启：
+   - `huahai-iot-admin.service`（农事 API）
+   - `huahai-farm-evaluate.service`、`huahai-farm-notifications.service`
+   - `huahai-farm-quality-reports.service`，以及**每一个** `huahai-farm-quality-reports@<实例>.service`（drop-in 放在 `huahai-farm-quality-reports@.service.d/`，对所有实例生效）。旧 release 的报告 worker 读的是已冻结的旧预警表，留在旧 release 会让切换后生成的报告“期间预警清单”一条新预警都没有，且不报错。
+   - 建议同时把 weather、lab-documents、pond-map 也切到新 release（它们不碰预警表，不切不影响预警）。
+8. **nginx 两层**：把 `deploy/nginx/farm-alerts-v2-routes.conf` 的 14 行粘进 edge 与 relay 两层 `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`（各一次）。**不要**粘进 `$huahai_farm_admin_route_allowed`，放错 map 仍是 404。两层分别 `nginx -t` 后 reload；未登录逐条探测这 14 个“方法+路径”，应得到 401/403，而不是 404。
+9. **网页**：增量上传管理后台静态文件后切换 `index.html`。
+10. **小程序**：发布已审核通过的新版本（开发版上传 → 体验版核对 → 发布）。
+11. **重做切换期间的质量报告**：旧报告 worker 在切换窗口内生成的报告缺新预警。把“报告期间与切换窗口有重叠”的报告重新排队（`farm.queue_quality_report`，与 005 触发器同一函数），以 huahai_owner 执行，两个时间按部署记录填写：
+
+    ```sql
+    BEGIN;
+    SET LOCAL lock_timeout = '5s';
+    DO $$
+    DECLARE
+      r record;
+      cutover_start timestamptz := '<第 2 步停旧评价器的时刻，如 2026-11-20 22:00+08>';
+      cutover_end   timestamptz := '<第 7 步新报告 worker 启动完成的时刻>';
+    BEGIN
+      FOR r IN SELECT organization_id, report_id FROM farm.quality_reports
+               WHERE time_from <= cutover_end AND time_to > cutover_start
+               ORDER BY organization_id, report_id LOOP
+        PERFORM set_config('farm.organization_id', r.organization_id::text, true);
+        PERFORM farm.queue_quality_report(r.report_id, '预警切换后重做');
+      END LOOP;
+      PERFORM set_config('farm.organization_id', '', true);
+    END $$;
+    COMMIT;
+    ```
+
+    注意：新报告的期间预警只来自新预警表，重做后切换前的旧预警不再出现在清单里（设计 §10.1 的取舍）；只重做与切换窗口重叠的报告，不要全量重做。
+
+上线后核对：`farm.alert_evaluator_heartbeat` 按间隔更新（多公司时间隔 = 走完一遍公司的用时 + 配置间隔；某轮所有塘都失败时不记心跳，大屏/总览随后显示监测中断）；通知任务公司范围能排空；测试塘持续时间到后开出预警；后台“测试提醒”逐通道返回结果；一份重做的报告列出了新预警。
+
+**预期现象（提前告知用户）**：切换时正在进行的预警会从界面上消失（旧事件已冻结），新评价器从空的计时状态开始，要等满该项的持续时间（默认 5–30 分钟）才会重新开出并通知。
+
+### 回退
+
+1. 停新 `huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports` 及全部 `huahai-farm-quality-reports@*`。
+2. **先备份新预警数据**（回退脚本会删掉新表，包括用户在新界面改的提醒设置与全部新预警历史）：
+
+   ```bash
+   pg_dump -Fc -d huahai_iot -t 'farm.alert*' -f /data/backups/farm-alerts-v2-before-rollback-<时间>.dump
+   ```
+
+3. 删除第 7 步的 drop-in：API 指回 `farm-20261118-redesign-api`，evaluate / notifications / quality-reports（含 `@` 实例）指回 `farm-20261107` release，`daemon-reload`。
+4. 执行 `sql/baseline/next/rollback/005_farm_alerts_v2_down.sql`，再启动旧任务；新旧评价器不能同时运行。
+5. 网页切回旧 `index.html`；nginx 新增的 14 行可保留（旧 API 上返回 404）。
+6. 预期：旧评价器从切换前的状态继续，切换前仍进行中的旧事件可能再次提醒；在新界面做过的设置丢失（只在第 2 步的备份里）。
+
+### 上线后观察
+
+- 预警写入偶发 `RETRYABLE_UNAVAILABLE`。005 的报告失效触发器会让评价器/认领/处理事务与报告 worker 争同一批行，Serializable 下偶有重试，已被 3 次重试覆盖；持续出现再排查。
+- evaluate 日志里的“预警评价跳过一口塘”（单塘失败）与“预警评价本轮所有塘都失败，不记心跳”（整公司失败）。
 
 ## 11. 备份
 

@@ -48,7 +48,7 @@
 
 ## 五、预警与界面改造（设计稿 ALERT_AND_UI_REDESIGN_20261118.md，实施计划 ALERT_AND_UI_REDESIGN_PLAN_20261118.md）
 
-状态：**代码完成、未部署**。平台与后台分支 `claude/farm-redesign` HEAD `01c2f41`；小程序仓库 `huahai-iot-miniapp` 分支 `claude/mini-pond-board` HEAD `ce89057`。迁移 `sql/baseline/next/005_farm_alerts_v2.sql`（含 `rollback/`）尚未执行。
+状态：**代码完成、未部署**。平台与后台分支 `claude/farm-redesign`；小程序仓库 `huahai-iot-miniapp` 分支 `claude/mini-pond-board` HEAD `c191c47`（均含 2026-11-19 最终审查修复轮）。迁移 `sql/baseline/next/005_farm_alerts_v2.sql`（含 `rollback/`）尚未执行。
 
 ### 用户能看到的变化
 - 管理后台
@@ -63,27 +63,37 @@
 - 后端
   - 新预警引擎（四计时模型、设备离线锚点、严重预警升级与提醒、恢复），评价器写心跳，大屏/总览可看出评价器是否停摆。
   - 通知三通道：小程序订阅消息、服务号模板消息、短信；每人每条按通道各计划一次，逐条隔离，未配置的通道只产生“未配置”的跳过记录。
-  - 旧预警接口停用：读返回空并带 `upgrade_required`，写返回 410 `UPGRADE_REQUIRED`（旧小程序会看到“预警已升级，请更新小程序”，属预期）。旧预警表不再写入。
+  - 旧预警接口停用：读返回空并带 `upgrade_required`，写返回 410 `UPGRADE_REQUIRED`；旧版首页/预警页读的 `/alert-center`、`/alert-center/demo`、`/alert-center/{id}/explanation` 也返回 410（旧客户端只认带 health 的完整返回，空结果会显示“预警中心返回不完整”）。旧小程序会看到“预警已升级，请更新小程序”，属预期。旧预警表不再写入。
+  - 通知点开统一落到 `pages/aiDetection/index?alert_id=&organization_id=`（新旧两版小程序都有此页；新版转到预警详情，旧版显示升级提示）；新版小程序下载好新版本后提示重启，找不到页面时回首页。
+  - 评价器某一轮尝试的塘全部失败时不记心跳（大屏/总览随后显示监测中断）；`--all-companies` 时心跳记录实际轮转间隔（一遍公司用时 + 配置间隔），多公司时不再误报中断。
+  - 005 迁移旧规则时持续时间截到 240 分钟（新接口与界面上限）。
 
 ### 已知后续（延期的次要项，不阻塞上线）
 - 后端
   - 预警：规则重复时只保留 WARNING；新公司的默认值需首次读取时懒加载；日志不可改仅靠授权；推荐接收人解析有 N+1；未区分 ACTIVE 的负责人分支。
-  - 评价器：锁顺序窗口、峰值为生命周期值而非本期、缺双连接并发测试；通知任务范围会多选未到期提醒公司（空转无副作用）；STALE 判定用配置间隔；无库存成员在后台首次放苗受限。
-  - 通知：服务号 `client_msg_id` 每次重试不同；测试短信未计入公司日额度；短信/订阅发送遇非 200 或解析失败按“未知”不再重试；暂存失败把瞬时数据库错误也算入 3 次。
+  - 评价器：锁顺序窗口、峰值为生命周期值而非本期、缺双连接并发测试；通知任务范围会多选未到期提醒公司（空转无副作用）；无库存成员在后台首次放苗受限。
+  - 通知：服务号 `client_msg_id` 每次重试不同（M2）；测试短信未计入公司日额度（M4）；短信/订阅发送遇非 200 或解析失败按“未知”不再重试（M6）——**开启服务号或短信前必须先修这三项**；暂存失败把瞬时数据库错误也算入 3 次。服务号在 v1 发不出去：没有代码写 `alert_channel_bindings`，全部按“未绑定”跳过。
   - 读取：游标未签名；高并发 503；添加备注行锁争用；照片列表接受无塘照片；报修工单把缺网关也报“无权限”。
 - 管理后台
   - 预警页：加载更多刷新分支缺“已过期”提示；“保留我的修改”文案应说明会覆盖；自动刷新暂停在筛选变化时未重置；公司负责人作为 MANAGER 不在添加接收人候选；塘卡片角标不分页、无周期刷新。
-  - 设计底子：整体偏差项（图片高度、非刻度像素、浮层 Esc 与焦点、Toast 暂停、Field 描述合并、遮挡审计）；共用 MutationPanel、AssetDialog、FarmFiles 样式未迁移；系统健康页 390 宽度有重叠；预警规则中心页面说明丢了原布局，计划在 Task 15 修；远程遥感页面未跟随主题色；4K 缩放下滚轮/拖拽需真机核对。
+  - 设计底子：整体偏差项（图片高度、非刻度像素、浮层 Esc 与焦点、Toast 暂停、Field 描述合并、遮挡审计）；共用 MutationPanel、AssetDialog、FarmFiles 样式未迁移；预警规则中心页面说明丢了原布局，计划在 Task 15 修；远程遥感页面未跟随主题色；4K 缩放下滚轮/拖拽需真机核对。
   - 其他：`PeopleWorkspace` 错误文案仍称申请人可见原因；已退役链接检查的正则有漏洞；时间相关的 `TelemetryExplorer` 测试在基线上就会失败（Task 15）。
 - 小程序
   - 设计组件：sparkline/empty 硬编码令牌色；`.btn.btn-primary` 死规则；`.btn[disabled]` 对 view 无效；缺“accent 上不得白字”静态护栏；设计组件测试泄漏全局。
-  - 页面：各分组按钮未迁到共用 `.btn`、间距只部分令牌化；设备页加载节点仍用 `.empty`；塘图按钮 nowrap/设备页按钮 375 宽度需核对；人员页公司名 nowrap 截断；人员/鱼种页仍用旧 `primary` 类；`aiDetection` 重定向丢旧 id；详情页曲线阈值；声音提醒只轮询前 3 条；新页面缺过期响应测试；塘页下拉刷新时读数曲线短暂闪烁。
+  - 页面：各分组按钮未迁到共用 `.btn`、间距只部分令牌化；设备页加载节点仍用 `.empty`；塘图按钮 nowrap/设备页按钮 375 宽度需核对；人员页公司名 nowrap 截断；人员/鱼种页仍用旧 `primary` 类；旧预警通知（带 `alert_status`）点开只到该塘预警列表，不定位到具体旧预警；详情页曲线阈值；声音提醒只轮询前 3 条；新页面缺过期响应测试；塘页下拉刷新时读数曲线短暂闪烁。
 - 部署关注
   - 上线后留意预警写入的 `RETRYABLE_UNAVAILABLE`：005 的“报告失效”触发器会在评价器/认领/处理事务内更新 `farm.quality_reports` 或插入任务，与报告 worker 行锁可能短暂排队，Serializable 下偶有重试（已被 3 次重试覆盖）。
 
-### 上线清单（每步需单独授权，详细配置见 `docs/DEPLOYMENT.md` 第 10.4 节）
-1. 数据库备份后执行 `005_farm_alerts_v2.sql`，必须先于 API 和 worker 启动（否则启动自检报 `FARM_MIGRATION_CONTRACT_REQUIRED`）。
-2. 配置通知文件（可选，缺省的通道只产生“未配置”记录）。
-3. 部署 API 与 evaluate / notifications worker；nginx 两层白名单并入 `deploy/nginx/farm-alerts-v2-routes.conf`。
-4. 发布管理后台网页；小程序 `claude/mini-pond-board` 提交并打标签后上传。
-5. 回退：API 指回 `farm-20261118-redesign-api`，worker 指回 `farm-20261107` 的旧任务，迁移跑 `rollback/005_farm_alerts_v2_down.sql`；新旧评价器不要同时运行。
+### 上线清单（每步需单独授权；命令、查询与 drop-in 写法见 `docs/DEPLOYMENT.md` 第 10.4 节，顺序不能变）
+0. 前提：从干净检出的已提交 SHA 构建；新版小程序先提交微信审核并通过（新 API 上线后才发布）。
+1. 数据库全量备份。
+2. 停旧 `huahai-farm-evaluate`。
+3. 旧通知任务继续跑，直到 `farm.pond_alert_outbox` 没有到期的 `PENDING` 行（查询见 10.4），再停旧 `huahai-farm-notifications`。
+4. 在恢复出的备份副本上带 `lock_timeout` 试跑 005，通过后在生产执行 005（同样带 `lock_timeout`）。**切换后永远不要再执行 005**（会把用户删掉的提醒项插回来）。
+5. 新 release：`huahai-iot-admin`（API）、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports` 及全部 `huahai-farm-quality-reports@*` 实例加 drop-in 指向新 release（报告 worker 留在旧 release 会让报告漏掉全部新预警）。
+6. nginx 两层：14 行粘进 `$huahai_farm_route_allowed`（第一个 map），不是 `$huahai_farm_admin_route_allowed`；`nginx -t`，未登录探测应为 401/403。
+7. 网页增量上传后切 `index.html`。
+8. 发布已审核的小程序。
+9. 把报告期间与切换窗口重叠的质量报告重新排队（`farm.queue_quality_report`，SQL 见 10.4）。
+10. 回退：先停新 evaluate / notifications / quality-reports（含 `@` 实例）→ `pg_dump -t 'farm.alert*'` 备份新预警数据 → API 指回 `farm-20261118-redesign-api`、worker（含报告 worker）指回 `farm-20261107` → 跑 `rollback/005_farm_alerts_v2_down.sql` → 启旧任务 → 网页切回。新旧评价器不要同时运行。
+11. 提前告知用户：切换时正在进行的预警会消失，新评价器要等满持续时间（默认 5–30 分钟）才重新开出；服务号在 v1 发不出去，开启服务号/短信前先修通知 M2/M4/M6。
