@@ -2,6 +2,7 @@
 // 字段名与后端 src/huahai_iot_farm/{alert_cases,alert_settings,alert_delivery}.py 保持一致；数值一律是字符串。
 import type { FarmClient } from '../api/farm'
 import { uiError } from '../uiError'
+import { submit } from '../pondBoard/api'
 import type { Tone } from '../design'
 
 export type Severity = 'WARNING' | 'CRITICAL'
@@ -33,6 +34,9 @@ export interface AlertRow {
   claimed_at: string | null
   handled_by_name: string | null
   handled_at: string | null
+  /** 认领人 / 处理人是不是当前账号（后端按登录账号计算）。 */
+  claimed_by_me: boolean
+  handled_by_me: boolean
   revision: number
 }
 export interface AlertCounts { active: number; handling: number; recovered_today: number }
@@ -50,7 +54,7 @@ export interface AlertLog {
   payload: Record<string, unknown> | null
 }
 export type Channel = 'MINIAPP' | 'WECHAT_OA' | 'SMS'
-export interface AlertDelivery { user_name: string | null; channel: Channel | string; purpose: string; status: string; reason: string | null; at: string | null }
+export interface AlertDelivery { user_id: string | null; user_name: string | null; channel: Channel | string; purpose: string; status: string; reason: string | null; at: string | null }
 export interface WorkOrderResult { created: boolean; reason?: string; reused?: boolean; work_order_id?: string }
 export interface AlertDetail extends AlertRow {
   logs: AlertLog[]
@@ -95,7 +99,8 @@ export interface SettingsUnit {
   unit_id: string; name: string; code: string | null; station_name: string | null
   enabled_count: number; recipient_count: number; problems: string[]
 }
-export type TestStatus = 'SENT' | 'FAILED' | 'SKIPPED' | 'NOT_CONFIGURED'
+/** SENDING：重放时上次发送结果还没写回（结果待确认）。 */
+export type TestStatus = 'SENT' | 'FAILED' | 'SKIPPED' | 'NOT_CONFIGURED' | 'SENDING'
 export interface TestResult { channel: Channel; status: TestStatus; reason: string | null }
 export interface TestSendResult { results: TestResult[]; status: string; replayed: boolean }
 export interface MyChannels {
@@ -251,33 +256,17 @@ export function draftBody(draft: LevelDraft) {
 
 // ---------------------------------------------------------------- 请求
 
-function newCommandId() {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16))
-}
 const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
 const statusOf = (reason: unknown) => (reason && typeof reason === 'object' && 'status' in reason ? Number((reason as { status: unknown }).status) || 0 : 0)
 export const errorCode = codeOf
-const RETRYABLE = /^(?:ADMIN_)?(?:NETWORK_UNAVAILABLE|RETRYABLE_UNAVAILABLE|HTTP_50[234])$/
+/** 是否是会话失效 / 没有权限（这类错误不必定时重试）。 */
+export const isDenied = (reason: unknown) => [401, 403].includes(statusOf(reason)) || /FORBIDDEN|^AUTH_|HTTP_40[13]$/.test(codeOf(reason))
 
 /**
  * 写操作：带 client_command_id；网络断开或网关 5xx 时用同一个编号最多重试 3 次（服务端按编号去重）。
- * 后台（IAM 会话）抛 AdminRequestError，本地演练抛 FarmRequestError，两者都有 reasonCode / status。
+ * 与塘总览共用 pondBoard/api.ts 的 submit（同时认 AdminRequestError 与 FarmRequestError）。
  */
-export async function send<T>(client: FarmClient, path: string, body: Record<string, unknown>, method = 'POST'): Promise<T> {
-  const command = { client_command_id: newCommandId(), ...body }
-  let last: unknown
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try { return await client.request<T>(path, method, command) }
-    catch (reason) {
-      last = reason
-      if (!RETRYABLE.test(codeOf(reason))) throw reason
-      await new Promise(resolve => setTimeout(resolve, 600 * (attempt + 1)))
-    }
-  }
-  throw last
-}
+export const send = submit
 
 /** 给人看的错误文字：优先用服务端的中文说明（例如“已由李工处理”），去掉附带的 trace_id。 */
 export function alertError(reason: unknown, fallback = '操作没有成功，请稍后再试。'): string {

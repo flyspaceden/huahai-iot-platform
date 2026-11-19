@@ -6,7 +6,7 @@ import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDrawer from './AlertDrawer'
 import {
-  alertError, alertsApi, durationText, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
+  alertError, alertsApi, durationText, isDenied, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
   type AlertCounts, type AlertKind, type AlertRow, type AlertStatus,
 } from './api'
 import './alerts.css'
@@ -25,6 +25,7 @@ const rank = (row: AlertRow) => (row.severity === 'CRITICAL' ? 0 : 1)
 function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: () => void; onClaim: () => void; claiming: boolean }) {
   const tone = rowTone(row)
   const active = row.condition === 'ACTIVE'
+  const name = `${row.unit_name ?? '未关联塘'} · ${row.metric_name}`
   const meta = [
     row.station_name,
     active ? `已持续 ${durationText(row.duration_minutes)}` : row.recovered_at ? `${shortTime(row.recovered_at)} 已恢复 · 持续 ${durationText(row.duration_minutes)}` : `持续 ${durationText(row.duration_minutes)}`,
@@ -32,7 +33,7 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
   return (
     <li className="alert-row" data-tone={tone}>
       <div className="alert-row__main">
-        <p className="alert-row__title">{row.unit_name ?? '未关联塘'} · {row.metric_name}</p>
+        <p className="alert-row__title">{name}</p>
         <p className="alert-row__meta">{meta}</p>
       </div>
       <div className="alert-row__value">
@@ -46,9 +47,10 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
         <Pill tone={tone}>{`${severityLabel(row.severity)} · ${stateText(row)}`}</Pill>
       </div>
       <div className="alert-row__actions">
+        {/* 每行按钮的读屏名称带上塘和指标，便于区分 */}
         {row.display_state === 'OPEN'
-          ? <Button variant="primary" loading={claiming} onClick={onClaim}>我来处理</Button>
-          : <Button onClick={onOpen}>查看</Button>}
+          ? <Button variant="primary" loading={claiming} onClick={onClaim} aria-label={`我来处理：${name}`}>我来处理</Button>
+          : <Button onClick={onOpen} aria-label={`查看：${name}`}>查看</Button>}
       </div>
     </li>
   )
@@ -68,47 +70,75 @@ function AlertListPage({ local }: { local: boolean }) {
   const [claiming, setClaiming] = useState('')
   const [opened, setOpened] = useState<AlertRow | null>(null)
   const [refresh, setRefresh] = useState(0)
-  const request = useRef(0)
+  const [stale, setStale] = useState('')          // 自动刷新失败 / 暂停时的提示
+  const request = useRef(0)                         // 整页读取的编号：新读取开始后，旧响应和进行中的“加载更多”作废
+  const pagesRef = useRef(1)                        // 已经读到第几页（加载过更多时，自动刷新只更新计数）
+  const lastOkRef = useRef('')                     // 最后一次读成功的时间
+  const deniedRef = useRef(false)                   // 401/403 后停止自动刷新，换公司或手动刷新再开始
   const canRead = permissions.has('iot.alerts.read')
 
   const load = useCallback(async (quiet: boolean) => {
     if (!org || !canRead) return
+    const params = { status, unit_id: unitId || undefined, kind }
+    if (quiet && pagesRef.current > 1) {
+      // 已加载更多：不整体替换（不会缩回第一页、不丢滚动位置），只更新顶部计数
+      const id = request.current
+      try {
+        const page = await alertsApi.list(client, org, params)
+        if (id === request.current) { setCounts(page.counts); setStale('已加载更多，列表暂停自动刷新；计数仍会更新，点“刷新”看最新列表。') }
+      } catch (reason) {
+        if (id === request.current && isDenied(reason)) deniedRef.current = true
+      }
+      return
+    }
     const id = ++request.current
-    if (!quiet) { setRows(null); setListError('') }
+    if (!quiet) { setRows(null); setListError(''); deniedRef.current = false }
     try {
-      const page = await alertsApi.list(client, org, { status, unit_id: unitId || undefined, kind })
+      const page = await alertsApi.list(client, org, params)
       if (id !== request.current) return
+      pagesRef.current = 1
+      lastOkRef.current = new Date().toISOString()
       setRows([...page.items].sort((a, b) => rank(a) - rank(b)))
       setCounts(page.counts)
       setCursor(page.next_cursor)
       setListError('')
+      setStale('')
     } catch (reason) {
       if (id !== request.current) return
-      if (!quiet) setListError(alertError(reason, '预警列表没有读取成功。'))
+      if (!quiet) { setListError(alertError(reason, '预警列表没有读取成功。')); return }
+      if (isDenied(reason)) deniedRef.current = true
+      // 自动刷新失败：保留当前列表，但明确告诉用户这是旧数据
+      setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），下面是 ${lastOkRef.current ? shortTime(lastOkRef.current) : '之前'} 读到的数据。`)
     }
   }, [client, org, canRead, status, unitId, kind])
+  const loadRef = useRef(load)
+  loadRef.current = load
 
   useEffect(() => { void load(false) }, [load, refresh])
-  // 自动刷新：标签页隐藏时不读，回到前台立即读一次
+  // 自动刷新：标签页隐藏时不读，回到前台立即读一次；401/403 后不再读（换公司或手动刷新恢复）
   useEffect(() => {
     if (!org || !canRead) return
-    const tick = () => { if (document.visibilityState !== 'hidden') void load(true) }
+    const tick = () => { if (document.visibilityState !== 'hidden' && !deniedRef.current) void loadRef.current(true) }
     const timer = window.setInterval(tick, REFRESH_MS)
     document.addEventListener('visibilitychange', tick)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
-  }, [org, canRead, load])
-  useEffect(() => { setUnitId(''); setRows(null); setCounts(null); setOpened(null) }, [org])
+  }, [org, canRead])
+  useEffect(() => { setUnitId(''); setRows(null); setCounts(null); setOpened(null); setStale(''); deniedRef.current = false; pagesRef.current = 1 }, [org])
 
   async function loadMore() {
     if (!org || !cursor) return
+    // 与整页读取共用编号：期间切换了状态/筛选/公司，这一页直接丢弃，不会接到新列表后面
+    const id = request.current
     setMore(true)
     try {
       const page = await alertsApi.list(client, org, { status, unit_id: unitId || undefined, kind, cursor })
-      setRows(list => [...(list ?? []), ...page.items])
+      if (id !== request.current) return
+      pagesRef.current += 1
+      setRows(list => (list ? [...list, ...page.items.filter(item => !list.some(row => row.alert_id === item.alert_id))] : list))
       setCounts(page.counts)
       setCursor(page.next_cursor)
     } catch (reason) {
-      setActionError(alertError(reason, '更多预警没有读取成功。'))
+      if (id === request.current) setActionError(alertError(reason, '更多预警没有读取成功。'))
     } finally { setMore(false) }
   }
 
@@ -125,7 +155,9 @@ function AlertListPage({ local }: { local: boolean }) {
       notifyAlertsChanged()
     } finally {
       setClaiming('')
-      void load(true)
+      // 用最新的读取函数（认领期间可能换了筛选），整页刷新回第一页
+      pagesRef.current = 1
+      void loadRef.current(true)
     }
   }
 
@@ -167,6 +199,7 @@ function AlertListPage({ local }: { local: boolean }) {
           </KPIGrid>
           <Segmented label="预警状态" value={status} onChange={value => setStatus(value as AlertStatus)} options={statusOptions} />
           {actionError && <p className="alert-error" role="alert">{actionError}</p>}
+          {stale && <p className="alert-muted" role="status">{stale}</p>}
           {listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />
             : !rows ? <Loading label="正在读取预警…" />
               : !rows.length ? <EmptyState title={emptyTitle} description={emptyDesc} />
@@ -186,7 +219,7 @@ function AlertListPage({ local }: { local: boolean }) {
 
       {opened && org && (
         <AlertDrawer client={client} org={org} alert={opened} permissions={permissions}
-          onClose={() => setOpened(null)} onChanged={() => void load(true)} />
+          onClose={() => setOpened(null)} onChanged={() => { pagesRef.current = 1; void loadRef.current(true) }} />
       )}
     </section>
   )

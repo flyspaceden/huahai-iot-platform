@@ -6,7 +6,7 @@ import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Select
 import { peopleApi, type Member } from '../peopleBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
-import LevelEditor, { rowsFrom, validateRows, type LevelRow } from './LevelEditor'
+import LevelEditor, { rowsFrom, rowsToSubmit, validateRows, type LevelRow } from './LevelEditor'
 import {
   alertError, alertsApi, channelLabels, errorCode, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
 } from './api'
@@ -27,8 +27,10 @@ const unreachable = (r: Recipient) => r.channels.miniapp_remaining <= 0 && !r.ch
 
 // ---------------------------------------------------------------- 接收人
 
-function RecipientsCard({ client, org, settings, canConfigure, onSaved }: {
+function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload }: {
   client: FarmClient; org: string; settings: UnitAlertSettings; canConfigure: boolean; onSaved: (next: UnitAlertSettings) => void
+  /** 版本冲突后重新读取接收人名单与 recipients_version（不动提醒项草稿）。 */
+  onReload: () => Promise<void>
 }) {
   const [members, setMembers] = useState<Member[] | null>(null)
   const [membersError, setMembersError] = useState('')
@@ -46,7 +48,8 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved }: {
   }, [client, org, canConfigure])
 
   const manual = settings.recipients.filter(r => r.source === 'MANUAL').map(r => r.user_id)
-  const listed = new Set(settings.recipients.map(r => r.user_id))
+  // 兜底的公司负责人（MANAGER）不在手动名单里，仍可被手动添加
+  const listed = new Set(settings.recipients.filter(r => r.source !== 'MANAGER').map(r => r.user_id))
   const candidates = (members ?? []).filter(m => !listed.has(m.user_id))
 
   async function save(userIds: string[]) {
@@ -56,7 +59,12 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved }: {
       setAdding('')
       onSaved(next)
     } catch (reason) {
-      setError(alertError(reason, '接收人没有保存成功，请稍后再试。'))
+      const message = alertError(reason, '接收人没有保存成功，请稍后再试。')
+      if (errorCode(reason) === 'VERSION_CONFLICT') {
+        // 别人刚改过名单：读回最新名单和版本，下一次增删用新版本，不会一直冲突
+        try { await onReload(); setAdding('') } catch { /* 读不到时提示里已经说明 */ }
+        setError(`${message}（已显示最新名单，请重新操作）`)
+      } else setError(message)
     } finally { setBusy(false) }
   }
 
@@ -107,8 +115,8 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved }: {
 
 // ---------------------------------------------------------------- 发送测试提醒
 
-const testTone: Record<TestStatus, 'ok' | 'crit' | 'warn' | 'neutral'> = { SENT: 'ok', FAILED: 'crit', SKIPPED: 'warn', NOT_CONFIGURED: 'neutral' }
-const testText: Record<TestStatus, string> = { SENT: '已送达', FAILED: '失败', SKIPPED: '没有发出', NOT_CONFIGURED: '未配置' }
+const testTone: Record<TestStatus, 'ok' | 'crit' | 'warn' | 'neutral' | 'info'> = { SENT: 'ok', FAILED: 'crit', SKIPPED: 'warn', NOT_CONFIGURED: 'neutral', SENDING: 'info' }
+const testText: Record<TestStatus, string> = { SENT: '已送达', FAILED: '失败', SKIPPED: '没有发出', NOT_CONFIGURED: '未配置', SENDING: '结果待确认' }
 
 function myChannelText(c: MyChannels) {
   return [
@@ -172,6 +180,8 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
   const [errors, setErrors] = useState<Record<number, string>>({})
   const [saveError, setSaveError] = useState('')
   const [notice, setNotice] = useState('')
+  // 版本冲突：保留用户的草稿，记下服务端最新设置，由用户选择“载入最新”或继续用自己的修改
+  const [conflict, setConflict] = useState<{ message: string; latest: UnitAlertSettings } | null>(null)
   const [saving, setSaving] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
@@ -183,28 +193,47 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
 
   useEffect(() => {
     let alive = true
-    setSettings(null); setLoadError(''); setNotice(''); setSaveError('')
+    setSettings(null); setLoadError(''); setNotice(''); setSaveError(''); setConflict(null)
     alertsApi.unitSettings(client, org, unitId)
       .then(value => { if (alive) apply(value) })
       .catch(reason => { if (alive) setLoadError(alertError(reason, '这口塘的提醒设置没有读取成功。')) })
     return () => { alive = false }
   }, [client, org, unitId, attempt, apply])
 
+  /** 只重读接收人与名单版本，不碰提醒项草稿和提醒项版本。 */
+  const reloadRecipients = useCallback(async () => {
+    const latest = await alertsApi.unitSettings(client, org, unitId)
+    setSettings(current => (current ? { ...current, recipients: latest.recipients, recipients_fallback: latest.recipients_fallback, recipients_version: latest.recipients_version } : latest))
+  }, [client, org, unitId])
+
   async function saveItems() {
     if (!settings) return
     setNotice(''); setSaveError('')
     if (!rows.length) { setErrors({}); setSaveError('请至少保留一项提醒；不想收提醒时把开关关上即可。'); return }
-    const found = validateRows(rows)
+    // 只提交这口塘已经设置过的项，以及用户新开启/改过/新添加的项；没动过的“公司默认值预填项”不提交，
+    // 否则第一次保存就会把每个指标都固定成当时的默认值（后端只保存提交的项，未提交的仍按默认值预填显示）。
+    const submitted = rowsToSubmit(rows)
+    if (!submitted.length) { setErrors({}); setSaveError('还没有开启或修改任何提醒项，不需要保存。'); return }
+    const found = validateRows(submitted)
     setErrors(found)
     if (Object.keys(found).length) { setSaveError('有提醒线没有填对，请按红字修改后再保存。'); return }
     setSaving(true)
     try {
-      apply(await alertsApi.saveItems(client, org, unitId, settings.version, rows.map(row => row.draft)))
+      apply(await alertsApi.saveItems(client, org, unitId, settings.version, submitted.map(row => row.draft)))
+      setConflict(null)
       setNotice('提醒项已保存，下一轮检查（约 30 秒内）按新设置判断。')
       onSaved?.()
     } catch (reason) {
-      setSaveError(alertError(reason, '提醒项没有保存成功，请稍后再试。'))
-      if (errorCode(reason) === 'VERSION_CONFLICT') setAttempt(n => n + 1)
+      const message = alertError(reason, '提醒项没有保存成功，请稍后再试。')
+      if (errorCode(reason) !== 'VERSION_CONFLICT') { setSaveError(message); return }
+      try {
+        const latest = await alertsApi.unitSettings(client, org, unitId)
+        // 草稿不动；版本换成最新，用户确认后再保存就会覆盖别人的修改
+        setSettings(current => (current ? { ...latest } : latest))
+        setConflict({ message, latest })
+      } catch {
+        setSaveError(`${message}。最新设置没有读取成功，请稍后再试。`)
+      }
     } finally { setSaving(false) }
   }
 
@@ -214,6 +243,16 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
     <div className="alert-pond-settings">
       <Card title="提醒项" headingLevel={3}
         description={canConfigure ? '数值越过预警线并持续设定的分钟数才提醒；越过严重线升级为严重（会发短信）。' : '你可以查看本塘的提醒设置；修改需要“提醒设置”权限。'}>
+        {conflict && (
+          <div className="alert-callout" data-tone="warn" role="alert">
+            <strong>{conflict.message}</strong>
+            <p>你刚才的修改还在页面上，没有保存。可以载入别人保存的最新设置（你的修改会丢掉），或者核对后再点“保存提醒项”用你的修改覆盖。</p>
+            <div className="alert-callout__actions">
+              <Button size="sm" variant="primary" onClick={() => { setRows(rowsFrom(conflict.latest.items)); setErrors({}); setConflict(null) }}>载入最新</Button>
+              <Button size="sm" onClick={() => setConflict(null)}>保留我的修改</Button>
+            </div>
+          </div>
+        )}
         <LevelEditor mode="unit" rows={rows} errors={errors} metricOptions={settings.metric_options} readOnly={!canConfigure}
           onChange={next => { setRows(next); setNotice('') }} />
         {canConfigure && (
@@ -224,7 +263,7 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
           </div>
         )}
       </Card>
-      <RecipientsCard client={client} org={org} settings={settings} canConfigure={canConfigure}
+      <RecipientsCard client={client} org={org} settings={settings} canConfigure={canConfigure} onReload={reloadRecipients}
         onSaved={next => { setSettings(current => (current ? { ...current, recipients: next.recipients, recipients_fallback: next.recipients_fallback, recipients_version: next.recipients_version } : next)); onSaved?.() }} />
       <TestSendCard client={client} org={org} />
     </div>
@@ -253,7 +292,8 @@ function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; select
 
 export default function AlertSettings({ local = false }: { local?: boolean }) {
   const { client, companies, org, error, choose, permissions } = useFarmCompany(local)
-  const [units, setUnits] = useState<SettingsUnit[] | null>(null)
+  // 塘列表连同它所属的公司一起保存：切换公司的那一次渲染里不会用旧公司的塘去读新公司（M15）
+  const [loaded, setLoaded] = useState<{ org: string; units: SettingsUnit[] } | null>(null)
   const [listError, setListError] = useState('')
   const [selected, setSelected] = useState('')
   const [defaultsOpen, setDefaultsOpen] = useState(false)
@@ -268,14 +308,13 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
     alertsApi.overview(client, org)
       .then(value => {
         if (!alive) return
-        setUnits(value.units)
+        setLoaded({ org, units: value.units })
         setSelected(current => (value.units.some(u => u.unit_id === current) ? current : value.units[0]?.unit_id ?? ''))
       })
       .catch(reason => { if (alive) setListError(alertError(reason, '塘列表没有读取成功。')) })
     return () => { alive = false }
   }, [client, org, canRead, refresh])
-  useEffect(() => { setUnits(null); setSelected('') }, [org])
-
+  const units = loaded && loaded.org === org ? loaded.units : null
   const current = units?.find(u => u.unit_id === selected)
   return (
     <section className="board alerts-page">
@@ -313,8 +352,8 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
                     {current && (
                       <h2 className="alert-settings__title">{current.name}</h2>
                     )}
-                    {selected && (
-                      <AlertPondSettings key={selected} client={client} org={org} unitId={selected} canConfigure={canConfigure}
+                    {current && (
+                      <AlertPondSettings key={`${org}:${selected}`} client={client} org={org} unitId={selected} canConfigure={canConfigure}
                         onSaved={() => setRefresh(n => n + 1)} />
                     )}
                   </div>

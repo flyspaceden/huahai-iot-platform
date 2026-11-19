@@ -15,6 +15,18 @@ export function rowsFrom(items: AlertItem[]): LevelRow[] {
   return items.map(item => ({ item, draft: toDraft(item) }))
 }
 
+/**
+ * 塘提醒项保存时要提交的行：已设置过的（configured 不是 false）、新添加的、以及用户开启或改过的预填项。
+ * 后端整塘保存“提交了什么就是什么”，没提交的指标仍按公司默认值以“未开启”预填显示。
+ */
+export function rowsToSubmit(rows: LevelRow[]): LevelRow[] {
+  return rows.filter(row => {
+    if (row.item.configured !== false) return true
+    const original = toDraft(row.item as AlertItem)
+    return (Object.keys(original) as Array<keyof LevelDraft>).some(key => original[key] !== row.draft[key])
+  })
+}
+
 /** 全部校验：返回 { 指标代码: 错误 }；空对象表示通过。 */
 export function validateRows(rows: LevelRow[]): Record<number, string> {
   const errors: Record<number, string> = {}

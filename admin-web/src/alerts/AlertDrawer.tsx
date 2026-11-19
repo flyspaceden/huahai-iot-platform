@@ -1,5 +1,5 @@
 // 预警详情抽屉：数值大字 + 近 2 小时曲线、谁收不到提醒、建议、“我来处理”与处理表单、备注、时间线（通知按波次合并）、通知结果。
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
 import FarmFiles, { type FarmUploadedFile } from '../FarmFiles'
 import { Button, Checkbox, Drawer, ErrorState, Loading, Pill, Textarea, useToast } from '../design'
@@ -109,17 +109,18 @@ const deliveryText: Record<string, string> = { SENT: '已送达', FAILED: '失�
 
 function Deliveries({ deliveries }: { deliveries: AlertDelivery[] }) {
   if (!deliveries.length) return <p className="alert-muted">还没有发出通知。</p>
-  const people = new Map<string, Map<string, AlertDelivery>>()
+  // 按人（user_id）分组：同名的两个人分开显示
+  const people = new Map<string, { name: string; channels: Map<string, AlertDelivery> }>()
   for (const d of deliveries) {
-    const name = d.user_name || '接收人'
-    const channels = people.get(name) ?? new Map<string, AlertDelivery>()
-    channels.set(d.channel, d) // 已按时间排序：后面的覆盖前面的
-    people.set(name, channels)
+    const key = d.user_id ?? `name:${d.user_name ?? ''}`
+    const person = people.get(key) ?? { name: d.user_name || '未命名成员', channels: new Map<string, AlertDelivery>() }
+    person.channels.set(d.channel, d) // 已按时间排序：后面的覆盖前面的
+    people.set(key, person)
   }
   return (
     <ul className="alert-people" aria-label="通知结果">
-      {[...people].map(([name, channels]) => (
-        <li key={name} className="alert-person">
+      {[...people].map(([key, { name, channels }]) => (
+        <li key={key} className="alert-person">
           <div className="alert-person__main"><span className="alert-person__name">{name}</span></div>
           <ul className="alert-delivery">
             {[...channels.values()].map(d => (
@@ -149,22 +150,28 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
   const [measures, setMeasures] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [photos, setPhotos] = useState<Photo[]>([])
+  const photosRef = useRef<Photo[]>([])   // 多张照片同时登记时按最新列表判断是否满 6 张
   const [photoBusy, setPhotoBusy] = useState(false)
+  const [registering, setRegistering] = useState(0)   // 上传完成、正在登记的照片数：登记完才能提交
   const [photoError, setPhotoError] = useState('')
   const [workOrder, setWorkOrder] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const repair = measures.includes('DEVICE_REPAIR')
-  const otherClaimant = detail.handling !== 'NONE' && detail.claimed_by_name
+  // 只有别人认领时才提示“提交后改由你处理”；自己认领的不提示（claimed_by_me 由后端按当前账号计算）
+  const otherClaimant = detail.handling !== 'NONE' && !detail.claimed_by_me
 
   async function uploaded(file: FarmUploadedFile) {
     setPhotoError('')
+    setRegistering(n => n + 1)
     try {
       const result = await alertsApi.registerPhoto(client, org, file.asset_id, detail.unit_id)
-      setPhotos(list => (list.length >= 6 ? list : [...list, { photo_id: result.photo_id, name: file.name }]))
+      if (photosRef.current.length >= 6) { setPhotoError(`最多附 6 张照片，“${file.name}”没有附上。`); return }
+      photosRef.current = [...photosRef.current, { photo_id: result.photo_id, name: file.name }]
+      setPhotos(photosRef.current)
     } catch (reason) {
       setPhotoError(alertError(reason, '照片没有登记成功，请重新上传。'))
-    }
+    } finally { setRegistering(n => n - 1) }
   }
 
   async function submit(event: FormEvent) {
@@ -182,7 +189,7 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
       else if (order?.reused) toast.show({ tone: 'ok', message: '已处理，这台设备已有未完成的报修单，已沿用。' })
       else if (order?.created) toast.show({ tone: 'ok', message: '已处理，并已生成报修单。' })
       else toast.show({ tone: 'ok', message: '已处理，数值恢复前会继续观察。' })
-      setMeasures([]); setNote(''); setPhotos([])
+      setMeasures([]); setNote(''); photosRef.current = []; setPhotos([])
       onDone(next)
     } catch (reason) {
       const message = alertError(reason, '处理结果没有保存成功，请稍后再试。')
@@ -195,7 +202,10 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
   return (
     <form className="alert-form" aria-label="填写处理结果" noValidate onSubmit={event => void submit(event)}>
       {otherClaimant && detail.display_state === 'CLAIMED' && (
-        <p className="alert-muted">{detail.claimed_by_name}正在处理。你也可以直接填写处理结果，提交后改由你处理。</p>
+        <p className="alert-muted">{detail.claimed_by_name || '其他人'}正在处理。你也可以直接填写处理结果，提交后改由你处理。</p>
+      )}
+      {detail.claimed_by_me && detail.display_state === 'CLAIMED' && (
+        <p className="alert-muted">你已认领这条预警，处理完选上措施后点“已处理”。</p>
       )}
       <fieldset className="alert-measures">
         <legend>处理措施（可多选）</legend>
@@ -206,19 +216,19 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
         </div>
       </fieldset>
       {device && (
-        <Checkbox label="同时生成报修工单" checked={workOrder} disabled={!repair} onChange={event => setWorkOrder(event.target.checked)}
+        <Checkbox label="同时生成报修工单" checked={repair && workOrder} disabled={!repair} onChange={event => setWorkOrder(event.target.checked)}
           hint={repair ? '会给这台设备开一张报修单；已有未完成的报修单时沿用，不重复开。' : '选了“设备检修”才会生成报修单。'} />
       )}
       <Textarea label="备注" value={note} maxLength={500} placeholder="例如：开了 2 台增氧机，30 分钟后复看" onChange={event => setNote(event.target.value)} />
       {canPhoto && (
         <div className="alert-photos">
-          <FarmFiles client={client} company={org} purpose="PHOTO" disabled={photos.length >= 6 || busy} onBusyChange={setPhotoBusy} onUploaded={file => void uploaded(file)} />
+          <FarmFiles client={client} company={org} purpose="PHOTO" disabled={photos.length >= 6 || busy || registering > 0} onBusyChange={setPhotoBusy} onUploaded={file => void uploaded(file)} />
           {photos.length > 0 && (
             <ul className="alert-photos__list" aria-label="已上传照片">
               {photos.map(photo => (
                 <li key={photo.photo_id}>
                   <span className="alert-photos__name">{photo.name}</span>
-                  <Button size="sm" variant="text" onClick={() => setPhotos(list => list.filter(p => p.photo_id !== photo.photo_id))}>不用这张</Button>
+                  <Button size="sm" variant="text" onClick={() => { photosRef.current = photosRef.current.filter(p => p.photo_id !== photo.photo_id); setPhotos(photosRef.current) }}>不用这张</Button>
                 </li>
               ))}
             </ul>
@@ -228,7 +238,7 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
       )}
       {error && <p className="alert-error" role="alert">{error}</p>}
       <div className="alert-form__actions">
-        <Button type="submit" variant="primary" loading={busy} disabled={photoBusy}>已处理</Button>
+        <Button type="submit" variant="primary" loading={busy} disabled={photoBusy || registering > 0}>已处理</Button>
       </div>
     </form>
   )
@@ -297,6 +307,8 @@ export default function AlertDrawer({ client, org, alert, permissions, onClose, 
   }
 
   const row = detail ?? alert
+  // 后端可能给出空名字（成员没有昵称）：显示为“未命名成员”，并去重
+  const noChannel = [...new Set((detail?.no_channel_users ?? []).map(name => name?.trim() || '未命名成员'))]
   const active = row.condition === 'ACTIVE'
   const unit = row.unit ? ` ${row.unit}` : ''
   return (
@@ -322,9 +334,9 @@ export default function AlertDrawer({ client, org, alert, permissions, onClose, 
 
         {detail && (
           <>
-            {detail.no_channel_users.length > 0 && (
+            {noChannel.length > 0 && (
               <div className="alert-callout" data-tone="crit">
-                <strong>以下人员收不到提醒：{detail.no_channel_users.join('、')}</strong>
+                <strong>以下人员收不到提醒：{noChannel.join('、')}</strong>
                 <p>他们的小程序没有剩余提醒次数，也没有绑定服务号或验证手机号。请让他们在小程序里授权提醒，或补全联系方式。</p>
               </div>
             )}

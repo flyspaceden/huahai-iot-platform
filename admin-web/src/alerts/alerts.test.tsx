@@ -6,12 +6,14 @@ import { AlertPondSettings, TestSendCard } from './AlertSettings'
 import { AdminRequestError } from '../api/http'
 import { alertError, groupTimeline, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
+import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 
 const row = (over: Partial<AlertRow>): AlertRow => ({
   alert_id: 'a1', unit_id: 'u1', unit_name: '1号塘', unit_code: null, station_name: '永兴基地', kind: 'WATER', metric_code: 41206,
   metric_name: '溶解氧', unit: 'mg/L', severity: 'WARNING', condition: 'ACTIVE', handling: 'NONE', display_state: 'OPEN',
   last_value: '3.6', peak_value: '3.4', threshold_text: '低于预警下限 4', opened_at: '2026-11-18T03:00:00Z', recovered_at: null,
-  duration_minutes: 12, claimed_by_name: null, claimed_at: null, handled_by_name: null, handled_at: null, revision: 1, ...over,
+  duration_minutes: 12, claimed_by_name: null, claimed_at: null, handled_by_name: null, handled_at: null,
+  claimed_by_me: false, handled_by_me: false, revision: 1, ...over,
 })
 const log = (over: Partial<AlertLog>): AlertLog => ({ log_id: 'l', at: '2026-11-18T03:00:00Z', kind: 'NOTE', actor_name: null, measures: [], note: null, photo_ids: [], payload: null, ...over })
 const detailOf = (base: AlertRow, over: Partial<AlertDetail> = {}): AlertDetail => ({
@@ -62,7 +64,7 @@ it('claim conflict shows who', async () => {
   })
   render(<AlertList />)
   const [item] = await screen.findAllByRole('listitem')
-  fireEvent.click(within(item).getByRole('button', { name: '我来处理' }))
+  fireEvent.click(within(item).getByRole('button', { name: /^我来处理：/ }))
   // 页面里还有 Toast 的空 role=alert 区域，按文字找到提示再确认它是 alert
   expect(await screen.findByText('已由李工处理')).toHaveAttribute('role', 'alert')
   const claim = calls.find(([path, method]) => method === 'POST' && path.endsWith('/claim'))
@@ -85,7 +87,7 @@ it('claim conflict inside the drawer shows who and refreshes the handler', async
   render(<AlertList />)
   const [item] = await screen.findAllByRole('listitem')
   expect(within(item).getByText('预警 · 李工处理中')).toBeInTheDocument()
-  fireEvent.click(within(item).getByRole('button', { name: '查看' }))
+  fireEvent.click(within(item).getByRole('button', { name: /^查看：/ }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/李工正在处理/)).toBeInTheDocument()
   fireEvent.click(within(dialog).getByLabelText('换水'))
@@ -97,17 +99,20 @@ it('claim conflict inside the drawer shows who and refreshes the handler', async
 it('handle form requires a measure', async () => {
   const open = row({ revision: 2 })
   const calls = mockFarm((path, method) => {
-    if (method === 'POST' && path.endsWith('/claim')) return detailOf({ ...open, display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', revision: 3 })
+    if (method === 'POST' && path.endsWith('/claim')) return detailOf({ ...open, display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '王师傅', claimed_by_me: true, revision: 3 })
     if (method === 'POST' && path.endsWith('/handle')) return detailOf({ ...open, display_state: 'HANDLED', handling: 'HANDLED', handled_by_name: '我', revision: 4 })
     if (path.includes('/alerts?')) return { items: [open], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
-    if (path.endsWith('/alerts/a1')) return detailOf({ ...open, display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', revision: 3 })
+    if (path.endsWith('/alerts/a1')) return detailOf({ ...open, display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '王师傅', claimed_by_me: true, revision: 3 })
     return {}
   })
   render(<AlertList />)
   const [item] = await screen.findAllByRole('listitem')
-  fireEvent.click(within(item).getByRole('button', { name: '我来处理' }))
+  fireEvent.click(within(item).getByRole('button', { name: /^我来处理：/ }))
   const dialog = await screen.findByRole('dialog')
   const submit = await within(dialog).findByRole('button', { name: '已处理' })
+  // 自己认领的：不提示“王师傅正在处理…提交后改由你处理”
+  expect(within(dialog).getByText(/你已认领这条预警/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/正在处理。你也可以直接填写/)).not.toBeInTheDocument()
   fireEvent.click(submit)
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('请至少选一项处理措施')
   expect(calls.some(([path]) => path.endsWith('/handle'))).toBe(false)
@@ -125,7 +130,7 @@ it('handle form requires a measure', async () => {
 
 it('device handle creates a repair order by default and shows why one was skipped', async () => {
   const device = row({ alert_id: 'd1', kind: 'DEVICE', metric_code: null, metric_name: '设备离线', unit: null, last_value: null, threshold_text: '网关离线 ≥ 30 分钟',
-    display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', revision: 5 })
+    display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', claimed_by_me: true, revision: 5 })
   const calls = mockFarm((path, method) => {
     if (method === 'POST' && path.endsWith('/handle')) return { ...detailOf({ ...device, display_state: 'HANDLED', handling: 'HANDLED' }), work_order: { created: false, reason: '无权限创建报修单，请联系设备负责人' } }
     if (path.includes('/alerts?')) return { items: [device], counts: { active: 0, handling: 1, recovered_today: 0 }, next_cursor: null }
@@ -135,13 +140,15 @@ it('device handle creates a repair order by default and shows why one was skippe
   render(<AlertList />)
   const [item] = await screen.findAllByRole('listitem')
   expect(within(item).getByText('离线')).toBeInTheDocument()
-  fireEvent.click(within(item).getByRole('button', { name: '查看' }))
+  fireEvent.click(within(item).getByRole('button', { name: /^查看：/ }))
   const dialog = await screen.findByRole('dialog')
   const order = await within(dialog).findByLabelText('同时生成报修工单')
-  expect(order).toBeChecked()
-  expect(order).toBeDisabled() // 选了“设备检修”才可用
+  // 没选“设备检修”时不会生成：显示为未勾选且不可用，避免看起来像会开单
+  expect(order).not.toBeChecked()
+  expect(order).toBeDisabled()
   fireEvent.click(within(dialog).getByLabelText('设备检修'))
   expect(order).toBeEnabled()
+  expect(order).toBeChecked() // 选了之后默认勾选
   fireEvent.click(within(dialog).getByRole('button', { name: '已处理' }))
   expect(await screen.findByText('已处理。报修单没有生成：无权限创建报修单，请联系设备负责人')).toBeInTheDocument()
   expect(calls.find(([path]) => path.endsWith('/handle'))?.[2]).toMatchObject({ measures: ['DEVICE_REPAIR'], create_work_order: true })
@@ -158,14 +165,20 @@ it('detail warns about people without any channel and groups notification waves'
   ]
   mockFarm(path => {
     if (path.includes('/alerts?')) return { items: [{ ...open, display_state: 'HANDLED', handling: 'HANDLED' }], counts: { active: 0, handling: 1, recovered_today: 0 }, next_cursor: null }
-    if (path.endsWith('/alerts/a1')) return detailOf(open, { logs, no_channel_users: ['张三'], deliveries: [{ user_name: '张三', channel: 'SMS', purpose: 'OPEN', status: 'FAILED', reason: '没有验证手机号', at: null }] })
+    if (path.endsWith('/alerts/a1')) return detailOf(open, { logs, no_channel_users: ['张三', ''], deliveries: [
+      { user_id: 'z3', user_name: '张三', channel: 'SMS', purpose: 'OPEN', status: 'FAILED', reason: '没有验证手机号', at: null },
+      // 两个同名的“李工”：按 user_id 分开
+      { user_id: 'l1', user_name: '李工', channel: 'MINIAPP', purpose: 'OPEN', status: 'SENT', reason: null, at: null },
+      { user_id: 'l2', user_name: '李工', channel: 'MINIAPP', purpose: 'OPEN', status: 'SKIPPED', reason: '没有订阅次数', at: null },
+    ] })
     return {}
   })
   render(<AlertList />)
   const [item] = await screen.findAllByRole('listitem')
-  fireEvent.click(within(item).getByRole('button', { name: '查看' }))
+  fireEvent.click(within(item).getByRole('button', { name: /^查看：/ }))
   const dialog = await screen.findByRole('dialog')
-  expect(await within(dialog).findByText('以下人员收不到提醒：张三')).toBeInTheDocument()
+  // 空名字显示为“未命名成员”
+  expect(await within(dialog).findByText('以下人员收不到提醒：张三、未命名成员')).toBeInTheDocument()
   const timeline = within(dialog).getByRole('list', { name: '处理记录' })
   // OPENED + 两个通知波次 = 3 行，而不是 6 行
   expect(within(timeline).getAllByRole('listitem')).toHaveLength(3)
@@ -173,7 +186,9 @@ it('detail warns about people without any channel and groups notification waves'
   const toggles = within(timeline).getAllByRole('button', { name: '查看明细' })
   fireEvent.click(toggles[0])
   expect(within(timeline).getByText('未送达：张三·SMS')).toBeInTheDocument()
-  expect(within(within(dialog).getByRole('list', { name: '通知结果' })).getByText('没有验证手机号')).toBeInTheDocument()
+  const results = within(dialog).getByRole('list', { name: '通知结果' })
+  expect(within(results).getByText('没有验证手机号')).toBeInTheDocument()
+  expect(within(results).getAllByText('李工')).toHaveLength(2)
 })
 
 it('groupTimeline merges per wave and keeps other entries in order', () => {
@@ -366,4 +381,169 @@ it('badge polls the active count of the company in the address bar and pauses wh
   visibility.mockReturnValue('visible')
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0) })
   expect(screen.getByLabelText('红点')).toHaveTextContent('6')
+})
+
+// ---------------------------------------------------------------- 修复第 1 轮
+
+it('load more is discarded when the status changes before it returns (I4)', async () => {
+  const ended = row({ alert_id: 'e1', condition: 'RECOVERED', display_state: 'RECOVERED', unit_name: '已结束塘' })
+  const active = row({ alert_id: 'n1', unit_name: '进行中塘' })
+  let releaseMore: (value: unknown) => void = () => undefined
+  mockFarm(path => {
+    if (path.includes('cursor=c2')) return new Promise(resolve => { releaseMore = resolve })
+    if (path.includes('status=ended')) return { items: [ended], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: 'c2' }
+    if (path.includes('/alerts?')) return { items: [active], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: null }
+    return {}
+  })
+  render(<AlertList />)
+  await screen.findByText('进行中塘 · 溶解氧')
+  fireEvent.click(screen.getByRole('radio', { name: '已结束' }))
+  await screen.findByText('已结束塘 · 溶解氧')
+  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  fireEvent.click(screen.getByRole('radio', { name: '进行中' }))
+  await screen.findByText('进行中塘 · 溶解氧')
+  await act(async () => { releaseMore({ items: [row({ alert_id: 'old2', unit_name: '旧查询第二页' })], counts: { active: 9, handling: 9, recovered_today: 9 }, next_cursor: 'c3' }) })
+  expect(screen.queryByText('旧查询第二页 · 溶解氧')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+  expect(within(screen.getByRole('group', { name: '进行中' })).getByText('1')).toBeInTheDocument()
+})
+
+it('auto refresh after load more keeps the loaded rows and only updates counts (M3)', async () => {
+  let active = 1
+  mockFarm(path => {
+    if (path.includes('cursor=c2')) return { items: [row({ alert_id: 'p2', unit_name: '第二页塘' })], counts: { active, handling: 0, recovered_today: 0 }, next_cursor: null }
+    if (path.includes('/alerts?')) return { items: [row({ alert_id: 'p1', unit_name: '第一页塘' })], counts: { active, handling: 0, recovered_today: 0 }, next_cursor: 'c2' }
+    return {}
+  })
+  render(<AlertList />)
+  await screen.findByText('第一页塘 · 溶解氧')
+  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  await screen.findByText('第二页塘 · 溶解氧')
+  active = 7
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  await waitFor(() => expect(within(screen.getByRole('group', { name: '进行中' })).getByText('7')).toBeInTheDocument())
+  expect(screen.getByText('第二页塘 · 溶解氧')).toBeInTheDocument()
+  expect(screen.getByText(/列表暂停自动刷新/)).toBeInTheDocument()
+})
+
+it('quiet refresh failure keeps the list and says the data is stale (M4)', async () => {
+  let fail = false
+  mockFarm(path => {
+    if (path.includes('/alerts?')) return fail ? new FarmRequestError('HTTP_502', 'x', 502) : { items: [row({})], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
+    return {}
+  })
+  render(<AlertList />)
+  await screen.findByText('1号塘 · 溶解氧')
+  fail = true
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(await screen.findByText(/自动刷新没有成功/)).toHaveAttribute('role', 'status')
+  expect(screen.getByText('1号塘 · 溶解氧')).toBeInTheDocument()
+})
+
+it('items save conflict keeps the draft, offers 载入最新, and the next save uses the fresh version (I1)', async () => {
+  let conflictOnce = true, put = false
+  const calls = mountPond((path, method) => {
+    if (method === 'PUT' && path.endsWith('/alert-items')) {
+      put = true
+      if (conflictOnce) { conflictOnce = false; return new FarmRequestError('VERSION_CONFLICT', '这口塘的提醒设置刚被别人改过，已为你刷新', 409) }
+      return settings({ version: 10 })
+    }
+    if (method === 'GET' && path.endsWith('/alert-items') && put) {
+      return settings({ version: 9, items: [{ ...settings().items[0], warn_low: '4.2' }, settings().items[1]] })
+    }
+    return undefined
+  })
+  const oxygen = await screen.findByRole('group', { name: '溶解氧' })
+  fireEvent.change(within(oxygen).getByLabelText('预警下限'), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  const notice = await screen.findByText('这口塘的提醒设置刚被别人改过，已为你刷新')
+  expect(notice.closest('[role="alert"]')).toBeInTheDocument()
+  // 草稿还在
+  expect(within(screen.getByRole('group', { name: '溶解氧' })).getByLabelText('预警下限')).toHaveValue('5')
+  fireEvent.click(screen.getByRole('button', { name: '保留我的修改' }))
+  expect(screen.queryByText('这口塘的提醒设置刚被别人改过，已为你刷新')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  await waitFor(() => expect(calls.filter(([, m]) => m === 'PUT')).toHaveLength(2))
+  expect(calls.filter(([, m]) => m === 'PUT')[1][2]).toMatchObject({ expected_version: 9, items: [{ metric_code: 41206, warn_low: '5' }] })
+})
+
+it('items save conflict: 载入最新 replaces the draft with the server version (I1)', async () => {
+  let put = false
+  mountPond((path, method) => {
+    if (method === 'PUT' && path.endsWith('/alert-items')) { put = true; return new FarmRequestError('VERSION_CONFLICT', '这口塘的提醒设置刚被别人改过，已为你刷新', 409) }
+    if (put && path.endsWith('/alert-items')) return settings({ version: 9, items: [{ ...settings().items[0], warn_low: '4.2' }, settings().items[1]] })
+    return undefined
+  })
+  const oxygen = await screen.findByRole('group', { name: '溶解氧' })
+  fireEvent.change(within(oxygen).getByLabelText('预警下限'), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  fireEvent.click(await screen.findByRole('button', { name: '载入最新' }))
+  expect(within(screen.getByRole('group', { name: '溶解氧' })).getByLabelText('预警下限')).toHaveValue('4.2')
+})
+
+it('untouched default items are not submitted (M16)', async () => {
+  const calls = mountPond((path, method) => (method === 'PUT' && path.endsWith('/alert-items') ? settings({ version: 5 }) : undefined))
+  const oxygen = await screen.findByRole('group', { name: '溶解氧' })
+  fireEvent.change(within(oxygen).getByLabelText('持续（分钟）'), { target: { value: '10' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  await waitFor(() => expect(calls.some(([, m]) => m === 'PUT')).toBe(true))
+  const body = calls.find(([, m]) => m === 'PUT')![2] as { items: Array<{ metric_code: number }> }
+  // 水质 pH 是没动过的预填项（configured:false），不提交
+  expect(body.items.map(i => i.metric_code)).toEqual([41206])
+})
+
+it('recipients conflict reloads the list and version, so the next change succeeds (I2)', async () => {
+  let puts = 0
+  const calls = mountPond((path, method) => {
+    if (method === 'PUT' && path.endsWith('/alert-recipients')) {
+      puts += 1
+      return puts === 1 ? new FarmRequestError('VERSION_CONFLICT', '这口塘的接收人刚被别人改过，已为你刷新', 409) : settings({ recipients_version: 3 })
+    }
+    if (method === 'GET' && path.endsWith('/alert-items') && puts > 0) return settings({ recipients_version: 2, recipients: [...settings().recipients, { user_id: 'r9', name: '新来的', source: 'MANUAL', channels: { miniapp_remaining: 1, oa_bound: false, sms: false } }] })
+    return undefined
+  })
+  await waitFor(() => expect(screen.getByLabelText('添加接收人')).toBeEnabled())
+  fireEvent.change(screen.getByLabelText('添加接收人'), { target: { value: 'r3' } })
+  fireEvent.click(screen.getByRole('button', { name: '添加接收人' }))
+  expect(await screen.findByText(/接收人刚被别人改过/)).toHaveAttribute('role', 'alert')
+  expect(await screen.findByText('新来的')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('添加接收人'), { target: { value: 'r3' } })
+  fireEvent.click(screen.getByRole('button', { name: '添加接收人' }))
+  await waitFor(() => expect(puts).toBe(2))
+  expect(calls.filter(([path, m]) => m === 'PUT' && path.endsWith('/alert-recipients'))[1][2]).toMatchObject({ expected_version: 2, user_ids: ['r2', 'r9', 'r3'] })
+})
+
+it('test results show 结果待确认 for a replayed SENDING channel (M5)', async () => {
+  const client = new FarmClient()
+  vi.spyOn(client, 'request').mockImplementation(async (path: string, method = 'GET') => {
+    if (method === 'POST') return { results: [{ channel: 'SMS', status: 'SENDING', reason: null }], status: 'SENDING', replayed: true }
+    if (path.endsWith('/me/alert-channels')) throw new FarmRequestError('HTTP_500', 'x', 500)
+    return {}
+  })
+  render(<TestSendCard client={client} org="o" />)
+  fireEvent.click(screen.getByRole('button', { name: '发送测试提醒' }))
+  const items = within(await screen.findByRole('list', { name: '测试结果' })).getAllByRole('listitem')
+  expect(items[0]).toHaveTextContent('短信结果待确认')
+  expect(screen.queryByText('SENDING')).not.toBeInTheDocument()
+})
+
+it('badge follows the selected company and re-arms after a 403 (c / M1)', async () => {
+  vi.useFakeTimers()
+  window.history.replaceState(null, '', '/?workspace=ponds&company_id=oA')
+  const request = vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    if (path.startsWith('/organizations/oA/alerts?')) throw new AdminRequestError('SCOPE_FORBIDDEN', undefined, undefined, 403)
+    if (path.startsWith('/organizations/oB/alerts?')) return { items: [], counts: { active: 2, handling: 0, recovered_today: 0 }, next_cursor: null }
+    return {}
+  })
+  render(<Badge />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(BADGE_FIRST_MS) })
+  expect(screen.getByLabelText('红点')).toHaveTextContent('无')
+  // A 公司没权限：之后不再读 A
+  const afterDenied = request.mock.calls.length
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+  expect(request.mock.calls.filter(([path]) => String(path).startsWith('/organizations/oA/')).length).toBe(1)
+  expect(request.mock.calls.length).toBe(afterDenied)
+  // 切到 B 公司：立即读 B
+  await act(async () => { window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: 'oB' })); await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.getByLabelText('红点')).toHaveTextContent('2')
 })

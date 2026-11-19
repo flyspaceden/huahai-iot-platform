@@ -16,6 +16,7 @@
 .alert-callout > strong { color: var(--crit-ink); font-weight: var(--fw-semibold); }
 .alert-callout[data-tone="warn"] > strong { color: var(--warn-ink); }
 .alert-callout > p { margin: 0; color: var(--ink); font-size: var(--fs-13); }
+.alert-callout__actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); margin-top: var(--sp-4); }
 
 /* —— 列表 —— */
 .alert-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
@@ -30,7 +31,7 @@
 .alert-row[data-tone="warn"] { box-shadow: inset 3px 0 0 var(--warn); }
 .alert-row[data-tone="ok"] { box-shadow: inset 3px 0 0 var(--ok); }
 .alert-row > * { min-width: 0; }
-.alert-row__main { display: grid; gap: 2px; }
+.alert-row__main { display: grid; gap: var(--sp-4); }
 .alert-row__title { margin: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
 .alert-row__meta { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
 .alert-row__value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-8); }
@@ -115,7 +116,7 @@
 .alert-pond-list { display: grid; gap: var(--sp-8); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .alerts-page .alert-pond-list__item {
   /* 全局 button 规则带 justify-content:center，这里显式铺满、靠左 */
-  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-content: stretch; justify-items: start; gap: 2px;
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-content: stretch; justify-items: start; gap: var(--sp-4);
   width: 100%; min-width: 0; height: auto; margin: 0; padding: var(--sp-12);
   border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); color: var(--ink);
   font: inherit; text-align: left; white-space: normal; cursor: pointer;
@@ -144,8 +145,6 @@
 .alert-level__meta > .ds-pill { flex-shrink: 0; max-width: 100%; }
 .alert-level__reading { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .alert-level__toggles { display: flex; align-items: center; gap: var(--sp-8); }
-/* styles.css 在 ≤760 给所有按钮 min-height:48px（权重高于 .ds-switch），开关会被拉成竖椭圆；这里压回开关自身高度 */
-.alert-level__toggles .ds-switch { min-height: var(--sp-24); }
 .alert-level__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: var(--sp-8) var(--sp-12); min-width: 0; }
 .alert-level-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-8) var(--sp-12); min-width: 0; }
 .alert-level-add > .ds-field { flex: 1 1 14rem; min-width: 0; }
