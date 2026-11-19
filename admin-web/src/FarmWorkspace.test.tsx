@@ -8,6 +8,8 @@ const data = (value: unknown, status = 200) => new Response(JSON.stringify(statu
 let calls: Array<{ path: string; body: unknown }>
 beforeEach(() => {
   sessionStorage.clear()
+  // 选中的公司会写进地址栏 company_id，每个用例从干净地址开始
+  window.history.replaceState(null, '', '/')
   calls = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     calls.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined })
@@ -1575,4 +1577,13 @@ function templateSelection() { if (!screen.queryByLabelText('公司字段模板�
 
 it('结构深链未知公司不扩大名单或换取公司上下文',async()=>{
  window.history.replaceState(null,'','/?workspace=farm&company_id=foreign&station_id=foreign-base&farm-section=structure');const view=render(<FarmWorkspace/>);await screen.findByRole('option',{name:'测试公司'});expect(screen.getByLabelText('当前公司')).toHaveValue('');expect(calls.some(call=>call.path.endsWith('/auth/company-context'))).toBe(false);expect(calls.some(call=>call.path.includes('/organizations/foreign/'))).toBe(false);view.unmount();window.history.replaceState(null,'','/')
+})
+
+it('地址栏带 company_id 时预选这家公司，标题与侧栏一致为“更多农事功能”', async () => {
+  window.history.replaceState(null, '', '/?workspace=farm&company_id=' + company)
+  render(<FarmWorkspace />)
+  await screen.findByRole('navigation', { name: '生产管理分区' })
+  expect(screen.getByLabelText('当前公司')).toHaveValue(company)
+  expect(screen.getByRole('heading', { level: 1, name: '更多农事功能' })).toBeInTheDocument()
+  expect(calls.filter(call => call.path.endsWith('/auth/company-context')).map(call => call.body)).toEqual([{ organization_id: company }])
 })
