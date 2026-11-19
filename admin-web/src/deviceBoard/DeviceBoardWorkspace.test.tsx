@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { deviceName, deviceTitle } from './api'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
@@ -72,4 +74,20 @@ it('没有维修权限时不显示开始/完成按钮', async () => {
   mount([order], ['collection.read'])
   fireEvent.click(await screen.findByRole('tab', { name: '维修单（1）' }))
   expect(screen.queryByRole('button', { name: '完成维修' })).not.toBeInTheDocument()
+})
+
+it('探头名不显示原始 UUID：名称 > 后端给的型号与地址 > 探头 #短编号，名称以“探头”开头时不重复前缀', () => {
+  const uuid = '7f3c2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6'
+  expect(deviceTitle({ kind_label: '探头', device_id: uuid, name: '东区溶氧探头' })).toBe('探头 · 东区溶氧探头')
+  expect(deviceTitle({ kind_label: '探头', device_id: uuid, name: 'RS485溶氧 · 地址3' })).toBe('探头 · RS485溶氧 · 地址3')
+  expect(deviceTitle({ kind_label: '探头', device_id: uuid, name: '探头 · 地址3' })).toBe('探头 · 地址3')
+  expect(deviceTitle({ kind_label: '探头', device_id: uuid, name: uuid })).toBe('探头 #7f3c2a')
+  expect(deviceTitle({ kind_label: '探头', device_id: uuid, name: '' })).toBe('探头 #7f3c2a')
+  expect(deviceName({ kind_label: '盒子', device_id: 'g1', name: '1号盒' })).toBe('1号盒')
+})
+
+it('设备名换行显示不省略；窄屏时操作按钮换到名称下方', () => {
+  const css = readFileSync('src/deviceBoard/deviceBoard.css', 'utf8')
+  expect(css).toMatch(/\.device-rows \.device-row__name \{[^}]*overflow-wrap: anywhere/)
+  expect(css).toMatch(/@media \(max-width: 1100px\) \{[\s\S]*\.device-rows \.board-row__actions \{ grid-column: 1 \/ -1; \}/)
 })

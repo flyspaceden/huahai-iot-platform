@@ -36,3 +36,19 @@ export const deviceApi = {
       target_unit_id: targetUnitId, occurred_at: occurredAt, reason: '设备中心换塘', expected: device.expected,
     }),
 }
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+/**
+ * 设备显示名：后端给名称（探头没有名称时已退回“型号 · 地址N”或“探头 #短编号”）；
+ * 万一仍是原始编号（UUID / 与设备编号相同 / 空），前端退回“探头 #短编号”，不显示原始 UUID。
+ */
+export function deviceName(device: Pick<Device, 'name' | 'device_id' | 'kind_label'>): string {
+  const raw = (device.name ?? '').trim()
+  if (raw && raw !== device.device_id && !UUID.test(raw)) return raw
+  return `${device.kind_label} #${String(device.device_id ?? '').replace(/-/g, '').slice(0, 6)}`
+}
+/** 行标题：“探头 · 名称”；名称本身已以“盒子 / 探头”开头时不再重复。 */
+export function deviceTitle(device: Pick<Device, 'name' | 'device_id' | 'kind_label'>): string {
+  const name = deviceName(device)
+  return name.startsWith(device.kind_label) ? name : `${device.kind_label} · ${name}`
+}

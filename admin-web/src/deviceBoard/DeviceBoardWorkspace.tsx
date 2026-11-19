@@ -5,7 +5,7 @@ import '../board.css'
 import '../pondBoard/pondBoard.css'
 import { nowInputValue, shortTime, toInstant } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { deviceApi, resolutionLabels, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
+import { deviceApi, deviceName, deviceTitle, resolutionLabels, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
 
 // 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
@@ -41,7 +41,7 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
   const canHandle = permissions.has('collection.deploy')
   const units = (bootstrap?.units ?? []).filter(u => u.status !== 'INACTIVE')
   const devices = (board?.items ?? []).filter(d => !problemsOnly || (d.installed && d.data_status !== 'NORMAL') || d.open_orders > 0)
-  const names = new Map((board?.items ?? []).map(d => [d.device_id, `${d.kind_label} ${d.name}`]))
+  const names = new Map((board?.items ?? []).map(d => [d.device_id, deviceTitle(d)]))
 
   function open(next: Action) {
     setFormError('')
@@ -69,16 +69,16 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
     if (!action || busy) return
     if (action.kind === 'report') {
       if (!form.title.trim()) { setFormError('请写一句哪里不对，例如“盒子不亮灯”'); return }
-      void run(() => deviceApi.report(client, org, action.device, form.title.trim(), form.detail.trim()), `已报修：${action.device.name}`)
+      void run(() => deviceApi.report(client, org, action.device, form.title.trim(), form.detail.trim()), `已报修：${deviceName(action.device)}`)
     } else if (action.kind === 'move') {
       if (!form.unit) { setFormError('请选择搬到哪口塘'); return }
-      void run(() => deviceApi.move(client, org, action.device, form.unit, toInstant(form.when)), `已登记换塘：${action.device.name}`)
+      void run(() => deviceApi.move(client, org, action.device, form.unit, toInstant(form.when)), `已登记换塘：${deviceName(action.device)}`)
     } else {
       void run(() => deviceApi.complete(client, org, action.order, form.resolution, form.note.trim()), '维修已完成')
     }
   }
 
-  const title = !action ? '' : action.kind === 'report' ? `报修 · ${action.device.name}` : action.kind === 'move' ? `换塘 · ${action.device.name}` : `完成维修 · ${action.order.title}`
+  const title = !action ? '' : action.kind === 'report' ? `报修 · ${deviceName(action.device)}` : action.kind === 'move' ? `换塘 · ${deviceName(action.device)}` : `完成维修 · ${action.order.title}`
   const closeAction = () => { if (!busy) setAction(null) }
 
   return (
@@ -109,11 +109,12 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
             <div className="board-panel" {...tabPanelProps('device-board', 'devices')}>
               <Toolbar><Checkbox label="只看有问题的设备" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} /></Toolbar>
               {!devices.length && <EmptyState title={problemsOnly ? '没有异常设备' : '还没有设备'} description={problemsOnly ? undefined : '新盒子请先在“新增网关接入”完成接入。'} compact />}
-              <ul className="board-list" aria-label="设备列表">
+              <ul className="board-list device-rows" aria-label="设备列表">
                 {devices.map(d => (
                   <li key={d.kind + d.device_id} className="board-row" data-tone={statusTone[d.data_status]}>
                     <div className="board-row__main">
-                      <span className="board-row__title"><Truncate text={`${d.kind_label} · ${d.name}`} /></span>
+                      {/* 设备名是数据内容：换行显示，不省略 */}
+                      <span className="board-row__title device-row__name">{deviceTitle(d)}</span>
                       <p className="board-row__meta">{d.installed ? `在 ${d.unit_name ?? '未知塘'}` : '未安装'}{d.last_data_at ? ` · 最后数据 ${shortTime(d.last_data_at)}` : ''}</p>
                     </div>
                     <div className="board-row__tags">
