@@ -62,13 +62,17 @@ async function hasAccessiblePond(stationId: string, operation: PondProbeOperatio
   } catch { return null }
 }
 
+/** 落地探测最多看 30 个候选，同时最多读 3 个。 */
+export const PROBE_LIMIT = 30
+export const PROBE_PARALLEL = 3
 let probe: { key: string; result: Promise<string | null> } | null = null
 /** 登出/换账号时清掉本会话的“有塘基地”探测结果。 */
 export function resetPondProbe() { probe = null }
 
 /**
  * 落地时（地址栏没有基地、也没有上次选择）找一个“在用且当前账号至少有一口可访问的塘”的基地：
- * 先看按原规则选出的默认基地，再依次看其他在用基地（有设备的在前），最多 10 个，找到即停。
+ * 先看按原规则选出的默认基地，再依次看其他在用基地（有设备的在前），最多 30 个；同时最多读 3 个（共用读取队列的 4 路并发，留一路给页面），
+ * 按候选顺序裁决：排在前面的候选优先，即使后面的先返回；一旦确定最靠前的有塘基地就停止，不再发新的读取。
  * 候选只取 eligible 通过的基地（当前页面与探测操作在该基地所属公司有权限）。
  * 本会话只探测一次（同一账号、同一批候选复用结果）；不阻塞首屏，调用方拿到结果后再决定是否切换。
  * 某个基地读失败（无权限、网络）只跳过它；都找不到时返回 null，退回原规则。
@@ -78,16 +82,36 @@ export function stationWithPonds(stations: readonly Station[], first: Station | 
   const active = stations.filter(station => station.id && station.status === 'ACTIVE' && eligible(station))
   const devices = (station: Station) => (station.gatewayCount ?? 0) > 0 || (station.sensorCount ?? 0) > 0
   const ordered = [...(first?.id && first.status === 'ACTIVE' && eligible(first) ? [first] : []), ...active.filter(devices), ...active.filter(station => !devices(station))]
-    .filter((station, index, list) => list.findIndex(other => other.id === station.id) === index).slice(0, 10)
+    .filter((station, index, list) => list.findIndex(other => other.id === station.id) === index).slice(0, PROBE_LIMIT)
   const key = account + '|' + operation + '|' + ordered.map(station => station.id).join(',')
   if (probe?.key === key) return probe.result
-  const result = (async () => {
-    for (const station of ordered) {
-      // 读不到（403、网络等）只跳过这个基地，继续看下一个；总共最多 10 次
-      if (await hasAccessiblePond(station.id!, operation, read)) return station.id!
+  const result = new Promise<string | null>(resolve => {
+    // found[i]：undefined = 还没读完；true/false = 有/没有可访问塘（读不到按 false，只跳过这个基地）
+    const found: Array<boolean | undefined> = new Array(ordered.length)
+    let next = 0, running = 0, done = false
+    const settle = () => {
+      if (done) return
+      for (let i = 0; i < ordered.length; i += 1) {
+        if (found[i] === undefined) return   // 更靠前的候选还没结果：继续等
+        if (found[i]) { done = true; resolve(ordered[i].id!); return }
+      }
+      if (next >= ordered.length && running === 0) { done = true; resolve(null) }
     }
-    return null
-  })()
+    const launch = () => {
+      while (!done && running < PROBE_PARALLEL && next < ordered.length) {
+        const index = next++
+        running += 1
+        void hasAccessiblePond(ordered[index].id!, operation, read).then(value => {
+          running -= 1
+          found[index] = value === true
+          settle()
+          launch()
+        })
+      }
+      settle()
+    }
+    launch()
+  })
   probe = { key, result }
   return result
 }

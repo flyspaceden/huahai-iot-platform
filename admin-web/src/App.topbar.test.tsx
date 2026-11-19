@@ -268,6 +268,21 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
     expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
   })
 
+  it('前 11 个在用基地都有设备但没有可访问塘、只有第 12 个有塘：落地选中第 12 个', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `10000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`)
+    adminApi.getSnapshot.mockResolvedValue(snapshot(ids.map((id, i) => station(id, orgA, `演示基地${i + 1}`, i < 11 ? 2 : 0))))
+    adminApi.read.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/ponds?')) return {}
+      const id = new URLSearchParams(path.split('?')[1]).get('station_id')
+      return { station_id: id, items: id === ids[11] ? [pond(ids[11])] : [], has_more: false, read_only: true }
+    })
+    adminApi.restoreSession.mockResolvedValue(admin)
+    render(<App />)
+    await screen.findByRole('heading', { name: '运营总览' })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(ids[11]))
+    expect(adminApi.read.mock.calls.filter(([path]) => String(path).startsWith('/ponds?'))).toHaveLength(12)
+  })
+
   it('所有候选都读不到（无权限）时退回原规则，不阻塞页面', async () => {
     adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '有塘基地', 0)]))
     adminApi.read.mockImplementation(async (path: string) => { if (path.startsWith('/ponds?')) throw Object.assign(new Error('FORBIDDEN'), { status: 403 }); return {} })
