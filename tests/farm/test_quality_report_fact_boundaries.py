@@ -175,7 +175,7 @@ def test_quality_report_lists_period_alerts(tmp_path):
         "claimed_at": None,
         "handled_at": datetime(2026, 10, 28, 1, 20, tzinfo=UTC),
         "handled_by_name": "王师傅",
-        "measures": ["开增氧机", "停止投喂"],
+        "measures": ["AERATOR_ON", "STOP_FEED"],
         "handle_note": "已处理",
         "unit_name": "1号塘",
         "base_name": "测试基地",
@@ -190,7 +190,8 @@ def test_quality_report_lists_period_alerts(tmp_path):
     assert alerts["count"] == 2 and alerts["excluded_test_alerts"] == 0 and alerts["forecast_count"] == 0
     first = next(item for item in alerts["items"] if item["event_id"] == "field")
     assert first["metric_name"] and first["threshold_text"] == "低于 3 mg/L" and first["peak_value"] == "2.5"
-    assert first["measures"] == ["开增氧机", "停止投喂"] and first["handled_by_name"] == "王师傅"
+    assert first["measures"] == ["AERATOR_ON", "STOP_FEED"] and first["handled_by_name"] == "王师傅"
+    assert first["measure_labels"] == ["开增氧机", "停止投喂"]
     assert first["handling"] == "HANDLED" and first["end_kind"] == "RECOVERED"
     assert first["duration_state"] == "RECORDED_INTERVAL" and first["duration_seconds"] == 2400
     assert "rule_version" not in first

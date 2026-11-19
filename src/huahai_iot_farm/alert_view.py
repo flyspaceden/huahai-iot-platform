@@ -51,6 +51,29 @@ def row_view(row, metrics):
     }
 
 
+STALE_FACTOR = 3  # 超过 3 倍评价间隔没有心跳即视为停摆
+
+
+def evaluator_state(tx, now=None):
+    """评价器是否在跑：看本公司最近一次成功评价的心跳（RUNNING / STALE / NOT_STARTED）。"""
+    now = now or datetime.now(UTC)
+    rows = tx.all(
+        "SELECT last_evaluated_at,interval_seconds FROM farm.alert_evaluator_heartbeat "
+        "WHERE organization_id=%s",
+        (tx.org,),
+    )
+    if not rows:
+        return {"state": "NOT_STARTED", "last_evaluated_at": None, "interval_seconds": None}
+    beat = rows[0]
+    limit = STALE_FACTOR * (beat["interval_seconds"] or 30)
+    fresh = (now - beat["last_evaluated_at"]).total_seconds() <= limit
+    return {
+        "state": "RUNNING" if fresh else "STALE",
+        "last_evaluated_at": beat["last_evaluated_at"],
+        "interval_seconds": beat["interval_seconds"],
+    }
+
+
 def center(
     tx,
     *,
@@ -104,9 +127,8 @@ def center(
  WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) AND enabled GROUP BY unit_id""",
         (tx.org, live),
     )
-    # 评价器没有“心跳”：计时状态只在变化时写，所以拿不到“最近一次评价时间”，也无法据此判断评价器是否停摆。
-    # 有开启的提醒项就按“监控中”显示，last_evaluated_at 留空（未知），不编造时间。
-    state = "NO_SCOPE" if not authorized else "RUNNING" if enabled else "NOT_STARTED"
+    beat = evaluator_state(tx, now)
+    state = "NO_SCOPE" if not authorized else beat["state"] if enabled else "NOT_STARTED"
     return {
         "items": items,
         "has_more": len(found) > limit,
@@ -114,7 +136,7 @@ def center(
         "health": {
             "authorized_unit_count": len(ids),
             "evaluation_state": state,
-            "last_evaluated_at": None,
+            "last_evaluated_at": beat["last_evaluated_at"] if enabled else None,
             "monitored_units": len(enabled),
             "units_without_sensors": 0,
             "unknown_sensor_units": 0,

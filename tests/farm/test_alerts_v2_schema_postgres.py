@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 UP = ROOT / "sql/baseline/next/005_farm_alerts_v2.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/005_farm_alerts_v2_down.sql"
 TABLES = ["alert_defaults", "alert_items", "alert_recipients", "alerts", "alert_logs",
-          "alert_deliveries", "alert_channel_bindings", "alert_evaluation_state", "alert_test_sends"]
+          "alert_deliveries", "alert_channel_bindings", "alert_evaluation_state", "alert_test_sends",
+          "alert_evaluator_heartbeat"]
 ORG_A, ORG_B = I["organization_id"], I["other_organization_id"]
 UNIT = I["unit_a_id"]
 FARMER = LOCAL_PROFILES["farmer"]
@@ -202,7 +203,15 @@ def test_rollback_clean_and_reapplies():
                   "farm.alert_subscription_remaining(uuid[],text,text)"]:
             assert c.execute("SELECT to_regprocedure(%s)", (f,)).fetchone()[0] is None, f
         assert {t: c.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in old} == old
+        # 公司范围函数恢复成 154 的原函数体（逐字，取自上线前结构导出）
+        live = (ROOT / "sql/baseline/live_schema_before_20261114.sql").read_text()
+        head = live.index("CREATE FUNCTION farm.runtime_task_scopes(")
+        original = live[head:].split("AS $$", 1)[1].split("$$;", 1)[0]
+        body = c.execute("SELECT prosrc FROM pg_proc WHERE oid='farm.runtime_task_scopes(text,uuid,uuid,integer)'::regprocedure").fetchone()[0]
+        assert body == original
         c.execute(strip(UP.read_text()))                   # 回退后可以再次升级
+        body = c.execute("SELECT prosrc FROM pg_proc WHERE oid='farm.runtime_task_scopes(text,uuid,uuid,integer)'::regprocedure").fetchone()[0]
+        assert "farm.alert_logs" in body and "pond_alert_outbox" not in body
         for t in TABLES:
             assert c.execute("SELECT to_regclass(%s)", (f"farm.{t}",)).fetchone()[0] is not None, t
         c.rollback()
@@ -274,3 +283,47 @@ def test_alert_changes_invalidate_overlapping_quality_reports(database):  # noqa
         with owner() as c:
             c.execute("DELETE FROM farm.quality_report_jobs WHERE report_id IN (%s,%s)", (inside, outside))
             c.execute("DELETE FROM farm.quality_reports WHERE report_id IN (%s,%s)", (inside, outside))
+
+
+def test_trigger_boundary_matches_period_facts_and_reattach_invalidates_old_pond(database):  # noqa: F811
+    """M2：恰在报告起点恢复的预警，之后的处理变化也要让该报告重做；M3：设备预警改挂到另一口塘，原塘的报告也要重做。"""
+    other_unit = I["unit_b_id"]
+    with owner() as c:
+        edge = _report(c, "2026-11-01", "2026-11-30")
+        old_pond = c.execute(
+            """INSERT INTO farm.quality_reports(organization_id,report_type,unit_id,unit_ids,title,date_from,date_to,
+ time_from,time_to,time_zone,created_by) VALUES(%s,'POND_PERIOD',%s,ARRAY[%s::uuid],'合成报告乙',%s,%s,%s,%s,'Asia/Shanghai',%s)
+ RETURNING report_id""",
+            (ORG_A, other_unit, other_unit, "2026-11-01", "2026-11-30", "2026-11-01T00:00:00+08", "2026-11-30T23:59:59+08", FARMER),
+        ).fetchone()[0]
+    try:
+        def generation(report):
+            with owner() as c:
+                return c.execute("SELECT expected_generation FROM farm.quality_reports WHERE report_id=%s", (report,)).fetchone()[0]
+
+        with owner() as c:
+            time_from = c.execute("SELECT time_from FROM farm.quality_reports WHERE report_id=%s", (edge,)).fetchone()[0]
+        with as_runtime(database, ORG_A) as r:
+            alert = r.execute(
+                "INSERT INTO farm.alerts(organization_id,kind,unit_id,metric_code,severity,condition,opened_at,recovered_at) "
+                "VALUES(%s,'WATER',%s,41206,'WARNING','RECOVERED',%s - interval '3 hours',%s) RETURNING alert_id",
+                (ORG_A, UNIT, time_from, time_from)).fetchone()[0]
+            r.commit()
+            before = generation(edge)
+            r.execute("UPDATE farm.alerts SET handling='HANDLED', handled_by=%s, handled_at=now() WHERE alert_id=%s", (FARMER, alert))
+            r.commit()
+            assert generation(edge) == before + 1  # recovered_at = time_from 仍算重叠
+            device = r.execute(
+                "INSERT INTO farm.alerts(organization_id,kind,unit_id,gateway_id,severity,opened_at) "
+                "VALUES(%s,'DEVICE',%s,gen_random_uuid(),'WARNING','2026-11-10T01:00:00Z') RETURNING alert_id",
+                (ORG_A, UNIT)).fetchone()[0]
+            r.commit()
+            base_old, base_new = generation(old_pond), generation(edge)
+            r.execute("UPDATE farm.alerts SET unit_id=%s WHERE alert_id=%s", (other_unit, device))
+            r.commit()
+            assert generation(old_pond) == base_old + 1 and generation(edge) == base_new + 1  # 新旧两口塘的报告都重做
+    finally:
+        with owner() as c:
+            ids = (edge, old_pond)
+            c.execute("DELETE FROM farm.quality_report_jobs WHERE report_id=ANY(%s)", (list(ids),))
+            c.execute("DELETE FROM farm.quality_reports WHERE report_id=ANY(%s)", (list(ids),))

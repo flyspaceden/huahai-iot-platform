@@ -331,6 +331,27 @@ def test_saved_weather_and_frozen_alert_positions_are_not_live_measurement(tmp_p
     assert "777秒" not in "".join(result.split())
 
 
+def test_alert_measures_are_printed_as_chinese_labels_not_codes(tmp_path):
+    from huahai_iot_farm.models import MEASURE_LABELS
+
+    payload = sample_payload()
+    base = {"unit_id": "pond", "base_name": "基地", "unit_name": "1号塘", "title": "溶解氧预警",
+            "severity": "CRITICAL", "triggered_at": "2026-10-10T00:00:00Z", "recovered_at": None,
+            "duration_state": "OPEN", "handling": "HANDLED", "handled_by_name": "王师傅"}
+    codes = list(MEASURE_LABELS)
+    payload["summary"]["alerts"] = {"count": 2, "items": [
+        {**base, "event_id": "new", "measures": codes[:4], "measure_labels": [MEASURE_LABELS[c] for c in codes[:4]]},
+        {**base, "event_id": "old", "measures": codes[4:]},  # 旧版本报告只有代码，渲染时也要转成中文
+    ]}
+    path = tmp_path / "measures.pdf"
+    render_report(payload, path)
+    result = "".join(text(path).split())
+    for label in MEASURE_LABELS.values():
+        assert label in result, label
+    for code in codes:
+        assert code not in result, code
+
+
 def test_inventory_flow_and_context_do_not_claim_balance_or_batch_allocation(tmp_path):
     payload = sample_payload()
     payload["summary"]["production"]["statistics_scope"] = "POND_CONTEXT_NOT_BATCH_ALLOCATION"

@@ -12,6 +12,7 @@ import psycopg
 
 from . import point_profiles
 from . import quality_report_lab as lab_analysis
+from .models import measure_labels
 from .quality_report_analysis import SamplingAnalysis, instant, partition_alerts, production_summary
 from .repository import digest, fail, serializable
 
@@ -70,6 +71,7 @@ def period_alerts(tx, unit_ids, time_from, time_to, intervals):
                 "peak_value": _num(row["peak_value"]),
                 "last_value": _num(row["last_value"]),
                 "measures": list(row["measures"] or []),
+                "measure_labels": measure_labels(row["measures"]),
                 "source_type": "ALERT_ENGINE",
                 "test_only": False,
             }
@@ -744,6 +746,7 @@ standard_id,version""",
                         "handled_by_name",
                         "handled_at",
                         "measures",
+                        "measure_labels",
                         "handle_note",
                         "end_kind",
                     )

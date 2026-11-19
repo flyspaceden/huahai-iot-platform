@@ -34,7 +34,12 @@ def _alert_handling(item):
     if state is None:
         return "未提供"
     if state == "HANDLED":
-        measures = "、".join(str(m) for m in item.get("measures") or []) or "已处理"
+        labels = item.get("measure_labels")
+        if labels is None:  # 旧版本报告只有措施代码
+            from .models import measure_labels
+
+            labels = measure_labels(item.get("measures"))
+        measures = "、".join(str(m) for m in labels) or "已处理"
         return measures + "\n" + (item.get("handled_by_name") or "")
     return "已认领，未记录措施" if state == "CLAIMED" else "未记录处理"
 

@@ -98,7 +98,7 @@ it('预警权限未知不清实时读数、不把缺失health解释成正常',as
 it('大屏列表打开完整原因并可返回，保留本次静音，切塘后关闭旧原因',async()=>{
  const value=pondSnapshot(),event=value.alert_page!.items[0]
  const old=api.request.getMockImplementation()!
- api.request.mockImplementation((path:string)=>path.endsWith('/explanation')?Promise.resolve({alert_id:event.alert_id,unit_id:pondIds.a,station_id:pondIds.base,read_only:true,alert_type:'RULE',type_label:'氨氮相关风险',summary:{current_value:null},risk_assessment:{nature:'INDIRECT_RISK',summary:'冻结氨风险依据',recommendation:'复测总氨氮',limitation:'不代表浓度'},condition_result:null,evidence:{}}):old(path))
+ api.request.mockImplementation((path:string)=>path.endsWith('/explanation')?Promise.resolve({alert_id:event.alert_id,unit_id:pondIds.a,station_id:pondIds.base,read_only:true,alert:{alert_id:event.alert_id,title:'氨氮相关预警',severity:'WARNING',status:'ACTIVE',handling:'NONE',threshold_text:'冻结氨风险依据',value:null,unit:null,triggered_at:'2026-11-19T01:00:00Z',recovered_at:null},logs:[{at:'2026-11-19T01:00:00Z',kind:'OPENED',measure_labels:[]}]}):old(path))
  await showPondOverview();fireEvent.click(screen.getByRole('button',{name:/查看全部预警与处置/}))
  const list=await screen.findByRole('region',{name:'塘口预警中心'})
  fireEvent.click(within(list).getAllByRole('button',{name:'关闭本次声音'}).at(-1)!)

@@ -897,6 +897,22 @@ AlertMeasure = Literal[
     "AERATOR_ON", "WATER_CHANGE", "STOP_FEED", "REDUCE_FEED", "MEDICATE", "DEVICE_REPAIR", "FALSE_ALARM", "OTHER"
 ]
 
+# 处理措施的中文名：后台/小程序/质量报告/大屏共用同一份（前端 alerts/api.ts 的 measureOptions 与此一致）
+MEASURE_LABELS = {
+    "AERATOR_ON": "开增氧机",
+    "WATER_CHANGE": "换水",
+    "STOP_FEED": "停止投喂",
+    "REDUCE_FEED": "减少投喂",
+    "MEDICATE": "用药",
+    "DEVICE_REPAIR": "设备检修",
+    "FALSE_ALARM": "误报",
+    "OTHER": "其他",
+}
+
+
+def measure_labels(codes):
+    return [MEASURE_LABELS.get(code, "其他") for code in codes or []]
+
 
 class AlertClaim(Command):
     """“我来处理”：revision 是页面上看到的预警版本，别人先点了就会被拒绝。"""

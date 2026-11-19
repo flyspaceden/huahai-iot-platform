@@ -649,7 +649,7 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
     if body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
         from . import species_alerts
 
-        species_alerts.sync_production(tx, revision)
+        species_alerts.sync_after_production(tx, revision)
     if body.event_type in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
         recompute(
             tx,
@@ -1101,7 +1101,7 @@ def append_attachments(tx, old, asset_ids, reason):
         rebuild_lineage(tx, revision)
         from . import species_alerts
 
-        species_alerts.sync_production(tx, revision)
+        species_alerts.sync_after_production(tx, revision)
     return response
 
 

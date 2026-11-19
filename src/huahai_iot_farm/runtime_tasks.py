@@ -152,7 +152,7 @@ def _catalog_scope(service):
             if getattr(repository, "metric_catalog_loader", None) else nullcontext())
 
 
-def evaluate_once(service, actor, company_id, *, now=None):
+def evaluate_once(service, actor, company_id, *, now=None, interval_seconds=None):
     """预警评价一轮：一个公司一个事务。
 
     隔离级别沿用 service.run 的 SERIALIZABLE，不单独降级：评价器对每塘/网关已加 advisory 锁，
@@ -160,7 +160,11 @@ def evaluate_once(service, actor, company_id, *, now=None):
     最多重试 3 次，仍冲突则抛 503，由外层任务循环记录并等待一个间隔后再来，不会空转。
     """
     with _catalog_scope(service):
-        return service.run(actor, company_id, lambda tx: alert_engine.evaluate(tx, now=now))
+        return service.run(
+            actor,
+            company_id,
+            lambda tx: alert_engine.evaluate(tx, now=now, interval_seconds=interval_seconds),
+        )
 
 
 def notify_once(service, actor, company_id, *, now=None):
@@ -201,7 +205,7 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return lab_document_worker.run_once(service, actor_id, company_id)
     actor = {"user_id": actor_id, "_independent_runtime_task": True}
     if task == "evaluate":
-        return evaluate_once(service, actor, company_id, now=now)
+        return evaluate_once(service, actor, company_id, now=now, interval_seconds=interval_seconds)
     if task == "notifications":
         return notify_once(service, actor, company_id, now=now)
     return refresh_weather_once(

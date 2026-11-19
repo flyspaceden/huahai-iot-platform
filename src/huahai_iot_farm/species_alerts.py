@@ -1091,6 +1091,17 @@ def _store(tx, unit_id, cycle_id, entries, revision, reason, record_id=None):
     return version
 
 
+# 预警重做（spec §5.1）：旧预警表冻结，生产记录不再同步鱼种保护/旧塘规则/旧事件。
+# 旧表原样保留，供回退到旧 release 时使用；旧测试需要旧行为时显式打开本开关。
+PRODUCTION_SYNC = False
+
+
+def sync_after_production(tx, revision):
+    """生产记录（放养/补苗/流转/结束轮次及其更正、作废）之后调用；默认什么都不写。"""
+    if PRODUCTION_SYNC:
+        sync_production(tx, revision)
+
+
 def sync_production(tx, revision):
     _lock(tx)
     contexts, unknown = source_contexts(tx)

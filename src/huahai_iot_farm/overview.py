@@ -254,7 +254,15 @@ def _current_alerts(tx, unit_ids, permissions):
                 "read_only": True,
             }
         )
-    return {"state": "AVAILABLE", "total": sum(counts.values()), "items": shown}, counts
+    from .alert_view import evaluator_state
+
+    beat = evaluator_state(tx)
+    return {
+        "state": "AVAILABLE",
+        "total": sum(counts.values()),
+        "items": shown,
+        "evaluator": {"state": beat["state"], "last_evaluated_at": beat["last_evaluated_at"]},
+    }, counts
 
 
 def reading_view(row, now):

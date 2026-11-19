@@ -23,6 +23,9 @@ from huahai_iot_farm import create_farm_app
 test_full_transfer_dates_and_replay = (
     opening_cases.test_multi_target_first_transfer_dates_earlier_later_and_replay
 )
+test_full_restore_photo_and_assignment = (
+    opening_cases.test_stock_move_restore_preserves_photo_assignment_and_histories
+)
 test_full_stock_move_restore = opening_cases.test_stock_same_record_and_batch_move_restore_and_replay_once
 test_full_historical_close_replay = (
     production_cases.test_historical_close_correction_after_next_round_keeps_both_rounds_and_replays_once

@@ -433,7 +433,7 @@ def test_transfer_post_reconciles_opening_after_revision_finish_before_lineage_a
     monkeypatch.setattr(media, "retry_auto_archive", lambda *_args: None)
     from huahai_iot_farm import species_alerts
 
-    monkeypatch.setattr(species_alerts, "sync_production", lambda *_args: order.append("stage"))
+    monkeypatch.setattr(species_alerts, "sync_after_production", lambda *_args: order.append("stage"))
     body = ProductionEvent(
         client_command_id=uuid4(),
         event_type="TRANSFER",
@@ -485,7 +485,7 @@ def test_void_transfer_uses_company_lock_single_finish_related_cycles_and_final_
         lambda *_args: order.append("reconcile") or {tx.cycle_id},
     )
     monkeypatch.setattr(production, "rebuild_lineage", lambda *_args: order.append("lineage"))
-    monkeypatch.setattr(species_alerts, "sync_production", lambda *_args: order.append("stage"))
+    monkeypatch.setattr(species_alerts, "sync_after_production", lambda *_args: order.append("stage"))
     monkeypatch.setattr(production, "recompute", lambda *_args: order.append("batch"))
 
     def dates(_tx, _revision, identities):

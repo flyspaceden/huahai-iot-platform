@@ -6,6 +6,7 @@ from uuid import UUID
 import psycopg
 
 from huahai_iot_farm import alert_presentation, alert_settings, alert_view, history_projection, point_profiles
+from huahai_iot_farm.models import measure_labels
 from huahai_iot_farm.repository import FarmError, digest, fail
 
 from . import screen_legacy_alerts, screen_pond_legacy
@@ -786,9 +787,9 @@ def alert_explanation(service, user, station, revision_id, config, unit_id, aler
             fail()
         metrics = alert_settings._metric_lookup()
         logs = tx.all(
-            "SELECT l.at,l.kind,b.display_name AS actor_name,l.measures,l.note FROM farm.alert_logs l "
-            "LEFT JOIN farm.business_users b ON b.user_id=l.actor_id "
-            "WHERE l.organization_id=%s AND l.alert_id=%s AND l.kind<>'NOTIFIED' AND l.kind<>'NOTIFY_FAILED' "
+            "SELECT l.at,l.kind,l.measures FROM farm.alert_logs l "
+            "WHERE l.organization_id=%s AND l.alert_id=%s AND l.kind IN "
+            "('OPENED','ESCALATED','CLAIMED','HANDLED','RECOVERED','CLOSED','RULE_CHANGED') "
             "ORDER BY l.at,l.log_id",
             (tx.org, alert_id),
         )
@@ -796,8 +797,16 @@ def alert_explanation(service, user, station, revision_id, config, unit_id, aler
             **scope,
             "alert_id": str(alert_id),
             "unit_id": str(unit_id),
-            "alert": alert_view.row_view(found, metrics),
-            "logs": [{**row, "measures": list(row["measures"] or [])} for row in logs],
+            "alert": {
+                key: value
+                for key, value in alert_view.row_view(found, metrics).items()
+                if key not in {"handled_by_name", "claimed_by_name"}
+            },
+            # 大屏常对外展示：只给动作类型、时间和措施名称，不含处理人姓名、备注、通知流水
+            "logs": [
+                {"at": row["at"], "kind": row["kind"], "measure_labels": measure_labels(row["measures"])}
+                for row in logs
+            ],
             "read_only": True,
         }
 

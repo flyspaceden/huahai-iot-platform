@@ -1325,7 +1325,8 @@ def test_http_screen_alert_explanation_is_readonly_and_scoped(http_scene, monkey
     def all_rows(sql, params=()):
         if "FROM farm.alert_logs l" in sql:
             calls.append(str(params[1]))
-            return [{"at": NOW, "kind": "OPENED", "actor_name": None, "measures": None, "note": None}]
+            assert "display_name" not in sql and "l.note" not in sql  # 大屏不查处理人姓名与备注
+            return [{"at": NOW, "kind": "HANDLED", "measures": ["AERATOR_ON"]}]
         return original_all(sql, params)
 
     monkeypatch.setattr(tx, "one", one)
@@ -1340,7 +1341,11 @@ def test_http_screen_alert_explanation_is_readonly_and_scoped(http_scene, monkey
     value = response.json()["data"]
     assert value["station_id"] == BASE and value["unit_id"] == UNIT and value["read_only"]
     assert value["alert"]["alert_id"] == event_id and value["alert"]["handling"] == "CLAIMED"
-    assert value["logs"][0]["kind"] == "OPENED" and value["alert"]["title"].endswith("严重预警")
+    assert value["logs"][0]["kind"] == "HANDLED" and value["logs"][0]["measure_labels"] == ["开增氧机"]
+    assert not {"actor_name", "note", "handled_by_name", "claimed_by_name"} & (
+        set(value["logs"][0]) | set(value["alert"])
+    )
+    assert value["alert"]["title"].endswith("严重预警")
     assert calls == [event_id]
     assert client.post(path).status_code == 405
     assert client.get(path.replace(event_id, str(uuid4()))).status_code == 404

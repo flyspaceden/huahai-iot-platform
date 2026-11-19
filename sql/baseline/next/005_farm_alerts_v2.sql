@@ -340,12 +340,15 @@ GRANT EXECUTE ON FUNCTION farm.alert_subscription_remaining(uuid[], text, text) 
 -- 只在会改变报告内容的变化上触发：评价器每轮刷新 last_value/peak_value 不触发，免得每 30 秒重做全部报告。
 CREATE OR REPLACE FUNCTION farm.invalidate_quality_alerts() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path TO 'pg_catalog' AS $$
-DECLARE r record;
+DECLARE r record; old_unit uuid;
 BEGIN
-  IF NEW.unit_id IS NULL OR NEW.organization_id IS DISTINCT FROM farm.company() THEN RETURN NEW; END IF;
+  IF NEW.organization_id IS DISTINCT FROM farm.company() THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE' THEN old_unit := OLD.unit_id; END IF;  -- 设备预警改挂到另一口塘时，原塘的报告也要重做
+  IF NEW.unit_id IS NULL AND old_unit IS NULL THEN RETURN NEW; END IF;
   FOR r IN SELECT report_id FROM farm.quality_reports
-           WHERE organization_id = NEW.organization_id AND NEW.unit_id = ANY(unit_ids)
-             AND time_from < coalesce(NEW.recovered_at, now() + interval '1 day') AND time_to > NEW.opened_at
+           WHERE organization_id = NEW.organization_id
+             AND (NEW.unit_id = ANY(unit_ids) OR old_unit = ANY(unit_ids))
+             AND time_from <= coalesce(NEW.recovered_at, now() + interval '1 day') AND time_to > NEW.opened_at
            ORDER BY report_id LOOP
     PERFORM farm.queue_quality_report(r.report_id, '预警发生变化');
   END LOOP;
@@ -364,6 +367,80 @@ CREATE TRIGGER quality_report_alert_update AFTER UPDATE ON farm.alerts
                        IS DISTINCT FROM (NEW.condition, NEW.severity, NEW.handling, NEW.handled_by, NEW.handled_at,
                                          NEW.unit_id, NEW.recovered_at, NEW.closed_reason, NEW.threshold_text))
     EXECUTE FUNCTION farm.invalidate_quality_alerts();
+
+-- 评价器心跳：每轮评价成功提交时记一次（失败回滚则不记），大屏/总览据此判断评价器是否停摆。
+-- interval_seconds 是该任务配置的评价间隔；超过 3 倍间隔没有心跳即视为停摆。
+CREATE TABLE IF NOT EXISTS farm.alert_evaluator_heartbeat (
+    organization_id uuid PRIMARY KEY REFERENCES iot.organizations(organization_id),
+    last_evaluated_at timestamptz NOT NULL,
+    interval_seconds integer NOT NULL DEFAULT 30 CHECK (interval_seconds BETWEEN 1 AND 3600),
+    units integer NOT NULL DEFAULT 0
+);
+COMMENT ON TABLE farm.alert_evaluator_heartbeat IS '预警评价器每公司最近一次成功评价的时间';
+ALTER TABLE farm.alert_evaluator_heartbeat OWNER TO huahai_owner;
+ALTER TABLE farm.alert_evaluator_heartbeat ENABLE ROW LEVEL SECURITY;
+ALTER TABLE farm.alert_evaluator_heartbeat FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_boundary ON farm.alert_evaluator_heartbeat;
+CREATE POLICY company_boundary ON farm.alert_evaluator_heartbeat
+    USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
+REVOKE ALL ON farm.alert_evaluator_heartbeat FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON farm.alert_evaluator_heartbeat TO huahai_farm_runtime;
+
+-- 运行任务的公司范围：notifications 原先只看旧 pond_alert_outbox（旧引擎停用后永远为空，通知任务不会处理任何公司）。
+-- 现在：有尚未规划的处理记录、到期/待发的发送行、或还需要提醒/升级的严重预警的公司。
+-- evaluate：有进行中的塘，或已开启提醒项（非塘单元也可能有），或有进行中的预警（评价器要负责关闭）。
+-- 其余分支与 154 完全一致；属主/SECURITY DEFINER/search_path 不变。回退脚本恢复 154 的原函数体。
+CREATE OR REPLACE FUNCTION farm.runtime_task_scopes(p_task text,p_after_company uuid DEFAULT NULL,
+ p_after_station uuid DEFAULT NULL,p_limit integer DEFAULT 32)
+RETURNS TABLE(organization_id uuid,station_id uuid)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ PERFORM farm.runtime_task_session();
+ IF p_task IS NULL OR p_task NOT IN('quality-reports','lab-documents','evaluate','notifications','weather')
+  OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 32
+  OR (p_after_company IS NULL AND p_after_station IS NOT NULL) THEN
+  RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
+ END IF;
+ RETURN QUERY
+ SELECT o.organization_id,w.station_id FROM iot.organizations o
+ LEFT JOIN farm.alert_weather_sources w ON p_task='weather' AND w.organization_id=o.organization_id
+  AND w.provider='TENCENT_LOCATION'
+ WHERE o.status='ACTIVE'
+ AND (EXISTS(SELECT 1 FROM farm.site_settings s WHERE s.organization_id=o.organization_id
+             AND s.farm_enabled_at IS NOT NULL)
+      OR EXISTS(SELECT 1 FROM farm.quality_report_jobs j WHERE j.organization_id=o.organization_id)
+      OR EXISTS(SELECT 1 FROM farm.lab_extraction_jobs j WHERE j.organization_id=o.organization_id))
+ AND (p_after_company IS NULL OR (o.organization_id,coalesce(w.station_id,'00000000-0000-0000-0000-000000000000'::uuid))
+       >(p_after_company,coalesce(p_after_station,'00000000-0000-0000-0000-000000000000'::uuid)))
+ AND CASE p_task
+  WHEN 'weather' THEN w.station_id IS NOT NULL AND EXISTS(
+   SELECT 1 FROM iot.stations s WHERE s.station_id=w.station_id AND s.organization_id=o.organization_id
+     AND s.status='ACTIVE')
+  WHEN 'quality-reports' THEN EXISTS(SELECT 1 FROM farm.quality_report_jobs j
+    JOIN farm.quality_reports r USING(organization_id,report_id) WHERE j.organization_id=o.organization_id
+    AND j.target_generation=r.expected_generation AND
+     (j.status='PENDING' OR j.status IN('RUNNING','FAILED') AND j.lease_until<=clock_timestamp())
+    AND NOT(r.report_type='BATCH' AND r.latest_version IS NULL AND EXISTS(
+      SELECT 1 FROM iot.production_batches b WHERE b.batch_id=r.batch_id AND b.status='ACTIVE')))
+  WHEN 'lab-documents' THEN EXISTS(SELECT 1 FROM farm.lab_extraction_jobs j WHERE j.organization_id=o.organization_id
+    AND (j.status='PENDING' OR j.status='RUNNING' AND j.lease_until<=clock_timestamp())
+    AND (j.preflight_retry_at IS NULL OR j.preflight_retry_at<=clock_timestamp()))
+  WHEN 'notifications' THEN
+    EXISTS(SELECT 1 FROM farm.alert_logs l WHERE l.organization_id=o.organization_id AND l.planned_at IS NULL)
+    OR EXISTS(SELECT 1 FROM farm.alert_deliveries d WHERE d.organization_id=o.organization_id
+      AND (d.status='SENDING' OR (d.status='PENDING'
+           AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=clock_timestamp()))))
+    OR EXISTS(SELECT 1 FROM farm.alerts a WHERE a.organization_id=o.organization_id
+      AND a.condition='ACTIVE' AND a.severity='CRITICAL' AND a.handling='NONE'
+      AND (a.remind_count<3 OR a.notified_manager_at IS NULL))
+  WHEN 'evaluate' THEN EXISTS(SELECT 1 FROM farm.production_units u WHERE u.organization_id=o.organization_id
+    AND u.status='ACTIVE' AND u.unit_type='POND')
+    OR EXISTS(SELECT 1 FROM farm.alert_items i WHERE i.organization_id=o.organization_id AND i.enabled)
+    OR EXISTS(SELECT 1 FROM farm.alerts a WHERE a.organization_id=o.organization_id AND a.condition='ACTIVE')
+  ELSE false END
+ ORDER BY o.organization_id,w.station_id LIMIT p_limit;
+END $$;
+ALTER FUNCTION farm.runtime_task_scopes(text,uuid,uuid,integer) OWNER TO huahai_owner;
 
 -- 数据迁移：每个已有公司补默认值；把旧塘规则（base_rules，缺省取 rules）里启用的转成提醒项。
 -- 旧规则 lower→预警下限、upper→预警上限；严重线取默认（仅在比预警线更严时保留）；持续时间 = 秒数向上取整成分钟（至少 1）。

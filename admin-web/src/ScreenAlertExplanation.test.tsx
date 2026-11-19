@@ -3,43 +3,51 @@ import { expect, it, vi } from 'vitest'
 import ScreenAlertExplanation from './ScreenAlertExplanation'
 const api = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('./api/http', () => ({ request: api.request }))
-const detail = (unit = 'pond-a') => ({ alert_id: 'risk-a', unit_id: unit, station_id: 'base-a', read_only: true, alert_type: 'RULE', type_label: '氨氮相关风险', status: 'RECOVERED', summary: { current_value: null, metric_label: '氨氮相关风险' }, risk_assessment: { nature: 'INDIRECT_RISK', summary: '当时pH与水温达到条件', recommendation: '复测总氨氮', limitation: '不代表浓度或合格', basis: '冻结参数依据' }, condition_result: null, evidence: {} })
-it('屏幕专用只读接口展示与后台相同的冻结解释和恢复边界', async () => {
- api.request.mockResolvedValue(detail());const back = vi.fn()
- render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={back} />)
- expect(await screen.findByText('当时pH与水温达到条件')).toBeVisible()
- expect(screen.getByText('风险触发条件已解除，不代表检测合格。')).toBeVisible()
- expect(api.request.mock.calls.at(-1)?.[0]).toBe('/screens/base-a/ponds/pond-a/alerts/risk-a/explanation')
- fireEvent.click(screen.getByRole('button', { name: '返回预警列表' }));expect(back).toHaveBeenCalledOnce()
+// 与后端 screen_ponds.alert_explanation 的真实响应同形：{alert, logs[{at,kind,measure_labels}]}，不含处理人与备注
+const detail = (unit = 'pond-a', over: Record<string, unknown> = {}) => ({
+  alert_id: 'risk-a', unit_id: unit, station_id: 'base-a', read_only: true,
+  alert: { alert_id: 'risk-a', title: '溶解氧严重预警', severity: 'CRITICAL', status: 'ACTIVE', handling: 'HANDLED', threshold_text: '低于 3 mg/L', value: '2.6', unit: 'mg/L', triggered_at: '2026-11-19T01:00:00Z', recovered_at: null, ...over },
+  logs: [
+    { at: '2026-11-19T01:00:00Z', kind: 'OPENED', measure_labels: [] },
+    { at: '2026-11-19T01:20:00Z', kind: 'HANDLED', measure_labels: ['开增氧机', '停止投喂'] },
+  ],
 })
-it('切塘丢弃迟到请求，返回范围错误或撤权时不显示旧解释', async () => {
- let resolve!: (value: unknown) => void
- api.request.mockImplementationOnce(() => new Promise(r => { resolve = r })).mockResolvedValueOnce(detail('wrong-pond'))
- const view = render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={vi.fn()} />)
- view.rerender(<ScreenAlertExplanation stationId="base-a" unitId="pond-b" alertId="risk-a" onBack={vi.fn()} />)
- await screen.findByRole('alert');await act(async () => resolve(detail()))
- expect(screen.queryByText('当时pH与水温达到条件')).toBeNull()
- api.request.mockResolvedValueOnce(detail('pond-b'));fireEvent.click(screen.getByRole('button', { name: '重新读取原因' }));await screen.findByText('当时pH与水温达到条件')
- api.request.mockRejectedValueOnce({ status: 403, reasonCode: 'SCOPE_FORBIDDEN' });fireEvent.click(screen.getByRole('button', { name: '重新读取原因' }))
- await screen.findByRole('alert');expect(screen.queryByText('当时pH与水温达到条件')).toBeNull()
+it('大屏预警说明展示状态、触发条件、数值和处理时间线', async () => {
+  api.request.mockResolvedValue(detail()); const back = vi.fn()
+  render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={back} />)
+  expect(await screen.findByRole('heading', { name: '溶解氧严重预警' })).toBeVisible()
+  expect(screen.getByText('触发条件', { selector: 'dt' }).nextElementSibling).toHaveTextContent('低于 3 mg/L')
+  expect(screen.getByText('最近数值', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2.6 mg/L')
+  expect(screen.getByText('处理情况', { selector: 'dt' }).nextElementSibling).toHaveTextContent('已处理，观察中')
+  const timeline = screen.getByRole('region', { name: '预警时间线' })
+  expect(timeline).toHaveTextContent('开始预警')
+  expect(timeline).toHaveTextContent('已处理：开增氧机、停止投喂')
+  expect(api.request.mock.calls.at(-1)?.[0]).toBe('/screens/base-a/ponds/pond-a/alerts/risk-a/explanation')
+  fireEvent.click(screen.getByRole('button', { name: '返回预警列表' })); expect(back).toHaveBeenCalledOnce()
 })
-
-it('冻结的低氧阈值标为触发条件，保留当时读数、单位及原条件文本',async()=>{
- const value={...detail(),alert_type:'LOW',status:'ACTIVE',risk_assessment:null,summary:{current_value:'3.7',unit:'mg/L',threshold:'低于5'}}
- const before=JSON.stringify(value);api.request.mockResolvedValue(value)
- render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={vi.fn()}/>)
- const label=await screen.findByText('触发条件',{selector:'dt'})
- expect(label.nextElementSibling).toHaveTextContent('低于5');expect(screen.queryByText('要求值')).not.toBeInTheDocument()
- expect(screen.getByText('当时数值',{selector:'dt'}).nextElementSibling).toHaveTextContent('3.7')
- expect(screen.getByText('单位',{selector:'dt'}).nextElementSibling).toHaveTextContent('mg/L')
- expect(JSON.stringify(value)).toBe(before)
- expect(api.request.mock.calls.at(-1)?.[0]).toBe('/screens/base-a/ponds/pond-a/alerts/risk-a/explanation')
+it('切塘丢弃迟到请求，返回范围错误或撤权时不显示旧说明', async () => {
+  let resolve!: (value: unknown) => void
+  api.request.mockImplementationOnce(() => new Promise(r => { resolve = r })).mockResolvedValueOnce(detail('wrong-pond'))
+  const view = render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={vi.fn()} />)
+  view.rerender(<ScreenAlertExplanation stationId="base-a" unitId="pond-b" alertId="risk-a" onBack={vi.fn()} />)
+  await screen.findByRole('alert'); await act(async () => resolve(detail()))
+  expect(screen.queryByText('溶解氧严重预警')).toBeNull()
+  api.request.mockResolvedValueOnce(detail('pond-b')); fireEvent.click(screen.getByRole('button', { name: '重新读取原因' })); await screen.findByText('溶解氧严重预警')
+  api.request.mockRejectedValueOnce({ status: 403, reasonCode: 'SCOPE_FORBIDDEN' }); fireEvent.click(screen.getByRole('button', { name: '重新读取原因' }))
+  await screen.findByRole('alert'); expect(screen.queryByText('溶解氧严重预警')).toBeNull()
 })
-
-it.each([['数值偏低','溶氧 · 数值偏低'],['溶氧数值偏低','溶氧数值偏低']])('原因标题使用冻结指标且不重复：%s',async(type_label,heading)=>{
- const value={...detail(),alert_type:'LOW',type_label,title:'冻结原事件标题',status:'ACTIVE',risk_assessment:null,summary:{current_value:'3.7',unit:'mg/L',threshold:'低于5',metric_label:'溶氧'}}
- const before=JSON.stringify(value);api.request.mockResolvedValue(value)
- render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={vi.fn()}/>)
- expect(await screen.findByRole('heading',{name:heading})).toBeVisible()
- expect(screen.getByText('触发条件',{selector:'dt'}).nextElementSibling).toHaveTextContent('低于5');expect(JSON.stringify(value)).toBe(before)
+it('已恢复的预警显示恢复时间；设备预警没有数值时不显示数值行', async () => {
+  api.request.mockResolvedValue(detail('pond-a', { status: 'RECOVERED', recovered_at: '2026-11-19T02:00:00Z', value: null, handling: 'NONE', title: '设备离线', threshold_text: '超过 30 分钟没有数据' }))
+  render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={vi.fn()} />)
+  expect(await screen.findByRole('heading', { name: '设备离线' })).toBeVisible()
+  expect(screen.getByText('当前状态', { selector: 'dt' }).nextElementSibling).toHaveTextContent('已恢复')
+  expect(screen.getByText('恢复时间', { selector: 'dt' })).toBeVisible()
+  expect(screen.queryByText('最近数值', { selector: 'dt' })).toBeNull()
+})
+it('响应里意外带来的处理人姓名与备注不会被渲染', async () => {
+  const value = detail(); (value.logs[1] as Record<string, unknown>).actor_name = '王师傅'; (value.logs[1] as Record<string, unknown>).note = '已开增氧机 2 台'
+  api.request.mockResolvedValue(value)
+  const { container } = render(<ScreenAlertExplanation stationId="base-a" unitId="pond-a" alertId="risk-a" onBack={vi.fn()} />)
+  await screen.findByRole('heading', { name: '溶解氧严重预警' })
+  expect(container.textContent).not.toContain('王师傅'); expect(container.textContent).not.toContain('2 台')
 })

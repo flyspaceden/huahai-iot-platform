@@ -577,7 +577,7 @@ def _evaluate_unit(tx, unit, now, counts):
     return readings, watched_since
 
 
-def evaluate(tx, *, now=None):
+def evaluate(tx, *, now=None, interval_seconds=None):
     """一轮评价（一个公司一个事务）。返回本轮计数。
 
     每口塘在自己的保存点里评价：某口塘读数出错只跳过这口塘（计入 failed_units），不拖垮整个公司这一轮。
@@ -645,7 +645,20 @@ def evaluate(tx, *, now=None):
                 entry["units"][unit_id] = unit["station_id"]
                 entry["watched_since"] = min(entry["watched_since"], watched_since)
     _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts)
+    _heartbeat(tx, counts["units"], interval_seconds)
     return counts
+
+
+def _heartbeat(tx, units, interval_seconds):
+    """本轮评价成功（事务提交后才可见）的心跳：时间取数据库时钟，与调用者传入的 now 无关。"""
+    tx.execute(
+        """INSERT INTO farm.alert_evaluator_heartbeat
+        (organization_id,last_evaluated_at,interval_seconds,units)
+        VALUES(%s,clock_timestamp(),%s,%s)
+        ON CONFLICT(organization_id) DO UPDATE SET last_evaluated_at=excluded.last_evaluated_at,
+        interval_seconds=excluded.interval_seconds,units=excluded.units""",
+        (tx.org, interval_seconds if interval_seconds else 30, units),
+    )
 
 
 def _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts):

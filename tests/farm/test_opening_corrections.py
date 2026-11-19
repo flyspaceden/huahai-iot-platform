@@ -215,7 +215,7 @@ class Scene:
 def scene(monkeypatch):
     tx = Scene()
     monkeypatch.setattr(species_alerts, "validate_intake_standard", lambda *_: None)
-    monkeypatch.setattr(species_alerts, "sync_production", lambda *_: None)
+    monkeypatch.setattr(species_alerts, "sync_after_production", lambda *_: None)
     monkeypatch.setattr(production.formulas, "persist", lambda *_: {})
     monkeypatch.setattr(media, "retry_auto_archive", lambda *_: None)
     yield tx
@@ -270,7 +270,7 @@ def test_stock_move_with_only_photo_preserves_photo_and_protection_restore_point
         "organization_id": tx.org, "unit_id": tx.a, "cycle_id": first["cycle_id"], "version": 2,
     })
     snapshots, exclusions = [], []
-    monkeypatch.setattr(species_alerts, "sync_production", lambda tx, _r: snapshots.append(
+    monkeypatch.setattr(species_alerts, "sync_after_production", lambda tx, _r: snapshots.append(
         serializable(getattr(tx, "_restored_transfer_cycles", {})),
     ))
     monkeypatch.setattr(media, "retry_auto_archive", lambda _tx, excluded: exclusions.append(set(excluded)))

@@ -115,3 +115,71 @@ def test_quality_report_lists_period_alerts_from_database(database, clients):  #
         rows[closed]["recovered_at"]
     ) == NOW - timedelta(hours=4)
     assert rows[still]["end_kind"] is None and rows[still]["status"] == "ACTIVE"
+
+
+def test_measure_label_table_matches_the_measure_enum():
+    from typing import get_args
+
+    from huahai_iot_farm.models import MEASURE_LABELS, AlertMeasure, measure_labels
+
+    assert set(MEASURE_LABELS) == set(get_args(AlertMeasure))
+    assert measure_labels(["AERATOR_ON", "WHATEVER"]) == ["开增氧机", "其他"]
+
+
+OLD_ALERT_TABLES = [
+    "pond_species_alerts",
+    "pond_species_alert_versions",
+    "pond_alert_settings",
+    "pond_alert_setting_audits",
+    "pond_alert_events",
+    "pond_source_stage_versions",
+    "pond_source_stage_changes",
+]
+
+
+def _old_counts():
+    with owner() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (I["organization_id"],))
+        return {
+            t: c.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0]
+            for t in OLD_ALERT_TABLES
+            if c.execute("SELECT to_regclass(%s)", (f"farm.{t}",)).fetchone()[0]
+        }
+
+
+def test_production_records_do_not_write_frozen_old_alert_tables(clients):  # noqa: F811
+    """放养/补苗/结束轮次不再同步旧鱼种保护、旧塘规则与旧事件（也就不会触发旧的报告失效）。"""
+    from test_farm_postgres import event as production_event
+    from test_farm_postgres import stock
+
+    before = _old_counts()
+    assert before  # 至少有几张旧表可核对
+    first, _ = stock(clients)
+    production_event(clients, "SUPPLEMENT", first["cycle_id"], count="10", batch_id=first["batch_id"])
+    production_event(clients, "CLOSE_CYCLE", first["cycle_id"])
+    assert _old_counts() == before
+
+
+def test_period_list_includes_alert_opened_before_period_and_recovered_inside(database, clients):  # noqa: F811
+    u = unit(clients)
+    spanning = make_alert(
+        u,
+        metric=41206,
+        condition="RECOVERED",
+        opened_ago=timedelta(days=5),
+        recovered_at=NOW - timedelta(hours=1),
+    )
+    ended_before = make_alert(
+        u,
+        metric=41201,
+        condition="RECOVERED",
+        opened_ago=timedelta(days=5),
+        recovered_at=NOW - timedelta(days=2),
+    )
+    unbounded = [(NOW - timedelta(days=400), NOW + timedelta(days=1))]
+
+    def facts(tx):
+        return quality_report_facts.period_alerts(tx, [u], NOW - timedelta(hours=6), NOW, {str(u): unbounded})
+
+    ids = {str(r["event_id"]) for r in read(database, facts)}
+    assert spanning in ids and ended_before not in ids

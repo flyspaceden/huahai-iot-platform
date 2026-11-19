@@ -25,7 +25,9 @@ def owner():
 
 
 @pytest.fixture
-def scene(alerts_scene):
+def scene(alerts_scene, monkeypatch):
+    # 生产记录默认不再同步旧鱼种保护（预警重做）；这些旧模块测试显式打开，验证被冻结的旧行为本身
+    monkeypatch.setattr(s, "PRODUCTION_SYNC", True)
     ids, repo = alerts_scene
     ids.update(fish=uuid4(), other_fish=uuid4(), first=uuid4(), second=uuid4())
     with owner() as c:

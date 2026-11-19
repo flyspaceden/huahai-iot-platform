@@ -75,7 +75,7 @@ class DailyScene(Scene):
 def scene(monkeypatch):
     tx = DailyScene()
     monkeypatch.setattr(species_alerts, "validate_intake_standard", lambda *_: None)
-    monkeypatch.setattr(species_alerts, "sync_production", lambda *_: None)
+    monkeypatch.setattr(species_alerts, "sync_after_production", lambda *_: None)
     monkeypatch.setattr(production.formulas, "persist", lambda *_: {})
     monkeypatch.setattr(media, "retry_auto_archive", lambda *_: None)
     yield tx

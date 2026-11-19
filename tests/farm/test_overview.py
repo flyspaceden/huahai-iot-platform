@@ -244,6 +244,7 @@ def test_overview_reads_v2(monkeypatch):
         assert top["handling"] == "NONE" and top["message"] == "低于 4 mg/L" and top["last_value"] == "3.2"
         assert "严重预警" in top["title"] and top["unit_ids"] == [top["unit_id"]]
         assert device["alert_type"] == "DEVICE" and device["title"] == "设备离线"
+        assert value["modules"]["alerts"]["evaluator"]["state"] == "NOT_STARTED"  # 没有心跳记录 = 评价器未启动
     finally:
         db.close()
 

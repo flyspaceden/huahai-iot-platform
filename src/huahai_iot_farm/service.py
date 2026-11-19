@@ -823,7 +823,7 @@ USING(cycle_id) WHERE p.revision_id=%s""",
             if old["record_kind"] in {"STOCK", "SUPPLEMENT", "TRANSFER", "CLOSE_CYCLE"}:
                 from . import species_alerts
 
-                species_alerts.sync_production(tx, revision)
+                species_alerts.sync_after_production(tx, revision)
             if old["record_kind"] in {"CLOSE_CYCLE", "STOCK", "SUPPLEMENT", "TRANSFER"}:
                 production.recompute(tx, revision, batch_ids, "CLOSE_BASIS_REVOKED")
             affected_cycles = lifecycle_cycles | {

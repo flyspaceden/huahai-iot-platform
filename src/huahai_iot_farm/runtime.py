@@ -282,7 +282,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             # 预警重做（迁移 next/005）：评价器、提醒设置、预警列表与通知都依赖这些表，缺迁移时启动即失败。
             "farm.alert_defaults", "farm.alert_items", "farm.alert_recipients", "farm.alerts",
             "farm.alert_logs", "farm.alert_deliveries", "farm.alert_channel_bindings",
-            "farm.alert_evaluation_state", "farm.alert_test_sends",
+            "farm.alert_evaluation_state", "farm.alert_test_sends", "farm.alert_evaluator_heartbeat",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -377,6 +377,15 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND tgfoid=to_regprocedure('farm.guard_lab_extraction_source()')),false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_LAB_PREFLIGHT_CONTRACT_REQUIRED")
+        # 预警重做（005）：报告失效函数与两个触发器缺一个，报告就会悄悄不再随预警变化刷新
+        if connection.execute(
+            "SELECT coalesce(to_regprocedure('farm.invalidate_quality_alerts()') IS NOT NULL "
+            "AND (SELECT count(*) FROM pg_trigger WHERE tgrelid=to_regclass('farm.alerts') "
+            "AND tgname IN('quality_report_alert_insert','quality_report_alert_update') "
+            "AND NOT tgisinternal AND tgenabled IN('O','A') "
+            "AND tgfoid=to_regprocedure('farm.invalidate_quality_alerts()'))=2,false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_ALERT_REPORT_TRIGGER_CONTRACT_REQUIRED")
         if acceptance == "true" and connection.execute(
             "SELECT coalesce(pg_has_role(current_user,to_regrole('huahai_lab_api_authority'),'MEMBER') "
             "AND NOT pg_has_role('huahai_farm_runtime',to_regrole('huahai_lab_api_authority'),'MEMBER') "
