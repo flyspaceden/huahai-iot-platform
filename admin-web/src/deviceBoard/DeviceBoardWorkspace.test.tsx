@@ -3,6 +3,10 @@ import { deviceName, deviceTitle } from './api'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
+import type { ReactElement } from 'react'
+import { PermissionContext } from '../PermissionContext'
+import type { AuthenticatedUser } from '../types'
+import type { FunctionAccess } from '../functionPermissions'
 
 const device = (over: Record<string, unknown>) => ({
   kind: 'GATEWAY', kind_label: '盒子', device_id: 'g1', gateway_id: 'g1', name: '1号盒', unit_id: 'u1', unit_name: '1号塘',
@@ -20,7 +24,7 @@ const board = {
 const order = { order_id: 'o1', device_kind: 'GATEWAY', device_id: 'g2', unit_id: 'u1', title: '不亮灯', detail: null, status: 'OPEN',
   status_label: '待处理', resolution: null, resolution_label: null, resolution_note: null, created_at: '2026-11-18T03:00:00Z', closed_at: null, version: 1 }
 
-function mount(orders: unknown[] = [], permissions = ['collection.read', 'collection.deploy']) {
+function mount(orders: unknown[] = [], permissions = ['collection.read', 'collection.deploy'], ui: ReactElement = <DeviceBoardWorkspace />) {
   const calls: Array<[string, string, unknown]> = []
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
     calls.push([path, method, body])
@@ -31,7 +35,7 @@ function mount(orders: unknown[] = [], permissions = ['collection.read', 'collec
     return { order_id: 'new', version: 2 }
   })
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
-  render(<DeviceBoardWorkspace />)
+  render(ui)
   return calls
 }
 
@@ -90,4 +94,34 @@ it('设备名换行显示不省略；窄屏时操作按钮换到名称下方', (
   const css = readFileSync('src/deviceBoard/deviceBoard.css', 'utf8')
   expect(css).toMatch(/\.device-rows \.device-row__name \{[^}]*overflow-wrap: anywhere/)
   expect(css).toMatch(/@media \(max-width: 1100px\) \{[\s\S]*\.device-rows \.board-row__actions \{ grid-column: 1 \/ -1; \}/)
+})
+
+describe('安装新盒子入口（向导）', () => {
+  const installer = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATOR'] } as unknown as AuthenticatedUser
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it('有新增盒子权限时页头有“安装新盒子”，空列表提示也指向它；点开显示向导，返回后回到设备列表', async () => {
+    mount([], undefined, <DeviceBoardWorkspace user={installer} />)
+    const open = await screen.findByRole('button', { name: '安装新盒子' })
+    fireEvent.click(open)
+    expect(await screen.findByRole('region', { name: '安装新盒子' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '返回设备中心' }))
+    expect(await screen.findByRole('heading', { name: '设备中心' })).toBeInTheDocument()
+  })
+
+  it('地址带 install=1（旧“新增网关接入”入口）时直接打开向导', async () => {
+    window.history.replaceState(null, '', '/?workspace=devices&install=1')
+    mount([], undefined, <DeviceBoardWorkspace user={installer} />)
+    expect(await screen.findByRole('region', { name: '安装新盒子' })).toBeInTheDocument()
+  })
+
+  it('没有登录账号信息或没有新增盒子权限时不显示入口', async () => {
+    mount()
+    await screen.findByRole('heading', { name: '设备中心' })
+    expect(screen.queryByRole('button', { name: '安装新盒子' })).not.toBeInTheDocument()
+    const denied = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access'], route_permissions: [{ path: '/api/iot/admin/v1/overview', method: 'GET', permission_code: 'overview:read', surface: 'BACKEND' }] } as unknown as FunctionAccess
+    mount([], undefined, <PermissionContext.Provider value={denied}><DeviceBoardWorkspace user={installer} /></PermissionContext.Provider>)
+    await waitFor(() => expect(screen.getAllByRole('heading', { name: '设备中心' })).toHaveLength(2))
+    expect(screen.queryByRole('button', { name: '安装新盒子' })).not.toBeInTheDocument()
+  })
 })

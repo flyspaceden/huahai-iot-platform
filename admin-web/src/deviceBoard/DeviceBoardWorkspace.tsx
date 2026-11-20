@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useState, type FormEvent } from 'react'
 import { Button, Checkbox, Dialog, EmptyState, ErrorState, KPI, KPIGrid, Loading, PageHeader, Pill, Select, Tabs, TextField, Textarea, Toolbar, Truncate, tabPanelProps, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
 import '../board.css'
@@ -7,14 +7,26 @@ import { nowInputValue, shortTime, toInstant } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { deviceApi, deviceName, deviceTitle, resolutionLabels, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
+import { adminPageAllowed } from '../AdminSidebar'
+import { PermissionContext } from '../PermissionContext'
+import type { AuthenticatedUser } from '../types'
+
+// 安装向导只在点开时下载（含串口与接入逻辑）
+const InstallWizard = lazy(() => import('./InstallWizard'))
 
 // 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
 const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'crit', NO_DATA: 'crit', NOT_INSTALLED: 'neutral' }
 type Tab = 'devices' | 'orders'
 type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'complete'; order: WorkOrder } | null
 
-export default function DeviceBoardWorkspace({ local = false }: { local?: boolean }) {
+export default function DeviceBoardWorkspace({ local = false, user }: { local?: boolean
+  /** 登录账号：有它且有新增盒子权限时显示“安装新盒子”向导。 */
+  user?: AuthenticatedUser }) {
   const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
+  const access = useContext(PermissionContext)
+  const canInstall = Boolean(user) && adminPageAllowed('gateway-onboarding', access)
+  // 地址带 install=1（旧“新增网关接入”入口跳来）时直接打开向导
+  const [installing, setInstalling] = useState(() => canInstall && new URLSearchParams(window.location.search).get('install') === '1')
   const [board, setBoard] = useState<DeviceBoard | null>(null)
   const [orders, setOrders] = useState<WorkOrder[] | null>(null)
   const [tab, setTab] = useState<Tab>('devices')
@@ -83,7 +95,17 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
 
   return (
     <section className="board device-board">
-      <PageHeader title="设备中心" description="盒子和探头有没有在传数据、哪里要修，都在这里。" />
+      {installing && user ? (
+        <Suspense fallback={<Loading label="正在打开安装向导…" />}>
+          <InstallWizard user={user} onExit={() => {
+            setInstalling(false)
+            const q = new URLSearchParams(window.location.search); q.delete('install'); window.history.replaceState(null, '', window.location.pathname + (q.size ? '?' + q : ''))
+            void load()
+          }} />
+        </Suspense>
+      ) : <>
+      <PageHeader title="设备中心" description="盒子和探头有没有在传数据、哪里要修，都在这里。"
+        actions={canInstall ? <Button variant="primary" onClick={() => setInstalling(true)}>安装新盒子</Button> : undefined} />
       {companies && companies.length > 1 && (
         <Toolbar label="筛选">
           <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
@@ -108,7 +130,7 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
           {tab === 'devices' && (
             <div className="board-panel" {...tabPanelProps('device-board', 'devices')}>
               <Toolbar><Checkbox label="只看有问题的设备" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} /></Toolbar>
-              {!devices.length && <EmptyState title={problemsOnly ? '没有异常设备' : '还没有设备'} description={problemsOnly ? undefined : '新盒子请先在“新增网关接入”完成接入。'} compact />}
+              {!devices.length && <EmptyState title={problemsOnly ? '没有异常设备' : '还没有设备'} description={problemsOnly ? undefined : (canInstall ? '新盒子请点右上角“安装新盒子”。' : '新盒子请联系管理员安装。')} compact />}
               <ul className="board-list device-rows" aria-label="设备列表">
                 {devices.map(d => (
                   <li key={d.kind + d.device_id} className="board-row" data-tone={statusTone[d.data_status]}>
@@ -194,6 +216,7 @@ export default function DeviceBoardWorkspace({ local = false }: { local?: boolea
           </form>
         )}
       </Dialog>
+      </>}
     </section>
   )
 }

@@ -511,7 +511,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   ) : page === 'people' ? (
     adminApi.mode === 'api' ? <PeopleWorkspace /> : <section className="page-section"><h1>人员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'devices' ? (
-    adminApi.mode === 'api' ? <DeviceBoardWorkspace /> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <DeviceBoardWorkspace user={user} /> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'ponds' ? (
     adminApi.mode === 'api' ? <PondBoardWorkspace /> : <section className="page-section"><h1>塘总览</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'alerts' ? (
@@ -600,7 +600,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
       <main id="main" tabIndex={-1} className={[...farmSidePages, 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={![...farmSidePages, 'permissions'].includes(page) && !error}>
         {/* 退出失败等提示在所有页面都显示（包括农事/预警页面） */}
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div>}
-        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={page}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={page}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>
+        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace user={user} /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={page}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={page}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <Button variant="primary" onClick={onRetry}>重新加载数据</Button>}</>}
