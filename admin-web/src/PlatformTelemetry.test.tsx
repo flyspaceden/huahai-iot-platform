@@ -162,6 +162,16 @@ it('相对年龄每15秒更新，固定采样秒和原始观测不变化且不�
  }finally{vi.useRealTimers()}
 })
 
+it('从大屏读数卡进入时翻到该项所在页并选中它，未知定位退回第一页',()=>{
+ const many=Array.from({length:10},(_,i)=>({...rows[0],channel_id:`c${i}`,point_id:`p${i}`,point_name:`测点${i}`}))
+ const first=render(<PlatformTelemetry {...props} observations={many} channels={[]} trendEnabled={false} focusKey="g:c7"/>)
+ expect(screen.getByRole('navigation',{name:'指标分页'})).toHaveTextContent('3 / 4')
+ expect(screen.getByRole('button',{name:/选择测点7的.*趋势/})).toHaveAttribute('aria-pressed','true')
+ first.unmount()
+ render(<PlatformTelemetry {...props} observations={many} channels={[]} trendEnabled={false} focusKey="g:missing"/>)
+ expect(screen.getByRole('navigation',{name:'指标分页'})).toHaveTextContent('1 / 4')
+ expect(screen.getByRole('button',{name:/选择测点0的.*趋势/})).toHaveAttribute('aria-pressed','true')
+})
 it('两个显示tick之间到达的正常新样本使用当前时间，不误报未来',async()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-13T08:00:00+08:00'))
  try{

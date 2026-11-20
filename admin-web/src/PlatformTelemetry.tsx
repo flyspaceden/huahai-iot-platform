@@ -6,7 +6,7 @@ import { metricSourceName, sensorIdentity, type ChannelIdentity } from './channe
 export type PlatformMetric = { code:number; name:string; unit:string }
 export type PlatformChannel = ChannelIdentity & { gateway_id:string; channel_id:string; point_id?:string; point_name?:string|null; name?:string; metric_code?:number; unit?:string }
 type Row=Record<string,unknown>
-type Props={historyChannels?:PlatformChannel[];deviceMessage?:string;screenPond?:{frame:ScreenPondFrame;unit_id:string;onScopeChanged?:(fingerprint:string)=>void};demoStationId?:string;devices?:Row[];showDevices?:boolean;slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
+type Props={focusKey?:string;historyChannels?:PlatformChannel[];deviceMessage?:string;screenPond?:{frame:ScreenPondFrame;unit_id:string;onScopeChanged?:(fingerprint:string)=>void};demoStationId?:string;devices?:Row[];showDevices?:boolean;slug?:string;revision?:string;observations:Row[];metrics:PlatformMetric[];channels:PlatformChannel[];trendEnabled:boolean;showMetrics?:boolean;hours?:number;message?:string;notice?:string}
 const time=(value:unknown)=>{const t=typeof value==='string'&&/T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(value)?Date.parse(value):NaN;return Number.isFinite(t)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(t):'时间待核验'}
 const quality=(row:Row)=>{
   if(row.invalidated===true)return '观测已作废'
@@ -56,9 +56,10 @@ export function buildReadings(observations:Row[],metrics:PlatformMetric[],channe
   }).sort((a,b)=>a.point.localeCompare(b.point,'zh-CN')||a.group.localeCompare(b.group)||Number(a.row.metric_code)-Number(b.row.metric_code)||a.key.localeCompare(b.key))
 }
 export default function PlatformTelemetry(props:Props){return <Telemetry key={`${props.slug??'preview'}:${props.revision??''}:${props.screenPond?.unit_id??''}:${props.screenPond?.frame.scope_fingerprint??''}`} {...props}/>}
-function Telemetry({historyChannels=[],deviceMessage,screenPond,demoStationId,devices=[],showDevices=false,slug,revision,observations,metrics,channels,trendEnabled,showMetrics=true,hours=6,message,notice}:Props){
-  const [page,setPage]=useState(0),[search,setSearch]=useState(''),[metric,setMetric]=useState(''),[attentionOnly,setAttentionOnly]=useState(false)
-  const [selectedKey,setSelectedKey]=useState(''),[detailsOpen,setDetailsOpen]=useState(false)
+function Telemetry({focusKey,historyChannels=[],deviceMessage,screenPond,demoStationId,devices=[],showDevices=false,slug,revision,observations,metrics,channels,trendEnabled,showMetrics=true,hours=6,message,notice}:Props){
+  // 从大屏读数卡点进来时（focusKey）先翻到这一项所在页并选中它
+  const [page,setPage]=useState(()=>{const index=focusKey?buildReadings(observations,metrics,channels).findIndex(entry=>entry.key===focusKey):-1;return index<0?0:Math.floor(index/3)}),[search,setSearch]=useState(''),[metric,setMetric]=useState(''),[attentionOnly,setAttentionOnly]=useState(false)
+  const [selectedKey,setSelectedKey]=useState(focusKey??''),[detailsOpen,setDetailsOpen]=useState(false)
   const [point,setPoint]=useState('')
   const now = useReadingClock()
   const entries=useMemo(()=>buildReadings(observations,metrics,channels),[observations,metrics,channels,now])
