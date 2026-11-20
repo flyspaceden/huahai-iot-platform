@@ -66,9 +66,12 @@ const deviceBoard = {
     device({ device_id: 'g-2', gateway_id: 'g-2', name: '东区三号塘岸边配电箱旁的采集盒（2026 年 3 月更换的新主板）', data_status: 'OFFLINE', data_status_label: '离线', last_data_at: iso(60 * 9), open_orders: 2, needs_review: true }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-9', name: '溶解氧探头（底层，含温度补偿）', data_status: 'DELAYED', data_status_label: '数据延迟', last_data_at: iso(45), can_move: false, address: 3, bus_id: 'rs485-2' }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-11', name: '水温探头（表层）', can_move: false, address: 5, bus_id: 'rs485-1' }),
+    // 上次换盒后采集配置还没同步的探头（设备中心标“配置待同步”，盒子换塘时明确列出）
+    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-12', gateway_id: 'g-3', name: '氨氮探头（从 1 号盒换下来，配置还没同步）', can_move: false, address: 6, bus_id: 'rs485-1', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null,
+      config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }, { change_id: 'ch-old', plan: 'TARGET', gateway_id: 'g-3' }] }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, address: 4, bus_id: 'rs485-1', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
     device({ device_id: 'g-3', gateway_id: 'g-3', name: '3 号盒', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null }),
-    device({}),
+    device({ config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }] }),
     device({ device_id: 'g-5', gateway_id: 'g-5', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
   ],
   summary: { NORMAL: 1, DELAYED: 1, OFFLINE: 1, NO_DATA: 1, NOT_INSTALLED: 1, open_orders: 2 },
