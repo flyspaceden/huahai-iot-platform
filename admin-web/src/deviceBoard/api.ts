@@ -1,4 +1,5 @@
 import type { FarmClient } from '../api/farm'
+import { companyFunctionAccess, type FunctionAccess } from '../functionPermissions'
 import { submit } from '../pondBoard/api'
 
 export type DataStatus = 'NORMAL' | 'DELAYED' | 'OFFLINE' | 'NO_DATA' | 'NOT_INSTALLED'
@@ -9,7 +10,10 @@ export interface Device {
   open_orders: number; can_move: boolean; expected: unknown
   /** 探头当前接在盒子哪条总线、哪个 485 地址（与名称里的“地址N”同源）；盒子、或后端还没给时为空。换塘时预填。 */
   address?: number | null; bus_id?: string | null
+  /** 换盒登记后还没导入的采集配置（盒子：涉及它的；探头：它当前安装所依据的那次换盒）。旧后端不给时按没有。 */
+  config_pending?: boolean; pending_changes?: PendingChange[]
 }
+export interface PendingChange { change_id: string; plan: 'SOURCE' | 'TARGET'; gateway_id: string }
 export interface DeviceBoard { items: Device[]; summary: Record<DataStatus | 'open_orders', number>; status_labels: Record<DataStatus, string> }
 export interface WorkOrder {
   order_id: string; device_kind: 'GATEWAY' | 'SENSOR'; device_id: string; unit_id: string | null; title: string
@@ -95,4 +99,42 @@ export const transferErrors: Record<string, string> = {
   COLLECTION_BUS_UNPROVEN: '目标盒子上没有这条总线，请换一条总线。',
   COLLECTION_ADDRESS_CONFLICT: '目标盒子这条总线上的这个地址已经有探头了，请换一个地址（和探头上设的地址一致）。',
   VERSION_CONFLICT: '设备刚被别人改过，请关闭后重新打开再试。',
+}
+
+const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
+/**
+ * 结果不明：服务端可能已经做了（网络断开、网关 5xx、2xx 但响应读不出、切换公司时请求被中止），
+ * 只能用原操作编号、原内容重试；其余错误是明确被拒，可以重读资料换新编号再做。
+ */
+export function isUncertain(reason: unknown): boolean {
+  if (reason && typeof reason === 'object' && 'name' in reason && (reason as { name: unknown }).name === 'AbortError') return true
+  return /^(?:ADMIN_)?(?:NETWORK_UNAVAILABLE|RETRYABLE_UNAVAILABLE|HTTP_5\d\d|RESPONSE_INVALID)$/.test(codeOf(reason))
+}
+
+/** 能不能导入换盒配置（“同步配置”）：与后台导入接口一致，要所在公司的 sensor:update；本地演练（没有路由权限表）放行。 */
+export function canSyncConfig(access: FunctionAccess | undefined, organizationId?: string): boolean {
+  if (!access?.route_permissions) return true
+  return Boolean(companyFunctionAccess(access, organizationId)?.effective_permissions.includes('sensor:update'))
+}
+
+/** 去重：同一次换盒的同一侧只算一次。 */
+export function uniquePending(changes: ReadonlyArray<PendingChange>): PendingChange[] {
+  const seen = new Set<string>()
+  return changes.filter(c => { const key = c.change_id + ':' + c.plan; if (seen.has(key)) return false; seen.add(key); return true })
+}
+
+/**
+ * 同步配置：按换盒登记逐份重读配置计划，把还没导入的那一侧导入（已导入的跳过）。
+ * commandIds 按“编号:方向”给固定操作编号（重试时沿用）；不给时每次新编号。
+ */
+export async function syncPending(c: FarmClient, org: string, changes: ReadonlyArray<PendingChange>, reason = '设备中心同步配置', commandIds?: Map<string, string>) {
+  const byChange = new Map<string, Set<PendingChange['plan']>>()
+  for (const item of uniquePending(changes)) byChange.set(item.change_id, (byChange.get(item.change_id) ?? new Set()).add(item.plan))
+  for (const [changeId, sides] of byChange) {
+    const plan = await transferApi.plan(c, org, changeId)
+    for (const side of ['SOURCE', 'TARGET'] as const) {
+      if (!sides.has(side) || (side === 'SOURCE' ? plan.source : plan.target).already_configured) continue
+      await transferApi.importPlan(c, org, plan, side, reason, commandIds?.get(`${changeId}:${side}`))
+    }
+  }
 }

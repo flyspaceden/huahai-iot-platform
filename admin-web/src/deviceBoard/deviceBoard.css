@@ -39,3 +39,5 @@
   .device-move__step { grid-template-columns: auto minmax(0, 1fr); }
   .device-move__step > .ds-pill { grid-column: 2; justify-self: start; }
 }
+/* 上次换盒后还没同步的采集配置：重开换塘时明确提示 */
+.device-move__pending { margin: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); line-height: var(--lh-body); overflow-wrap: anywhere; }

@@ -1,5 +1,7 @@
 // 盒子换塘：盒子带着上面的探头一起换到同一基地的另一口塘（探头在哪口塘跟着它的盒子走）。
 // 不跟着走的探头要先留在原塘：逐只登记接到原塘的另一个盒子（TRANSFER）并更新采集配置，全部成功后才登记盒子换塘。
+// 没有采集配置权限也可以留：只登记，配置留给有权限的人在设备中心“同步配置”。
+// 这个盒子上次没同步完的换盒配置（后端 pending_changes）重开时明确列出；有权限时先同步再换盒子。
 // 每一步有固定的操作编号：网络中断等结果不明时用原编号、原内容重试（服务端按编号去重，不会做两次）；
 // 明确被拒的步骤（如设备刚被别人改过）重读最新资料、换新编号再做。已完成的步骤不重做。
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -7,27 +9,27 @@ import type { FarmClient } from '../api/farm'
 import { Button, Checkbox, Dialog, EmptyState, NumberField, Pill, Select, TextField, type Tone } from '../design'
 import { newCommandId, plainError } from '../pondBoard/api'
 import { nowInputValue, toInstant } from '../pondBoard/time'
-import { deviceApi, deviceName, deviceTitle, transferApi, transferErrors, withTarget, type Device } from './api'
+import { deviceApi, deviceName, deviceTitle, isUncertain, syncPending, transferApi, transferErrors, uniquePending, withTarget, type Device, type PendingChange } from './api'
 
 export type MoveUnit = { unit_id: string; name: string; station_id?: string | null }
 type Stay = { gatewayId: string; busId: string; address: string }
 type StepState = 'todo' | 'running' | 'done' | 'failed'
-interface Step { key: string; kind: 'transfer' | 'config' | 'move'; probe?: Device; label: string; state: StepState; error?: string }
+interface Step { key: string; kind: 'sync' | 'transfer' | 'config' | 'move'; probe?: Device; changes?: PendingChange[]; label: string; state: StepState; error?: string }
 /** 每一步的执行记录：固定的操作编号与发出的内容（结果不明时原样重发）。 */
-interface Memo { commandId?: string; body?: Record<string, unknown>; uncertain?: boolean; changeId?: string; sides?: { SOURCE: string; TARGET: string } }
+interface Memo { commandId?: string; body?: Record<string, unknown>; uncertain?: boolean; changeId?: string; sides?: { SOURCE: string; TARGET: string }; ids?: Map<string, string> }
 interface Plan { unit: MoveUnit; moveAt: string; stayAt: string; stays: Record<string, Stay> }
 
 const REASON = '设备中心换塘'
 const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
-// 结果不明（网络断开、网关 5xx）：服务端可能已经做了，只能用原编号、原内容重试
-const UNCERTAIN = /^(?:ADMIN_)?(?:NETWORK_UNAVAILABLE|RETRYABLE_UNAVAILABLE|HTTP_5\d\d)$/
 const explain = (reason: unknown, fallback: string) => transferErrors[codeOf(reason)] ?? plainError(reason, fallback)
 const stop = (message: string) => Object.assign(new Error(message), { reasonCode: 'CHECK_FAILED' })
 const stateText: Record<StepState, string> = { todo: '待做', running: '进行中', done: '已完成', failed: '没成功' }
 const stateTone: Record<StepState, Tone> = { todo: 'neutral', running: 'info', done: 'ok', failed: 'crit' }
 
-export default function BoxMoveDialog({ client, org, device, items, units, onClose, onDone }: {
+export default function BoxMoveDialog({ client, org, device, items, units, canSync, onClose, onDone }: {
   client: FarmClient; org: string
+  /** 有采集配置（导入换盒配置）权限：留下的探头当场同步配置；没有时只登记，配置待有权限的人同步 */
+  canSync: boolean
   /** 要换塘的盒子 */
   device: Device
   /** 设备中心当前的设备清单：从中找这个盒子上的探头、原塘里的其他盒子 */
@@ -40,6 +42,15 @@ export default function BoxMoveDialog({ client, org, device, items, units, onClo
   // 打开时定下来：这个盒子上的探头、原塘里的其他盒子、同一基地里的其他塘
   const [probes] = useState(() => items.filter(d => d.kind === 'SENSOR' && d.installed && d.gateway_id === device.gateway_id))
   const [otherBoxes] = useState(() => items.filter(d => d.kind === 'GATEWAY' && d.installed && d.unit_id === device.unit_id && d.device_id !== device.device_id))
+  // 这个盒子上次没同步完的换盒配置（连同同一次换盒另一侧的盒子）
+  const [pending] = useState(() => {
+    const own = device.pending_changes ?? []
+    const ids = new Set(own.map(c => c.change_id))
+    return uniquePending([...own, ...items.flatMap(d => (d.pending_changes ?? []).filter(c => ids.has(c.change_id)))])
+  })
+  const pendingIds = [...new Set(pending.map(c => c.change_id))]
+  const probeOf = (changeId: string) => items.find(d => d.kind === 'SENSOR' && d.pending_changes?.some(c => c.change_id === changeId))
+  const pendingNames = pendingIds.map(id => { const p = probeOf(id); return p ? deviceTitle(p) : '一只探头' })
   const targets = units.filter(u => u.unit_id !== device.unit_id && (!u.station_id || !device.station_id || String(u.station_id) === device.station_id))
   const [unitId, setUnitId] = useState('')
   const [when, setWhen] = useState(nowInputValue)
@@ -95,12 +106,14 @@ export default function BoxMoveDialog({ client, org, device, items, units, onClo
     plan.current = { unit, moveAt, stayAt: new Date(Date.parse(moveAt) - 1000).toISOString(), stays }
     const carried = probes.filter(p => !stays[p.device_id]).length
     const list: Step[] = []
+    // 上次没同步完的换盒配置：有权限时先补上
+    if (canSync) pendingIds.forEach((id, i) => list.push({ key: 'sync:' + id, kind: 'sync', changes: pending.filter(c => c.change_id === id), label: `同步配置：${pendingNames[i]} 上次换盒后的采集配置`, state: 'todo' }))
     for (const probe of probes) {
       const stay = stays[probe.device_id]
       if (!stay) continue
       const box = deviceName(boxOf(stay.gatewayId)!)
       list.push({ key: 'transfer:' + probe.device_id, kind: 'transfer', probe, label: `${deviceTitle(probe)} 留在原塘，接到 ${box}`, state: 'todo' })
-      list.push({ key: 'config:' + probe.device_id, kind: 'config', probe, label: `更新采集配置：${deviceName(device)} 不再读这只探头，${box} 开始读它`, state: 'todo' })
+      if (canSync) list.push({ key: 'config:' + probe.device_id, kind: 'config', probe, label: `更新采集配置：${deviceName(device)} 不再读这只探头，${box} 开始读它`, state: 'todo' })
     }
     list.push({ key: 'move', kind: 'move', label: `${deviceName(device)} 换到 ${unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}`, state: 'todo' })
     void run(list)
@@ -156,12 +169,15 @@ export default function BoxMoveDialog({ client, org, device, items, units, onClo
     const m = memo.current.get(step.key) ?? {}
     memo.current.set(step.key, m)
     try {
-      if (step.kind === 'transfer') await transfer(step.probe!, p.stays[step.probe!.device_id], p.stayAt, m)
+      if (step.kind === 'sync') {
+        m.ids ??= new Map((step.changes ?? []).map(c => [`${c.change_id}:${c.plan}`, newCommandId()]))
+        await syncPending(client, org, step.changes ?? [], REASON, m.ids)
+      } else if (step.kind === 'transfer') await transfer(step.probe!, p.stays[step.probe!.device_id], p.stayAt, m)
       else if (step.kind === 'config') await configure(memo.current.get('transfer:' + step.probe!.device_id), m)
       else await move(p, m)
       m.uncertain = false
     } catch (reason) {
-      m.uncertain = UNCERTAIN.test(codeOf(reason))
+      m.uncertain = isUncertain(reason)
       throw reason
     }
   }
@@ -187,13 +203,20 @@ export default function BoxMoveDialog({ client, org, device, items, units, onClo
     setBusy(false)
     const p = plan.current!
     const carried = probes.length - Object.keys(p.stays).length, stayed = Object.keys(p.stays).length
-    onDone(`已换塘：${deviceName(device)} → ${p.unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}${stayed ? `；${stayed} 只探头留在原塘` : ''}。`)
+    const unsynced = !canSync && stayed ? '（采集配置待同步：请有采集配置权限的人在设备中心点“同步配置”，同步前它们不会出数据）' : ''
+    onDone(`已换塘：${deviceName(device)} → ${p.unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}${stayed ? `；${stayed} 只探头留在原塘${unsynced}` : ''}。`)
   }
 
+  /** 中途关闭：照实说做到哪、哪些探头已接到原塘的盒子但配置还没同步（设备中心会一直标出来）。 */
   function closeUnfinished() {
-    const done = (steps ?? []).filter(s => s.state === 'done').length
+    const list = steps ?? []
+    const done = list.filter(s => s.state === 'done').length
     if (!done) { onClose(); return }
-    onDone(`换塘没有做完：已完成 ${done} 步，盒子还在原塘。可以再点“换塘”接着做。`)
+    const synced = (probe?: Device) => list.some(s => s.kind === 'config' && s.probe?.device_id === probe?.device_id && s.state === 'done')
+    const waiting = list.filter(s => s.kind === 'transfer' && s.state === 'done' && !synced(s.probe)).map(s => deviceTitle(s.probe!))
+    onDone(`换塘没有做完：盒子还在原塘（已完成 ${done} 步）。${waiting.length
+      ? `${waiting.join('、')} 已接到原塘的盒子，但采集配置还没同步，同步前不会出数据；设备中心会标“配置待同步”，${canSync ? '可以点“同步配置”，或再点“换塘”接着做。' : '请有采集配置权限的人点“同步配置”。'}`
+      : '可以再点“换塘”接着做。'}`)
   }
 
   const title = `换塘 · ${deviceName(device)}`
@@ -266,9 +289,16 @@ export default function BoxMoveDialog({ client, org, device, items, units, onClo
             })}
           </>}
         </fieldset>
-        <p className="board-muted">{Object.keys(stays).length
-          ? '会先把留下的探头逐只登记到原塘的盒子上并更新采集配置，全部成功后才登记盒子换塘。'
-          : '这里只登记盒子已经搬到新塘，不会远程改设备配置。'}</p>
+        {pending.length > 0 && (
+          <p className="device-move__pending" role="note">{`这个盒子还有 ${pendingIds.length} 份换盒后的采集配置没同步（${pendingNames.join('、')}），同步前这些探头不会出数据。${canSync
+            ? '确认换塘时会先把它们同步好。'
+            : '你没有采集配置权限，请有权限的人在设备中心点“同步配置”；不影响这次换塘。'}`}</p>
+        )}
+        <p className="board-muted">{!Object.keys(stays).length
+          ? '这里只登记盒子已经搬到新塘，不会远程改设备配置。'
+          : canSync
+            ? '会先把留下的探头逐只登记到原塘的盒子上并更新采集配置，全部成功后才登记盒子换塘。'
+            : '会先把留下的探头逐只登记到原塘的盒子上，再登记盒子换塘。你没有采集配置权限：留下的探头的采集配置要由有权限的人在设备中心点“同步配置”，同步前它们不会出数据。'}</p>
         {error && <p className="board-error" role="alert">{error}</p>}
       </form>
     </Dialog>

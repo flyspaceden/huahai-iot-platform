@@ -1,18 +1,23 @@
 // 探头换塘：选同一基地里的目标塘 → 选目标塘里的盒子（单总线自动选）→ 填探头地址 → 确认；
 // 复用 /collection 的 TRANSFER 与换盒配置导入（源盒移除、目标盒加入），错误码给出现场能看懂的说明。
 // 设备清单给了探头现在的总线与地址时预填（目标盒有同名总线才选上）。
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
 import { Button, Dialog, EmptyState, Loading, NumberField, Select, TextField } from '../design'
-import { plainError } from '../pondBoard/api'
-import { deviceName, transferApi, transferErrors, withTarget, type Device, type TransferOptions, type TransferReceipt } from './api'
+import { newCommandId, plainError } from '../pondBoard/api'
+import { deviceName, isUncertain, transferApi, transferErrors, withTarget, type Device, type TransferOptions, type TransferReceipt } from './api'
 
 const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
 const explain = (reason: unknown, fallback: string) => transferErrors[codeOf(reason)] ?? plainError(reason, fallback)
 
-export default function SensorMoveDialog({ client, org, device, onClose, onDone }: {
-  client: FarmClient; org: string; device: Device; onClose: () => void; onDone: (message: string) => void
+export default function SensorMoveDialog({ client, org, device, canSync = true, onClose, onDone }: {
+  client: FarmClient; org: string; device: Device
+  /** 有采集配置权限：登记后可当场“更新采集配置”；没有时提示待有权限的人在设备中心同步 */
+  canSync?: boolean
+  onClose: () => void; onDone: (message: string) => void
 }) {
+  // 这次换塘的操作编号：上次结果不明（网络断开等）时再点“确认换塘”沿用原编号、原内容，服务端按编号回放，不会做两次
+  const command = useRef<{ id: string; body: Record<string, unknown>; uncertain: boolean } | null>(null)
   const [occurredAt] = useState(() => new Date().toISOString())
   const [options, setOptions] = useState<TransferOptions | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -53,14 +58,20 @@ export default function SensorMoveDialog({ client, org, device, onClose, onDone 
     if (![options.source.config_revision, target.config_revision].every(v => Number.isSafeInteger(v) && Number(v) > 0)) { setError('盒子的配置版本还没确认，请关闭后重新打开再试。'); return }
     setBusy(true); setError('')
     try {
-      const value = await transferApi.transfer(client, org, device.device_id, {
-        reason: note.trim() || '设备中心换塘', occurred_at: occurredAt, expected: withTarget(options.expected, target),
-        target_gateway_id: target.gateway_id, target_bus_id: bus.bus_id, target_modbus_address: n,
-        source_config_revision: options.source.config_revision, target_config_revision: target.config_revision,
-      })
+      if (!command.current?.uncertain) {
+        const body = {
+          reason: note.trim() || '设备中心换塘', occurred_at: occurredAt, expected: withTarget(options.expected, target),
+          target_gateway_id: target.gateway_id, target_bus_id: bus.bus_id, target_modbus_address: n,
+          source_config_revision: options.source.config_revision, target_config_revision: target.config_revision,
+        }
+        command.current = { id: newCommandId(), body, uncertain: false }
+      }
+      const value = await transferApi.transfer(client, org, device.device_id, { ...command.current.body, client_command_id: command.current.id })
+      command.current = null
       setReceipt(value)
     } catch (reason) {
-      setError(explain(reason, '换塘没有成功，请稍后再试。'))
+      if (command.current) command.current.uncertain = isUncertain(reason)
+      setError(`${explain(reason, '换塘没有成功，请稍后再试。')}${command.current?.uncertain ? ' 结果还不确定：再点“确认换塘”会按原内容核对，不会换两次。' : ''}`)
     } finally { setBusy(false) }
   }
 
@@ -74,14 +85,24 @@ export default function SensorMoveDialog({ client, org, device, onClose, onDone 
       if (!plan.target.already_configured) await transferApi.importPlan(client, org, plan, 'TARGET', note.trim() || '设备中心换塘')
       onDone(`已换塘：${deviceName(device)} → ${units.find(u => u.unit_id === unitId)?.name ?? '新塘'}；采集配置已更新，盒子联网后自动生效。`)
     } catch (reason) {
-      setConfigError(`${explain(reason, '采集配置没有更新成功。')} 换塘已经登记，可以稍后点“更新采集配置”重试，或在“更多农事功能 → 采集设备”里继续。`)
+      setConfigError(`${explain(reason, '采集配置没有更新成功。')} 换塘已经登记，可以再点“更新采集配置”重试；关闭后设备中心会标“配置待同步”，也可以在那里点“同步配置”。`)
     } finally { setBusy(false) }
   }
 
   const title = `换塘 · ${deviceName(device)}`
+  const later = `已登记换塘：${deviceName(device)}（采集配置待同步：设备中心会标“配置待同步”，同步前这只探头不会出数据）`
+  if (receipt && !canSync) return (
+    <Dialog open onClose={() => onDone(later)} title={title} size="md" closeOnScrim={false}
+      footer={<Button variant="primary" onClick={() => onDone(later)}>知道了</Button>}>
+      <div className="device-move">
+        <p className="device-move__ok" role="status">{`换塘已登记${receipt.review_status === 'PENDING' ? '（等待复核）' : ''}。`}</p>
+        <p className="device-move__note">还要把两个盒子的采集配置同步好，探头才会在新塘出数据。你没有采集配置权限：请有权限的人在设备中心点这只探头的“同步配置”。</p>
+      </div>
+    </Dialog>
+  )
   if (receipt) return (
-    <Dialog open onClose={() => { if (!busy) onDone(`已登记换塘：${deviceName(device)}（采集配置待更新）`) }} title={title} size="md" closeOnScrim={false}
-      footer={<><Button disabled={busy} onClick={() => onDone(`已登记换塘：${deviceName(device)}（采集配置待更新）`)}>稍后再说</Button>
+    <Dialog open onClose={() => { if (!busy) onDone(later) }} title={title} size="md" closeOnScrim={false}
+      footer={<><Button disabled={busy} onClick={() => onDone(later)}>稍后再说</Button>
         <Button variant="primary" loading={busy} onClick={() => void applyConfig()}>更新采集配置</Button></>}>
       <div className="device-move">
         <p className="device-move__ok" role="status">{`换塘已登记${receipt.review_status === 'PENDING' ? '（等待复核）' : ''}。`}</p>

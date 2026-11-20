@@ -5,7 +5,7 @@ import '../board.css'
 import '../pondBoard/pondBoard.css'
 import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { deviceApi, deviceName, deviceTitle, resolutionLabels, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
+import { canSyncConfig, deviceApi, deviceName, deviceTitle, resolutionLabels, syncPending, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
 import { adminPageAllowed } from '../AdminSidebar'
 import { PermissionContext } from '../PermissionContext'
@@ -59,8 +59,23 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
   useEffect(() => { void load() }, [load])
 
   const canHandle = permissions.has('collection.deploy')
+  // 同步换盒后的采集配置（导入配置计划）要所在公司的 sensor:update
+  const canSync = canSyncConfig(access, org)
+  const [syncing, setSyncing] = useState('')
+  const [syncError, setSyncError] = useState('')
+  async function sync(d: Device) {
+    if (syncing) return
+    setSyncing(d.device_id); setSyncError(''); setNotice('')
+    try {
+      await syncPending(client, org, d.pending_changes ?? [])
+      setNotice(`已同步配置：${deviceName(d)}。盒子联网后自动生效。`)
+      await load()
+    } catch (reason) {
+      setSyncError(`${deviceName(d)} 的配置没有同步成功：${plainError(reason)}`)
+    } finally { setSyncing('') }
+  }
   const units = (bootstrap?.units ?? []).filter(u => u.status !== 'INACTIVE')
-  const devices = (board?.items ?? []).filter(d => !problemsOnly || (d.installed && d.data_status !== 'NORMAL') || d.open_orders > 0)
+  const devices = (board?.items ?? []).filter(d => !problemsOnly || (d.installed && d.data_status !== 'NORMAL') || d.open_orders > 0 || Boolean(d.config_pending))
   const names = new Map((board?.items ?? []).map(d => [d.device_id, deviceTitle(d)]))
   // 每台盒子上的探头数：没有探头的盒子在行上提示
   const probeCount = new Map<string, number>()
@@ -147,6 +162,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
           <Tabs label="设备中心功能" idPrefix="device-board" value={tab} onChange={key => { setTab(key as Tab); setNotice('') }}
             items={[{ key: 'devices', label: '设备' }, { key: 'orders', label: orders?.length ? `维修单（${orders.length}）` : '维修单' }]} />
           {notice && <p className="board-notice" role="status">{notice}</p>}
+          {syncError && <p className="board-error" role="alert">{syncError}</p>}
           {tab === 'devices' && (
             <div className="board-panel" {...tabPanelProps('device-board', 'devices')}>
               <Toolbar><Checkbox label="只看有问题的设备" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} /></Toolbar>
@@ -161,6 +177,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
                     </div>
                     <div className="board-row__tags">
                       {d.needs_review && <Pill tone="warn" dot={false}>安装记录待核对</Pill>}
+                      {d.config_pending && <Pill tone="warn" dot={false} title={canSync ? '换盒后的采集配置还没同步，同步前探头不会出数据' : '换盒后的采集配置还没同步，需要有采集配置权限的人点“同步配置”'}>配置待同步</Pill>}
                       {d.open_orders > 0 && <Pill tone="info" dot={false}>{`${d.open_orders} 张维修单`}</Pill>}
                       <Pill tone={statusTone[d.data_status]}>{d.data_status_label}</Pill>
                     </div>
@@ -168,6 +185,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
                       {/* 行上的快捷入口：盒子加探头；探头从未收到数据时看原因 */}
                       {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
                       {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
+                      {canSync && d.config_pending && Boolean(d.pending_changes?.length) && <Button size="sm" variant="primary" loading={syncing === d.device_id} disabled={Boolean(syncing) && syncing !== d.device_id} aria-label={`同步配置：${deviceTitle(d)}`} onClick={() => void sync(d)}>同步配置</Button>}
                       <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>
                       {d.can_move && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'move', device: d })}>换塘</Button>}
                       {canHandle && d.kind === 'SENSOR' && d.installed && d.expected != null && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'sensor-move', device: d })}>换塘</Button>}
@@ -205,12 +223,12 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
       {org && !board && !error && <Loading label="正在读取设备…" />}
 
       {action?.kind === 'move' && board && (
-        <BoxMoveDialog client={client} org={org} device={action.device} items={board.items}
+        <BoxMoveDialog client={client} org={org} device={action.device} items={board.items} canSync={canSync}
           units={units.map(u => ({ unit_id: String(u.unit_id), name: String(u.name ?? ''), station_id: u.station_id == null ? null : String(u.station_id) }))}
           onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); void load() }} />
       )}
       {action?.kind === 'sensor-move' && (
-        <SensorMoveDialog client={client} org={org} device={action.device} onClose={() => setAction(null)}
+        <SensorMoveDialog client={client} org={org} device={action.device} canSync={canSync} onClose={() => setAction(null)}
           onDone={message => { setAction(null); setNotice(message); void load() }} />
       )}
       <Dialog open={Boolean(formAction)} onClose={closeAction} title={title} closeOnScrim={!busy}
