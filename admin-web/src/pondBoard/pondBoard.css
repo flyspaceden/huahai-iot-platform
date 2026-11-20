@@ -21,7 +21,7 @@
 .board-row[data-tone="warn"] { box-shadow: inset 3px 0 0 var(--warn); }
 .board-row[data-tone="ok"] { box-shadow: inset 3px 0 0 var(--ok); }
 .board-row[data-tone="neutral"] { box-shadow: inset 3px 0 0 var(--line-strong); }
-.board-row__main { display: grid; gap: 2px; min-width: 0; }
+.board-row__main { display: grid; gap: var(--sp-4); min-width: 0; }
 .board-row__title { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 .board-row__title > .ds-truncate { min-width: 0; }
 .board-row__meta { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }

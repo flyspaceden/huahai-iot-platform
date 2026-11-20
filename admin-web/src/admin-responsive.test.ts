@@ -39,7 +39,7 @@ it('真实外main抽屉和topbar长用户名也覆盖，保留大屏边界',()=>
  expect(getComputedStyle(document.querySelector('.evidence-drawer .primary')!).wordBreak).toBe('keep-all')
  expect(getComputedStyle(document.querySelector('.evidence-drawer .mutation-grid')!).gridTemplateColumns).toBe('minmax(0, 1fr)')
  expect(getComputedStyle(document.querySelector('.password-dialog .mutation-grid')!).gridTemplateColumns).toBe('minmax(0, 1fr)')
- expect(getComputedStyle(document.querySelector('.evidence-drawer')!).paddingInlineStart || getComputedStyle(document.querySelector('.evidence-drawer')!).paddingLeft).toBe('16px')
+ expect(getComputedStyle(document.querySelector('.evidence-drawer')!).paddingInlineStart || getComputedStyle(document.querySelector('.evidence-drawer')!).paddingLeft || getComputedStyle(document.querySelector('.evidence-drawer')!).padding).toMatch(/^(16px|var\(--sp-16\))$/) // 间距已令牌化：jsdom 不解析 var()，--sp-16 = 16px
  const name=getComputedStyle(document.querySelector('.user-menu>span')!)
  expect(name.minInlineSize).toBe('0');expect(name.overflowWrap).toBe('anywhere');expect(name.whiteSpace).toBe('normal');expect(name.flexShrink).toBe('1')
 })

@@ -71,7 +71,7 @@
 .app-shell .admin-sidebar nav :is(button, .admin-nav-entry, .screen-directory-link),
 .app-shell .admin-sidebar nav .screen-directory-link:is(:link, :visited) {
   position: relative; display: flex; align-items: center; justify-content: flex-start; gap: var(--sp-8);
-  width: 100%; min-width: 0; height: var(--control-md); min-height: var(--control-md); margin: 0 0 2px; padding: 0 var(--sp-12);
+  width: 100%; min-width: 0; height: var(--control-md); min-height: var(--control-md); margin: 0 0 var(--sp-4); padding: 0 var(--sp-12);
   border: 0; border-radius: var(--r-6); background: transparent; color: var(--ink);
   font-size: var(--fs-14); font-weight: var(--fw-regular); line-height: var(--lh-tight); text-align: left; text-decoration: none; white-space: nowrap;
 }
@@ -98,7 +98,7 @@
 /* —— 窄栏：只显示两字简称，标题与页脚占位保持高度 —— */
 .app-shell .admin-sidebar[data-expanded="false"] .admin-nav-short { display: block; }
 .app-shell .admin-sidebar[data-expanded="false"] :is(.admin-nav-label, .admin-nav-brand-copy) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.app-shell .admin-sidebar[data-expanded="false"] nav :is(button, a) { justify-content: center; padding: 0 2px; }
+.app-shell .admin-sidebar[data-expanded="false"] nav :is(button, a) { justify-content: center; padding: 0 var(--sp-4); }
 .app-shell .admin-sidebar[data-expanded="false"] .brand { justify-content: center; padding: 0; }
 .app-shell .admin-sidebar[data-expanded="false"] .admin-nav-toggle { padding: 0; }
 .app-shell .admin-sidebar[data-expanded="false"] .admin-nav-toggle svg { display: none; }

@@ -1,19 +1,19 @@
 .identifier{display:inline-flex;vertical-align:middle;max-width:100%;min-width:0;color:inherit;font:inherit}
-.identifier .identifier-line{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:4px;min-width:0;max-width:100%}
+.identifier .identifier-line{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:var(--sp-4);min-width:0;max-width:100%}
 .identifier .identifier-value{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .identifier .identifier-actions{display:inline-flex;align-items:center;flex:0 0 auto;gap:0}
-.identifier .identifier-line .identifier-actions > button.identifier-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;min-width:28px;min-height:28px;max-width:28px;padding:6px;margin:0;line-height:1;border:0;border-radius:5px;background:transparent;color:inherit;cursor:pointer;box-shadow:none}
+.identifier .identifier-line .identifier-actions > button.identifier-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;min-width:28px;min-height:28px;max-width:28px;padding:var(--sp-4);margin:0;line-height:1;border:0;border-radius:5px;background:transparent;color:inherit;cursor:pointer;box-shadow:none}
 .identifier .identifier-line .identifier-actions > button.identifier-action:hover{background:color-mix(in srgb,var(--sc-accent-strong, #187b80) 9%,transparent)}
 .identifier .identifier-line .identifier-actions > button.identifier-action:disabled{opacity:.5;cursor:wait}
 .identifier .identifier-line .identifier-actions > button.identifier-action svg{display:block;flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .identifier .identifier-line .identifier-actions > button.identifier-action:focus-visible,.identifier-popover .identifier-full:focus-visible{outline:2px solid var(--sc-accent, #187b80);outline-offset:2px}
-.identifier-popover{position:fixed;z-index:1000;box-sizing:border-box;display:block;width:max-content;max-width:min(360px,calc(100vw - 24px));max-height:min(180px,calc(100vh - 24px));overflow:auto;padding:10px 12px;border:1px solid var(--sc-line, #c7ddd4);border-radius:8px;background:var(--sc-surface, var(--admin-surface,#fff));color:var(--sc-ink, var(--admin-ink,#173e36));box-shadow:var(--sc-shadow-2, 0 6px 24px rgba(17,50,43,.15));font-size:14px;line-height:1.5}
+.identifier-popover{position:fixed;z-index:1000;box-sizing:border-box;display:block;width:max-content;max-width:min(360px,calc(100vw - 24px));max-height:min(180px,calc(100vh - 24px));overflow:auto;padding:var(--sp-8) var(--sp-12);border:1px solid var(--sc-line, #c7ddd4);border-radius:8px;background:var(--sc-surface, var(--admin-surface,#fff));color:var(--sc-ink, var(--admin-ink,#173e36));box-shadow:var(--sc-shadow-2, 0 6px 24px rgba(17,50,43,.15));font-size:14px;line-height:1.5}
 .identifier-popover .identifier-full{display:block;max-width:100%;overflow-wrap:anywhere;white-space:normal;user-select:all;font-variant-numeric:tabular-nums}
 .identifier-popover .identifier-feedback{display:block;font-size:12px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
-.identifier-popover .identifier-full+.identifier-feedback{margin-top:6px}
+.identifier-popover .identifier-full+.identifier-feedback{margin-top:var(--sp-4)}
 .identifier-popover .identifier-feedback--error{color:var(--sc-crit-ink, #9f342c)}
-@media(pointer:coarse){.identifier .identifier-line .identifier-actions > button.identifier-action{width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;padding:10px}}
-.identified-row{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;vertical-align:middle}
+@media(pointer:coarse){.identifier .identifier-line .identifier-actions > button.identifier-action{width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;padding:var(--sp-8)}}
+.identified-row{display:inline-flex;align-items:center;gap:var(--sp-4);min-width:0;max-width:100%;vertical-align:middle}
 .identified-row>.row-link{flex:1 1 auto;min-width:0}
 .identified-row>.identifier-tools-only{flex:0 0 auto}
 .identifier-tools-only .identifier-value{display:none}

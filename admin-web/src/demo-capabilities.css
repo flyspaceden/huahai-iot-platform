@@ -1,15 +1,15 @@
-.demo-capabilities { margin-bottom: 24px; }
-.demo-capabilities .section-heading { gap: 20px; align-items: center; flex-wrap: wrap; }
+.demo-capabilities { margin-bottom: var(--sp-24); }
+.demo-capabilities .section-heading { gap: var(--sp-20); align-items: center; flex-wrap: wrap; }
 .demo-capabilities h2 { margin: 0; }
-.demo-capabilities label { display: flex; gap: 12px; align-items: center; }
-.demo-capabilities select { min-width: 140px; padding: 8px 12px; }
-.demo-capability-note { border-left: 3px solid #a77731; padding: 10px 14px; background: #faf5e9; line-height: 1.7; }
-.demo-capability-content { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; }
+.demo-capabilities label { display: flex; gap: var(--sp-12); align-items: center; }
+.demo-capabilities select { min-width: 140px; padding: var(--sp-8) var(--sp-12); }
+.demo-capability-note { border-left: 3px solid #a77731; padding: var(--sp-8) var(--sp-12); background: #faf5e9; line-height: 1.7; }
+.demo-capability-content { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-24); }
 .demo-capability-time { color: #526d66; font-size: 14px; line-height: 1.7; }
 .demo-capability-table { overflow-x: auto; }
 .demo-capability-table table { width: 100%; border-collapse: collapse; }
-.demo-capability-table th, .demo-capability-table td { padding: 12px; text-align: left; border-bottom: 1px solid #d6e0d8; }
+.demo-capability-table th, .demo-capability-table td { padding: var(--sp-12); text-align: left; border-bottom: 1px solid #d6e0d8; }
 .demo-capability-preview { margin: 0; width: 240px; align-self: start; }
 .demo-capability-preview svg { display: block; width: 100%; }
-.demo-capability-preview figcaption { font-size: 13px; color: #526d66; padding-top: 8px; line-height: 1.6; }
+.demo-capability-preview figcaption { font-size: 13px; color: #526d66; padding-top: var(--sp-8); line-height: 1.6; }
 @media (max-width: 1000px) { .demo-capability-content { grid-template-columns: minmax(0, 1fr); } .demo-capability-preview { width: min(100%, 300px); } }

@@ -83,7 +83,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns) > * { min-inline-size: 0; }
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading) { gap: 12px; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading) { gap: var(--sp-12); }
 }
 @media (max-width: 1024px) {
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns, .farm-structure, .alert-rule-workspace, .rs-layout, .kb-layout, .kb-browser, .approval-row, .feeding-row) {
@@ -94,9 +94,9 @@
   .app-shell :is(main, .evidence-drawer, .password-dialog) .species-limit-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
-  .app-shell > .main-wrap > main { padding-inline: 16px; }
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-block, .farm-section, .mutation-panel, .quality-document, .unit-registry-editor) { padding-inline: 16px; }
-  .app-shell :is(.evidence-drawer, .password-dialog) { padding: 20px; }
+  .app-shell > .main-wrap > main { padding-inline: var(--sp-16); }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-block, .farm-section, .mutation-panel, .quality-document, .unit-registry-editor) { padding-inline: var(--sp-16); }
+  .app-shell :is(.evidence-drawer, .password-dialog) { padding: var(--sp-20); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.farm-permission-row, .permission-actions-editor .farm-permission-row) { grid-template-columns: minmax(0, 1fr); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) .permission-actions-editor .farm-permission-row > select { grid-column: 1; grid-row: auto; }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.alert-rule-workspace .alert-tabs, .onboarding-steps) {
@@ -111,12 +111,12 @@
   .app-shell :is(main, .evidence-drawer, .password-dialog) .managed-join-inbox table { min-inline-size: 0; }
 }
 @media (max-width: 480px) {
-  .app-shell > .main-wrap > main { padding-inline: 12px; }
+  .app-shell > .main-wrap > main { padding-inline: var(--sp-12); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset, .onboarding-steps, .species-limit-row) {
     grid-template-columns: minmax(0, 1fr);
   }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.farm-facts > div, .join-request-summary, .user-existing-scope dl, .alert-result-facts > div) { grid-template-columns: minmax(0, 1fr); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar) > label { flex-basis: 100%; }
-  .app-shell :is(.evidence-drawer, .password-dialog) { padding: 16px; }
+  .app-shell :is(.evidence-drawer, .password-dialog) { padding: var(--sp-16); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-workspace .farm-section .table-frame:has(td[data-label]) tr { grid-template-columns: minmax(0, 1fr); }
 }
