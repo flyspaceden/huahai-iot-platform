@@ -231,7 +231,7 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const sourceUnknown = unavailable || readError || (!snapshot ? '正在读取告警' : alertStatus === 'FORBIDDEN' ? '当前无权查看此栏目' : alertsUnavailable ? '告警数据尚不完整或未启用' : '')
   const unknown = sourceUnknown || healthIssue
   const level = otherRows.length || rows.some(row => row.critical) ? 'critical' : rows.length ? 'warning' : unknown || otherAlerts && !otherAlerts.available ? 'unknown' : 'quiet'
-  const renderRow = (row: typeof rows[number]) => <button type="button" onClick={onDetails} className="command-alert-item" key={row.id} data-critical={row.critical}><span>{row.label}{row.critical ? ' · 优先' : ''}</span><h3>{row.title}</h3><p>{row.detail}</p></button>
+  const renderRow = (row: typeof rows[number]) => <button type="button" onClick={onDetails} className="command-alert-item" key={row.id} data-critical={row.critical}><span>{row.label}{row.critical ? ' · 优先' : ''}</span><h3 title={row.title}>{row.title}</h3><p>{row.detail}</p></button>
   const empty = <p className="command-alert-empty">{unknown ? '等待有效数据' : '当前无待处置记录'}{!otherAlerts && <small>环境线索与正式告警分别保留，不作感染诊断。</small>}</p>
   const mainCount = alertsUnavailable ? '—' : `${mainHasMore ? '≥' : ''}${alerts.length}`
   return <section className="command-panel command-alert-overview" data-level={level} aria-label="预警与处置">

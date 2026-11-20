@@ -130,6 +130,14 @@
   .screens-shell .command-single-viewport .command-alert-item h3{font-size:var(--fs-14);margin:var(--sp-4) 0}
   .screens-shell .command-single-viewport .command-alert-item p{font-size:var(--fs-12);-webkit-line-clamp:1}
   .screens-shell .command-single-viewport{--sensor-card-h:36px}
+  /* 矮屏（如 1280×800、1366×768）以一屏放下为先：地图不再强制 380px，保底 240px 并占满其余高度；读数一行；主屏不滚动 */
+  .screens-shell .command-single-viewport{--command-map-min:240px;--sensor-rows:1}
+  /* 预警只留状态与标题（描述在详情里），保证本塘至少放下一条 */
+  .screens-shell .command-single-viewport .command-alert-item p{display:none}
+  .screens-shell .command-single-viewport .command-alert-item h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .screens-shell .command-single-viewport .command-alert-overview>header{padding:var(--sp-8) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-alert-totals{padding:var(--sp-8) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-alert-open{min-height:36px;margin-bottom:var(--sp-12)}
   .screens-shell .command-single-viewport .command-sensor-value>strong{font-size:var(--fs-16)}
   .screens-shell .command-single-viewport .command-module-dock>button{padding:var(--sp-8);min-height:44px;font-size:var(--fs-14)}
 }
@@ -189,4 +197,8 @@
   /* 堆叠时信息卡在地图下方，不压点位，始终展开 */
   .screens-shell .command-single-viewport .screen-map[data-card=collapsed] .screen-map-detail{display:flex}
   .screens-shell .command-single-viewport .screen-map[data-card] .screen-map-detail-chip,.screens-shell .command-single-viewport .screen-map[data-card] .screen-map-detail-collapse{display:none}
+}
+/* 矮屏的“还有 N 条”压成一行高（放在文件末尾，覆盖上面的基础样式） */
+@media(min-width:1101px) and (max-height:850px){
+  .screens-shell .command-single-viewport .command-alert-more{min-height:0;padding:var(--sp-4) var(--sp-12);line-height:var(--lh-tight)}
 }

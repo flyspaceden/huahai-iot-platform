@@ -213,6 +213,8 @@ it('塘口屏：本塘预警在其他塘紧急下方整组保留，严重在前�
  render(<ScreenAlertOverview snapshot={{alerts,module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={{items:[{alert_id:'o',pond_name:'35号塘',title:'缺氧',severity:'CRITICAL'}],available:true,message:'',hasMore:false}} onDetails={open}/>)
  const main=screen.getByRole('region',{name:'本塘预警摘要'})
  expect([...main.querySelectorAll('.command-alert-item h3')].map(item=>item.textContent)).toEqual(['34号塘 · 预警新严重','34号塘 · 预警旧严重'])
+ // 矮屏标题收成一行时，全文仍可悬停查看
+ expect(main.querySelector('.command-alert-item h3')).toHaveAttribute('title','34号塘 · 预警新严重')
  fireEvent.click(screen.getByRole('button',{name:'还有 2 条本塘预警，查看全部预警与处置'}))
  expect(open).toHaveBeenCalledOnce()
  expect(screen.getByRole('region',{name:'其他授权塘紧急摘要'})).toHaveTextContent('35号塘')
