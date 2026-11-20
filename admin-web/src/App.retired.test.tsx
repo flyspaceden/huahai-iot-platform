@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync, readdirSync } from 'node:fs'
-import { adminNavGroups, initialAdminPage } from './AdminSidebar'
+import { adminNavGroups, initialAdminPage, retiredAdminPage } from './AdminSidebar'
 
 // 整页测试需要演示模式（npm test 设置 VITE_ADMIN_MODE=demo）；未设置时 App 模块按设计拒绝加载，只跑不需要 App 的导航断言。
 const withApp = describe.skipIf(!import.meta.env.VITE_ADMIN_MODE)
@@ -61,8 +61,11 @@ it('源码里没有任何指向下线页面的链接或跳转', () => {
   expect(files.filter(file => retiredLink.test(readFileSync(file, 'utf8')))).toEqual([])
 })
 
-it.each(retired)('直接访问下线页面 %s 回到运营总览', page => {
+it.each(retired)('直接访问下线页面 %s 落在运营总览并识别为已下线', (page, label) => {
   expect(initialAdminPage(`?workspace=${page}`)).toBe('overview')
+  expect(retiredAdminPage(`?workspace=${page}`)).toBe(label)
+  expect(retiredAdminPage('?workspace=ponds')).toBeNull()
+  expect(retiredAdminPage('?workspace=toString')).toBeNull()
 })
 
 withApp('整页（演示模式）', () => {
@@ -76,12 +79,28 @@ withApp('整页（演示模式）', () => {
     for (const [, label] of retired) expect(within(nav).queryByRole('button', { name: label })).not.toBeInTheDocument()
   })
 
-  it.each(retired)('带着下线页面地址 %s 登录后显示运营总览', async page => {
+  it.each(retired)('带着下线页面地址 %s 登录后提示“该功能已下线”，按钮去塘总览', async (page, label) => {
     window.history.replaceState(null, '', `/?workspace=${page}`)
     const App = await loadApp()
     render(<App />)
     await signIn()
+    const notice = await screen.findByRole('region', { name: '该功能已下线' })
+    expect(within(notice).getByRole('heading', { name: '该功能已下线' })).toBeInTheDocument()
+    expect(notice).toHaveTextContent(`“${label}”已下线`)
+    expect(screen.queryByRole('heading', { name: '运营总览' })).not.toBeInTheDocument()
+    fireEvent.click(within(notice).getByRole('button', { name: '前往塘总览' }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('workspace')).toBe('ponds'))
+    expect(screen.queryByRole('region', { name: '该功能已下线' })).not.toBeInTheDocument()
+  })
+
+  it('下线提示里点侧栏“运营总览”后显示运营总览', async () => {
+    window.history.replaceState(null, '', '/?workspace=feeding')
+    const App = await loadApp()
+    render(<App />)
+    await signIn()
+    await screen.findByRole('region', { name: '该功能已下线' })
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '运营总览' }))
     expect(await screen.findByRole('heading', { name: '运营总览' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '运营总览' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('region', { name: '该功能已下线' })).not.toBeInTheDocument()
   })
 })

@@ -37,6 +37,15 @@ export function adminPageAllowed(page: AdminPage, access?: FunctionAccess) {
   return farmSidePages.includes(page) ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
 }
 
+/** 已下线的“旧版功能（待下线）”页面：旧地址打开时显示“该功能已下线”，引导到塘总览。数据库里的数据不动。 */
+export const retiredAdminPages: Readonly<Record<string, string>> = { batches: '生产批次', feeding: '投喂计划', aquaculture: '水体观测与历史', aquacultureReal: '补充配置草稿' }
+
+/** 地址里的 workspace 是已下线页面时返回它的名称，否则 null。 */
+export function retiredAdminPage(search: string): string | null {
+  const requested = new URLSearchParams(search).get('workspace')
+  return requested && Object.prototype.hasOwnProperty.call(retiredAdminPages, requested) ? retiredAdminPages[requested] : null
+}
+
 export function initialAdminPage(search: string): AdminPage {
   const requested = new URLSearchParams(search).get('workspace')
   return adminNavGroups.flatMap(group => group.entries).find(([key]) => key === requested)?.[0] ?? 'overview'
