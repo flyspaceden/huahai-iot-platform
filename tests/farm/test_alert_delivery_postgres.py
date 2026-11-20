@@ -486,7 +486,7 @@ def test_send_test_reports_each_channel(database, tmp_path):  # noqa: F811
         "miniapp": {"configured": True, "available": False, "remaining": 0},
         "oa": {"configured": False, "bound": False},
         "sms": {"configured": True, "phone_verified": False},
-        "wechat_oa": {"enabled": False, "bound": False, "subscribed": None},  # 服务号绑定默认关闭
+        "wechat_oa": {"enabled": False, "bound": False, "subscribed": None, "unbound_by_admin_at": None},  # 服务号绑定默认关闭
     }
     body = command()
     sent = client.post(ORG_PATH + "/alert-test", json=body)

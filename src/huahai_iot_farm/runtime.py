@@ -285,6 +285,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_defaults", "farm.alert_items", "farm.alert_recipients", "farm.alerts",
             "farm.alert_logs", "farm.alert_deliveries", "farm.alert_channel_bindings",
             "farm.alert_evaluation_state", "farm.alert_test_sends", "farm.alert_evaluator_heartbeat",
+            # 迁移 next/008：服务号“被管理员解除”提示
+            "farm.alert_channel_unbinds",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "

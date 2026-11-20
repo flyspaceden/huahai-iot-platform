@@ -295,8 +295,16 @@ def _taken_by_other(tx, openid):
     )
 
 
+def _clear_unbind_notice(tx):
+    tx.execute(
+        "DELETE FROM farm.alert_channel_unbinds WHERE organization_id=%s AND user_id=%s AND channel='WECHAT_OA'",
+        (tx.org, tx.actor),
+    )
+
+
 def _write(tx, openid, app_id, subscribed):
-    """写本人在本公司的绑定；本人重新绑定（换微信或同一微信）直接覆盖自己的行。"""
+    """写本人在本公司的绑定；本人重新绑定（换微信或同一微信）直接覆盖自己的行，并清掉“被管理员解除”提示。"""
+    _clear_unbind_notice(tx)
     tx.execute(
         """INSERT INTO farm.alert_channel_bindings(organization_id,user_id,channel,external_id,appid,subscribed,
  checked_at,bound_at) VALUES(%s,%s,'WECHAT_OA',%s,%s,%s,clock_timestamp(),clock_timestamp())
@@ -307,6 +315,7 @@ def _write(tx, openid, app_id, subscribed):
 
 
 def _remove(tx):
+    _clear_unbind_notice(tx)  # 自己解绑后不再提示“被管理员解除”
     tx.execute(
         "DELETE FROM farm.alert_channel_bindings WHERE organization_id=%s AND user_id=%s AND channel='WECHAT_OA'",
         (tx.org, tx.actor),
@@ -325,6 +334,14 @@ def admin_unbind(tx, user_id, body):
             " AND channel='WECHAT_OA' RETURNING user_id",
             (tx.org, user_id),
         )
+        if removed:
+            # 让本人在小程序看到“已被管理员解除（时间）”；本人重新绑定或自行解绑时清掉（U1）
+            tx.execute(
+                """INSERT INTO farm.alert_channel_unbinds(organization_id,user_id,channel,unbound_at,unbound_by)
+ VALUES(%s,%s,'WECHAT_OA',clock_timestamp(),%s) ON CONFLICT (organization_id,user_id,channel)
+ DO UPDATE SET unbound_at=excluded.unbound_at,unbound_by=excluded.unbound_by""",
+                (tx.org, user_id, tx.actor),
+            )
         log.info("服务号绑定由管理者解除 organization=%s user=%s removed=%s", tx.org, user_id, bool(removed))
         return {"user_id": str(user_id), "removed": bool(removed), "unbound_by": str(tx.actor)}
 
@@ -356,12 +373,23 @@ def _member(tx):
 def status(service, actor, org):
     """这家公司里本人的服务号状态 {enabled, bound, subscribed}。"""
     oa = service.oa_binding
-    row = service.run(actor, org, lambda tx: binding_here(tx, oa.app_id))
-    return {
-        "enabled": oa.enabled,
-        "bound": bool(row),
-        "subscribed": row["subscribed"] if row else None,
-    }
+
+    def read(tx):
+        row = binding_here(tx, oa.app_id)
+        notice = None if row else tx.one(
+            "SELECT unbound_at FROM farm.alert_channel_unbinds WHERE organization_id=%s AND user_id=%s"
+            " AND channel='WECHAT_OA'",
+            (tx.org, tx.actor),
+        )
+        return {
+            "enabled": oa.enabled,
+            "bound": bool(row),
+            "subscribed": row["subscribed"] if row else None,
+            # 被管理员解除的时间（本人未重新绑定时才有）；ISO 8601 字符串
+            "unbound_by_admin_at": notice["unbound_at"].isoformat() if notice else None,
+        }
+
+    return service.run(actor, org, read)
 
 
 def unbind(service, actor, org):
@@ -452,6 +480,13 @@ def complete(service, token, code, cookie=None):
         return "NOT_SUBSCRIBED" if subscribed is False else "BOUND"
 
     return service.run(actor, org, write)
+
+
+def cookie_name(oa, token):
+    """确认 Cookie 的名字：__Host- 前缀（Path=/、Secure、无 Domain）+ 由令牌派生的短标识；未开通或令牌不合格时为 None。"""
+    if not oa.enabled or len(str(token or "")) != 122:
+        return None
+    return "__Host-oa_bind_" + oa._mac("cookie-name", token)[:16]
 
 
 PAGES = {

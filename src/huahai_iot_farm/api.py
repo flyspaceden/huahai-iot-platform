@@ -1192,7 +1192,10 @@ RETURNING *""",
         actor = me_actor(request, organization_id, True)
         return result(request, {"wechat_oa": oa_binding.unbind(service, actor, organization_id)})
 
-    OA_COOKIE = "oa_bind_nonce"
+    def oa_cookie(token):
+        # __Host- 前缀：浏览器只接受 Path=/、Secure、不带 Domain 的这个名字，兄弟子域写不进来（F-M5）；
+        # 名字按令牌区分，同时开两家公司的绑定链接互不覆盖（F-M4）。
+        return oa_binding.cookie_name(service.oa_binding, token)
     OA_PAGE_HEADERS = {
         "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
@@ -1221,33 +1224,34 @@ RETURNING *""",
         if outcome != "CONFIRM":
             return oa_page(outcome)
         cookie_options = {
-            "max_age": oa_binding.TOKEN_TTL_SECONDS, "path": PREFIX + "/oa/",
+            "max_age": oa_binding.TOKEN_TTL_SECONDS, "path": "/",
             "secure": True, "httponly": True, "samesite": "lax",
         }
-        if confirm != "1" or not oa.nonce_matches(token, nonce, request.cookies.get(OA_COOKIE)):
+        if confirm != "1" or not oa.nonce_matches(token, nonce, request.cookies.get(oa_cookie(token))):
             # 第一次打开（或确认参数与这个浏览器的 Cookie 对不上）：只显示确认页并换一个新的一次性值，
             # 绝不直接跳授权（N1）。
             fresh, cookie = oa.new_nonce(token)
             href = PREFIX + "/oa/bind?" + urlencode({"token": token, "confirm": "1", "nonce": fresh})
             response = HTMLResponse(oa_binding.confirm_page(detail, href), headers=OA_PAGE_HEADERS)
-            response.set_cookie(OA_COOKIE, cookie, **cookie_options)
+            response.set_cookie(oa_cookie(token), cookie, **cookie_options)
             return response
         target = oa.authorize_url(oa.origin() + PREFIX + "/oa/callback", token)
         response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store",
                                                                       "Referrer-Policy": "no-referrer"})
-        response.set_cookie(OA_COOKIE, oa.confirmed_cookie(token), **cookie_options)  # 回调只认“已确认”
+        response.set_cookie(oa_cookie(token), oa.confirmed_cookie(token), **cookie_options)  # 回调只认“已确认”
         return response
 
     @router.get("/oa/callback")
     def oa_callback(request: Request, code: str = "", state: str = ""):
         try:
-            outcome = oa_binding.complete(service, state, code, request.cookies.get(OA_COOKIE))
+            outcome = oa_binding.complete(service, state, code, request.cookies.get(oa_cookie(state) or ""))
         except Exception as error:  # noqa: BLE001 —— 结果页兜底，不把内部错误给微信页面
             log.warning("服务号绑定回调失败（%s）", type(error).__name__)
             outcome = "FAILED"
         response = oa_page(outcome)
         if outcome in {"BOUND", "NOT_SUBSCRIBED", "EXPIRED"}:
-            response.delete_cookie(OA_COOKIE, path=PREFIX + "/oa/", secure=True, httponly=True, samesite="lax")
+            if oa_cookie(state):
+                response.delete_cookie(oa_cookie(state), path="/", secure=True, httponly=True, samesite="lax")
         return response
 
     @router.get(ORG_PATH + "/device-board")
