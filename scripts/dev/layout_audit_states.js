@@ -88,24 +88,39 @@
 
   /** 后台外壳：手机宽度打开导航抽屉，桌面宽度切换侧栏固定/收起。 */
   async function shell(out) {
-    // 折叠的“运维工具”组：展开后每项带一行说明，也要审计
-    const openTools = async label => {
-      const tools = [...document.querySelectorAll('.admin-nav-group-toggle')].find(visibleEl)
-      if (tools && tools.getAttribute('aria-expanded') === 'false') { tools.click(); await sleep(300); out.push(audit(label)) }
+    // 分层侧栏：把收起的一级分组与三级（运维工具、高级）全部展开后审计
+    const expandAll = async label => {
+      const heads = [...document.querySelectorAll('.admin-nav-group-head[aria-expanded="false"], .admin-nav-sub-head[aria-expanded="false"]')].filter(visibleEl)
+      if (!heads.length) return
+      for (const head of heads) head.click()
+      await sleep(300); out.push(audit(label))
+    }
+    // 窄栏：点一级图标弹出该组页面（选有三级的“设备”），审计后按 Esc 关闭
+    const flyout = async label => {
+      const icons = [...document.querySelectorAll('.admin-nav-rail-icon')].filter(visibleEl)
+      const icon = icons.find(b => b.getAttribute('title') === '设备') || icons[0]
+      if (!icon) return
+      icon.click(); await sleep(400); out.push(audit(label))
+      const open = document.querySelector('.admin-nav-flyout')
+      if (open) { open.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(200) }
     }
     const trigger = document.querySelector('.admin-nav-mobile-trigger')
     if (trigger && getComputedStyle(trigger).display !== 'none') {
       trigger.click(); await sleep(400); out.push(audit('手机导航打开'))
-      await openTools('手机导航：运维工具展开')
+      await expandAll('手机导航：全部分组展开')
       document.querySelector('.admin-nav-scrim')?.click(); await sleep(300)
       return
     }
     const toggle = document.querySelector('.admin-nav-toggle')
     if (toggle && getComputedStyle(toggle).display !== 'none') {
+      await expandAll('侧栏：全部分组展开')
       toggle.click(); await sleep(400); out.push(audit('侧栏切换1'))
-      await openTools('侧栏：运维工具展开')
+      await flyout('窄栏弹出：设备')
       toggle.click(); await sleep(400); out.push(audit('侧栏切换2'))
+      return
     }
+    // ≤1100：始终窄栏
+    await flyout('窄栏弹出：设备')
   }
 
   /** 在弹层里审计，并把其中的页签也逐个点开。 */
