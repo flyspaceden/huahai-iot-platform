@@ -391,6 +391,8 @@ it('sidebar shows alerts badge', () => {
   const entry = screen.getByRole('button', { name: '预警列表（3 条进行中）' })
   expect(within(entry).getByText('3')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '提醒设置' })).toBeInTheDocument()
+  // “系统安全事件”在默认收起的“系统”组里
+  fireEvent.click(screen.getByRole('button', { name: '系统' }))
   expect(screen.getByRole('button', { name: '系统安全事件' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '安全告警' })).not.toBeInTheDocument()
   fireEvent.click(entry)

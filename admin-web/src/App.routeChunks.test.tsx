@@ -3,6 +3,10 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
+// 分层侧栏里部分分组与三级（运维工具、高级）默认收起：要点组内页面先全部展开
+const openTools = () => { for (const head of [...document.querySelectorAll<HTMLElement>('.admin-nav-group-head[aria-expanded="false"], .admin-nav-sub-head[aria-expanded="false"]')]) fireEvent.click(head) }
+
+
 function deferred<T>() { let resolve!: (value:T)=>void, reject!: (reason:Error)=>void; const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no}); return {promise,resolve,reject} }
 const user: AuthenticatedUser={displayName:'路由测试账号',roles:['PLATFORM_SUPER_ADMIN'],functionAccess:{surface_mode:'BACKEND_AND_SCREEN',effective_permissions:['surface.backend.access','surface.screen.access']}}
 const snapshot: AdminSnapshot={organizations:[],stations:[{id:'10000000-0000-4000-8000-000000000001',organizationId:'20000000-0000-4000-8000-000000000001',code:'S-1',name:'路由基地',organization:'组织',status:'ACTIVE',source:'DEVICE',freshness:'刚刚',gatewayCount:1,sensorCount:1}],gateways:[],sensors:[],approvals:[],advice:[],feedingPlans:[],audit:[],identityUsers:[],batches:[],inspections:[],telemetry:[],ingressMessages:[],securityAlerts:[],telemetryCorrections:[],protocolMetrics:[],protocolChanges:[],systemHealth:[],adminJobs:[],recoveryIntegrations:[],moduleAvailability:{gateways:true,sensors:true,approvals:true,advice:true,feeding:true,audit:true,identity:true,batches:true,inspections:true,telemetry:true,ingress:true,security:true,corrections:true,protocol:true,health:true,recovery:true}}
@@ -57,7 +61,7 @@ describe('路由代码按需读取',()=>{
  it('切换时保留导航，迟到的旧路由不会覆盖当前页面',async()=>{
   window.history.replaceState(null,'','/?workspace=identity');await mount();await signedIn()
   expect(await screen.findByText('正在加载页面…')).toBeVisible()
-  fireEvent.click(screen.getByRole('button',{name:'系统健康'}))
+  openTools(); fireEvent.click(screen.getByRole('button',{name:'系统健康'}))
   expect(await screen.findByRole('heading',{name:'系统健康'})).toBeVisible()
   await act(async()=>userCode.resolve());expect(screen.queryByRole('heading',{name:'用户路由'})).not.toBeInTheDocument()
  })

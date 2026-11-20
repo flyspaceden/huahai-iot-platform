@@ -3,8 +3,8 @@ import type { AdminSnapshot } from './types'
 import App from './App'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// 技术页收在默认折叠的“运维工具”组里：要点它们先展开（组不存在时说明没有任何技术页权限）
-const openTools = () => { const toggle = screen.queryByRole('button', { name: '运维工具' }); if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle) }
+// 分层侧栏里部分分组与三级（运维工具、高级）默认收起：要点组内页面先全部展开（组不存在时说明没有相应权限）
+const openTools = () => { for (const head of [...document.querySelectorAll<HTMLElement>('.admin-nav-group-head[aria-expanded="false"], .admin-nav-sub-head[aria-expanded="false"]')]) fireEvent.click(head) }
 
 
 const { adminApi } = vi.hoisted(() => ({
@@ -127,7 +127,7 @@ describe('旧版档案按需读取', () => {
     expect(screen.getByText('正在读取旧版档案…')).toBeVisible()
     await act(async () => pending[2].resolve([{ sensor_id: 'new', sensor_code: 'fresh-legacy', version: 2 }]))
     expect(await screen.findByText('fresh-legacy')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: '系统健康' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '系统健康' }))
     await screen.findByRole('heading', { name: '系统健康' })
     openTools(); fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     await screen.findByRole('tab', { name: '当前探头' })

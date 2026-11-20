@@ -1,29 +1,41 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { focusables } from './design/overlay'
+import { cx } from './design/cx'
 import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
 export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
-export const adminNavGroups: Array<{ group: string; entries: Array<[AdminPage, string]>; collapsible?: boolean }> = [
-  { group: '运营', entries: [['overview', '运营总览']] },
-  { group: '预警', entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
-  { group: '组织与权限', entries: [['people', '人员'], ['organizations', '公司管理'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']] },
-  { group: '基地设备', entries: [['devices', '设备中心'], ['add-box', '加盒子'], ['add-probe', '加探头'], ['stations', '基地']] },
-  // 技术页：默认收起，按实际使用先后排；日常安装走“安装设备”，这里给运维处理特殊情况
-  { group: '运维工具', collapsible: true, entries: [['gateway-onboarding', '新增网关接入'], ['sensor-templates', '接入新传感器'], ['gateways', '网关'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['mqtt', 'MQTT 接入'], ['gateway-apps', '采集程序升级']] },
-  { group: '生产管理', entries: [['ponds', '塘总览'], ['farm', '更多农事功能']] },
-  { group: '生产质量', entries: [['inspections', '检测档案'], ['approvals', '待审批']] },
-  { group: 'AI 与控制', entries: [['advice', '建议审核']] },
-  { group: '数据治理', entries: [['telemetry', '实时与历史遥测'], ['ingress', '接入消息与拒绝'], ['corrections', '遥测更正申请'], ['protocol', '协议指标与变更']] },
-  { group: '系统', entries: [['security', '系统安全事件'], ['health', '系统健康'], ['recovery', '备份恢复与外部对接'], ['audit', '系统审计']] },
+export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 'people' | 'system'
+/**
+ * 一级分组 → 二级页面 → 少数三级折叠（sub）。entries 按显示顺序列出组内全部页面（含三级），
+ * sub.pages 标出哪些页面收在三级里。页面 key 与旧地址不变。
+ */
+export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]>; sub?: { group: string; pages: readonly AdminPage[] }; defaultOpen?: boolean }
+export const adminNavGroups: AdminNavGroup[] = [
+  { group: '首页', icon: 'home', defaultOpen: true, entries: [['overview', '运营总览']] },
+  { group: '养殖生产', icon: 'farm', defaultOpen: true, entries: [['ponds', '塘总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
+  { group: '预警', icon: 'bell', defaultOpen: true, entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
+  {
+    group: '设备', icon: 'device', defaultOpen: true,
+    entries: [['devices', '设备中心'], ['add-box', '加盒子'], ['add-probe', '加探头'], ['stations', '基地'],
+      ['gateways', '网关'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['mqtt', 'MQTT 接入'], ['gateway-apps', '采集程序升级'], ['gateway-onboarding', '新增网关接入'], ['sensor-templates', '接入新传感器']],
+    // 技术页：默认收起，按实际使用先后排；日常装设备走“加盒子”“加探头”
+    sub: { group: '运维工具', pages: ['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'] },
+  },
+  { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
+  { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
+  { group: '人员与公司', icon: 'people', entries: [['people', '人员'], ['organizations', '公司管理'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']], sub: { group: '高级', pages: ['permissions', 'identity'] } },
+  { group: '系统', icon: 'system', entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接']] },
 ]
+/** 已被“加盒子”“加探头”取代、只给运维处理特殊情况的旧接入页：菜单上标“旧版”（页面名称不变）。 */
+export const legacyNavPages: readonly AdminPage[] = ['gateway-onboarding', 'sensor-templates']
 
 /** 运维工具每一项“什么时候用”（菜单里的一行小字）。 */
 export const adminNavHints: Partial<Record<AdminPage, string>> = {
-  'gateway-onboarding': '向导处理不了的盒子接入（看页面底部的技术接入）',
-  'sensor-templates': '维护探头型号模板、批量核对接入记录时用',
+  'gateway-onboarding': '加盒子处理不了的盒子接入（已有身份、重开同一台）',
+  'sensor-templates': '维护探头型号模板、核对接入记录时用',
   gateways: '查看或修改盒子档案、停用盒子时用',
   sensors: '查看探头清单、地址和状态时用',
   'sensor-config': '改采集间隔、地址或停用探头时用，新装不用',
@@ -76,15 +88,6 @@ export function adminPageHref(page: AdminPage, stationId?: string, unitId?: stri
 }
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
-const shortLabels: Record<AdminPage, string> = {
-  overview: '总览', people: '人员', permissions: '高级', identity: '账号', organizations: '公司', stations: '基地',
-  gateways: '网关', 'gateway-onboarding': '新增', 'add-box': '加盒', 'add-probe': '加探', mqtt: 'MQTT', sensors: '探头', 'sensor-config': '采集',
-  'sensor-templates': '接入', 'gateway-apps': '升级', ponds: '塘', devices: '设备', farm: '农事', inspections: '检测',
-  approvals: '审批', advice: '建议',
-  telemetry: '遥测', ingress: '消息', corrections: '更正', protocol: '协议', security: '安全',
-  alerts: '预警', 'alert-settings': '提醒',
-  health: '健康', recovery: '恢复', audit: '审计',
-}
 // 窄屏（≤1100）不采用“固定展开”偏好：只保留窄栏 + 临时展开，避免固定的侧栏长期盖住正文。
 const compactQuery = '(max-width: 1100px)'
 function subscribeCompact(notify: () => void) {
@@ -95,40 +98,73 @@ function subscribeCompact(notify: () => void) {
   return () => { window.removeEventListener('resize', notify); list?.removeEventListener?.('change', notify) }
 }
 const compactNow = () => typeof window.matchMedia === 'function' && window.matchMedia(compactQuery).matches
+/** 桌面宽度默认展开（分层菜单一眼能看到层次）；用户点“收起导航”后记住窄栏。 */
 function storedPinned() {
-  try { return window.localStorage.getItem(pinnedKey) === 'true' } catch { return false }
+  try { return window.localStorage.getItem(pinnedKey) !== 'false' } catch { return true }
 }
+// 一级 / 三级分组的展开状态：用户点过的记在本机（同一浏览器内所有账号共用这一份偏好）
+const groupsKey = 'huahai.admin.navigation.groups.v1'
+type OpenState = Record<string, boolean>
+function storedGroups(): OpenState {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(groupsKey) ?? '{}')
+    return value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'boolean')) as OpenState : {}
+  } catch { return {} }
+}
+function saveGroups(value: OpenState) {
+  try { window.localStorage.setItem(groupsKey, JSON.stringify(value)) } catch { /* 记不住只是下次按默认展开 */ }
+}
+const subKey = (group: AdminNavGroup) => `${group.group}/${group.sub?.group}`
 
 /** 菜单角标：例如 alerts = 进行中（无人认领）的预警数；0 或未知时不显示。 */
 export type AdminNavBadges = Partial<Record<AdminPage, number | null>>
 const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
 
-/** companyAccess：公司级页面（农事页面与人员高级设置）入口按所选公司的权限显示，不受当前基地影响；不传时与其他入口同用 PermissionContext。 */
+/** 一级分组的线性图标（同一套 24×24 描边，不用 emoji）。 */
+const iconPaths: Record<NavIcon, string> = {
+  home: 'M4 11 12 4l8 7M6 9.5V20h4.5v-5h3v5H18V9.5',
+  farm: 'M3 17c3-2 6-2 9 0s6 2 9 0M3 12c3-2 6-2 9 0s6 2 9 0M12 3v5M9 5l3 3 3-3',
+  bell: 'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16ZM10 20.5a2 2 0 0 0 4 0',
+  device: 'M7 7h10v10H7zM9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4',
+  review: 'M8 4h8l1 2h2v15H5V6h2l1-2ZM8.5 13l2.5 2.5 4.5-5',
+  data: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6',
+  people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.5-3.5 3-5.5 6-5.5s5.5 2 6 5.5M16 11a3 3 0 1 0 0-6M18 14.5c1.7.6 2.8 2.5 3 5.5',
+  system: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19.4 13.5a7.5 7.5 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4-2-1.6Z',
+}
+function NavIconSvg({ icon }: { icon: NavIcon }) {
+  return <svg className="admin-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={iconPaths[icon]} /></svg>
+}
+const Chevron = ({ open }: { open: boolean }) => <svg className="admin-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} /></svg>
+
+/**
+ * 侧栏导航：一级分组（图标 + 可折叠）→ 二级页面 → 少数三级折叠（运维工具、高级）。
+ * 桌面默认展开；“收起导航”后为窄栏，只显示一级图标，点击或悬停弹出该组页面列表（键盘可达，Esc 关闭）。
+ * ≤1100 始终窄栏；≤640 为抽屉。companyAccess：公司级页面（农事页面与人员高级设置）入口按所选公司的权限显示。
+ */
 export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess }: { companyAccess?: FunctionAccess; page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
   const access = useContext(PermissionContext)
-  const [storedPin, setPinned] = useState(storedPinned), [hovered, setHovered] = useState(false)
+  const [storedPin, setPinned] = useState(storedPinned)
   const compact = useSyncExternalStore(subscribeCompact, compactNow, () => false)
   const pinned = storedPin && !compact
-  const [focusPreview, setFocusPreview] = useState(false), [suppressed, setSuppressed] = useState(false)
-  const pointerFocus = useRef(false), toggle = useRef<HTMLButtonElement>(null), navId = useId()
+  const toggle = useRef<HTMLButtonElement>(null), navId = useId()
   // 手机（≤640）上导航是抽屉：由页面左上角的“菜单”按钮打开，选中页面、点遮罩或按 Esc 关闭。
   const [mobileOpen, setMobileOpen] = useState(false)
   const mobileTrigger = useRef<HTMLButtonElement>(null), asideRef = useRef<HTMLElement>(null)
-  const expanded = pinned || mobileOpen || !suppressed && (hovered || focusPreview)
-  const state = pinned ? 'pinned' : suppressed ? 'suppressed' : expanded ? 'preview' : 'collapsed'
+  const expanded = pinned || mobileOpen
+  const state = pinned ? 'pinned' : mobileOpen ? 'drawer' : 'collapsed'
+  // 窄栏弹出：哪一组的页面列表正弹出（null = 都没弹出）
+  const [flyout, setFlyout] = useState<string | null>(null)
+  const flyoutTimer = useRef(0)
+  const iconRefs = useRef(new Map<string, HTMLButtonElement>())
+  const [opened, setOpened] = useState<OpenState>(storedGroups)
   const persist = (next: boolean) => {
     setPinned(next)
     try { window.localStorage.setItem(pinnedKey, String(next)) } catch { /* 本页仍可使用，不改变其他本机资料。 */ }
   }
-  const collapsePreview = () => {
-    pointerFocus.current = true
-    setHovered(false); setFocusPreview(false); setSuppressed(true)
-  }
   useEffect(() => {
     const synchronize = (event: StorageEvent) => {
-      if (event.key !== pinnedKey && event.key !== null) return
-      setPinned(event.newValue === 'true')
-      if (event.newValue !== 'true') collapsePreview()
+      if (event.key === pinnedKey || event.key === null) setPinned(event.newValue !== 'false')
+      if (event.key === groupsKey) setOpened(storedGroups())
     }
     window.addEventListener('storage', synchronize)
     return () => window.removeEventListener('storage', synchronize)
@@ -145,27 +181,82 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [mobileOpen])
+  // 离开窄栏（固定展开或打开抽屉）时收掉弹出
+  useEffect(() => { if (expanded) setFlyout(null) }, [expanded])
   const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, companyAccess && (farmSidePages.includes(key) || key === 'permissions') ? companyAccess : access)) })).filter(group => group.entries.length) : []
-  // 可折叠的组（运维工具）默认收起；当前页面在组里时自动展开
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
-  const groupOpen = (group: { group: string; entries: Array<[AdminPage, string]> }) => openGroups[group.group] ?? group.entries.some(([key]) => key === page)
-  // 进到组里的页面后保持展开（离开到别的页面也不自动收起），用户自己点标题才收起
+  const current = groups.find(group => group.entries.some(([key]) => key === page))
+  // 当前页所在分组（含三级）展开并记住；其余按用户记过的，否则按默认
   useEffect(() => {
-    const group = adminNavGroups.find(item => item.collapsible && item.entries.some(([key]) => key === page))
-    if (group) setOpenGroups(current => (current[group.group] === undefined ? { ...current, [group.group]: true } : current))
+    const group = adminNavGroups.find(item => item.entries.some(([key]) => key === page))
+    if (!group) return
+    setOpened(prior => {
+      const next = { ...prior, [group.group]: true, ...(group.sub?.pages.includes(page) ? { [subKey(group)]: true } : {}) }
+      if (Object.keys(next).every(key => prior[key] === next[key])) return prior
+      saveGroups(next)
+      return next
+    })
   }, [page])
+  const isOpen = (group: AdminNavGroup) => opened[group.group] ?? Boolean(group.defaultOpen)
+  const subOpen = (group: AdminNavGroup) => opened[subKey(group)] ?? false
+  const setOpen = (key: string, value: boolean) => setOpened(prior => { const next = { ...prior, [key]: value }; saveGroups(next); return next })
+  const badgeSum = (pages: ReadonlyArray<[AdminPage, string]>) => pages.reduce((sum, [key]) => sum + (badges?.[key] ?? 0), 0)
+
+  const openFlyout = (name: string, focusFirst = false) => {
+    window.clearTimeout(flyoutTimer.current)
+    setFlyout(name)
+    if (focusFirst) requestAnimationFrame(() => document.getElementById(`${navId}-flyout`)?.querySelector<HTMLElement>('a, button')?.focus())
+  }
+  const closeFlyout = (returnFocus = false) => {
+    window.clearTimeout(flyoutTimer.current)
+    const name = flyout
+    setFlyout(null)
+    if (returnFocus && name) iconRefs.current.get(name)?.focus()
+  }
+  const leaveSoon = () => { window.clearTimeout(flyoutTimer.current); flyoutTimer.current = window.setTimeout(() => setFlyout(null), 200) }
+  useEffect(() => () => window.clearTimeout(flyoutTimer.current), [])
+
+  const entry = (key: AdminPage, label: string, inSub: boolean, afterSelect?: () => void) => {
+    const badge = badges?.[key]
+    const named = badge ? `${label}（${badge} 条进行中）` : label
+    const hint = inSub ? adminNavHints[key] : undefined
+    const legacy = legacyNavPages.includes(key)
+    const content = <><span className="admin-nav-label">{label}{legacy && <span className="admin-nav-tag">旧版</span>}{hint && <span className="admin-nav-hint">{hint}</span>}</span>{badge ? <span className="admin-nav-badge" aria-hidden="true">{badgeText(badge)}</span> : null}</>
+    const className = cx('admin-nav-entry', inSub && 'admin-nav-entry--sub', page === key && 'active')
+    return onSelect
+      ? <button type="button" className={className} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => { if (mobileOpen) closeMobile(false); afterSelect?.(); onSelect(key) }}>{content}</button>
+      : <a className={className} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key} onClick={() => { setMobileOpen(false); afterSelect?.() }}>{content}</a>
+  }
+  /** 组内页面（二级 + 三级折叠）；弹出列表里三级直接平铺在小标题下。 */
+  const pages = (group: typeof groups[number], inFlyout: boolean) => {
+    const subPages = group.entries.filter(([key]) => group.sub?.pages.includes(key))
+    const direct = group.entries.filter(([key]) => !group.sub?.pages.includes(key))
+    const after = inFlyout ? () => closeFlyout() : undefined
+    const screens = group.icon === 'home' && operationAllowed(access, '/screens')
+      ? <a className="admin-nav-entry admin-nav-entry--external" href="/screens" aria-label="基地大屏目录" title="基地大屏目录（大屏页面）"><span className="admin-nav-label">基地大屏</span><svg className="admin-nav-external" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></a> : null
+    const subId = `${navId}-${group.group}-${group.sub?.group}${inFlyout ? '-flyout' : ''}`
+    const open = inFlyout || subOpen(group)
+    const subBadge = badgeSum(subPages)
+    return <>
+      {direct.map(([key, label]) => entry(key, label, false, after))}
+      {screens}
+      {group.sub && subPages.length > 0 && <div className="admin-nav-sub" data-open={open}>
+        {inFlyout
+          ? <p className="admin-nav-sub-title">{group.sub.group}</p>
+          : <button type="button" className={cx('admin-nav-sub-head', subPages.some(([key]) => key === page) && 'has-current')} aria-expanded={open} aria-controls={subId} title={group.sub.group}
+            aria-label={!open && subBadge ? `${group.sub.group}（${subBadge} 条进行中）` : group.sub.group} onClick={() => setOpen(subKey(group), !open)}>
+            <span className="admin-nav-label">{group.sub.group}</span>{!open && subBadge > 0 && <span className="admin-nav-dot" aria-hidden="true" />}<Chevron open={open} /></button>}
+        <div id={subId} className="admin-nav-sub-list" hidden={!open}>{subPages.map(([key, label]) => entry(key, label, true, after))}</div>
+      </div>}
+    </>
+  }
+
   return <><button type="button" ref={mobileTrigger} className="admin-nav-mobile-trigger" aria-label="打开导航菜单" title="打开导航菜单" aria-expanded={mobileOpen} aria-controls={navId} onClick={() => setMobileOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
     </button>
     {mobileOpen && <div className="admin-nav-scrim" aria-hidden="true" onClick={() => closeMobile(true)} />}
     <aside ref={asideRef} aria-label="管理导航" className="sidebar admin-sidebar" role={mobileOpen ? 'dialog' : undefined} aria-modal={mobileOpen || undefined} data-state={state} data-expanded={expanded} data-pinned={pinned} data-mobile-open={mobileOpen}
-    onPointerEnter={event => { if (event.pointerType !== 'touch') { setHovered(true); setSuppressed(false) } }}
-    onPointerLeave={() => { pointerFocus.current = false; setHovered(false); setSuppressed(false) }}
-    onPointerDownCapture={() => { pointerFocus.current = true; setFocusPreview(false) }}
-    onFocusCapture={() => { if (!pointerFocus.current) { setFocusPreview(true); setSuppressed(false) } }}
-    onBlurCapture={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) { setFocusPreview(false); pointerFocus.current = false } }}
     onKeyDownCapture={event => {
-      if (event.key === 'Tab') pointerFocus.current = false
+      if (event.key === 'Escape' && flyout) { event.preventDefault(); event.stopPropagation(); closeFlyout(true); return }
       if (event.key === 'Escape' && mobileOpen) {
         event.preventDefault(); event.stopPropagation(); closeMobile(true); return
       }
@@ -176,21 +267,41 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
         if (items.length && event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
         else if (items.length && !event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
       }
-      if (event.key === 'Escape' && !pinned && expanded) {
-        event.preventDefault(); event.stopPropagation(); collapsePreview(); toggle.current?.focus()
-      }
-    }}>
+    }}
+    onBlurCapture={event => { if (flyout && (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))) setFlyout(null) }}>
     <div className="admin-sidebar-head"><div className="brand"><span className="admin-nav-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" /><path d="M12 29c8-1 14-6 19-14 2 9-2 17-12 21M18 31c5-7 10-11 17-14" /></svg></span><div className="admin-nav-brand-copy"><b title="华海AI农业物联网">华海AI农业物联网</b><span>管理后台</span></div></div>
-      <button type="button" ref={toggle} className="admin-nav-toggle" aria-label={pinned ? '收起导航' : '固定展开导航'} title={pinned ? '收起导航' : '固定展开导航'} aria-expanded={expanded} aria-pressed={pinned} aria-controls={navId} onClick={() => { if (pinned) { persist(false); collapsePreview() } else { persist(true); setSuppressed(false) } }}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16" /><path d={pinned ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'} /></svg><span className="admin-nav-label">{pinned ? '收起导航' : '固定展开导航'}</span><span className="admin-nav-short" aria-hidden="true">{pinned ? '收起' : '展开'}</span>
+      <button type="button" ref={toggle} className="admin-nav-toggle" aria-label={pinned ? '收起导航' : '固定展开导航'} title={pinned ? '收起导航' : '固定展开导航'} aria-expanded={expanded} aria-pressed={pinned} aria-controls={navId} onClick={() => persist(!pinned)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16" /><path d={pinned ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'} /></svg><span className="admin-nav-label">{pinned ? '收起导航' : '固定展开导航'}</span>
       </button></div>
-    <nav id={navId} aria-label="主导航">{ready && operationAllowed(access, '/screens') && <a className="screen-directory-link" href="/screens" aria-label="基地大屏目录" title="基地大屏目录"><span className="admin-nav-short" aria-hidden="true">大屏</span><span className="admin-nav-label">基地大屏目录</span></a>}{groups.map(group => { const open = !group.collapsible || groupOpen(group), listId = navId + '-' + group.group; return <section key={group.group} data-collapsible={group.collapsible || undefined}>{group.collapsible
-      ? <button type="button" className="admin-nav-group-toggle" aria-expanded={open} aria-controls={listId} title={group.group} onClick={() => setOpenGroups(current => ({ ...current, [group.group]: !open }))}><span className="admin-nav-short" aria-hidden="true">运维</span><span className="admin-nav-label">{group.group}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} /></svg></button>
-      : <p title={group.group}>{group.group}</p>}<div id={listId} className="admin-nav-group" hidden={!open}>{group.entries.map(([key, label]) => {
-      const badge = badges?.[key]
-      const named = badge ? `${label}（${badge} 条进行中）` : label
-      const hint = group.collapsible ? adminNavHints[key] : undefined
-      const content = <><span className="admin-nav-short" aria-hidden="true">{shortLabels[key]}</span><span className="admin-nav-label">{label}{hint && <span className="admin-nav-hint">{hint}</span>}</span>{badge ? <span className="admin-nav-badge" aria-hidden="true">{badgeText(badge)}</span> : null}</>
-      return onSelect ? <button type="button" className={page === key ? 'active' : ''} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} key={key} onClick={event => { if (mobileOpen) closeMobile(false); else if (!pinned && event.detail > 0) collapsePreview(); onSelect(key) }}>{content}</button> : <a className={'admin-nav-entry' + (page === key ? ' active' : '')} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key} onClick={() => setMobileOpen(false)}>{content}</a>
-    })}</div></section> })}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside></>
+    <nav id={navId} aria-label="主导航">{groups.map(group => {
+      const sum = badgeSum(group.entries), active = current?.group === group.group
+      if (!expanded) {
+        // 窄栏：只显示一级图标；点击 / 悬停弹出该组页面列表
+        const showing = flyout === group.group
+        const label = sum ? `${group.group}（${sum} 条进行中）` : group.group
+        return <section key={group.group} className="admin-nav-rail-group" data-active={active || undefined}
+          onPointerEnter={event => { if (event.pointerType !== 'touch') openFlyout(group.group) }} onPointerLeave={event => { if (event.pointerType !== 'touch') leaveSoon() }}>
+          <button type="button" ref={node => { if (node) iconRefs.current.set(group.group, node); else iconRefs.current.delete(group.group) }} className={cx('admin-nav-rail-icon', active && 'has-current')}
+            aria-label={label} title={group.group} aria-haspopup="true" aria-expanded={showing} aria-controls={showing ? `${navId}-flyout` : undefined}
+            onClick={() => (showing ? closeFlyout() : openFlyout(group.group, true))}
+            onKeyDown={event => { if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); openFlyout(group.group, true) } }}>
+            <NavIconSvg icon={group.icon} />{sum > 0 && <span className="admin-nav-dot" aria-hidden="true" />}
+          </button>
+          {showing && <div id={`${navId}-flyout`} className="admin-nav-flyout" role="group" aria-label={group.group}
+            style={{ top: Math.max(8, Math.min((iconRefs.current.get(group.group)?.getBoundingClientRect().top ?? 8), (typeof window === 'undefined' ? 600 : window.innerHeight) - 320)) }}
+            onPointerEnter={() => window.clearTimeout(flyoutTimer.current)}>
+            <p className="admin-nav-flyout-title">{group.group}</p>
+            {pages(group, true)}
+          </div>}
+        </section>
+      }
+      const open = isOpen(group), listId = `${navId}-${group.group}`
+      return <section key={group.group} className="admin-nav-group" data-open={open} data-active={active || undefined}>
+        <button type="button" className={cx('admin-nav-group-head', active && 'has-current')} aria-expanded={open} aria-controls={listId} title={group.group}
+          aria-label={!open && sum ? `${group.group}（${sum} 条进行中）` : group.group} onClick={() => setOpen(group.group, !open)}>
+          <NavIconSvg icon={group.icon} /><span className="admin-nav-label">{group.group}</span>{!open && sum > 0 && <span className="admin-nav-dot" aria-hidden="true" />}<Chevron open={open} />
+        </button>
+        <div id={listId} className="admin-nav-group-list" hidden={!open}>{pages(group, false)}</div>
+      </section>
+    })}</nav><div className="sidebar-source">{footer ?? <span>在线管理模式</span>}</div></aside></>
 }

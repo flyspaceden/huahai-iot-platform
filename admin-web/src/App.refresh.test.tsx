@@ -5,8 +5,8 @@ import App from './App'
 import {FarmClient} from './api/farm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// 技术页收在默认折叠的“运维工具”组里：要点它们先展开（组不存在时说明没有任何技术页权限）
-const openTools = () => { const toggle = screen.queryByRole('button', { name: '运维工具' }); if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle) }
+// 分层侧栏里部分分组与三级（运维工具、高级）默认收起：要点组内页面先全部展开（组不存在时说明没有相应权限）
+const openTools = () => { for (const head of [...document.querySelectorAll<HTMLElement>('.admin-nav-group-head[aria-expanded="false"], .admin-nav-sub-head[aria-expanded="false"]')]) fireEvent.click(head) }
 
 
 const { adminApi } = vi.hoisted(() => ({
@@ -192,7 +192,7 @@ describe('API 快照刷新', () => {
     adminApi.login.mockResolvedValue({ mfaRequired: false, user })
     const view = render(<App />)
     await screen.findByRole('heading', { name: '检测档案' })
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     await screen.findByRole('heading', { name: '公司管理' })
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('organizations')
     expect(new URLSearchParams(window.location.search).get('station_id')).toBe('10000000-0000-4000-8000-000000000001')
@@ -214,7 +214,7 @@ describe('API 快照刷新', () => {
     adminApi.restoreSession.mockResolvedValue({ displayName: '导航账号', roles: ['PLATFORM_SUPER_ADMIN'] })
     render(<App />)
     await screen.findByRole('heading', { name: '检测档案' })
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     await screen.findByRole('heading', { name: '公司管理' })
     act(() => window.history.back())
     await screen.findByRole('heading', { name: '检测档案' })
@@ -229,7 +229,7 @@ describe('API 快照刷新', () => {
     const rows=Array.from({length:40},(_,index)=>({organization_id:'old-company-'+index,name:'新建流程测试公司',status:'ACTIVE',version:1}));let failSummary=false;const data=snapshot('开通基地')
     adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']});adminApi.getSnapshot.mockImplementation(async()=>({...data,organizations:rows.map(row=>({id:row.organization_id,name:row.name,status:row.status,version:row.version,source:'ADMIN_MANAGED'}))}));adminApi.read.mockImplementation(async(path:string)=>{if(!path.startsWith('/organizations?'))return {};if(failSummary)throw new Error('概况暂未读取');const q=new URL(path,'http://localhost').searchParams.get('q'),selected=q==='new-company'?rows.filter(row=>row.organization_id===q):rows.slice(0,30);return {items:selected.map(row=>({...row,management_summary:{permission_owners:[],active_member_count:0,station_count:0,public_join_enabled:false}})),has_more:false,next_cursor:null}})
     adminApi.mutate.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>{if(path==='/organizations'){const row={organization_id:'new-company',name:String(body.name),status:'INACTIVE',version:1};rows.push(row);return {...row}}if(path==='/organizations/new-company/transition'){const row=rows.find(row=>row.organization_id==='new-company')!;row.status='ACTIVE';row.version=2;failSummary=true;return {...row}}throw new Error('Unexpected route')})
-    render(<App/>);await signIn();fireEvent.click(screen.getByRole('button',{name:'公司管理'}));fireEvent.click(await screen.findByRole('button',{name:'新建公司'}));fireEvent.change(screen.getByRole('textbox',{name:'公司名称'}),{target:{value:'新建流程测试公司'}});fireEvent.click(screen.getByRole('button',{name:'创建公司'}));await waitFor(()=>expect(adminApi.read.mock.calls.some(call=>call[0].includes('q=new-company'))).toBe(true));await waitFor(()=>expect(screen.getAllByRole('button',{name:'新建流程测试公司'})).toHaveLength(1));let row=within(screen.getByRole('button',{name:'新建流程测试公司'}).closest('tr')!);expect(row.getByText('未启用')).toBeVisible();expect(row.getAllByRole('cell')[1]).toHaveTextContent('—');const activate=screen.getByRole('button',{name:'启用公司'});fireEvent.click(activate);const originalSubmit=row.getByRole('button',{name:'启用'});expect(originalSubmit).toBeVisible();expect(originalSubmit).toHaveFocus();expect(row.getByText('更多',{selector:'summary'}).closest('details')).toHaveAttribute('open');expect(adminApi.mutate.mock.calls.filter(call=>call[0].includes('/transition'))).toHaveLength(0);fireEvent.click(originalSubmit);await screen.findByRole('button',{name:'重新读取新公司状态'});expect(screen.queryByText('先启用公司，再设置负责人和基地。')).not.toBeInTheDocument();failSummary=false;fireEvent.click(screen.getByRole('button',{name:'重新读取新公司状态'}));await screen.findByRole('button',{name:'创建基地'});row=within(screen.getByRole('button',{name:'新建流程测试公司'}).closest('tr')!);expect(row.getByText('已启用')).toBeVisible();expect(adminApi.mutate.mock.calls.filter(call=>call[0]==='/organizations')).toHaveLength(1);expect(adminApi.mutate.mock.calls.filter(call=>call[0]==='/organizations/new-company/transition')).toHaveLength(1)
+    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司管理'}));fireEvent.click(await screen.findByRole('button',{name:'新建公司'}));fireEvent.change(screen.getByRole('textbox',{name:'公司名称'}),{target:{value:'新建流程测试公司'}});fireEvent.click(screen.getByRole('button',{name:'创建公司'}));await waitFor(()=>expect(adminApi.read.mock.calls.some(call=>call[0].includes('q=new-company'))).toBe(true));await waitFor(()=>expect(screen.getAllByRole('button',{name:'新建流程测试公司'})).toHaveLength(1));let row=within(screen.getByRole('button',{name:'新建流程测试公司'}).closest('tr')!);expect(row.getByText('未启用')).toBeVisible();expect(row.getAllByRole('cell')[1]).toHaveTextContent('—');const activate=screen.getByRole('button',{name:'启用公司'});fireEvent.click(activate);const originalSubmit=row.getByRole('button',{name:'启用'});expect(originalSubmit).toBeVisible();expect(originalSubmit).toHaveFocus();expect(row.getByText('更多',{selector:'summary'}).closest('details')).toHaveAttribute('open');expect(adminApi.mutate.mock.calls.filter(call=>call[0].includes('/transition'))).toHaveLength(0);fireEvent.click(originalSubmit);await screen.findByRole('button',{name:'重新读取新公司状态'});expect(screen.queryByText('先启用公司，再设置负责人和基地。')).not.toBeInTheDocument();failSummary=false;fireEvent.click(screen.getByRole('button',{name:'重新读取新公司状态'}));await screen.findByRole('button',{name:'创建基地'});row=within(screen.getByRole('button',{name:'新建流程测试公司'}).closest('tr')!);expect(row.getByText('已启用')).toBeVisible();expect(adminApi.mutate.mock.calls.filter(call=>call[0]==='/organizations')).toHaveLength(1);expect(adminApi.mutate.mock.calls.filter(call=>call[0]==='/organizations/new-company/transition')).toHaveLength(1)
   })
 
   async function createActiveZeroBaseCompany() {
@@ -238,7 +238,7 @@ describe('API 快照刷新', () => {
     adminApi.getSnapshot.mockImplementation(async()=>({...data,organizations:created?[{id:'new-company',name:'零基地新公司',status:'ACTIVE',version:2,source:'ADMIN_MANAGED'}]:[]}))
     adminApi.read.mockImplementation(async(path:string)=>path.startsWith('/organizations?')?{items:created?[{organization_id:'new-company',name:'零基地新公司',status:'ACTIVE',version:2,management_summary:{permission_owners:[],active_member_count:0,station_count:0,public_join_enabled:false}}]:[],has_more:false,next_cursor:null}:{})
     adminApi.mutate.mockImplementation(async(path:string)=>{if(path==='/organizations'){created=true;return{organization_id:'new-company',name:'零基地新公司',status:'INACTIVE',version:1}}throw new Error('Unexpected write')})
-    render(<App/>);await signIn();fireEvent.click(screen.getByRole('button',{name:'公司管理'}));fireEvent.click(await screen.findByRole('button',{name:'新建公司'}));fireEvent.change(screen.getByRole('textbox',{name:'公司名称'}),{target:{value:'零基地新公司'}});fireEvent.click(screen.getByRole('button',{name:'创建公司'}));const card=(await screen.findByText('零基地新公司已创建')).closest<HTMLDivElement>('.org-created')!;await waitFor(()=>expect(within(card).getByRole('button',{name:'创建基地'})).toBeVisible());return within(card)
+    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司管理'}));fireEvent.click(await screen.findByRole('button',{name:'新建公司'}));fireEvent.change(screen.getByRole('textbox',{name:'公司名称'}),{target:{value:'零基地新公司'}});fireEvent.click(screen.getByRole('button',{name:'创建公司'}));const card=(await screen.findByText('零基地新公司已创建')).closest<HTMLDivElement>('.org-created')!;await waitFor(()=>expect(within(card).getByRole('button',{name:'创建基地'})).toBeVisible());return within(card)
   }
   it('新公司真实已启用且零基地时优先创建基地，使用准确新公司上下文',async()=>{
     const card=await createActiveZeroBaseCompany();expect(card.getAllByRole('button').map(button=>button.textContent)).toEqual(['创建基地','人员与权限']);expect(card.getByRole('button',{name:'创建基地'})).toHaveClass('ds-btn--primary');fireEvent.click(card.getByRole('button',{name:'创建基地'}));await screen.findByRole('heading',{name:'基地'});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('new-company');expect(adminApi.mutate).toHaveBeenCalledTimes(1)
@@ -255,7 +255,7 @@ describe('API 快照刷新', () => {
   it('公司详情聚焦概况并直达本公司基地；权限变化立即收回旧抽屉',async()=>{
     const data=snapshot('公司基地');data.organizations=[{id:'org-a',name:'公司甲',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'}];data.stations[0].organizationId='org-a';data.stations[0].organization='公司甲'
     adminApi.getSnapshot.mockResolvedValue(data);adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']});adminApi.read.mockResolvedValue({items:[{organization_id:'org-a',name:'公司甲',status:'ACTIVE',version:1,management_summary:{permission_owners:[{user_id:'owner',display_name:'负责人甲'}],active_member_count:2,station_count:1,public_join_enabled:true}}],has_more:false,next_cursor:null})
-    render(<App/>);await signIn();fireEvent.click(screen.getByRole('button',{name:'公司管理'}));await screen.findByText('负责人甲');fireEvent.click(screen.getByRole('button',{name:'公司甲'}));let drawer=within(screen.getByRole('dialog'));expect(drawer.getByText('负责人甲')).toBeVisible();expect(drawer.getByText('档案编号与来源')).toBeVisible();act(()=>window.dispatchEvent(new Event('huahai-permissions-changed')));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'公司甲'}));drawer=within(screen.getByRole('dialog'));fireEvent.click(drawer.getByRole('button',{name:'管理基地'}));await screen.findByRole('heading',{name:'基地'});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-a');expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司管理'}));await screen.findByText('负责人甲');fireEvent.click(screen.getByRole('button',{name:'公司甲'}));let drawer=within(screen.getByRole('dialog'));expect(drawer.getByText('负责人甲')).toBeVisible();expect(drawer.getByText('档案编号与来源')).toBeVisible();act(()=>window.dispatchEvent(new Event('huahai-permissions-changed')));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'公司甲'}));drawer=within(screen.getByRole('dialog'));fireEvent.click(drawer.getByRole('button',{name:'管理基地'}));await screen.findByRole('heading',{name:'基地'});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-a');expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('同页保存刷新不增加导航记录或改动基地塘口参数', async () => {
@@ -396,7 +396,7 @@ describe('API 快照刷新', () => {
     try {
       render(<App />)
       await screen.findByRole('heading', { name: '运营总览' })
-      fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+      openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
       fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
       fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '旧账户未提交草稿' } })
       await act(async () => { channels.find(channel => channel.onmessage)?.onmessage?.({ data: { type: 'auth-changed', tabId: 'other-tab' } }) })
@@ -435,7 +435,7 @@ describe('API 快照刷新', () => {
     fireEvent.click(screen.getByRole('button', { name: '检测档案' }))
     await waitFor(() => expect(finishBatch).toBeTypeOf('function'))
     expect(screen.queryByRole('heading', { name: '检测档案' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     expect(await screen.findByRole('button', { name: '刚保存公司' })).toBeVisible()
     expect(batchSignal?.aborted).toBe(true)
     expect(adminApi.getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ modules: [] }))
@@ -500,7 +500,7 @@ describe('API 快照刷新', () => {
     adminApi.getSnapshot.mockResolvedValue(data)
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '系统审计' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '系统审计' }))
     expect(await screen.findByText('成功', { selector: '.ds-pill__text' })).toBeVisible()
     expect(screen.queryByText('SUCCESS')).not.toBeInTheDocument()
     expect(screen.getByText('auth.session.custom')).toBeVisible()
@@ -517,7 +517,7 @@ describe('API 快照刷新', () => {
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '退出' })).toBeInTheDocument()
     expect(screen.queryByText('尚无授权基地')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '实时与历史遥测' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '实时与历史遥测' }))
     expect(screen.getByRole('button', { name: '实时与历史遥测' })).toHaveAttribute('aria-current', 'page')
     await act(async () => { vi.advanceTimersByTime(60_000); await Promise.resolve() })
     expect(adminApi.getSnapshot).toHaveBeenCalledTimes(2)
@@ -616,7 +616,7 @@ describe('API 快照刷新', () => {
     })
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button',{name:'接入消息与拒绝'}))
+    openTools(); fireEvent.click(screen.getByRole('button',{name:'接入消息与拒绝'}))
     await screen.findByRole('button',{name:'message-first'})
     fireEvent.click(screen.getByRole('button',{name:'下一页'}))
     await screen.findByRole('button',{name:'message-next'})
@@ -724,7 +724,7 @@ describe('API 快照刷新', () => {
     adminApi.mutate.mockResolvedValue({organization_id:'new-company',name:'新组织',status:'INACTIVE',version:1})
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
     fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '新组织' } })
     fireEvent.click(screen.getByRole('button', { name: '创建公司' }))
@@ -742,7 +742,7 @@ describe('API 快照刷新', () => {
       return { status: 'ACTIVE', version: 2 }
     })
     render(<App />); await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     const enable = await screen.findByText('启用公司'); fireEvent.click(screen.getByText('更多'))
     let finishOldRefresh!: (value: AdminSnapshot) => void
     adminApi.getSnapshot.mockImplementationOnce(() => new Promise<AdminSnapshot>(resolve => { finishOldRefresh = resolve }))
@@ -776,7 +776,7 @@ describe('API 快照刷新', () => {
     adminApi.getSnapshot.mockReset().mockResolvedValue(empty)
     render(<App />)
     expect(await screen.findByRole('heading', { name: '运营总览' })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     expect(await screen.findByRole('button', { name: '新公司' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '基地' }))
     fireEvent.click(await screen.findByRole('button', { name: '新建基地' }))
@@ -878,7 +878,7 @@ describe('API 快照刷新', () => {
     adminApi.mutate.mockRejectedValueOnce(Object.assign(new Error('会话已失效'), { reasonCode: 'AUTH_SESSION_REVOKED' }))
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
     fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
     fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '新组织' } })
     fireEvent.click(screen.getByRole('button', { name: '创建公司' }))
