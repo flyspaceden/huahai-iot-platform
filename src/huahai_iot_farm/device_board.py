@@ -169,7 +169,8 @@ def devices(tx, *, now=None, unit_id=None):
             "data_status_label": STATUS_LABELS[status],
             "needs_review": (row.get("discrepancy") or {}).get("state") == "NEEDS_REVIEW",
             "open_orders": orders.get(row["equipment_id"], 0),
-            "can_move": company_wide and row["kind"] == "GATEWAY" and "DEPLOY" in (row.get("allowed_actions") or []),
+            "can_move": company_wide and row["kind"] == "GATEWAY"
+            and "DEPLOY" in (row.get("allowed_actions") or []),
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
             "expected": row.get("expected") if company_wide else None,
             "can_report": company_wide or installed,
