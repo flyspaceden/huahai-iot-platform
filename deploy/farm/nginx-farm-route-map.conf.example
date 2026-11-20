@@ -3,6 +3,11 @@
 # 使用不含查询串的 $uri；未知方法、路径和额外路径段默认拒绝。
 map "$request_method:$uri" $huahai_farm_route_allowed {
     default 0;
+    # 设备中心 / 小程序按塘报修（2026-11-18 起线上已放行，此处补齐示例）
+    "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-board$" 1;
+    "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-work-orders$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-work-orders$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-work-orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/updates$" 1;
     "~^GET:/api/iot/farm/v1/companies/public-search$" 1;
     "~^GET:/api/iot/farm/v1/me$" 1;
     "~^GET:/api/iot/farm/v1/me/companies$" 1;
