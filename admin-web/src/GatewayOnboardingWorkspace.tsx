@@ -18,10 +18,12 @@ async function readWithDeadline<T>(read:(signal:AbortSignal)=>Promise<T>):Promis
  finally{window.clearTimeout(timer);controller.signal.removeEventListener('abort',cancel)}
 }
 
+export type OnboardingSession = Session
 type Session = {initial_access?:boolean;unit_id:string;control_eligible:false;assignment_basis:string; id: string; gateway_id: string; station_id: string; phase: string; version: number; name: string; install_position: string; error_code: string | null; ready_at: string | null }
 type Bundle = { bundle_id: string; hardware: string; vendor_firmware: string; version: string }
-const labels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
-const final = new Set(['READY', 'CANCELLED', 'EXPIRED'])
+export const onboardingLabels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
+export const onboardingFinal = new Set(['READY', 'CANCELLED', 'EXPIRED'])
+const labels = onboardingLabels, final = onboardingFinal
 const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
 const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接入档案并使用原步骤重试。') => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
@@ -33,12 +35,16 @@ const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接�
 }
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(48)))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 
-type Props={ station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void;accountId?:string }
-export default function GatewayOnboardingWorkspace({ station, roles, onReady, accountId }: Props) {
+export type GatewayOnboardingProps={ station?: Pick<Station, 'id' | 'code' | 'name' | 'organizationId'>; roles: string[]; onReady: () => void;accountId?:string }
+export default function GatewayOnboardingWorkspace({ station, roles, onReady, accountId }: GatewayOnboardingProps) {
   const pond=useAdminPond();if(adminApi.mode==='api'&&!pond?.unit)return <p className="boundary-note">请先选择塘口</p>
   return <Onboarding key={(accountId??'')+':'+(pond?.scopeKey ?? station?.id ?? 'none')} station={station} roles={roles} onReady={onReady} accountId={accountId} />
 }
-function Onboarding({ station, roles,accountId }: Props) {
+/**
+ * 新盒子接入的状态与操作（串口、接口、幂等、恢复记录都在这里）。旧“新增网关接入”技术页面与设备中心的安装向导共用，
+ * 只换界面不换逻辑；必须在 AdminPondScope（已选塘口）内使用。
+ */
+export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboardingProps) {
   const pondApi=usePondApi()
   const createScope:GatewayCreateScope|null=accountId&&station?.organizationId&&station.id&&pondApi.context?.unit?{accountId,organizationId:station.organizationId,stationId:station.id,unitId:pondApi.context.unit.unit_id}:null
   const [recovery,setRecovery]=useState(()=>{try{return {pending:createScope?readGatewayCreateRecovery(createScope):null,error:''}}catch{return {pending:null,error:'上次盒子创建记录无法核对，请保留此页面并联系管理员'}}})
@@ -250,6 +256,20 @@ function Onboarding({ station, roles,accountId }: Props) {
       if(alive.current&&activations.current===ticket){setProbe(null);setConfirmed(false)}
     }
   })
+  // 向导与旧页面共用的高层动作（行为与旧页面里的内联写法一致）
+  const createSession = (fields: { name: string; position: string; serial: string }) => void act(async () => {
+    const s = await request<Session>('/gateway-onboardings', { station_id: station!.id!, name: fields.name.trim(), install_position: fields.position.trim(), serial_no: fields.serial.trim() || null })
+    if (alive.current) { ownCreated.current.add(s.id); setBundles([]); setSession(s); state.current = s }
+  })
+  const stop = () => { activations.current++; const serial = driver.current; driver.current = null; void serial?.close(); setProbe(null); setConfirmed(false); setProgress('现场操作正在停止；保留本次会话后可继续。') }
+  const cancel = () => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })
+  const selectSession = (s: Session | null) => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false); setBundles([]); setBundleId(''); setSession(s); state.current = s; if (s) void refresh() }
+  const serialSupported = GatewaySerial.supported()
+  return { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, canCreate, sessions, createSession, stop, cancel, selectSession, serialSupported }
+}
+
+function Onboarding(props: GatewayOnboardingProps) {
+  const { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, sessions } = useGatewayOnboarding(props)
   return <section className="page-section gateway-onboarding">
     <PageHeader title="新增网关接入" description={`${station?.name ?? '请先选择基地'}：连接一次 USB，后台引导安装；完成一次初始化后，新增探头配置可通过网络下发。`} actions={<Button disabled={busy || loading} onClick={() => void refresh()}>刷新进度</Button>} />
     {!enabled&&!canOperate&&<p className="boundary-note">当前仅可查看接入记录</p>}
