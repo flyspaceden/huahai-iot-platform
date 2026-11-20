@@ -237,3 +237,177 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('还没有明确记录')
   })
 })
+
+describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘，再换盒子', () => {
+  const probe = (over: Record<string, unknown>) => device({ kind: 'SENSOR', kind_label: '探头', can_move: false, ...over })
+  const g1 = device({})
+  const g2 = device({ device_id: 'g2', gateway_id: 'g2', name: '2号盒' })
+  const s1 = probe({ device_id: 's1', gateway_id: 'g1', name: '溶氧探头', address: 3, bus_id: 'rs485-2' })
+  const s2 = probe({ device_id: 's2', gateway_id: 'g1', name: 'pH探头', address: 5, bus_id: 'rs485-1' })
+  const units = [{ unit_id: 'u1', station_id: 's1', name: '1号塘' }, { unit_id: 'u2', station_id: 's1', name: '2号塘' }, { unit_id: 'u9', station_id: 's9', name: '外基地塘' }]
+  const options = (source: string) => ({
+    kind: 'TRANSFER', source_id: source, expected: [{ kind: 'SENSOR', id: source, version: 2 }, { kind: 'GATEWAY', id: 'g1', version: 1 }],
+    source: { config_revision: 7, current_installation: { gateway_id: 'g1' } }, units: [],
+    gateways: [{ gateway_id: 'g1', name: '1号盒', version: 1, config_revision: 7, buses: [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u1' } },
+      { gateway_id: 'g2', name: '2号盒', version: 4, config_revision: 9, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u1' } }],
+  })
+  const plan = { change_id: 'ch-1', source: { gateway_id: 'g1', expected_config_revision: 7, plan_hash: 'a'.repeat(64), requires_point_creation: false }, target: { gateway_id: 'g2', expected_config_revision: 9, plan_hash: 'b'.repeat(64), requires_point_creation: false } }
+  type Handler = (path: string, method: string, body: unknown) => unknown
+  function mountMove(items: () => unknown[], handler: Handler = () => undefined) {
+    const calls: Array<[string, string, unknown]> = []
+    vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
+      calls.push([path, method, body])
+      const custom = handler(path, method, body)
+      if (custom instanceof Error) throw custom
+      if (custom !== undefined) return custom
+      if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
+      if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units, stations: [] }
+      if (path.endsWith('/device-board')) return { ...board, items: items() }
+      if (path.includes('/device-work-orders?')) return { items: [] }
+      if (path.includes('/collection/options?')) return options(new URLSearchParams(path.split('?')[1]).get('source_id')!)
+      if (method === 'POST' && path.endsWith('/transfers')) return { change_id: 'ch-1', review_status: 'EXEMPT', configuration_plan: null }
+      if (method === 'GET' && path.endsWith('/configuration-plan')) return plan
+      return { receipt_id: 'r' }
+    })
+    vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+    render(<DeviceBoardWorkspace />)
+    return calls
+  }
+  async function openBoxMove() {
+    const list = await screen.findByRole('list', { name: '设备列表' })
+    fireEvent.click(within(list).getByRole('button', { name: '换塘：盒子 · 1号盒' }))
+    return screen.findByRole('dialog', { name: /换塘/ })
+  }
+  const posts = (calls: Array<[string, string, unknown]>) => calls.filter(([, method]) => method === 'POST').map(([path, , body]) => [path.split('/').slice(-1)[0], body as Record<string, unknown>] as const)
+
+  it('列出盒子上的探头，默认全部跟着走；只列同一基地的其他塘；确认后只登记盒子换塘', async () => {
+    const calls = mountMove(() => [g1, g2, s1, s2])
+    const dialog = await openBoxMove()
+    expect(within(dialog).getByText('这些探头会跟着盒子一起换到新塘')).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: '探头 · pH探头' })).toBeChecked()
+    const unit = within(dialog).getByLabelText(/^搬到哪口塘/)
+    expect(within(unit).queryByRole('option', { name: '外基地塘' })).not.toBeInTheDocument()
+    expect(within(unit).queryByRole('option', { name: '1号塘' })).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('请选择搬到哪口塘')
+    fireEvent.change(unit, { target: { value: 'u2' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已换塘：1号盒 → 2号塘，2 只探头跟着一起换过去'))
+    const sent = posts(calls)
+    expect(sent.map(([kind]) => kind)).toEqual(['deployment-moves'])
+    expect(calls.find(([path]) => path.endsWith('/deployment-moves'))![0]).toBe('/organizations/o/collection/gateways/g1/deployment-moves')
+    expect(sent[0][1]).toMatchObject({ target_unit_id: 'u2', reason: '设备中心换塘', expected: [{ kind: 'GATEWAY', id: 'g1', version: 1 }] })
+  })
+
+  it('原塘没有别的盒子时不能取消勾选，并说明探头只能跟着盒子走', async () => {
+    mountMove(() => [g1, s1])
+    const dialog = await openBoxMove()
+    expect(within(dialog).getByText('原塘没有别的盒子，探头只能跟着盒子走')).toBeInTheDocument()
+    const check = within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' })
+    expect(check).toBeChecked()
+    expect(check).toBeDisabled()
+  })
+
+  it('取消勾选的探头先留在原塘（预填现在的总线与地址），登记成功并更新采集配置后才换盒子，盒子用最新版本', async () => {
+    let moved = false
+    const calls = mountMove(() => [moved ? device({ expected: [{ kind: 'GATEWAY', id: 'g1', version: 3 }] }) : g1, g2, s1, s2], (path, method) => {
+      if (method === 'POST' && path.endsWith('/transfers')) { moved = true; return undefined }
+      return undefined
+    })
+    const dialog = await openBoxMove()
+    fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' }))
+    const stay = within(dialog).getByRole('group', { name: '探头 · 溶氧探头 留在原塘' })
+    expect(within(stay).getByLabelText(/^留在原塘：接到哪个盒子/)).toHaveValue('g2')
+    expect(within(stay).getByLabelText(/^探头地址/)).toHaveValue('3')
+    expect(await within(stay).findByLabelText(/^接在哪条总线/)).toHaveValue('rs485-2')
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已换塘：1号盒 → 2号塘，1 只探头跟着一起换过去；1 只探头留在原塘'))
+    const sent = posts(calls)
+    expect(sent.map(([kind, body]) => kind === 'imports' ? `imports:${body.side}` : kind)).toEqual(['transfers', 'imports:SOURCE', 'imports:TARGET', 'deployment-moves'])
+    expect(calls.find(([path, method]) => method === 'POST' && path.endsWith('/transfers'))![0]).toBe('/organizations/o/collection/sensor-assets/s1/transfers')
+    expect(sent[0][1]).toMatchObject({ target_gateway_id: 'g2', target_bus_id: 'rs485-2', target_modbus_address: 3, source_config_revision: 7, target_config_revision: 9, reason: '设备中心换塘',
+      expected: [{ kind: 'SENSOR', id: 's1', version: 2 }, { kind: 'GATEWAY', id: 'g1', version: 1 }, { kind: 'GATEWAY', id: 'g2', version: 4 }] })
+    // 留下的探头比盒子早一秒：时间线上先留在原塘，再搬盒子
+    expect(Date.parse(sent[3][1].occurred_at as string) - Date.parse(sent[0][1].occurred_at as string)).toBe(1000)
+    expect(sent[3][1]).toMatchObject({ target_unit_id: 'u2', expected: [{ kind: 'GATEWAY', id: 'g1', version: 3 }] })
+  })
+
+  it('留下探头这一步结果不明时停下、不换盒子；重试用原操作编号原内容，接着做完', async () => {
+    let attempts = 0
+    const calls = mountMove(() => [g1, g2, s1, s2], (path, method) => {
+      if (method === 'POST' && path.endsWith('/transfers') && (attempts += 1) === 1) return new FarmRequestError('HTTP_500', '服务暂时不可用', 500)
+      return undefined
+    })
+    const dialog = await openBoxMove()
+    fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' }))
+    await within(dialog).findByRole('option', { name: 'rs485-2' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
+    const progress = await within(dialog).findByRole('list', { name: '换塘进度' })
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('第 1 步没成功，后面的步骤还没做'))
+    const items = within(progress).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+    expect(items[0]).toHaveTextContent('探头 · 溶氧探头 留在原塘，接到 2号盒')
+    expect(items[0]).toHaveTextContent('没成功')
+    expect(within(items[0]).getByRole('alert')).toHaveTextContent('服务暂时不可用')
+    expect(items[2]).toHaveTextContent('1号盒 换到 2号塘，1 只探头跟着一起换过去')
+    expect(items[2]).toHaveTextContent('待做')
+    expect(posts(calls).some(([kind]) => kind === 'deployment-moves')).toBe(false)
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试剩下的步骤' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已换塘：1号盒 → 2号塘'))
+    const transfers = posts(calls).filter(([kind]) => kind === 'transfers').map(([, body]) => body)
+    expect(transfers).toHaveLength(2)
+    expect(transfers[1]).toEqual(transfers[0])
+    expect(transfers[0].client_command_id).toEqual(expect.any(String))
+    expect(posts(calls).map(([kind]) => kind).slice(-1)).toEqual(['deployment-moves'])
+  })
+
+  it('换盒子被拒（版本冲突）时已完成的步骤不重做；重试重读最新版本、换新操作编号；关闭时说明做到哪一步', async () => {
+    const calls = mountMove(() => [g1, g2, s1, s2], (path, method) => (method === 'POST' && path.endsWith('/deployment-moves') ? new FarmRequestError('VERSION_CONFLICT', '版本冲突', 409) : undefined))
+    const dialog = await openBoxMove()
+    fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' }))
+    await within(dialog).findByRole('option', { name: 'rs485-2' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('第 3 步没成功'))
+    const items = within(within(dialog).getByRole('list', { name: '换塘进度' })).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('已完成')
+    expect(items[1]).toHaveTextContent('已完成')
+    expect(within(items[2]).getByRole('alert')).toHaveTextContent('设备刚被别人改过')
+    const boardReads = () => calls.filter(([path]) => path.endsWith('/device-board')).length
+    const before = boardReads()
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试剩下的步骤' }))
+    await waitFor(() => expect(posts(calls).filter(([kind]) => kind === 'deployment-moves')).toHaveLength(2))
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('第 3 步没成功'))
+    expect(boardReads()).toBe(before + 1)
+    const moves = posts(calls).filter(([kind]) => kind === 'deployment-moves').map(([, body]) => body.client_command_id)
+    expect(moves[0]).not.toEqual(moves[1])
+    expect(posts(calls).filter(([kind]) => kind === 'transfers')).toHaveLength(1)
+    fireEvent.click(within(dialog.querySelector('.ds-overlay__foot') as HTMLElement).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('换塘没有做完：已完成 2 步，盒子还在原塘'))
+  })
+})
+
+it('探头换塘：设备清单给了现在的总线与地址时预填', async () => {
+  const options = { kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }], source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
+    units: [{ unit_id: 'u2', station_id: 's1', station_name: '永兴', name: '2号塘', code: '2' }],
+    gateways: [{ gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u2' } }] }
+  const probe = device({ kind: 'SENSOR', kind_label: '探头', device_id: 's1', name: '溶氧探头', can_move: false, address: 7, bus_id: 'rs485-2', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }] })
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
+    if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [] }
+    if (path.endsWith('/device-board')) return { ...board, items: [probe] }
+    if (path.includes('/collection/options?')) return options
+    return { items: [] }
+  })
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  render(<DeviceBoardWorkspace />)
+  fireEvent.click(await screen.findByRole('button', { name: '换塘：探头 · 溶氧探头' }))
+  const dialog = await screen.findByRole('dialog', { name: /换塘/ })
+  fireEvent.change(await within(dialog).findByLabelText(/^换到哪口塘/), { target: { value: 'u2' } })
+  expect(within(dialog).getByLabelText(/^接在哪条总线/)).toHaveValue('rs485-2')
+  expect(within(dialog).getByLabelText(/^探头地址/)).toHaveValue('7')
+  expect(within(dialog).getByText(/已按探头现在的地址填好/)).toBeInTheDocument()
+})

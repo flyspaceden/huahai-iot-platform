@@ -1,5 +1,6 @@
 // 探头换塘：选同一基地里的目标塘 → 选目标塘里的盒子（单总线自动选）→ 填探头地址 → 确认；
 // 复用 /collection 的 TRANSFER 与换盒配置导入（源盒移除、目标盒加入），错误码给出现场能看懂的说明。
+// 设备清单给了探头现在的总线与地址时预填（目标盒有同名总线才选上）。
 import { useEffect, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
 import { Button, Dialog, EmptyState, Loading, NumberField, Select, TextField } from '../design'
@@ -17,8 +18,8 @@ export default function SensorMoveDialog({ client, org, device, onClose, onDone 
   const [loadError, setLoadError] = useState('')
   const [unitId, setUnitId] = useState('')
   const [gatewayId, setGatewayId] = useState('')
-  const [busId, setBusId] = useState('')
-  const [address, setAddress] = useState('')
+  const [busId, setBusId] = useState(device.bus_id ?? '')
+  const [address, setAddress] = useState(device.address != null ? String(device.address) : '')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -97,17 +98,17 @@ export default function SensorMoveDialog({ client, org, device, onClose, onDone 
         <form id={formId} className="board-form" onSubmit={e => void submit(e)} noValidate>
           {!units.length
             ? <EmptyState title="这个基地没有别的塘" description="探头只能在同一个基地里换塘。" compact />
-            : <Select label="换到哪口塘" value={unitId} placeholder="请选择塘" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId('') }}
+            : <Select label="换到哪口塘" value={unitId} placeholder="请选择塘" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
               options={units.map(u => ({ value: u.unit_id, label: u.name || u.code }))} />}
           {unitId && (boxes.length
-            ? <Select label="接到哪个盒子" value={target?.gateway_id ?? ''} placeholder="请选择盒子" onChange={e => { setGatewayId(e.target.value); setBusId('') }}
+            ? <Select label="接到哪个盒子" value={target?.gateway_id ?? ''} placeholder="请选择盒子" onChange={e => { setGatewayId(e.target.value); setBusId(device.bus_id ?? '') }}
               options={boxes.map(g => ({ value: g.gateway_id, label: g.name || '未命名盒子' }))} />
             : <p className="form-error" role="alert">这口塘还没有盒子，探头要接在盒子上：请先给这口塘加盒子。</p>)}
           {target && target.buses.length > 1 && (
             <Select label="接在哪条总线" value={bus?.bus_id ?? ''} placeholder="请选择总线" onChange={e => setBusId(e.target.value)}
               options={target.buses.map(b => ({ value: b.bus_id, label: b.bus_id }))} />
           )}
-          {target && <NumberField label="探头地址" value={address} onChange={e => setAddress(e.target.value)} hint="和探头上设的 485 地址一致（1–247）" />}
+          {target && <NumberField label="探头地址" value={address} onChange={e => setAddress(e.target.value)} hint={device.address != null ? '已按探头现在的地址填好；和探头上设的 485 地址一致（1–247）' : '和探头上设的 485 地址一致（1–247）'} />}
           <TextField label="说明（选填）" value={note} maxLength={200} onChange={e => setNote(e.target.value)} placeholder="例如：2号塘缺溶氧探头，从1号塘挪过去" />
           {error && <p className="form-error" role="alert">{error}</p>}
         </form>

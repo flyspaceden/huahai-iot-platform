@@ -13,3 +13,29 @@
   .device-rows .board-row { grid-template-columns: minmax(0, 1fr); }
   .device-rows .board-row__tags { max-width: none; }
 }
+
+/* 盒子换塘：盒子上的探头（默认跟着走），不跟着走的探头留在原塘的小表单，分步进度 */
+.device-move { display: grid; gap: var(--sp-12); min-width: 0; }
+.device-move__probe { display: grid; gap: var(--sp-8); min-width: 0; }
+.device-move__probe .ds-check__label { overflow-wrap: anywhere; }
+.device-move__stay { display: grid; gap: var(--sp-12); min-width: 0; margin-left: var(--sp-12); padding: var(--sp-4) 0 var(--sp-4) var(--sp-16); border-left: 2px solid var(--line); }
+.device-move__steps { display: grid; gap: var(--sp-8); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.device-move__step {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-8) var(--sp-12); align-items: start;
+  padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface);
+}
+.device-move__num {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--neutral-weak); color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-semibold);
+}
+.device-move__label { min-width: 0; overflow-wrap: anywhere; line-height: var(--lh-body); }
+.device-move__error { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.device-move__step[data-state="running"] { border-color: var(--accent); }
+.device-move__step[data-state="running"] .device-move__num { background: var(--accent-strong); color: var(--on-accent); }
+.device-move__step[data-state="done"] .device-move__num { background: var(--ok-weak); color: var(--ok-ink); }
+.device-move__step[data-state="failed"] { border-color: var(--crit); }
+.device-move__step[data-state="failed"] .device-move__num { background: var(--crit-weak); color: var(--crit-ink); }
+@media (max-width: 640px) {
+  .device-move__step { grid-template-columns: auto minmax(0, 1fr); }
+  .device-move__step > .ds-pill { grid-column: 2; justify-self: start; }
+}

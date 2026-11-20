@@ -7,6 +7,8 @@ export interface Device {
   unit_id: string | null; unit_name: string | null; station_id: string | null; installed: boolean
   last_data_at: string | null; data_status: DataStatus; data_status_label: string; needs_review: boolean
   open_orders: number; can_move: boolean; expected: unknown
+  /** 探头当前接在盒子哪条总线、哪个 485 地址（与名称里的“地址N”同源）；盒子、或后端还没给时为空。换塘时预填。 */
+  address?: number | null; bus_id?: string | null
 }
 export interface DeviceBoard { items: Device[]; summary: Record<DataStatus | 'open_orders', number>; status_labels: Record<DataStatus, string> }
 export interface WorkOrder {
@@ -31,10 +33,9 @@ export const deviceApi = {
     submit<WorkOrder>(c, c.organizationPath(org, `/device-work-orders/${order.order_id}/updates`), {
       expected_version: order.version, action: 'COMPLETE', resolution, ...(note ? { note } : {}),
     }),
-  move: (c: FarmClient, org: string, device: Device, targetUnitId: string, occurredAt: string) =>
-    submit(c, c.organizationPath(org, `/collection/gateways/${device.gateway_id}/deployment-moves`), {
-      target_unit_id: targetUnitId, occurred_at: occurredAt, reason: '设备中心换塘', expected: device.expected,
-    }),
+  /** 盒子换塘（探头所在塘跟着盒子走）。body 可带固定的 client_command_id，结果不明时用原编号原内容重试。 */
+  move: (c: FarmClient, org: string, gatewayId: string, body: { target_unit_id: string; occurred_at: string; expected: unknown; reason?: string; client_command_id?: string }) =>
+    submit(c, c.organizationPath(org, `/collection/gateways/${gatewayId}/deployment-moves`), { reason: '设备中心换塘', ...body }),
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
@@ -78,9 +79,10 @@ export const transferApi = {
     submit<TransferReceipt>(c, c.organizationPath(org, `/collection/sensor-assets/${sensorId}/transfers`), body),
   plan: (c: FarmClient, org: string, changeId: string) =>
     c.request<ConfigurationPlan>(c.organizationPath(org, `/collection/changes/${changeId}/configuration-plan`)),
-  importPlan: (c: FarmClient, org: string, plan: ConfigurationPlan, side: 'SOURCE' | 'TARGET', reason: string) => {
+  importPlan: (c: FarmClient, org: string, plan: ConfigurationPlan, side: 'SOURCE' | 'TARGET', reason: string, commandId?: string) => {
     const item = side === 'SOURCE' ? plan.source : plan.target
     return submit(c, c.organizationPath(org, `/collection/changes/${plan.change_id}/configuration-plan/imports`), {
+      ...(commandId ? { client_command_id: commandId } : {}),
       reason, side, expected_change_id: plan.change_id, expected_config_revision: item.expected_config_revision, plan_hash: item.plan_hash,
     })
   },

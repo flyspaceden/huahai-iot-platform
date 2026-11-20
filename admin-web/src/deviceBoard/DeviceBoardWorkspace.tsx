@@ -3,7 +3,7 @@ import { Button, Checkbox, Dialog, EmptyState, ErrorState, KPI, KPIGrid, Loading
 import { plainError } from '../pondBoard/api'
 import '../board.css'
 import '../pondBoard/pondBoard.css'
-import { nowInputValue, shortTime, toInstant } from '../pondBoard/time'
+import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { deviceApi, deviceName, deviceTitle, resolutionLabels, type DataStatus, type Device, type DeviceBoard, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
@@ -13,6 +13,7 @@ import type { AuthenticatedUser } from '../types'
 
 import type { GuidePreset } from './AddProbeGuide'
 import SensorMoveDialog from './SensorMoveDialog'
+import BoxMoveDialog from './BoxMoveDialog'
 
 // 加盒子向导、加探头引导只在点开时下载（含串口与接入逻辑）
 const InstallWizard = lazy(() => import('./InstallWizard'))
@@ -43,7 +44,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const formId = 'device-action-form'
-  const [form, setForm] = useState({ title: '', detail: '', unit: '', when: nowInputValue(), resolution: 'FIXED' as Resolution, note: '' })
+  const [form, setForm] = useState({ title: '', detail: '', resolution: 'FIXED' as Resolution, note: '' })
 
   const load = useCallback(async () => {
     if (!org) return
@@ -76,7 +77,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
 
   function open(next: Action) {
     setFormError('')
-    setForm({ title: '', detail: '', unit: '', when: nowInputValue(), resolution: 'FIXED', note: '' })
+    setForm({ title: '', detail: '', resolution: 'FIXED', note: '' })
     setAction(next)
   }
 
@@ -97,19 +98,18 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
 
   function submitAction(event: FormEvent) {
     event.preventDefault()
-    if (!action || busy || action.kind === 'sensor-move') return
+    if (!action || busy || action.kind === 'sensor-move' || action.kind === 'move') return
     if (action.kind === 'report') {
       if (!form.title.trim()) { setFormError('请写一句哪里不对，例如“盒子不亮灯”'); return }
       void run(() => deviceApi.report(client, org, action.device, form.title.trim(), form.detail.trim()), `已报修：${deviceName(action.device)}`)
-    } else if (action.kind === 'move') {
-      if (!form.unit) { setFormError('请选择搬到哪口塘'); return }
-      void run(() => deviceApi.move(client, org, action.device, form.unit, toInstant(form.when)), `已登记换塘：${deviceName(action.device)}`)
     } else {
       void run(() => deviceApi.complete(client, org, action.order, form.resolution, form.note.trim()), '维修已完成')
     }
   }
 
-  const title = !action || action.kind === 'sensor-move' ? '' : action.kind === 'report' ? `报修 · ${deviceName(action.device)}` : action.kind === 'move' ? `换塘 · ${deviceName(action.device)}` : `完成维修 · ${action.order.title}`
+  // 换塘（盒子 / 探头）有自己的对话框，这里只管报修与完成维修
+  const formAction = action && (action.kind === 'report' || action.kind === 'complete') ? action : null
+  const title = !formAction ? '' : formAction.kind === 'report' ? `报修 · ${deviceName(formAction.device)}` : `完成维修 · ${formAction.order.title}`
   const closeAction = () => { if (!busy) setAction(null) }
 
   return (
@@ -169,7 +169,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
                       {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
                       {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
                       <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>
-                      {d.can_move && <Button size="sm" onClick={() => open({ kind: 'move', device: d })}>换塘</Button>}
+                      {d.can_move && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'move', device: d })}>换塘</Button>}
                       {canHandle && d.kind === 'SENSOR' && d.installed && d.expected != null && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'sensor-move', device: d })}>换塘</Button>}
                     </div>
                   </li>
@@ -204,32 +204,29 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
       )}
       {org && !board && !error && <Loading label="正在读取设备…" />}
 
+      {action?.kind === 'move' && board && (
+        <BoxMoveDialog client={client} org={org} device={action.device} items={board.items}
+          units={units.map(u => ({ unit_id: String(u.unit_id), name: String(u.name ?? ''), station_id: u.station_id == null ? null : String(u.station_id) }))}
+          onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); void load() }} />
+      )}
       {action?.kind === 'sensor-move' && (
         <SensorMoveDialog client={client} org={org} device={action.device} onClose={() => setAction(null)}
           onDone={message => { setAction(null); setNotice(message); void load() }} />
       )}
-      <Dialog open={Boolean(action) && action?.kind !== 'sensor-move'} onClose={closeAction} title={title} closeOnScrim={!busy}
+      <Dialog open={Boolean(formAction)} onClose={closeAction} title={title} closeOnScrim={!busy}
         footer={<>
           <Button onClick={closeAction} disabled={busy}>取消</Button>
           <Button variant="primary" type="submit" form={formId} loading={busy}>{busy ? '保存中…' : '保存'}</Button>
         </>}>
-        {action && action.kind !== 'sensor-move' && (
+        {formAction && (
           <form id={formId} className="board-form" onSubmit={submitAction} noValidate>
-            {action.kind === 'report' && (
+            {formAction.kind === 'report' && (
               <>
                 <TextField label="哪里不对" value={form.title} maxLength={100} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="例如：盒子不亮灯、溶氧一直是 0" />
                 <Textarea label="补充说明（可不填）" value={form.detail} maxLength={2000} onChange={e => setForm({ ...form, detail: e.target.value })} />
               </>
             )}
-            {action.kind === 'move' && (
-              <>
-                <Select label="搬到哪口塘" value={form.unit} placeholder="请选择" onChange={e => setForm({ ...form, unit: e.target.value })}
-                  options={units.filter(u => String(u.unit_id) !== action.device.unit_id).map(u => ({ value: String(u.unit_id), label: String(u.name) }))} />
-                <TextField label="搬过去的时间" type="datetime-local" value={form.when} onChange={e => setForm({ ...form, when: e.target.value })} />
-                <p className="board-muted">这里只登记盒子已经搬到新塘，不会远程改设备配置。</p>
-              </>
-            )}
-            {action.kind === 'complete' && (
+            {formAction.kind === 'complete' && (
               <>
                 <fieldset className="board-choices">
                   <legend>处理结果</legend>
