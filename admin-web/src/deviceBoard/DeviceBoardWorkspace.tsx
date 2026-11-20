@@ -40,6 +40,14 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
   const canAddProbe = Boolean(user) && adminPageAllowed('add-probe', access)
   // 地址带 install=1（旧“新增网关接入”入口跳来）时直接打开加盒子
   const [view, setView] = useState<View>(() => (canAddBox && new URLSearchParams(window.location.search).get('install') === '1' ? { kind: 'box' } : null))
+  // 回到设备中心（后退或“返回设备中心”）时去掉只给加盒子 / 加探头用的参数，保留公司
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const extra = ['station_id', 'unit_id', 'gateway_id', 'check', 'initial'].filter(key => q.has(key))
+    if (!extra.length) return
+    for (const key of extra) q.delete(key)
+    window.history.replaceState(window.history.state, '', window.location.pathname + (q.size ? '?' + q : '') + window.location.hash)
+  }, [])
   const [board, setBoard] = useState<DeviceBoard | null>(null)
   const [orders, setOrders] = useState<WorkOrder[] | null>(null)
   const [tab, setTab] = useState<Tab>('devices')

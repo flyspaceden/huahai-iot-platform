@@ -592,3 +592,14 @@ it('结果不明的判断：网络断开、5xx、响应读不出、请求被中�
   expect(isUncertain(Object.assign(new Error('aborted'), { name: 'AbortError' }))).toBe(true)
   expect(isUncertain(new FarmRequestError('VERSION_CONFLICT', 'x', 409))).toBe(false)
 })
+
+it('回到设备中心时去掉只给加盒子 / 加探头用的参数（replaceState），保留公司', async () => {
+  window.history.replaceState(null, '', '/?workspace=devices&company_id=o&station_id=s1&unit_id=u1&gateway_id=g1&check=1')
+  const length = window.history.length
+  mount()
+  await screen.findByRole('heading', { name: '设备中心' })
+  const q = new URLSearchParams(window.location.search)
+  expect(Object.fromEntries(q)).toEqual({ workspace: 'devices', company_id: 'o' })
+  expect(window.history.length).toBe(length)
+  window.history.replaceState(null, '', '/')
+})
