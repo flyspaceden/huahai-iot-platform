@@ -1183,7 +1183,7 @@ RETURNING *""",
         oa.require_enabled()
         service.run(actor, organization_id, lambda tx: tx.require(alert_delivery.READ))
         token, expires = oa.issue(actor["user_id"], organization_id)
-        url = oa.origin(request) + PREFIX + "/oa/bind?" + urlencode({"token": token})
+        url = oa.origin() + PREFIX + "/oa/bind?" + urlencode({"token": token})
         return result(request, {"url": url, "expires_at": expires})
 
     @router.delete(ORG_PATH + "/me/alert-channels/wechat-oa")
@@ -1191,29 +1191,32 @@ RETURNING *""",
         actor = me_actor(request, organization_id, True)
         return result(request, {"wechat_oa": oa_binding.unbind(service, actor, organization_id)})
 
+    OA_PAGE_HEADERS = {
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    }
+
     def oa_page(outcome, status=200):
-        return HTMLResponse(
-            oa_binding.page(outcome),
-            status_code=status,
-            headers={
-                "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-                "Referrer-Policy": "no-referrer",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+        return HTMLResponse(oa_binding.page(outcome), status_code=status, headers=OA_PAGE_HEADERS)
 
     @router.get("/oa/bind")
-    def oa_bind_page(request: Request, token: str = ""):
-        # 公开地址（微信内置浏览器打开，不带登录令牌）：只凭签名令牌行事，此处只核签名与时效，不消耗令牌。
+    def oa_bind_page(request: Request, token: str = "", confirm: str = ""):
+        # 公开地址（微信内置浏览器打开，不带登录令牌）：只凭签名令牌行事，不消耗令牌。
+        # 第一次打开先显示确认页（绑到谁、哪家公司），点“确认绑定”（confirm=1）才跳微信授权。
         oa = service.oa_binding
-        if not oa.enabled:
-            return oa_page("DISABLED")
         try:
-            oa.verify(token)
-        except oa_binding.OaTokenError:
-            return oa_page("EXPIRED")
-        target = oa.authorize_url(oa.origin(request) + PREFIX + "/oa/callback", token)
+            outcome, detail = oa_binding.confirmation(service, token)
+        except Exception as error:  # noqa: BLE001 —— 页面兜底
+            log.warning("服务号绑定确认页失败（%s）", type(error).__name__)
+            outcome, detail = "FAILED", None
+        if outcome != "CONFIRM":
+            return oa_page(outcome)
+        if confirm != "1":
+            href = PREFIX + "/oa/bind?" + urlencode({"token": token, "confirm": "1"})
+            return HTMLResponse(oa_binding.confirm_page(detail, href), headers=OA_PAGE_HEADERS)
+        target = oa.authorize_url(oa.origin() + PREFIX + "/oa/callback", token)
         return RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store",
                                                                   "Referrer-Policy": "no-referrer"})
 

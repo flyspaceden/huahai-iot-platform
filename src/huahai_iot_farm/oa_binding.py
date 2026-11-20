@@ -3,7 +3,7 @@
 默认关闭。开关与凭据只来自服务器环境（0600 env 文件）：
 - WECHAT_OA_ENABLED（默认 false；true/1/yes/on 为开）
 - WECHAT_OA_APP_ID / WECHAT_OA_APP_SECRET（服务号 AppID 与 AppSecret；缺一个即视为未开通）
-- 可选 WECHAT_OA_PUBLIC_ORIGIN（例如 https://iot.example.com）：绑定页 / 回调的对外地址；不配时取请求的 Host，固定 https。
+- WECHAT_OA_PUBLIC_ORIGIN（例如 https://iot.example.com，开启时必填）：绑定页 / 回调的对外地址，不从请求头拼。
 AppID 须与发送预警用的服务号（HUAI_FARM_ALERT_OA_FILE 的 appid）是同一个，openid 按 AppID 区分。
 
 流程：小程序登录用户在某家公司下 POST .../organizations/{org}/me/alert-channels/wechat-oa/bind-token，
@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 
 TOKEN_TTL_SECONDS = 300
 CHANNEL = "WECHAT_OA"
+READ = "iot.alerts.read"
 ROUTE = "oa-bind"
 _KEY_LABEL = b"huahai-farm-oa-bind-token-v1"
 _TRUE = {"1", "true", "yes", "on"}
@@ -84,13 +85,16 @@ class OaBinding:
         )
         if enabled and not valid:
             log.warning("服务号绑定已开启但 AppID / AppSecret 缺失或格式不对，按未开通处理")
-        self.enabled = bool(enabled and valid)
-        self.app_id = app_id if self.enabled else None
-        self._secret = app_secret if self.enabled else None
         origin = (public_origin or "").strip().rstrip("/")
         if origin and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?", origin):
-            log.warning("WECHAT_OA_PUBLIC_ORIGIN 必须是 https://主机名，已忽略")
+            log.warning("WECHAT_OA_PUBLIC_ORIGIN 必须是 https://主机名，按未配置处理")
             origin = ""
+        if enabled and valid and not origin:
+            # 绑定页 / 回调地址只用配置的对外地址，不从请求头（X-Forwarded-Host / Host）拼
+            log.warning("服务号绑定已开启但没有配置 WECHAT_OA_PUBLIC_ORIGIN，按未开通处理")
+        self.enabled = bool(enabled and valid and origin)
+        self.app_id = app_id if self.enabled else None
+        self._secret = app_secret if self.enabled else None
         self.public_origin = origin or None
         self._clock = clock
         self._key = (
@@ -123,6 +127,14 @@ class OaBinding:
     @classmethod
     def disabled(cls):
         return cls(enabled=False)
+
+    def reconcile(self, delivery_app_id):
+        """只认一个服务号：发送预警用的服务号（HUAI_FARM_ALERT_OA_FILE 的 appid）与绑定用的 WECHAT_OA_APP_ID
+        都配了却不一样时，绑定按未开通处理（否则绑出来的 openid 发送侧不认，看着已绑定其实收不到）。"""
+        if self.enabled and delivery_app_id and delivery_app_id != self.app_id:
+            log.warning("服务号绑定的 AppID 与预警发送用的服务号 AppID 不一致，绑定按未开通处理")
+            self.enabled, self.app_id, self._secret, self._key, self._stable = False, None, None, None, None
+        return self
 
     # ------------------------------------------------------------ 令牌
 
@@ -169,17 +181,10 @@ class OaBinding:
 
     # ------------------------------------------------------------ 地址
 
-    def origin(self, request):
-        if self.public_origin:
-            return self.public_origin
-        host = (
-            (request.headers.get("x-forwarded-host") or request.headers.get("host") or "")
-            .split(",")[0]
-            .strip()
-        )
-        if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d{1,5})?", host):
-            fail("VALIDATION_FAILED", "无法确定绑定页地址", 422)
-        return "https://" + host
+    def origin(self, request=None):
+        """对外地址只来自配置（开启时必填），不信任请求头。"""
+        self.require_enabled()
+        return self.public_origin
 
     def authorize_url(self, redirect_uri, state):
         query = urlencode(
@@ -251,13 +256,17 @@ def binding_here(tx, app_id, user_id=None):
     )
 
 
-def _write(tx, openid, app_id, subscribed):
-    # 同一 openid 在本公司只能属于一个人：完成网页授权的人就是这个微信号的主人，旧的绑定让给他。
-    tx.execute(
-        "DELETE FROM farm.alert_channel_bindings WHERE organization_id=%s AND channel='WECHAT_OA'"
+def _taken_by_other(tx, openid):
+    """这个微信在本公司是否已绑给别人：绝不自动转让（被转走的人不会收到任何提示）。"""
+    return tx.one(
+        "SELECT 1 AS x FROM farm.alert_channel_bindings WHERE organization_id=%s AND channel='WECHAT_OA'"
         " AND external_id=%s AND user_id<>%s",
         (tx.org, openid, tx.actor),
     )
+
+
+def _write(tx, openid, app_id, subscribed):
+    """写本人在本公司的绑定；本人重新绑定（换微信或同一微信）直接覆盖自己的行。"""
     tx.execute(
         """INSERT INTO farm.alert_channel_bindings(organization_id,user_id,channel,external_id,appid,subscribed,
  checked_at,bound_at) VALUES(%s,%s,'WECHAT_OA',%s,%s,%s,clock_timestamp(),clock_timestamp())
@@ -312,8 +321,56 @@ def unbind(service, actor, org):
     return status(service, actor, org)
 
 
+def _blocked(tx, openid=None):
+    """不能绑定的原因（结果页状态码）或 None：已离职 / 已没有预警查看权（M13）/ 这个微信已绑给别人。"""
+    if not _member(tx):
+        return "NO_COMPANY"
+    if READ not in tx.permissions():
+        return "NO_PERMISSION"
+    if openid is not None and _taken_by_other(tx, openid):
+        return "TAKEN"
+    return None
+
+
+def _mask_name(name):
+    name = (name or "").strip()
+    if not name:
+        return "未填姓名"
+    return name[0] + "*" * min(len(name) - 1, 2) if len(name) > 1 else name + "*"
+
+
+def _mask_phone(phone):
+    digits = "".join(c for c in str(phone or "") if c.isdigit())[-11:]
+    return digits[:3] + "****" + digits[-4:] if len(digits) >= 7 else None
+
+
+def confirmation(service, token):
+    """绑定页第一步：给打开链接的人看清要绑到谁（公司名 + 脱敏姓名/手机号），点确认才去微信授权。
+    返回 ("CONFIRM", {company, account}) 或 (结果页状态码, None)。不消耗令牌。"""
+    oa = service.oa_binding
+    if not oa.enabled:
+        return "DISABLED", None
+    try:
+        user_id, org, _use = oa.verify(token)
+    except OaTokenError:
+        return "EXPIRED", None
+
+    def read(tx):
+        blocked = _blocked(tx)
+        if blocked:
+            return blocked, None
+        user = tx.one("SELECT display_name,phone FROM farm.business_users WHERE user_id=%s", (tx.actor,))
+        company = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
+        phone = _mask_phone(user["phone"])
+        account = _mask_name(user["display_name"]) + (f"（{phone}）" if phone else "")
+        return "CONFIRM", {"company": company["name"] if company else "", "account": account}
+
+    return service.run({"user_id": user_id}, org, read)
+
+
 def complete(service, token, code):
-    """回调：核令牌 → 换 openid → 用掉令牌 → 写本人在令牌那家公司的绑定。返回结果页的状态码。"""
+    """回调：核令牌 → 换 openid → 预检（在职 / 有查看权 / 微信没绑给别人）→ 用掉令牌 → 写本人在令牌那家公司的绑定。
+    返回结果页的状态码。"""
     oa = service.oa_binding
     if not oa.enabled:
         return "DISABLED"
@@ -327,6 +384,9 @@ def complete(service, token, code):
         log.warning("服务号绑定：换取 openid 失败（%s）", error)
         return "FAILED"
     actor = {"user_id": user_id}
+    blocked = service.run(actor, org, lambda tx: _blocked(tx, openid))
+    if blocked:
+        return blocked  # 不消耗令牌：对方解绑后 5 分钟内仍可用原链接
     try:
         service.run(actor, None, lambda tx: _consume(tx, use))
     except OaTokenError:
@@ -334,8 +394,9 @@ def complete(service, token, code):
     subscribed = oa.subscribed(openid)
 
     def write(tx):
-        if not _member(tx):
-            return "NO_COMPANY"
+        again = _blocked(tx, openid)  # Serializable 事务内复核，防与预检之间被别人抢先绑定
+        if again:
+            return again
         _write(tx, openid, oa.app_id, subscribed)
         return "NOT_SUBSCRIBED" if subscribed is False else "BOUND"
 
@@ -353,20 +414,40 @@ PAGES = {
     "DISABLED": ("服务号未开通", "服务号提醒暂未开通，请联系管理员。", False),
     "FAILED": ("绑定没有完成", "微信暂时没有返回结果，请回到小程序重新点“绑定服务号”。", False),
     "NO_COMPANY": ("不在这家公司", "你已不是这家公司的在职成员，不能绑定这家公司的服务号提醒。", False),
+    "NO_PERMISSION": ("没有预警权限", "这个账号已不能查看这家公司的预警，不能绑定服务号提醒。", False),
+    "TAKEN": ("这个微信已绑定其他账号", "这个微信已绑定其他账号，请先在对方小程序里解绑。", False),
 }
+
+
+_STYLE = (
+    "body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;"
+    "background:#f5f7f6;color:#1d2622}main{max-width:420px;margin:18vh auto 0;padding:0 24px;text-align:center}"
+    "h1{font-size:22px;margin:0 0 12px}p{font-size:15px;line-height:1.7;margin:0;overflow-wrap:anywhere}"
+    ".ok{color:#1f7a4d}.warn{color:#9a5b00}.ask{color:#1d2622}"
+    "a.btn{display:inline-block;margin-top:24px;padding:12px 32px;border-radius:8px;background:#1f7a4d;"
+    "color:#fff;text-decoration:none;font-size:16px}"
+)
+
+
+def _html(title, message, tone, action=None):
+    button = (
+        f'<a class="btn" href="{html.escape(action[1], quote=True)}">{html.escape(action[0])}</a>' if action else ""
+    )
+    return (
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head><body><main>"
+        f'<h1 class="{tone}">{html.escape(title)}</h1><p>{html.escape(message)}</p>{button}</main></body></html>'
+    )
 
 
 def page(outcome):
     """自包含结果页：不引用任何外部资源，正文全部转义。"""
     title, message, ok = PAGES[outcome]
-    color = "#1f7a4d" if ok else "#9a5b00"
-    return (
-        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{html.escape(title)}</title><style>"
-        "body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;"
-        "background:#f5f7f6;color:#1d2622}main{max-width:420px;margin:18vh auto 0;padding:0 24px;text-align:center}"
-        f"h1{{font-size:22px;margin:0 0 12px;color:{color}}}p{{font-size:15px;line-height:1.7;margin:0;"
-        "overflow-wrap:anywhere}</style></head><body><main>"
-        f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></main></body></html>"
-    )
+    return _html(title, message, "ok" if ok else "warn")
+
+
+def confirm_page(detail, href):
+    """确认页：把这个微信绑定到谁；按钮是同一绑定地址加 confirm=1（站内相对地址，不外跳）。"""
+    message = f"把这个微信绑定到 {detail['account']} 在「{detail['company']}」的预警提醒？"
+    return _html("确认绑定服务号", message, "ask", ("确认绑定", href))

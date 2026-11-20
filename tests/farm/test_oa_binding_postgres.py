@@ -70,7 +70,12 @@ def test_disabled_unless_flag_and_credentials(monkeypatch):
     monkeypatch.setenv("WECHAT_OA_APP_SECRET", "synthetic")
     assert OaBinding.from_environment().enabled is False  # 有凭据没开关
     monkeypatch.setenv("WECHAT_OA_ENABLED", "true")
-    assert OaBinding.from_environment().enabled is True
+    assert OaBinding.from_environment().enabled is False  # M2：开了但没配对外地址
+    monkeypatch.setenv("WECHAT_OA_PUBLIC_ORIGIN", "http://plain.example.test")
+    assert OaBinding.from_environment().enabled is False  # 必须 https
+    monkeypatch.setenv("WECHAT_OA_PUBLIC_ORIGIN", ORIGIN)
+    oa = OaBinding.from_environment()
+    assert oa.enabled is True and oa.origin() == ORIGIN
     monkeypatch.delenv("WECHAT_OA_APP_SECRET")
     assert OaBinding.from_environment().enabled is False  # 开了但缺 secret
     assert OaBinding(enabled=True, app_id="bad", app_secret="x").enabled is False
@@ -172,7 +177,10 @@ def bind(public, member, wechat, code, openid, subscribe):
     url = urlsplit(issued.json()["data"]["url"])
     assert f"{url.scheme}://{url.netloc}" == ORIGIN and url.path == PREFIX + "/oa/bind"
     token = parse_qs(url.query)["token"][0]
-    jump = public.get(PREFIX + "/oa/bind", params={"token": token}, follow_redirects=False)
+    ask = public.get(PREFIX + "/oa/bind", params={"token": token}, follow_redirects=False)
+    assert ask.status_code == 200 and "确认绑定" in ask.text  # 先确认绑到谁，不直接跳授权
+    assert "default-src 'none'" in ask.headers["content-security-policy"]
+    jump = public.get(PREFIX + "/oa/bind", params={"token": token, "confirm": "1"}, follow_redirects=False)
     assert jump.status_code == 302 and jump.headers["cache-control"] == "no-store"
     target = parse_qs(urlsplit(jump.headers["location"]).query)
     assert target["state"] == [token] and target["redirect_uri"] == [ORIGIN + PREFIX + "/oa/callback"]
@@ -235,17 +243,95 @@ def test_bind_flow_single_use_unbind_and_delivery(oa_app, database):  # noqa: F8
     ]  # run() 序列化成列表
 
 
-def test_same_wechat_moves_to_latest_person(oa_app):
+def test_wechat_bound_to_someone_else_is_never_reassigned(oa_app):
+    """I2：同公司里这个微信已绑给别人 → 不转让、不动对方的绑定，提示先让对方解绑；本人重新绑定照常。"""
     make_client, wechat, _clock, _oa = oa_app
     first, second = new_member(I["unit_a_id"]), new_member(I["unit_a_id"])
     public = make_client(None)
     openid = "shared-" + first[:8]
     bind(public, make_client(first), wechat, "c-a", openid, None)
-    assert status(make_client(first))["bound"] is True
-    assert status(make_client(first))["subscribed"] is None  # 关注状态查不到 → 空
-    bind(public, make_client(second), wechat, "c-b", openid, None)
-    assert status(make_client(second))["bound"] is True
-    assert status(make_client(first))["bound"] is False  # 同一微信只归一个人
+    assert status(make_client(first)) == {"enabled": True, "bound": True, "subscribed": None}
+    token, text = bind(public, make_client(second), wechat, "c-b", openid, None)
+    assert "这个微信已绑定其他账号，请先在对方小程序里解绑" in text
+    assert status(make_client(second))["bound"] is False
+    assert status(make_client(first))["bound"] is True  # 原主人不受影响
+    # 本人用同一个微信重新绑定（关注状态变了）：照常覆盖自己的行
+    _token, again = bind(public, make_client(first), wechat, "c-c", openid, 1)
+    assert "绑定成功" in again and status(make_client(first))["subscribed"] is True
+    # 原主人解绑后，第二个人原链接（未被消耗，5 分钟内）可以完成
+    assert make_client(first).delete(ORG_PATH + "/me/alert-channels/wechat-oa").status_code == 200
+    wechat.openids["c-d"] = openid
+    done = public.get(PREFIX + "/oa/callback", params={"code": "c-d", "state": token})
+    assert "绑定成功" in done.text and status(make_client(second))["bound"] is True
+
+
+def test_confirmation_page_shows_company_and_masked_account(oa_app):
+    make_client, _wechat, _clock, _oa = oa_app
+    user = new_member(I["unit_a_id"])
+    with owner() as c:
+        c.execute("UPDATE farm.business_users SET display_name='张三丰',phone='+8613812345678' WHERE user_id=%s",
+                  (user,))
+        company = c.execute("SELECT name FROM iot.organizations WHERE organization_id=%s",
+                            (I["organization_id"],)).fetchone()[0]
+    member, public = make_client(user), make_client(None)
+    url = urlsplit(member.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token").json()["data"]["url"])
+    page = public.get(PREFIX + "/oa/bind?" + url.query, follow_redirects=False)
+    assert page.status_code == 200
+    assert "张**" in page.text and "138****5678" in page.text and company in page.text
+    assert "张三丰" not in page.text and "13812345678" not in page.text
+    assert "confirm=1" in page.text and "open.weixin.qq.com" not in page.text
+
+
+def test_callback_rechecks_alert_permission(oa_app):
+    """M13：签发令牌后被收回预警查看权，回调不再绑定。"""
+    make_client, wechat, _clock, _oa = oa_app
+    user = new_member(I["unit_a_id"])
+    member, public = make_client(user), make_client(None)
+    token = parse_qs(urlsplit(member.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token")
+                              .json()["data"]["url"]).query)["token"][0]
+    with owner() as c:
+        c.execute(
+            """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,
+            updated_by) SELECT %s,membership_id,'iot.alerts.read',false,%s FROM farm.company_memberships
+            WHERE organization_id=%s AND user_id=%s""",
+            (I["organization_id"], user, I["organization_id"], user),
+        )
+    wechat.openids["c-p"] = "openid-p-" + user[:8]
+    assert "没有预警权限" in public.get(PREFIX + "/oa/bind", params={"token": token}).text
+    page = public.get(PREFIX + "/oa/callback", params={"code": "c-p", "state": token})
+    assert "没有预警权限" in page.text
+    with owner() as c:
+        assert c.execute("SELECT count(*) FROM farm.alert_channel_bindings WHERE user_id=%s", (user,)).fetchone()[0] == 0
+
+
+def test_binding_disabled_when_delivery_appid_differs(caplog, tmp_path, database):  # noqa: F811
+    """I3：发送用的服务号 AppID 与绑定 AppID 都配了且不同 → 绑定按未开通（OA_DISABLED），一条警告，不带密钥。"""
+    import logging
+
+    from huahai_iot_farm.repository import PostgresFarmRepository
+    from huahai_iot_farm.service import FarmService
+
+    def service(delivery_appid):
+        channels = {"MINIAPP": Fake("MINIAPP")}
+        if delivery_appid:
+            channels["WECHAT_OA"] = ch.OfficialAccountChannel(
+                delivery_appid, "s", "tpl", {"title": "thing1", "location": "thing2"},
+                {"appid": "wx0123456789abcdef"}, transport=lambda url, payload: {"errcode": 0},
+            )
+        return FarmService(PostgresFarmRepository(database), private_storage_root=tmp_path, local_test_mode=True,
+                           load_alert_provider_from_environment=False, alert_channels=channels,
+                           oa_binding=binding(Wechat(), Clock()))
+
+    with caplog.at_level(logging.WARNING, logger="huahai_iot_farm.oa_binding"):
+        mismatched = service("wx99999999999999ff")
+    assert mismatched.oa_binding.enabled is False and mismatched.oa_binding.app_id is None
+    warnings = [r.getMessage() for r in caplog.records if r.name == "huahai_iot_farm.oa_binding"]
+    assert len(warnings) == 1 and "synthetic-oa-secret" not in warnings[0]
+    with pytest.raises(Exception) as refused:
+        mismatched.oa_binding.issue(str(uuid.uuid4()), I["organization_id"])
+    assert getattr(refused.value, "code", None) == "OA_DISABLED"
+    assert service(APP).oa_binding.enabled is True  # 同一个服务号
+    assert service(None).oa_binding.enabled is True  # 发送侧没配服务号：只看绑定配置
 
 
 def test_expired_tampered_failed_and_disabled(oa_app, database, tmp_path):  # noqa: F811

@@ -112,7 +112,9 @@ class FarmService:
 
             # 服务号绑定默认关闭：WECHAT_OA_ENABLED + WECHAT_OA_APP_ID/SECRET 齐了才开；本机演练不读环境。
             oa_binding = OaBinding.disabled() if local_test_mode else OaBinding.from_environment()
-        self.oa_binding = oa_binding
+        # 只认一个服务号：与预警发送用的服务号 AppID 不一致时绑定按未开通处理
+        delivery = (alert_channels or {}).get("WECHAT_OA") if isinstance(alert_channels, dict) else None
+        self.oa_binding = oa_binding.reconcile(getattr(delivery, "appid", None))
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")
