@@ -107,6 +107,11 @@ export interface MyChannels {
   miniapp: { configured: boolean; available: boolean; remaining: number | null }
   oa: { configured: boolean; bound: boolean }
   sms: { configured: boolean; phone_verified: boolean }
+  /**
+   * 服务号绑定（后端 ac15ea9 起）：enabled=服务号是否已开通（开关与 AppID/AppSecret 都配好）；bound=本人在本公司已绑定；
+   * subscribed=绑定时查到的关注状态（查不到为 null，发送遇“未关注”会改成 false）。旧后端没有这个字段。
+   */
+  wechat_oa?: { enabled: boolean; bound: boolean; subscribed: boolean | null }
 }
 export interface LevelDraft {
   metric_code: number
@@ -288,6 +293,26 @@ export function alertError(reason: unknown, fallback = '操作没有成功，请
   const message = reason instanceof Error ? reason.message.replace(/\s*·\s*trace_id=\S+$/, '').trim() : ''
   if (message && message !== code && /[\u3400-\u9fff]/.test(message)) return message
   return uiError(reason, fallback)
+}
+
+/** 服务号状态文字：服务号未开通 / 已绑定 / 未绑定 / 未关注服务号。 */
+export type OaState = 'disabled' | 'bound' | 'unbound' | 'unsubscribed'
+export const oaStateText: Record<OaState, string> = { disabled: '服务号未开通', bound: '服务号已绑定', unbound: '服务号未绑定', unsubscribed: '未关注服务号' }
+
+/** 本人的服务号状态：有 wechat_oa 时按它（已绑定但未关注优先提示未关注）；旧后端退回原来的 oa 字段。 */
+export function myOaState(c: MyChannels): OaState {
+  const oa = c.wechat_oa
+  if (oa) return !oa.enabled ? 'disabled' : !oa.bound ? 'unbound' : oa.subscribed === false ? 'unsubscribed' : 'bound'
+  return !c.oa.configured ? 'disabled' : c.oa.bound ? 'bound' : 'unbound'
+}
+
+/**
+ * 接收人的服务号状态：接收人行只带 oa_bound（后端没有逐人的关注状态），服务号是否开通取“我的通知方式”的 wechat_oa.enabled（全公司同一配置）。
+ * 还没读到我的通知方式时，只按 oa_bound 显示已绑定/未绑定。
+ */
+export function recipientOaState(r: Recipient, mine: MyChannels | null): OaState {
+  if (mine?.wechat_oa && !mine.wechat_oa.enabled) return 'disabled'
+  return r.channels.oa_bound ? 'bound' : 'unbound'
 }
 
 const enc = encodeURIComponent

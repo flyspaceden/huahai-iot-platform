@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import AdminSidebar from '../AdminSidebar'
 import AlertList from './AlertList'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
 import { AlertPondSettings, TestSendCard } from './AlertSettings'
 import { AdminRequestError } from '../api/http'
-import { alertError, groupTimeline, measureOptionsFor, metricName, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
+import { alertError, groupTimeline, measureOptionsFor, metricName, myOaState, recipientOaState, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 
@@ -359,7 +359,7 @@ it('test send shows per-channel result', async () => {
     return {}
   })
   render(<TestSendCard client={client} org="o" />)
-  expect(await screen.findByText('你的通知方式：小程序还能收 2 条 · 服务号未配置 · 短信可用')).toBeInTheDocument()
+  expect(await screen.findByText('你的通知方式：小程序还能收 2 条 · 服务号未开通 · 短信可用')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '发送测试提醒' }))
   const results = await screen.findByRole('list', { name: '测试结果' })
   const items = within(results).getAllByRole('listitem')
@@ -745,4 +745,55 @@ it('兜底的公司负责人即使不在成员名单里，也能一步加为接�
   fireEvent.click(screen.getByRole('button', { name: '添加接收人' }))
   await waitFor(() => expect(calls.some(([path, method]) => method === 'PUT' && path.endsWith('/alert-recipients'))).toBe(true))
   expect(calls.find(([path, method]) => method === 'PUT' && path.endsWith('/alert-recipients'))?.[2]).toMatchObject({ expected_version: 5, user_ids: ['boss'] })
+})
+
+// ---------------------------------------------------------------- 服务号绑定状态（第二轮 E.3）
+
+it('服务号状态文字：本人按 wechat_oa（未开通/未绑定/已绑定/未关注），接收人按开通与 oa_bound', () => {
+  const base = { miniapp: { configured: true, available: true, remaining: 1 }, oa: { configured: true, bound: false }, sms: { configured: true, phone_verified: true } }
+  expect(myOaState({ ...base, wechat_oa: { enabled: false, bound: false, subscribed: null } })).toBe('disabled')
+  expect(myOaState({ ...base, wechat_oa: { enabled: true, bound: false, subscribed: null } })).toBe('unbound')
+  expect(myOaState({ ...base, wechat_oa: { enabled: true, bound: true, subscribed: null } })).toBe('bound')
+  expect(myOaState({ ...base, wechat_oa: { enabled: true, bound: true, subscribed: false } })).toBe('unsubscribed')
+  // 旧后端没有 wechat_oa：按原来的 oa 字段
+  expect(myOaState({ ...base, oa: { configured: false, bound: false } })).toBe('disabled')
+  expect(myOaState({ ...base, oa: { configured: true, bound: true } })).toBe('bound')
+  const bound = { user_id: 'a', name: '甲', source: 'MANUAL' as const, channels: { miniapp_remaining: 0, oa_bound: true, sms: false } }
+  expect(recipientOaState(bound, null)).toBe('bound')
+  expect(recipientOaState(bound, { ...base, wechat_oa: { enabled: false, bound: false, subscribed: null } })).toBe('disabled')
+  expect(recipientOaState({ ...bound, channels: { ...bound.channels, oa_bound: false } }, { ...base, wechat_oa: { enabled: true, bound: false, subscribed: null } })).toBe('unbound')
+})
+
+it('提醒设置：服务号已开通时接收人显示已绑定/未绑定，“你的通知方式”显示未关注服务号；未开通时全部显示服务号未开通且不算可达', async () => {
+  let oa = { enabled: true, bound: true, subscribed: false as boolean | null }
+  const calls = mountPond((path) => {
+    if (path.endsWith('/me/alert-channels')) return { miniapp: { configured: true, available: true, remaining: 0 }, oa: { configured: true, bound: true }, sms: { configured: false, phone_verified: false }, wechat_oa: oa }
+    if (path.endsWith('/alert-items')) return settings({
+      recipients: [
+        { user_id: 'r1', name: '王师傅', source: 'RESPONSIBLE', channels: { miniapp_remaining: 0, oa_bound: true, sms: false } },
+        { user_id: 'r2', name: '李工', source: 'MANUAL', channels: { miniapp_remaining: 0, oa_bound: false, sms: false } },
+      ],
+    })
+    return undefined
+  })
+  const people = await screen.findByRole('list', { name: '接收人' })
+  await waitFor(() => expect(screen.getByText(/你的通知方式：/)).toHaveTextContent('未关注服务号'))
+  const [wang, li] = within(people).getAllByRole('listitem')
+  expect(wang).toHaveTextContent('服务号已绑定')
+  expect(wang).not.toHaveTextContent('收不到任何提醒')
+  expect(li).toHaveTextContent('服务号未绑定')
+  expect(li).toHaveTextContent('收不到任何提醒')
+  // 我的通知方式只读一次（接收人与测试提醒共用）
+  expect(calls.filter(([path]) => path.endsWith('/me/alert-channels'))).toHaveLength(1)
+  cleanup()
+  oa = { enabled: false, bound: false, subscribed: null }
+  mountPond((path) => {
+    if (path.endsWith('/me/alert-channels')) return { miniapp: { configured: true, available: true, remaining: 0 }, oa: { configured: true, bound: true }, sms: { configured: false, phone_verified: false }, wechat_oa: oa }
+    if (path.endsWith('/alert-items')) return settings({ recipients: [{ user_id: 'r1', name: '王师傅', source: 'RESPONSIBLE', channels: { miniapp_remaining: 0, oa_bound: true, sms: false } }] })
+    return undefined
+  })
+  const list = await screen.findByRole('list', { name: '接收人' })
+  await waitFor(() => expect(within(list).getByRole('listitem')).toHaveTextContent('服务号未开通'))
+  expect(within(list).getByRole('listitem')).toHaveTextContent('收不到任何提醒')
+  expect(screen.getByText(/你的通知方式：/)).toHaveTextContent('服务号未开通')
 })

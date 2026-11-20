@@ -8,7 +8,7 @@ import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
 import LevelEditor, { rowsFrom, rowsToSubmit, validateRows, type LevelRow } from './LevelEditor'
 import {
-  alertError, alertsApi, channelLabels, errorCode, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
+  alertError, alertsApi, channelLabels, errorCode, myOaState, oaStateText, recipientOaState, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
 } from './api'
 import '../board.css'
 import './alerts.css'
@@ -16,20 +16,36 @@ import './alerts.css'
 const sourceText = { RESPONSIBLE: '塘负责人', MANUAL: '手动添加', MANAGER: '公司负责人' } as const
 const sourceTone = { RESPONSIBLE: 'info', MANUAL: 'neutral', MANAGER: 'warn' } as const
 
-function channelSummary(r: Recipient) {
+function channelSummary(r: Recipient, mine: MyChannels | null) {
   const c = r.channels
   return [
     `小程序还能收 ${c.miniapp_remaining} 条`,
-    c.oa_bound ? '服务号已绑定' : '服务号未绑定',
+    oaStateText[recipientOaState(r, mine)],
     c.sms ? '短信可用' : '没有验证手机号',
   ].join(' · ')
 }
-const unreachable = (r: Recipient) => r.channels.miniapp_remaining <= 0 && !r.channels.oa_bound && !r.channels.sms
+// 服务号未开通时，已绑定也发不出去，不算可达
+const unreachable = (r: Recipient, mine: MyChannels | null) => r.channels.miniapp_remaining <= 0 && recipientOaState(r, mine) !== 'bound' && !r.channels.sms
+
+/** 读“我的通知方式”（含服务号绑定状态）；读不到只是少了提示，不影响其他功能。 */
+function useMyChannels(client: FarmClient, org: string, enabled = true) {
+  const [mine, setMine] = useState<MyChannels | null>(null)
+  const reload = useCallback(() => { alertsApi.myChannels(client, org).then(setMine).catch(() => undefined) }, [client, org])
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    alertsApi.myChannels(client, org).then(value => { if (alive) setMine(value) }).catch(() => { /* 只是提示信息 */ })
+    return () => { alive = false }
+  }, [client, org, enabled])
+  return { mine, reload }
+}
 
 // ---------------------------------------------------------------- 接收人
 
-function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload }: {
+function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload, mine }: {
   client: FarmClient; org: string; settings: UnitAlertSettings; canConfigure: boolean; onSaved: (next: UnitAlertSettings) => void
+  /** 我的通知方式：用来判断服务号是否已开通。 */
+  mine: MyChannels | null
   /** 版本冲突后重新读取接收人名单与 recipients_version（不动提醒项草稿）。 */
   onReload: () => Promise<void>
 }) {
@@ -91,8 +107,8 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
                   <span className="alert-person__name">{r.name || '未命名成员'}</span>
                   <Pill tone={sourceTone[r.source]} dot={false}>{sourceText[r.source]}</Pill>
                 </div>
-                <p className="alert-person__channels">{channelSummary(r)}</p>
-                {unreachable(r) && <p className="alert-error">收不到任何提醒：请让他在小程序里授权提醒、绑定服务号或验证手机号。</p>}
+                <p className="alert-person__channels">{channelSummary(r, mine)}</p>
+                {unreachable(r, mine) && <p className="alert-error">收不到任何提醒：请让他在小程序里授权提醒、绑定服务号或验证手机号。</p>}
                 {canConfigure && r.source === 'MANUAL' && (
                   <div className="alert-person__actions">
                     <Button size="sm" disabled={busy} onClick={() => void save(manual.filter(id => id !== r.user_id))}>移除</Button>
@@ -129,28 +145,25 @@ const testText: Record<TestStatus, string> = { SENT: '已送达', FAILED: '失�
 function myChannelText(c: MyChannels) {
   return [
     !c.miniapp.configured ? '小程序通知未配置' : c.miniapp.remaining == null ? '小程序' : `小程序还能收 ${c.miniapp.remaining} 条`,
-    !c.oa.configured ? '服务号未配置' : c.oa.bound ? '服务号已绑定' : '服务号未绑定',
+    oaStateText[myOaState(c)],
     !c.sms.configured ? '短信未配置' : c.sms.phone_verified ? '短信可用' : '没有验证手机号',
   ].join(' · ')
 }
 
-export function TestSendCard({ client, org }: { client: FarmClient; org: string }) {
-  const [mine, setMine] = useState<MyChannels | null>(null)
+export function TestSendCard({ client, org, channels }: { client: FarmClient; org: string
+  /** 由单塘设置传入（与接收人共用一次读取）；单独使用时自己读。 */
+  channels?: { mine: MyChannels | null; reload: () => void } }) {
+  const own = useMyChannels(client, org, !channels)
+  const { mine, reload } = channels ?? own
   const [result, setResult] = useState<TestSendResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    let alive = true
-    alertsApi.myChannels(client, org).then(value => { if (alive) setMine(value) }).catch(() => { /* 只是提示信息，读不到不影响发送 */ })
-    return () => { alive = false }
-  }, [client, org])
 
   async function sendTest() {
     setBusy(true); setError('')
     try {
       setResult(await alertsApi.testSend(client, org))
-      alertsApi.myChannels(client, org).then(setMine).catch(() => undefined)
+      reload()
     } catch (reason) {
       setError(alertError(reason, '测试提醒没有发出，请稍后再试。'))
     } finally { setBusy(false) }
@@ -182,6 +195,8 @@ export function TestSendCard({ client, org }: { client: FarmClient; org: string 
 export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }: {
   client: FarmClient; org: string; unitId: string; canConfigure: boolean; onSaved?: () => void
 }) {
+  // 我的通知方式（含服务号是否开通）：接收人列表和测试提醒共用一次读取
+  const channels = useMyChannels(client, org)
   const [settings, setSettings] = useState<UnitAlertSettings | null>(null)
   const [rows, setRows] = useState<LevelRow[]>([])
   const [loadError, setLoadError] = useState('')
@@ -287,9 +302,9 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
           </div>
         )}
       </Card>
-      <RecipientsCard client={client} org={org} settings={settings} canConfigure={canConfigure} onReload={reloadRecipients}
+      <RecipientsCard client={client} org={org} settings={settings} canConfigure={canConfigure} onReload={reloadRecipients} mine={channels.mine}
         onSaved={next => { setSettings(current => (current ? { ...current, recipients: next.recipients, recipients_fallback: next.recipients_fallback, recipients_version: next.recipients_version } : next)); onSaved?.() }} />
-      <TestSendCard client={client} org={org} />
+      <TestSendCard client={client} org={org} channels={channels} />
     </div>
   )
 }
