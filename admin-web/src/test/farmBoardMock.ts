@@ -64,8 +64,9 @@ const device = (over: Record<string, unknown>) => ({
 const deviceBoard = {
   items: [
     device({ device_id: 'g-2', gateway_id: 'g-2', name: '东区三号塘岸边配电箱旁的采集盒（2026 年 3 月更换的新主板）', data_status: 'OFFLINE', data_status_label: '离线', last_data_at: iso(60 * 9), open_orders: 2, needs_review: true }),
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-9', name: '溶解氧探头（底层，含温度补偿）', data_status: 'DELAYED', data_status_label: '数据延迟', last_data_at: iso(45), can_move: false }),
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
+    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-9', name: '溶解氧探头（底层，含温度补偿）', data_status: 'DELAYED', data_status_label: '数据延迟', last_data_at: iso(45), can_move: false, address: 3, bus_id: 'rs485-2' }),
+    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-11', name: '水温探头（表层）', can_move: false, address: 5, bus_id: 'rs485-1' }),
+    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, address: 4, bus_id: 'rs485-1', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
     device({ device_id: 'g-3', gateway_id: 'g-3', name: '3 号盒', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null }),
     device({}),
     device({ device_id: 'g-5', gateway_id: 'g-5', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
@@ -96,6 +97,7 @@ const joinRequests = [
   { request_id: 'jr-2', user_id: 'user-22', display_name: '王师傅', applicant_name: null, contact_phone: null, note: null, status: 'PENDING', version: 1, created_at: iso(60 * 26) },
 ]
 
+let boxMoves = 0
 function route(method: string, path: string): unknown {
   if (path === '/auth/local-session' || path === '/auth/company-context') return { access_token: 'mock-token', expires_in: 3600 }
   if (path.startsWith('/me/companies')) return { items: [{ organization_id: ORG, name: LONG_COMPANY }, { organization_id: 'org-mock-2', name: '河口试验站' }], has_more: false, next_cursor: null }
@@ -109,13 +111,24 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
   if (rest === '/device-board') return deviceBoard
-  // 探头换塘：同一基地的塘与各塘的盒子（超长名称）
-  if (rest.startsWith('/collection/options')) return {
-    kind: 'TRANSFER', source_id: 's-10', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }],
-    source: { config_revision: 3, current_installation: { gateway_id: 'g-3' } },
-    units: units.map(u => ({ unit_id: u.unit_id, station_id: u.station_id, station_name: LONG_STATION, name: u.name, code: '' })),
-    gateways: [{ gateway_id: 'g-7', name: '育苗车间 A-07 循环水池旁的采集盒（备用电源已接）', version: 1, config_revision: 2, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u-2' } }],
+  // 探头换塘 / 盒子换塘时留在原塘：同一基地的塘与各塘的盒子（超长名称）
+  if (rest.startsWith('/collection/options')) {
+    const source = new URLSearchParams(rest.split('?')[1]).get('source_id') ?? 's-10'
+    const from = (deviceBoard.items.find(d => d.device_id === source)?.gateway_id as string | undefined) ?? 'g-3'
+    return {
+      kind: 'TRANSFER', source_id: source, expected: [{ kind: 'SENSOR', id: source, version: 1 }, { kind: 'GATEWAY', id: from, version: 2 }],
+      source: { config_revision: 3, current_installation: { gateway_id: from } },
+      units: units.map(u => ({ unit_id: u.unit_id, station_id: u.station_id, station_name: LONG_STATION, name: u.name, code: '' })),
+      gateways: [
+        { gateway_id: 'g-7', name: '育苗车间 A-07 循环水池旁的采集盒（备用电源已接）', version: 1, config_revision: 2, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u-2' } },
+        ...['g-1', 'g-2', 'g-3'].map((id, i) => ({ gateway_id: id, name: id, version: 2, config_revision: 3, buses: i === 1 ? [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }] : [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u-1' } })),
+      ],
+    }
   }
+  if (method === 'POST' && rest.endsWith('/transfers')) return { change_id: 'ch-mock', review_status: 'EXEMPT', configuration_plan: null }
+  if (method === 'GET' && rest.endsWith('/configuration-plan')) return { change_id: 'ch-mock', source: { gateway_id: 'g-1', expected_config_revision: 3, plan_hash: 'a'.repeat(64), requires_point_creation: false }, target: { gateway_id: 'g-2', expected_config_revision: 3, plan_hash: 'b'.repeat(64), requires_point_creation: false } }
+  // 盒子换塘：第一次登记被拒（版本冲突），用来看“做了一部分”的进度；重试成功
+  if (method === 'POST' && rest.endsWith('/deployment-moves')) return (boxMoves += 1) === 1 ? { __error: { reason_code: 'VERSION_CONFLICT', message: '设备刚被改过', status: 409 } } : { change_id: 'ch-move' }
   if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
   if (/^\/members\/[^/]+\/scopes$/.test(rest)) return { items: [{ unit_id: 'u-1' }, { unit_id: 'u-3' }] }
   if (rest.startsWith('/join-requests')) return method === 'GET' ? { items: joinRequests } : { ok: true }
@@ -135,6 +148,10 @@ export function installFarmBoardMock() {
     if (!url.startsWith(prefix)) return original(input, init)
     await new Promise(resolve => setTimeout(resolve, 60))
     const data = route((init?.method ?? 'GET').toUpperCase(), url.slice(prefix.length))
+    if (data && typeof data === 'object' && '__error' in data) {
+      const { status, ...error } = (data as { __error: { status: number; reason_code: string; message: string } }).__error
+      return new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json' } })
+    }
     if (data === undefined) return new Response(JSON.stringify({ error: { reason_code: 'NOT_FOUND', message: '样张没有这项数据' } }), { status: 404, headers: { 'Content-Type': 'application/json' } })
     return new Response(JSON.stringify({ data }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }

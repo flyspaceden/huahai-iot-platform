@@ -248,6 +248,32 @@
         await closeOverlay()
       } else out.push({ label: '探头换塘（没有弹层）', n: 1 })
     }
+    // 盒子换塘：探头默认跟着走；取消勾选一只留在原塘；分步进度（样张第一次换盒子被拒）→ 重试 → 完成提示
+    const boxMove = [...main.querySelectorAll('button')].find(b => visibleEl(b) && (b.getAttribute('aria-label') || '') === '换塘：盒子 · 1 号盒')
+    if (boxMove) {
+      boxMove.click(); await sleep(900)
+      const d = overlay()
+      if (d) {
+        out.push(audit('盒子换塘对话框（探头跟着走）'))
+        const unit = [...d.querySelectorAll('select')].find(x => x.labels && x.labels[0] && /搬到哪口塘/.test(text(x.labels[0])))
+        await pickOption(unit, 1, 300)
+        const probe = d.querySelector('.device-move__probe input[type=checkbox]')
+        if (probe) {
+          probe.click(); await sleep(600)
+          const box = [...d.querySelectorAll('.device-move__stay select')].find(x => x.labels && x.labels[0] && /接到哪个盒子/.test(text(x.labels[0])))
+          if (box && !box.value) await pickOption(box, 1, 500)
+          out.push(audit('盒子换塘：一只探头留在原塘'))
+        }
+        const go = [...d.querySelectorAll('button')].find(b => text(b) === '确认换塘')
+        if (go) {
+          go.click()
+          const failed = await waitFor(() => [...(overlay()?.querySelectorAll('button') || [])].find(b => text(b) === '重试剩下的步骤'), 6000)
+          out.push(audit(failed ? '盒子换塘：进度（换盒子没成功）' : '盒子换塘：进度'))
+          if (failed) { failed.click(); await waitFor(() => !overlay(), 6000); await sleep(400); out.push(audit('盒子换塘：完成提示')) }
+        }
+        await closeOverlay()
+      } else out.push({ label: '盒子换塘（没有弹层）', n: 1 })
+    }
     await click(/^维修单/, main, 500)
     await tryOpen(out, '完成维修对话框', '完成维修', main)
     await shell(out)
