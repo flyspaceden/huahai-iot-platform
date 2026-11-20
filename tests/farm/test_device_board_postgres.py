@@ -302,22 +302,85 @@ def test_config_pending_follows_probe_transfer_plan_imports(collection_scene, mo
     assert plans(shown[sensor]) == plans(items[sensor])
     # 模拟导入：源盒子配置里去掉这只探头 → 只剩 TARGET；目标盒子配置加上计划里的探头 → 清空
     planned = c.run(lambda tx: service.change_detail(tx, change))["payload"]["configuration_plan"]["target_device"]
-    real = device_board._desired_devices
+    real = device_board._desired_assets
     imported = set()
+    ref = c.payloads[source]["config"]["devices"][0]["asset_id"]
 
-    def desired(tx, gateway_id, cache):
-        devices = list(real(tx, gateway_id, cache) or [])
-        if str(gateway_id) == source and "SOURCE" in imported:
-            ref = c.payloads[source]["config"]["devices"][0]["asset_id"]
-            devices = [d for d in devices if d.get("asset_id") != ref]
-        if str(gateway_id) == target and "TARGET" in imported:
-            devices = [*devices, planned]
-        return devices
+    def desired(tx, gateway_ids):
+        result = real(tx, gateway_ids)
+        if "SOURCE" in imported and result.get(source) is not None:
+            result[source] = result[source] - {ref}
+        if "TARGET" in imported and result.get(target) is not None:
+            result[target] = result[target] | {planned["asset_id"]}
+        return result
 
-    monkeypatch.setattr(device_board, "_desired_devices", desired)
+    monkeypatch.setattr(device_board, "_desired_assets", desired)
     imported.add("SOURCE")
     items = {str(i["device_id"]): i for i in board(c)["items"]}
     assert plans(items[sensor]) == [("TARGET", target, change)] and items[source]["config_pending"] is False
     imported.add("TARGET")
     items = {str(i["device_id"]): i for i in board(c)["items"]}
     assert all(i["pending_changes"] == [] and i["config_pending"] is False for i in items.values())
+
+
+def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_members(collection_scene):
+    """F5-M1：待同步判定的查询次数与探头数无关（换盒登记 1 次 + 盒子配置 1 次）。
+    F5-M3：按塘成员视图里，看不见的塘里的盒子不出现在 pending_changes，但标记照常为 true；设备负责人视图完整。"""
+    from datetime import timedelta
+    from uuid import uuid4 as fresh
+
+    from test_collection_postgres import AT
+
+    from huahai_iot_farm import collection_models as cm
+    from huahai_iot_farm import collection_service as service
+
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    source, target = (str(g) for g in c.gateways[:2])
+    c.deploy(source, ub)  # 源盒子在成员看不见的塘
+    c.deploy(target, ua)
+    sensor = str(c.register()["physical_asset_id"])
+    body = c.command(
+        cm.SensorTransfer,
+        [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)],
+        target_gateway_id=target, target_bus_id="rs485", target_modbus_address=7,
+        source_config_revision=1, target_config_revision=1, occurred_at=AT + timedelta(days=1),
+    )
+    change = str(c.run(lambda tx: service.transfer(tx, sensor, body))["change_id"])
+
+    def counted(rows):
+        def fn(tx):
+            calls = {"n": 0}
+            for name in ("one", "all"):
+                original = getattr(tx, name)
+
+                def wrapper(*args, _original=original, **kw):
+                    calls["n"] += 1
+                    return _original(*args, **kw)
+
+                setattr(tx, name, wrapper)
+            result = device_board._pending_changes(tx, rows)
+            return calls["n"], result
+
+        return c.run(fn)
+
+    def fake(basis):
+        return {"current_installation": {"basis_change_id": basis, "resolution_state": "RESOLVED"}}
+
+    one, _ = counted([fake(str(fresh()))])
+    many, _ = counted([fake(str(fresh())) for _ in range(12)])
+    assert one == many == 1  # 不是换盒的依据：只查一次登记
+    real, result = counted([fake(change), *[fake(str(fresh())) for _ in range(12)]])
+    assert real == 2 and sorted(i["plan"] for i in result[change]) == ["SOURCE", "TARGET"]
+
+    full = {str(i["device_id"]): i for i in board(c)["items"]}
+    assert sorted(p["plan"] for p in full[sensor]["pending_changes"]) == ["SOURCE", "TARGET"]
+    peer = _scope_peer_to(c, ua)
+    shown = {str(i["device_id"]): i for i in c.run(lambda tx: device_board.devices(tx), peer)["items"]}
+    assert source not in shown  # 成员看不见源盒子
+    probe = shown[sensor]
+    assert probe["config_pending"] is True
+    assert [(p["plan"], p["gateway_id"]) for p in probe["pending_changes"]] == [("TARGET", target)]
+    assert all(p["gateway_id"] != source for i in shown.values() for p in i["pending_changes"])
+    only_here = {str(i["device_id"]): i for i in c.run(lambda tx: device_board.devices(tx, unit_id=ua), peer)["items"]}
+    assert only_here[sensor]["config_pending"] is True

@@ -118,21 +118,27 @@ def _pond_equipment(tx, kind):
     return rows
 
 
-def _desired_devices(tx, gateway_id, cache):
-    """盒子当前“下发中/待下发”的那版采集配置里的设备（desired_revision；没有配置时为空）。"""
-    key = str(gateway_id)
-    if key not in cache:
-        devices = []
-        try:
-            proof = collection_repo.evidence(tx, gateway_id)
-            desired = proof.get("desired_revision")
-            if desired and desired != proof.get("config_revision"):
-                proof = collection_repo.evidence(tx, gateway_id, desired)
-            devices = (proof.get("config") or {}).get("devices") or []
-        except FarmError:
-            devices = None  # 读不到（已不在本公司等）：无法判断，不报待同步
-        cache[key] = devices
-    return cache[key]
+def _desired_assets(tx, gateway_ids):
+    """{gateway_id: {asset_id,...} | None}：各盒子当前待下发配置（desired_revision）里的设备编号，一条查询取齐。
+    读不到（已不在本公司等）为 None：无法判断，不报待同步。只取 asset_id，不取整份配置。"""
+    ids = sorted({str(g) for g in gateway_ids if g})
+    if not ids:
+        return {}
+    rows = tx.all(
+        """SELECT x.gateway_id::text AS gateway_id, (d.proof IS NOT NULL) AS found,
+ coalesce((SELECT jsonb_agg(dev->>'asset_id') FROM jsonb_array_elements(d.proof->'config'->'devices') dev),
+          '[]'::jsonb) AS assets
+ FROM unnest(%s::uuid[]) AS x(gateway_id)
+ CROSS JOIN LATERAL (SELECT farm.collection_gateway_evidence(x.gateway_id) AS e) cur
+ CROSS JOIN LATERAL (SELECT CASE
+   WHEN cur.e IS NULL THEN NULL
+   WHEN coalesce((cur.e->>'desired_revision')::bigint,0) > 0
+        AND (cur.e->>'desired_revision') IS DISTINCT FROM (cur.e->>'config_revision')
+     THEN farm.collection_gateway_evidence(x.gateway_id,(cur.e->>'desired_revision')::bigint)
+   ELSE cur.e END AS proof) d""",
+        (ids,),
+    )
+    return {r["gateway_id"]: (set(r["assets"] or []) if r["found"] else None) for r in rows}
 
 
 def _pending_changes(tx, sensors):
@@ -141,48 +147,60 @@ def _pending_changes(tx, sensors):
 
     只看各探头“当前安装所依据的那次换盒”（计划仍有效：是该登记的最新版本、未作废、安装已核实），
     按盒子当前待下发的配置判断：SOURCE = 源盒子配置里还有这只探头；TARGET = 目标盒子配置里还没有计划里的探头。
-    只返回编号与方向，不返回配置内容。"""
-    pending, configs = {}, {}
+    只返回编号与方向，不返回配置内容。查询次数固定（换盒登记 1 次 + 涉及的盒子配置 1 次），与探头数无关。"""
+    bases = []
     for row in sensors:
         installation = row.get("current_installation") or {}
         change_id = installation.get("basis_change_id")
-        if not change_id or installation.get("resolution_state", "RESOLVED") != "RESOLVED" or change_id in pending:
-            continue
-        change = tx.one(
-            """SELECT c.change_id,c.change_kind,c.operation,c.payload FROM farm.collection_changes c
- WHERE c.organization_id=%s AND c.change_id=%s
+        if change_id and installation.get("resolution_state", "RESOLVED") == "RESOLVED":
+            bases.append(str(change_id))
+    bases = sorted(set(bases))
+    pending = {change_id: [] for change_id in bases}
+    if not bases:
+        return pending
+    changes = tx.all(
+        """SELECT c.change_id::text AS change_id,c.payload FROM farm.collection_changes c
+ WHERE c.organization_id=%s AND c.change_id=ANY(%s::uuid[]) AND c.change_kind='TRANSFER' AND c.operation<>'VOID'
  AND c.revision=(SELECT max(h.revision) FROM farm.collection_changes h
                  WHERE h.organization_id=c.organization_id AND h.record_id=c.record_id)""",
-            (tx.org, change_id),
-        )
-        if not change or change["change_kind"] != "TRANSFER" or change["operation"] == "VOID":
-            pending[change_id] = []
-            continue
+        (tx.org, bases),
+    )
+    plans = []
+    for change in changes:
         payload = change["payload"] or {}
-        source_gateway, target_gateway = payload.get("source_gateway_id"), payload.get("target_gateway_id")
-        source_ref = (payload.get("source_installation") or {}).get("technical_asset_id")
-        planned = ((payload.get("configuration_plan") or {}).get("target_device") or {}).get("asset_id")
+        plans.append((
+            change["change_id"],
+            payload.get("source_gateway_id"),
+            payload.get("target_gateway_id"),
+            (payload.get("source_installation") or {}).get("technical_asset_id"),
+            ((payload.get("configuration_plan") or {}).get("target_device") or {}).get("asset_id"),
+        ))
+    assets = _desired_assets(tx, [g for plan in plans for g in plan[1:3]])
+    for change_id, source_gateway, target_gateway, source_ref, planned in plans:
+        target_devices = assets.get(str(target_gateway)) if target_gateway else None
+        source_devices = assets.get(str(source_gateway)) if source_gateway else None
+        target_done = target_devices is not None and planned in target_devices
         items = []
-        target_devices = _desired_devices(tx, target_gateway, configs) if target_gateway else None
-        target_done = target_devices is not None and any(d.get("asset_id") == planned for d in target_devices)
-        source_devices = _desired_devices(tx, source_gateway, configs) if source_gateway else None
-        if source_devices is not None and any(d.get("asset_id") == source_ref for d in source_devices) and not (
+        if source_devices is not None and source_ref in source_devices and not (
             str(source_gateway) == str(target_gateway) and source_ref == planned and target_done
         ):
-            items.append({"change_id": str(change_id), "plan": "SOURCE", "gateway_id": str(source_gateway)})
+            items.append({"change_id": change_id, "plan": "SOURCE", "gateway_id": str(source_gateway)})
         if target_devices is not None and not target_done:
-            items.append({"change_id": str(change_id), "plan": "TARGET", "gateway_id": str(target_gateway)})
+            items.append({"change_id": change_id, "plan": "TARGET", "gateway_id": str(target_gateway)})
         pending[change_id] = items
     return pending
 
 
-def _pending_view(row, pending, all_pending):
+def _pending_view(row, pending, all_pending, visible_gateways=None):
+    """visible_gateways：按塘成员视图里本人看得见的盒子；看不见的塘里的盒子不在 pending_changes 里出现（F5-M3），
+    但 config_pending 仍按全部待同步项给 true（标记照常显示）。设备负责人视图为 None，不过滤。"""
     if row["kind"] == "SENSOR":
         basis = (row.get("current_installation") or {}).get("basis_change_id")
-        items = list(pending.get(basis, [])) if basis else []
+        items = list(pending.get(str(basis), [])) if basis else []
     else:
         items = [item for item in all_pending if item["gateway_id"] == str(row["equipment_id"])]
-    return {"config_pending": bool(items), "pending_changes": items}
+    shown = items if visible_gateways is None else [i for i in items if i["gateway_id"] in visible_gateways]
+    return {"config_pending": bool(items), "pending_changes": shown}
 
 
 def _probe_address(row):
@@ -204,6 +222,9 @@ def devices(tx, *, now=None, unit_id=None):
         sensors = collection.equipment(tx, "SENSOR")["items"]
     else:
         gateways, sensors = _pond_equipment(tx, "GATEWAY"), _pond_equipment(tx, "SENSOR")
+    # 按塘成员看得见的全部盒子（在按单塘筛选之前取）：待同步项只列这些盒子
+    visible_gateways = None if company_wide else {str(g["equipment_id"]) for g in gateways}
+    all_sensors = sensors  # 盒子的待同步项可能来自别的塘里的探头：按全部可见探头算
     if unit_id is not None:
         def here(row):
             return str((row.get("current_deployment") or {}).get("unit_id")) == str(unit_id)
@@ -224,7 +245,7 @@ def devices(tx, *, now=None, unit_id=None):
     }
     items = []
     models = {}
-    pending = _pending_changes(tx, sensors)
+    pending = _pending_changes(tx, all_sensors)
     all_pending = [item for items in pending.values() for item in items]
     for row in gateways + sensors:
         deployment = row.get("current_deployment") or {}
@@ -255,7 +276,7 @@ def devices(tx, *, now=None, unit_id=None):
             # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
             **_probe_address(row),
             # 采集配置待同步：探头看自己当前依据的换盒登记；盒子看涉及它的那一侧
-            **_pending_view(row, pending, all_pending),
+            **_pending_view(row, pending, all_pending, visible_gateways),
         })
     items.sort(key=lambda i: (
         STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"], i["name"] or "",
