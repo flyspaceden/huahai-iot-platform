@@ -313,3 +313,39 @@ def new_user(c):
     user = uuid.uuid4()
     c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'007')", (user,))
     return user
+
+
+def test_recipient_oa_status_follows_current_appid(oa_app, database, clients, tmp_path):  # noqa: F811
+    """提醒设置的接收人：oa_bound 只认当前服务号 AppID（换了服务号即未绑定），并带 oa_subscribed；未开通一律未绑定。"""
+    from test_alert_delivery_postgres import recipient
+    from test_farm_postgres import unit
+
+    from huahai_iot_farm.local_fixture import LOCAL_PROFILES
+
+    make_client, _wechat, _clock, _oa = oa_app
+    u = unit(clients)
+    current, old_app, legacy, unbound = (recipient(u) for _ in range(4))
+    with owner() as c:
+        for user, appid, subscribed in (
+            (current, APP, True),
+            (old_app, "wx99999999999999ff", True),
+            (legacy, None, None),  # 未记 AppID 的旧行：与发送侧口径一致，照认
+        ):
+            c.execute(
+                "INSERT INTO farm.alert_channel_bindings(organization_id,user_id,channel,external_id,appid,subscribed)"
+                " VALUES(%s,%s,'WECHAT_OA',%s,%s,%s)",
+                (I["organization_id"], user, "openid-" + user[:12], appid, subscribed),
+            )
+
+    def channels(client):
+        response = client.get(ORG_PATH + f"/units/{u}/alert-items")
+        assert response.status_code == 200, response.text
+        return {r["user_id"]: r["channels"] for r in response.json()["data"]["recipients"]}
+
+    shown = channels(make_client(LOCAL_PROFILES["admin"]))
+    assert (shown[current]["oa_bound"], shown[current]["oa_subscribed"]) == (True, True)
+    assert (shown[old_app]["oa_bound"], shown[old_app]["oa_subscribed"]) == (False, None)
+    assert (shown[legacy]["oa_bound"], shown[legacy]["oa_subscribed"]) == (True, None)
+    assert (shown[unbound]["oa_bound"], shown[unbound]["oa_subscribed"]) == (False, None)
+    off = channels(clients["admin"])  # 默认测试应用：服务号未开通
+    assert not any(c["oa_bound"] for c in off.values()) and all(c["oa_subscribed"] is None for c in off.values())

@@ -153,7 +153,7 @@ def test_recipients_default_to_responsible(configurer, database):
         data = get_settings(configurer, u)
         assert data["recipients_fallback"] is False
         assert [(r["user_id"], r["source"]) for r in data["recipients"]] == [(LOCAL_PROFILES["farmer"], "RESPONSIBLE")]
-        assert set(data["recipients"][0]["channels"]) == {"miniapp_remaining", "oa_bound", "sms"}
+        assert set(data["recipients"][0]["channels"]) == {"miniapp_remaining", "oa_bound", "oa_subscribed", "sms"}
         assert data["recipients"][0]["channels"]["miniapp_remaining"] == 0
         resolved = run_service(database, lambda tx: alert_settings.resolve_recipients(tx, u))
         assert [str(x) for x in resolved] == [LOCAL_PROFILES["farmer"]]

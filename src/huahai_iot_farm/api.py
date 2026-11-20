@@ -178,6 +178,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
         def operation(tx):
             tx.iam_organizations = actor.get("iam_organizations")
+            tx.oa_binding = service.oa_binding  # 提醒设置里接收人的服务号状态按当前 AppID 判断
             tx.pagination = (
                 signing_key,
                 request.query_params.get("cursor"),

@@ -359,14 +359,21 @@ def _channels(tx, user_ids):
     if not ids:
         return {}
     quota = subscription_remaining(tx, ids)
-    bound = {
-        r["user_id"]
-        for r in tx.all(
-            """SELECT user_id FROM farm.alert_channel_bindings
- WHERE organization_id=%s AND user_id=ANY(%s::uuid[]) AND channel='WECHAT_OA'""",
-            (tx.org, ids),
-        )
-    }
+    # 服务号绑定只认当前配置的服务号 AppID（openid 换了服务号就发不出去）；未开通 / 未配置一律 False。
+    # 未记 AppID 的旧行与发送侧口径一致，照认。tx.oa_binding 由 API 注入（见 api.run）。
+    oa = getattr(tx, "oa_binding", None)
+    app_id = oa.app_id if oa is not None and oa.enabled else None
+    bound = {}
+    if app_id:
+        bound = {
+            r["user_id"]: r["subscribed"]
+            for r in tx.all(
+                """SELECT user_id,subscribed FROM farm.alert_channel_bindings
+ WHERE organization_id=%s AND user_id=ANY(%s::uuid[]) AND channel='WECHAT_OA'
+ AND (appid IS NULL OR appid=%s)""",
+                (tx.org, ids, app_id),
+            )
+        }
     sms = {
         r["user_id"]
         for r in tx.all(
@@ -375,7 +382,13 @@ def _channels(tx, user_ids):
         )
     }
     return {
-        u: {"miniapp_remaining": quota.get(u, 0), "oa_bound": u in bound, "sms": u in sms} for u in ids
+        u: {
+            "miniapp_remaining": quota.get(u, 0),
+            "oa_bound": u in bound,
+            "oa_subscribed": bound.get(u),  # 绑定时 / 发送遇“未关注”时记下；查不到或未绑定为 null
+            "sms": u in sms,
+        }
+        for u in ids
     }
 
 
