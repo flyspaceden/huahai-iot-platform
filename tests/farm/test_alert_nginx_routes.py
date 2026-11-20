@@ -97,7 +97,11 @@ def test_oa_binding_public_routes_are_listed():
     """服务号绑定的两个公开地址（不含 alert，上面的筛选选不到）也必须在白名单文件里。"""
     text = OA_CONF.read_text()
     routes = api_routes()
-    for method, path in (("GET", "/oa/bind"), ("GET", "/oa/callback")):
+    for method, path in (
+        ("GET", "/oa/bind"),
+        ("GET", "/oa/callback"),
+        ("DELETE", "/organizations/{organization_id}/alert-recipients/{user_id}/wechat-oa"),  # 后台替人解绑
+    ):
         assert (method, path) in routes and nginx_line(method, path) in text
 
 
