@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
+import { clearProbeProgress, readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import type { AuthenticatedUser } from '../types'
 
 const { stations, pondRead, pond } = vi.hoisted(() => ({
@@ -34,6 +35,7 @@ const config = { node_id: 'n', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data
 
 beforeEach(() => {
   sessionStorage.clear()
+  localStorage.clear()
   window.history.replaceState(null, '', '/?workspace=add-probe')
   stations.mockReset().mockResolvedValue([base])
   pond.current.gateways = [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1', status: '正常' }]
@@ -90,8 +92,11 @@ it('选好盒子 → 加探头（嵌入原流程，只带这台盒子，地址�
   expect(items[1]).toHaveTextContent(/读取超时.*地址是不是 2/)
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
   await waitFor(() => expect(pondRead.mock.calls.filter(([p]) => String(p).endsWith('/configuration')).length).toBeGreaterThanOrEqual(2))
+  expect(Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '完成' }))
   expect(await screen.findByText('探头加好了')).toBeInTheDocument()
+  // 完成后清掉进度
+  expect(Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))).toBe(false)
   fireEvent.click(within(screen.getByText('探头加好了').closest('.install-panel') as HTMLElement).getByRole('button', { name: '返回设备中心' }))
   expect(onExit).toHaveBeenCalled()
   expect(new URLSearchParams(window.location.search).get('gateway_id')).toBeNull()
@@ -113,15 +118,46 @@ it('带进来的基地不在授权范围：提示并回到第 1 步', async () =
   expect(stepOf()).toContain('选塘和盒子')
 })
 
-it('中途离开再进来可以接着做', async () => {
+it('关掉标签页再进来会问继续还是重新开始（按账号 + 公司记在本机）；完成、退出登录、换账号时清掉', async () => {
   const first = render(<AddProbeGuide user={user} />)
   fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
   fireEvent.click(await screen.findByRole('button', { name: '下一步：加探头' }))
   await screen.findByText('接入新传感器流程：gw-1')
   first.unmount()
+  // 关掉标签页：sessionStorage 没了，localStorage 还在
+  sessionStorage.clear()
+  const key = Object.keys(localStorage).find(k => k.startsWith('hh-add-probe-guide:v2:'))!
+  expect(key).toContain(':org-1')
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  const second = render(<AddProbeGuide user={user} />)
+  expect(await screen.findByText('上次没做完，继续还是重新开始？')).toBeInTheDocument()
+  expect(screen.getByText(/上次给“1号塘设备柜”加探头，停在“加探头”这一步/)).toBeInTheDocument()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '继续' })) })
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  second.unmount()
+  // 别的公司（地址栏 company_id）不问
+  window.history.replaceState(null, '', '/?workspace=add-probe&company_id=org-2')
+  const other = render(<AddProbeGuide user={user} />)
+  await screen.findByLabelText('塘口')
+  expect(screen.queryByText('上次没做完，继续还是重新开始？')).not.toBeInTheDocument()
+  other.unmount()
+  // 重新开始：清掉记录
   window.history.replaceState(null, '', '/?workspace=add-probe')
   render(<AddProbeGuide user={user} />)
-  expect(await screen.findByText('上次给“1号塘设备柜”加探头还没做完')).toBeInTheDocument()
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '接着做' })) })
-  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: '重新开始' }))
+  expect(Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))).toBe(false)
+})
+
+it('退出登录清掉全部进度；换账号登录只留新账号自己的', () => {
+  writeProbeProgress('u-a', 'org-1', { stage: 'probes' })
+  writeProbeProgress('u-b', 'org-1', { stage: 'data' })
+  clearProbeProgress('u-b')
+  expect(readProbeProgress('u-a')).toBeNull()
+  expect(readProbeProgress<{ stage: string }>('u-b')?.value.stage).toBe('data')
+  clearProbeProgress()
+  expect(readProbeProgress('u-b')).toBeNull()
+  // 存储不可用时不报错
+  const get = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+  expect(() => writeProbeProgress('u-a', 'org-1', { stage: 'probes' })).not.toThrow()
+  get.mockRestore()
 })

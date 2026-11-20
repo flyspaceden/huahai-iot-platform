@@ -13,6 +13,7 @@ import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import type { AuthenticatedUser, ProtocolMetric, Station } from '../types'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx } from '../design'
 import type { InstallBase } from './InstallWizard'
+import { readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import './install-wizard.css'
 
 type Row = Record<string, unknown>
@@ -43,18 +44,14 @@ export function guideHint(stage: GuideStage, gatewayName = ''): string {
   return '探头加好了。可以回到设备中心查看，或接着给别的盒子加探头。'
 }
 
-const storageKey = (userId: string) => `hh-add-probe-guide:v1:${userId}`
+// 进度记在本机（按账号 + 公司），关掉标签页再进来会问“继续还是重新开始”；完成、退出登录、换账号时清掉。
 function readSaved(userId: string): Saved | null {
-  try {
-    const raw = sessionStorage.getItem(storageKey(userId))
-    if (!raw) return null
-    const value = JSON.parse(raw) as Saved
-    if (!value || !(value.stage in stageIndex) || !Number.isFinite(value.at) || Date.now() - value.at > 7 * 86400000) return null
-    return value
-  } catch { return null }
+  const found = readProbeProgress<Saved>(userId, new URLSearchParams(window.location.search).get('company_id'))
+  const value = found?.value
+  return value && value.stage in stageIndex && value.ctx?.base?.id ? value : null
 }
 function writeSaved(userId: string, value: Saved | null) {
-  try { if (value) sessionStorage.setItem(storageKey(userId), JSON.stringify(value)); else sessionStorage.removeItem(storageKey(userId)) } catch { /* 记不住进度只是不能续做，不影响本次 */ }
+  writeProbeProgress(userId, value?.ctx?.base.organizationId ?? null, value)
 }
 
 /** 嵌入的原流程从地址栏读基地 / 塘口 / 盒子：进入这一步前写好，离开引导时清掉。 */
@@ -344,11 +341,11 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
       {presetError && <p className="install-error" role="alert">{presetError}</p>}
       {resume && stage === 'pick' && (
         <div className="install-panel install-resume-card" role="status">
-          <p className="install-panel__title">{`上次给“${resume.ctx?.gatewayName || '盒子'}”加探头还没做完`}</p>
-          <p className="install-muted">{`停在“${PROGRESS[stageIndex[resume.stage] - 1]}”这一步。`}</p>
+          <p className="install-panel__title">上次没做完，继续还是重新开始？</p>
+          <p className="install-muted">{`上次给“${resume.ctx?.gatewayName || '盒子'}”加探头，停在“${PROGRESS[stageIndex[resume.stage] - 1]}”这一步。`}</p>
           <div className="install-actions">
-            <Button variant="primary" onClick={() => { const r = resume; setResume(null); go(r.stage, r.ctx) }}>接着做</Button>
-            <Button onClick={() => { setResume(null); writeSaved(uid, null) }}>不用了，重新选</Button>
+            <Button variant="primary" onClick={() => { const r = resume; setResume(null); go(r.stage, r.ctx) }}>继续</Button>
+            <Button onClick={() => { setResume(null); writeSaved(uid, null) }}>重新开始</Button>
           </div>
         </div>
       )}

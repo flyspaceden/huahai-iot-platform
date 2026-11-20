@@ -22,6 +22,7 @@ import AdminTopbar from './AdminTopbar'
 import { accessibleCompanyIds, companyPages, isPlatformAdmin, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames, useCurrentCompanyId } from './companyContext'
 import { resetTopbarContext } from './AdminTopbar'
 import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, resetPondProbe, stationScopedPages, stationWithPonds, type PondProbeOperation } from './stationScope'
+import { clearProbeProgress } from './deviceBoard/addProbeProgress'
 import { cellSearchText } from './formValues'
 import DemoCapabilities from './DemoCapabilities'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
@@ -669,7 +670,7 @@ export default function App() {
   }, [])
   const clearSessionState = useCallback(() => {
     // 顶栏公司名与上一次上下文属于本账号：登出/会话结束时清掉
-    resetCompanyNames(); resetTopbarContext(); resetPondProbe()
+    resetCompanyNames(); resetTopbarContext(); resetPondProbe(); clearProbeProgress()
     adminApi.clearLocalSession()
     setUser(null)
     setSnapshot(null)
@@ -677,7 +678,8 @@ export default function App() {
     setRefreshError('')
   }, [])
   const acceptNewUser = useCallback((next: AuthenticatedUser, preservePath = true) => {
-    resetCompanyNames(); resetTopbarContext(); resetPondProbe()
+    // 加探头进度只留这个账号自己的（换账号登录时清掉别人的）
+    resetCompanyNames(); resetTopbarContext(); resetPondProbe(); clearProbeProgress(next.userId)
     window.history.replaceState(null, '', loginDestination(next, preservePath))
     setSnapshot(null); setLoadError(''); setRefreshError('')
     setPage(initialAdminPage(window.location.search))
