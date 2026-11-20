@@ -527,6 +527,12 @@
       const chip = mapBox.querySelector('.screen-map-detail-chip'), card = mapBox.querySelector('.screen-map-detail')
       if (!visibleEl(chip) || visibleEl(card)) problems.push('地图放大后信息卡没有收起')
     }
+    // 全国视图：矮屏（≤850 高）信息卡一开始是小标签，其他高度是完整信息卡
+    if (width > 1100 && mapBox && mapBox.dataset.card === 'default') {
+      const chip = visibleEl(mapBox.querySelector('.screen-map-detail-chip')), card = visibleEl(mapBox.querySelector('.screen-map-detail'))
+      if (height <= 850 && (!chip || card)) problems.push('矮屏信息卡没有以小标签开始')
+      if (height > 850 && (chip || !card)) problems.push('正常高度信息卡没有展开')
+    }
     return { label, n: problems.length, detail: problems.length ? { geometry: problems } : undefined }
   }
 
@@ -563,6 +569,12 @@
     }
     const nextReadings = find('下一组传感器')
     if (nextReadings && !nextReadings.disabled) { nextReadings.click(); await sleep(400); out.push(audit('读数下一组')) }
+    // 矮屏全国视图：小标签点开看信息卡，再收起
+    const startChip = [...document.querySelectorAll('.command-map-panel .screen-map[data-card=default] .screen-map-detail-chip')].find(visibleEl)
+    if (startChip) {
+      startChip.click(); await sleep(400); out.push(audit('矮屏：信息卡展开'))
+      const collapse = [...document.querySelectorAll('.screen-map-detail-collapse')].find(visibleEl); if (collapse) { collapse.click(); await sleep(300) }
+    }
     // 地图放大：信息卡收成小标签；点开后再看（带“收起信息卡”）；最后回到全国视图
     const zoomIn = find('放大地图')
     if (zoomIn && !zoomIn.disabled) {
