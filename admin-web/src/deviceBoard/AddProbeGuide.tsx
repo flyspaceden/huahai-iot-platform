@@ -145,8 +145,8 @@ function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { 
       const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
       setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
       setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
-      // 地址栏没有有效基地时，残留的塘口 / 盒子参数对不上，去掉
-      if (!requested) dropParams(['unit_id', 'gateway_id', 'check'])
+      // 地址栏没有基地、只残留塘口 / 盒子参数时，对不上，去掉（带基地的由预设核对或塘口范围自己核对）
+      if (!initial?.stationId && !new URLSearchParams(window.location.search).get('station_id')) dropParams(['unit_id', 'gateway_id', 'check'])
     }).catch(() => { if (live) setError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
   }, [access, attempt, initial?.stationId, companyId])

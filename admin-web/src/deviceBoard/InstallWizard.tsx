@@ -283,8 +283,8 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
         const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
         setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
         setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
-        // 地址栏没有有效基地时，残留的塘口参数对不上，去掉
-        if (!requested) dropParams(['unit_id'])
+        // 地址栏没有基地、只残留塘口参数时，对不上，去掉（带基地的由塘口范围自己核对）
+        if (!new URLSearchParams(window.location.search).get('station_id')) dropParams(['unit_id'])
       })
       .catch(() => { if (live) setLoadError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
