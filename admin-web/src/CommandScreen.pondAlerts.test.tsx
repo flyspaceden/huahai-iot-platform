@@ -112,3 +112,21 @@ it('大屏列表打开完整原因并可返回，保留本次静音，切塘后�
  expect(screen.queryByText('冻结氨风险依据')).toBeNull()
  expect(api.request.mock.calls.every(([path])=>!String(path).includes('/organizations/'))).toBe(true)
 })
+
+it('线上形状（预警行带 display_state/handling、可疑读数、通道带总线地址、设备带 config_pending）照常出读数与预警，不停在“正在读取本塘数据”',async()=>{
+ const value=pondSnapshot()
+ const alert={...value.alert_page!.items[0],display_state:'CLAIMED',handling:'CLAIMED'}
+ value.alerts=[alert];value.alert_page!.items=[alert]
+ value.channels=value.channels.map(channel=>({...channel,bus_id:'rs485-1',modbus_address:3}))
+ value.observations=value.observations.map(row=>({...row,quality:'SUSPECT'}))
+ value.devices=value.devices.map(device=>({...device,config_pending:true}))
+ api.request.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/ponds')?pondCatalog():path.includes('/snapshot')?value:pondCritical(new URLSearchParams(path.split('?')[1]).get('exclude_unit_id')??'')))
+ await showPondOverview()
+ await waitFor(()=>expect(screen.getByRole('region',{name:'传感器最近读数'})).toHaveTextContent('6.25'))
+ expect(screen.queryByText('正在读取本塘数据…')).not.toBeInTheDocument()
+ expect(screen.getByRole('region',{name:'传感器最近读数'})).toHaveTextContent('（地址3）')
+ expect(screen.getByRole('region',{name:'本塘预警摘要'})).toHaveTextContent('处理中')
+ expect(screen.getByLabelText('当前塘口监测概览')).not.toHaveTextContent('—')
+ // 读到数据后不再反复请求塘口目录（目录轮询间隔 30 秒）
+ expect(api.request.mock.calls.filter(([path])=>String(path).endsWith('/ponds'))).toHaveLength(1)
+})
