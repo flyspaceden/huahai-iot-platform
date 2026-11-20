@@ -499,16 +499,17 @@
     return out
   }
 
-  // 大屏版面几何（F1）：≥1101 宽时地图面板不低于视口 45%（且不低于 380px），窄屏地图不低于 300px；1920×1080 首屏不滚动
+  // 大屏版面几何（F1）：≥1101 宽时地图面板不低于视口 45%（且不低于 380px；矮屏 ≤850 高以一屏放下为先，保底 240px），窄屏地图不低于 300px；≥1101 宽、≥768 高时主屏不滚动
   function screenGeometry(label) {
     const main = document.querySelector('.command-single-viewport'), map = main && main.querySelector('.command-map-panel')
     if (!map) return { label, n: 0 }
     const zoom = parseFloat(getComputedStyle(main).getPropertyValue('--sc-zoom')) || 1
     const width = innerWidth / zoom, height = innerHeight / zoom, problems = []
     const panel = map.getBoundingClientRect().height, stage = map.querySelector('.screen-map-stage')
-    if (width > 1100 && panel < Math.max(380, height * 0.45) - 1) problems.push(`地图面板 ${Math.round(panel)}px，低于 max(380, 45%视口)`)
+    if (width > 1100 && height > 850 && panel < Math.max(380, height * 0.45) - 1) problems.push(`地图面板 ${Math.round(panel)}px，低于 max(380, 45%视口)`)
+    if (width > 1100 && height <= 850 && panel < 239) problems.push(`矮屏地图面板 ${Math.round(panel)}px，低于 240px`)
     if (width <= 1100 && stage && stage.getBoundingClientRect().height < 300) problems.push(`窄屏地图 ${Math.round(stage.getBoundingClientRect().height)}px，低于 300px`)
-    if (width >= 1920 && height >= 1080 && main.scrollHeight > main.clientHeight + 1) problems.push(`1920×1080 首屏需要滚动 ${main.scrollHeight - main.clientHeight}px`)
+    if (width > 1100 && height >= 768 && main.scrollHeight > main.clientHeight + 1) problems.push(`${Math.round(width)}×${Math.round(height)} 主屏需要滚动 ${main.scrollHeight - main.clientHeight}px`)
     // 预警栏：本塘预警摘要整组可见（不被挤出栏外）、不截半条、收起了预警时下方不留大块空白
     const items = main.querySelector('.command-alert-overview .command-alert-items')
     const fitBox = items && (items.querySelector(':scope > .command-alert-main') || items)
@@ -517,6 +518,7 @@
       if (fitBox !== items && (box.height < 30 || box.left >= outer.right - 10 || box.top >= outer.bottom - 10)) problems.push(`本塘预警摘要不可见（${Math.round(box.height)}px）`)
       if ([...fitBox.querySelectorAll(':scope > .command-alert-item')].some(item => item.getBoundingClientRect().bottom > box.bottom + 1)) problems.push('预警摘要有被截半的条目')
       const more = fitBox.querySelector(':scope > .command-alert-more'), last = [...fitBox.children].filter(child => child.getClientRects().length).pop()
+      if (more && /还有 ≥?[1-9]\d* 条/.test(text(more)) && !fitBox.querySelector(':scope > .command-alert-item')) problems.push('有预警却一条都没显示，只剩“还有 N 条”')
       if (more && /还有 ≥?\d+ 条/.test(text(more)) && last && box.bottom - last.getBoundingClientRect().bottom > 160) problems.push(`预警栏收起了预警却留空 ${Math.round(box.bottom - last.getBoundingClientRect().bottom)}px`)
     }
     // 地图放大后信息卡应收成小标签（≥1101 宽、信息卡叠在地图上时）
