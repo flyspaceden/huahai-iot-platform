@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useReadingClock, buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
 import type { CommandSnapshot } from './CommandScreen'
 import type { WaterSnapshot } from './WaterMonitor'
@@ -141,6 +141,58 @@ export function screenAlertPlace(row: { location_label?: unknown; pond_name?: un
   return ''
 }
 const severe = (value: unknown) => /^(CRITICAL|HIGH|FATAL|严重|严重预警|紧急)$/i.test(String(value))
+const alertTime = (row: Record<string, unknown>) => { for (const key of ['triggered_at', 'opened_at', 'created_at', 'observed_at']) { const at = typeof row[key] === 'string' ? Date.parse(row[key] as string) : NaN; if (Number.isFinite(at)) return at } return -Infinity }
+type AlertRow = { id: string; title: string; detail: string; label: string; critical: boolean; at: number }
+/** 摘要排序：严重在前，同级按触发时间新的在前；没有时间的排在同级末尾，保持原顺序。 */
+export const compareScreenAlerts = (a: Pick<AlertRow, 'critical' | 'at'>, b: Pick<AlertRow, 'critical' | 'at'>) => Number(b.critical) - Number(a.critical) || Number(b.at > a.at) - Number(b.at < a.at)
+
+const FIT_CANDIDATES = 30
+/**
+ * 量出容器里能完整放下几条（不截半条）；放不下全部时给“还有 N 条”留出一行。
+ * 容器不裁剪（窄屏堆叠、高度随内容）或量不到高度（测试环境）时按 cap 条。
+ */
+export function measureAlertFit(container: HTMLElement, total: number, cap: number, hasMore: boolean) {
+  const style = getComputedStyle(container)
+  if (style.overflowY !== 'hidden' || container.clientHeight <= 0) return Math.min(cap, total)
+  const px = (value: string) => parseFloat(value) || 0
+  const bottom = container.getBoundingClientRect().top + px(style.borderTopWidth) + container.clientHeight - px(style.paddingBottom) + 0.5
+  const items = [...container.querySelectorAll<HTMLElement>(':scope > .command-alert-item')]
+  const more = container.querySelector<HTMLElement>(':scope > .command-alert-more')
+  const reserve = more ? more.getBoundingClientRect().height + px(style.rowGap) : 0
+  const fits = (limit: number) => { let count = 0; for (const item of items) { if (item.getBoundingClientRect().bottom > limit) break; count += 1 } return count }
+  const all = fits(bottom)
+  return all === items.length && items.length === total && !hasMore ? all : fits(bottom - reserve)
+}
+
+/** 预警摘要列表：在栏目剩余高度里放尽量多的整条预警，其余收进“还有 N 条”，整组不会因为放不下而消失。 */
+function FittedAlertList({ rows, cap, hasMore = false, label, className, lead, empty, moreLabel, render, onMore }: { rows: AlertRow[]; cap: number; hasMore?: boolean; label?: string; className: string; lead?: ReactNode; empty?: ReactNode; moreLabel: string; render: (row: AlertRow) => ReactNode; onMore: () => void }) {
+  const ref = useRef<HTMLElement>(null)
+  const [height, setHeight] = useState(0)
+  const candidates = rows.slice(0, FIT_CANDIDATES)
+  // 条目文字变了（处理状态、描述）高度也会变，一并作为重量依据
+  const key = candidates.map(row => [row.id, row.label, row.title, row.detail].join('\u0001')).join('\u0002') + ':' + rows.length + ':' + hasMore + ':' + cap + ':' + height
+  const [fit, setFit] = useState<{ key: string; count: number } | null>(null)
+  const measuring = fit?.key !== key
+  // 先把候选条目全部排一遍（绘制前完成），量完只留放得下的；只有容器尺寸或条目变化时才重量
+  useLayoutEffect(() => { if (measuring && ref.current) setFit({ key, count: measureAlertFit(ref.current, rows.length, cap, hasMore) }) })
+  useEffect(() => {
+    const element = ref.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    // 只在容器高度由版面决定（裁剪）时跟随尺寸重量；高度随内容变化的窄屏不跟，避免来回测量
+    const observer = new ResizeObserver(() => { if (getComputedStyle(element).overflowY === 'hidden') setHeight(element.clientHeight) })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const count = measuring ? candidates.length : Math.min(fit.count, candidates.length)
+  const hidden = rows.length - count
+  const more = measuring ? '还有 ≥99 条' : hidden > 0 ? `还有 ${hasMore ? '≥' : ''}${hidden} 条` : hasMore ? '还有更多' : ''
+  return <section ref={ref} className={className} aria-label={label}>
+    {lead}
+    {candidates.slice(0, count).map(render)}
+    {!rows.length && empty}
+    {more && <button type="button" className="command-alert-more" aria-label={`${more}${moreLabel}，查看全部预警与处置`} onClick={onMore}>{more}<span aria-hidden="true">→</span></button>}
+  </section>
+}
 type OtherAlertSummary = { items: NonNullable<CommandSnapshot['alerts']>; available: boolean; message: string; hasMore: boolean }
 
 const countKnown = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0
@@ -168,11 +220,11 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const alertStatus = snapshot?.module_status?.alerts
   const alerts = alertStatus === 'FORBIDDEN' ? [] : snapshot?.alerts ?? []
   const environment = water?.metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)) ?? []
-  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false) => ({ id: 'alert-' + String(row.alert_id ?? index), title: alertLocationTitle(text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警')))), screenAlertPlace(row)), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: (other ? '其他塘 · ' : '') + screenAlertStateLabel(row), critical: severe(row.severity) })
-  const rows = [
+  const describe = (row: NonNullable<CommandSnapshot['alerts']>[number], index: number, other = false): AlertRow => ({ id: 'alert-' + String(row.alert_id ?? index), title: alertLocationTitle(text(row.title, text(row.type_label, text(row.metric_label, text(row.message, '基地告警')))), screenAlertPlace(row)), detail: text(row.message, text(row.content, '请查看记录并核对处置进度')), label: (other ? '其他塘 · ' : '') + screenAlertStateLabel(row), critical: severe(row.severity), at: alertTime(row) })
+  const rows: AlertRow[] = [
     ...alerts.map((row, index) => describe(row, index)),
-    ...environment.map(metric => ({ id: 'environment-' + metric.key, title: metric.label + ' · ' + ({ breach: '持续越界', pending: '越界待确认', quality: '数据待核对', stale: '数据过期', recovering: '恢复观察' } as Record<string, string>)[metric.status], detail: metric.detail, label: '环境复核', critical: metric.status === 'breach' })),
-  ].sort((a, b) => Number(b.critical) - Number(a.critical))
+    ...environment.map(metric => ({ id: 'environment-' + metric.key, title: metric.label + ' · ' + ({ breach: '持续越界', pending: '越界待确认', quality: '数据待核对', stale: '数据过期', recovering: '恢复观察' } as Record<string, string>)[metric.status], detail: metric.detail, label: '环境复核', critical: metric.status === 'breach', at: -Infinity })),
+  ].sort(compareScreenAlerts)
   const otherRows = otherAlerts?.available ? otherAlerts.items.map((row, index) => describe(row, index, true)) : []
   const alertsUnavailable = Boolean(unavailable || !snapshot || ['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED', 'FORBIDDEN'].includes(snapshot.module_status?.alerts ?? '') || pondHealth !== undefined && !['OK','NO_DATA'].includes(alertStatus ?? ''))
   const healthIssue = pondHealthIssue(pondHealth)
@@ -187,10 +239,10 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
     <div className="command-alert-totals"><div><strong aria-label={otherAlerts ? '本塘预警数量' : undefined}>{mainCount}</strong><span>{otherAlerts ? '本塘预警' : '未恢复预警'}</span></div>{otherAlerts ? <div><strong aria-label="其他授权塘紧急预警数量">{otherAlerts.available ? `${otherAlerts.hasMore ? '≥' : ''}${otherRows.length}` : '—'}</strong><span>其他塘紧急</span></div> : <div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div>}</div>
     {otherAlerts ? <div className="command-alert-items">
       <section aria-label="其他授权塘紧急摘要" className="command-alert-group">{otherRows.length ? otherRows.slice(0, 1).map(renderRow) : <p className="command-alert-source-note" role="status">{otherAlerts.available ? '其他授权塘暂无紧急预警' : otherAlerts.message}</p>}</section>
-      <section aria-label="本塘预警摘要" className="command-alert-group">{unknown && <p className="command-alert-source-note" role="status">{unknown}</p>}{rows.slice(0, 2).map(renderRow)}{!rows.length && !unknown && empty}</section>
+      <FittedAlertList label="本塘预警摘要" className="command-alert-group command-alert-main" rows={rows} cap={2} hasMore={Boolean(mainHasMore)} moreLabel="本塘预警" lead={unknown && <p className="command-alert-source-note" role="status">{unknown}</p>} empty={!unknown && empty} render={renderRow} onMore={onDetails}/>
     </div> : <>
       {unknown && <p className="command-alert-unavailable" role="status">{unknown}；保留记录，不据此判断正常。</p>}
-      <div className="command-alert-items">{rows.slice(0, 3).map(renderRow)}</div>
+      <FittedAlertList className="command-alert-items" rows={rows} cap={3} moreLabel="预警" render={renderRow} onMore={onDetails}/>
       {!rows.length && empty}
     </>}
     <button type="button" className="command-alert-open" onClick={onDetails}>查看全部预警与处置{!otherAlerts && rows.length ? `（${rows.length}）` : ''}</button>

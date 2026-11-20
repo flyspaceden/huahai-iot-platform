@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { act } from 'react'
-import { ScreenAlertOverview, ScreenSensorOverview, screenAlertPlace, screenAlertStateLabel, sensorGridFit, sensorReadingStatus } from './CommandScreenPanels'
+import { ScreenAlertOverview, ScreenSensorOverview, compareScreenAlerts, measureAlertFit, screenAlertPlace, screenAlertStateLabel, sensorGridFit, sensorReadingStatus } from './CommandScreenPanels'
 import { readingTiming } from './PlatformTelemetry'
 
 it('prioritizes severe alerts, bounds the main screen summary and keeps every alert reachable', () => {
@@ -11,6 +11,7 @@ it('prioritizes severe alerts, bounds the main screen summary and keeps every al
   expect(rows).toHaveLength(3)
   expect(rows[0]).toHaveTextContent('严重告警')
   expect(screen.getByRole('region', {name:'预警与处置'})).toHaveAttribute('data-level','critical')
+  expect(screen.getByRole('button', {name:'还有 1 条预警，查看全部预警与处置'})).toHaveTextContent('还有 1 条')
   fireEvent.click(screen.getByRole('button', {name:'查看全部预警与处置（4）'}))
   expect(open).toHaveBeenCalledOnce()
 })
@@ -203,4 +204,41 @@ it('处理状态与塘名的兜底规则', () => {
  // 塘名优先于 location_label（location_label 可能是编号拼出的位置）
  expect(screenAlertPlace({pond_name:'35号塘',location_label:'35',pond_code:'35'})).toBe('35号塘')
  expect(screenAlertPlace({location_label:'东区 · 3号',pond_code:'3'})).toBe('东区 · 3号')
+})
+
+const pondAlert=(id:string,severity:string,triggered_at:string)=>({alert_id:id,pond_name:'34号塘',title:'预警'+id,severity,triggered_at,display_state:'OPEN'})
+it('塘口屏：本塘预警在其他塘紧急下方整组保留，严重在前、同级新的在前，放不下的收进“还有 N 条”',()=>{
+ const open=vi.fn()
+ const alerts=[pondAlert('旧普通','WARNING','2026-11-20T01:00:00Z'),pondAlert('新普通','WARNING','2026-11-20T03:00:00Z'),pondAlert('旧严重','CRITICAL','2026-11-20T00:00:00Z'),pondAlert('新严重','CRITICAL','2026-11-20T02:00:00Z')]
+ render(<ScreenAlertOverview snapshot={{alerts,module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={{items:[{alert_id:'o',pond_name:'35号塘',title:'缺氧',severity:'CRITICAL'}],available:true,message:'',hasMore:false}} onDetails={open}/>)
+ const main=screen.getByRole('region',{name:'本塘预警摘要'})
+ expect([...main.querySelectorAll('.command-alert-item h3')].map(item=>item.textContent)).toEqual(['34号塘 · 预警新严重','34号塘 · 预警旧严重'])
+ fireEvent.click(screen.getByRole('button',{name:'还有 2 条本塘预警，查看全部预警与处置'}))
+ expect(open).toHaveBeenCalledOnce()
+ expect(screen.getByRole('region',{name:'其他授权塘紧急摘要'})).toHaveTextContent('35号塘')
+})
+it('本塘预警后端还有下一页时，即使当前条目都放得下也提示还有更多',()=>{
+ render(<ScreenAlertOverview snapshot={{alerts:[pondAlert('a','WARNING','2026-11-20T01:00:00Z')],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" mainHasMore otherAlerts={{items:[],available:true,message:'',hasMore:false}} onDetails={vi.fn()}/>)
+ expect(screen.getByRole('region',{name:'本塘预警摘要'})).toHaveTextContent('还有更多')
+ expect(screen.getByLabelText('本塘预警数量')).toHaveTextContent('≥1')
+})
+it('预警排序：严重在前，同级按触发时间新的在前，没有时间的排同级末尾',()=>{
+ const rows=[{id:'a',critical:false,at:2},{id:'b',critical:true,at:-Infinity},{id:'c',critical:true,at:5},{id:'d',critical:false,at:-Infinity},{id:'e',critical:false,at:9}]
+ expect([...rows].sort(compareScreenAlerts).map(row=>row.id)).toEqual(['c','b','e','a','d'])
+})
+it('按容器实际高度算出能完整放下几条：放得下全部时不留“还有”，放不下时给它让出一行',()=>{
+ const make=(height:number,count:number)=>{
+  const box=document.createElement('section');box.style.overflowY='hidden';box.style.rowGap='8px'
+  Object.defineProperty(box,'clientHeight',{value:height});box.getBoundingClientRect=()=>({top:0,bottom:height,height} as DOMRect)
+  for(let i=0;i<count;i++){const item=document.createElement('button');item.className='command-alert-item';item.getBoundingClientRect=()=>({top:i*108,bottom:i*108+100,height:100} as DOMRect);box.append(item)}
+  const more=document.createElement('button');more.className='command-alert-more';more.getBoundingClientRect=()=>({top:0,bottom:36,height:36} as DOMRect);box.append(more)
+  return box
+ }
+ expect(measureAlertFit(make(330,3),3,2,false)).toBe(3)
+ expect(measureAlertFit(make(300,3),3,2,false)).toBe(2)
+ expect(measureAlertFit(make(330,3),5,2,false)).toBe(2)
+ expect(measureAlertFit(make(330,3),3,2,true)).toBe(2)
+ expect(measureAlertFit(make(90,3),3,2,false)).toBe(0)
+ const loose=make(330,3);loose.style.overflowY='visible'
+ expect(measureAlertFit(loose,3,2,false)).toBe(2)
 })

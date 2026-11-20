@@ -123,7 +123,6 @@
   .screens-shell .command-single-viewport .command-alert-item{padding:var(--sp-8) var(--sp-12)}
   .screens-shell .command-single-viewport .command-alert-item h3{font-size:var(--fs-14);margin:var(--sp-4) 0}
   .screens-shell .command-single-viewport .command-alert-item p{font-size:var(--fs-12);-webkit-line-clamp:1}
-  .screens-shell .command-single-viewport .command-alert-item:nth-child(n+3){display:none}
   .screens-shell .command-single-viewport{--sensor-card-h:36px}
   .screens-shell .command-single-viewport .command-sensor-value>strong{font-size:var(--fs-16)}
   .screens-shell .command-single-viewport .command-module-dock>button{padding:var(--sp-8);min-height:44px;font-size:var(--fs-14)}
@@ -134,6 +133,14 @@
   .screens-shell .command-single-viewport .command-brandbar{padding-bottom:var(--sp-8)}
   .screens-shell .command-single-viewport .command-kpis article{padding:var(--sp-8) var(--sp-16)}
   .screens-shell .command-single-viewport .command-module-dock>button{min-height:46px;padding:var(--sp-8)}
+  /* 预警栏同矮屏的紧凑排法（描述一行，全文在详情里），本塘预警至少能放下一条 */
+  .screens-shell .command-single-viewport .command-alert-overview>header{padding:var(--sp-12) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-alert-totals{padding:var(--sp-12) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-alert-totals strong{font-size:var(--fs-28)}
+  .screens-shell .command-single-viewport .command-alert-items{gap:var(--sp-8);padding:var(--sp-12)}
+  .screens-shell .command-single-viewport .command-alert-item{padding:var(--sp-8) var(--sp-12)}
+  .screens-shell .command-single-viewport .command-alert-item h3{font-size:var(--fs-14);margin:var(--sp-4) 0}
+  .screens-shell .command-single-viewport .command-alert-item p{font-size:var(--fs-12);-webkit-line-clamp:1}
 }
 @media(max-width:1100px){
   .screens-shell:has(>.command-single-viewport){height:auto;overflow:visible}
@@ -158,10 +165,19 @@
 @media(max-width:640px){.screens-shell .command-single-viewport .command-sensor-overview>header{flex-wrap:wrap;gap:var(--sp-8)}.screens-shell .command-single-viewport .command-sensor-actions{flex-wrap:wrap;max-width:100%;gap:var(--sp-8)}.screens-shell .command-single-viewport .command-sensor-actions select{max-width:100%;min-width:0}}
 
 /* —— 12e 版面修正 —— */
-/* 预警摘要：放不下的整条预警不显示（按列换行后被裁到右侧），不再出现被截一半的卡片 */
-.screens-shell .command-single-viewport .command-alert-items{display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-start;column-gap:var(--sp-40)}
+/* 预警摘要：其他塘紧急在上（按自身高度），本塘预警占满剩余高度；组件量出能完整放下几条，其余收进“还有 N 条”，不截半条、也不整组消失 */
+.screens-shell .command-single-viewport .command-alert-items{display:flex;flex-direction:column;flex-wrap:nowrap}
 .screens-shell .command-single-viewport .command-alert-items>*{flex:none;width:100%}
+.screens-shell .command-single-viewport .command-alert-items>.command-alert-main{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:var(--sp-8)}
+.screens-shell .command-single-viewport .command-alert-main>*{flex:none}
+.screens-shell .command-single-viewport .command-alert-more{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-8);width:100%;min-height:36px;padding:var(--sp-8) var(--sp-16);border:1px dashed var(--sc-line-strong);border-radius:var(--r-10);background:transparent;color:var(--pc-muted);font-size:var(--fs-13);text-align:left}
+.screens-shell .command-single-viewport .command-alert-more:hover{color:var(--pc-ink);border-color:var(--pc-amber)}
+.screens-shell .command-single-viewport .command-alert-more:focus-visible{outline:2px solid var(--pc-green);outline-offset:1px}
 /* 页脚：说明文字在左，已发布基地的横向滚动条在右侧占满剩余宽度，滚出的链接不压在说明文字上 */
 .screens-shell .command-single-viewport .command-footer{flex-wrap:nowrap}
 .screens-shell .command-single-viewport .command-footer>span{order:-1;flex:0 1 auto;min-width:0;max-width:50%}
 .screens-shell .command-single-viewport .command-footer>.command-base-links{flex:1 1 0;min-width:0;max-width:none;scrollbar-width:thin}
+@media(max-width:1100px){
+  /* 堆叠时预警栏高度随内容，不裁剪：本塘按固定条数显示，其余收进“还有 N 条” */
+  .screens-shell .command-single-viewport .command-alert-items,.screens-shell .command-single-viewport .command-alert-items>.command-alert-main{overflow:visible;flex:none}
+}
