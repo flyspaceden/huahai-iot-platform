@@ -118,6 +118,73 @@ def _pond_equipment(tx, kind):
     return rows
 
 
+def _desired_devices(tx, gateway_id, cache):
+    """盒子当前“下发中/待下发”的那版采集配置里的设备（desired_revision；没有配置时为空）。"""
+    key = str(gateway_id)
+    if key not in cache:
+        devices = []
+        try:
+            proof = collection_repo.evidence(tx, gateway_id)
+            desired = proof.get("desired_revision")
+            if desired and desired != proof.get("config_revision"):
+                proof = collection_repo.evidence(tx, gateway_id, desired)
+            devices = (proof.get("config") or {}).get("devices") or []
+        except FarmError:
+            devices = None  # 读不到（已不在本公司等）：无法判断，不报待同步
+        cache[key] = devices
+    return cache[key]
+
+
+def _pending_changes(tx, sensors):
+    """探头换盒（TRANSFER）登记后、采集配置计划还没导入的那一侧：
+    {change_id: [{change_id, plan: SOURCE|TARGET, gateway_id}]}。
+
+    只看各探头“当前安装所依据的那次换盒”（计划仍有效：是该登记的最新版本、未作废、安装已核实），
+    按盒子当前待下发的配置判断：SOURCE = 源盒子配置里还有这只探头；TARGET = 目标盒子配置里还没有计划里的探头。
+    只返回编号与方向，不返回配置内容。"""
+    pending, configs = {}, {}
+    for row in sensors:
+        installation = row.get("current_installation") or {}
+        change_id = installation.get("basis_change_id")
+        if not change_id or installation.get("resolution_state", "RESOLVED") != "RESOLVED" or change_id in pending:
+            continue
+        change = tx.one(
+            """SELECT c.change_id,c.change_kind,c.operation,c.payload FROM farm.collection_changes c
+ WHERE c.organization_id=%s AND c.change_id=%s
+ AND c.revision=(SELECT max(h.revision) FROM farm.collection_changes h
+                 WHERE h.organization_id=c.organization_id AND h.record_id=c.record_id)""",
+            (tx.org, change_id),
+        )
+        if not change or change["change_kind"] != "TRANSFER" or change["operation"] == "VOID":
+            pending[change_id] = []
+            continue
+        payload = change["payload"] or {}
+        source_gateway, target_gateway = payload.get("source_gateway_id"), payload.get("target_gateway_id")
+        source_ref = (payload.get("source_installation") or {}).get("technical_asset_id")
+        planned = ((payload.get("configuration_plan") or {}).get("target_device") or {}).get("asset_id")
+        items = []
+        target_devices = _desired_devices(tx, target_gateway, configs) if target_gateway else None
+        target_done = target_devices is not None and any(d.get("asset_id") == planned for d in target_devices)
+        source_devices = _desired_devices(tx, source_gateway, configs) if source_gateway else None
+        if source_devices is not None and any(d.get("asset_id") == source_ref for d in source_devices) and not (
+            str(source_gateway) == str(target_gateway) and source_ref == planned and target_done
+        ):
+            items.append({"change_id": str(change_id), "plan": "SOURCE", "gateway_id": str(source_gateway)})
+        if target_devices is not None and not target_done:
+            items.append({"change_id": str(change_id), "plan": "TARGET", "gateway_id": str(target_gateway)})
+        pending[change_id] = items
+    return pending
+
+
+def _pending_view(row, pending, all_pending):
+    if row["kind"] == "SENSOR":
+        basis = (row.get("current_installation") or {}).get("basis_change_id")
+        items = list(pending.get(basis, [])) if basis else []
+    else:
+        items = [item for item in all_pending if item["gateway_id"] == str(row["equipment_id"])]
+    return {"config_pending": bool(items), "pending_changes": items}
+
+
 def _probe_address(row):
     installation = (row.get("current_installation") or {}) if row["kind"] == "SENSOR" else {}
     address, bus = installation.get("modbus_address"), installation.get("bus_id")
@@ -157,6 +224,8 @@ def devices(tx, *, now=None, unit_id=None):
     }
     items = []
     models = {}
+    pending = _pending_changes(tx, sensors)
+    all_pending = [item for items in pending.values() for item in items]
     for row in gateways + sensors:
         deployment = row.get("current_deployment") or {}
         installed = bool(deployment) if row["kind"] == "GATEWAY" else bool(row.get("current_installation") and deployment)
@@ -185,6 +254,8 @@ def devices(tx, *, now=None, unit_id=None):
             "can_report": company_wide or installed,
             # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
             **_probe_address(row),
+            # 采集配置待同步：探头看自己当前依据的换盒登记；盒子看涉及它的那一侧
+            **_pending_view(row, pending, all_pending),
         })
     items.sort(key=lambda i: (
         STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"], i["name"] or "",

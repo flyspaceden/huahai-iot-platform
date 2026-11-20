@@ -261,3 +261,63 @@ def test_pond_member_with_deploy_permission_gets_version_and_only_updates_own_po
         c.run(lambda tx: device_board.update_order(tx, other["order_id"], m.WorkOrderUpdate(
             client_command_id=uuid4(), expected_version=1, action="START")), peer)
     assert elsewhere.value.status == 404
+
+
+def test_config_pending_follows_probe_transfer_plan_imports(collection_scene, monkeypatch):
+    """U3：探头换盒登记后，两侧采集配置计划没导入前，设备清单标“配置待同步”并列出待导入的一侧；
+    一侧导入后只剩另一侧，两侧都导入后清空；按塘成员视图同样给。没有换盒的设备为空列表。"""
+    from datetime import timedelta
+
+    from test_collection_postgres import AT
+
+    c = collection_scene
+    source, target = (str(g) for g in c.gateways[:2])
+    c.deploy(source, c.s.ids["ua"])
+    c.deploy(target, c.s.ids["ua"])
+    sensor = str(c.register()["physical_asset_id"])
+    before = board(c)
+    assert all(i["pending_changes"] == [] and i["config_pending"] is False for i in before["items"])
+    from huahai_iot_farm import collection_models as cm
+
+    body = c.command(
+        cm.SensorTransfer,
+        [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)],
+        target_gateway_id=target, target_bus_id="rs485", target_modbus_address=7,
+        source_config_revision=1, target_config_revision=1, occurred_at=AT + timedelta(days=1),
+    )
+    from huahai_iot_farm import collection_service as service
+
+    change = str(c.run(lambda tx: service.transfer(tx, sensor, body))["change_id"])
+
+    def plans(item):
+        return sorted((p["plan"], p["gateway_id"], p["change_id"]) for p in item["pending_changes"])
+
+    items = {str(i["device_id"]): i for i in board(c)["items"]}
+    assert items[sensor]["config_pending"] is True
+    assert plans(items[sensor]) == [("SOURCE", source, change), ("TARGET", target, change)]
+    assert plans(items[source]) == [("SOURCE", source, change)]
+    assert plans(items[target]) == [("TARGET", target, change)]
+    peer = _scope_peer_to(c, c.s.ids["ua"])  # 按塘成员视图同样给（只给编号与方向）
+    shown = {str(i["device_id"]): i for i in c.run(lambda tx: device_board.devices(tx), peer)["items"]}
+    assert plans(shown[sensor]) == plans(items[sensor])
+    # 模拟导入：源盒子配置里去掉这只探头 → 只剩 TARGET；目标盒子配置加上计划里的探头 → 清空
+    planned = c.run(lambda tx: service.change_detail(tx, change))["payload"]["configuration_plan"]["target_device"]
+    real = device_board._desired_devices
+    imported = set()
+
+    def desired(tx, gateway_id, cache):
+        devices = list(real(tx, gateway_id, cache) or [])
+        if str(gateway_id) == source and "SOURCE" in imported:
+            ref = c.payloads[source]["config"]["devices"][0]["asset_id"]
+            devices = [d for d in devices if d.get("asset_id") != ref]
+        if str(gateway_id) == target and "TARGET" in imported:
+            devices = [*devices, planned]
+        return devices
+
+    monkeypatch.setattr(device_board, "_desired_devices", desired)
+    imported.add("SOURCE")
+    items = {str(i["device_id"]): i for i in board(c)["items"]}
+    assert plans(items[sensor]) == [("TARGET", target, change)] and items[source]["config_pending"] is False
+    imported.add("TARGET")
+    items = {str(i["device_id"]): i for i in board(c)["items"]}
+    assert all(i["pending_changes"] == [] and i["config_pending"] is False for i in items.values())
