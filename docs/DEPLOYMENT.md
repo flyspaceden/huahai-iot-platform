@@ -346,8 +346,8 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 ### 读取范围
 
 - 只有农事 API 与 `notifications` 任务读取这两个文件（测试提醒由 API 发送）；evaluate、weather 等其他任务不读取。变量写进 `farm-api.env` 与 `farm-notifications.env`（见 `deploy/farm/*.env.example`）。
-- **服务号在 v1 发不出去**：即使配置了 `HUAI_FARM_ALERT_OA_FILE`，也没有任何代码写入 `farm.alert_channel_bindings`（绑定流程按设计延后），每条服务号发送都会记为“未绑定”跳过。配置了服务号文件 ≠ 服务号已经可用。
-- **开启服务号或短信之前必须先修** Task 5 的 M2（服务号 `client_msg_id` 每次重试不同，可能重复下发）、M4（测试短信不计入公司日额度）、M6（短信/订阅消息遇非 200 或返回无法解析按“结果不明”处理且不再重试，上游一次 5xx 就会丢掉一条严重预警）。上线时只开小程序订阅消息。
+- **服务号要先有绑定才能发**：配置了 `HUAI_FARM_ALERT_OA_FILE` 只是有了发送通道；人和服务号 openid 的绑定由 2026-11-20 新增的绑定流程写入（默认关闭，开启方法见 §10.5）。没有绑定的人照旧记为“未绑定服务号”跳过。
+- 原“开启服务号或短信之前必须先修 M2/M4/M6”已在 2026-11-20 修复（随 §10.5 这一版上线；在它部署之前仍只开小程序订阅消息）。
 
 ### 上线步骤（顺序不能变，每步需单独授权）
 
@@ -461,6 +461,82 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
 - 预警写入偶发 `RETRYABLE_UNAVAILABLE`。005 的报告失效触发器会让评价器/认领/处理事务与报告 worker 争同一批行，Serializable 下偶有重试，已被 3 次重试覆盖；持续出现再排查。
 - evaluate 日志里的“预警评价跳过一口塘”（单塘失败）与“预警评价本轮所有塘都失败，不记心跳”（整公司失败）。
+
+## 10.5 预警遗留项清零与服务号绑定（2026-11-20）
+
+本版在 §10.4 已上线的预警之上：修复通知 M2/M4/M6 等遗留项、按公司/预警排队消除并发 503、小程序按塘报修（可带照片）、服务号绑定（**默认关闭**）、设备中心安装向导、旧版功能下线页。数据库新增两个迁移，都只加函数 / 触发器 / 可空列，不改已有数据，可重复执行：
+
+- `sql/baseline/next/006_farm_alerts_backlog.sql`：测试短信计数函数 `farm.alert_test_sms_used`、`farm.alert_logs` 只增不改触发器 `alert_logs_append_only`、`farm.runtime_task_scopes` 通知分支只选到期公司、`farm.device_work_orders.photo_ids` 列。脚本最前面按 `device_work_orders → alert_logs` 顺序取表锁（与“处理 + 报修”事务同序）。
+- `sql/baseline/next/007_farm_oa_binding.sql`：`farm.alert_channel_bindings` 加 `appid`、`subscribed`、`checked_at` 三列。
+
+**新代码在 006 和 007 都执行之后才能启动**（启动核对缺函数 / 触发器 / 列即失败，与 005 相同的失败即关闭），即使服务号绑定保持关闭也一样。现行 release 的代码与 006/007 兼容，所以迁移可以先于切代码执行。
+
+### 上线步骤（顺序不能变，每步需单独授权）
+
+前提：从干净检出的已提交 SHA 构建 release；新版小程序（0.4.2-rc.20261120）已提交审核，先不发布。
+
+1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256。
+2. **执行 006，再执行 007**（以迁移属主身份；拿不到锁就失败，直接重跑即可，不要排在长事务后面）：
+
+   ```bash
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+     -f sql/baseline/next/006_farm_alerts_backlog.sql
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+     -f sql/baseline/next/007_farm_oa_binding.sql
+   ```
+
+   执行后核对（以 huahai_owner）：
+
+   ```sql
+   SELECT to_regprocedure('farm.alert_test_sms_used(timestamptz,timestamptz)') IS NOT NULL AS fn,
+          EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='farm.alert_logs'::regclass
+                 AND tgname='alert_logs_append_only') AS logs_trigger,
+          (SELECT count(*) FROM pg_attribute WHERE attrelid='farm.alert_channel_bindings'::regclass
+             AND attname IN ('appid','subscribed','checked_at') AND NOT attisdropped) AS oa_columns;  -- 期望 t, t, 3
+   ```
+
+3. **新 release 上线**：与 §10.4 第 7 步同样的单元与 drop-in 写法（API `huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports` 及全部 `@` 实例），`systemctl daemon-reload` 后重启；用 `systemctl status` 与 `/proc/<主进程>/cwd` 确认都在新 release。evaluate 与 notifications 也要切：评价器和通知规划会和认领/处理按同一把排队锁协调，新旧混跑时这层协调不生效（不会出错，只是 503 会多）。
+4. **nginx 两层（edge 与 relay）**：
+   - 把 `deploy/nginx/farm-oa-binding-routes.conf` 的 4 行粘进**第一个** map `$huahai_farm_route_allowed`（两层各一次）：`POST …/organizations/{uuid}/me/alert-channels/wechat-oa/bind-token`、`DELETE …/organizations/{uuid}/me/alert-channels/wechat-oa`、`GET /api/iot/farm/v1/oa/bind`、`GET /api/iot/farm/v1/oa/callback`（后两条是公开地址，微信内置浏览器不带登录令牌打开，只凭签名一次性令牌行事）。
+   - **核对**同一个第一个 map 里已有 `GET …/device-board`、`GET`/`POST …/device-work-orders`、`POST …/device-work-orders/{uuid}/updates`（仓库示例 `deploy/farm/nginx-farm-route-map.conf.example` 已补齐）；缺了就补，否则小程序报修入口 404。
+   - 两层分别 `nginx -t` 后 reload。未登录探测：`GET /api/iot/farm/v1/oa/bind` 应得 200 的 HTML（“服务号未开通”），bind-token 与 device 路由应得 401/403，都不能是 404。
+5. **网页**：增量上传管理后台静态文件后切换 `index.html`。
+6. **小程序**：发布已审核通过的 0.4.2-rc 版本。
+7. **env（服务号绑定默认关闭，本步可以不做）**：保持 `farm-api.env` 里不写 `WECHAT_OA_*` 即为关闭。要开启时在 API 的 env 文件（0600，服务用户独占）里写齐四项，只放服务器、不进仓库与文档：
+
+   ```bash
+   WECHAT_OA_ENABLED=true
+   WECHAT_OA_APP_ID=<服务号AppID，必须与 HUAI_FARM_ALERT_OA_FILE 的 appid 相同>
+   WECHAT_OA_APP_SECRET=<服务号AppSecret>
+   WECHAT_OA_PUBLIC_ORIGIN=https://<对外域名>
+   ```
+
+   缺任何一项、AppID 格式不对、`WECHAT_OA_PUBLIC_ORIGIN` 不是 https，或 AppID 与服务号预警文件不同，绑定都按“未开通”处理（接口返回 409 `OA_DISABLED`，日志一条警告）。只需重启 API，worker 不读这些变量。开启前先在微信后台完成：服务号“网页授权域名”、小程序“业务域名”（各放校验文件到域名根路径）、服务号 IP 白名单加 API 出口 IP。
+
+上线后核对：后台预警认领/处理正常；小程序“我的塘”出现本塘设备与报修入口，报修一条可在设备中心看到；“我的 → 服务号提醒”显示“暂未开通”（未开启时）；评价器心跳照常更新。开启服务号后：小程序打开绑定页 → 确认 → 微信授权 → “绑定成功”，再抽查一条服务号发送行是“已发送”。
+
+### 回退
+
+- **只回退代码**（最常用）：删掉第 3 步的 drop-in 回到上一 release 并重启，网页切回旧 `index.html`。旧代码可以直接跑在含 006/007 的库上，**不需要回退数据库**。
+- **确实要回退数据库**时，顺序不能变：
+  1. 先把 API 与全部 worker 切回旧 release 并确认已在旧 release 上运行（新代码不能在没有 006/007 的库上启动）。
+  2. 执行 007 回退，再执行 006 回退（006 回退会丢掉报修单上的照片编号，照片本身不删；007 回退保留绑定本身）：
+
+     ```bash
+     PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+       -f sql/baseline/next/rollback/007_farm_oa_binding_down.sql
+     PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+       -f sql/baseline/next/rollback/006_farm_alerts_backlog_down.sql
+     ```
+
+  3. 若还要回退 005，必须在 006 回退之后，按 §10.4 的回退执行。
+- nginx 新增的 4 行可保留（旧 API 上返回 404）；已发布的新版小程序在旧 API 上读不到设备报修与服务号状态，需同时回退小程序版本。
+
+### 上线后观察
+
+- 日志里 503“预警正在更新，请稍后重试”的频率，以及单公司一轮评价的耗时（接近 5 秒就要拆批）。
+- 发送行 `reason_code='DISPATCH_BUSY'` 是否长期存在、`DISPATCH_BUSY_GAVE_UP` 是否出现。
+- 开启服务号后：发送行里服务号是“已发送”还是“未绑定服务号”。
 
 ## 11. 备份
 
