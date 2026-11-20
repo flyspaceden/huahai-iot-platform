@@ -18,7 +18,7 @@ if (mock && farmLocalEnabled()) installFarmBoardMock()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {farmLocalEnabled()
-      ? <LocalShell page="devices" title="设备中心"><DeviceBoardWorkspace local /></LocalShell>
+      ? <LocalShell page="devices" title="设备中心"><DeviceBoardWorkspace local user={{ userId: 'me', displayName: '本机演练', roles: ['ORG_ADMIN'] }} /></LocalShell>
       : <main><h1>本地演练入口未启用</h1><p>此入口仅供显式启用的本机开发环境。</p></main>}
   </StrictMode>,
 )

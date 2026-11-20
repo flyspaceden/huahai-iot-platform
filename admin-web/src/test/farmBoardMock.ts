@@ -65,6 +65,7 @@ const deviceBoard = {
   items: [
     device({ device_id: 'g-2', gateway_id: 'g-2', name: '东区三号塘岸边配电箱旁的采集盒（2026 年 3 月更换的新主板）', data_status: 'OFFLINE', data_status_label: '离线', last_data_at: iso(60 * 9), open_orders: 2, needs_review: true }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-9', name: '溶解氧探头（底层，含温度补偿）', data_status: 'DELAYED', data_status_label: '数据延迟', last_data_at: iso(45), can_move: false }),
+    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
     device({ device_id: 'g-3', gateway_id: 'g-3', name: '3 号盒', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null }),
     device({}),
     device({ device_id: 'g-5', gateway_id: 'g-5', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
@@ -108,6 +109,13 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
   if (rest === '/device-board') return deviceBoard
+  // 探头换塘：同一基地的塘与各塘的盒子（超长名称）
+  if (rest.startsWith('/collection/options')) return {
+    kind: 'TRANSFER', source_id: 's-10', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }],
+    source: { config_revision: 3, current_installation: { gateway_id: 'g-3' } },
+    units: units.map(u => ({ unit_id: u.unit_id, station_id: u.station_id, station_name: LONG_STATION, name: u.name, code: '' })),
+    gateways: [{ gateway_id: 'g-7', name: '育苗车间 A-07 循环水池旁的采集盒（备用电源已接）', version: 1, config_revision: 2, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u-2' } }],
+  }
   if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
   if (/^\/members\/[^/]+\/scopes$/.test(rest)) return { items: [{ unit_id: 'u-1' }, { unit_id: 'u-3' }] }
   if (rest.startsWith('/join-requests')) return method === 'GET' ? { items: joinRequests } : { ok: true }

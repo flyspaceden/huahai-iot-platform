@@ -19,6 +19,7 @@ import { TemplateEditor } from './SensorTemplateWorkspace'
 import { AdminPondScope } from './AdminPondContext'
 import LocalShell from './test/LocalShell'
 import type { AdminPage } from './AdminSidebar'
+import AddProbeGuide from './deviceBoard/AddProbeGuide'
 
 // 仅本机开发样张（vite dev，VITE_ADMIN_MODE=api，浏览器端 fetch 假数据，不连任何服务）：
 // 用大量行、超长中文名称/地址/备注、超长序列号、混合状态检查 12b 各页版面。
@@ -76,6 +77,7 @@ const draft = { draft_id: id(7, 1), revision: 2, status: 'DRAFT', template_id: i
 function Page() {
   const which = new URLSearchParams(window.location.search).get('p') ?? 'stations'
   if (which === 'portal-gateway') return <GatewayOnboardingPortal user={user} onLogout={async () => undefined} />
+  if (which === 'add-probe') return <LocalShell page="add-probe" title="加探头"><AddProbeGuide user={user} /></LocalShell>
   const device = (op: 'gateways' | 'sensors' | 'gateway_create' | 'sensor_create', render: (g: Gateway[]) => ReactNode, loadGateways = true) => <AdminPondScope station={{ id: ST, code: 'ST1', name: station.name, organizationId: ORG, status: 'ACTIVE' }} account={user} operation={op} loadGateways={loadGateways}>{pond => pond.unit ? render(pond.gateways) : <p>请先选择塘口</p>}</AdminPondScope>
   return <LocalShell page={pages[which] ?? 'stations'} title={which}>
     {which === 'stations' && <AssetWorkspace kind="stations" data={snapshot} roles={roles} onRefresh={noop} />}
