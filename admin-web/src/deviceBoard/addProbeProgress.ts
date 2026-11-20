@@ -15,8 +15,9 @@ function keys(): string[] {
   } catch { return [] }
 }
 
-/** 这个账号上次没做完的进度：地址栏指定了公司时只看这家公司，否则取最近的一条。过期（7 天）的不算。 */
+/** 这个账号在这家公司上次没做完的进度（不跨公司接续）。过期（7 天）的不算；不知道公司时不接续。 */
 export function readProbeProgress<T>(userId: string, organizationId?: string | null): ProbeProgress<T> | null {
+  if (!organizationId) return null
   const own = `${PREFIX}${encodeURIComponent(userId)}:`
   let best: ProbeProgress<T> | null = null
   for (const key of keys()) {

@@ -6,7 +6,7 @@ import { AdminPondScope, type AdminPondValue } from '../AdminPondContext'
 import { useGatewayOnboarding, onboardingFinal, onboardingLabels, type OnboardingSession } from '../GatewayOnboardingWorkspace'
 import { readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
-import { useCompanyNames } from '../companyContext'
+import { isPlatformAdmin, useCompanyNames } from '../companyContext'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
@@ -286,7 +286,9 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
 
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
   const companyLabel = (id: string) => names.get(id) ?? `公司（${id.slice(0, 8)}）`
-  const inCompany = (bases ?? []).filter(b => !company || b.organizationId === company)
+  // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
+  const chooseCompany = isPlatformAdmin(user.roles) || companies.length > 1
+  const inCompany = (bases ?? []).filter(b => (company ? b.organizationId === company : !chooseCompany))
   const base = inCompany.find(b => b.id === baseId)
   // 按所选基地所属公司收窄权限（与旧技术页面一致）
   const baseAccess = base ? companyFunctionAccess(access, base.organizationId) : access
@@ -295,11 +297,11 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
 
   const pickers = (
     <>
-      {companies.length > 1 && (
+      {chooseCompany && (
         <Select label="公司" value={company} placeholder="请选择公司" disabled={picked}
           onChange={e => { setCompany(e.target.value); setBaseId('') }} options={companies.map(id => ({ value: id, label: companyLabel(id) }))} />
       )}
-      <Select label="基地" value={base ? base.id : ''} placeholder={inCompany.length ? '请选择基地' : '没有可选的基地'} disabled={picked || !inCompany.length}
+      <Select label="基地" value={base ? base.id : ''} placeholder={chooseCompany && !company ? '先选公司' : inCompany.length ? '请选择基地' : '没有可选的基地'} disabled={picked || !inCompany.length}
         onChange={e => setBaseId(e.target.value)} options={inCompany.map(b => ({ value: b.id, label: b.name + (b.status === 'ACTIVE' ? '' : '（未启用）') }))} />
     </>
   )
@@ -314,7 +316,7 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
       {bases && !bases.length && <EmptyState title="没有可以安装盒子的基地" description="请先在“基地”里建好基地，或请管理员给你开通新增盒子的权限。" compact />}
       {bases && !!bases.length && !base && (
         <div className="install-pickers">{pickers}
-          <p className="install-muted">{company || companies.length <= 1 ? '先选基地，再选塘口。' : '先选公司，再选基地和塘口。'}</p>
+          <p className="install-muted">{chooseCompany && !company ? '先选公司，再选基地和塘口。' : '先选基地，再选塘口。'}</p>
         </div>
       )}
       {base && (

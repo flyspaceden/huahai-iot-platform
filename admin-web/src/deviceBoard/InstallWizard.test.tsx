@@ -203,3 +203,27 @@ it('加盒子完成页：“接着给这个盒子加探头”是可选入口（�
   expect(onBoxReady).toHaveBeenCalledWith(expect.objectContaining({ unitId: 'u1', gatewayId: 'gw-1', gatewayName: '1号塘设备柜', base: expect.objectContaining({ id: 'st-1' }) }))
   expect(onExit).not.toHaveBeenCalled()
 })
+
+it('先按权限定范围：平台管理员先选公司（只有一家也先显示公司）再选基地；公司账号只有自己公司时直接选基地', async () => {
+  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-3', station_code: 'S3', name: '东区基地', organization_id: 'org-1', status: 'ACTIVE' }])
+  const admin = { ...user, roles: ['PLATFORM_SUPER_ADMIN'] } as unknown as AuthenticatedUser
+  const first = render(<InstallWizard user={admin} onExit={vi.fn()} />)
+  expect(await screen.findByLabelText(/^公司/)).toHaveValue('org-1')
+  expect(screen.getByLabelText(/^基地/)).toBeEnabled()
+  first.unmount()
+  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-2', station_code: 'S2', name: '河口站', organization_id: 'org-2', status: 'ACTIVE' }])
+  const second = render(<InstallWizard user={admin} onExit={vi.fn()} />)
+  const company = await screen.findByLabelText(/^公司/)
+  expect(company).toHaveValue('')
+  // 没选公司时基地不可选，提示先选公司
+  expect(screen.getByLabelText(/^基地/)).toBeDisabled()
+  expect(screen.getByText('先选公司，再选基地和塘口。')).toBeInTheDocument()
+  fireEvent.change(company, { target: { value: 'org-2' } })
+  expect(within(screen.getByLabelText(/^基地/)).getByRole('option', { name: '河口站' })).toBeInTheDocument()
+  second.unmount()
+  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-3', station_code: 'S3', name: '东区基地', organization_id: 'org-1', status: 'ACTIVE' }])
+  render(<InstallWizard user={user} onExit={vi.fn()} />)
+  await screen.findByLabelText(/^基地/)
+  expect(screen.queryByLabelText(/^公司/)).not.toBeInTheDocument()
+  expect(screen.getByText('先选基地，再选塘口。')).toBeInTheDocument()
+})

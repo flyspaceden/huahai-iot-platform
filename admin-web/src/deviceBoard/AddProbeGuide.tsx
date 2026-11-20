@@ -8,7 +8,7 @@ import SensorOnboardingWorkspace, { onboardingReading } from '../SensorOnboardin
 import { readStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot } from '../SensorConfigurationWorkspace'
 import { readAuthorizedCollection, readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
-import { useCompanyNames } from '../companyContext'
+import { isPlatformAdmin, soleCompanyOf, useCompanyNames } from '../companyContext'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import type { AuthenticatedUser, ProtocolMetric, Station } from '../types'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx } from '../design'
@@ -45,8 +45,8 @@ export function guideHint(stage: GuideStage, gatewayName = ''): string {
 }
 
 // 进度记在本机（按账号 + 公司），关掉标签页再进来会问“继续还是重新开始”；完成、退出登录、换账号时清掉。
-function readSaved(userId: string): Saved | null {
-  const found = readProbeProgress<Saved>(userId, new URLSearchParams(window.location.search).get('company_id'))
+function readSaved(userId: string, organizationId: string): Saved | null {
+  const found = readProbeProgress<Saved>(userId, organizationId)
   const value = found?.value
   return value && value.stage in stageIndex && value.ctx?.base?.id ? value : null
 }
@@ -105,7 +105,9 @@ function Progress({ stage }: { stage: GuideStage }) {
 
 // ———————————————————————————————— 第 1 步：选塘和盒子
 
-function PickBox({ user, initial, onPicked, onAddBox }: { user: AuthenticatedUser; initial?: { stationId?: string; gatewayId?: string }; onPicked: (ctx: Context) => void; onAddBox?: () => void }) {
+function PickBox({ user, initial, onPicked, onAddBox, onCompany }: { user: AuthenticatedUser; initial?: { stationId?: string; gatewayId?: string }; onPicked: (ctx: Context) => void; onAddBox?: () => void
+  /** 公司定下来（自动或手选）时告诉引导：只接续这家公司的进度 */
+  onCompany?: (organizationId: string) => void }) {
   const access = useContext(PermissionContext)
   const names = useCompanyNames()
   const [bases, setBases] = useState<InstallBase[] | null>(null)
@@ -130,21 +132,24 @@ function PickBox({ user, initial, onPicked, onAddBox }: { user: AuthenticatedUse
     return () => { live = false }
   }, [access, attempt, initial?.stationId])
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
-  const inCompany = (bases ?? []).filter(b => !company || b.organizationId === company)
+  useEffect(() => { if (company) onCompany?.(company) }, [company, onCompany])
+  // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
+  const chooseCompany = isPlatformAdmin(user.roles) || companies.length > 1
+  const inCompany = (bases ?? []).filter(b => (company ? b.organizationId === company : !chooseCompany))
   const base = inCompany.find(b => b.id === baseId)
   const baseAccess = base ? companyFunctionAccess(access, base.organizationId) : access
   const pickers = (
     <>
-      {companies.length > 1 && <Select label="公司" value={company} placeholder="请选择公司" onChange={e => { setCompany(e.target.value); setBaseId(''); setGatewayId('') }}
+      {chooseCompany && <Select label="公司" value={company} placeholder="请选择公司" onChange={e => { setCompany(e.target.value); setBaseId(''); setGatewayId('') }}
         options={companies.map(id => ({ value: id, label: names.get(id) ?? `公司（${id.slice(0, 8)}）` }))} />}
-      <Select label="基地" value={base ? base.id : ''} placeholder={inCompany.length ? '请选择基地' : '没有可选的基地'} disabled={!inCompany.length}
+      <Select label="基地" value={base ? base.id : ''} placeholder={chooseCompany && !company ? '先选公司' : inCompany.length ? '请选择基地' : '没有可选的基地'} disabled={!inCompany.length}
         onChange={e => { setBaseId(e.target.value); setGatewayId('') }} options={inCompany.map(b => ({ value: b.id, label: b.name }))} />
     </>
   )
   if (error) return <ErrorState title="没有读取成功" message={error} onRetry={() => setAttempt(n => n + 1)} compact />
   if (!bases) return <Loading label="正在读取可加探头的基地…" compact />
   if (!bases.length) return <EmptyState title="没有可以加探头的基地" description="请先加盒子，或请管理员开通新增探头的权限。" compact action={onAddBox ? <Button onClick={onAddBox}>先加盒子</Button> : undefined} />
-  if (!base) return <div className="install-pickers">{pickers}<p className="install-muted">先选基地，再选塘口和盒子。</p></div>
+  if (!base) return <div className="install-pickers">{pickers}<p className="install-muted">{chooseCompany && !company ? '先选公司，再选基地、塘口和盒子。' : '先选基地，再选塘口和盒子。'}</p></div>
   return (
     <PermissionContext.Provider value={baseAccess}>
       <AdminPondScope station={base} account={user} operation={operationAllowed(baseAccess, '/sensors') ? 'sensors' : 'sensor_create'} leading={pickers}>
@@ -288,9 +293,15 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   const access = useContext(PermissionContext)
   const uid = user.userId ?? 'anonymous'
   const start = useMemo(() => preset ?? presetFromLocation(window.location.search), [preset])
-  const saved = useMemo(() => (start ? null : readSaved(uid)), [start, uid])
-  const [resume, setResume] = useState<Saved | null>(saved && saved.stage !== 'pick' && saved.stage !== 'done' && saved.ctx ? saved : null)
+  // 只接续同一家公司的进度：公司由地址栏、公司账号自己的公司，或第 1 步里定下的公司决定（平台管理员选了公司才问）
+  const [scopeCompany, setScopeCompany] = useState(() => new URLSearchParams(window.location.search).get('company_id') ?? soleCompanyOf(user.roles, user.functionAccess) ?? '')
+  const [dismissed, setDismissed] = useState(Boolean(start))
   const [stage, setStage] = useState<GuideStage>('pick')
+  const resume = useMemo(() => {
+    if (dismissed || !scopeCompany || stage !== 'pick') return null
+    const saved = readSaved(uid, scopeCompany)
+    return saved && saved.stage !== 'pick' && saved.stage !== 'done' && saved.ctx ? saved : null
+  }, [dismissed, scopeCompany, stage, uid])
   const [ctx, setCtx] = useState<Context | null>(null)
   const [presetError, setPresetError] = useState('')
   const [presetLoading, setPresetLoading] = useState(Boolean(start))
@@ -320,7 +331,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   }, [])
 
   function exit() { setLocation(GUIDE_PARAMS); onExit?.() }
-  function restart() { writeSaved(uid, null); setLocation(GUIDE_PARAMS); setResume(null); setCtx(null); setStage('pick') }
+  function restart() { writeSaved(uid, null); setLocation(GUIDE_PARAMS); setDismissed(true); setCtx(null); setStage('pick') }
 
   const scoped = (children: (pond: AdminPondValue) => ReactNode) => {
     if (!ctx) return null
@@ -344,14 +355,14 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
           <p className="install-panel__title">上次没做完，继续还是重新开始？</p>
           <p className="install-muted">{`上次给“${resume.ctx?.gatewayName || '盒子'}”加探头，停在“${PROGRESS[stageIndex[resume.stage] - 1]}”这一步。`}</p>
           <div className="install-actions">
-            <Button variant="primary" onClick={() => { const r = resume; setResume(null); go(r.stage, r.ctx) }}>继续</Button>
-            <Button onClick={() => { setResume(null); writeSaved(uid, null) }}>重新开始</Button>
+            <Button variant="primary" onClick={() => { const r = resume; setDismissed(true); go(r.stage, r.ctx) }}>继续</Button>
+            <Button onClick={() => { setDismissed(true); writeSaved(uid, null) }}>重新开始</Button>
           </div>
         </div>
       )}
 
       {stage === 'pick' && (presetLoading ? <Loading label="正在打开这个盒子…" compact />
-        : <PickBox user={user} initial={start ? { stationId: start.stationId, gatewayId: start.gatewayId } : undefined} onPicked={next => go('probes', next)} onAddBox={onAddBox} />)}
+        : <PickBox user={user} initial={start ? { stationId: start.stationId, gatewayId: start.gatewayId } : undefined} onPicked={next => go('probes', next)} onAddBox={onAddBox} onCompany={setScopeCompany} />)}
 
       {stage === 'probes' && ctx && scoped(pond => (
         <div className="install-stage">
