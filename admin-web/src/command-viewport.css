@@ -1,5 +1,5 @@
 /* 主屏按视口分配空间；长内容只在详情层阅读。 */
-.screens-shell .command-single-viewport{display:flex;flex-direction:column;gap:var(--sp-12);min-height:0;height:calc(100dvh / var(--sc-zoom, 1));width:100%;max-width:none;margin:0;padding:var(--sp-16) var(--sp-24) var(--sp-12);overflow:hidden;--pc-danger:var(--sc-crit-ink)}
+.screens-shell .command-single-viewport{display:flex;flex-direction:column;gap:var(--sp-12);min-height:0;height:calc(100dvh / var(--sc-zoom, 1));width:100%;max-width:none;margin:0;padding:var(--sp-16) var(--sp-24) var(--sp-12);overflow-x:hidden;overflow-y:auto;--pc-danger:var(--sc-crit-ink)}
 .screens-shell:has(>.command-single-viewport){display:flex;flex-direction:column;height:calc(100dvh / var(--sc-zoom, 1));overflow:hidden}
 .screens-shell:has(>.command-single-viewport)>.screens-nav{flex:none}
 :fullscreen .screens-shell:has(>.command-single-viewport)>.screens-nav{display:flex}
@@ -15,34 +15,51 @@
 .screens-shell .command-single-viewport .command-kpis small{margin-top:var(--sp-4)}
 .screens-shell .command-single-viewport .command-demo-notice{flex:none;margin:0;padding:var(--sp-8) var(--sp-12);font-size:var(--fs-12)}
 .screens-shell .command-single-viewport .command-display-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,calc(26vw / var(--sc-zoom, 1)),440px);gap:var(--sp-16);flex:1;min-height:0}
-.screens-shell .command-single-viewport .command-map-and-sensors{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:var(--sp-12);min-width:0;min-height:0}
-.screens-shell .command-single-viewport .command-map-panel{display:flex;flex-direction:column;min-height:0}
+/* —— F1 版面：地图是左栏主角，读数压成一行一卡 ——
+ * 地图面板至少占视口约 45%（不低于 380px），多出的高度都给地图；读数区默认两行卡片，空间不够时先缩到一行（翻页看其余）。
+ * 两者最小值加起来仍放不下时（矮屏、提示条多），主屏整体纵向滚动，地图不再被压成一条。 */
+.screens-shell .command-single-viewport{--command-map-min:max(380px,calc(45dvh / var(--sc-zoom, 1)));--command-map-card:clamp(190px,25%,360px);--sensor-card-min:300px;--sensor-card-h:40px;--sensor-gap:var(--sp-8);--sensor-rows:2;--command-sensor-min:calc(var(--sensor-card-h) + 66px)}
+.screens-shell .command-single-viewport .command-display-grid{grid-template-rows:minmax(0,1fr);min-height:calc(var(--command-map-min) + var(--sp-12) + var(--command-sensor-min))}
+.screens-shell .command-single-viewport .command-map-and-sensors{display:flex;flex-direction:column;gap:var(--sp-12);min-width:0;min-height:0}
+.screens-shell .command-single-viewport .command-map-panel{display:flex;flex-direction:column;flex:1 1 0;min-height:var(--command-map-min)}
 .screens-shell .command-single-viewport .command-panel{border-radius:var(--r-10)}
-.screens-shell .command-single-viewport .command-map-panel>header{padding:var(--sp-12) var(--sp-16);flex:none}
+.screens-shell .command-single-viewport .command-map-panel>header{padding:var(--sp-8) var(--sp-16);min-height:44px;flex:none}
 .screens-shell .command-single-viewport .command-map-panel>header h2{font-size:var(--fs-20);margin:0}
 .screens-shell .command-single-viewport .command-map-panel>header>div>span{display:none}
 .screens-shell .command-single-viewport .command-map-panel>.command-panel-body{flex:1;min-height:0;padding:var(--sp-8)}
 .screens-shell .command-single-viewport .command-map-panel .screen-map,.screens-shell .command-single-viewport .command-map-panel .screen-map-stage{height:100%;min-height:0}
-.screens-shell .command-single-viewport .screen-map-stage svg{width:100%;padding-right:20%}
-.screens-shell .command-single-viewport .screen-map-detail{width:25%;min-width:180px;max-height:calc(100% - 20px);overflow:auto;background:color-mix(in srgb,var(--pc-raised) 94%,transparent)}
+/* 基地信息卡浮在地图右上角；地图内容让出卡片宽度和底部说明行，默认视图下点位、南海诸岛不会落在卡片或说明文字底下 */
+.screens-shell .command-single-viewport .screen-map-stage svg{width:100%;padding-right:calc(var(--command-map-card) + var(--sp-16));padding-bottom:var(--sp-24)}
+.screens-shell .command-single-viewport .screen-map-detail{width:var(--command-map-card);min-width:0;max-height:calc(100% - 20px);overflow:auto;background:color-mix(in srgb,var(--pc-raised) 94%,transparent)}
 /* 单基地地图卡：一屏高度有限，行距收紧一些，常见窗口（1366×768 起）不用滚动就能看全；再矮时卡片内滚动，首行不被裁掉 */
 .screens-shell .command-single-viewport .screen-map--base .screen-map-detail{gap:var(--sp-4);padding:var(--sp-12)}
 .screens-shell .command-single-viewport .screen-map--base .screen-map-detail h3{margin-top:var(--sp-4);line-height:var(--lh-tight)}
 .screens-shell .command-single-viewport .screen-map--base .screen-map-scope{padding-bottom:var(--sp-4)}
 .screens-shell .command-single-viewport .screen-map-caption{max-width:60%}
-.screens-shell .command-single-viewport .command-sensor-overview>header{padding:var(--sp-8) var(--sp-16);min-height:44px}
+.screens-shell .command-single-viewport .command-sensor-overview{display:flex;flex-direction:column;flex:0 1 auto;min-height:var(--command-sensor-min)}
+.screens-shell .command-single-viewport .command-sensor-overview>header{padding:var(--sp-8) var(--sp-16);min-height:44px;flex:none}
 .screens-shell .command-single-viewport .command-sensor-overview h2{font-size:var(--fs-16);margin:0;white-space:nowrap}
 .screens-shell .command-single-viewport .command-sensor-actions,.screens-shell .command-single-viewport .command-sensor-actions nav{display:flex;gap:var(--sp-12);align-items:center;font-size:var(--fs-12);color:var(--pc-muted)}
 .screens-shell .command-single-viewport .command-sensor-actions nav{flex:none;white-space:nowrap}
 .screens-shell .command-single-viewport .command-sensor-actions button{padding:var(--sp-4) var(--sp-12)}
-.screens-shell .command-single-viewport .command-sensor-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:var(--sp-16) var(--sp-8) var(--sp-12)}
-.screens-shell .command-single-viewport .command-sensor-value{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:0;border-right:1px solid var(--pc-line);border-radius:0;background:transparent;padding:0 var(--sp-12);min-width:0;gap:var(--sp-8)}
-.screens-shell .command-single-viewport .command-sensor-value:last-child{border-right:0}
-.screens-shell .command-single-viewport .command-sensor-value>span{font-size:var(--fs-14);color:var(--pc-muted);line-height:var(--lh-body);width:100%;height:2.8em;min-height:2.8em;flex-shrink:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.screens-shell .command-single-viewport .command-sensor-value>strong{font-size:var(--sc-fs-kpi);line-height:var(--lh-tight);font-variant-numeric:tabular-nums;font-weight:var(--fw-semibold);white-space:nowrap}
-.screens-shell .command-single-viewport .command-sensor-value strong small{font-size:var(--fs-12);font-weight:var(--fw-regular)}
-.screens-shell .command-single-viewport .command-sensor-value>small{font-size:var(--fs-12);width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 网格高度由行数决定（不由内容撑开），组件按实际宽高算每页张数；读数不足一页时只留需要的行 */
+.screens-shell .command-single-viewport .command-sensor-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--sensor-card-min)),1fr));grid-auto-rows:var(--sensor-card-h);align-content:start;gap:var(--sensor-gap);padding:var(--sp-8) var(--sp-12) var(--sp-12);flex:0 1 auto;height:calc(min(var(--sensor-rows),var(--sensor-needed-rows,99)) * (var(--sensor-card-h) + var(--sensor-gap)) - var(--sensor-gap) + var(--sp-20));min-height:calc(var(--sensor-card-h) + var(--sp-20));overflow:hidden}
+.screens-shell .command-single-viewport .command-sensor-value{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:var(--sp-8);min-width:0;height:100%;padding:0 var(--sp-12) 0 var(--sp-12);border:1px solid var(--pc-line);border-radius:var(--r-10);background:var(--pc-raised);color:var(--pc-ink);text-align:left;font:inherit;cursor:pointer}
+.screens-shell .command-single-viewport .command-sensor-value:hover{border-color:var(--pc-green)}
+.screens-shell .command-single-viewport .command-sensor-value:focus-visible{outline:2px solid var(--pc-green);outline-offset:1px}
+.screens-shell .command-single-viewport .command-sensor-value>span:first-child{display:flex;min-width:0;font-size:var(--fs-14);line-height:var(--lh-tight);color:var(--pc-muted);white-space:nowrap}
+.screens-shell .command-single-viewport .command-sensor-metric{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.screens-shell .command-single-viewport .command-sensor-address{flex:none}
+.screens-shell .command-single-viewport .command-sensor-value>strong{display:flex;align-items:baseline;gap:var(--sp-4);font-size:var(--fs-20);line-height:1;font-variant-numeric:tabular-nums;font-weight:var(--fw-semibold);white-space:nowrap}
+.screens-shell .command-single-viewport .command-sensor-value>strong small{font-size:var(--fs-12);font-weight:var(--fw-regular);color:var(--pc-muted)}
 .screens-shell .command-single-viewport .command-sensor-value[data-attention=true]>strong{color:var(--pc-amber)}
+.screens-shell .command-single-viewport .command-sensor-status{display:inline-flex;align-items:center;gap:var(--sp-4);font-size:var(--fs-12);color:var(--pc-muted);white-space:nowrap}
+.screens-shell .command-single-viewport .command-sensor-status>i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--pc-muted)}
+.screens-shell .command-single-viewport .command-sensor-value[data-tone=good] .command-sensor-status>i{background:var(--pc-green)}
+.screens-shell .command-single-viewport .command-sensor-value[data-tone=warn] .command-sensor-status>i{background:var(--pc-amber)}
+.screens-shell .command-single-viewport .command-sensor-value[data-tone=info] .command-sensor-status>i{background:var(--pc-cyan)}
+/* 异常用方点，与绿/黄圆点在形状上也能分开 */
+.screens-shell .command-single-viewport .command-sensor-value[data-tone=bad] .command-sensor-status>i{background:var(--pc-danger);border-radius:2px}
 .screens-shell .command-single-viewport .command-alert-overview{display:flex;flex-direction:column;min-height:0;border-top:3px solid var(--pc-amber)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical]{border-color:var(--pc-danger)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical]>header{background:color-mix(in srgb,var(--pc-danger) 14%,var(--pc-panel))}
@@ -107,23 +124,28 @@
   .screens-shell .command-single-viewport .command-alert-item h3{font-size:var(--fs-14);margin:var(--sp-4) 0}
   .screens-shell .command-single-viewport .command-alert-item p{font-size:var(--fs-12);-webkit-line-clamp:1}
   .screens-shell .command-single-viewport .command-alert-item:nth-child(n+3){display:none}
-  .screens-shell .command-single-viewport .command-sensor-grid{padding:var(--sp-12) var(--sp-4)}
-  .screens-shell .command-single-viewport .command-sensor-value{padding:0 var(--sp-12);gap:var(--sp-4)}
-  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:var(--fs-28)}
+  .screens-shell .command-single-viewport{--sensor-card-h:36px}
+  .screens-shell .command-single-viewport .command-sensor-value>strong{font-size:var(--fs-16)}
   .screens-shell .command-single-viewport .command-module-dock>button{padding:var(--sp-8);min-height:44px;font-size:var(--fs-14)}
+}
+/* 中等高度（如 1440×900、1600×920）：只收紧间距与内边距，信息不减，把高度让给地图和读数 */
+@media(min-width:1101px) and (min-height:851px) and (max-height:1000px){
+  .screens-shell .command-single-viewport{padding-top:var(--sp-12);gap:var(--sp-8)}
+  .screens-shell .command-single-viewport .command-brandbar{padding-bottom:var(--sp-8)}
+  .screens-shell .command-single-viewport .command-kpis article{padding:var(--sp-8) var(--sp-16)}
+  .screens-shell .command-single-viewport .command-module-dock>button{min-height:46px;padding:var(--sp-8)}
 }
 @media(max-width:1100px){
   .screens-shell:has(>.command-single-viewport){height:auto;overflow:visible}
   .screens-shell .command-single-viewport{height:auto;min-height:calc(100dvh / var(--sc-zoom, 1));overflow:visible;padding:var(--sp-16)}
   .screens-shell .command-single-viewport .command-display-grid{grid-template-columns:1fr}
+  .screens-shell .command-single-viewport{--sensor-card-min:260px;--sensor-rows:3}
+  .screens-shell .command-single-viewport .command-display-grid{grid-template-rows:auto;min-height:0}
+  .screens-shell .command-single-viewport .command-map-panel,.screens-shell .command-single-viewport .command-sensor-overview{flex:none;min-height:0}
   .screens-shell .command-single-viewport .command-map-panel .screen-map-stage{height:380px}
-  .screens-shell .command-single-viewport .command-map-and-sensors{grid-template-rows:auto auto}
-  .screens-shell .command-single-viewport .command-sensor-grid{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:var(--sp-20)}
-  .screens-shell .command-single-viewport .command-sensor-value:nth-child(3n){border-right:0}
   .screens-shell .command-single-viewport .command-sensor-actions>span{display:none}
   .screens-shell .command-single-viewport .command-module-dock{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-8)}
   .screens-shell .command-single-viewport .command-module-dock>button:last-child{grid-column:1/-1}
-  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:var(--fs-20)}
   .screens-shell .command-single-viewport .command-detail-content{padding:var(--sp-12)}
   .screens-shell .command-single-viewport .screen-map-detail{position:static;width:100%;max-height:none}
   .screens-shell .command-single-viewport .screen-map-stage svg{padding:0}
@@ -143,10 +165,3 @@
 .screens-shell .command-single-viewport .command-footer{flex-wrap:nowrap}
 .screens-shell .command-single-viewport .command-footer>span{order:-1;flex:0 1 auto;min-width:0;max-width:50%}
 .screens-shell .command-single-viewport .command-footer>.command-base-links{flex:1 1 0;min-width:0;max-width:none;scrollbar-width:thin}
-/* 读数：数值不换行，单位放不下时换到下一行，不再撑出格子 */
-.screens-shell .command-single-viewport .command-sensor-value>strong{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-4);max-width:100%}
-@media (min-width:1101px) and (max-height:850px){
-  /* 矮屏（如 1366×768）：读数名称一行（悬停看全文），数值用 20 号字，把高度留给地图 */
-  .screens-shell .command-single-viewport .command-sensor-value>span{display:block;height:auto;min-height:0;white-space:nowrap;text-overflow:ellipsis}
-  .screens-shell .command-single-viewport .command-sensor-value strong{font-size:var(--fs-20)}
-}

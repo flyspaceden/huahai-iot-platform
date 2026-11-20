@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import { ScreenAlertOverview, ScreenSensorOverview, screenAlertPlace, screenAlertStateLabel } from './CommandScreenPanels'
+import { act } from 'react'
+import { ScreenAlertOverview, ScreenSensorOverview, screenAlertPlace, screenAlertStateLabel, sensorGridFit, sensorReadingStatus } from './CommandScreenPanels'
+import { readingTiming } from './PlatformTelemetry'
 
 it('prioritizes severe alerts, bounds the main screen summary and keeps every alert reachable', () => {
   const open = vi.fn()
@@ -100,27 +102,62 @@ it('按实际探头筛选同名指标，换探头重置分页并保留采样来�
  fireEvent.click(screen.getByRole('button',{name:'下一组传感器'}))
  fireEvent.change(select,{target:{value:JSON.stringify(['g','b'])}})
  expect(screen.getByText('1 项读数')).toBeVisible()
- expect(screen.getByText('水温（地址20）')).toBeVisible()
- expect(screen.queryByText('水温（地址4）')).not.toBeInTheDocument()
+ expect(screen.getByRole('button',{name:/水温（地址20）/})).toBeVisible()
+ expect(screen.queryByRole('button',{name:/水温（地址4）/})).not.toBeInTheDocument()
  rerender(<ScreenSensorOverview observations={observations.slice(0,7)} channels={channels.slice(0,7)} metrics={[]} message="暂无数据" onDetails={vi.fn()}/> )
  expect(select).toHaveValue('')
  expect(screen.getByText('7 项读数')).toBeVisible()
 })
 
-it('传感器读数每卡可见采样时间和年龄，未知及未来时刻不会假装实时正常',()=>{
+it('主屏读数卡只留指标、数值和状态点+多久前；未知及未来时刻不会显示成实时正常，精确时间放在悬停与详情',()=>{
  const now=Date.parse('2026-11-13T08:00:00+08:00'),clock=vi.spyOn(Date,'now').mockReturnValue(now)
  try{
   const observations=[{gateway_id:'g',channel_id:'old',metric_code:41201,value:22.6,quality:'GOOD',observed_at:'2026-11-13T07:40:00+08:00'},{gateway_id:'g',channel_id:'unknown',metric_code:41202,value:7.2,quality:'GOOD',observed_at:null},{gateway_id:'g',channel_id:'future',metric_code:41204,value:100,quality:'GOOD',observed_at:'2026-11-13T08:01:00+08:00'}]
   render(<ScreenSensorOverview observations={observations} channels={[]} metrics={[]} message="" onDetails={vi.fn()}/>)
   expect(screen.getByRole('heading',{name:'传感器最近读数'})).toBeVisible()
   const cards=['old','unknown','future'].map(id=>screen.getByRole('button',{name:new RegExp(id)}))
-  expect(cards[0]).toHaveTextContent('采样 07:40:00');expect(cards[0]).toHaveTextContent('距今20分0秒');expect(cards[0]).not.toHaveTextContent('时效未核')
-  expect(cards[1]).toHaveTextContent('采样时间待核验');expect(cards[1]).toHaveTextContent('距今未知')
-  expect(cards[2]).toHaveTextContent('采样 08:01:00');expect(cards[2]).toHaveTextContent('时间超前1分0秒');expect(cards[2]).toHaveTextContent('时间待核验')
-  expect(cards[0]).toHaveTextContent('样本质量良好')
+  expect(cards[0]).toHaveTextContent('20分钟前');expect(cards[0]).toHaveAttribute('data-tone','good');expect(cards[0]).not.toHaveTextContent('采样 07:40:00');expect(cards[0]).toHaveAttribute('title',expect.stringContaining('采样 07:40:00'))
+  expect(cards[0]).toHaveAccessibleDescription(/22\.6.*样本质量良好.*20分钟前/)
+  expect(cards[1]).toHaveTextContent('时间待核验');expect(cards[1]).toHaveAttribute('data-tone','warn')
+  expect(cards[2]).toHaveTextContent('时间超前');expect(cards[2]).toHaveAttribute('data-tone','warn')
+  for(const card of cards){expect(card).not.toHaveTextContent('刚刚');expect(card.querySelector('.reading-timing')).toBeNull()}
  }finally{clock.mockRestore()}
 })
-
+it('两个读数时钟 tick 之间到达的新样本按当前时间算，不误报时间超前',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-13T08:00:00+08:00'))
+ try{
+  const row={gateway_id:'g',channel_id:'c',metric_code:41201,value:22.6,quality:'GOOD',observed_at:'2026-11-13T07:59:00+08:00'}
+  const ui=render(<ScreenSensorOverview observations={[row]} channels={[]} metrics={[]} message="" onDetails={vi.fn()}/>)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(8000)})
+  ui.rerender(<ScreenSensorOverview observations={[{...row,observed_at:'2026-11-13T08:00:07+08:00'}]} channels={[]} metrics={[]} message="" onDetails={vi.fn()}/>)
+  expect(screen.getByRole('button',{name:/查看/})).toHaveTextContent('刚刚');expect(screen.queryByText(/时间超前/)).not.toBeInTheDocument()
+ }finally{vi.useRealTimers()}
+})
+it('读数状态点：作废、质量异常、演示数据与可疑样本各有区分，年龄按分钟/小时/天收拢',()=>{
+ const now=Date.parse('2026-11-13T08:00:00+08:00'),at=(iso:string)=>readingTiming(iso,now)
+ expect(sensorReadingStatus({row:{invalidated:true,quality:'GOOD'},timing:at('2026-11-13T07:59:30+08:00')},now)).toEqual({tone:'bad',label:'观测已作废',age:''})
+ expect(sensorReadingStatus({row:{quality:'BAD'},timing:at('2026-11-13T05:00:00+08:00')},now)).toEqual({tone:'bad',label:'质量异常',age:'3小时前'})
+ expect(sensorReadingStatus({row:{quality:'MISSING'},timing:at('2026-11-10T08:00:00+08:00')},now)).toMatchObject({tone:'bad',age:'3天前'})
+ expect(sensorReadingStatus({row:{quality:'SUSPECT'},timing:at('2026-11-13T07:59:30+08:00')},now)).toEqual({tone:'warn',label:'测量待核验',age:'刚刚'})
+ expect(sensorReadingStatus({row:{quality:'GOOD',source_type:'TEST_GENERATOR'},timing:at('2026-11-13T07:58:00+08:00')},now)).toEqual({tone:'info',label:'演示数据',age:'2分钟前'})
+ expect(sensorReadingStatus({row:{},timing:at('2026-11-13T07:58:00+08:00')},now)).toMatchObject({tone:'warn',label:'质量待核验'})
+})
+it('点读数卡打开详情并带上这一项；“全部指标与趋势”不带定位',()=>{
+ const open=vi.fn()
+ render(<ScreenSensorOverview observations={[{gateway_id:'g',channel_id:'do',metric_code:41204,value:6.2,quality:'GOOD',observed_at:new Date().toISOString()}]} channels={[{gateway_id:'g',channel_id:'do',name:'溶解氧',point_name:'东侧',modbus_address:3,bus_id:'rs485-1'}]} metrics={[]} message="" onDetails={open}/>)
+ const card=screen.getByRole('button',{name:'查看 东侧 溶解氧（地址3） 趋势'})
+ expect(card.querySelector('.command-sensor-address')).toHaveTextContent('（地址3）')
+ fireEvent.click(card)
+ expect(open).toHaveBeenLastCalledWith('g:do')
+ fireEvent.click(screen.getByRole('button',{name:'全部指标与趋势'}))
+ expect(open).toHaveBeenLastCalledWith()
+})
+it('每页张数按网格放得下的列×行计算，尺寸未知时不猜',()=>{
+ expect(sensorGridFit({width:1390,height:88,cardWidth:300,cardHeight:40,columnGap:8,rowGap:8})).toEqual({columns:4,rows:2})
+ expect(sensorGridFit({width:976,height:40,cardWidth:300,cardHeight:40,columnGap:8,rowGap:8})).toEqual({columns:3,rows:1})
+ expect(sensorGridFit({width:200,height:30,cardWidth:260,cardHeight:40,columnGap:8,rowGap:8})).toEqual({columns:1,rows:1})
+ expect(sensorGridFit({width:0,height:88,cardWidth:300,cardHeight:40,columnGap:8,rowGap:8})).toBeNull()
+})
 it.each([
  ['测试1号塘','基地 · 测试1号塘 · 溶氧中断','基地 · 测试1号塘 · 溶氧中断'],
  ['基地 · 测试1号塘','基地 / 测试1号塘 / 溶氧中断','基地 / 测试1号塘 / 溶氧中断'],

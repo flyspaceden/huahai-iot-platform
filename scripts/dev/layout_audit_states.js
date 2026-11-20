@@ -88,15 +88,22 @@
 
   /** 后台外壳：手机宽度打开导航抽屉，桌面宽度切换侧栏固定/收起。 */
   async function shell(out) {
+    // 折叠的“运维工具”组：展开后每项带一行说明，也要审计
+    const openTools = async label => {
+      const tools = [...document.querySelectorAll('.admin-nav-group-toggle')].find(visibleEl)
+      if (tools && tools.getAttribute('aria-expanded') === 'false') { tools.click(); await sleep(300); out.push(audit(label)) }
+    }
     const trigger = document.querySelector('.admin-nav-mobile-trigger')
     if (trigger && getComputedStyle(trigger).display !== 'none') {
       trigger.click(); await sleep(400); out.push(audit('手机导航打开'))
+      await openTools('手机导航：运维工具展开')
       document.querySelector('.admin-nav-scrim')?.click(); await sleep(300)
       return
     }
     const toggle = document.querySelector('.admin-nav-toggle')
     if (toggle && getComputedStyle(toggle).display !== 'none') {
       toggle.click(); await sleep(400); out.push(audit('侧栏切换1'))
+      await openTools('侧栏：运维工具展开')
       toggle.click(); await sleep(400); out.push(audit('侧栏切换2'))
     }
   }
@@ -212,8 +219,45 @@
     if (check) { check.click(); await sleep(400); out.push(audit('只看有问题')); check.click(); await sleep(300) }
     await tryOpen(out, '报修对话框', '报修', main)
     await tryOpen(out, '换塘对话框', '换塘', main)
+    // 探头换塘：选同一基地的目标塘、目标塘里的盒子、地址
+    const probeMove = [...main.querySelectorAll('button')].find(b => visibleEl(b) && /^换塘：探头/.test(b.getAttribute('aria-label') || ''))
+    if (probeMove) {
+      probeMove.click(); await sleep(900)
+      const d = overlay()
+      if (d) {
+        out.push(audit('探头换塘对话框'))
+        const unit = [...d.querySelectorAll('select')].find(x => x.labels && x.labels[0] && /换到哪口塘/.test(text(x.labels[0])))
+        if (unit && await pickOption(unit, 1, 500)) out.push(audit('探头换塘：已选目标塘'))
+        const go = [...d.querySelectorAll('button')].find(b => text(b) === '确认换塘')
+        if (go) { go.click(); await sleep(500); out.push(audit('探头换塘：校验提示')) }
+        await closeOverlay()
+      } else out.push({ label: '探头换塘（没有弹层）', n: 1 })
+    }
     await click(/^维修单/, main, 500)
     await tryOpen(out, '完成维修对话框', '完成维修', main)
+    await shell(out)
+    return out
+  }
+
+  // 加探头引导（gateway-local.html?p=add-probe，假数据）：选塘 → 选盒子 → 加探头（原流程）→ 确认收到数据 → 完成
+  states.addProbe = async () => {
+    const out = [audit('选塘（未选）')]
+    const base = await waitFor(() => selectByLabel('基地'), 5000)
+    if (base && !base.value) await pickOption(base, 1, 1200)
+    const pond = await waitFor(() => selectByLabel('当前塘口'), 5000)
+    if (pond) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
+    out.push(audit('已选塘：选盒子'))
+    const box = await waitFor(() => selectByLabel('盒子'), 4000)
+    if (box && !box.value) await pickOption(box, 1, 600)
+    if (find('下一步：加探头')) {
+      await click('下一步：加探头', document, 2500)
+      out.push(audit('加探头（嵌入接入新传感器）'))
+      if (await waitFor(() => find('下一步：确认收到数据'), 5000)) {
+        await click('下一步：确认收到数据', document, 2500)
+        out.push(audit('确认收到数据'))
+        if (await waitFor(() => find('完成'), 4000)) { await click('完成', document, 500); out.push(audit('完成')) }
+      }
+    }
     await shell(out)
     return out
   }

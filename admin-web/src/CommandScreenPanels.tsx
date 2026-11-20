@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ReadingTiming, useReadingClock, buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useReadingClock, buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
 import type { CommandSnapshot } from './CommandScreen'
 import type { WaterSnapshot } from './WaterMonitor'
 import type { PondAlertHealth } from './pondAlertTypes'
@@ -20,11 +20,66 @@ export function ScreenDetailDialog({ title, children, onClose, knowledge = false
   </dialog>
 }
 
-export function ScreenSensorOverview({ title = '传感器最近读数', observations, metrics, channels, message, onDetails }: { title?: string; observations: Record<string, unknown>[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; message: string; onDetails: () => void }) {
+type ReadingEntry = ReturnType<typeof buildReadings>[number]
+const qualityLabels: Record<string, string> = { GOOD: '样本质量良好', SUSPECT: '测量待核验', BAD: '质量异常', MISSING: '观测缺失' }
+/**
+ * 主屏紧凑读数卡的状态：只给一个状态点 + 多久前。采样精确时间、样本质量、位置与探头放到“全部指标与趋势”详情。
+ * 时间未知或超前、作废、质量异常都不显示为绿色，避免把过期或可疑读数显示成实时正常。
+ */
+export function sensorReadingStatus(entry: Pick<ReadingEntry, 'row' | 'timing'>, now: number): { tone: 'good' | 'warn' | 'bad' | 'info'; label: string; age: string } {
+  const { row, timing } = entry
+  if (row.invalidated === true) return { tone: 'bad', label: '观测已作废', age: '' }
+  const quality = String(row.quality ?? row.quality_status)
+  const label = row.source_type === 'TEST_GENERATOR' ? '演示数据' : qualityLabels[quality] ?? '质量待核验'
+  const tone = timing.uncertainTime ? 'warn' : row.source_type === 'TEST_GENERATOR' ? 'info' : quality === 'GOOD' ? 'good' : quality === 'BAD' || quality === 'MISSING' ? 'bad' : 'warn'
+  if (timing.sample === '采样时间待核验') return { tone, label, age: '时间待核验' }
+  if (timing.uncertainTime) return { tone, label, age: '时间超前' }
+  const seconds = Math.max(0, Math.floor((now - Date.parse(timing.raw)) / 1000))
+  const age = seconds < 60 ? '刚刚' : seconds < 3600 ? `${Math.floor(seconds / 60)}分钟前` : seconds < 86400 ? `${Math.floor(seconds / 3600)}小时前` : `${Math.floor(seconds / 86400)}天前`
+  return { tone, label, age }
+}
+const readingValue = (row: Record<string, unknown>) => row.invalidated === true ? '—' : typeof row.value === 'number' ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6, useGrouping: false }).format(row.value) : String(row.value ?? row.value_text ?? '—')
+
+/** 网格内容区放得下几列几行（与 CSS 的 auto-fill + 固定行高同一算法）；尺寸未知时返回 null。 */
+export function sensorGridFit({ width, height, cardWidth, cardHeight, columnGap, rowGap }: { width: number; height: number; cardWidth: number; cardHeight: number; columnGap: number; rowGap: number }) {
+  if (width <= 0 || height <= 0 || cardWidth <= 0 || cardHeight <= 0) return null
+  return {
+    columns: Math.max(1, Math.floor((width + columnGap) / (Math.min(cardWidth, width) + columnGap))),
+    // 多留 1px 容差，避免亚像素取整把刚好放得下的一行算丢
+    rows: Math.max(1, Math.floor((height + rowGap + 1) / (cardHeight + rowGap))),
+  }
+}
+
+/** 每页卡片数按网格实际尺寸算（列 × 行）；测量不到时（如测试环境）退回 6 张。 */
+function useSensorPageSize(grid: HTMLDivElement | null) {
+  const [fit, setFit] = useState<{ columns: number; rows: number } | null>(null)
+  useEffect(() => {
+    if (!grid || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const style = getComputedStyle(grid), px = (value: string) => parseFloat(value) || 0
+      const next = sensorGridFit({
+        width: grid.clientWidth - px(style.paddingLeft) - px(style.paddingRight), height: grid.clientHeight - px(style.paddingTop) - px(style.paddingBottom),
+        cardWidth: px(style.getPropertyValue('--sensor-card-min')), cardHeight: px(style.getPropertyValue('--sensor-card-h')), columnGap: px(style.columnGap), rowGap: px(style.rowGap),
+      })
+      if (next) setFit(previous => previous?.columns === next.columns && previous.rows === next.rows ? previous : next)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(grid)
+    return () => observer.disconnect()
+  }, [grid])
+  return fit
+}
+
+export function ScreenSensorOverview({ title = '传感器最近读数', observations, metrics, channels, message, onDetails }: { title?: string; observations: Record<string, unknown>[]; metrics: PlatformMetric[]; channels: PlatformChannel[]; message: string; onDetails: (key?: string) => void }) {
   const [page, setPage] = useState(0)
   const [probe, setProbe] = useState('')
+  const [grid, setGrid] = useState<HTMLDivElement | null>(null)
+  const fit = useSensorPageSize(grid)
+  const uid = useId()
   const now = useReadingClock()
-  const allEntries = useMemo(()=>buildReadings(observations, metrics, channels),[observations,metrics,channels,now])
+  // 以本次计算时刻为准（不用 15 秒一跳的时钟值），刚到的读数不会被误判为“时间超前”
+  const [allEntries, builtAt] = useMemo(()=>{ const at = Date.now(); return [buildReadings(observations, metrics, channels, at), at] as const },[observations,metrics,channels,now])
   const probeKey = (entry: typeof allEntries[number]) => {
     const channel = channels.find(item => item.gateway_id === entry.row.gateway_id && item.channel_id === entry.row.channel_id)
     const source: Record<string, unknown> = {...entry.row, ...channel}
@@ -39,15 +94,23 @@ export function ScreenSensorOverview({ title = '传感器最近读数', observat
   const probes = rawProbes.map(([key, value]) => [key, rawProbes.filter(([, other]) => other.label === value.label).length > 1 ? `${value.label} · 通道 ${value.identity}` : value.label])
   const activeProbe = probes.some(([key]) => key === probe) ? probe : ''
   const entries = allEntries.filter(entry => !activeProbe || probeKey(entry) === activeProbe)
-  const pages = Math.max(1, Math.ceil(entries.length / 6)), current = Math.min(page, pages - 1)
+  const pageSize = fit ? fit.columns * fit.rows : 6
+  const pages = Math.max(1, Math.ceil(entries.length / pageSize)), current = Math.min(page, pages - 1)
+  // 读数少于一页时只留需要的行数，多出的高度还给地图
+  const neededRows = fit ? Math.max(1, Math.ceil(entries.length / fit.columns)) : undefined
   return <section className="command-panel command-sensor-overview" aria-label="传感器最近读数">
-    <header><h2 title="样本质量只描述该次采样，不代表当前安全；请结合采样时间和现行预警规则判断。">{title}</h2><div className="command-sensor-actions"><select aria-label="按探头筛选" value={activeProbe} onChange={event => { setProbe(event.target.value); setPage(0) }}><option value="">全部探头</option>{probes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><span>{entries.length} 项读数</span>{pages > 1 && <nav aria-label="传感器分页"><button aria-label="上一组传感器" disabled={!current} onClick={() => setPage(current - 1)}>‹</button><span>{current + 1} / {pages}</span><button aria-label="下一组传感器" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>›</button></nav>}<button onClick={onDetails}>全部指标与趋势</button></div></header>
-    <div className="command-sensor-grid">{entries.slice(current * 6, current * 6 + 6).map(entry => <button type="button" key={entry.key} aria-label={`查看 ${entry.point} ${entry.name} 趋势`} onClick={onDetails} className="command-sensor-value" data-attention={entry.attention}>
-      <span title={entry.name}>{entry.name}</span><strong>{entry.row.invalidated === true ? '—' : typeof entry.row.value === 'number' ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6, useGrouping: false }).format(entry.row.value) : String(entry.row.value ?? entry.row.value_text ?? '—')} <small>{entry.unit}</small></strong>
-      <small title={[entry.point, entry.sensor].filter(Boolean).join(' · ')}>{[entry.point, entry.sensor].filter(Boolean).join(' · ')}</small>
-      <ReadingTiming timing={entry.timing}/>
-      <small>{entry.row.invalidated === true ? '观测已作废' : entry.row.source_type === 'TEST_GENERATOR' ? '演示数据' : ({ GOOD: '样本质量良好', SUSPECT: '测量待核验', BAD: '质量异常', MISSING: '观测缺失' } as Record<string, string>)[String(entry.row.quality ?? entry.row.quality_status)] ?? '质量待核验'}</small>
-    </button>)}</div>
+    <header><h2 title="样本质量只描述该次采样，不代表当前安全；请结合采样时间和现行预警规则判断。">{title}</h2><div className="command-sensor-actions"><select aria-label="按探头筛选" value={activeProbe} onChange={event => { setProbe(event.target.value); setPage(0) }}><option value="">全部探头</option>{probes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><span>{entries.length} 项读数</span>{pages > 1 && <nav aria-label="传感器分页"><button aria-label="上一组传感器" disabled={!current} onClick={() => setPage(current - 1)}>‹</button><span>{current + 1} / {pages}</span><button aria-label="下一组传感器" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>›</button></nav>}<button onClick={() => onDetails()}>全部指标与趋势</button></div></header>
+    {entries.length > 0 && <div ref={setGrid} className="command-sensor-grid" style={neededRows ? { '--sensor-needed-rows': neededRows } as CSSProperties : undefined}>{entries.slice(current * pageSize, current * pageSize + pageSize).map((entry, index) => {
+      const status = sensorReadingStatus(entry, builtAt), id = `${uid}-${index}`
+      // 名称里的“（地址N）”单独保留，名称太长时只截前半段，地址始终看得到
+      const address = entry.name.startsWith(entry.metricName) ? entry.name.slice(entry.metricName.length) : ''
+      const detail = [[entry.point, entry.sensor].filter(Boolean).join(' · '), entry.timing.sample, status.label].filter(Boolean).join('\n')
+      return <button type="button" key={entry.key} aria-label={`查看 ${entry.point} ${entry.name} 趋势`} title={detail} aria-describedby={`${id}-value ${id}-status`} onClick={() => onDetails(entry.key)} className="command-sensor-value" data-attention={entry.attention} data-tone={status.tone}>
+        <span title={entry.name}><span className="command-sensor-metric">{address ? entry.metricName : entry.name}</span>{address && <span className="command-sensor-address">{address}</span>}</span>
+        <strong id={`${id}-value`}>{readingValue(entry.row)}{entry.unit && <> <small>{entry.unit}</small></>}</strong>
+        <span id={`${id}-status`} className="command-sensor-status"><i aria-hidden="true"/>{status.age ? <><span className="ds-visually-hidden">{status.label}，</span>{status.age}</> : status.label}</span>
+      </button>
+    })}</div>}
     {!entries.length && <p className="command-empty">{message}</p>}
   </section>
 }
