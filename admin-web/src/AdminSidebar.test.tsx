@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import AdminSidebar, { adminNavGroups, adminPageHref, initialAdminPage } from './AdminSidebar'
+import AdminSidebar, { adminNavGroups, adminPageAllowed, adminPageHref, initialAdminPage } from './AdminSidebar'
 import { PermissionContext } from './PermissionContext'
 import { focusables } from './design/overlay'
 import type { FunctionAccess } from './functionPermissions'
@@ -28,6 +28,7 @@ it('独立接入页保留完整菜单顺序、高亮及当前基地跳转', () =
 it('普通后台复用同一菜单，点击仍由原页面状态处理', () => {
   const select = vi.fn()
   render(<AdminSidebar page="overview" onSelect={select} />)
+  fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
   fireEvent.click(screen.getByRole('button', { name: '传感器' }))
   expect(select).toHaveBeenCalledWith('sensors')
   expect(screen.getByRole('button', { name: '运营总览' })).toHaveAttribute('aria-current', 'page')
@@ -99,6 +100,7 @@ it('固定偏好跨普通页面和独立接入页重挂载共用，菜单点击�
   const view = render(<AdminSidebar page="overview" stationId="base-a" unitId="pond-a" onSelect={select} />)
   fireEvent.click(screen.getByRole('button', { name: '固定展开导航' }))
   const store = vi.spyOn(Storage.prototype, 'setItem')
+  fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
   fireEvent.click(screen.getByRole('button', { name: '传感器' }))
   expect(select).toHaveBeenCalledWith('sensors')
   expect(store).not.toHaveBeenCalled()
@@ -116,6 +118,7 @@ it('鼠标点菜单后焦点不把临时导航粘住，未固定时只保留本�
   const select = vi.fn(), store = vi.spyOn(Storage.prototype, 'setItem')
   render(<AdminSidebar page="overview" onSelect={select} />)
   pointer('pointerover')
+  fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
   const item = screen.getByRole('button', { name: '传感器' })
   pointer('pointerdown', item)
   act(() => item.focus())
@@ -243,7 +246,7 @@ it('本地体验只显示可体验页面，默认完整导航不受影响',()=>{
  const onSelect=vi.fn()
  render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity','sensor-templates']}/>)
  const nav=screen.getByRole('navigation',{name:'主导航'})
- expect(within(nav).getAllByRole('button').map(button=>button.getAttribute('aria-label'))).toEqual(['后台登录账号','接入新传感器'])
+ expect(within(nav).getAllByRole('button').filter(button=>!button.classList.contains('admin-nav-group-toggle')).map(button=>button.getAttribute('aria-label'))).toEqual(['后台登录账号','接入新传感器'])
  fireEvent.click(screen.getByRole('button',{name:'后台登录账号'}))
  expect(onSelect).toHaveBeenCalledWith('identity')
  expect(screen.queryByRole('button',{name:'权限管理'})).not.toBeInTheDocument()
@@ -269,6 +272,7 @@ it('手机抽屉：菜单按钮打开，选中页面、按 Esc 或点遮罩都�
   expect(inside[0]).toHaveFocus()
   fireEvent.keyDown(inside[0], { key: 'Tab', shiftKey: true })
   expect(inside[inside.length - 1]).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
   fireEvent.click(screen.getByRole('button', { name: '传感器' }))
   expect(select).toHaveBeenCalledWith('sensors')
   expect(sidebar()).toHaveAttribute('data-mobile-open', 'false')
@@ -314,4 +318,48 @@ it('侧栏品牌统一为“华海AI农业物联网”', () => {
   render(<AdminSidebar page="overview" />)
   expect(within(sidebar()).getByText('华海AI农业物联网')).toHaveAttribute('title', '华海AI农业物联网')
   expect(within(sidebar()).getByText('管理后台')).toBeInTheDocument()
+})
+
+describe('菜单整理：基地设备与运维工具', () => {
+  it('“基地设备”只有设备中心、加盒子、加探头、基地；技术页收进默认收起的“运维工具”，每项一行说明，旧地址照常', () => {
+    render(<AdminSidebar page="overview" stationId="base-1" />)
+    const nav = screen.getByRole('navigation', { name: '主导航' })
+    const device = within(nav).getByText('基地设备').closest('section') as HTMLElement
+    expect(within(device).getAllByRole('link').map(a => a.getAttribute('aria-label'))).toEqual(['设备中心', '加盒子', '加探头', '基地'])
+    expect(within(device).getByRole('link', { name: '加盒子' })).toHaveAttribute('href', '/?station_id=base-1&workspace=add-box')
+    expect(within(device).getByRole('link', { name: '加探头' })).toHaveAttribute('href', '/?station_id=base-1&workspace=add-probe')
+    const toggle = within(nav).getByRole('button', { name: '运维工具' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(nav).queryByRole('link', { name: '传感器采集配置' })).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const tools = toggle.closest('section') as HTMLElement
+    expect(within(tools).getAllByRole('link').map(a => a.getAttribute('aria-label'))).toEqual(['新增网关接入', '接入新传感器', '网关', '传感器', '传感器采集配置', 'MQTT 接入', '采集程序升级'])
+    expect(within(tools).getByRole('link', { name: '传感器采集配置' })).toHaveTextContent('改采集间隔、地址或停用探头时用，新装不用')
+    // 旧地址不变
+    expect(within(tools).getByRole('link', { name: '传感器采集配置' })).toHaveAttribute('href', '/?station_id=base-1&workspace=sensor-config')
+    expect(within(tools).getByRole('link', { name: '接入新传感器' })).toHaveAttribute('href', '/sensor-onboarding?station_id=base-1')
+    expect(initialAdminPage('?workspace=sensor-config')).toBe('sensor-config')
+    expect(initialAdminPage('?workspace=add-probe')).toBe('add-probe')
+    fireEvent.click(toggle)
+    expect(within(nav).queryByRole('link', { name: '传感器' })).not.toBeInTheDocument()
+  })
+
+  it('当前页面在运维工具里时自动展开，离开后仍保持展开', () => {
+    const view = render(<AdminSidebar page="mqtt" onSelect={vi.fn()} />)
+    expect(screen.getByRole('button', { name: '运维工具' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'MQTT 接入' })).toHaveAttribute('aria-current', 'page')
+    view.rerender(<AdminSidebar page="overview" onSelect={vi.fn()} />)
+    expect(screen.getByRole('button', { name: '运维工具' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('加盒子 / 加探头与原“新增网关接入”“接入新传感器”同一权限', () => {
+    const route = (path: string, method: string, code: string) => ({ path: '/api/iot/admin/v1' + path, method, permission_code: code, surface: 'BACKEND' })
+    const boxOnly = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:create'], route_permissions: [route('/gateway-onboardings', 'POST', 'gateway:create')] } as unknown as FunctionAccess
+    expect(adminPageAllowed('add-box', boxOnly)).toBe(true)
+    expect(adminPageAllowed('add-probe', boxOnly)).toBe(false)
+    const probeOnly = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [route('/sensors', 'POST', 'sensor:create')] } as unknown as FunctionAccess
+    expect(adminPageAllowed('add-probe', probeOnly)).toBe(true)
+    expect(adminPageAllowed('add-box', probeOnly)).toBe(false)
+  })
 })

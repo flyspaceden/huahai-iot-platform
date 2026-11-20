@@ -1,5 +1,5 @@
 /*
- * 安装新盒子向导（设备中心）。清透数据：只用 tokens.css 变量，断点只用 640 / 1100。
+ * 加盒子向导与加探头引导（设备中心）。清透数据：只用 tokens.css 变量，断点只用 640 / 1100。
  * 步骤条单行可横向换行；塘名、盒子名、编号等数据内容一律换行不裁切。
  */
 .install-wizard { display: grid; gap: var(--sp-16); min-width: 0; }
@@ -56,9 +56,42 @@
 .install-fallback { margin: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
 .install-fallback a { color: var(--accent-strong); }
 
+/* —— “安装设备”引导：二选一卡片、总进度、确认收到数据 —— */
+.install-guide { display: grid; gap: var(--sp-16); min-width: 0; }
+.install-guide > * { min-width: 0; }
+.install-progress .install-steps__item[data-state="current"] { border-color: var(--accent-strong); }
+.install-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-16); min-width: 0; }
+.install-choice {
+  display: grid; align-content: start; gap: var(--sp-8); min-width: 0; margin: 0; padding: var(--sp-20);
+  border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.install-choice:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-weak); }
+.install-choice:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.install-choice:disabled { cursor: not-allowed; opacity: .6; }
+.install-choice__title { color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.install-choice__desc { color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.install-stage { display: grid; gap: var(--sp-16); min-width: 0; }
+.install-stage > * { min-width: 0; }
+.install-next { border-style: dashed; }
+.install-data__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); min-width: 0; }
+.install-data__list { display: grid; gap: var(--sp-12); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.install-data__item { display: grid; gap: var(--sp-8); min-width: 0; padding: var(--sp-12); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--r-6); }
+.install-data__item[data-tone="ok"] { border-left-color: var(--ok); }
+.install-data__title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+.install-data__title > span:first-child { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.install-data__channels { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.install-data__channels > li { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); min-width: 0; font-size: var(--fs-13); }
+.install-data__metric { min-width: 6rem; color: var(--muted); overflow-wrap: anywhere; }
+.install-data__value { min-width: 0; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.install-data__why { display: grid; gap: var(--sp-4); padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--warn-weak); }
+.install-data__why ul { display: grid; gap: var(--sp-4); margin: 0; padding-left: var(--sp-20); color: var(--ink); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
 @media (max-width: 640px) {
   .install-panel { padding: var(--sp-12); }
   .install-facts { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
   .install-facts dd { margin-bottom: var(--sp-8); }
   .install-pickers > .ds-field { max-width: none; }
+  .install-choices { grid-template-columns: minmax(0, 1fr); }
+  .install-choice { padding: var(--sp-16); }
 }

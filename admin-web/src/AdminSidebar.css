@@ -95,6 +95,22 @@
 }
 .app-shell .admin-sidebar .admin-nav-short { display: none; font-size: var(--fs-12); font-weight: var(--fw-medium); white-space: nowrap; }
 
+/* —— 可折叠的“运维工具”组：标题是按钮，默认收起；每项下面一行“什么时候用” —— */
+.app-shell .admin-sidebar nav .admin-nav-group-toggle {
+  height: var(--sp-24); min-height: var(--sp-24); margin: 0 0 var(--sp-4); padding: 0 var(--sp-8);
+  color: var(--muted); font-size: var(--fs-12); font-weight: var(--fw-medium);
+}
+.app-shell .admin-sidebar nav .admin-nav-group-toggle svg { display: block; flex-shrink: 0; width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.app-shell .admin-sidebar nav .admin-nav-group[hidden] { display: none; }
+.app-shell .admin-sidebar nav section[data-collapsible] .admin-nav-group :is(button, .admin-nav-entry) {
+  height: auto; min-height: var(--control-md); padding-top: var(--sp-4); padding-bottom: var(--sp-4); white-space: normal;
+}
+.app-shell .admin-sidebar nav section[data-collapsible] .admin-nav-label { white-space: normal; overflow-wrap: anywhere; }
+.app-shell .admin-sidebar .admin-nav-hint { display: block; margin-top: var(--sp-4); color: var(--muted); font-size: var(--fs-12); font-weight: var(--fw-regular); line-height: var(--lh-tight); white-space: normal; overflow-wrap: anywhere; }
+.app-shell .admin-sidebar nav :is(button, a).active .admin-nav-hint { color: var(--accent-strong); }
+.app-shell .admin-sidebar[data-expanded="false"] nav .admin-nav-group-toggle { justify-content: center; }
+.app-shell .admin-sidebar[data-expanded="false"] nav .admin-nav-group-toggle svg { display: none; }
+
 /* —— 窄栏：只显示两字简称，标题与页脚占位保持高度 —— */
 .app-shell .admin-sidebar[data-expanded="false"] .admin-nav-short { display: block; }
 .app-shell .admin-sidebar[data-expanded="false"] :is(.admin-nav-label, .admin-nav-brand-copy) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

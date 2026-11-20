@@ -1,4 +1,4 @@
-// 安装新盒子向导（设备中心）：选公司/基地/塘 → 连接盒子（浏览器串口）→ 自动检测 → 确认绑定 → 完成（看是否已开始上报）。
+// 加盒子向导（设备中心）：选公司/基地/塘 → 连接盒子（浏览器串口）→ 自动检测 → 确认绑定 → 完成（看是否已开始上报）。
 // 串口、接口、幂等与恢复记录全部复用 useGatewayOnboarding（与旧“新增网关接入”技术页面同一套逻辑），这里只做流程与界面。
 // 向导覆盖不了的情况（已有身份的盒子维护、取消/过期后重开、应用槽恢复、新建基地等）走“技术接入页面”。
 import { useContext, useEffect, useMemo, useState, type FormEvent } from 'react'
@@ -55,9 +55,15 @@ function Fallback({ stationId, unitId }: { stationId?: string; unitId?: string }
 }
 
 /** 第 2–5 步：在已选塘口的范围内，用 useGatewayOnboarding 驱动。 */
-function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: {
+/** 盒子已上线后“接着加探头”需要带过去的上下文。 */
+export type BoxReady = { base: Base; unitId: string; unitName: string; gatewayId: string; gatewayName: string }
+export type InstallBase = Base
+
+function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, onBoxReady }: {
   user: AuthenticatedUser; base: Base; companyName: string; pond: AdminPondValue
   onStep: (step: InstallStep) => void; onBack: () => void; onDone?: () => void
+  /** 盒子上线后可选的“接着给这个盒子加探头”（加探头是独立的一件事）。 */
+  onBoxReady?: (ready: BoxReady) => void
 }) {
   const flow = useGatewayOnboarding({ station: base, roles: user.roles, accountId: user.userId, onReady: () => pond.refresh() })
   const { session, sessions, probe, busy, loading, error, readError, bundleError, recovery, storageWarning, bundles, bundleId, setBundleId,
@@ -223,7 +229,11 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: 
       <p className="install-muted">本塘的数据以探头实际上报为准；还没装探头时不会有读数。</p>
       <div className="install-actions">
         <Button disabled={busy || loading} onClick={() => { void flow.refresh(); pond.refresh() }}>刷新</Button>
-        {phase === 'READY' && flow.canAddSensors && flow.sensorHref && <a className="ds-btn ds-btn--secondary" href={flow.sensorHref}><span className="ds-btn__label">添加探头</span></a>}
+        {/* 加探头是另一件事：这里只是顺手的可选入口，不是必经步骤 */}
+        {phase === 'READY' && onBoxReady && pond.unit && flow.canAddSensors && (
+          <Button onClick={() => onBoxReady({ base, unitId: pond.unit!.unit_id, unitName: pond.unit!.name || pond.unit!.code || '', gatewayId: session.gateway_id, gatewayName: session.name })}>接着给这个盒子加探头</Button>
+        )}
+        {phase === 'READY' && !onBoxReady && flow.canAddSensors && flow.sensorHref && <a className="ds-btn ds-btn--secondary" href={flow.sensorHref}><span className="ds-btn__label">添加探头</span></a>}
         {onDone && <Button variant="primary" onClick={onDone}>完成</Button>}
       </div>
     </div>
@@ -239,7 +249,10 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: 
   )
 }
 
-export default function InstallWizard({ user, onExit, exitLabel = '返回设备中心' }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string }) {
+export default function InstallWizard({ user, onExit, exitLabel = '返回设备中心', embedded = false, onBoxReady }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
+  /** 嵌在设备中心里：不显示自己的页头。 */
+  embedded?: boolean
+  onBoxReady?: (ready: BoxReady) => void }) {
   const access = useContext(PermissionContext)
   const names = useCompanyNames()
   const [bases, setBases] = useState<Base[] | null>(null)
@@ -292,9 +305,9 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
   )
 
   return (
-    <section className={cx('install-wizard', picked && 'install-wizard--locked')} aria-label="安装新盒子">
-      <PageHeader title="安装新盒子" description="跟着五步走：选塘口，用 USB 连接盒子，自动检测型号，确认绑定，等它上线开始上报数据。"
-        actions={onExit ? <Button onClick={onExit}>{exitLabel}</Button> : undefined} />
+    <section className={cx('install-wizard', picked && 'install-wizard--locked')} aria-label="加盒子">
+      {!embedded && <PageHeader title="加盒子" description="五步：选塘口，用 USB 连接盒子，自动检测型号，确认绑定，等它上线开始上报数据。只装盒子也可以，探头之后随时再加。"
+        actions={onExit ? <Button onClick={onExit}>{exitLabel}</Button> : undefined} />}
       <StepBar step={shownStep} />
       {loadError && <ErrorState title="没有读取成功" message={loadError} onRetry={() => setAttempt(n => n + 1)} compact />}
       {!bases && !loadError && <Loading label="正在读取可安装的基地…" compact />}
@@ -317,7 +330,7 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
             </div>
           ) : pond.unit ? (
             <InstallFlow key={pond.scopeKey} user={user} base={base} companyName={companyLabel(base.organizationId)} pond={pond}
-              onStep={setStep} onBack={() => { setPicked(false); setStep(1) }} onDone={onExit} />
+              onStep={setStep} onBack={() => { setPicked(false); setStep(1) }} onDone={onExit} onBoxReady={onBoxReady} />
           ) : <p className="install-error" role="alert">塘口已变化，请返回上一步重新选择。</p>}
         </AdminPondScope>
         </PermissionContext.Provider>

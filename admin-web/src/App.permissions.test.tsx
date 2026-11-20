@@ -1,7 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 import type { AdminSnapshot } from './types'
 import type { FunctionAccess } from './functionPermissions'
+
+// 技术页收在默认折叠的“运维工具”组里：要点它们先展开（组不存在时说明没有任何技术页权限）
+const openTools = () => { const toggle = screen.queryByRole('button', { name: '运维工具' }); if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle) }
+
 const { api } = vi.hoisted(() => ({ api: { mode: 'api', restoreSession: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), clearLocalSession: vi.fn(), refreshSession: vi.fn(), logout: vi.fn() } }))
 vi.mock('./api', () => ({ adminApi: api }))
 vi.mock('./ScreenWorkspace', () => ({ default: () => <h1>只读大屏路由</h1> }))
@@ -17,7 +21,7 @@ it('VIEWER获得具体写权限后能操作旧MutationPanel，未授权模块不
   api.restoreSession.mockResolvedValue({ displayName: '张三', roles: ['VIEWER'], functionAccess: permissions(['inspection:read', 'inspection:create']) })
   render(<App />)
   await screen.findByText('新建检测档案')
-  expect(screen.queryByRole('button', { name: '传感器' })).not.toBeInTheDocument()
+  openTools(); expect(screen.queryByRole('button', { name: '传感器' })).not.toBeInTheDocument()
 })
 it('显式禁止覆盖ORG_ADMIN旧角色，MutationPanel不显示可写入口', async () => {
   api.restoreSession.mockResolvedValue({ displayName: '负责人', roles: ['ORG_ADMIN'], functionAccess: permissions(['inspection:read']) })

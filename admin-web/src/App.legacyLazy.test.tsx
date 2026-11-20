@@ -3,6 +3,10 @@ import type { AdminSnapshot } from './types'
 import App from './App'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// 技术页收在默认折叠的“运维工具”组里：要点它们先展开（组不存在时说明没有任何技术页权限）
+const openTools = () => { const toggle = screen.queryByRole('button', { name: '运维工具' }); if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle) }
+
+
 const { adminApi } = vi.hoisted(() => ({
   adminApi: {
     mode: 'api' as const,
@@ -75,7 +79,7 @@ describe('旧版档案按需读取', () => {
     let resolveLegacy!: (rows: Record<string, unknown>[]) => void
     adminApi.read.mockImplementation((path: string, signal?: AbortSignal) => path.startsWith('/sensors?') ? new Promise(resolve => { resolveLegacy = resolve }) : original(path, signal))
     render(<App />); await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '传感器' })); await selectPond()
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '传感器' })); await selectPond()
     await screen.findByText('0 只当前探头')
     expect(adminApi.read.mock.calls.some(([path]) => String(path).startsWith('/sensors?'))).toBe(false)
     fireEvent.click(screen.getByRole('tab', { name: '旧版档案' }))
@@ -103,7 +107,7 @@ describe('旧版档案按需读取', () => {
     const pending: { resolve: (rows: Record<string, unknown>[]) => void; reject: (error: Error) => void; signal?: AbortSignal }[] = []
     adminApi.read.mockImplementation((path: string, signal?: AbortSignal) => path.startsWith('/sensors?') ? new Promise((resolve,reject) => pending.push({ resolve, reject, signal })) : original(path, signal))
     render(<App />); await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '传感器' })); await selectPond()
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '传感器' })); await selectPond()
     await screen.findByText('0 只当前探头')
     fireEvent.click(screen.getByRole('tab', { name: '旧版档案' }))
     await waitFor(() => expect(pending).toHaveLength(1))
@@ -125,7 +129,7 @@ describe('旧版档案按需读取', () => {
     expect(await screen.findByText('fresh-legacy')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '系统健康' }))
     await screen.findByRole('heading', { name: '系统健康' })
-    fireEvent.click(screen.getByRole('button', { name: '传感器' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     await screen.findByRole('tab', { name: '当前探头' })
     expect(pending).toHaveLength(3)
     expect(screen.getByRole('tab', { name: '当前探头' })).toHaveAttribute('aria-selected', 'true')
@@ -139,7 +143,7 @@ describe('旧版档案按需读取', () => {
     let gateways!: (value: unknown) => void, legacy!: (value: Record<string,unknown>[]) => void
     adminApi.read.mockImplementation((path: string, signal?: AbortSignal) => path.startsWith('/ponds/') ? new Promise(resolve=>{gateways=resolve}) : path.startsWith('/sensors?') ? new Promise(resolve=>{legacy=resolve}) : original(path,signal))
     render(<App />);await signIn()
-    fireEvent.click(screen.getByRole('button',{name:'传感器'}));await selectPond()
+    openTools();fireEvent.click(screen.getByRole('button',{name:'传感器'}));await selectPond()
     fireEvent.click(await screen.findByRole('tab',{name:'旧版档案'}))
     await waitFor(()=>expect(legacy).toBeDefined())
     await act(async()=>gateways({items:[{gateway_id:'40000000-0000-4000-8000-000000000001',unit_id:pondUnit,gateway_code:'旧网关',auth_status:'ACTIVE',assignment_basis:'REGISTERED_PLAN',control_eligible:false}],unit_id:pondUnit,has_more:false,read_only:true,operation:'sensor.read',minimal_relation:true}))
@@ -164,7 +168,7 @@ describe('旧版档案按需读取', () => {
       return original(path,signal)
     })
     render(<App />);await signIn()
-    fireEvent.click(screen.getByRole('button',{name:'传感器'}));await selectPond()
+    openTools();fireEvent.click(screen.getByRole('button',{name:'传感器'}));await selectPond()
     await screen.findByText('0 只当前探头')
     fireEvent.click(screen.getByRole('tab',{name:'旧版档案'}))
     await waitFor(()=>expect(pending).toHaveLength(1))

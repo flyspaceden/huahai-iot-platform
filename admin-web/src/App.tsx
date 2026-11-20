@@ -26,6 +26,7 @@ import { cellSearchText } from './formValues'
 import DemoCapabilities from './DemoCapabilities'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
 import RetiredFeature from './RetiredFeature'
+import type { BoxReady } from './deviceBoard/InstallWizard'
 import { useAlertBadge } from './alerts/useAlertBadge'
 import './shell.css'
 import { Button, FormRow, TextField } from './design'
@@ -51,6 +52,8 @@ const routeCode = {
   FarmWorkspace: () => import('./FarmWorkspace'),
   PondBoardWorkspace: () => import('./pondBoard/PondBoardWorkspace'),
   DeviceBoardWorkspace: () => import('./deviceBoard/DeviceBoardWorkspace'),
+  AddProbeGuide: () => import('./deviceBoard/AddProbeGuide'),
+  InstallWizard: () => import('./deviceBoard/InstallWizard'),
   PeopleWorkspace: () => import('./peopleBoard/PeopleWorkspace'),
   AlertList: () => import('./alerts/AlertList'),
   AlertSettings: () => import('./alerts/AlertSettings'),
@@ -76,6 +79,8 @@ const PermissionWorkspace = lazy(routeCode.PermissionWorkspace)
 const FarmWorkspace = lazy(routeCode.FarmWorkspace)
 const PondBoardWorkspace = lazy(routeCode.PondBoardWorkspace)
 const DeviceBoardWorkspace = lazy(routeCode.DeviceBoardWorkspace)
+const AddProbeGuide = lazy(routeCode.AddProbeGuide)
+const InstallWizard = lazy(routeCode.InstallWizard)
 const PeopleWorkspace = lazy(routeCode.PeopleWorkspace)
 const AlertList = lazy(routeCode.AlertList)
 const AlertSettings = lazy(routeCode.AlertSettings)
@@ -97,7 +102,7 @@ function RouteContent({ children }: { children: React.ReactNode }) {
 
 type Page = AdminPage
 const pageCode: Partial<Record<Page, Array<() => Promise<unknown>>>> = {
-  permissions: [routeCode.PermissionWorkspace], farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], people: [routeCode.PeopleWorkspace],
+  permissions: [routeCode.PermissionWorkspace], farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], 'add-box': [routeCode.InstallWizard], 'add-probe': [routeCode.AddProbeGuide], people: [routeCode.PeopleWorkspace],
   alerts: [routeCode.AlertList], 'alert-settings': [routeCode.AlertSettings],
   identity: [routeCode.UserWorkspace], stations: [routeCode.AssetWorkspace], gateways: [routeCode.AssetWorkspace],
   'gateway-onboarding': [routeCode.GatewayOnboardingWorkspace], mqtt: [routeCode.MqttWorkspace],
@@ -135,11 +140,20 @@ function loginDestination(user: AuthenticatedUser, preservePath: boolean) {
     // 农事侧页面（需公司成员身份）不抢默认落点，保持原有优先进入后台已授权功能的行为。
     const entries = adminNavGroups.flatMap(group => group.entries)
     const farmSide = farmSidePages
-    const first = (entries.find(([page]) => !farmSide.includes(page) && adminPageAllowed(page, access))
+    // “加盒子”“加探头”是轻量引导页，也不抢默认落点（只能新增盒子的账号仍落到原接入入口）
+    const first = (entries.find(([page]) => !farmSide.includes(page) && !['add-box', 'add-probe'].includes(page) && adminPageAllowed(page, access))
       ?? entries.find(([page]) => adminPageAllowed(page, access)))?.[0]
     if (first && first !== 'overview') return adminPageHref(first)
   }
   return '/'
+}
+
+/** 加盒子完成后“接着给这个盒子加探头”：把基地 / 塘 / 盒子写进地址栏，再切到加探头（加探头从地址栏读这台盒子）。 */
+function continueToProbes(ready: BoxReady, navigate: (page: Page) => void) {
+  const q = new URLSearchParams(window.location.search)
+  q.set('station_id', ready.base.id); q.set('unit_id', ready.unitId); q.set('gateway_id', ready.gatewayId)
+  window.history.replaceState(null, '', window.location.pathname + '?' + q)
+  navigate('add-probe')
 }
 
 function serverBindings(data: AdminSnapshot): Record<string, Record<string, unknown>> {
@@ -512,6 +526,9 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     adminApi.mode === 'api' ? <PeopleWorkspace /> : <section className="page-section"><h1>人员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'devices' ? (
     adminApi.mode === 'api' ? <DeviceBoardWorkspace user={user} /> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
+  ) : page === 'add-box' || page === 'add-probe' ? (
+    adminApi.mode !== 'api' ? <section className="page-section"><h1>{page === 'add-box' ? '加盒子' : '加探头'}</h1><p>请使用在线管理模式（需要真实接口与浏览器串口）。</p></section>
+      : page === 'add-box' ? <InstallWizard user={user} onBoxReady={ready => continueToProbes(ready, setPage)} /> : <AddProbeGuide user={user} onAddBox={() => setPage('add-box')} />
   ) : page === 'ponds' ? (
     adminApi.mode === 'api' ? <PondBoardWorkspace /> : <section className="page-section"><h1>塘总览</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'alerts' ? (
@@ -567,7 +584,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   )
   const previewWindow = data.collectionWindows?.[page === 'ingress' ? 'ingress' : page === 'audit' ? 'audit' : 'jobs']
   const content = <>{adminApi.mode === 'api' && sessionCoordinator.coordinationScope === 'tab' && <p className="boundary-note" role="status">当前浏览器不支持跨标签会话协调，请只保留一个管理后台标签页。</p>}{['audit','recovery'].includes(page) && previewWindow && <p className="boundary-note" role="status">此页面仅预载最新 {previewWindow.limit} 条以内的记录窗口，当前已加载 {previewWindow.loaded} 条（再按授权基地筛选）。{previewWindow.hasMore ? '还有更早记录未加载；本页搜索和分页不是全历史查询。' : '不会在打开后台时自动扫描全部历史。'}</p>}{adminApi.mode==='api'&&pondPages.has(page)&&adminPageAllowed(page,access)?<AdminPondScope leading={showStationScope?stationSelect:undefined} station={selectedStation} account={user} operation={page==='telemetry'?'telemetry':page==='gateway-onboarding'?'gateway_create':page==='sensor-templates'&&!operationAllowed(access,'/sensors')?'sensor_create':['sensors','sensor-config','sensor-templates'].includes(page)?'sensors':'gateways'} loadGateways={page!=='gateway-onboarding'} onUnitChange={setPondId}>{pond=><PondDeviceContent key={pond.scopeKey} page={page} station={selectedStation} data={data} user={user} pond={pond} onPage={setPage} onRefresh={onRefresh}/>}</AdminPondScope>:<>{showStationScope&&<ScopeBar>{stationSelect}</ScopeBar>}{contentBody}</>}</>
-  if (!selectedStation && [...farmSidePages, 'permissions'].includes(page)) return <AuthenticatedDataShell initialPage={page} page={page} onPage={setPage} user={user} error="" onRetry={onRefresh} onLogout={onLogout} onPasswordChanged={onPasswordChanged} />
+  if (!selectedStation && [...farmSidePages, 'permissions', 'add-box', 'add-probe'].includes(page)) return <AuthenticatedDataShell initialPage={page} page={page} onPage={setPage} user={user} error="" onRetry={onRefresh} onLogout={onLogout} onPasswordChanged={onPasswordChanged} />
   if (!selectedStation && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建立经营主体，再创建基地。尚未连接任何设备。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} /><RouteContent><AssetWorkspace kind="stations" data={data} roles={user.roles} onRefresh={onRefresh} /></RouteContent><Button onClick={() => { void onLogout() }}>退出</Button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
   const deviceContextPending = (['gateways', 'telemetry'] as const).some(module => pondSelectionRequired(data, module)) && (['gateways', 'telemetry'] as const).every(module => data.moduleAvailability[module] || pondSelectionRequired(data, module))
   const activity = selectedStation?.status === 'ACTIVE' && deviceContextPending ? { label: pondId ? '按塘查看' : '请选择塘口', detail: '进入设备或采样页面选择塘口后查看数据。' } : selectedStation ? stationActivity(selectedStation, scopedData.gateways, scopedData.telemetry, data.moduleAvailability, activityNow) : { detail: '当前没有可访问的基地', label: '无可访问基地' }
@@ -597,10 +614,10 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
     <AdminSidebar page={page} stationId={stationId} companyAccess={inheritedAccess} badges={{ alerts: alertBadge }} onSelect={selectPage} />
     <div className="main-wrap">
       <AdminTopbar user={user} context={topbarContext} platformAdmin={platformAdmin} holdPrevious={loading} onLogout={onLogout} onPasswordChanged={onPasswordChanged} onNotice={() => setNotice('退出未完成，请重试。')} />
-      <main id="main" tabIndex={-1} className={[...farmSidePages, 'permissions'].includes(page) ? '' : 'empty-state'} aria-busy={![...farmSidePages, 'permissions'].includes(page) && !error}>
+      <main id="main" tabIndex={-1} className={[...farmSidePages, 'permissions', 'add-box', 'add-probe'].includes(page) ? '' : 'empty-state'} aria-busy={![...farmSidePages, 'permissions', 'add-box', 'add-probe'].includes(page) && !error}>
         {/* 退出失败等提示在所有页面都显示（包括农事/预警页面） */}
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div>}
-        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace user={user} /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={page}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={page}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>
+        {!adminPageAllowed(page, access) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'permissions' ? <RouteContent key={page}><PermissionWorkspace key={user.userId} actorId={user.userId}/></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace user={user} /></RouteContent> : page === 'add-box' ? <RouteContent key={page}><InstallWizard user={user} onBoxReady={ready => continueToProbes(ready, setPage)} /></RouteContent> : page === 'add-probe' ? <RouteContent key={page}><AddProbeGuide user={user} onAddBox={() => setPage('add-box')} /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={page}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={page}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <Button variant="primary" onClick={onRetry}>重新加载数据</Button>}</>}
@@ -617,7 +634,7 @@ export default function App() {
   const gatewayRoute = window.location.pathname === '/gateway-onboarding'
   const sensorOnboardingRoute = window.location.pathname === '/sensor-onboarding'
   const lightweightPage = initialAdminPage(window.location.search)
-  const lightweightRoute = adminApi.mode === 'api' && ['permissions', ...farmSidePages].includes(lightweightPage)
+  const lightweightRoute = adminApi.mode === 'api' && ['permissions', 'add-box', 'add-probe', ...farmSidePages].includes(lightweightPage)
   const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.functionAccess ? user.functionAccess.surface_mode === 'SCREEN_ONLY' || user.functionAccess.route_permissions && !user.functionAccess.effective_permissions.includes('surface.backend.access') : !gatewayRoute && !sensorOnboardingRoute && user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
   const forbiddenEntry = Boolean(user && !user.functionAccess?.route_permissions && (
     ((gatewayRoute || sensorOnboardingRoute) && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))

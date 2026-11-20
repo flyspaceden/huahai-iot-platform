@@ -244,7 +244,7 @@ it('新增网关接入独立页（整页加载）顶栏显示本账号公司名�
 it('旧“新增网关接入”地址默认打开安装新盒子向导；?classic=1 才是技术接入页面', async () => {
   window.history.replaceState(null, '', '/gateway-onboarding?station_id=s1')
   const view = render(<Portal user={manager} onLogout={vi.fn()} />)
-  expect(await screen.findByRole('heading', { name: '安装新盒子' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: '加盒子' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: '选择基地与塘口' })).not.toBeInTheDocument()
   expect(screen.getByRole('link', { name: '返回设备中心' })).toHaveAttribute('href', '/?workspace=devices')
   expect(await screen.findByRole('link', { name: '使用技术接入页面' })).toHaveAttribute('href', expect.stringContaining('/gateway-onboarding?classic=1&station_id=s1'))

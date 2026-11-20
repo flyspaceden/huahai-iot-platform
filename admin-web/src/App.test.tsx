@@ -54,6 +54,7 @@ describe('管理后台演示', () => {
   it('水体传感器使用 v2.1 的 412xx 指标编码', async () => {
     render(<App />)
     await signIn()
+    fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
     fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     fireEvent.click(await screen.findByRole('tab', { name: '旧版档案' }))
     expect(await screen.findByText('41206 · mg/L')).toBeInTheDocument()
@@ -75,6 +76,8 @@ describe('管理后台演示', () => {
     render(<App />)
     await signIn()
     for (const name of ['MQTT 接入', '传感器采集配置', '接入新传感器', '检测档案', '更多农事功能', '待审批', '建议审核', '采集程序升级', '新增网关接入'] as const) {
+      // 技术页收在默认折叠的“运维工具”里
+      if (!screen.queryByRole('button', { name })) fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
       fireEvent.click(screen.getByRole('button', { name }))
       expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument()
     }

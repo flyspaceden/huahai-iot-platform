@@ -1,0 +1,127 @@
+// 加探头引导：选塘和盒子（没有盒子时先加盒子）→ 加探头（原流程，带上盒子）→ 确认收到数据（读数 / 等待原因）→ 完成；中途离开可续做。
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
+import type { AuthenticatedUser } from '../types'
+
+const { stations, pondRead, pond } = vi.hoisted(() => ({
+  stations: vi.fn(), pondRead: vi.fn(),
+  pond: { current: { gateways: [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1', status: '正常' }] as Array<Record<string, unknown>> } },
+}))
+vi.mock('../api', () => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
+vi.mock('../api/http', () => ({ readOnboardingStations: stations, readAuthorizedCollection: vi.fn().mockResolvedValue([{ code: '41206', name: '溶解氧', unit: 'mg/L' }]) }))
+vi.mock('../AdminPondContext', async () => {
+  const { useState } = await import('react')
+  return {
+    AdminPondScope: ({ children, leading }: { children: (v: unknown) => ReactNode; leading?: ReactNode }) => {
+      const [unit, setUnit] = useState(new URLSearchParams(window.location.search).get('unit_id') ?? '')
+      const value = { unit: unit ? { unit_id: unit, name: '1号塘', code: null, status: 'ACTIVE' } : null, canWrite: true, gateways: pond.current.gateways, gatewaysLoading: false, gatewaysError: '', scopeKey: 'k:' + unit, refresh: vi.fn() }
+      return <><section className="station-scope">{leading}<label>塘口<select aria-label="塘口" value={unit} onChange={e => setUnit(e.target.value)}><option value="">请选择</option><option value="u1">1号塘</option></select></label></section>{children(value)}</>
+    },
+    usePondApi: () => ({ context: { unit: { unit_id: 'u1' } }, read: pondRead }),
+  }
+})
+vi.mock('../SensorOnboardingWorkspace', async () => {
+  const actual = await vi.importActual<typeof import('../SensorOnboardingWorkspace')>('../SensorOnboardingWorkspace')
+  return { ...actual, default: ({ gateways }: { gateways: Array<{ id: string }> }) => <div>{`接入新传感器流程：${gateways.map(g => g.id).join(',')}`}</div> }
+})
+
+const user = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATOR'] } as unknown as AuthenticatedUser
+const base = { station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }
+const template = { template_id: 't1', version: 1, source_ref: '', blocks: [{ block_id: 'b', function: 3, start: 0, count: 2 }], outputs: [{ channel_key: 'do', metric_code: 41206, unit: 'mg/L', block_id: 'b', register_offset: 0, data_type: 'f32', byte_order: 'ABCD', scale: 1, offset: 0, reject_negative: false }] }
+const device = (asset: string, address: number, channel: string) => ({ asset_id: asset, point_id: 'p1', bus_id: 'rs485-1', modbus_address: address, interval_seconds: 60, enabled: true, template, channels: [{ channel_id: channel, channel_key: 'do', binding_revision: 1, enabled: true }] })
+const config = { node_id: 'n', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [device('a1', 1, 'c1'), device('a2', 2, 'c2')] }
+
+beforeEach(() => {
+  sessionStorage.clear()
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  stations.mockReset().mockResolvedValue([base])
+  pond.current.gateways = [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1', status: '正常' }]
+  pondRead.mockReset().mockImplementation(async (path: string) => {
+    if (path.endsWith('/configuration')) return { desired_revision: 3, reported_revision: 3, sync_status: 'APPLIED', payload: JSON.stringify(config), node_id: 'n', binding_current: true }
+    if (path.includes('/channel-telemetry')) return [{ channel_id: 'c1', point_id: 'p1', asset_id: 'a1', value: 6.25, unit: 'mg/L', observed_at_ms: Date.now() - 120000, quality: 'GOOD', calibration_state: 'VALID', config_revision: 3, binding_revision: 1 }]
+    if (path.endsWith('/runtime-status')) return { app_version: '1', queue_pending: 0, clock_valid: true, reported_at: new Date().toISOString(), channels: [{ channel_id: 'c2', status: 'TIMEOUT' }] }
+    if (path.startsWith('/measurement-points')) return [{ point_id: 'p1', name: '东侧测点' }]
+    return {}
+  })
+})
+const stepOf = () => screen.getByRole('list', { name: '加探头进度' }).querySelector('[aria-current="step"]')?.textContent
+
+it('每一步顶部一句话说明现在做什么、下一步是什么；地址栏带盒子时作为预设', () => {
+  expect(guideHint('pick')).toMatch(/现在：选塘口.*下一步：/)
+  expect(guideHint('probes', '1号盒')).toContain('给“1号盒”加探头')
+  expect(guideHint('data')).toMatch(/现在：确认/)
+  expect(presetFromLocation('?station_id=s&unit_id=u&gateway_id=g')).toEqual({ mode: 'probes', stationId: 's', unitId: 'u', gatewayId: 'g' })
+  expect(presetFromLocation('?station_id=s&unit_id=u')).toBeUndefined()
+})
+
+it('第 1 步选塘后只列这口塘的盒子；没有盒子时提示先加盒子', async () => {
+  const onAddBox = vi.fn()
+  pond.current.gateways = []
+  render(<AddProbeGuide user={user} onAddBox={onAddBox} />)
+  expect(stepOf()).toContain('选塘和盒子')
+  fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
+  expect(await screen.findByText('这口塘还没有盒子')).toBeInTheDocument()
+  expect(screen.getByText(/先给这口塘加盒子/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '下一步：加探头' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '先加盒子' }))
+  expect(onAddBox).toHaveBeenCalled()
+})
+
+it('选好盒子 → 加探头（嵌入原流程，只带这台盒子，地址栏写好塘与盒子）→ 确认收到数据（读数与等待原因）→ 完成', async () => {
+  const onExit = vi.fn()
+  render(<AddProbeGuide user={user} onExit={onExit} />)
+  fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：加探头' }))
+  await waitFor(() => expect(stepOf()).toContain('加探头'))
+  expect(screen.getByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  const q = new URLSearchParams(window.location.search)
+  expect([q.get('station_id'), q.get('unit_id'), q.get('gateway_id')]).toEqual(['st-1', 'u1', 'gw-1'])
+  expect(screen.getByText(/现在：给“1号塘设备柜”加探头/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：确认收到数据' }))
+  await waitFor(() => expect(stepOf()).toContain('确认收到数据'))
+  expect(await screen.findByText('已收到 1 / 2 只探头的数据')).toBeInTheDocument()
+  const items = within(screen.getByRole('list', { name: '探头数据' })).getAllByRole('listitem').filter(li => li.classList.contains('install-data__item'))
+  expect(items[0]).toHaveTextContent('东侧测点 · 地址 1')
+  expect(items[0]).toHaveTextContent('溶解氧')
+  expect(items[0]).toHaveTextContent('6.25 mg/L · 2 分钟前')
+  expect(items[0]).toHaveTextContent('已收到数据')
+  expect(items[1]).toHaveTextContent('等待中')
+  expect(items[1]).toHaveTextContent(/读取超时.*地址是不是 2/)
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  await waitFor(() => expect(pondRead.mock.calls.filter(([p]) => String(p).endsWith('/configuration')).length).toBeGreaterThanOrEqual(2))
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  expect(await screen.findByText('探头加好了')).toBeInTheDocument()
+  fireEvent.click(within(screen.getByText('探头加好了').closest('.install-panel') as HTMLElement).getByRole('button', { name: '返回设备中心' }))
+  expect(onExit).toHaveBeenCalled()
+  expect(new URLSearchParams(window.location.search).get('gateway_id')).toBeNull()
+})
+
+it('从设备中心带盒子进来：直接到加探头；“查看为什么没数据”直接到确认收到数据', async () => {
+  const view = render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', gatewayName: '1号塘设备柜' }} />)
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  view.unmount()
+  render(<AddProbeGuide user={user} preset={{ mode: 'check', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1' }} />)
+  expect(await screen.findByText('已收到 1 / 2 只探头的数据')).toBeInTheDocument()
+  expect(stepOf()).toContain('确认收到数据')
+})
+
+it('带进来的基地不在授权范围：提示并回到第 1 步', async () => {
+  stations.mockResolvedValue([])
+  render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-x', unitId: 'u1', gatewayId: 'gw-1' }} />)
+  expect(await screen.findByText(/找不到这个盒子所在的基地/)).toBeInTheDocument()
+  expect(stepOf()).toContain('选塘和盒子')
+})
+
+it('中途离开再进来可以接着做', async () => {
+  const first = render(<AddProbeGuide user={user} />)
+  fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：加探头' }))
+  await screen.findByText('接入新传感器流程：gw-1')
+  first.unmount()
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  render(<AddProbeGuide user={user} />)
+  expect(await screen.findByText('上次给“1号塘设备柜”加探头还没做完')).toBeInTheDocument()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '接着做' })) })
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+})

@@ -5,6 +5,10 @@ import App from './App'
 import {FarmClient} from './api/farm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// 技术页收在默认折叠的“运维工具”组里：要点它们先展开（组不存在时说明没有任何技术页权限）
+const openTools = () => { const toggle = screen.queryByRole('button', { name: '运维工具' }); if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle) }
+
+
 const { adminApi } = vi.hoisted(() => ({
   adminApi: {
     mode: 'api' as const,
@@ -279,11 +283,11 @@ describe('API 快照刷新', () => {
     adminApi.restoreSession.mockResolvedValue(createOnlyUser)
     try {
       render(<App />)
-      await screen.findByRole('heading', { name: '安装新盒子' })
+      await screen.findByRole('heading', { name: '加盒子' })
       window.history.replaceState(null, '', '/?workspace=inspections&station_id=old-user-base&unit_id=old-user-pond')
       act(() => window.dispatchEvent(new PopStateEvent('popstate')))
       await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding'))
-      await screen.findByRole('heading', { name: '安装新盒子' })
+      await screen.findByRole('heading', { name: '加盒子' })
       expect(adminApi.getSnapshot).not.toHaveBeenCalled()
       expect(screen.queryByText('旧用户公司')).not.toBeInTheDocument()
     } finally { options.mockRestore() }
@@ -298,7 +302,7 @@ describe('API 快照刷新', () => {
       render(<App />)
       fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
-      await screen.findByRole('heading', { name: '安装新盒子' })
+      await screen.findByRole('heading', { name: '加盒子' })
       expect(window.location.pathname + window.location.search).toBe(deepLink ? path : '/gateway-onboarding')
       expect(adminApi.getSnapshot).not.toHaveBeenCalled()
       expect(createOnlyUser.roles).toEqual(['VIEWER'])
@@ -313,7 +317,7 @@ describe('API 快照刷新', () => {
       render(<App />)
       fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
-      await screen.findByRole('heading', { name: '安装新盒子' })
+      await screen.findByRole('heading', { name: '加盒子' })
       expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
       expect(options).toHaveBeenCalledWith(createOnlyUser.functionAccess, 'gateway:create')
       expect(adminApi.getSnapshot).not.toHaveBeenCalled()
@@ -396,7 +400,7 @@ describe('API 快照刷新', () => {
       fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
       fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '旧账户未提交草稿' } })
       await act(async () => { channels.find(channel => channel.onmessage)?.onmessage?.({ data: { type: 'auth-changed', tabId: 'other-tab' } }) })
-      await screen.findByRole('heading', { name: '安装新盒子' })
+      await screen.findByRole('heading', { name: '加盒子' })
       expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
       expect(screen.queryByDisplayValue('旧账户未提交草稿')).not.toBeInTheDocument()
       expect(screen.queryByText('旧平台账号')).not.toBeInTheDocument()
@@ -411,7 +415,7 @@ describe('API 快照刷新', () => {
     await screen.findByRole('heading', { name: '运营总览' })
     expect(screen.getByText('可新增盒子的用户')).toBeVisible()
     expect(screen.queryByText('只读用户', { exact: true })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '新增网关接入' })).toBeInTheDocument()
+    openTools(); expect(screen.getByRole('button', { name: '新增网关接入' })).toBeInTheDocument()
     expect(user.roles).toEqual(['VIEWER'])
     expect(user.functionAccess?.effective_permissions).toContain('gateway:create')
   })
@@ -858,7 +862,7 @@ describe('API 快照刷新', () => {
     pondReads([{sensor_id:'sensor-id-1',sensor_code:'sensor-1',metric_code:41206,status:'ACTIVE',version:1},{sensor_id:'sensor-id-2',sensor_code:'sensor-2',metric_code:41201,status:'ACTIVE',version:1}])
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '传感器' }))
+    openTools(); fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
     await selectPond()
     fireEvent.click(await screen.findByRole('tab', { name: '旧版档案' }))
