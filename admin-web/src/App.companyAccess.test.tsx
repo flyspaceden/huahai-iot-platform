@@ -9,7 +9,7 @@ import type { AdminSnapshot, AuthenticatedUser } from './types'
 const { adminApi } = vi.hoisted(() => ({
   adminApi: {
     mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
-    logout: vi.fn(), changePassword: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), readPage: vi.fn(), mutate: vi.fn(), prepareFeedingCommand: vi.fn(), clearLocalSession: vi.fn(),
+    logout: vi.fn(), changePassword: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), readPage: vi.fn(), mutate: vi.fn(), clearLocalSession: vi.fn(),
   },
 }))
 vi.mock('./api', () => ({ adminApi }))

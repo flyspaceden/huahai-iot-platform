@@ -19,7 +19,6 @@ const { adminApi } = vi.hoisted(() => ({
     read: vi.fn(),
     readPage: vi.fn(),
     mutate: vi.fn(),
-    prepareFeedingCommand: vi.fn(),
     clearLocalSession: vi.fn(),
   },
 }))
@@ -63,7 +62,6 @@ describe('API 快照刷新', () => {
     adminApi.refreshSession.mockResolvedValue(undefined)
     adminApi.logout.mockResolvedValue(undefined)
     adminApi.changePassword.mockResolvedValue(undefined)
-    adminApi.prepareFeedingCommand.mockRejectedValue(new Error('CONTROL_ROUTE_NOT_REGISTERED'))
     adminApi.mutate.mockResolvedValue({})
     adminApi.read.mockResolvedValue({})
     adminApi.readPage.mockResolvedValue({data:[],nextCursor:null})

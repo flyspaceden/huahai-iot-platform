@@ -1,4 +1,4 @@
-import type { AdminAdapter, AdminSnapshot, FeedingPlan } from '../types'
+import type { AdminAdapter, AdminSnapshot } from '../types'
 
 const snapshot: AdminSnapshot = {
   organizations: [
@@ -131,15 +131,5 @@ export const demoAdapter: AdminAdapter = {
   },
   async mutate<T = unknown>(_path: string, _method: 'POST' | 'PATCH', _payload: Record<string, unknown>): Promise<T> {
     throw new Error('DEMO_WRITE_DISABLED')
-  },
-  async prepareFeedingCommand(requestedPlan) {
-    const plan = snapshot.feedingPlans.find((item) => item.id === requestedPlan.id)
-    if (!plan) throw new Error('FEEDING_PLAN_NOT_FOUND')
-    if (plan.status !== '已批准') throw new Error('FEEDING_PLAN_NOT_APPROVED')
-    return {
-      ...clone(plan),
-      status: '已准备命令',
-      evidence: '命令草案 CMD-TEST-005 已准备；未下发',
-    } as FeedingPlan
   },
 }

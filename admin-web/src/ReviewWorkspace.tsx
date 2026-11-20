@@ -7,9 +7,10 @@ import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, T
 import { statusTone } from './statusTone'
 import './governance.css'
 
-type Kind = 'advice' | 'feeding' | 'corrections'
+// 投喂计划（feeding）随“旧版功能”下线，只保留建议审核与遥测更正
+type Kind = 'advice' | 'corrections'
 type Row = Record<string, unknown>
-const config = { advice: { title: '建议审核', path: 'decision-advice', id: 'advice_id' }, feeding: { title: '投喂计划', path: 'feeding-plans', id: 'plan_id' }, corrections: { title: '遥测更正申请', path: 'telemetry-corrections', id: 'correction_id' } }
+const config = { advice: { title: '建议审核', path: 'decision-advice', id: 'advice_id' }, corrections: { title: '遥测更正申请', path: 'telemetry-corrections', id: 'correction_id' } }
 const text = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : '尚未获取'
 const statusLabel: Record<string, string> = { DRAFT: '草稿', PENDING_REVIEW: '待审核', APPROVED: '已批准', REJECTED: '已拒绝', EXPIRED: '已过期', CANCELLED: '已取消', APPLIED: '已应用', REVOKED: '已撤销' }
 const sourceLabel: Record<string, string> = { DEVICE: '现场设备', TEST_GENERATOR: '测试生成数据', LAB: '实验室', MANUAL: '人工录入', AI_DERIVED: 'AI派生结果' }
@@ -20,7 +21,7 @@ export function ReviewWorkspace({ kind, data, roles, onRefresh }: { kind: Kind; 
   const [query, setQuery] = useState(''), [page, setPage] = useState(0)
   const [notice, setNotice] = useState('')
   useEffect(() => { setSelected(null); setQuery(''); setPage(0); setNotice('') }, [kind])
-  const rows = kind === 'advice' ? data.advice.map(a => ({ id: a.id, name: a.title, status: a.rawStatus ?? '', source: a.source })) : kind === 'feeding' ? data.feedingPlans.map(p => ({ id: p.id, name: data.batches.find(b => b.id === p.batch || b.name === p.batch)?.name ?? p.batch, status: p.rawStatus ?? '', source: p.source })) : data.telemetryCorrections.map(c => ({ id: c.id, name: `${c.originalValue} → ${c.proposedValue}`, status: c.rawStatus ?? '', source: c.source }))
+  const rows = kind === 'advice' ? data.advice.map(a => ({ id: a.id, name: a.title, status: a.rawStatus ?? '', source: a.source })) : data.telemetryCorrections.map(c => ({ id: c.id, name: `${c.originalValue} → ${c.proposedValue}`, status: c.rawStatus ?? '', source: c.source }))
   const filtered = rows.filter(r => `${r.name} ${r.id} ${statusLabel[r.status] ?? ''}`.toLowerCase().includes(query.toLowerCase()))
   const pages = Math.max(1, Math.ceil(filtered.length / 20)), current = Math.min(page, pages - 1)
   useEffect(() => { if (selected && !rows.some(r => r.id === selected)) setSelected(null) }, [rows, selected])
@@ -34,7 +35,7 @@ export function ReviewWorkspace({ kind, data, roles, onRefresh }: { kind: Kind; 
       { key: 'op', title: '操作', width: 140, render: r => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</Button> },
     ]} />
     {pages > 1 && <div className="gov-pager"><Button size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</Button><span>{current + 1}/{pages}</span><Button size="sm" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</Button></div>}
-    {kind === 'feeding' && <p className="boundary-note">新投喂草案需要已批准且可核验的完整证据、策略版本、设备及批次限额。目前尚无这些信息的完整选择接口，因此不再要求操作人员拼写证据编号。完成前置证据与策略配置后再开放创建。已有计划可查看、审核和准备草案；不会连接投饵机。</p>}
+    
     {kind === 'corrections' && <p className="boundary-note">新更正或撤销需可追溯证据。证据归档关联尚未完成，不能以手填哈希替代。仅TDengine记录不可发起更正；已有申请仍可按规则审核。</p>}
     {selected && rows.some(r => r.id === selected) && <ReviewDetail key={`${kind}:${selected}`} id={selected} kind={kind} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
   </section>
@@ -62,30 +63,30 @@ function ReviewDetail({ id, kind, roles, onClose, onSaved }: { id: string; kind:
   const status = text(detail?.[kind === 'advice' ? 'review_status' : 'status'])
   const permission = usePermissionCheck()
   const reviewer = permission(`/${config[kind].path}/${id}/review`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'REVIEWER'].includes(r)))
-  const stateAction = status === 'PENDING_REVIEW' && reviewer ? 'review' : kind === 'feeding' && status === 'DRAFT' && permission(`/${config[kind].path}/${id}/submit`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'AI_ANALYST'].includes(r))) ? 'submit' : kind === 'feeding' && status === 'APPROVED' && permission(`/${config[kind].path}/${id}/prepare-command`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'CONTROL_OPERATOR'].includes(r))) ? 'prepare-command' : null
+  const stateAction = status === 'PENDING_REVIEW' && reviewer ? 'review' : null
   const binding: Row = kind === 'corrections' ? { payload_hash: detail?.payload_hash, object_hash: detail?.target_object_hash, scope_hash: detail?.scope_hash, leaf_hash: detail?.submitted_leaf_hash } : { evidence_set_hash: detail?.evidence_set_hash }
-  const bindingsValid = Object.values(binding).every(hash) && (kind !== 'feeding' || stateAction !== 'review' || typeof detail?.review_request_id === 'string' && !!detail.review_request_id)
+  const bindingsValid = Object.values(binding).every(hash)
   const allowed = Boolean(detail && stateAction && bindingsValid && !blocked && adminApi.mode === 'api')
-  const operationName = stateAction === 'submit' ? '提交草案审核' : stateAction === 'prepare-command' ? '准备命令草案（不下发）' : '提交审核决定'
+  const operationName = '提交审核决定'
   const submit = async () => {
     if (!detail || !allowed || !confirmed || lock.current) return
     if (kind !== 'corrections' && detail.valid_until && (!Number.isFinite(Date.parse(text(detail.valid_until))) || Date.parse(text(detail.valid_until)) <= Date.now())) { setError('记录已过期，请重新读取并处理。'); setBlocked(true); return }
     const body: Row = { ...binding, version: detail.version }
-    if (stateAction === 'review') { body.decision = decision; if (kind !== 'corrections') body.comment = comment; if (kind === 'feeding') body.review_request_id = detail.review_request_id }
+    if (stateAction === 'review') { body.decision = decision; if (kind !== 'corrections') body.comment = comment }
     const signature = JSON.stringify([stateAction, body])
     if (!retry.current || retry.current.body !== signature) retry.current = { body: signature, key: crypto.randomUUID() }
     lock.current = true; setBusy(true); setError('')
     try {
       await adminApi.mutate(`/${config[kind].path}/${encodeURIComponent(id)}/${stateAction}`, 'POST', body, { version: Number(detail.version), idempotencyKey: retry.current.key })
-      if (alive.current) onSaved(stateAction === 'prepare-command' ? '命令草案已准备，未下发设备。' : '处理结果已记录，请以最新状态为准。')
+      if (alive.current) onSaved('处理结果已记录，请以最新状态为准。')
     } catch (e) { if (alive.current) { setError(reportError(e)); setBlocked(true); setConfirmed(false) } }
     finally { lock.current = false; if (alive.current) setBusy(false) }
   }
   const evidence = Array.isArray(detail?.evidence) ? detail.evidence as Row[] : []
   return <Drawer open size="lg" title={`${config[kind].title}详情`} closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) onClose() }}>
     {error && <p role="alert" className="gov-note gov-note--error">{error}</p>}<Button size="sm" disabled={busy} onClick={() => setReload(n => n + 1)}>重新读取详情</Button>
-    {!detail && !error && <p>正在加载…</p>}{detail && <><h3 className="gov-section-title">{text(detail.title ?? (kind === 'feeding' ? detail.species : '原始观测更正'))}</h3><p>当前状态：{statusLabel[status] ?? '状态待核验'}</p>
-      {kind === 'advice' && <p>{text(detail.content)}</p>}{kind === 'feeding' && <dl className="gov-dl"><dt>阶段</dt><dd>{text(detail.growth_stage)}</dd><dt>建议本次投喂量（公斤）</dt><dd>{text(detail.target_kg)}</dd><dt>策略版本</dt><dd>{text(detail.policy_version)}</dd></dl>}
+    {!detail && !error && <p>正在加载…</p>}{detail && <><h3 className="gov-section-title">{text(detail.title ?? '原始观测更正')}</h3><p>当前状态：{statusLabel[status] ?? '状态待核验'}</p>
+      {kind === 'advice' && <p>{text(detail.content)}</p>}
       {kind === 'corrections' && <dl className="gov-dl"><dt>保留的原值</dt><dd>{text(detail.original_value)}</dd><dt>建议显示值</dt><dd>{text(detail.corrected_value)}</dd><dt>原因</dt><dd>{text(detail.reason)}</dd></dl>}
       <h3 className="gov-section-title">证据摘要</h3>{evidence.length ? <ul className="gov-reasons">{evidence.map((e, i) => <li key={i}>{sourceLabel[text(e.source_type)] ?? '来源待核验'}：{text(e.value)} {text(e.unit)}；采样时间 {text(e.observed_at)}</li>)}</ul> : <p>没有独立加载的证据明细；系统仍会验证已有绑定。证据归档不等于当前已支持文件上传。</p>}
       {!bindingsValid && <p className="boundary-note">缺少完整的服务端证据或审批绑定，当前不能操作；无需手工填写校验码。</p>}

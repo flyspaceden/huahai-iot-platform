@@ -241,5 +241,4 @@ export interface AdminAdapter {
   read<T = unknown>(path: string, signal?: AbortSignal): Promise<T>
   readPage<T = unknown>(path: string, signal?: AbortSignal): Promise<{data: T; nextCursor: string | null}>
   mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options?: { version?: number; idempotencyKey?: string }): Promise<T>
-  prepareFeedingCommand(plan: FeedingPlan): Promise<FeedingPlan>
 }

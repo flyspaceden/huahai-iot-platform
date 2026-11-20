@@ -392,12 +392,6 @@ export const httpAdapter: AdminAdapter = {
     ])
     return mapAdminSnapshotData({organizations,stations,managedUsers,roleCatalog,permissionCatalog,gateways,sensors,batches,inspections,changeRequests,alerts,advice,plans,telemetry,corrections,metrics,metricChanges,ingestMessages,ingestRejections,systemHealth,jobs,audit})
   },
-  async prepareFeedingCommand(plan: FeedingPlan): Promise<FeedingPlan> {
-    if (!plan.version || !plan.evidenceSetHash) throw new AdminRequestError('FEEDING_PLAN_BINDING_UNAVAILABLE')
-    const data = await this.mutate<Row>(`/feeding-plans/${encodeURIComponent(plan.id)}/prepare-command`, 'POST', { evidence_set_hash: plan.evidenceSetHash }, { version: plan.version })
-    const command = (data.command as Row | undefined) ?? data
-    return { ...plan, status: '已准备命令', evidence: `命令草案 ${text(command.command_id, '已生成')} 已准备；未下发`, version: typeof command.version === 'number' ? command.version : plan.version }
-  },
 }
 
 

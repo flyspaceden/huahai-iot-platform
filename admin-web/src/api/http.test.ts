@@ -314,13 +314,12 @@ describe('真实管理 API adapter', () => {
     await expect(httpAdapter.getSnapshot()).rejects.toMatchObject({ reasonCode: 'ADMIN_PAGINATION_LIMIT' })
   })
 
-  it('注销沿用 CSRF，缺少投喂绑定时不伪造成功', async () => {
+  it('注销沿用 CSRF', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(response({ status: 'AUTHENTICATED', csrf_token: 'csrf-test', user: { display_name: '只读用户', roles: ['VIEWER'] } })).mockResolvedValueOnce(response({ csrf_token: 'csrf-test' })).mockResolvedValueOnce(response({ status: 'SIGNED_OUT' }))
     vi.stubGlobal('fetch', fetchMock)
     await httpAdapter.login({ loginName: 'viewer', password: 'demo-only-local' })
     await httpAdapter.logout()
     expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get('X-CSRF-Token')).toBe('csrf-test')
-    await expect(httpAdapter.prepareFeedingCommand({ id: 'plan-1', stationCode: 'S-1', batch: 'B-1', status: '已批准', dailyLimit: '10 kg', evidence: '缺少绑定', source: 'UNKNOWN' })).rejects.toMatchObject({ reasonCode: 'FEEDING_PLAN_BINDING_UNAVAILABLE' } satisfies Partial<AdminRequestError>)
   })
 
   it('retains the server account identifier across login and bootstrap for scoped onboarding progress', async () => {
@@ -390,21 +389,6 @@ describe('真实管理 API adapter', () => {
     expect(snapshot.protocolChanges[0]).toMatchObject({ payloadHash: '2'.repeat(64), objectHash: '3'.repeat(64), scopeHash: '4'.repeat(64), baseVersion: 1 })
     expect(snapshot.ingressMessages[0]).toMatchObject({ id: 'msg-1', outcome: '需重试', reasonCode: 'TDENGINE_WRITE_FAILED', source: 'DEVICE' })
     expect(snapshot.systemHealth).toEqual(expect.arrayContaining([expect.objectContaining({ component: '业务数据库', status: '正常' }), expect.objectContaining({ component: '时序数据库', status: '需关注' })]))
-  })
-
-  it('准备投喂命令调用真实草案路由并携带版本与证据哈希', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response({ status: 'AUTHENTICATED', csrf_token: 'csrf-test', user: { display_name: '控制员', roles: ['CONTROL_OPERATOR'] } }))
-      .mockResolvedValueOnce(response({ csrf_token: 'csrf-test' }))
-      .mockResolvedValueOnce(response({ command: { command_id: 'cmd-1', version: 4 } }))
-    vi.stubGlobal('fetch', fetchMock)
-    await httpAdapter.login({ loginName: 'controller', password: 'secret' })
-    const result = await httpAdapter.prepareFeedingCommand({ id: 'fp-1', stationCode: 'S-1', batch: 'B-1', status: '已批准', dailyLimit: '10 kg', evidence: '冻结证据', evidenceSetHash: 'a'.repeat(64), version: 3, source: 'DEVICE' })
-    expect(result.status).toBe('已准备命令')
-    expect(requestPath(fetchMock.mock.calls[2][0] as string)).toBe('/feeding-plans/fp-1/prepare-command')
-    const init = fetchMock.mock.calls[2][1] as RequestInit
-    expect(new Headers(init.headers).get('If-Match')).toBe('"3"')
-    expect(JSON.parse(String(init.body))).toEqual({ evidence_set_hash: 'a'.repeat(64) })
   })
 
   it('MFA enrollment start/confirm 与恢复码登录使用 CSRF，确认后可只清理本地会话', async () => {
