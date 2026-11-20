@@ -204,6 +204,26 @@ def test_list_counts_and_order(database, clients):
     assert other_person.value.code == "CURSOR_INVALID"
     assert lst(status="active", limit=1, cursor=first)["items"][0]["alert_id"] == warn_new
 
+    # M10：注入稳定密钥后，“另一个进程 / 重启后”（同一密钥、不同进程随机密钥）照样认；换了密钥不认
+    def keyed(key, **kw):
+        def fn(tx):
+            tx.alert_cursor_key = key
+            return alert_cases.list_alerts(tx, unit_id=u, status="active", **kw)
+
+        return svc(database, ADMIN, fn)
+
+    stable = b"k" * 32
+    issued = keyed(stable, limit=1)["next_cursor"]
+    original = alert_cases._PROCESS_CURSOR_KEY
+    try:
+        alert_cases._PROCESS_CURSOR_KEY = b"another-process-random-key-xxxx!"  # 模拟另一个进程
+        assert keyed(stable, limit=1, cursor=issued)["items"][0]["alert_id"] == warn_new
+        with pytest.raises(FarmError) as rotated:
+            keyed(b"z" * 32, limit=1, cursor=issued)
+        assert rotated.value.code == "CURSOR_INVALID"
+    finally:
+        alert_cases._PROCESS_CURSOR_KEY = original
+
 
 def test_claim_then_handle_states(database, clients):
     u = unit(clients)

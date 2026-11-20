@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import stat
@@ -431,6 +433,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
         load_alert_channels_from_environment=task in {None, "notifications"},
         lab_dispatch_authority=acceptance == "true",
         lab_dispatch_receipts=connected, lab_dispatch_status=dispatch_status,
+        # 预警列表游标签名密钥：由已配置的数据库口令按用途单独派生（域分离），重启 / 多进程一致，不新增配置
+        alert_cursor_key=hmac.new(password.encode(), b"huahai-farm-alert-cursor-v1", hashlib.sha256).digest(),
         **provider_options(
             load_alert_provider_from_environment=load_alert_provider_from_environment, task=task,
         ),

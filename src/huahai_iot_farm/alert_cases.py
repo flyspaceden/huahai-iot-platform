@@ -197,15 +197,19 @@ def _view(row, metrics, now, actor=None):
 # ---------------------------------------------------------------- 列表
 
 
-# 游标签名：沿用 API 已有的分页签名密钥（install_farm_routes 每个进程随机生成，tx.pagination[0]），
-# 不新增配置；直接调用（测试 / 内部）没有该密钥时用本进程随机密钥。
-# 进程重启后旧游标失效，前端按 409 重新读取（与其他分页一致）。
+# 游标签名（M10）：密钥由 runtime 从已配置的服务器密钥（数据库口令）按用途单独派生，重启、多进程都一致，
+# 不新增配置（经 API 注入为 tx.alert_cursor_key）；没有注入时（测试 / 本机直接调用）用本进程随机密钥。
+# HMAC 输入另加用途前缀，与其他分页签名域分离。
 _PROCESS_CURSOR_KEY = secrets.token_bytes(32)
+_CURSOR_DOMAIN = b"alerts-cursor-v1:"
 
 
 def _cursor_key(tx):
-    pagination = getattr(tx, "pagination", None)
-    return pagination[0] if pagination and pagination[0] else _PROCESS_CURSOR_KEY
+    return getattr(tx, "alert_cursor_key", None) or _PROCESS_CURSOR_KEY
+
+
+def _sign(tx, encoded):
+    return hmac.new(_cursor_key(tx), _CURSOR_DOMAIN + encoded.encode(), hashlib.sha256).hexdigest()
 
 
 def _cursor_binding(tx, status, unit_id, kind):
@@ -219,13 +223,13 @@ def _encode_cursor(tx, row, binding):
         [rank, row["opened_at"].isoformat(), str(row["alert_id"]), binding], separators=(",", ":")
     )
     encoded = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-    return encoded + "." + hmac.new(_cursor_key(tx), encoded.encode(), hashlib.sha256).hexdigest()
+    return encoded + "." + _sign(tx, encoded)
 
 
 def _decode_cursor(tx, cursor, binding):
     try:
         encoded, signature = cursor.split(".")
-        expected = hmac.new(_cursor_key(tx), encoded.encode(), hashlib.sha256).hexdigest()
+        expected = _sign(tx, encoded)
         if not hmac.compare_digest(expected, signature):
             raise ValueError()
         rank, opened_at, alert_id, bound = json.loads(

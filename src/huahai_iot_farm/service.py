@@ -56,6 +56,7 @@ class FarmService:
         alert_channels=None,
         load_alert_channels_from_environment=True,
         oa_binding=None,
+        alert_cursor_key=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -115,6 +116,8 @@ class FarmService:
         # 只认一个服务号：与预警发送用的服务号 AppID 不一致时绑定按未开通处理
         delivery = (alert_channels or {}).get("WECHAT_OA") if isinstance(alert_channels, dict) else None
         self.oa_binding = oa_binding.reconcile(getattr(delivery, "appid", None))
+        # 预警列表游标的签名密钥（生产由 runtime 从已配置的密钥派生）；没给时用本进程随机密钥（测试 / 本机）
+        self.alert_cursor_key = alert_cursor_key
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")

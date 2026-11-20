@@ -465,3 +465,16 @@ def test_connected_worker_reads_receipts_without_a_model_provider_or_api_authori
     service = build_farm_service(task='lab-documents')
     assert service.lab_dispatch_receipts and service.lab_document_provider is None
     assert service.lab_dispatch_authority is False and service.lab_dispatch_status is None
+
+
+def test_alert_cursor_key_is_derived_not_random(runtime):
+    """M10：预警游标密钥由已配置的数据库口令域分离派生：两次构建（≈重启 / 另一进程）相同，且不等于口令本身。"""
+    import hashlib
+    import hmac
+
+    from huahai_iot_farm.runtime import build_farm_service
+
+    first = build_farm_service(load_alert_provider_from_environment=False).alert_cursor_key
+    second = build_farm_service(load_alert_provider_from_environment=False).alert_cursor_key
+    expected = hmac.new(b"fixture-password", b"huahai-farm-alert-cursor-v1", hashlib.sha256).digest()
+    assert first == second == expected and b"fixture-password" not in first
