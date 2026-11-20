@@ -458,12 +458,26 @@
     return out
   }
 
+  // 大屏版面几何（F1）：≥1101 宽时地图面板不低于视口 45%（且不低于 380px），窄屏地图不低于 300px；1920×1080 首屏不滚动
+  function screenGeometry(label) {
+    const main = document.querySelector('.command-single-viewport'), map = main && main.querySelector('.command-map-panel')
+    if (!map) return { label, n: 0 }
+    const zoom = parseFloat(getComputedStyle(main).getPropertyValue('--sc-zoom')) || 1
+    const width = innerWidth / zoom, height = innerHeight / zoom, problems = []
+    const panel = map.getBoundingClientRect().height, stage = map.querySelector('.screen-map-stage')
+    if (width > 1100 && panel < Math.max(380, height * 0.45) - 1) problems.push(`地图面板 ${Math.round(panel)}px，低于 max(380, 45%视口)`)
+    if (width <= 1100 && stage && stage.getBoundingClientRect().height < 300) problems.push(`窄屏地图 ${Math.round(stage.getBoundingClientRect().height)}px，低于 300px`)
+    if (width >= 1920 && height >= 1080 && main.scrollHeight > main.clientHeight + 1) problems.push(`1920×1080 首屏需要滚动 ${main.scrollHeight - main.clientHeight}px`)
+    return { label, n: problems.length, detail: problems.length ? { geometry: problems } : undefined }
+  }
+
   states.screen = async () => {
     const out = []
     const pondSelect = document.querySelector('select[aria-label="选择塘口"]')
     if (pondSelect && !pondSelect.value && pondSelect.options.length > 1) await pickOption(pondSelect, 1, 1500)
     await sleep(500)
     out.push(audit('主屏'))
+    out.push(screenGeometry('主屏版面'))
     const dock = [...document.querySelectorAll('.command-module-dock > button')].map(b => text(b))
     const extra = findAll(/全部指标与趋势|查看全部预警与处置/).map(b => text(b))
     for (const name of [...dock, ...extra]) {
@@ -479,6 +493,17 @@
       const close = dialog.querySelector('header button'); if (close) close.click(); else dialog.dispatchEvent(new Event('cancel'))
       await sleep(300)
     }
+    // 读数卡：点卡片打开同一详情并定位到该项；读数多时翻到下一组
+    const card = [...document.querySelectorAll('.command-sensor-value')].filter(visibleEl).pop()
+    if (card) {
+      card.click(); await sleep(800)
+      const dialog = document.querySelector('dialog[open]')
+      out.push(audit('读数卡详情'))
+      const close = dialog && dialog.querySelector('header button'); if (close) close.click(); else if (dialog) dialog.dispatchEvent(new Event('cancel'))
+      await sleep(300)
+    }
+    const nextReadings = find('下一组传感器')
+    if (nextReadings && !nextReadings.disabled) { nextReadings.click(); await sleep(400); out.push(audit('读数下一组')) }
     const remote = find(/查看基地遥感/)
     if (remote) { remote.click(); await sleep(1500); out.push(audit('基地遥感')); const d = document.querySelector('dialog.rs-dialog'); if (d) { const c = d.querySelector('header button'); c ? c.click() : d.dispatchEvent(new Event('cancel')) } await sleep(300) }
     const lunar = document.querySelector('.screen-lunar-toggle')
