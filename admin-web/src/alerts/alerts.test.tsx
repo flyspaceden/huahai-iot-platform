@@ -821,3 +821,54 @@ it('接收人行：已绑定且 oa_subscribed=false 显示未关注服务号且�
   expect(li).toHaveTextContent('服务号已绑定')
   expect(li).not.toHaveTextContent('收不到任何提醒')
 })
+
+// ---------------------------------------------------------------- 管理员解除服务号绑定（F3）
+
+it('接收人已绑定服务号时可“解除服务号绑定”：先确认，DELETE 带命令编号，完成后重读名单', async () => {
+  let unbound = false
+  const recipients = () => [
+    { user_id: 'r1', name: '王师傅', source: 'RESPONSIBLE' as const, channels: { miniapp_remaining: 3, oa_bound: !unbound, sms: true } },
+    { user_id: 'r2', name: '李工', source: 'MANUAL' as const, channels: { miniapp_remaining: 1, oa_bound: false, sms: false } },
+  ]
+  const calls = mountPond((path, method) => {
+    if (method === 'DELETE' && path.endsWith('/alert-recipients/r1/wechat-oa')) { unbound = true; return { user_id: 'r1', removed: true, unbound_by: 'admin', receipt_id: 'x', replayed: false } }
+    if (path.endsWith('/alert-items')) return settings({ recipients: recipients() })
+    return undefined
+  })
+  const people = await screen.findByRole('list', { name: '接收人' })
+  const [wang, li] = within(people).getAllByRole('listitem')
+  expect(within(li).queryByRole('button', { name: /^解除服务号绑定/ })).not.toBeInTheDocument()
+  fireEvent.click(within(wang).getByRole('button', { name: '解除服务号绑定：王师傅' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '解除服务号绑定？' })
+  expect(dialog).toHaveTextContent('王师傅在本公司收不到服务号的预警提醒')
+  // 取消不调用
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  expect(calls.some(([, m]) => m === 'DELETE')).toBe(false)
+  fireEvent.click(within(wang).getByRole('button', { name: '解除服务号绑定：王师傅' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '解除绑定' }))
+  await waitFor(() => expect(screen.getByText('已解除 王师傅 的服务号绑定。')).toBeInTheDocument())
+  const del = calls.find(([, m]) => m === 'DELETE')!
+  expect(del[0]).toBe('/organizations/o/alert-recipients/r1/wechat-oa')
+  expect(typeof (del[2] as { client_command_id: unknown }).client_command_id).toBe('string')
+  await waitFor(() => expect(within(screen.getByRole('list', { name: '接收人' })).getAllByRole('listitem')[0]).toHaveTextContent('服务号未绑定'))
+  expect(screen.queryByRole('button', { name: /^解除服务号绑定/ })).not.toBeInTheDocument()
+})
+
+it('没有“提醒设置”权限时不显示解除按钮；接口拒绝时在确认框里说明', async () => {
+  const client = new FarmClient()
+  vi.spyOn(client, 'request').mockImplementation(async (path: string, method = 'GET') => {
+    if (path.endsWith('/alert-items')) return settings({ recipients: [{ user_id: 'r1', name: '王师傅', source: 'RESPONSIBLE', channels: { miniapp_remaining: 3, oa_bound: true, sms: true } }] })
+    if (method === 'DELETE') throw new FarmRequestError('SCOPE_FORBIDDEN', 'forbidden', 403)
+    if (path.endsWith('/me/alert-channels')) return { miniapp: { configured: true, available: true, remaining: 2 }, oa: { configured: true, bound: false }, sms: { configured: true, phone_verified: true } }
+    if (path.includes('/members')) return { items: [], has_more: false, next_cursor: null }
+    return {}
+  })
+  const view = render(<AlertPondSettings client={client} org="o" unitId="u1" canConfigure={false} />)
+  await screen.findByRole('list', { name: '接收人' })
+  expect(screen.queryByRole('button', { name: /^解除服务号绑定/ })).not.toBeInTheDocument()
+  view.unmount()
+  render(<AlertPondSettings client={client} org="o" unitId="u1" canConfigure />)
+  fireEvent.click(await screen.findByRole('button', { name: '解除服务号绑定：王师傅' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '解除绑定' }))
+  expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toHaveTextContent('没有这项操作的权限')
+})

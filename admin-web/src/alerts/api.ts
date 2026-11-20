@@ -359,6 +359,9 @@ export const alertsApi = {
     }, 'PUT'),
   testSend: (c: FarmClient, org: string) => send<TestSendResult>(c, c.organizationPath(org, '/alert-test'), {}),
   myChannels: (c: FarmClient, org: string) => c.request<MyChannels>(c.organizationPath(org, '/me/alert-channels')),
+  /** 管理员解除某位接收人的服务号绑定（需要 iot.alerts.configure；按命令编号幂等）。 */
+  unbindOa: (c: FarmClient, org: string, userId: string) =>
+    send<{ user_id: string; removed: boolean; unbound_by: string; receipt_id: string; replayed: boolean }>(c, c.organizationPath(org, `/alert-recipients/${enc(userId)}/wechat-oa`), {}, 'DELETE'),
 }
 
 /** 预警页改动后通知侧栏红点立即刷新。 */

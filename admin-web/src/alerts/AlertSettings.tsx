@@ -2,7 +2,7 @@
 // AlertPondSettings 也被塘详情抽屉的“提醒”页签单独使用（单塘模式）。
 import { useCallback, useEffect, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Toolbar, cx } from '../design'
+import { Button, Card, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Toolbar, cx } from '../design'
 import { peopleApi, type Member } from '../peopleBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
@@ -54,6 +54,23 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
   const [adding, setAdding] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // 解除服务号绑定：先确认，再调用；完成后重读接收人
+  const [unbinding, setUnbinding] = useState<Recipient | null>(null)
+  const [unbindError, setUnbindError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  async function unbind() {
+    if (!unbinding) return
+    setBusy(true); setUnbindError('')
+    try {
+      const result = await alertsApi.unbindOa(client, org, unbinding.user_id)
+      setNotice(result.removed || result.replayed ? `已解除 ${unbinding.name || '这位成员'} 的服务号绑定。` : `${unbinding.name || '这位成员'} 已经没有服务号绑定。`)
+      setUnbinding(null)
+      try { await onReload() } catch { /* 名单读不到时下次进入再刷新 */ }
+    } catch (reason) {
+      setUnbindError(alertError(reason, '没有解除成功，请稍后再试。'))
+    } finally { setBusy(false) }
+  }
 
   useEffect(() => {
     if (!canConfigure) return
@@ -109,9 +126,11 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
                 </div>
                 <p className="alert-person__channels">{channelSummary(r, mine)}</p>
                 {unreachable(r, mine) && <p className="alert-error">收不到任何提醒：请让他在小程序里授权提醒、绑定服务号或验证手机号。</p>}
-                {canConfigure && r.source === 'MANUAL' && (
+                {canConfigure && (r.source === 'MANUAL' || r.channels.oa_bound) && (
                   <div className="alert-person__actions">
-                    <Button size="sm" disabled={busy} onClick={() => void save(manual.filter(id => id !== r.user_id))}>移除</Button>
+                    {r.channels.oa_bound && <Button size="sm" variant="text" disabled={busy} aria-label={`解除服务号绑定：${r.name || '未命名成员'}`}
+                      onClick={() => { setUnbindError(''); setNotice(''); setUnbinding(r) }}>解除服务号绑定</Button>}
+                    {r.source === 'MANUAL' && <Button size="sm" disabled={busy} onClick={() => void save(manual.filter(id => id !== r.user_id))}>移除</Button>}
                   </div>
                 )}
               </li>
@@ -133,6 +152,13 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
         </div>
       )}
       {error && <p className="alert-error" role="alert">{error}</p>}
+      {notice && <p className="alert-notice" role="status">{notice}</p>}
+      <Dialog open={Boolean(unbinding)} role="alertdialog" size="sm" title="解除服务号绑定？" closeOnScrim={false} closeDisabled={busy}
+        onClose={() => { if (!busy) setUnbinding(null) }}
+        footer={<><Button disabled={busy} onClick={() => setUnbinding(null)}>取消</Button><Button variant="danger" loading={busy} onClick={() => void unbind()}>解除绑定</Button></>}>
+        <p className="alert-muted">{`解除后，${unbinding?.name || '这位成员'}在本公司收不到服务号的预警提醒（小程序和短信不受影响）。要恢复，需要他本人在小程序“我的 · 通知方式”里重新绑定。`}</p>
+        {unbindError && <p className="alert-error" role="alert">{unbindError}</p>}
+      </Dialog>
     </Card>
   )
 }
