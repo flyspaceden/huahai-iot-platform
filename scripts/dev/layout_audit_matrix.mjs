@@ -45,6 +45,8 @@ const pages = [
   ...['stations', 'gateways', 'mqtt', 'sensors', 'sensor-config', 'sensor-templates', 'gateway-apps', 'gateway-onboarding', 'template-editor', 'portal-gateway']
     .map(p => [`gateway/${p}`, `${API}/gateway-local.html?p=${p}`, 'gateway']),
   ['gateway/gateway-onboarding-initial', `${API}/gateway-local.html?p=gateway-onboarding&initial=1`, 'gateway'],
+  ['gateway/install-wizard', `${API}/gateway-local.html?p=portal-gateway`, 'wizard'],
+  ['gateway/portal-gateway-classic', `${API}/gateway-local.html?p=portal-gateway&classic=1`, 'gateway'],
   ...['approvals', 'advice', 'corrections', 'protocol', 'telemetry', 'inspections', 'ingress', 'advice-demo', 'corrections-demo', 'protocol-demo', 'pond-telemetry']
     .map(v => [`governance/${v}`, `${API}/governance-local.html?view=${v}`, 'governance']),
   ...['security', 'health', 'recovery', 'audit'].map(p => [`system/${p}`, `${API}/system-local.html?page=${p}`, 'system']),

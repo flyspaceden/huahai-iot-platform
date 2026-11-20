@@ -371,6 +371,27 @@
     return out
   }
 
+  // 安装新盒子向导（gateway-local.html?p=portal-gateway，假数据）：选塘口 → 登记 → 名称必填 → 继续未装完的盒子（连接 / 等待上线）
+  states.wizard = async () => {
+    const out = [audit('选塘口（未选）')]
+    const base = await waitFor(() => selectByLabel('基地'), 4000)
+    if (base) await pickOption(base, 1, 1200)
+    const pond = await waitFor(() => selectByLabel('当前塘口'), 4000)
+    if (pond) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
+    out.push(audit('已选塘口'))
+    if (find('下一步：连接盒子')) {
+      await click('下一步：连接盒子', document, 1500)
+      out.push(audit('登记盒子（含未装完列表）'))
+      if (find('下一步：连接盒子')) { await click('下一步：连接盒子', document, 400); out.push(audit('名称必填提示')) }
+      const waiting = [...document.querySelectorAll('.install-resume__list li')].find(li => /等待盒子上线/.test(text(li)))
+      const draft = [...document.querySelectorAll('.install-resume__list li')].find(li => /等待连接盒子/.test(text(li)))
+      const target = waiting || draft
+      if (target) { target.querySelector('button').click(); await sleep(1500); out.push(audit(waiting ? '完成：等待上线' : '连接盒子')) }
+    }
+    out.push(...[audit('页面末尾')])
+    return out
+  }
+
   states.governance = async () => {
     const out = []
     await sleep(300)
