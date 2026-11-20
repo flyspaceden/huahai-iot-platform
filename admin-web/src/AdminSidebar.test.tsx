@@ -113,6 +113,27 @@ describe('折叠与记住', () => {
   })
 })
 
+describe('按账号记住', () => {
+  afterEach(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('huahai.admin.navigation.')) localStorage.removeItem(key) })
+  it('分组展开与收起导航按账号分开记：换人登录各看各的，换回来按原账号记住的显示', () => {
+    const view = render(<AdminSidebar userId="u-a" page="overview" />)
+    fireEvent.click(head('系统'))
+    fireEvent.click(screen.getByRole('button', { name: '收起导航' }))
+    expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+    expect(localStorage.getItem(groupsKey + ':u-a')).toContain('"系统":true')
+    expect(localStorage.getItem(pinnedKey + ':u-a')).toBe('false')
+    expect(localStorage.getItem(groupsKey)).toBeNull()
+    expect(localStorage.getItem(pinnedKey)).toBeNull()
+    // 同一个侧栏换账号：改读新账号的记录（默认宽栏、分组收起）
+    view.rerender(<AdminSidebar userId="u-b" page="overview" />)
+    expect(sidebar()).toHaveAttribute('data-state', 'pinned')
+    expect(head('系统')).toHaveAttribute('aria-expanded', 'false')
+    view.unmount()
+    render(<AdminSidebar userId="u-a" page="overview" />)
+    expect(sidebar()).toHaveAttribute('data-state', 'collapsed')
+  })
+})
+
 describe('红点上浮与权限隐藏', () => {
   it('分组收起时组内角标数上浮到组标题；展开时显示在页面上', () => {
     render(<AdminSidebar page="overview" badges={{ alerts: 3 }} onSelect={vi.fn()} />)

@@ -99,21 +99,23 @@ function subscribeCompact(notify: () => void) {
 }
 const compactNow = () => typeof window.matchMedia === 'function' && window.matchMedia(compactQuery).matches
 /** 桌面宽度默认展开（分层菜单一眼能看到层次）；用户点“收起导航”后记住窄栏。 */
-function storedPinned() {
-  try { return window.localStorage.getItem(pinnedKey) !== 'false' } catch { return true }
+// 侧栏收起 / 分组展开按账号记（同一台电脑换人登录各看各的）；没有账号编号时（登录前、旧调用）用不带账号的键
+const accountKey = (key: string, userId?: string) => (userId ? `${key}:${encodeURIComponent(userId)}` : key)
+function storedPinned(key: string) {
+  try { return window.localStorage.getItem(key) !== 'false' } catch { return true }
 }
 // 一级 / 三级分组的展开状态：默认全部收起，只有当前页所在的组（含三级）自动展开（不记）；
-// 用户点过的展开 / 收起记在本机（同一浏览器内所有账号共用这一份偏好）。v2：v1 里混有旧版自动记下的展开，不再沿用。
+// 用户点过的展开 / 收起按账号记在本机。v2：v1 里混有旧版自动记下的展开，不再沿用。
 const groupsKey = 'huahai.admin.navigation.groups.v2'
 type OpenState = Record<string, boolean>
-function storedGroups(): OpenState {
+function storedGroups(key: string): OpenState {
   try {
-    const value = JSON.parse(window.localStorage.getItem(groupsKey) ?? '{}')
+    const value = JSON.parse(window.localStorage.getItem(key) ?? '{}')
     return value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'boolean')) as OpenState : {}
   } catch { return {} }
 }
-function saveGroups(value: OpenState) {
-  try { window.localStorage.setItem(groupsKey, JSON.stringify(value)) } catch { /* 记不住只是下次按默认收起 */ }
+function saveGroups(key: string, value: OpenState) {
+  try { window.localStorage.setItem(key, JSON.stringify(value)) } catch { /* 记不住只是下次按默认收起 */ }
 }
 const subKey = (group: AdminNavGroup) => `${group.group}/${group.sub?.group}`
 /** 当前页所在的一级组（页面在三级里时连同三级）。 */
@@ -147,9 +149,13 @@ const Chevron = ({ open }: { open: boolean }) => <svg className="admin-nav-chevr
  * 桌面默认展开；“收起导航”后为窄栏，只显示一级图标，点击或悬停弹出该组页面列表（键盘可达，Esc 关闭）。
  * ≤1100 始终窄栏；≤640 为抽屉。companyAccess：公司级页面（农事页面与人员高级设置）入口按所选公司的权限显示。
  */
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess }: { companyAccess?: FunctionAccess; page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId }: { companyAccess?: FunctionAccess
+  /** 登录账号编号：侧栏收起与分组展开按账号记 */
+  userId?: string
+  page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
   const access = useContext(PermissionContext)
-  const [storedPin, setPinned] = useState(storedPinned)
+  const pinKey = accountKey(pinnedKey, userId), openKeyName = accountKey(groupsKey, userId)
+  const [storedPin, setPinned] = useState(() => storedPinned(pinKey))
   const compact = useSyncExternalStore(subscribeCompact, compactNow, () => false)
   const pinned = storedPin && !compact
   const toggle = useRef<HTMLButtonElement>(null), navId = useId()
@@ -162,19 +168,21 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   const [flyout, setFlyout] = useState<string | null>(null)
   const flyoutTimer = useRef(0)
   const iconRefs = useRef(new Map<string, HTMLButtonElement>())
-  const [opened, setOpened] = useState<OpenState>(storedGroups)
+  const [opened, setOpened] = useState<OpenState>(() => storedGroups(openKeyName))
+  // 换账号（同一个侧栏实例）时改读新账号的记录
+  useEffect(() => { setPinned(storedPinned(pinKey)); setOpened(storedGroups(openKeyName)) }, [pinKey, openKeyName])
   const persist = (next: boolean) => {
     setPinned(next)
-    try { window.localStorage.setItem(pinnedKey, String(next)) } catch { /* 本页仍可使用，不改变其他本机资料。 */ }
+    try { window.localStorage.setItem(pinKey, String(next)) } catch { /* 本页仍可使用，不改变其他本机资料。 */ }
   }
   useEffect(() => {
     const synchronize = (event: StorageEvent) => {
-      if (event.key === pinnedKey || event.key === null) setPinned(event.newValue !== 'false')
-      if (event.key === groupsKey) setOpened(storedGroups())
+      if (event.key === pinKey || event.key === null) setPinned(event.newValue !== 'false')
+      if (event.key === openKeyName) setOpened(storedGroups(openKeyName))
     }
     window.addEventListener('storage', synchronize)
     return () => window.removeEventListener('storage', synchronize)
-  }, [])
+  }, [pinKey, openKeyName])
   const closeMobile = (returnFocus: boolean) => {
     setMobileOpen(false)
     if (returnFocus) mobileTrigger.current?.focus()
@@ -199,7 +207,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   const subOpen = (group: AdminNavGroup) => openKey(subKey(group))
   const setOpen = (key: string, value: boolean) => {
     setAuto(prior => { if (!prior.has(key)) return prior; const next = new Set(prior); next.delete(key); return next })
-    setOpened(prior => { const next = { ...prior, [key]: value }; saveGroups(next); return next })
+    setOpened(prior => { const next = { ...prior, [key]: value }; saveGroups(openKeyName, next); return next })
   }
   const badgeSum = (pages: ReadonlyArray<[AdminPage, string]>) => pages.reduce((sum, [key]) => sum + (badges?.[key] ?? 0), 0)
 
