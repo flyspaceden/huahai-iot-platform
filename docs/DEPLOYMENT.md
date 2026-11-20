@@ -497,7 +497,7 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
 3. **新 release 上线**：与 §10.4 第 7 步同样的单元与 drop-in 写法（API `huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports` 及全部 `@` 实例），`systemctl daemon-reload` 后重启；用 `systemctl status` 与 `/proc/<主进程>/cwd` 确认都在新 release。evaluate 与 notifications 也要切：评价器和通知规划会和认领/处理按同一把排队锁协调，新旧混跑时这层协调不生效（不会出错，只是 503 会多）。
 4. **nginx 两层（edge 与 relay）**：
-   - 把 `deploy/nginx/farm-oa-binding-routes.conf` 的 4 行粘进**第一个** map `$huahai_farm_route_allowed`（两层各一次）：`POST …/organizations/{uuid}/me/alert-channels/wechat-oa/bind-token`、`DELETE …/organizations/{uuid}/me/alert-channels/wechat-oa`、`GET /api/iot/farm/v1/oa/bind`、`GET /api/iot/farm/v1/oa/callback`（后两条是公开地址，微信内置浏览器不带登录令牌打开，只凭签名一次性令牌行事）。
+   - 把 `deploy/nginx/farm-oa-binding-routes.conf` 的 5 行粘进**第一个** map `$huahai_farm_route_allowed`（两层各一次）：`POST …/organizations/{uuid}/me/alert-channels/wechat-oa/bind-token`、`DELETE …/organizations/{uuid}/me/alert-channels/wechat-oa`、`DELETE …/organizations/{uuid}/alert-recipients/{uuid}/wechat-oa`（后台替人解绑）、`GET /api/iot/farm/v1/oa/bind`、`GET /api/iot/farm/v1/oa/callback`（后两条是公开地址，微信内置浏览器不带登录令牌打开，只凭签名一次性令牌与本浏览器的一次性 Cookie 行事；nginx 不要剥掉 `Set-Cookie` / `Cookie`）。
    - **核对**同一个第一个 map 里已有 `GET …/device-board`、`GET`/`POST …/device-work-orders`、`POST …/device-work-orders/{uuid}/updates`（仓库示例 `deploy/farm/nginx-farm-route-map.conf.example` 已补齐）；缺了就补，否则小程序报修入口 404。
    - 两层分别 `nginx -t` 后 reload。未登录探测：`GET /api/iot/farm/v1/oa/bind` 应得 200 的 HTML（“服务号未开通”），bind-token 与 device 路由应得 401/403，都不能是 404。
 5. **网页**：增量上传管理后台静态文件后切换 `index.html`。
@@ -511,7 +511,9 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
    WECHAT_OA_PUBLIC_ORIGIN=https://<对外域名>
    ```
 
-   缺任何一项、AppID 格式不对、`WECHAT_OA_PUBLIC_ORIGIN` 不是 https，或 AppID 与服务号预警文件不同，绑定都按“未开通”处理（接口返回 409 `OA_DISABLED`，日志一条警告）。只需重启 API，worker 不读这些变量。开启前先在微信后台完成：服务号“网页授权域名”、小程序“业务域名”（各放校验文件到域名根路径）、服务号 IP 白名单加 API 出口 IP。
+   缺任何一项、AppID 格式不对、`WECHAT_OA_PUBLIC_ORIGIN` 不是 https、没有配置 `HUAI_FARM_ALERT_OA_FILE`，或 AppID 与服务号预警文件不同，绑定都按“未开通”处理（接口返回 409 `OA_DISABLED`，日志一条警告）。只需重启 API，worker 不读这些变量。开启前先在微信后台完成：服务号“网页授权域名”、小程序“业务域名”（各放校验文件到域名根路径）、服务号 IP 白名单加 API 出口 IP。
+
+绑定流程要点（排查用）：绑定页先显示确认页并在该浏览器写一次性 Cookie（`oa_bind_nonce`，HttpOnly、Secure、SameSite=Lax、Path=`/api/iot/farm/v1/oa/`、5 分钟），点“确认绑定”才跳微信授权；回调只认在同一浏览器确认过的请求，否则显示“请重新打开绑定链接”。本公司已绑给别人的微信不会被转走；被占用时由有“改提醒设置”权限（`iot.alerts.configure`）的人在后台替对方解除。
 
 上线后核对：后台预警认领/处理正常；小程序“我的塘”出现本塘设备与报修入口，报修一条可在设备中心看到；“我的 → 服务号提醒”显示“暂未开通”（未开启时）；评价器心跳照常更新。开启服务号后：小程序打开绑定页 → 确认 → 微信授权 → “绑定成功”，再抽查一条服务号发送行是“已发送”。
 
@@ -530,7 +532,7 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
      ```
 
   3. 若还要回退 005，必须在 006 回退之后，按 §10.4 的回退执行。
-- nginx 新增的 4 行可保留（旧 API 上返回 404）；已发布的新版小程序在旧 API 上读不到设备报修与服务号状态，需同时回退小程序版本。
+- nginx 新增的 5 行可保留（旧 API 上返回 404）；已发布的新版小程序在旧 API 上读不到设备报修与服务号状态，需同时回退小程序版本。
 
 ### 上线后观察
 
