@@ -3,6 +3,13 @@
 -- 回退：sql/baseline/next/rollback/006_farm_alerts_backlog_down.sql
 BEGIN;
 
+-- 先按固定顺序一次拿齐表锁（M1）：线上“处理预警 + 同时报修”事务先插 device_work_orders、再插 alert_logs，
+-- 本迁移也按 device_work_orders → alert_logs 的顺序加锁，等锁时不会与它们互相等待成环。
+-- 下面第 2 节（alert_logs 触发器）、第 4 节（device_work_orders 加列）不再在事务中途追加新的表锁。
+-- 执行时带 PGOPTIONS='-c lock_timeout=5s'，超时直接重跑（可重复执行）。
+LOCK TABLE farm.device_work_orders IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE farm.alert_logs IN ACCESS EXCLUSIVE MODE;  -- DROP/CREATE TRIGGER 需要的最高一级，一次拿到，中途不再升级
+
 -- 1) 测试短信计入公司每日短信上限（M4）。
 -- “发送测试提醒”记录行级隔离只许本人读（farm.alert_test_sends.company_boundary），规划器 / 别人的测试看不到，
 -- 所以用定义者权限只返回本公司当天的测试短信条数（不返回人、号码或结果明细）。

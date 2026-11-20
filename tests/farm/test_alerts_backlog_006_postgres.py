@@ -193,3 +193,17 @@ def test_scope_function_rollback_restores_005_body():
         c.execute(strip(UP.read_text()))
         assert "interval '30 minutes'" in c.execute(body).fetchone()[0]
         c.rollback()
+
+
+def test_006_takes_table_locks_first_in_live_transaction_order():
+    """M1：迁移与回退都在最前面按 device_work_orders → alert_logs 的顺序一次拿齐表锁（与“处理 + 报修”事务同序）。"""
+    for path in (UP, DOWN):
+        code = [
+            line.split("--")[0].strip()
+            for line in strip(path.read_text()).splitlines()
+            if line.strip() and not line.strip().startswith("--")
+        ]
+        assert code[:2] == [
+            "LOCK TABLE farm.device_work_orders IN ACCESS EXCLUSIVE MODE;",
+            "LOCK TABLE farm.alert_logs IN ACCESS EXCLUSIVE MODE;",
+        ], (path.name, code[:2])

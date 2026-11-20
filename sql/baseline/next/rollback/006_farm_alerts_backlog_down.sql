@@ -1,5 +1,8 @@
 -- 回退 006：删除新增的函数 / 触发器 / 列（不动预警数据）。回退前先把 API 与 worker 切回不依赖 006 的 release。
 BEGIN;
+-- 与 006 相同的加锁顺序（device_work_orders → alert_logs），避免与线上“处理 + 报修”事务互等。
+LOCK TABLE farm.device_work_orders IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE farm.alert_logs IN ACCESS EXCLUSIVE MODE;  -- DROP/CREATE TRIGGER 需要的最高一级，一次拿到，中途不再升级
 -- 报修照片列：回退会丢掉报修单上关联的照片编号（照片本身不删）
 ALTER TABLE farm.device_work_orders DROP COLUMN IF EXISTS photo_ids;
 -- 恢复 005 的运行任务公司范围函数体（逐字取自 005）
