@@ -797,3 +797,27 @@ it('提醒设置：服务号已开通时接收人显示已绑定/未绑定，“
   expect(within(list).getByRole('listitem')).toHaveTextContent('收不到任何提醒')
   expect(screen.getByText(/你的通知方式：/)).toHaveTextContent('服务号未开通')
 })
+
+it('接收人行：已绑定且 oa_subscribed=false 显示未关注服务号且不算可达；字段缺失或 null 仍按已绑定', async () => {
+  const ch = (over: Record<string, unknown>) => ({ miniapp_remaining: 0, oa_bound: true, sms: false, ...over })
+  const r = (over: Record<string, unknown>) => ({ user_id: 'x', name: '甲', source: 'MANUAL' as const, channels: ch(over) })
+  const on = { miniapp: { configured: true, available: true, remaining: 0 }, oa: { configured: true, bound: false }, sms: { configured: false, phone_verified: false }, wechat_oa: { enabled: true, bound: false, subscribed: null } }
+  expect(recipientOaState(r({ oa_subscribed: false }), on)).toBe('unsubscribed')
+  expect(recipientOaState(r({ oa_subscribed: null }), on)).toBe('bound')
+  expect(recipientOaState(r({}), on)).toBe('bound')
+  expect(recipientOaState(r({ oa_bound: false, oa_subscribed: false }), on)).toBe('unbound')
+  mountPond((path) => {
+    if (path.endsWith('/me/alert-channels')) return on
+    if (path.endsWith('/alert-items')) return settings({ recipients: [
+      { user_id: 'r1', name: '王师傅', source: 'RESPONSIBLE', channels: ch({ oa_subscribed: false }) },
+      { user_id: 'r2', name: '李工', source: 'MANUAL', channels: ch({}) },
+    ] })
+    return undefined
+  })
+  const list = await screen.findByRole('list', { name: '接收人' })
+  const [wang, li] = within(list).getAllByRole('listitem')
+  await waitFor(() => expect(wang).toHaveTextContent('未关注服务号'))
+  expect(wang).toHaveTextContent('收不到任何提醒')
+  expect(li).toHaveTextContent('服务号已绑定')
+  expect(li).not.toHaveTextContent('收不到任何提醒')
+})

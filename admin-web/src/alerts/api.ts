@@ -83,7 +83,14 @@ export interface AlertItem {
   last_value?: string | null
   last_observed_at?: string | null
 }
-export interface RecipientChannels { miniapp_remaining: number; oa_bound: boolean; sms: boolean }
+export interface RecipientChannels {
+  miniapp_remaining: number
+  /** 本服务号（当前 AppID）下已绑定。 */
+  oa_bound: boolean
+  sms: boolean
+  /** 绑定时查到的关注状态：false=未关注，null=查不到；旧后端没有这个字段。 */
+  oa_subscribed?: boolean | null
+}
 export interface Recipient { user_id: string; name: string | null; source: 'RESPONSIBLE' | 'MANUAL' | 'MANAGER'; channels: RecipientChannels }
 export interface UnitAlertSettings {
   unit_id: string
@@ -307,12 +314,13 @@ export function myOaState(c: MyChannels): OaState {
 }
 
 /**
- * 接收人的服务号状态：接收人行只带 oa_bound（后端没有逐人的关注状态），服务号是否开通取“我的通知方式”的 wechat_oa.enabled（全公司同一配置）。
+ * 接收人的服务号状态：已绑定且 oa_subscribed=false 显示未关注（字段缺失或 null 按已绑定）；服务号是否开通取“我的通知方式”的 wechat_oa.enabled（全公司同一配置）。
  * 还没读到我的通知方式时，只按 oa_bound 显示已绑定/未绑定。
  */
 export function recipientOaState(r: Recipient, mine: MyChannels | null): OaState {
   if (mine?.wechat_oa && !mine.wechat_oa.enabled) return 'disabled'
-  return r.channels.oa_bound ? 'bound' : 'unbound'
+  if (!r.channels.oa_bound) return 'unbound'
+  return r.channels.oa_subscribed === false ? 'unsubscribed' : 'bound'
 }
 
 const enc = encodeURIComponent
