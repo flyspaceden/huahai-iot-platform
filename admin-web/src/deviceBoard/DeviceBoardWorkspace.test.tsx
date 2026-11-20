@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { deviceName, deviceTitle, isUncertain } from './api'
+import { canSyncConfig, deviceName, deviceTitle, isUncertain } from './api'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
@@ -449,6 +449,22 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     expect(screen.queryByRole('button', { name: /^同步配置：/ })).not.toBeInTheDocument()
   })
 
+  it('只有 sensor:update（缺盒子的 gateway:update）按没有权限处理：只标“配置待同步”、不显示同步按钮，换塘不先同步', async () => {
+    const partial = { ...noConfig, effective_permissions: ['surface.backend.access', 'sensor:update', 'sensor:create'] } as unknown as FunctionAccess
+    const box = device({ config_pending: true, pending_changes: [pendingOf('SOURCE', 'g1')] })
+    const left = probe({ device_id: 's3', gateway_id: 'g2', name: '留下的探头', config_pending: true, pending_changes: [pendingOf('SOURCE', 'g1'), pendingOf('TARGET', 'g2')] })
+    const calls = mountMove(() => [box, g2, left], undefined, partial)
+    const list = await screen.findByRole('list', { name: '设备列表' })
+    expect(within(list).getAllByText('配置待同步').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /^同步配置：/ })).not.toBeInTheDocument()
+    const dialog = await openBoxMove()
+    expect(within(dialog).getByRole('note')).toHaveTextContent('你没有采集配置权限')
+    fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已换塘'))
+    expect(posts(calls).map(([kind]) => kind)).toEqual(['deployment-moves'])
+  })
+
   it('设备中心“同步配置”：有权限才显示；只导入还没导入的那一侧，成功后刷新', async () => {
     const left = probe({ device_id: 's3', gateway_id: 'g2', name: '留下的探头', config_pending: true, pending_changes: [pendingOf('SOURCE', 'g1'), pendingOf('TARGET', 'g2')] })
     const calls = mountMove(() => [g1, g2, left], (path, method) => (method === 'GET' && path.endsWith('/changes/ch-9/configuration-plan')
@@ -483,7 +499,7 @@ it('探头换塘：设备清单给了现在的总线与地址时预填', async (
   expect(within(dialog).getByText(/已按探头现在的地址填好/)).toBeInTheDocument()
 })
 
-it('探头换塘：结果不明时再点“确认换塘”沿用原操作编号与原内容', async () => {
+it('探头换塘：结果不明时锁住表单，只能按原内容重试（沿用原操作编号）；明确被拒后解锁', async () => {
   const options = { kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }], source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
     units: [{ unit_id: 'u2', station_id: 's1', station_name: '永兴', name: '2号塘', code: '2' }],
     gateways: [{ gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u2' } }] }
@@ -494,7 +510,12 @@ it('探头换塘：结果不明时再点“确认换塘”沿用原操作编号�
     if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [] }
     if (path.endsWith('/device-board')) return { ...board, items: [probe] }
     if (path.includes('/collection/options?')) return options
-    if (method === 'POST' && path.endsWith('/transfers')) { bodies.push(body as Record<string, unknown>); if (bodies.length === 1) throw new FarmRequestError('ADMIN_RESPONSE_INVALID', '响应读不出', 200); return { change_id: 'ch-1', review_status: 'EXEMPT', configuration_plan: null } }
+    if (method === 'POST' && path.endsWith('/transfers')) {
+      bodies.push(body as Record<string, unknown>)
+      if (bodies.length === 1) throw new FarmRequestError('ADMIN_RESPONSE_INVALID', '响应读不出', 200)
+      if (bodies.length === 2) throw new FarmRequestError('COLLECTION_ADDRESS_CONFLICT', '地址冲突', 409)
+      return { change_id: 'ch-1', review_status: 'EXEMPT', configuration_plan: null }
+    }
     return { items: [] }
   })
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
@@ -503,11 +524,37 @@ it('探头换塘：结果不明时再点“确认换塘”沿用原操作编号�
   const dialog = await screen.findByRole('dialog', { name: /换塘/ })
   fireEvent.change(await within(dialog).findByLabelText(/^换到哪口塘/), { target: { value: 'u2' } })
   fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('结果还不确定')
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('结果还不确定：已锁住填写的内容')
+  // 锁住：不能改塘、地址、说明，只能按原内容重试
+  expect(within(dialog).getByLabelText(/^换到哪口塘/)).toBeDisabled()
+  expect(within(dialog).getByLabelText(/^探头地址/)).toBeDisabled()
+  expect(within(dialog).getByLabelText(/^说明/)).toBeDisabled()
+  expect(within(dialog).queryByRole('button', { name: '确认换塘' })).not.toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '按原内容重试' }))
+  // 明确被拒（地址冲突）：确认没做成，解锁可以改地址
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('这个地址已经有探头了')
+  expect(bodies[1]).toEqual(bodies[0])
+  expect(within(dialog).getByLabelText(/^探头地址/)).toBeEnabled()
+  fireEvent.change(within(dialog).getByLabelText(/^探头地址/), { target: { value: '8' } })
   fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
   await screen.findByText(/换塘已登记/)
-  expect(bodies).toHaveLength(2)
-  expect(bodies[1]).toEqual(bodies[0])
+  expect(bodies).toHaveLength(3)
+  expect(bodies[2].client_command_id).not.toEqual(bodies[0].client_command_id)
+  expect(bodies[2].target_modbus_address).toBe(8)
+})
+
+it('“同步配置”权限与导入接口一致：gateway:update、sensor:update、sensor:create 都有才算；按所在公司算；本地演练放行', () => {
+  const access = (codes: string[]) => ({ surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...codes], route_permissions: [] }) as unknown as FunctionAccess
+  expect(canSyncConfig(undefined, 'o')).toBe(true)
+  expect(canSyncConfig(access(['gateway:update', 'sensor:update', 'sensor:create']), 'o')).toBe(true)
+  expect(canSyncConfig(access(['sensor:update']), 'o')).toBe(false)
+  expect(canSyncConfig(access(['gateway:update', 'sensor:update']), 'o')).toBe(false)
+  expect(canSyncConfig(access(['gateway:update', 'sensor:create']), 'o')).toBe(false)
+  const multi = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: [], route_permissions: [],
+    organization_permissions: [{ organization_id: 'o', surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['gateway:update', 'sensor:update', 'sensor:create'], version: 1, is_company_permission_owner: false },
+      { organization_id: 'p', surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['sensor:update'], version: 1, is_company_permission_owner: false }] } as unknown as FunctionAccess
+  expect(canSyncConfig(multi, 'o')).toBe(true)
+  expect(canSyncConfig(multi, 'p')).toBe(false)
 })
 
 it('结果不明的判断：网络断开、5xx、响应读不出、请求被中止', () => {

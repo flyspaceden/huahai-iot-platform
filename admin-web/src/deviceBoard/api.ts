@@ -111,10 +111,17 @@ export function isUncertain(reason: unknown): boolean {
   return /^(?:ADMIN_)?(?:NETWORK_UNAVAILABLE|RETRYABLE_UNAVAILABLE|HTTP_5\d\d|RESPONSE_INVALID)$/.test(codeOf(reason))
 }
 
-/** 能不能导入换盒配置（“同步配置”）：与后台导入接口一致，要所在公司的 sensor:update；本地演练（没有路由权限表）放行。 */
+/**
+ * 能不能导入换盒配置（“同步配置”），与后台导入接口实际核对的一致：
+ * 两侧盒子都要 gateway:update（读计划、导入任一侧都先核两侧盒子），导入目标侧还要 sensor:update
+ * 和目标塘的“新增探头”授权（sensor:create）。三项都有才算有权限；否则按“没有权限”处理（可以换塘，配置留待同步）。
+ * 塘范围（两只盒子所在塘都可见）只能由后台核对，不满足时同步会被拒并显示原因。本地演练（没有路由权限表）放行。
+ */
+export const syncConfigPermissions = ['gateway:update', 'sensor:update', 'sensor:create'] as const
 export function canSyncConfig(access: FunctionAccess | undefined, organizationId?: string): boolean {
   if (!access?.route_permissions) return true
-  return Boolean(companyFunctionAccess(access, organizationId)?.effective_permissions.includes('sensor:update'))
+  const granted = companyFunctionAccess(access, organizationId)?.effective_permissions ?? []
+  return syncConfigPermissions.every(code => granted.includes(code))
 }
 
 /** 去重：同一次换盒的同一侧只算一次。 */

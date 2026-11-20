@@ -27,6 +27,8 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
   const [address, setAddress] = useState(device.address != null ? String(device.address) : '')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
+  // 上次结果不明：锁住表单，只能按原内容重试，直到结果确认（成功，或明确没做成）
+  const [locked, setLocked] = useState(false)
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null)
   const [configError, setConfigError] = useState('')
@@ -50,28 +52,38 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!options || busy) return
+    if (locked) { void send(); return }
     const n = Number(address)
     if (!unitId) { setError('请选择换到哪口塘'); return }
     if (!target) { setError(boxes.length ? '请选择目标塘里的盒子' : '目标塘还没有盒子，先给它加盒子'); return }
     if (!bus) { setError('请选择探头接在目标盒子的哪条总线'); return }
     if (!/^\d+$/.test(address) || n < 1 || n > 247) { setError('请填写探头地址（1–247，和探头上设的地址一致）'); return }
     if (![options.source.config_revision, target.config_revision].every(v => Number.isSafeInteger(v) && Number(v) > 0)) { setError('盒子的配置版本还没确认，请关闭后重新打开再试。'); return }
+    void send(n, target, bus.bus_id)
+  }
+
+  async function send(n?: number, target?: TransferOptions['gateways'][number], busId?: string) {
+    if (!options) return
     setBusy(true); setError('')
     try {
       if (!command.current?.uncertain) {
+        if (!target || !busId || n == null) return
         const body = {
           reason: note.trim() || '设备中心换塘', occurred_at: occurredAt, expected: withTarget(options.expected, target),
-          target_gateway_id: target.gateway_id, target_bus_id: bus.bus_id, target_modbus_address: n,
+          target_gateway_id: target.gateway_id, target_bus_id: busId, target_modbus_address: n,
           source_config_revision: options.source.config_revision, target_config_revision: target.config_revision,
         }
         command.current = { id: newCommandId(), body, uncertain: false }
       }
       const value = await transferApi.transfer(client, org, device.device_id, { ...command.current.body, client_command_id: command.current.id })
       command.current = null
+      setLocked(false)
       setReceipt(value)
     } catch (reason) {
-      if (command.current) command.current.uncertain = isUncertain(reason)
-      setError(`${explain(reason, '换塘没有成功，请稍后再试。')}${command.current?.uncertain ? ' 结果还不确定：再点“确认换塘”会按原内容核对，不会换两次。' : ''}`)
+      const unknown = isUncertain(reason)
+      if (command.current) command.current.uncertain = unknown
+      setLocked(unknown)
+      setError(`${explain(reason, '换塘没有成功，请稍后再试。')}${unknown ? ' 结果还不确定：已锁住填写的内容，只能点“按原内容重试”核对，不会换两次。' : ''}`)
     } finally { setBusy(false) }
   }
 
@@ -114,23 +126,23 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
   return (
     <Dialog open onClose={() => { if (!busy) onClose() }} title={title} size="md" closeOnScrim={!busy}
       description="探头只能换到同一个基地里、已经有盒子的塘。"
-      footer={<><Button onClick={onClose} disabled={busy}>取消</Button><Button variant="primary" type="submit" form={formId} loading={busy} disabled={!options}>确认换塘</Button></>}>
+      footer={<><Button onClick={onClose} disabled={busy}>取消</Button><Button variant="primary" type="submit" form={formId} loading={busy} disabled={!options}>{locked ? '按原内容重试' : '确认换塘'}</Button></>}>
       {loadError ? <p className="form-error" role="alert">{loadError}</p> : !options ? <Loading label="正在读取可换的塘和盒子…" compact /> : (
         <form id={formId} className="board-form" onSubmit={e => void submit(e)} noValidate>
           {!units.length
             ? <EmptyState title="这个基地没有别的塘" description="探头只能在同一个基地里换塘。" compact />
-            : <Select label="换到哪口塘" value={unitId} placeholder="请选择塘" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
+            : <Select label="换到哪口塘" disabled={locked} value={unitId} placeholder="请选择塘" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
               options={units.map(u => ({ value: u.unit_id, label: u.name || u.code }))} />}
           {unitId && (boxes.length
-            ? <Select label="接到哪个盒子" value={target?.gateway_id ?? ''} placeholder="请选择盒子" onChange={e => { setGatewayId(e.target.value); setBusId(device.bus_id ?? '') }}
+            ? <Select label="接到哪个盒子" disabled={locked} value={target?.gateway_id ?? ''} placeholder="请选择盒子" onChange={e => { setGatewayId(e.target.value); setBusId(device.bus_id ?? '') }}
               options={boxes.map(g => ({ value: g.gateway_id, label: g.name || '未命名盒子' }))} />
             : <p className="form-error" role="alert">这口塘还没有盒子，探头要接在盒子上：请先给这口塘加盒子。</p>)}
           {target && target.buses.length > 1 && (
-            <Select label="接在哪条总线" value={bus?.bus_id ?? ''} placeholder="请选择总线" onChange={e => setBusId(e.target.value)}
+            <Select label="接在哪条总线" disabled={locked} value={bus?.bus_id ?? ''} placeholder="请选择总线" onChange={e => setBusId(e.target.value)}
               options={target.buses.map(b => ({ value: b.bus_id, label: b.bus_id }))} />
           )}
-          {target && <NumberField label="探头地址" value={address} onChange={e => setAddress(e.target.value)} hint={device.address != null ? '已按探头现在的地址填好；和探头上设的 485 地址一致（1–247）' : '和探头上设的 485 地址一致（1–247）'} />}
-          <TextField label="说明（选填）" value={note} maxLength={200} onChange={e => setNote(e.target.value)} placeholder="例如：2号塘缺溶氧探头，从1号塘挪过去" />
+          {target && <NumberField label="探头地址" disabled={locked} value={address} onChange={e => setAddress(e.target.value)} hint={device.address != null ? '已按探头现在的地址填好；和探头上设的 485 地址一致（1–247）' : '和探头上设的 485 地址一致（1–247）'} />}
+          <TextField label="说明（选填）" disabled={locked} value={note} maxLength={200} onChange={e => setNote(e.target.value)} placeholder="例如：2号塘缺溶氧探头，从1号塘挪过去" />
           {error && <p className="form-error" role="alert">{error}</p>}
         </form>
       )}
