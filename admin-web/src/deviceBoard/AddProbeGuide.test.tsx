@@ -167,3 +167,13 @@ it('退出登录清掉全部进度；换账号登录只留新账号自己的', (
   expect(() => writeProbeProgress('u-a', 'org-1', { stage: 'probes' })).not.toThrow()
   get.mockRestore()
 })
+
+it('公司按设备中心带来的公司预填（多家公司时），仍可改', async () => {
+  stations.mockResolvedValue([base, { ...base, station_id: 'st-2', station_code: 'S2', name: '河口基地', organization_id: 'org-2' }])
+  render(<AddProbeGuide user={user} companyId="org-2" />)
+  const company = await screen.findByLabelText('公司')
+  await waitFor(() => expect(company).toHaveValue('org-2'))
+  expect(within(screen.getByLabelText(/^基地/)).queryByRole('option', { name: '永兴基地' })).not.toBeInTheDocument()
+  fireEvent.change(company, { target: { value: 'org-1' } })
+  expect(company).toHaveValue('org-1')
+})

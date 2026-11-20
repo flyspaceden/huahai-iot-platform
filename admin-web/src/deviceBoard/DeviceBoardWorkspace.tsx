@@ -25,9 +25,14 @@ const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OF
 type Tab = 'devices' | 'orders'
 type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'sensor-move'; device: Device } | { kind: 'complete'; order: WorkOrder } | null
 
-export default function DeviceBoardWorkspace({ local = false, user }: { local?: boolean
+export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { local?: boolean
   /** 登录账号：有它且有相应权限时显示“加盒子”“加探头”。 */
-  user?: AuthenticatedUser }) {
+  user?: AuthenticatedUser
+  /**
+   * 后台里：“加盒子”“加探头”切到对应页面（侧栏高亮跟着走），盒子 / 塘 / 公司写进地址栏带过去；
+   * 不传时（本地样张）在设备中心里原地打开。
+   */
+  onOpen?: (page: 'add-box' | 'add-probe') => void }) {
   const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
   const access = useContext(PermissionContext)
   // 加盒子、加探头是两件独立的事，各按自己的权限显示
@@ -82,6 +87,20 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
   for (const d of board?.items ?? []) if (d.kind === 'SENSOR' && d.installed) probeCount.set(d.gateway_id, (probeCount.get(d.gateway_id) ?? 0) + 1)
   const probePreset = (d: Device, mode: GuidePreset['mode']): GuidePreset | undefined =>
     d.station_id && d.unit_id && d.gateway_id ? { mode, stationId: d.station_id, unitId: d.unit_id, gatewayId: d.gateway_id, gatewayName: d.kind === 'GATEWAY' ? deviceName(d) : undefined } : undefined
+  /** 打开加盒子 / 加探头：后台里切页面（地址栏带上公司与盒子），本地样张原地打开。 */
+  function openGuide(next: Exclude<View, null>) {
+    if (!onOpen) { setView(next); return }
+    const q = new URLSearchParams(window.location.search)
+    if (org) q.set('company_id', org)
+    for (const key of ['install', 'gateway_id', 'initial', 'check']) q.delete(key)
+    const preset = next.kind === 'probe' ? next.preset : undefined
+    if (preset) {
+      q.set('station_id', preset.stationId); q.set('unit_id', preset.unitId); q.set('gateway_id', preset.gatewayId)
+      if (preset.mode === 'check') q.set('check', '1')
+    }
+    window.history.replaceState(null, '', window.location.pathname + '?' + q)
+    onOpen(next.kind === 'box' ? 'add-box' : 'add-probe')
+  }
   function closeView() {
     setView(null)
     const q = new URLSearchParams(window.location.search)
@@ -132,14 +151,14 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
       {view && user ? (
         <Suspense fallback={<Loading label="正在打开…" />}>
           {view.kind === 'box'
-            ? <InstallWizard user={user} onExit={closeView} onBoxReady={canAddProbe ? ready => setView({ kind: 'probe', preset: { mode: 'probes', stationId: ready.base.id, unitId: ready.unitId, gatewayId: ready.gatewayId, gatewayName: ready.gatewayName } }) : undefined} />
-            : <AddProbeGuide user={user} preset={view.preset} onExit={closeView} onAddBox={canAddBox ? () => setView({ kind: 'box' }) : undefined} />}
+            ? <InstallWizard user={user} companyId={org} onExit={closeView} onBoxReady={canAddProbe ? ready => setView({ kind: 'probe', preset: { mode: 'probes', stationId: ready.base.id, unitId: ready.unitId, gatewayId: ready.gatewayId, gatewayName: ready.gatewayName } }) : undefined} />
+            : <AddProbeGuide user={user} companyId={org} preset={view.preset} onExit={closeView} onAddBox={canAddBox ? () => setView({ kind: 'box' }) : undefined} />}
         </Suspense>
       ) : <>
       <PageHeader title="设备中心" description="盒子和探头有没有在传数据、哪里要修，都在这里。"
         actions={canAddBox || canAddProbe ? <>
-          {canAddBox && <Button variant="primary" onClick={() => setView({ kind: 'box' })}>加盒子</Button>}
-          {canAddProbe && <Button variant="primary" onClick={() => setView({ kind: 'probe' })}>加探头</Button>}
+          {canAddBox && <Button variant="primary" onClick={() => openGuide({ kind: 'box' })}>加盒子</Button>}
+          {canAddProbe && <Button variant="primary" onClick={() => openGuide({ kind: 'probe' })}>加探头</Button>}
         </> : undefined} />
       {companies && companies.length > 1 && (
         <Toolbar label="筛选">
@@ -183,8 +202,8 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
                     </div>
                     <div className="board-row__actions">
                       {/* 行上的快捷入口：盒子加探头；探头从未收到数据时看原因 */}
-                      {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
-                      {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
+                      {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
+                      {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
                       {canSync && d.config_pending && Boolean(d.pending_changes?.length) && <Button size="sm" variant="primary" loading={syncing === d.device_id} disabled={Boolean(syncing) && syncing !== d.device_id} aria-label={`同步配置：${deviceTitle(d)}`} onClick={() => void sync(d)}>同步配置</Button>}
                       <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>
                       {d.can_move && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'move', device: d })}>换塘</Button>}

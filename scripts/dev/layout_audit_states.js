@@ -281,13 +281,22 @@
   }
 
   // 加探头引导（gateway-local.html?p=add-probe，假数据）：选塘 → 选盒子 → 加探头（原流程）→ 确认收到数据 → 完成
+  // 引导里“公司 / 基地 / 塘口”这一行要在步骤条下面左对齐（不缩成内容宽度居中）
+  function scopeAligned(label) {
+    const steps = document.querySelector('.install-steps'), scope = document.querySelector('.install-guide .station-scope, .install-wizard .station-scope')
+    if (!steps || !scope) return audit(label)
+    const a = steps.getBoundingClientRect(), b = scope.getBoundingClientRect(), result = audit(label)
+    if (Math.abs(a.left - b.left) > 2 || b.top < a.bottom - 1) return { ...result, n: (result.n || 0) + 1, detail: { scopeLeft: Math.round(b.left), stepsLeft: Math.round(a.left), scopeTop: Math.round(b.top), stepsBottom: Math.round(a.bottom) } }
+    return result
+  }
+
   states.addProbe = async () => {
     const out = [audit('选塘（未选）')]
     const base = await waitFor(() => selectByLabel('基地'), 5000)
     if (base && !base.value) await pickOption(base, 1, 1200)
     const pond = await waitFor(() => selectByLabel('当前塘口'), 5000)
     if (pond) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
-    out.push(audit('已选塘：选盒子'))
+    out.push(scopeAligned('已选塘：选盒子（范围已选，左对齐）'))
     const box = await waitFor(() => selectByLabel('盒子'), 4000)
     if (box && !box.value) await pickOption(box, 1, 600)
     if (find('下一步：加探头')) {
@@ -483,7 +492,7 @@
     if (base) await pickOption(base, 1, 1200)
     const pond = await waitFor(() => selectByLabel('当前塘口'), 4000)
     if (pond) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
-    out.push(audit('已选塘口'))
+    out.push(scopeAligned('已选塘口（范围已选，左对齐）'))
     if (find('下一步：连接盒子')) {
       await click('下一步：连接盒子', document, 1500)
       out.push(audit('登记盒子（含未装完列表）'))

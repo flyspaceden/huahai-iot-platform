@@ -105,7 +105,9 @@ function Progress({ stage }: { stage: GuideStage }) {
 
 // ———————————————————————————————— 第 1 步：选塘和盒子
 
-function PickBox({ user, initial, onPicked, onAddBox, onCompany }: { user: AuthenticatedUser; initial?: { stationId?: string; gatewayId?: string }; onPicked: (ctx: Context) => void; onAddBox?: () => void
+function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { user: AuthenticatedUser; initial?: { stationId?: string; gatewayId?: string }; onPicked: (ctx: Context) => void; onAddBox?: () => void
+  /** 当前公司（设备中心选的或地址栏 company_id），用来预填“公司”；平台管理员仍可改 */
+  companyId?: string
   /** 公司定下来（自动或手选）时告诉引导：只接续这家公司的进度 */
   onCompany?: (organizationId: string) => void }) {
   const access = useContext(PermissionContext)
@@ -126,11 +128,12 @@ function PickBox({ user, initial, onPicked, onAddBox, onCompany }: { user: Authe
       setBases(list)
       const requested = list.find(b => b.id === (initial?.stationId ?? new URLSearchParams(window.location.search).get('station_id')))
       const companies = [...new Set(list.map(b => b.organizationId))]
-      setCompany(requested?.organizationId ?? (companies.length === 1 ? companies[0] : ''))
+      const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
+      setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
       setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
     }).catch(() => { if (live) setError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
-  }, [access, attempt, initial?.stationId])
+  }, [access, attempt, initial?.stationId, companyId])
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
   useEffect(() => { if (company) onCompany?.(company) }, [company, onCompany])
   // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
@@ -285,7 +288,9 @@ export function DataCheck({ gatewayId, stationId, metrics }: { gatewayId: string
 
 // ———————————————————————————————— 引导本体
 
-export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备中心', preset, onAddBox }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
+export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备中心', preset, onAddBox, companyId }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
+  /** 当前公司（设备中心选的公司）；不传时读地址栏 company_id */
+  companyId?: string
   /** 带进来的盒子；不传时从地址栏读（“加盒子”完成后跳过来）。 */
   preset?: GuidePreset
   /** 选的塘没有盒子时“先加盒子”。 */
@@ -294,7 +299,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   const uid = user.userId ?? 'anonymous'
   const start = useMemo(() => preset ?? presetFromLocation(window.location.search), [preset])
   // 只接续同一家公司的进度：公司由地址栏、公司账号自己的公司，或第 1 步里定下的公司决定（平台管理员选了公司才问）
-  const [scopeCompany, setScopeCompany] = useState(() => new URLSearchParams(window.location.search).get('company_id') ?? soleCompanyOf(user.roles, user.functionAccess) ?? '')
+  const [scopeCompany, setScopeCompany] = useState(() => companyId || new URLSearchParams(window.location.search).get('company_id') || soleCompanyOf(user.roles, user.functionAccess) || '')
   const [dismissed, setDismissed] = useState(Boolean(start))
   const [stage, setStage] = useState<GuideStage>('pick')
   const resume = useMemo(() => {
@@ -362,7 +367,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
       )}
 
       {stage === 'pick' && (presetLoading ? <Loading label="正在打开这个盒子…" compact />
-        : <PickBox user={user} initial={start ? { stationId: start.stationId, gatewayId: start.gatewayId } : undefined} onPicked={next => go('probes', next)} onAddBox={onAddBox} onCompany={setScopeCompany} />)}
+        : <PickBox user={user} initial={start ? { stationId: start.stationId, gatewayId: start.gatewayId } : undefined} onPicked={next => go('probes', next)} onAddBox={onAddBox} onCompany={setScopeCompany} companyId={companyId} />)}
 
       {stage === 'probes' && ctx && scoped(pond => (
         <div className="install-stage">

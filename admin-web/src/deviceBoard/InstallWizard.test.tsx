@@ -1,5 +1,6 @@
 // 安装新盒子向导：步骤导航、各步门槛、错误与不支持串口的提示。
 // 串口与接口逻辑由 useGatewayOnboarding 提供（另有 GatewayOnboardingWorkspace 的完整测试），这里用可控的替身驱动界面。
+import { readFileSync } from 'node:fs'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import InstallWizard, { classicOnboardingHref } from './InstallWizard'
@@ -226,4 +227,21 @@ it('先按权限定范围：平台管理员先选公司（只有一家也先显�
   await screen.findByLabelText(/^基地/)
   expect(screen.queryByLabelText(/^公司/)).not.toBeInTheDocument()
   expect(screen.getByText('先选基地，再选塘口。')).toBeInTheDocument()
+})
+
+it('公司按当前上下文预填（地址栏 company_id / 设备中心的公司），平台管理员仍可改；选好基地后公司/基地/塘口这一行仍左对齐占满宽度', async () => {
+  window.history.replaceState(null, '', '/?workspace=add-box&company_id=org-2')
+  const admin = { ...user, roles: ['PLATFORM_SUPER_ADMIN'] } as unknown as AuthenticatedUser
+  const first = render(<InstallWizard user={admin} onExit={vi.fn()} />)
+  const company = await screen.findByLabelText(/^公司/)
+  await waitFor(() => expect(company).toHaveValue('org-2'))
+  expect(within(screen.getByLabelText(/^基地/)).getByRole('option', { name: '河口站' })).toBeInTheDocument()
+  fireEvent.change(company, { target: { value: 'org-1' } })
+  expect(company).toHaveValue('org-1')
+  first.unmount()
+  window.history.replaceState(null, '', '/?workspace=devices')
+  render(<InstallWizard user={admin} companyId="org-1" onExit={vi.fn()} />)
+  await waitFor(() => expect(screen.getByLabelText(/^公司/)).toHaveValue('org-1'))
+  const css = readFileSync('src/deviceBoard/install-wizard.css', 'utf8')
+  expect(css).toMatch(/\.install-guide \.station-scope, \.install-wizard \.station-scope \{ width: 100%; max-width: none; margin-inline: 0; justify-self: stretch; \}/)
 })

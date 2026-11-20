@@ -153,6 +153,34 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     return calls
   }
 
+  it('后台里加盒子 / 加探头切到对应页面（侧栏跟着高亮）：地址栏带上当前公司与盒子，看原因带 check=1', async () => {
+    const calls: string[] = []
+    vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+      if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
+      if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [] }
+      if (path.endsWith('/device-board')) return { ...board, items: [device({}), sensor({ data_status: 'NO_DATA', data_status_label: '从未收到数据' })] }
+      return { items: [] }
+    })
+    vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+    window.history.replaceState(null, '', '/?workspace=devices')
+    const onOpen = vi.fn((page: string) => { calls.push(page + '?' + new URLSearchParams(window.location.search).toString()) })
+    render(<DeviceBoardWorkspace user={installer} onOpen={onOpen} />)
+    const header = (await screen.findByRole('heading', { name: '设备中心' })).closest('header') as HTMLElement
+    fireEvent.click(within(header).getByRole('button', { name: '加探头' }))
+    fireEvent.click(within(header).getByRole('button', { name: '加盒子' }))
+    const list = await screen.findByRole('list', { name: '设备列表' })
+    fireEvent.click(within(list).getByRole('button', { name: /^加探头：/ }))
+    fireEvent.click(within(list).getByRole('button', { name: /^查看为什么没数据：/ }))
+    expect(screen.queryByRole('region', { name: '加探头' })).not.toBeInTheDocument()
+    const parsed = calls.map(c => { const [page, query] = c.split('?'); return [page, Object.fromEntries(new URLSearchParams(query))] })
+    expect(parsed[0]).toEqual(['add-probe', expect.objectContaining({ company_id: 'o' })])
+    expect(parsed[0][1]).not.toHaveProperty('gateway_id')
+    expect(parsed[1]).toEqual(['add-box', expect.objectContaining({ company_id: 'o' })])
+    expect(parsed[2]).toEqual(['add-probe', expect.objectContaining({ company_id: 'o', station_id: 's1', unit_id: 'u1', gateway_id: 'g1' })])
+    expect(parsed[2][1]).not.toHaveProperty('check')
+    expect(parsed[3]).toEqual(['add-probe', expect.objectContaining({ gateway_id: 'g1', check: '1' })])
+  })
+
   it('页头两个并列主按钮：加盒子、加探头；加探头从选塘开始', async () => {
     mountBoard([device({})])
     const header = (await screen.findByRole('heading', { name: '设备中心' })).closest('header') as HTMLElement

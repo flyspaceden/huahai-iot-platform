@@ -249,7 +249,9 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
   )
 }
 
-export default function InstallWizard({ user, onExit, exitLabel = '返回设备中心', embedded = false, onBoxReady }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
+export default function InstallWizard({ user, onExit, exitLabel = '返回设备中心', embedded = false, onBoxReady, companyId }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
+  /** 当前公司（设备中心选的公司）；不传时读地址栏 company_id。平台管理员仍可改。 */
+  companyId?: string
   /** 嵌在设备中心里：不显示自己的页头。 */
   embedded?: boolean
   onBoxReady?: (ready: BoxReady) => void }) {
@@ -277,12 +279,14 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
         setBases(list)
         const requested = list.find(b => b.id === new URLSearchParams(window.location.search).get('station_id'))
         const companies = [...new Set(list.map(b => b.organizationId))]
-        setCompany(requested?.organizationId ?? (companies.length === 1 ? companies[0] : ''))
+        // 公司按当前上下文预填：所选基地的公司 → 设备中心 / 地址栏的公司 → 只有一家时就是它
+        const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
+        setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
         setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
       })
       .catch(() => { if (live) setLoadError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
-  }, [access, attempt])
+  }, [access, attempt, companyId])
 
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
   const companyLabel = (id: string) => names.get(id) ?? `公司（${id.slice(0, 8)}）`
