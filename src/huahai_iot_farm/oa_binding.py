@@ -16,7 +16,6 @@ GET /oa/callback?code=&state= → 用服务号凭据换 openid，查关注状态
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import html
@@ -52,14 +51,6 @@ class OaExchangeError(Exception):
 
 class _Use(Command):
     """令牌只能用一次：以令牌派生的命令编号写一条个人范围的命令回执。"""
-
-
-def _b64(raw):
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def _unb64(text):
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def _valid_secret(value):
@@ -129,12 +120,20 @@ class OaBinding:
         return cls(enabled=False)
 
     def reconcile(self, delivery_app_id):
-        """只认一个服务号：发送预警用的服务号（HUAI_FARM_ALERT_OA_FILE 的 appid）与绑定用的 WECHAT_OA_APP_ID
-        都配了却不一样时，绑定按未开通处理（否则绑出来的 openid 发送侧不认，看着已绑定其实收不到）。"""
-        if self.enabled and delivery_app_id and delivery_app_id != self.app_id:
+        """只认一个服务号：绑定用的 WECHAT_OA_APP_ID 必须等于发送预警用的服务号（HUAI_FARM_ALERT_OA_FILE）的 appid；
+        发送文件缺失，或两者不一样，绑定都按未开通处理（否则绑出来的 openid 发不出去，看着已绑定其实收不到）。
+        发送文件存在但内容无效时 API 本身启动失败（见 alert_channels.build_channels），不走这里。"""
+        if self.enabled and not delivery_app_id:
+            # 没有服务号预警发送文件（或未加载）：绑了也发不出去，界面却显示“已绑定”——按未开通处理
+            log.warning("服务号绑定已开启但没有可用的服务号预警发送配置（HUAI_FARM_ALERT_OA_FILE），绑定按未开通处理")
+            self._disable()
+        elif self.enabled and delivery_app_id != self.app_id:
             log.warning("服务号绑定的 AppID 与预警发送用的服务号 AppID 不一致，绑定按未开通处理")
-            self.enabled, self.app_id, self._secret, self._key, self._stable = False, None, None, None, None
+            self._disable()
         return self
+
+    def _disable(self):
+        self.enabled, self.app_id, self._secret, self._key, self._stable = False, None, None, None, None
 
     # ------------------------------------------------------------ 令牌
 
@@ -143,8 +142,8 @@ class OaBinding:
             fail("OA_DISABLED", "服务号提醒未开通", 409)
 
     def issue(self, user_id, organization_id):
-        """一次性绑定令牌：用户 16 字节 + 公司 16 字节 + 签发秒 5 字节 + 随机 8 字节，HMAC-SHA256 截 16 字节。
-        全长 83 字符（微信 state 上限 128）。返回 (令牌, 过期时刻)。"""
+        """一次性绑定令牌：用户 16 字节 + 公司 16 字节 + 签发秒 5 字节 + 随机 8 字节，HMAC-SHA256 截 16 字节，
+        小写十六进制 122 字符——微信网页授权的 state 只允许 a-zA-Z0-9、最多 128 字节。返回 (令牌, 过期时刻)。"""
         self.require_enabled()
         issued = int(self._clock())
         payload = (
@@ -155,20 +154,18 @@ class OaBinding:
         )
         signature = hmac.new(self._key, b"v1" + payload, hashlib.sha256).digest()[:16]
         expires = datetime.fromtimestamp(issued + TOKEN_TTL_SECONDS, UTC)
-        return _b64(payload) + "." + _b64(signature), expires
+        return (payload + signature).hex(), expires
 
     def verify(self, token):
         """返回 (user_id, organization_id, 令牌的一次性命令编号)；签名不对 / 过期抛 OaTokenError
         （是否用过由调用方查回执）。"""
         if not self.enabled:
             raise OaTokenError("disabled")
-        try:
-            body, signature = str(token).split(".")
-            payload, given = _unb64(body), _unb64(signature)
-        except (ValueError, TypeError):
-            raise OaTokenError("format") from None
-        if len(payload) != 45 or len(given) != 16:
+        text = str(token or "")
+        if len(text) != 122 or not all(c in "0123456789abcdef" for c in text):
             raise OaTokenError("format")
+        raw = bytes.fromhex(text)
+        payload, given = raw[:45], raw[45:]
         expected = hmac.new(self._key, b"v1" + payload, hashlib.sha256).digest()[:16]
         if not hmac.compare_digest(expected, given):
             raise OaTokenError("signature")
@@ -180,6 +177,39 @@ class OaBinding:
         return str(UUID(bytes=payload[:16])), str(UUID(bytes=payload[16:32])), use
 
     # ------------------------------------------------------------ 地址
+
+    # 确认步骤与浏览器绑定（N1）。同一个 Cookie（HttpOnly、Secure、SameSite=Lax、只在 /oa/ 下）分两态：
+    # 1) 显示确认页时种下 "n.<随机值>.<签名>"，确认按钮带同一个随机值；每次显示确认页都换新值。
+    # 2) 带着一致的随机值点“确认绑定”后改成 "c.<签名>"，回调只认这一态。
+    # 别人拿不到这个浏览器的 Cookie：转发“已确认”的链接只会让对方看到确认页；直接转发微信授权地址，回调不认。
+
+    def _mac(self, *parts):
+        message = b"\x1f".join(str(p).encode() for p in parts)
+        return hmac.new(self._key, b"oa-confirm-v2:" + message, hashlib.sha256).hexdigest()[:32]
+
+    def new_nonce(self, token):
+        """返回 (随机值, Cookie 值)。"""
+        self.require_enabled()
+        nonce = secrets.token_hex(16)
+        return nonce, f"n.{nonce}.{self._mac('nonce', token, nonce)}"
+
+    def nonce_matches(self, token, nonce, cookie):
+        if not self.enabled or not nonce or not cookie:
+            return False
+        parts = str(cookie).split(".")
+        if len(parts) != 3 or parts[0] != "n":
+            return False
+        _kind, held, signature = parts
+        return hmac.compare_digest(held, str(nonce)) and hmac.compare_digest(
+            signature, self._mac("nonce", token, held)
+        )
+
+    def confirmed_cookie(self, token):
+        self.require_enabled()
+        return "c." + self._mac("confirmed", token)
+
+    def confirmed(self, token, cookie):
+        return self.enabled and bool(cookie) and hmac.compare_digest(str(cookie), self.confirmed_cookie(token))
 
     def origin(self, request=None):
         """对外地址只来自配置（开启时必填），不信任请求头。"""
@@ -283,6 +313,24 @@ def _remove(tx):
     )
 
 
+def admin_unbind(tx, user_id, body):
+    """管理者在后台解除某人在本公司的服务号绑定（被“抢先占用”的人自己解不了时的出路）。
+    与编辑接收人同一权限 iot.alerts.configure；幂等（同一命令编号重放原结果，没有绑定时 removed=false）；
+    命令回执（farm.command_receipts，不可改）记下谁、何时、解除了谁，响应不含 openid。"""
+
+    def apply():
+        tx.require("iot.alerts.configure")
+        removed = tx.one(
+            "DELETE FROM farm.alert_channel_bindings WHERE organization_id=%s AND user_id=%s"
+            " AND channel='WECHAT_OA' RETURNING user_id",
+            (tx.org, user_id),
+        )
+        log.info("服务号绑定由管理者解除 organization=%s user=%s removed=%s", tx.org, user_id, bool(removed))
+        return {"user_id": str(user_id), "removed": bool(removed), "unbound_by": str(tx.actor)}
+
+    return tx.command(f"alert-oa-unbind:{user_id}", body, apply)
+
+
 def _consume(tx, use):
     """令牌只用一次：个人范围命令回执；已有回执 = 用过了。账号停用也不再绑定。"""
     user = tx.one("SELECT status FROM farm.business_users WHERE user_id=%s", (tx.actor,))
@@ -368,7 +416,7 @@ def confirmation(service, token):
     return service.run({"user_id": user_id}, org, read)
 
 
-def complete(service, token, code):
+def complete(service, token, code, cookie=None):
     """回调：核令牌 → 换 openid → 预检（在职 / 有查看权 / 微信没绑给别人）→ 用掉令牌 → 写本人在令牌那家公司的绑定。
     返回结果页的状态码。"""
     oa = service.oa_binding
@@ -378,6 +426,9 @@ def complete(service, token, code):
         user_id, org, use = oa.verify(token)
     except OaTokenError:
         return "EXPIRED"
+    if not oa.confirmed(token, cookie):
+        # 不是在打开绑定页、点了确认的那个浏览器里回来的（例如有人直接转发了微信授权地址）：不换 code、不绑定
+        return "RESTART"
     try:
         openid = oa.exchange(code)
     except OaExchangeError as error:
@@ -415,7 +466,12 @@ PAGES = {
     "FAILED": ("绑定没有完成", "微信暂时没有返回结果，请回到小程序重新点“绑定服务号”。", False),
     "NO_COMPANY": ("不在这家公司", "你已不是这家公司的在职成员，不能绑定这家公司的服务号提醒。", False),
     "NO_PERMISSION": ("没有预警权限", "这个账号已不能查看这家公司的预警，不能绑定服务号提醒。", False),
-    "TAKEN": ("这个微信已绑定其他账号", "这个微信已绑定其他账号，请先在对方小程序里解绑。", False),
+    "TAKEN": (
+        "这个微信已绑定其他账号",
+        "这个微信已绑定其他账号，请先在对方小程序里解绑，或请公司负责人在后台“提醒设置”里解除。",
+        False,
+    ),
+    "RESTART": ("请重新打开绑定链接", "这一步需要在打开绑定链接的同一个微信里完成，请回到小程序重新点“绑定服务号”。", False),
 }
 
 

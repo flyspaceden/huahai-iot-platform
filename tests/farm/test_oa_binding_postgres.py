@@ -1,5 +1,7 @@
 """服务号绑定（默认关闭）：一次性签名令牌 → 微信网页授权 → 回调写本公司绑定；微信接口全部用替身，不连外网。"""
 
+import html
+import re
 import uuid
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -8,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_alert_delivery_postgres import Fake, member_client, run
 from test_alert_settings_postgres import new_member, owner  # noqa: F401
+from test_alert_settings_postgres import configurer  # noqa: F401
 from test_farm_postgres import ORG_PATH, PREFIX, I, clients, command, database  # noqa: F401
 
 from huahai_iot_farm import alert_channels as ch
@@ -87,11 +90,12 @@ def test_token_signed_bound_to_user_and_company_and_expires():
     user, org = str(uuid.uuid4()), str(uuid.uuid4())
     token, expires = oa.issue(user, org)
     assert len(token) <= 128 and int(expires.timestamp()) == int(clock.now) + 300
+    assert token.isascii() and token.isalnum()  # 微信 state 只允许 a-zA-Z0-9
     got_user, got_org, use = oa.verify(token)
     assert (got_user, got_org) == (user, org) and isinstance(use, UUID)
     assert oa.verify(token)[2] == use  # 同一令牌派生同一个一次性编号
-    body, sig = token.split(".")
-    for bad in (body + "." + sig[::-1], body[:-2] + "AA." + sig, "garbage", ""):
+    flipped = token[:-1] + ("0" if token[-1] != "0" else "1")
+    for bad in (flipped, "0" * 122, token[:-2], token.upper(), "garbage", ""):
         with pytest.raises(OaTokenError):
             oa.verify(bad)
     other = OaBinding(
@@ -150,10 +154,10 @@ def oa_app(database, tmp_path, monkeypatch):  # noqa: F811
             private_storage_root=tmp_path,
             local_test_mode=True,
             load_alert_provider_from_environment=False,
-            alert_channels={"MINIAPP": Fake("MINIAPP")},
+            alert_channels={"MINIAPP": Fake("MINIAPP"), "WECHAT_OA": delivery_channel()},
             oa_binding=oa,
         )
-        client = TestClient(app)
+        client = TestClient(app, base_url="https://testserver")  # 绑定页 Cookie 是 Secure 的
         if user is None:
             return client
         token = PostgresFarmRepository(database).session(UUID(user))["access_token"]
@@ -168,6 +172,20 @@ def oa_app(database, tmp_path, monkeypatch):  # noqa: F811
     return make_client, wechat, clock, oa
 
 
+def delivery_channel(appid=APP):
+    """预警发送用的服务号通道（I3：绑定只在它存在且 AppID 一致时开启）。"""
+    return ch.OfficialAccountChannel(
+        appid, "s", "tpl", {"title": "thing1", "location": "thing2"}, {"appid": "wx0123456789abcdef"},
+        transport=lambda url, payload: {"errcode": 0},
+    )
+
+
+def confirm_href(page):
+    found = re.search(r'href="([^"]+)"', page.text)
+    assert found, page.text
+    return html.unescape(found.group(1))
+
+
 def bind(public, member, wechat, code, openid, subscribe):
     wechat.openids[code] = openid
     if subscribe is not None:
@@ -180,7 +198,11 @@ def bind(public, member, wechat, code, openid, subscribe):
     ask = public.get(PREFIX + "/oa/bind", params={"token": token}, follow_redirects=False)
     assert ask.status_code == 200 and "确认绑定" in ask.text  # 先确认绑到谁，不直接跳授权
     assert "default-src 'none'" in ask.headers["content-security-policy"]
-    jump = public.get(PREFIX + "/oa/bind", params={"token": token, "confirm": "1"}, follow_redirects=False)
+    cookie = ask.headers["set-cookie"]
+    assert "oa_bind_nonce=" in cookie and "HttpOnly" in cookie and "Secure" in cookie
+    assert "SameSite=lax" in cookie.replace("Lax", "lax") and "Path=/api/iot/farm/v1/oa/" in cookie
+    assert "Max-Age=300" in cookie
+    jump = public.get(confirm_href(ask), follow_redirects=False)
     assert jump.status_code == 302 and jump.headers["cache-control"] == "no-store"
     target = parse_qs(urlsplit(jump.headers["location"]).query)
     assert target["state"] == [token] and target["redirect_uri"] == [ORIGIN + PREFIX + "/oa/callback"]
@@ -206,7 +228,11 @@ def test_bind_flow_single_use_unbind_and_delivery(oa_app, database):  # noqa: F8
     assert status(member) == {"enabled": True, "bound": True, "subscribed": True}
     # 令牌只能用一次（即使微信又带回同一个 state）
     again = public.get(PREFIX + "/oa/callback", params={"code": "code-1", "state": token})
-    assert "链接已过期" in again.text
+    assert "请重新打开绑定链接" in again.text  # 用过后“已确认” Cookie 被清掉，回调直接不认
+    # 就算同一浏览器重新走一遍确认，令牌也已用过
+    href = confirm_href(public.get(PREFIX + "/oa/bind", params={"token": token}))
+    assert public.get(href, follow_redirects=False).status_code == 302
+    assert "链接已过期" in public.get(PREFIX + "/oa/callback", params={"code": "code-1", "state": token}).text
     # 发送：服务号通道在收件人本人的事务里拿到这条 openid
     channel = ch.OfficialAccountChannel(
         APP,
@@ -249,14 +275,14 @@ def test_wechat_bound_to_someone_else_is_never_reassigned(oa_app):
     first, second = new_member(I["unit_a_id"]), new_member(I["unit_a_id"])
     public = make_client(None)
     openid = "shared-" + first[:8]
-    bind(public, make_client(first), wechat, "c-a", openid, None)
+    bind(make_client(None), make_client(first), wechat, "c-a", openid, None)
     assert status(make_client(first)) == {"enabled": True, "bound": True, "subscribed": None}
     token, text = bind(public, make_client(second), wechat, "c-b", openid, None)
     assert "这个微信已绑定其他账号，请先在对方小程序里解绑" in text
     assert status(make_client(second))["bound"] is False
     assert status(make_client(first))["bound"] is True  # 原主人不受影响
     # 本人用同一个微信重新绑定（关注状态变了）：照常覆盖自己的行
-    _token, again = bind(public, make_client(first), wechat, "c-c", openid, 1)
+    _token, again = bind(make_client(None), make_client(first), wechat, "c-c", openid, 1)
     assert "绑定成功" in again and status(make_client(first))["subscribed"] is True
     # 原主人解绑后，第二个人原链接（未被消耗，5 分钟内）可以完成
     assert make_client(first).delete(ORG_PATH + "/me/alert-channels/wechat-oa").status_code == 200
@@ -269,16 +295,17 @@ def test_confirmation_page_shows_company_and_masked_account(oa_app):
     make_client, _wechat, _clock, _oa = oa_app
     user = new_member(I["unit_a_id"])
     with owner() as c:
-        c.execute("UPDATE farm.business_users SET display_name='张三丰',phone='+8613812345678' WHERE user_id=%s",
-                  (user,))
+        tail = str(uuid.uuid4().int)[-8:]
+        c.execute("UPDATE farm.business_users SET display_name='张三丰',phone=%s WHERE user_id=%s",
+                  ("+86138" + tail, user))
         company = c.execute("SELECT name FROM iot.organizations WHERE organization_id=%s",
                             (I["organization_id"],)).fetchone()[0]
     member, public = make_client(user), make_client(None)
     url = urlsplit(member.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token").json()["data"]["url"])
     page = public.get(PREFIX + "/oa/bind?" + url.query, follow_redirects=False)
     assert page.status_code == 200
-    assert "张**" in page.text and "138****5678" in page.text and company in page.text
-    assert "张三丰" not in page.text and "13812345678" not in page.text
+    assert "张**" in page.text and "138****" + tail[-4:] in page.text and company in page.text
+    assert "张三丰" not in page.text and "138" + tail not in page.text
     assert "confirm=1" in page.text and "open.weixin.qq.com" not in page.text
 
 
@@ -289,6 +316,8 @@ def test_callback_rechecks_alert_permission(oa_app):
     member, public = make_client(user), make_client(None)
     token = parse_qs(urlsplit(member.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token")
                               .json()["data"]["url"]).query)["token"][0]
+    ask = public.get(PREFIX + "/oa/bind", params={"token": token})
+    assert public.get(confirm_href(ask), follow_redirects=False).status_code == 302  # 在这个浏览器里确认过
     with owner() as c:
         c.execute(
             """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,
@@ -331,7 +360,11 @@ def test_binding_disabled_when_delivery_appid_differs(caplog, tmp_path, database
         mismatched.oa_binding.issue(str(uuid.uuid4()), I["organization_id"])
     assert getattr(refused.value, "code", None) == "OA_DISABLED"
     assert service(APP).oa_binding.enabled is True  # 同一个服务号
-    assert service(None).oa_binding.enabled is True  # 发送侧没配服务号：只看绑定配置
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="huahai_iot_farm.oa_binding"):
+        missing = service(None)  # 没有服务号预警发送文件：绑了也发不出去
+    assert missing.oa_binding.enabled is False
+    assert len([r for r in caplog.records if r.name == "huahai_iot_farm.oa_binding"]) == 1
 
 
 def test_expired_tampered_failed_and_disabled(oa_app, database, tmp_path):  # noqa: F811
@@ -343,7 +376,9 @@ def test_expired_tampered_failed_and_disabled(oa_app, database, tmp_path):  # no
             member.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token").json()["data"]["url"]
         ).query
     )["token"][0]
-    assert "链接已过期" in public.get(PREFIX + "/oa/bind", params={"token": token[:-3] + "AAA"}).text
+    assert "链接已过期" in public.get(PREFIX + "/oa/bind", params={"token": token[:-3] + "aaa"}).text
+    assert "链接已过期" in public.get(PREFIX + "/oa/bind", params={"token": token[:-1] + "Z"}).text  # 非十六进制
+    public.get(confirm_href(public.get(PREFIX + "/oa/bind", params={"token": token})), follow_redirects=False)
     assert "绑定没有完成" in public.get(PREFIX + "/oa/callback", params={"code": "nope", "state": token}).text
     clock.now += 600
     assert "链接已过期" in public.get(PREFIX + "/oa/bind", params={"token": token}).text
@@ -435,3 +470,68 @@ def test_recipient_oa_status_follows_current_appid(oa_app, database, clients, tm
     assert (shown[unbound]["oa_bound"], shown[unbound]["oa_subscribed"]) == (False, None)
     off = channels(clients["admin"])  # 默认测试应用：服务号未开通
     assert not any(c["oa_bound"] for c in off.values()) and all(c["oa_subscribed"] is None for c in off.values())
+
+
+def test_confirm_step_is_bound_to_the_browser(oa_app):
+    """N1：确认参数必须和打开绑定页的那个浏览器里的一次性 Cookie 一致，否则只显示确认页、绝不跳授权；
+    直接把微信授权地址转发给别人，回调也不认。"""
+    make_client, wechat, _clock, _oa = oa_app
+    user = new_member(I["unit_a_id"])
+    member, mine = make_client(user), make_client(None)
+    url = urlsplit(member.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token").json()["data"]["url"])
+    token = parse_qs(url.query)["token"][0]
+    href = confirm_href(mine.get(PREFIX + "/oa/bind", params={"token": token}))
+    nonce = parse_qs(urlsplit(href).query)["nonce"][0]
+    victim = make_client(None)  # 收到转发链接的另一个人：浏览器里没有这个 Cookie
+    for params in ({"token": token, "confirm": "1"}, {"token": token, "confirm": "1", "nonce": nonce}):
+        page = victim.get(PREFIX + "/oa/bind", params=params, follow_redirects=False)
+        assert page.status_code == 200 and "确认绑定" in page.text and "location" not in page.headers
+    tampered = mine.get(PREFIX + "/oa/bind", params={"token": token, "confirm": "1", "nonce": "0" * 32},
+                        follow_redirects=False)
+    assert tampered.status_code == 200 and "确认绑定" in tampered.text  # 参数与 Cookie 对不上
+    stranger = make_client(None)
+    stranger.cookies.set("oa_bind_nonce", "n." + "0" * 32 + "." + "0" * 32, domain="testserver",
+                         path="/api/iot/farm/v1/oa/")
+    forged = stranger.get(PREFIX + "/oa/bind", params={"token": token, "confirm": "1", "nonce": "0" * 32},
+                          follow_redirects=False)
+    assert forged.status_code == 200 and "确认绑定" in forged.text  # 自己造的值不认
+    # 别人直接打开微信授权地址回来：回调没有这个浏览器的 Cookie → 不换 code、不绑定、不消耗令牌
+    wechat.openids["c-n1"] = "openid-n1-" + user[:8]
+    restart = victim.get(PREFIX + "/oa/callback", params={"code": "c-n1", "state": token})
+    assert "请重新打开绑定链接" in restart.text
+    assert not any("/sns/oauth2/access_token" in c and "c-n1" in c for c in wechat.calls)
+    stale = mine.get(href, follow_redirects=False)
+    assert stale.status_code == 200  # 旧按钮：确认页每次换新值，旧值作废
+    jump = mine.get(confirm_href(stale), follow_redirects=False)  # 刚显示的确认页上的按钮
+    assert jump.status_code == 302 and "open.weixin.qq.com" in jump.headers["location"]
+    done = mine.get(PREFIX + "/oa/callback", params={"code": "c-n1", "state": token})
+    assert "绑定成功" in done.text and "oa_bind_nonce=" in done.headers.get("set-cookie", "")  # 用完清掉
+
+
+def test_admin_can_unbind_someone_and_it_is_idempotent(oa_app, configurer):
+    """后台解除别人在本公司的服务号绑定：需要 iot.alerts.configure；幂等；命令回执留痕；普通成员不行。"""
+    from huahai_iot_farm.local_fixture import LOCAL_PROFILES
+
+    make_client, wechat, _clock, _oa = oa_app
+    user = new_member(I["unit_a_id"])
+    bind(make_client(None), make_client(user), wechat, "c-adm", "openid-adm-" + user[:8], 1)
+    assert status(make_client(user))["bound"] is True
+    path = ORG_PATH + f"/alert-recipients/{user}/wechat-oa"
+    farmer = make_client(new_member(I["unit_a_id"]))
+    assert farmer.request("DELETE", path, json=command()).status_code == 403
+    admin = make_client(LOCAL_PROFILES["admin"])
+    body = command()
+    first = admin.request("DELETE", path, json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["removed"] is True and "openid" not in first.text
+    assert status(make_client(user))["bound"] is False
+    replay = admin.request("DELETE", path, json=body)
+    assert replay.status_code == 200 and replay.json()["data"]["replayed"] is True
+    again = admin.request("DELETE", path, json=command())
+    assert again.status_code == 200 and again.json()["data"]["removed"] is False
+    with owner() as c:
+        rows = c.execute(
+            "SELECT count(*) FROM farm.command_receipts WHERE organization_id=%s AND route_key=%s",
+            (I["organization_id"], f"alert-oa-unbind:{user}"),
+        ).fetchone()[0]
+    assert rows == 2  # 每次解除都有一条不可改的回执（谁、何时）

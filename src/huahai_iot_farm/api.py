@@ -1192,6 +1192,7 @@ RETURNING *""",
         actor = me_actor(request, organization_id, True)
         return result(request, {"wechat_oa": oa_binding.unbind(service, actor, organization_id)})
 
+    OA_COOKIE = "oa_bind_nonce"
     OA_PAGE_HEADERS = {
         "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
@@ -1199,11 +1200,16 @@ RETURNING *""",
         "X-Content-Type-Options": "nosniff",
     }
 
+    @router.delete(ORG_PATH + "/alert-recipients/{user_id}/wechat-oa")
+    def oa_admin_unbind(request: Request, organization_id: UUID, user_id: UUID, body: m.Command):
+        # 后台“提醒设置”里替某人解除服务号绑定：iot.alerts.configure（与编辑接收人相同），幂等，命令回执留痕
+        return run(request, organization_id, lambda tx: oa_binding.admin_unbind(tx, user_id, body), True)
+
     def oa_page(outcome, status=200):
         return HTMLResponse(oa_binding.page(outcome), status_code=status, headers=OA_PAGE_HEADERS)
 
     @router.get("/oa/bind")
-    def oa_bind_page(request: Request, token: str = "", confirm: str = ""):
+    def oa_bind_page(request: Request, token: str = "", confirm: str = "", nonce: str = ""):
         # 公开地址（微信内置浏览器打开，不带登录令牌）：只凭签名令牌行事，不消耗令牌。
         # 第一次打开先显示确认页（绑到谁、哪家公司），点“确认绑定”（confirm=1）才跳微信授权。
         oa = service.oa_binding
@@ -1214,21 +1220,35 @@ RETURNING *""",
             outcome, detail = "FAILED", None
         if outcome != "CONFIRM":
             return oa_page(outcome)
-        if confirm != "1":
-            href = PREFIX + "/oa/bind?" + urlencode({"token": token, "confirm": "1"})
-            return HTMLResponse(oa_binding.confirm_page(detail, href), headers=OA_PAGE_HEADERS)
+        cookie_options = {
+            "max_age": oa_binding.TOKEN_TTL_SECONDS, "path": PREFIX + "/oa/",
+            "secure": True, "httponly": True, "samesite": "lax",
+        }
+        if confirm != "1" or not oa.nonce_matches(token, nonce, request.cookies.get(OA_COOKIE)):
+            # 第一次打开（或确认参数与这个浏览器的 Cookie 对不上）：只显示确认页并换一个新的一次性值，
+            # 绝不直接跳授权（N1）。
+            fresh, cookie = oa.new_nonce(token)
+            href = PREFIX + "/oa/bind?" + urlencode({"token": token, "confirm": "1", "nonce": fresh})
+            response = HTMLResponse(oa_binding.confirm_page(detail, href), headers=OA_PAGE_HEADERS)
+            response.set_cookie(OA_COOKIE, cookie, **cookie_options)
+            return response
         target = oa.authorize_url(oa.origin() + PREFIX + "/oa/callback", token)
-        return RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store",
-                                                                  "Referrer-Policy": "no-referrer"})
+        response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store",
+                                                                      "Referrer-Policy": "no-referrer"})
+        response.set_cookie(OA_COOKIE, oa.confirmed_cookie(token), **cookie_options)  # 回调只认“已确认”
+        return response
 
     @router.get("/oa/callback")
     def oa_callback(request: Request, code: str = "", state: str = ""):
         try:
-            outcome = oa_binding.complete(service, state, code)
+            outcome = oa_binding.complete(service, state, code, request.cookies.get(OA_COOKIE))
         except Exception as error:  # noqa: BLE001 —— 结果页兜底，不把内部错误给微信页面
             log.warning("服务号绑定回调失败（%s）", type(error).__name__)
             outcome = "FAILED"
-        return oa_page(outcome)
+        response = oa_page(outcome)
+        if outcome in {"BOUND", "NOT_SUBSCRIBED", "EXPIRED"}:
+            response.delete_cookie(OA_COOKIE, path=PREFIX + "/oa/", secure=True, httponly=True, samesite="lax")
+        return response
 
     @router.get(ORG_PATH + "/device-board")
     def device_board_list(request: Request, organization_id: UUID, unit_id: UUID | None = None):
