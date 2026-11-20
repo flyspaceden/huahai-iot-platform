@@ -13,7 +13,7 @@ import psycopg
 from . import point_profiles
 from . import quality_report_lab as lab_analysis
 from .models import measure_labels
-from .quality_report_analysis import SamplingAnalysis, instant, partition_alerts, production_summary
+from .quality_report_analysis import SamplingAnalysis, instant, number, partition_alerts, production_summary
 from .repository import digest, fail, serializable
 
 
@@ -77,6 +77,79 @@ def period_alerts(tx, unit_ids, time_from, time_to, intervals):
             }
         )
     return result
+
+
+class PeriodPeaks:
+    """报告里的预警“峰值”按本报告区间算（T6 M4）。
+
+    预警表里的 peak_value 是整个预警生命周期的最差值：预警跨出报告区间（区间开始前已发生、或区间结束后仍未结束）时，
+    它可能来自区间之外，而且之后还会变。这类预警改用本报告冻结的采样流，在“预警与本区间重叠的那一段”里
+    取同一塘同一指标的最差值（口径与评价器一致：设备读数、归属已核实、质量合格）；该段没有可用读数时不写峰值。
+    完全落在区间内的预警，生命周期峰值就是本期峰值，保持原值。
+    """
+
+    def __init__(self, alerts, time_from, time_to):
+        self.left, self.right = instant(time_from), instant(time_to)
+        self.tracked = {}
+        for row in alerts:
+            if row.get("kind") != "WATER" or row.get("metric_code") is None:
+                continue
+            opened = instant(row["triggered_at"])
+            ended = instant(row["recovered_at"]) if row.get("recovered_at") else None
+            if opened >= self.left and ended is not None and ended <= self.right:
+                continue  # 完全在区间内
+            window = (max(opened, self.left), min(ended or self.right, self.right))
+            key = (str(row["unit_id"]), int(row["metric_code"]))
+            self.tracked.setdefault(key, []).append({"row": row, "window": window, "low": None, "high": None})
+
+    def add(self, unit_id, reading, at):
+        frozen = reading.get("frozen") or {}
+        code = frozen.get("metric_code")
+        if code is None or not self.tracked:
+            return
+        entries = self.tracked.get((str(unit_id), int(code)))
+        if not entries:
+            return
+        provenance = reading.get("provenance") or reading.get("collection_provenance") or {}
+        if (
+            frozen.get("source_type") != "DEVICE"
+            or frozen.get("quality") != "GOOD"
+            or provenance.get("resolution_state") != "RESOLVED"
+        ):
+            return
+        value = number(frozen.get("value", frozen.get("value_text")))
+        if value is None:
+            return
+        for entry in entries:
+            start, end = entry["window"]
+            if start <= at <= end:
+                entry["low"] = value if entry["low"] is None else min(entry["low"], value)
+                entry["high"] = value if entry["high"] is None else max(entry["high"], value)
+
+    @staticmethod
+    def _side(row):
+        text = row.get("threshold_text") or ""
+        low, high = "低于" in text, "高于" in text
+        if low != high:
+            return "LOW" if low else "HIGH"
+        return None
+
+    def apply(self):
+        from .alert_settings import _num
+
+        for entries in self.tracked.values():
+            for entry in entries:
+                row, low, high = entry["row"], entry["low"], entry["high"]
+                if low is None:
+                    row["peak_value"] = None
+                    continue
+                side = self._side(row)
+                if side is None:
+                    # 说明里看不出方向：取离生命周期最差值更近的一端（最差值本身就在某一端之外）
+                    lifetime = number(row.get("peak_value"))
+                    near_low = lifetime is not None and abs(lifetime - low) <= abs(lifetime - high)
+                    side = "LOW" if near_low else "HIGH"
+                row["peak_value"] = _num(low if side == "LOW" else high)
 
 
 def current_sources(tx):
@@ -400,6 +473,7 @@ standard_id,version""",
     ]
     alerts = period_alerts(tx, unit_ids, report["time_from"], report["time_to"], intervals)
     alerts, excluded_test_alerts = partition_alerts(alerts)
+    peaks = PeriodPeaks(alerts, report["time_from"], report["time_to"])
     # 全量块保同一截止；块间续租、前后代际校验防止发布混合来源，跨31天不借曲线分桶。
     stats = SamplingAnalysis(
         report["time_zone"],
@@ -466,6 +540,7 @@ standard_id,version""",
                         if binding:
                             reading["metric_label"] = binding.definition.name
                         stats.add(reading)
+                        peaks.add(key, reading, at)
                         line = (
                             json.dumps(serializable(reading), ensure_ascii=False, separators=(",", ":"))
                             + "\n"
@@ -488,6 +563,7 @@ standard_id,version""",
                         if heartbeat and count % 2000 == 0:
                             heartbeat()
                     start = until
+    peaks.apply()  # 跨出区间的预警：峰值改为本区间内的最差值
     chunk_path.chmod(0o600)
     chunk_sha = hashlib.sha256(chunk_path.read_bytes()).hexdigest()
     issues = []
