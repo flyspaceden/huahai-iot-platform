@@ -85,7 +85,7 @@ export function useCurrentCompanyId(page: AdminPage): string {
 export const PLATFORM_CONTEXT = '平台管理'
 export const platformPages: readonly AdminPage[] = ['identity', 'organizations', 'health', 'audit', 'recovery', 'approvals', 'permissions']
 /** 公司级新页面（与 AdminSidebar 的 farmSidePages 相同；这里不引用侧栏模块，页面代码不必带上侧栏样式）。 */
-export const companyPages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'alerts', 'alert-settings']
+export const companyPages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'add-box', 'add-probe', 'people', 'alerts', 'alert-settings']
 
 /** 是否平台管理员（只有平台管理员会看到“平台管理”）。 */
 export const isPlatformAdmin = (roles: readonly string[]) => roles.includes('PLATFORM_SUPER_ADMIN')

@@ -57,7 +57,10 @@ describe('顶栏左侧上下文', () => {
   })
 
   it('公司页清单与侧栏的农事页面一致', () => {
-    expect([...companyPages].sort()).toEqual([...farmSidePages].sort())
+    // 加盒子 / 加探头也按公司显示（与设备中心一致）
+    expect([...companyPages].sort()).toEqual([...farmSidePages, 'add-box', 'add-probe'].sort())
+    expect(topbarContextName({ page: 'add-probe', platformAdmin: true, companyId: 'o-1', names: new Map([['o-1', '东海渔业']]) })).toBe('东海渔业')
+    expect(topbarContextName({ page: 'add-box', platformAdmin: true, companyId: '', names: new Map() })).toBe('平台管理')
   })
 
   it('页面读到的公司名与切换公司事件会更新顶栏；登出后清空', () => {

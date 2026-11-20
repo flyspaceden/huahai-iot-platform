@@ -213,6 +213,8 @@ it('先按权限定范围：平台管理员先选公司（只有一家也先显�
   expect(screen.getByLabelText(/^基地/)).toBeEnabled()
   first.unmount()
   stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-2', station_code: 'S2', name: '河口站', organization_id: 'org-2', status: 'ACTIVE' }])
+  // 选定的公司会写进地址栏（顶栏跟着显示）；这里换一个没有公司的地址看“先选公司”
+  window.history.replaceState(null, '', '/?workspace=add-box')
   const second = render(<InstallWizard user={admin} onExit={vi.fn()} />)
   const company = await screen.findByLabelText(/^公司/)
   expect(company).toHaveValue('')
