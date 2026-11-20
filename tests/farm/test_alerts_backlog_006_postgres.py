@@ -34,15 +34,26 @@ def as_runtime(c, org, actor):
     c.execute("SELECT set_config('farm.organization_id',%s,true),set_config('farm.actor_id',%s,true)", (org, actor))
 
 
+def _installed(c):
+    functions = [c.execute("SELECT to_regprocedure(%s)", (f,)).fetchone()[0] is not None for f in FUNCTIONS]
+    trigger = c.execute(
+        "SELECT count(*) FROM pg_trigger WHERE tgrelid='farm.alert_logs'::regclass AND tgname='alert_logs_append_only'"
+    ).fetchone()[0]
+    column = c.execute(
+        "SELECT count(*) FROM pg_attribute WHERE attrelid='farm.device_work_orders'::regclass"
+        " AND attname='photo_ids' AND NOT attisdropped"
+    ).fetchone()[0]
+    return functions, trigger, column
+
+
 def test_rollback_and_reapply():
     with owner() as c:
+        assert _installed(c) == ([True] * len(FUNCTIONS), 1, 1)
         c.execute(strip(DOWN.read_text()))
-        for f in FUNCTIONS:
-            assert c.execute("SELECT to_regprocedure(%s)", (f,)).fetchone()[0] is None, f
+        assert _installed(c) == ([False] * len(FUNCTIONS), 0, 0)
         c.execute(strip(UP.read_text()))
         c.execute(strip(UP.read_text()))  # 可重复执行
-        for f in FUNCTIONS:
-            assert c.execute("SELECT to_regprocedure(%s)", (f,)).fetchone()[0] is not None, f
+        assert _installed(c) == ([True] * len(FUNCTIONS), 1, 1)
         c.rollback()
 
 
