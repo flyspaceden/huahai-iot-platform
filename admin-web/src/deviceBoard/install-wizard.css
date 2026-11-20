@@ -1,0 +1,64 @@
+/*
+ * 安装新盒子向导（设备中心）。清透数据：只用 tokens.css 变量，断点只用 640 / 1100。
+ * 步骤条单行可横向换行；塘名、盒子名、编号等数据内容一律换行不裁切。
+ */
+.install-wizard { display: grid; gap: var(--sp-16); min-width: 0; }
+.install-wizard > * { min-width: 0; }
+/* 选好塘口进入后续步骤后，范围条只读：隐藏改动入口，换塘请点“上一步” */
+.install-wizard--locked .station-scope { display: none; }
+
+.install-steps { display: flex; flex-wrap: wrap; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; counter-reset: none; }
+.install-steps__item {
+  display: inline-flex; align-items: center; gap: var(--sp-8); min-width: 0; padding: var(--sp-4) var(--sp-12) var(--sp-4) var(--sp-4);
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--muted); font-size: var(--fs-13);
+}
+.install-steps__num {
+  display: inline-grid; place-items: center; flex: 0 0 auto; width: var(--sp-24); height: var(--sp-24); border-radius: 50%;
+  background: var(--neutral-weak); color: var(--muted); font-size: var(--fs-12); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
+}
+.install-steps__label { min-width: 0; overflow-wrap: anywhere; }
+.install-steps__item[data-state="current"] { border-color: var(--accent); color: var(--ink); font-weight: var(--fw-semibold); }
+.install-steps__item[data-state="current"] .install-steps__num { background: var(--accent-strong); color: var(--on-accent); }
+.install-steps__item[data-state="done"] { color: var(--ink); }
+.install-steps__item[data-state="done"] .install-steps__num { background: var(--ok-weak); color: var(--ok-ink); }
+
+.install-pickers { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-12) var(--sp-16); min-width: 0; }
+.install-pickers > .ds-field { flex: 1 1 14rem; min-width: 0; max-width: 24rem; }
+.install-pickers > .install-muted { flex-basis: 100%; }
+
+.install-panel {
+  display: grid; gap: var(--sp-12); min-width: 0; padding: var(--sp-16) var(--sp-20);
+  border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface);
+}
+.install-panel > * { min-width: 0; }
+.install-panel__title { margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.install-form { display: grid; gap: var(--sp-12); min-width: 0; max-width: 40rem; }
+.install-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.install-muted { margin: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.install-error { margin: 0; color: var(--crit-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.install-howto { display: grid; gap: var(--sp-4); margin: 0; padding-left: var(--sp-20); color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+.install-facts { display: grid; grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr); gap: var(--sp-8) var(--sp-16); margin: 0; min-width: 0; }
+.install-facts > div { display: contents; }
+.install-facts dt { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.install-facts dd { margin: 0; min-width: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.install-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.install-resume { display: grid; gap: var(--sp-8); min-width: 0; padding-bottom: var(--sp-12); border-bottom: 1px solid var(--line); }
+.install-resume__list { display: grid; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.install-resume__list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.install-resume__name { flex: 1 1 10rem; min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+
+.install-result { display: grid; gap: var(--sp-4); padding: var(--sp-12) var(--sp-16); border-left: 3px solid var(--accent); border-radius: var(--r-6); background: var(--accent-weak); }
+.install-result[data-tone="ok"] { border-left-color: var(--ok); background: var(--ok-weak); }
+.install-result > p { margin: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+
+.install-fallback { margin: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.install-fallback a { color: var(--accent-strong); }
+
+@media (max-width: 640px) {
+  .install-panel { padding: var(--sp-12); }
+  .install-facts { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .install-facts dd { margin-bottom: var(--sp-8); }
+  .install-pickers > .ds-field { max-width: none; }
+}

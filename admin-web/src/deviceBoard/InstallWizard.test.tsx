@@ -1,0 +1,166 @@
+// 安装新盒子向导：步骤导航、各步门槛、错误与不支持串口的提示。
+// 串口与接口逻辑由 useGatewayOnboarding 提供（另有 GatewayOnboardingWorkspace 的完整测试），这里用可控的替身驱动界面。
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import InstallWizard, { classicOnboardingHref } from './InstallWizard'
+import type { AuthenticatedUser } from '../types'
+
+const { stations, flowState, flowActions } = vi.hoisted(() => ({
+  stations: vi.fn(),
+  flowState: { current: {} as Record<string, unknown> },
+  flowActions: { createSession: vi.fn(), connect: vi.fn(), install: vi.fn(), stop: vi.fn(), cancel: vi.fn(), selectSession: vi.fn(), refresh: vi.fn(), setBundleId: vi.fn(), setConfirmed: vi.fn() },
+}))
+vi.mock('../api', () => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
+vi.mock('../api/http', () => ({ readOnboardingStations: stations }))
+// 塘口范围：给一个可选塘口的简单替身（真实组件另有测试）
+vi.mock('../AdminPondContext', async () => {
+  const { useState } = await import('react')
+  return {
+    AdminPondScope: ({ children, leading }: { children: (v: unknown) => ReactNode; leading?: ReactNode }) => {
+      const [unit, setUnit] = useState('')
+      const value = { unit: unit ? { unit_id: unit, name: '3号塘', code: null, status: 'ACTIVE' } : null, canWrite: true, gateways: [{ id: 'gw-1', lastSeen: '11-20 08:05', status: '正常' }], gatewaysLoading: false, scopeKey: 'k:' + unit, refresh: vi.fn() }
+      return <><section className="station-scope">{leading}<label>塘口<select aria-label="塘口" value={unit} onChange={e => setUnit(e.target.value)}><option value="">请选择</option><option value="u1">3号塘</option></select></label></section>{children(value)}</>
+    },
+  }
+})
+vi.mock('../GatewayOnboardingWorkspace', () => ({
+  onboardingFinal: new Set(['READY', 'CANCELLED', 'EXPIRED']),
+  onboardingLabels: { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCELLED: '已取消' },
+  useGatewayOnboarding: () => ({ ...flowState.current, ...flowActions }),
+}))
+
+const user = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATOR'] } as unknown as AuthenticatedUser
+const baseFlow = {
+  session: null, sessions: [], probe: null, busy: false, loading: false, error: '', readError: '', bundleError: '', recovery: { pending: null, error: '' }, storageWarning: '',
+  bundles: [{ bundle_id: 'b1', version: '1.2.0' }], bundleId: '', confirmed: false, progress: '', canOperate: true, enabled: true, serialSupported: true, canAddSensors: true, sensorHref: '/sensor-onboarding?x=1',
+}
+const session = (phase: string) => ({ id: 's1', gateway_id: 'gw-1', name: '1号塘设备柜', install_position: '塘边', phase, version: 2, error_code: null })
+const probe = { hardware: 'ED1-V2', vendor_firmware: '2.1.6', uid: 'abcdef123456', free_bytes: 204800, existing_identity: false }
+const flow = (over: Record<string, unknown> = {}) => { flowState.current = { ...baseFlow, ...over } }
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/?workspace=devices&install=1')
+  stations.mockReset().mockResolvedValue([
+    { station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' },
+    { station_id: 'st-2', station_code: 'S2', name: '河口站', organization_id: 'org-2', status: 'ACTIVE' },
+  ])
+  Object.values(flowActions).forEach(fn => fn.mockReset())
+  flow()
+})
+
+const stepOf = () => screen.getByRole('list', { name: '安装步骤' }).querySelector('[aria-current="step"]')?.textContent
+
+async function pickPond() {
+  render(<InstallWizard user={user} onExit={vi.fn()} />)
+  fireEvent.change(await screen.findByLabelText(/^公司/), { target: { value: 'org-1' } })
+  fireEvent.change(screen.getByLabelText(/^基地/), { target: { value: 'st-1' } })
+  fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
+}
+
+it('第 1 步：没选塘口不能下一步；选好公司/基地/塘口后进入“连接盒子”，范围条只读', async () => {
+  render(<InstallWizard user={user} onExit={vi.fn()} />)
+  expect(stepOf()).toContain('选择塘口')
+  fireEvent.change(await screen.findByLabelText(/^公司/), { target: { value: 'org-1' } })
+  // 只列这家公司的基地
+  const baseSelect = screen.getByLabelText(/^基地/)
+  expect(within(baseSelect).queryByRole('option', { name: /河口站/ })).not.toBeInTheDocument()
+  fireEvent.change(baseSelect, { target: { value: 'st-1' } })
+  const next = await screen.findByRole('button', { name: '下一步：连接盒子' })
+  expect(next).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('塘口'), { target: { value: 'u1' } })
+  expect(screen.getByText('装在：永兴基地 · 3号塘')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  await waitFor(() => expect(stepOf()).toContain('连接盒子'))
+  expect(screen.getByRole('region', { name: '安装新盒子' })).toHaveClass('install-wizard--locked')
+  expect(screen.getByLabelText(/^基地/)).toBeDisabled()
+})
+
+it('第 2 步：盒子名称必填；填好后创建登记，“上一步”回到选塘口', async () => {
+  await pickPond()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：连接盒子' }))
+  expect(await screen.findByText('请给盒子起个名字，例如“1号塘设备柜”')).toBeInTheDocument()
+  expect(flowActions.createSession).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText(/^盒子名称/), { target: { value: '1号塘设备柜' } })
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  expect(flowActions.createSession).toHaveBeenCalledWith({ name: '1号塘设备柜', position: '', serial: '' })
+  fireEvent.click(screen.getByRole('button', { name: '上一步' }))
+  await waitFor(() => expect(stepOf()).toContain('选择塘口'))
+})
+
+it('第 2 步：已有登记时点“连接盒子”打开串口；浏览器不支持串口时说清楚并禁用按钮', async () => {
+  flow({ session: session('DRAFT') })
+  await pickPond()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  const connect = await screen.findByRole('button', { name: '连接盒子' })
+  fireEvent.click(connect)
+  expect(flowActions.connect).toHaveBeenCalledTimes(1)
+  cleanupAndRender({ session: session('DRAFT'), serialSupported: false })
+  await pickPondAgain()
+  expect(await screen.findByText('这个浏览器不能连接盒子')).toBeInTheDocument()
+  expect(screen.getByText(/Web Serial/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '连接盒子' })).toBeDisabled()
+})
+
+it('第 3 步检测结果 → 第 4 步确认绑定：要选版本并勾选确认才能安装；出错时显示原因', async () => {
+  flow({ session: session('DETECTED'), probe })
+  await pickPond()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  await waitFor(() => expect(stepOf()).toContain('自动检测'))
+  expect(screen.getByText('ED1 V2（4G）')).toBeInTheDocument()
+  expect(screen.getByText('abcdef123456')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：确认绑定' }))
+  await waitFor(() => expect(stepOf()).toContain('确认绑定'))
+  expect(screen.getByText('永兴基地', { selector: 'dd' })).toBeInTheDocument()
+  const install = screen.getByRole('button', { name: '安装并绑定' })
+  expect(install).toBeDisabled()
+  // 勾选确认（替身 setConfirmed 被调用），状态由 hook 回传
+  fireEvent.click(screen.getByLabelText(/我已核对盒子、基地和塘口/))
+  expect(flowActions.setConfirmed).toHaveBeenCalledWith(true)
+  cleanupAndRender({ session: session('DETECTED'), probe, confirmed: true, bundleId: '', error: '当前首版仅支持已核验的 ED1 V2、固件 2.1.6。' })
+  await pickPondAgain()
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：确认绑定' }))
+  expect(screen.getByRole('button', { name: '安装并绑定' })).toBeDisabled() // 还没选版本
+  expect(screen.getByRole('alert')).toHaveTextContent('当前首版仅支持已核验的 ED1 V2')
+  cleanupAndRender({ session: session('DETECTED'), probe, confirmed: true, bundleId: 'b1' })
+  await pickPondAgain()
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：确认绑定' }))
+  fireEvent.click(screen.getByRole('button', { name: '安装并绑定' }))
+  expect(flowActions.install).toHaveBeenCalledTimes(1)
+  // 上一步回到检测结果
+  fireEvent.click(screen.getByRole('button', { name: '上一步' }))
+  await waitFor(() => expect(stepOf()).toContain('自动检测'))
+})
+
+it('第 5 步：等待上线 / 已上线，显示是否已开始上报，可刷新；完成回到设备中心', async () => {
+  const onExit = vi.fn()
+  flow({ session: session('READY') })
+  render(<InstallWizard user={user} onExit={onExit} />)
+  fireEvent.change(await screen.findByLabelText(/^公司/), { target: { value: 'org-1' } })
+  fireEvent.change(screen.getByLabelText(/^基地/), { target: { value: 'st-1' } })
+  fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  await waitFor(() => expect(stepOf()).toContain('完成'))
+  expect(screen.getByText('盒子已上线，安装完成')).toBeInTheDocument()
+  expect(screen.getByText('已开始上报，最近一次 11-20 08:05')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  expect(flowActions.refresh).toHaveBeenCalled()
+  expect(screen.getByRole('link', { name: '添加探头' })).toHaveAttribute('href', '/sensor-onboarding?x=1')
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  expect(onExit).toHaveBeenCalled()
+})
+
+it('读不到基地时显示错误并可重试；技术接入页面链接带上 classic=1 与所选基地', async () => {
+  stations.mockRejectedValueOnce(new Error('down'))
+  render(<InstallWizard user={user} />)
+  expect(await screen.findByText('授权基地暂时没有读取成功，请稍后重试。')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /重试|重新/ }))
+  expect(await screen.findByLabelText(/^公司/)).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '使用技术接入页面' })).toHaveAttribute('href', '/gateway-onboarding?classic=1')
+  expect(classicOnboardingHref('st-1', 'u1')).toBe('/gateway-onboarding?classic=1&station_id=st-1&unit_id=u1')
+})
+
+// ———— 小工具：同一用例里换一种 hook 状态重新渲染
+import { cleanup } from '@testing-library/react'
+function cleanupAndRender(over: Record<string, unknown>) { cleanup(); flow(over) }
+async function pickPondAgain() { await pickPond(); fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' })) }
