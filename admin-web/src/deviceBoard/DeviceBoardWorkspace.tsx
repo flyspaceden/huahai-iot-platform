@@ -11,22 +11,29 @@ import { adminPageAllowed } from '../AdminSidebar'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
 
-// 安装向导只在点开时下载（含串口与接入逻辑）
+import type { GuidePreset } from './AddProbeGuide'
+import SensorMoveDialog from './SensorMoveDialog'
+
+// 加盒子向导、加探头引导只在点开时下载（含串口与接入逻辑）
 const InstallWizard = lazy(() => import('./InstallWizard'))
+const AddProbeGuide = lazy(() => import('./AddProbeGuide'))
+type View = { kind: 'box' } | { kind: 'probe'; preset?: GuidePreset } | null
 
 // 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
 const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'crit', NO_DATA: 'crit', NOT_INSTALLED: 'neutral' }
 type Tab = 'devices' | 'orders'
-type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'complete'; order: WorkOrder } | null
+type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'sensor-move'; device: Device } | { kind: 'complete'; order: WorkOrder } | null
 
 export default function DeviceBoardWorkspace({ local = false, user }: { local?: boolean
-  /** 登录账号：有它且有新增盒子权限时显示“安装新盒子”向导。 */
+  /** 登录账号：有它且有相应权限时显示“加盒子”“加探头”。 */
   user?: AuthenticatedUser }) {
   const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
   const access = useContext(PermissionContext)
-  const canInstall = Boolean(user) && adminPageAllowed('gateway-onboarding', access)
-  // 地址带 install=1（旧“新增网关接入”入口跳来）时直接打开向导
-  const [installing, setInstalling] = useState(() => canInstall && new URLSearchParams(window.location.search).get('install') === '1')
+  // 加盒子、加探头是两件独立的事，各按自己的权限显示
+  const canAddBox = Boolean(user) && adminPageAllowed('add-box', access)
+  const canAddProbe = Boolean(user) && adminPageAllowed('add-probe', access)
+  // 地址带 install=1（旧“新增网关接入”入口跳来）时直接打开加盒子
+  const [view, setView] = useState<View>(() => (canAddBox && new URLSearchParams(window.location.search).get('install') === '1' ? { kind: 'box' } : null))
   const [board, setBoard] = useState<DeviceBoard | null>(null)
   const [orders, setOrders] = useState<WorkOrder[] | null>(null)
   const [tab, setTab] = useState<Tab>('devices')
@@ -54,6 +61,18 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
   const units = (bootstrap?.units ?? []).filter(u => u.status !== 'INACTIVE')
   const devices = (board?.items ?? []).filter(d => !problemsOnly || (d.installed && d.data_status !== 'NORMAL') || d.open_orders > 0)
   const names = new Map((board?.items ?? []).map(d => [d.device_id, deviceTitle(d)]))
+  // 每台盒子上的探头数：没有探头的盒子在行上提示
+  const probeCount = new Map<string, number>()
+  for (const d of board?.items ?? []) if (d.kind === 'SENSOR' && d.installed) probeCount.set(d.gateway_id, (probeCount.get(d.gateway_id) ?? 0) + 1)
+  const probePreset = (d: Device, mode: GuidePreset['mode']): GuidePreset | undefined =>
+    d.station_id && d.unit_id && d.gateway_id ? { mode, stationId: d.station_id, unitId: d.unit_id, gatewayId: d.gateway_id, gatewayName: d.kind === 'GATEWAY' ? deviceName(d) : undefined } : undefined
+  function closeView() {
+    setView(null)
+    const q = new URLSearchParams(window.location.search)
+    for (const key of ['install', 'gateway_id', 'initial', 'check']) q.delete(key)
+    window.history.replaceState(null, '', window.location.pathname + (q.size ? '?' + q : ''))
+    void load()
+  }
 
   function open(next: Action) {
     setFormError('')
@@ -78,7 +97,7 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
 
   function submitAction(event: FormEvent) {
     event.preventDefault()
-    if (!action || busy) return
+    if (!action || busy || action.kind === 'sensor-move') return
     if (action.kind === 'report') {
       if (!form.title.trim()) { setFormError('请写一句哪里不对，例如“盒子不亮灯”'); return }
       void run(() => deviceApi.report(client, org, action.device, form.title.trim(), form.detail.trim()), `已报修：${deviceName(action.device)}`)
@@ -90,22 +109,23 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
     }
   }
 
-  const title = !action ? '' : action.kind === 'report' ? `报修 · ${deviceName(action.device)}` : action.kind === 'move' ? `换塘 · ${deviceName(action.device)}` : `完成维修 · ${action.order.title}`
+  const title = !action || action.kind === 'sensor-move' ? '' : action.kind === 'report' ? `报修 · ${deviceName(action.device)}` : action.kind === 'move' ? `换塘 · ${deviceName(action.device)}` : `完成维修 · ${action.order.title}`
   const closeAction = () => { if (!busy) setAction(null) }
 
   return (
     <section className="board device-board">
-      {installing && user ? (
-        <Suspense fallback={<Loading label="正在打开安装向导…" />}>
-          <InstallWizard user={user} onExit={() => {
-            setInstalling(false)
-            const q = new URLSearchParams(window.location.search); q.delete('install'); window.history.replaceState(null, '', window.location.pathname + (q.size ? '?' + q : ''))
-            void load()
-          }} />
+      {view && user ? (
+        <Suspense fallback={<Loading label="正在打开…" />}>
+          {view.kind === 'box'
+            ? <InstallWizard user={user} onExit={closeView} onBoxReady={canAddProbe ? ready => setView({ kind: 'probe', preset: { mode: 'probes', stationId: ready.base.id, unitId: ready.unitId, gatewayId: ready.gatewayId, gatewayName: ready.gatewayName } }) : undefined} />
+            : <AddProbeGuide user={user} preset={view.preset} onExit={closeView} onAddBox={canAddBox ? () => setView({ kind: 'box' }) : undefined} />}
         </Suspense>
       ) : <>
       <PageHeader title="设备中心" description="盒子和探头有没有在传数据、哪里要修，都在这里。"
-        actions={canInstall ? <Button variant="primary" onClick={() => setInstalling(true)}>安装新盒子</Button> : undefined} />
+        actions={canAddBox || canAddProbe ? <>
+          {canAddBox && <Button variant="primary" onClick={() => setView({ kind: 'box' })}>加盒子</Button>}
+          {canAddProbe && <Button variant="primary" onClick={() => setView({ kind: 'probe' })}>加探头</Button>}
+        </> : undefined} />
       {companies && companies.length > 1 && (
         <Toolbar label="筛选">
           <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
@@ -130,14 +150,14 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
           {tab === 'devices' && (
             <div className="board-panel" {...tabPanelProps('device-board', 'devices')}>
               <Toolbar><Checkbox label="只看有问题的设备" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} /></Toolbar>
-              {!devices.length && <EmptyState title={problemsOnly ? '没有异常设备' : '还没有设备'} description={problemsOnly ? undefined : (canInstall ? '新盒子请点右上角“安装新盒子”。' : '新盒子请联系管理员安装。')} compact />}
+              {!devices.length && <EmptyState title={problemsOnly ? '没有异常设备' : '还没有设备'} description={problemsOnly ? undefined : (canAddBox ? '新盒子请点右上角“加盒子”，装好后再“加探头”。' : '新盒子请联系管理员安装。')} compact />}
               <ul className="board-list device-rows" aria-label="设备列表">
                 {devices.map(d => (
                   <li key={d.kind + d.device_id} className="board-row" data-tone={statusTone[d.data_status]}>
                     <div className="board-row__main">
                       {/* 设备名是数据内容：换行显示，不省略 */}
                       <span className="board-row__title device-row__name">{deviceTitle(d)}</span>
-                      <p className="board-row__meta">{d.installed ? `在 ${d.unit_name ?? '未知塘'}` : '未安装'}{d.last_data_at ? ` · 最后数据 ${shortTime(d.last_data_at)}` : ''}</p>
+                      <p className="board-row__meta">{d.installed ? `在 ${d.unit_name ?? '未知塘'}` : '未安装'}{d.last_data_at ? ` · 最后数据 ${shortTime(d.last_data_at)}` : ''}{d.kind === 'GATEWAY' && d.installed && !probeCount.get(d.gateway_id) ? ' · 还没有探头' : ''}</p>
                     </div>
                     <div className="board-row__tags">
                       {d.needs_review && <Pill tone="warn" dot={false}>安装记录待核对</Pill>}
@@ -145,8 +165,12 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
                       <Pill tone={statusTone[d.data_status]}>{d.data_status_label}</Pill>
                     </div>
                     <div className="board-row__actions">
+                      {/* 行上的快捷入口：盒子加探头；探头从未收到数据时看原因 */}
+                      {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
+                      {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => setView({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
                       <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>
                       {d.can_move && <Button size="sm" onClick={() => open({ kind: 'move', device: d })}>换塘</Button>}
+                      {canHandle && d.kind === 'SENSOR' && d.installed && d.expected != null && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'sensor-move', device: d })}>换塘</Button>}
                     </div>
                   </li>
                 ))}
@@ -180,12 +204,16 @@ export default function DeviceBoardWorkspace({ local = false, user }: { local?: 
       )}
       {org && !board && !error && <Loading label="正在读取设备…" />}
 
-      <Dialog open={Boolean(action)} onClose={closeAction} title={title} closeOnScrim={!busy}
+      {action?.kind === 'sensor-move' && (
+        <SensorMoveDialog client={client} org={org} device={action.device} onClose={() => setAction(null)}
+          onDone={message => { setAction(null); setNotice(message); void load() }} />
+      )}
+      <Dialog open={Boolean(action) && action?.kind !== 'sensor-move'} onClose={closeAction} title={title} closeOnScrim={!busy}
         footer={<>
           <Button onClick={closeAction} disabled={busy}>取消</Button>
           <Button variant="primary" type="submit" form={formId} loading={busy}>{busy ? '保存中…' : '保存'}</Button>
         </>}>
-        {action && (
+        {action && action.kind !== 'sensor-move' && (
           <form id={formId} className="board-form" onSubmit={submitAction} noValidate>
             {action.kind === 'report' && (
               <>

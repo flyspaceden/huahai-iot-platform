@@ -52,3 +52,45 @@ export function deviceTitle(device: Pick<Device, 'name' | 'device_id' | 'kind_la
   const name = deviceName(device)
   return name.startsWith(device.kind_label) ? name : `${device.kind_label} · ${name}`
 }
+
+// ———————————————————————————————— 探头换塘（转到目标塘里的盒子），复用 /collection 的 TRANSFER 与换盒配置
+export type Expected = { kind: 'GATEWAY' | 'SENSOR'; id: string; version: number }
+export interface TransferGateway { gateway_id: string; name: string; version: number; config_revision: number; buses: Array<{ bus_id: string }>; current_deployment?: { unit_id?: string | null } | null }
+export interface TransferUnit { unit_id: string; station_id: string; station_name: string; name: string; code: string }
+export interface TransferOptions { kind: string; source_id: string; expected: Expected[]; source: { config_revision?: number; current_installation?: { gateway_id: string } | null }; gateways: TransferGateway[]; units: TransferUnit[] }
+export interface TransferReceipt { change_id: string; review_status: string; configuration_plan: { already_configured: boolean; target_gateway_id: string } | null }
+export interface PlanSide { gateway_id: string; expected_config_revision: number; plan_hash: string; requires_point_creation: boolean; already_configured?: boolean }
+export interface ConfigurationPlan { change_id: string; source: PlanSide; target: PlanSide }
+
+/** 把目标盒子的版本并进 expected（同一资源版本不同说明已被改动）。 */
+export function withTarget(expected: Expected[], target: TransferGateway): Expected[] {
+  const merged = expected.map(row => ({ ...row }))
+  const old = merged.find(row => row.kind === 'GATEWAY' && row.id === target.gateway_id)
+  if (old && old.version !== target.version) throw Object.assign(new Error('设备刚被改过，请关闭后重新打开再试。'), { reasonCode: 'VERSION_CONFLICT' })
+  if (!old) merged.push({ kind: 'GATEWAY', id: target.gateway_id, version: target.version })
+  return merged
+}
+
+export const transferApi = {
+  options: (c: FarmClient, org: string, sensorId: string, occurredAt: string) =>
+    c.request<TransferOptions>(c.organizationPath(org, '/collection/options?' + new URLSearchParams({ kind: 'TRANSFER', source_id: sensorId, occurred_at: occurredAt }))),
+  transfer: (c: FarmClient, org: string, sensorId: string, body: Record<string, unknown>) =>
+    submit<TransferReceipt>(c, c.organizationPath(org, `/collection/sensor-assets/${sensorId}/transfers`), body),
+  plan: (c: FarmClient, org: string, changeId: string) =>
+    c.request<ConfigurationPlan>(c.organizationPath(org, `/collection/changes/${changeId}/configuration-plan`)),
+  importPlan: (c: FarmClient, org: string, plan: ConfigurationPlan, side: 'SOURCE' | 'TARGET', reason: string) => {
+    const item = side === 'SOURCE' ? plan.source : plan.target
+    return submit(c, c.organizationPath(org, `/collection/changes/${plan.change_id}/configuration-plan/imports`), {
+      reason, side, expected_change_id: plan.change_id, expected_config_revision: item.expected_config_revision, plan_hash: item.plan_hash,
+    })
+  },
+}
+
+/** 换塘接口的错误码 → 现场能看懂的说明。 */
+export const transferErrors: Record<string, string> = {
+  COLLECTION_INSTALLATION_UNPROVEN: '这只探头现在接在哪个盒子还没有明确记录（例如刚装好、记录待核对），暂时不能换塘。请先核对安装记录，或联系管理员。',
+  COLLECTION_DEPLOYMENT_UNPROVEN: '目标盒子还没有登记在这口塘，不能把探头换过去。请先给目标塘加盒子或核对盒子所在塘。',
+  COLLECTION_BUS_UNPROVEN: '目标盒子上没有这条总线，请换一条总线。',
+  COLLECTION_ADDRESS_CONFLICT: '目标盒子这条总线上的这个地址已经有探头了，请换一个地址（和探头上设的地址一致）。',
+  VERSION_CONFLICT: '设备刚被别人改过，请关闭后重新打开再试。',
+}
