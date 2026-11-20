@@ -236,7 +236,7 @@ it('新增网关接入独立页（整页加载）顶栏显示本账号公司名�
   render(<Portal user={{ displayName: '接入员', roles: ['STATION_OPERATOR'] }} onLogout={vi.fn()} />)
   const bar = document.querySelector<HTMLElement>('.topbar')!
   expect(bar).not.toHaveTextContent('平台管理')
-  expect(await within(bar).findByText('华海水产公司')).toBeInTheDocument()
+  expect(await within(bar).findByText('公司：华海水产公司')).toBeInTheDocument()
   expect(bar).not.toHaveTextContent('平台管理')
   request.mockRestore(); resetCompanyNames()
 })

@@ -8,7 +8,7 @@ import PasswordInput from './PasswordInput'
 import { Button, Dialog, FormRow } from './design'
 import { uiError } from './uiError'
 import type { AuthenticatedUser } from './types'
-import { ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
+import { PLATFORM_CONTEXT, ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
 
 export function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
   const [currentPassword, setCurrentPassword] = useState('')
@@ -71,6 +71,9 @@ async function loadMyCompanies() {
   return items
 }
 
+/** 顶栏左侧显示文字：公司名显示为“公司：名称”，“平台管理”原样。 */
+export const contextLabel = (context: string) => (context && context !== PLATFORM_CONTEXT ? `公司：${context}` : context)
+
 export default function AdminTopbar({ user, context, platformAdmin, holdPrevious = false, onLogout, onPasswordChanged, onNotice }: {
   user: Pick<AuthenticatedUser, 'displayName'>
   /** 左侧上下文：公司名；平台管理员在平台页面为“平台管理”；取不到公司名时为空字符串（显示中性占位）。 */
@@ -96,7 +99,8 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
   return <>
     <header className="topbar">
       <div className="context">{shown
-        ? <strong className="context-name" title={shown}>{shown}</strong>
+        // 公司名前加“公司：”，一眼看出这是当前所在公司；“平台管理”与中性占位不加前缀
+        ? <strong className="context-name" title={contextLabel(shown)}>{contextLabel(shown)}</strong>
         : <span className="context-name context-name--pending" aria-busy={loading || undefined}>{loading ? '正在读取公司…' : ''}</span>}</div>
       <div className="user-menu">
         <span className="user-name" title={user.displayName}>{user.displayName}</span>

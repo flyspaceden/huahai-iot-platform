@@ -41,7 +41,7 @@ describe('管理后台演示', () => {
     // 基地下拉不在顶栏，而在页面顶部的范围条里；顶栏左侧是当前基地所属公司
     const banner = document.querySelector<HTMLElement>('.topbar')!
     expect(within(banner).queryByRole('combobox')).not.toBeInTheDocument()
-    expect(within(banner).getByText('华海农业')).toBeInTheDocument()
+    expect(within(banner).getByText('公司：华海农业')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: '基地与塘口范围' })).getByLabelText('当前基地')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('当前基地'), { target: { value: 'JZ-AQ-01' } })
     expect(await screen.findByRole('heading', { name: '荆州水产试验站' })).toBeInTheDocument()

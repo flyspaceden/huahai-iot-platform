@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
-import AdminTopbar, { resetTopbarContext } from './AdminTopbar'
+import AdminTopbar, { contextLabel, resetTopbarContext } from './AdminTopbar'
 import { FarmClient } from './api/farm'
 import { farmSidePages } from './AdminSidebar'
 import { PLATFORM_CONTEXT, companyPages, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames, useCurrentCompanyId } from './companyContext'
@@ -89,7 +89,7 @@ describe('顶栏占位与读取“我的公司”', () => {
     const bar = document.querySelector('.topbar')!
     expect(bar).not.toHaveTextContent('平台管理')
     expect(within(bar as HTMLElement).getByText('正在读取公司…')).toHaveAttribute('aria-busy', 'true')
-    expect(await within(bar as HTMLElement).findByText('茂名渔业公司')).toBeInTheDocument()
+    expect(await within(bar as HTMLElement).findByText('公司：茂名渔业公司')).toBeInTheDocument()
     rerender(<Bar platformAdmin={false} />)
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0][0]).toMatch(/^\/me\/companies\?/)
@@ -126,7 +126,7 @@ describe('顶栏右侧', () => {
     const logout = vi.fn().mockResolvedValue(undefined)
     render(<AdminTopbar user={{ displayName: '王师傅' }} context="甲水产公司" platformAdmin={false} onLogout={logout} onPasswordChanged={vi.fn()} />)
     const bar = screen.getByRole('banner')
-    expect(within(bar).getByText('甲水产公司')).toHaveAttribute('title', '甲水产公司')
+    expect(within(bar).getByText('公司：甲水产公司')).toHaveAttribute('title', '公司：甲水产公司')
     expect(within(bar).getByText('王师傅')).toBeInTheDocument()
     expect(within(bar).getByRole('button', { name: '绑定/更换手机号' })).toBeInTheDocument()
     expect(within(bar).queryByText('已登录')).not.toBeInTheDocument()
@@ -175,4 +175,17 @@ it('顶栏公司名换行显示（最多两行，全文在 title），不再单�
   expect(rule).toContain('white-space: normal')
   expect(rule).toContain('-webkit-line-clamp: 2')
   expect(rule).not.toContain('nowrap')
+})
+
+it('顶栏公司名显示为“公司：名称”（title 同文）；“平台管理”与中性占位不加前缀', () => {
+  expect(contextLabel('甲水产公司')).toBe('公司：甲水产公司')
+  expect(contextLabel('平台管理')).toBe('平台管理')
+  expect(contextLabel('')).toBe('')
+  const view = render(<AdminTopbar user={{ displayName: '王' }} context="平台管理" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
+  const name = document.querySelector('.topbar .context-name') as HTMLElement
+  expect(name).toHaveTextContent(/^平台管理$/)
+  expect(name).toHaveAttribute('title', '平台管理')
+  view.rerender(<AdminTopbar user={{ displayName: '王' }} context="阳江沿海超长名称水产养殖示范基地合作社" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
+  expect(document.querySelector('.topbar .context-name')).toHaveTextContent(/^公司：阳江沿海超长名称水产养殖示范基地合作社$/)
+  expect(document.querySelector('.topbar .context-name')).toHaveAttribute('title', '公司：阳江沿海超长名称水产养殖示范基地合作社')
 })

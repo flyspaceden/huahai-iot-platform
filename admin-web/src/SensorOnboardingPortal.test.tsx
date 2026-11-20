@@ -88,7 +88,7 @@ it('接入新传感器独立页（整页加载）顶栏显示本账号公司名�
   render(<Portal user={user} onLogout={vi.fn()} />)
   const bar = document.querySelector<HTMLElement>('.topbar')!
   expect(bar).not.toHaveTextContent('平台管理')
-  expect(await within(bar).findByText('永兴水产合作社')).toBeInTheDocument()
+  expect(await within(bar).findByText('公司：永兴水产合作社')).toBeInTheDocument()
   expect(bar).not.toHaveTextContent('平台管理')
   expect(request.mock.calls.filter(([path]) => String(path).startsWith('/me/companies'))).toHaveLength(1)
   request.mockRestore(); resetCompanyNames()
