@@ -188,13 +188,25 @@ def devices(tx, *, now=None, unit_id=None):
     }
 
 
-def _order_view(row):
-    return {
+# 按塘成员看报修单只给这些字段（M8）：维修方的内部记录（处理说明、指派人、改动人等）不给。
+POND_ORDER_FIELDS = (
+    "order_id", "device_kind", "device_id", "unit_id", "title", "detail", "photo_ids",
+    "status", "status_label", "resolution", "resolution_label", "created_at", "closed_at",
+)
+
+
+def _order_view(row, *, company_wide=True, actor=None):
+    view = {
         **row,
         "photo_ids": [str(p) for p in (row.get("photo_ids") or [])],
         "status_label": {"OPEN": "待处理", "IN_PROGRESS": "维修中", "DONE": "已完成"}[row["status"]],
         "resolution_label": RESOLUTION_LABELS.get(row["resolution"]) if row.get("resolution") else None,
     }
+    if company_wide:
+        return view
+    trimmed = {key: view.get(key) for key in POND_ORDER_FIELDS}
+    trimmed["created_by_me"] = actor is not None and str(row.get("created_by")) == str(actor)
+    return trimmed
 
 
 def _ensure_exists(tx, kind, device_id):
@@ -279,7 +291,10 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None):
         + " ORDER BY (o.status='DONE'),o.created_at DESC LIMIT 200",
         params,
     )
-    return {"items": [_order_view(r) for r in rows], "scope": "COMPANY" if company_wide else "PONDS"}
+    return {
+        "items": [_order_view(r, company_wide=company_wide, actor=tx.actor) for r in rows],
+        "scope": "COMPANY" if company_wide else "PONDS",
+    }
 
 
 def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
@@ -293,7 +308,7 @@ def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
         "unit_id": unit_id, "title": title, "detail": detail, "photo_ids": photos or None,
         "created_by": tx.actor, "updated_by": tx.actor,
     })
-    return _order_view(row)
+    return _order_view(row, company_wide=company_wide, actor=tx.actor)
 
 
 def create_order(tx, body):

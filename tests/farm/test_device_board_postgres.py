@@ -138,6 +138,9 @@ def test_pond_member_sees_and_reports_only_devices_in_own_ponds(collection_scene
     assert {i["device_id"] for i in board(c, unit_id=ub)["items"] if i["kind"] == "GATEWAY"} == {str(other)}
     created = report(c, mine, peer, detail="一直红灯")
     assert created["status"] == "OPEN" and str(created["unit_id"]) == ua and created["photo_ids"] == []
+    # M8：成员看到的报修单只有白名单字段，不含维修方内部记录
+    member_fields = set(device_board.POND_ORDER_FIELDS) | {"created_by_me"}
+    assert set(created) - {"receipt_id", "replayed"} == member_fields and created["created_by_me"] is True
     with pytest.raises(FarmError) as not_mine:
         report(c, other, peer)
     assert (not_mine.value.status, not_mine.value.code) == (403, "SCOPE_FORBIDDEN")
@@ -150,6 +153,11 @@ def test_pond_member_sees_and_reports_only_devices_in_own_ponds(collection_scene
     assert seen["scope"] == "PONDS"
     ids = {str(o["order_id"]) for o in seen["items"]}
     assert str(created["order_id"]) in ids and str(admin_order["order_id"]) not in ids
+    assert all(set(o) == member_fields for o in seen["items"])
+    for hidden in ("resolution_note", "assignee_id", "updated_by", "created_by", "updated_at", "version"):
+        assert all(hidden not in o for o in seen["items"])
+    full = c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE"))["items"]  # 设备负责人视图不变
+    assert {"resolution_note", "assignee_id", "updated_by", "version"} <= set(full[0])
     assert {str(o["order_id"]) for o in c.run(lambda tx: device_board.list_orders(tx, unit_id=ua), peer)["items"]} == {
         str(created["order_id"])
     }
