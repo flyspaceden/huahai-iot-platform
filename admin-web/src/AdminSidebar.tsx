@@ -12,13 +12,13 @@ export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 
  * 一级分组 → 二级页面 → 少数三级折叠（sub）。entries 按显示顺序列出组内全部页面（含三级），
  * sub.pages 标出哪些页面收在三级里。页面 key 与旧地址不变。
  */
-export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]>; sub?: { group: string; pages: readonly AdminPage[] }; defaultOpen?: boolean }
+export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]>; sub?: { group: string; pages: readonly AdminPage[] } }
 export const adminNavGroups: AdminNavGroup[] = [
-  { group: '首页', icon: 'home', defaultOpen: true, entries: [['overview', '运营总览']] },
-  { group: '养殖生产', icon: 'farm', defaultOpen: true, entries: [['ponds', '塘总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
-  { group: '预警', icon: 'bell', defaultOpen: true, entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
+  { group: '首页', icon: 'home', entries: [['overview', '运营总览']] },
+  { group: '养殖生产', icon: 'farm', entries: [['ponds', '塘总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
+  { group: '预警', icon: 'bell', entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
   {
-    group: '设备', icon: 'device', defaultOpen: true,
+    group: '设备', icon: 'device',
     entries: [['devices', '设备中心'], ['add-box', '加盒子'], ['add-probe', '加探头'], ['stations', '基地'],
       ['gateways', '网关'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['mqtt', 'MQTT 接入'], ['gateway-apps', '采集程序升级'], ['gateway-onboarding', '新增网关接入'], ['sensor-templates', '接入新传感器']],
     // 技术页：默认收起，按实际使用先后排；日常装设备走“加盒子”“加探头”
@@ -102,8 +102,9 @@ const compactNow = () => typeof window.matchMedia === 'function' && window.match
 function storedPinned() {
   try { return window.localStorage.getItem(pinnedKey) !== 'false' } catch { return true }
 }
-// 一级 / 三级分组的展开状态：用户点过的记在本机（同一浏览器内所有账号共用这一份偏好）
-const groupsKey = 'huahai.admin.navigation.groups.v1'
+// 一级 / 三级分组的展开状态：默认全部收起，只有当前页所在的组（含三级）自动展开（不记）；
+// 用户点过的展开 / 收起记在本机（同一浏览器内所有账号共用这一份偏好）。v2：v1 里混有旧版自动记下的展开，不再沿用。
+const groupsKey = 'huahai.admin.navigation.groups.v2'
 type OpenState = Record<string, boolean>
 function storedGroups(): OpenState {
   try {
@@ -112,9 +113,14 @@ function storedGroups(): OpenState {
   } catch { return {} }
 }
 function saveGroups(value: OpenState) {
-  try { window.localStorage.setItem(groupsKey, JSON.stringify(value)) } catch { /* 记不住只是下次按默认展开 */ }
+  try { window.localStorage.setItem(groupsKey, JSON.stringify(value)) } catch { /* 记不住只是下次按默认收起 */ }
 }
 const subKey = (group: AdminNavGroup) => `${group.group}/${group.sub?.group}`
+/** 当前页所在的一级组（页面在三级里时连同三级）。 */
+function autoKeys(page: AdminPage): ReadonlySet<string> {
+  const group = adminNavGroups.find(item => item.entries.some(([key]) => key === page))
+  return new Set(group ? [group.group, ...(group.sub?.pages.includes(page) ? [subKey(group)] : [])] : [])
+}
 
 /** 菜单角标：例如 alerts = 进行中（无人认领）的预警数；0 或未知时不显示。 */
 export type AdminNavBadges = Partial<Record<AdminPage, number | null>>
@@ -185,20 +191,16 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   useEffect(() => { if (expanded) setFlyout(null) }, [expanded])
   const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, companyAccess && (farmSidePages.includes(key) || key === 'permissions') ? companyAccess : access)) })).filter(group => group.entries.length) : []
   const current = groups.find(group => group.entries.some(([key]) => key === page))
-  // 当前页所在分组（含三级）展开并记住；其余按用户记过的，否则按默认
-  useEffect(() => {
-    const group = adminNavGroups.find(item => item.entries.some(([key]) => key === page))
-    if (!group) return
-    setOpened(prior => {
-      const next = { ...prior, [group.group]: true, ...(group.sub?.pages.includes(page) ? { [subKey(group)]: true } : {}) }
-      if (Object.keys(next).every(key => prior[key] === next[key])) return prior
-      saveGroups(next)
-      return next
-    })
-  }, [page])
-  const isOpen = (group: AdminNavGroup) => opened[group.group] ?? Boolean(group.defaultOpen)
-  const subOpen = (group: AdminNavGroup) => opened[subKey(group)] ?? false
-  const setOpen = (key: string, value: boolean) => setOpened(prior => { const next = { ...prior, [key]: value }; saveGroups(next); return next })
+  // 当前页所在分组（含三级）自动展开，不写进本机记录；换页时换成新页所在的组。用户点标题后以用户的为准。
+  const [auto, setAuto] = useState<ReadonlySet<string>>(() => autoKeys(page))
+  useEffect(() => { setAuto(autoKeys(page)) }, [page])
+  const openKey = (key: string) => auto.has(key) || (opened[key] ?? false)
+  const isOpen = (group: AdminNavGroup) => openKey(group.group)
+  const subOpen = (group: AdminNavGroup) => openKey(subKey(group))
+  const setOpen = (key: string, value: boolean) => {
+    setAuto(prior => { if (!prior.has(key)) return prior; const next = new Set(prior); next.delete(key); return next })
+    setOpened(prior => { const next = { ...prior, [key]: value }; saveGroups(next); return next })
+  }
   const badgeSum = (pages: ReadonlyArray<[AdminPage, string]>) => pages.reduce((sum, [key]) => sum + (badges?.[key] ?? 0), 0)
 
   const openFlyout = (name: string, focusFirst = false) => {

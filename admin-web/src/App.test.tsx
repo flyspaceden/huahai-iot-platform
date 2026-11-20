@@ -58,7 +58,8 @@ describe('管理后台演示', () => {
   it('水体传感器使用 v2.1 的 412xx 指标编码', async () => {
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '运维工具' }))
+    openTools()
+    openTools()
     fireEvent.click(screen.getByRole('button', { name: '传感器' }))
     fireEvent.click(await screen.findByRole('tab', { name: '旧版档案' }))
     expect(await screen.findByText('41206 · mg/L')).toBeInTheDocument()

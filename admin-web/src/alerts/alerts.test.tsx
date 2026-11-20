@@ -387,7 +387,10 @@ it('test send too frequent shows the server message', async () => {
 
 it('sidebar shows alerts badge', () => {
   const select = vi.fn()
+  window.localStorage.removeItem('huahai.admin.navigation.groups.v2')
   render(<AdminSidebar page="overview" onSelect={select} badges={{ alerts: 3 }} />)
+  // 分组默认收起：角标先上浮在“预警”组标题上，展开后显示在页面上
+  fireEvent.click(screen.getByRole('button', { name: '预警（3 条进行中）' }))
   const entry = screen.getByRole('button', { name: '预警列表（3 条进行中）' })
   expect(within(entry).getByText('3')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '提醒设置' })).toBeInTheDocument()
@@ -400,7 +403,9 @@ it('sidebar shows alerts badge', () => {
 })
 
 it('sidebar hides the badge when nothing is open', () => {
+  window.localStorage.removeItem('huahai.admin.navigation.groups.v2')
   render(<AdminSidebar page="overview" onSelect={vi.fn()} badges={{ alerts: 0 }} />)
+  fireEvent.click(screen.getByRole('button', { name: '预警' }))
   expect(screen.getByRole('button', { name: '预警列表' })).toBeInTheDocument()
 })
 

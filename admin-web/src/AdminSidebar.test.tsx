@@ -7,7 +7,7 @@ import { focusables } from './design/overlay'
 import type { FunctionAccess } from './functionPermissions'
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
-const groupsKey = 'huahai.admin.navigation.groups.v1'
+const groupsKey = 'huahai.admin.navigation.groups.v2'
 const clear = () => { window.localStorage.removeItem(pinnedKey); window.localStorage.removeItem(groupsKey) }
 beforeEach(clear)
 afterEach(() => { vi.restoreAllMocks(); clear() })
@@ -30,10 +30,13 @@ describe('结构与默认展开', () => {
     expect(adminNavGroups.find(g => g.group === '人员与公司')!.sub).toEqual({ group: '高级', pages: ['permissions', 'identity'] })
   })
 
-  it('默认展开 首页/养殖生产/预警/设备，其余收起；三级默认收起', () => {
+  it('默认只显示一级分组、全部收起，只有当前页所在的组展开；三级默认收起', () => {
     render(<AdminSidebar page="overview" stationId="base-1" />)
-    for (const name of ['首页', '养殖生产', '预警', '设备']) expect(head(name)).toHaveAttribute('aria-expanded', 'true')
-    for (const name of ['审核', '数据', '人员与公司', '系统']) expect(head(name)).toHaveAttribute('aria-expanded', 'false')
+    expect(head('首页')).toHaveAttribute('aria-expanded', 'true')
+    for (const name of ORDER.slice(1)) expect(head(name)).toHaveAttribute('aria-expanded', 'false')
+    expect(within(nav()).queryByRole('link', { name: '加探头' })).not.toBeInTheDocument()
+    expect(window.localStorage.getItem(groupsKey)).toBeNull()
+    fireEvent.click(head('设备'))
     expect(within(nav()).getByRole('link', { name: '加探头' })).toHaveAttribute('href', '/?station_id=base-1&workspace=add-probe')
     expect(head('运维工具')).toHaveAttribute('aria-expanded', 'false')
     expect(within(nav()).queryByRole('link', { name: '传感器采集配置' })).not.toBeInTheDocument()
@@ -65,29 +68,41 @@ describe('折叠与记住', () => {
   it('点一级 / 三级标题折叠展开并记在本机，重新打开按记住的显示', () => {
     const view = render(<AdminSidebar page="overview" />)
     fireEvent.click(head('养殖生产'))
+    expect(within(nav()).getByRole('link', { name: '塘总览' })).toBeInTheDocument()
+    fireEvent.click(head('养殖生产'))
     expect(head('养殖生产')).toHaveAttribute('aria-expanded', 'false')
     expect(within(nav()).queryByRole('link', { name: '塘总览' })).not.toBeInTheDocument()
+    fireEvent.click(head('首页'))
+    expect(head('首页')).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(head('系统'))
+    fireEvent.click(head('设备'))
     fireEvent.click(head('运维工具'))
-    expect(JSON.parse(window.localStorage.getItem(groupsKey)!)).toMatchObject({ 养殖生产: false, 系统: true, '设备/运维工具': true })
+    expect(JSON.parse(window.localStorage.getItem(groupsKey)!)).toEqual({ 养殖生产: false, 首页: false, 系统: true, 设备: true, '设备/运维工具': true })
     view.unmount()
     render(<AdminSidebar page="overview" />)
+    // 当前页所在的组仍自动展开；用户点开的组按记住的显示
+    expect(head('首页')).toHaveAttribute('aria-expanded', 'true')
     expect(head('养殖生产')).toHaveAttribute('aria-expanded', 'false')
     expect(head('系统')).toHaveAttribute('aria-expanded', 'true')
     expect(head('运维工具')).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('换到另一组里的页面时那一组自动展开并记住', () => {
+  it('换到另一组里的页面时那一组自动展开、原来自动展开的组收起；自动展开不写进本机记录', () => {
     const view = render(<AdminSidebar page="overview" onSelect={vi.fn()} />)
     view.rerender(<AdminSidebar page="telemetry" onSelect={vi.fn()} />)
     expect(head('数据')).toHaveAttribute('aria-expanded', 'true')
-    expect(JSON.parse(window.localStorage.getItem(groupsKey)!).数据).toBe(true)
+    expect(head('首页')).toHaveAttribute('aria-expanded', 'false')
+    expect(window.localStorage.getItem(groupsKey)).toBeNull()
+    view.rerender(<AdminSidebar page="sensor-config" onSelect={vi.fn()} />)
+    expect(head('设备')).toHaveAttribute('aria-expanded', 'true')
+    expect(head('运维工具')).toHaveAttribute('aria-expanded', 'true')
+    expect(head('数据')).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('本机存储不可用时照常折叠，不碰其他本机资料；损坏的记录按默认显示', () => {
     window.localStorage.setItem('其他业务草稿', '保留')
     window.localStorage.setItem(groupsKey, '{坏')
-    render(<AdminSidebar page="overview" />)
+    render(<AdminSidebar page="alerts" />)
     expect(head('预警')).toHaveAttribute('aria-expanded', 'true')
     const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
     fireEvent.click(head('预警'))
@@ -101,11 +116,10 @@ describe('折叠与记住', () => {
 describe('红点上浮与权限隐藏', () => {
   it('分组收起时组内角标数上浮到组标题；展开时显示在页面上', () => {
     render(<AdminSidebar page="overview" badges={{ alerts: 3 }} onSelect={vi.fn()} />)
-    expect(within(nav()).getByRole('button', { name: '预警列表（3 条进行中）' })).toHaveTextContent('3')
-    fireEvent.click(head('预警'))
     expect(head('预警')).toHaveAccessibleName('预警（3 条进行中）')
     expect(head('预警').querySelector('.admin-nav-dot')).not.toBeNull()
     fireEvent.click(head('预警'))
+    expect(within(nav()).getByRole('button', { name: '预警列表（3 条进行中）' })).toHaveTextContent('3')
     expect(head('预警').querySelector('.admin-nav-dot')).toBeNull()
   })
 
@@ -118,6 +132,7 @@ describe('红点上浮与权限隐藏', () => {
     expect(titles).not.toContain('系统')
     expect(titles).not.toContain('审核')
     expect(within(nav()).getByRole('link', { name: '运营总览' })).toBeInTheDocument()
+    fireEvent.click(head('设备'))
     fireEvent.click(head('运维工具'))
     expect(within(nav()).getByRole('link', { name: '新增网关接入' })).toBeInTheDocument()
     expect(within(nav()).queryByRole('link', { name: '网关' })).not.toBeInTheDocument()
@@ -265,6 +280,7 @@ it('手机抽屉：菜单按钮打开完整分层菜单，选中页面、Esc 或
   act(() => inside[inside.length - 1].focus())
   fireEvent.keyDown(inside[inside.length - 1], { key: 'Tab' })
   expect(inside[0]).toHaveFocus()
+  fireEvent.click(head('设备'))
   fireEvent.click(head('运维工具'))
   fireEvent.click(screen.getByRole('button', { name: '传感器' }))
   expect(select).toHaveBeenCalledWith('sensors')
