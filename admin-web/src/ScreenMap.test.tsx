@@ -98,6 +98,7 @@ it('放大或拖动地图后信息卡收成小标签，点开可再看，回到�
   await screen.findByRole('button', { name: '放大地图' })
   const map = container.querySelector('.screen-map')!
   expect(map).toHaveAttribute('data-card', 'default')
+  const { readFileSync } = await import('node:fs')
   fireEvent.click(screen.getByRole('button', { name: '放大地图' }))
   expect(map).toHaveAttribute('data-card', 'collapsed')
   fireEvent.click(screen.getByRole('button', { name: '展开基地信息：甲基地' }))
@@ -106,7 +107,16 @@ it('放大或拖动地图后信息卡收成小标签，点开可再看，回到�
   expect(map).toHaveAttribute('data-card', 'collapsed')
   fireEvent.click(screen.getByRole('button', { name: '重置地图缩放' }))
   expect(map).toHaveAttribute('data-card', 'default')
+  // 全国视图下（矮屏由 CSS 显示为小标签）点小标签也能展开，再收起后保持收起，直到回到全国视图
+  fireEvent.click(screen.getByRole('button', { name: '展开基地信息：甲基地' }))
+  expect(map).toHaveAttribute('data-card', 'open')
+  fireEvent.click(screen.getByRole('button', { name: '收起信息卡' }))
+  expect(map).toHaveAttribute('data-card', 'collapsed')
+  // 矮屏（≥1101 宽、≤850 高）全国视图下信息卡以小标签开始
+  const viewportCss = readFileSync('src/command-viewport.css', 'utf8')
+  const shortTier = viewportCss.slice(viewportCss.lastIndexOf('@media(min-width:1101px) and (max-height:850px)'))
+  expect(shortTier).toContain('.screen-map[data-card=default] .screen-map-detail{display:none}')
+  expect(shortTier).toContain('.screen-map[data-card=default] .screen-map-detail-chip{display:inline-flex}')
   // 收起只在大屏叠放信息卡时生效；其他地图版面默认不显示标签和“收起”按钮
-  const { readFileSync } = await import('node:fs')
   expect(readFileSync('src/screens.css', 'utf8')).toContain('.screen-map-detail-chip,.screen-map-detail-collapse{display:none}')
 })

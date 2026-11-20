@@ -86,7 +86,8 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
   const [cardOpen, setCardOpen] = useState<boolean | null>(null)
   const cardId = useId()
   useEffect(() => setCardOpen(null), [viewport.isDefault])
-  const cardState = viewport.isDefault ? 'default' : (cardOpen ?? false) ? 'open' : 'collapsed'
+  // default：跟随版面（全国视图展开；矮屏大屏由 CSS 显示为小标签）；open/collapsed：用户点过，或放大拖动后自动收起
+  const cardState = cardOpen === true ? 'open' : cardOpen === false || !viewport.isDefault ? 'collapsed' : 'default'
   useEffect(() => {
     const controller = new AbortController()
     void fetch(mapAssetUrl, { signal: controller.signal }).then(async response => {
