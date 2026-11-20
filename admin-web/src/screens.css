@@ -178,12 +178,16 @@
 .screen-map-list-row>a{border:1px solid var(--sc-line-strong);border-radius:var(--r-6);background:var(--sc-raised);color:var(--sc-accent-strong)}
 .screen-map-list-row>span{color:var(--sc-muted)}
 .screen-map-list small{color:var(--sc-muted);font-size:var(--fs-12)}
+/* 信息卡收起标签与“收起信息卡”按钮只在大屏地图叠放信息卡时出现（command-viewport.css），其他地图版面不显示 */
+.screen-map-detail-chip,.screen-map-detail-collapse{display:none}
 .screen-map-detail .screen-map-note{margin-top:auto;padding-top:var(--sp-8);border-top:1px solid var(--sc-line);font-size:var(--fs-12)}
 .screen-map--base{grid-template-columns:minmax(0,1.5fr) minmax(180px,1fr);height:auto;min-height:230px}
 .screen-map--base .screen-map-stage,.screen-map--base .screen-map-stage svg{min-height:230px}
 /* 基地信息卡内容少时上下居中；内容超出卡片高度时不能用 justify-content:center（顶部“查看基地遥感”和底部来源说明会被裁掉且滚不到），改用首尾自动外边距：放得下时居中，放不下时从顶部开始、可滚动 */
 .screen-map--base .screen-map-detail>:first-child{margin-top:auto}
 .screen-map--base .screen-map-detail>:last-child{margin-bottom:auto}
+/* 末尾的“收起信息卡”按钮平时不显示，居中仍以它前面的最后一项为准 */
+.screen-map--base .screen-map-detail>:has(+ .screen-map-detail-collapse:last-child){margin-bottom:auto}
 .screen-map--base .screen-map-detail h3{font-size:var(--fs-16)}
 .screen-map--base .screen-map-scope strong{font-size:var(--fs-16)}
 .screen-map--base .screen-map-note{margin-top:0!important}

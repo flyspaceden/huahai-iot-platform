@@ -31,6 +31,12 @@
 /* 基地信息卡浮在地图右上角；地图内容让出卡片宽度和底部说明行，默认视图下点位、南海诸岛不会落在卡片或说明文字底下 */
 .screens-shell .command-single-viewport .screen-map-stage svg{width:100%;padding-right:calc(var(--command-map-card) + var(--sp-16));padding-bottom:var(--sp-24)}
 .screens-shell .command-single-viewport .screen-map-detail{width:var(--command-map-card);min-width:0;max-height:calc(100% - 20px);overflow:auto;background:color-mix(in srgb,var(--pc-raised) 94%,transparent)}
+/* 放大或拖动地图后信息卡收成右上角小标签（点开再看，“收起信息卡”再收），不再压住放大后的点位；回到全国视图自动展开 */
+.screens-shell .command-single-viewport .screen-map[data-card=collapsed] .screen-map-detail{display:none}
+.screens-shell .command-single-viewport .screen-map[data-card=collapsed] .screen-map-detail-chip{position:absolute;z-index:1;top:10px;right:10px;display:inline-flex;align-items:center;gap:var(--sp-8);max-width:min(320px,calc(100% - 24px));min-height:32px;padding:var(--sp-4) var(--sp-12);border:1px solid var(--pc-line);border-radius:999px;background:color-mix(in srgb,var(--pc-raised) 94%,transparent);color:var(--pc-ink);font-size:var(--fs-13)}
+.screens-shell .command-single-viewport .screen-map-detail-chip>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.screens-shell .command-single-viewport .screen-map-detail-chip>small{flex:none;color:var(--pc-green);font-size:var(--fs-12)}
+.screens-shell .command-single-viewport .screen-map[data-card=open] .screen-map-detail-collapse{display:inline-flex;align-self:flex-end;padding:var(--sp-4) var(--sp-12);font-size:var(--fs-12)}
 /* 单基地地图卡：一屏高度有限，行距收紧一些，常见窗口（1366×768 起）不用滚动就能看全；再矮时卡片内滚动，首行不被裁掉 */
 .screens-shell .command-single-viewport .screen-map--base .screen-map-detail{gap:var(--sp-4);padding:var(--sp-12)}
 .screens-shell .command-single-viewport .screen-map--base .screen-map-detail h3{margin-top:var(--sp-4);line-height:var(--lh-tight)}
@@ -180,4 +186,7 @@
 @media(max-width:1100px){
   /* 堆叠时预警栏高度随内容，不裁剪：本塘按固定条数显示，其余收进“还有 N 条” */
   .screens-shell .command-single-viewport .command-alert-items,.screens-shell .command-single-viewport .command-alert-items>.command-alert-main{overflow:visible;flex:none}
+  /* 堆叠时信息卡在地图下方，不压点位，始终展开 */
+  .screens-shell .command-single-viewport .screen-map[data-card=collapsed] .screen-map-detail{display:flex}
+  .screens-shell .command-single-viewport .screen-map[data-card] .screen-map-detail-chip,.screens-shell .command-single-viewport .screen-map[data-card] .screen-map-detail-collapse{display:none}
 }

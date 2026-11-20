@@ -90,3 +90,23 @@ it('单基地地图卡不重复“未登记坐标”计数说明，卡片内容�
   expect(css).not.toMatch(/\.screen-map--base \.screen-map-detail\{justify-content:center\}/)
   expect(css).toContain('.screen-map--base .screen-map-detail>:first-child{margin-top:auto}')
 })
+
+it('放大或拖动地图后信息卡收成小标签，点开可再看，回到全国视图自动展开', async () => {
+  const features = Array.from({ length: 34 }, (_, index) => ({ properties: { name: index ? `地区-${index}` : '广东省' }, geometry: { type: 'Polygon', coordinates: [[[110, 20], [116, 20], [116, 25], [110, 25], [110, 20]]] } }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ features }) }))
+  const { container } = render(<ScreenMap scope="platform" stations={[{ station_id: 'a', station_name: '甲基地', province: '广东省', latitude: 22.1, longitude: 113.2 }]} />)
+  await screen.findByRole('button', { name: '放大地图' })
+  const map = container.querySelector('.screen-map')!
+  expect(map).toHaveAttribute('data-card', 'default')
+  fireEvent.click(screen.getByRole('button', { name: '放大地图' }))
+  expect(map).toHaveAttribute('data-card', 'collapsed')
+  fireEvent.click(screen.getByRole('button', { name: '展开基地信息：甲基地' }))
+  expect(map).toHaveAttribute('data-card', 'open')
+  fireEvent.click(screen.getByRole('button', { name: '收起信息卡' }))
+  expect(map).toHaveAttribute('data-card', 'collapsed')
+  fireEvent.click(screen.getByRole('button', { name: '重置地图缩放' }))
+  expect(map).toHaveAttribute('data-card', 'default')
+  // 收起只在大屏叠放信息卡时生效；其他地图版面默认不显示标签和“收起”按钮
+  const { readFileSync } = await import('node:fs')
+  expect(readFileSync('src/screens.css', 'utf8')).toContain('.screen-map-detail-chip,.screen-map-detail-collapse{display:none}')
+})

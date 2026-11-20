@@ -1,5 +1,5 @@
 import { uiError } from './uiError'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import mapAssetUrl from './assets/china-provinces.geojson?url'
 import { clusterMapPoints, useMapViewport } from './MapViewport'
 import './remote-sensing.css'
@@ -82,6 +82,11 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
   const [pickedIds, setPickedIds] = useState<string[]>([])
   const [internalId, setInternalId] = useState(stations[0]?.station_id ?? '')
   const selectedId = selectedStationId ?? internalId
+  // 信息卡：全国视图展开；放大或拖动后自动收成右上角小标签（点开可再看），回到全国视图恢复展开
+  const [cardOpen, setCardOpen] = useState<boolean | null>(null)
+  const cardId = useId()
+  useEffect(() => setCardOpen(null), [viewport.isDefault])
+  const cardState = viewport.isDefault ? 'default' : (cardOpen ?? false) ? 'open' : 'collapsed'
   useEffect(() => {
     const controller = new AbortController()
     void fetch(mapAssetUrl, { signal: controller.signal }).then(async response => {
@@ -106,7 +111,7 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
   const picked = stations.filter(station => pickedIds.includes(station.station_id))
   const unlocated = stations.filter(station => !hasCoordinates(station)).length
   const title = scope === 'platform' ? '当前页 · 全国授权基地' : scope === 'company' ? '当前页 · 本公司授权基地' : '本基地位置'
-  return <div className={`screen-map screen-map--${scope}`}>
+  return <div className={`screen-map screen-map--${scope}`} data-card={cardState}>
     <div className="screen-map-stage">
       {error ? <p role="status">{error}，右侧基地列表仍可使用。</p> : !map ? <p role="status">正在加载地图…</p> :
         <svg ref={viewport.svg} className="rs-national-map" viewBox={viewport.viewBox} {...viewport.pointerEvents} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${title}行政区划地图；仅标记有档案坐标的授权基地`}>
@@ -133,13 +138,15 @@ export default function ScreenMap({ stations, scope, selectedStationId, onSelect
       {map&&<div className="screen-map-zoom-controls" aria-label="地图缩放"><button type="button" disabled={viewport.zoom<=1} onClick={()=>viewport.zoomBy(.7)} aria-label="缩小地图">−</button><button type="button" disabled={viewport.zoom>=256} onClick={()=>viewport.zoomBy(1.4)} aria-label="放大地图">＋</button><button type="button" disabled={viewport.isDefault} onClick={()=>{viewport.reset();setPickedIds([])}} aria-label="重置地图缩放">返回全国</button></div>}
       <div className="screen-map-caption">{selected ? `当前：${selected.station_name} · 黄色${hasCoordinates(selected) ? '点位' : '省份'}高亮` : '请选择基地'}</div>
     </div>
-    <div className="screen-map-detail">
+    <button type="button" className="screen-map-detail-chip" aria-expanded={false} aria-controls={cardId} aria-label={`展开基地信息：${selected?.station_name ?? '暂无授权基地'}`} title={selected?.station_name} onClick={() => setCardOpen(true)}><span>{selected?.station_name ?? '基地信息'}</span><small aria-hidden="true">展开</small></button>
+    <div className="screen-map-detail" id={cardId}>
       <p className="screen-map-scope">{title} <strong>{stations.length}</strong></p>
       {selected && onOpenRemote && <button className="rs-open-remote" type="button" onClick={() => onOpenRemote(selected.station_id)}>查看基地遥感</button>}
       {selected ? <><h3>{selected.station_name}</h3><p>{[selected.province, selected.city].filter(Boolean).join(' · ') || '地区未登记'}</p><p>{truthText(selected.data_truth)}</p><p>{hasCoordinates(selected) ? '有档案坐标，尚未核实是否为基地精确位置' : '仅显示行政区域，基地坐标未登记'}</p>{selected.slug && selected.published_revision_id && scope !== 'base' && <a href={`/screens/base/${encodeURIComponent(selected.slug)}`}>打开基地大屏 →</a>}</> : <p>暂无授权基地</p>}
       {scope !== 'base' && <div className="screen-map-list" aria-label="地图基地列表">{stations.map(station => <button key={station.station_id} type="button" aria-pressed={station.station_id === selected?.station_id} onClick={() => select(station.station_id)}>{station.station_name}<small>{[station.province, station.city].filter(Boolean).join(' · ') || '地区未登记'}{!hasCoordinates(station) && ' · 待定位'}</small></button>)}</div>}
       {/* 单基地大屏上一行“仅显示行政区域，基地坐标未登记”已说明，不再重复一条计数说明（卡片高度有限） */}
       {unlocated > 0 && scope !== 'base' && <p className="screen-map-note">{unlocated} 个基地未登记坐标，未在地图上放置点位。</p>}
+      <button type="button" className="screen-map-detail-collapse" aria-expanded={true} aria-controls={cardId} onClick={() => setCardOpen(false)}>收起信息卡</button>
     </div>
   </div>
 }
