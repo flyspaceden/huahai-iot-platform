@@ -6,6 +6,14 @@ import { resetCompanyNames } from './companyContext'
 import { resetPondProbe } from './stationScope'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
+// 侧栏分组默认收起（只展开当前页所在的组）：点菜单前先展开全部分组（含三级）
+const navButton = (name: string) => {
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  for (let pass = 0; pass < 2; pass += 1) for (const head of [...nav.querySelectorAll<HTMLElement>('.admin-nav-group-head[aria-expanded="false"], .admin-nav-sub-head[aria-expanded="false"]')]) fireEvent.click(head)
+  return within(nav).getByRole('button', { name })
+}
+
+
 const { adminApi } = vi.hoisted(() => ({
   adminApi: {
     mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
@@ -85,7 +93,7 @@ it('平台管理员 SPA 内切页：新页面数据还在读时顶栏沿用上�
   let finish!: (value: AdminSnapshot) => void
   adminApi.getSnapshot.mockImplementation(() => new Promise(resolve => { finish = resolve }))
   seen = []; watch()
-  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '运营总览' }))
+  fireEvent.click(navButton('运营总览'))
   await screen.findByRole('heading', { name: '已登录，正在更新管理数据' })
   expect(topbar()).toHaveTextContent('乙渔业公司')
   await act(async () => finish(snapshot()))
@@ -103,7 +111,7 @@ it('公司级页面在外壳层按合并权限放行：当前基地所属公司�
   render(<App />)
   // 当前基地属于甲公司（只看大屏）：基地级页面无权限，但预警入口按合并权限显示
   expect(await screen.findByText('当前账号无权查看此模块。')).toBeInTheDocument()
-  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' }))
+  fireEvent.click(navButton('预警列表'))
   expect(await screen.findByRole('heading', { name: '预警列表' })).toBeInTheDocument()
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
 })
@@ -116,7 +124,7 @@ it('默认基地算一次并写回地址栏：落地总览选“第一个有设�
   expect(adminApi.getSnapshot).toHaveBeenCalledWith(expect.objectContaining({ stationDetails: 'management' }))
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB))
   expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
-  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '检测档案' }))
+  fireEvent.click(navButton('检测档案'))
   await screen.findByRole('heading', { name: '检测档案' })
   expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sB)
   expect(screen.getByLabelText('当前基地')).toHaveValue(sB.slice(-4))
@@ -142,7 +150,7 @@ describe('默认基地与地址栏 station_id（N2）', () => {
     expect(adminApi.getSnapshot).toHaveBeenCalledWith(expect.objectContaining({ stationDetails: 'management' }))
     expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sM)
     // 切到网关以外的基地页再回来，仍是维护中基地
-    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '检测档案' }))
+    fireEvent.click(navButton('检测档案'))
     await screen.findByRole('heading', { name: '检测档案' })
     expect(screen.getByLabelText('当前基地')).toHaveValue(sM.slice(-4))
     expect(new URLSearchParams(window.location.search).get('station_id')).toBe(sM)
@@ -220,7 +228,7 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
     expect(screen.getByLabelText('当前基地')).toHaveValue(sP.slice(-4))
     const probes = () => adminApi.read.mock.calls.filter(([path]) => String(path).startsWith('/ponds?')).length
     expect(probes()).toBe(2)
-    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '检测档案' }))
+    fireEvent.click(navButton('检测档案'))
     await screen.findByRole('heading', { name: '检测档案' })
     expect(screen.getByLabelText('当前基地')).toHaveValue(sP.slice(-4))
     expect(probes()).toBe(2)

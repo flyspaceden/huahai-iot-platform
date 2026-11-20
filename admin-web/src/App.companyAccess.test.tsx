@@ -6,6 +6,14 @@ import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
+// 侧栏分组默认收起（只展开当前页所在的组）：点菜单前先展开全部分组（含三级）
+const navButton = (name: string) => {
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  for (let pass = 0; pass < 2; pass += 1) for (const head of [...nav.querySelectorAll<HTMLElement>('.admin-nav-group-head[aria-expanded="false"], .admin-nav-sub-head[aria-expanded="false"]')]) fireEvent.click(head)
+  return within(nav).getByRole('button', { name })
+}
+
+
 const { adminApi } = vi.hoisted(() => ({
   adminApi: {
     mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
@@ -52,7 +60,7 @@ async function switchBackAndForth() {
   expect(within(section).getByLabelText('公司')).toHaveValue(orgY)
   expect(screen.queryByText('当前账号没有此功能的查看权限，请从导航选择已授权功能。')).not.toBeInTheDocument()
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
-  expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' })).toBeInTheDocument()
+  expect(navButton('预警列表')).toBeInTheDocument()
   // 切回甲公司
   fireEvent.change(within(section).getByLabelText('公司'), { target: { value: orgX } })
   expect(await within(section).findByText('没有进行中的预警')).toBeInTheDocument()
@@ -69,7 +77,7 @@ it('SPA 内进入预警列表：行为与直达一致，选中没有权限的公
   window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sX}&company_id=${orgX}`)
   render(<App />)
   await screen.findByRole('heading', { name: '检测档案' })
-  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '预警列表' }))
+  fireEvent.click(navButton('预警列表'))
   await switchBackAndForth()
 })
 
@@ -78,7 +86,7 @@ async function stationsFilterUsable() {
   // 乙公司没有基地查看权限：提示在页面里，筛选与“查看全部授权基地”仍可用，侧栏入口还在
   expect(await screen.findByText(/你在“乙渔业”没有查看基地的权限/)).toBeInTheDocument()
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
-  expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '基地' })).toBeInTheDocument()
+  expect(navButton('基地')).toBeInTheDocument()
   const body = () => document.querySelector('main table tbody')
   expect(body()).not.toHaveTextContent('甲基地')
   fireEvent.click(screen.getByRole('button', { name: '查看全部授权基地' }))
@@ -97,6 +105,6 @@ it('从公司级页面带着 company_id 切到 基地：与直达一致，可清
   window.history.replaceState(null, '', `/?workspace=alerts&company_id=${orgY}`)
   render(<App />)
   await screen.findByRole('heading', { level: 1, name: '预警列表' })
-  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '基地' }))
+  fireEvent.click(navButton('基地'))
   await stationsFilterUsable()
 })
