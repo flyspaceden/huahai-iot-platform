@@ -55,6 +55,7 @@ class FarmService:
         phone_binding=None,
         alert_channels=None,
         load_alert_channels_from_environment=True,
+        oa_binding=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -106,6 +107,12 @@ class FarmService:
                 else channels.build_channels(self, environment=load_alert_channels_from_environment)
             )
         self.alert_channels = alert_channels
+        if oa_binding is None:
+            from .oa_binding import OaBinding
+
+            # 服务号绑定默认关闭：WECHAT_OA_ENABLED + WECHAT_OA_APP_ID/SECRET 齐了才开；本机演练不读环境。
+            oa_binding = OaBinding.disabled() if local_test_mode else OaBinding.from_environment()
+        self.oa_binding = oa_binding
 
     def context(self, request, organization_id=None, write=False):
         auth = request.headers.get("authorization", "")

@@ -389,7 +389,10 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND tgfoid=to_regprocedure('farm.invalidate_quality_alerts()'))=2 "
             "AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('farm.alert_logs') "
             "AND tgname='alert_logs_append_only' AND NOT tgisinternal AND tgenabled IN('O','A') "
-            "AND tgfoid=to_regprocedure('farm.alert_logs_append_only()')),false)"
+            "AND tgfoid=to_regprocedure('farm.alert_logs_append_only()')) "
+            # 007：服务号绑定行的 AppID / 关注状态列
+            "AND (SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('farm.alert_channel_bindings') "
+            "AND attname IN('appid','subscribed','checked_at') AND NOT attisdropped)=3,false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_ALERT_REPORT_TRIGGER_CONTRACT_REQUIRED")
         if acceptance == "true" and connection.execute(

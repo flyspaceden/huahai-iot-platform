@@ -292,10 +292,11 @@ class OfficialAccountChannel:
         return self._token.get()
 
     def _binding(self, tx, user_id):
+        # 绑定页写入的行带 AppID（迁移 007）：只用本服务号下的 openid；没记 AppID 的旧行照用。
         return tx.one(
             "SELECT external_id FROM farm.alert_channel_bindings WHERE organization_id=%s AND user_id=%s "
-            "AND channel='WECHAT_OA'",
-            (tx.org, user_id),
+            "AND channel='WECHAT_OA' AND (appid IS NULL OR appid=%s)",
+            (tx.org, user_id, self.appid),
         )
 
     def available(self, tx, user_id, *, now=None):
@@ -354,6 +355,13 @@ class OfficialAccountChannel:
         return {"provider_message_id": str(result.get("msgid", ""))[:200] or None}
 
     def release(self, tx, target, error):
+        if error.code == "WECHAT_43004":
+            # 用户取消关注：记下来，“我的 / 通知方式”据此提示先关注服务号（在收件人本人事务里）
+            tx.execute(
+                "UPDATE farm.alert_channel_bindings SET subscribed=false,checked_at=clock_timestamp()"
+                " WHERE organization_id=%s AND user_id=%s AND channel='WECHAT_OA' AND external_id=%s",
+                (tx.org, tx.actor, target["openid"]),
+            )
         return None
 
 

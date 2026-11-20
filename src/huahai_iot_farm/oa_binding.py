@@ -1,0 +1,372 @@
+"""服务号绑定：把一个人在服务号下的 openid 记到 farm.alert_channel_bindings（WECHAT_OA），预警才能发服务号模板消息。
+
+默认关闭。开关与凭据只来自服务器环境（0600 env 文件）：
+- WECHAT_OA_ENABLED（默认 false；true/1/yes/on 为开）
+- WECHAT_OA_APP_ID / WECHAT_OA_APP_SECRET（服务号 AppID 与 AppSecret；缺一个即视为未开通）
+- 可选 WECHAT_OA_PUBLIC_ORIGIN（例如 https://iot.example.com）：绑定页 / 回调的对外地址；不配时取请求的 Host，固定 https。
+AppID 须与发送预警用的服务号（HUAI_FARM_ALERT_OA_FILE 的 appid）是同一个，openid 按 AppID 区分。
+
+流程：小程序登录用户在某家公司下 POST .../organizations/{org}/me/alert-channels/wechat-oa/bind-token，
+拿到一次性绑定页地址（令牌 HMAC 签名、5 分钟、只能用一次、绑定到本人与这家公司）→
+小程序 web-view 打开 GET /oa/bind?token= → 302 到微信网页授权（snsapi_base，state=令牌）→ 微信回调
+GET /oa/callback?code=&state= → 用服务号凭据换 openid，查关注状态（查不到记空），写本人在这家公司的绑定行，显示结果页。
+令牌是否用过记在 farm.command_receipts（个人范围，不可改），第二次使用一律按“已过期”处理。
+绑定按公司（与 alert_channel_bindings 的行级隔离一致）：同一个人在两家公司要各绑一次（v1 约定）。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import html
+import logging
+import os
+import re
+import secrets
+import time
+from datetime import UTC, datetime
+from urllib.parse import urlencode
+from uuid import UUID
+
+from .models import Command
+from .repository import fail
+
+log = logging.getLogger(__name__)
+
+TOKEN_TTL_SECONDS = 300
+CHANNEL = "WECHAT_OA"
+ROUTE = "oa-bind"
+_KEY_LABEL = b"huahai-farm-oa-bind-token-v1"
+_TRUE = {"1", "true", "yes", "on"}
+
+
+class OaTokenError(Exception):
+    """令牌无效 / 过期 / 已用过：结果页一律显示“链接已过期”。"""
+
+
+class OaExchangeError(Exception):
+    """微信换 openid 失败。"""
+
+
+class _Use(Command):
+    """令牌只能用一次：以令牌派生的命令编号写一条个人范围的命令回执。"""
+
+
+def _b64(raw):
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _unb64(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _valid_secret(value):
+    return isinstance(value, str) and 0 < len(value) <= 256 and value.isascii() and value.isprintable()
+
+
+class OaBinding:
+    def __init__(
+        self,
+        *,
+        enabled=False,
+        app_id=None,
+        app_secret=None,
+        public_origin=None,
+        get_json=None,
+        post_json=None,
+        clock=time.time,
+    ):
+        valid = (
+            isinstance(app_id, str)
+            and re.fullmatch(r"wx[0-9a-f]{16}", app_id) is not None
+            and _valid_secret(app_secret)
+        )
+        if enabled and not valid:
+            log.warning("服务号绑定已开启但 AppID / AppSecret 缺失或格式不对，按未开通处理")
+        self.enabled = bool(enabled and valid)
+        self.app_id = app_id if self.enabled else None
+        self._secret = app_secret if self.enabled else None
+        origin = (public_origin or "").strip().rstrip("/")
+        if origin and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?", origin):
+            log.warning("WECHAT_OA_PUBLIC_ORIGIN 必须是 https://主机名，已忽略")
+            origin = ""
+        self.public_origin = origin or None
+        self._clock = clock
+        self._key = (
+            hmac.new(self._secret.encode(), _KEY_LABEL, hashlib.sha256).digest() if self.enabled else None
+        )
+        if get_json is None:
+            from .wechat_auth import _request_json
+
+            get_json = _request_json
+        if post_json is None:
+            from .alert_notifications import _post_json
+
+            post_json = _post_json
+        self._get = get_json
+        self._stable = None
+        if self.enabled:
+            from .alert_channels import _StableToken
+
+            self._stable = _StableToken(self.app_id, self._secret, post_json)
+
+    @classmethod
+    def from_environment(cls):
+        return cls(
+            enabled=os.environ.get("WECHAT_OA_ENABLED", "").strip().lower() in _TRUE,
+            app_id=(os.environ.get("WECHAT_OA_APP_ID") or "").strip() or None,
+            app_secret=(os.environ.get("WECHAT_OA_APP_SECRET") or "").strip() or None,
+            public_origin=os.environ.get("WECHAT_OA_PUBLIC_ORIGIN"),
+        )
+
+    @classmethod
+    def disabled(cls):
+        return cls(enabled=False)
+
+    # ------------------------------------------------------------ 令牌
+
+    def require_enabled(self):
+        if not self.enabled:
+            fail("OA_DISABLED", "服务号提醒未开通", 409)
+
+    def issue(self, user_id, organization_id):
+        """一次性绑定令牌：用户 16 字节 + 公司 16 字节 + 签发秒 5 字节 + 随机 8 字节，HMAC-SHA256 截 16 字节。
+        全长 83 字符（微信 state 上限 128）。返回 (令牌, 过期时刻)。"""
+        self.require_enabled()
+        issued = int(self._clock())
+        payload = (
+            UUID(str(user_id)).bytes
+            + UUID(str(organization_id)).bytes
+            + issued.to_bytes(5, "big")
+            + secrets.token_bytes(8)
+        )
+        signature = hmac.new(self._key, b"v1" + payload, hashlib.sha256).digest()[:16]
+        expires = datetime.fromtimestamp(issued + TOKEN_TTL_SECONDS, UTC)
+        return _b64(payload) + "." + _b64(signature), expires
+
+    def verify(self, token):
+        """返回 (user_id, organization_id, 令牌的一次性命令编号)；签名不对 / 过期抛 OaTokenError
+        （是否用过由调用方查回执）。"""
+        if not self.enabled:
+            raise OaTokenError("disabled")
+        try:
+            body, signature = str(token).split(".")
+            payload, given = _unb64(body), _unb64(signature)
+        except (ValueError, TypeError):
+            raise OaTokenError("format") from None
+        if len(payload) != 45 or len(given) != 16:
+            raise OaTokenError("format")
+        expected = hmac.new(self._key, b"v1" + payload, hashlib.sha256).digest()[:16]
+        if not hmac.compare_digest(expected, given):
+            raise OaTokenError("signature")
+        issued = int.from_bytes(payload[32:37], "big")
+        now = int(self._clock())
+        if not issued - 60 <= now <= issued + TOKEN_TTL_SECONDS:
+            raise OaTokenError("expired")
+        use = UUID(bytes=hashlib.sha256(b"oa-bind-use" + payload).digest()[:16])
+        return str(UUID(bytes=payload[:16])), str(UUID(bytes=payload[16:32])), use
+
+    # ------------------------------------------------------------ 地址
+
+    def origin(self, request):
+        if self.public_origin:
+            return self.public_origin
+        host = (
+            (request.headers.get("x-forwarded-host") or request.headers.get("host") or "")
+            .split(",")[0]
+            .strip()
+        )
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d{1,5})?", host):
+            fail("VALIDATION_FAILED", "无法确定绑定页地址", 422)
+        return "https://" + host
+
+    def authorize_url(self, redirect_uri, state):
+        query = urlencode(
+            {
+                "appid": self.app_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": "snsapi_base",
+                "state": state,
+            }
+        )
+        return "https://open.weixin.qq.com/connect/oauth2/authorize?" + query + "#wechat_redirect"
+
+    # ------------------------------------------------------------ 微信接口
+
+    def exchange(self, code):
+        """网页授权 code → openid（服务号凭据）。失败抛 OaExchangeError，不带凭据。"""
+        if (
+            not isinstance(code, str)
+            or not 0 < len(code) <= 512
+            or not code.isascii()
+            or not code.isprintable()
+        ):
+            raise OaExchangeError("code")
+        query = urlencode(
+            {
+                "appid": self.app_id,
+                "secret": self._secret,
+                "code": code,
+                "grant_type": "authorization_code",
+            }
+        )
+        try:
+            value = self._get("https://api.weixin.qq.com/sns/oauth2/access_token?" + query, timeout=8)
+        except Exception:
+            raise OaExchangeError("transport") from None
+        openid = value.get("openid") if isinstance(value, dict) else None
+        if not (
+            isinstance(openid, str) and 0 < len(openid) <= 200 and openid.isascii() and openid.isprintable()
+        ):
+            raise OaExchangeError("reply")
+        return openid
+
+    def subscribed(self, openid):
+        """是否关注服务号：查不到（接口失败、权限不够）返回 None。"""
+        try:
+            token = self._stable.get()
+            value = self._get(
+                "https://api.weixin.qq.com/cgi-bin/user/info?"
+                + urlencode({"access_token": token, "openid": openid, "lang": "zh_CN"}),
+                timeout=8,
+            )
+        except Exception:
+            return None
+        flag = value.get("subscribe") if isinstance(value, dict) else None
+        return flag == 1 if flag in (0, 1) else None
+
+
+# ------------------------------------------------------------ 数据库（每个函数一个事务内调用）
+
+
+def binding_here(tx, app_id, user_id=None):
+    """本公司里这个人的服务号绑定（只认当前 AppID 或未记 AppID 的旧行）。"""
+    return tx.one(
+        """SELECT external_id,subscribed FROM farm.alert_channel_bindings
+ WHERE organization_id=%s AND user_id=%s AND channel='WECHAT_OA'
+ AND (%s::text IS NULL OR appid IS NULL OR appid=%s)""",
+        (tx.org, user_id or tx.actor, app_id, app_id),
+    )
+
+
+def _write(tx, openid, app_id, subscribed):
+    # 同一 openid 在本公司只能属于一个人：完成网页授权的人就是这个微信号的主人，旧的绑定让给他。
+    tx.execute(
+        "DELETE FROM farm.alert_channel_bindings WHERE organization_id=%s AND channel='WECHAT_OA'"
+        " AND external_id=%s AND user_id<>%s",
+        (tx.org, openid, tx.actor),
+    )
+    tx.execute(
+        """INSERT INTO farm.alert_channel_bindings(organization_id,user_id,channel,external_id,appid,subscribed,
+ checked_at,bound_at) VALUES(%s,%s,'WECHAT_OA',%s,%s,%s,clock_timestamp(),clock_timestamp())
+ ON CONFLICT (organization_id,user_id,channel) DO UPDATE SET external_id=excluded.external_id,
+ appid=excluded.appid,subscribed=excluded.subscribed,checked_at=excluded.checked_at,bound_at=excluded.bound_at""",
+        (tx.org, tx.actor, openid, app_id, subscribed),
+    )
+
+
+def _remove(tx):
+    tx.execute(
+        "DELETE FROM farm.alert_channel_bindings WHERE organization_id=%s AND user_id=%s AND channel='WECHAT_OA'",
+        (tx.org, tx.actor),
+    )
+
+
+def _consume(tx, use):
+    """令牌只用一次：个人范围命令回执；已有回执 = 用过了。账号停用也不再绑定。"""
+    user = tx.one("SELECT status FROM farm.business_users WHERE user_id=%s", (tx.actor,))
+    if not user or user["status"] != "ACTIVE":
+        raise OaTokenError("inactive")
+    response = tx.command(ROUTE, _Use(client_command_id=use), lambda: {"used": True}, identity=True)
+    if response.get("replayed"):
+        raise OaTokenError("used")
+
+
+# ------------------------------------------------------------ 编排（按公司）
+
+
+def _member(tx):
+    return tx.one(
+        """SELECT 1 AS x FROM farm.company_memberships m JOIN farm.business_users b ON b.user_id=m.user_id
+ JOIN iot.organizations o ON o.organization_id=m.organization_id
+ WHERE m.organization_id=%s AND m.user_id=%s AND m.status='ACTIVE' AND b.status='ACTIVE' AND o.status='ACTIVE'""",
+        (tx.org, tx.actor),
+    )
+
+
+def status(service, actor, org):
+    """这家公司里本人的服务号状态 {enabled, bound, subscribed}。"""
+    oa = service.oa_binding
+    row = service.run(actor, org, lambda tx: binding_here(tx, oa.app_id))
+    return {
+        "enabled": oa.enabled,
+        "bound": bool(row),
+        "subscribed": row["subscribed"] if row else None,
+    }
+
+
+def unbind(service, actor, org):
+    service.run(actor, org, _remove)
+    return status(service, actor, org)
+
+
+def complete(service, token, code):
+    """回调：核令牌 → 换 openid → 用掉令牌 → 写本人在令牌那家公司的绑定。返回结果页的状态码。"""
+    oa = service.oa_binding
+    if not oa.enabled:
+        return "DISABLED"
+    try:
+        user_id, org, use = oa.verify(token)
+    except OaTokenError:
+        return "EXPIRED"
+    try:
+        openid = oa.exchange(code)
+    except OaExchangeError as error:
+        log.warning("服务号绑定：换取 openid 失败（%s）", error)
+        return "FAILED"
+    actor = {"user_id": user_id}
+    try:
+        service.run(actor, None, lambda tx: _consume(tx, use))
+    except OaTokenError:
+        return "EXPIRED"
+    subscribed = oa.subscribed(openid)
+
+    def write(tx):
+        if not _member(tx):
+            return "NO_COMPANY"
+        _write(tx, openid, oa.app_id, subscribed)
+        return "NOT_SUBSCRIBED" if subscribed is False else "BOUND"
+
+    return service.run(actor, org, write)
+
+
+PAGES = {
+    "BOUND": ("绑定成功", "服务号已绑定，之后的预警提醒会同时发到服务号。可以返回小程序了。", True),
+    "NOT_SUBSCRIBED": (
+        "请先关注服务号",
+        "已记下你的微信，但你还没有关注服务号，关注后才能收到提醒。关注后回到小程序刷新即可。",
+        False,
+    ),
+    "EXPIRED": ("链接已过期", "绑定链接已过期或已经用过，请回到小程序重新点“绑定服务号”。", False),
+    "DISABLED": ("服务号未开通", "服务号提醒暂未开通，请联系管理员。", False),
+    "FAILED": ("绑定没有完成", "微信暂时没有返回结果，请回到小程序重新点“绑定服务号”。", False),
+    "NO_COMPANY": ("不在这家公司", "你已不是这家公司的在职成员，不能绑定这家公司的服务号提醒。", False),
+}
+
+
+def page(outcome):
+    """自包含结果页：不引用任何外部资源，正文全部转义。"""
+    title, message, ok = PAGES[outcome]
+    color = "#1f7a4d" if ok else "#9a5b00"
+    return (
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{html.escape(title)}</title><style>"
+        "body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;"
+        "background:#f5f7f6;color:#1d2622}main{max-width:420px;margin:18vh auto 0;padding:0 24px;text-align:center}"
+        f"h1{{font-size:22px;margin:0 0 12px;color:{color}}}p{{font-size:15px;line-height:1.7;margin:0;"
+        "overflow-wrap:anywhere}</style></head><body><main>"
+        f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></main></body></html>"
+    )

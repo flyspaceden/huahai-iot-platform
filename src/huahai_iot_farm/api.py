@@ -5,19 +5,22 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from datetime import UTC, date, datetime
 from typing import Literal
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    oa_binding,
     alert_cases,
     alert_delivery,
     alert_settings,
@@ -51,6 +54,8 @@ from . import (
 from . import models as m
 from .repository import can_manage_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
 from .service import FarmService
+
+log = logging.getLogger(__name__)
 
 PREFIX = "/api/iot/farm/v1"
 ORG_PATH = "/organizations/{organization_id}"
@@ -1155,9 +1160,70 @@ RETURNING *""",
         )
         return result(request, data)
 
+    # ---------------- 服务号绑定（默认关闭；见 oa_binding 模块说明）。绑定按公司。
+    def me_actor(request, org, write=False):
+        actor = service.context(request, org, write)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
+        return actor
+
     @router.get(ORG_PATH + "/me/alert-channels")
     def my_alert_channels(request: Request, organization_id: UUID):
-        return run(request, organization_id, lambda tx: alert_delivery.my_channels(tx, service.alert_channels))
+        actor = me_actor(request, organization_id)
+        data = service.run(actor, organization_id, lambda tx: alert_delivery.my_channels(tx, service.alert_channels))
+        data["wechat_oa"] = oa_binding.status(service, actor, organization_id)
+        return result(request, data)
+
+    @router.post(ORG_PATH + "/me/alert-channels/wechat-oa/bind-token")
+    def oa_bind_token(request: Request, organization_id: UUID):
+        actor = me_actor(request, organization_id, True)
+        oa = service.oa_binding
+        oa.require_enabled()
+        service.run(actor, organization_id, lambda tx: tx.require(alert_delivery.READ))
+        token, expires = oa.issue(actor["user_id"], organization_id)
+        url = oa.origin(request) + PREFIX + "/oa/bind?" + urlencode({"token": token})
+        return result(request, {"url": url, "expires_at": expires})
+
+    @router.delete(ORG_PATH + "/me/alert-channels/wechat-oa")
+    def oa_unbind(request: Request, organization_id: UUID):
+        actor = me_actor(request, organization_id, True)
+        return result(request, {"wechat_oa": oa_binding.unbind(service, actor, organization_id)})
+
+    def oa_page(outcome, status=200):
+        return HTMLResponse(
+            oa_binding.page(outcome),
+            status_code=status,
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @router.get("/oa/bind")
+    def oa_bind_page(request: Request, token: str = ""):
+        # 公开地址（微信内置浏览器打开，不带登录令牌）：只凭签名令牌行事，此处只核签名与时效，不消耗令牌。
+        oa = service.oa_binding
+        if not oa.enabled:
+            return oa_page("DISABLED")
+        try:
+            oa.verify(token)
+        except oa_binding.OaTokenError:
+            return oa_page("EXPIRED")
+        target = oa.authorize_url(oa.origin(request) + PREFIX + "/oa/callback", token)
+        return RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store",
+                                                                  "Referrer-Policy": "no-referrer"})
+
+    @router.get("/oa/callback")
+    def oa_callback(request: Request, code: str = "", state: str = ""):
+        try:
+            outcome = oa_binding.complete(service, state, code)
+        except Exception as error:  # noqa: BLE001 —— 结果页兜底，不把内部错误给微信页面
+            log.warning("服务号绑定回调失败（%s）", type(error).__name__)
+            outcome = "FAILED"
+        return oa_page(outcome)
 
     @router.get(ORG_PATH + "/device-board")
     def device_board_list(request: Request, organization_id: UUID, unit_id: UUID | None = None):
