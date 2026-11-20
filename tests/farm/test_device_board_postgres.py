@@ -215,3 +215,32 @@ def test_work_order_photos_must_belong_to_the_device_pond(collection_scene, monk
     with pytest.raises(ValueError):
         m.WorkOrderCreate(client_command_id=uuid4(), device_kind="GATEWAY", device_id=gateway, title="x",
                           photo_ids=[uuid4() for _ in range(7)])
+
+
+def test_pond_member_with_deploy_permission_gets_version_and_only_updates_own_ponds(collection_scene):
+    """M8 后续：只有 collection.deploy（没有 collection.read）的按塘用户拿得到 version 才能开始 / 完成维修，
+    而且只能处理自己可见塘里的报修单；响应仍是成员白名单。"""
+    c = collection_scene
+    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    c.deploy(c.gateways[0], ua)
+    c.deploy(c.gateways[1], ub)
+    peer = _scope_peer_to(c, ua)
+    c.sql(
+        """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by)
+        SELECT %s,membership_id,'collection.deploy',true,%s FROM farm.company_memberships
+        WHERE organization_id=%s AND user_id=%s""",
+        (c.s.ids["org"], c.s.ids["user"], c.s.ids["org"], peer),
+    )
+    mine = report(c, c.gateways[0], peer)
+    other = report(c, c.gateways[1])
+    assert mine["version"] == 1
+    listed = c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE"), peer)["items"]
+    assert [o["version"] for o in listed if o["order_id"] == mine["order_id"]] == [1]
+    started = c.run(lambda tx: device_board.update_order(tx, mine["order_id"], m.WorkOrderUpdate(
+        client_command_id=uuid4(), expected_version=1, action="START")), peer)
+    assert started["status"] == "IN_PROGRESS" and started["version"] == 2
+    assert "assignee_id" not in started and "resolution_note" not in started
+    with pytest.raises(FarmError) as elsewhere:
+        c.run(lambda tx: device_board.update_order(tx, other["order_id"], m.WorkOrderUpdate(
+            client_command_id=uuid4(), expected_version=1, action="START")), peer)
+    assert elsewhere.value.status == 404

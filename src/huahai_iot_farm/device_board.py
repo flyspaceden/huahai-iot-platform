@@ -195,7 +195,7 @@ POND_ORDER_FIELDS = (
 )
 
 
-def _order_view(row, *, company_wide=True, actor=None):
+def _order_view(row, *, company_wide=True, actor=None, can_update=False):
     view = {
         **row,
         "photo_ids": [str(p) for p in (row.get("photo_ids") or [])],
@@ -206,6 +206,9 @@ def _order_view(row, *, company_wide=True, actor=None):
         return view
     trimmed = {key: view.get(key) for key in POND_ORDER_FIELDS}
     trimmed["created_by_me"] = actor is not None and str(row.get("created_by")) == str(actor)
+    if can_update:
+        # 有 collection.deploy（能开始 / 完成维修）的按塘用户还需要版本号才能更新这张单
+        trimmed["version"] = row.get("version")
     return trimmed
 
 
@@ -267,6 +270,7 @@ def photos_for_unit(tx, photo_ids, unit_id, purpose):
 
 def list_orders(tx, *, status=None, device_id=None, unit_id=None):
     company_wide = _company_wide(tx)
+    can_update = "collection.deploy" in tx.permissions()
     clauses, params = ["o.organization_id=%s"], [tx.org]
     if not company_wide:
         # 按塘范围：只看自己可见塘里的报修单
@@ -292,7 +296,7 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None):
         params,
     )
     return {
-        "items": [_order_view(r, company_wide=company_wide, actor=tx.actor) for r in rows],
+        "items": [_order_view(r, company_wide=company_wide, actor=tx.actor, can_update=can_update) for r in rows],
         "scope": "COMPANY" if company_wide else "PONDS",
     }
 
@@ -308,7 +312,9 @@ def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
         "unit_id": unit_id, "title": title, "detail": detail, "photo_ids": photos or None,
         "created_by": tx.actor, "updated_by": tx.actor,
     })
-    return _order_view(row, company_wide=company_wide, actor=tx.actor)
+    return _order_view(
+        row, company_wide=company_wide, actor=tx.actor, can_update="collection.deploy" in tx.permissions()
+    )
 
 
 def create_order(tx, body):
@@ -329,6 +335,12 @@ def update_order(tx, order_id, body):
         )
         if not row:
             fail()
+        company_wide = COMPANY_VIEW in tx.permissions()
+        if not company_wide:
+            # 没有全公司设备查看权（只有 collection.deploy）的人：只能处理自己可见塘里的报修单
+            if row["unit_id"] is None:
+                fail()
+            tx.resource("unit", row["unit_id"])
         if row["version"] != body.expected_version:
             fail("VERSION_CONFLICT", "这张报修单刚被别人处理过，已为你刷新", 409)
         if row["status"] == "DONE":
@@ -348,6 +360,6 @@ def update_order(tx, order_id, body):
         )
         if not updated:
             fail("VERSION_CONFLICT", "这张报修单刚被别人处理过，已为你刷新", 409)
-        return _order_view(updated)
+        return _order_view(updated, company_wide=company_wide, actor=tx.actor, can_update=True)
 
     return tx.command(f"device-work-order:{order_id}", body, apply)
