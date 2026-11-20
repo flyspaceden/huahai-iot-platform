@@ -468,21 +468,24 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
 - `sql/baseline/next/006_farm_alerts_backlog.sql`：测试短信计数函数 `farm.alert_test_sms_used`、`farm.alert_logs` 只增不改触发器 `alert_logs_append_only`、`farm.runtime_task_scopes` 通知分支只选到期公司、`farm.device_work_orders.photo_ids` 列。脚本最前面按 `device_work_orders → alert_logs` 顺序取表锁（与“处理 + 报修”事务同序）。
 - `sql/baseline/next/007_farm_oa_binding.sql`：`farm.alert_channel_bindings` 加 `appid`、`subscribed`、`checked_at` 三列。
+- `sql/baseline/next/008_farm_oa_unbind_notice.sql`：新建 `farm.alert_channel_unbinds`（服务号“被管理员解除”提示，RLS FORCE）。外键会在 `iot.organizations`、`farm.business_users` 上短暂取 SHARE ROW EXCLUSIVE。
 
-**新代码在 006 和 007 都执行之后才能启动**（启动核对缺函数 / 触发器 / 列即失败，与 005 相同的失败即关闭），即使服务号绑定保持关闭也一样。现行 release 的代码与 006/007 兼容，所以迁移可以先于切代码执行。
+**顺序：006 → 007 → 008 → 切代码。新代码在三者都执行之后才能启动**（启动核对缺函数 / 触发器 / 列 / 表即失败，与 005 相同的失败即关闭），即使服务号绑定保持关闭也一样。现行 release 的代码与 006/007/008 兼容，所以迁移可以先于切代码执行。
 
 ### 上线步骤（顺序不能变，每步需单独授权）
 
 前提：从干净检出的已提交 SHA 构建 release；新版小程序（0.4.2-rc.20261120）已提交审核，先不发布。
 
 1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256。
-2. **执行 006，再执行 007**（以迁移属主身份；拿不到锁就失败，直接重跑即可，不要排在长事务后面）：
+2. **依次执行 006、007、008**（以迁移属主身份，各带 `lock_timeout=5s`；拿不到锁或报 `deadlock detected` 就失败，直接重跑该脚本即可，都可重复执行，不要排在长事务后面）：
 
    ```bash
    PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
      -f sql/baseline/next/006_farm_alerts_backlog.sql
    PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
      -f sql/baseline/next/007_farm_oa_binding.sql
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+     -f sql/baseline/next/008_farm_oa_unbind_notice.sql
    ```
 
    执行后核对（以 huahai_owner）：
@@ -492,7 +495,8 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
           EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='farm.alert_logs'::regclass
                  AND tgname='alert_logs_append_only') AS logs_trigger,
           (SELECT count(*) FROM pg_attribute WHERE attrelid='farm.alert_channel_bindings'::regclass
-             AND attname IN ('appid','subscribed','checked_at') AND NOT attisdropped) AS oa_columns;  -- 期望 t, t, 3
+             AND attname IN ('appid','subscribed','checked_at') AND NOT attisdropped) AS oa_columns,
+          to_regclass('farm.alert_channel_unbinds') IS NOT NULL AS unbind_notice;  -- 期望 t, t, 3, t
    ```
 
 3. **新 release 上线**：与 §10.4 第 7 步同样的单元与 drop-in 写法（API `huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports` 及全部 `@` 实例），`systemctl daemon-reload` 后重启；用 `systemctl status` 与 `/proc/<主进程>/cwd` 确认都在新 release。evaluate 与 notifications 也要切：评价器和通知规划会和认领/处理按同一把排队锁协调，新旧混跑时这层协调不生效（不会出错，只是 503 会多）。
@@ -513,18 +517,20 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
    缺任何一项、AppID 格式不对、`WECHAT_OA_PUBLIC_ORIGIN` 不是 https、没有配置 `HUAI_FARM_ALERT_OA_FILE`，或 AppID 与服务号预警文件不同，绑定都按“未开通”处理（接口返回 409 `OA_DISABLED`，日志一条警告）。只需重启 API，worker 不读这些变量。开启前先在微信后台完成：服务号“网页授权域名”、小程序“业务域名”（各放校验文件到域名根路径）、服务号 IP 白名单加 API 出口 IP。
 
-绑定流程要点（排查用）：绑定页先显示确认页并在该浏览器写一次性 Cookie（`oa_bind_nonce`，HttpOnly、Secure、SameSite=Lax、Path=`/api/iot/farm/v1/oa/`、5 分钟），点“确认绑定”才跳微信授权；回调只认在同一浏览器确认过的请求，否则显示“请重新打开绑定链接”。本公司已绑给别人的微信不会被转走；被占用时由有“改提醒设置”权限（`iot.alerts.configure`）的人在后台替对方解除。
+绑定流程要点（排查用）：绑定页先显示确认页并在该浏览器写一次性 Cookie（名字 `__Host-oa_bind_<由令牌派生的标识>`，每条绑定链接各一个；Path=`/`、Secure、HttpOnly、SameSite=Lax、不带 Domain、5 分钟——`__Host-` 前缀让兄弟子域无法写入这个 Cookie），点“确认绑定”才跳微信授权；回调只认在同一浏览器确认过的请求，否则显示“请重新打开绑定链接”。本公司已绑给别人的微信不会被转走；被占用时由有“改提醒设置”权限（`iot.alerts.configure`）的人在后台替对方解除，被解除的人在小程序“我的 / 通知方式”看到“已被管理员解除（时间）”，重新绑定后消失。
 
 上线后核对：后台预警认领/处理正常；小程序“我的塘”出现本塘设备与报修入口，报修一条可在设备中心看到；“我的 → 服务号提醒”显示“暂未开通”（未开启时）；评价器心跳照常更新。开启服务号后：小程序打开绑定页 → 确认 → 微信授权 → “绑定成功”，再抽查一条服务号发送行是“已发送”。
 
 ### 回退
 
-- **只回退代码**（最常用）：删掉第 3 步的 drop-in 回到上一 release 并重启，网页切回旧 `index.html`。旧代码可以直接跑在含 006/007 的库上，**不需要回退数据库**。
+- **只回退代码**（最常用）：删掉第 3 步的 drop-in 回到上一 release 并重启，网页切回旧 `index.html`。旧代码可以直接跑在含 006/007/008 的库上，**不需要回退数据库**。
 - **确实要回退数据库**时，顺序不能变：
-  1. 先把 API 与全部 worker 切回旧 release 并确认已在旧 release 上运行（新代码不能在没有 006/007 的库上启动）。
-  2. 执行 007 回退，再执行 006 回退（006 回退会丢掉报修单上的照片编号，照片本身不删；007 回退保留绑定本身）：
+  1. 先把 API 与全部 worker 切回旧 release 并确认已在旧 release 上运行（新代码不能在没有 006/007/008 的库上启动）。
+  2. 依次执行 008、007、006 的回退（008 回退只删“被管理员解除”提示；007 回退保留绑定本身；006 回退会丢掉报修单上的照片编号，照片本身不删）：
 
      ```bash
+     PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+       -f sql/baseline/next/rollback/008_farm_oa_unbind_notice_down.sql
      PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
        -f sql/baseline/next/rollback/007_farm_oa_binding_down.sql
      PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
