@@ -743,6 +743,34 @@ def test_transient_database_error_does_not_use_up_attempts(database, clients, se
     assert not logs(a, {"NOTIFY_FAILED"})
 
 
+def test_transient_database_errors_give_up_after_about_30_requeues(database, clients, service, monkeypatch):  # noqa: F811
+    """M5：一直撞瞬时错误的发送行不会无限推后：建立 30 分钟后（≈30 次 × 60 秒）记失败并写时间线。"""
+    u = unit(clients)
+    r1 = recipient(u)
+    a = opened(u, severity="WARNING")
+    channels = {"MINIAPP": Fake("MINIAPP")}
+    plan(database, T0, channels)
+    real = alert_delivery._access
+
+    def contended(tx, alert):
+        if str(tx.actor) == r1:
+            raise FarmError("RETRYABLE_UNAVAILABLE", "并发写入繁忙，请使用原命令重试", 503)
+        return real(tx, alert)
+
+    monkeypatch.setattr(alert_delivery, "_access", contended)
+    with owner() as c:  # 发送行建立时刻按测试时钟算
+        c.execute("UPDATE farm.alert_deliveries SET created_at=%s WHERE alert_id=%s", (T0, a))
+    for step in range(40):
+        dispatch(service, T0 + timedelta(seconds=61 * step), channels)
+        row = next(r for r in deliveries(a) if r["user_id"] == r1)
+        if row["status"] != "PENDING":
+            break
+    assert step == 30 and (row["status"], row["attempts"]) == ("FAILED", 0)  # 前 30 次推后，第 31 次放弃
+    assert row["reason"] == "数据库持续繁忙，30 分钟内没能发出"
+    assert [p["reason"] for k, _, p in logs(a, {"NOTIFY_FAILED"})] == ["数据库持续繁忙，30 分钟内没能发出"]
+    assert channels["MINIAPP"].sent == []
+
+
 def test_dispatch_sends_critical_before_warning(database, clients, service):  # noqa: F811
     dispatch(service, T0 + timedelta(hours=6), fakes())  # 先清掉库里其他用例留下的待发
     u = unit(clients)

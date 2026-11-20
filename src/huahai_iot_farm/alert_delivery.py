@@ -55,6 +55,9 @@ TEST_COOLDOWN_SECONDS = 30
 TEST_DAILY_LIMIT = 20
 DISPATCH_ERROR = "发送前出错"
 DISPATCH_BUSY = "数据库繁忙，稍后重试"
+DISPATCH_BUSY_GAVE_UP = "数据库持续繁忙，30 分钟内没能发出"
+# 瞬时错误不计入 3 次，但每条发送行最多推后约 30 次：从这一行建立起超过 30 × 60 秒仍发不出去即记失败。
+BUSY_GIVE_UP = RETRY_AFTER * 30
 
 
 # ---------------------------------------------------------------- 规划
@@ -582,6 +585,11 @@ def _park(service, actor, org, delivery_id, now, *, count=True):
                 next_attempt_at=None,
             )
             _write_log(tx, d, "NOTIFY_FAILED", now, UNKNOWN_RESULT)
+        elif d["status"] == "PENDING" and not count and now - d["created_at"] >= BUSY_GIVE_UP:
+            # 数据库持续繁忙也要有尽头（M5）：约 30 次推后（30 × 60 秒）仍发不出去，记失败，时间线可见。
+            _set(tx, delivery_id, now, status="FAILED", reason=DISPATCH_BUSY_GAVE_UP,
+                 reason_code="DISPATCH_BUSY_GAVE_UP", next_attempt_at=None)
+            _write_log(tx, d, "NOTIFY_FAILED", now, DISPATCH_BUSY_GAVE_UP)
         elif d["status"] == "PENDING" and not count:
             _set(tx, delivery_id, now, reason=DISPATCH_BUSY, reason_code="DISPATCH_BUSY",
                  next_attempt_at=now + RETRY_AFTER)
