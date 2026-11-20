@@ -6,7 +6,8 @@ import './design/base.css'
 import './design/components.css'
 import './people-management.css'
 import './asset-workspace.css'
-import { StrictMode } from 'react'
+import { StrictMode, useState, type ReactNode } from 'react'
+import { Button } from './design'
 import { createRoot } from 'react-dom/client'
 import { farmLocalEnabled } from './api/farm'
 import PermissionWorkspace from './PermissionWorkspace'
@@ -31,7 +32,16 @@ createRoot(document.getElementById('root')!).render(
       : view === 'overview'
         ? <LocalShell page="overview" title="运营总览"><OverviewPage data={overviewSnapshot} hasStation={!params.has('empty')} canCreateStation onPage={() => {}} onDetail={() => {}} /></LocalShell>
       : view === 'organizations'
-        ? <LocalShell page="organizations" title="公司管理"><OrganizationPage actorId="u-admin" organizations={overviewSnapshot.organizations} roles={['PLATFORM_SUPER_ADMIN']} onDetail={() => {}} onPeople={() => {}} onStations={() => {}} renderTransition={organizationTransition} /></LocalShell>
+        ? <LocalShell page="organizations" title="公司管理"><OrganizationsSample /></LocalShell>
         : <LocalShell page="permissions" title="人员高级设置"><PermissionWorkspace actorId="u-admin" /></LocalShell>}
   </StrictMode>,
 )
+
+/** 公司管理样张：详情抽屉在 App 里，这里用一个简单面板放出详情里的操作（含“编辑名称”），供版面审计。 */
+function OrganizationsSample() {
+  const [detail, setDetail] = useState<{ title: string; actions?: ReactNode } | null>(null)
+  return <>
+    <OrganizationPage actorId="u-admin" organizations={overviewSnapshot.organizations} roles={['PLATFORM_SUPER_ADMIN']} onDetail={setDetail} onPeople={() => {}} onStations={() => {}} renderTransition={organizationTransition} />
+    {detail && <section className="acc-card" role="region" aria-label={`公司详情：${detail.title}`}><h2>{detail.title}</h2><div className="acc-actions">{detail.actions}</div><div className="acc-actions"><Button onClick={() => setDetail(null)}>关闭详情</Button></div></section>}
+  </>
+}

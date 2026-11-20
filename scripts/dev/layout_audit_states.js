@@ -322,7 +322,27 @@
     const out = [audit('列表')]
     await click('新建公司', document, 400); out.push(audit('新建公司表单'))
     const more = document.querySelector('.org-more')
-    if (more) { more.open = true; await sleep(200); more.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(200); out.push(audit('更多展开')) }
+    if (more) {
+      // 真点“更多”这一行（不直接改 open）：整行可点
+      more.querySelector('summary').click(); await sleep(200)
+      if (!more.open) out.push({ label: '更多：点击后没有展开', n: 1 })
+      more.querySelectorAll('details').forEach(x => { x.open = true }); await sleep(200); out.push(audit('更多展开'))
+      more.querySelector('summary').click(); await sleep(150)
+    }
+    // 公司详情 → 编辑名称（行内表单、校验提示）
+    const name = document.querySelector('.org-page .org-link')
+    if (name) {
+      name.click(); await sleep(400)
+      out.push(audit('公司详情'))
+      const edit = find('编辑名称')
+      if (edit) {
+        edit.click(); await sleep(300); out.push(audit('编辑名称表单'))
+        const input = document.querySelector('.org-rename input')
+        if (input) { setVal(input, '  '); await sleep(100); find('保存名称')?.click(); await sleep(300); out.push(audit('编辑名称：校验提示')) }
+        find('取消')?.click(); await sleep(200)
+      } else out.push({ label: '公司详情（没有“编辑名称”）', n: 1 })
+      find('关闭详情')?.click(); await sleep(200)
+    }
     await shell(out)
     return out
   }

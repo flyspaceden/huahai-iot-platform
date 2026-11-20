@@ -11,9 +11,20 @@
 .org-page .org-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .org-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-8); min-width: 0; }
 .org-more { flex: 1 1 100%; min-width: 0; }
-.org-more > summary { cursor: pointer; width: fit-content; padding: var(--sp-4) 0; color: var(--muted); font-size: var(--fs-13); }
+/* “更多”：整行都能点（以前只有“更多”两个字能点，点在同一行的空白处没有反应），左侧小三角表示可展开 */
+.org-more > summary {
+  display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 32px; padding: var(--sp-4) 0;
+  color: var(--muted); font-size: var(--fs-13); cursor: pointer; list-style: none; border-radius: var(--r-6);
+}
+.org-more > summary::-webkit-details-marker { display: none; }
+.org-more > summary::before { content: ""; width: 0; height: 0; border-block: 4px solid transparent; border-inline-start: 6px solid currentColor; transition: transform .15s; }
+.org-more[open] > summary::before { transform: rotate(90deg); }
+.org-more > summary:hover { color: var(--accent-strong); }
+.org-more > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .org-more[open] > summary { margin-bottom: var(--sp-8); }
 .org-created { gap: var(--sp-8); }
 .org-created__title { color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 /* 收起时内容不占版面（Chrome 对收起的 details 仍保留子元素几何位置，会与同格按钮重叠） */
 .org-actions details:not([open]) > :not(summary) { display: none; }
+/* 详情抽屉里的“编辑名称”行内表单：占满一行 */
+.org-rename { display: grid; gap: var(--sp-8); flex: 1 1 100%; min-width: 0; }
