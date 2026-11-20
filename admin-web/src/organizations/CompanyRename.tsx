@@ -35,8 +35,10 @@ export default function CompanyRename({ id, name, version, onRenamed }: {
     lock.current = true; setBusy(true); setError('')
     try {
       const saved = await adminApi.mutate<Saved>('/organizations/' + encodeURIComponent(id), 'PATCH', { name: next, version }, { version })
-      if (!saved || saved.name !== next) throw Object.assign(new Error('改名结果尚未确认。'), { reasonCode: 'RESPONSE_INVALID' })
-      done(next)
+      // 以服务端返回的名称为准（服务端可能规范化名称，例如全角 / 半角）；响应里没有名称才算结果不明
+      const confirmed = typeof saved?.name === 'string' ? saved.name.trim() : ''
+      if (!confirmed) throw Object.assign(new Error('改名结果尚未确认。'), { reasonCode: 'RESPONSE_INVALID' })
+      done(confirmed)
     } catch (reason) {
       const code = codeOf(reason), status = statusOf(reason)
       if (/^AUTH_SESSION_/.test(code) || status === 401) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return }
@@ -44,7 +46,7 @@ export default function CompanyRename({ id, name, version, onRenamed }: {
         // 结果不明：重读这家公司，名称已经是新名称就算成功
         try {
           const current = await adminApi.read<Saved>('/organizations/' + encodeURIComponent(id))
-          if (current?.name === next) { done(next); return }
+          if (typeof current?.name === 'string' && current.name.trim() && current.name.trim() !== name.trim() && (current.name.trim() === next || current.name.normalize('NFKC').trim() === next.normalize('NFKC'))) { done(current.name.trim()); return }
         } catch { /* 读不到就照实提示 */ }
         setError('改名结果还不确定：请刷新列表看名称是否已经改好，没有改好再改一次。')
       } else if (code === 'VERSION_CONFLICT' || code === 'PRECONDITION_FAILED' || [409, 412].includes(status)) {

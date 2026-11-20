@@ -117,3 +117,15 @@ it('行内“更多”：整行都能点开（不只“更多”两个字），�
   expect(css).toMatch(/\.org-more > summary \{[^}]*width: 100%[^}]*min-height: 32px/)
   expect(css).toMatch(/\.org-more > summary::-webkit-details-marker \{ display: none; \}/)
 })
+
+it('改名成功以服务端返回的名称为准（服务端可能规范化名称），不报“结果还不确定”', async () => {
+  mutate.mockImplementation(async () => { current = row('ＡＢ渔业', 4); return { organization_id: 'o1', name: 'AB渔业', version: 4 } })
+  const { details } = mount()
+  const actions = await openActions(details)
+  fireEvent.click(within(actions).getByRole('button', { name: '编辑名称' }))
+  fireEvent.change(within(actions).getByLabelText(/^公司名称/), { target: { value: 'ＡＢ渔业' } })
+  fireEvent.click(within(actions).getByRole('button', { name: '保存名称' }))
+  await waitFor(() => expect(screen.getByText('已把“东海渔业”改名为“AB渔业”。')).toBeInTheDocument())
+  expect(screen.queryByText(/改名结果还不确定/)).not.toBeInTheDocument()
+  expect(mutate).toHaveBeenCalledTimes(1)
+})
