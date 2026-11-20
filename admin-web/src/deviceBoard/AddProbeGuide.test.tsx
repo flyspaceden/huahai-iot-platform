@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react'
 import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
 import { clearProbeProgress, readProbeProgress, writeProbeProgress } from './addProbeProgress'
+import { resetCompanyNames, topbarContextName, useCompanyNames, useCurrentCompanyId } from '../companyContext'
 import type { AuthenticatedUser } from '../types'
 
 const { stations, pondRead, pond, adminRead } = vi.hoisted(() => ({
@@ -231,4 +232,31 @@ it('选定公司时同步到地址栏并通知顶栏', async () => {
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-2'))
   expect(seen).toContain('org-2')
   window.removeEventListener('huahai-farm-company-changed', listen)
+})
+
+function DirectTopbar({ page }: { page: 'add-box' | 'add-probe' }) {
+  const names = useCompanyNames()
+  const company = useCurrentCompanyId(page)
+  return <output aria-label="顶栏公司">{topbarContextName({ page, platformAdmin: true, companyId: company, names })}</output>
+}
+
+it('直接打开加探头（平台管理员，只带 company_id 与无效 unit_id）：补读公司名，下拉与顶栏显示名称不显示编号片段；去掉残留的 unit_id', async () => {
+  resetCompanyNames()
+  adminRead.mockImplementation(async (path: string) => {
+    if (path === '/organizations/org-1') return { organization_id: 'org-1', name: '永兴水产' }
+    if (path === '/organizations/org-2') return { organization_id: 'org-2', name: '河口水产' }
+    return { items: [] }
+  })
+  stations.mockResolvedValue([base, { ...base, station_id: 'st-2', station_code: 'S2', name: '河口基地', organization_id: 'org-2' }])
+  window.history.replaceState(null, '', '/?workspace=add-probe&company_id=org-2&unit_id=u-bad')
+  const admin = { ...user, roles: ['PLATFORM_SUPER_ADMIN'] } as unknown as AuthenticatedUser
+  render(<><DirectTopbar page="add-probe" /><AddProbeGuide user={admin} /></>)
+  const company = await screen.findByLabelText('公司')
+  await waitFor(() => expect(within(company).getByRole('option', { name: '河口水产' })).toBeInTheDocument())
+  expect(company).toHaveValue('org-2')
+  expect(document.body.textContent).not.toMatch(/公司（org-/)
+  expect(screen.getByRole('status', { name: '顶栏公司' })).toHaveTextContent('河口水产')
+  const q = new URLSearchParams(window.location.search)
+  expect(q.get('unit_id')).toBeNull()
+  expect(q.get('company_id')).toBe('org-2')
 })

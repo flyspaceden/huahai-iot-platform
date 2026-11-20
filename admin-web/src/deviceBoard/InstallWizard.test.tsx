@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import InstallWizard, { classicOnboardingHref } from './InstallWizard'
+import { adminApi } from '../api'
+import { resetCompanyNames, topbarContextName, useCompanyNames, useCurrentCompanyId } from '../companyContext'
 import type { AuthenticatedUser } from '../types'
 
 const { stations, flowState, flowActions } = vi.hoisted(() => ({
@@ -246,4 +248,29 @@ it('公司按当前上下文预填（地址栏 company_id / 设备中心的公�
   await waitFor(() => expect(screen.getByLabelText(/^公司/)).toHaveValue('org-1'))
   const css = readFileSync('src/deviceBoard/install-wizard.css', 'utf8')
   expect(css).toMatch(/\.install-guide \.station-scope, \.install-wizard \.station-scope \{ width: 100%; max-width: none; margin-inline: 0; justify-self: stretch; \}/)
+})
+
+function DirectTopbar({ page }: { page: 'add-box' | 'add-probe' }) {
+  const names = useCompanyNames()
+  const company = useCurrentCompanyId(page)
+  return <output aria-label="顶栏公司">{topbarContextName({ page, platformAdmin: true, companyId: company, names })}</output>
+}
+
+it('直接打开加盒子（平台管理员，地址栏带 company_id，缓存里还没有公司名）：补读公司名，公司下拉和顶栏显示名称，不显示编号片段；地址栏没有基地时去掉残留的 unit_id', async () => {
+  resetCompanyNames()
+  vi.mocked(adminApi.read).mockReset().mockImplementation(async (path: string) => {
+    if (path === '/organizations/org-1') return { organization_id: 'org-1', name: '永兴水产' }
+    if (path === '/organizations/org-2') throw new Error('forbidden')
+    return {}
+  })
+  window.history.replaceState(null, '', '/?workspace=add-box&company_id=org-1&unit_id=u-bad')
+  const admin = { ...user, roles: ['PLATFORM_SUPER_ADMIN'] } as unknown as AuthenticatedUser
+  render(<><DirectTopbar page="add-box" /><InstallWizard user={admin} onExit={vi.fn()} /></>)
+  const company = await screen.findByLabelText(/^公司/)
+  await waitFor(() => expect(within(company).getByRole('option', { name: '永兴水产' })).toBeInTheDocument())
+  await waitFor(() => expect(within(company).getByRole('option', { name: '公司名暂未读取（第 2 家）' })).toBeInTheDocument())
+  expect(document.body.textContent).not.toMatch(/公司（org-/)
+  expect(screen.getByRole('status', { name: '顶栏公司' })).toHaveTextContent('永兴水产')
+  expect(new URLSearchParams(window.location.search).get('unit_id')).toBeNull()
+  expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-1')
 })

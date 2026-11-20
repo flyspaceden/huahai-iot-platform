@@ -6,11 +6,11 @@ import { AdminPondScope, type AdminPondValue } from '../AdminPondContext'
 import { useGatewayOnboarding, onboardingFinal, onboardingLabels, type OnboardingSession } from '../GatewayOnboardingWorkspace'
 import { readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
-import { isPlatformAdmin, useCompanyNames } from '../companyContext'
+import { isPlatformAdmin } from '../companyContext'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
-import { announceCompany } from './companyScope'
+import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
 import { Button, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, TextField, cx } from '../design'
 import './install-wizard.css'
 
@@ -257,7 +257,6 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
   embedded?: boolean
   onBoxReady?: (ready: BoxReady) => void }) {
   const access = useContext(PermissionContext)
-  const names = useCompanyNames()
   const [bases, setBases] = useState<Base[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -284,6 +283,8 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
         const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
         setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
         setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
+        // 地址栏没有有效基地时，残留的塘口参数对不上，去掉
+        if (!requested) dropParams(['unit_id'])
       })
       .catch(() => { if (live) setLoadError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
@@ -292,7 +293,7 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
   // 公司定下来（预填或改选）时同步到地址栏并通知顶栏
   useEffect(() => { if (company) announceCompany(company) }, [company])
-  const companyLabel = (id: string) => names.get(id) ?? `公司（${id.slice(0, 8)}）`
+  const companyLabel = useCompanyLabels(companies)
   // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
   const chooseCompany = isPlatformAdmin(user.roles) || companies.length > 1
   const inCompany = (bases ?? []).filter(b => (company ? b.organizationId === company : !chooseCompany))

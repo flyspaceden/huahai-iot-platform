@@ -8,13 +8,13 @@ import SensorOnboardingWorkspace, { onboardingReading } from '../SensorOnboardin
 import { readStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot } from '../SensorConfigurationWorkspace'
 import { readAuthorizedCollection, readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
-import { isPlatformAdmin, soleCompanyOf, useCompanyNames } from '../companyContext'
+import { isPlatformAdmin, soleCompanyOf } from '../companyContext'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import type { AuthenticatedUser, ProtocolMetric, Station } from '../types'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx } from '../design'
 import type { InstallBase } from './InstallWizard'
 import { readProbeProgress, writeProbeProgress } from './addProbeProgress'
-import { announceCompany } from './companyScope'
+import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
 import './install-wizard.css'
 
 type Row = Record<string, unknown>
@@ -126,7 +126,6 @@ function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { 
   /** 公司定下来（自动或手选）时告诉引导：只接续这家公司的进度 */
   onCompany?: (organizationId: string) => void }) {
   const access = useContext(PermissionContext)
-  const names = useCompanyNames()
   const [bases, setBases] = useState<InstallBase[] | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -146,10 +145,13 @@ function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { 
       const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
       setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
       setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
+      // 地址栏没有有效基地时，残留的塘口 / 盒子参数对不上，去掉
+      if (!requested) dropParams(['unit_id', 'gateway_id', 'check'])
     }).catch(() => { if (live) setError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
   }, [access, attempt, initial?.stationId, companyId])
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
+  const companyLabel = useCompanyLabels(companies)
   useEffect(() => { if (company) onCompany?.(company) }, [company, onCompany])
   // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
   const chooseCompany = isPlatformAdmin(user.roles) || companies.length > 1
@@ -159,7 +161,7 @@ function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { 
   const pickers = (
     <>
       {chooseCompany && <Select label="公司" value={company} placeholder="请选择公司" onChange={e => { setCompany(e.target.value); setBaseId(''); setGatewayId('') }}
-        options={companies.map(id => ({ value: id, label: names.get(id) ?? `公司（${id.slice(0, 8)}）` }))} />}
+        options={companies.map(id => ({ value: id, label: companyLabel(id) }))} />}
       <Select label="基地" value={base ? base.id : ''} placeholder={chooseCompany && !company ? '先选公司' : inCompany.length ? '请选择基地' : '没有可选的基地'} disabled={!inCompany.length}
         onChange={e => { setBaseId(e.target.value); setGatewayId('') }} options={inCompany.map(b => ({ value: b.id, label: b.name }))} />
     </>
