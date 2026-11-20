@@ -4,6 +4,7 @@ import { companyFunctionAccess, operationAllowed } from './functionPermissions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AdminPondScope } from './AdminPondContext'
 import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
+import InstallWizard from './deviceBoard/InstallWizard'
 import SensorConfigurationWorkspace from './SensorConfigurationWorkspace'
 import GatewayStationCreate from './GatewayStationCreate'
 import GatewayStationPicker from './GatewayStationPicker'
@@ -23,6 +24,24 @@ const text = (v: unknown) => typeof v === 'string' ? v : ''
 let portalScope=0
 export default function GatewayOnboardingPortal(props:{user:AuthenticatedUser;onLogout:()=>Promise<void>}){const scope=useMemo(()=>++portalScope,[props.user,JSON.stringify(props.user.functionAccess)]);return <GatewayPortalContent key={scope} {...props}/>}
 function GatewayPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
+  // 默认是“安装新盒子”向导；?classic=1 是原技术接入页面（运维处理向导覆盖不了的情况）
+  const classic = new URLSearchParams(window.location.search).get('classic') === '1'
+  if (!classic) return <WizardPortal user={user} onLogout={onLogout} />
+  return <ClassicPortal user={user} onLogout={onLogout} />
+}
+
+function WizardPortal({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
+  const names = useCompanyNames()
+  const context = topbarContextName({ page: 'gateway-onboarding', platformAdmin: isPlatformAdmin(user.roles), station: null, names, soleCompanyId: soleCompanyOf(user.roles, user.functionAccess), allowedCompanyIds: accessibleCompanyIds(user.functionAccess) })
+  const access = user.functionAccess
+  const allowed = operationAllowed(access, '/gateway-onboardings', 'POST', user.roles.some(r => ['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))) || operationAllowed(access, '/gateway-onboardings', 'GET', true)
+  return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar page="gateway-onboarding" ready={allowed} /><div className="main-wrap"><AdminTopbar user={user} context={context} platformAdmin={isPlatformAdmin(user.roles)} onLogout={onLogout} onPasswordChanged={() => { void onLogout().catch(() => { /* 会话已在服务端结束，本页随后回到登录页。 */ }) }} /><main id="main" tabIndex={-1} className="page-section">
+    <div className="gateway-portal-bar"><a href="/?workspace=devices">返回设备中心</a></div>
+    {!allowed ? <p role="alert">当前账号没有查看或新增盒子接入记录的权限。</p> : <InstallWizard user={user} />}
+  </main></div></div></PermissionContext.Provider>
+}
+
+function ClassicPortal({ user, onLogout }: { user: AuthenticatedUser; onLogout: () => Promise<void> }) {
   const [stations, setStations] = useState<StationContext[]>([]), [selected, setSelected] = useState('')
   const [unitId, setUnitId] = useState('')
   const [configure, setConfigure] = useState(false), [metrics, setMetrics] = useState<ProtocolMetric[]>([])

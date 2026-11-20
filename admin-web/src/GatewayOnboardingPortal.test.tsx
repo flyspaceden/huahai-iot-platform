@@ -22,6 +22,8 @@ beforeEach(() => {
   read.mockReset().mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:new URLSearchParams(path.split('?')[1]).get('station_id'),items:[{unit_id:'81000000-0000-4000-8000-000000000001',station_id:new URLSearchParams(path.split('?')[1]).get('station_id'),organization_id:'org',code:'34',name:'34号塘',status:'ACTIVE'}],has_more:false,read_only:true}:{items:[],unit_id:'81000000-0000-4000-8000-000000000001',has_more:false,read_only:true}));vi.clearAllMocks();vi.stubGlobal('crypto', webcrypto);window.history.replaceState({}, '', '/')
   vi.stubGlobal('fetch',vi.fn(async (url:string) => ({ok:true,text:async()=>JSON.stringify({features:[{properties:{adcode:Number(url.split('/').at(-1)?.replace('.json','')),name:'所选地区',center:[112.01,21.86]},geometry:{type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]]}}]})})))
   collection.mockImplementation(async (path: string) => path === '/stations' ? stations : [{ organization_id: 'org', name: '华海', status: 'ACTIVE' }])
+  // 这些用例测的是原技术接入页面（默认已改为安装向导，技术页面用 ?classic=1 打开）
+  window.history.replaceState(null, '', '/gateway-onboarding?classic=1')
 })
 afterEach(() => vi.unstubAllGlobals())
 it('多个基地先明确选择，按省市区与具体地址查找后接入', async () => {
@@ -39,7 +41,7 @@ it('多个基地先明确选择，按省市区与具体地址查找后接入', a
 it('共享导航不在加载时闪出全菜单，只用已授权基地和塘生成跳转', async () => {
   let finish!: (rows: unknown[]) => void
   onboardingStations.mockReturnValue(new Promise(resolve => { finish = resolve }))
-  window.history.replaceState(null, '', '/gateway-onboarding?station_id=s1&unit_id=foreign-pond')
+  window.history.replaceState(null, '', '/gateway-onboarding?classic=1&station_id=s1&unit_id=foreign-pond')
   const access = { surface_mode: 'BACKEND_AND_SCREEN' as const,
     effective_permissions: ['surface.backend.access', 'gateway:create'], route_permissions: [
       { path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' },
@@ -237,4 +239,17 @@ it('新增网关接入独立页（整页加载）顶栏显示本账号公司名�
   expect(await within(bar).findByText('华海水产公司')).toBeInTheDocument()
   expect(bar).not.toHaveTextContent('平台管理')
   request.mockRestore(); resetCompanyNames()
+})
+
+it('旧“新增网关接入”地址默认打开安装新盒子向导；?classic=1 才是技术接入页面', async () => {
+  window.history.replaceState(null, '', '/gateway-onboarding?station_id=s1')
+  const view = render(<Portal user={manager} onLogout={vi.fn()} />)
+  expect(await screen.findByRole('heading', { name: '安装新盒子' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '选择基地与塘口' })).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '返回设备中心' })).toHaveAttribute('href', '/?workspace=devices')
+  expect(await screen.findByRole('link', { name: '使用技术接入页面' })).toHaveAttribute('href', expect.stringContaining('/gateway-onboarding?classic=1&station_id=s1'))
+  view.unmount()
+  window.history.replaceState(null, '', '/gateway-onboarding?classic=1')
+  render(<Portal user={manager} onLogout={vi.fn()} />)
+  expect(await screen.findByRole('heading', { name: '选择基地与塘口' })).toBeInTheDocument()
 })
