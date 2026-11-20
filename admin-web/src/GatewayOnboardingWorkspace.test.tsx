@@ -4,7 +4,7 @@ import {renderPond as render,PondTestBoundary,testUnit,testPondQuery} from './te
 import { webcrypto } from 'node:crypto'
 import { act, fireEvent, render as renderPlain, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import GatewayOnboardingWorkspace from './GatewayOnboardingWorkspace'
+import GatewayOnboardingWorkspace, { useGatewayOnboarding } from './GatewayOnboardingWorkspace'
 import type { Station } from './types'
 import {gatewayCreateStorageKey} from './gatewayOnboardingRecovery'
 
@@ -302,4 +302,20 @@ it('安装请求计算幂等摘要期间停止，摘要迟到也不发准备写�
   fireEvent.click(screen.getByRole('button',{name:'安装并接入'}));await waitFor(()=>expect(digest).toHaveBeenCalledTimes(1));fireEvent.click(screen.getByRole('button',{name:'停止现场操作'}));await act(async()=>finish(new ArrayBuffer(32)))
   expect(mutate.mock.calls.some(([path])=>path.includes('/prepare?')||path.includes('/delivery?')||path.includes('/installation-report?'))).toBe(false);expect(serial.install).not.toHaveBeenCalled()
  }finally{digest.mockRestore()}
+})
+it('安装向导走的同一条路径：上次创建待确认时字段从恢复记录预填，按原值确认发出与原请求相同的内容和幂等键',async()=>{
+ const scope={accountId:'operator-1',organizationId:'org-1',stationId:'station-1',unitId:testUnit}
+ const record={scope,key:'11111111-2222-4333-8444-555555555555',body:{station_id:'station-1',unit_id:testUnit,name:'1号塘设备柜',install_position:'塘边',serial_no:'SN-9'}}
+ sessionStorage.setItem(gatewayCreateStorageKey(scope),JSON.stringify(record))
+ mutate.mockResolvedValue({...base,name:'1号塘设备柜',install_position:'塘边',initial_access:true})
+ function Harness(){const flow=useGatewayOnboarding({station,roles:['VIEWER'],accountId:'operator-1',onReady:vi.fn()})
+  return <><p>{`预填：${flow.name}|${flow.position}|${flow.sn}|${flow.recovery.pending?'待确认':'无'}`}</p><button onClick={()=>flow.createSession({name:flow.name,position:flow.position,serial:flow.sn})}>确认上次创建</button></>}
+ render(<PermissionContext.Provider value={createAccess}><Harness/></PermissionContext.Provider>)
+ expect(await screen.findByText('预填：1号塘设备柜|塘边|SN-9|待确认')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'确认上次创建'}))
+ await waitFor(()=>expect(mutate).toHaveBeenCalledTimes(1))
+ const [path,method,body,options]=mutate.mock.calls[0]
+ expect([path,method]).toEqual(['/gateway-onboardings','POST'])
+ expect(body).toEqual(record.body)
+ expect(options).toMatchObject({idempotencyKey:record.key})
 })

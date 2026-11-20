@@ -62,7 +62,9 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: 
   const flow = useGatewayOnboarding({ station: base, roles: user.roles, accountId: user.userId, onReady: () => pond.refresh() })
   const { session, sessions, probe, busy, loading, error, readError, bundleError, recovery, storageWarning, bundles, bundleId, setBundleId,
     confirmed, setConfirmed, progress, canOperate, enabled, serialSupported } = flow
-  const [fields, setFields] = useState({ name: '', position: '', serial: '' })
+  // 登记字段用 hook 的状态：上次创建结果待确认时，已从恢复记录预填并锁定（与技术接入页面一致），确认时发出与原请求相同的内容
+  const { name, setName, position, setPosition, sn, setSn } = flow
+  const locked = busy || !!recovery.pending || !!recovery.error
   const [nameError, setNameError] = useState('')
   const [confirmStep, setConfirmStep] = useState(false)
   const phase = session?.phase ?? ''
@@ -84,9 +86,9 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: 
 
   function create(event: FormEvent) {
     event.preventDefault()
-    if (!fields.name.trim()) { setNameError('请给盒子起个名字，例如“1号塘设备柜”'); return }
+    if (!name.trim()) { setNameError('请给盒子起个名字，例如“1号塘设备柜”'); return }
     setNameError('')
-    flow.createSession(fields)
+    flow.createSession({ name, position, serial: sn })
   }
 
   const messages = (
@@ -94,7 +96,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: 
       {error && <p className="install-error" role="alert">{error}</p>}
       {readError && <p className="install-error" role="alert">{readError}</p>}
       {recovery.error && <p className="install-error" role="alert">{recovery.error}</p>}
-      {recovery.pending && <p className="install-muted" role="status">上次创建结果待确认，资料已锁定；点“确认上次创建”不会重复创建。</p>}
+      {recovery.pending && <p className="install-muted" role="status">上次登记的结果还没确认，下面是当时填写的内容（已锁定）；点“确认上次创建”核对上次结果，不会重复创建。</p>}
       {storageWarning && <p className="install-muted" role="status">{storageWarning}</p>}
       {session?.error_code && <p className="install-error" role="alert">上一步没有完成，请保留本次安装继续处理。</p>}
     </>
@@ -125,12 +127,12 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone }: 
           {enabled ? (
             <form className="install-form" onSubmit={create} noValidate>
               <p className="install-panel__title">给新盒子登记一下</p>
-              <TextField label="盒子名称" required maxLength={120} value={fields.name} error={nameError} disabled={busy || !!recovery.error}
-                onChange={e => setFields(f => ({ ...f, name: e.target.value }))} placeholder="例如：1号塘设备柜" />
-              <TextField label="安装位置（选填）" maxLength={200} value={fields.position} disabled={busy || !!recovery.error}
-                onChange={e => setFields(f => ({ ...f, position: e.target.value }))} placeholder="例如：塘边设备柜" />
-              <TextField label="机身序列号（选填）" maxLength={128} value={fields.serial} disabled={busy || !!recovery.error}
-                onChange={e => setFields(f => ({ ...f, serial: e.target.value }))} />
+              <TextField label="盒子名称" required maxLength={120} value={name} error={nameError} disabled={locked}
+                onChange={e => setName(e.target.value)} placeholder="例如：1号塘设备柜" />
+              <TextField label="安装位置（选填）" maxLength={200} value={position} disabled={locked}
+                onChange={e => setPosition(e.target.value)} placeholder="例如：塘边设备柜" />
+              <TextField label="机身序列号（选填）" maxLength={128} value={sn} disabled={locked}
+                onChange={e => setSn(e.target.value)} />
               <div className="install-actions">
                 <Button onClick={onBack} disabled={busy}>上一步</Button>
                 <Button type="submit" variant="primary" loading={busy} disabled={!!recovery.error}>{recovery.pending ? '确认上次创建' : '下一步：连接盒子'}</Button>

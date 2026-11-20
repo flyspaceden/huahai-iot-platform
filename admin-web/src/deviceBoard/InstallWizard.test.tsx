@@ -8,7 +8,7 @@ import type { AuthenticatedUser } from '../types'
 const { stations, flowState, flowActions } = vi.hoisted(() => ({
   stations: vi.fn(),
   flowState: { current: {} as Record<string, unknown> },
-  flowActions: { createSession: vi.fn(), connect: vi.fn(), install: vi.fn(), stop: vi.fn(), cancel: vi.fn(), selectSession: vi.fn(), refresh: vi.fn(), setBundleId: vi.fn(), setConfirmed: vi.fn() },
+  flowActions: { createSession: vi.fn(), connect: vi.fn(), install: vi.fn(), stop: vi.fn(), cancel: vi.fn(), selectSession: vi.fn(), refresh: vi.fn(), setBundleId: vi.fn(), setConfirmed: vi.fn(), setName: vi.fn(), setPosition: vi.fn(), setSn: vi.fn() },
 }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
 vi.mock('../api/http', () => ({ readOnboardingStations: stations }))
@@ -32,6 +32,7 @@ vi.mock('../GatewayOnboardingWorkspace', () => ({
 const user = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATOR'] } as unknown as AuthenticatedUser
 const baseFlow = {
   session: null, sessions: [], probe: null, busy: false, loading: false, error: '', readError: '', bundleError: '', recovery: { pending: null, error: '' }, storageWarning: '',
+  name: '', position: '', sn: '',
   bundles: [{ bundle_id: 'b1', version: '1.2.0' }], bundleId: '', confirmed: false, progress: '', canOperate: true, enabled: true, serialSupported: true, canAddSensors: true, sensorHref: '/sensor-onboarding?x=1',
 }
 const session = (phase: string) => ({ id: 's1', gateway_id: 'gw-1', name: '1号塘设备柜', install_position: '塘边', phase, version: 2, error_code: null })
@@ -82,8 +83,7 @@ it('第 2 步：盒子名称必填；填好后创建登记，“上一步”回�
   expect(await screen.findByText('请给盒子起个名字，例如“1号塘设备柜”')).toBeInTheDocument()
   expect(flowActions.createSession).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText(/^盒子名称/), { target: { value: '1号塘设备柜' } })
-  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
-  expect(flowActions.createSession).toHaveBeenCalledWith({ name: '1号塘设备柜', position: '', serial: '' })
+  expect(flowActions.setName).toHaveBeenCalledWith('1号塘设备柜')
   fireEvent.click(screen.getByRole('button', { name: '上一步' }))
   await waitFor(() => expect(stepOf()).toContain('选择塘口'))
 })
@@ -164,3 +164,25 @@ it('读不到基地时显示错误并可重试；技术接入页面链接带上 
 import { cleanup } from '@testing-library/react'
 function cleanupAndRender(over: Record<string, unknown>) { cleanup(); flow(over) }
 async function pickPondAgain() { await pickPond(); fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' })) }
+
+it('上次登记结果待确认：显示当时填写的内容并锁定，“确认上次创建”按原值核对上次结果', async () => {
+  flow({ name: '1号塘设备柜', position: '塘边', sn: 'SN-9', recovery: { pending: { key: 'k', body: {} }, error: '' } })
+  await pickPond()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  expect(await screen.findByText(/上次登记的结果还没确认/)).toBeInTheDocument()
+  expect(screen.getByLabelText(/^盒子名称/)).toHaveValue('1号塘设备柜')
+  expect(screen.getByLabelText(/^盒子名称/)).toBeDisabled()
+  expect(screen.getByLabelText(/^安装位置/)).toBeDisabled()
+  expect(screen.getByLabelText(/^机身序列号/)).toHaveValue('SN-9')
+  fireEvent.click(screen.getByRole('button', { name: '确认上次创建' }))
+  expect(flowActions.createSession).toHaveBeenCalledWith({ name: '1号塘设备柜', position: '塘边', serial: 'SN-9' })
+  expect(screen.queryByText('请给盒子起个名字，例如“1号塘设备柜”')).not.toBeInTheDocument()
+})
+
+it('正常登记：填好的名称（hook 状态）原样提交', async () => {
+  flow({ name: '2号塘设备柜' })
+  await pickPond()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：连接盒子' }))
+  expect(flowActions.createSession).toHaveBeenCalledWith({ name: '2号塘设备柜', position: '', serial: '' })
+})
