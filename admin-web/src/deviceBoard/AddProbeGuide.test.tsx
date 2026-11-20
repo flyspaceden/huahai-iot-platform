@@ -5,11 +5,11 @@ import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
 import { clearProbeProgress, readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import type { AuthenticatedUser } from '../types'
 
-const { stations, pondRead, pond } = vi.hoisted(() => ({
-  stations: vi.fn(), pondRead: vi.fn(),
+const { stations, pondRead, pond, adminRead } = vi.hoisted(() => ({
+  stations: vi.fn(), pondRead: vi.fn(), adminRead: vi.fn(),
   pond: { current: { gateways: [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1', status: '正常' }] as Array<Record<string, unknown>> } },
 }))
-vi.mock('../api', () => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
+vi.mock('../api', () => ({ adminApi: { mode: 'api', read: adminRead, mutate: vi.fn() } }))
 vi.mock('../api/http', () => ({ readOnboardingStations: stations, readAuthorizedCollection: vi.fn().mockResolvedValue([{ code: '41206', name: '溶解氧', unit: 'mg/L' }]) }))
 vi.mock('../AdminPondContext', async () => {
   const { useState } = await import('react')
@@ -20,6 +20,9 @@ vi.mock('../AdminPondContext', async () => {
       return <><section className="station-scope">{leading}<label>塘口<select aria-label="塘口" value={unit} onChange={e => setUnit(e.target.value)}><option value="">请选择</option><option value="u1">1号塘</option></select></label></section>{children(value)}</>
     },
     usePondApi: () => ({ context: { unit: { unit_id: 'u1' } }, read: pondRead }),
+    // 核对地址栏的塘与盒子：替身直接取服务端列表（真实解析另有测试）
+    parsePonds: (value: { items: unknown[] }) => value.items,
+    parsePondGateways: (value: { items: unknown[] }) => value.items,
   }
 })
 vi.mock('../SensorOnboardingWorkspace', async () => {
@@ -34,6 +37,12 @@ const device = (asset: string, address: number, channel: string) => ({ asset_id:
 const config = { node_id: 'n', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [device('a1', 1, 'c1'), device('a2', 2, 'c2')] }
 
 beforeEach(() => {
+  // 服务端：基地 st-1 的授权塘口只有 u1（1号塘），塘里只有盒子 gw-1
+  adminRead.mockReset().mockImplementation(async (path: string) => {
+    if (path.startsWith('/ponds?')) return { items: new URLSearchParams(path.split('?')[1]).get('station_id') === 'st-1' ? [{ unit_id: 'u1', station_id: 'st-1', name: '1号塘', code: null, status: 'ACTIVE' }] : [] }
+    if (path.startsWith('/ponds/u1/gateways')) return { items: [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1' }] }
+    return { items: [] }
+  })
   sessionStorage.clear()
   localStorage.clear()
   window.history.replaceState(null, '', '/?workspace=add-probe')
@@ -176,4 +185,50 @@ it('公司按设备中心带来的公司预填（多家公司时），仍可改'
   expect(within(screen.getByLabelText(/^基地/)).queryByRole('option', { name: '永兴基地' })).not.toBeInTheDocument()
   fireEvent.change(company, { target: { value: 'org-1' } })
   expect(company).toHaveValue('org-1')
+})
+
+it('手改的地址（塘或盒子与基地对不上、基地不属于地址栏的公司）：忽略这些参数回到正常选择，不显示对不上的塘名，不写进续做记录', async () => {
+  // 盒子不在这口塘
+  window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u1&gateway_id=gw-9')
+  const first = render(<AddProbeGuide user={user} preset={presetFromLocation(window.location.search)} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('地址里的塘或盒子与基地对不上，已忽略')
+  expect(stepOf()).toContain('选塘和盒子')
+  const q = new URLSearchParams(window.location.search)
+  expect(q.get('gateway_id')).toBeNull()
+  expect(q.get('unit_id')).toBeNull()
+  expect(Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))).toBe(false)
+  // 只预选核对过的基地
+  expect(await screen.findByLabelText(/^基地/)).toHaveValue('st-1')
+  first.unmount()
+  // 塘不属于这个基地
+  window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u-other&gateway_id=gw-1&check=1')
+  const second = render(<AddProbeGuide user={user} preset={presetFromLocation(window.location.search)} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('对不上')
+  expect(screen.queryByText(/接入新传感器流程/)).not.toBeInTheDocument()
+  expect(new URLSearchParams(window.location.search).get('check')).toBeNull()
+  second.unmount()
+  // 基地不属于地址栏的公司
+  window.history.replaceState(null, '', '/?workspace=add-probe&company_id=org-2&station_id=st-1&unit_id=u1&gateway_id=gw-1')
+  render(<AddProbeGuide user={user} preset={presetFromLocation(window.location.search)} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('找不到这个盒子所在的基地')
+  expect(screen.queryByText(/接入新传感器流程/)).not.toBeInTheDocument()
+})
+
+it('核对通过时用服务端给的塘名与盒子名；续做记录对不上时不接着做并清掉记录', async () => {
+  render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', gatewayName: '手写的名字' }} />)
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  const saved = Object.entries(localStorage).find(([k]) => k.startsWith('hh-add-probe-guide:'))!
+  expect(JSON.parse(saved[1]).value.ctx).toMatchObject({ unitName: '1号塘', gatewayName: '1号塘设备柜' })
+})
+
+it('选定公司时同步到地址栏并通知顶栏', async () => {
+  const seen: unknown[] = []
+  const listen = (event: Event) => seen.push((event as CustomEvent).detail)
+  window.addEventListener('huahai-farm-company-changed', listen)
+  stations.mockResolvedValue([base, { ...base, station_id: 'st-2', station_code: 'S2', name: '河口基地', organization_id: 'org-2' }])
+  render(<AddProbeGuide user={user} />)
+  fireEvent.change(await screen.findByLabelText('公司'), { target: { value: 'org-2' } })
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-2'))
+  expect(seen).toContain('org-2')
+  window.removeEventListener('huahai-farm-company-changed', listen)
 })
