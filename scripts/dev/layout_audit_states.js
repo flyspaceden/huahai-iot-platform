@@ -483,6 +483,22 @@
     if (width > 1100 && panel < Math.max(380, height * 0.45) - 1) problems.push(`地图面板 ${Math.round(panel)}px，低于 max(380, 45%视口)`)
     if (width <= 1100 && stage && stage.getBoundingClientRect().height < 300) problems.push(`窄屏地图 ${Math.round(stage.getBoundingClientRect().height)}px，低于 300px`)
     if (width >= 1920 && height >= 1080 && main.scrollHeight > main.clientHeight + 1) problems.push(`1920×1080 首屏需要滚动 ${main.scrollHeight - main.clientHeight}px`)
+    // 预警栏：本塘预警摘要整组可见（不被挤出栏外）、不截半条、收起了预警时下方不留大块空白
+    const items = main.querySelector('.command-alert-overview .command-alert-items')
+    const fitBox = items && (items.querySelector(':scope > .command-alert-main') || items)
+    if (width > 1100 && fitBox) {
+      const outer = items.getBoundingClientRect(), box = fitBox.getBoundingClientRect()
+      if (fitBox !== items && (box.height < 30 || box.left >= outer.right - 10 || box.top >= outer.bottom - 10)) problems.push(`本塘预警摘要不可见（${Math.round(box.height)}px）`)
+      if ([...fitBox.querySelectorAll(':scope > .command-alert-item')].some(item => item.getBoundingClientRect().bottom > box.bottom + 1)) problems.push('预警摘要有被截半的条目')
+      const more = fitBox.querySelector(':scope > .command-alert-more'), last = [...fitBox.children].filter(child => child.getClientRects().length).pop()
+      if (more && /还有 ≥?\d+ 条/.test(text(more)) && last && box.bottom - last.getBoundingClientRect().bottom > 160) problems.push(`预警栏收起了预警却留空 ${Math.round(box.bottom - last.getBoundingClientRect().bottom)}px`)
+    }
+    // 地图放大后信息卡应收成小标签（≥1101 宽、信息卡叠在地图上时）
+    const mapBox = map.querySelector('.screen-map')
+    if (width > 1100 && mapBox && mapBox.dataset.card === 'collapsed') {
+      const chip = mapBox.querySelector('.screen-map-detail-chip'), card = mapBox.querySelector('.screen-map-detail')
+      if (!visibleEl(chip) || visibleEl(card)) problems.push('地图放大后信息卡没有收起')
+    }
     return { label, n: problems.length, detail: problems.length ? { geometry: problems } : undefined }
   }
 
@@ -519,6 +535,15 @@
     }
     const nextReadings = find('下一组传感器')
     if (nextReadings && !nextReadings.disabled) { nextReadings.click(); await sleep(400); out.push(audit('读数下一组')) }
+    // 地图放大：信息卡收成小标签；点开后再看（带“收起信息卡”）；最后回到全国视图
+    const zoomIn = find('放大地图')
+    if (zoomIn && !zoomIn.disabled) {
+      zoomIn.click(); await sleep(500); zoomIn.click(); await sleep(600)
+      out.push(audit('地图放大：信息卡收起')); out.push(screenGeometry('地图放大：版面'))
+      const chip = [...document.querySelectorAll('.screen-map-detail-chip')].find(visibleEl)
+      if (chip) { chip.click(); await sleep(400); out.push(audit('地图放大：信息卡展开')) }
+      const reset = find('重置地图缩放'); if (reset) { reset.click(); await sleep(400) }
+    }
     const remote = find(/查看基地遥感/)
     if (remote) { remote.click(); await sleep(1500); out.push(audit('基地遥感')); const d = document.querySelector('dialog.rs-dialog'); if (d) { const c = d.querySelector('header button'); c ? c.click() : d.dispatchEvent(new Event('cancel')) } await sleep(300) }
     const lunar = document.querySelector('.screen-lunar-toggle')
