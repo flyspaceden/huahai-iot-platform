@@ -118,6 +118,15 @@ def _pond_equipment(tx, kind):
     return rows
 
 
+def _probe_address(row):
+    installation = (row.get("current_installation") or {}) if row["kind"] == "SENSOR" else {}
+    address, bus = installation.get("modbus_address"), installation.get("bus_id")
+    return {
+        "address": int(address) if isinstance(address, int | str) and str(address).isdigit() else None,
+        "bus_id": str(bus) if bus not in (None, "") else None,
+    }
+
+
 def devices(tx, *, now=None, unit_id=None):
     company_wide = _company_wide(tx)
     now = now or datetime.now(UTC)
@@ -174,6 +183,8 @@ def devices(tx, *, now=None, unit_id=None):
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
             "expected": row.get("expected") if company_wide else None,
             "can_report": company_wide or installed,
+            # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
+            **_probe_address(row),
         })
     items.sort(key=lambda i: (
         STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"], i["name"] or "",

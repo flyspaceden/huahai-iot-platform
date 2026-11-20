@@ -90,6 +90,23 @@ def test_board_sensor_without_name_shows_readable_label(collection_scene):
     assert row(board(c), sensor)["name"] == "多参数实物探头"
 
 
+def test_board_probe_carries_current_bus_address_for_both_scopes(collection_scene):
+    """探头带当前总线与 485 地址（与显示名“地址N”同源），设备负责人与按塘成员都给；盒子为空。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway, c.s.ids["ua"])
+    sensor = str(c.register(name=None)["physical_asset_id"])
+    device = c.payloads[gateway]["config"]["devices"][0]
+    peer = _scope_peer_to(c, c.s.ids["ua"])
+    for result in (board(c), c.run(lambda tx: device_board.devices(tx), peer)):
+        probe = row(result, sensor)
+        assert probe["address"] == device["modbus_address"] and isinstance(probe["address"], int)
+        assert probe["bus_id"] == device["bus_id"]
+        assert probe["name"] == f"探头 · 地址{probe['address']}"  # 同源
+        box = row(result, gateway)
+        assert box["address"] is None and box["bus_id"] is None
+
+
 def test_board_sensor_registered_without_name_shows_readable_label(collection_scene):
     c = collection_scene
     c.deploy(c.gateways[0])
