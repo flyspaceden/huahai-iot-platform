@@ -41,3 +41,11 @@ export function storeTask(key: string | undefined, task: OnboardingTask) {
   if (!key) return false
   try { sessionStorage.setItem(key, JSON.stringify({ task, at: Date.now() })); return true } catch { return false }
 }
+/** 本次接入进度的存放键（按账号 + 公司 + 基地 + 塘口，同一标签页内有效）。加探头引导清理进度时用同一个键。 */
+export function sensorTaskKey(accountId: string, organizationId: string, stationId: string, unitId?: string) {
+  return `hh-sensor-task:v1:${accountId}:${organizationId}:${stationId}${unitId ? ':' + unitId : ''}`
+}
+export function clearTask(key: string | undefined) {
+  if (!key) return
+  try { sessionStorage.removeItem(key) } catch { /* 存储不可用时本来也记不住 */ }
+}

@@ -10,7 +10,7 @@ import SensorTemplateWorkspace, { TemplateEditor, type Catalog, type Draft, type
 import SensorDocumentUploader from './SensorDocumentUploader'
 import SensorAddressMaintenance from './SensorAddressMaintenance'
 import { CollectionEditor, calibrationStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot, type PhysicalSensor } from './SensorConfigurationWorkspace'
-import { emptyTask, restoreTask, storeTask, type OnboardingTask } from './sensorOnboardingTask'
+import { clearTask, emptyTask, restoreTask, sensorTaskKey, storeTask, type OnboardingTask } from './sensorOnboardingTask'
 import './sensor-onboarding.css'
 import { Button, PageHeader, Table } from './design'
 
@@ -26,7 +26,9 @@ export function onboardingReading(pack: Pack, device: PhysicalSensor, channel: P
   return pack.readings.filter(r => r.channel_id === channel.channel_id && r.asset_id === device.asset_id && r.point_id === device.point_id && r.binding_revision === channel.binding_revision && r.config_revision === pack.snapshot.desired_revision && Number.isFinite(r.value) && Number.isFinite(r.observed_at_ms) && r.observed_at_ms > 0 && r.observed_at_ms <= now + 30000).sort((a, b) => b.observed_at_ms - a.observed_at_ms)[0]
 }
 
-type Props = { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; accountId?: string; onInventory?: () => void }
+/** 本次接入进度（给加探头引导记“上次做到哪”）：step 0–1 选择探头，2 检查并接入，3 接收数据；complete = 已收到这只探头的新数据。 */
+export type TaskProgress = { step: number; modelName: string; complete: boolean }
+type Props = { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; accountId?: string; onInventory?: () => void; onProgress?: (progress: TaskProgress) => void }
 export default function SensorOnboardingWorkspace(props: Props) {
   const pond=useAdminPond(), permission=usePermissionCheck()
   const legacy=props.roles.some(role=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(role))
@@ -38,7 +40,7 @@ export default function SensorOnboardingWorkspace(props: Props) {
   return <TaskWorkspace key={`${props.accountId}:${props.roles.join('|')}:${props.station?.organizationId}:${props.station?.id}:${pond?.scopeKey ?? ''}`} {...props} />
 }
 
-function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInventory }: Props) {
+function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInventory, onProgress }: Props) {
   const api=useInstallationApi(), pond=useAdminPond(), permission=usePermissionCheck()
   const businessTimezone=useBaseBusinessTimezone()
   const legacy=roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
@@ -49,7 +51,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
   const canMaintain=permission('/gateways/object/address-changes','POST',legacy)
   const canEdit=canConfigure && permission('/sensor-model-templates/drafts','POST',legacy)
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
-  const storageKey = canConfigure && accountId && station?.id && station.organizationId ? `hh-sensor-task:v1:${accountId}:${station.organizationId}:${station.id}${pond?.unit ? ':' + pond.unit.unit_id : ''}` : undefined
+  const storageKey = canConfigure && accountId && station?.id && station.organizationId ? sensorTaskKey(accountId, station.organizationId, station.id, pond?.unit?.unit_id) : undefined
   const [task, setTask] = useState<OnboardingTask>(() => {
     const restored = restoreTask(storageKey)
     const params = new URLSearchParams(window.location.search)
@@ -94,7 +96,6 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
     window.history.replaceState(null, '', window.location.pathname + (params.size ? '?' + params : ''))
   }, [gateway?.id])
   useEffect(() => { alive.current = true; return () => { alive.current = false; request.current++ } }, [])
-  useEffect(() => { if (storageKey) setStorageWarning(!storeTask(storageKey, task)) }, [storageKey, task])
   useEffect(() => {
     let active = true
     if (!station?.organizationId || adminApi.mode !== 'api') return
@@ -192,6 +193,11 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
   const channels = device?.enabled ? device.channels.filter(c => c.enabled) : []
   const rows = pack && device ? channels.map(channel => ({ channel, output: device.template.outputs.find(o => o.channel_key === channel.channel_key), reading: onboardingReading(pack, device, channel), runtime: pack.runtime.channels?.find(r => r.channel_id === channel.channel_id) })) : []
   const complete = rows.length > 0 && rows.every(r => r.reading)
+  // 已收到这只探头的新数据就算做完：不再留进度，下次进来从头加新探头（不会被当成“没做完”自动恢复）
+  const finished = task.step === 3 && complete
+  useEffect(() => { if (!storageKey) return; if (finished) clearTask(storageKey); else setStorageWarning(!storeTask(storageKey, task)) }, [storageKey, task, finished])
+  const progressRef = useRef(onProgress); progressRef.current = onProgress
+  useEffect(() => { progressRef.current?.({ step: task.step, modelName: selected?.model_name ?? '', complete: finished }) }, [task.step, selected?.model_name, finished])
   const delayed = device ? rows.filter(row => row.reading && Date.now() - row.reading.observed_at_ms > Math.max(90000, device.interval_seconds * 3000)).length : 0
   const synchronized = pack && pack.snapshot.reported_revision === pack.snapshot.desired_revision && ['APPLIED', 'APPLIED_WITH_WARNINGS'].includes(pack.snapshot.sync_status)
   const conflict = pack?.config.devices.find(d => d.enabled && d.asset_id !== task.assetId && d.asset_id !== task.installation?.assetId && d.bus_id === task.busId && d.modbus_address === task.address)
@@ -278,7 +284,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
 { key: 'c2', title: '采样时间 / 状态', minWidth: 260, render: row => <>{row.reading ? <><time className="onboarding-reading-time" dateTime={sampleInstant(row.reading.observed_at_ms)} title={sampleInstant(row.reading.observed_at_ms)}>{baseSampleTime(row.reading.observed_at_ms,businessTimezone)}{device && Date.now() - row.reading.observed_at_ms > Math.max(90000, device.interval_seconds * 3000) && <small className="asset-code">采样较早，请留意更新时间</small>}</time><small className="asset-code">{row.reading.calibration_state === 'AUTO_CHECKED' ? '自动检查通过' : <>质量：{row.reading.quality === 'SUSPECT' ? '存疑' : row.reading.quality === 'GOOD' ? '合格' : '待核验'} · 校准：{Object.hasOwn(calibrationStatusText, row.reading.calibration_state) ? calibrationStatusText[row.reading.calibration_state] : '待核对'}</>}</small></> : row.runtime?.status === 'TIMEOUT' ? '读取超时，请检查供电、接线和实际地址' : row.runtime?.status === 'READ_ERROR' ? '读取异常，请检查供电、接线和实际地址' : !canReadSamples ? '无权查看读数' : '等待采样'}</> }
 ]} />}
         {!complete && !!pack?.runtime.queue_pending && <p role="status">盒子待上传 {pack.runtime.queue_pending} 条数据。</p>}
-        <div className="onboarding-actions onboarding-result-actions">{gateway && <Button onClick={() => setRefresh(v => v + 1)} disabled={loading}>{loading ? '正在更新…' : '刷新状态'}</Button>}{complete && station?.id && <a className="primary onboarding-screen-link" href={`/screens/base/${encodeURIComponent(station.id)}`} target="_blank" rel="noreferrer">查看基地大屏</a>}<Button onClick={restart}>接入下一只探头</Button></div>
+        <div className="onboarding-actions onboarding-result-actions">{gateway && <Button onClick={() => setRefresh(v => v + 1)} disabled={loading}>{loading ? '正在更新…' : '刷新状态'}</Button>}{complete && station?.id && <a className="primary onboarding-screen-link" href={`/screens/base/${encodeURIComponent(station.id)}`} target="_blank" rel="noreferrer">查看基地大屏</a>}<Button onClick={restart}>加一只新探头</Button></div>
       </>}
     </>}
   </section>

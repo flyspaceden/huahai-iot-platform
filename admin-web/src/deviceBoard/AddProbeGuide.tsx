@@ -1,10 +1,12 @@
 // “加探头”引导：① 选塘和盒子（只列已绑定在这口塘的盒子；没有盒子时先加盒子）→ ② 加探头（原“接入新传感器”三步，
 // 自动带上选好的盒子与塘，可连续加多只）→ ③ 确认收到数据 → 完成。与“加盒子”互相独立，不是必经流程。
 // 串口、接口、幂等与恢复记录都沿用原流程；这里只串起顺序、带上下文、记住进度（中途离开再进来可以接着做）。
+// 有保存的进度时一律先问“继续上次”还是“加一只新探头”；已收到数据或点“完成”后清掉进度（含嵌入流程自己的进度）。
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AdminPondScope, parsePondGateways, parsePonds, usePondApi, type AdminPondValue } from '../AdminPondContext'
 import { PermissionContext, usePermissionCheck } from '../PermissionContext'
-import SensorOnboardingWorkspace, { onboardingReading } from '../SensorOnboardingWorkspace'
+import SensorOnboardingWorkspace, { onboardingReading, type TaskProgress } from '../SensorOnboardingWorkspace'
+import { clearTask, restoreTask, sensorTaskKey } from '../sensorOnboardingTask'
 import { readStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot } from '../SensorConfigurationWorkspace'
 import { readAuthorizedCollection, readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
@@ -24,10 +26,23 @@ export type GuideStage = 'pick' | 'probes' | 'data' | 'done'
 /** 预设：从设备中心盒子行“加探头”（probes）或探头行“查看为什么没数据”（check）带进来，也可以由“加盒子”完成后带进来。 */
 export type GuidePreset = { mode: 'probes' | 'check'; stationId: string; unitId: string; gatewayId: string; gatewayName?: string }
 type Context = { base: InstallBase; unitId: string; unitName: string; gatewayId: string; gatewayName: string }
-type Saved = { stage: GuideStage; ctx: Context | null; at: number }
+/** probe：嵌入的“接入新传感器”做到哪（第几小步、型号名），给“继续上次”说清楚是哪只探头。 */
+type Saved = { stage: GuideStage; ctx: Context | null; at: number; probe?: { step: number; modelName: string } }
 
 const PROGRESS = ['选塘和盒子', '加探头', '确认收到数据', '完成']
 const stageIndex: Record<GuideStage, number> = { pick: 1, probes: 2, data: 3, done: 4 }
+/** 嵌入的“接入新传感器”三小步（task.step 0–1 / 2 / 3） */
+const TASK_STEPS = ['选择探头', '检查并接入', '接收数据']
+const taskStepLabel = (step: number) => TASK_STEPS[step === 3 ? 2 : step === 2 ? 1 : 0]
+
+/** “继续上次”卡片上的一句话：盒子名 · 探头型号 · 第 N 步（加探头进度条的步数，括号里是这只探头做到哪）。 */
+export function resumeLabel(saved: { stage: GuideStage; ctx: { gatewayName?: string } | null; probe?: { step: number; modelName: string } }): string {
+  const box = saved.ctx?.gatewayName || '上次的盒子'
+  const model = saved.probe?.modelName || '型号未选'
+  const n = stageIndex[saved.stage]
+  const detail = saved.stage === 'probes' && saved.probe ? `${PROGRESS[n - 1]}：${taskStepLabel(saved.probe.step)}` : PROGRESS[n - 1]
+  return `继续上次：${box} · ${model} · 第 ${n} 步（${detail}）`
+}
 
 /** 从地址栏读预设（“加盒子”完成后点“接着给这个盒子加探头”会带上基地 / 塘 / 盒子）。 */
 export function presetFromLocation(search: string): GuidePreset | undefined {
@@ -205,8 +220,17 @@ const noRuntime: RuntimeStatus = { app_version: null, queue_pending: null, clock
 const ago = (ms: number, now: number) => { const m = Math.max(0, Math.round((now - ms) / 60000)); return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时前` }
 type Pack = { snapshot: Snapshot; config: CollectionConfig; points: Point[]; readings: Reading[]; runtime: RuntimeStatus }
 
-/** 每只探头最新读数 / 等待中，并说明可能的原因；每 15 秒自动刷新，也可以手动刷新。 */
-export function DataCheck({ gatewayId, stationId, metrics }: { gatewayId: string; stationId: string; metrics: ProtocolMetric[] }) {
+/** 盒子上每只启用的探头都收到了新数据 */
+function allReceived(pack: Pack, now: number) {
+  const devices = pack.config.devices.filter(d => d.enabled)
+  return devices.length > 0 && devices.every(device => {
+    const channels = device.channels.filter(c => c.enabled)
+    return channels.length > 0 && channels.every(channel => onboardingReading(pack, device, channel, now))
+  })
+}
+
+/** 每只探头最新读数 / 等待中，并说明可能的原因；每 15 秒自动刷新，也可以手动刷新。都收到数据时告诉引导（清掉进度）。 */
+export function DataCheck({ gatewayId, stationId, metrics, onAllReceived }: { gatewayId: string; stationId: string; metrics: ProtocolMetric[]; onAllReceived?: () => void }) {
   const pondApi = usePondApi(), permission = usePermissionCheck()
   const canSamples = permission('/gateways/object/channel-telemetry', 'GET', true)
   const canRuntime = permission('/gateways/object/runtime-status', 'GET', true)
@@ -215,6 +239,7 @@ export function DataCheck({ gatewayId, stationId, metrics }: { gatewayId: string
   const [loading, setLoading] = useState(true)
   const [checkedAt, setCheckedAt] = useState(0)
   const pondRef = useRef(pondApi); pondRef.current = pondApi
+  const receivedRef = useRef(onAllReceived); receivedRef.current = onAllReceived
   const load = useCallback(async () => {
     const api = pondRef.current
     if (!api.context?.unit) return
@@ -230,13 +255,16 @@ export function DataCheck({ gatewayId, stationId, metrics }: { gatewayId: string
         canRuntime ? api.read<RuntimeStatus>(`${path}/runtime-status`) : Promise.resolve(noRuntime),
         api.read<Point[]>(`/measurement-points?station_id=${encodeURIComponent(stationId)}`),
       ])
-      setPack({
+      const next: Pack = {
         snapshot, config,
         readings: readings.status === 'fulfilled' && Array.isArray(readings.value) ? readings.value : [],
         runtime: runtime.status === 'fulfilled' && runtime.value ? runtime.value : noRuntime,
         points: points.status === 'fulfilled' && Array.isArray(points.value) ? points.value : [],
-      })
-      setCheckedAt(Date.now())
+      }
+      const at = Date.now()
+      setPack(next)
+      setCheckedAt(at)
+      if (allReceived(next, at)) receivedRef.current?.()
     } catch (reason) {
       setError(reason instanceof Error && reason.message === 'CONFIG_UNREADABLE' ? '这个盒子的采集配置暂时读不懂，请到“运维工具 → 传感器采集配置”核对。' : '探头情况没有读取成功，请稍后刷新。')
     } finally { setLoading(false) }
@@ -315,29 +343,49 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   const access = useContext(PermissionContext)
   const uid = user.userId ?? 'anonymous'
   const start = useMemo(() => preset ?? presetFromLocation(window.location.search), [preset])
+  // “查看为什么没数据”只是看一眼，不算一次加探头：不问继续、不写进度、不动已有进度（转去“加探头”后才算）
+  const [checking, setChecking] = useState(start?.mode === 'check')
   // 只接续同一家公司的进度：公司由地址栏、公司账号自己的公司，或第 1 步里定下的公司决定（平台管理员选了公司才问）
   const [scopeCompany, setScopeCompany] = useState(() => companyId || new URLSearchParams(window.location.search).get('company_id') || soleCompanyOf(user.roles, user.functionAccess) || '')
-  const [dismissed, setDismissed] = useState(Boolean(start))
+  const [dismissed, setDismissed] = useState(start?.mode === 'check')
   const [stage, setStage] = useState<GuideStage>('pick')
-  const resume = useMemo(() => {
-    if (dismissed || !scopeCompany || stage !== 'pick') return null
-    const saved = readSaved(uid, scopeCompany)
-    return saved && saved.stage !== 'pick' && saved.stage !== 'done' && saved.ctx ? saved : null
-  }, [dismissed, scopeCompany, stage, uid])
   const [ctx, setCtx] = useState<Context | null>(null)
   const [presetError, setPresetError] = useState('')
   const [presetLoading, setPresetLoading] = useState(Boolean(start))
+  // 带盒子进来但本机有上次的进度：先问，选“加一只新探头”时用这台（地址栏的）盒子预填
+  const [heldPreset, setHeldPreset] = useState<Context | null>(null)
   // 第 1 步预选：只用核对过的部分（基地对、塘或盒子不对时只预选基地）
   const [pickInitial, setPickInitial] = useState<{ stationId?: string; gatewayId?: string } | undefined>(() => (start ? { stationId: start.stationId, gatewayId: start.gatewayId } : undefined))
   const metrics = useMetrics(stage === 'probes' || stage === 'data')
+  const resume = useMemo(() => {
+    if (dismissed || !scopeCompany || stage !== 'pick' || presetLoading) return null
+    const saved = readSaved(uid, scopeCompany)
+    return saved && (saved.stage === 'probes' || saved.stage === 'data') && saved.ctx ? saved : null
+  }, [dismissed, scopeCompany, stage, uid, presetLoading])
+
+  /** 嵌入的“接入新传感器”自己的进度（同一标签页内）；和引导的进度一起清。 */
+  const taskKey = (c: Context | null | undefined) => (c && user.userId ? sensorTaskKey(user.userId, c.base.organizationId, c.base.id, c.unitId) : undefined)
+  const clearTaskOf = (c: Context | null | undefined) => clearTask(taskKey(c))
 
   function go(next: GuideStage, nextCtx: Context | null = ctx) {
     if (nextCtx && (next === 'probes' || next === 'data')) setLocation({ station_id: nextCtx.base.id, unit_id: nextCtx.unitId, gateway_id: nextCtx.gatewayId, initial: null, check: null })
     setCtx(nextCtx); setStage(next)
+    if (next === 'probes') setChecking(false)
+    else if (checking) return
     writeSaved(uid, next !== 'done' && next !== 'pick' && nextCtx ? { stage: next, ctx: nextCtx, at: Date.now() } : null)
+    if (next === 'done') clearTaskOf(nextCtx)
+  }
+  /**
+   * 从头加探头（第 1 步选好盒子、带盒子进来且没有上次的进度）：嵌入流程从“选择探头”开始，不自动接着上一只探头。
+   * 唯一保留的是“上次保存结果未确认”的记录（原流程靠它用同一请求核对，避免重复保存）。
+   */
+  function freshProbes(next: Context) {
+    const key = taskKey(next), task = restoreTask(key)
+    if (!(task?.step === 2 && task.installation?.preview)) clearTask(key)
+    go('probes', next)
   }
 
-  // 带着盒子进来：核对基地后直接到“加探头”或“确认收到数据”
+  // 带着盒子进来：核对基地后直接到“加探头”或“确认收到数据”；本机有上次的进度时先问
   useEffect(() => {
     if (!start) return
     let live = true
@@ -351,11 +399,15 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
       const company = companyId || new URLSearchParams(window.location.search).get('company_id')
       if (!base || (company && base.organizationId !== company)) { ignore('找不到这个盒子所在的基地，或你没有给它加探头的权限。请在下面重新选择。'); return }
       setPickInitial({ stationId: base.id })
+      if (start.mode !== 'check') setScopeCompany(current => current || base.organizationId)
       let checked: Context | null = null
       try { checked = await verifyBox(base, start.unitId, start.gatewayId) } catch { if (live) ignore('这个盒子暂时没有核对成功，请在下面重新选择。'); return }
       if (!live) return
       if (!checked) { ignore('地址里的塘或盒子与基地对不上，已忽略。请在下面重新选择。'); return }
-      go(start.mode === 'check' ? 'data' : 'probes', checked)
+      if (start.mode === 'check') { go('data', checked); return }
+      const saved = readSaved(uid, base.organizationId)
+      if (saved && (saved.stage === 'probes' || saved.stage === 'data') && saved.ctx) { setPickInitial({ stationId: checked.base.id, gatewayId: checked.gatewayId }); setHeldPreset(checked); return }
+      freshProbes(checked)
     }).catch(() => { if (live) ignore('授权基地暂时没有读取成功，请在下面重新选择。') })
       .finally(() => { if (live) setPresetLoading(false) })
     return () => { live = false }
@@ -370,17 +422,41 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
     setResuming(true)
     try {
       const checked = await verifyBox(saved.ctx.base, saved.ctx.unitId, saved.ctx.gatewayId)
-      setDismissed(true)
+      setDismissed(true); setHeldPreset(null)
       if (checked) { go(saved.stage, checked); return }
-      writeSaved(uid, null)
+      writeSaved(uid, null); clearTaskOf(saved.ctx)
       setPresetError('上次的盒子已经不在那口塘，或你没有权限了。请在下面重新选择。')
     } catch {
-      setPresetError('上次的盒子暂时没有核对成功，请稍后再点“继续”，或重新选择。')
+      setPresetError('上次的盒子暂时没有核对成功，请稍后再点“继续上次”，或点“加一只新探头”。')
     } finally { setResuming(false) }
+  }
+  /** “加一只新探头”：清掉上次的进度（含嵌入流程的），从第 1 步开始；公司 / 基地 / 塘 / 盒子按地址栏带来的盒子或上次的盒子预填。 */
+  function startNew(saved: Saved) {
+    writeSaved(uid, null); clearTaskOf(saved.ctx); clearTaskOf(heldPreset)
+    const from = heldPreset ?? saved.ctx
+    if (from) {
+      setLocation({ station_id: from.base.id, unit_id: from.unitId, gateway_id: null, initial: null, check: null })
+      setPickInitial({ stationId: from.base.id, gatewayId: from.gatewayId })
+    }
+    setPresetError(''); setHeldPreset(null); setDismissed(true); setCtx(null); setStage('pick')
   }
 
   function exit() { setLocation(GUIDE_PARAMS); onExit?.() }
-  function restart() { writeSaved(uid, null); setLocation(GUIDE_PARAMS); setDismissed(true); setCtx(null); setStage('pick') }
+  function restart() { if (!checking) { writeSaved(uid, null); clearTaskOf(ctx) } setLocation(GUIDE_PARAMS); setDismissed(true); setCtx(null); setStage('pick') }
+  /** 嵌入流程报告进度：收到这只探头的数据就算做完（清掉进度）；否则记下做到哪、哪个型号。 */
+  const onTask = useCallback((progress: TaskProgress) => {
+    if (checking || !ctx) return
+    if (progress.complete) { writeSaved(uid, null); return }
+    writeSaved(uid, { stage: 'probes', ctx, at: Date.now(), probe: { step: progress.step, modelName: progress.modelName } })
+  }, [checking, ctx, uid])
+  /** 确认收到数据：这台盒子的探头都有数据了，进度清掉（不再当成没做完） */
+  const onAllReceived = useCallback(() => {
+    if (checking || !ctx) return
+    const saved = readSaved(uid, ctx.base.organizationId)
+    if (saved?.ctx?.gatewayId === ctx.gatewayId) writeSaved(uid, null)
+    clearTaskOf(ctx)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checking, ctx, uid])
 
   const scoped = (children: (pond: AdminPondValue) => ReactNode) => {
     if (!ctx) return null
@@ -392,6 +468,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
     )
   }
   const gatewayName = (pond: AdminPondValue) => ctx?.gatewayName || pond.gateways.find(g => g.id === ctx?.gatewayId)?.name || ''
+  const newFrom = heldPreset ?? resume?.ctx
 
   return (
     <section className={cx('install-guide', stage !== 'pick' && 'install-guide--scoped')} aria-label="加探头">
@@ -399,27 +476,32 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
         actions={<>{stage !== 'pick' && <Button onClick={restart}>换一个盒子</Button>}{onExit && <Button onClick={exit}>{exitLabel}</Button>}</>} />
       <Progress stage={stage} />
       {presetError && <p className="install-error" role="alert">{presetError}</p>}
-      {resume && stage === 'pick' && (
-        <div className="install-panel install-resume-card" role="status">
-          <p className="install-panel__title">上次没做完，继续还是重新开始？</p>
-          <p className="install-muted">{`上次给“${resume.ctx?.gatewayName || '盒子'}”加探头，停在“${PROGRESS[stageIndex[resume.stage] - 1]}”这一步。`}</p>
-          <div className="install-actions">
-            <Button variant="primary" loading={resuming} onClick={() => void continueSaved(resume)}>继续</Button>
-            <Button onClick={() => { setDismissed(true); writeSaved(uid, null) }}>重新开始</Button>
+      {resume && (
+        <div className="install-panel install-resume-card" role="group" aria-label="上次加探头还没做完">
+          <p className="install-panel__title">上次加探头还没做完，接着做还是加一只新探头？</p>
+          <div className="install-choices">
+            <button type="button" className="install-choice" disabled={resuming} aria-busy={resuming || undefined} onClick={() => void continueSaved(resume)}>
+              <span className="install-choice__title">{resumeLabel(resume)}</span>
+              <span className="install-choice__desc">{resuming ? '正在核对这个盒子…' : '回到上次停下的地方接着做（会先核对盒子还在不在那口塘）。'}</span>
+            </button>
+            <button type="button" className="install-choice" disabled={resuming} onClick={() => startNew(resume)}>
+              <span className="install-choice__title">加一只新探头</span>
+              <span className="install-choice__desc">{`清掉上次的进度，从第 1 步开始${newFrom?.gatewayName ? `，预选“${newFrom.gatewayName}”` : ''}。`}</span>
+            </button>
           </div>
         </div>
       )}
 
-      {stage === 'pick' && (presetLoading ? <Loading label="正在打开这个盒子…" compact />
-        : <PickBox user={user} initial={pickInitial} onPicked={next => go('probes', next)} onAddBox={onAddBox} onCompany={id => { setScopeCompany(id); announceCompany(id) }} companyId={companyId} />)}
+      {stage === 'pick' && !resume && (presetLoading ? <Loading label="正在打开这个盒子…" compact />
+        : <PickBox user={user} initial={pickInitial} onPicked={next => freshProbes(next)} onAddBox={onAddBox} onCompany={id => { setScopeCompany(id); announceCompany(id) }} companyId={companyId} />)}
 
       {stage === 'probes' && ctx && scoped(pond => (
         <div className="install-stage">
           {pond.unit ? (
             <>
-              <SensorOnboardingWorkspace key={pond.scopeKey + ':' + ctx.gatewayId} accountId={user.userId} station={toStation(ctx.base)} gateways={pond.gateways.filter(g => g.id === ctx.gatewayId)} metrics={metrics} roles={user.roles} />
+              <SensorOnboardingWorkspace key={pond.scopeKey + ':' + ctx.gatewayId} accountId={user.userId} station={toStation(ctx.base)} gateways={pond.gateways.filter(g => g.id === ctx.gatewayId)} metrics={metrics} roles={user.roles} onProgress={onTask} />
               <div className="install-panel install-next">
-                <p className="install-muted">{`探头都加好了（可以在上面点“接入下一只探头”继续加）？下一步确认${gatewayName(pond) ? `“${gatewayName(pond)}”上` : ''}每只探头都收到数据。`}</p>
+                <p className="install-muted">{`探头都加好了（可以在上面点“加一只新探头”继续加）？下一步确认${gatewayName(pond) ? `“${gatewayName(pond)}”上` : ''}每只探头都收到数据。`}</p>
                 <div className="install-actions">
                   <Button variant="primary" onClick={() => go('data', { ...ctx, gatewayName: gatewayName(pond), unitName: ctx.unitName || pond.unit!.name })}>下一步：确认收到数据</Button>
                 </div>
@@ -431,9 +513,11 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
 
       {stage === 'data' && ctx && scoped(pond => (
         <div className="install-stage">
-          {pond.unit ? <DataCheck key={ctx.gatewayId} gatewayId={ctx.gatewayId} stationId={ctx.base.id} metrics={metrics} /> : <Loading label="正在读取塘口…" compact />}
+          {pond.unit ? <DataCheck key={ctx.gatewayId} gatewayId={ctx.gatewayId} stationId={ctx.base.id} metrics={metrics} onAllReceived={onAllReceived} /> : <Loading label="正在读取塘口…" compact />}
           <div className="install-actions">
             <Button onClick={() => go('probes')}>上一步：加探头</Button>
+            {/* 给同一台盒子再加一只：嵌入流程从“选择探头”开始，盒子已预选 */}
+            <Button onClick={() => { clearTaskOf(ctx); go('probes') }}>加一只新探头</Button>
             <Button variant="primary" onClick={() => go('done')}>完成</Button>
           </div>
         </div>

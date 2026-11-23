@@ -28,7 +28,10 @@ vi.mock('../AdminPondContext', async () => {
 })
 vi.mock('../SensorOnboardingWorkspace', async () => {
   const actual = await vi.importActual<typeof import('../SensorOnboardingWorkspace')>('../SensorOnboardingWorkspace')
-  return { ...actual, default: ({ gateways }: { gateways: Array<{ id: string }> }) => <div>{`接入新传感器流程：${gateways.map(g => g.id).join(',')}`}</div> }
+  // 替身：显示带进来的盒子；两个按钮模拟嵌入流程报告进度（做到“接收数据”/已收到这只探头的数据）
+  return { ...actual, default: ({ gateways, onProgress }: { gateways: Array<{ id: string }>; onProgress?: (p: { step: number; modelName: string; complete: boolean }) => void }) => <div>{`接入新传感器流程：${gateways.map(g => g.id).join(',')}`}
+    <button type="button" onClick={() => onProgress?.({ step: 3, modelName: '溶氧探头', complete: false })}>替身：保存配置，等数据</button>
+    <button type="button" onClick={() => onProgress?.({ step: 3, modelName: '溶氧探头', complete: true })}>替身：已收到这只探头的数据</button></div> }
 })
 
 const user = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATOR'] } as unknown as AuthenticatedUser
@@ -128,11 +131,22 @@ it('带进来的基地不在授权范围：提示并回到第 1 步', async () =
   expect(stepOf()).toContain('选塘和盒子')
 })
 
-it('关掉标签页再进来会问继续还是重新开始（按账号 + 公司记在本机）；完成、退出登录、换账号时清掉', async () => {
-  const first = render(<AddProbeGuide user={user} />)
+const resumeCard = () => screen.findByRole('group', { name: '上次加探头还没做完' })
+const guideSaved = () => Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))
+// 嵌入流程自己的进度（同一标签页）：键按账号 + 公司 + 基地 + 塘口
+const TASK_KEY = 'hh-sensor-task:v1:u-1:org-1:st-1:u1'
+const seedTask = (step: number) => sessionStorage.setItem(TASK_KEY, JSON.stringify({ at: Date.now(), task: { step, gatewayId: 'gw-1', busId: 'rs485-1', address: 3, pointId: 'p1', newPoint: '', draftId: '', modelKey: 't1:1', assetId: 'a9', pointRequestKey: 'k' } }))
+async function reachProbes() {
+  const view = render(<AddProbeGuide user={user} />)
   fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
   fireEvent.click(await screen.findByRole('button', { name: '下一步：加探头' }))
   await screen.findByText('接入新传感器流程：gw-1')
+  return view
+}
+
+it('关掉标签页再进来先给二选一（按账号 + 公司记在本机）：“继续上次：盒子 · 型号 · 第 N 步”接着做', async () => {
+  const first = await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '替身：保存配置，等数据' }))
   first.unmount()
   // 关掉标签页：sessionStorage 没了，localStorage 还在
   sessionStorage.clear()
@@ -140,28 +154,118 @@ it('关掉标签页再进来会问继续还是重新开始（按账号 + 公司�
   expect(key).toContain(':org-1')
   window.history.replaceState(null, '', '/?workspace=add-probe')
   const second = render(<AddProbeGuide user={user} />)
-  expect(await screen.findByText('上次没做完，继续还是重新开始？')).toBeInTheDocument()
-  expect(screen.getByText(/上次给“1号塘设备柜”加探头，停在“加探头”这一步/)).toBeInTheDocument()
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '继续' })) })
+  const card = await resumeCard()
+  expect(within(card).getByRole('button', { name: /^继续上次：1号塘设备柜 · 溶氧探头 · 第 2 步（加探头：接收数据）/ })).toBeInTheDocument()
+  expect(within(card).getByRole('button', { name: /^加一只新探头/ })).toBeInTheDocument()
+  // 先选：选之前不显示第 1 步的选择
+  expect(screen.queryByLabelText('塘口')).not.toBeInTheDocument()
+  await act(async () => { fireEvent.click(within(card).getByRole('button', { name: /^继续上次/ })) })
   expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
   second.unmount()
   // 只在同一家公司内接续：有两家公司时选了公司才问，选别的公司不问
   stations.mockResolvedValue([base, { ...base, station_id: 'st-2', station_code: 'S2', name: '河口基地', organization_id: 'org-2' }])
   window.history.replaceState(null, '', '/?workspace=add-probe')
-  const other = render(<AddProbeGuide user={user} />)
+  render(<AddProbeGuide user={user} />)
   const company = await screen.findByLabelText('公司')
-  expect(screen.queryByText('上次没做完，继续还是重新开始？')).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '上次加探头还没做完' })).not.toBeInTheDocument()
   fireEvent.change(company, { target: { value: 'org-2' } })
-  expect(screen.queryByText('上次没做完，继续还是重新开始？')).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '上次加探头还没做完' })).not.toBeInTheDocument()
   fireEvent.change(company, { target: { value: 'org-1' } })
-  expect(await screen.findByText('上次没做完，继续还是重新开始？')).toBeInTheDocument()
-  other.unmount()
-  stations.mockResolvedValue([base])
-  // 重新开始：清掉记录
+  expect(await resumeCard()).toBeInTheDocument()
+})
+
+it('从设备中心带盒子进来（或地址栏残留盒子）而本机有上次的进度：也先问，不直接接着上一只探头', async () => {
+  const first = await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '替身：保存配置，等数据' }))
+  first.unmount()
+  seedTask(3)
+  render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', gatewayName: '1号塘设备柜' }} />)
+  const card = await resumeCard()
+  expect(screen.queryByText('接入新传感器流程：gw-1')).not.toBeInTheDocument()
+  expect(within(card).getByRole('button', { name: /^加一只新探头.*预选“1号塘设备柜”/ })).toBeInTheDocument()
+})
+
+it('选“加一只新探头”：清掉引导与嵌入流程的进度，从第 1 步开始，公司 / 基地 / 塘 / 盒子按上次的盒子预填', async () => {
+  const first = await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '替身：保存配置，等数据' }))
+  first.unmount()
+  seedTask(3)
   window.history.replaceState(null, '', '/?workspace=add-probe')
   render(<AddProbeGuide user={user} />)
-  fireEvent.click(await screen.findByRole('button', { name: '重新开始' }))
-  expect(Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))).toBe(false)
+  fireEvent.click(within(await resumeCard()).getByRole('button', { name: /^加一只新探头/ }))
+  expect(guideSaved()).toBe(false)
+  expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
+  expect(stepOf()).toContain('选塘和盒子')
+  expect(screen.queryByRole('group', { name: '上次加探头还没做完' })).not.toBeInTheDocument()
+  expect(await screen.findByLabelText(/^基地/)).toHaveValue('st-1')
+  expect(screen.getByLabelText('塘口')).toHaveValue('u1')
+  expect(await screen.findByLabelText('盒子')).toHaveValue('gw-1')
+  fireEvent.click(screen.getByRole('button', { name: '下一步：加探头' }))
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+})
+
+it('从第 1 步新选盒子时，嵌入流程不接着上一只探头（清掉它在这口塘的进度）；“上次保存结果未确认”的记录保留', async () => {
+  seedTask(3)
+  const view = await reachProbes()
+  expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
+  view.unmount()
+  const pending = { at: Date.now(), task: { step: 2, gatewayId: 'gw-1', busId: 'rs485-1', address: 3, pointId: 'p1', newPoint: '', draftId: '', modelKey: 't1:1', assetId: '', pointRequestKey: 'k',
+    installation: { assetId: 'a9', requestKey: 'r', revision: 3, pointId: 'p1', newPoint: '', busId: 'rs485-1', address: 3, interval: 60, enabled: true, selected: ['do'],
+      preview: { target: { ...config, devices: [...config.devices, { ...device('a9', 3, 'c9'), template: { ...template, template_id: 't1', version: 1 } }] }, added: ['a9'], changed: [], removed: [] } } } }
+  localStorage.clear(); sessionStorage.setItem(TASK_KEY, JSON.stringify(pending))
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  await reachProbes()
+  expect(sessionStorage.getItem(TASK_KEY)).not.toBeNull()
+})
+
+it('第 3 步“确认收到数据”页上有“加一只新探头”：回到加探头、同一台盒子、嵌入流程从头开始', async () => {
+  await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：确认收到数据' }))
+  await waitFor(() => expect(stepOf()).toContain('确认收到数据'))
+  seedTask(3)
+  fireEvent.click(screen.getByRole('button', { name: '加一只新探头' }))
+  await waitFor(() => expect(stepOf()).toContain('加探头'))
+  expect(screen.getByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
+})
+
+it('已完成的不再当成没做完：收到这只探头的数据、全部探头都有数据或点“完成”后清掉进度，再进来不问、从头开始', async () => {
+  // ① 嵌入流程报告已收到这只探头的数据
+  const first = await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '替身：保存配置，等数据' }))
+  expect(guideSaved()).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '替身：已收到这只探头的数据' }))
+  expect(guideSaved()).toBe(false)
+  first.unmount()
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  const again = render(<AddProbeGuide user={user} />)
+  expect(await screen.findByLabelText('塘口')).toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '上次加探头还没做完' })).not.toBeInTheDocument()
+  again.unmount()
+  // ② 确认收到数据页：盒子上的探头都有数据
+  const all = { ...config, devices: [device('a1', 1, 'c1')] }
+  pondRead.mockImplementation(async (path: string) => {
+    if (path.endsWith('/configuration')) return { desired_revision: 3, reported_revision: 3, sync_status: 'APPLIED', payload: JSON.stringify(all), node_id: 'n', binding_current: true }
+    if (path.includes('/channel-telemetry')) return [{ channel_id: 'c1', point_id: 'p1', asset_id: 'a1', value: 6.25, unit: 'mg/L', observed_at_ms: Date.now() - 60000, quality: 'GOOD', calibration_state: 'VALID', config_revision: 3, binding_revision: 1 }]
+    if (path.startsWith('/measurement-points')) return [{ point_id: 'p1', name: '东侧测点' }]
+    return { channels: [] }
+  })
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  const second = await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '下一步：确认收到数据' }))
+  expect(await screen.findByText('已收到 1 / 1 只探头的数据')).toBeInTheDocument()
+  expect(guideSaved()).toBe(false)
+  second.unmount()
+  // ③ 点“完成”：引导与嵌入流程的进度都清掉；再从设备中心带同一台盒子进来，直接从头加探头
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '替身：保存配置，等数据' }))
+  seedTask(3)
+  fireEvent.click(screen.getByRole('button', { name: '下一步：确认收到数据' }))
+  fireEvent.click(await screen.findByRole('button', { name: '完成' }))
+  expect(await screen.findByText('探头加好了')).toBeInTheDocument()
+  expect(guideSaved()).toBe(false)
+  expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
 })
 
 it('退出登录清掉全部进度；换账号登录只留新账号自己的', () => {

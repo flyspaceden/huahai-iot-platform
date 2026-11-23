@@ -273,7 +273,7 @@ it('保存旧探头后可以接入下一只，旧检查点不覆盖新盒子和�
   const view = render(<SensorOnboardingWorkspace {...props} />)
   fireEvent.change(await screen.findByLabelText('连接的总线'), { target: { value: 'rs485-1' } })
   fireEvent.click(await selectKnownProbe(7))
-  expect(await screen.findByRole('button', { name: '接入下一只探头' })).toBeEnabled()
+  expect(await screen.findByRole('button', { name: '加一只新探头' })).toBeEnabled()
   view.unmount()
   const previous = JSON.parse(oldCheckpoint)
   expect(previous.task.installation.preview).toBeTruthy()
@@ -335,4 +335,21 @@ it('新盒子还没有任何采集配置（目标版本 0）：“检查连接�
   fireEvent.click(within(notice).getByRole('button', { name: '开始接入' }))
   await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
   expect(mutate.mock.calls[0][0].split('?')[0]).toBe('/gateways/g1/configuration/preview')
+})
+
+it('收到这只探头的新数据就算做完：清掉本次进度并告诉引导（再进来从“选择探头”开始，不会被当成没做完）', async () => {
+  const { sensorTaskKey } = await import('./sensorOnboardingTask')
+  const { testUnit } = await import('./test/pondScope')
+  const device: PhysicalSensor = { asset_id: 'a1', point_id: 'p1', bus_id: 'rs485-1', modbus_address: 4, interval_seconds: 60, enabled: true, template, channels: [{ channel_id: 'c1', channel_key: 'temp', binding_revision: 1, enabled: true }] }
+  const applied: Snapshot = { ...snapshot, desired_revision: 2, reported_revision: 2, sync_status: 'APPLIED', payload: JSON.stringify({ ...config, devices: [device] }) }
+  const reading: Reading = { channel_id: 'c1', point_id: 'p1', asset_id: 'a1', value: 21.5, unit: '℃', observed_at_ms: Date.now() - 1000, quality: 'GOOD', calibration_state: 'AUTO_CHECKED', config_revision: 2, binding_revision: 1 }
+  const original = read.getMockImplementation()!
+  read.mockImplementation((path: string) => path.split('?')[0].endsWith('/configuration') ? Promise.resolve(applied) : path.includes('channel-telemetry') ? Promise.resolve([reading]) : original(path))
+  const key = sensorTaskKey('operator-1', 'org1', 's1', testUnit)
+  sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), task: { step: 3, gatewayId: 'g1', busId: 'rs485-1', address: 4, pointId: 'p1', newPoint: '', draftId: '', modelKey: 'air:1', assetId: 'a1', pointRequestKey: 'k' } }))
+  const onProgress = vi.fn()
+  render(<SensorOnboardingWorkspace {...props} onProgress={onProgress} />)
+  expect(await screen.findByText('已收到这只探头的新数据')).toBeInTheDocument()
+  await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ step: 3, modelName: '空气温湿度探头', complete: true }))
+  expect(sessionStorage.getItem(key)).toBeNull()
 })
