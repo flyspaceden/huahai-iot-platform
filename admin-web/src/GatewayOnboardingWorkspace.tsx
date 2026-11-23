@@ -156,7 +156,8 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const act = async (work: () => Promise<void>,maintenance=false) => {
     const current=state.current,allowed=maintenance?canMaintain:current?(isInitial(current)?canCreate:canMaintain):canCreate
     if (running.current || adminApi.mode!=='api'||!pondApi.context?.canWrite||!allowed||(!maintenance&&current&&(final.has(current.phase)||current.phase==='CANCEL_PENDING'))) return
-    running.current = true; setBusy(true); setError('')
+    // 开始任何一步现场操作都先收起“没选到串口”的清单：之后的报错照常显示（连接盒子时没选到会再打开）
+    running.current = true; setBusy(true); setError(''); setPortMissing(false)
     try { await work() } catch (e) { if (alive.current) setError(reason(e)) }
     finally { running.current = false; if (alive.current) { setBusy(false); await refresh(true) } }
   }

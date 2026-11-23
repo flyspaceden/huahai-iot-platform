@@ -283,7 +283,7 @@ it('第 2 步选串口：点“连接盒子”之前说明盒子在列表里叫�
   fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
   fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
   await screen.findByRole('button', { name: '连接盒子' })
-  expect(screen.getByText('弹出的列表里，盒子一般显示为 cu.usbserial-…（Mac）或 USB-SERIAL / CH340（Windows）。看不到这一项就先取消。')).toBeInTheDocument()
+  expect(screen.getByText('弹出的列表里，盒子在 Mac 上一般显示为 cu.usbserial-…，在 Windows 上是名称里带 USB 的 COM 口。看不到这一项就先取消。')).toBeInTheDocument()
   expect(screen.queryByRole('group', { name: '没有选到盒子的串口' })).not.toBeInTheDocument()
   // 取消了选择窗口
   flow({ session: session('DRAFT'), portMissing: true, error: '未选择盒子串口，检测尚未开始。请重新连接并选择串口。' })
@@ -294,4 +294,6 @@ it('第 2 步选串口：点“连接盒子”之前说明盒子在列表里叫�
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   fireEvent.click(within(help).getByRole('button', { name: '重新选择' }))
   expect(flowActions.connect).toHaveBeenCalledTimes(1)
+  // 不点名具体芯片
+  expect(document.body.textContent).not.toMatch(/CH340|CP210/)
 })

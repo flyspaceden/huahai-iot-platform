@@ -3,7 +3,7 @@
 import { Button } from './design'
 import './probe-notice.css'
 
-export const SERIAL_PORT_HINT = '弹出的列表里，盒子一般显示为 cu.usbserial-…（Mac）或 USB-SERIAL / CH340（Windows）。看不到这一项就先取消。'
+export const SERIAL_PORT_HINT = '弹出的列表里，盒子在 Mac 上一般显示为 cu.usbserial-…，在 Windows 上是名称里带 USB 的 COM 口。看不到这一项就先取消。'
 
 /** 浏览器串口选择窗口被取消、或没有选中任何串口（Web Serial 的 NotFoundError）。 */
 export function noPortChosen(error: unknown): boolean {

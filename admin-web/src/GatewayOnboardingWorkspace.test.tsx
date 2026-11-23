@@ -325,7 +325,7 @@ it('选串口：点之前说明盒子在列表里叫什么；取消或没选到�
   select.mockRejectedValueOnce(new Error('未选择盒子串口，检测尚未开始。请重新连接并选择串口。', { cause: new DOMException('No port selected by the user.', 'NotFoundError') }))
   render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
-  expect(screen.getByText('弹出的列表里，盒子一般显示为 cu.usbserial-…（Mac）或 USB-SERIAL / CH340（Windows）。看不到这一项就先取消。')).toBeInTheDocument()
+  expect(screen.getByText('弹出的列表里，盒子在 Mac 上一般显示为 cu.usbserial-…，在 Windows 上是名称里带 USB 的 COM 口。看不到这一项就先取消。')).toBeInTheDocument()
   expect(screen.queryByRole('group', { name: '没有选到盒子的串口' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '连接并检测盒子' }))
   const help = await screen.findByRole('group', { name: '没有选到盒子的串口' })
