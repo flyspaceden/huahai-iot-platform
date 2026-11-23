@@ -45,9 +45,9 @@ function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unkn
 async function selectPond(){await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:pondUnit}})}
 
 async function signIn() {
-  fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
-  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
-  fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'viewer' } })
+  fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
+  await waitFor(() => expect(screen.getByLabelText('账号或手机号')).toBeInTheDocument())
+  fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: 'viewer' } })
   fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
   await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
   fireEvent.change(screen.getByLabelText('6 位验证代码'), { target: { value: '123456' } })
@@ -174,7 +174,7 @@ describe('API 快照刷新', () => {
     await screen.findByRole('button', { name: /旧用户私域公司/ })
     await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
     act(() => window.dispatchEvent(new Event('huahai-admin-session-ended')))
-    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
     await screen.findByRole('button', { name: /新用户授权公司/ })
     await act(async () => { if (outcome === 'success') resolveOld(old); else rejectOld(new http.AdminRequestError('SCOPE_FORBIDDEN', undefined, undefined, 403)) })
@@ -203,7 +203,7 @@ describe('API 快照刷新', () => {
     render(<App />)
     await screen.findByRole('heading', { name: '公司管理' })
     act(() => window.dispatchEvent(new Event('huahai-admin-session-ended')))
-    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
     await screen.findByRole('heading', { name: '公司管理' })
     expect(window.location.href).toBe(companyUrl)
@@ -225,26 +225,44 @@ describe('API 快照刷新', () => {
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('organizations')
   })
 
-  it('创建公司精确定位同名新对象；启用后概况失败不沿用旧回执状态，不重建或重发启用',async()=>{
-    const rows=Array.from({length:40},(_,index)=>({organization_id:'old-company-'+index,name:'新建流程测试公司',status:'ACTIVE',version:1}));let failSummary=false;const data=snapshot('开通基地')
-    adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']});adminApi.getSnapshot.mockImplementation(async()=>({...data,organizations:rows.map(row=>({id:row.organization_id,name:row.name,status:row.status,version:row.version,source:'ADMIN_MANAGED'}))}));adminApi.read.mockImplementation(async(path:string)=>{if(!path.startsWith('/organizations?'))return {};if(failSummary)throw new Error('概况暂未读取');const q=new URL(path,'http://localhost').searchParams.get('q'),selected=q==='new-company'?rows.filter(row=>row.organization_id===q):rows.slice(0,30);return {items:selected.map(row=>({...row,management_summary:{permission_owners:[],active_member_count:0,station_count:0,public_join_enabled:false}})),has_more:false,next_cursor:null}})
-    adminApi.mutate.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>{if(path==='/organizations'){const row={organization_id:'new-company',name:String(body.name),status:'INACTIVE',version:1};rows.push(row);return {...row}}if(path==='/organizations/new-company/transition'){const row=rows.find(row=>row.organization_id==='new-company')!;row.status='ACTIVE';row.version=2;failSummary=true;return {...row}}throw new Error('Unexpected route')})
-    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司管理'}));fireEvent.click(await screen.findByRole('button',{name:'新建公司'}));fireEvent.change(screen.getByRole('textbox',{name:'公司名称'}),{target:{value:'新建流程测试公司'}});fireEvent.click(screen.getByRole('button',{name:'创建公司'}));await waitFor(()=>expect(adminApi.read.mock.calls.some(call=>call[0].includes('q=new-company'))).toBe(true));await waitFor(()=>expect(screen.getAllByRole('button',{name:'新建流程测试公司'})).toHaveLength(1));let row=within(screen.getByRole('button',{name:'新建流程测试公司'}).closest('tr')!);expect(row.getByText('未启用')).toBeVisible();expect(row.getAllByRole('cell')[1]).toHaveTextContent('—');const activate=screen.getByRole('button',{name:'启用公司'});fireEvent.click(activate);const originalSubmit=row.getByRole('button',{name:'启用'});expect(originalSubmit).toBeVisible();expect(originalSubmit).toHaveFocus();expect(row.getByText('更多',{selector:'summary'}).closest('details')).toHaveAttribute('open');expect(adminApi.mutate.mock.calls.filter(call=>call[0].includes('/transition'))).toHaveLength(0);fireEvent.click(originalSubmit);await screen.findByRole('button',{name:'重新读取新公司状态'});expect(screen.queryByText('先启用公司，再设置负责人和基地。')).not.toBeInTheDocument();failSummary=false;fireEvent.click(screen.getByRole('button',{name:'重新读取新公司状态'}));await screen.findByRole('button',{name:'创建基地'});row=within(screen.getByRole('button',{name:'新建流程测试公司'}).closest('tr')!);expect(row.getByText('已启用')).toBeVisible();expect(adminApi.mutate.mock.calls.filter(call=>call[0]==='/organizations')).toHaveLength(1);expect(adminApi.mutate.mock.calls.filter(call=>call[0]==='/organizations/new-company/transition')).toHaveLength(1)
-  })
-
-  async function createActiveZeroBaseCompany() {
+  async function openCompanyFromPage() {
     const data=snapshot('既有基地');let created=false
     adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']})
-    adminApi.getSnapshot.mockImplementation(async()=>({...data,organizations:created?[{id:'new-company',name:'零基地新公司',status:'ACTIVE',version:2,source:'ADMIN_MANAGED'}]:[]}))
-    adminApi.read.mockImplementation(async(path:string)=>path.startsWith('/organizations?')?{items:created?[{organization_id:'new-company',name:'零基地新公司',status:'ACTIVE',version:2,management_summary:{permission_owners:[],active_member_count:0,station_count:0,public_join_enabled:false}}]:[],has_more:false,next_cursor:null}:{})
-    adminApi.mutate.mockImplementation(async(path:string)=>{if(path==='/organizations'){created=true;return{organization_id:'new-company',name:'零基地新公司',status:'INACTIVE',version:1}}throw new Error('Unexpected write')})
-    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司管理'}));fireEvent.click(await screen.findByRole('button',{name:'新建公司'}));fireEvent.change(screen.getByRole('textbox',{name:'公司名称'}),{target:{value:'零基地新公司'}});fireEvent.click(screen.getByRole('button',{name:'创建公司'}));const card=(await screen.findByText('零基地新公司已创建')).closest<HTMLDivElement>('.org-created')!;await waitFor(()=>expect(within(card).getByRole('button',{name:'创建基地'})).toBeVisible());return within(card)
+    adminApi.getSnapshot.mockImplementation(async()=>({...data,organizations:created?[{id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'}]:[]}))
+    adminApi.read.mockImplementation(async(path:string)=>path.startsWith('/organizations?')?{items:created?[{organization_id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,management_summary:{permission_owners:[{user_id:'boss',display_name:'张建国'}],active_member_count:1,station_count:0,public_join_enabled:false}}]:[],has_more:false,next_cursor:null}:{})
+    adminApi.mutate.mockImplementation(async(path:string)=>{if(path==='/organizations/open'){created=true;return{organization_id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,super_admin:{user_id:'boss',display_name:'张建国',phone_masked:'+86138****0000',reused:false}}}throw new Error('Unexpected write')})
+    render(<App/>);await signIn();openTools();fireEvent.click(screen.getByRole('button',{name:'公司管理'}))
+    fireEvent.click(await screen.findByRole('button',{name:'开通公司'}))
+    const drawer=within(screen.getByRole('dialog',{name:'开通公司'}))
+    fireEvent.change(drawer.getByLabelText('公司名称'),{target:{value:'海丰水产'}})
+    fireEvent.change(drawer.getByLabelText('超级管理员姓名'),{target:{value:'张建国'}})
+    fireEvent.change(drawer.getByLabelText('超级管理员手机号'),{target:{value:'13800000000'}})
+    await act(async()=>{fireEvent.click(drawer.getByRole('button',{name:'开通'}))})
+    expect(await drawer.findByText('海丰水产 已开通')).toBeVisible()
+    return drawer
   }
-  it('新公司真实已启用且零基地时优先创建基地，使用准确新公司上下文',async()=>{
-    const card=await createActiveZeroBaseCompany();expect(card.getAllByRole('button').map(button=>button.textContent)).toEqual(['创建基地','人员与权限']);expect(card.getByRole('button',{name:'创建基地'})).toHaveClass('ds-btn--primary');fireEvent.click(card.getByRole('button',{name:'创建基地'}));await screen.findByRole('heading',{name:'基地'});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('new-company');expect(adminApi.mutate).toHaveBeenCalledTimes(1)
+  it('开通公司：一次提交公司与超级管理员，完成卡片无“启用公司”引导，名单立即出现新公司并高亮',async()=>{
+    const drawer=await openCompanyFromPage()
+    expect(adminApi.mutate).toHaveBeenCalledTimes(1)
+    expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open','POST',{name:'海丰水产',super_admin_name:'张建国',super_admin_phone:'13800000000'},{idempotencyKey:expect.any(String)})
+    expect(drawer.getByText('张建国')).toBeVisible();expect(drawer.getByText('138****0000')).toBeVisible()
+    expect(screen.queryByRole('button',{name:'启用公司'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'新建公司'})).not.toBeInTheDocument()
+    await waitFor(()=>expect(adminApi.read.mock.calls.some(call=>String(call[0]).includes('q=%E6%B5%B7%E4%B8%B0%E6%B0%B4%E4%BA%A7')||String(call[0]).includes('q=海丰水产'))).toBe(true))
+    fireEvent.click(drawer.getByRole('button',{name:'继续开通下一家'}))
+    fireEvent.click(drawer.getByRole('button',{name:'关闭'}))
+    const link=await screen.findByRole('button',{name:'海丰水产'})
+    expect(link).toHaveAttribute('data-fresh','true')
+    expect(within(link.closest('tr')!).getByText('张建国')).toBeVisible()
   })
-  it('零基地新公司仍能就地进入人员与权限，不强制微信最高先建基地',async()=>{
-    const card=await createActiveZeroBaseCompany();fireEvent.click(card.getByRole('button',{name:'人员与权限'}));await screen.findByRole('heading',{name:'人员高级设置'},{timeout:5000});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('new-company');expect(new URLSearchParams(window.location.search).get('people_section')).toBe('farm');expect(adminApi.mutate).toHaveBeenCalledTimes(1)
+  it('完成卡片“进入这家公司”打开公司详情，可直达本公司基地',async()=>{
+    const drawer=await openCompanyFromPage()
+    fireEvent.click(drawer.getByRole('button',{name:'进入这家公司'}))
+    const detail=within(await screen.findByRole('dialog',{name:'海丰水产'}))
+    fireEvent.click(detail.getByRole('button',{name:'管理基地'}))
+    await screen.findByRole('heading',{name:'基地'})
+    expect(new URLSearchParams(window.location.search).get('company_id')).toBe('new-company')
+    expect(adminApi.mutate).toHaveBeenCalledTimes(1)
   })
 
   it('基地塘口入口直达同公司同基地的原结构页，不另选公司也不自动写业务',async()=>{
@@ -300,7 +318,7 @@ describe('API 快照刷新', () => {
     adminApi.login.mockResolvedValue({ mfaRequired: false, user: createOnlyUser })
     try {
       render(<App />)
-      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
       await screen.findByRole('heading', { name: '加盒子' })
       expect(window.location.pathname + window.location.search).toBe(deepLink ? path : '/gateway-onboarding')
@@ -315,7 +333,7 @@ describe('API 快照刷新', () => {
     adminApi.login.mockResolvedValue({ mfaRequired: false, user: createOnlyUser })
     try {
       render(<App />)
-      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
       await screen.findByRole('heading', { name: '加盒子' })
       expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
@@ -331,7 +349,7 @@ describe('API 快照刷新', () => {
     adminApi.login.mockResolvedValue({ mfaRequired: false, user: { ...createOnlyUser, displayName: '仅新增探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } } })
     try {
       render(<App />)
-      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
       await screen.findByText('探头所属基地')
       expect(window.location.pathname + window.location.search).toBe(path)
@@ -379,7 +397,7 @@ describe('API 快照刷新', () => {
       ? { screen: { station_name: '深链基地' }, station: { station_id: 'linked-base' }, revision: { revision_id: 'r', config: { title: '深链基地', modules: [], refresh_seconds: 30, trend_hours: 6 } } }
       : { revision_id: 'r', observations: [], alerts: [], module_status: {} }))
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
     await screen.findByRole('link', { name: '爱买买（新标签打开）' })
     expect(window.location.pathname + window.location.search).toBe(path)
@@ -394,7 +412,7 @@ describe('API 快照刷新', () => {
     adminApi.login.mockResolvedValue({ mfaRequired: false, user: { displayName: '农事深链账号', roles: ['ORG_ADMIN'] } })
     try {
       render(<App />)
-      fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
+      fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
       // 首次转换懒加载模块；本例验证路由与公司上下文，不测转换耗时。
       await screen.findByRole('heading', { name: '报告中心' }, { timeout: 5000 })
@@ -428,7 +446,7 @@ describe('API 快照刷新', () => {
       render(<App />)
       await screen.findByRole('heading', { name: '运营总览' })
       openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
-      fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
+      fireEvent.click(await screen.findByRole('button', {name:'开通公司'}))
       fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '旧账户未提交草稿' } })
       await act(async () => { channels.find(channel => channel.onmessage)?.onmessage?.({ data: { type: 'auth-changed', tabId: 'other-tab' } }) })
       await screen.findByRole('heading', { name: '加盒子' })
@@ -750,16 +768,20 @@ describe('API 快照刷新', () => {
     expect(screen.queryByText(/测试生成数据/)).not.toBeInTheDocument()
   })
 
-  it('经营主体表单按真实 API 契约提交并触发刷新', async () => {
+  it('开通公司按真实 API 契约提交（带操作编号）并触发刷新', async () => {
     adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
-    adminApi.mutate.mockResolvedValue({organization_id:'new-company',name:'新组织',status:'INACTIVE',version:1})
+    adminApi.mutate.mockResolvedValue({organization_id:'new-company',name:'新组织',status:'ACTIVE',version:1,super_admin:{user_id:'u',display_name:'王',phone_masked:'+86139****0000',reused:true}})
     render(<App />)
     await signIn()
     openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
-    fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
+    fireEvent.click(await screen.findByRole('button', {name:'开通公司'}))
     fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '新组织' } })
-    fireEvent.click(screen.getByRole('button', { name: '创建公司' }))
-    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations', 'POST', { name: '新组织' }, expect.objectContaining({ idempotencyKey: expect.any(String) })))
+    fireEvent.change(screen.getByLabelText('超级管理员姓名'), { target: { value: '王' } })
+    fireEvent.change(screen.getByLabelText('超级管理员手机号'), { target: { value: '13900000000' } })
+    const snapshots = adminApi.getSnapshot.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: '开通' }))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open', 'POST', { name: '新组织', super_admin_name: '王', super_admin_phone: '13900000000' }, expect.objectContaining({ idempotencyKey: expect.any(String) })))
+    await waitFor(() => expect(adminApi.getSnapshot.mock.calls.length).toBeGreaterThan(snapshots))
   })
 
   it('新建后未启用的公司可直接在维护页启用，携带原版本', async () => {
@@ -814,18 +836,19 @@ describe('API 快照刷新', () => {
     expect(await screen.findByRole('option', { name: '新公司' })).toBeInTheDocument()
   })
 
-  it('MFA 登录可以切换到恢复码且错误文案不泄露服务端原因码', async () => {
+  it('登录页没有恢复码入口；服务端仍要求验证码时错误文案不泄露服务端原因码', async () => {
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
-  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
+    fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
+    await waitFor(() => expect(screen.getByLabelText('账号或手机号')).toBeInTheDocument())
+    expect(document.body.textContent).not.toMatch(/恢复码|验证器/)
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
     await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '改用恢复码' }))
-    fireEvent.change(screen.getByLabelText('一次性恢复码'), { target: { value: 'recovery-code' } })
-    adminApi.verifyMfaRecovery.mockRejectedValueOnce(new Error('AUTH_MFA_RECOVERY_INVALID'))
+    expect(screen.queryByRole('button', { name: '改用恢复码' })).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/恢复码|验证器/)
+    fireEvent.change(screen.getByLabelText('6 位验证代码'), { target: { value: '000000' } })
+    adminApi.verifyMfa.mockRejectedValueOnce(new Error('AUTH_MFA_INVALID'))
     fireEvent.click(screen.getByRole('button', { name: '验证并进入' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('验证失败，请检查凭据或验证码后重试')
-    expect(adminApi.verifyMfaRecovery).toHaveBeenCalledWith('recovery-code')
+    expect(await screen.findByRole('alert')).toHaveTextContent('验证码不正确，请重试')
     expect(screen.queryByText(/AUTH_/)).not.toBeInTheDocument()
   })
 
@@ -835,9 +858,9 @@ describe('API 快照刷新', () => {
       user: { displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] },
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
-  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
-    fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'admin' } })
+    fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
+  await waitFor(() => expect(screen.getByLabelText('账号或手机号')).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: 'admin' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
     await screen.findByRole('heading', { name: '运营总览' })
@@ -856,6 +879,28 @@ describe('API 快照刷新', () => {
     expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
     expect(screen.queryByText('管理数据暂不可用')).not.toBeInTheDocument()
     expect(adminApi.clearLocalSession).toHaveBeenCalled()
+  })
+
+  it('短信开通的账号在顶栏设置登录密码：成功轻提示，之后会话结束时干净地回到登录页', async () => {
+    adminApi.read.mockImplementation(async (path: string) => path === '/me' ? { user_id: 'sms-user', password_settable: true } : {})
+    adminApi.mutate.mockResolvedValue({ status: 'PASSWORD_SET_SIGN_IN_REQUIRED', revoked_sessions: 2 })
+    render(<App />)
+    await signIn()
+    await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1))
+    fireEvent.click(await screen.findByRole('button', { name: '设置登录密码' }))
+    expect(screen.queryByRole('button', { name: '修改密码' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'abcd1234' } })
+    fireEvent.change(screen.getByLabelText('再次输入'), { target: { value: 'abcd1234' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置密码' })) })
+    expect(adminApi.mutate).toHaveBeenCalledWith('/auth/password/set', 'POST', { new_password: 'abcd1234' }, { idempotencyKey: expect.any(String) })
+    expect(await screen.findByText('登录密码已设置，可以用手机号 + 密码登录')).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // 服务端让本次登录失效：下一次请求 401 → 回到登录页，不弹一串错误
+    adminApi.getSnapshot.mockRejectedValue(Object.assign(new Error('会话已失效'), { reasonCode: 'AUTH_SESSION_REVOKED' }))
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('alert').filter(item => item.textContent?.trim())).toEqual([])
+    expect(screen.queryByText('管理数据暂不可用')).not.toBeInTheDocument()
   })
 
   it('检测档案使用中文结构化字段，不要求填写JSON', async () => {
@@ -910,9 +955,11 @@ describe('API 快照刷新', () => {
     render(<App />)
     await signIn()
     openTools(); fireEvent.click(screen.getByRole('button', { name: '公司管理' }))
-    fireEvent.click(await screen.findByRole('button', {name:'新建公司'}))
+    fireEvent.click(await screen.findByRole('button', {name:'开通公司'}))
     fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '新组织' } })
-    fireEvent.click(screen.getByRole('button', { name: '创建公司' }))
+    fireEvent.change(screen.getByLabelText('超级管理员姓名'), { target: { value: '王' } })
+    fireEvent.change(screen.getByLabelText('超级管理员手机号'), { target: { value: '13900000000' } })
+    fireEvent.click(screen.getByRole('button', { name: '开通' }))
     expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
     expect(screen.queryByText(/AUTH_SESSION_REVOKED/)).not.toBeInTheDocument()
   })
@@ -1011,8 +1058,8 @@ it.each(['/screens/overview', '/screen-settings/stations/old-base', '/gateway-on
   : path.endsWith('/bootstrap') ? { screen: { station_name: '新基地' }, station: { station_id: 'new-base' }, revision: { revision_id: 'r', config: { title: '新基地', modules: [], theme: 'forest', font_size: 'normal', layout: 'standard', refresh_seconds: 30, trend_hours: 6 } } }
   : { revision_id: 'r', observations: [], alerts: [], module_status: {} }))
  render(<App />)
- fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
- fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'new-viewer' } })
+ fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
+ fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: 'new-viewer' } })
  fireEvent.change(screen.getByLabelText('密码'), { target: { value: '123456' } })
  fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
  await waitFor(() => expect(window.location.pathname).toBe('/screens/base/new-base'))
@@ -1051,8 +1098,8 @@ it('密码错误和临时锁定显示各自原因，不继续用同一句泛化�
  adminApi.restoreSession.mockResolvedValue(null)
  adminApi.login.mockRejectedValueOnce(new Error('AUTH_LOGIN_TEMPORARILY_LOCKED'))
  render(<App />)
- fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
- fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'test-viewer' } })
+ fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
+ fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: 'test-viewer' } })
  fireEvent.change(screen.getByLabelText('密码'), { target: { value: '123456' } })
  fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
  expect(await screen.findByRole('alert')).toHaveTextContent('已临时锁定')

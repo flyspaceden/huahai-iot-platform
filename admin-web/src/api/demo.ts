@@ -95,12 +95,34 @@ const demoUsers = {
 
 let pendingDemoUser: keyof typeof demoUsers | null = null
 
+/** 演示：各公司的超级管理员名单与幂等重放（只存在于本页内存）。 */
+const demoSuperAdmins = new Map<string, Array<{ user_id: string; display_name: string; phone_masked: string; wechat_bound: boolean; status: string }>>([
+  ['ORG-HUHAI', [{ user_id: 'DEMO-SA-1', display_name: '陈审核', phone_masked: '+86138****0001', wechat_bound: true, status: 'ACTIVE' }]],
+])
+const demoReplays = new Map<string, unknown>()
+const demoMask = (phone: unknown) => { const digits = String(phone ?? '').replace(/\D/g, '').slice(-11); return `+86${digits.slice(0, 3)}****${digits.slice(-4)}` }
+function demoWrite(path: string, payload: Record<string, unknown>): unknown {
+  if (path === '/auth/password/set') return { status: 'PASSWORD_SET_SIGN_IN_REQUIRED', revoked_sessions: 0 }
+  const addAdmin = (orgId: string, name: unknown, phone: unknown) => {
+    const admin = { user_id: `DEMO-SA-${demoReplays.size + 2}`, display_name: String(name ?? ''), phone_masked: demoMask(phone), wechat_bound: false, status: 'ACTIVE' }
+    demoSuperAdmins.set(orgId, [...(demoSuperAdmins.get(orgId) ?? []), admin])
+    return { user_id: admin.user_id, display_name: admin.display_name, phone_masked: admin.phone_masked, reused: false }
+  }
+  if (path === '/organizations/open') {
+    const id = `DEMO-ORG-${demoReplays.size + 1}`
+    return { organization_id: id, name: String(payload.name ?? ''), status: 'ACTIVE', version: 1, super_admin: addAdmin(id, payload.super_admin_name, payload.super_admin_phone) }
+  }
+  const orgId = decodeURIComponent(path.split('/')[2])
+  return addAdmin(orgId, payload.name, payload.phone)
+}
+
 export const demoAdapter: AdminAdapter = {
   mode: 'demo',
   async login({ loginName, password }) {
     if (!(loginName in demoUsers) || password !== 'demo-only') throw new Error('AUTH_INVALID_CREDENTIALS')
-    pendingDemoUser = loginName as keyof typeof demoUsers
-    return { mfaRequired: true }
+    // 所有人都不需要身份验证器：演示账号密码正确即登录
+    const user = demoUsers[loginName as keyof typeof demoUsers]
+    return { mfaRequired: false, user: { displayName: user.displayName, roles: [...user.roles] } }
   },
   async verifyMfa(code) {
     if (!pendingDemoUser || code !== '123456') throw new Error('MFA_CODE_INVALID')
@@ -123,13 +145,24 @@ export const demoAdapter: AdminAdapter = {
   async getSnapshot() {
     return clone(snapshot)
   },
-  async read<T = unknown>(_path: string): Promise<T> {
+  async read<T = unknown>(path: string): Promise<T> {
+    const superAdmins = path.match(/^\/organizations\/([^/?]+)\/super-admins$/)
+    if (superAdmins) return { items: structuredClone(demoSuperAdmins.get(decodeURIComponent(superAdmins[1])) ?? []) } as T
     throw new Error('DEMO_READ_UNAVAILABLE')
   },
   async readPage<T = unknown>(_path: string): Promise<{data: T; nextCursor: string | null}> {
     throw new Error('DEMO_READ_UNAVAILABLE')
   },
-  async mutate<T = unknown>(_path: string, _method: 'POST' | 'PATCH', _payload: Record<string, unknown>): Promise<T> {
+  async mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options: { idempotencyKey?: string } = {}): Promise<T> {
+    // 开通公司 / 添加超级管理员 / 设置登录密码：只在本页内存里演示，同一操作编号重放第一次结果
+    if (method === 'POST' && ['/organizations/open', '/auth/password/set'].includes(path) || method === 'POST' && /^\/organizations\/[^/]+\/super-admins$/.test(path)) {
+      const key = `${path}|${options.idempotencyKey ?? ''}`
+      const replay = demoReplays.get(key)
+      if (replay) return structuredClone(replay) as T
+      const result = demoWrite(path, payload)
+      demoReplays.set(key, result)
+      return structuredClone(result) as T
+    }
     throw new Error('DEMO_WRITE_DISABLED')
   },
 }

@@ -1,11 +1,13 @@
 // 后台顶栏（完整外壳、精简外壳、独立接入页共用）：左侧当前上下文（公司名；只有平台管理员会看到“平台管理”），
-// 右侧在所有页面一致：用户名、绑定/更换手机号、修改密码、退出（手机号与密码只在在线管理模式）。
+// 右侧在所有页面一致：用户名、绑定/更换手机号、修改密码（短信开通的账号为“设置登录密码”）、退出（手机号与密码只在在线管理模式）。
 import { useEffect, useId, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
 import PhoneChange from './PhoneChange'
 import PasswordInput from './PasswordInput'
-import { Button, Dialog, FormRow } from './design'
+import { Button, Dialog, FormRow, ToastProvider } from './design'
+import SetPasswordDialog from './account/SetPasswordDialog'
+import { readPasswordSettable } from './organizations/companyOpening.api'
 import { uiError } from './uiError'
 import type { AuthenticatedUser } from './types'
 import { PLATFORM_CONTEXT, ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
@@ -51,8 +53,10 @@ export function PasswordChangeDialog({ open, onClose, onChanged }: { open: boole
 
 /** 本会话最近一次显示的上下文：切页时管理数据还在读，先沿用它，不闪出“平台管理”或占位。 */
 let lastContext = ''
+/** 本会话账号能否不输旧密码设置登录密码（短信开通的账号）；读到一次就记住。 */
+let passwordSettable: boolean | undefined
 /** 登出 / 换账号时清掉（App 在清理会话时调用）。 */
-export function resetTopbarContext() { lastContext = '' }
+export function resetTopbarContext() { lastContext = ''; passwordSettable = undefined }
 
 /** 分页读全“我的公司”（只给顶栏用公司名；农事接口按需动态加载，不进外壳首屏）。 */
 async function loadMyCompanies() {
@@ -89,7 +93,20 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
   onNotice?: (message: string) => void
 }) {
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const [settingPassword, setSettingPassword] = useState(false)
+  const [toastHost, setToastHost] = useState(false)
   const online = adminApi.mode === 'api'
+  const [settable, setSettable] = useState(passwordSettable === true)
+  // 短信开通的账号（/me 的 password_settable）显示“设置登录密码”，不需要旧密码；读不到就按原样显示“修改密码”
+  useEffect(() => {
+    if (!online) return
+    if (passwordSettable !== undefined) { setSettable(passwordSettable); return }
+    let active = true
+    void (async () => {
+      try { const value = await readPasswordSettable(); passwordSettable = value; if (active) setSettable(value) } catch { /* 读不到时不显示 */ }
+    })()
+    return () => { active = false }
+  }, [online])
   useCompanyNames() // 公司名读到或读取状态变化时重新渲染
   const shown = (holdPrevious && lastContext) || context
   if (context && !holdPrevious) lastContext = context
@@ -105,10 +122,14 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
       <div className="user-menu">
         <span className="user-name" title={user.displayName}>{user.displayName}</span>
         {online && <PhoneChange />}
-        {online && <Button variant="text" type="button" onClick={() => setPasswordOpen(true)}>修改密码</Button>}
+        {online && (settable
+          ? <Button variant="text" type="button" onClick={() => { setToastHost(true); setSettingPassword(true) }}>设置登录密码</Button>
+          : <Button variant="text" type="button" onClick={() => setPasswordOpen(true)}>修改密码</Button>)}
         <Button variant="text" type="button" onClick={() => { void onLogout().catch(reason => onNotice?.(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</Button>
       </div>
     </header>
     <PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} />
+    {/* 轻提示容器只在用过“设置登录密码”后才挂上（对话框关掉后提示仍要显示），平时不在页面里多放一个提示区 */}
+    {toastHost && <ToastProvider><SetPasswordDialog open={settingPassword} onClose={() => setSettingPassword(false)} /></ToastProvider>}
   </>
 }

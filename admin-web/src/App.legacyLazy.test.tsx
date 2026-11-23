@@ -38,9 +38,9 @@ function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unkn
 async function selectPond(){await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:pondUnit}})}
 
 async function signIn() {
-  fireEvent.click(await screen.findByRole('button', { name: '使用原有密码账号登录' }))
-  await waitFor(() => expect(screen.getByLabelText('登录名')).toBeInTheDocument())
-  fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'viewer' } })
+  fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
+  await waitFor(() => expect(screen.getByLabelText('账号或手机号')).toBeInTheDocument())
+  fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: 'viewer' } })
   fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
   await waitFor(() => expect(screen.getByLabelText('6 位验证代码')).toBeInTheDocument())
   fireEvent.change(screen.getByLabelText('6 位验证代码'), { target: { value: '123456' } })

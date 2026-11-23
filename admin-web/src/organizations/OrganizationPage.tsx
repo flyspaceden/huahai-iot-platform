@@ -1,6 +1,8 @@
-import { useCallback, useContext, useRef, useState, type ReactNode } from 'react'
-import CompanyCreateForm from '../CompanyCreateForm'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import CompanyRename from './CompanyRename'
+import OpenCompanyDrawer from './OpenCompanyDrawer'
+import SuperAdminsDrawer from './SuperAdminsDrawer'
+import type { OpenCompanyResult } from './companyOpening.api'
 import { adminApi } from '../api'
 import { Button, PageHeader, Pill, Select, Table, TextField, Toolbar, type TableColumn } from '../design'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
@@ -30,11 +32,13 @@ type OrganizationPageProps = {
   renderTransition: (item: CompanyRow, onSuccess: () => void, enabled: boolean) => ReactNode
 }
 
-export default function OrganizationPage({ organizations, roles, onRefresh, onDetail, onPeople, onStations, actorId, renderTransition }: OrganizationPageProps) {
+export default function OrganizationPage({ organizations, roles, onRefresh, onDetail, onPeople, onStations, renderTransition }: OrganizationPageProps) {
   const currentRoles = roles
   const canManage = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN'])
-  const [locateCompany,setLocateCompany]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[sort,setSort]=useState('name'),[creating,setCreating]=useState(false),[creationKey,setCreationKey]=useState(0),[creationPending,setCreationPending]=useState(false),[creationLocked,setCreationLocked]=useState(false),[createdCompany,setCreatedCompany]=useState<{organization_id:string;status:string;name:string}|null>(null),[renamed,setRenamed]=useState('')
-  const createdCompanyActions=useRef<HTMLDivElement>(null)
+  const [locateCompany,setLocateCompany]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[sort,setSort]=useState('name'),[renamed,setRenamed]=useState('')
+  // 开通公司抽屉、超级管理员抽屉、刚开通的公司（名单里高亮 2 秒）
+  const [opening,setOpening]=useState(false),[superAdminsFor,setSuperAdminsFor]=useState<{id:string;name:string}|null>(null),[fresh,setFresh]=useState<{id:string;at:number}|null>(null),[lastOpened,setLastOpened]=useState('')
+  useEffect(()=>{if(!fresh)return;const timer=window.setTimeout(()=>setFresh(null),2000);return()=>window.clearTimeout(timer)},[fresh])
   const companyAccess=useContext(PermissionContext)
   const managedAllowed=canManage||Boolean(companyAccess?.is_company_permission_owner||companyAccess?.organization_permissions?.some(item=>item.is_company_permission_owner))
   const authorizationFrame=JSON.stringify([currentRoles,companyAccess])
@@ -46,39 +50,32 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
 
   const locatedRows=locateCompany?companyRows.filter(item=>item.id===locateCompany):companyRows
   const shown=management.page?locatedRows:locatedRows.filter(item=>(!status||item.status===status)&&`${item.name} ${item.id}`.includes(query.trim())).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'zh-CN'):b.name.localeCompare(a.name,'zh-CN'))
-  const createdRow=management.loading||management.error?undefined:management.page?.items.find(row=>row.organization_id===createdCompany?.organization_id)
-  const createdStatus=createdRow?.status
-  const enableCreatedCompany=()=>{
-    if(!canManage||createdStatus!=='INACTIVE')return
-    const more=createdCompanyActions.current?.querySelector<HTMLDetailsElement>('details')
-    const panel=more?.querySelector<HTMLDetailsElement>('.ds-mutation')
-    if(!more||!panel)return
-    more.open=true;panel.open=true
-    const submit=panel.querySelector<HTMLButtonElement>('button[type="submit"]')
-    submit?.scrollIntoView?.({block:'nearest'});submit?.focus()
-  }
   const refreshCompanies=()=>{management.reload();onRefresh?.()}
-  const creationState=useCallback((pending:boolean,locked?:boolean)=>{setCreationPending(pending);setCreationLocked(Boolean(locked))},[])
+  const openedRow=(result:OpenCompanyResult):CompanyRow=>({id:result.organizationId,name:result.name,status:result.status,version:result.version,source:'ADMIN_MANAGED'})
+  // 开通成功：名单定位到这家公司（分页时也能立即看到），并高亮这一行
+  const opened=(result:OpenCompanyResult)=>{setStatus('');setLocateCompany('');setQuery(result.name);setFresh({id:result.organizationId,at:Date.now()});setLastOpened(result.organizationId);refreshCompanies()}
   const people=(id:string)=>{ if(onPeople){onPeople(id);return}; const url=new URL(window.location.href);url.searchParams.set('workspace','permissions');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search) }
   const bases=(id:string)=>{if(onStations){onStations(id);return};const url=new URL(window.location.href);url.searchParams.set('workspace','stations');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search)}
-  const ownerText=(item:CompanyRow)=>summary(item.id)?.permission_owners.map(person=>person.display_name).join('、')
-  const openDetail=(item:CompanyRow)=>onDetail({title:item.name,subtitle:'公司资料',facts:[['状态',item.status],['负责人',ownerText(item)||(item.status==='INACTIVE'?'—':management.page?'未指定负责人':'概况未读取')],['成员',summary(item.id)?String(summary(item.id)!.active_member_count)+' 人':'未读取'],['基地',summary(item.id)?String(summary(item.id)!.station_count)+' 个':'未读取'],['加入申请',summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'未读取']],technicalFacts:[['公司编号',item.id],['确权引用',item.creditSubjectRef??'未提供'],['来源',sourceLabel(item.source)]],actions:managed(item.id)?<><Button variant="primary" onClick={()=>{onDetail(null);people(item.id)}}>人员与权限</Button><Button onClick={()=>{onDetail(null);bases(item.id)}}>管理基地</Button>{canManage&&<CompanyRename id={item.id} name={item.name} version={item.version} onRenamed={name=>{onDetail(null);setRenamed(`已把“${item.name}”改名为“${name}”。`);refreshCompanies()}}/>}</>:undefined})
+  // 超级管理员：一位显示姓名，多位显示“张建国 等 3 位”
+  const ownerText=(item:CompanyRow)=>{const owners=summary(item.id)?.permission_owners??[];return owners.length===0?'':owners.length===1?owners[0].display_name:`${owners[0].display_name} 等 ${owners.length} 位`}
+  const ownerNames=(item:CompanyRow)=>summary(item.id)?.permission_owners.map(person=>person.display_name).join('、')
+  const openDetail=(item:CompanyRow)=>onDetail({title:item.name,subtitle:'公司资料',facts:[['状态',item.status],['超级管理员',ownerNames(item)||(item.status==='INACTIVE'?'—':management.page?'还没有':'概况未读取')],['成员',summary(item.id)?String(summary(item.id)!.active_member_count)+' 人':'未读取'],['基地',summary(item.id)?String(summary(item.id)!.station_count)+' 个':'未读取'],['加入申请',summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'未读取']],technicalFacts:[['公司编号',item.id],['确权引用',item.creditSubjectRef??'未提供'],['来源',sourceLabel(item.source)]],actions:managed(item.id)?<><Button variant="primary" onClick={()=>{onDetail(null);people(item.id)}}>人员与权限</Button><Button onClick={()=>{onDetail(null);bases(item.id)}}>管理基地</Button>{canManage&&<CompanyRename id={item.id} name={item.name} version={item.version} onRenamed={name=>{onDetail(null);setRenamed(`已把“${item.name}”改名为“${name}”。`);refreshCompanies()}}/>}</>:undefined})
   const columns:TableColumn<CompanyRow>[]=[
-    {key:'name',title:'公司名称',minWidth:200,render:item=><button type="button" className="org-link" onClick={()=>openDetail(item)}><span>{item.name}</span></button>},
-    {key:'owner',title:'负责人',minWidth:140,render:item=>ownerText(item)||(item.status==='INACTIVE'?'—':management.page?'未指定负责人':'—')},
+    {key:'name',title:'公司名称',minWidth:200,render:item=><button type="button" className="org-link" data-fresh={fresh?.id===item.id||undefined} onClick={()=>openDetail(item)}><span>{item.name}</span></button>},
+    {key:'owner',title:'超级管理员',minWidth:150,render:item=>{const text=ownerText(item);return text?<span title={ownerNames(item)}>{text}</span>:item.status==='INACTIVE'?'—':management.page?<span className="org-sa-count">还没有</span>:'—'}},
     {key:'size',title:'成员／基地',width:150,render:item=>summary(item.id)?<span className="acc-num">{`${summary(item.id)!.active_member_count} 人 / ${summary(item.id)!.station_count} 个基地`}</span>:'—'},
     {key:'join',title:'加入申请',width:110,render:item=>summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'—'},
     {key:'status',title:'状态',width:110,render:item=><Pill tone={statusTone(uiText(item.status))}>{uiText(item.status)}</Pill>},
-    {key:'action',title:'操作',width:280,render:item=><div className="org-actions" ref={item.id===createdCompany?.organization_id?createdCompanyActions:undefined}><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button><details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
+    {key:'action',title:'操作',width:280,render:item=><div className="org-actions"><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button>{managed(item.id)&&<Button size="sm" onClick={()=>setSuperAdminsFor({id:item.id,name:item.name})}>超级管理员</Button>}<details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
   ]
   return <section className="acc-page org-page">
-    <PageHeader title="公司管理" actions={canManage?<Button variant="primary" disabled={creationLocked||management.denied} onClick={()=>{if(creating&&creationPending){if(!window.confirm('放弃尚未保存的公司资料？'))return;setCreationKey(value=>value+1)}setCreating(value=>!value)}}>{creating?'收起新建':'新建公司'}</Button>:undefined}/>
-    <div hidden={!creating}><CompanyCreateForm key={creationKey} enabled={canManage&&!management.denied} actorId={actorId} onPendingChange={creationState} onCreated={row=>{setCreatedCompany(row);setCreating(false);setLocateCompany(row.organization_id);setQuery(row.name);setStatus('');refreshCompanies()}}/></div>
-    {createdCompany&&managed(createdCompany.organization_id)&&<div className="acc-card org-created" role="status"><strong className="org-created__title">{createdCompany.name}已创建</strong>{!createdStatus&&<p className="acc-muted">新公司状态暂未读取。</p>}<div className="acc-actions">{!createdStatus&&!management.loading&&<Button onClick={management.reload}>重新读取新公司状态</Button>}{createdStatus==='INACTIVE'&&canManage&&<Button variant="primary" onClick={enableCreatedCompany}>启用公司</Button>}{createdStatus==='ACTIVE'&&(createdRow?.management_summary.station_count===0?<><Button variant="primary" onClick={()=>bases(createdCompany.organization_id)}>创建基地</Button><Button onClick={()=>people(createdCompany.organization_id)}>人员与权限</Button></>:<><Button variant="primary" onClick={()=>people(createdCompany.organization_id)}>人员与权限</Button><Button onClick={()=>bases(createdCompany.organization_id)}>管理基地</Button></>)}</div></div>}
-    <Toolbar label="公司筛选" end={<span className="acc-muted acc-num">{`${management.page?'当前页':'已加载档案'} ${shown.length} 家`}</span>}><TextField label="查找公司" value={query} placeholder="公司名称或编号" onChange={e=>{setCreatedCompany(null);setLocateCompany('');setQuery(e.target.value)}}/><Select label="状态" value={status} onChange={e=>{setCreatedCompany(null);setLocateCompany('');setStatus(e.target.value)}} options={[{value:'',label:'全部状态'},{value:'ACTIVE',label:'已启用'},{value:'INACTIVE',label:'已停用'}]}/><Select label="排序" value={sort} onChange={e=>setSort(e.target.value)} options={[{value:'name',label:'名称升序'},{value:'-name',label:'名称降序'}]}/></Toolbar>
+    <PageHeader title="公司管理" actions={canManage?<Button variant="primary" disabled={management.denied} onClick={()=>setOpening(true)}>开通公司</Button>:undefined}/>
+    <Toolbar label="公司筛选" end={<span className="acc-muted acc-num">{`${management.page?'当前页':'已加载档案'} ${shown.length} 家`}</span>}><TextField label="查找公司" value={query} placeholder="公司名称" onChange={e=>{setLocateCompany('');setQuery(e.target.value)}}/><Select label="状态" value={status} onChange={e=>{setLocateCompany('');setStatus(e.target.value)}} options={[{value:'',label:'全部状态'},{value:'ACTIVE',label:'已启用'},{value:'INACTIVE',label:'已停用'}]}/><Select label="排序" value={sort} onChange={e=>setSort(e.target.value)} options={[{value:'name',label:'名称升序'},{value:'-name',label:'名称降序'}]}/></Toolbar>
     {renamed&&<p className="acc-notice" role="status">{renamed}</p>}
     {management.loading&&<p className="acc-muted" role="status">正在读取公司概况…</p>}{management.error&&<p className="acc-error" role="alert">{management.error}<Button size="sm" onClick={management.reload}>重新读取概况</Button></p>}
-    {(shown.length>0||!management.loading)&&<Table columns={columns} rows={shown} rowKey="id" emptyText="没有匹配的公司。"/>}
+    {(shown.length>0||!management.loading)&&<Table columns={columns} rows={shown} rowKey="id" emptyText={query.trim()||status?'没有匹配的公司。':canManage?'还没有公司。点“开通公司”开通第一家。':'没有公司。'}/>}
     {management.page&&(management.hasPrevious||management.page.has_more)&&<div className="acc-pagination"><Button disabled={!management.hasPrevious||management.loading} onClick={management.previous}>上一页</Button><span className="acc-muted">{`本页 ${management.page.items.length} 家`}</span><Button disabled={!management.page.has_more||management.loading} onClick={management.next}>下一页</Button></div>}
+    <OpenCompanyDrawer open={opening} existingNames={companyRows.map(item=>item.name)} onClose={()=>{setOpening(false);if(lastOpened)setFresh({id:lastOpened,at:Date.now()});setLastOpened('')}} onOpened={opened} onEnter={result=>{setOpening(false);setLastOpened('');openDetail(openedRow(result))}}/>
+    <SuperAdminsDrawer open={superAdminsFor!==null} organization={superAdminsFor} canAdd={superAdminsFor!==null&&managed(superAdminsFor.id)} onClose={()=>setSuperAdminsFor(null)} onChanged={refreshCompanies}/>
   </section>
 }

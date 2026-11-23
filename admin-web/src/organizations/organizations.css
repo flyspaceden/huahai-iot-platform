@@ -28,3 +28,44 @@
 .org-actions details:not([open]) > :not(summary) { display: none; }
 /* 详情抽屉里的“编辑名称”行内表单：占满一行 */
 .org-rename { display: grid; gap: var(--sp-8); flex: 1 1 100%; min-width: 0; }
+
+/* —— 开通公司 / 超级管理员抽屉 —— */
+.open-company__form { display: grid; gap: var(--sp-16); min-width: 0; }
+.open-company__checking { display: flex; align-items: center; gap: var(--sp-8); margin: 0; color: var(--accent-strong); font-size: var(--fs-13); }
+.open-company__error { margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--crit-weak); color: var(--crit-ink); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+/* 完成卡片：对勾 + 结果 + 下一步 */
+.done-card { display: grid; justify-items: start; gap: var(--sp-12); min-width: 0; padding: var(--sp-24) var(--sp-20); border: 1px solid var(--line); border-radius: var(--r-14); background: linear-gradient(180deg, var(--ok-weak), var(--surface) 72%); }
+.done-card__mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--ok); color: var(--on-accent); animation: done-pop .18s ease-out; }
+.done-card__mark svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 24; stroke-dashoffset: 0; animation: done-draw .2s ease-out; }
+.done-card__title { margin: 0; color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.done-card__facts { display: grid; gap: var(--sp-4); min-width: 0; }
+.done-card__fact { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-12); margin: 0; min-width: 0; }
+.done-card__label { color: var(--muted); font-size: var(--fs-13); }
+.done-card__value { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-8); min-width: 0; color: var(--ink); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.done-card__phone { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.done-card__actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); width: 100%; margin-top: var(--sp-8); }
+@keyframes done-pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes done-draw { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+
+/* 超级管理员名单 */
+.sa-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-10); }
+.sa-list__item { display: flex; align-items: center; gap: var(--sp-12); min-width: 0; padding: var(--sp-12) var(--sp-16); }
+.sa-list__item + .sa-list__item { border-top: 1px solid var(--line); }
+.sa-list__avatar { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-weak); color: var(--accent-strong); font-weight: var(--fw-semibold); }
+.sa-list__who { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.sa-list__name { overflow: hidden; color: var(--ink); font-weight: var(--fw-semibold); white-space: nowrap; text-overflow: ellipsis; }
+.sa-list__phone { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.sa-list__item > .ds-pill { flex: 0 0 auto; }
+.pill-outline.ds-pill { border: 1px solid var(--line-strong); background: transparent; }
+.sa-skeleton { display: grid; gap: var(--sp-8); }
+.sa-skeleton__row { display: block; height: 60px; border-radius: var(--r-10); background: var(--surface-sunken); }
+
+/* 刚开通的公司：名单里高亮 2 秒 */
+.org-page tr:has(.org-link[data-fresh]) > td { background: var(--accent-weak); transition: background-color .2s ease; }
+.org-page .org-sa-count { color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .done-card__mark, .done-card__mark svg { animation: none; }
+  .org-page tr > td { transition: none; }
+}

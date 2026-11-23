@@ -10,10 +10,8 @@ const loadApp = async () => (await import('./App')).default
 const retired = [['batches', '生产批次'], ['feeding', '投喂计划'], ['aquaculture', '水体观测与历史'], ['aquacultureReal', '补充配置草稿']] as const
 
 async function signIn() {
-  fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'reviewer' } })
-  fireEvent.click(screen.getByRole('button', { name: '继续验证' }))
-  fireEvent.change(await screen.findByLabelText('6 位验证代码'), { target: { value: '123456' } })
-  fireEvent.click(screen.getByRole('button', { name: '验证并进入' }))
+  fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: 'reviewer' } })
+  fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
 }
 
 beforeEach(() => window.history.replaceState(null, '', '/'))

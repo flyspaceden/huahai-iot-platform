@@ -86,6 +86,11 @@
 .login-panel .form-error { margin: 0; color: var(--crit-ink); font-size: var(--fs-13); }
 .login-panel .login-form > .ds-btn--text { justify-self: start; }
 .login-panel > .login-switch { justify-self: center; }
+/* 短信登录：手机号输入框与“获取短信验证码”同一行，窄屏自动换行 */
+.phone-login__phone { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-8); min-width: 0; }
+.phone-login__phone > .ds-field { flex: 1 1 200px; min-width: 0; }
+.phone-login__actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.phone-login__actions > .ds-btn { flex: 1 1 auto; }
 .login-page .login-panel small { display: block; margin: 0; color: var(--muted); font-size: var(--fs-12); }
 .login-page .login-panel code { overflow-wrap: anywhere; font-family: var(--font-mono); }
 /* 手机号登录页沿用原生控件，这里给出与基础组件一致的外观 */

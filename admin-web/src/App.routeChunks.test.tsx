@@ -42,7 +42,7 @@ describe('路由代码按需读取',()=>{
   window.history.replaceState(null,'','/screens');await mount();await signedIn()
   expect(await screen.findByText('正在加载页面…')).toBeVisible()
   act(()=>window.dispatchEvent(new Event('huahai-admin-session-ended')))
-  expect(await screen.findByRole('button',{name:'使用原有密码账号登录'})).toBeVisible()
+  expect(await screen.findByRole('button',{name:'账号密码登录'})).toBeVisible()
   await act(async()=>screenCode.resolve());expect(mounts.screen).not.toHaveBeenCalled()
  })
  it('预先读到公开代码也不能绕过当前账号入口权限',async()=>{

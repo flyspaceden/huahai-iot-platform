@@ -189,10 +189,8 @@
 
   states.shell = async () => {
     const out = [audit('登录')]
-    await click('继续验证', document, 600); out.push(audit('验证码'))
-    const input = await waitFor(() => document.querySelector('input[inputmode=numeric]'))
-    setVal(input, '123456'); await sleep(100)
-    await click('验证并进入', document, 1800)
+    // 演示账号密码已预填；登录不再有验证器步骤
+    await click('登录并进入', document, 1800)
     await waitFor(() => document.querySelector('nav button'), 6000)
     out.push(audit('运营总览'))
     await shell(out)
@@ -397,7 +395,34 @@
 
   states.organizations = async () => {
     const out = [audit('列表')]
-    await click('新建公司', document, 400); out.push(audit('新建公司表单'))
+    // 开通公司抽屉：空表单 → 手机号校验提示 → 完成卡片
+    await click('开通公司', document, 400); out.push(audit('开通公司抽屉'))
+    const drawer = overlay()
+    const field = label => [...(drawer || document).querySelectorAll('.ds-field')].find(f => text(f.querySelector('label') || f).startsWith(label))?.querySelector('input')
+    const nameInput = field('公司名称'), adminInput = field('超级管理员姓名'), phoneInput = field('超级管理员手机号')
+    if (nameInput && adminInput && phoneInput) {
+      setVal(nameInput, '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'); setVal(adminInput, '欧阳·买买提江·司马长风（东区夜班技术负责人）'); setVal(phoneInput, '1380000')
+      phoneInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); phoneInput.blur(); await sleep(200)
+      out.push(audit('开通公司：手机号校验提示'))
+      setVal(phoneInput, '13800000000'); await sleep(100)
+      await click('开通', drawer, 900)
+      if (await waitFor(() => find('继续开通下一家'), 3000)) out.push(audit('开通公司：完成卡片'))
+      else out.push({ label: '开通公司：没有出现完成卡片', n: 1 })
+    } else out.push({ label: '开通公司抽屉：缺少输入框', n: 1 })
+    await closeOverlay()
+    // 超级管理员抽屉：名单 → 添加表单 → 完成卡片
+    const sa = await waitFor(() => find('超级管理员', document.querySelector('.org-page table') || document))
+    if (sa) {
+      sa.click(); await sleep(700); out.push(audit('超级管理员抽屉'))
+      const add = find('添加超级管理员')
+      if (add) {
+        add.click(); await sleep(300); out.push(audit('添加超级管理员表单'))
+        const d = overlay()
+        const inputs = d ? [...d.querySelectorAll('.ds-field input')] : []
+        if (inputs.length >= 2) { setVal(inputs[0], '欧阳·买买提江·司马长风（东区夜班技术负责人）'); setVal(inputs[1], '13600002222'); await click('添加', d, 900); if (await waitFor(() => find('继续添加'), 3000)) out.push(audit('添加超级管理员：完成卡片')) }
+      }
+      await closeOverlay()
+    } else out.push({ label: '公司行没有“超级管理员”按钮', n: 1 })
     const more = document.querySelector('.org-more')
     if (more) {
       // 真点“更多”这一行（不直接改 open）：整行可点

@@ -8,16 +8,13 @@ const openTools = () => { for (const head of [...document.querySelectorAll<HTMLE
 beforeEach(() => window.history.replaceState(null, '', '/'))
 
 async function signIn(loginName = 'reviewer') {
-  fireEvent.change(screen.getByLabelText('登录名'), { target: { value: loginName } })
-  fireEvent.click(screen.getByRole('button', { name: '继续验证' }))
-  const code = await screen.findByLabelText('6 位验证代码')
-  fireEvent.change(code, { target: { value: '123456' } })
-  fireEvent.click(screen.getByRole('button', { name: '验证并进入' }))
+  fireEvent.change(screen.getByLabelText('账号或手机号'), { target: { value: loginName } })
+  fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
   await screen.findByRole('heading', { name: '运营总览' })
 }
 
 describe('管理后台演示', () => {
-  it('完成 MFA 演示并始终标记测试数据', async () => {
+  it('演示登录（无验证器步骤）并始终标记测试数据', async () => {
     render(<App />)
     expect(screen.getByText('本演示仅使用隔离测试数据。')).toBeInTheDocument()
     await signIn()

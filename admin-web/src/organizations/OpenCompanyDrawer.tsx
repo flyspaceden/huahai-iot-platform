@@ -1,0 +1,82 @@
+// 开通公司（抽屉）：公司名称、超级管理员姓名、超级管理员手机号三项；成功后抽屉内容换成完成卡片。
+import { useId, useRef, useState, type FormEvent } from 'react'
+import { Button, Drawer, TextField } from '../design'
+import DoneCard, { DoneFact } from './DoneCard'
+import { compactPhone, displayPhone, openCompany, type OpenCompanyResult } from './companyOpening.api'
+import { useCheckedSubmit } from './useCheckedSubmit'
+
+export interface OpenCompanyDrawerProps {
+  open: boolean
+  onClose: () => void
+  /** 开通成功（抽屉仍打开，显示完成卡片）：页面据此刷新名单、高亮新行。 */
+  onOpened: (result: OpenCompanyResult) => void
+  /** 完成卡片里的“进入这家公司”。 */
+  onEnter: (result: OpenCompanyResult) => void
+  /** 已有的公司名称：重名时提示，但不阻止。 */
+  existingNames?: string[]
+  /** 结果不确定时自动核对的等待时间（毫秒），测试可缩短。 */
+  checkDelaysMs?: number[]
+}
+
+export default function OpenCompanyDrawer(props: OpenCompanyDrawerProps) {
+  // 每次打开都是全新的一次填写（新的操作编号）
+  return props.open ? <OpenCompanyBody {...props} /> : null
+}
+
+const UNSURE = '还不能确定是否已开通。请检查网络后点“再次核对”，不会重复开通。'
+const PHONE_ERROR = '请输入 11 位手机号'
+
+function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], checkDelaysMs }: OpenCompanyDrawerProps) {
+  const formId = useId()
+  const nameRef = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState('')
+  const [admin, setAdmin] = useState('')
+  const [phone, setPhone] = useState('')
+  const [errors, setErrors] = useState<{ name?: string; admin?: string; phone?: string }>({})
+  const [result, setResult] = useState<OpenCompanyResult | null>(null)
+  const submit = useCheckedSubmit(UNSURE, checkDelaysMs)
+  const duplicate = name.trim() !== '' && existingNames.some(item => item.trim() === name.trim())
+
+  const checkPhone = () => setErrors(current => ({ ...current, phone: phone.trim() && !compactPhone(phone) ? PHONE_ERROR : undefined }))
+  const send = async (event?: FormEvent) => {
+    event?.preventDefault()
+    if (submit.busy) return
+    const next = {
+      name: name.trim() ? undefined : '请填写公司名称',
+      admin: admin.trim() ? undefined : '请填写超级管理员姓名',
+      phone: compactPhone(phone) ? undefined : PHONE_ERROR,
+    }
+    setErrors(next)
+    if (next.name || next.admin || next.phone) return
+    const opened = await submit.run(key => openCompany({ name: name.trim(), superAdminName: admin.trim(), superAdminPhone: compactPhone(phone)! }, key))
+    if (!opened) return
+    setResult(opened)
+    onOpened(opened)
+  }
+  const nextCompany = () => {
+    submit.reset(); setResult(null); setName(''); setAdmin(''); setPhone(''); setErrors({})
+    window.setTimeout(() => nameRef.current?.focus(), 0)
+  }
+
+  const footer = result ? undefined : <Button variant="primary" type="submit" form={formId} loading={submit.busy}>{submit.phase === 'unsure' ? '再次核对' : '开通'}</Button>
+  return <Drawer open onClose={onClose} title="开通公司" size="sm" footer={footer} closeDisabled={submit.busy} initialFocus={nameRef} panelClassName="open-company">
+    {result ? <DoneCard title={`${result.name} 已开通`} actions={<>
+      <Button variant="primary" onClick={() => onEnter(result)}>进入这家公司</Button>
+      <Button onClick={nextCompany}>继续开通下一家</Button>
+    </>}>
+      <DoneFact label="超级管理员"><span>{result.superAdmin.displayName}</span><span className="done-card__phone">{displayPhone(result.superAdmin.phoneMasked)}</span></DoneFact>
+    </DoneCard>
+      : <form id={formId} className="open-company__form" onSubmit={event => { void send(event) }} noValidate>
+        <TextField ref={nameRef} label="公司名称" value={name} maxLength={128} autoComplete="off" readOnly={submit.locked}
+          onChange={event => { setName(event.target.value); setErrors(current => ({ ...current, name: undefined })) }}
+          error={errors.name} hint={!errors.name && duplicate ? '已有同名公司，仍可继续开通' : undefined} />
+        <TextField label="超级管理员姓名" value={admin} maxLength={64} autoComplete="off" readOnly={submit.locked}
+          onChange={event => { setAdmin(event.target.value); setErrors(current => ({ ...current, admin: undefined })) }} error={errors.admin} />
+        <TextField label="超级管理员手机号" value={phone} type="tel" inputMode="numeric" maxLength={20} autoComplete="off" readOnly={submit.locked}
+          onChange={event => { setPhone(event.target.value); if (errors.phone && compactPhone(event.target.value)) setErrors(current => ({ ...current, phone: undefined })) }}
+          onBlur={checkPhone} error={errors.phone} />
+        {submit.phase === 'checking' && <p className="open-company__checking" role="status"><span className="ds-spinner" aria-hidden="true" />正在核对结果…</p>}
+        {submit.error && <p className="open-company__error" role="alert">{submit.error}</p>}
+      </form>}
+  </Drawer>
+}

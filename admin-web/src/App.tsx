@@ -272,7 +272,8 @@ function BrandMark() {
 
 function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
   const [phoneMode, setPhoneMode] = useState(adminApi.mode === 'api')
-  const [phase, setPhase] = useState<'password' | 'mfa' | 'recovery'>('password')
+  // 只有密码一步；服务端仍要求身份验证器（开关打开的环境）时才出现验证码一步，不再提供恢复码入口
+  const [phase, setPhase] = useState<'password' | 'mfa'>('password')
   const [loginName, setLoginName] = useState(adminApi.mode === 'demo' ? 'reviewer' : '')
   const [password, setPassword] = useState(adminApi.mode === 'demo' ? 'demo-only' : '')
   const [code, setCode] = useState('')
@@ -288,33 +289,29 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
         onDone(result.user)
         return
       }
-      onDone(phase === 'recovery' ? await adminApi.verifyMfaRecovery(code) : await adminApi.verifyMfa(code))
+      onDone(await adminApi.verifyMfa(code))
     } catch (reason) {
-      const invalid = reason instanceof Error && /AUTH_MFA_(?:RECOVERY_)?INVALID/.test(reason.message)
-      setError(invalid ? '验证失败，请检查凭据或验证码后重试' : errorText(reason, '验证失败，请检查凭据或验证码后重试'))
+      const invalid = reason instanceof Error && /AUTH_MFA_INVALID|AUTH_INVALID_CREDENTIALS/.test(reason.message)
+      setError(invalid ? (phase === 'password' ? '账号或密码不正确' : '验证码不正确，请重试') : errorText(reason, '登录没有成功，请检查后重试'))
     }
   }
   if (phoneMode) return <PhoneLogin onDone={onDone} onPassword={() => setPhoneMode(false)} />
   return <main className="login-page admin-app"><section className="login-panel" aria-labelledby="login-title">
     <div className="login-brand"><BrandMark /><div><b>华海AI农业物联网</b><span>管理后台</span></div></div>
-    <h1 id="login-title">{phase === 'password' ? '登录管理后台' : phase === 'mfa' ? '验证身份' : '使用恢复码'}</h1>
+    <h1 id="login-title">{phase === 'password' ? '登录管理后台' : '验证身份'}</h1>
     {adminApi.mode === 'demo' ? <div className="source-banner"><SourceTag source="TEST_GENERATOR" /> <span>本演示仅使用隔离测试数据。</span></div> : <div className="source-banner"><strong>在线管理模式</strong><span>登录后只显示当前账户获授权的组织与基地。</span></div>}
     <form className="login-form" onSubmit={submit} noValidate>
       {phase === 'password' ? <>
-        <TextField label="登录名" autoFocus value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" />
+        <TextField label="账号或手机号" autoFocus value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" />
         <FormRow label="密码" htmlFor={passwordId}><PasswordInput id={passwordId} className="ds-control ds-input" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></FormRow>
         {adminApi.mode === 'demo' && <p className="help">隔离演示账号：reviewer（审核）或 controller（控制）；演示密码 demo-only。</p>}
-      </> : phase === 'mfa' ? <>
-        <TextField label="6 位验证代码" autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} hint="请输入身份验证器当前显示的六位代码；同一时间片代码不能重复使用。" />
-        {adminApi.mode === 'api' && <Button variant="text" size="sm" onClick={() => { setCode(''); setError(''); setPhase('recovery') }}>改用恢复码</Button>}
       </> : <>
-        <TextField label="一次性恢复码" autoFocus value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" hint="请输入尚未使用的一次性恢复码。" />
-        <Button variant="text" size="sm" onClick={() => { setCode(''); setError(''); setPhase('mfa') }}>改用身份验证器</Button>
+        <TextField label="6 位验证代码" autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
       </>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <Button variant="primary" type="submit" block>{phase === 'password' ? (adminApi.mode === 'api' ? '登录并进入' : '继续验证') : '验证并进入'}</Button>
+      <Button variant="primary" type="submit" block>{phase === 'password' ? '登录并进入' : '验证并进入'}</Button>
     </form>
-    {adminApi.mode === 'api' && <Button variant="text" className="login-switch" onClick={() => setPhoneMode(true)}>手机号验证码登录</Button>}
+    {adminApi.mode === 'api' && <Button variant="text" className="login-switch" onClick={() => setPhoneMode(true)}>短信验证码登录</Button>}
   </section></main>
 }
 

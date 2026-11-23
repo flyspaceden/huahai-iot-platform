@@ -75,6 +75,11 @@ function adminRoute(method: string, path: string): unknown {
   ]
   if (base === '/organizations') return path.includes('management_summary') ? { items: managedCompanies, has_more: true, next_cursor: 'next-page' } : companies
   if (/^\/organizations\/[^/]+\/function-users$/.test(base)) return { items: functionUsers, has_more: false, next_cursor: null }
+  // 开通公司 / 超级管理员（版面审计：超长姓名、微信两种状态）
+  if (base === '/organizations/open' && method === 'POST') return { organization_id: 'org-new', name: LONG_COMPANY, status: 'ACTIVE', version: 1, super_admin: { user_id: 'u-new', display_name: LONG_NAME, phone_masked: '+86138****0000', reused: false } }
+  if (/^\/organizations\/[^/]+\/super-admins$/.test(base)) return method === 'POST'
+    ? { user_id: 'u-sa-3', display_name: LONG_NAME, phone_masked: '+86136****2222', reused: false }
+    : { items: [{ user_id: 'u-1', display_name: LONG_NAME, phone_masked: '+86138****0000', wechat_bound: true, status: 'ACTIVE' }, { user_id: 'u-2', display_name: '王师傅', phone_masked: '+86139****1111', wechat_bound: false, status: 'ACTIVE' }] }
   if (/^\/organizations\/[^/]+\/permission-owners$/.test(base)) return owners
   const fp = base.match(/^\/organizations\/([^/]+)\/users\/([^/]+)\/function-permissions$/)
   if (fp) return { user_id: decodeURIComponent(fp[2]), organization_id: decodeURIComponent(fp[1]), surface_mode: 'BACKEND_AND_SCREEN', version: 2, is_company_permission_owner: false, grants: [], effective_permissions: ['surface.backend.access', 'surface.screen.access'] }
