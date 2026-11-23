@@ -409,7 +409,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
     if (adminApi.mode !== 'api') { setPresetLoading(false); return }
     // 地址栏的基地 / 塘 / 盒子 / 公司要彼此对得上（按服务端数据核对）；对不上就忽略这些参数，回到正常选择，
     // 不显示对不上的塘名，也不写进续做记录
-    const ignore = (message: string) => { setPresetError(message); setLocation({ unit_id: null, gateway_id: null, check: null }); setPickInitial(undefined) }
+    const ignore = (message: string) => { setPresetError(message); setLocation({ unit_id: null, gateway_id: null, check: null, sensor_id: null }); setPickInitial(undefined) }
     readOnboardingStations(access, 'sensor:create').then(async rows => {
       if (!live) return
       const base = parseBases(rows as Row[]).find(b => b.id === start.stationId)
@@ -532,7 +532,8 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
         <div className="install-stage">
           {pond.unit ? <DataCheck key={ctx.gatewayId} gatewayId={ctx.gatewayId} stationId={ctx.base.id} metrics={metrics} onAllReceived={onAllReceived} focus={focus} roles={user.roles} /> : <Loading label="正在读取塘口…" compact />}
           <div className="install-actions">
-            <Button onClick={() => go('probes')}>上一步：加探头</Button>
+            {/* 从“查看为什么没数据”进来时没有“上一只探头”可接着做：从头加 */}
+            <Button onClick={() => (checking ? freshProbes(ctx) : go('probes'))}>上一步：加探头</Button>
             {/* 给同一台盒子再加一只：嵌入流程从“选择探头”开始，盒子已预选 */}
             <Button onClick={() => { clearTaskOf(ctx); go('probes') }}>加一只新探头</Button>
             <Button variant="primary" onClick={() => go('done')}>完成</Button>
