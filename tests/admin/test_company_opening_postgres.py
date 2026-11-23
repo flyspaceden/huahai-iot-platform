@@ -583,6 +583,38 @@ def test_patch_demote_company_admin_role_still_guarded():
         assert iam_owner_state(c, org, second) == "REVOKED" and is_owner(c, first, org) is True
 
 
+def test_provision_rejects_disabled_or_locked_admin_account():
+    """要复用的后台账号已停用 / 锁定：不复用，报 ADMIN_ACCOUNT_UNAVAILABLE（已关联与按手机号找到两种）。"""
+    def unavailable():
+        return pytest.raises(psycopg.errors.RaiseException, match="ADMIN_ACCOUNT_UNAVAILABLE")
+
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org = company["organization_id"]
+        for status in ("DISABLED", "LOCKED"):
+            # 已关联：人已有影子账号，但账号不可用
+            phone = new_phone()
+            person = add_admin(c, platform, org, phone)["user_id"]
+            c.execute("UPDATE iam.admin_users SET status=%s WHERE user_id=%s", (status, shadow_of(c, person)))
+            with unavailable(), c.transaction():
+                add_admin(c, platform, open_company(c, platform, new_phone())["organization_id"], phone)
+            # 按手机号摘要找到的短信账号不可用
+            hashed = hashlib.sha256(uuid4().bytes).hexdigest()
+            account = c.execute(
+                "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                "VALUES(%s,'停用账号',%s,%s) RETURNING user_id",
+                ("sms_" + hashed, PASSWORD_HASH, status),
+            ).fetchone()[0]
+            c.execute(
+                "INSERT INTO iam.phone_identities(phone_hash,user_id,password_disabled) VALUES(%s,%s,false)",
+                (hashed, account),
+            )
+            params = (org, "新超管", new_phone(), hashed, PASSWORD_HASH, uuid4())
+            with unavailable(), c.transaction():
+                call_as(c, platform, "function.permissions.manage", org, ADD, params)
+
+
 class _Savepoint:
     """应用每次“新连接”= 测试事务里的一个保存点，并以 huahai_admin_login 身份执行（最后整体回滚）。
     capability 主键是（进程, 事务, 动作），每次进入先清掉上一次请求留下的（仅测试用：临时停触发器）。"""

@@ -74,14 +74,23 @@ BEGIN
     RETURNING * INTO person;
   END IF;
 
-  -- 2. 影子后台账号：已关联的复用；否则按手机号摘要复用已有短信账号；都没有就新建
+  -- 2. 影子后台账号：已关联的复用；否则按手机号摘要复用已有短信账号；都没有就新建。
+  --    复用的账号必须可用（ACTIVE / PENDING）；已停用 / 锁定的账号不复用 → ADMIN_ACCOUNT_UNAVAILABLE
   admin_id := person.linked_admin_user_id;
+  IF admin_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM iam.admin_users u WHERE u.user_id = admin_id AND u.status IN ('ACTIVE', 'PENDING')) THEN
+    RAISE EXCEPTION 'HUAI_REASON:ADMIN_ACCOUNT_UNAVAILABLE';
+  END IF;
   IF admin_id IS NULL THEN
     newly_linked := true;
     SELECT i.user_id INTO admin_id FROM iam.phone_identities i WHERE i.phone_hash = p_phone_hash;
     IF admin_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM farm.business_users b WHERE b.linked_admin_user_id = admin_id) THEN
       RAISE EXCEPTION 'HUAI_REASON:PHONE_IDENTITY_CONFLICT';
+    END IF;
+    IF admin_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM iam.admin_users u WHERE u.user_id = admin_id AND u.status IN ('ACTIVE', 'PENDING')) THEN
+      RAISE EXCEPTION 'HUAI_REASON:ADMIN_ACCOUNT_UNAVAILABLE';
     END IF;
     IF admin_id IS NULL THEN
       IF EXISTS (SELECT 1 FROM iam.admin_users u WHERE lower(u.login_name::text) = lower('sms_' || p_phone_hash)) THEN

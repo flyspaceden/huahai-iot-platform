@@ -185,6 +185,27 @@ def test_super_admins_list_and_add():
     assert call["phone"] == "+8613900001111" and call["phone_hash"] == phone_hash("13900001111")
 
 
+def test_add_super_admin_disabled_account_message():
+    """要复用的后台账号已停用 / 锁定：409 + 中文说明（不出现“后台账号”等用词）。"""
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+    client, repo = build()
+
+    def unavailable(organization_id, **kwargs):
+        raise MetadataRepositoryError(409, "ADMIN_ACCOUNT_UNAVAILABLE", "unavailable")
+
+    repo.add_company_super_admin = unavailable
+    with client:
+        csrf = login(client, "platform")
+        response = write(client, csrf, f"/organizations/{ORG}/super-admins",
+                         {"name": "李", "phone": "13900001111"})
+        assert response.status_code == 409, response.text
+        assert response.json()["error"] == {
+            "reason_code": "ADMIN_ACCOUNT_UNAVAILABLE",
+            "message": "这个手机号对应的账号已停用，暂时不能设为超级管理员",
+        }
+
+
 def test_password_login_accepts_phone():
     client, _ = build()
     with client:
