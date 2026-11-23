@@ -1,5 +1,5 @@
 // 开通公司（抽屉）：公司名称、超级管理员姓名、超级管理员手机号三项；成功后抽屉内容换成完成卡片。
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Button, Drawer, TextField } from '../design'
 import DoneCard, { DoneFact } from './DoneCard'
 import { compactPhone, displayPhone, openCompany, type OpenCompanyResult } from './companyOpening.api'
@@ -16,7 +16,13 @@ export interface OpenCompanyDrawerProps {
   existingNames?: string[]
   /** 结果不确定时自动核对的等待时间（毫秒），测试可缩短。 */
   checkDelaysMs?: number[]
+  /** 结果未定的那次填写（页面保管）：再打开时沿用同一编号与内容接着核对。 */
+  pending?: PendingOpening | null
+  onPendingChange?: (pending: PendingOpening | null) => void
 }
+
+/** 已提交但结果未定的一次开通：操作编号 + 当时填写的内容。 */
+export interface PendingOpening { key: string; name: string; admin: string; phone: string }
 
 export default function OpenCompanyDrawer(props: OpenCompanyDrawerProps) {
   // 每次打开都是全新的一次填写（新的操作编号）
@@ -26,15 +32,15 @@ export default function OpenCompanyDrawer(props: OpenCompanyDrawerProps) {
 const UNSURE = '还不能确定是否已开通。请检查网络后点“再次核对”，不会重复开通。'
 const PHONE_ERROR = '请输入 11 位手机号'
 
-function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], checkDelaysMs }: OpenCompanyDrawerProps) {
+function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], checkDelaysMs, pending, onPendingChange }: OpenCompanyDrawerProps) {
   const formId = useId()
   const nameRef = useRef<HTMLInputElement>(null)
-  const [name, setName] = useState('')
-  const [admin, setAdmin] = useState('')
-  const [phone, setPhone] = useState('')
+  const [name, setName] = useState(pending?.name ?? '')
+  const [admin, setAdmin] = useState(pending?.admin ?? '')
+  const [phone, setPhone] = useState(pending?.phone ?? '')
   const [errors, setErrors] = useState<{ name?: string; admin?: string; phone?: string }>({})
   const [result, setResult] = useState<OpenCompanyResult | null>(null)
-  const submit = useCheckedSubmit(UNSURE, checkDelaysMs)
+  const submit = useCheckedSubmit(UNSURE, checkDelaysMs, pending?.key)
   const duplicate = name.trim() !== '' && existingNames.some(item => item.trim() === name.trim())
 
   const checkPhone = () => setErrors(current => ({ ...current, phone: phone.trim() && !compactPhone(phone) ? PHONE_ERROR : undefined }))
@@ -48,11 +54,25 @@ function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], check
     }
     setErrors(next)
     if (next.name || next.admin || next.phone) return
-    const opened = await submit.run(key => openCompany({ name: name.trim(), superAdminName: admin.trim(), superAdminPhone: compactPhone(phone)! }, key))
-    if (!opened) return
-    setResult(opened)
-    onOpened(opened)
+    await attempt({ key: submit.key(), name, admin, phone })
   }
+  /** 提交或核对：结果出来之前这次填写由页面保管，关掉抽屉也不丢编号。 */
+  const attempt = async (filled: PendingOpening, checking = false) => {
+    onPendingChange?.(filled)
+    const outcome = await submit.run(key => openCompany({ name: filled.name.trim(), superAdminName: filled.admin.trim(), superAdminPhone: compactPhone(filled.phone)! }, key), checking)
+    if (outcome.status === 'unsure') return
+    onPendingChange?.(null)
+    if (outcome.status !== 'ok') return
+    setResult(outcome.value)
+    onOpened(outcome.value)
+  }
+  // 再次打开一次结果未定的开通：立即用同一编号核对
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (!pending || resumed.current) return
+    resumed.current = true
+    void attempt(pending, true)
+  }, [])
   const nextCompany = () => {
     submit.reset(); setResult(null); setName(''); setAdmin(''); setPhone(''); setErrors({})
     window.setTimeout(() => nameRef.current?.focus(), 0)

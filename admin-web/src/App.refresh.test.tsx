@@ -248,7 +248,9 @@ describe('API 快照刷新', () => {
     expect(drawer.getByText('张建国')).toBeVisible();expect(drawer.getByText('138****0000')).toBeVisible()
     expect(screen.queryByRole('button',{name:'启用公司'})).not.toBeInTheDocument()
     expect(screen.queryByRole('button',{name:'新建公司'})).not.toBeInTheDocument()
-    await waitFor(()=>expect(adminApi.read.mock.calls.some(call=>String(call[0]).includes('q=%E6%B5%B7%E4%B8%B0%E6%B0%B4%E4%BA%A7')||String(call[0]).includes('q=海丰水产'))).toBe(true))
+    // 名单不加筛选：查找框保持空白，靠高亮找到新公司
+    expect(screen.getByLabelText('查找公司')).toHaveValue('')
+    expect(adminApi.read.mock.calls.some(call=>/[?&]q=/.test(String(call[0])))).toBe(false)
     fireEvent.click(drawer.getByRole('button',{name:'继续开通下一家'}))
     fireEvent.click(drawer.getByRole('button',{name:'关闭'}))
     const link=await screen.findByRole('button',{name:'海丰水产'})

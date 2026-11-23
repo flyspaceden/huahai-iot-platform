@@ -1,6 +1,7 @@
 // 开通公司抽屉：三项表单、同一次打开沿用同一操作编号、结果不确定时“正在核对结果”、完成卡片。
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import OpenCompanyDrawer from './OpenCompanyDrawer'
+import { useState } from 'react'
+import OpenCompanyDrawer, { type PendingOpening } from './OpenCompanyDrawer'
 import { AdminRequestError } from '../api/http'
 
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
@@ -116,4 +117,63 @@ it('公司名称重名时提示但仍可开通', async () => {
   expect(screen.getByText('已有同名公司，仍可继续开通')).toBeVisible()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
   expect(mutate).toHaveBeenCalledTimes(1)
+})
+
+/** 页面保管“结果未定的填写”，抽屉可关掉再打开。 */
+function Harness() {
+  const [open, setOpen] = useState(true)
+  const [pending, setPending] = useState<PendingOpening | null>(null)
+  return <>
+    <button type="button" onClick={() => setOpen(true)}>再打开</button>
+    <OpenCompanyDrawer open={open} onClose={() => setOpen(false)} onOpened={vi.fn()} onEnter={vi.fn()} checkDelaysMs={[0]} pending={pending} onPendingChange={setPending} />
+  </>
+}
+
+it('结果未定时关掉抽屉再打开：沿用同一操作编号和填写内容接着核对，不会重复开通', async () => {
+  mutate.mockRejectedValue(new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE'))
+  render(<Harness />)
+  fill()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
+  expect(await screen.findByRole('button', { name: '再次核对' })).toBeVisible()
+  const firstKey = mutate.mock.calls[0][3].idempotencyKey
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  const calls = mutate.mock.calls.length
+  let finish!: (value: unknown) => void
+  mutate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '再打开' })) })
+  // 再打开立即用同一编号核对，填写内容原样保留且只读
+  expect(await screen.findByText('正在核对结果…')).toBeVisible()
+  expect(screen.getByLabelText('公司名称')).toHaveValue('海丰水产')
+  expect(screen.getByLabelText('超级管理员姓名')).toHaveValue('张建国')
+  expect(screen.getByLabelText('超级管理员手机号')).toHaveValue('13800000000')
+  expect(screen.getByLabelText('公司名称')).toHaveAttribute('readonly')
+  expect(mutate.mock.calls.length).toBe(calls + 1)
+  expect(mutate.mock.calls.at(-1)).toEqual(mutate.mock.calls[0])
+  await act(async () => { finish(opened) })
+  expect(await screen.findByText('海丰水产 已开通')).toBeVisible()
+  expect(new Set(mutate.mock.calls.map(call => call[3].idempotencyKey))).toEqual(new Set([firstKey]))
+  // 有了明确结果后，“继续开通下一家”才换新编号；关掉再打开也是全新的空表单
+  fireEvent.click(screen.getByRole('button', { name: '继续开通下一家' }))
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '再打开' })) })
+  expect(screen.getByLabelText('公司名称')).toHaveValue('')
+  mutate.mockResolvedValueOnce(opened)
+  fill('东平渔业', '李卫东', '13900000000')
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
+  expect(mutate.mock.calls.at(-1)![3].idempotencyKey).not.toBe(firstKey)
+})
+
+it('结果未定时再打开、再次核对仍未定：停在“再次核对”，点击仍用同一编号', async () => {
+  mutate.mockRejectedValue(new AdminRequestError('ADMIN_HTTP_502', undefined, undefined, 502))
+  render(<Harness />)
+  fill()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
+  await screen.findByRole('button', { name: '再次核对' })
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '再打开' })) })
+  const again = await screen.findByRole('button', { name: '再次核对' })
+  await act(async () => { fireEvent.click(again) })
+  await screen.findByRole('button', { name: '再次核对' })
+  expect(new Set(mutate.mock.calls.map(call => call[3].idempotencyKey)).size).toBe(1)
 })

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import CompanyRename from './CompanyRename'
-import OpenCompanyDrawer from './OpenCompanyDrawer'
-import SuperAdminsDrawer from './SuperAdminsDrawer'
+import OpenCompanyDrawer, { type PendingOpening } from './OpenCompanyDrawer'
+import SuperAdminsDrawer, { type PendingSuperAdmin } from './SuperAdminsDrawer'
 import type { OpenCompanyResult } from './companyOpening.api'
 import { adminApi } from '../api'
 import { Button, PageHeader, Pill, Select, Table, TextField, Toolbar, type TableColumn } from '../design'
@@ -38,7 +38,11 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   const [locateCompany,setLocateCompany]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[sort,setSort]=useState('name'),[renamed,setRenamed]=useState('')
   // 开通公司抽屉、超级管理员抽屉、刚开通的公司（名单里高亮 2 秒）
   const [opening,setOpening]=useState(false),[superAdminsFor,setSuperAdminsFor]=useState<{id:string;name:string}|null>(null),[fresh,setFresh]=useState<{id:string;at:number}|null>(null),[lastOpened,setLastOpened]=useState('')
+  // 结果未定的开通 / 添加（编号 + 填写内容）：关掉抽屉再打开时接着核对，绝不换新编号重发
+  const [openPending,setOpenPending]=useState<PendingOpening|null>(null),[superAdminPending,setSuperAdminPending]=useState<PendingSuperAdmin|null>(null)
   useEffect(()=>{if(!fresh)return;const timer=window.setTimeout(()=>setFresh(null),2000);return()=>window.clearTimeout(timer)},[fresh])
+  // 新开通的公司出现在名单里时滚到可见处（名单不加筛选，靠高亮找到它）
+  useEffect(()=>{if(fresh)document.querySelector<HTMLElement>('.org-page .org-link[data-fresh]')?.scrollIntoView?.({block:'nearest'})})
   const companyAccess=useContext(PermissionContext)
   const managedAllowed=canManage||Boolean(companyAccess?.is_company_permission_owner||companyAccess?.organization_permissions?.some(item=>item.is_company_permission_owner))
   const authorizationFrame=JSON.stringify([currentRoles,companyAccess])
@@ -52,8 +56,8 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   const shown=management.page?locatedRows:locatedRows.filter(item=>(!status||item.status===status)&&`${item.name} ${item.id}`.includes(query.trim())).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'zh-CN'):b.name.localeCompare(a.name,'zh-CN'))
   const refreshCompanies=()=>{management.reload();onRefresh?.()}
   const openedRow=(result:OpenCompanyResult):CompanyRow=>({id:result.organizationId,name:result.name,status:result.status,version:result.version,source:'ADMIN_MANAGED'})
-  // 开通成功：名单定位到这家公司（分页时也能立即看到），并高亮这一行
-  const opened=(result:OpenCompanyResult)=>{setStatus('');setLocateCompany('');setQuery(result.name);setFresh({id:result.organizationId,at:Date.now()});setLastOpened(result.organizationId);refreshCompanies()}
+  // 开通成功：刷新名单并高亮这一行（不改查找框）
+  const opened=(result:OpenCompanyResult)=>{setFresh({id:result.organizationId,at:Date.now()});setLastOpened(result.organizationId);refreshCompanies()}
   const people=(id:string)=>{ if(onPeople){onPeople(id);return}; const url=new URL(window.location.href);url.searchParams.set('workspace','permissions');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search) }
   const bases=(id:string)=>{if(onStations){onStations(id);return};const url=new URL(window.location.href);url.searchParams.set('workspace','stations');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search)}
   // 超级管理员：一位显示姓名，多位显示“张建国 等 3 位”
@@ -75,7 +79,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
     {management.loading&&<p className="acc-muted" role="status">正在读取公司概况…</p>}{management.error&&<p className="acc-error" role="alert">{management.error}<Button size="sm" onClick={management.reload}>重新读取概况</Button></p>}
     {(shown.length>0||!management.loading)&&<Table columns={columns} rows={shown} rowKey="id" emptyText={query.trim()||status?'没有匹配的公司。':canManage?'还没有公司。点“开通公司”开通第一家。':'没有公司。'}/>}
     {management.page&&(management.hasPrevious||management.page.has_more)&&<div className="acc-pagination"><Button disabled={!management.hasPrevious||management.loading} onClick={management.previous}>上一页</Button><span className="acc-muted">{`本页 ${management.page.items.length} 家`}</span><Button disabled={!management.page.has_more||management.loading} onClick={management.next}>下一页</Button></div>}
-    <OpenCompanyDrawer open={opening} existingNames={companyRows.map(item=>item.name)} onClose={()=>{setOpening(false);if(lastOpened)setFresh({id:lastOpened,at:Date.now()});setLastOpened('')}} onOpened={opened} onEnter={result=>{setOpening(false);setLastOpened('');openDetail(openedRow(result))}}/>
-    <SuperAdminsDrawer open={superAdminsFor!==null} organization={superAdminsFor} canAdd={superAdminsFor!==null&&managed(superAdminsFor.id)} onClose={()=>setSuperAdminsFor(null)} onChanged={refreshCompanies}/>
+    <OpenCompanyDrawer open={opening} existingNames={companyRows.map(item=>item.name)} pending={openPending} onPendingChange={setOpenPending} onClose={()=>{setOpening(false);if(lastOpened)setFresh({id:lastOpened,at:Date.now()});setLastOpened('');refreshCompanies()}} onOpened={opened} onEnter={result=>{setOpening(false);setLastOpened('');openDetail(openedRow(result))}}/>
+    <SuperAdminsDrawer open={superAdminsFor!==null} organization={superAdminsFor} canAdd={superAdminsFor!==null&&managed(superAdminsFor.id)} pending={superAdminPending} onPendingChange={setSuperAdminPending} onClose={()=>{setSuperAdminsFor(null);refreshCompanies()}} onChanged={refreshCompanies}/>
   </section>
 }

@@ -16,26 +16,37 @@ export interface SuperAdminsDrawerProps {
   /** 名单有变化（添加成功）：页面据此刷新公司列表。 */
   onChanged?: () => void
   checkDelaysMs?: number[]
+  /** 结果未定的那次添加（页面保管，按公司）：再打开时沿用同一编号与内容接着核对。 */
+  pending?: PendingSuperAdmin | null
+  onPendingChange?: (pending: PendingSuperAdmin | null) => void
 }
 
+/** 已提交但结果未定的一次添加：哪家公司 + 操作编号 + 当时填写的内容。 */
+export interface PendingSuperAdmin { orgId: string; key: string; name: string; phone: string }
+
 export default function SuperAdminsDrawer(props: SuperAdminsDrawerProps) {
-  return props.open && props.organization ? <SuperAdminsBody key={props.organization.id} {...props} organization={props.organization} /> : null
+  if (!props.open || !props.organization) return null
+  const pending = props.pending?.orgId === props.organization.id ? props.pending : null
+  return <SuperAdminsBody key={props.organization.id} {...props} organization={props.organization} pending={pending} />
 }
 
 type ListState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: SuperAdmin[] }
 const PHONE_ERROR = '请输入 11 位手机号'
 const UNSURE = '还不能确定是否已添加。请检查网络后点“再次核对”，不会重复添加。'
 
-function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelaysMs }: SuperAdminsDrawerProps & { organization: { id: string; name: string } }) {
-  const [view, setView] = useState<'list' | 'add' | 'done'>('list')
+function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelaysMs, pending, onPendingChange }: SuperAdminsDrawerProps & { organization: { id: string; name: string } }) {
+  // 有结果未定的添加时直接回到那张表单接着核对
+  const [view, setView] = useState<'list' | 'add' | 'done'>(pending ? 'add' : 'list')
   const [list, setList] = useState<ListState>({ status: 'loading' })
   const [result, setResult] = useState<SuperAdminResult | null>(null)
   const formId = useId()
   const nameRef = useRef<HTMLInputElement>(null)
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
+  const [name, setName] = useState(pending?.name ?? '')
+  const [phone, setPhone] = useState(pending?.phone ?? '')
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({})
-  const submit = useCheckedSubmit(UNSURE, checkDelaysMs)
+  const submit = useCheckedSubmit(UNSURE, checkDelaysMs, pending?.key)
+  /** 这张表单是否有结果未定的提交：有就不能换新编号，只能接着核对。 */
+  const [unsettled, setUnsettled] = useState(Boolean(pending))
   const load = useCallback(() => {
     let active = true
     setList({ status: 'loading' })
@@ -46,8 +57,9 @@ function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelays
   }, [organization.id])
   useEffect(() => load(), [load])
 
-  /** 打开一张新的添加表单（新的操作编号）。 */
+  /** 打开添加表单：有结果未定的提交时回到那张表单（同一编号），否则开一张新的（新编号）。 */
   const startAdd = () => {
+    if (unsettled) { setView('add'); return }
     submit.reset(); setResult(null); setName(''); setPhone(''); setErrors({}); setView('add')
     window.setTimeout(() => nameRef.current?.focus(), 0)
   }
@@ -58,10 +70,23 @@ function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelays
     const next = { name: name.trim() ? undefined : '请填写姓名', phone: compactPhone(phone) ? undefined : PHONE_ERROR }
     setErrors(next)
     if (next.name || next.phone) return
-    const added = await submit.run(key => addSuperAdmin(organization.id, { name: name.trim(), phone: compactPhone(phone)! }, key))
-    if (!added) return
-    setResult(added); setView('done'); onChanged?.()
+    await attempt({ orgId: organization.id, key: submit.key(), name, phone })
   }
+  const attempt = async (filled: PendingSuperAdmin, checking = false) => {
+    setUnsettled(true); onPendingChange?.(filled)
+    const outcome = await submit.run(key => addSuperAdmin(filled.orgId, { name: filled.name.trim(), phone: compactPhone(filled.phone)! }, key), checking)
+    if (outcome.status === 'unsure') return
+    setUnsettled(false); onPendingChange?.(null)
+    if (outcome.status !== 'ok') return
+    setResult(outcome.value); setView('done'); onChanged?.()
+  }
+  // 再次打开一次结果未定的添加：立即用同一编号核对
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (!pending || resumed.current) return
+    resumed.current = true
+    void attempt(pending, true)
+  }, [])
 
   const footer = view === 'list' ? canAdd ? <Button variant="primary" onClick={startAdd}>添加超级管理员</Button> : undefined
     : view === 'add' ? <>
