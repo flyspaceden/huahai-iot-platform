@@ -33,7 +33,7 @@ export async function addSuperAdmin(orgId: string, input: { name: string; phone:
   return adminResult(await adminApi.mutate<RawAdminResult>(orgPath(orgId), 'POST', { name: input.name, phone: input.phone }, { idempotencyKey: key }))
 }
 
-/** 短信账号设置登录密码；成功后服务端会让其他登录失效，由会话结束流程回到登录页。 */
+/** 短信账号设置登录密码：本次登录保留，其他电脑上的登录已退出（服务端返回 PASSWORD_SET）。 */
 export async function setOwnPassword(newPassword: string): Promise<void> {
   await adminApi.mutate('/auth/password/set', 'POST', { new_password: newPassword }, { idempotencyKey: newOperationKey() })
 }
@@ -68,6 +68,7 @@ export function outcomeUncertain(error: unknown): boolean {
 export function openingErrorText(error: unknown): string {
   const reason = code(error)
   if (reason === 'PHONE_BELONGS_TO_DISABLED') return '这个手机号属于已停用的人员，暂时不能直接添加'
+  if (reason === 'ADMIN_ACCOUNT_UNAVAILABLE') return '这个手机号对应的账号已停用，暂时不能设为超级管理员'
   if (reason === 'SMS_UNAVAILABLE') return '短信服务未配置，暂时不能开通'
   if (reason === 'IDEMPOTENCY_KEY_REUSED') return '这次填写和上一次提交的不一致，请关闭后重新填写。'
   if (reason.startsWith('IDEMPOTENCY_')) return '提交没有完成，请关闭后重新填写。'

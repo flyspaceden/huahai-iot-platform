@@ -883,9 +883,9 @@ describe('API 快照刷新', () => {
     expect(adminApi.clearLocalSession).toHaveBeenCalled()
   })
 
-  it('短信开通的账号在顶栏设置登录密码：成功轻提示，之后会话结束时干净地回到登录页', async () => {
+  it('短信开通的账号在顶栏设置登录密码：成功轻提示，本次登录保留，之后会话结束时仍干净地回到登录页', async () => {
     adminApi.read.mockImplementation(async (path: string) => path === '/me' ? { user_id: 'sms-user', password_settable: true } : {})
-    adminApi.mutate.mockResolvedValue({ status: 'PASSWORD_SET_SIGN_IN_REQUIRED', revoked_sessions: 2 })
+    adminApi.mutate.mockResolvedValue({ status: 'PASSWORD_SET', revoked_sessions: 2 })
     render(<App />)
     await signIn()
     await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1))
@@ -895,9 +895,14 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('再次输入'), { target: { value: 'abcd1234' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置密码' })) })
     expect(adminApi.mutate).toHaveBeenCalledWith('/auth/password/set', 'POST', { new_password: 'abcd1234' }, { idempotencyKey: expect.any(String) })
-    expect(await screen.findByText('登录密码已设置，可以用手机号 + 密码登录')).toBeVisible()
+    expect(await screen.findByText('登录密码已设置，可以用手机号 + 密码登录；其他电脑上的登录已退出')).toBeVisible()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    // 服务端让本次登录失效：下一次请求 401 → 回到登录页，不弹一串错误
+    // 本次登录保留：设置后下一次刷新仍在工作区
+    const refreshes = adminApi.getSnapshot.mock.calls.length
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+    await waitFor(() => expect(adminApi.getSnapshot.mock.calls.length).toBeGreaterThan(refreshes))
+    expect(screen.queryByRole('heading', { name: '进入你的基地工作区' })).not.toBeInTheDocument()
+    // 会话之后因其他原因失效：下一次请求 401 → 回到登录页，不弹一串错误
     adminApi.getSnapshot.mockRejectedValue(Object.assign(new Error('会话已失效'), { reasonCode: 'AUTH_SESSION_REVOKED' }))
     await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
     expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()

@@ -108,6 +108,9 @@ it('错误说人话：停用人员的手机号与短信未配置', async () => {
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('该手机号已关联其他账号，请联系平台处理。')
   expect(alert.textContent).not.toMatch(/trace|编号/)
+  mutate.mockRejectedValueOnce(new AdminRequestError('ADMIN_ACCOUNT_UNAVAILABLE', 'trace-4', 'unavailable', 409))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
+  expect(await screen.findByRole('alert')).toHaveTextContent('这个手机号对应的账号已停用，暂时不能设为超级管理员')
 })
 
 it('公司名称重名时提示但仍可开通', async () => {

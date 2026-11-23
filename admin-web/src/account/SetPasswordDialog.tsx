@@ -1,4 +1,5 @@
-// 设置登录密码：短信登录开通的账号不需要旧密码，两次输入一致即可。成功后可以用“手机号 + 密码”登录。
+// 设置登录密码：短信登录开通的账号不需要旧密码，两次输入一致即可。成功后可以用“手机号 + 密码”登录；
+// 本次登录保留，其他电脑上的登录退出。
 import { useId, useState, type FormEvent } from 'react'
 import PasswordInput from '../PasswordInput'
 import { Button, Dialog, FormRow, useToast } from '../design'
@@ -33,7 +34,7 @@ function SetPasswordBody({ onClose }: { onClose: () => void }) {
     setBusy(true)
     try {
       await setOwnPassword(password)
-      toast.show({ message: '登录密码已设置，可以用手机号 + 密码登录', tone: 'ok' })
+      toast.show({ message: '登录密码已设置，可以用手机号 + 密码登录；其他电脑上的登录已退出', tone: 'ok' })
       onClose()
     } catch (reason) {
       // /auth/ 路径的 401 不会自动结束会话，这里交给外壳回到登录页

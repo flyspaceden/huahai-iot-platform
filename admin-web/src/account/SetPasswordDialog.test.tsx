@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import SetPasswordDialog from './SetPasswordDialog'
 import { ToastProvider } from '../design'
+import { SESSION_ENDED_EVENT } from '../governanceShared'
 
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', mutate } }))
@@ -31,12 +32,17 @@ it('rejects short or mismatched password', async () => {
   expect(mutate).not.toHaveBeenCalled()
 })
 
-it('calls setOwnPassword', async () => {
-  mutate.mockResolvedValue({ status: 'PASSWORD_SET_SIGN_IN_REQUIRED', revoked_sessions: 1 })
+it('calls setOwnPassword and stays signed in', async () => {
+  mutate.mockResolvedValue({ status: 'PASSWORD_SET', revoked_sessions: 1 })
+  const ended = vi.fn()
+  window.addEventListener(SESSION_ENDED_EVENT, ended)
   const onClose = mount()
   type('abcd1234', 'abcd1234')
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置密码' })) })
   expect(mutate).toHaveBeenCalledWith('/auth/password/set', 'POST', { new_password: 'abcd1234' }, { idempotencyKey: expect.any(String) })
-  expect(await screen.findByText('登录密码已设置，可以用手机号 + 密码登录')).toBeVisible()
+  // 本次登录保留，只有其他电脑上的登录退出
+  expect(await screen.findByText('登录密码已设置，可以用手机号 + 密码登录；其他电脑上的登录已退出')).toBeVisible()
   expect(onClose).toHaveBeenCalled()
+  expect(ended).not.toHaveBeenCalled()
+  window.removeEventListener(SESSION_ENDED_EVENT, ended)
 })
