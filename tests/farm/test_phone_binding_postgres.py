@@ -87,6 +87,21 @@ def person(user_id):
         return c.execute("SELECT * FROM farm.business_users WHERE user_id=%s", (user_id,)).fetchone()
 
 
+def claim_events(*user_ids):
+    """认领 / 换绑 / 合并记录（farm.person_claim_events）：涉及这些人的全部行。"""
+    with psycopg.connect(owner_dsn()) as c:
+        c.row_factory = dict_row
+        return c.execute(
+            "SELECT * FROM farm.person_claim_events WHERE from_user_id=ANY(%s) OR to_user_id=ANY(%s) "
+            "ORDER BY created_at", (list(user_ids), list(user_ids))).fetchall()
+
+
+def identity_ids(openid):
+    with psycopg.connect(owner_dsn()) as c:
+        return [row[0] for row in c.execute(
+            "SELECT identity_id FROM farm.wechat_identities WHERE openid=%s", (openid,)).fetchall()]
+
+
 def verify_phone(client, sender, phone, name="王小明"):
     sent = client.post(PREFIX + "/me/phone/codes", json={"phone": phone})
     assert sent.status_code == 200, sent.text
@@ -183,11 +198,17 @@ def test_claim_prebuilt_person(phone_app):
     phone = fresh_phone()
     prebuilt, _ = prebuilt_person(phone, I["organization_id"])
     _, blank, _ = new_wechat_user(app)
+    blank_identities = identity_ids("openid-" + str(blank))
     client = client_for(app, blank)
     claimed = verify_phone(client, sender, phone)
     assert claimed.status_code == 200, claimed.text
     data = claimed.json()["data"]
     assert data["claimed_user_id"] == str(prebuilt) and data["user_id"] == str(prebuilt)
+    # 认领留一条只追加记录：空白记录 → 预建人，移动的微信身份
+    events = claim_events(blank, prebuilt)
+    assert [(e["outcome"], e["from_user_id"], e["to_user_id"]) for e in events] == [
+        ("CLAIM", blank, prebuilt)]
+    assert events[0]["moved_identity_ids"] == blank_identities and events[0]["removed_identity_ids"] == []
     session = data["session"]
     assert session["access_token"] and session["token_type"] == "Bearer"
     assert session["scope_kind"] == "IDENTITY"
@@ -228,10 +249,18 @@ def test_rebind_moves_wechat_and_logs_out_old(phone_app):
     assert TestClient(app).get(PREFIX + "/me/phone", headers=bearer(old_token)).status_code == 200
     # 换了一个新微信，验证同一个手机号
     _, second_wechat, _ = new_wechat_user(app)
+    first_identities = identity_ids("openid-" + str(first_wechat))
+    second_identities = identity_ids("openid-" + str(second_wechat))
     second = verify_phone(client_for(app, second_wechat), sender, phone)
     assert second.status_code == 200, second.text
     data = second.json()["data"]
     assert data["claimed_user_id"] == str(prebuilt)
+    # 第一次是认领，第二次是换绑：各一条；换绑记下被替换掉的原微信身份
+    events = claim_events(prebuilt)
+    assert [(e["outcome"], e["from_user_id"], e["to_user_id"]) for e in events] == [
+        ("CLAIM", first_wechat, prebuilt), ("REBIND", second_wechat, prebuilt)]
+    assert events[1]["moved_identity_ids"] == second_identities
+    assert events[1]["removed_identity_ids"] == first_identities
     assert I["organization_id"] in company_ids(TestClient(app), bearer(data["session"]["access_token"]))
     # 原来那个微信的旧令牌失效
     assert TestClient(app).get(PREFIX + "/me/phone", headers=bearer(old_token)).status_code == 401
@@ -254,6 +283,10 @@ def test_merge_member_with_history_into_prebuilt(phone_app):
     data = merged.json()["data"]
     assert "session" not in data and data.get("claimed_user_id") is None
     assert data["user_id"] == str(member)
+    events = claim_events(prebuilt, member)
+    assert [(e["outcome"], e["from_user_id"], e["to_user_id"]) for e in events] == [
+        ("MERGE", prebuilt, member)]
+    assert events[0]["moved_admin_user_id"] == admin_id and len(events[0]["moved_membership_ids"]) == 1
     # 会话不变：同一个令牌同时看到 A、B 两家公司
     assert {I["organization_id"], I["other_organization_id"]} <= company_ids(client)
     me = person(member)
@@ -339,6 +372,105 @@ def test_phone_claim_functions_contract():
                          ).fetchone() == (False,)
         bypass = c.execute("SELECT rolbypassrls FROM pg_roles WHERE rolname='huahai_farm_runtime'").fetchone()
         assert bypass == (False,)
+
+
+def test_claim_requires_sms_proof_in_database():
+    """不经过短信验证直接调用认领函数：数据库自己拒绝（PHONE_PROOF_REQUIRED），不改任何数据。"""
+    phone = fresh_phone()
+    prebuilt, _ = prebuilt_person(phone, I["organization_id"])
+    blank = uuid.uuid4()
+    with psycopg.connect(owner_dsn()) as c:
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'新用户')", (blank,))
+        c.execute("INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,%s,%s)",
+                  (blank, APPID, "openid-" + str(blank)))
+    with psycopg.connect(owner_dsn()) as c:
+        c.execute("SELECT set_config('farm.actor_id',%s,true)", (str(blank),))
+        c.execute("SET ROLE huahai_farm_runtime")
+        assert c.execute("SELECT farm.phone_claim_outcome(%s)", ("+86" + phone,)).fetchone() == ("CLAIM",)
+        with pytest.raises(psycopg.errors.RaiseException, match="PHONE_PROOF_REQUIRED"):
+            c.execute("SELECT farm.claim_person_by_phone(%s)", ("+86" + phone,))
+        c.rollback()
+        # 验证码发了但没用掉（未消费）也不行
+        c.execute("SELECT set_config('farm.actor_id',%s,true)", (str(blank),))
+        c.execute("""INSERT INTO farm.phone_bind_challenges(
+                challenge_id,user_id,phone,code_hash,expires_at,delivered)
+            VALUES(%s,%s,%s,'x',now()+interval '5 minutes',true)""", (uuid.uuid4().hex, blank, "+86" + phone))
+        c.execute("SET ROLE huahai_farm_runtime")
+        with pytest.raises(psycopg.errors.RaiseException, match="PHONE_PROOF_REQUIRED"):
+            c.execute("SELECT farm.claim_person_by_phone(%s)", ("+86" + phone,))
+        c.rollback()
+    assert person(prebuilt)["phone_verified_at"] is None and person(blank)["status"] == "ACTIVE"
+    assert claim_events(blank, prebuilt) == []
+
+
+def test_claim_functions_fail_closed_without_bypass_owner():
+    """属主不是超级用户也没有 BYPASSRLS 时，两个函数直接拒绝（CLAIM_UNAVAILABLE），不在看不全时判定。"""
+    with psycopg.connect(owner_dsn()) as c:
+        for sig in ("farm.phone_claim_outcome(text)", "farm.claim_person_by_phone(text)"):
+            definition = c.execute("SELECT pg_get_functiondef(%s::regprocedure)", (sig,)).fetchone()[0]
+            assert "rolbypassrls" in definition and "CLAIM_UNAVAILABLE" in definition
+        _, blank, _ = new_wechat_user(None)
+        try:
+            # 仅本事务内：把属主换成普通运行角色（无超级用户、无 BYPASSRLS），随后回滚
+            c.execute("ALTER FUNCTION farm.phone_claim_outcome(text) OWNER TO huahai_farm_runtime")
+            c.execute("ALTER FUNCTION farm.claim_person_by_phone(text) OWNER TO huahai_farm_runtime")
+            c.execute("SELECT set_config('farm.actor_id',%s,true)", (str(blank),))
+            with pytest.raises(psycopg.errors.RaiseException, match="CLAIM_UNAVAILABLE"), c.transaction():
+                c.execute("SELECT farm.phone_claim_outcome(%s)", ("+86" + fresh_phone(),))
+            with pytest.raises(psycopg.errors.RaiseException, match="CLAIM_UNAVAILABLE"), c.transaction():
+                c.execute("SELECT farm.claim_person_by_phone(%s)", ("+86" + fresh_phone(),))
+        finally:
+            c.rollback()
+        owners = c.execute("""SELECT p.proowner::regrole::text FROM pg_proc p
+            WHERE p.oid IN ('farm.phone_claim_outcome(text)'::regprocedure,
+                            'farm.claim_person_by_phone(text)'::regprocedure)""").fetchall()
+        assert owners == [("huahai_owner",), ("huahai_owner",)]
+
+
+def test_person_claim_events_append_only_contract():
+    with psycopg.connect(owner_dsn()) as c:
+        assert c.execute("""SELECT c.relowner::regrole::text, c.relrowsecurity, c.relforcerowsecurity
+            FROM pg_class c WHERE c.oid='farm.person_claim_events'::regclass""").fetchone() == (
+            "huahai_owner", True, True)
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            assert c.execute(
+                "SELECT has_table_privilege('huahai_farm_runtime','farm.person_claim_events',%s)",
+                (privilege,),
+            ).fetchone() == (False,)
+        trigger = c.execute("""SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t
+            WHERE t.tgrelid='farm.person_claim_events'::regclass AND NOT t.tgisinternal""").fetchall()
+        assert len(trigger) == 1 and "BEFORE DELETE OR UPDATE" in trigger[0][0]
+        assert "farm.reject_history_mutation()" in trigger[0][0]
+        # 不建外键：不会让当事人在“有历史”的外键扫描里被算作有历史
+        assert c.execute("""SELECT count(*) FROM pg_constraint
+            WHERE conrelid='farm.person_claim_events'::regclass AND contype='f'""").fetchone() == (0,)
+        try:
+            row = c.execute("""INSERT INTO farm.person_claim_events(outcome,from_user_id,to_user_id)
+                VALUES('CLAIM',gen_random_uuid(),gen_random_uuid()) RETURNING event_id""").fetchone()
+            with pytest.raises(psycopg.errors.RaiseException, match="immutable history"), c.transaction():
+                c.execute("UPDATE farm.person_claim_events SET outcome='MERGE' WHERE event_id=%s", row)
+            with pytest.raises(psycopg.errors.RaiseException, match="immutable history"), c.transaction():
+                c.execute("DELETE FROM farm.person_claim_events WHERE event_id=%s", row)
+        finally:
+            c.rollback()
+
+
+def test_claim_refusals_map_to_chinese_errors():
+    """数据库拒绝认领（属主不能绕过行级策略 / 没有短信证明）时给中文业务错误，不是 500。"""
+    from huahai_iot_farm import phone_binding
+    from huahai_iot_farm.repository import FarmError
+
+    class Refusing:
+        def __init__(self, reason):
+            self.reason = reason
+
+        def one(self, sql, params=()):
+            raise psycopg.errors.RaiseException("HUAI_REASON:" + self.reason)
+
+    with pytest.raises(FarmError) as error:
+        phone_binding.claim_outcome(Refusing("CLAIM_UNAVAILABLE"), "+8613900000000")
+    assert (error.value.code, error.value.status) == ("CLAIM_UNAVAILABLE", 503)
+    assert error.value.message == "暂时无法核对这个手机号，请稍后再试"
 
 
 def test_real_name_required():

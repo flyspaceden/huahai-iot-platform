@@ -108,9 +108,26 @@ def status(tx):
     }
 
 
+# 数据库拒绝认领时（迁移 012）：属主不能绕过行级策略 → 暂不可用；没有本人刚用过的验证码 → 按验证码失效处理
+CLAIM_UNAVAILABLE = ("CLAIM_UNAVAILABLE", "暂时无法核对这个手机号，请稍后再试", 503)
+PROOF_REQUIRED = ("CODE_EXPIRED", "验证码已失效，请重新获取", 422)
+
+
+def _claim_refusal(error):
+    text = str(error)
+    if "HUAI_REASON:CLAIM_UNAVAILABLE" in text:
+        fail(*CLAIM_UNAVAILABLE)
+    if "HUAI_REASON:PHONE_PROOF_REQUIRED" in text:
+        fail(*PROOF_REQUIRED)
+
+
 def claim_outcome(tx, phone):
     """NEW / CLAIM / MERGE / REBIND / CONFLICT（只返回判定，不暴露对方是谁）。"""
-    return tx.one("SELECT farm.phone_claim_outcome(%s) AS outcome", (phone,))["outcome"]
+    try:
+        return tx.one("SELECT farm.phone_claim_outcome(%s) AS outcome", (phone,))["outcome"]
+    except RaiseException as error:
+        _claim_refusal(error)
+        raise
 
 
 def request_code(tx, binding, raw_phone, *, now=None):
@@ -169,6 +186,7 @@ def bind(tx, binding, body, *, now=None):
     except RaiseException as error:
         if "HUAI_REASON:PHONE_BELONGS_TO_OTHER" in str(error):
             fail(*CONFLICT)
+        _claim_refusal(error)
         raise
     if str(target) != str(tx.actor):
         # 认领 / 换绑：当前（空白）记录已退役、会话已作废；对方的资料以管理员 / 本人原先填写的为准。
