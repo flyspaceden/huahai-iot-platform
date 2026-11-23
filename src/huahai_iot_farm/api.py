@@ -452,6 +452,12 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         value = service.run(actor, None, lambda tx: phone_binding.bind(tx, service.phone_binding, body))
         if isinstance(value, dict) and value.get("_error"):
             fail(*value["_error"])
+        if value.get("claimed_user_id"):
+            # 认领 / 换绑：微信已改挂到对方，旧（空白记录的）会话已在同一事务作废；为对方签发新会话，
+            # 字段与 POST /auth/wechat 一致。旧版小程序不认 data.session 时：
+            # 旧令牌 401 → 重新微信登录即落到对方。
+            session = service.repository.session(value["claimed_user_id"])
+            value = {**value, "display_name": session["user"]["display_name"], "session": session}
         return result(request, value)
 
     @router.patch("/me")

@@ -5,6 +5,7 @@ import uuid
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
 from test_farm_postgres import I, PREFIX, database  # noqa: F401
 
 from huahai_iot_farm.phone_binding import LocalTestSender, PhoneBinding
@@ -49,6 +50,61 @@ def fresh_phone():
     return "139" + str(uuid.uuid4().int)[:8]
 
 
+CONFLICT_MESSAGE = "这个手机号已属于另一位用户，请联系管理员"
+APPID = "wx0000000000000000"
+
+
+def owner_dsn():
+    from pathlib import Path
+
+    return (Path(__file__).resolve().parents[2] / ".local/farm-dev/owner-dsn").read_text().strip()
+
+
+def add_membership(user_id, organization_id, role="FARMER"):
+    with psycopg.connect(owner_dsn()) as c:
+        c.execute("""INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode,status)
+            VALUES(%s,%s,%s,'ALL_COMPANY','ACTIVE')""", (organization_id, user_id, role))
+
+
+def prebuilt_person(phone, organization_id, name="预建王", linked_admin=False):
+    """管理员预建的人：有手机号、未验证、没有微信；挂一条公司超管成员关系（与开通公司同形）。"""
+    user_id = uuid.uuid4()
+    admin_id = None
+    with psycopg.connect(owner_dsn()) as c:
+        if linked_admin:
+            admin_id = c.execute("""INSERT INTO iam.admin_users(login_name,display_name,password_hash,status)
+                VALUES(%s,%s,'$argon2id$test','ACTIVE') RETURNING user_id""",
+                                 ("sms_test_" + uuid.uuid4().hex, name)).fetchone()[0]
+        c.execute("""INSERT INTO farm.business_users(user_id,display_name,phone,linked_admin_user_id)
+            VALUES(%s,%s,%s,%s)""", (user_id, name, "+86" + phone, admin_id))
+    add_membership(user_id, organization_id, "COMPANY_ADMIN")
+    return user_id, admin_id
+
+
+def person(user_id):
+    with psycopg.connect(owner_dsn()) as c:
+        c.row_factory = dict_row
+        return c.execute("SELECT * FROM farm.business_users WHERE user_id=%s", (user_id,)).fetchone()
+
+
+def verify_phone(client, sender, phone, name="王小明"):
+    sent = client.post(PREFIX + "/me/phone/codes", json={"phone": phone})
+    assert sent.status_code == 200, sent.text
+    return client.post(PREFIX + "/me/phone", json={
+        "phone": phone, "challenge_id": sent.json()["data"]["challenge_id"], "code": sender.sent[-1]["code"],
+        "display_name": name})
+
+
+def bearer(token):
+    return {"Authorization": "Bearer " + token}
+
+
+def company_ids(client, headers=None):
+    response = client.get(PREFIX + "/me/companies", headers=headers or {})
+    assert response.status_code == 200, response.text
+    return {item["organization_id"] for item in response.json()["data"]["items"]}
+
+
 def test_bind_phone_with_sms_once(phone_app):
     app, sender = phone_app
     _, user_id, _ = new_wechat_user(app)
@@ -90,10 +146,13 @@ def test_resend_cooldown_and_phone_in_use(phone_app):
     again = a.post(PREFIX + "/me/phone/codes", json={"phone": phone})
     assert again.status_code == 429
     a.post(PREFIX + "/me/phone", json={"phone": phone, "challenge_id": challenge, "code": sender.sent[-1]["code"], "display_name": "甲"})
+    # 新规则：号码属于另一位有历史的人（这里先让第二个人成为公司成员）才拒绝，且不发短信
     _, second, _ = new_wechat_user(app)
+    add_membership(second, I["organization_id"], "FARMER")
     b = client_for(app, second)
     taken = b.post(PREFIX + "/me/phone/codes", json={"phone": phone})
-    assert taken.status_code == 409 and taken.json()["error"]["reason_code"] == "PHONE_IN_USE"
+    assert taken.status_code == 409 and taken.json()["error"]["reason_code"] == "PHONE_BELONGS_TO_OTHER"
+    assert taken.json()["error"]["message"] == CONFLICT_MESSAGE
     assert len([s for s in sender.sent if s["phone"].endswith(phone)]) == 1  # 被占用的号码不再发短信
 
 
@@ -117,6 +176,169 @@ def test_join_requires_verified_phone_and_uses_it(phone_app):
     created = client.post(path, json={**body, "client_command_id": str(uuid.uuid4())})
     assert created.status_code in (200, 201), created.text
     assert created.json()["data"]["contact_phone"] == "+86" + phone  # 以验证过的号码为准
+
+
+def test_claim_prebuilt_person(phone_app):
+    app, sender = phone_app
+    phone = fresh_phone()
+    prebuilt, _ = prebuilt_person(phone, I["organization_id"])
+    _, blank, _ = new_wechat_user(app)
+    client = client_for(app, blank)
+    claimed = verify_phone(client, sender, phone)
+    assert claimed.status_code == 200, claimed.text
+    data = claimed.json()["data"]
+    assert data["claimed_user_id"] == str(prebuilt) and data["user_id"] == str(prebuilt)
+    session = data["session"]
+    assert session["access_token"] and session["token_type"] == "Bearer"
+    assert session["scope_kind"] == "IDENTITY"
+    assert session["user"]["user_id"] == str(prebuilt)
+    # 新会话直接看到这家公司；旧（空白记录的）会话立即失效
+    assert I["organization_id"] in company_ids(client, bearer(session["access_token"]))
+    assert client.get(PREFIX + "/me/phone").status_code == 401
+    with psycopg.connect(owner_dsn()) as c:
+        rows = c.execute("SELECT user_id,status FROM farm.business_users WHERE phone=%s",
+                         ("+86" + phone,)).fetchall()
+        assert rows == [(prebuilt, "ACTIVE")]
+        moved = c.execute("SELECT user_id FROM farm.wechat_identities WHERE openid=%s",
+                          ("openid-" + str(blank),)).fetchone()
+        assert moved == (prebuilt,)
+        live = c.execute("SELECT count(*) FROM farm.app_sessions WHERE user_id=%s AND revoked_at IS NULL",
+                         (blank,)).fetchone()
+        assert live == (0,)
+    assert person(prebuilt)["phone_verified_at"] is not None
+    retired = person(blank)
+    assert retired["status"] == "DISABLED" and retired["phone"] is None
+    # 旧版小程序不认 data.session：旧令牌 401 后重新微信登录，落到被认领的人身上
+    app.state.service.wechat_code_exchange = lambda code: {"appid": APPID, "openid": "openid-" + str(blank)}
+    relogin = TestClient(app).post(PREFIX + "/auth/wechat", json={"code": "x"})
+    assert relogin.status_code == 200, relogin.text
+    assert relogin.json()["data"]["user"]["user_id"] == str(prebuilt)
+    relogin_token = relogin.json()["data"]["access_token"]
+    assert I["organization_id"] in company_ids(TestClient(app), bearer(relogin_token))
+
+
+def test_rebind_moves_wechat_and_logs_out_old(phone_app):
+    app, sender = phone_app
+    phone = fresh_phone()
+    prebuilt, _ = prebuilt_person(phone, I["organization_id"])
+    _, first_wechat, _ = new_wechat_user(app)
+    first = verify_phone(client_for(app, first_wechat), sender, phone)
+    assert first.status_code == 200, first.text
+    old_token = first.json()["data"]["session"]["access_token"]
+    assert TestClient(app).get(PREFIX + "/me/phone", headers=bearer(old_token)).status_code == 200
+    # 换了一个新微信，验证同一个手机号
+    _, second_wechat, _ = new_wechat_user(app)
+    second = verify_phone(client_for(app, second_wechat), sender, phone)
+    assert second.status_code == 200, second.text
+    data = second.json()["data"]
+    assert data["claimed_user_id"] == str(prebuilt)
+    assert I["organization_id"] in company_ids(TestClient(app), bearer(data["session"]["access_token"]))
+    # 原来那个微信的旧令牌失效
+    assert TestClient(app).get(PREFIX + "/me/phone", headers=bearer(old_token)).status_code == 401
+    with psycopg.connect(owner_dsn()) as c:
+        identities = c.execute("SELECT openid FROM farm.wechat_identities WHERE user_id=%s",
+                               (prebuilt,)).fetchall()
+        assert identities == [("openid-" + str(second_wechat),)]  # 一个人同一时间只绑一个微信
+    assert person(second_wechat)["status"] == "DISABLED"
+
+
+def test_merge_member_with_history_into_prebuilt(phone_app):
+    app, sender = phone_app
+    phone = fresh_phone()
+    prebuilt, admin_id = prebuilt_person(phone, I["other_organization_id"], linked_admin=True)
+    _, member, _ = new_wechat_user(app)
+    add_membership(member, I["organization_id"], "FARMER")  # 老成员：在公司 A，但没验证过手机号
+    client = client_for(app, member)
+    merged = verify_phone(client, sender, phone, name="李老成员")
+    assert merged.status_code == 200, merged.text
+    data = merged.json()["data"]
+    assert "session" not in data and data.get("claimed_user_id") is None
+    assert data["user_id"] == str(member)
+    # 会话不变：同一个令牌同时看到 A、B 两家公司
+    assert {I["organization_id"], I["other_organization_id"]} <= company_ids(client)
+    me = person(member)
+    assert me["phone"] == "+86" + phone and me["phone_verified_at"] is not None
+    assert me["linked_admin_user_id"] == admin_id and me["status"] == "ACTIVE"
+    shell = person(prebuilt)
+    assert shell["status"] == "DISABLED" and shell["phone"] is None and shell["linked_admin_user_id"] is None
+    with psycopg.connect(owner_dsn()) as c:
+        left = c.execute("SELECT count(*) FROM farm.company_memberships WHERE user_id=%s",
+                         (prebuilt,)).fetchone()
+        assert left == (0,)
+
+
+def test_conflict_when_both_have_history(phone_app):
+    app, sender = phone_app
+    # 情况一：号码属于另一位已验证、绑着微信的人；当前人是公司成员
+    phone = fresh_phone()
+    _, owner_of_phone, _ = new_wechat_user(app)
+    assert verify_phone(client_for(app, owner_of_phone), sender, phone).status_code == 200
+    _, member, _ = new_wechat_user(app)
+    add_membership(member, I["organization_id"], "FARMER")
+    client = client_for(app, member)
+    challenge = client.post(PREFIX + "/me/phone/codes", json={"phone": phone})
+    assert challenge.status_code == 409, challenge.text
+    assert challenge.json()["error"]["reason_code"] == "PHONE_BELONGS_TO_OTHER"
+    assert challenge.json()["error"]["message"] == CONFLICT_MESSAGE
+    # 情况二：号码属于预建但已有历史的人（有加入申请）；验证码已发出后才出现冲突也拒绝，且不改任何数据
+    phone = fresh_phone()
+    prebuilt, _ = prebuilt_person(phone, I["other_organization_id"])
+    _, member2, _ = new_wechat_user(app)
+    add_membership(member2, I["organization_id"], "FARMER")
+    client = client_for(app, member2)
+    sent = client.post(PREFIX + "/me/phone/codes", json={"phone": phone})
+    assert sent.status_code == 200, sent.text
+    with psycopg.connect(owner_dsn()) as c:
+        c.execute("""INSERT INTO farm.company_join_requests(organization_id,user_id,status)
+            VALUES(%s,%s,'REJECTED')""", (I["organization_id"], prebuilt))
+    rejected = client.post(PREFIX + "/me/phone", json={
+        "phone": phone, "challenge_id": sent.json()["data"]["challenge_id"], "code": sender.sent[-1]["code"],
+        "display_name": "张三"})
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"]["reason_code"] == "PHONE_BELONGS_TO_OTHER"
+    assert rejected.json()["error"]["message"] == CONFLICT_MESSAGE
+    assert person(prebuilt)["status"] == "ACTIVE" and person(member2)["phone"] is None
+
+
+def test_request_code_allowed_for_claimable_phone(phone_app):
+    app, sender = phone_app
+    phone = fresh_phone()
+    prebuilt_person(phone, I["organization_id"])
+    _, blank, _ = new_wechat_user(app)
+    sent = client_for(app, blank).post(PREFIX + "/me/phone/codes", json={"phone": phone})
+    assert sent.status_code == 200, sent.text
+    assert sender.sent[-1]["phone"] == "+86" + phone
+
+
+def test_merge_refused_when_same_company(phone_app):
+    """预建空壳与当前人在同一家公司都有成员关系：无法合并（宁可拒绝也不静默合并）。"""
+    app, sender = phone_app
+    phone = fresh_phone()
+    prebuilt, _ = prebuilt_person(phone, I["organization_id"])
+    _, member, _ = new_wechat_user(app)
+    add_membership(member, I["organization_id"], "FARMER")
+    refused = client_for(app, member).post(PREFIX + "/me/phone/codes", json={"phone": phone})
+    assert refused.status_code == 409 and refused.json()["error"]["reason_code"] == "PHONE_BELONGS_TO_OTHER"
+    assert person(prebuilt)["status"] == "ACTIVE"
+
+
+def test_phone_claim_functions_contract():
+    with psycopg.connect(owner_dsn()) as c:
+        rows = c.execute("""SELECT p.proname, p.proowner::regrole::text, p.prosecdef, p.proconfig,
+                   array(SELECT a.grantee::regrole::text FROM aclexplode(p.proacl) a ORDER BY 1)
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='farm'
+              AND p.proname IN ('phone_claim_outcome','claim_person_by_phone','phone_in_use_by_other')
+            ORDER BY 1""").fetchall()
+        names = [r[0] for r in rows]
+        assert names == ["claim_person_by_phone", "phone_claim_outcome", "phone_in_use_by_other"]
+        for _, owner, definer, config, grantees in rows:
+            assert owner == "huahai_owner" and definer and config == ["search_path=pg_catalog"]
+            assert grantees == ["huahai_farm_runtime", "huahai_owner"]  # PUBLIC 无执行权
+        assert c.execute("SELECT has_table_privilege('huahai_farm_runtime','farm.wechat_identities','DELETE')"
+                         ).fetchone() == (False,)
+        bypass = c.execute("SELECT rolbypassrls FROM pg_roles WHERE rolname='huahai_farm_runtime'").fetchone()
+        assert bypass == (False,)
 
 
 def test_real_name_required():

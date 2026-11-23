@@ -2,6 +2,9 @@
 
 验证码只存 HMAC 摘要；5 分钟有效、最多试 5 次；同一人 60 秒内不能重发、每天最多 10 条；
 同一手机号每小时最多 5 条。一个手机号只属于一个人。
+
+验证通过时按手机号认领 / 换绑 / 合并（迁移 012 的 farm.claim_person_by_phone，规则见设计 §5.7）：
+认领、换绑后当前微信改挂到那个人身上，接口随即为那个人签发新会话；双方都有历史时拒绝。
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from psycopg.errors import RaiseException
+
 from .repository import fail
 
 CODE_TTL = timedelta(minutes=5)
@@ -24,6 +29,7 @@ MAX_ATTEMPTS = 5
 RESEND_AFTER = timedelta(seconds=60)
 DAILY_LIMIT = 10
 PHONE_HOURLY_LIMIT = 5
+CONFLICT = ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请联系管理员", 409)
 
 
 def normalize_phone(value):
@@ -102,13 +108,19 @@ def status(tx):
     }
 
 
+def claim_outcome(tx, phone):
+    """NEW / CLAIM / MERGE / REBIND / CONFLICT（只返回判定，不暴露对方是谁）。"""
+    return tx.one("SELECT farm.phone_claim_outcome(%s) AS outcome", (phone,))["outcome"]
+
+
 def request_code(tx, binding, raw_phone, *, now=None):
     if binding is None:
         fail("SMS_UNAVAILABLE", "短信服务暂未开通，请联系管理员", 503)
     now = now or datetime.now(UTC)
     phone = normalize_phone(raw_phone)
-    if tx.one("SELECT farm.phone_in_use_by_other(%s) AS used", (phone,))["used"]:
-        fail("PHONE_IN_USE", "这个手机号已经被其他人使用，请换一个号码或联系公司负责人", 409)
+    # 预建未认领、可换绑、可合并的号码照常发验证码；只有双方都有历史时才拒绝且不发短信。
+    if claim_outcome(tx, phone) == "CONFLICT":
+        fail(*CONFLICT)
     recent = tx.all(
         "SELECT created_at FROM farm.phone_bind_challenges WHERE user_id=%s AND created_at>%s ORDER BY created_at DESC",
         (tx.actor, now - timedelta(days=1)),
@@ -149,9 +161,21 @@ def bind(tx, binding, body, *, now=None):
         tx.execute("UPDATE farm.phone_bind_challenges SET attempts=attempts+1 WHERE challenge_id=%s", (row["challenge_id"],))
         # 错误次数必须保存：先正常提交本事务，由接口在提交后再返回错误。
         return {"_error": ("CODE_WRONG", "验证码不对，请再看一下短信", 422)}
-    if tx.one("SELECT farm.phone_in_use_by_other(%s) AS used", (phone,))["used"]:
-        fail("PHONE_IN_USE", "这个手机号已经被其他人使用，请换一个号码或联系公司负责人", 409)
+    if claim_outcome(tx, phone) == "CONFLICT":
+        fail(*CONFLICT)
     tx.execute("UPDATE farm.phone_bind_challenges SET consumed_at=%s WHERE challenge_id=%s", (now, row["challenge_id"]))
+    try:
+        target = tx.one("SELECT farm.claim_person_by_phone(%s) AS user_id", (phone,))["user_id"]
+    except RaiseException as error:
+        if "HUAI_REASON:PHONE_BELONGS_TO_OTHER" in str(error):
+            fail(*CONFLICT)
+        raise
+    if str(target) != str(tx.actor):
+        # 认领 / 换绑：当前（空白）记录已退役、会话已作废；对方的资料以管理员 / 本人原先填写的为准。
+        # 对方的姓名由接口签发新会话后补上（本人的行级策略看不到对方）。
+        return {"user_id": target, "display_name": None, "phone": mask(phone), "phone_verified": True,
+                "claimed_user_id": target}
+    # 新号码，或已把无历史的预建空壳合并到本人：写本人手机号与姓名
     user = tx.one(
         """UPDATE farm.business_users SET phone=%s,phone_verified_at=%s,display_name=%s,version=version+1
         WHERE user_id=%s RETURNING user_id,display_name,phone,version""",
