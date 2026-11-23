@@ -24,6 +24,11 @@ def normalize_phone(value: str) -> str:
     return value
 
 
+def hmac_phone_hash(secret: bytes, phone: str) -> str:
+    """手机号摘要的唯一算法：HMAC-SHA256(secret, "phone:" + 规范化手机号)。"""
+    return hmac.new(secret, ("phone:" + normalize_phone(phone)).encode(), hashlib.sha256).hexdigest()
+
+
 class SmsSender(Protocol):
     def send(self, *, phone: str, code: str, idempotency_key: str) -> None: ...
 
@@ -47,7 +52,7 @@ class PhoneAuthService:
         return hmac.new(self.secret, (kind + ":" + value).encode(), hashlib.sha256).hexdigest()
 
     def phone_hash(self, phone: str) -> str:
-        return self.digest("phone", normalize_phone(phone))
+        return hmac_phone_hash(self.secret, phone)
 
     def request(
         self, *, phone: str, purpose: str, browser_binding: str, client_key: str, now: datetime

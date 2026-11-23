@@ -5,6 +5,7 @@ BEGIN;
 DROP TRIGGER IF EXISTS guard_super_admin_membership ON farm.company_memberships;
 DROP FUNCTION IF EXISTS farm.guard_super_admin_membership();
 DROP FUNCTION IF EXISTS admin_rpc.guard_super_admin_membership_change(uuid, uuid, text, text, uuid);
+DROP FUNCTION IF EXISTS admin_rpc.set_own_password_without_old(text);
 DROP FUNCTION IF EXISTS admin_rpc.list_company_super_admins(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.add_company_super_admin(uuid, text, text, text, text, uuid);
 DROP FUNCTION IF EXISTS admin_rpc.open_company(text, text, text, text, text, uuid);

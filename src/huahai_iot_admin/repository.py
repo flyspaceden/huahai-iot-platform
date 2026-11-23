@@ -646,6 +646,21 @@ class InMemoryAdminRepository(
             self._audit_events.append(audit_event)
             return updated, revoked
 
+    def set_own_password_without_old(
+        self, *, user_id: str, new_password_hash: str, at: datetime, audit_event: SecurityAuditEvent
+    ) -> int:
+        """短信账号（登录名 sms_ 开头）本人设置登录密码，不需要旧密码；全部会话失效。"""
+        with self._lock:
+            user = self._users.get(user_id)
+            if user is None or user.status is not UserStatus.ACTIVE or not user.login_name.startswith("sms_"):
+                raise MetadataRepositoryError(
+                    403, "AUTH_PASSWORD_SET_FORBIDDEN", "Password set is unavailable."
+                )
+            self._users[user_id] = replace(user, password_hash=new_password_hash, version=user.version + 1)
+            revoked = self.revoke_user_sessions(user_id, at)
+            self._audit_events.append(audit_event)
+            return revoked
+
     def list_organizations(self) -> list[OrganizationRecord]:
         with self._lock:
             return sorted(self._organizations.values(), key=lambda item: item.organization_id)

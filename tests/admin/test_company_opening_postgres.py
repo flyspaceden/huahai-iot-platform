@@ -7,7 +7,8 @@ list_company_super_admins 与成员表触发器 farm.guard_super_admin_membershi
 import hashlib
 import re
 import secrets
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -401,10 +402,209 @@ def test_user_id_only_update_passes_guard():
         ).fetchone() == (target, "COMPANY_ADMIN", "ACTIVE")
 
 
+class _Savepoint:
+    """应用每次“新连接”= 测试事务里的一个保存点，并以 huahai_admin_login 身份执行（最后整体回滚）。
+    capability 主键是（进程, 事务, 动作），每次进入先清掉上一次请求留下的（仅测试用：临时停触发器）。"""
+
+    def __init__(self, c):
+        self.c = c
+
+    def __enter__(self):
+        self.tx = self.c.transaction()
+        self.tx.__enter__()
+        self.c.execute("SET LOCAL session_replication_role=replica")
+        self.c.execute(
+            "DELETE FROM iam.request_capabilities "
+            "WHERE backend_pid=pg_backend_pid() AND transaction_id=txid_current()"
+        )
+        self.c.execute("SET LOCAL session_replication_role=origin")
+        self.c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+        return self
+
+    def __exit__(self, *exc):
+        if exc[0] is None:
+            self.c.execute("RESET SESSION AUTHORIZATION")
+        return self.tx.__exit__(*exc)
+
+    def execute(self, statement, params=()):
+        if statement.startswith("SET TRANSACTION ISOLATION"):
+            return None  # 外层测试事务已开始，隔离级别不能再改
+        return self.c.execute(statement, params)
+
+    def transaction(self):
+        return nullcontext()
+
+    def cursor(self):
+        savepoint = self
+
+        class Cursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=()):
+                self.result = savepoint.execute(statement, params)
+
+            def fetchone(self):
+                return self.result.fetchone()
+
+        return Cursor()
+
+
+def test_open_company_then_sms_and_password_login():
+    """端到端（真库）：平台超管经 HTTP 开通 → 新超管短信登录 READY 且是本公司负责人、能看名单
+    → 不输旧密码设置登录密码 → 用手机号 + 新密码登录成功；直接输 sms_ 登录名仍被拒。"""
+    from fastapi.testclient import TestClient
+
+    from huahai_iot_admin.api import AdminSettings, create_admin_app
+    from huahai_iot_admin.function_permissions import FunctionPermissionService
+    from huahai_iot_admin.phone_auth import PhoneAuthService, PostgresPhoneStore
+    from huahai_iot_admin.phone_iam import PhoneIamService, PostgresPhoneIdentityStore
+    from huahai_iot_admin.postgres_repository import PostgresAdminRepository
+    from huahai_iot_admin.security import hash_admin_password
+
+    origin, prefix = "https://company-opening-e2e.test", "/api/iot/admin/v1"
+    secret = secrets.token_bytes(32)
+
+    class Sender:
+        def send(self, **kwargs):
+            self.code = kwargs["code"]
+
+    with tx() as c:
+        assert c.execute("SELECT iam.mfa_required()").fetchone()[0] is False
+        platform = platform_admin(c)
+        platform_password = "local-e2e-platform-" + uuid4().hex
+        c.execute("UPDATE iam.admin_users SET password_hash=%s WHERE user_id=%s",
+                  (hash_admin_password(platform_password), platform))
+        login_name = c.execute(
+            "SELECT login_name FROM iam.admin_users WHERE user_id=%s", (platform,)
+        ).fetchone()[0]
+
+        def connect():
+            return _Savepoint(c)
+
+        def clock():
+            return datetime.now(UTC)
+
+        repo = PostgresAdminRepository(connect_factory=connect)
+        sender = Sender()
+        otp = PhoneAuthService(PostgresPhoneStore(connect), sender, secret)
+        phone_service = PhoneIamService(repo, PostgresPhoneIdentityStore(connect, None, repo), otp, clock,
+                                        require_mfa=False)
+        settings = AdminSettings(allowed_origins=frozenset({origin}), require_login_mfa=False)
+        # 与线上一致：带功能权限服务（新路由先过路由层功能权限，再由数据库函数判定）
+        functions = FunctionPermissionService(repo, clock=clock, require_mfa=False)
+        app = create_admin_app(repository=repo, phone_service=phone_service, now=clock, settings=settings,
+                               function_permission_service=functions)
+
+        def client():
+            return TestClient(app, base_url=origin, headers={"Origin": origin})
+
+        phone = new_phone()
+        local = phone[3:]
+        with client() as admin:
+            logged = admin.post(prefix + "/auth/login",
+                                json={"login_name": login_name, "password": platform_password})
+            assert logged.status_code == 200, logged.text
+            csrf = logged.json()["data"]["csrf_token"]
+            body = {"name": "端到端开通-" + uuid4().hex[:8], "super_admin_name": "端到端超管",
+                    "super_admin_phone": local}
+            headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "e2e-" + uuid4().hex}
+            opened = admin.post(prefix + "/organizations/open", json=body, headers=headers)
+            assert opened.status_code == 200, opened.text
+            result = opened.json()["data"]
+            # 结果不明时同一个 Idempotency-Key 重试：重放第一次结果，不会开通第二家
+            again = admin.post(prefix + "/organizations/open",
+                               json=dict(body, super_admin_phone="+86 " + local), headers=headers)
+            assert again.status_code == 200, again.text
+            assert again.json()["data"] == result
+        org, person = result["organization_id"], result["super_admin"]["user_id"]
+        assert result["status"] == "ACTIVE" and result["super_admin"]["phone_masked"] == masked(phone)
+        assert c.execute(
+            "SELECT count(*) FROM iot.organizations WHERE name=%s", (body["name"],)
+        ).fetchone()[0] == 1
+        shadow = shadow_of(c, person)
+        assert c.execute(
+            "SELECT login_name FROM iam.admin_users WHERE user_id=%s", (shadow,)
+        ).fetchone()[0] == "sms_" + otp.phone_hash(phone)
+
+        with client() as owner:
+            challenge = owner.post(prefix + "/auth/sms/challenges", json={"phone": local})
+            assert challenge.status_code == 200, challenge.text
+            verified = owner.post(prefix + "/auth/sms/verify", json={
+                "challenge_id": challenge.json()["data"]["challenge_id"], "code": sender.code})
+            assert verified.status_code == 200, verified.text
+            data = verified.json()["data"]
+            assert data["status"] == "AUTHENTICATED" and data["user"]["user_id"] == str(shadow)
+            assert c.execute("SELECT iam.company_permission_owner_active(%s,%s)", (shadow, org)).fetchone()[0]
+            listed = owner.get(prefix + f"/organizations/{org}/super-admins")
+            assert listed.status_code == 200, listed.text
+            assert [item["user_id"] for item in listed.json()["data"]["items"]] == [person]
+            me = owner.get(prefix + "/me").json()["data"]
+            assert me["password_settable"] is True
+            new_password = "e2e-" + uuid4().hex
+            set_password = owner.post(prefix + "/auth/password/set", json={"new_password": new_password},
+                                      headers={"X-CSRF-Token": data["csrf_token"],
+                                               "Idempotency-Key": "e2e-" + uuid4().hex})
+            assert set_password.status_code == 200, set_password.text
+            assert set_password.json()["data"]["status"] == "PASSWORD_SET_SIGN_IN_REQUIRED"
+            assert owner.get(prefix + "/me").status_code == 401
+
+        with client() as again_client:
+            raw_name = "sms_" + otp.phone_hash(phone)
+            raw = again_client.post(prefix + "/auth/login",
+                                    json={"login_name": raw_name, "password": new_password})
+            assert raw.status_code == 401
+            by_phone = again_client.post(prefix + "/auth/login",
+                                         json={"login_name": "+86 " + local, "password": new_password})
+            assert by_phone.status_code == 200, by_phone.text
+            assert by_phone.json()["data"]["user"]["user_id"] == str(shadow)
+        assert c.execute(
+            "SELECT count(*) FROM iam.security_audit_events "
+            "WHERE action='auth.password.set' AND actor_hint=%s",
+            (str(shadow),),
+        ).fetchone()[0] == 1
+
+
+def test_set_own_password_without_old_only_for_sms_account():
+    with tx() as c:
+        platform = platform_admin(c)
+        forbidden = pytest.raises(psycopg.errors.RaiseException, match="AUTH_PASSWORD_SET_FORBIDDEN")
+        with forbidden, c.transaction():
+            call_as(c, platform, "function.permissions.self", None,
+                    "SELECT admin_rpc.set_own_password_without_old(%s)", ("$argon2id$v=19$new",))
+        company = open_company(c, platform, new_phone())
+        shadow = shadow_of(c, company["super_admin"]["user_id"])
+        with pytest.raises(psycopg.errors.RaiseException, match="REQUEST_INVALID"), c.transaction():
+            call_as(c, shadow, "function.permissions.self", None,
+                    "SELECT admin_rpc.set_own_password_without_old(%s)", ("plain-text",))
+        # 没有本事务 capability 不能调用
+        with pytest.raises(psycopg.errors.RaiseException, match="ADMIN_TRANSACTION_CAPABILITY_REQUIRED"), \
+                c.transaction():
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute("DELETE FROM iam.request_capabilities WHERE backend_pid=pg_backend_pid() "
+                      "AND transaction_id=txid_current()")
+            c.execute("SET LOCAL session_replication_role=origin")
+            c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+            c.execute("SELECT admin_rpc.set_own_password_without_old(%s)", ("$argon2id$v=19$new",))
+        result = call_as(c, shadow, "function.permissions.self", None,
+                         "SELECT admin_rpc.set_own_password_without_old(%s)", ("$argon2id$v=19$new",))
+        assert result["user_id"] == str(shadow) and result["revoked_sessions"] >= 1
+        assert c.execute(
+            "SELECT password_hash FROM iam.admin_users WHERE user_id=%s", (shadow,)
+        ).fetchone()[0] == "$argon2id$v=19$new"
+        assert c.execute(
+            "SELECT count(*) FROM iam.admin_sessions WHERE user_id=%s AND revoked_at IS NULL", (shadow,)
+        ).fetchone()[0] == 0
+
+
 PUBLIC_RPCS = [
     "admin_rpc.open_company(text,text,text,text,text,uuid)",
     "admin_rpc.add_company_super_admin(uuid,text,text,text,text,uuid)",
     "admin_rpc.list_company_super_admins(uuid)",
+    "admin_rpc.set_own_password_without_old(text)",
 ]
 INTERNAL = [
     "admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)",

@@ -5,6 +5,9 @@
 --   admin_rpc.provision_company_super_admin（内部，不授给任何运行角色）
 --     人以 farm.business_users（按手机号）为准；影子后台账号 iam.admin_users（登录名 sms_<手机号摘要>，VIEWER）
 --     通过 linked_admin_user_id 关联，并登记为 iam 侧公司负责人（iam.company_permission_owners）。
+--   admin_rpc.set_own_password_without_old 短信账号（登录名 sms_ 开头）本人设置登录密码，不要旧密码；
+--     本人由本事务 iam.authorize_request('function.permissions.self') 的 capability 确定，
+--     改密后与 change_own_password 一样让此人全部会话失效并记安全审计。
 --   farm.guard_super_admin_membership（成员表 BEFORE UPDATE 触发器，只在 role_code / status 变化时触发）
 --     + admin_rpc.guard_super_admin_membership_change（触发器的 iam 侧实现，只授给触发器属主 huahai_owner）：
 --     不能改自己 → CANNOT_CHANGE_SELF；最后一位在任 → LAST_SUPER_ADMIN；否则撤销 iam 负责人行并记事件。
@@ -408,5 +411,62 @@ CREATE OR REPLACE TRIGGER guard_super_admin_membership
   FOR EACH ROW
   WHEN (OLD.role_code IS DISTINCT FROM NEW.role_code OR OLD.status IS DISTINCT FROM NEW.status)
   EXECUTE FUNCTION farm.guard_super_admin_membership();
+
+-- ── 短信账号本人设置登录密码（不要旧密码；只限登录名 sms_ 开头的本人账号） ─────────────────
+-- 约定同 admin_rpc.change_own_password：只许 huahai_admin_login 调用、只认 argon2id 摘要、
+-- 会话必须仍有效且版本一致；改密后此人全部会话与令牌失效，并写一条安全审计。
+CREATE OR REPLACE FUNCTION admin_rpc.set_own_password_without_old(p_hash text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  actor uuid;
+  capability_session uuid;
+  session_row iam.admin_sessions%ROWTYPE;
+  user_row iam.admin_users%ROWTYPE;
+  revoked_count integer;
+  changed_at timestamptz := clock_timestamp();
+BEGIN
+  IF session_user <> 'huahai_admin_login' THEN
+    RAISE EXCEPTION 'HUAI_REASON:AUTH_DATABASE_CALLER_FORBIDDEN';
+  END IF;
+  IF p_hash IS NULL OR p_hash NOT LIKE '$argon2id$%' THEN
+    RAISE EXCEPTION 'HUAI_REASON:REQUEST_INVALID';
+  END IF;
+  actor := iam.require_capability('function.permissions.self');
+  SELECT c.session_id INTO capability_session FROM iam.request_capabilities c
+  WHERE c.backend_pid = pg_backend_pid() AND c.transaction_id = txid_current()
+    AND c.action = 'function.permissions.self' AND c.actor_id = actor;
+  SELECT * INTO session_row FROM iam.admin_sessions s WHERE s.session_id = capability_session FOR UPDATE;
+  IF session_row.session_id IS NULL OR session_row.user_id <> actor OR session_row.revoked_at IS NOT NULL
+     OR session_row.idle_expires_at <= changed_at OR session_row.absolute_expires_at <= changed_at THEN
+    RAISE EXCEPTION 'HUAI_REASON:AUTH_SESSION_REVOKED';
+  END IF;
+  SELECT * INTO user_row FROM iam.admin_users u WHERE u.user_id = actor FOR UPDATE;
+  IF user_row.user_id IS NULL OR user_row.status <> 'ACTIVE'
+     OR left(user_row.login_name::text, 4) <> 'sms_' THEN
+    RAISE EXCEPTION 'HUAI_REASON:AUTH_PASSWORD_SET_FORBIDDEN';
+  END IF;
+  IF user_row.version <> session_row.user_version THEN
+    RAISE EXCEPTION 'HUAI_REASON:AUTH_SESSION_REVOKED';
+  END IF;
+
+  UPDATE iam.admin_users u SET password_hash = p_hash, password_changed_at = changed_at, updated_at = changed_at
+  WHERE u.user_id = actor;
+  UPDATE iam.admin_sessions s SET revoked_at = coalesce(s.revoked_at, changed_at),
+    revoke_reason = coalesce(s.revoke_reason, 'PASSWORD_CHANGED')
+  WHERE s.user_id = actor AND s.revoked_at IS NULL;
+  GET DIAGNOSTICS revoked_count = ROW_COUNT;
+  UPDATE iam.admin_session_tokens t SET revoked_at = coalesce(t.revoked_at, changed_at)
+  FROM iam.admin_sessions s WHERE s.session_id = t.session_id AND s.user_id = actor;
+  PERFORM admin_rpc.record_security_event(jsonb_build_object(
+    'actor_hint', actor::text, 'action', 'auth.password.set', 'target_hint', actor::text,
+    'result', 'SUCCESS', 'reason_code', 'AUTH_PASSWORD_SET', 'occurred_at', changed_at));
+  RETURN jsonb_build_object('user_id', actor, 'revoked_sessions', revoked_count);
+END
+$$;
+ALTER FUNCTION admin_rpc.set_own_password_without_old(text) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.set_own_password_without_old(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.set_own_password_without_old(text) TO huahai_admin_login;
 
 COMMIT;

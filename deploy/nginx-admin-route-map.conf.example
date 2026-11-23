@@ -68,6 +68,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/auth/login$" 1;
     "~^POST:/api/iot/admin/v1/auth/logout$" 1;
     "~^POST:/api/iot/admin/v1/auth/password/change$" 1;
+    "~^POST:/api/iot/admin/v1/auth/password/set$" 1;
     "~^POST:/api/iot/admin/v1/auth/mfa/enroll/confirm$" 1;
     "~^POST:/api/iot/admin/v1/auth/mfa/enroll/start$" 1;
     "~^POST:/api/iot/admin/v1/auth/mfa/recovery/verify$" 1;
@@ -131,9 +132,12 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/metrics/[A-Za-z0-9_.:-]{1,128}/versions$" 1;
     "~^GET:/api/iot/admin/v1/organizations$" 1;
     "~^POST:/api/iot/admin/v1/organizations$" 1;
+    "~^POST:/api/iot/admin/v1/organizations/open$" 1;
     "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^PATCH:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/transition$" 1;
+    "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
+    "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
     "~^GET:/api/iot/admin/v1/overview$" 1;
     "~^GET:/api/iot/admin/v1/permissions$" 1;
     "~^GET:/api/iot/admin/v1/roles$" 1;

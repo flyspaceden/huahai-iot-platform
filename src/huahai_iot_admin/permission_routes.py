@@ -28,6 +28,9 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         return RoutePermission("surface.backend.access")
     if head == "function-permissions" or any(part in {"function-permissions", "function-users", "permission-owners"} for part in parts):
         return RoutePermission("iam:permissions:manage")
+    if head == "organizations" and "super-admins" in parts:
+        # 公司超级管理员名单与添加：与负责人管理同一权限；数据库函数再判定平台或本公司超管。
+        return RoutePermission("iam:permissions:manage")
     if head in {"screens", "screen-overview", "remote-sensing"} and read:
         return RoutePermission("screen:read", "SCREEN")
     if any(part.startswith("screen-") for part in parts):

@@ -1208,6 +1208,75 @@ class _PostgresAdminCore:
         )
         return self._write_result(value, self._organization)
 
+    # 一步开通公司与公司超级管理员（SQL 011）。手机号与摘要由上游规范化 / 计算。
+
+    def open_company(
+        self,
+        *,
+        name: str,
+        display_name: str,
+        phone: str,
+        phone_hash: str,
+        password_hash: str,
+        command_id: str,
+    ) -> dict[str, Any]:
+        value = self._protected_rpc(
+            "organization.create",
+            "SELECT admin_rpc.open_company(%s, %s, %s, %s, %s, %s::uuid)",
+            (name, display_name, phone, phone_hash, password_hash, command_id),
+            write=True,
+        )
+        if not isinstance(value, dict) or not isinstance(value.get("super_admin"), dict):
+            raise RuntimeError("POSTGRES_ADMIN_RPC_RESPONSE_INVALID")
+        return value
+
+    def add_company_super_admin(
+        self,
+        organization_id: str,
+        *,
+        display_name: str,
+        phone: str,
+        phone_hash: str,
+        password_hash: str,
+        command_id: str,
+    ) -> dict[str, Any]:
+        value = self._protected_rpc(
+            "function.permissions.manage",
+            "SELECT admin_rpc.add_company_super_admin(%s::uuid, %s, %s, %s, %s, %s::uuid)",
+            (organization_id, display_name, phone, phone_hash, password_hash, command_id),
+            organization_id=organization_id,
+            write=True,
+        )
+        if not isinstance(value, dict) or "user_id" not in value:
+            raise RuntimeError("POSTGRES_ADMIN_RPC_RESPONSE_INVALID")
+        return value
+
+    def list_company_super_admins(self, organization_id: str) -> dict[str, Any]:
+        value = self._protected_rpc(
+            "function.permissions.manage",
+            "SELECT admin_rpc.list_company_super_admins(%s::uuid)",
+            (organization_id,),
+            organization_id=organization_id,
+        )
+        if not isinstance(value, dict) or not isinstance(value.get("items"), list):
+            raise RuntimeError("POSTGRES_ADMIN_RPC_RESPONSE_INVALID")
+        return value
+
+    def set_own_password_without_old(
+        self, *, user_id: str, new_password_hash: str, at: datetime, audit_event: SecurityAuditEvent
+    ) -> int:
+        """短信账号本人设置登录密码；会话本人、改密、全部会话失效与审计都由数据库函数完成。"""
+        value = self._protected_rpc(
+            "function.permissions.self",
+            "SELECT admin_rpc.set_own_password_without_old(%s)",
+            (new_password_hash,),
+            write=True,
+        )
+        if not isinstance(value, dict) or str(value.get("user_id")) != str(user_id):
+            raise RuntimeError("POSTGRES_ADMIN_RPC_RESPONSE_INVALID")
+        self._current_token_hash.set(None)
+        return int(value.get("revoked_sessions", 0))
+
     def update_organization(
         self,
         organization_id: str,

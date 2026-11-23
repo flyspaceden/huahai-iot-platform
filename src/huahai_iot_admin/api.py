@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .aquaculture import install_aquaculture_routes
 from .aquaculture_real import install_aquaculture_real_routes
+from .company_opening import install_company_opening_routes, is_sms_login_name, phone_login_name
 from .disease_demo_api import install_disease_demo_routes
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import (
@@ -409,6 +410,8 @@ def create_admin_app(
 
     clock = now or _utc_now
     dummy_password_hash = hash_admin_password(new_opaque_token())
+    # 手机号摘要与短信登录同一把密钥；未配置短信时为 None（手机号不作登录名，开通接口返回 503）。
+    phone_secret = getattr(getattr(phone_service, "otp", None), "secret", None)
     app = FastAPI(title="Huahai IoT Admin API", version="0.4.0-phase4-memory")
     app.state.admin_repository = repo
     app.state.admin_settings = current_settings
@@ -993,12 +996,22 @@ def create_admin_app(
 
     @app.post(f"{API_PREFIX}/auth/login")
     async def login(request: Request, payload: LoginRequest):
-        actor_hint = login_hint(payload.login_name)
+        # 登录名是手机号：换成该手机号的短信账号 sms_<摘要> 再查；各种写法共用同一个失败计数。
+        phone_login = phone_login_name(payload.login_name, phone_secret)
+        actor_hint = login_hint(phone_login or payload.login_name)
         remote_hint = request.client.host if request.client else "unknown"
         throttle_key = f"{actor_hint}:{remote_hint}"
-        user = repo.find_user_by_login(payload.login_name)
+        user = repo.find_user_by_login(phone_login) if phone_login else None
+        via_phone = user is not None
+        if user is None:
+            user = repo.find_user_by_login(payload.login_name)
         candidate_hash = user.password_hash if user is not None else dummy_password_hash
         password_valid = verify_admin_password(candidate_hash, payload.password)
+        if via_phone and not password_valid:
+            # 已有以手机号为登录名的旧账号保持原样可用。
+            legacy = repo.find_user_by_login(payload.login_name)
+            if legacy is not None and verify_admin_password(legacy.password_hash, payload.password):
+                user, via_phone, password_valid = legacy, False, True
         if repo.is_login_throttled(throttle_key, clock()):
             record_event(
                 request,
@@ -1012,8 +1025,9 @@ def create_admin_app(
                 "AUTH_LOGIN_TEMPORARILY_LOCKED",
                 "Login is temporarily unavailable for this client.",
             )
+        # 直接输入 sms_ 登录名仍然拒绝；只有输入手机号时才能用短信账号的密码登录。
         if (user is None or not password_valid or user.status.value != "ACTIVE"
-                or (user.login_name.startswith("sms_") and len(user.login_name) == 68)):
+                or (not via_phone and user.login_name.startswith("sms_") and len(user.login_name) == 68)):
             locked = repo.record_login_failure(
                 throttle_key,
                 clock(),
@@ -1590,6 +1604,8 @@ def create_admin_app(
             {
                 **configured_user_json(principal.user),
                 "mfa_assurance": principal.session.mfa_assurance,
+                # 短信账号可不输旧密码设置登录密码（不暴露登录名本身）。
+                "password_settable": is_sms_login_name(principal.user.login_name),
                 "session_absolute_expires_at": principal.session.absolute_expires_at.isoformat(),
             },
         )
@@ -2256,6 +2272,11 @@ def create_admin_app(
         issue_session=issue_session, set_session_cookie=set_session_cookie,
         set_mfa_cookie=set_mfa_cookie, configured_user_json=configured_user_json,
         record_event=record_event, iam_command=iam_command,
+    )
+    install_company_opening_routes(
+        app, repository=repo, settings=current_settings, phone_secret=phone_secret, clock=clock,
+        authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+        success=_success, api_error=AdminApiError, record_event=record_event,
     )
     if current_settings.screens_enabled:
         from .screens import install_screen_routes
