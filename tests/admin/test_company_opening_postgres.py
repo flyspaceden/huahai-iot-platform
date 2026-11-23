@@ -1,0 +1,488 @@
+"""一步开通公司与公司超级管理员（SQL 011）：admin_rpc.open_company / add_company_super_admin /
+list_company_super_admins 与成员表触发器 farm.guard_super_admin_membership。
+只连本机任务专用测试库（.local/farm-dev/owner-dsn），每个用例在事务内造数、最后回滚。
+调用方式与线上一致：平台超管 / 公司超管走真实会话 + iam.authorize_request 拿到本事务 capability，
+再以 huahai_admin_login 身份调用 admin_rpc 函数。"""
+
+import hashlib
+import re
+import secrets
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+from huahai_iot_farm.local_fixture import LOCAL_IDS, seed_local_fixture
+
+ROOT = Path(__file__).resolve().parents[2]
+DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
+UP = ROOT / "sql/baseline/next/011_company_opening.sql"
+DOWN = ROOT / "sql/baseline/next/rollback/011_company_opening_down.sql"
+ORG = LOCAL_IDS["organization_id"]
+PASSWORD_HASH = "$argon2id$test-only"
+OPEN = "SELECT admin_rpc.open_company(%s,%s,%s,%s,%s,%s)"
+ADD = "SELECT admin_rpc.add_company_super_admin(%s,%s,%s,%s,%s,%s)"
+LIST = "SELECT admin_rpc.list_company_super_admins(%s)"
+
+pytestmark = pytest.mark.skipif(
+    not DSN_FILE.exists(), reason="未起本机专用测试库（scripts/dev/live_test_db.sh up）"
+)
+
+strip = lambda text: re.sub(r"^(BEGIN|COMMIT);\s*$", "", text, flags=re.M)  # noqa: E731
+
+
+@contextmanager
+def tx():
+    dsn = DSN_FILE.read_text().strip()
+    parsed = psycopg.conninfo.conninfo_to_dict(dsn)
+    assert parsed["host"] == "127.0.0.1" and parsed["dbname"] == "huahai_farm_local_20261015"
+    with psycopg.connect(dsn) as c:
+        try:
+            seed_local_fixture(c)
+            # 线上结构测试库只有表结构；本事务内补上用到的系统角色与“建公司”权限映射（回滚即消失）。
+            c.execute(
+                "INSERT INTO iam.roles(role_code,name) VALUES('PLATFORM_SUPER_ADMIN','平台超级管理员'),"
+                "('ORG_ADMIN','组织管理员'),('VIEWER','只读用户') ON CONFLICT (role_code) DO NOTHING"
+            )
+            c.execute(
+                "INSERT INTO iam.permissions(permission_code,resource,action) "
+                "VALUES('organization:update','organization','update') ON CONFLICT DO NOTHING"
+            )
+            c.execute(
+                "INSERT INTO iam.role_permissions(role_id,permission_id) SELECT r.role_id,p.permission_id "
+                "FROM iam.roles r,iam.permissions p WHERE r.role_code='PLATFORM_SUPER_ADMIN' "
+                "AND p.permission_code='organization:update' ON CONFLICT DO NOTHING"
+            )
+            yield c
+        finally:
+            c.rollback()
+
+
+def platform_admin(c):
+    uid = uuid4()
+    c.execute(
+        "INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash,status) "
+        "VALUES(%s,%s,'开通测试平台超管',%s,'ACTIVE')",
+        (uid, "open-company-" + str(uid), PASSWORD_HASH),
+    )
+    c.execute(
+        "INSERT INTO iam.user_roles(user_id,role_id,valid_from) SELECT %s,role_id,now()-interval '1 minute' "
+        "FROM iam.roles WHERE role_code='PLATFORM_SUPER_ADMIN'",
+        (uid,),
+    )
+    return uid
+
+
+def new_phone():
+    return "+86139" + "".join(secrets.choice("0123456789") for _ in range(8))
+
+
+def phone_hash(phone):
+    return hashlib.sha256((phone + str(uuid4())).encode()).hexdigest()
+
+
+def masked(phone):
+    return phone[:6] + "****" + phone[-4:]
+
+
+def call_as(c, admin_user, action, org, sql, params):
+    """以 admin_user 的真实会话拿本事务 capability，再以 huahai_admin_login 调用 sql。
+    capability 主键是（进程, 事务, 动作），同一事务内换人前先清掉（仅测试用：临时停触发器）。"""
+    c.execute("SET LOCAL session_replication_role=replica")
+    c.execute(
+        "DELETE FROM iam.request_capabilities "
+        "WHERE backend_pid=pg_backend_pid() AND transaction_id=txid_current()"
+    )
+    c.execute("SET LOCAL session_replication_role=origin")
+    token = hashlib.sha256(str(uuid4()).encode()).hexdigest()
+    session = uuid4()
+    c.execute(
+        "INSERT INTO iam.admin_sessions(session_id,session_family_id,user_id,user_version,token_hash,"
+        "csrf_hash,issued_at,last_seen_at,idle_expires_at,absolute_expires_at,auth_time,mfa_assurance) "
+        "SELECT %s,%s,user_id,version,%s,%s,now(),now(),now()+interval '1 hour',"
+        "now()+interval '2 hours',now(),'TOTP' FROM iam.admin_users WHERE user_id=%s",
+        (session, uuid4(), token, "f" * 64, admin_user),
+    )
+    c.execute(
+        "INSERT INTO iam.admin_session_tokens(token_hash,session_id,csrf_hash,issued_at) "
+        "VALUES(%s,%s,%s,now())",
+        (token, session, "f" * 64),
+    )
+    c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+    actor = c.execute("SELECT iam.authorize_request(%s,%s,%s,NULL)", (token, action, org)).fetchone()[0]
+    assert str(actor) == str(admin_user)
+    value = c.execute(sql, params).fetchone()[0]
+    c.execute("RESET SESSION AUTHORIZATION")
+    return value
+
+
+def open_company(c, actor, phone, *, name=None, display="张开通", command=None, hashed=None):
+    name = name or "开通测试公司-" + uuid4().hex[:8]
+    params = (name, display, phone, hashed or phone_hash(phone), PASSWORD_HASH, command or uuid4())
+    return call_as(c, actor, "organization.create", None, OPEN, params)
+
+
+def add_admin(c, actor, org, phone, *, display="李加入", capability_org=None):
+    params = (org, display, phone, phone_hash(phone), PASSWORD_HASH, uuid4())
+    return call_as(c, actor, "function.permissions.manage", capability_org or org, ADD, params)
+
+
+def shadow_of(c, person):
+    return c.execute(
+        "SELECT linked_admin_user_id FROM farm.business_users WHERE user_id=%s", (person,)
+    ).fetchone()[0]
+
+
+def is_owner(c, person, org):
+    return c.execute(
+        "SELECT farm.business_user_is_company_permission_owner(%s,%s)", (person, org)
+    ).fetchone()[0]
+
+
+def farm_person(c, phone, *, status="ACTIVE", org=ORG, role="FARMER"):
+    uid = uuid4()
+    c.execute(
+        "INSERT INTO farm.business_users(user_id,display_name,phone,status) VALUES(%s,'已有成员',%s,%s)",
+        (uid, phone, status),
+    )
+    membership = c.execute(
+        "INSERT INTO farm.company_memberships(organization_id,user_id,role_code) VALUES(%s,%s,%s) "
+        "RETURNING membership_id",
+        (org, uid, role),
+    ).fetchone()[0]
+    return uid, membership
+
+
+def set_membership(c, org, person, **changes):
+    sets = ",".join(f"{k}=%s" for k in changes)
+    c.execute(
+        f"UPDATE farm.company_memberships SET {sets} WHERE organization_id=%s AND user_id=%s",
+        (*changes.values(), org, person),
+    )
+
+
+def test_open_company_creates_active_company_and_super_admin():
+    with tx() as c:
+        platform = platform_admin(c)
+        phone = new_phone()
+        hashed = phone_hash(phone)
+        result = open_company(c, platform, phone, name="一步开通公司", hashed=hashed)
+        org, admin = result["organization_id"], result["super_admin"]
+        assert result["name"] == "一步开通公司" and result["status"] == "ACTIVE"
+        assert admin["reused"] is False and admin["display_name"] == "张开通"
+        assert admin["phone_masked"] == masked(phone)
+        person = admin["user_id"]
+        assert is_owner(c, person, org) is True
+        assert c.execute(
+            "SELECT role_code,scope_mode,status FROM farm.company_memberships WHERE organization_id=%s",
+            (org,),
+        ).fetchall() == [("COMPANY_ADMIN", "ALL_COMPANY", "ACTIVE")]
+        shadow = shadow_of(c, person)
+        assert c.execute(
+            "SELECT login_name,status FROM iam.admin_users WHERE user_id=%s", (shadow,)
+        ).fetchone() == ("sms_" + hashed, "ACTIVE")
+        assert c.execute(
+            "SELECT r.role_code FROM iam.user_roles ur JOIN iam.roles r USING(role_id) WHERE ur.user_id=%s",
+            (shadow,),
+        ).fetchall() == [("VIEWER",)]
+        assert c.execute(
+            "SELECT phone_hash,password_disabled FROM iam.phone_identities WHERE user_id=%s", (shadow,)
+        ).fetchone() == (hashed, False)
+        assert c.execute(
+            "SELECT o.status,d.public_join_enabled FROM iot.organizations o "
+            "JOIN farm.company_directory_settings d USING(organization_id) WHERE o.organization_id=%s",
+            (org,),
+        ).fetchone() == ("ACTIVE", True)
+        assert c.execute(
+            "SELECT actor_id,object_type FROM iot.audit_logs "
+            "WHERE action='organization.open' AND object_id=%s",
+            (org,),
+        ).fetchall() == [(str(platform), "organization")]
+        listed = call_as(c, platform, "function.permissions.manage", org, LIST, (org,))
+        assert listed == {
+            "items": [
+                {
+                    "user_id": person,
+                    "display_name": "张开通",
+                    "phone_masked": masked(phone),
+                    "wechat_bound": False,
+                    "status": "ACTIVE",
+                }
+            ]
+        }
+
+
+def test_open_company_is_idempotent():
+    with tx() as c:
+        platform = platform_admin(c)
+        phone, command = new_phone(), uuid4()
+        hashed = phone_hash(phone)
+        name = "幂等开通-" + uuid4().hex[:8]
+        first = open_company(c, platform, phone, name=name, command=command, hashed=hashed)
+        again = open_company(c, platform, phone, name=name, command=command, hashed=hashed)
+        assert again == first
+        assert c.execute("SELECT count(*) FROM iot.organizations WHERE name=%s", (name,)).fetchone()[0] == 1
+        with pytest.raises(psycopg.errors.RaiseException, match="IDEMPOTENCY_KEY_REUSED"), c.transaction():
+            open_company(c, platform, phone, name=name + "-改", command=command, hashed=hashed)
+
+
+def test_open_company_reuses_person_of_other_company():
+    with tx() as c:
+        platform = platform_admin(c)
+        phone = new_phone()
+        existing, _ = farm_person(c, phone)
+        result = open_company(c, platform, phone)
+        assert result["super_admin"]["reused"] is True
+        assert result["super_admin"]["user_id"] == str(existing)
+        assert result["super_admin"]["display_name"] == "已有成员"
+        assert (
+            c.execute("SELECT count(*) FROM farm.business_users WHERE phone=%s", (phone,)).fetchone()[0] == 1
+        )
+        assert c.execute(
+            "SELECT role_code,status FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s",
+            (ORG, existing),
+        ).fetchone() == ("FARMER", "ACTIVE")
+        assert is_owner(c, existing, result["organization_id"]) is True
+
+
+def test_open_company_reuses_wechat_owner_of_other_company():
+    with tx() as c:
+        platform = platform_admin(c)
+        phone = new_phone()
+        person, membership = farm_person(c, phone, role="COMPANY_ADMIN")
+        c.execute(
+            "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-test',%s)",
+            (person, "openid-" + uuid4().hex),
+        )
+        c.execute(
+            "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+            "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+            (ORG, person, membership, person),
+        )
+        assert shadow_of(c, person) is None and is_owner(c, person, ORG) is True
+        result = open_company(c, platform, phone)
+        assert result["super_admin"]["reused"] is True
+        assert shadow_of(c, person) is not None
+        assert is_owner(c, person, ORG) is True
+        assert is_owner(c, person, result["organization_id"]) is True
+        listed = call_as(c, platform, "function.permissions.manage", ORG, LIST, (ORG,))
+        mine = [item for item in listed["items"] if item["user_id"] == str(person)]
+        assert mine and mine[0]["wechat_bound"] is True
+
+
+def test_open_company_rejects_disabled_phone():
+    with tx() as c:
+        platform = platform_admin(c)
+        phone = new_phone()
+        farm_person(c, phone, status="DISABLED")
+        name = "停用号码-" + uuid4().hex[:8]
+        with pytest.raises(psycopg.errors.RaiseException, match="PHONE_BELONGS_TO_DISABLED"), c.transaction():
+            open_company(c, platform, phone, name=name)
+        assert c.execute("SELECT count(*) FROM iot.organizations WHERE name=%s", (name,)).fetchone()[0] == 0
+
+
+def test_add_super_admin_by_owner_and_platform():
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org = company["organization_id"]
+        owner_shadow = shadow_of(c, company["super_admin"]["user_id"])
+        by_platform = add_admin(c, platform, org, new_phone(), display="平台加的")
+        assert by_platform["reused"] is False and is_owner(c, by_platform["user_id"], org) is True
+        by_owner = add_admin(c, owner_shadow, org, new_phone(), display="超管加的")
+        assert is_owner(c, by_owner["user_id"], org) is True
+        listed = call_as(c, owner_shadow, "function.permissions.manage", org, LIST, (org,))
+        assert {item["display_name"] for item in listed["items"]} == {"张开通", "平台加的", "超管加的"}
+
+        other = open_company(c, platform, new_phone())
+        other_shadow = shadow_of(c, other["super_admin"]["user_id"])
+        # 别家公司的超级管理员：拿自己公司的 capability 来调本公司 → 函数内拒绝
+        with pytest.raises(psycopg.errors.RaiseException, match="ROLE_FORBIDDEN"), c.transaction():
+            add_admin(c, other_shadow, org, new_phone(), capability_org=other["organization_id"])
+        with pytest.raises(psycopg.errors.RaiseException, match="ROLE_FORBIDDEN"), c.transaction():
+            call_as(c, other_shadow, "function.permissions.manage", other["organization_id"], LIST, (org,))
+        # 直接为本公司申请 capability 也在鉴权处被拒
+        with pytest.raises(psycopg.errors.RaiseException, match="ROLE_FORBIDDEN"), c.transaction():
+            add_admin(c, other_shadow, org, new_phone())
+
+
+def test_last_super_admin_cannot_be_suspended():
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, person = company["organization_id"], company["super_admin"]["user_id"]
+        with pytest.raises(psycopg.errors.RaiseException, match="LAST_SUPER_ADMIN"), c.transaction():
+            set_membership(c, org, person, status="SUSPENDED")
+        with pytest.raises(psycopg.errors.RaiseException, match="LAST_SUPER_ADMIN"), c.transaction():
+            set_membership(c, org, person, role_code="MANAGER")
+        assert is_owner(c, person, org) is True
+
+
+def test_demote_super_admin_when_two():
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, first = company["organization_id"], company["super_admin"]["user_id"]
+        second = add_admin(c, platform, org, new_phone())["user_id"]
+        set_membership(c, org, second, role_code="MANAGER")
+        assert is_owner(c, second, org) is False and is_owner(c, first, org) is True
+        assert c.execute(
+            "SELECT role_code,scope_mode,status FROM farm.company_memberships "
+            "WHERE organization_id=%s AND user_id=%s",
+            (org, second),
+        ).fetchone() == ("MANAGER", "ALL_COMPANY", "ACTIVE")
+        shadow = shadow_of(c, second)
+        assert c.execute(
+            "SELECT state FROM iam.company_permission_owners WHERE organization_id=%s AND user_id=%s",
+            (org, shadow),
+        ).fetchone() == ("REVOKED",)
+        assert (
+            c.execute(
+                "SELECT count(*) FROM iam.company_permission_owner_events "
+                "WHERE organization_id=%s AND user_id=%s AND after_value->>'state'='REVOKED'",
+                (org, shadow),
+            ).fetchone()[0]
+            == 1
+        )
+        # 降级后只剩一位，剩下这位不能再被停用
+        with pytest.raises(psycopg.errors.RaiseException, match="LAST_SUPER_ADMIN"), c.transaction():
+            set_membership(c, org, first, status="SUSPENDED")
+
+
+def test_super_admin_cannot_change_self():
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, me = company["organization_id"], company["super_admin"]["user_id"]
+        add_admin(c, platform, org, new_phone())
+        c.execute("SELECT set_config('farm.actor_id',%s,true)", (me,))
+        with pytest.raises(psycopg.errors.RaiseException, match="CANNOT_CHANGE_SELF"), c.transaction():
+            set_membership(c, org, me, role_code="MANAGER")
+        with pytest.raises(psycopg.errors.RaiseException, match="CANNOT_CHANGE_SELF"), c.transaction():
+            set_membership(c, org, me, status="SUSPENDED")
+        assert is_owner(c, me, org) is True
+
+
+def test_runtime_role_update_goes_through_guard():
+    """小程序运行角色（行级策略生效）改成员状态，同样经过守卫。"""
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, first = company["organization_id"], company["super_admin"]["user_id"]
+        second = add_admin(c, platform, org, new_phone())["user_id"]
+        c.execute(
+            "SELECT set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true)",
+            (first, org),
+        )
+        c.execute("SET ROLE huahai_farm_runtime")
+        set_membership(c, org, second, status="SUSPENDED")
+        with pytest.raises(psycopg.errors.RaiseException, match="CANNOT_CHANGE_SELF"), c.transaction():
+            set_membership(c, org, first, role_code="MANAGER")
+        c.execute("RESET ROLE")
+        assert is_owner(c, second, org) is False and is_owner(c, first, org) is True
+
+
+def test_user_id_only_update_passes_guard():
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, person = company["organization_id"], company["super_admin"]["user_id"]
+        target = uuid4()
+        c.execute(
+            "INSERT INTO farm.business_users(user_id,display_name,phone) VALUES(%s,'合并目标',%s)",
+            (target, new_phone()),
+        )
+        c.execute("SELECT set_config('farm.actor_id',%s,true)", (person,))
+        set_membership(c, org, person, user_id=target)  # 只改 user_id：唯一一位、本人操作也不拦
+        assert c.execute(
+            "SELECT user_id,role_code,status FROM farm.company_memberships WHERE organization_id=%s", (org,)
+        ).fetchone() == (target, "COMPANY_ADMIN", "ACTIVE")
+
+
+PUBLIC_RPCS = [
+    "admin_rpc.open_company(text,text,text,text,text,uuid)",
+    "admin_rpc.add_company_super_admin(uuid,text,text,text,text,uuid)",
+    "admin_rpc.list_company_super_admins(uuid)",
+]
+INTERNAL = [
+    "admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)",
+    "admin_rpc.guard_super_admin_membership_change(uuid,uuid,text,text,uuid)",
+    "farm.guard_super_admin_membership()",
+]
+
+
+def contract(c):
+    rows = c.execute(
+        "SELECT n.sig,pg_get_userbyid(p.proowner),p.prosecdef,p.proconfig,"
+        "has_function_privilege('public',p.oid,'EXECUTE'),"
+        "has_function_privilege('huahai_admin_login',p.oid,'EXECUTE'),"
+        "has_function_privilege('huahai_farm_runtime',p.oid,'EXECUTE') "
+        "FROM unnest(%s::text[]) n(sig) LEFT JOIN pg_proc p ON p.oid=to_regprocedure(n.sig) ORDER BY 1",
+        (PUBLIC_RPCS + INTERNAL,),
+    ).fetchall()
+    trigger = c.execute(
+        "SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t "
+        "WHERE t.tgrelid='farm.company_memberships'::regclass "
+        "AND t.tgname='guard_super_admin_membership'"
+    ).fetchall()
+    return rows, trigger
+
+
+def test_contract_rollback_and_reapply():
+    with psycopg.connect(DSN_FILE.read_text().strip()) as c:
+        rows, trigger = contract(c)
+        by_sig = {row[0]: row[1:] for row in rows}
+        for sig in PUBLIC_RPCS:
+            assert by_sig[sig] == (
+                "huahai_admin_rpc_owner",
+                True,
+                ["search_path=pg_catalog"],
+                False,
+                True,
+                False,
+            )
+        for sig in INTERNAL[:2]:
+            assert by_sig[sig] == (
+                "huahai_admin_rpc_owner",
+                True,
+                ["search_path=pg_catalog"],
+                False,
+                False,
+                False,
+            )
+        assert by_sig[INTERNAL[2]] == ("huahai_owner", True, ["search_path=pg_catalog"], False, False, False)
+        assert (
+            c.execute(
+                "SELECT has_function_privilege('huahai_owner',%s::regprocedure,'EXECUTE')", (INTERNAL[1],)
+            ).fetchone()[0]
+            is True
+        )
+        # 只在 role_code / status 变化时触发（只改 user_id 的更新不经过守卫）
+        definition = trigger[0][0].lower() if len(trigger) == 1 else ""
+        assert "before update on farm.company_memberships" in definition
+        assert "old.role_code is distinct from new.role_code" in definition
+        assert "old.status is distinct from new.status" in definition
+        assert (
+            c.execute(
+                "SELECT count(*) FROM pg_roles "
+                "WHERE rolbypassrls AND rolname NOT IN ('postgres','huahai_owner')"
+            ).fetchone()[0]
+            == 0
+        )
+        before = (rows, trigger)
+
+        c.execute(strip(DOWN.read_text()))
+        gone_rows, gone_trigger = contract(c)
+        assert all(row[1] is None for row in gone_rows) and gone_trigger == []
+        assert c.execute(
+            "SELECT has_table_privilege('huahai_admin_rpc_owner','iam.idempotency_requests','INSERT'),"
+            "has_column_privilege('huahai_admin_rpc_owner','farm.business_users','linked_admin_user_id','UPDATE'),"
+            "has_column_privilege('huahai_admin_rpc_owner','farm.business_users','display_name','UPDATE')"
+        ).fetchone() == (False, False, True)
+
+        c.execute(strip(UP.read_text()))
+        c.execute(strip(UP.read_text()))  # 可重复执行
+        assert contract(c) == before
+        c.rollback()
