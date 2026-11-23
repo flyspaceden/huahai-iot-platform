@@ -14,8 +14,10 @@ from .security import hash_admin_password, matching_totp_counter
 
 
 class PhoneIamService:
-    def __init__(self, repo, store, otp, clock):
+    def __init__(self, repo, store, otp, clock, require_mfa: bool = True):
         self.repo, self.store, self.otp, self.clock = repo, store, otp, clock
+        # 与 AdminSettings.require_login_mfa 一致；install_phone_routes 会按设置覆盖。
+        self.require_mfa = require_mfa
         if isinstance(store, MemoryPhoneIdentityStore):
             store.proof_store = otp.store
 
@@ -129,7 +131,8 @@ class PhoneIamService:
         if not user or user.status in {UserStatus.DISABLED, UserStatus.LOCKED}:
             raise PhoneAuthError("PHONE_ACCOUNT_UNAVAILABLE")
         user = effective_user(user, self.clock())
-        if len(user.organization_scopes) > 1 and SystemRole.PLATFORM_SUPER_ADMIN not in user.roles:
+        multi_company = len(user.organization_scopes) > 1
+        if self.require_mfa and multi_company and SystemRole.PLATFORM_SUPER_ADMIN not in user.roles:
             raise PhoneAuthError("PHONE_PLATFORM_REVIEW_REQUIRED")
         ready = (
             bool(user.organization_scopes or user.has_global_read_scope)
@@ -141,7 +144,9 @@ class PhoneIamService:
             result,
             status="READY" if ready else "ONBOARDING_REQUIRED",
             mfa_enrollment_required=bool(
-                (user.requires_mfa or result.get("pending_mfa_required")) and not user.mfa_enabled
+                self.require_mfa
+                and (user.requires_mfa or result.get("pending_mfa_required"))
+                and not user.mfa_enabled
             ),
         )
 

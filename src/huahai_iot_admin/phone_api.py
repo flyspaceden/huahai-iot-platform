@@ -67,6 +67,9 @@ def install_phone_routes(
     record_event,
     iam_command,
 ):
+    if service is not None:
+        # 短信登录与密码登录共用同一个“是否要求验证器”开关。
+        service.require_mfa = settings.require_login_mfa
     browser_cookie = "__Host-huai_phone_browser" if settings.cookie_secure else "huai_phone_browser"
     onboarding_cookie = "__Host-huai_phone_onboarding" if settings.cookie_secure else "huai_phone_onboarding"
 
@@ -126,7 +129,7 @@ def install_phone_routes(
 
     def login_result(request, token, binding):
         user = call(available().complete, token, binding)
-        if user.requires_mfa:
+        if settings.require_login_mfa and user.requires_mfa:
             if not user.mfa_enabled or not user.totp_secret:
                 raise api_error(403, "AUTH_MFA_NOT_ENROLLED", "请先完成二次验证绑定。")
             challenge = new_opaque_token()
@@ -145,7 +148,9 @@ def install_phone_routes(
             set_mfa_cookie(response, challenge)
             clear_cookie(response, settings.session_cookie_name)
         else:
-            _, raw_token, csrf = issue_session(request, user, mfa_assurance=False)
+            _, raw_token, csrf = issue_session(
+                request, user, mfa_assurance=not settings.require_login_mfa
+            )
             response = success(
                 request, {"status": "AUTHENTICATED", "csrf_token": csrf, "user": configured_user_json(user)}
             )

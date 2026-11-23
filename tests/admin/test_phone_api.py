@@ -81,7 +81,7 @@ def sms_login(client, sender):
     )
 
 
-def test_phone_viewer_issues_low_assurance_session_and_reserved_password_disabled():
+def test_phone_viewer_issues_full_assurance_session_when_mfa_off_and_reserved_password_disabled():
     client, repo, sender, _ = env()
     with client:
         result = sms_login(client, sender)
@@ -90,7 +90,7 @@ def test_phone_viewer_issues_low_assurance_session_and_reserved_password_disable
         session = repo.resolve_session(
             token_hash(client.cookies.get("__Host-huai_admin_session")), datetime.now(UTC)
         )
-        assert session.session.mfa_assurance is False
+        assert session.session.mfa_assurance is True
         assert client.get(P + "/me").status_code == 200
         user = repo.get_user("user")
         password = client.post(
@@ -120,15 +120,15 @@ def test_pending_phone_cannot_use_limited_cookie_as_business_session():
         assert not repo._sessions
 
 
-def test_sms_high_role_requires_mfa_even_in_legacy_password_only_policy():
+def test_sms_high_role_without_authenticator_logs_in_when_mfa_off():
+    # 开关关闭时短信登录与密码登录一致，不再要求验证器（开关打开的行为见 test_phone_login_policy）。
     client, repo, sender, _ = env(high=True)
     with client:
         result = sms_login(client, sender)
         assert result.status_code == 200, result.text
-        assert result.json()["data"]["status"] == "MFA_REQUIRED"
-        assert client.cookies.get("__Host-huai_admin_mfa")
-        assert not client.cookies.get("__Host-huai_admin_session")
-        assert not repo._sessions
+        assert result.json()["data"]["status"] == "AUTHENTICATED"
+        assert not client.cookies.get("__Host-huai_admin_mfa")
+        assert client.cookies.get("__Host-huai_admin_session")
 
 
 def test_sms_browser_binding_origin_and_unconfigured_provider():
