@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from . import collection_repository as collection_repo
@@ -212,6 +213,15 @@ def _probe_address(row):
     }
 
 
+def _same_id(value):
+    """实物编号归一：按 UUID 比较（大小写、花括号、连字符写法都算同一个）；不是 UUID 的按小写原文。"""
+    text = str(value).strip()
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return text.lower()
+
+
 def _when(value):
     """时间归一为带时区的 datetime；空值或解析不了为 None。"""
     if isinstance(value, str):
@@ -237,7 +247,7 @@ def _probe_last_data(tx, sensors):
     result = {}
     for r in tx.all("SELECT * FROM farm.device_probe_last_data(%s::uuid[])", (gateway_ids,)):
         key = (str(r["gateway_id"]), str(r["technical_asset_id"]))
-        physical = str(r["physical_asset_id"]) if r.get("physical_asset_id") else None
+        physical = _same_id(r["physical_asset_id"]) if r.get("physical_asset_id") else None
         result.setdefault(key, []).append((physical, _when(r["last_observed_at"])))
     return result
 
@@ -252,7 +262,7 @@ def _probe_last(row, probe_last):
     gateway, technical = installation.get("gateway_id"), installation.get("technical_asset_id")
     if not gateway or not technical:
         return None
-    physical = str(row["equipment_id"])
+    physical = _same_id(row["equipment_id"])
     starts = [
         _when(installation.get("valid_from")),
         _when((row.get("current_deployment") or {}).get("valid_from")),

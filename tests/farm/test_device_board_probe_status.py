@@ -168,3 +168,12 @@ def test_box_moved_pond_readings_only_before_move_are_no_data(scene):
     rows.append(probe(WATER_TECHNICAL, timedelta(minutes=50)))  # 换塘后的读数照常算
     items, _ = board(fresh_gateway(), rows)
     assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "DELAYED", WEATHER_PHYSICAL: "NO_DATA"}
+
+
+def test_physical_id_compared_as_uuid_regardless_of_case(scene):
+    rows = [probe(WEATHER_TECHNICAL, timedelta(minutes=1), "{" + WEATHER_PHYSICAL.upper() + "}")]
+    items, _ = board(fresh_gateway(), rows)
+    assert items[WEATHER_PHYSICAL]["data_status"] == "NORMAL"
+    scene["SENSOR"][1]["equipment_id"] = WEATHER_PHYSICAL.upper()
+    items, _ = board(fresh_gateway(), [probe(WEATHER_TECHNICAL, timedelta(minutes=1), WEATHER_PHYSICAL)])
+    assert items[WEATHER_PHYSICAL.upper()]["data_status"] == "NORMAL"
