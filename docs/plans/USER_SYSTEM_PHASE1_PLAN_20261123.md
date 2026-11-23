@@ -146,23 +146,16 @@
 **Interfaces:**
 - Consumes: Task 3 的三个 RPC；`phone_auth.normalize_phone`、`phone_hash`（密钥来自已加载的短信配置；未配置时开通接口返回 503 `SMS_UNAVAILABLE`，文案“短信服务未配置，暂时不能开通”）。
 - Produces（前缀 `/api/iot/admin/v1`，写接口要求 CSRF + `Idempotency-Key`）：
-  - `POST /organizations/open` body `{name, super_admin_name, super_admin_phone}` → 200 `{data: <open_company 结果> + {"handoff_text": str}}`
+  - `POST /organizations/open` body `{name, super_admin_name, super_admin_phone}` → 200 `{data: <open_company 结果>}`
   - `GET /organizations/{id}/super-admins` → `{data:{items:[…]}}`
-  - `POST /organizations/{id}/super-admins` body `{name, phone}` → `{data:{…, "handoff_text": str}}`
+  - `POST /organizations/{id}/super-admins` body `{name, phone}` → `{data:{…}}`
   - `POST /auth/password/set` body `{new_password}`：仅限登录名以 `sms_` 开头的账号，不要旧密码；长度 8–1024、不含空白（设计稿 §12-8）；用 `hash_admin_password`；写库走新的 `admin_rpc.set_own_password_without_old(p_hash text)`（加到 011，只允许 `sms_` 账号本人）。
   - 登录 `POST /auth/login`：`login_name` 若匹配手机号（`1[3-9]\d{9}` 或 `+86` 形式），先算摘要换成 `sms_<hash>` 再查；`api.py:1014-1015` 对 `sms_` 账号的拒绝改为只拒绝“直接用 sms_ 登录名输入”的情况。
-- `handoff_text` 模板（`{name}`、`{company}`、`{admin_url}` 由服务端填；`admin_url` 取 `WECHAT_OA_PUBLIC_ORIGIN` 同类的已配置对外地址，未配置用请求的 Origin）：
-  ```
-  {name}你好，{company}已在华海农业物联网开通，你是公司超级管理员。
-  手机：微信搜索小程序“华海农业物联网”，用本手机号登录。
-  电脑：打开 {admin_url} ，选“短信验证码登录”，输入本手机号。
-  ```
 - 新路由权限：`open` 只给 `PLATFORM_SUPER_ADMIN`（`require_roles`）；`super-admins` 读写交给 RPC 判定（平台或本公司超级管理员），路由层要求已登录。
 
 - [ ] **Step 1: 写失败用例**（`test_company_opening_api.py`，照 `tests/admin` 里已有 TestClient + 假仓库用例的写法）：
   - `test_open_requires_platform_super_admin`（非平台 → 403）
   - `test_open_normalizes_phone_and_passes_hash`（`13800001111` 与 `+8613800001111` 得到同一 hash；仓库收到的 phone 为 `+86…`）
-  - `test_open_returns_handoff_text`（含姓名、公司名、`华海农业物联网`）
   - `test_open_without_sms_config_returns_503`
   - `test_password_login_accepts_phone`（手机号登录名 → 查 `sms_<hash>` 账号，密码正确 → 登录成功）
   - `test_password_login_rejects_raw_sms_login_name`
@@ -213,7 +206,7 @@
 ### Task 6: 管理后台——开通公司、超级管理员、登录与设密码
 
 **Files:**
-- Create: `admin-web/src/organizations/OpenCompanyDrawer.tsx`, `admin-web/src/organizations/SuperAdminsDrawer.tsx`, `admin-web/src/organizations/HandoffCard.tsx`, `admin-web/src/account/SetPasswordDialog.tsx`
+- Create: `admin-web/src/organizations/OpenCompanyDrawer.tsx`, `admin-web/src/organizations/SuperAdminsDrawer.tsx`, `admin-web/src/organizations/DoneCard.tsx`, `admin-web/src/account/SetPasswordDialog.tsx`
 - Create: `admin-web/src/organizations/companyOpening.api.ts`
 - Modify: `admin-web/src/organizations/OrganizationPage.tsx`（主按钮与行操作）, `admin-web/src/organizations/organizations.css`
 - Modify: `admin-web/src/PhoneLogin.tsx`（去掉验证器绑定 / 输入分支与恢复码入口）, `admin-web/src/App.tsx:273-320`（`Login`：登录名标签、去掉 mfa/recovery 步骤的入口文案）、顶栏账号菜单处（加“设置登录密码”）
@@ -227,7 +220,7 @@
 界面（设计稿 §7.1、§7.3、§7.6、§7.7）：
 - 公司页主按钮改为 **[开通公司]**（仅平台超管）；原“新建公司”表单与“启用公司”引导从主流程移除（旧的启用 / 停用仍在“更多”里）。
 - 开通抽屉三项：公司名称、超级管理员姓名、超级管理员手机号（11 位，失焦即校验）；按钮 [开通]，提交中 loading 并禁用；同一次打开内重试沿用同一操作编号；结果不确定显示“正在核对结果”并用同一编号重放。
-- 成功后抽屉内容换为完成卡片（对勾 + “{公司} 已开通” + 超级管理员姓名与脱敏手机号 + “发给对方的说明”只读框 + [复制]（复制成功 toast “已复制”）+ [进入这家公司] + [继续开通下一家]）；名单里新行高亮 2 秒。
+- 成功后抽屉内容换为完成卡片（对勾 + “{公司} 已开通” + 超级管理员姓名与脱敏手机号 + [进入这家公司] + [继续开通下一家]）；名单里新行高亮 2 秒。**不生成、不显示“发给对方的说明”**（用户 2026-11-23 决定）。
 - 公司行操作：[超级管理员] 打开 `SuperAdminsDrawer`：名单（姓名、手机号脱敏、微信 已绑定 / 未登录过 Pill）+ [添加超级管理员]（两项表单，成功后同样显示完成卡片）。公司超级管理员登录时，在“公司设置”或公司页（只有本公司一行）同样可打开。
 - 错误人话化：`PHONE_BELONGS_TO_DISABLED` → “这个手机号属于已停用的人员，暂时不能直接添加”；`SMS_UNAVAILABLE` → “短信服务未配置，暂时不能开通”；其他 → 服务端 message。
 - 登录页：短信页签去掉“绑定身份验证器 / 六位代码 / 恢复码”所有分支；密码页签标签“账号或手机号”。
@@ -235,8 +228,8 @@
 - 新组件全部用 `src/design` 令牌与组件；亮暗两种外观成立；动效 ≤200ms。
 
 - [ ] **Step 1: 写失败用例**：
-  - `OpenCompanyDrawer.test.tsx`：`submits three fields with one idempotency key and shows handoff card`；`retry after network error reuses the same key`；`invalid phone shows inline error and blocks submit`；`copy button writes handoff text`（mock `navigator.clipboard.writeText`）。
-  - `SuperAdminsDrawer.test.tsx`：`lists super admins with wechat state`；`adds a super admin and shows handoff card`。
+  - `OpenCompanyDrawer.test.tsx`：`submits three fields with one idempotency key and shows done card`；`retry after network error reuses the same key`；`invalid phone shows inline error and blocks submit`。
+  - `SuperAdminsDrawer.test.tsx`：`lists super admins with wechat state`；`adds a super admin and shows done card`。
   - `SetPasswordDialog.test.tsx`：`rejects short or mismatched password`；`calls setOwnPassword`。
   - `PhoneLogin.test.tsx`：删除依赖验证器的期望，新增 `sms verify AUTHENTICATED calls onDone without mfa step`。
 - [ ] **Step 2: 运行确认失败**：`cd admin-web && npx vitest run src/organizations src/account src/PhoneLogin.test.tsx` → FAIL。
@@ -250,7 +243,7 @@
 **Files:**（仓库 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp`，从 `claude/mini-pond-board` 新建分支 `claude/mini-user-system-p1`，用 `git worktree add` 到 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp-user-system-20261123`）
 - Modify: `miniprogram/pages/bindPhone/index.js`（保存成功后处理 `data.session`）
 - Modify: `miniprogram/pages/login/index.js`（`reload()` 后：从绑定页回来且只有一家公司时自动进入）
-- Modify: `miniprogram/pages/platform/companies/index.js` 与 `.wxml`（新增公司改为三项，调 `POST /organizations/open`，成功显示说明并可复制）
+- Modify: `miniprogram/pages/platform/companies/index.js` 与 `.wxml`（新增公司改为三项，调 `POST /organizations/open`）
 - Test: `tests/bind-phone-page.test.cjs`（扩展）, `tests/platform-companies-open.test.cjs`（新）
 
 **Interfaces:**
@@ -260,9 +253,9 @@
 - [ ] **Step 1: 写失败用例**：
   - `bind-phone-page.test.cjs`：`save with session replaces token and relaunches with from=bind`；`save without session keeps token`。
   - `tests/login-auto-enter.test.cjs`（新）：`from=bind with exactly one company enters it`；`from=bind with two companies stays on list`。
-  - `tests/platform-companies-open.test.cjs`：`open company posts three fields with idempotency key`；`shows handoff text and copies it`（stub `wx.setClipboardData`）。
+  - `tests/platform-companies-open.test.cjs`：`open company posts three fields with idempotency key`；`shows done toast and reloads list`。
 - [ ] **Step 2: 运行确认失败**：`cd miniprogram && node --test ../tests/bind-phone-page.test.cjs ../tests/login-auto-enter.test.cjs ../tests/platform-companies-open.test.cjs` → FAIL。
-- [ ] **Step 3: 实现。** 文案：完成提示“{公司}已开通”；说明框与后台同一段 `handoff_text`（服务端返回，不在小程序拼）。
+- [ ] **Step 3: 实现。** 文案：完成提示“{公司}已开通”，然后刷新公司列表。
 - [ ] **Step 4: 运行通过**；`npm test` 与 `npm run check` 无新增失败；官方编译（`miniprogram-ci` 或开发者工具 CLI，按 `docs/releases/0.3.13-rc.20261115.md` 记录的方式）通过。
 - [ ] **Step 5: Commit**（小程序仓库）`feat(miniapp): 验证手机号后认领并直接进入公司；平台开通公司三项表单`
 
