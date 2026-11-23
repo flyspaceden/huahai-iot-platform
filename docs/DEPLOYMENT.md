@@ -550,15 +550,19 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 
 修复：设备中心（`GET …/device-board`）里每只探头的“最后数据时间 / 数据状态”原来借用所在盒子的最后数据时间，
 盒子上别的探头有数据时，一只从没出过数的探头（如气象站）也显示“正常”。改后探头只认**它当前所在盒子 + 配置里的设备编号**
-上的数据（读数里冻结了别的实物探头编号的不算），从没数据 → “从未收到数据”；探头不再回退到盒子的心跳时间。盒子行不变。
+上、**这次安装与盒子这次部署（换塘）开始之后**的数据（读数里冻结了别的已解析实物探头编号的不算），从没数据 → “从未收到数据”；
+探头不再回退到盒子的心跳时间。盒子行不变。
 上线后设备中心“从未收到数据 / 数据延迟 / 离线”的计数会变多，属预期。
 
 - `sql/baseline/next/009_farm_device_probe_last_data.sql`：新建只读函数 `farm.device_probe_last_data(uuid[])`
-  （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，按 `farm.company()` 限定本公司）。
+  （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，按 `farm.company()` 限定本公司，
+  只返回盒子当前站点的读数；实物编号只取已解析的 `collection_provenance.physical_asset_id`，不取可能过期的计划目标）。
   不改表、不动数据，可重复执行，不取表锁。
 
-**顺序：009 → 切代码。** 新代码启动核对缺 `farm.device_probe_last_data(uuid[])` 即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`，
-API 与全部 farm worker 都核对）；现行 release 与 009 兼容，迁移可先于切代码执行。
+**顺序：009 → 切代码。** 新代码启动核对缺 `farm.device_probe_last_data(uuid[])` 即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）。
+核对在 `build_farm_service` 里，受影响的是：**`huahai-iot-admin` 主进程（平台后台与农场 API 同一进程，会整个起不来）**，以及
+evaluate / notifications / weather / quality-reports / lab-* / pond-map 等全部 farm worker（含 `@` 实例）。
+现行 release 与 009 兼容，迁移可先于切代码执行。
 
 ```bash
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
@@ -576,8 +580,9 @@ WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
 -- 期望 huahai_farm_iot_read_owner, t, t, f
 ```
 
-回退：先把 API 与 worker 切回不依赖 009 的 release，再执行
-`sql/baseline/next/rollback/009_farm_device_probe_last_data_down.sql`（只删这个函数）。只回退代码时不需要回退数据库。
+回退：先把 `huahai-iot-admin` 与全部 farm worker 切回不依赖 009 的 release 并确认已在旧 release 上运行，再执行
+`sql/baseline/next/rollback/009_farm_device_probe_last_data_down.sql`（只删这个函数）。**绝不能先跑 down**：
+新代码还在跑时删掉函数，设备中心接口会报错，进程重启后也起不来。只回退代码时不需要回退数据库。
 
 ## 11. 备份
 
