@@ -426,6 +426,11 @@ def test_probe_status_uses_its_own_channels_not_the_box(collection_scene):
     _stored(c, gateway, "stale-owner-do", technical, now - timedelta(minutes=1),
             {"physical_asset_id": str(uuid4()), "resolution_state": "RESOLVED"})
     _stored(c, c.gateways[1], "other-box-do", technical, now - timedelta(minutes=1))
+    # 安装（AT）之前、冻结的就是这只探头的读数：不算到这次安装上
+    from test_collection_postgres import AT
+
+    _stored(c, gateway, "before-install-do", technical, AT - timedelta(hours=1),
+            {"physical_asset_id": sensor, "resolution_state": "RESOLVED"})
     result = board(c, now=now)
     probe, box = row(result, sensor), row(result, gateway)
     assert box["data_status"] == "NORMAL"

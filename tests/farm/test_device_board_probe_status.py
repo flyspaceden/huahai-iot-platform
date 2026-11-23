@@ -13,7 +13,9 @@ WEATHER_PHYSICAL = "9920046c-0000-4000-8000-000000000006"
 WEATHER_TECHNICAL = "713e006d-0000-4000-8000-000000000006"
 WATER_PHYSICAL = "aaaa0001-0000-4000-8000-000000000001"
 WATER_TECHNICAL = "bbbb0001-0000-4000-8000-000000000001"
-DEPLOYMENT = {"unit_id": "unit-1", "unit_name": "1 号塘", "station_id": "station-1"}
+INSTALLED_AT = NOW - timedelta(days=3)
+DEPLOYMENT = {"unit_id": "unit-1", "unit_name": "1 号塘", "station_id": "station-1",
+              "valid_from": (NOW - timedelta(days=5)).isoformat()}
 
 
 def gateway_row(gateway=GATEWAY):
@@ -26,7 +28,7 @@ def sensor_row(physical, technical, address, gateway=GATEWAY):
         "kind": "SENSOR", "equipment_id": physical, "gateway_id": gateway, "name": f"探头{address}",
         "physical_asset_id": physical, "current_deployment": DEPLOYMENT,
         "current_installation": {"gateway_id": gateway, "technical_asset_id": technical,
-                                 "modbus_address": address, "bus_id": "rs485"},
+                                 "modbus_address": address, "bus_id": "rs485", "valid_from": INSTALLED_AT},
     }
 
 
@@ -135,3 +137,34 @@ def test_no_probe_query_without_sensors(scene):
     items, tx = board(fresh_gateway(), [])
     assert items[GATEWAY]["data_status"] == "NORMAL"
     assert not any("device_probe_last_data" in q for q in tx.queries)
+
+
+def statuses(items):
+    return {key: item["data_status"] for key, item in items.items()}
+
+
+def test_readings_before_installation_do_not_count(scene):
+    """同盒同位置换了新探头 / 拆下再装回：安装之前的读数（即使冻结的是这只探头）不算，安装后没有读数 → 从未收到数据。"""
+    before = NOW - INSTALLED_AT + timedelta(minutes=1)
+    rows = [probe(WEATHER_TECHNICAL, before), probe(WATER_TECHNICAL, before, WATER_PHYSICAL)]
+    items, _ = board(fresh_gateway(), rows)
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NO_DATA"}
+    # 安装之后有一条读数 → 按它算
+    rows.append(probe(WEATHER_TECHNICAL, timedelta(minutes=4), WEATHER_PHYSICAL))
+    items, _ = board(fresh_gateway(), rows)
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NORMAL"}
+    assert items[WEATHER_PHYSICAL]["last_data_at"] == NOW - timedelta(minutes=4)
+
+
+def test_box_moved_pond_readings_only_before_move_are_no_data(scene):
+    """盒子整体换塘（探头安装记录不变）：换塘前在旧塘的读数不算到新塘。"""
+    moved_at = NOW - timedelta(hours=1)
+    for row in scene["GATEWAY"] + scene["SENSOR"]:
+        row["current_deployment"] = {**DEPLOYMENT, "unit_id": "unit-2", "valid_from": moved_at}
+    rows = [probe(WEATHER_TECHNICAL, timedelta(hours=1, minutes=5), WEATHER_PHYSICAL),
+            probe(WATER_TECHNICAL, timedelta(hours=2))]
+    items, _ = board(fresh_gateway(), rows)
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NO_DATA"}
+    rows.append(probe(WATER_TECHNICAL, timedelta(minutes=50)))  # 换塘后的读数照常算
+    items, _ = board(fresh_gateway(), rows)
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "DELAYED", WEATHER_PHYSICAL: "NO_DATA"}
