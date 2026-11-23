@@ -402,6 +402,187 @@ def test_user_id_only_update_passes_guard():
         ).fetchone() == (target, "COMPANY_ADMIN", "ACTIVE")
 
 
+# ── 经过真实的停用成员路径（huahai_iot_farm.member_lifecycle.patch，小程序运行角色 + 行级策略） ─────────
+
+
+class _DictConnection:
+    """把测试事务的连接包装成农事 Tx 需要的 dict 行。"""
+
+    def __init__(self, c):
+        self.c = c
+
+    def execute(self, sql, params=()):
+        from psycopg.rows import dict_row
+
+        return self.c.cursor(row_factory=dict_row).execute(sql, params)
+
+
+def membership_of(c, org, person):
+    return c.execute(
+        "SELECT membership_id,version FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s",
+        (org, person),
+    ).fetchone()
+
+
+def admin_session(c, admin_user):
+    """后台代办时的当前会话（与 reset_linked_member_access 的要求一致：在用、版本一致、已过安全验证）。"""
+    session = uuid4()
+    c.execute(
+        "INSERT INTO iam.admin_sessions(session_id,session_family_id,user_id,user_version,token_hash,"
+        "csrf_hash,issued_at,last_seen_at,idle_expires_at,absolute_expires_at,auth_time,mfa_assurance) "
+        "SELECT %s,%s,user_id,version,%s,%s,now(),now(),now()+interval '1 hour',"
+        "now()+interval '2 hours',now(),'TOTP' FROM iam.admin_users WHERE user_id=%s",
+        (session, uuid4(), hashlib.sha256(str(uuid4()).encode()).hexdigest(), "f" * 64, admin_user),
+    )
+    return session
+
+
+def linked_person(c, admin_user):
+    person = uuid4()
+    c.execute(
+        "INSERT INTO farm.business_users(user_id,display_name,linked_admin_user_id) VALUES(%s,'平台代办',%s)",
+        (person, admin_user),
+    )
+    return person
+
+
+def farm_patch(c, actor, org, target, *, status=None, role=None, admin_user=None, admin_session_id=None):
+    """以小程序运行角色走 member_lifecycle.patch（停用 / 改职责的真实代码路径），失败时整段回滚。"""
+    from huahai_iot_farm import member_lifecycle
+    from huahai_iot_farm import models as farm_models
+    from huahai_iot_farm.repository import Tx
+
+    membership, version = membership_of(c, org, target)
+    with c.transaction():
+        c.execute(
+            "SELECT set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),"
+            "set_config('farm.admin_id',%s,true)",
+            (str(actor), str(org), str(admin_user) if admin_user else ""),
+        )
+        c.execute("SET LOCAL ROLE huahai_farm_runtime")
+        farm_tx = Tx(_DictConnection(c), actor, org)
+        farm_tx.member_admin_session_id = admin_session_id
+        body = farm_models.MemberPatch(
+            client_command_id=uuid4(), expected_version=version, status=status, role_code=role
+        )
+        # 失败时由保存点回滚撤销 SET LOCAL；成功时切回测试身份并清掉本次的农事上下文
+        result = member_lifecycle.patch(farm_tx, membership, body)
+        c.execute("RESET ROLE")
+        c.execute(
+            "SELECT set_config('farm.actor_id','',true),set_config('farm.organization_id','',true),"
+            "set_config('farm.admin_id','',true)"
+        )
+        return result
+
+
+def iam_owner_state(c, org, person):
+    return c.execute(
+        "SELECT o.state FROM iam.company_permission_owners o JOIN farm.business_users b "
+        "ON b.linked_admin_user_id=o.user_id WHERE o.organization_id=%s AND b.user_id=%s",
+        (org, person),
+    ).fetchone()[0]
+
+
+def test_patch_super_admin_cannot_stop_self():
+    """真实停用路径：超管 A 在还有另一位超管时停用自己 → CANNOT_CHANGE_SELF，什么都不改。"""
+    from huahai_iot_farm.repository import FarmError
+
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, me = company["organization_id"], company["super_admin"]["user_id"]
+        add_admin(c, platform, org, new_phone())
+        before = membership_of(c, org, me)
+        with pytest.raises(FarmError) as error:
+            farm_patch(c, me, org, me, status="SUSPENDED")
+        assert (error.value.code, error.value.status) == ("CANNOT_CHANGE_SELF", 403)
+        assert "自己" in error.value.message
+        assert membership_of(c, org, me) == before
+        assert iam_owner_state(c, org, me) == "ACTIVE" and is_owner(c, me, org) is True
+
+
+def test_patch_platform_cannot_stop_last_super_admin():
+    """平台超管后台代办停用一家公司唯一的超管 → LAST_SUPER_ADMIN（平台操作也不跳过）。"""
+    from huahai_iot_farm.repository import FarmError
+
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, only = company["organization_id"], company["super_admin"]["user_id"]
+        acting = linked_person(c, platform)
+        session = admin_session(c, platform)
+        before = membership_of(c, org, only)
+        for status in ("SUSPENDED", "LEFT"):
+            with pytest.raises(FarmError) as error:
+                farm_patch(c, acting, org, only, status=status, admin_user=platform, admin_session_id=session)
+            assert (error.value.code, error.value.status) == ("LAST_SUPER_ADMIN", 409)
+        assert membership_of(c, org, only) == before
+        assert iam_owner_state(c, org, only) == "ACTIVE" and is_owner(c, only, org) is True
+
+
+def test_patch_super_admin_stops_other_of_two():
+    """两位超管：A 停用 B 允许；B 的负责人身份撤销，A 不受影响；之后 A 成为唯一一位。"""
+    from huahai_iot_farm.repository import FarmError
+
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, first = company["organization_id"], company["super_admin"]["user_id"]
+        second = add_admin(c, platform, org, new_phone())["user_id"]
+        stopped = farm_patch(c, first, org, second, status="SUSPENDED")
+        assert stopped["status"] == "SUSPENDED" and stopped["role_code"] == "FARMER"
+        assert iam_owner_state(c, org, second) == "REVOKED" and is_owner(c, second, org) is False
+        assert is_owner(c, first, org) is True
+        acting = linked_person(c, platform)
+        session = admin_session(c, platform)
+        with pytest.raises(FarmError) as error:
+            farm_patch(c, acting, org, first, status="LEFT", admin_user=platform, admin_session_id=session)
+        assert error.value.code == "LAST_SUPER_ADMIN"
+
+
+def test_patch_role_edit_of_legacy_owner_keeps_ownership():
+    """旧负责人成员职责是 MANAGER：改成别的非管理员职责不撤销负责人身份；停用仍经过守卫。"""
+    from huahai_iot_farm.repository import FarmError
+
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, first = company["organization_id"], company["super_admin"]["user_id"]
+        legacy = add_admin(c, platform, org, new_phone())["user_id"]
+        c.execute("ALTER TABLE farm.company_memberships DISABLE TRIGGER guard_super_admin_membership")
+        # 旧数据：负责人行在任、成员职责不是 COMPANY_ADMIN
+        set_membership(c, org, legacy, role_code="MANAGER")
+        c.execute("ALTER TABLE farm.company_memberships ENABLE TRIGGER guard_super_admin_membership")
+        edited = farm_patch(c, first, org, legacy, role="FARMER")
+        assert edited["role_code"] == "FARMER" and edited["status"] == "ACTIVE"
+        assert iam_owner_state(c, org, legacy) == "ACTIVE"
+        # 停用一律经过守卫：另一位还在 → 允许并撤销；剩下的唯一一位停不掉
+        farm_patch(c, first, org, legacy, status="SUSPENDED")
+        assert iam_owner_state(c, org, legacy) == "REVOKED"
+        acting = linked_person(c, platform)
+        session = admin_session(c, platform)
+        with pytest.raises(FarmError) as error:
+            farm_patch(c, acting, org, first, status="SUSPENDED", admin_user=platform,
+                       admin_session_id=session)
+        assert error.value.code == "LAST_SUPER_ADMIN"
+
+
+def test_patch_demote_company_admin_role_still_guarded():
+    """原职责是 COMPANY_ADMIN 的改职责仍经过守卫：本人改自己 → CANNOT_CHANGE_SELF；另一位改 → 撤销。"""
+    from huahai_iot_farm.repository import FarmError
+
+    with tx() as c:
+        platform = platform_admin(c)
+        company = open_company(c, platform, new_phone())
+        org, first = company["organization_id"], company["super_admin"]["user_id"]
+        second = add_admin(c, platform, org, new_phone())["user_id"]
+        with pytest.raises(FarmError) as error:
+            farm_patch(c, first, org, first, role="MANAGER")
+        assert error.value.code == "CANNOT_CHANGE_SELF"
+        farm_patch(c, first, org, second, role="MANAGER")
+        assert iam_owner_state(c, org, second) == "REVOKED" and is_owner(c, first, org) is True
+
+
 class _Savepoint:
     """应用每次“新连接”= 测试事务里的一个保存点，并以 huahai_admin_login 身份执行（最后整体回滚）。
     capability 主键是（进程, 事务, 动作），每次进入先清掉上一次请求留下的（仅测试用：临时停触发器）。"""
@@ -610,7 +791,20 @@ INTERNAL = [
     "admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)",
     "admin_rpc.guard_super_admin_membership_change(uuid,uuid,text,text,uuid)",
     "farm.guard_super_admin_membership()",
+    "admin_rpc.assert_super_admin_change_allowed(uuid,uuid,text,text)",
 ]
+FARM_ENTRY = "farm.assert_super_admin_change_allowed(uuid,uuid,text,text)"
+RESET = "farm.reset_linked_member_access(uuid,bigint,uuid,uuid)"
+# 011 之前的原函数体（md5）与 search_path；回退必须逐字恢复
+RESET_ORIGINAL = ("5dec68605e62299dbe6610e768ed9c32", ["search_path=pg_catalog, pg_temp"])
+
+
+def reset_function(c):
+    return c.execute(
+        "SELECT md5(prosrc),proconfig,pg_get_userbyid(proowner),proacl::text[] FROM pg_proc "
+        "WHERE oid=%s::regprocedure",
+        (RESET,),
+    ).fetchone()
 
 
 def contract(c):
@@ -620,7 +814,7 @@ def contract(c):
         "has_function_privilege('huahai_admin_login',p.oid,'EXECUTE'),"
         "has_function_privilege('huahai_farm_runtime',p.oid,'EXECUTE') "
         "FROM unnest(%s::text[]) n(sig) LEFT JOIN pg_proc p ON p.oid=to_regprocedure(n.sig) ORDER BY 1",
-        (PUBLIC_RPCS + INTERNAL,),
+        (PUBLIC_RPCS + INTERNAL + [FARM_ENTRY],),
     ).fetchall()
     trigger = c.execute(
         "SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t "
@@ -643,7 +837,7 @@ def test_contract_rollback_and_reapply():
                 True,
                 False,
             )
-        for sig in INTERNAL[:2]:
+        for sig in INTERNAL[:2] + INTERNAL[3:]:
             assert by_sig[sig] == (
                 "huahai_admin_rpc_owner",
                 True,
@@ -653,12 +847,18 @@ def test_contract_rollback_and_reapply():
                 False,
             )
         assert by_sig[INTERNAL[2]] == ("huahai_owner", True, ["search_path=pg_catalog"], False, False, False)
-        assert (
-            c.execute(
-                "SELECT has_function_privilege('huahai_owner',%s::regprocedure,'EXECUTE')", (INTERNAL[1],)
-            ).fetchone()[0]
-            is True
-        )
+        assert by_sig[FARM_ENTRY] == ("huahai_owner", True, ["search_path=pg_catalog"], False, False, True)
+        for sig in (INTERNAL[1], INTERNAL[3]):
+            assert (
+                c.execute(
+                    "SELECT has_function_privilege('huahai_owner',%s::regprocedure,'EXECUTE')", (sig,)
+                ).fetchone()[0]
+                is True
+            )
+        # 改过的已有函数：属主 / 授权不变，search_path 只留 pg_catalog，口径已改
+        changed_reset = reset_function(c)
+        assert changed_reset[1] == ["search_path=pg_catalog"] and changed_reset[0] != RESET_ORIGINAL[0]
+        assert changed_reset[2] == "huahai_admin_rpc_owner"
         # 只在 role_code / status 变化时触发（只改 user_id 的更新不经过守卫）
         definition = trigger[0][0].lower() if len(trigger) == 1 else ""
         assert "before update on farm.company_memberships" in definition
@@ -676,6 +876,9 @@ def test_contract_rollback_and_reapply():
         c.execute(strip(DOWN.read_text()))
         gone_rows, gone_trigger = contract(c)
         assert all(row[1] is None for row in gone_rows) and gone_trigger == []
+        restored = reset_function(c)
+        assert (restored[0], restored[1]) == RESET_ORIGINAL
+        assert restored[2:] == changed_reset[2:]
         assert c.execute(
             "SELECT has_table_privilege('huahai_admin_rpc_owner','iam.idempotency_requests','INSERT'),"
             "has_column_privilege('huahai_admin_rpc_owner','farm.business_users','linked_admin_user_id','UPDATE'),"

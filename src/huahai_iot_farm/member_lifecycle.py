@@ -1,8 +1,39 @@
 """公司成员在停用和恢复时只保留本次明确配置。"""
 
+from contextlib import contextmanager
+
+from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
 from .repository import fail
+
+# 公司超级管理员守卫（SQL 011：admin_rpc.assert_super_admin_change_allowed 与成员表触发器）的拒绝原因
+SUPER_ADMIN_GUARD_ERRORS = {
+    "CANNOT_CHANGE_SELF": (403, "不能停用自己或修改自己的职责，请由另一位超级管理员操作"),
+    "LAST_SUPER_ADMIN": (409, "公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作"),
+}
+
+
+@contextmanager
+def super_admin_guard():
+    """把守卫抛出的 HUAI_REASON 换成中文业务错误；其他数据库错误原样抛出。"""
+    try:
+        yield
+    except RaiseException as error:
+        code = str(error).split("HUAI_REASON:", 1)[-1].split(":", 1)[0].splitlines()[0].strip()
+        if code not in SUPER_ADMIN_GUARD_ERRORS:
+            raise
+        status, message = SUPER_ADMIN_GUARD_ERRORS[code]
+        fail(code, message, status)
+
+
+def assert_super_admin_change(tx, member, role, status):
+    """停用 / 改职责前先过统一检查（先于任何权限清理），平台代办也不例外。"""
+    with super_admin_guard():
+        tx.one(
+            "SELECT farm.assert_super_admin_change_allowed(%s,%s,%s,%s) AS checked",
+            (tx.org, member["user_id"], role, status),
+        )
 
 
 def lock_company(tx):
@@ -92,18 +123,22 @@ def prepare_inactive_preset(tx, member, command_id):
 def patch(tx, member_id, body):
     member = member_for_update(tx, member_id, body.expected_version)
     stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
+    if stopping:
+        # 必须在清理权限（会撤销负责人行）之前检查：不能停自己、不能停最后一位超级管理员
+        assert_super_admin_change(tx, member, "FARMER", body.status)
     reset = stopping or is_legacy_inactive(member)
     if reset:
         reset_access(tx, member, body.client_command_id)
     role = "FARMER" if stopping else body.role_code or ("FARMER" if reset else member["role_code"])
     scope = "SCOPED" if stopping else body.scope_mode or ("SCOPED" if reset else member["scope_mode"])
-    return tx.one(
-        """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),
-        access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,
-        revoked_at=CASE WHEN %s THEN now() WHEN %s='ACTIVE' THEN NULL ELSE revoked_at END,
-        version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING *""",
-        (role, scope, body.status, reset, stopping, body.status, tx.org, member_id),
-    )
+    with super_admin_guard():  # 改职责（原职责 COMPANY_ADMIN）由成员表触发器检查
+        return tx.one(
+            """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),
+            access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,
+            revoked_at=CASE WHEN %s THEN now() WHEN %s='ACTIVE' THEN NULL ELSE revoked_at END,
+            version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING *""",
+            (role, scope, body.status, reset, stopping, body.status, tx.org, member_id),
+        )
 
 
 def approve(tx, user, body):

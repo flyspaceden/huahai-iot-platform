@@ -175,8 +175,9 @@ def test_last_highest_cannot_stop_self_and_failed_command_writes_nothing(rejoin_
             (ids["org"], ids["user"]),
         ).fetchone()[0]
     result = change_status(client, base + "/members/" + member, 1, "SUSPENDED")
-    assert result.status_code == 409, result.text
-    assert "LAST_COMPANY_PERMISSION_OWNER" in result.text
+    # 停用前先过公司超级管理员统一检查（SQL 011）：本人停用自己先于“最后一位”被拒绝
+    assert result.status_code == 403, result.text
+    assert "CANNOT_CHANGE_SELF" in result.text
     with psycopg.connect(owner_file.read_text().strip()) as c:
         assert c.execute(
             "SELECT status,version,access_reset_at FROM farm.company_memberships WHERE membership_id=%s",

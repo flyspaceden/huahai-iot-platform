@@ -326,6 +326,86 @@ ALTER FUNCTION admin_rpc.list_company_super_admins(uuid) OWNER TO huahai_admin_r
 REVOKE ALL ON FUNCTION admin_rpc.list_company_super_admins(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.list_company_super_admins(uuid) TO huahai_admin_login;
 
+-- ── 公司超级管理员变更前的统一检查（成员表触发器、停用成员都先调这里；先于任何撤销 / 清理） ─────────
+-- p_target_user_id 为 farm.business_users.user_id。被改的人当前是本公司超级管理员
+-- （已关联后台账号：iam 侧负责人行 ACTIVE；未关联：微信侧负责人行 ACTIVE）时：
+--   改的是自己 → CANNOT_CHANGE_SELF：小程序操作者 farm.actor()、后台代办时的 farm.admin_id、
+--     或本事务后台 capability 的操作者就是此人；
+--   不是改成 COMPANY_ADMIN + ACTIVE，且没有其他在任公司超级管理员 → LAST_SUPER_ADMIN。
+--     其他在任 = iam 侧在任（iam.company_permission_owner_active，含旧后台账号）
+--             或 微信侧在任（farm.business_user_is_company_permission_owner）；平台超管操作也不跳过。
+CREATE OR REPLACE FUNCTION admin_rpc.assert_super_admin_change_allowed(
+    p_organization_id uuid, p_target_user_id uuid, p_new_role text, p_new_status text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  target farm.business_users%ROWTYPE;
+BEGIN
+  IF p_organization_id IS NULL OR p_target_user_id IS NULL THEN
+    RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
+  END IF;
+  -- 与 set_company_permission_owner / 开通 / 成员触发器共用同一把公司负责人锁
+  PERFORM pg_advisory_xact_lock(hashtextextended('company-permission-owner:' || p_organization_id::text, 0));
+  SELECT * INTO target FROM farm.business_users b WHERE b.user_id = p_target_user_id;
+  IF NOT FOUND THEN RETURN; END IF;
+  IF NOT (
+      (target.linked_admin_user_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM iam.company_permission_owners o
+        WHERE o.organization_id = p_organization_id AND o.user_id = target.linked_admin_user_id
+          AND o.state = 'ACTIVE'))
+      OR (target.linked_admin_user_id IS NULL AND EXISTS (
+        SELECT 1 FROM farm.company_permission_owners p
+        WHERE p.organization_id = p_organization_id AND p.user_id = target.user_id AND p.state = 'ACTIVE'))) THEN
+    RETURN;  -- 不是本公司超级管理员：不在此管
+  END IF;
+
+  IF farm.actor() = target.user_id
+     OR (target.linked_admin_user_id IS NOT NULL AND (
+       nullif(current_setting('farm.admin_id', true), '') = target.linked_admin_user_id::text
+       OR EXISTS (
+         SELECT 1 FROM iam.request_capabilities c
+         WHERE c.backend_pid = pg_backend_pid() AND c.transaction_id = txid_current()
+           AND c.actor_id = target.linked_admin_user_id))) THEN
+    RAISE EXCEPTION 'HUAI_REASON:CANNOT_CHANGE_SELF';
+  END IF;
+  IF p_new_role = 'COMPANY_ADMIN' AND p_new_status = 'ACTIVE' THEN RETURN; END IF;
+
+  IF NOT EXISTS (
+      SELECT 1 FROM iam.company_permission_owners o
+      WHERE o.organization_id = p_organization_id AND o.state = 'ACTIVE'
+        AND o.user_id IS DISTINCT FROM target.linked_admin_user_id
+        AND iam.company_permission_owner_active(o.user_id, p_organization_id))
+     AND NOT EXISTS (
+      SELECT 1 FROM farm.company_permission_owners p
+      WHERE p.organization_id = p_organization_id AND p.user_id <> target.user_id AND p.state = 'ACTIVE'
+        AND farm.business_user_is_company_permission_owner(p.user_id, p_organization_id)) THEN
+    RAISE EXCEPTION 'HUAI_REASON:LAST_SUPER_ADMIN';
+  END IF;
+END
+$$;
+ALTER FUNCTION admin_rpc.assert_super_admin_change_allowed(uuid, uuid, text, text) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.assert_super_admin_change_allowed(uuid, uuid, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.assert_super_admin_change_allowed(uuid, uuid, text, text) TO huahai_owner;
+
+-- 小程序运行角色入口（停用成员前先检查）：只能检查当前公司上下文
+CREATE OR REPLACE FUNCTION farm.assert_super_admin_change_allowed(
+    p_organization_id uuid, p_target_user_id uuid, p_new_role text, p_new_status text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF p_organization_id IS NULL OR p_organization_id IS DISTINCT FROM farm.company() THEN
+    RAISE EXCEPTION 'HUAI_REASON:SCOPE_FORBIDDEN';
+  END IF;
+  PERFORM admin_rpc.assert_super_admin_change_allowed(p_organization_id, p_target_user_id, p_new_role,
+    p_new_status);
+END
+$$;
+ALTER FUNCTION farm.assert_super_admin_change_allowed(uuid, uuid, text, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.assert_super_admin_change_allowed(uuid, uuid, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.assert_super_admin_change_allowed(uuid, uuid, text, text) TO huahai_farm_runtime;
+
 -- ── 成员职责 / 状态变化时守住公司超级管理员（iam 侧实现，只授给触发器属主） ─────────────
 CREATE OR REPLACE FUNCTION admin_rpc.guard_super_admin_membership_change(
     p_organization_id uuid, p_member uuid, p_new_role text, p_new_status text, p_farm_actor uuid)
@@ -347,25 +427,9 @@ BEGIN
   WHERE o.organization_id = p_organization_id AND o.user_id = admin_id FOR UPDATE;
   IF NOT FOUND OR owner_row.state <> 'ACTIVE' THEN RETURN; END IF;
 
-  -- 不能改自己：小程序侧的操作者，或本事务后台 capability 的操作者就是此人
-  IF (p_farm_actor IS NOT NULL AND p_farm_actor = p_member) OR EXISTS (
-    SELECT 1 FROM iam.request_capabilities c
-    WHERE c.backend_pid = pg_backend_pid() AND c.transaction_id = txid_current() AND c.actor_id = admin_id) THEN
-    RAISE EXCEPTION 'HUAI_REASON:CANNOT_CHANGE_SELF';
-  END IF;
+  -- 不能改自己 / 不能撤掉最后一位：与停用成员前的检查同一个函数
+  PERFORM admin_rpc.assert_super_admin_change_allowed(p_organization_id, p_member, p_new_role, p_new_status);
   IF p_new_role = 'COMPANY_ADMIN' AND p_new_status = 'ACTIVE' THEN RETURN; END IF;
-
-  -- 其他在任公司超级管理员：iam 侧在任（含旧后台账号），或未关联的人的微信侧在任任命
-  IF NOT EXISTS (
-      SELECT 1 FROM iam.company_permission_owners o
-      WHERE o.organization_id = p_organization_id AND o.user_id <> admin_id AND o.state = 'ACTIVE'
-        AND iam.company_permission_owner_active(o.user_id, p_organization_id))
-     AND NOT EXISTS (
-      SELECT 1 FROM farm.company_permission_owners p
-      WHERE p.organization_id = p_organization_id AND p.user_id <> p_member AND p.state = 'ACTIVE'
-        AND farm.business_user_is_company_permission_owner(p.user_id, p_organization_id)) THEN
-    RAISE EXCEPTION 'HUAI_REASON:LAST_SUPER_ADMIN';
-  END IF;
 
   UPDATE iam.company_permission_owners o SET state = 'REVOKED', version = o.version + 1, updated_at = now()
   WHERE o.organization_id = p_organization_id AND o.user_id = admin_id
@@ -397,9 +461,14 @@ CREATE OR REPLACE FUNCTION farm.guard_super_admin_membership() RETURNS trigger
     SET search_path TO 'pg_catalog'
     AS $$
 BEGIN
-  -- 只改 user_id（人员合并时移动成员关系）不经过这里：触发器 WHEN 只在 role_code / status 变化时触发
-  PERFORM admin_rpc.guard_super_admin_membership_change(NEW.organization_id, NEW.user_id, NEW.role_code,
-    NEW.status, farm.actor());
+  -- 只改 user_id（人员合并时移动成员关系）不经过这里：触发器 WHEN 只在 role_code / status 变化时触发。
+  -- 停用 / 离开（状态改为非 ACTIVE）一律经过守卫；职责变化只在原职责是 COMPANY_ADMIN 时才算
+  -- 撤销公司超级管理员（旧负责人成员职责是 MANAGER / FARMER 时改成别的职责，不动其负责人身份）。
+  IF (NEW.status IS DISTINCT FROM OLD.status AND NEW.status <> 'ACTIVE')
+     OR (OLD.role_code = 'COMPANY_ADMIN' AND NEW.role_code IS DISTINCT FROM 'COMPANY_ADMIN') THEN
+    PERFORM admin_rpc.guard_super_admin_membership_change(NEW.organization_id, NEW.user_id, NEW.role_code,
+      NEW.status, farm.actor());
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -412,7 +481,98 @@ CREATE OR REPLACE TRIGGER guard_super_admin_membership
   WHEN (OLD.role_code IS DISTINCT FROM NEW.role_code OR OLD.status IS DISTINCT FROM NEW.status)
   EXECUTE FUNCTION farm.guard_super_admin_membership();
 
--- ── 短信账号本人设置登录密码（不要旧密码；只限登录名 sms_ 开头的本人账号） ─────────────────
+-- ── 已有函数：停用成员时清理其后台权限（CREATE OR REPLACE；只改“最后一位负责人”判定口径） ─────────
+-- 与原版的差别只有三处：search_path 只留 pg_catalog（函数体全部全限定）、多取被停用者的 user_id、
+-- “最后一位”判定改为与 assert_super_admin_change_allowed 同一口径（计入微信侧在任负责人，平台超管不跳过）。
+-- 属主与 EXECUTE 授权沿用原函数（CREATE OR REPLACE 不改）；回退脚本原样恢复原函数体。
+CREATE OR REPLACE FUNCTION farm.reset_linked_member_access(target_membership uuid, expected_version bigint, trace uuid, current_session uuid)
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+DECLARE company_id uuid:=farm.company(); actor_iam uuid; target_iam uuid; target_person uuid; admin_ref text;
+ owner_before iam.company_permission_owners%ROWTYPE; owner_after jsonb;
+ settings_before iam.function_permission_sets%ROWTYPE; settings_after jsonb;
+ is_platform boolean:=false; target_is_platform boolean; evidence text;
+BEGIN
+ IF company_id IS NULL OR trace IS NULL THEN RETURN 'SCOPE_FORBIDDEN'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('company-permission-owner:'||company_id::text,0));
+ IF NOT farm.current_actor_is_company_permission_owner() THEN RETURN 'SCOPE_FORBIDDEN'; END IF;
+ SELECT b.linked_admin_user_id INTO actor_iam FROM farm.business_users b WHERE b.user_id=farm.actor();
+ IF actor_iam IS NULL AND nullif(current_setting('farm.admin_id',true),'') IS NULL THEN
+  RETURN farm.reset_wechat_owner_linked_access(target_membership,expected_version,trace);
+ END IF;
+ admin_ref:=nullif(current_setting('farm.admin_id',true),'');
+ IF admin_ref IS NOT NULL THEN
+  IF actor_iam::text IS DISTINCT FROM admin_ref OR NOT EXISTS(
+   SELECT 1 FROM iam.admin_sessions s JOIN iam.admin_users a USING(user_id)
+   WHERE s.session_id=current_session AND s.user_id=actor_iam AND s.user_version=a.version
+    AND s.revoked_at IS NULL AND s.idle_expires_at>now() AND s.absolute_expires_at>now()
+    AND s.mfa_assurance IN ('TOTP','RECOVERY_CODE')
+  ) THEN RETURN 'SCOPE_FORBIDDEN'; END IF;
+  SELECT EXISTS(
+   SELECT 1 FROM iam.user_roles u JOIN iam.roles r USING(role_id)
+   WHERE u.user_id=actor_iam AND r.role_code='PLATFORM_SUPER_ADMIN' AND r.status='ACTIVE'
+    AND u.valid_from<=now() AND (u.valid_until IS NULL OR u.valid_until>now())
+  ) INTO is_platform;
+ END IF;
+ SELECT b.linked_admin_user_id,m.user_id INTO target_iam,target_person
+ FROM farm.company_memberships m JOIN farm.business_users b USING(user_id)
+ WHERE m.organization_id=company_id AND m.membership_id=target_membership AND m.version=expected_version;
+ IF NOT FOUND THEN RETURN 'SCOPE_FORBIDDEN'; END IF;
+ IF target_iam IS NULL THEN RETURN NULL; END IF;
+ SELECT EXISTS(
+  SELECT 1 FROM iam.user_roles u JOIN iam.roles r USING(role_id)
+  WHERE u.user_id=target_iam AND r.role_code='PLATFORM_SUPER_ADMIN' AND r.status='ACTIVE'
+   AND u.valid_from<=now() AND (u.valid_until IS NULL OR u.valid_until>now())
+ ) INTO target_is_platform;
+ IF target_is_platform AND NOT is_platform THEN RETURN 'SCOPE_FORBIDDEN'; END IF;
+ SELECT * INTO owner_before FROM iam.company_permission_owners
+  WHERE organization_id=company_id AND user_id=target_iam AND state='ACTIVE' FOR UPDATE;
+ IF FOUND THEN
+  -- 与 admin_rpc.assert_super_admin_change_allowed 同一口径：iam 侧在任 + 微信侧在任，平台超管操作也不跳过
+  IF NOT EXISTS(
+   SELECT 1 FROM iam.company_permission_owners o WHERE o.organization_id=company_id
+    AND o.user_id<>target_iam AND o.state='ACTIVE' AND iam.company_permission_owner_active(o.user_id,company_id)
+  ) AND NOT EXISTS(
+   SELECT 1 FROM farm.company_permission_owners p WHERE p.organization_id=company_id
+    AND p.user_id<>target_person AND p.state='ACTIVE'
+    AND farm.business_user_is_company_permission_owner(p.user_id,company_id)
+  ) THEN RETURN 'LAST_COMPANY_PERMISSION_OWNER'; END IF;
+  UPDATE iam.company_permission_owners o SET state='REVOKED',version=o.version+1,updated_at=now()
+   WHERE o.organization_id=company_id AND o.user_id=target_iam RETURNING to_jsonb(o) INTO owner_after;
+  evidence:=encode(public.digest(jsonb_build_object('trace',trace,'before',to_jsonb(owner_before),'after',owner_after)::text,'sha256'),'hex');
+  INSERT INTO iam.company_permission_owner_events(
+   organization_id,user_id,actor_id,version,command_id,request_hash,reason,before_value,after_value
+  ) VALUES(company_id,target_iam,actor_iam,owner_before.version+1,gen_random_uuid(),evidence,
+   '本公司成员停用或旧权限清理',to_jsonb(owner_before),owner_after);
+  INSERT INTO iam.security_audit_events(trace_id,actor_hint,action,target_hint,result,reason_code,context_hash)
+   VALUES(trace,actor_iam::text,'iam.company_permission_owner.replace',target_iam::text,'RECORDED','COMPANY_PERMISSION_OWNER_CHANGED',evidence);
+ END IF;
+ UPDATE iam.user_organization_scopes SET valid_until=greatest(now(),valid_from)
+ WHERE organization_id=company_id AND user_id=target_iam AND (valid_until IS NULL OR valid_until>now())
+  AND (valid_until IS NULL OR valid_until>valid_from);
+ UPDATE iam.user_station_scopes u SET valid_until=greatest(now(),u.valid_from) FROM iot.stations s
+ WHERE s.station_id=u.station_id AND s.organization_id=company_id AND u.user_id=target_iam
+  AND (u.valid_until IS NULL OR u.valid_until>now()) AND (u.valid_until IS NULL OR u.valid_until>u.valid_from);
+ SELECT * INTO settings_before FROM iam.function_permission_sets
+  WHERE user_id=target_iam AND organization_id=company_id FOR UPDATE;
+ INSERT INTO iam.function_permission_sets AS p(user_id,organization_id,version,updated_by,inherit_role_permissions)
+ VALUES(target_iam,company_id,1,actor_iam,false)
+ ON CONFLICT(user_id,organization_id) DO UPDATE SET version=p.version+1,grants='[]',
+  surface_mode='BACKEND_AND_SCREEN',updated_by=actor_iam,updated_at=now(),inherit_role_permissions=false
+ RETURNING to_jsonb(p) INTO settings_after;
+ evidence:=encode(public.digest(jsonb_build_object('trace',trace,'before',to_jsonb(settings_before),'after',settings_after)::text,'sha256'),'hex');
+ INSERT INTO iam.function_permission_events(actor_id,user_id,organization_id,command_id,request_hash,before_value,after_value,reason)
+ VALUES(actor_iam,target_iam,company_id,gen_random_uuid(),evidence,
+  coalesce(to_jsonb(settings_before),'{}'),settings_after,'本公司成员停用或旧权限清理');
+ INSERT INTO iam.security_audit_events(trace_id,actor_hint,action,target_hint,result,reason_code,context_hash)
+ VALUES(trace,actor_iam::text,'iam.function_permissions.replace',target_iam::text,'RECORDED','FUNCTION_PERMISSIONS_UPDATED',evidence);
+ RETURN NULL;
+END $function$;
+
+-- ── 短信账号本人设置登录密码（不要旧密码；只限登录名恰为 sms_<64 位小写十六进制> 的本人账号） ─────────
 -- 约定同 admin_rpc.change_own_password：只许 huahai_admin_login 调用、只认 argon2id 摘要、
 -- 会话必须仍有效且版本一致；改密后此人全部会话与令牌失效，并写一条安全审计。
 CREATE OR REPLACE FUNCTION admin_rpc.set_own_password_without_old(p_hash text) RETURNS jsonb
