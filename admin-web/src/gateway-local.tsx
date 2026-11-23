@@ -39,7 +39,7 @@ const api = (path: string, query: URLSearchParams): unknown => {
     requests: Array.from({ length: 12 }, (_, n) => ({ id: id(9, n + 1), gateway_id: gateways()[n % 6].id, action: ['ENROLL', 'ROTATE', 'REVOKE'][n % 3], status: ['PENDING_REVIEW', 'APPROVED', 'REJECTED'][n % 3], created_at: '2026-11-1' + (n % 9) + 'T01:00:00Z', version: 1, can_review: n % 2 === 0, can_cancel: n % 2 === 1, migration_phase: n % 4 === 0 ? 'WAITING_DEVICE' : null })) }
   // 现场接探头样张：config=empty 新盒子还没有任何采集配置；diag=ok/silent/offline 配置已生效（可当场读），其余为待同步
   if (m(/\/configuration$/)) return page.get('config') === 'empty' ? { desired_revision: 0, reported_revision: null, sync_status: 'NOT_CONFIGURED', node_id: 'node-1', binding_current: true, payload: null }
-    : ['ok', 'silent', 'offline', 'boxsilent'].includes(page.get('diag') ?? '') ? { desired_revision: 7, reported_revision: 7, sync_status: 'APPLIED', node_id: 'node-1', binding_current: true, payload: JSON.stringify(config(m(/^\/gateways\/([^/]+)/)![1])) }
+    : ['ok', 'silent', 'offline'].includes(page.get('diag') ?? '') ? { desired_revision: 7, reported_revision: 7, sync_status: 'APPLIED', node_id: 'node-1', binding_current: true, payload: JSON.stringify(config(m(/^\/gateways\/([^/]+)/)![1])) }
     : { desired_revision: 7, reported_revision: 6, sync_status: 'WAITING_DEVICE', node_id: 'node-1', binding_current: true, payload: JSON.stringify(config(m(/^\/gateways\/([^/]+)/)![1])) }
   if (m(/\/diagnostic-reads\/[^/]+\/preview$/)) return { values: { ch0: 7.123456, ch1: 8.5, ch2: 12.25 } }
   if (m(/\/diagnostic-reads\/[^/]+$/)) { const d = page.get('diag'); return { request_id: id(15, 1), status: d === 'ok' ? 'OK' : d === 'offline' ? 'EXPIRED' : 'FAILED', raw_frame_hex: d === 'ok' ? '0103' + '10' + '40e3f0e140080000414400000000'.repeat(1) + 'abcd' : null, error_code: d === 'silent' ? 'SENSOR_RESPONSE_TIMEOUT' : null, observed_at_ms: Date.now() } }
@@ -47,7 +47,7 @@ const api = (path: string, query: URLSearchParams): unknown => {
   // 写操作前的会话引导（样张里只给一个本机用的假令牌）
   if (path === '/auth/session/bootstrap') return { csrf_token: 'local-sample' }
   if (m(/\/channel-telemetry$/)) return readings()
-  if (m(/\/runtime-status$/)) return { app_version: '1.2.3', queue_pending: 0, clock_valid: true, reported_at: page.get('diag') && page.get('diag') !== 'boxsilent' ? new Date().toISOString() : '2026-11-18T01:00:00Z', channels: devices().flatMap(d => d.channels.map((c, k) => ({ channel_id: c.channel_id, status: ['OK', 'TIMEOUT', 'READ_ERROR'][k % 3], reported_at: '2026-11-18T01:00:00Z' }))) }
+  if (m(/\/runtime-status$/)) return { app_version: '1.2.3', queue_pending: 0, clock_valid: true, reported_at: '2026-11-18T01:00:00Z', channels: devices().flatMap(d => d.channels.map((c, k) => ({ channel_id: c.channel_id, status: ['OK', 'TIMEOUT', 'READ_ERROR'][k % 3], reported_at: '2026-11-18T01:00:00Z' }))) }
   if (m(/\/channel-calibrations$/)) return []
   if (path === '/sensor-model-templates') return { published: models(), drafts: Array.from({ length: 4 }, (_, n) => ({ draft_id: id(7, n + 1), organization_id: ORG, manufacturer: '超长厂家名称' + L(n), model_name: '超长型号名称' + L(n), status: 'DRAFT', unresolved_issues: ['量程待确认：' + L(n)] })) }
   if (path === '/measurement-points') return Array.from({ length: 12 }, (_, n) => ({ point_id: id(5, n + 1), name: `测点${n + 1} ${L(n)}`, unit_id: UNIT }))
@@ -77,7 +77,7 @@ if (page.get('p') === 'add-probe' && page.get('resume')) {
     ctx: { base: { id: ST, code: 'ST1', name: L(1), organizationId: ORG, status: 'ACTIVE' }, unitId: UNIT, unitName: '1号塘 ' + L(1), gatewayId: gw.id, gatewayName: gw.name } } }))
   if (!page.get('boxrow')) window.history.replaceState(null, '', `?p=add-probe&resume=1&company_id=${ORG}`)
 }
-// 看原因的探头按总线 + 地址给（与设备中心一致）；diag=boxsilent 盒子很久没报告运行状态
+// 看原因的探头按总线 + 地址给（与设备中心一致）
 if (page.get('p') === 'add-probe' && page.get('check')) window.history.replaceState(null, '', `?p=add-probe&diag=${page.get('diag') ?? 'ok'}&company_id=${ORG}&station_id=${ST}&unit_id=${UNIT}&gateway_id=${gateways()[0].id}&check=1&sensor_bus=${config('').buses[0].bus_id}&sensor_address=2`)
 // boxrow=1：从设备中心盒子行“加探头”带盒子进来（本机还留着上次的进度）
 if (page.get('p') === 'add-probe' && page.get('resume') && page.get('boxrow')) window.history.replaceState(null, '', `?p=add-probe&resume=1&boxrow=1&company_id=${ORG}&station_id=${ST}&unit_id=${UNIT}&gateway_id=${gateways()[1].id}`)

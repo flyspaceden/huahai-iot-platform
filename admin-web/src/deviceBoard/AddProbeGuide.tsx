@@ -226,8 +226,7 @@ function BoxChoice({ pond, base, gatewayId, onGateway, onPicked, onAddBox }: { p
 
 const noRuntime: RuntimeStatus = { app_version: null, queue_pending: null, clock_valid: null, reported_at: null, channels: [] }
 const ago = (ms: number, now: number) => { const m = Math.max(0, Math.round((now - ms) / 60000)); return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时前` }
-/** runtimeKnown：运行状态确实读到了（没有权限或没读到时不拿它判断盒子在不在线） */
-type Pack = { snapshot: Snapshot; config: CollectionConfig; points: Point[]; readings: Reading[]; runtime: RuntimeStatus; runtimeKnown: boolean }
+type Pack = { snapshot: Snapshot; config: CollectionConfig; points: Point[]; readings: Reading[]; runtime: RuntimeStatus }
 
 /** 盒子上每只启用的探头都收到了新数据 */
 function allReceived(pack: Pack, now: number) {
@@ -275,7 +274,6 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
         snapshot, config,
         readings: readings.status === 'fulfilled' && Array.isArray(readings.value) ? readings.value : [],
         runtime: runtime.status === 'fulfilled' && runtime.value ? runtime.value : noRuntime,
-        runtimeKnown: canRuntime && runtime.status === 'fulfilled' && !!runtime.value,
         points: points.status === 'fulfilled' && Array.isArray(points.value) ? points.value : [],
       }
       const at = Date.now()
@@ -321,7 +319,6 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
   const okCount = rows.filter(r => r.ok).length
   // 地址栏带来的探头没有名称时，用它的测点名称说是哪只
   const focusDevice = focus ? findConfigured(pack.config, focus.target) : undefined
-  const boxReportedAt = pack.runtimeKnown ? pack.runtime.reported_at : undefined
   const focusPoint = focusDevice ? `${pack.points.find(p => p.point_id === focusDevice.point_id)?.name ?? '测点'}的探头` : undefined
   return (
     <div className="install-panel install-data" aria-live="polite">
@@ -330,7 +327,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
         <Button disabled={loading} onClick={() => void load()}>{loading ? '正在刷新…' : '刷新'}</Button>
       </div>
       {error && <p className="install-error" role="alert">{error}</p>}
-      {focus && canProbe && <ProbeDiagnosis gatewayId={gatewayId} target={focus.target} sensorName={focus.sensorName || focusPoint} snapshot={pack.snapshot} config={pack.config} metrics={metrics} boxReportedAt={boxReportedAt} />}
+      {focus && canProbe && <ProbeDiagnosis gatewayId={gatewayId} target={focus.target} sensorName={focus.sensorName || focusPoint} snapshot={pack.snapshot} config={pack.config} metrics={metrics} />}
       <p className="install-muted">{`上次检查：${new Date(now).toLocaleTimeString()}；每 15 秒自动刷新。`}{!synced && rows.length ? ' 盒子还在同步新配置。' : ''}</p>
       {!rows.length && <p className="install-muted">回到上一步“加探头”添加探头后，再回来确认数据。</p>}
       <ul className="install-data__list" aria-label="探头数据">
@@ -349,7 +346,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
             {/* 等数据的探头：让盒子当场读一次（与“查看为什么没数据”同一套，需诊断读权限） */}
             {!row.ok && canProbe && (reading.includes(row.device.asset_id)
               ? <>
-                <ProbeDiagnosis compact gatewayId={gatewayId} target={{ busId: row.device.bus_id, address: row.device.modbus_address }} sensorName={row.title} snapshot={pack.snapshot} config={pack.config} metrics={metrics} boxReportedAt={boxReportedAt} />
+                <ProbeDiagnosis compact gatewayId={gatewayId} target={{ busId: row.device.bus_id, address: row.device.modbus_address }} sensorName={row.title} snapshot={pack.snapshot} config={pack.config} metrics={metrics} />
                 <div className="install-actions"><Button size="sm" variant="text" onClick={() => setReading(list => list.filter(id => id !== row.device.asset_id))}>收起</Button></div>
               </>
               : <div className="install-actions"><Button size="sm" aria-label={`当场读一次：${row.title}`} onClick={() => setReading(list => [...list, row.device.asset_id])}>当场读一次</Button></div>)}

@@ -10,8 +10,8 @@ import { Button } from '../design'
 import { DIAGNOSTIC_POLL_UNTIL_EXPIRED, configReadiness, diagnosticBlock, diagnosticRequestError, previewDiagnostic, runDiagnosticRead, type DiagnosticState } from '../sensorDiagnosticRead'
 import '../probe-notice.css'
 
-/** 盒子多久没报告运行状态就当作不在线（不再发起一次必然没人接的试读） */
-export const BOX_SILENT_MS = 10 * 60000
+// 不按“运行状态多久没报告”判断盒子不在线：现场盒子程序（1.1.0）只在开机 / 改配置时报告运行状态，有时连这也没有，
+// 而心跳与数据照常上来；这里也拿不到可靠的盒子级新鲜度。所以总是发起试读，等满约 132 秒，以服务端的过期结论为准。
 
 type Outcome =
   | { kind: 'running'; submitted: boolean }
@@ -19,7 +19,6 @@ type Outcome =
   | { kind: 'silent' }
   | { kind: 'bad'; state: DiagnosticState }
   | { kind: 'offline' }
-  | { kind: 'boxSilent'; minutes: number | null }
   | { kind: 'waiting' }
   | { kind: 'empty' } | { kind: 'unsynced' } | { kind: 'missing' } | { kind: 'disabled' } | { kind: 'unsupported' }
   | { kind: 'error'; text: string }
@@ -38,25 +37,23 @@ function badFrameText(code: string | null) {
   return '盒子读这只探头时出错：请检查探头供电、接线和地址后再读一次。'
 }
 
-export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot, config, metrics, boxReportedAt, compact = false }: { gatewayId: string; target: ProbeTarget; sensorName?: string
+export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot, config, metrics, compact = false }: { gatewayId: string; target: ProbeTarget; sensorName?: string
   /** 盒子的配置（确认收到数据页读到的）；试读只用已生效的那份 */
   snapshot: Snapshot; config: CollectionConfig; metrics: ProtocolMetric[]
-  /** 盒子最近一次报告运行状态的时间：null = 读到了但从没报告过；undefined = 不知道（没有权限或没读到） */
-  boxReportedAt?: string | null
   /** 放在探头行里时不再重复标题 */
   compact?: boolean }) {
   const api = usePondApi()
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'running', submitted: false })
   const [elapsed, setElapsed] = useState(0)
   const generation = useRef(0)
-  const latest = useRef({ api, snapshot, config, metrics, boxReportedAt }); latest.current = { api, snapshot, config, metrics, boxReportedAt }
+  const latest = useRef({ api, snapshot, config, metrics }); latest.current = { api, snapshot, config, metrics }
   const device = findConfigured(config, target)
   const baudrate = config.buses.find(b => b.bus_id === device?.bus_id)?.baudrate
 
   async function run() {
     const current = ++generation.current
     const live = () => generation.current === current
-    const { api, snapshot, config, metrics, boxReportedAt } = latest.current
+    const { api, snapshot, config, metrics } = latest.current
     setElapsed(0)
     setOutcome({ kind: 'running', submitted: false })
     const readiness = configReadiness(snapshot)
@@ -66,11 +63,6 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
     if (!found.enabled) { setOutcome({ kind: 'disabled' }); return }
     const block = diagnosticBlock(found.template.blocks)
     if (!block) { setOutcome({ kind: 'unsupported' }); return }
-    // 盒子很久没报告运行状态：多半不在线，先说清楚，不发一次没人接的试读
-    if (boxReportedAt !== undefined) {
-      const at = boxReportedAt ? Date.parse(boxReportedAt) : NaN
-      if (!boxReportedAt || (Number.isFinite(at) && Date.now() - at > BOX_SILENT_MS)) { setOutcome({ kind: 'boxSilent', minutes: Number.isFinite(at) ? Math.round((Date.now() - at) / 60000) : null }); return }
-    }
     try {
       const result = await runDiagnosticRead(api, gatewayId, { busId: found.bus_id, address: found.modbus_address, block }, { current: live, attempts: DIAGNOSTIC_POLL_UNTIL_EXPIRED, onSubmitted: () => setOutcome({ kind: 'running', submitted: true }) })
       if (result.kind === 'stale') return
@@ -113,11 +105,11 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
   const name = sensorName || '这只探头'
   const again = <div className="probe-notice__actions"><Button onClick={() => void run()}>再读一次</Button></div>
   const raw = (state: DiagnosticState) => state.raw_frame_hex && <details><summary>查看原始报文</summary><code>{state.raw_frame_hex}</code></details>
-  const tone = outcome.kind === 'ok' ? 'ok' : outcome.kind === 'running' ? undefined : ['silent', 'bad', 'offline', 'boxSilent'].includes(outcome.kind) ? 'crit' : 'warn'
+  const tone = outcome.kind === 'ok' ? 'ok' : outcome.kind === 'running' ? undefined : ['silent', 'bad', 'offline', 'waiting'].includes(outcome.kind) ? 'crit' : 'warn'
   return (
     <section className="probe-notice" data-tone={tone} aria-label={`当场读一次：${name}`} aria-live="polite">
       {!compact && <p className="probe-notice__title">{`让盒子当场读一次：${name}（地址 ${device?.modbus_address ?? target.address}）`}</p>}
-      {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子配置'}…（${elapsed} 秒，一般 10–30 秒；盒子不在线时最多等 2 分钟）`}</p>}
+      {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子配置'}…（${elapsed} 秒，一般 10–30 秒；盒子没回应时最多等 2 分钟多）`}</p>}
       {outcome.kind === 'ok' && <>
         <p role="status"><strong>探头有回应</strong></p>
         {outcome.values && !!outcome.values.length && <ul aria-label="这次读到的数值">{outcome.values.map(([label, value]) => <li key={label}>{`${label}：${value}`}</li>)}</ul>}
@@ -137,9 +129,16 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
         {again}
       </>}
       {outcome.kind === 'bad' && <><p role="status"><strong>探头有回应，但数据不对</strong></p><p>{badFrameText(outcome.state.error_code)}</p>{raw(outcome.state)}{again}</>}
-      {outcome.kind === 'offline' && <><p role="status"><strong>盒子不在线</strong></p><p>盒子 2 分钟内没有接这次检查，多半是不在线：检查盒子供电、4G 天线和 SIM 卡，等盒子联网后再读一次。</p>{again}</>}
-      {outcome.kind === 'boxSilent' && <><p role="status"><strong>盒子不在线</strong></p><p>{`盒子${outcome.minutes == null ? '一直没有' : `已经 ${outcome.minutes >= 60 ? `${Math.floor(outcome.minutes / 60)} 小时` : `${outcome.minutes} 分钟`}没有`}报告运行状态，多半不在线，现在读不了探头：检查盒子供电、4G 天线和 SIM 卡，等盒子联网后再读一次。`}</p>{again}</>}
-      {outcome.kind === 'waiting' && <><p role="status"><strong>还没收到盒子的回复</strong></p><p>已经等了 2 分钟多，盒子可能不在线或网络很慢：检查盒子供电和 4G 信号，稍后再读一次。</p>{again}</>}
+      {(outcome.kind === 'offline' || outcome.kind === 'waiting') && <>
+        <p role="status"><strong>盒子没有回应：可能不在线，或盒子当前没在处理检查请求</strong></p>
+        <p>等了 2 分钟，盒子没有接这次检查。请检查：</p>
+        <ol aria-label="盒子排查清单">
+          <li>电源灯：盒子有没有通电、指示灯亮不亮。</li>
+          <li>网络灯：4G 指示灯是否正常，天线和 SIM 卡是否插好。</li>
+          <li>还是不行：给盒子断电重启一次，等 1–2 分钟联网后再读一次。</li>
+        </ol>
+        {again}
+      </>}
       {outcome.kind === 'empty' && <p role="status">这台盒子还没有任何采集配置，探头不会被读取：请先用“加探头”给这台盒子加上这只探头。</p>}
       {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查供电和 4G 信号。</p>{again}</>}
       {outcome.kind === 'missing' && <p role="status">当前生效的配置里找不到这只探头（可能刚改过配置还没同步到盒子），请到“传感器采集配置”核对。</p>}

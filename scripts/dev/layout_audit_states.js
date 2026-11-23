@@ -335,7 +335,7 @@
     const out = []
     const region = await waitFor(() => document.querySelector('section[aria-label^="当场读一次"]'), 8000)
     if (!region) return [{ label: '当场读一次（没有出现）', n: 1 }]
-    const done = /探头有回应|探头没有回应|盒子不在线|还没收到盒子的回复|还没有应用最新的采集配置|被停用了/
+    const done = /探头有回应|探头没有回应|盒子没有回应|还没有应用最新的采集配置|被停用了/
     const settled = await waitFor(() => done.test(text(region)) && !/正在等回复|正在核对盒子配置/.test(text(region)), 9000)
     const kind = (text(region).match(done) || ['未出结果'])[0]
     out.push(settled ? audit('当场读一次：' + kind) : { label: '当场读一次（没有出结果）', n: 1, detail: text(region).slice(0, 200) })

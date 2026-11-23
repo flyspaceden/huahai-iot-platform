@@ -50,7 +50,7 @@ const pages = [
   // 现场接探头修复：二选一卡片、“查看为什么没数据”四种结果、“检查连接”两种提示、选串口提示与排查清单
   ['gateway/add-probe-resume', `${API}/gateway-local.html?p=add-probe&resume=1`, 'addProbeResume'],
   ['gateway/add-probe-resume-boxrow', `${API}/gateway-local.html?p=add-probe&resume=1&boxrow=1`, 'addProbeResume'],
-  ...['ok', 'silent', 'offline', 'boxsilent', 'unsynced'].map(d => [`gateway/add-probe-check-${d}`, `${API}/gateway-local.html?p=add-probe&check=1&diag=${d}`, 'addProbeCheck']),
+  ...['ok', 'silent', 'offline', 'unsynced'].map(d => [`gateway/add-probe-check-${d}`, `${API}/gateway-local.html?p=add-probe&check=1&diag=${d}`, 'addProbeCheck']),
   ...['empty', 'unsynced'].map(c => [`gateway/probe-check-${c}`, `${API}/gateway-local.html?p=probe-check&config=${c}`, 'probeNotice']),
   ['gateway/install-wizard-serial', `${API}/gateway-local.html?p=portal-gateway`, 'wizardSerial'],
   ['gateway/portal-gateway-classic', `${API}/gateway-local.html?p=portal-gateway&classic=1`, 'gateway'],

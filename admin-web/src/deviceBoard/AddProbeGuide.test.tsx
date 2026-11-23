@@ -432,8 +432,7 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     const region = await panel()
     await waitFor(() => expect(pondMutate).toHaveBeenCalled())
     await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
-    expect(await within(region).findByText('盒子不在线')).toBeInTheDocument()
-    expect(region).toHaveTextContent('多半是不在线')
+    expect(await within(region).findByText('盒子没有回应：可能不在线，或盒子当前没在处理检查请求')).toBeInTheDocument()
     first.unmount()
     // 配置还没同步到盒子：不发起试读
     pondMutate.mockReset()
@@ -476,15 +475,36 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     expect(pondMutate.mock.calls.filter(([path]) => String(path).endsWith('/diagnostic-reads'))).toHaveLength(1)
   })
 
-  it('盒子很久没报告运行状态：直接说“盒子不在线”，不发一次没人接的试读', async () => {
-    boxReplies({ status: 'OK' })
+  it('运行状态很久没报告、但探头数据照常上来：照样发起试读（不按运行状态判盒子不在线）', async () => {
+    boxReplies({ status: 'OK', raw_frame_hex: '0203' })
     const base = pondRead.getMockImplementation()!
-    pondRead.mockImplementation(async (path: string) => path.endsWith('/runtime-status') ? { app_version: '1', queue_pending: 0, clock_valid: true, reported_at: new Date(Date.now() - 3 * 3600000).toISOString(), channels: [] } : base(path))
-    render(<AddProbeGuide user={user} preset={checkPreset} />)
-    const region = await panel()
-    expect(await within(region).findByText('盒子不在线')).toBeInTheDocument()
-    expect(region).toHaveTextContent('已经 3 小时没有报告运行状态')
-    expect(pondMutate).not.toHaveBeenCalled()
+    pondRead.mockImplementation(async (path: string) => path.endsWith('/runtime-status') ? { app_version: '1.1.0', queue_pending: 0, clock_valid: true, reported_at: new Date(Date.now() - 3 * 86400000).toISOString(), channels: [] } : base(path))
+    const region = await openAndWait()
+    expect(pondMutate.mock.calls[0][0]).toBe('/gateways/gw-1/diagnostic-reads')
+    expect(await within(region).findByText('探头有回应')).toBeInTheDocument()
+    expect(region).not.toHaveTextContent('不在线')
+  })
+
+  it('没有任何数据、也没有运行状态：仍然发起试读并等满；服务端过期时说“盒子没有回应”+ 盒子排查清单', async () => {
+    boxReplies({ status: 'EXPIRED' })
+    const base = pondRead.getMockImplementation()!
+    pondRead.mockImplementation(async (path: string) => path.includes('/channel-telemetry') ? [] : path.endsWith('/runtime-status') ? { app_version: null, queue_pending: null, clock_valid: null, reported_at: null, channels: [] } : base(path))
+    const region = await openAndWait()
+    expect(pondMutate).toHaveBeenCalledTimes(1)
+    expect(await within(region).findByText('盒子没有回应：可能不在线，或盒子当前没在处理检查请求')).toBeInTheDocument()
+    const list = within(region).getByRole('list', { name: '盒子排查清单' })
+    expect(list).toHaveTextContent('电源灯')
+    expect(list).toHaveTextContent('网络灯')
+    expect(list).toHaveTextContent('断电重启')
+  })
+
+  it('服务端一直没给结论：轮询约 132 秒（等得到服务端 2 分钟的过期结论）后才停，给同样的说明', async () => {
+    boxReplies({ status: 'SENT' })
+    const region = await openAndWait()
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000) })
+    expect(within(region).queryByText(/盒子没有回应/)).not.toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000) })
+    expect(await within(region).findByText('盒子没有回应：可能不在线，或盒子当前没在处理检查请求')).toBeInTheDocument()
   })
 
   it('探头在采集配置里被停用：说清楚是停用了，不读', async () => {
