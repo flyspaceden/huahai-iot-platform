@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { FarmClient } from '../api/farm'
+import { FarmClient, FarmRequestError } from '../api/farm'
 import { possibleDuplicates, type Member } from './api'
 import PeopleWorkspace from './PeopleWorkspace'
 
@@ -61,6 +61,19 @@ it('停用一步完成并带版本号', async () => {
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已停用：张三'))
   const patch = calls.find(([path, method]) => method === 'PATCH' && path.endsWith('/members/m1'))
   expect(patch?.[2]).toMatchObject({ status: 'SUSPENDED', expected_version: 3 })
+})
+
+it('停用被服务端拒绝（最后一位超级管理员）：在页面上说明原因，不是无声失败', async () => {
+  mount([member({ role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true })])
+  const original = FarmClient.prototype.request
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async function (this: FarmClient, path: string, method = 'GET', body?: unknown) {
+    if (method === 'PATCH') throw new FarmRequestError('LAST_SUPER_ADMIN', '公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作', 409)
+    return (original as (...args: unknown[]) => Promise<unknown>).call(this, path, method, body)
+  })
+  const list = await screen.findByRole('region', { name: '公司成员' })
+  fireEvent.click(within(list).getByRole('button', { name: '停用' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作')
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
 
 it('同手机号、或同名但登录方式不同，提示可能是同一个人', () => {

@@ -70,6 +70,7 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
   async function act(work: () => Promise<unknown>, message: string) {
     setBusy(true)
     setFormError('')
+    setNotice('')
     try {
       await work()
       setEditing(null)
@@ -122,6 +123,8 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
       {error && <ErrorState title="没有读取成功" message={error} compact />}
       {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的成员。" compact />}
       {notice && <p className="board-notice" role="status">{notice}</p>}
+      {/* 行内操作（停用 / 启用）不在抽屉里：被服务端拒绝时（如最后一位超级管理员）在页面上说明原因 */}
+      {!editing && formError && <p className="board-error" role="alert">{formError}</p>}
 
       {org && canReview && requests.length > 0 && (
         <section className="board-panel" aria-label="加入申请">
