@@ -305,6 +305,9 @@
       if (await waitFor(() => find('下一步：确认收到数据'), 5000)) {
         await click('下一步：确认收到数据', document, 2500)
         out.push(audit('确认收到数据'))
+        // 等数据的探头旁“当场读一次”（样张配置待同步：给出“还没有应用最新的采集配置”）
+        const read = await waitFor(() => [...document.querySelectorAll('button')].find(b => visibleEl(b) && /^当场读一次：/.test(b.getAttribute('aria-label') || '')), 4000)
+        if (read) { read.click(); await waitFor(() => document.querySelector('.install-data__item section[aria-label^="当场读一次"]'), 4000); await sleep(400); out.push(audit('确认收到数据：探头行“当场读一次”')) }
         if (await waitFor(() => find('完成'), 4000)) { await click('完成', document, 500); out.push(audit('完成')) }
       }
     }
@@ -320,7 +323,9 @@
     out.push(card ? audit('二选一：继续上次 / 加一只新探头') : { label: '二选一卡片（没有出现）', n: 1 })
     if (card) {
       const fresh = [...card.querySelectorAll('button')].find(b => /^加一只新探头/.test(text(b)))
-      if (fresh) { fresh.click(); await waitFor(() => selectByLabel('盒子'), 5000); await sleep(600); out.push(scopeAligned('加一只新探头：第 1 步已预填')) }
+      const boxKnown = /直接给/.test(text(fresh || document.body))
+      if (fresh && boxKnown) { fresh.click(); await waitFor(() => document.querySelector('[aria-label="当前盒子"]'), 6000); await sleep(1500); out.push(audit('加一只新探头：盒子已知，直接到加探头（写明当前盒子）')) }
+      else if (fresh) { fresh.click(); await waitFor(() => selectByLabel('盒子'), 5000); await sleep(600); out.push(scopeAligned('加一只新探头：第 1 步已预填')) }
     }
     await shell(out)
     return out
@@ -330,8 +335,9 @@
     const out = []
     const region = await waitFor(() => document.querySelector('section[aria-label^="当场读一次"]'), 8000)
     if (!region) return [{ label: '当场读一次（没有出现）', n: 1 }]
-    const settled = await waitFor(() => /探头有回应|探头没有回应|盒子没有回复|还没收到盒子的回复|还没有应用最新的采集配置/.test(text(region)) && !/正在等回复|正在核对盒子配置/.test(text(region)), 9000)
-    const kind = (text(region).match(/探头有回应|探头没有回应|盒子没有回复|还没收到盒子的回复|还没有应用最新的采集配置/) || ['未出结果'])[0]
+    const done = /探头有回应|探头没有回应|盒子不在线|还没收到盒子的回复|还没有应用最新的采集配置|被停用了/
+    const settled = await waitFor(() => done.test(text(region)) && !/正在等回复|正在核对盒子配置/.test(text(region)), 9000)
+    const kind = (text(region).match(done) || ['未出结果'])[0]
     out.push(settled ? audit('当场读一次：' + kind) : { label: '当场读一次（没有出结果）', n: 1, detail: text(region).slice(0, 200) })
     const raw = region.querySelector('details')
     if (raw) { raw.open = true; await sleep(200); out.push(audit('当场读一次：展开原始报文')); raw.open = false }
