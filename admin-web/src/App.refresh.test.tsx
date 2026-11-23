@@ -340,6 +340,20 @@ describe('API 快照刷新', () => {
     } finally { options.mockRestore() }
   })
 
+  it('已在“加探头”时再点菜单里的“加探头”：重新进入引导（有上次的进度时会先问），不是原地不动', async () => {
+    window.history.replaceState(null, '', '/?workspace=add-probe')
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.restoreSession.mockResolvedValue({ ...createOnlyUser, displayName: '加探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } })
+    try {
+      render(<App />)
+      expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
+      await waitFor(() => expect(options).toHaveBeenCalledTimes(1))
+      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: '加探头' }))
+      await waitFor(() => expect(options).toHaveBeenCalledTimes(2))
+      expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
+    } finally { options.mockRestore() }
+  })
+
   it('有权大屏登录保留原基地深链，仍由bootstrap正常读取', async () => {
     const path = '/screens/base/linked-base?unit_id=linked-pond'
     window.history.replaceState(null, '', path)
