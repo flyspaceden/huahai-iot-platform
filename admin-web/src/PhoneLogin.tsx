@@ -2,12 +2,12 @@
 // 仍保留“确认本人邀请”的开通步骤（服务端要求时才出现）。
 import { useState } from 'react'
 import { phoneErrorMessage } from './phoneErrors'
-import { request } from './api/http'
+import { adoptLoginUser, request, type ApiUser } from './api/http'
 import { sessionCoordinator } from './api/sessionCoordinator'
 import type { AuthenticatedUser } from './types'
 import { Button, TextField } from './design'
 
-type Result = { status: string; user?: { user_id?: string; display_name: string; roles: string[] }; challenge_id?: string; invitations?: Array<{ invitation_id: string; status: string; accepted: boolean }> }
+type Result = { status: string; user?: ApiUser; challenge_id?: string; invitations?: Array<{ invitation_id: string; status: string; accepted: boolean }> }
 
 /** 服务端仍要求身份验证器（开关打开的环境）：短信页不再提供该步骤，请改用账号密码登录。 */
 const NEEDS_PASSWORD = '暂时不能用短信登录这个账号，请改用账号密码登录。'
@@ -27,7 +27,8 @@ export default function PhoneLogin({ onDone, onPassword }: { onDone: (u: Authent
       r = await request<Result>('/auth/phone-onboarding/complete', { method: 'POST', body: '{}' })
       if (!['AUTHENTICATED', 'MFA_REQUIRED'].includes(r.status)) throw new Error('AUTH_RESPONSE_INVALID')
     }
-    if (r.status === 'AUTHENTICATED' && r.user) { onDone({ ...(r.user.user_id ? { userId: r.user.user_id } : {}), displayName: r.user.display_name, roles: r.user.roles }); return }
+    // 与账号密码登录同一转换：带上功能权限与农事开关（公司超级管理员的影子账号是 VIEWER，进不进后台看功能权限）
+    if (r.status === 'AUTHENTICATED' && r.user) { onDone(adoptLoginUser(r.user)); return }
     if (r.status === 'MFA_REQUIRED') { setPhase('sms'); setCode(''); setError(NEEDS_PASSWORD); return }
     setPhase('onboarding'); setStatus(r); setCode('')
   }

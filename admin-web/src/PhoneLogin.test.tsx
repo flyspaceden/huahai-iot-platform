@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import PhoneLogin from './PhoneLogin'
 const http=vi.hoisted(()=>({request:vi.fn()}))
-vi.mock('./api/http',()=>http)
+vi.mock('./api/http',async(original)=>({...(await original<typeof import('./api/http')>()),request:http.request}))
 beforeEach(()=>{http.request.mockReset()})
 it('keeps onboarding out of the business session and requires explicit invitation acceptance',async()=>{http.request.mockResolvedValueOnce({challenge_id:'c'}).mockResolvedValueOnce({status:'ONBOARDING_REQUIRED',invitations:[{invitation_id:'i',status:'DRAFT',accepted:false}]}).mockResolvedValueOnce({status:'ONBOARDING_REQUIRED'});const done=vi.fn();render(<PhoneLogin onDone={done} onPassword={vi.fn()}/>);fireEvent.change(screen.getByLabelText('手机号（中国大陆 +86）'),{target:{value:'13800000000'}});fireEvent.click(screen.getByText('获取短信验证码'));await screen.findByRole('status');fireEvent.change(screen.getByLabelText('短信验证码'),{target:{value:'123456'}});fireEvent.click(screen.getByText('验证并进入'));await screen.findByText('确认本人邀请');expect(done).not.toHaveBeenCalled();await act(async()=>{fireEvent.click(screen.getByText('确认本人邀请'))});expect(http.request).toHaveBeenLastCalledWith('/auth/phone-invitations/i/accept',{method:'POST',body:'{}'});expect(done).not.toHaveBeenCalled()})
 it('does not claim success when provider is unavailable',async()=>{http.request.mockRejectedValue(new Error('SMS_UNAVAILABLE'));render(<PhoneLogin onDone={vi.fn()} onPassword={vi.fn()}/>);fireEvent.change(screen.getByLabelText('手机号（中国大陆 +86）'),{target:{value:'13800000000'}});fireEvent.click(screen.getByText('获取短信验证码'));expect(await screen.findByRole('alert')).toHaveTextContent('短信服务暂不可用');expect(screen.getByRole('button',{name:'验证并进入'})).toBeDisabled()})
@@ -55,4 +55,16 @@ it('开通中不出现绑定验证器', async () => {
  expect(await screen.findByText('开通完成，进入')).toBeVisible()
  expect(document.body.textContent).not.toMatch(/验证器|恢复码/)
  expect(screen.queryByRole('button',{name:'开始绑定'})).not.toBeInTheDocument()
+})
+
+it('短信登录成功：带上服务端返回的功能权限与农事开关（公司超级管理员影子账号是 VIEWER，进后台靠功能权限判定）', async () => {
+ const functionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'surface.screen.access'], route_permissions: [], is_company_permission_owner: true }
+ http.request.mockResolvedValueOnce({ challenge_id: 'c' })
+  .mockResolvedValueOnce({ status: 'AUTHENTICATED', user: { user_id: 'shadow', display_name: '张验收', roles: ['VIEWER'], farm_enabled: true, function_access: functionAccess } })
+ const done=vi.fn();render(<PhoneLogin onDone={done} onPassword={vi.fn()}/>)
+ fireEvent.change(screen.getByLabelText('手机号（中国大陆 +86）'),{target:{value:'13800000000'}})
+ fireEvent.click(screen.getByText('获取短信验证码'));await screen.findByRole('status')
+ fireEvent.change(screen.getByLabelText('短信验证码'),{target:{value:'123456'}})
+ await act(async()=>{fireEvent.click(screen.getByText('验证并进入'))})
+ expect(done).toHaveBeenCalledWith({userId:'shadow',displayName:'张验收',roles:['VIEWER'],farmEnabled:true,functionAccess})
 })

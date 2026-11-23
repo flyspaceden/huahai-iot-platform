@@ -302,9 +302,11 @@ export function mapIngressMessage(row: Row): IngressMessage {
   return { id: text(row.message_id), stationId: identifier(row.station_id), stationCode: text(row.station_code, row.scope_binding === 'UNBOUND' ? '未绑定' : '未知范围'), gateway: text(row.gateway_code, text(row.node_id)), receivedAt: text(row.received_at), outcome: ({ PROCESSED: '已接收', RECEIVED: '处理中', PROCESSING: '处理中', RETRY: '需重试', REJECTED: '已拒绝', DEAD: '已拒绝' }[text(row.status)] ?? '处理中') as IngressMessage['outcome'], reasonCode: text(row.error_code, text(row.status)), source: source(row.source_type) }
 }
 
-type ApiUser = { user_id?: string; farm_enabled?: boolean; display_name: string; roles: string[]; function_access?: FunctionAccess }
+export type ApiUser = { user_id?: string; farm_enabled?: boolean; display_name: string; roles: string[]; function_access?: FunctionAccess }
 type LoginResult = { status: string; csrf_token?: string; user?: ApiUser }
 const userView = (user: ApiUser) => { functionAccess = user.function_access; return { ...(user.user_id ? { userId: user.user_id } : {}), ...(typeof user.farm_enabled === 'boolean' ? { farmEnabled: user.farm_enabled } : {}), displayName: user.display_name, roles: user.roles, ...(user.function_access ? { functionAccess: user.function_access } : {}) } }
+/** 登录接口（含短信登录）返回的账号：记下功能权限供页面与请求判定，并转成页面用的账号对象。 */
+export const adoptLoginUser = (user: ApiUser) => userView(user)
 
 export const httpAdapter: AdminAdapter = {
   mode: 'api',
