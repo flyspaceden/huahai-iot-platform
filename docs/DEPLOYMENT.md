@@ -546,6 +546,39 @@ retry/dead/lost-lease、latest API 保留来源/时间来源、五个端口仍�
 - 发送行 `reason_code='DISPATCH_BUSY'` 是否长期存在、`DISPATCH_BUSY_GAVE_UP` 是否出现。
 - 开启服务号后：发送行里服务号是“已发送”还是“未绑定服务号”。
 
+## 10.6 设备中心探头按自己的数据算状态（2026-11-23）
+
+修复：设备中心（`GET …/device-board`）里每只探头的“最后数据时间 / 数据状态”原来借用所在盒子的最后数据时间，
+盒子上别的探头有数据时，一只从没出过数的探头（如气象站）也显示“正常”。改后探头只认**它当前所在盒子 + 配置里的设备编号**
+上的数据（读数里冻结了别的实物探头编号的不算），从没数据 → “从未收到数据”；探头不再回退到盒子的心跳时间。盒子行不变。
+上线后设备中心“从未收到数据 / 数据延迟 / 离线”的计数会变多，属预期。
+
+- `sql/baseline/next/009_farm_device_probe_last_data.sql`：新建只读函数 `farm.device_probe_last_data(uuid[])`
+  （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，按 `farm.company()` 限定本公司）。
+  不改表、不动数据，可重复执行，不取表锁。
+
+**顺序：009 → 切代码。** 新代码启动核对缺 `farm.device_probe_last_data(uuid[])` 即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`，
+API 与全部 farm worker 都核对）；现行 release 与 009 兼容，迁移可先于切代码执行。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+  -f sql/baseline/next/009_farm_device_probe_last_data.sql
+```
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT r.rolname, p.prosecdef,
+       has_function_privilege('huahai_farm_runtime', p.oid, 'EXECUTE') AS runtime_exec,
+       has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec
+FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
+-- 期望 huahai_farm_iot_read_owner, t, t, f
+```
+
+回退：先把 API 与 worker 切回不依赖 009 的 release，再执行
+`sql/baseline/next/rollback/009_farm_device_probe_last_data_down.sql`（只删这个函数）。只回退代码时不需要回退数据库。
+
 ## 11. 备份
 
 ```bash

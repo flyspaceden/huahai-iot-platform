@@ -212,6 +212,40 @@ def _probe_address(row):
     }
 
 
+def _probe_last_data(tx, sensors):
+    """{(gateway_id, technical_asset_id): [(physical_asset_id | None, last_observed_at)]}：
+    各探头当前所在盒子上的最后数据时间，一条查询取齐（只查装了探头的盒子）。
+    数据按“盒子 + 配置里的设备编号”分组，并带读数里冻结的实物探头编号。"""
+    gateway_ids = sorted({
+        str((row.get("current_installation") or {}).get("gateway_id"))
+        for row in sensors if (row.get("current_installation") or {}).get("gateway_id")
+    })
+    if not gateway_ids:
+        return {}
+    result = {}
+    for r in tx.all("SELECT * FROM farm.device_probe_last_data(%s::uuid[])", (gateway_ids,)):
+        key = (str(r["gateway_id"]), str(r["technical_asset_id"]))
+        physical = str(r["physical_asset_id"]) if r.get("physical_asset_id") else None
+        result.setdefault(key, []).append((physical, r["last_observed_at"]))
+    return result
+
+
+def _probe_last(row, probe_last):
+    """这只探头自己的最后数据时间：必须是它当前所在盒子 + 当前技术编号上的数据；
+    读数里带了实物编号时还要是这只探头。
+    没有任何数据为 None（不回退到盒子的心跳 / 最后数据时间：盒子在线不代表这只探头有数）。"""
+    installation = row.get("current_installation") or {}
+    gateway, technical = installation.get("gateway_id"), installation.get("technical_asset_id")
+    if not gateway or not technical:
+        return None
+    physical = str(row["equipment_id"])
+    times = [
+        at for owner, at in probe_last.get((str(gateway), str(technical)), [])
+        if at is not None and (owner is None or owner == physical)
+    ]
+    return max(times, default=None)
+
+
 def devices(tx, *, now=None, unit_id=None):
     company_wide = _company_wide(tx)
     now = now or datetime.now(UTC)
@@ -230,11 +264,13 @@ def devices(tx, *, now=None, unit_id=None):
             return str((row.get("current_deployment") or {}).get("unit_id")) == str(unit_id)
 
         gateways, sensors = [g for g in gateways if here(g)], [x for x in sensors if here(x)]
-    ids = list({row["gateway_id"] for row in gateways + sensors})
+    ids = list({row["gateway_id"] for row in gateways})  # 盒子行用盒子的最后数据时间；探头另算
     last = {
         str(r["gateway_id"]): r
         for r in (tx.all("SELECT * FROM farm.device_last_data(%s::uuid[])", (ids,)) if ids else [])
     }
+    # 探头按自己的通道算（盒子上其他探头有数、盒子在线都不算这只探头有数）
+    probe_last = _probe_last_data(tx, sensors)
     orders = {
         str(r["device_id"]): r["n"]
         for r in tx.all(
@@ -250,8 +286,11 @@ def devices(tx, *, now=None, unit_id=None):
     for row in gateways + sensors:
         deployment = row.get("current_deployment") or {}
         installed = bool(deployment) if row["kind"] == "GATEWAY" else bool(row.get("current_installation") and deployment)
-        seen = last.get(str(row["gateway_id"]), {})
-        last_data = seen.get("last_observed_at") or seen.get("last_seen_at")
+        if row["kind"] == "GATEWAY":
+            seen = last.get(str(row["gateway_id"]), {})
+            last_data = seen.get("last_observed_at") or seen.get("last_seen_at")
+        else:
+            last_data = _probe_last(row, probe_last)
         status = _data_status(installed, last_data, now)
         items.append({
             "kind": row["kind"],

@@ -384,3 +384,67 @@ def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_membe
     assert all(p["gateway_id"] != source for i in shown.values() for p in i["pending_changes"])
     only_here = {str(i["device_id"]): i for i in c.run(lambda tx: device_board.devices(tx, unit_id=ua), peer)["items"]}
     assert only_here[sensor]["config_pending"] is True
+
+
+def _stored(c, gateway, channel, asset, observed, provenance=None):
+    """直接写一条已入库读数（触发器同步到 iot.channel_public_latest）。"""
+    import hashlib
+
+    from psycopg.types.json import Jsonb
+
+    event = str(uuid4())
+    frozen = {
+        "gateway_id": gateway, "station_id": c.s.ids["a"], "node_id": "col-" + gateway,
+        "config_epoch": 1, "config_revision": 1, "binding_revision": 1, "asset_id": asset,
+        "point_id": str(uuid4()), "channel_id": channel, "metric_code": 41206, "unit": "mg/L", "value": 5.2,
+        "quality": "SUSPECT", "calibration_state": "UNVERIFIED", "control_eligible": False,
+        "source_type": "TEST_GENERATOR", "data_truth": "TEST_ONLY", "interval_seconds": 30,
+    }
+    if provenance is not None:
+        frozen["collection_provenance"] = provenance
+    at = int(observed.timestamp() * 1000)
+    c.sql(
+        "INSERT INTO iot.channel_ingest(event_id,gateway_id,station_id,message_id,payload_hash,"
+        "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state,stored_at) "
+        "VALUES(%s,%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED',now())",
+        (event, gateway, c.s.ids["a"], event, "a" * 64, Jsonb(frozen),
+         hashlib.sha256((gateway + channel).encode()).hexdigest(), at, at),
+    )
+
+
+def test_probe_status_uses_its_own_channels_not_the_box(collection_scene):
+    """线上点测：同盒其他探头有新数据、盒子心跳很新，这只探头自己从没数据 → “从未收到数据”；
+    只认它当前所在盒子 + 当前技术编号上的数据，读数里冻结了别的实物探头编号的不算。盒子行不变。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway)
+    sensor = str(c.register()["physical_asset_id"])
+    technical = c.payloads[gateway]["config"]["devices"][0]["asset_id"]
+    now = datetime.now(UTC)
+    c.sql("UPDATE iot.gateways SET last_seen_at=%s WHERE gateway_id=%s", (now, gateway))
+    _stored(c, gateway, "sibling-do", "weather-or-other-" + gateway, now - timedelta(minutes=1))
+    _stored(c, gateway, "stale-owner-do", technical, now - timedelta(minutes=1),
+            {"physical_asset_id": str(uuid4()), "resolution_state": "RESOLVED"})
+    _stored(c, c.gateways[1], "other-box-do", technical, now - timedelta(minutes=1))
+    result = board(c, now=now)
+    probe, box = row(result, sensor), row(result, gateway)
+    assert box["data_status"] == "NORMAL"
+    assert probe["data_status"] == "NO_DATA" and probe["last_data_at"] is None
+    assert result["summary"]["NO_DATA"] >= 1
+
+    # 计划归属里带的是这只探头（config_target）：算；数据 2 小时前 → 数据延迟
+    _stored(c, gateway, "own-do", technical, now - timedelta(hours=2),
+            {"config_target": {"physical_asset_id": sensor, "technical_asset_id": technical}})
+    assert row(board(c, now=now), sensor)["data_status"] == "DELAYED"
+    # 没带实物编号的读数按盒子 + 技术编号认，取最新
+    _stored(c, gateway, "own-temp", technical, now - timedelta(minutes=3))
+    probe = row(board(c, now=now), sensor)
+    assert probe["data_status"] == "NORMAL"
+    last = probe["last_data_at"]
+    last = datetime.fromisoformat(last) if isinstance(last, str) else last
+    assert abs(last - (now - timedelta(minutes=3))) < timedelta(seconds=1)
+    assert row(board(c, now=now + timedelta(hours=7)), sensor)["data_status"] == "OFFLINE"
+    # 按塘成员视图同样按探头自己的数据算
+    peer = _scope_peer_to(c, c.s.ids["ua"])
+    shown = c.run(lambda tx: device_board.devices(tx, now=now), peer)
+    assert row(shown, sensor)["data_status"] == "NORMAL"
