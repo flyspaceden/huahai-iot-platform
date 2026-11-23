@@ -62,7 +62,10 @@ def _load_connection_material() -> tuple[str, str, dict[str, str]]:
     return dsn, password, keys_value
 
 
-def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provider_from_environment=True):
+def build_farm_runtime(
+    repository, *, admin_database_dsn: str, load_alert_provider_from_environment=True,
+    require_mfa: bool = True,
+):
     """后台会话RPC与受限农事连接分开，并坚持同库。"""
     from huahai_iot_farm.runtime import build_farm_service
 
@@ -88,7 +91,7 @@ def build_farm_runtime(repository, *, admin_database_dsn: str, load_alert_provid
         "FROM unnest(%s::text[]) AS required(name)", (permission_functions,),
     ) is not True:
         raise RuntimeError("FARM_FUNCTION_PERMISSION_CONTRACT_REQUIRED")
-    return farm, FunctionPermissionService(repository)
+    return farm, FunctionPermissionService(repository, require_mfa=require_mfa)
 
 
 def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -> None:
@@ -254,15 +257,18 @@ def create_production_admin_app() -> FastAPI:
         if not socket_path.startswith("/"):
             raise RuntimeError("GATEWAY_DELIVERY_SOCKET_REQUIRED")
         delivery_client = GatewayDeliveryClient(socket_path)
-    farm_service, function_permission_service = build_farm_runtime(repository, admin_database_dsn=dsn)
+    settings = AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled,
+                             sensor_config_enabled=sensor_enabled,
+                             sensor_diagnostic_enabled=diagnostic_enabled,
+                             sensor_address_enabled=address_enabled,
+                             screens_enabled=screens_enabled,
+                             disease_demo_enabled=disease_demo_enabled)
+    farm_service, function_permission_service = build_farm_runtime(
+        repository, admin_database_dsn=dsn, require_mfa=settings.require_login_mfa
+    )
     app = create_admin_app(
         repository=repository,
-        settings=AdminSettings(require_login_mfa=False, gateway_onboarding_enabled=onboarding_enabled,
-                               sensor_config_enabled=sensor_enabled,
-                               sensor_diagnostic_enabled=diagnostic_enabled,
-                               sensor_address_enabled=address_enabled,
-                               screens_enabled=screens_enabled,
-                               disease_demo_enabled=disease_demo_enabled),
+        settings=settings,
         sensor_extraction_provider=build_vision_provider_from_env(),
         phone_service=phone_service,
         gateway_delivery_client=delivery_client,

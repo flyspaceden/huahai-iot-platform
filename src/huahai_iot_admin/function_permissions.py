@@ -1004,8 +1004,10 @@ class PostgresFunctionPermissionStore:
 
 
 class FunctionPermissionService:
-    def __init__(self, repository, store=None, clock=None):
+    def __init__(self, repository, store=None, clock=None, *, require_mfa: bool = True):
         self.repository = repository
+        # 身份验证器开关：False 时不再要求人员已登记验证器（会话等级检查不在此处）。
+        self.require_mfa = require_mfa
         self.store = store or (
             PostgresFunctionPermissionStore(repository)
             if hasattr(repository, "_protected_rpc")
@@ -1050,6 +1052,9 @@ class FunctionPermissionService:
             _failure(404, "RESOURCE_NOT_FOUND", "人员不存在或当前不可访问。")
         return effective_user(user, self.clock())
 
+    def _mfa_ok(self, user):
+        return not self.require_mfa or user.mfa_enabled
+
     @staticmethod
     def _scope(user, organization_id, *, read_only=False):
         if SystemRole.PLATFORM_SUPER_ADMIN in user.roles or organization_id in user.organization_scopes:
@@ -1060,7 +1065,7 @@ class FunctionPermissionService:
 
     def _manager(self, actor_id, organization_id):
         actor = self._user(actor_id)
-        if actor.status is not UserStatus.ACTIVE or not actor.mfa_enabled:
+        if actor.status is not UserStatus.ACTIVE or not self._mfa_ok(actor):
             _failure(403, "ROLE_FORBIDDEN", "仅具备MFA的有效负责人可管理功能权限。")
         if SystemRole.PLATFORM_SUPER_ADMIN in actor.roles:
             return actor
@@ -1122,7 +1127,7 @@ class FunctionPermissionService:
             bool(state.get("is_company_permission_owner"))
             and user.status is UserStatus.ACTIVE
             and org in user.organization_scopes
-            and user.mfa_enabled
+            and self._mfa_ok(user)
         )
         if not owner and SystemRole.PLATFORM_SUPER_ADMIN not in user.roles:
             allowed.difference_update(
@@ -1346,7 +1351,7 @@ class FunctionPermissionService:
             target.status is not UserStatus.ACTIVE or organization_id not in target.organization_scopes
         ):
             _failure(422, "OWNER_TARGET_NOT_ELIGIBLE", "接任人员须为当前公司的有效人员。")
-        if state == "ACTIVE" and not target.mfa_enabled:
+        if state == "ACTIVE" and not self._mfa_ok(target):
             _failure(409, "MFA_ENROLLMENT_REQUIRED", "请先完成该人员MFA安全登记，再指定最高负责人。")
         if state == "ACTIVE":
             settings = self.store.read(target_user_id, organization_id, actor_id=actor_id)
@@ -1373,7 +1378,7 @@ class FunctionPermissionService:
             user = self._user(identifier)
             return (
                 user.status is UserStatus.ACTIVE
-                and user.mfa_enabled
+                and self._mfa_ok(user)
                 and organization_id in user.organization_scopes
             )
 
@@ -1395,7 +1400,7 @@ class FunctionPermissionService:
         user = self._user(user_id)
         return (
             user.status is UserStatus.ACTIVE
-            and user.mfa_enabled
+            and self._mfa_ok(user)
             and organization_id in user.organization_scopes
             and self.store.is_company_owner(user_id, organization_id)
         )

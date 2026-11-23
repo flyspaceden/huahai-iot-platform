@@ -200,6 +200,11 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
             "farm.pond_map_transition(uuid,uuid,text,jsonb)"} <= set(functions)
 
 
+def test_builder_passes_mfa_policy_to_function_permissions(runtime):
+    assert build(runtime)[1].require_mfa is True
+    assert build(runtime, require_mfa=False)[1].require_mfa is False
+
+
 def test_worker_service_uses_same_guards_without_admin_login_material(runtime):
     from huahai_iot_farm.runtime import build_farm_service
 
@@ -425,7 +430,16 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     monkeypatch.setattr(vision_provider, "build_vision_provider_from_env", lambda: None)
     monkeypatch.setattr(phone_runtime, "load_phone_runtime", lambda **_kwargs: None)
     monkeypatch.setattr(alert_notifications, "build_from_environment", lambda: None)
+    built, original = {}, production.build_farm_runtime
+
+    def capture(*args, **kwargs):
+        built["result"] = original(*args, **kwargs)
+        return built["result"]
+
+    monkeypatch.setattr(production, "build_farm_runtime", capture)
     app = production.create_production_admin_app()
+    # 生产登录不要求验证器，功能权限同一开关。
+    assert built["result"][1].require_mfa is False
     paths = app.openapi()["paths"]
     assert "/api/iot/admin/v1/screen-overview/pond-alerts" in paths
     assert "/api/iot/farm/v1/organizations/{organization_id}/bootstrap" in paths
