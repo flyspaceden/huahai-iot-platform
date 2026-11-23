@@ -6,12 +6,11 @@ import type { Gateway, ProtocolMetric } from './types'
 import type { SensorTemplate } from './SensorConfigurationWorkspace'
 import type { Connection } from './sensorOnboardingTask'
 import { Button, TextField } from './design'
+import { configReadiness, previewDiagnostic, readDiagnosticConfig, runDiagnosticRead, type DiagnosticBlock, type DiagnosticState } from './sensorDiagnosticRead'
 
-type Block = { block_id: string; function: number; start: number; count: number }
-type Diagnostic = { request_id: string; status: string; raw_frame_hex: string | null; error_code: string | null; observed_at_ms: number | null }
-type Config = { desired_revision: number; reported_revision: number | null; payload: string | null }
+type Block = DiagnosticBlock
+type Diagnostic = DiagnosticState
 export type ProbeSelection = { raw: string; requestId: string; observedAtMs: number | null; gatewayId: string; busId: string; address: number }
-type Preview = { values: Record<string, number> }
 
 export default function SensorReadProbe({ block, gateways, candidate, metrics = [], disabledReason, onFrame, connection }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; disabledReason?: string; onFrame?: (probe: ProbeSelection) => void | Promise<void>; connection?: Connection }) {
   const pondApi=useInstallationApi()
@@ -42,53 +41,34 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
   async function start() {
     if (disabledReason) return
     const current = ++generation.current
+    const live = () => generation.current === current
     setError(''); setResult(null); setPreview(null); setPreviewError(''); setElapsed(0); setBusy(true); setStatus('核对盒子配置…')
     try {
-      const config = await pondApi.read<Config>(`/gateways/${encodeURIComponent(gatewayId)}/configuration`)
-      if (generation.current !== current) return
-      if (config.desired_revision < 1 || config.reported_revision !== config.desired_revision || !config.payload) {
-        throw new Error('盒子尚未应用当前采样配置。请先检查配置同步状态。')
-      }
-      const body = JSON.parse(config.payload) as { buses?: Array<{ bus_id?: string }> }
-      const busId = connection ? body.buses?.find(b => b.bus_id === connection.busId)?.bus_id : body.buses?.[0]?.bus_id
+      const config = await readDiagnosticConfig(pondApi, gatewayId)
+      if (!live()) return
+      const readiness = configReadiness(config)
+      if (readiness.kind !== 'ready') throw new Error('盒子尚未应用当前采样配置。请先检查配置同步状态。')
+      const busId = connection ? readiness.buses.find(id => id === connection.busId) : readiness.buses[0]
       if (!busId) throw new Error('未找到已配置的 RS485 总线。')
       setBusId(busId)
-      const requested = await pondApi.mutate<Diagnostic>(
-        `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads`, 'POST',
-        { request_id: crypto.randomUUID(), bus_id: busId, address, function: block.function, start: block.start, count: block.count },
-      )
-      if (generation.current !== current) return
-      setStatus('已提交试读，等待盒子回复…')
-      for (let attempt = 0; attempt < 48; attempt++) {
-        if (generation.current !== current) return
-        await new Promise(resolve => window.setTimeout(resolve, 2000))
-        if (generation.current !== current) return
-        const state = await pondApi.read<Diagnostic>(
-          `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads/${encodeURIComponent(requested.request_id)}`,
-        )
-        if (generation.current !== current) return
-        if (['OK', 'FAILED', 'EXPIRED'].includes(state.status)) {
-          setResult(state)
-          setStatus(state.status === 'OK' ? '探头有回复，请核对读数。' : state.status === 'EXPIRED' ? '盒子未回报试读结果，请核对在线状态。' : state.error_code === 'SENSOR_RESPONSE_TIMEOUT' ? '探头没有回复，请核对供电、接线和实际地址。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
-          if (state.status === 'OK') {
-            try {
-              const decoded = await pondApi.mutate<Preview>(
-                `/gateways/${encodeURIComponent(gatewayId)}/diagnostic-reads/${encodeURIComponent(requested.request_id)}/preview`,
-                'POST', { block_id: block.block_id, candidate },
-              )
-              if (generation.current === current) setPreview(decoded.values)
-            } catch {
-              if (generation.current === current) setPreviewError('试读成功，当前候选规则尚不能解码；请核对地址、指标和倍率。')
-            }
-          }
-          return
+      const run = await runDiagnosticRead(pondApi, gatewayId, { busId, address, block }, { current: live, onSubmitted: () => setStatus('已提交试读，等待盒子回复…') })
+      if (run.kind === 'stale') return
+      if (run.kind === 'waiting') { setStatus('仍未收到结果。请稍后刷新设备状态，再重新发起一次试读。'); return }
+      const state = run.state
+      setResult(state)
+      setStatus(state.status === 'OK' ? '探头有回复，请核对读数。' : state.status === 'EXPIRED' ? '盒子未回报试读结果，请核对在线状态。' : state.error_code === 'SENSOR_RESPONSE_TIMEOUT' ? '探头没有回复，请核对供电、接线和实际地址。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
+      if (state.status === 'OK') {
+        try {
+          const values = await previewDiagnostic(pondApi, gatewayId, state.request_id, block.block_id, candidate)
+          if (live()) setPreview(values)
+        } catch {
+          if (live()) setPreviewError('试读成功，当前候选规则尚不能解码；请核对地址、指标和倍率。')
         }
       }
-      setStatus('仍未收到结果。请稍后刷新设备状态，再重新发起一次试读。')
     } catch (reason) {
-      if (generation.current === current) setError(uiError(reason, '试读请求未完成，请核对盒子状态。'))
+      if (live()) setError(uiError(reason, '试读请求未完成，请核对盒子状态。'))
     } finally {
-      if (generation.current === current) setBusy(false)
+      if (live()) setBusy(false)
     }
   }
 
