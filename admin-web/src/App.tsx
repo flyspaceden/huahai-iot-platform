@@ -22,7 +22,7 @@ import AdminTopbar from './AdminTopbar'
 import { accessibleCompanyIds, companyPages, isPlatformAdmin, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames, useCurrentCompanyId } from './companyContext'
 import { resetTopbarContext } from './AdminTopbar'
 import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, resetPondProbe, stationScopedPages, stationWithPonds, type PondProbeOperation } from './stationScope'
-import { clearProbeProgress } from './deviceBoard/addProbeProgress'
+import { GUIDE_QUERY_KEYS, clearProbeProgress } from './deviceBoard/addProbeProgress'
 import { cellSearchText } from './formValues'
 import DemoCapabilities from './DemoCapabilities'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
@@ -605,7 +605,13 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
   // 已在“加探头”时再点菜单里的“加探头”：重新进入（有上次的进度就先问继续还是加一只新探头），不是原地不动
   const [probeEntry, setProbeEntry] = useState(0)
   const selectPage = (next: AdminPage) => {
-    if (next === 'add-probe' && page === 'add-probe') setProbeEntry(value => value + 1)
+    if (next === 'add-probe') {
+      // 从菜单进“加探头”不带盒子：去掉引导专用参数（带进来的盒子、看原因的探头），不会按残留参数直接进去或再发一次试读
+      const q = new URLSearchParams(window.location.search)
+      for (const key of GUIDE_QUERY_KEYS) q.delete(key)
+      window.history.replaceState(window.history.state, '', window.location.pathname + (q.size ? '?' + q : '') + window.location.hash)
+      if (page === 'add-probe') setProbeEntry(value => value + 1)
+    }
     const href = adminPageHref(next, stationId, new URLSearchParams(window.location.search).get('unit_id') ?? undefined)
     if (['gateway-onboarding', 'sensor-templates'].includes(next) && adminApi.mode === 'api') {
       window.location.assign(href)

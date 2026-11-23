@@ -354,6 +354,23 @@ describe('API 快照刷新', () => {
     } finally { options.mockRestore() }
   })
 
+  it('从“查看为什么没数据”（地址栏带盒子与探头）再点菜单“加探头”：去掉这些参数，按菜单进入，不再发一次试读', async () => {
+    window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u-1&gateway_id=g-1&check=1&sensor_bus=rs485-1&sensor_address=2')
+    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    adminApi.restoreSession.mockResolvedValue({ ...createOnlyUser, displayName: '加探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } })
+    try {
+      render(<App />)
+      await waitFor(() => expect(options).toHaveBeenCalled())
+      fireEvent.click(within(await screen.findByRole('navigation')).getByRole('button', { name: '加探头' }))
+      await waitFor(() => expect(options.mock.calls.length).toBeGreaterThanOrEqual(2))
+      const q = new URLSearchParams(window.location.search)
+      expect(['gateway_id', 'check', 'sensor_bus', 'sensor_address'].filter(key => q.has(key))).toEqual([])
+      expect(q.get('workspace')).toBe('add-probe')
+      expect(adminApi.mutate).not.toHaveBeenCalled()
+      expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
+    } finally { options.mockRestore() }
+  })
+
   it('有权大屏登录保留原基地深链，仍由bootstrap正常读取', async () => {
     const path = '/screens/base/linked-base?unit_id=linked-pond'
     window.history.replaceState(null, '', path)

@@ -4,6 +4,8 @@
 const PREFIX = 'hh-add-probe-guide:v2:'
 const keyOf = (userId: string, organizationId: string) => `${PREFIX}${encodeURIComponent(userId)}:${encodeURIComponent(organizationId)}`
 const MAX_AGE = 7 * 86400000
+/** 地址栏里只给加探头引导用的参数（带进来的盒子、看原因的探头等）；离开引导或从菜单重新进入时去掉。 */
+export const GUIDE_QUERY_KEYS = ['gateway_id', 'initial', 'install', 'check', 'sensor_id', 'sensor_bus', 'sensor_address'] as const
 
 export interface ProbeProgress<T> { value: T; organizationId: string; at: number }
 
