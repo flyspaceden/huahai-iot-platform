@@ -21,6 +21,10 @@ class PhoneIamService:
         if isinstance(store, MemoryPhoneIdentityStore):
             store.proof_store = otp.store
 
+    def user_for_phone_hash(self, phone_hash):
+        """手机号 + 密码登录：按手机号摘要找短信账号（以手机号身份为准）；找不到返回 None。"""
+        return self.store.user_for_phone_hash(phone_hash)
+
     def _call(self, op, **payload):
         result = self.store.identity(op, payload)
         if result.get("error"):
@@ -221,6 +225,9 @@ class PostgresPhoneIdentityStore:
             except psycopg.Error as exc:
                 self.repo._raise_database_error(exc)
 
+    def user_for_phone_hash(self, phone_hash):
+        return self.repo._user(self.repo._rpc("SELECT admin_rpc.find_user_by_phone_hash(%s)", (phone_hash,)))
+
     def enroll(self, credential, secret):
         if self.envelope is None:
             raise PhoneAuthError("MFA_ENVELOPE_UNAVAILABLE")
@@ -258,6 +265,14 @@ class MemoryPhoneIdentityStore:
         self.repo._phone_access_maintenance_guard = self.guard_access_maintenance
         self.verified_phone_changes = set()
         self.password_enabled_identities = set()
+
+    def user_for_phone_hash(self, phone_hash):
+        from .phone_auth import is_sms_login_name
+
+        with self.lock:
+            user_id = self.identities.get(phone_hash)
+        user = self.repo.get_user(user_id) if user_id else None
+        return user if user is not None and is_sms_login_name(user.login_name) else None
 
     def guard_access_maintenance(self, user_id):
         target = self.repo.get_user(user_id)

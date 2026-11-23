@@ -1263,9 +1263,11 @@ class _PostgresAdminCore:
         return value
 
     def set_own_password_without_old(
-        self, *, user_id: str, new_password_hash: str, at: datetime, audit_event: SecurityAuditEvent
+        self, *, user_id: str, new_password_hash: str, at: datetime, audit_event: SecurityAuditEvent,
+        keep_session_id: str | None = None,
     ) -> int:
-        """短信账号本人设置登录密码；会话本人、改密、全部会话失效与审计都由数据库函数完成。"""
+        """短信账号本人设置登录密码；本人、改密、保留本次登录（本事务 capability 的会话，
+        keep_session_id 只用于内存仓库）、其他会话失效与审计都由数据库函数完成。"""
         value = self._protected_rpc(
             "function.permissions.self",
             "SELECT admin_rpc.set_own_password_without_old(%s)",
@@ -1274,7 +1276,6 @@ class _PostgresAdminCore:
         )
         if not isinstance(value, dict) or str(value.get("user_id")) != str(user_id):
             raise RuntimeError("POSTGRES_ADMIN_RPC_RESPONSE_INVALID")
-        self._current_token_hash.set(None)
         return int(value.get("revoked_sessions", 0))
 
     def update_organization(

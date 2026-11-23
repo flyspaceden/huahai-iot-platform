@@ -55,6 +55,7 @@ from .models import (
 from .phase3_repository import Phase3QualityMixin
 from .phase4_repository import Phase4AiFeedingMixin
 from .phase5_repository import Phase5GovernanceMixin
+from .phone_auth import is_sms_login_name
 
 
 @runtime_checkable
@@ -647,17 +648,27 @@ class InMemoryAdminRepository(
             return updated, revoked
 
     def set_own_password_without_old(
-        self, *, user_id: str, new_password_hash: str, at: datetime, audit_event: SecurityAuditEvent
+        self, *, user_id: str, new_password_hash: str, at: datetime, audit_event: SecurityAuditEvent,
+        keep_session_id: str | None = None,
     ) -> int:
-        """短信账号（登录名 sms_ 开头）本人设置登录密码，不需要旧密码；全部会话失效。"""
+        """短信账号（登录名恰为 sms_<64 位十六进制>）本人设置登录密码，不需要旧密码；
+        本次登录（keep_session_id）保留并跟上账号新版本，其他会话全部失效。"""
         with self._lock:
             user = self._users.get(user_id)
-            if user is None or user.status is not UserStatus.ACTIVE or not user.login_name.startswith("sms_"):
+            if user is None or user.status is not UserStatus.ACTIVE or not is_sms_login_name(user.login_name):
                 raise MetadataRepositoryError(
                     403, "AUTH_PASSWORD_SET_FORBIDDEN", "Password set is unavailable."
                 )
             self._users[user_id] = replace(user, password_hash=new_password_hash, version=user.version + 1)
-            revoked = self.revoke_user_sessions(user_id, at)
+            revoked = 0
+            for session_id, session in tuple(self._sessions.items()):
+                if session.user_id != user_id or session.revoked_at is not None:
+                    continue
+                if session_id == keep_session_id:
+                    self._sessions[session_id] = replace(session, user_version=user.version + 1)
+                else:
+                    self._sessions[session_id] = replace(session, revoked_at=at)
+                    revoked += 1
             self._audit_events.append(audit_event)
             return revoked
 

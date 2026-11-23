@@ -615,6 +615,36 @@ def test_provision_rejects_disabled_or_locked_admin_account():
                 call_as(c, platform, "function.permissions.manage", org, ADD, params)
 
 
+def test_find_user_by_phone_hash_follows_phone_change():
+    """手机号 + 密码登录按 iam.phone_identities 找短信账号：
+    换号后新号对应、旧号不再对应；非短信账号不返回。"""
+    with tx() as c:
+        platform = platform_admin(c)
+        old_hash = phone_hash(new_phone())
+        company = open_company(c, platform, new_phone(), hashed=old_hash)
+        shadow = shadow_of(c, company["super_admin"]["user_id"])
+        lookup = "SELECT admin_rpc.find_user_by_phone_hash(%s)"
+        c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+        assert c.execute(lookup, (old_hash,)).fetchone()[0]["user_id"] == str(shadow)
+        c.execute("RESET SESSION AUTHORIZATION")
+        new_hash = hashlib.sha256(uuid4().bytes).hexdigest()
+        c.execute("UPDATE iam.phone_identities SET phone_hash=%s WHERE user_id=%s", (new_hash, shadow))
+        legacy = hashlib.sha256(uuid4().bytes).hexdigest()
+        c.execute(
+            "INSERT INTO iam.phone_identities(phone_hash,user_id,password_disabled) VALUES(%s,%s,false)",
+            (legacy, platform),
+        )
+        c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+        assert c.execute(lookup, (new_hash,)).fetchone()[0]["user_id"] == str(shadow)
+        assert c.execute(lookup, (old_hash,)).fetchone()[0] is None
+        assert c.execute(lookup, (legacy,)).fetchone()[0] is None  # 登录名不是短信账号
+        assert c.execute(lookup, ("not-a-hash",)).fetchone()[0] is None
+        c.execute("RESET SESSION AUTHORIZATION")
+        with pytest.raises(psycopg.errors.RaiseException, match="AUTH_DATABASE_CALLER_FORBIDDEN"), \
+                c.transaction():
+            c.execute(lookup, (new_hash,))
+
+
 class _Savepoint:
     """应用每次“新连接”= 测试事务里的一个保存点，并以 huahai_admin_login 身份执行（最后整体回滚）。
     capability 主键是（进程, 事务, 动作），每次进入先清掉上一次请求留下的（仅测试用：临时停触发器）。"""
@@ -762,8 +792,9 @@ def test_open_company_then_sms_and_password_login():
                                       headers={"X-CSRF-Token": data["csrf_token"],
                                                "Idempotency-Key": "e2e-" + uuid4().hex})
             assert set_password.status_code == 200, set_password.text
-            assert set_password.json()["data"]["status"] == "PASSWORD_SET_SIGN_IN_REQUIRED"
-            assert owner.get(prefix + "/me").status_code == 401
+            assert set_password.json()["data"]["status"] == "PASSWORD_SET"
+            # 设置后本次登录继续有效
+            assert owner.get(prefix + "/me").status_code == 200
 
         with client() as again_client:
             raw_name = "sms_" + otp.phone_hash(phone)
@@ -774,6 +805,20 @@ def test_open_company_then_sms_and_password_login():
                                          json={"login_name": "+86 " + local, "password": new_password})
             assert by_phone.status_code == 200, by_phone.text
             assert by_phone.json()["data"]["user"]["user_id"] == str(shadow)
+
+        # 换过手机号（iam.phone_identities 改为新号摘要）后：新号 + 密码能登录，旧号不能
+        changed = new_phone()
+        c.execute("UPDATE iam.phone_identities SET phone_hash=%s WHERE user_id=%s",
+                  (otp.phone_hash(changed), shadow))
+        with client() as after_change:
+            by_new = after_change.post(prefix + "/auth/login",
+                                       json={"login_name": changed[3:], "password": new_password})
+            assert by_new.status_code == 200, by_new.text
+            assert by_new.json()["data"]["user"]["user_id"] == str(shadow)
+        with client() as old_phone:
+            by_old = old_phone.post(prefix + "/auth/login",
+                                    json={"login_name": local, "password": new_password})
+            assert by_old.status_code == 401, by_old.text
         assert c.execute(
             "SELECT count(*) FROM iam.security_audit_events "
             "WHERE action='auth.password.set' AND actor_hint=%s",
@@ -802,15 +847,32 @@ def test_set_own_password_without_old_only_for_sms_account():
             c.execute("SET LOCAL session_replication_role=origin")
             c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
             c.execute("SELECT admin_rpc.set_own_password_without_old(%s)", ("$argon2id$v=19$new",))
+        # 登录名只是以 sms_ 开头（如 sms_ops）不算短信账号
+        ops = c.execute(
+            "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+            "VALUES(%s,'运维',%s,'ACTIVE') RETURNING user_id",
+            ("sms_ops_" + uuid4().hex[:6], PASSWORD_HASH),
+        ).fetchone()[0]
+        with forbidden, c.transaction():
+            call_as(c, ops, "function.permissions.self", None,
+                    "SELECT admin_rpc.set_own_password_without_old(%s)", ("$argon2id$v=19$new",))
+        other_session = admin_session(c, shadow)  # 另一台电脑上的登录
         result = call_as(c, shadow, "function.permissions.self", None,
                          "SELECT admin_rpc.set_own_password_without_old(%s)", ("$argon2id$v=19$new",))
-        assert result["user_id"] == str(shadow) and result["revoked_sessions"] >= 1
+        assert result["user_id"] == str(shadow) and result["revoked_sessions"] == 1
         assert c.execute(
             "SELECT password_hash FROM iam.admin_users WHERE user_id=%s", (shadow,)
         ).fetchone()[0] == "$argon2id$v=19$new"
+        # 本次登录保留（会话版本跟上账号新版本）；其他电脑上的登录退出
+        live = c.execute(
+            "SELECT s.session_id,s.user_version=u.version FROM iam.admin_sessions s JOIN iam.admin_users u "
+            "USING(user_id) WHERE s.user_id=%s AND s.revoked_at IS NULL",
+            (shadow,),
+        ).fetchall()
+        assert len(live) == 1 and live[0][0] != other_session and live[0][1] is True
         assert c.execute(
-            "SELECT count(*) FROM iam.admin_sessions WHERE user_id=%s AND revoked_at IS NULL", (shadow,)
-        ).fetchone()[0] == 0
+            "SELECT revoked_at IS NOT NULL FROM iam.admin_sessions WHERE session_id=%s", (other_session,)
+        ).fetchone() == (True,)
 
 
 PUBLIC_RPCS = [
@@ -818,6 +880,7 @@ PUBLIC_RPCS = [
     "admin_rpc.add_company_super_admin(uuid,text,text,text,text,uuid)",
     "admin_rpc.list_company_super_admins(uuid)",
     "admin_rpc.set_own_password_without_old(text)",
+    "admin_rpc.find_user_by_phone_hash(text)",
 ]
 INTERNAL = [
     "admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)",

@@ -24,7 +24,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .aquaculture import install_aquaculture_routes
 from .aquaculture_real import install_aquaculture_real_routes
-from .company_opening import install_company_opening_routes, is_sms_login_name, phone_login_name
+from .company_opening import (
+    SMS_LOGIN_PREFIX,
+    install_company_opening_routes,
+    is_sms_login_name,
+    phone_login_hash,
+)
 from .disease_demo_api import install_disease_demo_routes
 from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import (
@@ -996,12 +1001,15 @@ def create_admin_app(
 
     @app.post(f"{API_PREFIX}/auth/login")
     async def login(request: Request, payload: LoginRequest):
-        # 登录名是手机号：换成该手机号的短信账号 sms_<摘要> 再查；各种写法共用同一个失败计数。
-        phone_login = phone_login_name(payload.login_name, phone_secret)
-        actor_hint = login_hint(phone_login or payload.login_name)
+        # 登录名是手机号：按手机号摘要查手机号身份找到短信账号（换过手机号后新号能登录、旧号不能）；
+        # 各种写法共用同一个失败计数（按 sms_<摘要> 计）。
+        phone_hash = phone_login_hash(payload.login_name, phone_secret)
+        actor_hint = login_hint(SMS_LOGIN_PREFIX + phone_hash if phone_hash else payload.login_name)
         remote_hint = request.client.host if request.client else "unknown"
         throttle_key = f"{actor_hint}:{remote_hint}"
-        user = repo.find_user_by_login(phone_login) if phone_login else None
+        user = phone_service.user_for_phone_hash(phone_hash) if phone_hash and phone_service else None
+        if user is not None and not is_sms_login_name(user.login_name):
+            user = None
         via_phone = user is not None
         if user is None:
             user = repo.find_user_by_login(payload.login_name)
@@ -1027,7 +1035,7 @@ def create_admin_app(
             )
         # 直接输入 sms_ 登录名仍然拒绝；只有输入手机号时才能用短信账号的密码登录。
         if (user is None or not password_valid or user.status.value != "ACTIVE"
-                or (not via_phone and user.login_name.startswith("sms_") and len(user.login_name) == 68)):
+                or (not via_phone and is_sms_login_name(user.login_name))):
             locked = repo.record_login_failure(
                 throttle_key,
                 clock(),

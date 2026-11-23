@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .iam_management import effective_user
 from .metadata_repository import MetadataRepositoryError
 from .models import SecurityAuditEvent, SystemRole
-from .phone_auth import PhoneAuthError, hmac_phone_hash, normalize_phone
+from .phone_auth import PhoneAuthError, hmac_phone_hash, is_sms_login_name, normalize_phone
 from .security import hash_admin_password, user_agent_hash
 
 PREFIX = "/api/iot/admin/v1"
@@ -43,18 +43,15 @@ _ERRORS: dict[str, tuple[int, str]] = {
 }
 
 
-def is_sms_login_name(login_name: str) -> bool:
-    return login_name.startswith(SMS_LOGIN_PREFIX)
-
-
-def phone_login_name(login_name: str, phone_secret: bytes | None) -> str | None:
-    """登录名是中国大陆手机号（可带 +86、空格、横线）时换成 sms_<摘要>；否则返回 None。"""
+def phone_login_hash(login_name: str, phone_secret: bytes | None) -> str | None:
+    """登录名是中国大陆手机号（可带 +86、空格、横线）时返回手机号摘要；否则返回 None。
+    登录时按摘要查手机号身份（iam.phone_identities）找短信账号，换过手机号后新号对应、旧号不再对应。"""
     if phone_secret is None:
         return None
     compact = re.sub(r"[\s-]", "", login_name)
     if not _PHONE_LOGIN.fullmatch(compact):
         return None
-    return SMS_LOGIN_PREFIX + hmac_phone_hash(phone_secret, compact)
+    return hmac_phone_hash(phone_secret, compact)
 
 
 class _Body(BaseModel):
@@ -204,15 +201,9 @@ def install_company_opening_routes(
             user_agent_hash=user_agent_hash(request.headers.get("user-agent")),
         )
         new_hash = hash_admin_password(password)
+        # 本次登录保留；其他电脑上的登录全部退出（“退出其他电脑”的效果）
         revoked = rpc(lambda: setter(
             user_id=principal.user.user_id, new_password_hash=new_hash, at=changed_at, audit_event=event,
+            keep_session_id=principal.session.session_id,
         ))
-        response = success(request, {"status": "PASSWORD_SET_SIGN_IN_REQUIRED", "revoked_sessions": revoked})
-        response.delete_cookie(
-            settings.session_cookie_name,
-            path="/",
-            secure=settings.cookie_secure,
-            httponly=True,
-            samesite="strict",
-        )
-        return response
+        return success(request, {"status": "PASSWORD_SET", "revoked_sessions": revoked})

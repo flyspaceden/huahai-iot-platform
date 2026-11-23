@@ -68,18 +68,24 @@ def build(*, sms=True):
         AdminUser("sms-user", "sms_" + phone_hash("13800001111"), "短信超管",
                   hash_admin_password(SMS_PASSWORD), frozenset({SystemRole.VIEWER}),
                   organization_scopes=frozenset({ORG})),
+        # 登录名只是以 sms_ 开头的普通账号（不是短信账号）
+        AdminUser("ops", "sms_ops", "运维", password_hash, frozenset({SystemRole.VIEWER}),
+                  organization_scopes=frozenset({ORG})),
     ]
     repo = FakeRepo(users=users)
     service = None
     if sms:
         otp = PhoneAuthService(MemoryPhoneStore(), Sender(), SECRET)
-        service = PhoneIamService(repo, MemoryPhoneIdentityStore(repo, lambda: datetime.now(UTC)), otp,
-                                  lambda: datetime.now(UTC))
+        store = MemoryPhoneIdentityStore(repo, lambda: datetime.now(UTC))
+        store.identities[phone_hash("13800001111")] = "sms-user"  # 短信账号的手机号身份
+        service = PhoneIamService(repo, store, otp, lambda: datetime.now(UTC))
     app = create_admin_app(
         repository=repo, phone_service=service,
         settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False),
     )
-    return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}), repo
+    client = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+    client.phone_service = service
+    return client, repo
 
 
 def login(client, name, password=PASSWORD):
@@ -218,6 +224,20 @@ def test_password_login_accepts_phone():
         assert wrong.json()["error"]["reason_code"] == "AUTH_INVALID_CREDENTIALS"
 
 
+def test_password_login_follows_phone_change():
+    """手机号 + 密码登录以手机号身份为准：换号后新号能登录，旧号不能。"""
+    client, _ = build()
+    with client:
+        identities = client.phone_service.store.identities
+        identities[phone_hash("13900002222")] = identities.pop(phone_hash("13800001111"))
+        by_new = client.post(P + "/auth/login",
+                             json={"login_name": "139 0000 2222", "password": SMS_PASSWORD})
+        assert by_new.status_code == 200, by_new.text
+        assert by_new.json()["data"]["user"]["user_id"] == "sms-user"
+        by_old = client.post(P + "/auth/login", json={"login_name": "13800001111", "password": SMS_PASSWORD})
+        assert by_old.status_code == 401
+
+
 def test_password_login_phone_failures_share_one_lock():
     client, _ = build()
     with client:
@@ -257,6 +277,10 @@ def test_me_reports_password_settable():
         me = client.get(P + "/me").json()["data"]
         assert me["password_settable"] is True
         assert "sms_" not in str(me)
+    client, _ = build()
+    with client:
+        login(client, "sms_ops")  # 只是以 sms_ 开头的普通账号
+        assert client.get(P + "/me").json()["data"]["password_settable"] is False
 
 
 def test_set_password_only_for_sms_accounts():
@@ -270,6 +294,24 @@ def test_set_password_only_for_sms_accounts():
 
     client, repo = build()
     with client:
+        csrf = login(client, "sms_ops")
+        denied = write(client, csrf, "/auth/password/set", {"new_password": "brand-new-pass"})
+        assert denied.status_code == 403
+        assert denied.json()["error"]["reason_code"] == "AUTH_PASSWORD_SET_FORBIDDEN"
+    assert verify_admin_password(repo.get_user("ops").password_hash, PASSWORD)
+    # 仓库层也只认 sms_<64 位十六进制>
+    import pytest
+
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+    with pytest.raises(MetadataRepositoryError):
+        repo.set_own_password_without_old(user_id="ops", new_password_hash=hash_admin_password("x" * 12),
+                                          at=datetime.now(UTC), audit_event=None)
+
+    client, repo = build()
+    other = TestClient(client.app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+    with client, other:
+        login(other, "13800001111", SMS_PASSWORD)  # 另一台电脑上的登录
         csrf = login(client, "13800001111", SMS_PASSWORD)
         short = write(client, csrf, "/auth/password/set", {"new_password": "1234567"})
         assert short.status_code == 422
@@ -280,10 +322,12 @@ def test_set_password_only_for_sms_accounts():
         assert no_key.status_code == 428
         done = write(client, csrf, "/auth/password/set", {"new_password": "12345678"})
         assert done.status_code == 200, done.text
-        assert done.json()["data"]["status"] == "PASSWORD_SET_SIGN_IN_REQUIRED"
-        # 会话已全部失效，需重新登录
-        assert client.get(P + "/me").status_code == 401
-        assert login(client, "13800001111", "12345678")
+        assert done.json()["data"]["status"] == "PASSWORD_SET"
+        assert done.json()["data"]["revoked_sessions"] == 1
+        # 本次登录继续有效；其他电脑上的登录已退出
+        assert client.get(P + "/me").status_code == 200
+        assert other.get(P + "/me").status_code == 401
+        assert login(other, "13800001111", "12345678")
     assert verify_admin_password(repo.get_user("sms-user").password_hash, "12345678")
     assert any(event.action == "auth.password.set" for event in repo.list_audit_events())
 

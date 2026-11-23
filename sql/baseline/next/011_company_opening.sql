@@ -5,12 +5,21 @@
 --   admin_rpc.provision_company_super_admin（内部，不授给任何运行角色）
 --     人以 farm.business_users（按手机号）为准；影子后台账号 iam.admin_users（登录名 sms_<手机号摘要>，VIEWER）
 --     通过 linked_admin_user_id 关联，并登记为 iam 侧公司负责人（iam.company_permission_owners）。
---   admin_rpc.set_own_password_without_old 短信账号（登录名 sms_ 开头）本人设置登录密码，不要旧密码；
+--   admin_rpc.set_own_password_without_old 短信账号（登录名恰为 sms_<64 位小写十六进制>）本人设置登录密码，不要旧密码；
 --     本人由本事务 iam.authorize_request('function.permissions.self') 的 capability 确定，
---     改密后与 change_own_password 一样让此人全部会话失效并记安全审计。
---   farm.guard_super_admin_membership（成员表 BEFORE UPDATE 触发器，只在 role_code / status 变化时触发）
+--     改密后保留本次登录（跟上账号新版本），让此人其他会话与令牌全部失效，并记安全审计。
+--   admin_rpc.find_user_by_phone_hash  手机号 + 密码登录：按手机号摘要查 iam.phone_identities 找到短信账号
+--     （换过手机号后用新号登录，旧号不再对应），只授 huahai_admin_login。
+--   admin_rpc.assert_super_admin_change_allowed（+ 小程序运行角色入口 farm.assert_super_admin_change_allowed）：
+--     公司超级管理员变更前的统一检查，成员表触发器与停用成员（member_lifecycle.patch，先于清理权限）都先调它：
+--     不能改自己 → CANNOT_CHANGE_SELF；没有其他在任超管 → LAST_SUPER_ADMIN（平台超管操作也不例外）。
+--   farm.guard_super_admin_membership（成员表 BEFORE UPDATE 触发器，WHEN 只在 role_code / status 变化时触发；
+--     函数内只在“状态改为非 ACTIVE（停用 / 离开）”或“原职责是 COMPANY_ADMIN 且改成别的职责”时才处理，
+--     旧负责人成员职责不是 COMPANY_ADMIN 时调整为其他职责不动负责人身份）
 --     + admin_rpc.guard_super_admin_membership_change（触发器的 iam 侧实现，只授给触发器属主 huahai_owner）：
---     不能改自己 → CANNOT_CHANGE_SELF；最后一位在任 → LAST_SUPER_ADMIN；否则撤销 iam 负责人行并记事件。
+--     先过上面的统一检查，再撤销 iam 负责人行并记事件。
+--   farm.reset_linked_member_access（已有函数，CREATE OR REPLACE）：“最后一位负责人”判定与统一检查同一口径
+--     （iam 侧在任 + 微信侧在任，平台超管操作也不跳过）；回退脚本原样恢复原函数体。
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC。
 -- 下方补充授权只授给定义者属主 huahai_admin_rpc_owner（NOLOGIN，仅经本迁移及已有 SECURITY DEFINER 函数使用），
 -- 均为该角色原先没有的最小列级 / 表级权限；不授 BYPASSRLS，行级策略照旧生效（farm 侧写入在函数内临时设置
@@ -583,7 +592,8 @@ END $function$;
 
 -- ── 短信账号本人设置登录密码（不要旧密码；只限登录名恰为 sms_<64 位小写十六进制> 的本人账号） ─────────
 -- 约定同 admin_rpc.change_own_password：只许 huahai_admin_login 调用、只认 argon2id 摘要、
--- 会话必须仍有效且版本一致；改密后此人全部会话与令牌失效，并写一条安全审计。
+-- 会话必须仍有效且版本一致；改密后保留本次登录（会话版本跟上账号新版本），此人其他会话与令牌全部失效，
+-- 并写一条安全审计。
 CREATE OR REPLACE FUNCTION admin_rpc.set_own_password_without_old(p_hash text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -594,6 +604,7 @@ DECLARE
   session_row iam.admin_sessions%ROWTYPE;
   user_row iam.admin_users%ROWTYPE;
   revoked_count integer;
+  new_version bigint;
   changed_at timestamptz := clock_timestamp();
 BEGIN
   IF session_user <> 'huahai_admin_login' THEN
@@ -613,7 +624,7 @@ BEGIN
   END IF;
   SELECT * INTO user_row FROM iam.admin_users u WHERE u.user_id = actor FOR UPDATE;
   IF user_row.user_id IS NULL OR user_row.status <> 'ACTIVE'
-     OR left(user_row.login_name::text, 4) <> 'sms_' THEN
+     OR user_row.login_name::text !~ '^sms_[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'HUAI_REASON:AUTH_PASSWORD_SET_FORBIDDEN';
   END IF;
   IF user_row.version <> session_row.user_version THEN
@@ -621,13 +632,18 @@ BEGIN
   END IF;
 
   UPDATE iam.admin_users u SET password_hash = p_hash, password_changed_at = changed_at, updated_at = changed_at
-  WHERE u.user_id = actor;
+  WHERE u.user_id = actor
+  RETURNING u.version INTO new_version;
+  -- 本次登录继续有效：会话记录的账号版本跟上改密后的新版本
+  UPDATE iam.admin_sessions s SET user_version = new_version WHERE s.session_id = capability_session;
+  -- 其他电脑上的登录全部退出
   UPDATE iam.admin_sessions s SET revoked_at = coalesce(s.revoked_at, changed_at),
     revoke_reason = coalesce(s.revoke_reason, 'PASSWORD_CHANGED')
-  WHERE s.user_id = actor AND s.revoked_at IS NULL;
+  WHERE s.user_id = actor AND s.session_id <> capability_session AND s.revoked_at IS NULL;
   GET DIAGNOSTICS revoked_count = ROW_COUNT;
   UPDATE iam.admin_session_tokens t SET revoked_at = coalesce(t.revoked_at, changed_at)
-  FROM iam.admin_sessions s WHERE s.session_id = t.session_id AND s.user_id = actor;
+  FROM iam.admin_sessions s
+  WHERE s.session_id = t.session_id AND s.user_id = actor AND s.session_id <> capability_session;
   PERFORM admin_rpc.record_security_event(jsonb_build_object(
     'actor_hint', actor::text, 'action', 'auth.password.set', 'target_hint', actor::text,
     'result', 'SUCCESS', 'reason_code', 'AUTH_PASSWORD_SET', 'occurred_at', changed_at));
@@ -637,5 +653,30 @@ $$;
 ALTER FUNCTION admin_rpc.set_own_password_without_old(text) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION admin_rpc.set_own_password_without_old(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.set_own_password_without_old(text) TO huahai_admin_login;
+
+-- ── 手机号 + 密码登录：按手机号摘要找短信账号（登录前调用，同 admin_rpc.find_user_by_login 的约定） ─────────
+-- 以 iam.phone_identities 为准：换过手机号后新号能登录、旧号不再对应；只返回登录名为
+-- sms_<64 位小写十六进制> 的短信账号（以手机号作登录名的旧账号仍走 find_user_by_login）。
+CREATE OR REPLACE FUNCTION admin_rpc.find_user_by_phone_hash(p_phone_hash text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  target uuid;
+BEGIN
+  IF session_user <> 'huahai_admin_login' THEN
+    RAISE EXCEPTION 'HUAI_REASON:AUTH_DATABASE_CALLER_FORBIDDEN';
+  END IF;
+  IF p_phone_hash IS NULL OR p_phone_hash !~ '^[0-9a-f]{64}$' THEN RETURN NULL; END IF;
+  SELECT i.user_id INTO target
+  FROM iam.phone_identities i JOIN iam.admin_users u ON u.user_id = i.user_id
+  WHERE i.phone_hash = p_phone_hash AND u.login_name::text ~ '^sms_[0-9a-f]{64}$';
+  IF target IS NULL THEN RETURN NULL; END IF;
+  RETURN admin_rpc.user_json(target);
+END
+$$;
+ALTER FUNCTION admin_rpc.find_user_by_phone_hash(text) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.find_user_by_phone_hash(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.find_user_by_phone_hash(text) TO huahai_admin_login;
 
 COMMIT;

@@ -29,6 +29,15 @@ def hmac_phone_hash(secret: bytes, phone: str) -> str:
     return hmac.new(secret, ("phone:" + normalize_phone(phone)).encode(), hashlib.sha256).hexdigest()
 
 
+# 短信账号的登录名恰为 sms_<64 位小写十六进制手机号摘要>（与数据库 011 的 '^sms_[0-9a-f]{64}$' 一致）；
+# 只是以 sms_ 开头的普通登录名（如 sms_ops）不算。
+_SMS_LOGIN_NAME = re.compile(r"sms_[0-9a-f]{64}")
+
+
+def is_sms_login_name(login_name: str) -> bool:
+    return bool(_SMS_LOGIN_NAME.fullmatch(login_name or ""))
+
+
 class SmsSender(Protocol):
     def send(self, *, phone: str, code: str, idempotency_key: str) -> None: ...
 
