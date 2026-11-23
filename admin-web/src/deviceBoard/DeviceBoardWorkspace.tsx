@@ -43,7 +43,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
   // 回到设备中心（后退或“返回设备中心”）时去掉只给加盒子 / 加探头用的参数，保留公司
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
-    const extra = ['station_id', 'unit_id', 'gateway_id', 'check', 'initial'].filter(key => q.has(key))
+    const extra = ['station_id', 'unit_id', 'gateway_id', 'check', 'initial', 'sensor_id'].filter(key => q.has(key))
     if (!extra.length) return
     for (const key of extra) q.delete(key)
     window.history.replaceState(window.history.state, '', window.location.pathname + (q.size ? '?' + q : '') + window.location.hash)
@@ -94,17 +94,19 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
   const probeCount = new Map<string, number>()
   for (const d of board?.items ?? []) if (d.kind === 'SENSOR' && d.installed) probeCount.set(d.gateway_id, (probeCount.get(d.gateway_id) ?? 0) + 1)
   const probePreset = (d: Device, mode: GuidePreset['mode']): GuidePreset | undefined =>
-    d.station_id && d.unit_id && d.gateway_id ? { mode, stationId: d.station_id, unitId: d.unit_id, gatewayId: d.gateway_id, gatewayName: d.kind === 'GATEWAY' ? deviceName(d) : undefined } : undefined
+    d.station_id && d.unit_id && d.gateway_id ? { mode, stationId: d.station_id, unitId: d.unit_id, gatewayId: d.gateway_id, gatewayName: d.kind === 'GATEWAY' ? deviceName(d) : undefined,
+      ...(mode === 'check' && d.kind === 'SENSOR' ? { sensorId: d.device_id, sensorName: deviceName(d) } : {}) } : undefined
   /** 打开加盒子 / 加探头：后台里切页面（地址栏带上公司与盒子），本地样张原地打开。 */
   function openGuide(next: Exclude<View, null>) {
     if (!onOpen) { setView(next); return }
     const q = new URLSearchParams(window.location.search)
     if (org) q.set('company_id', org)
-    for (const key of ['install', 'gateway_id', 'initial', 'check']) q.delete(key)
+    for (const key of ['install', 'gateway_id', 'initial', 'check', 'sensor_id']) q.delete(key)
     const preset = next.kind === 'probe' ? next.preset : undefined
     if (preset) {
       q.set('station_id', preset.stationId); q.set('unit_id', preset.unitId); q.set('gateway_id', preset.gatewayId)
       if (preset.mode === 'check') q.set('check', '1')
+      if (preset.mode === 'check' && preset.sensorId) q.set('sensor_id', preset.sensorId)
     }
     window.history.replaceState(null, '', window.location.pathname + '?' + q)
     onOpen(next.kind === 'box' ? 'add-box' : 'add-probe')
@@ -112,7 +114,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
   function closeView() {
     setView(null)
     const q = new URLSearchParams(window.location.search)
-    for (const key of ['install', 'gateway_id', 'initial', 'check']) q.delete(key)
+    for (const key of ['install', 'gateway_id', 'initial', 'check', 'sensor_id']) q.delete(key)
     window.history.replaceState(null, '', window.location.pathname + (q.size ? '?' + q : ''))
     void load()
   }

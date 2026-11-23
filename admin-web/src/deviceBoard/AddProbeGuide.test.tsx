@@ -2,12 +2,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
+import { PermissionContext } from '../PermissionContext'
+import type { FunctionAccess } from '../functionPermissions'
 import { clearProbeProgress, readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import { resetCompanyNames, topbarContextName, useCompanyNames, useCurrentCompanyId } from '../companyContext'
 import type { AuthenticatedUser } from '../types'
 
-const { stations, pondRead, pond, adminRead } = vi.hoisted(() => ({
-  stations: vi.fn(), pondRead: vi.fn(), adminRead: vi.fn(),
+const { stations, pondRead, pondMutate, pond, adminRead } = vi.hoisted(() => ({
+  stations: vi.fn(), pondRead: vi.fn(), pondMutate: vi.fn(), adminRead: vi.fn(),
   pond: { current: { gateways: [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1', status: '正常' }] as Array<Record<string, unknown>> } },
 }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read: adminRead, mutate: vi.fn() } }))
@@ -20,7 +22,7 @@ vi.mock('../AdminPondContext', async () => {
       const value = { unit: unit ? { unit_id: unit, name: '1号塘', code: null, status: 'ACTIVE' } : null, canWrite: true, gateways: pond.current.gateways, gatewaysLoading: false, gatewaysError: '', scopeKey: 'k:' + unit, refresh: vi.fn() }
       return <><section className="station-scope">{leading}<label>塘口<select aria-label="塘口" value={unit} onChange={e => setUnit(e.target.value)}><option value="">请选择</option><option value="u1">1号塘</option></select></label></section>{children(value)}</>
     },
-    usePondApi: () => ({ context: { unit: { unit_id: 'u1' } }, read: pondRead }),
+    usePondApi: () => ({ context: { unit: { unit_id: 'u1' } }, read: pondRead, mutate: pondMutate }),
     // 核对地址栏的塘与盒子：替身直接取服务端列表（真实解析另有测试）
     parsePonds: (value: { items: unknown[] }) => value.items,
     parsePondGateways: (value: { items: unknown[] }) => value.items,
@@ -49,6 +51,7 @@ beforeEach(() => {
   })
   sessionStorage.clear()
   localStorage.clear()
+  pondMutate.mockReset()
   window.history.replaceState(null, '', '/?workspace=add-probe')
   stations.mockReset().mockResolvedValue([base])
   pond.current.gateways = [{ id: 'gw-1', name: '1号塘设备柜', code: 'GW1', status: '正常' }]
@@ -363,4 +366,85 @@ it('直接打开加探头（平台管理员，只带 company_id 与无效 unit_i
   const q = new URLSearchParams(window.location.search)
   expect(q.get('unit_id')).toBeNull()
   expect(q.get('company_id')).toBe('org-2')
+})
+
+describe('设备中心“查看为什么没数据”：让盒子对这只探头当场读一次', () => {
+  const checkPreset = { mode: 'check' as const, stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', sensorId: 'a2', sensorName: '2号溶氧探头' }
+  const panel = () => screen.findByRole('region', { name: '当场读一次：2号溶氧探头' })
+  /** 盒子对试读的回复（第一次查结果时给出） */
+  function boxReplies(result: Record<string, unknown>) {
+    const base = pondRead.getMockImplementation()!
+    pondRead.mockImplementation(async (path: string) => path.includes('/diagnostic-reads/') ? { request_id: 'r1', raw_frame_hex: null, error_code: null, observed_at_ms: 1800000000000, ...result } : base(path))
+    pondMutate.mockReset().mockImplementation(async (path: string) => path.endsWith('/preview') ? { values: { do: 6.5 } } : { request_id: 'r1', status: 'PENDING' })
+  }
+  async function openAndWait() {
+    render(<AddProbeGuide user={user} preset={checkPreset} />)
+    const region = await panel()
+    await waitFor(() => expect(pondMutate).toHaveBeenCalled())
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    return region
+  }
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('读到了：“探头有回应”+ 按型号解出的数值 + 可折叠原始报文 + 断电重启提示；用已生效配置里这只探头的总线、地址和第一个读取块', async () => {
+    boxReplies({ status: 'OK', raw_frame_hex: '020304000040d0ab12' })
+    const region = await openAndWait()
+    expect(pondMutate.mock.calls[0][0]).toBe('/gateways/gw-1/diagnostic-reads')
+    expect(pondMutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-1', address: 2, function: 3, start: 0, count: 2 })
+    expect(await within(region).findByText('探头有回应')).toBeInTheDocument()
+    expect(await within(region).findByText('溶解氧：6.5 mg/L')).toBeInTheDocument()
+    expect(pondMutate.mock.calls[1][0]).toBe('/gateways/gw-1/diagnostic-reads/r1/preview')
+    expect(within(region).getByText('查看原始报文').closest('details')).not.toHaveAttribute('open')
+    expect(within(region).getByText('020304000040d0ab12')).toBeInTheDocument()
+    expect(region).toHaveTextContent('探头能读到，若后台仍没有数据，可能是盒子采集还没按新配置启动，可先给盒子断电重启一次')
+    // 下面照常列出每只探头的情况
+    expect(screen.getByText('已收到 1 / 2 只探头的数据')).toBeInTheDocument()
+  })
+
+  it('超时无回应：“探头没有回应”+ 供电 / A·B / 共地 / 地址 / 波特率排查清单，可再读一次', async () => {
+    boxReplies({ status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT' })
+    const region = await openAndWait()
+    expect(await within(region).findByText('探头没有回应')).toBeInTheDocument()
+    const list = within(region).getByRole('list', { name: '排查清单' })
+    expect(list).toHaveTextContent('10–30V')
+    expect(list).toHaveTextContent('对调')
+    expect(list).toHaveTextContent('共地')
+    expect(list).toHaveTextContent('地址 2 一致')
+    expect(list).toHaveTextContent('这里是 9600')
+    expect(region).not.toHaveTextContent('SENSOR_RESPONSE_TIMEOUT')
+    fireEvent.click(within(region).getByRole('button', { name: '再读一次' }))
+    await waitFor(() => expect(pondMutate).toHaveBeenCalledTimes(2))
+  })
+
+  it('盒子离线（试读过期没人接）/ 配置未生效：各自给可读说明', async () => {
+    boxReplies({ status: 'EXPIRED' })
+    const first = render(<AddProbeGuide user={user} preset={checkPreset} />)
+    const region = await panel()
+    await waitFor(() => expect(pondMutate).toHaveBeenCalled())
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    expect(await within(region).findByText('盒子没有回复')).toBeInTheDocument()
+    expect(region).toHaveTextContent('多半是盒子不在线')
+    first.unmount()
+    // 配置还没同步到盒子：不发起试读
+    pondMutate.mockReset()
+    const base = pondRead.getMockImplementation()!
+    pondRead.mockImplementation(async (path: string) => path.endsWith('/configuration') ? { desired_revision: 4, reported_revision: 3, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(config), node_id: 'n', binding_current: true } : base(path))
+    render(<AddProbeGuide user={user} preset={checkPreset} />)
+    expect(await within(await panel()).findByText(/盒子还没有应用最新的采集配置/)).toBeInTheDocument()
+    expect(pondMutate).not.toHaveBeenCalled()
+  })
+
+  it('没有诊断读权限：不让盒子读，保持原来的通用原因，不显示会报错的按钮', async () => {
+    const access = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read'], route_permissions: [
+      { path: '/api/iot/admin/v1/gateways/{gateway_id}/channel-telemetry', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' },
+      { path: '/api/iot/admin/v1/gateways/{gateway_id}/runtime-status', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' },
+    ] } as unknown as FunctionAccess
+    render(<PermissionContext.Provider value={access}><AddProbeGuide user={user} preset={checkPreset} /></PermissionContext.Provider>)
+    expect(await screen.findByText('已收到 1 / 2 只探头的数据')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /^当场读一次/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再读一次' })).not.toBeInTheDocument()
+    expect(screen.getByText(/读取超时.*地址是不是 2/)).toBeInTheDocument()
+    expect(pondMutate).not.toHaveBeenCalled()
+  })
 })

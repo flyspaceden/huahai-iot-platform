@@ -9,8 +9,8 @@ import type { AuthenticatedUser } from '../types'
 import type { FunctionAccess } from '../functionPermissions'
 
 // 加探头引导（另有完整测试）：这里只看设备中心带进去的盒子与模式
-vi.mock('./AddProbeGuide', () => ({ default: ({ preset, onExit }: { preset?: { mode: string; gatewayId: string; unitId: string; stationId: string }; onExit?: () => void }) => (
-  <section aria-label="加探头"><p>{preset ? `预设：${preset.mode}·${preset.stationId}·${preset.unitId}·${preset.gatewayId}` : '从选塘开始'}</p><button type="button" onClick={onExit}>返回设备中心</button></section>
+vi.mock('./AddProbeGuide', () => ({ default: ({ preset, onExit }: { preset?: { mode: string; gatewayId: string; unitId: string; stationId: string; sensorId?: string; sensorName?: string }; onExit?: () => void }) => (
+  <section aria-label="加探头"><p>{preset ? `预设：${preset.mode}·${preset.stationId}·${preset.unitId}·${preset.gatewayId}` : '从选塘开始'}</p>{preset?.sensorId && <p>{`看这只探头：${preset.sensorId}·${preset.sensorName}`}</p>}<button type="button" onClick={onExit}>返回设备中心</button></section>
 ) }))
 
 const device = (over: Record<string, unknown>) => ({
@@ -178,7 +178,8 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     expect(parsed[1]).toEqual(['add-box', expect.objectContaining({ company_id: 'o' })])
     expect(parsed[2]).toEqual(['add-probe', expect.objectContaining({ company_id: 'o', station_id: 's1', unit_id: 'u1', gateway_id: 'g1' })])
     expect(parsed[2][1]).not.toHaveProperty('check')
-    expect(parsed[3]).toEqual(['add-probe', expect.objectContaining({ gateway_id: 'g1', check: '1' })])
+    // 看原因带上点的那只探头：进去就让盒子对它当场读一次
+    expect(parsed[3]).toEqual(['add-probe', expect.objectContaining({ gateway_id: 'g1', check: '1', sensor_id: 's1' })])
   })
 
   it('页头两个并列主按钮：加盒子、加探头；加探头从选塘开始', async () => {
@@ -203,6 +204,10 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     const probeRow = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('listitem').find(li => li.textContent?.includes('溶氧探头'))!
     fireEvent.click(within(probeRow).getByRole('button', { name: /^查看为什么没数据：/ }))
     expect(await screen.findByText('预设：check·s1·u1·g1')).toBeInTheDocument()
+    expect(screen.getByText('看这只探头：s1·溶氧探头')).toBeInTheDocument()
+    // 返回设备中心时去掉只给看原因用的参数
+    fireEvent.click(screen.getByRole('button', { name: '返回设备中心' }))
+    expect(new URLSearchParams(window.location.search).get('sensor_id')).toBeNull()
   })
 
   it('探头换塘：只列同一基地的其他塘和目标塘里的盒子，单总线自动选，提交 TRANSFER 后更新两个盒子的采集配置', async () => {

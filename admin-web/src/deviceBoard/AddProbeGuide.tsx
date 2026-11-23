@@ -17,6 +17,7 @@ import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx }
 import type { InstallBase } from './InstallWizard'
 import { readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
+import ProbeDiagnosis from './ProbeDiagnosis'
 import './install-wizard.css'
 
 type Row = Record<string, unknown>
@@ -24,7 +25,9 @@ const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' 
 
 export type GuideStage = 'pick' | 'probes' | 'data' | 'done'
 /** 预设：从设备中心盒子行“加探头”（probes）或探头行“查看为什么没数据”（check）带进来，也可以由“加盒子”完成后带进来。 */
-export type GuidePreset = { mode: 'probes' | 'check'; stationId: string; unitId: string; gatewayId: string; gatewayName?: string }
+export type GuidePreset = { mode: 'probes' | 'check'; stationId: string; unitId: string; gatewayId: string; gatewayName?: string
+  /** “查看为什么没数据”点的那只探头（check 时）：进来就让盒子对它当场读一次 */
+  sensorId?: string; sensorName?: string }
 type Context = { base: InstallBase; unitId: string; unitName: string; gatewayId: string; gatewayName: string }
 /** probe：嵌入的“接入新传感器”做到哪（第几小步、型号名），给“继续上次”说清楚是哪只探头。 */
 type Saved = { stage: GuideStage; ctx: Context | null; at: number; probe?: { step: number; modelName: string } }
@@ -47,8 +50,10 @@ export function resumeLabel(saved: { stage: GuideStage; ctx: { gatewayName?: str
 /** 从地址栏读预设（“加盒子”完成后点“接着给这个盒子加探头”会带上基地 / 塘 / 盒子）。 */
 export function presetFromLocation(search: string): GuidePreset | undefined {
   const q = new URLSearchParams(search)
-  const stationId = q.get('station_id'), unitId = q.get('unit_id'), gatewayId = q.get('gateway_id')
-  return stationId && unitId && gatewayId ? { mode: q.get('check') === '1' ? 'check' : 'probes', stationId, unitId, gatewayId } : undefined
+  const stationId = q.get('station_id'), unitId = q.get('unit_id'), gatewayId = q.get('gateway_id'), sensorId = q.get('sensor_id')
+  if (!stationId || !unitId || !gatewayId) return undefined
+  const check = q.get('check') === '1'
+  return { mode: check ? 'check' : 'probes', stationId, unitId, gatewayId, ...(check && sensorId ? { sensorId } : {}) }
 }
 
 /** 每一步页面顶部的一句话：现在在做什么、下一步是什么。 */
@@ -76,7 +81,7 @@ function setLocation(params: Record<string, string | null>) {
   for (const [key, value] of Object.entries(params)) { if (value) q.set(key, value); else q.delete(key) }
   window.history.replaceState(null, '', window.location.pathname + (q.size ? '?' + q : ''))
 }
-const GUIDE_PARAMS = { gateway_id: null, initial: null, install: null, check: null } as const
+const GUIDE_PARAMS = { gateway_id: null, initial: null, install: null, check: null, sensor_id: null } as const
 
 function toStation(base: InstallBase): Station {
   return { id: base.id, code: base.code, name: base.name, organizationId: base.organizationId, organization: '', status: base.status, source: 'UNKNOWN', freshness: '' }
@@ -230,8 +235,13 @@ function allReceived(pack: Pack, now: number) {
 }
 
 /** 每只探头最新读数 / 等待中，并说明可能的原因；每 15 秒自动刷新，也可以手动刷新。都收到数据时告诉引导（清掉进度）。 */
-export function DataCheck({ gatewayId, stationId, metrics, onAllReceived }: { gatewayId: string; stationId: string; metrics: ProtocolMetric[]; onAllReceived?: () => void }) {
+export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus, roles = [] }: { gatewayId: string; stationId: string; metrics: ProtocolMetric[]; onAllReceived?: () => void
+  /** 从设备中心“查看为什么没数据”点进来的那只探头：有诊断读权限时让盒子当场读一次 */
+  focus?: { sensorId: string; sensorName?: string }; roles?: string[] }) {
   const pondApi = usePondApi(), permission = usePermissionCheck()
+  // 与“检查连接”发起试读所需权限一致；没有权限时只显示下面的通用原因，不显示会报错的按钮
+  const legacy = roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role))
+  const canProbe = adminApi.mode === 'api' && permission('/gateways/object/diagnostic-reads', 'POST', legacy) && permission('/gateways/object/diagnostic-reads/object', 'GET', legacy)
   const canSamples = permission('/gateways/object/channel-telemetry', 'GET', true)
   const canRuntime = permission('/gateways/object/runtime-status', 'GET', true)
   const [pack, setPack] = useState<Pack | null>(null)
@@ -302,6 +312,9 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived }: { ga
     return { device, title: `${point?.name ?? '测点'} · 地址 ${device.modbus_address}`, channels, ok, reasons }
   })
   const okCount = rows.filter(r => r.ok).length
+  // 地址栏带来的探头没有名称时，用它的测点名称说是哪只
+  const focusDevice = focus ? pack.config.devices.find(d => d.asset_id === focus.sensorId) : undefined
+  const focusPoint = focusDevice ? `${pack.points.find(p => p.point_id === focusDevice.point_id)?.name ?? '测点'}的探头` : undefined
   return (
     <div className="install-panel install-data" aria-live="polite">
       <div className="install-data__head">
@@ -309,6 +322,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived }: { ga
         <Button disabled={loading} onClick={() => void load()}>{loading ? '正在刷新…' : '刷新'}</Button>
       </div>
       {error && <p className="install-error" role="alert">{error}</p>}
+      {focus && canProbe && <ProbeDiagnosis gatewayId={gatewayId} sensorId={focus.sensorId} sensorName={focus.sensorName || focusPoint} snapshot={pack.snapshot} config={pack.config} metrics={metrics} />}
       <p className="install-muted">{`上次检查：${new Date(now).toLocaleTimeString()}；每 15 秒自动刷新。`}{!synced && rows.length ? ' 盒子还在同步新配置。' : ''}</p>
       {!rows.length && <p className="install-muted">回到上一步“加探头”添加探头后，再回来确认数据。</p>}
       <ul className="install-data__list" aria-label="探头数据">
@@ -357,6 +371,8 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   // 第 1 步预选：只用核对过的部分（基地对、塘或盒子不对时只预选基地）
   const [pickInitial, setPickInitial] = useState<{ stationId?: string; gatewayId?: string } | undefined>(() => (start ? { stationId: start.stationId, gatewayId: start.gatewayId } : undefined))
   const metrics = useMetrics(stage === 'probes' || stage === 'data')
+  // “查看为什么没数据”点的那只探头；换盒子或转去加探头后不再针对它
+  const [focus, setFocus] = useState(() => (start?.mode === 'check' && start.sensorId ? { sensorId: start.sensorId, sensorName: start.sensorName } : undefined))
   const resume = useMemo(() => {
     if (dismissed || !scopeCompany || stage !== 'pick' || presetLoading) return null
     const saved = readSaved(uid, scopeCompany)
@@ -368,8 +384,9 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   const clearTaskOf = (c: Context | null | undefined) => clearTask(taskKey(c))
 
   function go(next: GuideStage, nextCtx: Context | null = ctx) {
-    if (nextCtx && (next === 'probes' || next === 'data')) setLocation({ station_id: nextCtx.base.id, unit_id: nextCtx.unitId, gateway_id: nextCtx.gatewayId, initial: null, check: null })
+    if (nextCtx && (next === 'probes' || next === 'data')) setLocation({ station_id: nextCtx.base.id, unit_id: nextCtx.unitId, gateway_id: nextCtx.gatewayId, initial: null, check: null, sensor_id: null })
     setCtx(nextCtx); setStage(next)
+    if (next !== 'data') setFocus(undefined)
     if (next === 'probes') setChecking(false)
     else if (checking) return
     writeSaved(uid, next !== 'done' && next !== 'pick' && nextCtx ? { stage: next, ctx: nextCtx, at: Date.now() } : null)
@@ -442,7 +459,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   }
 
   function exit() { setLocation(GUIDE_PARAMS); onExit?.() }
-  function restart() { if (!checking) { writeSaved(uid, null); clearTaskOf(ctx) } setLocation(GUIDE_PARAMS); setDismissed(true); setCtx(null); setStage('pick') }
+  function restart() { if (!checking) { writeSaved(uid, null); clearTaskOf(ctx) } setLocation(GUIDE_PARAMS); setDismissed(true); setFocus(undefined); setCtx(null); setStage('pick') }
   /** 嵌入流程报告进度：收到这只探头的数据就算做完（清掉进度）；否则记下做到哪、哪个型号。 */
   const onTask = useCallback((progress: TaskProgress) => {
     if (checking || !ctx) return
@@ -513,7 +530,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
 
       {stage === 'data' && ctx && scoped(pond => (
         <div className="install-stage">
-          {pond.unit ? <DataCheck key={ctx.gatewayId} gatewayId={ctx.gatewayId} stationId={ctx.base.id} metrics={metrics} onAllReceived={onAllReceived} /> : <Loading label="正在读取塘口…" compact />}
+          {pond.unit ? <DataCheck key={ctx.gatewayId} gatewayId={ctx.gatewayId} stationId={ctx.base.id} metrics={metrics} onAllReceived={onAllReceived} focus={focus} roles={user.roles} /> : <Loading label="正在读取塘口…" compact />}
           <div className="install-actions">
             <Button onClick={() => go('probes')}>上一步：加探头</Button>
             {/* 给同一台盒子再加一只：嵌入流程从“选择探头”开始，盒子已预选 */}
