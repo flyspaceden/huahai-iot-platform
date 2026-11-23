@@ -7,7 +7,7 @@ import { usePondApi } from '../AdminPondContext'
 import type { CollectionConfig, PhysicalSensor, Snapshot } from '../SensorConfigurationWorkspace'
 import type { ProtocolMetric } from '../types'
 import { Button } from '../design'
-import { DIAGNOSTIC_POLL_UNTIL_EXPIRED, configReadiness, diagnosticBlock, diagnosticRequestError, previewDiagnostic, runDiagnosticRead, type DiagnosticState } from '../sensorDiagnosticRead'
+import { BOX_BUSY_HINT, DIAGNOSTIC_POLL_UNTIL_EXPIRED, configReadiness, diagnosticBlock, diagnosticRequestError, previewDiagnostic, runDiagnosticRead, type DiagnosticState } from '../sensorDiagnosticRead'
 import '../probe-notice.css'
 
 // 不按“运行状态多久没报告”判断盒子不在线：现场盒子程序（1.1.0）只在开机 / 改配置时报告运行状态，有时连这也没有，
@@ -21,6 +21,7 @@ type Outcome =
   | { kind: 'offline' }
   | { kind: 'waiting' }
   | { kind: 'empty' } | { kind: 'unsynced' } | { kind: 'missing' } | { kind: 'disabled' } | { kind: 'unsupported' }
+  | { kind: 'busy' }
   | { kind: 'error'; text: string }
 
 /** 探头在已生效配置里的位置：总线 + 地址（总线未知时只按地址，且地址唯一才算找到）。 */
@@ -37,7 +38,11 @@ function badFrameText(code: string | null) {
   return '盒子读这只探头时出错：请检查探头供电、接线和地址后再读一次。'
 }
 
-export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot, config, metrics, compact = false }: { gatewayId: string; target: ProbeTarget; sensorName?: string
+export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot, config, metrics, compact = false, blocked = false, onRunning }: { gatewayId: string; target: ProbeTarget; sensorName?: string
+  /** 同一台盒子上另一只探头正在试读（服务端一台盒子同一时间只接一个）：“再读一次”先不能点 */
+  blocked?: boolean
+  /** 告诉页面这里是否正在试读，好让同一台盒子的其他“当场读一次”先等一等 */
+  onRunning?: (running: boolean) => void
   /** 盒子的配置（确认收到数据页读到的）；试读只用已生效的那份 */
   snapshot: Snapshot; config: CollectionConfig; metrics: ProtocolMetric[]
   /** 放在探头行里时不再重复标题 */
@@ -85,7 +90,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
     } catch (reason) {
       if (!live()) return
       const refused = diagnosticRequestError(reason)
-      setOutcome(refused.kind === 'unsynced' ? { kind: 'unsynced' } : { kind: 'error', text: refused.text })
+      setOutcome(refused.kind === 'unsynced' ? { kind: 'unsynced' } : refused.kind === 'busy' ? { kind: 'busy' } : { kind: 'error', text: refused.text })
     }
   }
 
@@ -96,6 +101,9 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const running = outcome.kind === 'running'
+  const runningRef = useRef(onRunning); runningRef.current = onRunning
+  useEffect(() => { runningRef.current?.(running) }, [running])
+  useEffect(() => () => { runningRef.current?.(false) }, [])
   useEffect(() => {
     if (!running) return
     const timer = window.setInterval(() => setElapsed(v => v + 1), 1000)
@@ -103,7 +111,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
   }, [running])
 
   const name = sensorName || '这只探头'
-  const again = <div className="probe-notice__actions"><Button onClick={() => void run()}>再读一次</Button></div>
+  const again = <div className="probe-notice__actions"><Button disabled={blocked} onClick={() => void run()}>再读一次</Button>{blocked && <span className="probe-notice__hint">{BOX_BUSY_HINT}</span>}</div>
   const raw = (state: DiagnosticState) => state.raw_frame_hex && <details><summary>查看原始报文</summary><code>{state.raw_frame_hex}</code></details>
   const tone = outcome.kind === 'ok' ? 'ok' : outcome.kind === 'running' ? undefined : ['silent', 'bad', 'offline', 'waiting'].includes(outcome.kind) ? 'crit' : 'warn'
   return (
@@ -144,6 +152,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
       {outcome.kind === 'missing' && <p role="status">当前生效的配置里找不到这只探头（可能刚改过配置还没同步到盒子），请到“传感器采集配置”核对。</p>}
       {outcome.kind === 'disabled' && <p role="status">这只探头在采集配置里被停用了，盒子不会读它，所以没有数据：请到“传感器采集配置”里启用后再看。</p>}
       {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读；请看下面的可能原因。</p>}
+      {outcome.kind === 'busy' && <><p role="status">{BOX_BUSY_HINT}</p>{again}</>}
       {outcome.kind === 'error' && <><p role="status">{outcome.text}</p>{again}</>}
     </section>
   )

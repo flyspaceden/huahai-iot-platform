@@ -510,6 +510,44 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     expect(await within(region).findByText('盒子没有回应：可能不在线，或盒子当前没在处理检查请求')).toBeInTheDocument()
   })
 
+  it('同一台盒子同一时间只读一只：有一只在读时，其他“当场读一次”先不能点并说明；读完恢复', async () => {
+    boxReplies({ status: 'SENT' })
+    const base = pondRead.getMockImplementation()!
+    let finished = false
+    pondRead.mockImplementation(async (path: string) => path.includes('/channel-telemetry') ? []
+      : path.includes('/diagnostic-reads/') ? { request_id: 'r1', status: finished ? 'FAILED' : 'SENT', raw_frame_hex: null, error_code: finished ? 'SENSOR_RESPONSE_TIMEOUT' : null, observed_at_ms: null } : base(path))
+    render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1' }} />)
+    fireEvent.click(await screen.findByRole('button', { name: '下一步：确认收到数据' }))
+    expect(await screen.findByText('已收到 0 / 2 只探头的数据')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '当场读一次：东侧测点 · 地址 1' }))
+    await waitFor(() => expect(pondMutate).toHaveBeenCalledTimes(1))
+    const other = screen.getByRole('button', { name: '当场读一次：东侧测点 · 地址 2' })
+    expect(other).toBeDisabled()
+    expect(other.closest('.install-actions')).toHaveTextContent('这台盒子正在检查另一只探头，稍等片刻')
+    finished = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    await waitFor(() => expect(screen.getByRole('button', { name: '当场读一次：东侧测点 · 地址 2' })).toBeEnabled())
+    expect(pondMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('“查看为什么没数据”顶部正在读时，探头行的“当场读一次”也先不能点', async () => {
+    boxReplies({ status: 'SENT' })
+    render(<AddProbeGuide user={user} preset={checkPreset} />)
+    await panel()
+    await waitFor(() => expect(pondMutate).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: '当场读一次：东侧测点 · 地址 2' })).toBeDisabled()
+  })
+
+  it('服务端仍说这台盒子有试读在进行（DIAGNOSTIC_ALREADY_PENDING）：给同一句提示，不当报错', async () => {
+    boxReplies({ status: 'OK' })
+    pondMutate.mockReset().mockRejectedValue(Object.assign(new Error('试读未完成，请核对盒子状态或权限。'), { reasonCode: 'DIAGNOSTIC_ALREADY_PENDING' }))
+    render(<AddProbeGuide user={user} preset={checkPreset} />)
+    const region = await panel()
+    expect(await within(region).findByText('这台盒子正在检查另一只探头，稍等片刻')).toBeInTheDocument()
+    expect(region).not.toHaveTextContent('试读未完成')
+    expect(within(region).getByRole('button', { name: '再读一次' })).toBeEnabled()
+  })
+
   it('探头在采集配置里被停用：说清楚是停用了，不读', async () => {
     boxReplies({ status: 'OK' })
     const base = pondRead.getMockImplementation()!

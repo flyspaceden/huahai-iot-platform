@@ -85,7 +85,8 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
         // 服务端也会核对配置是否已应用（含刚好在两次读取之间变化的情况）
         const refused = diagnosticRequestError(reason)
         setStatus('')
-        if (refused.kind === 'unsynced') setNotice('unsynced'); else setError(refused.text)
+        // 盒子正在做另一次试读：给同一句大白话提示（不是报错）
+        if (refused.kind === 'unsynced') setNotice('unsynced'); else if (refused.kind === 'busy') setStatus(refused.text); else setError(refused.text)
         return
       }
       if (run.kind === 'stale') return

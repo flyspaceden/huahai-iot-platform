@@ -176,6 +176,16 @@ describe('盒子配置三种状态（现场：新盒子第一次加探头点“�
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('盒子正在做另一次试读（DIAGNOSTIC_ALREADY_PENDING）：给大白话提示，不当报错', async () => {
+    read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 4, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))
+    mutate.mockRejectedValue(Object.assign(new Error('试读未完成，请核对盒子状态或权限。'), { reasonCode: 'DIAGNOSTIC_ALREADY_PENDING' }))
+    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} />)
+    await check()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole('status')).toHaveTextContent('这台盒子正在检查另一只探头，稍等片刻')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('已同步：照常发起试读，没有“还不能检查连接”提示', async () => {
     vi.useFakeTimers()
     read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 4, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))

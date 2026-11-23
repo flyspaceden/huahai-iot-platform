@@ -13,6 +13,7 @@
 .probe-notice p { font-size: var(--fs-14); line-height: var(--lh-body); }
 .probe-notice__title { color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
 .probe-notice__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.probe-notice__hint { min-width: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
 .probe-notice ul, .probe-notice ol { display: grid; gap: var(--sp-4); padding-left: var(--sp-20); font-size: var(--fs-13); line-height: var(--lh-body); }
 .probe-notice a { color: var(--accent-strong); }
 .probe-notice details > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-13); }

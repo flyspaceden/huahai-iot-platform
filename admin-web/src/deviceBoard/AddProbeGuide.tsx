@@ -18,6 +18,7 @@ import type { InstallBase } from './InstallWizard'
 import { GUIDE_QUERY_KEYS, readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
 import ProbeDiagnosis, { findConfigured, type ProbeTarget } from './ProbeDiagnosis'
+import { BOX_BUSY_HINT } from '../sensorDiagnosticRead'
 import './install-wizard.css'
 
 type Row = Record<string, unknown>
@@ -253,6 +254,10 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
   const [checkedAt, setCheckedAt] = useState(0)
   // 第 3 步点了“当场读一次”的探头（按配置里的设备编号）
   const [reading, setReading] = useState<string[]>([])
+  // 正在试读的是哪一处（顶部 'focus' 或探头行的设备编号）：服务端一台盒子同一时间只接一个试读，其余先等
+  const [runningAt, setRunningAt] = useState<string[]>([])
+  const reportRunning = useCallback((id: string, running: boolean) => setRunningAt(list => running ? (list.includes(id) ? list : [...list, id]) : list.filter(x => x !== id)), [])
+  const busyOther = (id: string) => runningAt.some(x => x !== id)
   const pondRef = useRef(pondApi); pondRef.current = pondApi
   const receivedRef = useRef(onAllReceived); receivedRef.current = onAllReceived
   const load = useCallback(async () => {
@@ -327,7 +332,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
         <Button disabled={loading} onClick={() => void load()}>{loading ? '正在刷新…' : '刷新'}</Button>
       </div>
       {error && <p className="install-error" role="alert">{error}</p>}
-      {focus && canProbe && <ProbeDiagnosis gatewayId={gatewayId} target={focus.target} sensorName={focus.sensorName || focusPoint} snapshot={pack.snapshot} config={pack.config} metrics={metrics} />}
+      {focus && canProbe && <ProbeDiagnosis gatewayId={gatewayId} target={focus.target} sensorName={focus.sensorName || focusPoint} snapshot={pack.snapshot} config={pack.config} metrics={metrics} blocked={busyOther('focus')} onRunning={running => reportRunning('focus', running)} />}
       <p className="install-muted">{`上次检查：${new Date(now).toLocaleTimeString()}；每 15 秒自动刷新。`}{!synced && rows.length ? ' 盒子还在同步新配置。' : ''}</p>
       {!rows.length && <p className="install-muted">回到上一步“加探头”添加探头后，再回来确认数据。</p>}
       <ul className="install-data__list" aria-label="探头数据">
@@ -346,10 +351,10 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
             {/* 等数据的探头：让盒子当场读一次（与“查看为什么没数据”同一套，需诊断读权限） */}
             {!row.ok && canProbe && (reading.includes(row.device.asset_id)
               ? <>
-                <ProbeDiagnosis compact gatewayId={gatewayId} target={{ busId: row.device.bus_id, address: row.device.modbus_address }} sensorName={row.title} snapshot={pack.snapshot} config={pack.config} metrics={metrics} />
+                <ProbeDiagnosis compact gatewayId={gatewayId} target={{ busId: row.device.bus_id, address: row.device.modbus_address }} sensorName={row.title} snapshot={pack.snapshot} config={pack.config} metrics={metrics} blocked={busyOther(row.device.asset_id)} onRunning={running => reportRunning(row.device.asset_id, running)} />
                 <div className="install-actions"><Button size="sm" variant="text" onClick={() => setReading(list => list.filter(id => id !== row.device.asset_id))}>收起</Button></div>
               </>
-              : <div className="install-actions"><Button size="sm" aria-label={`当场读一次：${row.title}`} onClick={() => setReading(list => [...list, row.device.asset_id])}>当场读一次</Button></div>)}
+              : <div className="install-actions"><Button size="sm" aria-label={`当场读一次：${row.title}`} disabled={runningAt.length > 0} onClick={() => setReading(list => [...list, row.device.asset_id])}>当场读一次</Button>{runningAt.length > 0 && <span className="install-muted">{BOX_BUSY_HINT}</span>}</div>)}
           </li>
         ))}
       </ul>

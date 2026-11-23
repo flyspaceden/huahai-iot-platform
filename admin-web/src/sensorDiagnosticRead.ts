@@ -77,12 +77,14 @@ export async function previewDiagnostic<C>(api: Api, gatewayId: string, requestI
   return decoded.values
 }
 
+/** 同一台盒子同一时间只能有一个试读（服务端限制）：别的检查还在进行时给的提示 */
+export const BOX_BUSY_HINT = '这台盒子正在检查另一只探头，稍等片刻'
 const reasonCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : ''
 /** 发起试读被服务端拒绝时：盒子还没应用配置 → 'unsynced'；其他返回可读说明。 */
-export function diagnosticRequestError(reason: unknown): { kind: 'unsynced' } | { kind: 'message'; text: string } {
+export function diagnosticRequestError(reason: unknown): { kind: 'unsynced' } | { kind: 'busy'; text: string } | { kind: 'message'; text: string } {
   const code = reasonCode(reason)
   if (code === 'DIAGNOSTIC_DEVICE_NOT_READY') return { kind: 'unsynced' }
-  if (code === 'DIAGNOSTIC_ALREADY_PENDING') return { kind: 'message', text: '这台盒子正在做另一次检查，请等 1–2 分钟后再试。' }
+  if (code === 'DIAGNOSTIC_ALREADY_PENDING') return { kind: 'busy', text: BOX_BUSY_HINT }
   if (code === 'DIAGNOSTIC_BUS_INVALID') return { kind: 'message', text: '盒子当前生效的配置里没有这条 485 总线，请到“传感器采集配置”核对。' }
   if (/^DIAGNOSTIC_CONTROL_/.test(code)) return { kind: 'message', text: '服务器上的试读服务暂时不可用，请稍后再试或联系管理员。' }
   return { kind: 'message', text: uiError(reason, '试读请求未完成，请核对盒子状态。') }
