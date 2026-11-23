@@ -44,7 +44,8 @@ class FakeTx:
     def all(self, sql, params=()):
         self.queries.append(sql)
         if "farm.device_probe_last_data" in sql:
-            return [r for r in self.probe_last if r["gateway_id"] in params[0]]
+            assert params[0] == sorted(params[0])
+            return list(self.probe_last)  # 原样返回：按盒子筛选必须由 _probe_last 自己做
         if "farm.device_last_data" in sql:
             return [r for r in self.gateway_last if r["gateway_id"] in params[0]]
         if "farm.device_work_orders" in sql:
@@ -77,21 +78,22 @@ def probe(technical, age, physical=None, gateway=GATEWAY):
             "last_observed_at": NOW - age}
 
 
+def statuses(items):
+    return {key: item["data_status"] for key, item in items.items()}
+
+
 def test_probe_without_own_data_is_no_data_even_if_box_and_sibling_are_fresh(scene):
     items, _ = board(fresh_gateway(), [probe(WATER_TECHNICAL, timedelta(minutes=2), WATER_PHYSICAL)])
-    weather = items[WEATHER_PHYSICAL]
-    assert weather["data_status"] == "NO_DATA" and weather["last_data_at"] is None
-    assert weather["data_status_label"] == "从未收到数据"
-    assert items[WATER_PHYSICAL]["data_status"] == "NORMAL"
-    assert items[GATEWAY]["data_status"] == "NORMAL"  # 盒子行照旧按盒子算
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NORMAL", WEATHER_PHYSICAL: "NO_DATA"}
+    assert items[WEATHER_PHYSICAL]["last_data_at"] is None
+    assert items[WEATHER_PHYSICAL]["data_status_label"] == "从未收到数据"
 
 
 def test_probe_does_not_fall_back_to_box_last_seen(scene):
     # 盒子只有心跳（last_seen_at 很新）、从没有数据：探头仍是“从未收到数据”，盒子按 last_seen_at 正常
     items, _ = board([{"gateway_id": GATEWAY, "last_seen_at": NOW, "last_observed_at": None}], [])
-    assert items[GATEWAY]["data_status"] == "NORMAL" and items[GATEWAY]["last_data_at"] == NOW
-    assert items[WEATHER_PHYSICAL]["data_status"] == "NO_DATA"
-    assert items[WATER_PHYSICAL]["data_status"] == "NO_DATA"
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NO_DATA"}
+    assert items[GATEWAY]["last_data_at"] == NOW
 
 
 @pytest.mark.parametrize(
@@ -100,51 +102,51 @@ def test_probe_does_not_fall_back_to_box_last_seen(scene):
 )
 def test_probe_status_follows_its_own_last_data(scene, age, status):
     items, _ = board(fresh_gateway(), [probe(WEATHER_TECHNICAL, age, WEATHER_PHYSICAL)])
-    assert items[WEATHER_PHYSICAL]["data_status"] == status
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: status}
     assert items[WEATHER_PHYSICAL]["last_data_at"] == NOW - age
-    assert items[GATEWAY]["data_status"] == "NORMAL"
 
 
-def test_probe_matches_current_gateway_technical_and_physical_id(scene):
-    rows = [
-        # 换盒前在别的盒子上的旧数据（同一技术编号）：不算
-        probe(WEATHER_TECHNICAL, timedelta(minutes=1), WEATHER_PHYSICAL, gateway=OTHER_GATEWAY),
-        # 同盒同技术编号，但冻结的实物编号是另一只探头（之前占过这个位置）：不算
-        probe(WEATHER_TECHNICAL, timedelta(minutes=1), "cccc0000-0000-4000-8000-000000000000"),
-    ]
-    scene["GATEWAY"].append(gateway_row(OTHER_GATEWAY))
+def test_data_from_another_box_does_not_count(scene):
+    """查询原样返回所有盒子的行：别的盒子上同技术编号、同实物编号的新读数（换盒前的位置）
+    必须由 _probe_last 自己排除。"""
+    rows = [probe(WEATHER_TECHNICAL, timedelta(minutes=1), WEATHER_PHYSICAL, gateway=OTHER_GATEWAY),
+            probe(WATER_TECHNICAL, timedelta(minutes=1), WATER_PHYSICAL, gateway=OTHER_GATEWAY)]
     items, _ = board(fresh_gateway(), rows)
-    assert items[WEATHER_PHYSICAL]["data_status"] == "NO_DATA"
-    # 读数没带实物编号（未纳管的旧数据）时按盒子 + 技术编号认；多行取最新
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NO_DATA"}
+    weather = sensor_row(WEATHER_PHYSICAL, WEATHER_TECHNICAL, 6)
+    def last(sensor):
+        return device_board._probe_last(sensor, device_board._probe_last_data(FakeTx([], rows), [sensor]))
+
+    assert last(weather) is None
+    # 现在就装在那个盒子上：算
+    here = sensor_row(WEATHER_PHYSICAL, WEATHER_TECHNICAL, 6, gateway=OTHER_GATEWAY)
+    assert last(here) == NOW - timedelta(minutes=1)
+
+
+def test_frozen_physical_id_of_another_probe_does_not_count(scene):
+    rows = [probe(WEATHER_TECHNICAL, timedelta(minutes=1), "cccc0000-0000-4000-8000-000000000000")]
+    items, _ = board(fresh_gateway(), rows)
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NO_DATA"}
+    # 没带实物编号的读数按盒子 + 技术编号认；多行取最新
     rows += [probe(WEATHER_TECHNICAL, timedelta(hours=3)), probe(WEATHER_TECHNICAL, timedelta(minutes=10),
                                                                  WEATHER_PHYSICAL)]
     items, _ = board(fresh_gateway(), rows)
-    assert items[WEATHER_PHYSICAL]["data_status"] == "NORMAL"
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NORMAL"}
     assert items[WEATHER_PHYSICAL]["last_data_at"] == NOW - timedelta(minutes=10)
 
 
-def test_summary_counts_follow_probe_status(scene):
-    tx = FakeTx(fresh_gateway(), [probe(WATER_TECHNICAL, timedelta(minutes=2), WATER_PHYSICAL)])
-    summary = device_board.devices(tx, now=NOW)["summary"]
-    assert summary["NORMAL"] == 2 and summary["NO_DATA"] == 1
-    # 盒子一次、探头一次，与探头数无关
-    assert sum("device_probe_last_data" in q for q in tx.queries) == 1
-    assert sum("farm.device_last_data" in q for q in tx.queries) == 1
-
-
-def test_no_probe_query_without_sensors(scene):
-    scene["SENSOR"].clear()
-    items, tx = board(fresh_gateway(), [])
-    assert items[GATEWAY]["data_status"] == "NORMAL"
-    assert not any("device_probe_last_data" in q for q in tx.queries)
-
-
-def statuses(items):
-    return {key: item["data_status"] for key, item in items.items()}
+def test_physical_id_compared_as_uuid_regardless_of_case(scene):
+    rows = [probe(WEATHER_TECHNICAL, timedelta(minutes=1), "{" + WEATHER_PHYSICAL.upper() + "}")]
+    items, _ = board(fresh_gateway(), rows)
+    assert items[WEATHER_PHYSICAL]["data_status"] == "NORMAL"
+    scene["SENSOR"][1]["equipment_id"] = WEATHER_PHYSICAL.upper()
+    items, _ = board(fresh_gateway(), [probe(WEATHER_TECHNICAL, timedelta(minutes=1), WEATHER_PHYSICAL)])
+    assert items[WEATHER_PHYSICAL.upper()]["data_status"] == "NORMAL"
 
 
 def test_readings_before_installation_do_not_count(scene):
-    """同盒同位置换了新探头 / 拆下再装回：安装之前的读数（即使冻结的是这只探头）不算，安装后没有读数 → 从未收到数据。"""
+    """同盒同位置换了新探头 / 拆下再装回：安装之前的读数（即使冻结的是这只探头）不算，
+    安装后没有读数 → 从未收到数据。"""
     before = NOW - INSTALLED_AT + timedelta(minutes=1)
     rows = [probe(WEATHER_TECHNICAL, before), probe(WATER_TECHNICAL, before, WATER_PHYSICAL)]
     items, _ = board(fresh_gateway(), rows)
@@ -170,10 +172,25 @@ def test_box_moved_pond_readings_only_before_move_are_no_data(scene):
     assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "DELAYED", WEATHER_PHYSICAL: "NO_DATA"}
 
 
-def test_physical_id_compared_as_uuid_regardless_of_case(scene):
-    rows = [probe(WEATHER_TECHNICAL, timedelta(minutes=1), "{" + WEATHER_PHYSICAL.upper() + "}")]
-    items, _ = board(fresh_gateway(), rows)
-    assert items[WEATHER_PHYSICAL]["data_status"] == "NORMAL"
-    scene["SENSOR"][1]["equipment_id"] = WEATHER_PHYSICAL.upper()
+def test_installation_without_technical_id_is_no_data(scene):
+    scene["SENSOR"][1]["current_installation"]["technical_asset_id"] = None
     items, _ = board(fresh_gateway(), [probe(WEATHER_TECHNICAL, timedelta(minutes=1), WEATHER_PHYSICAL)])
-    assert items[WEATHER_PHYSICAL.upper()]["data_status"] == "NORMAL"
+    assert statuses(items) == {GATEWAY: "NORMAL", WATER_PHYSICAL: "NO_DATA", WEATHER_PHYSICAL: "NO_DATA"}
+
+
+def test_summary_counts_follow_probe_status(scene):
+    tx = FakeTx(fresh_gateway(), [probe(WATER_TECHNICAL, timedelta(minutes=2), WATER_PHYSICAL)])
+    summary = device_board.devices(tx, now=NOW)["summary"]
+    assert {k: summary[k] for k in device_board.STATUS_LABELS} == {
+        "NORMAL": 2, "DELAYED": 0, "OFFLINE": 0, "NO_DATA": 1, "NOT_INSTALLED": 0,
+    }
+    # 盒子一次、探头一次，与探头数无关
+    assert sum("device_probe_last_data" in q for q in tx.queries) == 1
+    assert sum("farm.device_last_data" in q for q in tx.queries) == 1
+
+
+def test_no_probe_query_without_sensors(scene):
+    scene["SENSOR"].clear()
+    items, tx = board(fresh_gateway(), [])
+    assert statuses(items) == {GATEWAY: "NORMAL"}
+    assert not any("device_probe_last_data" in q for q in tx.queries)
