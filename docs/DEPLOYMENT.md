@@ -579,6 +579,165 @@ WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
 回退：先把 API 与 worker 切回不依赖 009 的 release，再执行
 `sql/baseline/next/rollback/009_farm_device_probe_last_data_down.sql`（只删这个函数）。只回退代码时不需要回退数据库。
 
+## 10.7 用户系统简化第一期：开通公司与公司超级管理员（2026-11-23，未部署）
+
+内容：平台一步开通公司（名称 + 超级管理员姓名 + 手机号）、公司超级管理员（影子后台账号 `sms_<手机号摘要>`）、
+短信 / 手机号 + 密码登录对公司超级管理员开放、登录路径不再要求身份验证器、小程序验证手机号后认领预建人员并直接进入。
+设计 `docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md`，本机验收 `docs/plans/USER_SYSTEM_PHASE1_ACCEPTANCE_20261123.md`。
+分支：平台 `claude/user-system-simplify`，小程序 `claude/mini-user-system-p1`。
+
+### 10.7.1 前提
+
+- **短信配置是开通的前提**：API 进程环境里没有有效的 `HUAHAI_PHONE_CONFIG_FILE` 时，`POST /organizations/open` 与
+  加超级管理员返回 503 `SMS_UNAVAILABLE`（“短信服务未配置，暂时不能开通”）——手机号摘要用这份配置里的密钥算；
+  公司超级管理员的电脑短信登录、小程序绑定手机号（认领）也都走这份配置。现网后台短信已开通，切代码前确认文件仍在、内容有效。
+- **身份验证器开关两处必须一起动**：数据库 `iam.security_policy.require_mfa`（010 建表，默认 `false`）与 Python 侧
+  `src/huahai_iot_admin/production.py` 里写死的 `AdminSettings(require_login_mfa=False)`、`load_phone_runtime(require_mfa=False)`、
+  `build_farm_runtime(require_mfa=settings.require_login_mfa)`。只改一边会出现“数据库认为不需要、登录页仍要求”或反过来的
+  不一致。要重新打开验证器：先改代码三处为 `True` 并发布，再 `UPDATE iam.security_policy SET require_mfa=true;`；关闭顺序相反。
+- 部署前在生产库**只读**跑 10.7.4 的核对 SQL，结果记下来再部署（以 `huahai_owner` 执行：表都是 FORCE RLS）。
+
+### 10.7.2 顺序
+
+**010 → 011 → 012 → 切代码（API、admin-web）→ 小程序提审 / 发布**（012 与切代码紧挨着做，见下）。
+三个迁移都只加或放宽、可重复执行（重复执行只出 NOTICE）；现行 release 与 010–012 兼容（旧代码不调用新函数），
+所以迁移可先于切代码执行。新代码依赖 011 / 012 的函数，**不能先切代码**。
+
+本机实测（旧代码 23f8fd8 跑在已执行 010–012 的库上）：admin、yongxing、曾尉峰按 0.4.2-rc 方式走的 41 步接口与改动前逐条一致。
+唯一差别：012 放宽了 `farm.phone_in_use_by_other`，旧代码里新微信去绑定一个**已属于别人**的手机号时，不再得到原来的“手机号已被使用”，
+而是被唯一索引拦下、返回 409 `VERSION_CONFLICT`（“记录或有效范围已变化…”），数据不变。所以 **012 紧挨着切代码执行**
+（010、011 可以提前），把这个窗口压到最短。
+
+```bash
+for f in 010_iam_mfa_policy 011_company_opening 012_farm_phone_claim; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+```
+
+执行后核对（以 `huahai_owner`）：
+
+```sql
+SELECT iam.mfa_required();                                                    -- 期望 f
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('admin_rpc.open_company(text,text,text,text,text,uuid)'),
+  to_regprocedure('admin_rpc.add_company_super_admin(uuid,text,text,text,text,uuid)'),
+  to_regprocedure('admin_rpc.list_company_super_admins(uuid)'),
+  to_regprocedure('admin_rpc.find_user_by_phone_hash(text)'),
+  to_regprocedure('farm.claim_person_by_phone(text)'),
+  to_regprocedure('farm.phone_claim_outcome(text)'));                         -- 期望 6
+SELECT to_regclass('farm.person_claim_events') IS NOT NULL;                   -- 期望 t
+SELECT r.rolname, r.rolsuper OR r.rolbypassrls AS can_read_all
+FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+WHERE p.oid = to_regprocedure('farm.claim_person_by_phone(text)');           -- 期望 huahai_owner, t
+```
+
+切代码：API（含 farm 路由，同一进程）与 admin-web 静态资源一起切；admin-web 需要包含本期三个修复提交
+（短信登录带功能权限、人员页停用被拒有说明、去掉“验证器 / 最高负责人”文字），否则公司超级管理员短信登录后会落到“基地大屏目录”。
+小程序：API 切好后再提审 `claude/mini-user-system-p1`；旧版小程序（0.3.13 / 0.4.2-rc）在新后端上照常可用
+（认领后旧令牌 401，重新微信登录即落到被认领的人），所以小程序可以晚于后端发布。
+
+### 10.7.3 Nginx
+
+管理后台按精确方法 / 路径放行（`$huahai_admin_route_allowed`，边缘与 IoT 两台都要加）。本期新增 4 条，已写进
+`deploy/nginx-admin-route-map.conf.example`，把这几行同步到两台的现网 map 并 `nginx -t && nginx -s reload`：
+
+```nginx
+    "~^POST:/api/iot/admin/v1/organizations/open$" 1;
+    "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
+    "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
+    "~^POST:/api/iot/admin/v1/auth/password/set$" 1;
+```
+
+小程序侧没有新路由（`POST /me/phone` 只是多返回 `data.session`）。但 `GET /me/phone`、`POST /me/phone/codes`、`POST /me/phone`
+不在仓库的 `deploy/farm/nginx-farm-route-map.conf.example` 里，部署前到两台现网的 `$huahai_farm_route_allowed` 确认这三条已在
+（现网 0.4.2-rc 已在用；若缺，补上再切代码）。
+
+### 10.7.4 部署前只读核对（生产库，以 `huahai_owner` 执行，结果记入部署记录）
+
+```sql
+BEGIN READ ONLY;
+-- (a) iam 侧在任公司负责人里没有登记验证器的人：010 一执行，他们就成为有效的公司超级管理员（设计如此，先过目）
+SELECT org.name AS company, o.organization_id, u.login_name, u.display_name, u.status, u.mfa_status,
+       EXISTS (SELECT 1 FROM iam.admin_mfa_credentials c WHERE c.user_id = u.user_id
+               AND c.confirmed_at IS NOT NULL AND c.revoked_at IS NULL) AS has_confirmed_totp
+FROM iam.company_permission_owners o
+JOIN iam.admin_users u USING (user_id)
+JOIN iot.organizations org USING (organization_id)
+WHERE o.state = 'ACTIVE'
+  AND (u.mfa_status <> 'ENROLLED' OR NOT EXISTS (
+        SELECT 1 FROM iam.admin_mfa_credentials c WHERE c.user_id = u.user_id
+        AND c.confirmed_at IS NOT NULL AND c.revoked_at IS NULL))
+ORDER BY org.name, u.login_name;
+
+-- (b) 已关联农事人员的在任负责人，其本公司成员行不是 COMPANY_ADMIN + ACTIVE（或没有成员行）
+SELECT org.name AS company, u.login_name, b.user_id AS person_id, b.display_name,
+       m.role_code, m.status AS member_status, m.scope_mode
+FROM iam.company_permission_owners o
+JOIN iam.admin_users u USING (user_id)
+JOIN iot.organizations org USING (organization_id)
+JOIN farm.business_users b ON b.linked_admin_user_id = o.user_id
+LEFT JOIN farm.company_memberships m ON m.user_id = b.user_id AND m.organization_id = o.organization_id
+WHERE o.state = 'ACTIVE'
+  AND (m.membership_id IS NULL OR m.role_code <> 'COMPANY_ADMIN' OR m.status <> 'ACTIVE')
+ORDER BY org.name, b.display_name;
+
+-- (b2) 同类参考：微信侧在任负责人（未关联后台账号，如曾尉峰）的成员职责（成员职责不是 COMPANY_ADMIN 时仍是负责人）
+SELECT org.name AS company, b.user_id AS person_id, b.display_name, m.role_code, m.status AS member_status, m.scope_mode
+FROM farm.company_permission_owners p
+JOIN farm.business_users b ON b.user_id = p.user_id
+JOIN farm.company_memberships m ON m.membership_id = p.membership_id
+JOIN iot.organizations org ON org.organization_id = p.organization_id
+WHERE p.state = 'ACTIVE' AND b.linked_admin_user_id IS NULL
+ORDER BY org.name, b.display_name;
+
+-- (c) 在用成员与微信侧负责人里没有手机号的人：开通 / 加超管 / 小程序认领都按手机号对人，这些人对不上（含曾尉峰）
+SELECT org.name AS company, b.user_id AS person_id, b.display_name, m.role_code,
+       b.linked_admin_user_id IS NOT NULL AS has_backend_account,
+       EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = b.user_id) AS has_wechat,
+       EXISTS (SELECT 1 FROM farm.company_permission_owners p WHERE p.user_id = b.user_id
+               AND p.organization_id = m.organization_id AND p.state = 'ACTIVE') AS wechat_side_owner
+FROM farm.company_memberships m
+JOIN farm.business_users b ON b.user_id = m.user_id
+JOIN iot.organizations org ON org.organization_id = m.organization_id
+WHERE m.status = 'ACTIVE' AND b.status = 'ACTIVE' AND b.phone IS NULL
+ORDER BY wechat_side_owner DESC, org.name, b.display_name;
+
+-- (d) 角色属性：huahai_owner 必须是超级用户或 BYPASSRLS，否则 012 的认领函数一律拒绝（CLAIM_UNAVAILABLE）
+SELECT rolname, rolsuper, rolbypassrls
+FROM pg_roles WHERE rolname IN ('huahai_owner', 'huahai_admin_rpc_owner', 'huahai_farm_runtime', 'huahai_admin_login')
+ORDER BY rolname;
+
+-- (e) 只有 iam 侧任命、没有农事人员的旧负责人：“最后一位超级管理员”判定会把他们算进去，但超级管理员名单里看不到
+SELECT org.name AS company, u.login_name, u.display_name, u.status, o.appointed_at
+FROM iam.company_permission_owners o
+JOIN iam.admin_users u USING (user_id)
+JOIN iot.organizations org USING (organization_id)
+WHERE o.state = 'ACTIVE'
+  AND NOT EXISTS (SELECT 1 FROM farm.business_users b WHERE b.linked_admin_user_id = o.user_id)
+ORDER BY org.name, u.login_name;
+ROLLBACK;
+```
+
+（本机已在测试库上执行过这组语句，确认语法与列名；生产结果须现场跑。）
+
+### 10.7.5 回退
+
+先回代码，再回数据库：把 API 与 admin-web 切回不依赖 011 / 012 的 release（小程序已发布的新版本可留着：
+它对旧后端只是拿不到 `data.session`，按旧流程重新登录），然后**按 012 → 011 → 010 的顺序**执行：
+
+```bash
+for f in 012_farm_phone_claim 011_company_opening 010_iam_mfa_policy; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+```
+
+- 012 回退：恢复 004 版 `farm.phone_in_use_by_other`，删两个认领函数与 `farm.person_claim_events`（**认领记录随表删除**；
+  已发生的认领 / 换绑 / 合并数据——微信身份归属、成员关系、退役的空白记录——保留不回退）。
+- 011 回退：删新函数与成员表触发器，原样恢复 `farm.reset_linked_member_access`；**已开通的公司、人员、影子账号、负责人行全部保留**
+  （旧代码看得到这些公司和人，影子账号无法再用短信 / 手机号 + 密码登录）。
+- 010 回退：8 处检查恢复原函数体、删开关表；回退后没登记验证器的负责人重新失效（与 10.7.4 (a) 的名单一致）。
+- 只回代码不回数据库也安全（旧代码不调用新函数）；只回数据库不回代码不行（新代码依赖 011 / 012）。
+
 ## 11. 备份
 
 ```bash

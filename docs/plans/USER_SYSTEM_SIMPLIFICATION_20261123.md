@@ -1,6 +1,6 @@
 # 用户系统简化 设计文档（2026-11-23）
 
-状态：设计稿，待用户确认；未实施、未部署。
+状态：设计已确认（2026-11-23）；**第一期本地完成，未部署**——本机验收 8/8 通过，记录见 `USER_SYSTEM_PHASE1_ACCEPTANCE_20261123.md`，部署与回退步骤见 `docs/DEPLOYMENT.md` §10.7；第二至五期未开始。
 分支：平台 `claude/user-system-simplify`（从 `claude/farm-redesign` a70ed60 分出）；小程序在 `huahai-iot-miniapp` 的 `claude/mini-pond-board` 之上另开分支。
 适用范围：管理后台（admin-web）、小程序、后端（`src/huahai_iot_admin`、`src/huahai_iot_farm`）、数据库（`sql/baseline/next/`）。
 本文替代 `USER_MEMBERSHIP_UX_REDESIGN_20261114.md` 中与本文冲突的规则（见 §11、§12）；`REDESIGN_STATUS_20261118.md` 第三节“一个手机号一个人”继续有效，本文是它的完整落地。
