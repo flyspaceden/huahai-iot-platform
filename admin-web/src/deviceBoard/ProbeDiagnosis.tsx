@@ -11,7 +11,7 @@ import { DIAGNOSTIC_POLL_UNTIL_EXPIRED, configReadiness, diagnosticBlock, diagno
 import '../probe-notice.css'
 
 // 不按“运行状态多久没报告”判断盒子不在线：现场盒子程序（1.1.0）只在开机 / 改配置时报告运行状态，有时连这也没有，
-// 而心跳与数据照常上来；这里也拿不到可靠的盒子级新鲜度。所以总是发起试读，等满约 132 秒，以服务端的过期结论为准。
+// 而心跳与数据照常上来；这里也拿不到可靠的盒子级新鲜度。所以总是发起试读，以服务端约 1.5 分钟后的过期结论为准（最多轮询约 132 秒）。
 
 type Outcome =
   | { kind: 'running'; submitted: boolean }
@@ -109,7 +109,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
   return (
     <section className="probe-notice" data-tone={tone} aria-label={`当场读一次：${name}`} aria-live="polite">
       {!compact && <p className="probe-notice__title">{`让盒子当场读一次：${name}（地址 ${device?.modbus_address ?? target.address}）`}</p>}
-      {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子配置'}…（${elapsed} 秒，一般 10–30 秒；盒子没回应时最多等 2 分钟多）`}</p>}
+      {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子配置'}…（${elapsed} 秒，一般 10–30 秒；盒子没回应时最多等约 1.5 分钟）`}</p>}
       {outcome.kind === 'ok' && <>
         <p role="status"><strong>探头有回应</strong></p>
         {outcome.values && !!outcome.values.length && <ul aria-label="这次读到的数值">{outcome.values.map(([label, value]) => <li key={label}>{`${label}：${value}`}</li>)}</ul>}
@@ -131,7 +131,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
       {outcome.kind === 'bad' && <><p role="status"><strong>探头有回应，但数据不对</strong></p><p>{badFrameText(outcome.state.error_code)}</p>{raw(outcome.state)}{again}</>}
       {(outcome.kind === 'offline' || outcome.kind === 'waiting') && <>
         <p role="status"><strong>盒子没有回应：可能不在线，或盒子当前没在处理检查请求</strong></p>
-        <p>等了 2 分钟，盒子没有接这次检查。请检查：</p>
+        <p>等了约 1.5 分钟，盒子没有接这次检查。请检查：</p>
         <ol aria-label="盒子排查清单">
           <li>电源灯：盒子有没有通电、指示灯亮不亮。</li>
           <li>网络灯：4G 指示灯是否正常，天线和 SIM 卡是否插好。</li>

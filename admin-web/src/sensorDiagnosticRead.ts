@@ -11,10 +11,10 @@ type Api = {
   mutate: <T>(path: string, method: 'POST', payload: Record<string, unknown>) => Promise<T>
 }
 
-/** 轮询间隔与次数：与原“检查连接”一致（约 96 秒，服务端 2 分钟后把未完成的请求记为过期）。 */
+/** 轮询间隔与次数：与原“检查连接”一致（约 96 秒；服务端约 1.5 分钟（90 秒）后把没人接的请求记为过期）。 */
 export const DIAGNOSTIC_POLL_MS = 2000
 export const DIAGNOSTIC_POLL_ATTEMPTS = 48
-/** 要能等到服务端把没人接的请求记为过期（2 分钟）时用：约 132 秒，盒子不在线时能拿到“过期”结论。 */
+/** 要能等到服务端把没人接的请求记为过期（约 1.5 分钟，即 90 秒）时用：最多约 132 秒、留足余量；拿到“过期”结论后立即停（实际约 92 秒）。 */
 export const DIAGNOSTIC_POLL_UNTIL_EXPIRED = 66
 
 const gatewayPath = (gatewayId: string) => `/gateways/${encodeURIComponent(gatewayId)}`

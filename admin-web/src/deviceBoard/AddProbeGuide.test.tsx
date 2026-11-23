@@ -492,13 +492,16 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     const region = await openAndWait()
     expect(pondMutate).toHaveBeenCalledTimes(1)
     expect(await within(region).findByText('盒子没有回应：可能不在线，或盒子当前没在处理检查请求')).toBeInTheDocument()
+    // 服务端 90 秒过期：说“约 1.5 分钟”，不说 2 分钟
+    expect(region).toHaveTextContent('等了约 1.5 分钟')
+    expect(region).not.toHaveTextContent(/等了 ?2 分钟|最多等 ?2 分钟/)
     const list = within(region).getByRole('list', { name: '盒子排查清单' })
     expect(list).toHaveTextContent('电源灯')
     expect(list).toHaveTextContent('网络灯')
     expect(list).toHaveTextContent('断电重启')
   })
 
-  it('服务端一直没给结论：轮询约 132 秒（等得到服务端 2 分钟的过期结论）后才停，给同样的说明', async () => {
+  it('服务端一直没给结论：轮询约 132 秒（留足服务端约 1.5 分钟过期的余量）后才停，给同样的说明', async () => {
     boxReplies({ status: 'SENT' })
     const region = await openAndWait()
     await act(async () => { await vi.advanceTimersByTimeAsync(120000) })
