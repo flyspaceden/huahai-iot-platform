@@ -67,7 +67,8 @@ def reset_access(tx, member, command_id):
         ),
     )
     if result["error"] == "LAST_COMPANY_PERMISSION_OWNER":
-        fail(result["error"], "请先指定接任负责人，再停用最后一位最高负责人", 409)
+        # 与 011 守卫 LAST_SUPER_ADMIN 同一说法（不再出现“最高负责人”）
+        fail(result["error"], SUPER_ADMIN_GUARD_ERRORS["LAST_SUPER_ADMIN"][1], 409)
     if result["error"] == "COMPANY_OWNER_ADMIN_AUTH_REQUIRED":
         fail(result["error"], "该成员仍有后台最高资格，请先由已安全验证的后台管理员处理最高任命", 403)
     if result["error"]:
