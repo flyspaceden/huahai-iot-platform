@@ -24,6 +24,6 @@ it('independent MFA rejection keeps the session and displays a Chinese action me
  await act(async()=>{fireEvent.click(screen.getByText('获取换绑验证码'))})
  fireEvent.change(screen.getByLabelText('新手机号验证码'),{target:{value:'123456'}})
  await act(async()=>{fireEvent.click(screen.getByText('确认换绑并重新登录'))})
- expect(screen.getByRole('alert')).toHaveTextContent('请输入身份验证器当前的六位验证码')
+ expect(screen.getByRole('alert')).toHaveTextContent('请输入六位动态验证码后重试。');expect(screen.getByRole('alert').textContent).not.toMatch(/验证器/)
  expect(mocks.clear).not.toHaveBeenCalled()
 })

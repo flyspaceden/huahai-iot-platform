@@ -257,7 +257,7 @@ function Drawer({ detail, onClose }: { detail: Detail; onClose: () => void }) {
     <aside ref={drawerRef} className="evidence-drawer" role="dialog" aria-modal="true" aria-labelledby="evidence-drawer-title" tabIndex={-1} onMouseDown={(event) => event.stopPropagation()}>
       <div className="drawer-head"><div><h2 id="evidence-drawer-title">{detail.title}</h2><span>{isOpaqueIdentifier(detail.subtitle)?<Identifier value={detail.subtitle}/>:detail.subtitle}</span></div><button className="icon-button" onClick={onClose} aria-label="关闭证据抽屉">×</button></div>
       <dl>{detail.facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{/(?:编号|标识|校验值|记录号|序列号)$/.test(label)||isOpaqueIdentifier(value) ? <Identifier value={String(value ?? '未提供')} label={label}/> : uiText(value)}</dd></div>)}</dl>
-      {detail.technicalFacts&&<details><summary>档案编号与来源</summary><dl>{detail.technicalFacts.map(([label,value])=><div key={label}><dt>{label}</dt><dd><Identifier value={value} label={label}/></dd></div>)}</dl></details>}
+      {detail.technicalFacts&&<details><summary>资料来源</summary><dl>{detail.technicalFacts.map(([label,value])=><div key={label}><dt>{label}</dt><dd><Identifier value={value} label={label}/></dd></div>)}</dl></details>}
       {detail.actions&&<div className="drawer-actions">{detail.actions}</div>}
       {detail.note && <div className="boundary-note"><strong>操作边界</strong><p>{detail.note}</p></div>}
       <div className="drawer-actions"><Button onClick={onClose}>返回列表</Button></div>
