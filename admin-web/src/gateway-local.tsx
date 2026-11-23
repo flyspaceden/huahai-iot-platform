@@ -20,6 +20,7 @@ import { AdminPondScope } from './AdminPondContext'
 import LocalShell from './test/LocalShell'
 import type { AdminPage } from './AdminSidebar'
 import AddProbeGuide from './deviceBoard/AddProbeGuide'
+import SensorReadProbe from './SensorReadProbe'
 
 // 仅本机开发样张（vite dev，VITE_ADMIN_MODE=api，浏览器端 fetch 假数据，不连任何服务）：
 // 用大量行、超长中文名称/地址/备注、超长序列号、混合状态检查 12b 各页版面。
@@ -36,7 +37,15 @@ const api = (path: string, query: URLSearchParams): unknown => {
   if (m(/^\/mqtt\/stations\//)) return { unit_id: UNIT, actions: { request: true, review: true }, deployment_ready: true, endpoint: { host: 'mqtt.' + 'very-long-host-name.'.repeat(4) + 'example.com', port: 8883, tls: true }, direct_management: false,
     identities: gateways().map((g, n) => ({ gateway_id: g.id, gateway_code: g.code, node_id: 'node-' + '0123456789abcdef'.repeat(3) + n, status: ['ACTIVE', 'REVOKED', 'PENDING'][n % 3], sync_status: ['SYNCED', 'FAILED', 'NOT_CONFIGURED'][n % 3], credential_version: n + 1, expires_at: '2027-01-01T00:00:00Z', last_sync_error: n % 3 === 1 ? 'x' : null, latest_received_at: '2026-11-18T01:00:00Z', latest_stored_at: '2026-11-18T01:00:05Z' })),
     requests: Array.from({ length: 12 }, (_, n) => ({ id: id(9, n + 1), gateway_id: gateways()[n % 6].id, action: ['ENROLL', 'ROTATE', 'REVOKE'][n % 3], status: ['PENDING_REVIEW', 'APPROVED', 'REJECTED'][n % 3], created_at: '2026-11-1' + (n % 9) + 'T01:00:00Z', version: 1, can_review: n % 2 === 0, can_cancel: n % 2 === 1, migration_phase: n % 4 === 0 ? 'WAITING_DEVICE' : null })) }
-  if (m(/\/configuration$/)) return { desired_revision: 7, reported_revision: 6, sync_status: 'WAITING_DEVICE', node_id: 'node-1', binding_current: true, payload: JSON.stringify(config(m(/^\/gateways\/([^/]+)/)![1])) }
+  // 现场接探头样张：config=empty 新盒子还没有任何采集配置；diag=ok/silent/offline 配置已生效（可当场读），其余为待同步
+  if (m(/\/configuration$/)) return page.get('config') === 'empty' ? { desired_revision: 0, reported_revision: null, sync_status: 'NOT_CONFIGURED', node_id: 'node-1', binding_current: true, payload: null }
+    : ['ok', 'silent', 'offline'].includes(page.get('diag') ?? '') ? { desired_revision: 7, reported_revision: 7, sync_status: 'APPLIED', node_id: 'node-1', binding_current: true, payload: JSON.stringify(config(m(/^\/gateways\/([^/]+)/)![1])) }
+    : { desired_revision: 7, reported_revision: 6, sync_status: 'WAITING_DEVICE', node_id: 'node-1', binding_current: true, payload: JSON.stringify(config(m(/^\/gateways\/([^/]+)/)![1])) }
+  if (m(/\/diagnostic-reads\/[^/]+\/preview$/)) return { values: { ch0: 7.123456, ch1: 8.5, ch2: 12.25 } }
+  if (m(/\/diagnostic-reads\/[^/]+$/)) { const d = page.get('diag'); return { request_id: id(15, 1), status: d === 'ok' ? 'OK' : d === 'offline' ? 'EXPIRED' : 'FAILED', raw_frame_hex: d === 'ok' ? '0103' + '10' + '40e3f0e140080000414400000000'.repeat(1) + 'abcd' : null, error_code: d === 'silent' ? 'SENSOR_RESPONSE_TIMEOUT' : null, observed_at_ms: Date.now() } }
+  if (m(/\/diagnostic-reads$/)) return { request_id: id(15, 1), status: 'PENDING' }
+  // 写操作前的会话引导（样张里只给一个本机用的假令牌）
+  if (path === '/auth/session/bootstrap') return { csrf_token: 'local-sample' }
   if (m(/\/channel-telemetry$/)) return readings()
   if (m(/\/runtime-status$/)) return { app_version: '1.2.3', queue_pending: 0, clock_valid: true, reported_at: '2026-11-18T01:00:00Z', channels: devices().flatMap(d => d.channels.map((c, k) => ({ channel_id: c.channel_id, status: ['OK', 'TIMEOUT', 'READ_ERROR'][k % 3], reported_at: '2026-11-18T01:00:00Z' }))) }
   if (m(/\/channel-calibrations$/)) return []
@@ -57,6 +66,21 @@ const config = (_gw: string) => ({ node_id: 'node-1', buses: [{ bus_id: 'rs485-'
 const readings = () => devices().flatMap(d => d.channels.map((c, k) => ({ channel_id: c.channel_id, point_id: d.point_id, asset_id: d.asset_id, value: 7.123456 + k, unit: 'mg/L', observed_at_ms: Date.now() - k * 60000, quality: ['GOOD', 'SUSPECT'][k % 2], calibration_state: ['AUTO_CHECKED', 'UNVERIFIED'][k % 2], config_revision: 6, binding_revision: 1 })))
 const gateways = (): Gateway[] => Array.from({ length: 6 }, (_, n) => ({ id: id(12, n + 1), stationId: ST, unitId: UNIT, nodeId: 'node-' + n, code: 'GW-' + '0123456789'.repeat(3) + n, name: `采集网关${n + 1} ${L(n)}`, stationCode: 'ST1', serialNo: SN(n), firmware: '2.1.6', lastSeen: '', status: '需关注', rawStatus: ['ACTIVE', 'QUARANTINED', 'PENDING'][n % 3], version: 3, source: 'DEVICE' }) as Gateway)
 const stations = (): Station[] => Array.from({ length: N }, (_, n) => ({ id: n === 0 ? ST : id(2, n + 1), organizationId: ORG, code: 'ST' + (n + 1), name: L(n + 1), organization: '超长经营主体名称' + L(n), status: (['ACTIVE', 'INACTIVE', 'MAINTENANCE'] as const)[n % 3], source: 'ADMIN_MANAGED', freshness: '刚刚', version: 2, province: '广东省', city: '阳江市', district: '江城区', addressDetail: L(n) + '道路与门牌号很长很长的详细地址', stationType: 'AQUACULTURE' }) as Station)
+
+const page = new URLSearchParams(window.location.search)
+// 现场接探头样张的起点（只在本机样张里）：
+// resume=1 本机留着上次加探头的进度（停在“接收数据”）→ 进来先问继续还是加一只新探头；
+// check=1&diag=… 从设备中心“查看为什么没数据”点进来（带盒子与探头）；probe-check 单独看“检查连接”的提示
+if (page.get('p') === 'add-probe' && page.get('resume')) {
+  const gw = gateways()[0]
+  localStorage.setItem(`hh-add-probe-guide:v2:${encodeURIComponent(id(13, 1))}:${encodeURIComponent(ORG)}`, JSON.stringify({ at: Date.now(), value: { stage: 'probes', at: Date.now(), probe: { step: 3, modelName: '超长型号名称' + L(0) },
+    ctx: { base: { id: ST, code: 'ST1', name: L(1), organizationId: ORG, status: 'ACTIVE' }, unitId: UNIT, unitName: '1号塘 ' + L(1), gatewayId: gw.id, gatewayName: gw.name } } }))
+  window.history.replaceState(null, '', `?p=add-probe&resume=1&company_id=${ORG}`)
+}
+if (page.get('p') === 'add-probe' && page.get('check')) window.history.replaceState(null, '', `?p=add-probe&diag=${page.get('diag') ?? 'ok'}&company_id=${ORG}&station_id=${ST}&unit_id=${UNIT}&gateway_id=${gateways()[0].id}&check=1&sensor_id=${id(10, 2)}`)
+if (page.get('p') === 'probe-check') window.history.replaceState(null, '', `?p=probe-check&config=${page.get('config') ?? 'empty'}&station_id=${ST}&unit_id=${UNIT}`)
+// 选串口样张：浏览器串口选择窗口一律当作“取消了”（NotFoundError），看排查清单
+if (page.get('p') === 'portal-gateway' && window.isSecureContext) Object.defineProperty(navigator, 'serial', { configurable: true, value: { requestPort: () => Promise.reject(new DOMException('No port selected by the user.', 'NotFoundError')) } })
 
 const realFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
@@ -79,6 +103,7 @@ function Page() {
   if (which === 'portal-gateway') return <GatewayOnboardingPortal user={user} onLogout={async () => undefined} />
   if (which === 'add-probe') return <LocalShell page="add-probe" title="加探头"><AddProbeGuide user={user} /></LocalShell>
   const device = (op: 'gateways' | 'sensors' | 'gateway_create' | 'sensor_create', render: (g: Gateway[]) => ReactNode, loadGateways = true) => <AdminPondScope station={{ id: ST, code: 'ST1', name: station.name, organizationId: ORG, status: 'ACTIVE' }} account={user} operation={op} loadGateways={loadGateways}>{pond => pond.unit ? render(pond.gateways) : <p>请先选择塘口</p>}</AdminPondScope>
+  if (which === 'probe-check') return <LocalShell page="add-probe" title="检查连接">{device('sensor_create', g => g[0] ? <SensorReadProbe block={template(0).blocks[0]} gateways={g} candidate={template(0)} metrics={metrics} connection={{ gatewayId: g[0].id!, busId: config('').buses[0].bus_id, address: 3 }} onStart={noop} /> : <p>没有盒子</p>)}</LocalShell>
   return <LocalShell page={pages[which] ?? 'stations'} title={which}>
     {which === 'stations' && <AssetWorkspace kind="stations" data={snapshot} roles={roles} onRefresh={noop} />}
     {which === 'gateways' && <AssetWorkspace kind="gateways" data={snapshot} roles={roles} onRefresh={noop} maintenance={() => <p>维护</p>} />}

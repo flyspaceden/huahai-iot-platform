@@ -47,6 +47,11 @@ const pages = [
   ['gateway/gateway-onboarding-initial', `${API}/gateway-local.html?p=gateway-onboarding&initial=1`, 'gateway'],
   ['gateway/install-wizard', `${API}/gateway-local.html?p=portal-gateway`, 'wizard'],
   ['gateway/add-probe', `${API}/gateway-local.html?p=add-probe`, 'addProbe'],
+  // 现场接探头修复：二选一卡片、“查看为什么没数据”四种结果、“检查连接”两种提示、选串口提示与排查清单
+  ['gateway/add-probe-resume', `${API}/gateway-local.html?p=add-probe&resume=1`, 'addProbeResume'],
+  ...['ok', 'silent', 'offline', 'unsynced'].map(d => [`gateway/add-probe-check-${d}`, `${API}/gateway-local.html?p=add-probe&check=1&diag=${d}`, 'addProbeCheck']),
+  ...['empty', 'unsynced'].map(c => [`gateway/probe-check-${c}`, `${API}/gateway-local.html?p=probe-check&config=${c}`, 'probeNotice']),
+  ['gateway/install-wizard-serial', `${API}/gateway-local.html?p=portal-gateway`, 'wizardSerial'],
   ['gateway/portal-gateway-classic', `${API}/gateway-local.html?p=portal-gateway&classic=1`, 'gateway'],
   ...['approvals', 'advice', 'corrections', 'protocol', 'telemetry', 'inspections', 'ingress', 'advice-demo', 'corrections-demo', 'protocol-demo', 'pond-telemetry']
     .map(v => [`governance/${v}`, `${API}/governance-local.html?view=${v}`, 'governance']),

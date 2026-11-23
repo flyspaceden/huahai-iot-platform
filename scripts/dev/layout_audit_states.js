@@ -312,6 +312,68 @@
     return out
   }
 
+  // 现场接探头修复（2026-11-23）：
+  // ① 本机有上次的进度：二选一卡片 →“加一只新探头”后第 1 步（按上次的盒子预填）
+  states.addProbeResume = async () => {
+    const out = []
+    const card = await waitFor(() => document.querySelector('[aria-label="上次加探头还没做完"]'), 6000)
+    out.push(card ? audit('二选一：继续上次 / 加一只新探头') : { label: '二选一卡片（没有出现）', n: 1 })
+    if (card) {
+      const fresh = [...card.querySelectorAll('button')].find(b => /^加一只新探头/.test(text(b)))
+      if (fresh) { fresh.click(); await waitFor(() => selectByLabel('盒子'), 5000); await sleep(600); out.push(scopeAligned('加一只新探头：第 1 步已预填')) }
+    }
+    await shell(out)
+    return out
+  }
+  // ② 设备中心“查看为什么没数据”：让盒子当场读一次（样张按 diag 给出 有回应 / 没回应 / 盒子不在线 / 配置未生效）
+  states.addProbeCheck = async () => {
+    const out = []
+    const region = await waitFor(() => document.querySelector('section[aria-label^="当场读一次"]'), 8000)
+    if (!region) return [{ label: '当场读一次（没有出现）', n: 1 }]
+    const settled = await waitFor(() => /探头有回应|探头没有回应|盒子没有回复|还没收到盒子的回复|还没有应用最新的采集配置/.test(text(region)) && !/正在等回复|正在核对盒子配置/.test(text(region)), 9000)
+    const kind = (text(region).match(/探头有回应|探头没有回应|盒子没有回复|还没收到盒子的回复|还没有应用最新的采集配置/) || ['未出结果'])[0]
+    out.push(settled ? audit('当场读一次：' + kind) : { label: '当场读一次（没有出结果）', n: 1, detail: text(region).slice(0, 200) })
+    const raw = region.querySelector('details')
+    if (raw) { raw.open = true; await sleep(200); out.push(audit('当场读一次：展开原始报文')); raw.open = false }
+    await shell(out)
+    return out
+  }
+  // ③ “检查连接”：盒子还没有任何采集配置 / 配置未同步时的提示（不是报错）
+  states.probeNotice = async () => {
+    const out = []
+    const pond = selectByLabel('当前塘口')
+    if (pond && !pond.value) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
+    const button = await waitFor(() => find('检查连接'), 6000)
+    if (!button) return [{ label: '检查连接（没有按钮）', n: 1 }]
+    out.push(audit('检查连接（点之前）'))
+    button.click()
+    const notice = await waitFor(() => document.querySelector('[aria-label="还不能检查连接"]'), 6000)
+    out.push(notice ? audit(/还没有任何采集配置/.test(text(notice)) ? '提示：还没有任何采集配置（开始接入）' : '提示：配置还没同步（传感器采集配置入口）') : { label: '检查连接提示（没有出现）', n: 1 })
+    await shell(out)
+    return out
+  }
+  // ④ 加盒子第 2 步选串口：点之前的提示 → 取消了选择窗口（样张一律 NotFoundError）→ 排查清单
+  states.wizardSerial = async () => {
+    const out = []
+    const base = await waitFor(() => selectByLabel('基地'), 4000)
+    if (base) await pickOption(base, 1, 1200)
+    const pond = await waitFor(() => selectByLabel('当前塘口'), 4000)
+    if (pond) { await waitFor(() => pond.options.length > 1, 4000); await pickOption(pond, 1, 1500) }
+    if (find('下一步：连接盒子')) await click('下一步：连接盒子', document, 1500)
+    const draft = [...document.querySelectorAll('.install-resume__list li')].find(li => /等待连接盒子/.test(text(li)))
+    if (!draft) return [...out, { label: '没有“等待连接盒子”的登记', n: 1 }]
+    draft.querySelector('button').click(); await sleep(1500)
+    const connect = await waitFor(() => find('连接盒子'), 4000)
+    out.push(audit('连接盒子：选串口前的提示'))
+    if (connect && !connect.disabled) {
+      connect.click()
+      const help = await waitFor(() => document.querySelector('[aria-label="没有选到盒子的串口"]'), 5000)
+      out.push(help ? audit('连接盒子：没选到串口（排查清单）') : { label: '没选到串口的排查清单（没有出现）', n: 1 })
+    } else out.push({ label: '“连接盒子”按钮不可用（样张）', n: 1 })
+    await shell(out)
+    return out
+  }
+
   states.people = async () => {
     const out = []
     const main = document.querySelector('main')
