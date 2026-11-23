@@ -27,8 +27,8 @@ export function ProbeNotice({ kind, onStart, startDisabled }: { kind: Notice; on
     {onStart && <div className="probe-notice__actions"><Button variant="primary" disabled={startDisabled} onClick={onStart}>开始接入</Button></div>}
   </div>
   const q = new URLSearchParams(window.location.search)
-  // 新标签页打开：不打断当前的加探头进度
-  const href = adminPageAllowed('sensor-config', access ?? undefined) ? adminPageHref('sensor-config', q.get('station_id') ?? undefined, q.get('unit_id') ?? undefined) : ''
+  // 新标签页打开：不打断当前的加探头进度。只在确知有这个页面权限时给链接（不知道权限时只给文字）
+  const href = access?.route_permissions && adminPageAllowed('sensor-config', access) ? adminPageHref('sensor-config', q.get('station_id') ?? undefined, q.get('unit_id') ?? undefined) : ''
   return <div className="probe-notice" data-tone="warn" role="status" aria-label="还不能检查连接">
     <p>{UNSYNCED_NOTICE}</p>
     {href ? <a href={href} target="_blank" rel="noreferrer">到“传感器采集配置”查看同步状态</a> : <p>可请有采集配置权限的同事到“传感器采集配置”查看同步状态。</p>}
