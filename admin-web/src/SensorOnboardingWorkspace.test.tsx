@@ -1,7 +1,7 @@
 import {PermissionContext} from './PermissionContext'
 import {renderPond as render} from './test/pondScope'
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import SensorOnboardingWorkspace, { onboardingReading } from './SensorOnboardingWorkspace'
 import type { CollectionConfig, PhysicalSensor, Reading, Snapshot } from './SensorConfigurationWorkspace'
 import type { Station, Gateway } from './types'
@@ -322,3 +322,17 @@ it('仅公司型号编辑权限不能借此修改任何塘内盒子的采集配�
 })
 
 vi.mock('./baseSampleTime', async () => ({ ...await vi.importActual<typeof import('./baseSampleTime')>('./baseSampleTime'), useBaseBusinessTimezone: () => 'Asia/Shanghai' }))
+
+it('新盒子还没有任何采集配置（目标版本 0）：“检查连接”给中性提示，点提示里的“开始接入”与页面底部按钮是同一次提交', async () => {
+  mutate.mockImplementation(async (_path: string, _method: string, body: { desired: CollectionConfig }) => addition(body))
+  render(<SensorOnboardingWorkspace {...props} />)
+  await selectKnownProbe(4)
+  fireEvent.click(screen.getByRole('button', { name: '检查连接' }))
+  const notice = await screen.findByRole('status', { name: '还不能检查连接' })
+  expect(notice).toHaveTextContent('这台盒子还没有任何采集配置，暂时不能单独检查连接')
+  expect(screen.queryByText('盒子尚未应用当前采样配置。请先检查配置同步状态。')).not.toBeInTheDocument()
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.click(within(notice).getByRole('button', { name: '开始接入' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  expect(mutate.mock.calls[0][0].split('?')[0]).toBe('/gateways/g1/configuration/preview')
+})

@@ -1,0 +1,23 @@
+/*
+ * 试读提示（加探头“检查连接”、设备中心“查看为什么没数据”）。清透数据：只用 tokens.css 变量，断点只用 640。
+ * 提示文字、原始报文都是要看清的内容：一律换行，不裁切。
+ */
+.probe-notice {
+  display: grid; gap: var(--sp-8); min-width: 0; margin: var(--sp-8) 0; padding: var(--sp-12) var(--sp-16);
+  border-left: 3px solid var(--accent); border-radius: var(--r-6); background: var(--accent-weak); color: var(--ink);
+}
+.probe-notice[data-tone="ok"] { border-left-color: var(--ok); background: var(--ok-weak); }
+.probe-notice[data-tone="warn"] { border-left-color: var(--warn); background: var(--warn-weak); }
+.probe-notice[data-tone="crit"] { border-left-color: var(--crit); background: var(--crit-weak); }
+.probe-notice > * { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.probe-notice p { font-size: var(--fs-14); line-height: var(--lh-body); }
+.probe-notice__title { color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
+.probe-notice__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.probe-notice ul, .probe-notice ol { display: grid; gap: var(--sp-4); padding-left: var(--sp-20); font-size: var(--fs-13); line-height: var(--lh-body); }
+.probe-notice a { color: var(--accent-strong); }
+.probe-notice details > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-13); }
+.probe-notice code { display: block; margin-top: var(--sp-4); font-family: var(--font-mono); font-size: var(--fs-13); overflow-wrap: anywhere; word-break: break-all; }
+
+@media (max-width: 640px) {
+  .probe-notice { padding: var(--sp-12); }
+}

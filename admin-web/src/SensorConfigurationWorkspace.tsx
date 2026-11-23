@@ -320,7 +320,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
       <label>传感器实际地址<input type="number" min={1} max={247} value={address} onChange={e => setAddress(Number(e.target.value))} /></label></>}
       {addOnly ? <details className="onboarding-advanced"><summary>采样设置　{interval} 秒 · {selected.length} 项指标</summary><div className="collection-fields">{sampling}</div></details> : sampling}
     </fieldset>
-    {addOnly && !preview && probeGateway && block && template && <SensorReadProbe block={block} gateways={[probeGateway]} candidate={template} metrics={metrics} connection={{ gatewayId, busId, address }} disabledReason={busy ? '正在保存采集配置。' : addressConflict ? '该地址已用于另一只探头。' : undefined} />}
+    {addOnly && !preview && probeGateway && block && template && <SensorReadProbe block={block} gateways={[probeGateway]} candidate={template} metrics={metrics} connection={{ gatewayId, busId, address }} disabledReason={busy ? '正在保存采集配置。' : addressConflict ? '该地址已用于另一只探头。' : undefined} onStart={() => { void submit(true) }} startDisabled={busy || !!blocker} />}
     {error && <div role="alert" className="form-error">{error}{addOnly && !preview && onRefresh && <Button variant="text" onClick={onRefresh}>刷新配置</Button>}</div>}
     {preview && !addOnly && <div className="boundary-note"><strong>变更核对</strong><p>新增 {preview.added.length} 台，修改 {preview.changed.length} 台，移除 {preview.removed.length} 台。</p><p>目标基于版本 {edit.revision}。</p></div>}
     {blocker && !(addOnly && preview) && <p className="help" role="status">{blocker}</p>}
